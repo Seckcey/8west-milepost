@@ -507,7 +507,20 @@ test('Computer page: an action bar by state, a facts strip, and five tabs over t
   assert.ok(head.includes('$remoteCallout = $isWindows && !$canConnect && !$neverSeen;'), 'the reasons are said online and offline');
   assert.ok(head.includes('<?php if ($tabbed && $isWindows && $online && $isAdmin): ?>') && head.includes('data-cp-go="console" data-cp-restart>Restart</a>'), 'Restart: administrators, a link to the command form');
   assert.ok(workspace.includes("if (type) { type.value = 'restart'; type.dispatchEvent(new Event('change', { bubbles: true })); type.focus(); }"), 'Restart chooses the option; the form is what sends it');
-  assert.equal((head.match(/<form /g) || []).length, 1, 'the only form in the head is the wake form');
+  assert.deepEqual(head.match(/<form\b[^>]*>/g), [
+    '<form method="post" action="frontera.php">',
+    '<form method="post" class="inline-form cp-wake">',
+  ], 'the head only offers the Frontera and Wake forms');
+  const fronteraForm = head.match(/<\?php if \(\$canConnectFrontera\): \?>\s*(<form\b[\s\S]*?<\/form>)/)?.[1];
+  assert.deepEqual(fronteraForm?.split('\n').map((line) => line.trim()), [
+    '<form method="post" action="frontera.php">',
+    '<input type="hidden" name="csrf" value="<?= e($csrf) ?>">',
+    '<input type="hidden" name="id" value="<?= $id ?>">',
+    '<input type="hidden" name="target" value="<?= e($fronteraTarget) ?>">',
+    '<input type="hidden" name="action" value="connect">',
+    '<button type="submit" aria-describedby="cp-frontera-state">Frontera</button>',
+    '</form>',
+  ], 'Frontera only submits a same-origin CSRF-protected Connect for a ready computer');
   assert.ok(head.includes('<input type="hidden" name="action" value="wol_send">') && head.includes('$canWakeNow  = $canWake && !$online && $wolMac !== \'\' && $wolSender;'), 'Wake stays one click, on its existing conditions');
   // the terminal is a link to its own page with this computer chosen (P12), offered only on $canTerminal
   assert.deepEqual(head.match(/[^\n]*terminal\.php[^\n]*/g).map((line) => line.trim()), [

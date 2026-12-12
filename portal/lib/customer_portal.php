@@ -13,6 +13,7 @@ const MP_CP_PATH = '/api/svc/customer_portal.php';
 const MP_CP_CONTEXT = 'safeharbor-customer-devices-v1';
 const MP_CP_ROLES = ['client_owner', 'client_admin', 'client_staff', 'client_viewer'];
 const MP_CP_WRITE_ROLES = ['client_owner', 'client_admin'];
+const MP_CP_WFH_SESSION_ACTIONS = ['wfh_connect', 'wfh_progress', 'wfh_viewer', 'wfh_stop'];
 
 final class CustomerPortalRefused extends RuntimeException
 {
@@ -96,7 +97,8 @@ function mp_cp_request(string $body): array
         return $r;
     }
     if (!is_array($r) || !suite_revocation_exact_keys($r, ['action', 'scope', 'input'])
-        || !in_array($r['action'], ['devices', 'enrollments', 'enrollment_create', 'enrollment_download', 'enrollment_revoke',
+        || !in_array($r['action'], ['devices', 'wfh_devices', 'wfh_check', ...MP_CP_WFH_SESSION_ACTIONS,
+            'enrollments', 'enrollment_create', 'enrollment_download', 'enrollment_revoke',
             'operations','health_start','temp_start','repair_propose','repair_approve','operation_cancel',
             'device_access_list','device_access_create','device_access_redeem','device_access_revoke',
             'security_orders','security_review','security_accept','security_continue','security_install','security_refresh',
@@ -118,7 +120,8 @@ function mp_cp_request(string $body): array
         || !in_array($s['role'], MP_CP_ROLES, true)) throw new CustomerPortalRefused('invalid_request', 400);
     $keys = match ($r['action']) {
         'enrollment_create' => ['request_key', 'platform'],
-        'enrollment_download', 'enrollment_revoke' => ['reference'],
+        'enrollment_download', 'enrollment_revoke', 'wfh_check', 'wfh_connect' => ['reference'],
+        'wfh_progress', 'wfh_viewer', 'wfh_stop' => ['reference', 'attempt'],
         'devices' => ['after'],
         'device_access_list' => ['device_reference','after'],
         'device_access_create' => ['device_reference','request_key'],
@@ -139,7 +142,21 @@ function mp_cp_request(string $body): array
     if (!suite_revocation_exact_keys($r['input'], $keys)) throw new CustomerPortalRefused('invalid_request', 400);
     if ($r['action'] === 'enrollment_create' && (!mp_cp_reference($r['input']['request_key'])
         || $r['input']['platform'] !== 'windows')) throw new CustomerPortalRefused('unsupported_platform', 422);
-    if (array_key_exists('reference', $r['input']) && !mp_cp_reference($r['input']['reference'])) throw new CustomerPortalRefused('invalid_request', 400);
+    $wfhSession = in_array($r['action'], MP_CP_WFH_SESSION_ACTIONS, true);
+    if ($wfhSession) {
+        require_once __DIR__ . '/frontera_bridge.php';
+        if (!mp_frontera_wfh_unique_members($body, $r)
+            || ($r['action'] !== 'wfh_connect' && !mp_frontera_attempt($r['input']['attempt']))) {
+            throw new CustomerPortalRefused('invalid_request', 400);
+        }
+    }
+    if (array_key_exists('reference', $r['input'])) {
+        $reference = $r['input']['reference'];
+        $valid = ($wfhSession || $r['action'] === 'wfh_check')
+            ? is_string($reference) && preg_match('/\A[0-9a-f]{64}\z/', $reference) === 1 && $reference !== str_repeat('0', 64)
+            : mp_cp_reference($reference);
+        if (!$valid) throw new CustomerPortalRefused('invalid_request', 400);
+    }
     if (in_array($r['action'], ['devices','device_access_list'], true) && (!is_int($r['input']['after']) || $r['input']['after'] < 0)) throw new CustomerPortalRefused('invalid_request', 400);
     if ($r['action'] === 'device_access_redeem' && (!is_string($r['input']['token'])
         || !preg_match('/\A[a-f0-9]{64}\z/D', $r['input']['token']) || !is_string($r['input']['display_name'])
@@ -304,7 +321,14 @@ function mp_cp_authorized(array $scope, ?array $feed = null, ?int $now = null): 
 }
 
 /** Resolve only verified stable identities; numeric IDs never cross the service boundary. */
-function mp_cp_binding(PDO $pdo, array $config, array $scope, bool $lock = false, bool $auditUse = true): array
+function mp_cp_binding(
+    PDO $pdo,
+    array $config,
+    array $scope,
+    bool $lock = false,
+    bool $auditUse = true,
+    bool $allowAutomaticAccess = true
+): array
 {
     $managed = ($config['managed_providers_enabled'] ?? false) === true
         && !in_array($scope['provider_slug'], ['8west', 'internal'], true);
@@ -313,7 +337,7 @@ function mp_cp_binding(PDO $pdo, array $config, array $scope, bool $lock = false
     $q->execute([$scope['provider_slug']]);
     $tenant = (int)$q->fetchColumn();
     if ($tenant < 1) throw new CustomerPortalRefused('customer_unavailable');
-    return tenant_scope($tenant, static function () use ($pdo, $config, $scope, $tenant, $lock, $managed, $auditUse): array {
+    return tenant_scope($tenant, static function () use ($pdo, $config, $scope, $tenant, $lock, $managed, $auditUse, $allowAutomaticAccess): array {
         if ($managed) {
             $admission = suite_managed_customer($pdo, $scope['provider_slug'], $scope['customer_id'], $lock);
             if ($admission === null || $admission['identity_tenant_slug'] !== $scope['identity_tenant_slug']) {
@@ -329,7 +353,7 @@ function mp_cp_binding(PDO $pdo, array $config, array $scope, bool $lock = false
         $q->execute([$tenant, $tenant, $scope['customer_id'], $scope['identity_tenant_slug']]);
         $row = $q->fetch(PDO::FETCH_ASSOC);
         if (!is_array($row) || mp_house_reclaim_client_row_reserved($row)) throw new CustomerPortalRefused('customer_unavailable');
-        mp_ca_recheck($pdo,$scope,$tenant,(int)$row['id'],$lock,$config,$auditUse);
+        mp_ca_recheck($pdo, $scope, $tenant, (int)$row['id'], $lock, $allowAutomaticAccess ? $config : null, $auditUse);
         return ['tenant_id' => $tenant, 'client_id' => (int)$row['id']] + $scope;
     });
 }

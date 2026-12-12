@@ -68,6 +68,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `find_your_way.php` | session-page | "Got it" on Home's one-time "Find your way around" card. POST only, with the form's CSRF token: for a signed-in administrator or technician it writes only that person's own `onboarding_tutorial_state` row in their own tenant (key `find_your_way`), after checking the person belongs to that tenant; saying it twice is the same as once. A GET (or any other method) writes nothing and redirects to Home. Presentation only: it changes what Home shows that one person. |
 | `patches.php` | session-page | Patch & app-update management. |
 | `remote.php` | session-page | Remote access (RustDesk) page. |
+| `frontera.php` | session-page | HTTPS POST for signed-in staff with CSRF protection, selected Windows enrollment checks and Stop. |
 | `reports.php` | session-page | Read-only tenant client directory linking to existing staff-only client_report.php reports. Viewing or filtering the directory does not generate, deliver or share a report. |
 | `security.php` | session-page | Default-off Security Gateway posture page for internal admin and technician roles. Reads are tenant-scoped through the dedicated signed gateway contract; its only POST is the separately keyed, separately default-off, CSRF-protected and audited Quick Scan request. Provider identifiers are not presented. |
 | `script_audit.php` | session-page | Read-only Phase 4A.5 script-library safety audit. |
@@ -187,6 +188,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `api/desktop_pair.php` | agent | Pair a verified ordinary-user companion through the agent's local identity broker. Rechecks Windows device eligibility and policy; returns a short-lived native capability, never the agent credential. |
 | `api/desktop_native.php` | desktop-native-capability | Bounded native consent, observation, action claim/result and Stop channel. Hashed capability resolves the exact Windows session; server rechecks current authority and task/epoch. One-use observations stay in private transient memory. See [desktop contract](../WESTY_DESKTOP_CONTRACT_V1.md). |
 | `api/heartbeat.php` | agent | Heartbeat + directives. |
+| `api/frontera.php` | agent | HTTPS POST for enrolled device proof and renewal. |
 | `api/inventory.php` | agent | Inventory report. |
 | `api/jobs.php` | agent | Job poll/claim (claims `status='queued'` only). |
 | `api/lan_install_package.php` | agent | GET the verified core MSI pinned to the sending computer’s running install job. A changed or unavailable publication returns 410. |

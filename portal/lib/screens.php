@@ -101,6 +101,7 @@ function mp_screens(): array
         ['agent.php', '', 'client.php'],
         ['native_device.php', '', 'agent.php'],
         ['remote.php', '', 'agent.php'],
+        ['frontera.php', '', 'agent.php'],
         ['terminal.php', '', 'agent.php'],
         ['hardware_outcome.php', '', 'agent.php'],
         ['repair_reconciliation.php', '', 'agent.php'],

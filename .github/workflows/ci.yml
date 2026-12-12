@@ -192,6 +192,10 @@ jobs:
           php portal/tests/fleet_plain_words_test.php
           php portal/tests/customer_security_order_contract_test.php
           php portal/tests/remote_readiness_test.php
+          php portal/tests/frontera_access_test.php
+          php portal/tests/frontera_heartbeat_test.php
+          php portal/tests/frontera_launch_test.php
+          php portal/tests/frontera_wfh_test.php
           php portal/tests/rustdesk_inbound_watch_test.php
           php portal/tests/suite_sso_email_test.php
           php portal/tests/user_signin_email_test.php
@@ -438,6 +442,7 @@ jobs:
           php portal/tests/remote_readiness_db_test.php
           php portal/tests/tenancy_db_test.php
           php portal/tests/staff_device_access_mysql_test.php
+          php portal/tests/frontera_heartbeat_mysql_test.php
           php portal/tests/help_votes_mysql_test.php
           php portal/tests/westy_help_health_mysql_test.php
           php portal/tests/cron_heartbeat_mysql_test.php

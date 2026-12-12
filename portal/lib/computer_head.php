@@ -17,7 +17,7 @@ require_once __DIR__ . '/endpoint_view.php';   // mp_endpoint_icon()
  * $c keys:
  *  - page:     'agent' (agent.php, any platform; the default) or 'native' (native_device.php)
  *  - agent:    the computer's row: id, client_id, client_name, display_name, hostname, os_name, os_version,
- *              local_ip, last_seen_at
+ *              local_ip, last_seen_at; optional frontera with state and target for the staff connection menu
  *  - platform, online, isAdmin, remoteDecision (mp_remote_access_decision()), liveUser, liveUptime (seconds),
  *    curVer (the agent's version)
  *  - agent.php: csrf, isoBadge, canWake, wolMac, wolSender, wolVerdict, toolsOn, rdRepairAgentOk, canTerminal
@@ -49,6 +49,10 @@ function mp_computer_head(array $c): void
     $canTerminal     = !empty($c['canTerminal']) && (!$native || ($agentPlatform === 'linux' && $isAdmin && $online));
     $neverSeen   = empty($agent['last_seen_at']);
     $canConnect  = !empty($remoteDecision['launch_allowed']);
+    $frontera = !$native && $isWindows && is_array($agent['frontera'] ?? null) ? $agent['frontera'] : null;
+    $fronteraTarget = $frontera['target'] ?? null;
+    $canConnectFrontera = ($frontera['state'] ?? null) === 'ready' && is_string($fronteraTarget)
+        && preg_match('/\A[0-9a-f]{64}\z/', $fronteraTarget) === 1;
     // Remote access is not ready: say why under the head, online or offline. Offline, the reasons still
     // apply (and "not currently online" is one of them), so they are not left for another page.
     $remoteCallout = $isWindows && !$canConnect && !$neverSeen;
@@ -81,7 +85,35 @@ function mp_computer_head(array $c): void
   <div class="ep-heading-actions cp-actions">
     <?php /* No "Manage this Mac" link (P16 slice 5): staff open a Mac or Linux computer's own page at this
        address, so this page shows one only to a viewer, who may not manage it. */ ?>
-    <?php if (!empty($remoteDecision['launch_allowed'])): ?>
+    <?php if ($frontera !== null): ?>
+      <?php
+      $primaryConnect = $canConnect || $canConnectFrontera;
+      $summaryClass = $primaryConnect ? 'btn-primary ep-button ep-button-primary' : ($tabbed ? 'ep-button' : 'btn-ghost ep-button');
+      ?>
+      <details class="ep-actions-menu cp-menu"<?= $tabbed ? ' data-cp-menu' : '' ?>>
+        <summary class="<?= $summaryClass ?>"><?= $primaryConnect ? 'Connect' : 'Remote access' ?> <?= mp_endpoint_icon('chevron') ?></summary>
+        <div>
+          <a href="remote.php?id=<?= $id ?>"><?= $canConnect ? 'RustDesk' : 'RustDesk setup' ?></a>
+          <?php if ($canConnectFrontera): ?>
+            <form method="post" action="frontera.php">
+              <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+              <input type="hidden" name="id" value="<?= $id ?>">
+              <input type="hidden" name="target" value="<?= e($fronteraTarget) ?>">
+              <input type="hidden" name="action" value="connect">
+              <button type="submit" aria-describedby="cp-frontera-state">Frontera</button>
+            </form>
+            <span class="cp-menu-why" id="cp-frontera-state">Managed access</span>
+          <?php else: ?>
+            <button type="button" disabled aria-describedby="cp-frontera-state">Frontera</button>
+            <span class="cp-menu-why" id="cp-frontera-state"><?= match ($frontera['state'] ?? null) {
+                'offline' => 'Computer offline',
+                'waiting' => 'Waiting for Frontera to check in',
+                default => 'Service unavailable',
+            } ?></span>
+          <?php endif; ?>
+        </div>
+      </details>
+    <?php elseif (!empty($remoteDecision['launch_allowed'])): ?>
       <a class="btn-primary ep-button ep-button-primary" href="remote.php?id=<?= $id ?>" title="Connect to this computer's screen.">Connect</a>
     <?php elseif ($agentPlatform === 'macos' && !empty($remoteDecision['attended_launch_allowed'])): ?>
       <a class="btn-primary ep-button ep-button-primary" href="remote.php?id=<?= $id ?>" title="Connect with the person at this Mac. They click Accept in RustDesk.">Connect (attended)</a>
@@ -119,14 +151,14 @@ function mp_computer_head(array $c): void
       <form method="post" class="inline-form cp-wake">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
         <input type="hidden" name="action" value="wol_send">
-        <button class="<?= $canConnect ? 'ep-button' : 'btn-primary ep-button ep-button-primary' ?>" title="Broadcast a Wake-on-LAN packet to this computer's NIC via <?= e($wolSender['hostname'] ?: ('agent #' . $wolSender['id'])) ?> (online on the same /24). The machine must have WoL enabled in BIOS/NIC settings.">Wake</button>
+        <button class="<?= ($canConnect || $canConnectFrontera) ? 'ep-button' : 'btn-primary ep-button ep-button-primary' ?>" title="Broadcast a Wake-on-LAN packet to this computer's NIC via <?= e($wolSender['hostname'] ?: ('agent #' . $wolSender['id'])) ?> (online on the same /24). The machine must have WoL enabled in BIOS/NIC settings.">Wake</button>
       </form>
     <?php endif; ?>
     <?php if ($tabbed): ?>
     <details class="ep-actions-menu cp-menu" data-cp-menu>
       <summary class="ep-button">More actions <?= mp_endpoint_icon('chevron') ?></summary>
       <div>
-        <?php if ($isWindows && $neverSeen): ?><a href="remote.php?id=<?= $id ?>">Remote access</a><?php endif; ?>
+        <?php if ($isWindows && $neverSeen && $frontera === null): ?><a href="remote.php?id=<?= $id ?>">Remote access</a><?php endif; ?>
         <?php if ($canTerminal): ?><a href="terminal.php#computer-<?= $id ?>">Open terminal</a><?php endif; ?>
         <a href="agent.php?id=<?= $id ?>&amp;tab=<?= $recordTab ?>#rename" data-cp-go="<?= $recordTab ?>" data-cp-target="rename"><?= $isAdmin ? 'Rename or move' : 'Rename' ?></a>
         <?php if ($isAdmin): ?><a href="agent.php?id=<?= $id ?>&amp;tab=<?= $recordTab ?>#remove-computer" data-cp-go="<?= $recordTab ?>" data-cp-target="remove-computer">Remove this computer</a><?php endif; ?>
@@ -134,7 +166,7 @@ function mp_computer_head(array $c): void
     </details>
     <?php else: ?>
       <?php // Classic layout: rename and remove are on this one page already. What is left are the links out. ?>
-      <?php if ($isWindows && $neverSeen): ?><a class="ep-button" href="remote.php?id=<?= $id ?>">Remote access</a><?php endif; ?>
+      <?php if ($isWindows && $neverSeen && $frontera === null): ?><a class="ep-button" href="remote.php?id=<?= $id ?>">Remote access</a><?php endif; ?>
     <?php endif; ?>
     <?php endif; ?>
     <?php if ($native || !$tabbed): ?>
@@ -167,7 +199,7 @@ function mp_computer_head(array $c): void
 <?php if ($remoteCallout): ?>
 <?php // Why Connect is not offered, said once under the head instead of inside Computer details. ?>
 <div class="cp-callout" role="note">
-  <div><p class="cp-callout-title">Remote access isn't ready on this computer</p>
+  <div><?php if ($frontera !== null): ?><p class="cp-callout-title">RustDesk isn't ready on this computer</p><?php else: ?><p class="cp-callout-title">Remote access isn't ready on this computer</p><?php endif; ?>
     <?php if ($remoteReasons): ?>
       <?php // The first three reasons are in view; a longer list waits behind one line, so the callout
             // stays short above every tab. ?>
@@ -182,12 +214,14 @@ function mp_computer_head(array $c): void
       </details>
       <?php endif; ?>
     <?php else: ?>
-      <p>Milepost connects only after this computer reports a current remote-access ID, a running remote-access service and a verified setup.</p>
+      <p><?= $frontera !== null
+          ? 'Milepost needs a current RustDesk ID, a running RustDesk service and a verified setup to connect with RustDesk.'
+          : 'Milepost connects only after this computer reports a current remote-access ID, a running remote-access service and a verified setup.' ?></p>
     <?php endif; ?>
   </div>
   <div class="cp-callout-actions">
     <a class="btn-sm" href="remote.php?id=<?= $id ?>">See how to fix it</a>
-    <?php if ($isAdmin && $rdRepairAgentOk): ?><a class="btn-sm btn-ghost" href="<?= $tabbed ? 'agent.php?id=' . $id . '&amp;tab=details' : '' ?>#remote-repair"<?= $tabbed ? ' data-cp-go="details" data-cp-target="remote-repair"' : '' ?>>Repair remote access</a><?php endif; ?>
+    <?php if ($isAdmin && $rdRepairAgentOk): ?><a class="btn-sm btn-ghost" href="<?= $tabbed ? 'agent.php?id=' . $id . '&amp;tab=details' : '' ?>#remote-repair"<?= $tabbed ? ' data-cp-go="details" data-cp-target="remote-repair"' : '' ?>><?= $frontera !== null ? 'Repair RustDesk' : 'Repair remote access' ?></a><?php endif; ?>
   </div>
 </div>
 <?php endif; ?>

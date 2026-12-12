@@ -129,6 +129,7 @@ const SKIP = {
   'bitdefender_provision.php': 'form action (POST-only, redirects to the review page)',
   'compliance_export.php': 'file download (compliance export)',
   'download.php': 'file download (agent installer)',
+  'frontera.php': 'POST-only connection status reached from the computer page',
   'installer_artifact.php': 'file download (installer artifact for agents)',
   'installer_enrollment.php': 'JSON endpoint for installers',
   'installer_manifest.php': 'JSON endpoint for installers',

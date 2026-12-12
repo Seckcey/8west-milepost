@@ -665,6 +665,12 @@ $rotationNotice = mp_rotation_refusal_notice(db(), $agent, time());
 $canTerminal = $isWindows && $online && rt_enabled()
     && mp_term_allowed_modes((string)($user['role'] ?? '')) !== []
     && mp_agent_supports_capability($agent, 'terminal');
+if ($isWindows && in_array($user['role'] ?? '', ['admin', 'tech'], true)
+    && (int)($agent['client_id'] ?? 0) > 0 && cfg('frontera', []) !== []) {
+    require_once __DIR__ . '/../lib/frontera_access.php';
+    $agent['frontera'] = mp_frontera_staff_status(db(), (int)$user['id'], tenant_require(),
+        (int)$agent['client_id'], $id);
+}
 $render_pagehead = function () use ($online, $agent, $wolMac, $wolSender, $wolVerdict, $csrf, $isoBadge, $canWake, $agentPlatform, $remoteDecision, $isAdmin, $toolsOn, $liveUptime, $liveUser, $rdRepairAgentOk, $curVer, $canTerminal): void {
     // The one computer head (lib/computer_head.php), shared with the Mac and Linux page. It decides what to
     // show from these facts and reads nothing itself; the POST handlers above decide who may do what.
@@ -694,6 +700,8 @@ $render_flash = function (?array $rotationNotice = null) use ($flash, $id): void
 <?php endif; ?>
 <?php
 };
+
+unset($agent['frontera']);   // The status belongs only to the computer head's captured copy.
 
 $render_live = function () use ($id, $agent, $liveStale, $liveSrc, $fmtAge, $liveAge, $liveOnline, $liveCpu, $liveMem, $liveDisk, $fmtPct): void {
     if (in_array(mp_agent_platform($agent), ['linux', 'macos'], true)) {

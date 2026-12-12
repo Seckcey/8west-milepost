@@ -17,6 +17,20 @@ try {
     if (!is_string($body)) throw new CustomerPortalRefused('invalid_request', 400);
     mp_cp_auth(db(), $config, $body, $_SERVER, time());
     $request = mp_cp_request($body);
+    if (in_array($request['action'], ['wfh_devices', 'wfh_check'], true)) {
+        require_once __DIR__ . '/../../../lib/frontera_wfh.php';
+        $result = $request['action'] === 'wfh_devices'
+            ? mp_frontera_wfh_devices(db(), $config, $request['scope'])
+            : mp_frontera_wfh_check(db(), $config, $request['scope'], $request['input']['reference']);
+        echo json_encode(['contract' => MP_CP_CONTEXT, 'ok' => true, 'result' => $result], JSON_THROW_ON_ERROR);
+        exit;
+    }
+    if (in_array($request['action'], MP_CP_WFH_SESSION_ACTIONS, true)) {
+        require_once __DIR__ . '/../../../lib/frontera_wfh_session.php';
+        $result = mp_frontera_wfh_session(db(), $config, $request['scope'], $request['action'], $request['input']);
+        echo json_encode(['contract' => MP_CP_CONTEXT, 'ok' => true, 'result' => $result], JSON_THROW_ON_ERROR);
+        exit;
+    }
     mp_cp_authorized($request['scope']);
     if($request['action']==='access_list') {
         $result=mp_ca_list(db(),$config,$request['scope']);

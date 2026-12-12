@@ -122,6 +122,17 @@ t('F10: codes that share their words are told apart by the code',
     mp_audit_action_options(['job_result', 'job_result_rt'], null) === ['job_result' => 'Reported a command\'s result (job_result)', 'job_result_rt' => 'Reported a command\'s result (job_result_rt)']);
 t('F11: a value that is not a storable code is never offered', mp_audit_action_options(["x' OR 1=1 --", '<b>', '', 42, null, ['login'], str_repeat('a', 65)], null) === []);
 t('F12: nothing seen and nothing selected is no options', mp_audit_action_options([], null) === []);
+t('F13: issuing a Frontera viewer describes access to the viewer',
+    mp_audit_action_label('frontera_viewer_issued') === 'Issued access to the Frontera remote support viewer'
+    && mp_audit_action_label('frontera_wfh_viewer_issued') === 'Issued access to the Frontera viewer for an assigned computer');
+t('F14: cancelling a Frontera request describes the request',
+    mp_audit_action_label('frontera_request_cancelled') === 'Cancelled a Frontera remote support connection request'
+    && mp_audit_action_label('frontera_wfh_request_cancelled') === 'Cancelled a Frontera connection request for an assigned computer');
+t('F15: only a confirmed Frontera Stop describes confirmation from the computer',
+    mp_audit_action_label('frontera_stop_confirmed') === 'Received confirmation from the computer that the Frontera remote support session ended'
+    && mp_audit_action_label('frontera_stop_unconfirmed') === 'Could not confirm that the Frontera remote support session ended on the computer'
+    && mp_audit_action_label('frontera_wfh_stop_confirmed') === 'Received confirmation from the assigned computer that the Frontera session ended'
+    && mp_audit_action_label('frontera_wfh_stop_unconfirmed') === 'Could not confirm that the Frontera session ended on the assigned computer');
 
 /* ── H. Who an entry is by, when no person was signed in. ───────────────────────────────────── */
 t('H1: a person is the person, whatever the action', mp_audit_actor_label(4, 'Maya Reyes', 'login') === 'Maya Reyes'
@@ -214,6 +225,8 @@ $writers = [
     'mp_co_finish'             => [2, 'customer_portal_operation_', 'lib/customer_device_operations.php'],   // a client's check or fix ending in that state
     'mp_community_store_audit' => [3, '', 'lib/script_community_store.php'],
     'mp_security_page_audit'   => [2, '', 'public/security.php'],
+    'mp_frontera_audit_outcome'    => [4, '', 'lib/frontera_access.php'],
+    'mp_frontera_wfh_session_audit' => [3, '', 'lib/frontera_wfh_session.php'],
     '$writeAudit'              => [2, '', 'lib/auth.php'],   // login_attempt()'s own writer
 ];
 $families = [
@@ -231,6 +244,34 @@ $families = [
         'script_run_target_closed', 'script_run_result', 'script_run_retried', 'script_run_exported',
         'script_run_settled', 'script_run_late_result'],
 ];
+// Both Stop selectors are closed. Check each state-to-action binding, including the default.
+$staffStopCopy = <<<'REGEX'
+\s*\d+\s*,\s*'(?:\\.|[^'\\])*'\s*,\s*'(?:\\.|[^'\\])*'\s*,\s*
+REGEX;
+$staffStopPattern = str_replace('%copy%', $staffStopCopy, <<<'REGEX'
+~\[\s*\$status\s*,\s*\$title\s*,\s*\$message\s*,\s*\$audit\s*\]\s*=\s*
+match\s*\(\s*\$reply\s*\[\s*'state'\s*\]\s*\)\s*\{\s*
+    'stopped'        \s*=>\s*\[ %copy% '(frontera_request_cancelled)' \s*\]\s*,\s*
+    'stop_confirmed' \s*=>\s*\[ %copy% '(frontera_stop_confirmed)'    \s*\]\s*,\s*
+    default          \s*=>\s*\[ %copy% '(frontera_stop_unconfirmed)'  \s*\]\s*,\s*
+\}\s*;\s*mp_frontera_audit_outcome\(\s*\$pdo,\s*\$tenantId,\s*\$uid,\s*\$id,\s*\$audit\s*\);~x
+REGEX);
+$assignedStopCases = [
+    "'stopped'" => 'frontera_wfh_request_cancelled',
+    "'stop_confirmed'" => 'frontera_wfh_stop_confirmed',
+    'default' => 'frontera_wfh_stop_unconfirmed',
+];
+$assignedStopExpression = 'match($state){' . implode('', array_map(
+    static fn(string $state, string $code): string => "$state=>'$code',",
+    array_keys($assignedStopCases), $assignedStopCases
+)) . '}';
+$assignedStopPattern = <<<'REGEX'
+~mp_frontera_wfh_session_audit\(\s*\$pdo,\s*\$device,\s*\$subject,\s*match\s*\(\s*\$state\s*\)\s*\{\s*
+    'stopped'        \s*=>\s*'([a-z_]+)'\s*,\s*
+    'stop_confirmed' \s*=>\s*'([a-z_]+)'\s*,\s*
+    default          \s*=>\s*'([a-z_]+)'\s*,\s*
+\}\s*\);~x
+REGEX;
 $computed = [
     'lib/file_transfer.php' => [
         '$action' => ['only reviewed transfer events enter the audit trail',
@@ -261,9 +302,17 @@ $computed = [
             'lib/installer_funnel.php', "~(?:const MP_IF_FUNNEL_ACTIONS\\s*=\\s*\\[|\\G(?!\\A)\\s*,)\\s*'([^']+)'~",
             ['installer_manifest', 'installer_artifact', 'installer_enrollment_check', 'installer_stage']],
     ],
+    'lib/frontera_wfh_session.php' => [
+        $assignedStopExpression => ['the receipt on a Stop for an assigned computer',
+            'lib/frontera_wfh_session.php', $assignedStopPattern, array_values($assignedStopCases)],
+    ],
     'public/assistant_action.php' => [
         '$act' => ['the script assistant\'s two requests, chosen by the form\'s action',
             'public/assistant_action.php', "~\\\$act\\s*=\\s*\\\$action\\s*===\\s*'generate'\\s*\\?\\s*'([a-z_]+)'\\s*:\\s*'([a-z_]+)'\\s*;~", ['ai_generate', 'ai_analyze']],
+    ],
+    'public/frontera.php' => [
+        '$audit' => ['the staff Stop receipt or cancellation',
+            'public/frontera.php', $staffStopPattern, ['frontera_request_cancelled', 'frontera_stop_confirmed', 'frontera_stop_unconfirmed']],
     ],
     'public/remote.php' => [
         '$credentialAction' => ['a remote access password saved for the first time, or replaced',
@@ -406,6 +455,9 @@ sort($unlabelled);
 t('H1: the writer calls were found (' . $calls . ' calls, ' . count($literal) . ' literal actions, '
     . count($built) . ' families)', $calls >= 220 && count($literal) >= 190 && count($built) >= 7);
 t('H1: mp_audit_write() calls are read too', isset($literal['westy_workflow_start'], $literal['patch_rollout_health_gate'], $literal['repair_refused']));
+t('H1: Frontera helper calls include both viewer and device verification actions',
+    isset($literal['frontera_viewer_issued'], $literal['frontera_wfh_viewer_issued'],
+        $literal['frontera_device_verified'], $literal['frontera_wfh_device_verified']));
 t('H1: each helper\'s callers are read, with what it puts in front of the action',
     isset($literal['customer_portal_enrollment_created'], $literal['customer_portal_operation_requested'], $literal['customer_portal_operation_needs_help'],
         $literal['customer_portal_operation_service_verified'], $literal['community_script_publish'], $literal['security_action_request'], $literal['login'])
@@ -433,6 +485,9 @@ foreach ($computed as $file => $expressions) {
     foreach (array_keys($expressions) as $expression) { if (!isset($other[$file][$expression])) $stale[] = "$file $expression"; }
 }
 t('H5: nothing listed as computed has stopped being computed (' . implode(', ', $stale) . ')', $stale === []);
+t('H5: each computed Frontera action is used only at its reviewed Stop writer call',
+    count($other['public/frontera.php']['$audit'] ?? []) === 1
+    && count($other['lib/frontera_wfh_session.php'][$assignedStopExpression] ?? []) === 1);
 foreach ($computed as $file => $expressions) {
     foreach ($expressions as $expression => [$why, $from, $pattern, $codes]) {
         preg_match_all($pattern, (string)file_get_contents($portalDir . '/' . $from), $m);
