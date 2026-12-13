@@ -460,6 +460,11 @@ function tool_invoke(string $actionId, int $agentId, array $rawParams, array $us
         catch (Throwable $markError) {
             error_log('tool invocation dispatch-failure mark failed: invocation=' . $invId);
         }
+        $text = repair_execution_refusal_text($e, 'this action', $role === 'admin');
+        if ($text !== null) {
+            tool_audit_denied($uid, $actionId, $agentId, 'execution_refused');
+            return ['ok' => false, 'error' => $text, 'code' => 409];
+        }
         tool_audit_denied($uid, $actionId, $agentId, 'dispatch_failed');
         return ['ok' => false, 'error' => 'The action was approved but could not be dispatched — no command reached the device. The failure has been logged for review.', 'code' => 500];
     }
