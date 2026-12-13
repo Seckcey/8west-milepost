@@ -28,7 +28,7 @@ function Policy {
 function Context {
     return @{CandidateSha='6ff48db4f5baf8e2a2baadb01e78bc820c490f52';ExpectedMainSha=('1'*40);
         RunSha=('1'*40);CurrentMainSha=('1'*40);EventName='workflow_dispatch';Ref='refs/heads/main';
-        Repository='Seckcey/8westit_webapp';Confirmation='SIGN PRIVATE 8WV-FRANKIE ONLY';Now=[DateTimeOffset]'2026-10-04T01:00:00Z'}
+        Repository='Seckcey/8west-milepost';Confirmation='SIGN PRIVATE 8WV-FRANKIE ONLY';Now=[DateTimeOffset]'2026-10-04T01:00:00Z'}
 }
 Check 'synthetic exact reviewed policy passes' { $c=Context; Assert-PrivateAcceptancePolicy (Policy) @c }
 Check 'committed policy has a supported authorization lifecycle state' {

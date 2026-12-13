@@ -18,7 +18,7 @@ require_once __DIR__ . '/endpoint_view.php';   // mp_endpoint_icon()
  *              local_ip, last_seen_at; optional frontera with state and target for the staff connection menu
  *  - platform, online, isAdmin, remoteDecision (mp_remote_access_decision()), liveUser, liveUptime (seconds),
  *    curVer (the agent's version)
- *  - agent.php: csrf, isoBadge, canWake, wolMac, wolSender, wolVerdict, toolsOn, rdRepairAgentOk, canTerminal
+ *  - agent.php: csrf, isoBadge, canWake, wolMac, wolSender, wolVerdict, toolsOn, rdRepairAgentOk, canTerminal, canFiles
  *  - native_device.php: system (the operating system as that page names it) and native, holding url (the
  *    page's own address), check (a callable that prints one read-only check as a menu entry:
  *    function (string $operation, string $label): void) and softwareCheck (the software check's label)
@@ -45,6 +45,7 @@ function mp_computer_head(array $c): void
     $toolsOn         = !empty($c['toolsOn']);
     $rdRepairAgentOk = !empty($c['rdRepairAgentOk']);
     $canTerminal     = !empty($c['canTerminal']) && (!$native || ($agentPlatform === 'linux' && $isAdmin && $online));
+    $canFiles        = !$native && $isAdmin && $isWindows && !empty($c['canFiles']);
     $neverSeen   = empty($agent['last_seen_at']);
     $canConnect  = !empty($remoteDecision['launch_allowed']);
     $frontera = !$native && $isWindows && is_array($agent['frontera'] ?? null) ? $agent['frontera'] : null;
@@ -237,6 +238,7 @@ function mp_computer_head(array $c): void
       <div>
         <?php if ($isWindows && $neverSeen && $frontera === null): ?><a href="remote.php?id=<?= $id ?>">Remote access</a><?php endif; ?>
         <?php if ($canTerminal): ?><a href="terminal.php#computer-<?= $id ?>">Open terminal</a><?php endif; ?>
+        <?php if ($canFiles): ?><a href="file_transfer.php?id=<?= $id ?>">Files</a><?php endif; ?>
         <a href="agent.php?id=<?= $id ?>&amp;tab=<?= $recordTab ?>#rename" data-cp-go="<?= $recordTab ?>" data-cp-target="rename"><?= $isAdmin ? 'Rename or move' : 'Rename' ?></a>
         <?php if ($isAdmin): ?><a href="agent.php?id=<?= $id ?>&amp;tab=<?= $recordTab ?>#remove-computer" data-cp-go="<?= $recordTab ?>" data-cp-target="remove-computer">Remove this computer</a><?php endif; ?>
       </div>
@@ -248,6 +250,7 @@ function mp_computer_head(array $c): void
     <?php endif; ?>
     <?php if ($native || !$tabbed): ?>
       <?php if ($canTerminal): ?><a class="ep-button" href="terminal.php#computer-<?= $id ?>">Open terminal</a><?php endif; ?>
+      <?php if ($canFiles): ?><a class="ep-button" href="file_transfer.php?id=<?= $id ?>">Files</a><?php endif; ?>
     <?php endif; ?>
   </div>
   <?php if ($native && $agentPlatform === 'linux' && $isAdmin && !$neverSeen && !$canTerminal && !empty($c['terminalWhy'])): ?>

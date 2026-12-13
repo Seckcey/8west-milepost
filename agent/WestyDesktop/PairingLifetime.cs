@@ -14,7 +14,6 @@ namespace EightWest.Desktop
     public sealed class PairingLifetime
     {
         private readonly string pairing;
-        private readonly long ceiling;
         private long lastServerMilliseconds;
         public long ExpiresAt { get; private set; }
         public bool Active { get; private set; } = true;
@@ -22,7 +21,7 @@ namespace EightWest.Desktop
         {
             if (!DesktopContract.IsId(pairing) || expires <= now || expires > now + 3600)
                 throw new InvalidOperationException("pairing_invalid");
-            this.pairing = pairing; ExpiresAt = expires; ceiling = now + 28800;
+            this.pairing = pairing; ExpiresAt = expires;
         }
         public void Disconnect() { Active = false; }
         public void Accept(ConnectionLease lease, long now, long elapsedMilliseconds)
@@ -34,7 +33,7 @@ namespace EightWest.Desktop
                 || lease.server_unix_ms < lastServerMilliseconds)
                 throw new InvalidOperationException("connection_lease_invalid");
             var serverNow = checked((lease.server_unix_ms + elapsedMilliseconds + 999) / 1000);
-            if (ExpiresAt <= serverNow || lease.expires_at <= serverNow || lease.expires_at > ceiling
+            if (ExpiresAt <= serverNow || lease.expires_at <= serverNow
                 || lease.expires_at > lease.server_unix_ms / 1000 + 1800)
                 throw new InvalidOperationException("connection_lease_invalid");
             ExpiresAt = lease.expires_at; lastServerMilliseconds = lease.server_unix_ms;

@@ -103,6 +103,7 @@ function mp_screens(): array
         ['remote.php', '', 'agent.php'],
         ['frontera.php', '', 'agent.php'],
         ['terminal.php', '', 'agent.php'],
+        ['file_transfer.php', '', 'agent.php'],
         ['hardware_outcome.php', '', 'agent.php'],
         ['repair_reconciliation.php', '', 'agent.php'],
         // A new MSP's first run.
