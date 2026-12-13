@@ -119,6 +119,7 @@ if ($confirm === null || !mp_term_confirm_matches($agent, $confirm)) {
 }
 
 $isLinux = mp_agent_platform($agent) === 'linux';
+if ($isLinux && !mp_term_linux_enabled()) json_err('Linux terminals are turned off for this portal.', 409);
 $termKey    = mp_term_agent_key($agent);
 if ($isLinux) {
     if ($mode !== 'system') json_err('Choose the administrator shell on this Linux computer.', 400);

@@ -248,6 +248,23 @@ $kid = mp_term_key_id(mp_term_key_hex($seed, 42, $agent['auth_token_hash']));
 $linuxCaps = ['linux_realtime_ws', 'linux_terminal', 'linux_terminal_key', 'token_rotated_v2', MP_LINUX_TERM_KEY_RECEIPT . $kid];
 $linux = ['agent' => ['os_name' => 'linux', 'capabilities_json' => json_encode($linuxCaps)] + $agent,
     'caps' => $linuxCaps, 'cfg' => $v2['cfg']];
+$cfg = $linux['cfg'];
+foreach ([false, 0, '0', 'false', null, '', 'off', 'no', 'FALSE', 'TRUE', 2, []] as $off) {
+    $cfg['terminal']['linux_enabled'] = $off;
+    $r = $run(['cfg' => $cfg, 'post' => $open] + $linux);
+    term_check($r['status'] === 409 && $r['body'] === ['ok' => false, 'error' => 'Linux terminals are turned off for this portal.']
+        && $r['audits'] === [] && $r['rt_calls'] === [] && !isset($r['sign_attempts']),
+        'the Linux switch refuses before audit, signing or dispatch');
+}
+foreach ([true, 1, '1', 'true'] as $on) {
+    $cfg['terminal']['linux_enabled'] = $on;
+    $r = $run(['cfg' => $cfg, 'post' => $open] + $linux);
+    term_check(($r['sign_attempts'] ?? 0) === 1, 'explicit on values keep Linux signing enabled');
+}
+$cfg['terminal']['linux_enabled'] = false;
+$r = $run(['cfg' => $cfg, 'post' => $open, 'ack' => 'good'] + $v2);
+term_check($r['status'] === 200 && $r['rt_calls'][0]['grant_version'] === 'v2', 'the Linux switch leaves Windows opens available');
+
 $r = $run($linux + ['post' => ['mode' => 'user'] + $open]);
 term_check($r['status'] === 400 && str_contains($r['body']['error'], 'shell')
     && $r['audits'] === [] && $r['rt_calls'] === [] && !isset($r['sign_attempts']),
