@@ -39,6 +39,11 @@ namespace EightWest.Desktop
         private readonly System.Windows.Forms.Timer leaseTimer = new System.Windows.Forms.Timer { Interval = 500 };
         private readonly System.Windows.Forms.Timer launchTimer = new System.Windows.Forms.Timer { Interval = 200 };
         private readonly System.Windows.Forms.Timer connectionTimer = new System.Windows.Forms.Timer { Interval = 5000 };
+        private readonly Stopwatch clock = Stopwatch.StartNew();
+        private readonly ReconnectSchedule reconnect = new ReconnectSchedule();
+        private long connectedAt;
+        private Resume pendingResume;
+        private bool afterLapse, refreshRequested;
         private bool connectionPolling;
         private readonly System.Windows.Forms.Timer inventoryTimer = new System.Windows.Forms.Timer { Interval = 60000 };
         private bool inventoryReporting;
@@ -74,7 +79,7 @@ namespace EightWest.Desktop
                 Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".westy-terminal"), SendTerminal,
                 checkLaunch: path => store.HoldLaunch(ModulePins.Execution, path));
             bar = new ControlBar(() => Stop("native_stop"));
-            tray = new NotifyIcon { Icon = chat.Icon, Text = "Westy Companion", Visible = true };
+            tray = new NotifyIcon { Icon = chat.Icon, Text = CompanionLaunch.SignedOutTooltip, Visible = true };
             var menu = new ContextMenuStrip();
             menu.Items.Add("Open Westy", null, (s, e) => ShowChat());
             menu.Items.Add("Stop computer control", null, (s, e) => Stop("native_stop"));
@@ -126,8 +131,26 @@ namespace EightWest.Desktop
             // Every launch, including the hidden --background logon start, makes one ordinary
             // Connect through the agent broker, exactly as the button does. Only the person's
             // own signed-in portal session in this window binds it; without one the portal shows
-            // its sign-in here. A failure shows Reconnect. Nothing is retried.
+            // its sign-in here. Only the connection itself can be retried.
             _ = Connect();
+        }
+        // Even a best-effort pause or receipt can be the first reply to report
+        // revocation. End that pairing before the caller handles its own failure.
+        private async Task<NativeReply> SendForPairing(string operation, object data, CancellationToken cancellation)
+        {
+            var expected = transport.PairingId;
+            try
+            {
+                var reply = await transport.Send(operation, data, cancellation);
+                if (reply.state == "revoked") throw new InvalidOperationException("revoked");
+                return reply;
+            }
+            catch (InvalidOperationException error) when (!exiting && connected
+                && CompanionLaunch.RejectsCurrentPairing(error.Message, expected, transport.PairingId))
+            {
+                Disconnect(error.Message);
+                throw;
+            }
         }
         private async Task CheckLease()
         {
@@ -147,7 +170,7 @@ namespace EightWest.Desktop
                 timeout.CancelAfter(2000);
                 try
                 {
-                    var reply = await transport.Send("lease", new { }, timeout.Token);
+                    var reply = await SendForPairing("lease", new { }, timeout.Token);
                     if (exiting || !connected) return;
                     // A delayed lease response for the previous task cannot end
                     // a newer grant. A server-ended task is not session loss.
@@ -173,6 +196,7 @@ namespace EightWest.Desktop
                 }
                 catch (Exception error)
                 {
+                    if (exiting || !connected) return;
                     CompanionDiagnostics.Record("lease", "task_stopped", expected?.task_id, error);
                     var current = gate.Grant;
                     if (!exiting && expected != null && current?.task_id == expected.task_id && current?.epoch == expected.epoch)
@@ -182,25 +206,69 @@ namespace EightWest.Desktop
             }
         }
 
-        private void ShowChat() { chat.Present(); }
+        private bool NeedsSignInRefresh => CompanionLaunch.RefreshSignIn(pendingResume, connected, paired, clock.ElapsedMilliseconds - connectedAt);
+        private void ShowChat()
+        {
+            if (exiting) return;
+            chat.Present();
+            if (!connecting && NeedsSignInRefresh)
+            {
+                refreshRequested = true;
+                UpdateConnect();
+            }
+        }
         private void UpdateIdleStatus()
         {
+            if (connected)
+            {
+                tray.Text = paired ? "Westy Companion" : CompanionLaunch.SignedOutTooltip;
+                if (paired) connect.Visible = false;
+            }
             if (connected && !gate.Active && terminal.ActiveCount == 0 && shellCommand == null)
-                status.Text = CompanionLaunch.IdleStatus(paired, connectionInterrupted, checksPaused, commands);
+                status.Text = CompanionLaunch.IdleStatus(paired, connectionInterrupted, checksPaused, commands, afterLapse);
         }
-        private void UpdateConnect() { connect.Enabled = !connecting && !polling && !checkingLease && !shellPolling && terminalRequests == 0 && !exiting; }
-        private void Disconnect(string reason)
+        private bool CanConnect => !connecting && !polling && !checkingLease && !connectionPolling
+            && !shellPolling && !shellCheckingLease && terminalRequests == 0 && !exiting;
+        private void UpdateConnect()
         {
-            connected = false; paired = false; transport.Disconnect(); Stop("connection_lost");
+            connect.Enabled = CanConnect;
+            // A poll in progress when the window opened may have finished sign-in.
+            if (!refreshRequested || !CanConnect) return;
+            refreshRequested = false;
+            if (NeedsSignInRefresh) _ = Connect(automatic: true);
+        }
+        private void EndConnection(string label)
+        {
+            if (connected) CompanionDiagnostics.Record("connection", label, ageSeconds: (clock.ElapsedMilliseconds - connectedAt) / 1000);
+            else if (connecting) CompanionDiagnostics.Record("connect", label);
+            connected = false; paired = false; transport.Disconnect();
+        }
+        private void Disconnect(string reason, Exception connectError = null)
+        {
             disconnectReason = reason;
-            connect.Visible = true; connect.Text = "Reconnect Westy";
             // Sign out in this window revokes the pairing; its signed-out page stays readable. A
             // failed Connect (Reconnect pressed on that page) always reports its own reason.
-            if (!connecting && SignedOutPageShowing()) { web.Visible = true; status.Text = CompanionLaunch.SignedOutMessage; }
+            var signedOut = !connecting && SignedOutPageShowing();
+            refreshRequested = false;
+            pendingResume = signedOut ? Resume.None : CompanionLaunch.ResumeAfter(reason, paired, connecting, connectError);
+            if (!connecting) afterLapse = pendingResume == Resume.Reconnect;
+            var label = signedOut ? "revoked" : CompanionDiagnostics.DisconnectClass(reason);
+            if (pendingResume == Resume.SignIn) label = "sign_in_needed";
+            if (connecting && pendingResume == Resume.Reconnect)
+            {
+                reconnect.Failed(clock.ElapsedMilliseconds);
+                label = "reconnect_failed";
+                if (reconnect.Exhausted) { pendingResume = Resume.None; reason = "reconnect_failed"; }
+            }
+            if (connected || connecting) { EndConnection(label); Stop("connection_lost"); }
+            tray.Text = CompanionLaunch.SignedOutTooltip;
+            connect.Visible = true; connect.Text = CompanionLaunch.ConnectButton(pendingResume);
+            if (signedOut) { web.Visible = true; status.Text = CompanionLaunch.SignedOutMessage; }
             else
             {
                 if (web != null) web.Visible = false;
-                status.Text = CompanionLaunch.ConnectionMessage(reason);
+                status.Text = CompanionLaunch.ConnectionMessage(pendingResume == Resume.Reconnect ? reconnect.RetryStatus(clock.ElapsedMilliseconds)
+                    : pendingResume == Resume.SignIn ? "sign_in_needed" : reason);
             }
             UpdateConnect();
         }
@@ -214,7 +282,13 @@ namespace EightWest.Desktop
         {
             // Independent of command polling: a running terminal must not prevent
             // current authority/presence checks or connection metadata renewal.
-            if (!connected || connectionPolling || connecting || exiting) return;
+            if (connectionPolling || connecting || exiting) return;
+            if (!connected)
+            {
+                if (pendingResume == Resume.Reconnect && reconnect.Due(clock.ElapsedMilliseconds))
+                    await Connect(automatic: true);
+                return;
+            }
             // Off the default desktop (lock, UAC, screen saver) all computer work stops, as
             // before, but the ordinary signed-in connection and presence continue. Expiry,
             // revocation and integrity failures below still disconnect.
@@ -259,40 +333,74 @@ namespace EightWest.Desktop
                     }
                     else Disconnect(error.Message);
                 }
-                finally { connectionPolling = false; }
+                finally { connectionPolling = false; if (!exiting) UpdateConnect(); }
             }
         }
-        private async Task Connect()
+        private async Task Connect(bool automatic = false)
         {
             // Old poll/lease responses must settle before a fresh pairing can
             // replace the transport. Reconnect never retries an action or grant.
-            if (connecting || polling || checkingLease || shellPolling || terminalRequests != 0 || exiting) return;
-            connecting = true;
-            connect.Enabled = false; status.Text = "Connecting…";
+            if (!CanConnect) return;
+            if (automatic)
+            {
+                if (pendingResume != Resume.Reconnect && !NeedsSignInRefresh) return;
+                if (!reconnect.Due(clock.ElapsedMilliseconds))
+                {
+                    // A stale page can still be replaced with the person's own click.
+                    if (connected && !paired) { connect.Text = CompanionLaunch.ConnectButton(Resume.SignIn); connect.Visible = true; }
+                    return;
+                }
+                CompanionDiagnostics.Record("connect", "reconnecting");
+            }
+            else { reconnect.ResetFailures(); afterLapse = false; }
+            connecting = true; pendingResume = Resume.None; refreshRequested = false;
+            connect.Enabled = false; status.Text = automatic ? CompanionLaunch.ConnectionMessage("reconnecting") : "Connecting…";
             try
             {
+                if (connected) EndConnection("ended");
                 Stop("connection_lost");
+                if (web != null)
+                {
+                    var previous = web; web = null;
+                    chat.Content.Controls.Remove(previous); previous.Dispose();
+                }
                 await cuaCleanup;
+                if (exiting) return;
                 await transport.Connect(shutdown.Token);
+                if (exiting) return;
                 // Offer the newer engine first. A server that does not know it refuses the request
                 // as invalid and is then told the first version, exactly as before.
-                try { await transport.Send("cua_ready", new { version = CuaCommand.VersionV2 }, shutdown.Token); serverWaits = true; }
+                NativeReply ready;
+                try { ready = await transport.Send("cua_ready", new { version = CuaCommand.VersionV2 }, shutdown.Token); serverWaits = true; }
                 catch (InvalidOperationException refused) when (refused.Message == "invalid_request")
-                { serverWaits = false; await transport.Send("cua_ready", new { version = CuaCommand.Version }, shutdown.Token); }
-                chatFailed = false;
+                {
+                    if (exiting) return;
+                    serverWaits = false; ready = await transport.Send("cua_ready", new { version = CuaCommand.Version }, shutdown.Token);
+                }
+                if (exiting) return;
+                if (ready.state == "revoked" || ready.state == "expired") throw new InvalidOperationException(ready.state);
+                chatFailed = false; chatNavigationFailed = false; disconnectReason = null;
                 try { await OpenChat(); if (chatFailed) throw new InvalidOperationException("chat_unavailable"); }
                 catch { throw new InvalidOperationException("webview_unavailable"); }
                 if (exiting) return;
+                if (disconnectReason == "revoked") throw new InvalidOperationException("revoked");
+                connectedAt = clock.ElapsedMilliseconds;
                 connected = true; paired = false; connectionInterrupted = false; commands = "checking"; refusedChecks = 0;
-                checksPaused=false;connect.Visible = false; UpdateIdleStatus();
+                if (automatic)
+                {
+                    reconnect.Connected(connectedAt);
+                    CompanionDiagnostics.Record("connect", "reconnected");
+                    if (checksPaused) _ = PauseChecks();
+                }
+                else checksPaused = false;
+                connect.Visible = false; UpdateIdleStatus();
             }
-            catch (Exception error) { if (!exiting) Disconnect(error.Message); }
+            catch (Exception error) { if (!exiting) Disconnect(error.Message, error); }
             finally { connecting = false; if (!exiting) UpdateConnect(); }
         }
 
         private async Task OpenChat()
         {
-            if (web != null) { chat.Content.Controls.Remove(web); web.Dispose(); }
             var portal = new Uri(transport.PortalUrl);
             chatPortal = portal.AbsoluteUri;
             var origin = DesktopContract.Origin(portal.AbsoluteUri);
@@ -308,6 +416,7 @@ namespace EightWest.Desktop
             chat.Content.Controls.Add(web); web.BringToFront();
             chat.UseChatSize();
             var environment = await CoreWebView2Environment.CreateAsync(null, profile);
+            if (exiting) return;
             await web.EnsureCoreWebView2Async(environment);
             if (exiting) return;
             var currentWeb = web;
@@ -329,14 +438,19 @@ namespace EightWest.Desktop
             };
             web.CoreWebView2.NavigationStarting += (s, e) =>
             {
-                if (DesktopContract.Origin(e.Uri) != origin) e.Cancel = true;
+                if (DesktopContract.Origin(e.Uri) != origin) { e.Cancel = true; return; }
+                if (exiting || !ReferenceEquals(web, currentWeb) || !CompanionLaunch.ShowsSignedOutPage(e.Uri, chatPortal)) return;
+                // Sign out wins even if the local expiry arrived first or the page loads slowly.
+                pendingResume = Resume.None; refreshRequested = false;
+                if (connected) Disconnect("revoked");
+                else if (connecting) disconnectReason = "revoked";
             };
             web.CoreWebView2.FrameNavigationStarting += (s, e) => e.Cancel = true;
             web.CoreWebView2.ProcessFailed += (s, e) =>
             {
                 if (exiting || !ReferenceEquals(web, currentWeb)) return;
                 var failure = CompanionLaunch.ChatProcessFailure(e.ProcessFailedKind.ToString());
-                if (failure == "close") { chatFailed = true; Disconnect("webview_unavailable"); }
+                if (failure == "close") { chatFailed = true; if (!connecting) Disconnect("webview_unavailable"); }
                 // As after a failed navigation, the next connection check reopens only
                 // the fixed workspace. The pairing and any computer work continue.
                 else if (failure == "reopen" && !connected) web.Visible = false; // nothing reopens it until Reconnect
@@ -351,7 +465,11 @@ namespace EightWest.Desktop
                     // The revoked pairing can disconnect before Sign out's page has loaded. Once it
                     // has, show it again with Reconnect, rather than leaving an empty window.
                     else if (!connected && !connecting && SignedOutPageShowing())
-                    { web.Visible = true; status.Text = CompanionLaunch.SignedOutMessage; }
+                    {
+                        pendingResume = Resume.None; refreshRequested = false;
+                        connect.Text = CompanionLaunch.ConnectButton(pendingResume);
+                        web.Visible = true; status.Text = CompanionLaunch.SignedOutMessage;
+                    }
                 }
             };
             web.CoreWebView2.Navigate(portal.AbsoluteUri);
@@ -456,7 +574,7 @@ namespace EightWest.Desktop
                     // No replay after Stop, loss of authority or an uncertain RPC.
                     if (!gate.Matches(expected)) return;
                     deliveringResult = true;
-                    await transport.Send("cua_result", result.Wire(), shutdown.Token);
+                    await SendForPairing("cua_result", result.Wire(), shutdown.Token);
                     if (result.state == "unknown") Stop("result_unknown");
                     // The next action can be queued any moment now: wait for it on the server.
                     held = wait; shortAgains = 0;
@@ -475,7 +593,7 @@ namespace EightWest.Desktop
             {
                 // An asynchronous result/read can return after Stop or
                 // server completion. It cannot replace the grant or log us out.
-                if (!exiting && deliveringResult)
+                if (!exiting && connected && deliveringResult)
                     status.Text = "Computer control stopped. An action receipt could not be delivered; it has not been retried.";
             }
             catch (Exception error) when (!shutdown.IsCancellationRequested && CompanionLaunch.TaskEndReason(error) != null)
@@ -508,8 +626,7 @@ namespace EightWest.Desktop
             }
             catch (Exception error)
             {
-                CompanionDiagnostics.Record("poll", "disconnected", expected?.task_id, error);
-                if (!exiting) Disconnect(error.Message);
+                if (!exiting && connected) Disconnect(error.Message);
             }
             finally
             {
@@ -583,11 +700,11 @@ namespace EightWest.Desktop
             if (grant.contract != DesktopContract.ControlVersion || checksPaused || !DesktopEnvironment.IsDefaultDesktop())
             {
                 declinedTask = grant.task_id;
-                await transport.Send("decline", new { task_id = grant.task_id, epoch = grant.epoch }, shutdown.Token);
+                await SendForPairing("decline", new { task_id = grant.task_id, epoch = grant.epoch }, shutdown.Token);
                 return;
             }
             await cuaCleanup;
-            var activated = await transport.Send("activate", new { task_id = grant.task_id, epoch = grant.epoch }, shutdown.Token);
+            var activated = await SendForPairing("activate", new { task_id = grant.task_id, epoch = grant.epoch }, shutdown.Token);
             if (activated.state != "active" || exiting || !connected || checksPaused) return;
             desktopCancellation = new CancellationTokenSource();
             gate.StartAuthorizedTask(grant, DesktopContract.Now);
@@ -608,7 +725,7 @@ namespace EightWest.Desktop
                 CompanionDiagnostics.Record("cua", "cleanup_unconfirmed", task);
                 if (!exiting && !bar.IsDisposed && bar.IsHandleCreated)
                     try { bar.BeginInvoke(new Action(() => {
-                        if (!exiting && !gate.Active)
+                        if (!exiting && connected && !gate.Active)
                             status.Text = "Computer control stopped. Driver cleanup could not be confirmed; interrupted actions have not been repeated.";
                     })); } catch (InvalidOperationException) { }
             }
@@ -637,19 +754,19 @@ namespace EightWest.Desktop
             }
         }
         private async Task PauseChecks()
-        { try { await transport.Send("shell_pause",new { },shutdown.Token); } catch { } }
+        { try { await SendForPairing("shell_pause",new { },shutdown.Token); } catch { } }
         private async Task StopShell(ShellCommand command)
-        { try { await transport.Send("shell_stop", new { action_id=command.action_id, fingerprint=command.fingerprint }, shutdown.Token); } catch { } }
+        { try { await SendForPairing("shell_stop", new { action_id=command.action_id, fingerprint=command.fingerprint }, shutdown.Token); } catch { } }
         private async Task RefuseShell(NativeShellRefusalException refusal)
         {
             var confirmed=false;
             try
             {
-                var reply=await transport.Send("shell_refuse",new { action_id=refusal.ActionId,fingerprint=refusal.Fingerprint,reason=refusal.Reason },shutdown.Token);
+                var reply=await SendForPairing("shell_refuse",new { action_id=refusal.ActionId,fingerprint=refusal.Fingerprint,reason=refusal.Reason },shutdown.Token);
                 confirmed=reply.state=="refused"||reply.state=="cancelled";
             }
             catch { /* Receipt loss never repeats the command or the refusal request. */ }
-            if(!exiting)status.Text=confirmed?"The computer check was not executed because its request could not be validated. Westy has the saved refusal."
+            if(!exiting && connected)status.Text=confirmed?"The computer check was not executed because its request could not be validated. Westy has the saved refusal."
                 :"The computer check could not be validated. Check its saved status; it has not been retried.";
         }
         private async Task CheckShellLease()
@@ -662,11 +779,11 @@ namespace EightWest.Desktop
                 deadline.CancelAfter(2000);
                 try
                 {
-                    var lease=await transport.Send("shell_lease",new { action_id=current.action_id,fingerprint=current.fingerprint },deadline.Token);
+                    var lease=await SendForPairing("shell_lease",new { action_id=current.action_id,fingerprint=current.fingerprint },deadline.Token);
                     if(ReferenceEquals(current,shellCommand) && lease.state!="claimed" && lease.state!="running")shellCancellation?.Cancel();
                 }
                 catch { if(ReferenceEquals(current,shellCommand))shellCancellation?.Cancel(); }
-                finally { shellCheckingLease=false; }
+                finally { shellCheckingLease=false; if (!exiting) UpdateConnect(); }
             }
         }
         private async Task<TerminalReply> SendTerminal(string operation, object data, CancellationToken cancellation)
@@ -732,7 +849,7 @@ namespace EightWest.Desktop
             ShellCommand candidate=null;var journalAttempted=false;
             try
             {
-                var reply=await transport.Send("shell_poll",new { policy_version=ShellPolicy.Version,clock_version=1 },shutdown.Token);
+                var reply=await SendForPairing("shell_poll",new { policy_version=ShellPolicy.Version,clock_version=1 },shutdown.Token);
                 if(reply.shell==null || exiting || !connected)return;
                 var command=reply.shell;candidate=command;
                 if(command.Deadline==null)throw new InvalidOperationException("native_clock_invalid");
@@ -761,11 +878,11 @@ namespace EightWest.Desktop
                     journalAttempted=true;
                     if(!shellJournal.Claim(command))throw new InvalidOperationException("shell_already_claimed");
                     // Never repeat this start after a lost response. The durable local claim already exists.
-                    var start=await transport.Send("shell_start",new { action_id=command.action_id,fingerprint=command.fingerprint,approved },cancellation.Token);
+                    var start=await SendForPairing("shell_start",new { action_id=command.action_id,fingerprint=command.fingerprint,approved },cancellation.Token);
                     if(start.state!="running")throw new InvalidOperationException("shell_start_refused");
                     var result=await new ShellExecutor(shellPolicy).Execute(command,cancellation.Token);
                     // Only the result is sent here. No retry can execute the script again.
-                    await transport.Send("shell_finish",new { action_id=command.action_id,fingerprint=command.fingerprint,result },shutdown.Token);
+                    await SendForPairing("shell_finish",new { action_id=command.action_id,fingerprint=command.fingerprint,result },shutdown.Token);
                     status.Text=result.state=="completed"?"Computer check returned. Westy is reviewing the result.":"The command stopped; its outcome needs review.";
                     } finally { shellCancellation=null; }
                 }
@@ -780,7 +897,7 @@ namespace EightWest.Desktop
                 else
                 {
                     if(shellCommand!=null)await StopShell(shellCommand);
-                    if(!exiting)status.Text="Computer work could not be confirmed. Check its saved status; it has not been retried.";
+                    if(!exiting && connected)status.Text="Computer work could not be confirmed. Check its saved status; it has not been retried.";
                 }
             }
             finally
@@ -792,7 +909,7 @@ namespace EightWest.Desktop
         }
         private async Task ReportStop(DesktopGrant previous, string reason)
         {
-            try { await transport.Send("stop", new { task_id = previous.task_id, epoch = previous.epoch, reason }, shutdown.Token); }
+            try { await SendForPairing("stop", new { task_id = previous.task_id, epoch = previous.epoch, reason }, shutdown.Token); }
             catch { /* Local Stop already took effect. The server lease expires independently. */ }
         }
         private void SessionSwitch(object sender, SessionSwitchEventArgs e)
@@ -809,7 +926,8 @@ namespace EightWest.Desktop
         {
             if (exiting) return;
             inventoryTimer.Stop(); inventoryTimer.Dispose();
-            exiting = true; Stop("companion_closed"); shutdown.Cancel();
+            exiting = true; pendingResume = Resume.None; refreshRequested = false;
+            Stop("companion_closed"); shutdown.Cancel(); EndConnection("ended");
             cuaCleanup.GetAwaiter().GetResult(); // bounded end_session/EOF before the UI thread exits
             terminal.Dispose(); timer.Stop(); timer.Dispose();
             leaseTimer.Stop(); leaseTimer.Dispose();
