@@ -120,6 +120,9 @@ function mp_security_gateway_transport(
     [$tenant, $resource] = [$m[1], $m[2]];
     $now = time();
     $iso = static fn (int $ago): string => gmdate('Y-m-d\TH:i:s\Z', $now - $ago);
+    if ($method === 'GET' && ($resource === 'customer-companies' || str_starts_with($resource, 'customers/'))) {
+        return mp_gallery_bitdefender_company($tenant, $resource, $iso);
+    }
     $endpoints = mp_gallery_bitdefender_endpoints($tenant, $iso);
     $body = match (true) {
         $resource === 'summary' => [
@@ -157,17 +160,64 @@ function mp_security_gateway_transport(
     return ['status' => 200, 'body' => json_encode($body, JSON_UNESCAPED_SLASHES), 'error' => ''];
 }
 
-/** Bitdefender's view of the gallery's Windows computers, linked by Milepost agent id. */
-function mp_gallery_bitdefender_endpoints(string $tenant, callable $iso): array
+/** One deliberately disconnected company, plus an optional single-client transport failure. */
+function mp_gallery_bitdefender_company(string $tenant, string $resource, callable $iso): array
 {
-    $rows = db()->query("SELECT a.id, a.hostname, a.os_name, a.last_seen_at FROM agents a
-        WHERE a.tenant_id = 1 AND a.is_archived = 0 AND a.os_name LIKE 'Microsoft Windows%' AND a.last_seen_at IS NOT NULL
-        ORDER BY a.id")->fetchAll(PDO::FETCH_ASSOC);
-    $avOff = array_flip(db()->query("SELECT agent_id FROM agent_metric_samples WHERE metric_key = 'av_rtp_enabled' AND value = 0")->fetchAll(PDO::FETCH_COLUMN));
+    $reply = static fn(array $body, int $status = 200): array => ['status' => $status, 'body' => json_encode($body), 'error' => ''];
+    $st = tenant_prepare(db(), 'SELECT id, suite_customer_id FROM clients WHERE tenant_id = :tenant ORDER BY id');
+    $st->execute(['tenant' => tenant_require()]);
+    $companies = $bindings = [];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $client) {
+        $id = (int)$client['id'];
+        if ($id === 40) continue;
+        $uuid = $client['suite_customer_id'];
+        $ref = 'cmp_' . substr(hash('sha256', 'gallery-company-' . $id), 0, 32);
+        $companies[] = ['company_ref' => $ref, 'display_name' => 'Sample company ' . $id, 'available' => true, 'verified_at' => $iso(60)];
+        $binding = ['customer_id' => $uuid, 'company_ref' => $ref, 'mapping_revision' => 1];
+        $bindings[] = $binding + ['created_at' => $iso(86400)];
+        if (!in_array($resource, ["customers/$uuid/endpoints", "customers/$uuid/packages"], true)) continue;
+        $modules = array_fill_keys(array_keys(mp_bd_workspace_module_labels()), 'enabled');
+        if (str_ends_with($resource, '/packages')) {
+            $items = [['package_ref' => 'pkg_' . str_repeat('1', 32), 'name' => 'Sample Windows protection',
+                'platform' => 'windows', 'modules' => $modules, 'removes_competitors' => 'no', 'warnings' => [],
+                'observed_at' => $iso(60), 'facts_hash' => str_repeat('a', 64)]];
+        } else {
+            if (($_COOKIE['mp_gallery_bd_fail'] ?? '') === (string)$id) return $reply([], 503);
+            $items = [];
+            foreach (mp_gallery_bitdefender_endpoints($tenant, $iso, $id) as $row) {
+                if (in_array($row['milepost_agent_id'], [1002, 1004, 1005], true)) continue;
+                $offline = $row['protection_state'] === 'stale';
+                if ($offline) $row['protection_state'] = 'attention_required';
+                $items[] = $row + ['detail_state' => 'complete', 'online_state' => 'unknown',
+                    'policy' => ['state' => 'applied'], 'modules' => $modules, 'license_state' => 'active',
+                    'security_agent' => ['signatures_outdated' => $offline ? 'yes' : 'no',
+                        'last_update_at' => $offline ? $row['last_seen_at'] : $iso(3600)],
+                    'malware' => ['detected_last_24h' => 'no', 'infected' => 'no']];
+            }
+        }
+        return $reply(['binding' => $binding + ['tenant' => $tenant], 'source_mode' => 'live', 'observed_at' => $iso(60), 'items' => $items]);
+    }
+    if ($resource !== 'customer-companies') return $reply([], 409);
+    return $reply(['source_mode' => 'live', 'connection' => ['display_name' => 'Sample account', 'verified_at' => $iso(60)],
+        'companies' => $companies, 'bindings' => $bindings]);
+}
+
+/** Bitdefender's view of the gallery's Windows computers, linked by Milepost agent id. */
+function mp_gallery_bitdefender_endpoints(string $tenant, callable $iso, ?int $clientId = null): array
+{
+    $st = db()->prepare("SELECT a.id, a.hostname, a.os_name, a.last_seen_at,
+        EXISTS (SELECT 1 FROM agent_metric_samples m WHERE m.agent_id = a.id AND m.metric_key = 'av_rtp_enabled' AND m.value = 0) AS av_off
+        FROM agents a WHERE a.tenant_id = :tenant AND a.is_archived = 0 AND a.os_name LIKE 'Microsoft Windows%'
+        AND a.last_seen_at IS NOT NULL AND a.client_id <> 40"
+        . ($clientId !== null ? ' AND a.client_id = :client' : '') . ' ORDER BY a.id');
+    $params = ['tenant' => tenant_require()];
+    if ($clientId !== null) $params['client'] = $clientId;
+    $st->execute($params);
+    $rows = $st->fetchAll(PDO::FETCH_ASSOC);
     $out = [];
     foreach ($rows as $i => $r) {
         $seenAgo = max(60, time() - (int)strtotime((string)$r['last_seen_at'] . ' UTC'));
-        $state = isset($avOff[$r['id']]) ? 'attention_required' : ($seenAgo > 3 * 86400 ? 'stale' : 'agent_current');
+        $state = $r['av_off'] ? 'attention_required' : ($seenAgo > 86400 ? 'stale' : 'agent_current');
         $out[] = [
             'tenant_id' => $tenant, 'provider' => 'bitdefender', 'endpoint_ref' => 'ep_' . substr(hash('sha256', 'gallery-ep-' . $r['id']), 0, 32),
             'milepost_agent_id' => (int)$r['id'], 'milepost_linked' => true, 'name' => (string)$r['hostname'],

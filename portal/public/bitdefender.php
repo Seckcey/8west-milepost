@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/bitdefender_workspace_store.php';
+require_once __DIR__ . '/../lib/bitdefender_protection_store.php';
 require_once __DIR__ . '/../lib/bitdefender_workspace_view.php';
 require_once __DIR__ . '/../lib/bitdefender_customers.php';
 require_once __DIR__ . '/../lib/bitdefender_provisioning.php';
@@ -192,9 +193,11 @@ $summaryResult = $connected ? mp_security_gateway_read_summary($slug, $rawConfig
 $summary = $summaryResult['ok'] ? $summaryResult['data'] : null;
 $endpointResult = $summary !== null ? mp_security_gateway_read_endpoints($slug, $rawConfig) : ['ok' => false];
 $endpoints = $endpointResult['ok'] ? $endpointResult['data'] : null;
-$customerInventory = $client !== null && $customerVisible && bd_customer_storage_ready(db());
+$accountEndpoints = mp_bd_workspace_report_fresh($summary) ? $endpoints : null;
+$customerInventory = $client !== null && $customerVisible;
+$clientRead = null;
 if ($customerInventory) {
-    $endpointResult = bd_customer_read($slug, (string)$client['suite_customer_id'], 'endpoints', $rawConfig);
+    $clientRead = $endpointResult = bd_customer_read($slug, (string)$client['suite_customer_id'], 'endpoints', $rawConfig);
     $endpoints = $endpointResult['ok'] ? $endpointResult['data'] : null;
 }
 $ledgerAvailable = true;
@@ -206,19 +209,19 @@ try {
 } catch (Throwable $e) {
     $ledgerAvailable = false;
 }
-$reportedEndpoints = $endpoints;
-if ($endpoints !== null) $endpoints = mp_bd_workspace_links($endpoints, $links, $agents, $tenantId);
-// Provider computers of this workspace with no link, whichever client is in view. Their names are a reason
-// to check before installing; the list of computers reads them and never prints them. With one client
-// selected $agents holds that client's computers only, so the projection above reads a computer linked
-// to another client as unlinked. This one is made against every computer of the workspace (the same
-// tenant-bound read, without the client), so only what is truly unlinked is left.
-$unlinkedEndpoints = [];
-if ($reportedEndpoints !== null) {
-    $everyAgent = $clientId > 0 && !$customerInventory ? array_slice(mp_bd_workspace_agents(db(), 0), 0, 1000) : $agents;
-    foreach (mp_bd_workspace_links($reportedEndpoints, $links, $everyAgent, $tenantId) as $candidate) {
-        if (!$candidate['milepost_linked']) $unlinkedEndpoints[] = $candidate;
-    }
+$protection = [];
+if ($query['tab'] === 'computers' && $client !== null) {
+    // Reuse the existing company inventory. No account row can fill in for a failed company read.
+    $report = mp_bd_protection_from_read($client, $clientRead ?? []);
+    if (($summary['last_source_mode'] ?? '') === 'mock') $report['state'] = 'mock';
+    $local = mp_bd_protection_local(db(), $clientId);
+    $protection = mp_bd_protection_client($local, $report, $accountEndpoints, $tenantId)['computers'];
+    $endpoints = $report['state'] === 'ok' ? $report['endpoints'] : null;
+}
+if ($endpoints !== null) {
+    $refs = array_column($endpoints, null, 'endpoint_ref');
+    $links = array_filter($links, static fn(array $link): bool => isset($refs[$link['endpoint_ref']]));
+    $endpoints = mp_bd_workspace_links($endpoints, $links, $agents, $tenantId);
 }
 $visibleAgents = array_values(array_filter($agents, static fn(array $agent): bool =>
     $clientId === 0 || (int)$agent['client_id'] === $clientId));
@@ -258,7 +261,8 @@ if ($query['tab'] === 'deployments') {
 }
 $installationContext = null; $installationReview = null; $installationFlash = null; $installationReplacement = null;
 if ($installationAgent !== null) {
-    $installationContext = bd_deploy_page_context(db(), $installationAgent, $user, $rawConfig);
+    $installationContext = bd_deploy_page_context(db(), $installationAgent, $user, $rawConfig,
+        clientRead: $clientRead, protection: $protection[(int)$installationAgent['id']] ?? null);
     if (($installationContext['may_request'] ?? false) && ($installationContext['customer'] ?? null) !== null) {
         $installationReview = bd_customer_review($_SESSION, $installationContext['customer']['owner'],
             $installationContext['customer']['binding'], $installationContext['packages']);
@@ -277,11 +281,11 @@ $model = compact('user', 'clientLead', 'query', 'clientId', 'client', 'clients',
     'ledgerAvailable', 'agentLimitReached', 'customerVisible', 'customerCanMap', 'customerCatalogue',
     'customerError', 'customerNotice', 'customerInventory', 'installationAgent', 'installationContext', 'installationReview', 'installationFlash',
     'installationReplacement', 'canProvision','provisionNotice','provisionOperations','autoRequests','autoOfferCompanySetup',
-    'autoVisible', 'edrChoice', 'clientSubscription', 'waitingRequests', 'unlinkedEndpoints');
+    'autoVisible', 'edrChoice', 'clientSubscription', 'waitingRequests', 'protection');
 // While an install review is open, its one-time review_token is in the page's forms
 // (lib/bitdefender_customer_install_view.php prints them exactly when it is set), so the page draws the
 // secret-page shell: a self-only policy (no Westy script beside the token), no search, nothing cached.
-// bitdefender.js connects nowhere and every form posts back here. Without a review, the normal shell.
+// The selected client is rendered inline. Every form posts back here. Without a review, the normal shell.
 $secretPage = !empty($installationReview);
 layout_header('Protection', $user, false, $secretPage);
 mp_bd_workspace_render($model);

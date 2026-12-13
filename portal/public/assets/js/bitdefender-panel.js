@@ -5,6 +5,7 @@
     const card = document.querySelector('[data-bd-panel-src]');
     if (!card) return;
     const status = card.querySelector('[aria-live]');
+    const checking = status.textContent;
     const retry = document.createElement('button');
     retry.type = 'button';
     retry.className = 'btn';
@@ -15,7 +16,7 @@
       if (card.getAttribute('aria-busy') === 'true') return;
       card.setAttribute('aria-busy', 'true');
       retry.setAttribute('aria-disabled', 'true');
-      status.textContent = 'Checking Bitdefender…';
+      status.textContent = checking;
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 60000);
       try {
@@ -27,10 +28,18 @@
             || response.headers.get('X-Milepost-Fragment') !== 'bitdefender-panel') {
           throw new Error('Unexpected Bitdefender response');
         }
+        if (response.status === 503) throw new Error('Report unavailable');
         const parsed = new DOMParser().parseFromString(await response.text(), 'text/html');
         const panel = parsed.body.firstElementChild;
         if (!panel || !panel.matches('section#bitdefender-deploy') || panel.nextElementSibling) {
           throw new Error('Missing Bitdefender panel');
+        }
+        const unavailable = panel.querySelector('[data-bd-unavailable] [data-bd-why]');
+        if (unavailable) {
+          status.textContent = 'Cannot tell · ' + unavailable.textContent;
+          retry.removeAttribute('aria-disabled');
+          if (!retry.isConnected) status.after(retry);
+          return;
         }
 
         // The workspace adds this return tab to forms that were present at page load.
@@ -59,7 +68,7 @@
           panel.scrollIntoView({ block: 'start' });
         }
       } catch {
-        status.textContent = 'Bitdefender status could not be loaded. The rest of this page is unaffected.';
+        status.textContent = 'Cannot tell · ' + card.dataset.bdFailure.replace('{time}', new Date().toISOString().slice(11, 16));
         retry.removeAttribute('aria-disabled');
         if (!retry.isConnected) status.after(retry);
       } finally {

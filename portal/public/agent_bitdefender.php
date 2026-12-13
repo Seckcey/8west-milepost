@@ -35,7 +35,7 @@ if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
 header('Content-Type: text/html; charset=utf-8');
 header('X-Milepost-Fragment: bitdefender-panel');
 try {
-    // Reuse the authenticated scope so tenant_require() cannot reopen the session during reconciliation.
+    // Keep all local evidence and the read-only report in the authenticated scope after unlocking.
     $context = tenant_scope($tenantId, static fn(): ?array => bd_deploy_page_context(db(), $agent, $user));
     echo bd_deploy_render_panel($context, $csrf, $agent);
 } catch (Throwable $e) {

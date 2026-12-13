@@ -3,6 +3,44 @@ import assert from 'node:assert/strict';
 
 export async function galleryRouteContracts(page, { screen, state, role, response }) {
   const status = response?.status();
+  if (screen === 'bitdefender.php') {
+    assert.equal(status, 200);
+    const rows = page.locator('[data-bd-computer-row]');
+    if (state === 'connected-mid-load') {
+      assert.ok(await rows.locator('[data-bd-verdict] .tag-st-resolved').count());
+      assert.ok(await page.locator('[data-bd-state="pending"]').count());
+      assert.equal(await page.locator('[data-bd-progress]').textContent(), 'Checked 1 of 4 clients');
+    } else if (state === 'connected-all-computers') {
+      assert.equal(await page.locator('[data-bd-state="pending"], [data-bd-retries] button').count(), 0);
+      const warnings = await rows.locator('[data-bd-verdict] strong.tag-st-open').count();
+      assert.ok(warnings > 0);
+      assert.equal(await page.locator('[data-bd-no-av]').textContent(), warnings + ' with no antivirus seen');
+      assert.equal(await rows.first().locator('strong').textContent(), 'No antivirus seen');
+      const get = id => page.request.get(new URL('bitdefender_status.php?client_id=' + id, page.url()).href, { maxRedirects: 0 });
+      const owned = await get(10);
+      assert.equal(owned.status(), 200);
+      assert.match(owned.headers()['cache-control'], /no-store/);
+      const data = await owned.json();
+      assert.equal(data.client_id, 10);
+      assert.equal(data.report.state, 'ok');
+      assert.equal(data.computers.length, await page.locator('[data-bd-client="10"]').count());
+      assert.doesNotMatch(JSON.stringify(data), /endpoint_ref|company_ref|customer_id|mapping_revision|provider/);
+      for (const item of data.computers) {
+        const row = page.locator('[data-bd-client="10"][data-bd-agent="' + item.agent_id + '"]');
+        assert.equal(await row.getAttribute('data-bd-state'), item.key);
+        assert.equal(await row.getAttribute('data-bd-av'), item.av_status || '');
+      }
+      for (const id of [50, 99999]) assert.equal((await get(id)).status(), 404, 'foreign and absent clients are indistinguishable');
+    } else if (state === 'connected-one-failed') {
+      assert.equal(await page.locator('[data-bd-retries] button').count(), 1);
+      assert.equal(await page.locator('[data-bd-client="20"]:not([data-bd-state="unknown"])').count(), 0);
+      assert.ok(await page.locator('[data-bd-client="10"][data-bd-state="protected"]').count());
+    } else if (state === 'connected-no-js') {
+      assert.ok(await rows.count());
+      assert.deepEqual(await rows.locator('noscript').allTextContents(), Array(await rows.count()).fill('Not checked yet'));
+      assert.equal(await rows.locator('[data-bd-next] a:has-text("Open client report")').count(), await rows.count());
+    }
+  }
   if (screen === 'clients.php' && role === 'admin') {
     if (state === 'add-client-more-options') {
       assert.equal(status, 200);

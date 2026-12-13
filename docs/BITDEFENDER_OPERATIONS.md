@@ -31,6 +31,26 @@ agent enrollment, policy evaluation, scheduled sync and page reads do not create
 A bulk installation UI is not implemented. Any future multi-computer workflow must retain an
 explicit admin/tech decision, a reviewable target list and individual receipts.
 
+## How status is decided
+
+**Protection → Computers** checks up to three clients at a time. Counts include only computers
+with a result. If a report fails, use **Try again** for that client. Without JavaScript, open the
+client report. The time on a failure is the time of the attempt.
+
+The client's report takes priority. **Protected** requires a linked computer that Bitdefender
+reports as current. Outdated definitions, incomplete checks, a possible name match or a managed
+installation missing from the report mean **Needs a look**. An old account receipt can explain
+an earlier installation but cannot override the client's report.
+
+For a disconnected client, Milepost can use a linked, current account record seen within 30 days.
+A software list up to 14 days old can establish **No managed Bitdefender**. A managed installation
+in that list still needs review. Other products and Defender observations from the last 24 hours
+are supporting details only. **No antivirus seen** highlights computers with a current list
+showing no recognized antivirus and no recent Defender reading showing it on. They come first
+and have a separate count. An old or missing list alone never counts toward that warning.
+**Cannot tell** means evidence is missing, unreadable or simulated.
+Reading status never starts an install or advances a receipt. Installation remains Windows-only.
+
 ## Connect a new client
 
 1. In Milepost, open **Protection → Clients & computers**. Search the client directory and use
@@ -44,8 +64,8 @@ explicit admin/tech decision, a reviewable target list and individual receipts.
    operator verifies the correct partner/customer, licensed bundle, policy and exact Windows
    package in GravityZone, then returns to Milepost and refreshes. A name collision or ambiguous
    company must be resolved there; never substitute the MSP's internal company for a client.
-5. Review the selected client's report. The all-clients directory says **Client report not loaded**
-   until that report is opened; account-wide endpoint or license totals are not client evidence.
+5. Review the selected client's report. The directory reads that same company report for its
+   computers. Account-wide endpoint and license totals do not measure a client's coverage.
 
 The selected-client dashboard now leads with the client's company connection, provider-computer count, reported active device licenses and Milepost-managed computer count. These are separate evidence types: an active license counts only when that device's detail is complete, and a managed computer is not proof of protection. Unavailable or mock customer evidence is shown as unavailable rather than zero. The attention line links to the existing per-computer review flow when detail, protection or a link needs review. The account refresh timestamp remains explicitly labeled as an account report, not a client verification time.
 

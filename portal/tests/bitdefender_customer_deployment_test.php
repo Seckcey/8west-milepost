@@ -139,7 +139,22 @@ $otherPackage = ['package_ref' => 'pkg_' . str_repeat('b',32), 'name' => 'North 
 $pdo->exec('CREATE TABLE bitdefender_provision_requests (tenant_id INTEGER, client_id INTEGER, kind TEXT, state TEXT, PRIMARY KEY(tenant_id,client_id,kind))');
 $pdo->exec("INSERT INTO bitdefender_provision_requests VALUES (7,21,'company','queued'),(7,22,'package','submitted'),(8,21,'package','queued')");
 $pdo->exec("INSERT INTO agents VALUES (14,7,21,0,'NEW-PC','','Windows 11','1.25.2','[\"bitdefender_install\"]')");
+$pdo->exec('ALTER TABLE agents ADD COLUMN last_seen_at TEXT');
+$pdo->exec('ALTER TABLE agents ADD COLUMN heartbeat_secs INTEGER DEFAULT 60');
+$pdo->exec('CREATE TABLE inventory (agent_id INTEGER PRIMARY KEY, data_json TEXT, updated_at TEXT)');
+$pdo->exec('CREATE TABLE agent_metric_samples (agent_id INTEGER, metric_key TEXT, instance TEXT, value REAL, sampled_at TEXT)');
 $newAgent = $pdo->query('SELECT * FROM agents WHERE id=14')->fetch();
+require_once __DIR__ . '/../lib/bitdefender_protection_store.php';
+$pdo->prepare('INSERT INTO inventory VALUES (?, ?, ?)')->execute([14,
+    json_encode(['software' => [['name' => 'Sophos Endpoint Agent'], ['name' => 'Unrelated application']]]), gmdate('Y-m-d H:i:s')]);
+$sample = $pdo->prepare("INSERT INTO agent_metric_samples VALUES (?, 'av_rtp_enabled', '', ?, ?)");
+$sample->execute([14, 1, gmdate('Y-m-d H:i:s', time() - 120)]);
+$sample->execute([14, 0, gmdate('Y-m-d H:i:s')]);
+$local = mp_bd_protection_local($pdo, 21, 14);
+customer_check(array_keys($local['agents']) === [14] && (int)$local['evidence'][14]['defender']['rtp'] === 0
+    && array_values($local['evidence'][14]['software']) === ['Sophos Endpoint Agent'], 'only the latest Defender sample and recognized software leave the local reader');
+customer_check(mp_bd_protection_local($pdo, 22, 14)['agents'] === [] && mp_bd_protection_local($pdo, 23)['agents'] === []
+    && mp_bd_protection_local($pdo, 0)['agents'] === [], 'another client, another tenant and the unassigned group cannot widen the selection');
 $visible = [$package, $otherPackage];
 $pickerTransport = static function ($url, $headers, $timeout, $max, $method, $body) use ($binding, &$visible): array {
     $items = str_ends_with($url, '/packages') ? $visible : [];
@@ -216,6 +231,25 @@ customer_check($mayReviewClient('admin', array_replace($config, ['customer_compa
 $wireDetail=$detail+['tenant_id'=>'tenant-a','provider'=>'bitdefender','machine_type'=>'computer','product_outdated'=>false,'online_state'=>'online','malware'=>['detected_last_24h'=>'no','infected'=>'no']];
 $wireDetail['security_agent']['signatures_outdated']='no';
 $catalogue=['binding'=>$binding,'source_mode'=>'live','observed_at'=>gmdate('c'),'items'=>[$wireDetail]];
+$calls = [];
+$panelTransport = static function ($url) use (&$calls, $catalogue, $otherPackage): array {
+    $kind = basename($url);
+    $calls[] = $kind;
+    if ($kind === 'packages') $catalogue['items'] = [$otherPackage];
+    return ['status' => 200, 'error' => '', 'body' => json_encode($catalogue)];
+};
+// Even a unique name during an in-flight install must not turn a page read into a ledger write.
+$pdo->exec('PRAGMA query_only = ON');
+try {
+    $panel = bd_deploy_page_context($pdo, $agent, ['id' => 7, 'role' => 'tech'], $config, $panelTransport);
+    customer_check($panel['protection']['key'] === 'look' && !$panel['protection']['may_install']
+        && empty($panel['deployment']['endpoint_ref']) && $panel['deployment']['state'] === 'awaiting_enrollment',
+        'the panel is read-only even while a receipt could be matched');
+    sort($calls);
+    customer_check($calls === ['endpoints', 'packages'], 'the verdict reuses the single customer inventory read');
+} finally {
+    $pdo->exec('PRAGMA query_only = OFF');
+}
 $transport=static function($url,$headers,$timeout,$max,$method,$body)use(&$catalogue,$uuid):array{
     customer_check(str_contains($url,'/customers/'.$uuid.'/') && $method==='GET' && $body==='','transport uses the scoped read route');
     return ['status'=>200,'body'=>json_encode($catalogue),'error'=>''];
