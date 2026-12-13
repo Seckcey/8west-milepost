@@ -418,12 +418,10 @@ layout_header('Updates', $user);
     </div>
     <div class="rule-editor-row">
       <label>Workstation restart<select id="pr-reboot"><option value="if_required">Restart only if needed</option><option value="never">Never restart (just report)</option><option value="force">Restart in a maintenance window</option></select></label>
-      <p class="muted small"><b>Servers</b> &mdash; Milepost installs; a person restarts. This also applies when the operating system is unknown.</p>
+      <p class="muted small"><b>Windows Server</b> &mdash; Milepost installs; a person restarts. This also applies when the Windows edition is unknown.</p>
       <label>Wait before restart (min)<input type="number" id="pr-grace" class="upd-narrow" value="60" step="1"></label>
-      <label class="chk"><input type="checkbox" id="pr-prompt" checked> Give signed-in users a 5-minute warning</label>
     </div>
-    <p class="muted small"><b>Workstations</b> &mdash; Restarts happen during a maintenance window, after the wait period. Users get a
-       5-minute Windows warning with the box checked and a 30-second warning with it unchecked.</p>
+    <p class="muted small"><b>Workstations</b> &mdash; Automatic restarts happen during a maintenance window, after the wait period. People always get a 5-minute warning.</p>
     <div class="rule-editor-row">
       <label class="chk"><input type="checkbox" id="pr-winget"> Also update non-Microsoft apps (Chrome, Zoom, etc.) during plans</label>
     </div>
@@ -774,13 +772,16 @@ layout_header('Updates', $user);
         const all = el('a', 'upd-rule-link', 'See all rules for this computer'); all.href = 'policy_preview.php?agent_id=' + encodeURIComponent(r.scope_id); scope.appendChild(all);
       }
       tr.appendChild(scope);
-      tr.appendChild(el('td', null, stageLbl(ps.ring || 'broad')));
-      tr.appendChild(el('td', 'muted small', (((ps.auto_approve || []).map(a => CLS[a] || a).join(', ')) || '—') + (ps.winget && ps.winget.auto_upgrade ? ' + non-Microsoft apps' : '')));
+      const device = r.scope_type === 'device' && optionsFor('device').find(a => String(a.id) === String(r.scope_id));
+      const applies = r.scope_type !== 'device' || (device && device.windows === true);
+      const stage = device && device.restart_requires_person && ps.ring !== 'exclude' ? 'server' : ps.ring || 'broad';
+      tr.appendChild(el('td', null, applies ? stageLbl(stage) : '—'));
+      tr.appendChild(el('td', 'muted small', applies ? (((ps.auto_approve || []).map(a => CLS[a] || a).join(', ')) || '—') + (ps.winget && ps.winget.auto_upgrade ? ' + non-Microsoft apps' : '') : 'Windows only'));
       const restart = REBOOT[(ps.reboot && ps.reboot.policy) || 'if_required'] || 'Restart only if needed';
       const manual = 'Milepost installs; a person restarts.';
       const summary = r.scope_type === 'device' ? (personalRestart(r.scope_type, r.scope_id) ? manual : restart)
         : 'Workstations: ' + restart + '. Servers: ' + manual;
-      tr.appendChild(el('td', 'muted small', summary));
+      tr.appendChild(el('td', 'muted small', applies ? summary : '—'));
       const on = el('td'); on.appendChild(onOff(!!r.is_enabled)); tr.appendChild(on);
       const actTd = el('td'), act = el('div', 'row-actions upd-row-actions'); actTd.appendChild(act);
       if (ADMIN) {
@@ -866,7 +867,7 @@ layout_header('Updates', $user);
     const reboot = $('pr-reboot');
     if (!reboot.disabled) workstationRestart = reboot.value;
     reboot.value = manual ? 'never' : workstationRestart;
-    for (const field of [reboot, $('pr-grace'), $('pr-prompt')]) field.disabled = manual;
+    for (const field of [reboot, $('pr-grace')]) field.disabled = manual;
   }
   function openRule(r) {
     showPart('rules');
@@ -882,7 +883,6 @@ layout_header('Updates', $user);
     $('pr-reboot').disabled = false;
     $('pr-reboot').value = (ps.reboot && ps.reboot.policy) || 'if_required';
     $('pr-grace').value = (ps.reboot && ps.reboot.grace_min != null) ? ps.reboot.grace_min : 60;
-    $('pr-prompt').checked = ps.reboot ? !!ps.reboot.prompt_user : true;
     $('pr-winget').checked = !!(ps.winget && ps.winget.auto_upgrade);
     fillTarget('pr-scope-type', 'pr-target-wrap', 'pr-scope-id');
     if (r && r.scope_id) $('pr-scope-id').value = r.scope_id;
@@ -999,7 +999,7 @@ layout_header('Updates', $user);
     $('pr-scope-id').addEventListener('change', updateRuleRestart);
     $('pr-editor').addEventListener('submit', async (e) => {
       e.preventDefault();
-      const p = { action: 'prule_save', policy_id: $('pr-policy-id').value || '', name: $('pr-name').value, scope_type: $('pr-scope-type').value, ring: $('pr-ring').value, reboot_policy: $('pr-reboot').value, grace_min: $('pr-grace').value, is_enabled: $('pr-enabled').checked ? 1 : 0, prompt_user: $('pr-prompt').checked ? 1 : 0, winget_auto_upgrade: $('pr-winget').checked ? 1 : 0 };
+      const p = { action: 'prule_save', policy_id: $('pr-policy-id').value || '', name: $('pr-name').value, scope_type: $('pr-scope-type').value, ring: $('pr-ring').value, reboot_policy: $('pr-reboot').value, grace_min: $('pr-grace').value, is_enabled: $('pr-enabled').checked ? 1 : 0, winget_auto_upgrade: $('pr-winget').checked ? 1 : 0 };
       if (p.scope_type !== 'global') p.scope_id = $('pr-scope-id').value || '';
       const auto = Array.from(document.querySelectorAll('.pr-auto')).filter(c => c.checked).map(c => c.value);
       const body = new URLSearchParams(p); auto.forEach(a => body.append('auto_approve[]', a)); body.append('csrf', CSRF);

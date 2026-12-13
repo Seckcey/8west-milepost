@@ -206,7 +206,7 @@ if ($restart) {
     $patch('force');
     check($dispatch(true)['ok'],'an explicit valid force policy is readable');
     $setOs = $p->prepare('UPDATE agents SET os_name=? WHERE tenant_id=? AND id=?');
-    foreach (['Windows Server 2022', null, '', 'unrecognized'] as $os) {
+    foreach (['Windows Server 2022', '  wINDOWs ', null, '', 'unrecognized'] as $os) {
         $setOs->execute([$os,tenant_require(),1]);
         $trial(static function() use ($p):void {
             check(!patch_allows_overdue_restart($p,1),'force requires a known workstation in the locked read');
@@ -294,6 +294,10 @@ if ($restart) {
     $trial(static function() use ($p,$job,$setOs):void {
         $setOs->execute(['Windows Server 2022',tenant_require(),1]);
         check(!repair_execution_claim($p,$job,1),'a queued overdue repair cannot restart a newly identified server');
+    });
+    $trial(static function() use ($p,$job,$setOs):void {
+        $setOs->execute(['Windows',tenant_require(),1]);
+        check(!repair_execution_claim($p,$job,1),'a queued overdue repair cannot restart a computer reporting the fallback');
     });
 }
 $p->beginTransaction();

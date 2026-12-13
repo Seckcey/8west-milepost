@@ -29,6 +29,7 @@ try {
                             FROM agents WHERE is_archived=0 AND tenant_id = ? ORDER BY name");
     $aSt->execute([$scTid]);
     foreach ($aSt->fetchAll(PDO::FETCH_ASSOC) as $agent) {
+        $agent['windows'] = mp_agent_platform($agent) === 'windows';
         $agent['restart_requires_person'] = patch_restart_requires_person($agent);
         unset($agent['os_name']);
         $agents[] = $agent;

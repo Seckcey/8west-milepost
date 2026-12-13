@@ -128,6 +128,23 @@ test('the rule editor and effective preview explain the server restart override'
   assert.match(readN('portal/public/policy_preview.php'), /patch_restart_requires_person\(\$agent\)[\s\S]*?\$leaves\['patch_settings\.reboot\.policy'\] = 'never'/);
 });
 
+test('the agent fallback is isolated to patch enrollment and the restart gate', () => {
+  assert.match(readN('portal/lib/patch_restart_gate.php'), /strcasecmp\(trim\(\$os\), 'Windows'\) === 0/);
+  assert.match(readN('portal/lib/patch.php'), /mp_agent_platform\(\$agentRow\) === 'windows' && patch_restart_requires_person\(\$agentRow\)/);
+  assert.match(DATA, /\$agent\['windows'\] = mp_agent_platform\(\$agent\) === 'windows'/);
+});
+
+test('the automatic warning is fixed at five minutes even for old opt-outs', () => {
+  assert.doesNotMatch(UI, /pr-prompt|30-second warning/);
+  assert.match(UI, /always get a 5-minute warning/);
+  assert.match(ACTION, /'prompt_user' => true/);
+  assert.doesNotMatch(CRON, /prompt_user|\? 300 : 30/);
+  const gate = readN('portal/lib/patch_restart_gate.php');
+  assert.doesNotMatch(gate, /prompt_user|\? 300 : 30/);
+  assert.match(gate, /const PATCH_RESTART_WARNING = 300;/);
+  assert.match(gate, /\$warning === PATCH_RESTART_WARNING/);
+});
+
 test('client update holds precede new installs and restarts on the target computer', () => {
   const target = CRON.slice(CRON.indexOf('function patch_target_step('), CRON.indexOf('function rollout_install_failed('));
   const pending = target.slice(target.indexOf("if ($state === 'pending')"), target.indexOf("if ($state === 'installing')"));
@@ -215,6 +232,32 @@ test('installed target reads and changes use the target computer and tenant', ()
   assert.match(installed, /JOIN agents a ON a\.id=j\.agent_id[\s\S]*a\.tenant_id=\?/);
   assert.match(CRON.slice(CRON.indexOf('function rollout_online')), /FROM agents WHERE id=\? AND tenant_id=\?/);
   assert.match(readN('portal/lib/winget.php').split('function winget_status(')[1], /a\.tenant_id=\? AND s\.agent_id=\?/);
+});
+
+test('restart checks read the queue under the existing lock without locking the job history', () => {
+  const gate = readN('portal/lib/patch_restart_gate.php');
+  const busy = gate.slice(gate.indexOf('function patch_restart_busy('), gate.indexOf('function patch_restart_allowed('));
+  assert.doesNotMatch(busy, /FOR UPDATE/);
+  assert.match(busy, /j\.status='queued'[\s\S]*j\.created_at/);
+  assert.match(busy, /j\.id<>\?/);
+  const pending = CRON.slice(CRON.indexOf("if ($state === 'pending')"), CRON.indexOf("if ($state === 'installing')"));
+  assert.match(pending.slice(0, pending.indexOf('mp_job_insert(')), /patch_restart_busy\(.*restartsOnly: true/);
+});
+
+test('an evidence wait preserves the restart and allows the next poll candidate', () => {
+  const gate = readN('portal/lib/patch_restart_gate.php');
+  assert.match(gate, /\$boot\['sample_ts'\] > \$createdTs/);
+  assert.match(gate, /\$scanTs > \$createdTs/);
+  assert.match(gate, /mp_job_demote_to_poll\(\$pdo, \$jobId\)/);
+  const poll = readN('portal/public/api/jobs.php');
+  assert.match(poll.slice(poll.indexOf('while ($next ='), poll.indexOf('$candidate = $next; break;')), /patch_restart_claim_allowed\([\s\S]*continue;/);
+  assert.match(CRON, /rollout_restart_evidence_scan\(/);
+});
+
+test('app-only installs require a fresh patch report and a failed confirmation can still receive a report', () => {
+  const installed = CRON.slice(CRON.indexOf("if ($state === 'installed')"), CRON.indexOf('function rollout_online'));
+  assert.match(installed, /\$scanTs > \$app\['start'\]/);
+  assert.match(installed, /\$report > \$scan\['done'\]/);
 });
 
 test('Quiet hours and Updates show which kind of window is selected', () => {

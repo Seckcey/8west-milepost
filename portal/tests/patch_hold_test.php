@@ -58,6 +58,10 @@ hold_check(patch_hold_restart_outcome($sent, 'installed', false, ['kind'=>'perso
     'waiting'=>true, 'hold'=>patch_hold_make('restart_person') + ['since'=>$finished],
     'result'=>'restart held: a person must restart this computer',
 ], 'a server refused at claim waits for a person even before the next tick');
+hold_check(patch_hold_restart_outcome($sent, 'installed', false, ['kind'=>'warning', 'finished_at'=>$finished]) === [
+    'waiting'=>true, 'hold'=>patch_hold_make('restart_warning') + ['since'=>$finished],
+    'result'=>'restart held: the job did not include the required 5-minute warning',
+], 'an old warning is replaced on the next eligible tick');
 hold_check(patch_hold_restart_outcome($sent, 'installed', false, ['kind'=>'busy', 'finished_at'=>$finished]) === [
     'waiting'=>true, 'hold'=>patch_hold_make('restart_busy') + ['since'=>$finished],
     'result'=>'restart held: another job may still be running',
@@ -110,14 +114,14 @@ hold_check(patch_hold_plan_reason($rollout, [], null, $deadline) === null, 'soak
 hold_check(patch_hold_plan_reason(['status'=>'completed'] + $rollout, ['held'=>true], null, $now) === null, 'finished plans have no active wait');
 foreach (['plan_paused','plan_stopped','stage_health','stage_soak','stage_waiting','client_stopped','updates_stopped',
           'updates_paused','offline','install_open','earlier_command','apps_window','scan_wait','restart_grace',
-          'restart_window','restart_boot_check','restart_person','restart_busy','restart_policy'] as $code) {
+          'restart_window','restart_boot_check','restart_person','restart_busy','restart_policy','app_restart_scan','restart_warning'] as $code) {
     foreach ([null, $deadline] as $until) {
         $text = patch_hold_text(patch_hold_make($code, $until), $rollout);
         hold_check(trim($text['reason']) !== '' && trim($text['release']) !== '', "explain $code with and without an end");
     }
 }
 $person = patch_hold_make('restart_person');
-foreach (['restart_busy','restart_policy'] as $code) {
+foreach (['restart_busy','restart_policy','app_restart_scan','restart_warning'] as $code) {
     $event = patch_hold_event_next(null, 7, patch_hold_make($code), $start, '');
     hold_check(patch_hold_event_decode(42, $detail($event)) === $event, "$code survives the audit round trip");
 }

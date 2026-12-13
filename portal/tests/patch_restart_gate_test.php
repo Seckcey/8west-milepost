@@ -28,6 +28,8 @@ foreach ([
     [[], true], [['os_name'=>null], true], [['os_name'=>'  '], true], [['os_name'=>'unknown'], true],
     [['os_name'=>'Windows Server 2022'], true], [['os_name'=>'WINDOWS SERVER CORE'], true],
     [['os_name'=>'Windows 11 Pro'], false],
+    [['os_name'=>'Windows'], true], [['os_name'=>" \twInDoWs "], true],
+    [['os_name'=>'Microsoft Windows 11 Pro'], false],
 ] as [$row, $manual]) {
     if (patch_restart_requires_person($row) !== $manual) {
         fwrite(STDERR, "Incorrect restart decision for " . json_encode($row) . "\n");
@@ -44,6 +46,23 @@ foreach ($cases as [$policy, $remaining, $elapsed, $expected]) {
     }
 }
 
+$queued = $now - 60;
+$install = $now - 1800;
+if (patch_restart_evidence($now-900,$install,['boot_ts'=>null,'sample_ts'=>null],$now-600,1,$now) !== 'wait') {
+    throw new RuntimeException('A positive scan before a long disconnect cannot authorize pickup');
+}
+foreach ([
+    [null,null,$queued-1,1,'wait'], [null,$now,$queued,1,'wait'],
+    [$install-600,$queued,$queued,1,'wait'], [$install-600,$now,$queued,1,'ready'],
+    [$install-600,$now,$queued,0,'wait'], [$install-600,$now,$now,0,'done'],
+    [$now-90,$now,$now,1,'done'], [null,null,$now,1,'ready'],
+    [null,null,$now,0,'done'], [null,null,null,null,'wait'],
+] as [$bootTs,$sampleTs,$scanTs,$flag,$expected]) {
+    $boot = ['boot_ts'=>$bootTs,'sample_ts'=>$sampleTs];
+    if (patch_restart_evidence($queued,$install,$boot,$scanTs,$flag,$now) !== $expected) {
+        throw new RuntimeException('Wrong post-queue decision for '.json_encode([$boot,$scanTs,$flag]));
+    }
+}
 $after = $now - 1800;
 $lastScan = $after + 60;
 $metric = static fn(int $at, int|string|null $uptime): array =>

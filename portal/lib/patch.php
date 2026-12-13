@@ -338,7 +338,7 @@ function patch_default_settings(): array
 
 function patch_is_server_os(array $agentRow): bool
 {
-    return mp_agent_platform($agentRow) === 'windows' && stripos((string)($agentRow['os_name'] ?? ''), 'Server') !== false;
+    return mp_agent_platform($agentRow) === 'windows' && patch_restart_requires_person($agentRow);
 }
 
 function patch_ring_for(string $policyRing, bool $explicit, bool $isServer): string
@@ -393,6 +393,7 @@ function patch_settings_for_agent(int $agentId): array
     catch (Throwable $e) { /* pre-migration / no policy tables */ }
     $s['ring'] = patch_ring_for($s['ring'], $explicit, patch_is_server_os($row));
     $s['restart_requires_person'] = patch_restart_requires_person($row);
+    $s['reboot']['prompt_user'] = true;
     if (!$s['policy_readable'] || $s['restart_requires_person']) $s['reboot']['policy'] = 'never';
     return $cache[$ck] = $s;
 }
@@ -636,10 +637,11 @@ function patch_rollout_restart_expiries(PDO $pdo, int $rolloutId, array $candida
         FROM patch_rollouts r JOIN patch_rollout_targets t ON t.rollout_id=r.id
         JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id JOIN jobs j ON j.agent_id=a.id
         WHERE r.tenant_id=? AND r.id=? AND t.id IN (' . implode(',', array_fill(0, count($sinceByTarget), '?')) . ')
-          AND j.job_type=? AND j.status=? AND CAST(j.output AS BINARY) IN (?,?,?,?) AND j.finished_at>=?
+          AND j.job_type=? AND j.status=? AND CAST(j.output AS BINARY) IN (?,?,?,?,?) AND j.finished_at>=?
         ORDER BY j.finished_at DESC, j.id DESC',
         [tenant_require(), $rolloutId, ...array_keys($sinceByTarget), 'restart', 'expired',
-         PATCH_RESTART_HELD, PATCH_RESTART_PERSON, PATCH_RESTART_BUSY, PATCH_RESTART_ALREADY_DONE, min(array_column($candidates, 'since'))]);
+         PATCH_RESTART_HELD, PATCH_RESTART_PERSON, PATCH_RESTART_BUSY, PATCH_RESTART_WARNING_HELD,
+         PATCH_RESTART_ALREADY_DONE, min(array_column($candidates, 'since'))]);
     $expiries = [];
     foreach ($jobs as $job) {
         $agentId = (int)$job['agent_id'];
@@ -652,6 +654,7 @@ function patch_rollout_restart_expiries(PDO $pdo, int $rolloutId, array $candida
             PATCH_RESTART_HELD => 'held',
             PATCH_RESTART_PERSON => 'person',
             PATCH_RESTART_BUSY => 'busy',
+            PATCH_RESTART_WARNING_HELD => 'warning',
             PATCH_RESTART_ALREADY_DONE => 'already_done',
         };
         $expiries[$agentId] = ['kind'=>$kind, 'finished_at'=>$job['finished_at']];
