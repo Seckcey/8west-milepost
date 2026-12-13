@@ -154,7 +154,7 @@ func (r *realtimeClient) Run(ctx context.Context) {
 			case <-r.wake:
 				if r.current() != target {
 					stop(errTargetChanged)
-					<-done
+					result = <-done
 					running = false
 				}
 			case result = <-done:
@@ -162,26 +162,16 @@ func (r *realtimeClient) Run(ctx context.Context) {
 			}
 		}
 		stop(nil)
+		if result.code == 4401 || result.code == 4409 {
+			blockedEpoch, blockedUntil = target.epoch, time.Now().Add(time.Hour)
+			continue
+		}
 		if target != r.current() {
 			failures = 0
 			continue
 		}
 		if result.healthy {
 			failures = 0
-		}
-		if result.code == 4401 {
-			blockedEpoch, blockedUntil = target.epoch, time.Now().Add(time.Hour)
-			continue
-		}
-		if result.code == 4409 {
-			for r.current() == target {
-				select {
-				case <-ctx.Done():
-					return
-				case <-r.wake:
-				}
-			}
-			continue
 		}
 		failures++
 		window := retryWindow(failures)
@@ -376,8 +366,10 @@ func (s *realtimeSession) run(ctx context.Context, target realtimeTarget, boot i
 		case <-s.done:
 			return result
 		case <-welcome.C:
+			result.code = 1000
 			return result
 		case <-silence.C:
+			result.code = 1000
 			return result
 		case <-activity:
 			if !silence.Stop() {
@@ -394,7 +386,10 @@ func (s *realtimeSession) run(ctx context.Context, target realtimeTarget, boot i
 				return result
 			}
 			if connected.IsZero() {
-				if e.Type != "welcome" || e.Ref != hello.ID {
+				if e.Type != "welcome" {
+					continue
+				}
+				if e.Ref != hello.ID {
 					result.code = 1002
 					return result
 				}

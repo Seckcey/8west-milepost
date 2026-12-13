@@ -18,12 +18,12 @@ function mp_native_prepare_manifest(string $path, string $platform, string $sha)
     mp_native_prepare_exact_keys($m,$linux
         ? ['kind','schemaVersion','sourceCommit','agentVersion','packageVersion','artifacts']
         : ['kind','schemaVersion','sourceCommit','agentVersion','artifacts'],'Release manifest');
-    $version=$linux?'0.2.4':'0.5.0';
+    $version=$linux?'0.3.0':'0.5.0';
     if (($m['kind']??null)!==($linux?'milepost-linux-agent-release':'milepost-mac-agent-release')
         || ($m['schemaVersion']??null)!=='1.0.0' || ($m['sourceCommit']??null)!==$sha
         || ($m['agentVersion']??null)!==$version || !is_array($m['artifacts']??null)
         || !array_is_list($m['artifacts']) || count($m['artifacts'])!==2) throw new RuntimeException('Bundle source/version/schema mismatch.');
-    if ($linux && (!is_string($m['packageVersion']??null) || preg_match('/^0\.2\.4-[1-9][0-9]*$/D',$m['packageVersion'])!==1)) throw new RuntimeException('Linux package version mismatch.');
+    if ($linux && (!is_string($m['packageVersion']??null) || preg_match('/^0\.3\.0-[1-9][0-9]*$/D',$m['packageVersion'])!==1)) throw new RuntimeException('Linux package version mismatch.');
     $seen=[];
     foreach ($m['artifacts'] as $artifact) {
         if (!is_array($artifact)) throw new RuntimeException('Release artifact metadata is invalid.');
@@ -98,7 +98,7 @@ try {
         }
         $manifestName=$platform==='linux'?'linux-agent-release.json':'mac-agent-release.json';
         $m=mp_native_prepare_manifest($bundle.'/'.$manifestName,$platform,$sha);
-        $version=$platform==='linux'?'0.2.4':'0.5.0';
+        $version=$platform==='linux'?'0.3.0':'0.5.0';
         foreach ($m['artifacts'] as $artifact) {
             $arch=$artifact['architecture']??'';
             if (!in_array($arch,['amd64','arm64'],true) || isset($next['releases'][$platform][$arch])) throw new RuntimeException('Invalid or duplicate architecture.');

@@ -6,6 +6,7 @@ if [ -d /run/systemd/system ]; then systemctl daemon-reload; fi
 if [ "${1:-}" = remove ] || [ "${1:-}" = purge ]; then
   if [ "${1:-}" = purge ]; then
     systemctl stop milepost-agent.service >/dev/null 2>&1 || true
+    systemctl stop 'milepost-agent-terminal@*.service' >/dev/null 2>&1 || true
     systemctl is-active --quiet milepost-agent.service && { echo "milepost-agent did not stop" >&2; exit 1; }
     systemctl stop milepost-agent-update-supervisor.service >/dev/null 2>&1 || true
     systemctl is-active --quiet milepost-agent-update-supervisor.service && { echo "milepost-agent-update-supervisor did not stop" >&2; exit 1; }
@@ -63,7 +64,7 @@ EOF
         || { echo "unsafe Milepost updater directory" >&2; exit 1; }
       UNSAFE_UPDATER_FILE=$(find /var/lib/milepost-agent-updater -mindepth 1 -maxdepth 1 \
         ! \( -type f -links 1 -uid 0 -gid 0 \
-          \( \( -name supervisor -perm 0700 \) -o \( ! -name supervisor -perm 0600 \) \) \) -print -quit)
+          \( \( \( -name supervisor -o -name '.update-*' \) -perm 0700 \) -o \( ! -name supervisor -perm 0600 \) \) \) -print -quit)
       [ -z "$UNSAFE_UPDATER_FILE" ] || { echo "unsafe Milepost updater file" >&2; exit 1; }
     fi
     if [ -e /etc/milepost-agent/config.json ] || [ -L /etc/milepost-agent/config.json ]; then
@@ -77,6 +78,17 @@ EOF
         || { echo "unsafe Milepost state path" >&2; exit 1; }
       [ "$(stat -c '%u %g %a %h' -- /var/lib/milepost-agent/state.json)" = "$STATE_UID $STATE_GID 600 1" ] \
         || { echo "unsafe Milepost state ownership or mode" >&2; exit 1; }
+    fi
+    if [ -d /etc/milepost-agent ]; then
+      find -P /etc/milepost-agent -mindepth 1 -maxdepth 1 \
+        \( -name terminal-policy.json -o -name '.terminal-policy.*' \) \
+        -type f -uid 0 -links 1 -delete
+    fi
+    if [ -d /var/lib/milepost-agent-updater ]; then
+      find -P /var/lib/milepost-agent-updater -mindepth 1 -maxdepth 1 \
+        \( -name terminal-policy-init.json -o -name terminal-binding.json -o -name terminal-bind-pending.json \
+           -o -name terminal-sessions.jsonl -o -name '.update-*' \) \
+        -type f -uid 0 -gid 0 -links 1 \( -perm 0600 -o \( -name '.update-*' -perm 0700 \) \) -delete
     fi
     rm -f -- /run/milepost-agent/agent.lock /var/lib/milepost-agent/state.json /var/lib/milepost-agent/jobs.json \
       /var/lib/milepost-agent/update-candidate.deb /var/lib/dpkg/milepost-agent.restart-after-upgrade \

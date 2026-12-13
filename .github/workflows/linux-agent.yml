@@ -4,12 +4,14 @@ on:
   pull_request:
     paths:
       - agent-linux/**
+      - tools/linux-release/**
       - .github/workflows/linux-agent.yml
   push:
     branches:
       - main
     paths:
       - agent-linux/**
+      - tools/linux-release/**
       - .github/workflows/linux-agent.yml
   workflow_dispatch:
 permissions:
@@ -21,7 +23,7 @@ jobs:
   agent-linux:
     name: Linux agent native tests + packages
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -68,13 +70,13 @@ jobs:
         run: |
           set -euo pipefail
           ./scripts/build.sh all
-          ./scripts/package-deb.sh amd64 0.2.4-1
-          ./scripts/package-deb.sh arm64 0.2.4-1
+          ./scripts/package-deb.sh amd64 0.3.0-1
+          ./scripts/package-deb.sh arm64 0.3.0-1
           for architecture in amd64 arm64; do
-            package="dist/milepost-agent_0.2.4-1_${architecture}.deb"
+            package="dist/milepost-agent_0.3.0-1_${architecture}.deb"
             test -s "$package"
             test "$(dpkg-deb --field "$package" Package)" = 'milepost-agent'
-            test "$(dpkg-deb --field "$package" Version)" = '0.2.4-1'
+            test "$(dpkg-deb --field "$package" Version)" = '0.3.0-1'
             test "$(dpkg-deb --field "$package" Architecture)" = "$architecture"
             contents=$(dpkg-deb --contents "$package")
             grep -Eq ' \./usr/lib/milepost-agent/milepost-agent$' <<< "$contents"
@@ -84,3 +86,6 @@ jobs:
               exit 1
             fi
           done
+      - name: Exercise installed terminal and package lifecycle
+        working-directory: agent-linux
+        run: ./scripts/ci-root-terminal.sh dist/milepost-agent_*_amd64.deb

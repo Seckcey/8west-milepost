@@ -264,6 +264,10 @@ func (m *jobManager) run(ctx context.Context, gate *credentialGate) error {
 }
 
 func (m *jobManager) executeJob(ctx context.Context, g *credentialGate, p nativeJobPayload) operationResult {
+	var helper privilegedHelper
+	if e, ok := m.executor.(interface{ jobHelper() privilegedHelper }); ok {
+		helper = e.jobHelper()
+	}
 	timeout := time.Duration(p.TimeoutSeconds) * time.Second
 	execute := func(token string) operationResult {
 		jobCtx, cancel := context.WithTimeout(ctx, timeout)
@@ -271,6 +275,13 @@ func (m *jobManager) executeJob(ctx context.Context, g *credentialGate, p native
 		return m.executor.Execute(jobCtx, p, token)
 	}
 	if p.Operation != "agent_update" {
+		if helper != nil {
+			switch p.Operation {
+			case "command", "service_control", "package_install", "reboot":
+				g.helperMu.Lock()
+				defer g.helperMu.Unlock()
+			}
+		}
 		// A command can itself exit 75. Report its result without replaying it.
 		return execute(g.Current().Token)
 	}
@@ -281,6 +292,12 @@ func (m *jobManager) executeJob(ctx context.Context, g *credentialGate, p native
 		waiting := false
 		err := g.Use(func(c credentialSnapshot) error {
 			waiting = g.pending.Load()
+			if !waiting && helper != nil && updateAdmissionRefused(result) {
+				probe, cancel := context.WithTimeout(ctx, min(helperCapabilityProbeTimeout, until.Sub(m.now())))
+				status := helper.Status(probe)
+				cancel()
+				waiting = !status.Available || !status.AgentUpdate || !m.now().Before(until)
+			}
 			if !waiting {
 				result = execute(c.Token)
 			}
@@ -298,7 +315,6 @@ func (m *jobManager) executeJob(ctx context.Context, g *credentialGate, p native
 		if remaining <= 0 || m.wait(ctx, min(m.retryDelay, remaining)) != nil {
 			break
 		}
-		timeout = min(timeout, until.Sub(m.now()))
 	}
 	return result
 }

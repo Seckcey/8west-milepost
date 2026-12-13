@@ -51,6 +51,7 @@ case "$1" in
     printf '%s: %s\n' "$3" "$version"
     printf '\tpath\tgithub.com/8westventures/milepost-agent-mac\n'
     printf '\tbuild\tGOOS=darwin\n'
+    case "$3" in *"$TEST_TAG_TARGET"*) printf '\tbuild\t-tags=integration\n' ;; esac
     case "$3" in *arm64*) arch=arm64 ;; *) arch=amd64 ;; esac
     printf '\tbuild\tGOARCH=%s\n' "$arch"
     printf '\tbuild\tvcs.revision=${COMMIT}\n\tbuild\tvcs.modified=false\n'
@@ -67,13 +68,13 @@ printf 'synthetic Debian package' > "$(dirname "$0")/../dist/milepost-agent_$2_$
   }
   function run(script, overrides = {}) {
     const args = script === 'agent-linux/scripts/build.sh' ? ['all']
-      : script.includes('linux-release') ? [COMMIT, '0.2.4-1', path.join(root, 'bundle')]
+      : script.includes('linux-release') ? [COMMIT, '0.3.0-1', path.join(root, 'bundle')]
         : [COMMIT, path.join(root, 'bundle')];
     return spawnSync('bash', [path.join(root, script), ...args], {
       cwd: root, encoding: 'utf8', env: { ...process.env,
         PATH: `${path.join(root, 'bin')}:${process.env.PATH}`,
         // An ambient toolchain setting must not silently select a different compiler.
-        GOTOOLCHAIN: 'auto', TEST_COMPILER: 'go1.26.10', TEST_BAD_TARGET: 'no-match',
+        GOTOOLCHAIN: 'auto', TEST_COMPILER: 'go1.26.10', TEST_BAD_TARGET: 'no-match', TEST_TAG_TARGET: 'no-match',
         TEST_GO_LOG: path.join(root, 'go.log'), ...overrides },
     });
   }
@@ -104,6 +105,16 @@ test('Linux rejects stale helper metadata and removes the rejected temporary bin
   assert.deepEqual(files, ['milepost-agent-linux-amd64']);
 });
 
+for (const target of ['.milepost-agent-', '.milepost-helper-']) {
+  test(`Linux rejects build tags in ${target}`, { skip: !haveShell }, (t) => {
+    const f = fixture(t);
+    const result = f.run('agent-linux/scripts/build.sh', { TEST_TAG_TARGET: target });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /must not use build tags/);
+    assert.equal(fs.readdirSync(path.join(f.root, 'agent-linux/dist')).some(name => name.startsWith(target)), false);
+  });
+}
+
 test('Mac rejects stale embedded compiler before producing a release manifest', { skip: !haveShell }, (t) => {
   const f = fixture(t);
   const result = f.run('tools/mac-release/build-release.sh', { TEST_BAD_TARGET: 'arm64' });
@@ -119,8 +130,8 @@ for (const platform of ['linux', 'mac']) {
     assert.equal(result.status, 0, result.stderr);
     const manifest = JSON.parse(fs.readFileSync(path.join(f.root, `bundle/${platform}-agent-release.json`)));
     assert.equal(manifest.sourceCommit, COMMIT);
-    assert.equal(manifest.agentVersion, platform === 'linux' ? '0.2.4' : '0.6.0');
-    if (platform === 'linux') assert.equal(manifest.packageVersion, '0.2.4-1');
+    assert.equal(manifest.agentVersion, platform === 'linux' ? '0.3.0' : '0.6.0');
+    if (platform === 'linux') assert.equal(manifest.packageVersion, '0.3.0-1');
     assert.deepEqual(manifest.artifacts.map(a => a.architecture), ['amd64', 'arm64']);
     const calls = fs.readFileSync(path.join(f.root, 'go.log'), 'utf8').trim().split('\n');
     assert.ok(calls.every(call => call.startsWith('local ')));

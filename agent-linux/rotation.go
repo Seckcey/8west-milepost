@@ -15,6 +15,7 @@ type credentialGate struct {
 	snapshot  credentialSnapshot
 	exchanges *sync.WaitGroup
 	rotate    sync.Mutex
+	helperMu  sync.Mutex
 	pending   atomic.Bool
 	rejected  chan credentialSnapshot
 }
@@ -73,6 +74,7 @@ func (g *credentialGate) Rotate(fn func() (string, error)) error {
 
 type rotationResult struct {
 	reason                                  string
+	helperError                             bool
 	recovered, switched, committed, blocked bool
 }
 
@@ -112,13 +114,8 @@ func (r *agentRunner) startRotation(ctx context.Context, recovering bool) {
 			if ctx.Err() != nil {
 				return "", ctx.Err()
 			}
-			timeout := 18 * time.Second
-			if recovering {
-				timeout = 2 * time.Second
-			}
-			bindCtx, cancel := context.WithTimeout(ctx, timeout)
-			reply, err := r.terminal.Bind(bindCtx, bindRequest{state.AgentUID, state.Token, recovering})
-			cancel()
+			reply, err := r.bind(ctx, bindRequest{state.AgentUID, state.Token, recovering})
+			result.helperError = err != nil
 			result.reason = reply.Reason
 			if err != nil || !validBearerToken(reply.Token) || reply.Reason != "" {
 				result.blocked = recovering && err == nil && reply.Reason == "none_pending"
@@ -152,8 +149,24 @@ func (r *agentRunner) startRotation(ctx context.Context, recovering bool) {
 	}()
 }
 
+func (r *agentRunner) bind(ctx context.Context, req bindRequest) (bindResult, error) {
+	// Only the bind RPC competes with ordinary jobs for the helper's operation lock.
+	r.gate.helperMu.Lock()
+	defer r.gate.helperMu.Unlock()
+	timeout := 18 * time.Second
+	if req.Recover {
+		timeout = 2 * time.Second
+	}
+	bindCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	return r.terminal.Bind(bindCtx, req)
+}
+
 func (r *agentRunner) finishRotation(ctx context.Context, result rotationResult) error {
 	r.rotating = false
+	if result.recovered && result.helperError {
+		r.nextRecovery = time.Now().Add(5 * time.Minute)
+	}
 	retryRecovery := r.authDuringBind && !result.recovered
 	r.authDuringBind = false
 	if result.blocked {
@@ -167,6 +180,7 @@ func (r *agentRunner) finishRotation(ctx context.Context, result rotationResult)
 		r.gate.pending.Store(!result.committed)
 		r.bindDelay = 0
 		r.nextBind = time.Time{}
+		r.nextRecovery = time.Time{}
 		r.follow = time.After(5 * time.Second)
 		return nil
 	}
@@ -198,6 +212,9 @@ func (r *agentRunner) recoverUnauthorized(ctx context.Context) error {
 	}
 	r.clearTerminal()
 	r.cancelRunningInventory()
+	if time.Now().Before(r.nextRecovery) {
+		return errTerminalHelper
+	}
 	if r.rotating {
 		r.authDuringBind = true
 	} else {

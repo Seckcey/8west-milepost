@@ -1,6 +1,6 @@
 # Milepost Linux native agent
 
-The Linux 0.2.4 agent adds outbound native telemetry and durable, policy-gated operations. The agent daemon
+The Linux 0.3.0 agent adds outbound native telemetry and durable, policy-gated operations. The agent daemon
 opens no listening port. An optional package-installed root helper listens only on a protected local Unix
 socket and authenticates the `milepost-agent` peer with kernel credentials.
 
@@ -106,8 +106,8 @@ The build produces untracked static Linux binaries for `amd64` and `arm64` under
 package after its binary exists:
 
 ```sh
-./scripts/package-deb.sh amd64 0.2.4-1
-./scripts/package-deb.sh arm64 0.2.4-1
+./scripts/package-deb.sh amd64 0.3.0-1
+./scripts/package-deb.sh arm64 0.3.0-1
 ```
 
 The packager verifies the completed archive's directory, control-file, maintainer-script, executable, and
@@ -118,7 +118,7 @@ of the reviewed combined commit on the Coastline build host, create the source-b
 bundle instead:
 
 ```sh
-tools/linux-release/build-release.sh "$REVIEWED_COMMIT" 0.2.4-1 /private/new-linux-bundle
+tools/linux-release/build-release.sh "$REVIEWED_COMMIT" 0.3.0-1 /private/new-linux-bundle
 ```
 
 That helper runs the Go checks, builds both architectures, packages both Debian archives, records their

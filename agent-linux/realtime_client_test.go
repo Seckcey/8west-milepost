@@ -329,7 +329,10 @@ func TestRealtimeTimeouts(t *testing.T) {
 				welcomeClient(t, b, testToken)
 				want = 45 * time.Second
 			}
-			op, _, _, err := readClientFrame(b)
+			op, payload, _, err := readClientFrame(b)
+			if len(payload) != 2 || binary.BigEndian.Uint16(payload) != 1000 {
+				t.Fatal("timeout close code")
+			}
 			if elapsed := time.Since(start); err != nil || op != 8 || elapsed < want-time.Second || elapsed > want+5*time.Second {
 				t.Fatal("session timeout", elapsed)
 			}
@@ -371,5 +374,46 @@ func TestRealtimeTerminalRoundTrip(t *testing.T) {
 	}
 	if op, _, _, err := readClientFrame(c); err != nil || op != 8 {
 		t.Fatal("withdrawal did not disconnect")
+	}
+}
+
+func TestRealtimeBeforeWelcome(t *testing.T) {
+	for _, code := range []int{4401, 4409} {
+		ctx, cancel := context.WithCancel(context.Background())
+		r := newRealtimeClient(nil)
+		in := pipeDial(t, r)
+		go r.Run(ctx)
+		r.SetTarget("wss://example.test/agent", testAgentUID, testToken, 1)
+		c := receiveDial(t, in)
+		hello := readEnvelope(t, c, "hello")
+		serverMessage(t, c, "error", "", hello.ID, map[string]string{"code": "not_authenticated"})
+		want := binary.BigEndian.AppendUint16(nil, uint16(code))
+		if _, err := c.Write(testFrame(136, want)); err != nil {
+			cancel()
+			t.Fatal("closed before server close")
+		}
+		if op, p, _, err := readClientFrame(c); err != nil || op != 8 || !bytes.Equal(p, want) {
+			cancel()
+			t.Fatal("missed close", code)
+		}
+		r.SetTarget("wss://example.test/changed", testAgentUID, testToken, 1)
+		select {
+		case <-in:
+			cancel()
+			t.Fatal("retried before epoch change")
+		case <-time.After(50 * time.Millisecond):
+		}
+		r.SetTarget("wss://example.test/agent", testAgentUID, strings.Repeat("c", 64), 2)
+		c = receiveDial(t, in)
+		hello = readEnvelope(t, c, "hello")
+		serverMessage(t, c, "set_metrics_interval", "", "", map[string]int{"seconds": 10})
+		serverMessage(t, c, "welcome", "", hello.ID, struct{}{})
+		serverMessage(t, c, "ping", testAgentUID, "", nil)
+		if readEnvelope(t, c, "pong").Ref != testAgentUID {
+			cancel()
+			t.Fatal("welcome after settings")
+		}
+		cancel()
+		c.Close()
 	}
 }

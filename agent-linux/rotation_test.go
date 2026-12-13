@@ -406,3 +406,149 @@ func TestJobRefusalReceipt(t *testing.T) {
 		}
 	}
 }
+
+type heldHelper struct {
+	helperFake
+	entered, release chan struct{}
+	calls            atomic.Int32
+}
+
+func (h *heldHelper) Execute(ctx context.Context, _ nativeJobPayload) operationResult {
+	h.calls.Add(1)
+	close(h.entered)
+	select {
+	case <-h.release:
+		return operationResult{Status: "done"}
+	case <-ctx.Done():
+		return operationResult{Status: "error"}
+	}
+}
+
+func TestBindAndHelperJobExcludeEachOther(t *testing.T) {
+	for _, first := range []string{"bind", "job"} {
+		t.Run(first, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			r := asyncRunner(nil, &fakePortal{})
+			h := &heldHelper{entered: make(chan struct{}), release: make(chan struct{})}
+			r.operations = &operationExecutor{helper: h}
+			r.jobs = newJobManager(nil, r.operations, "")
+			binding, releaseBind := make(chan struct{}), make(chan struct{})
+			r.terminal = &fakeTerminal{bind: func(ctx context.Context, _ bindRequest) (bindResult, error) {
+				close(binding)
+				select {
+				case <-releaseBind:
+				case <-ctx.Done():
+				}
+				return bindResult{Reason: "refused"}, nil
+			}}
+			r.initGate()
+			done := make(chan operationResult, 1)
+			job := func() { done <- r.jobs.executeJob(ctx, r.gate, opPayload("command", "{}")) }
+			if first == "bind" {
+				r.startRotation(ctx, false)
+				awaitSignal(t, binding, "bind")
+				go job()
+				select {
+				case <-h.entered:
+					t.Fatal("job overlapped bind")
+				case <-time.After(50 * time.Millisecond):
+				}
+				close(releaseBind)
+				awaitSignal(t, h.entered, "waiting command")
+				close(h.release)
+			} else {
+				go job()
+				awaitSignal(t, h.entered, "long job")
+				r.startRotation(ctx, false)
+				select {
+				case <-binding:
+					t.Fatal("bind overlapped job")
+				case <-time.After(50 * time.Millisecond):
+				}
+				close(h.release)
+				awaitSignal(t, binding, "deferred bind")
+				close(releaseBind)
+			}
+			if (<-done).Status != "done" || h.calls.Load() != 1 {
+				t.Fatal("command lost or repeated")
+			}
+			r.finishRotation(ctx, <-r.rotations)
+		})
+	}
+}
+
+type lateUpdate struct{ timeout time.Duration }
+
+func (e *lateUpdate) Execute(ctx context.Context, _ nativeJobPayload, _ string) operationResult {
+	d, _ := ctx.Deadline()
+	e.timeout = time.Until(d)
+	return operationResult{Status: "done"}
+}
+func TestLateUpdateKeepsTimeout(t *testing.T) {
+	g := newCredentialGate(credentialSnapshot{testToken, 1})
+	g.pending.Store(true)
+	e := &lateUpdate{}
+	m := newJobManager(nil, e, "")
+	now := time.Now()
+	m.now = func() time.Time { return now }
+	m.retryDelay = 10*time.Minute - time.Millisecond
+	m.wait = func(_ context.Context, d time.Duration) error { now = now.Add(d); g.pending.Store(false); return nil }
+	if m.executeJob(context.Background(), g, opPayload("agent_update", "{}")).Status != "done" || e.timeout < 29*time.Second {
+		t.Fatal("waiting reduced update timeout")
+	}
+}
+
+func TestRecoveryErrorFloor(t *testing.T) {
+	r := asyncRunner(nil, &fakePortal{})
+	var calls atomic.Int32
+	r.terminal = &fakeTerminal{bind: func(context.Context, bindRequest) (bindResult, error) {
+		calls.Add(1)
+		return bindResult{}, errTerminalHelper
+	}}
+	ctx := context.Background()
+	r.recoverUnauthorized(ctx)
+	before := time.Now()
+	r.finishRotation(ctx, <-r.rotations)
+	if r.nextRecovery.Before(before.Add(5*time.Minute)) || r.nextRecovery.After(time.Now().Add(5*time.Minute)) {
+		t.Fatal("recovery floor must be five minutes")
+	}
+	r.recoverUnauthorized(ctx)
+	if r.rotating || calls.Load() != 1 {
+		t.Fatal("repeated recovery after helper transport error")
+	}
+	r.nextRecovery = time.Now()
+	r.recoverUnauthorized(ctx)
+	r.finishRotation(ctx, <-r.rotations)
+	if calls.Load() != 2 {
+		t.Fatal("recovery did not resume")
+	}
+}
+
+type probingUpdate struct {
+	retryExecutor
+	helper stagingProbe
+}
+type stagingProbe struct {
+	helperFake
+	probes int
+}
+
+func (e *probingUpdate) jobHelper() privilegedHelper { return &e.helper }
+func (e *stagingProbe) Status(context.Context) helperStatus {
+	e.probes++
+	return helperStatus{Available: true, AgentUpdate: e.probes >= 3}
+}
+func TestUpdateRetryChecksStaging(t *testing.T) {
+	for _, denial := range []operationResult{{Status: "error", ExitCode: 75, Output: "another privileged operation is active"}, {Status: "error", ExitCode: 77, Output: "terminal rotation is unresolved"}} {
+		e := &probingUpdate{retryExecutor: retryExecutor{results: []operationResult{denial, {Status: "done"}}}}
+		m := newJobManager(nil, e, "")
+		m.retryDelay = time.Millisecond
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		got := m.executeJob(ctx, newCredentialGate(credentialSnapshot{testToken, 1}), opPayload("agent_update", "{}"))
+		cancel()
+		if got.Status != "done" || e.helper.probes != 3 || e.calls != 2 || e.accepted != 1 {
+			t.Fatal("download repeated before staging was ready")
+		}
+	}
+}

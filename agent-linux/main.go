@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	agentVersion      = "0.2.4"
+	agentVersion      = "0.3.0"
 	linuxEnrollmentOS = "Linux"
 	heartbeatInterval = 60 * time.Second
 	inventoryInterval = 30 * time.Minute
@@ -149,6 +149,7 @@ type agentRunner struct {
 	rotations                      chan rotationResult
 	rotating, authDuringBind, once bool
 	nextBind                       time.Time
+	nextRecovery                   time.Time
 	bindDelay                      time.Duration
 	follow                         <-chan time.Time
 	// launchInventory is an injectable scheduling seam used by deterministic concurrency tests.

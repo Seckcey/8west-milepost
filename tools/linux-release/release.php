@@ -65,8 +65,8 @@ function load_manifest(string $bundleDir, string $expectedCommit): array
     if (($manifest['sourceCommit'] ?? null) !== $expectedCommit) {
         fail_release('release manifest source commit does not match the combined release');
     }
-    if (($manifest['agentVersion'] ?? null) !== '0.2.4') {
-        fail_release('release manifest agent version must be 0.2.4');
+    if (($manifest['agentVersion'] ?? null) !== '0.3.0') {
+        fail_release('release manifest agent version must be 0.3.0');
     }
     if (!valid_version($manifest['packageVersion'] ?? null)) {
         fail_release('release manifest package version is invalid');

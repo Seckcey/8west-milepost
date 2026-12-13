@@ -55,6 +55,10 @@ for record in "${records[@]}"; do
     || { echo "linux-release: helper unit is missing: $file" >&2; exit 1; }
   grep -Eq ' \./lib/systemd/system/milepost-agent-update-supervisor.service$' <<<"$contents" \
     || { echo "linux-release: update supervisor unit is missing: $file" >&2; exit 1; }
+  grep -Eq '^-rw-r--r-- root/root .* \./lib/systemd/system/milepost-agent-terminal@\.service$' <<<"$contents" \
+    || { echo "linux-release: terminal template is missing or unsafe: $file" >&2; exit 1; }
+  ! grep -Fq './etc/milepost-agent/terminal-policy.json' <<<"$contents" \
+    || { echo "linux-release: package must not own the terminal switch: $file" >&2; exit 1; }
   grep -Eq ' \./etc/milepost-agent/helper-policy.json$' <<<"$contents" \
     || { echo "linux-release: helper policy is missing: $file" >&2; exit 1; }
   ! grep -Eq ' \./etc/milepost-agent/config\.json$' <<<"$contents" \

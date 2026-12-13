@@ -40,9 +40,23 @@ if [ -e /var/lib/milepost-agent/state.json ] || [ -L /var/lib/milepost-agent/sta
   STATE_STAT=$(stat -c '%u %g %a %h' -- /var/lib/milepost-agent/state.json)
   [ "$STATE_STAT" = "$SERVICE_UID $SERVICE_GID 600 1" ] || { echo "unsafe Milepost state ownership or mode" >&2; exit 1; }
 fi
+if [ "${1:-}" = configure ]; then
+  # An older purge may have removed the identity but left the root binding.
+  if [ -z "${2:-}" ] && [ ! -e /var/lib/milepost-agent/state.json ] && [ ! -L /var/lib/milepost-agent/state.json ]; then
+    find -P /var/lib/milepost-agent-updater -mindepth 1 -maxdepth 1 \
+      \( -name terminal-binding.json -o -name terminal-bind-pending.json \) \
+      -type f -uid 0 -gid 0 -links 1 -perm 0600 -delete || true
+  fi
+  /usr/lib/milepost-agent/milepost-helper --terminal-policy-init || true
+fi
 if [ -d /run/systemd/system ]; then
   systemctl daemon-reload
   systemctl enable milepost-agent-update-supervisor.service >/dev/null
+  # The supervisor owns helper replacement during a transaction.
+  if [ "${1:-}" = configure ] && [ ! -e /var/lib/milepost-agent-updater/transaction.json ] \
+    && [ ! -L /var/lib/milepost-agent-updater/transaction.json ]; then
+    systemctl try-restart milepost-agent-helper.service || true
+  fi
 fi
 
 MARKER=/var/lib/dpkg/milepost-agent.restart-after-upgrade

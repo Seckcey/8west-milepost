@@ -35,12 +35,21 @@ cd "$ROOT_DIR"
 go test -timeout 2m ./...
 go vet ./...
 
+check_build_tags() {
+  METADATA=$(go version -m "$1")
+  if printf '%s\n' "$METADATA" | grep -Eq '^[[:space:]]*build[[:space:]]+-tags(=|[[:space:]]|$)'; then
+    echo "release binaries must not use build tags" >&2
+    exit 1
+  fi
+}
+
 for ARCH in $ARCHES; do
   FINAL="$DIST_DIR/milepost-agent-linux-$ARCH"
   BUILD_TMP_FILE=$(mktemp "$DIST_DIR/.milepost-agent-$ARCH.XXXXXX")
   CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath -buildvcs=false -ldflags="-s -w" -o "$BUILD_TMP_FILE" .
   [ "$(go version -m "$BUILD_TMP_FILE" | awk 'NR == 1 {print $NF}')" = go1.26.10 ] \
     || { echo "agent binary does not embed Go 1.26.10" >&2; exit 1; }
+  check_build_tags "$BUILD_TMP_FILE"
   chmod 0755 "$BUILD_TMP_FILE"
   mv -f -- "$BUILD_TMP_FILE" "$FINAL"
   BUILD_TMP_FILE=
@@ -49,6 +58,7 @@ for ARCH in $ARCHES; do
   CGO_ENABLED=0 GOOS=linux GOARCH="$ARCH" go build -trimpath -buildvcs=false -ldflags="-s -w" -o "$HELPER_TMP_FILE" ./cmd/milepost-helper
   [ "$(go version -m "$HELPER_TMP_FILE" | awk 'NR == 1 {print $NF}')" = go1.26.10 ] \
     || { echo "helper binary does not embed Go 1.26.10" >&2; exit 1; }
+  check_build_tags "$HELPER_TMP_FILE"
   chmod 0755 "$HELPER_TMP_FILE"
   mv -f -- "$HELPER_TMP_FILE" "$HELPER_FINAL"
   HELPER_TMP_FILE=
