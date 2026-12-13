@@ -316,7 +316,8 @@ function mp_term_heartbeat_key(array $caps, $reportedId, string $termKeyHex, str
 function mp_term_linux_enabled(): bool
 {
     $terminal = cfg('terminal', []);
-    return !is_array($terminal) || !in_array($terminal['linux_enabled'] ?? true, [false, 0, '0', 'false'], true);
+    return is_array($terminal) && (!array_key_exists('linux_enabled', $terminal)
+        || in_array($terminal['linux_enabled'], [true, 1, '1', 'true'], true));
 }
 
 /** Only a confirmed Linux terminal advertisement can offer the root shell. */

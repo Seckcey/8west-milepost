@@ -738,7 +738,7 @@ return [
     // switch-on step for the owner. Use 64 random hex characters; never commit the real value.
     'terminal' => [
         'key_secret' => '',
-        // Set false to stop new Linux terminals across the fleet. Defaults to true.
+        // New Linux terminals are on only if omitted or set to true, 1, '1' or 'true'.
         'linux_enabled' => true,
     ],
 

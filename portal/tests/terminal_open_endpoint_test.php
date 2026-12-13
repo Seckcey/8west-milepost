@@ -249,17 +249,17 @@ $linuxCaps = ['linux_realtime_ws', 'linux_terminal', 'linux_terminal_key', 'toke
 $linux = ['agent' => ['os_name' => 'linux', 'capabilities_json' => json_encode($linuxCaps)] + $agent,
     'caps' => $linuxCaps, 'cfg' => $v2['cfg']];
 $cfg = $linux['cfg'];
-foreach ([false, 0, '0', 'false'] as $off) {
+foreach ([false, 0, '0', 'false', null, '', 'off', 'no', 'FALSE', 'TRUE', 2, []] as $off) {
     $cfg['terminal']['linux_enabled'] = $off;
     $r = $run(['cfg' => $cfg, 'post' => $open] + $linux);
     term_check($r['status'] === 409 && $r['body'] === ['ok' => false, 'error' => 'Linux terminals are turned off for this portal.']
         && $r['audits'] === [] && $r['rt_calls'] === [] && !isset($r['sign_attempts']),
         'the Linux switch refuses before audit, signing or dispatch');
 }
-foreach ([true, null, '', 'off', 'FALSE'] as $on) {
+foreach ([true, 1, '1', 'true'] as $on) {
     $cfg['terminal']['linux_enabled'] = $on;
     $r = $run(['cfg' => $cfg, 'post' => $open] + $linux);
-    term_check(($r['sign_attempts'] ?? 0) === 1, 'other values keep Linux signing enabled');
+    term_check(($r['sign_attempts'] ?? 0) === 1, 'explicit on values keep Linux signing enabled');
 }
 $cfg['terminal']['linux_enabled'] = false;
 $r = $run(['cfg' => $cfg, 'post' => $open, 'ack' => 'good'] + $v2);

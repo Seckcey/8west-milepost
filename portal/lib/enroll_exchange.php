@@ -10,7 +10,9 @@ function mp_et_exchange_input(string $appSecret, string $body, ?array &$matchedR
     $subkey = mp_et_subkey($appSecret);
     if ($subkey === null) return ['status'=>503, 'error'=>'Enrollment unavailable'];
     $object = strlen($body) <= 4096 ? json_decode($body, false, 4096) : null;
-    if (!$object instanceof stdClass || !is_string($object->enroll_token ?? null) || mp_et_form_id($object->enroll_token) === null) {
+    // A rotation must never become an ordinary enrollment by dropping its proposal.
+    if (!$object instanceof stdClass || property_exists($object, 'rotation_token_sha256')
+        || !is_string($object->enroll_token ?? null) || mp_et_form_id($object->enroll_token) === null) {
         return ['status'=>400, 'error'=>'Invalid enrollment token'];
     }
     $token = strtolower($object->enroll_token);
