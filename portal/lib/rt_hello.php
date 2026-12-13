@@ -220,7 +220,7 @@ const MP_ROTATION_REFUSED_BURST_MAX  = 6;        // ... a further refusal is ans
 function mp_rotation_refusal_reasons(): array
 {
     return ['bad_key', 'expired_key', 'customer_enrollment_authority', 'customer_mismatch', 'tenant_mismatch',
-        'tenant_not_active', 'tenant_unresolved', 'key_without_client', 'reserved_client', 'state_changed', 'not_accepted'];
+        'tenant_not_active', 'tenant_unresolved', 'key_without_client', 'reserved_client', 'state_changed', 'not_rotation', 'not_accepted'];
 }
 
 /** PURE: a refusal code from enroll.php as one of the known reasons. */
@@ -255,16 +255,20 @@ function mp_rotation_refusal_text(string $reason): string
 
 /**
  * Is this re-enrollment a rotation by the computer itself? Returns the agent's id and tenant when
- * the presented bearer token is the one the portal holds for that agent_uid, else null. A missing
- * token, an unknown or archived agent_uid, and a token that belongs to another computer are all
- * "not a rotation": the request is then treated as any other enrollment.
+ * the presented bearer token is the one the portal holds for that agent_uid, else null.
+ * Rotation-only requests must prove ownership in the enrollment key's tenant.
  */
-function mp_enroll_rotation_agent(PDO $pdo, string $agentUid, ?string $bearer): ?array
+function mp_enroll_rotation_agent(PDO $pdo, string $agentUid, ?string $bearer, ?int $tenantId = null): ?array
 {
     if (!is_string($bearer) || $bearer === '' || strlen($bearer) > 512
         || preg_match('/^[0-9a-fA-F-]{36}$/D', $agentUid) !== 1) return null;
-    $st = $pdo->prepare('SELECT id, tenant_id, auth_token_hash FROM agents WHERE agent_uid = ? AND is_archived = 0');
-    $st->execute([$agentUid]);
+    if ($tenantId === null) {
+        $st = $pdo->prepare('SELECT id, tenant_id, auth_token_hash FROM agents WHERE agent_uid = ? AND is_archived = 0');
+        $st->execute([$agentUid]);
+    } else {
+        $st = $pdo->prepare('SELECT id, tenant_id, auth_token_hash FROM agents WHERE agent_uid = ? AND is_archived = 0 AND tenant_id = ?');
+        $st->execute([$agentUid, $tenantId]);
+    }
     $rows = $st->fetchAll(PDO::FETCH_ASSOC);
     if (count($rows) !== 1) return null;
     $stored = (string)($rows[0]['auth_token_hash'] ?? '');

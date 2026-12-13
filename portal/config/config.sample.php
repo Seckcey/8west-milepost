@@ -739,6 +739,8 @@ return [
     // switch-on step for the owner. Use 64 random hex characters; never commit the real value.
     'terminal' => [
         'key_secret' => '',
+        // New Linux terminals are on only if omitted or set to true, 1, '1' or 'true'.
+        'linux_enabled' => true,
     ],
 
     // --- Vulnerability / USB visibility evidence (Phase 6.2a) ---

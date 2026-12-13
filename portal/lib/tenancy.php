@@ -1186,6 +1186,17 @@ function mp_agent_uid_lock(PDO $pdo, string $agentUid): ?array
     return ['id' => (int)$rows[0]['id'], 'tenant_id' => (int)$rows[0]['tenant_id']];
 }
 
+/** Bearer authentication is global. Even an archived row can later be restored. */
+function mp_agent_token_hash_in_use(PDO $pdo, string $hashHex, int $exceptAgentId): bool
+{
+    if (!$pdo->inTransaction() || $exceptAgentId <= 0 || preg_match('/^[0-9a-f]{64}$/D', $hashHex) !== 1) {
+        throw new RuntimeException('Invalid rotation check');
+    }
+    $st = $pdo->prepare('SELECT 1 FROM agents WHERE auth_token_hash = ? AND id <> ? LIMIT 1');
+    if (!$st->execute([$hashHex, $exceptAgentId])) throw new RuntimeException('Rotation check unavailable');
+    return $st->fetchColumn() !== false;
+}
+
 /** Is this the reserved house-client name that ordinary client workflows must never claim? PURE. */
 function mp_house_reclaim_client_name_reserved(int $tenantId, string $name): bool
 {

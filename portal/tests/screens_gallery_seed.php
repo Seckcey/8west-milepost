@@ -308,6 +308,15 @@ foreach ($fleet as $i => [$cid, $site, $host, $display, $osKey, $state, $user, $
     put($pdo, 'agent_metrics_latest', ['agent_id' => $id, 'cpu' => $cpu, 'mem' => $mem, 'disk_c' => $disk, 'uptime_secs' => $state === 'restart' ? 86400 * 23 + 3600 * 4 : 3600 * (5 + $i * 11 % 140), 'logged_user' => $user, 'sampled_at' => $sampled]);
     $sizeGb = str_contains($osKey, '20') ? 931.0 : ($platform === 'macos' ? 494.4 : 476.3);
     $sw = array_merge($platform === 'windows' ? $software : [['Google Chrome', '142.0.7444.60', 'Google LLC'], ['Zoom Workplace', '6.6.2', 'Zoom Communications, Inc.']], $platform === 'windows' ? ($extraSoftware[$cid] ?? []) : []);
+    if ($dataset === 'connected' && ($cid === 40 || in_array($id, [1002, 1003, 1004, 1005, 1007], true))) {
+        $sw = array_filter($sw, static fn(array $app): bool => $app[0] !== 'Bitdefender Endpoint Security Tools');
+        if ($id === 1002) $sw[] = ['Sophos Endpoint Agent', '1.0', 'Sophos'];
+        if ($id === 1003) $sw[] = ['CrowdStrike Falcon Sensor 7.2', '7.2', 'CrowdStrike'];
+        if ($id === 1005) $sw[] = ['Huntress Agent', '1.0', 'Huntress'];
+        if ($id === 1007) $sw = [];
+        if ($id === 1004) $sw[] = ['Bitdefender Total Security', '1.0', 'Bitdefender'];
+        $sw = array_values($sw);
+    }
     $inventory = [
         'system' => ['manufacturer' => $platform === 'macos' ? 'Apple Inc.' : ['Dell Inc.', 'HP', 'Lenovo'][$i % 3], 'model' => $platform === 'macos' ? 'MacBook Pro (14-inch, M3, 2023)' : ['OptiPlex 7010', 'EliteDesk 800 G9', 'ThinkCentre M90q Gen 4'][$i % 3],
             'serial' => strtoupper(substr(hash('crc32b', $host), 0, 8)) . 'GX', 'os' => $osName, 'os_build' => $osVersion, 'uptime' => $state === 'restart' ? '23d 4h' : (5 + $i * 11 % 140) . 'h',
@@ -333,8 +342,9 @@ foreach ($fleet as $i => [$cid, $site, $host, $display, $osKey, $state, $user, $
         $apps = $i % 3 === 0 ? [['id' => 'Google.Chrome', 'name' => 'Google Chrome', 'current' => '141.0.7390.123', 'available' => '142.0.7444.60'], ['id' => 'Zoom.Zoom', 'name' => 'Zoom Workplace', 'current' => '6.5.9', 'available' => '6.6.2']] : [];
         put($pdo, 'agent_app_updates', ['agent_id' => $id, 'last_scan_at' => at(3600 * 5), 'update_count' => count($apps), 'apps_json' => $apps]);
         // Antivirus posture sensor (Phase 6.1a): real-time protection, tamper protection, signature age.
-        $avOff = $state === 'av_off';
+        $avOff = $state === 'av_off' || ($dataset === 'connected' && $id === 1005);
         foreach (['av_rtp_enabled' => $avOff ? 0 : 1, 'av_tamper_protected' => $avOff ? 0 : 1, 'av_signature_age_days' => $avOff ? 9 : 0] as $metric => $value) {
+            if ($dataset === 'connected' && $id === 1007 && $metric === 'av_rtp_enabled') continue;
             put($pdo, 'agent_metric_samples', ['agent_id' => $id, 'metric_key' => $metric, 'instance' => '', 'value' => $value, 'sampled_at' => $sampled]);
         }
     }
@@ -721,6 +731,6 @@ if ($dataset === 'connected') {
 }
 
 echo json_encode(['dataset' => $dataset, 'agents' => count($agentIds), 'alerts' => $alertId - 5000, 'jobs' => $jobId - 9000, 'failed_job' => $failedJob,
-    'agent' => ['remote_ready' => $agentIds['CRD-OFFICE-MGR'],'online_windows' => $agentIds['CRD-FRONT-01'], 'offline_windows' => $agentIds['CRD-OP2'], 'mac' => $agentIds['CRD-DR-LAPTOP'], 'linux' => $agentIds['BAG-BACKUP'], 'never' => $agentIds['CRD-SPARE'], 'server' => $agentIds['CRD-SERVER'], 'fs' => $agentIds['BAG-FS01']],
+    'agent' => ['bd_sophos' => 1002, 'bd_consumer' => 1004, 'bd_no_av' => 1005, 'bd_empty' => 1007, 'remote_ready' => $agentIds['CRD-OFFICE-MGR'],'online_windows' => $agentIds['CRD-FRONT-01'], 'offline_windows' => $agentIds['CRD-OP2'], 'mac' => $agentIds['CRD-DR-LAPTOP'], 'linux' => $agentIds['BAG-BACKUP'], 'never' => $agentIds['CRD-SPARE'], 'server' => $agentIds['CRD-SERVER'], 'fs' => $agentIds['BAG-FS01']],
     'alert' => ['server_open' => $serverOpenAlert, 'server_reviewed' => $serverReviewedAlert, 'mac_open' => $macOpenAlert],
     'job' => ['mac_check' => $macCheck, 'mac_waiting' => $macWaiting]], JSON_UNESCAPED_SLASHES), "\n";
