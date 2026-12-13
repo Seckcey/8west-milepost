@@ -901,9 +901,10 @@ const REPAIR_EXECUTION_UNSENT_CASE_SQL = "r.owner_kind=CAST('automation' AS BINA
 const REPAIR_EXECUTION_CLOSED_CASE_SQL = "EXISTS (SELECT 1 FROM westy_diag_sessions s
         WHERE s.tenant_id=r.tenant_id AND s.agent_id=r.agent_id AND s.id=r.session_id AND s.closed_at IS NOT NULL)
     AND NOT EXISTS (SELECT 1 FROM westy_alert_queue_items i
-        WHERE i.tenant_id=r.tenant_id AND i.session_id=r.session_id AND i.status IN ('active','draining'))
-    AND NOT EXISTS (SELECT 1 FROM westy_queue_approvals p
-        WHERE p.tenant_id=r.tenant_id AND p.session_id=r.session_id AND p.status IN ('pending','approved'))";
+        LEFT JOIN westy_queue_approvals p ON p.tenant_id=i.tenant_id AND p.item_id=i.id
+            AND p.session_id=i.session_id AND p.status IN ('pending','approved')
+        WHERE i.tenant_id=r.tenant_id AND i.session_id=r.session_id
+            AND (i.status IN ('active','draining') OR p.id IS NOT NULL))";
 
 /** The caller holds tenant and device locks. Share schema probes only within that transaction. */
 function repair_execution_refuse_unsent(PDO $pdo, int $agentId, int $jobId, bool $sweep = false, ?array &$storage = null): bool
@@ -967,15 +968,15 @@ function repair_execution_unsent_candidates(PDO $pdo, int $limit): array
     }
     $native = endpoint_shell_installed($pdo) ? ' AND NOT EXISTS (SELECT 1 FROM endpoint_shell_actions n
         WHERE n.tenant_id=r.tenant_id AND n.agent_id=r.agent_id AND n.job_id=r.job_id)' : '';
-    // Give each computer its oldest slot first so one failing batch cannot monopolize every tick.
+    // Take one receipt per computer per round, oldest job first within each round.
     $q = tenant_prepare($pdo, script_runs_legacy_sql($pdo, 'SELECT r.job_id, r.agent_id FROM repair_executions r
         JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
         JOIN agents a ON a.id=j.agent_id AND a.tenant_id=r.tenant_id
-        WHERE r.tenant_id=? AND r.expires_at<=UTC_TIMESTAMP() AND ' . $owners . $native .
-        ' AND ' . REPAIR_EXECUTION_UNSENT_RECEIPT_SQL . ' AND ' . REPAIR_EXECUTION_UNSENT_JOB_SQL . "
+        WHERE r.tenant_id=? AND r.expires_at<=UTC_TIMESTAMP() AND ' . REPAIR_EXECUTION_UNSENT_RECEIPT_SQL .
+        ' AND ' . REPAIR_EXECUTION_UNSENT_JOB_SQL . '/*script_run_legacy*/ AND ' . $owners . $native . "
         AND NOT EXISTS (SELECT 1 FROM audit_log l
             WHERE l.tenant_id=r.tenant_id AND l.agent_id=r.agent_id AND l.action='job_requeue' AND l.detail=CONCAT('job=',j.id))
-        /*script_run_legacy*/ ORDER BY (ROW_NUMBER() OVER (PARTITION BY r.agent_id ORDER BY j.id)=1) DESC, j.id LIMIT ?", 'j'));
+        ORDER BY ROW_NUMBER() OVER (PARTITION BY r.agent_id ORDER BY j.id), j.id LIMIT ?", 'j'));
     $q->bindValue(1, tenant_require(), PDO::PARAM_INT);
     $q->bindValue(2, min(100, $limit), PDO::PARAM_INT);
     $q->execute();

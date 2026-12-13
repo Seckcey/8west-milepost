@@ -669,17 +669,28 @@ try {
             && (int)$pdo->query('SELECT COUNT(*) FROM repair_executions WHERE agent_id=701 AND refused_at IS NULL')->fetchColumn() === 125,
             'A persistent failure on 125 earlier receipts cannot starve another computer');
     }
+    // Only the newest 50 receipts on the healthy computer are waiting, behind 76 older failures.
+    $sql('UPDATE repair_executions SET refused_at=NULL WHERE tenant_id=1 AND agent_id=702 AND job_id>=?', [$gaps[151]]);
+    $rounds = [];
+    for ($n = 0; $n < 100; $n += 2) {
+        $rounds[] = $gaps[$n];
+        $rounds[] = $gaps[151 + $n];
+    }
+    $check($candidateIds() === $rounds && $tick(100) === ['refused'=>50, 'computers'=>1, 'errors'=>1]
+        && (int)$pdo->query('SELECT COUNT(*) FROM repair_executions WHERE agent_id=702 AND refused_at IS NULL')->fetchColumn() === 0,
+        'The healthy computer gets every second slot even when the older batch rolls back');
 } finally { $pdo->exec('DROP TRIGGER fixture_unsent_failure'); }
 $check($tick(100)['refused'] === 100 && $tick(100)['refused'] === 25 && $candidateIds() === [],
     'The failed computer drains in order once its write succeeds');
 
 // Start with a qualifying closed automation case. Change just one fact at a time.
 $pdo->exec('CREATE TABLE westy_diag_sessions(id INT PRIMARY KEY,tenant_id INT,agent_id INT,closed_at DATETIME)');
-$pdo->exec('ALTER TABLE westy_alert_queue_items ADD status VARCHAR(20)');
-$pdo->exec('ALTER TABLE westy_queue_approvals ADD tenant_id INT, ADD session_id INT, ADD status VARCHAR(20)');
+$pdo->exec('ALTER TABLE westy_alert_queue_items ADD status VARCHAR(20), ADD UNIQUE KEY uq_westy_queue_session(session_id)');
+$pdo->exec('ALTER TABLE westy_queue_approvals ADD tenant_id INT, ADD item_id INT, ADD session_id INT, ADD status VARCHAR(20),
+    ADD KEY idx_westy_queue_approval_item(tenant_id,item_id,id)');
 $pdo->exec('INSERT INTO westy_diag_sessions VALUES(700,1,703,UTC_TIMESTAMP())');
-$pdo->exec("INSERT INTO westy_alert_queue_items VALUES(700,1,703,700,'needs_human')");
-$pdo->exec("INSERT INTO westy_queue_approvals VALUES(700,1,700,'consumed')");
+$pdo->exec("INSERT INTO westy_alert_queue_items VALUES(712,1,703,700,'needs_human')");
+$pdo->exec("INSERT INTO westy_queue_approvals VALUES(700,1,712,700,'consumed')");
 $sql('INSERT INTO automation_runs VALUES(700,1,703,?)', [$doubt]);
 $sql("UPDATE repair_executions SET refused_at=NULL,owner_kind='automation',session_id=700 WHERE job_id=?", [$doubt]);
 $check($candidateIds() === [$doubt], 'The closed case with a matching run and consumed approval qualifies');
@@ -698,10 +709,11 @@ foreach ([
     'missing session'=>'DELETE FROM westy_diag_sessions WHERE id=700',
     'foreign session'=>'UPDATE westy_diag_sessions SET tenant_id=2 WHERE id=700',
     'different computer'=>'UPDATE westy_diag_sessions SET agent_id=701 WHERE id=700',
-    'active item'=>"UPDATE westy_alert_queue_items SET status='active' WHERE id=700",
-    'draining item'=>"UPDATE westy_alert_queue_items SET status='draining' WHERE id=700",
+    'active item'=>"UPDATE westy_alert_queue_items SET status='active' WHERE id=712",
+    'draining item'=>"UPDATE westy_alert_queue_items SET status='draining' WHERE id=712",
     'pending approval'=>"UPDATE westy_queue_approvals SET status='pending' WHERE id=700",
     'approved request'=>"UPDATE westy_queue_approvals SET status='approved' WHERE id=700",
+    'pending beside consumed'=>"INSERT INTO westy_queue_approvals VALUES(701,1,712,700,'pending')",
     'missing run'=>'DELETE FROM automation_runs WHERE id=700',
     'wrong automation'=>"UPDATE repair_executions SET subject_id=2 WHERE job_id=$doubt",
     'wrong run device'=>'UPDATE automation_runs SET agent_id=701 WHERE id=700',

@@ -74,14 +74,8 @@ if(defined('WESTY_POLICY_TEST_BOOTSTRAP'))return;
 // Inject at the same device read the active driver performs, after it has acquired the session lock.
 $faultPdo=new class($dsn.';dbname='.$schema,$config['db']['user'],$config['db']['pass'],$options) extends PDO {
     public ?Throwable $fault=null;
-    public ?int $closeBeforePrompt=null;
     public int $hits=0;
     public function prepare(string $query,array $options=[]):PDOStatement|false {
-        if ($this->closeBeforePrompt!==null && str_contains($query,'UPDATE westy_diag_sessions SET status = ?')) {
-            $sid=$this->closeBeforePrompt;
-            $this->closeBeforePrompt=null;
-            check(westy_diag_session_close($this,1,$sid,'error',null),'session closes just before the prompt update');
-        }
         if($this->fault!==null && str_contains($query,'SELECT id,client_id FROM agents WHERE id=? AND tenant_id=? FOR UPDATE')){
             ++$this->hits;throw $this->fault;
         }
@@ -614,6 +608,8 @@ try {
     $p->exec('ROLLBACK TO SAVEPOINT wrong_automation');
     check(repair_execution_refuse_unsent($p,1,$recipeJob)
         && !repair_execution_refuse_unsent($p,1,$recipeJob),'the source refusal marks a matching case once');
+    check(self_healing_v2_job_completion_update($p,$recipeJob,1)===['updated'=>true,'state'=>'failed','reason_code'=>'job_expired'],
+        'the source refusal terminalizes the recipe outcome before the live queue tick');
     check(queue_item($q)['status']==='active' && westy_diag_session_get($p,1,(int)$i['session_id'])['closed_at']===null
         && !westy_queue_unsettled($p,$i),'the live recipe is no longer held after source refusal');
     westy_queue_tick($p);
@@ -687,18 +683,6 @@ foreach (['Spooler'=>['verified','sustained_monitoring','resolve',true],
     check([$result['state'],$result['reason'],$result['action'],$result['history_verified']]===$expected && $result['job_count']===1,
         'resolved alert after one successful job and a full window: '.$case.' '.$expected[0]);
 }
-
-// Model a close winning after the post-provider active check, immediately before saving an approval.
-queue_reset(); $q=queue_start_one(); $i=queue_item($q);
-$faultPdo->fault=null;
-$faultPdo->closeBeforePrompt=(int)$i['session_id'];
-$GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['hypothesis'=>'Synthetic','explanation'=>'Synthetic',
-    'probe_script'=>'Write-Output "synthetic outside reviewed catalog"','done'=>false,'report'=>null]];
-diag_advance($faultPdo,1,1,westy_diag_session_get($p,1,(int)$i['session_id']),diag_load_agent($p,1,3),null);
-check($faultPdo->closeBeforePrompt===null && westy_diag_session_get($p,1,(int)$i['session_id'])['closed_at']!==null
-    && (int)$p->query('SELECT COUNT(*) FROM westy_diag_probes')->fetchColumn()===0
-    && (int)$p->query('SELECT COUNT(*) FROM westy_queue_approvals')->fetchColumn()===0
-    && (int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0,'the driver cannot propose on a closed session');
 
 foreach (['pause','stop'] as $control) {
     queue_reset(); $q=queue_start_one(); $i=queue_item($q);

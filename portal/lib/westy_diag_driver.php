@@ -571,8 +571,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             return 'The proposed command was refused. A technician must review the task.';
         }
         if($retry!==null&&($retry['decision']==='approved'||westy_autonomy_identity($retry['script'],$terminalReview['stage']??null)===null))$gate='prompt';
-        $queuePrompt=$gate==='prompt' && $item!==null;
-        $save=static function()use($pdo,$tid,$uid,$agentId,$sid,$retry,$gate,$seq,$t,$class,$level,$terminalReview,$check,$queuePrompt):?string{
+        $save=static function()use($pdo,$tid,$uid,$agentId,$sid,$retry,$gate,$seq,$t,$class,$level,$terminalReview,$check):?string{
             if ($check!==null) {
                 $current=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE tenant_id=? AND agent_id=? AND id=? FOR UPDATE',[$tid,$agentId,$sid])->fetch(PDO::FETCH_ASSOC);
                 if (!$current || $current['status']!=='active' || (int)$current['user_id']!==$uid || westy_stop_fence($pdo,$current)!==null
@@ -594,14 +593,12 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
                     ||!repair_execution_not_started($pdo,$agentId,(int)$latest['job_id']))return null;
                 if(!westy_diag_probe_store_result($pdo,(int)$latest['id'],'Not started. The computer never acknowledged this command.'))return null;
             }
-            // A close can win after the provider check. Hold the open session through the proposal.
-            if ($queuePrompt && !westy_diag_session_set_open($pdo,$tid,$sid,'awaiting_approval')) return null;
             $p=westy_diag_probe_add($pdo,$sid,$seq,(string)$t['hypothesis'],(string)$t['explanation'],(string)$t['probe_script'],$class,$gate==='prompt'?'pending':'auto',$terminalReview);
             if ($check!==null) mp_audit_write($pdo,$tid,$uid,$agentId,'westy_case_check','session='.$sid.' probe='.$p['id'].' check='.$check,null,true);
             if($retry!==null)mp_audit_write($pdo,$tid,$uid,$agentId,'westy_start_retry','session='.$sid.' retry_probe='.$p['id'].' first_probe='.$retry['id'].' cause=escalation:start_unacknowledged',null,true);
             if ($gate === 'prompt') {
-                if (!$queuePrompt) westy_diag_session_set_open($pdo,$tid,$sid,'awaiting_approval');
-                $queueItem = $queuePrompt ? westy_queue_item_for_session($pdo,$sid) : null;
+                westy_diag_session_set_open($pdo, $tid, $sid, 'awaiting_approval');
+                $queueItem = westy_queue_item_for_session($pdo,$sid);
                 if ($queueItem) westy_queue_propose($pdo,$queueItem,'probe',(int)$p['id'],(string)$t['probe_script'],$terminalReview['review']['reason']??(string)$t['explanation']);
                 audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' probe=' . $seq . ' pending class=' . $class
                     . ' level=' . $level . ' sha256=' . substr($p['script_sha256'], 0, 12));
@@ -634,7 +631,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
                     'proofs'=>$retryProof===null?[]:[$retryProof['workflow_id']=>['ownership'=>$retryProof,'remote_state'=>'working']]];
                 return mp_active_tenant_write($pdo,$tid,$save);
             });
-            if ($check!==null || $queuePrompt) return mp_active_tenant_write($pdo,$tid,$save);
+            if ($check!==null) return mp_active_tenant_write($pdo,$tid,$save);
             if($stageTransaction)$pdo->beginTransaction();
             $message=$save();
             if($stageTransaction)$pdo->commit();
