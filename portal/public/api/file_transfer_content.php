@@ -16,6 +16,7 @@ tenant_bind(tenant_of_agent($agent));
 try {
     $query=ft_wire_query($_SERVER['QUERY_STRING'] ?? '',false);
     if (!ft_enabled()) throw new FtRefused(503);
+    if (!ft_pilot_allows(tenant_require(),(int)$agent['id'])) throw new FtRefused(404);
     $pdo=db();
     $hold=ft_hold($pdo,tenant_require(),(int)$agent['id']);
     register_shutdown_function('ft_release',$pdo,$hold);
@@ -38,7 +39,8 @@ if ($offset===null) {
 if (fseek($file,$offset)!==0 || time()>=$open['deadline']) json_out(['ok'=>false],410);
 if (session_status()===PHP_SESSION_ACTIVE) session_write_close();
 set_time_limit(FT_SLOT_IDLE_SECONDS);
-ignore_user_abort(false);
+// Let the loop record previously flushed bytes when the client disconnects.
+ignore_user_abort(true);
 ini_set('zlib.output_compression','0');
 while (ob_get_level()>0 && ob_end_clean()) {}
 if ($range!==null) {
@@ -58,8 +60,10 @@ try {
         echo $data;
         flush();
         $now=hrtime(true);
-        if (connection_aborted() || $now-$lastFlush>=FT_SLOT_IDLE_SECONDS*1_000_000_000) break;
+        if (connection_aborted()) break;
+        $idle=$now-$lastFlush>=FT_SLOT_IDLE_SECONDS*1_000_000_000;
         $lastFlush=$now;
+        if ($idle) break;
         $remaining-=strlen($data);
         if ($remaining===0 || $now-$lastSlot>=1_000_000_000) {
             ft_check_slot($pdo,$hold);
@@ -71,6 +75,7 @@ try {
             $lastProgress=$now;
         }
     }
+    if ($lastFlush>$lastProgress) ft_stream_progress($pdo,$agent,$query['job'],$open['transfer']);
 } catch (Throwable) {
     // Headers and some bytes may already be on the wire. The agent resumes the short response by Range.
 } finally { fclose($file); }

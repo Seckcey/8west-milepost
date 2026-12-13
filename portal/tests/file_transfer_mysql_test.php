@@ -12,6 +12,9 @@ foreach (glob(__DIR__ . '/../lib/*.php') as $file) copy($file, "$app/lib/" . bas
 foreach (['jobs','file_transfer_upload','file_transfer_content'] as $api) {
     core_test_put("$app/public/api/$api.php",file_get_contents(__DIR__ . "/../public/api/$api.php"));
 }
+foreach (['job_status','agent_jobs'] as $page) {
+    core_test_put("$app/public/$page.php",file_get_contents(__DIR__ . "/../public/$page.php"));
+}
 core_test_put("$app/cron/script_run_reconcile.php",file_get_contents(__DIR__.'/../cron/script_run_reconcile.php'));
 $pilot=[1=>[1,3,4,5,6],2=>[2]];
 $settings = ['db'=>$dbConfig,'tenancy'=>['mode'=>'pool'],'force_https'=>true,
@@ -133,9 +136,43 @@ function ft_check_success_replay(int $id, int $job, array $result): void
     }
     $other=li_test_row($db,'SELECT * FROM agents WHERE id=?',[3]);
     ft_refused(fn()=>ft_apply_result($db,$other,$job,'done',0,json_encode($result)),404);
+    $wire=json_encode(['job_id'=>$job,'status'=>'done','exit_code'=>0,'output'=>json_encode($result)]);
+    ft_same(404,ft_test_http('jobs.php',2,$wire,['Content-Type: application/json'])[0],'foreign tenant replay');
+    tenant_unbind(); tenant_bind(2);
+    $foreign=li_test_row($db,'SELECT * FROM agents WHERE id=?',[2]);
+    ft_refused(fn()=>ft_apply_result($db,$foreign,$job,'done',0,json_encode($result)),404);
+    tenant_unbind(); tenant_bind(1);
     ft_same($stored,ft_job($job),'replays leave the job unchanged');
     ft_same($transfer,ft_record($id),'replays leave the transfer unchanged');
     ft_same($audits,$db->query('SELECT COUNT(*) FROM audit_log')->fetchColumn(),'no second audit on replay');
+}
+function ft_check_technician_history(int $ordinary, int $push, int $pull): void
+{
+    global $db,$app;
+    $db->exec('CREATE TABLE tool_actions (id VARCHAR(64) PRIMARY KEY, tenant_id INT, display_name VARCHAR(128))');
+    $db->exec('CREATE TABLE native_job_requests (job_id INT, agent_id INT, tenant_id INT, client_id INT)');
+    $db->exec("INSERT INTO clients(id,tenant_id,name) VALUES(1,1,'Fixture')");
+    $db->exec('UPDATE agents SET client_id=1 WHERE id=1');
+    session_save_path($app);
+    session_start_secure();
+    $_SESSION=['uid'=>3,'auth_origin'=>'local'];
+    $cookie=['Cookie: '.session_name().'='.session_id()];
+    session_write_close();
+    foreach (['/job_status.php?agent=1','/agent_jobs.php?id=1'] as $route) {
+        [$code,$wire]=ft_test_http($route,0,null,$cookie);
+        ft_same(200,$code,"technician history $route");
+        $rows=json_decode($wire,true,8,JSON_THROW_ON_ERROR)['jobs'];
+        $ids=array_column($rows,'id');
+        ft_check(in_array($ordinary,$ids,true),"ordinary job visible in $route");
+        ft_same([],array_intersect([$push,$pull],$ids),"transfer jobs hidden in $route");
+    }
+    foreach ([$push,$pull] as $job) {
+        ft_same(404,ft_test_http("/agent_jobs.php?id=1&job=$job",0,null,$cookie)[0],'transfer detail hidden');
+    }
+    [$code,$wire]=ft_test_http("/agent_jobs.php?id=1&job=$ordinary",0,null,$cookie);
+    ft_same(200,$code,'technician can view ordinary job detail');
+    ft_same('ordinary result',json_decode($wire,true,8,JSON_THROW_ON_ERROR)['job']['output'],'ordinary output visible');
+    $db->exec('UPDATE agents SET client_id=NULL WHERE id=1');
 }
 function ft_refused(callable $work, int $code): FtRefused
 {
@@ -296,13 +333,52 @@ ft_refused(fn()=>ft_complete_push($db,1,$id,$hash),410);
 [$emptyId,$emptyJob]=ft_push_fixture('');
 ft_same($emptyJob,(int)ft_claim_http()['id'],'empty send poll');
 $emptyUrl="file_transfer_content.php?job=$emptyJob";
+$emptyProgress=ft_record($emptyId)['last_progress_at'];
 [$code,$zero,$headers]=ft_test_http($emptyUrl);
 ft_same(200,$code,'empty stream HTTP status');
 ft_same('',$zero,'empty stream body');
 ft_same('0',$headers['content-length']??null,'empty stream length header');
 ft_same(416,ft_test_http($emptyUrl,1,null,['Range: bytes=0-'])[0],'empty stream unsatisfiable resume');
+ft_same($emptyProgress,ft_record($emptyId)['last_progress_at'],'empty stream leaves the progress clock unchanged');
 ft_same(200,ft_receipt($emptyJob,array_replace($pushResult,['bytes'=>0,'sha256'=>hash('sha256','')])),'empty send result HTTP status');
 ft_same('done',ft_record($emptyId)['state'],'empty send completion');
+
+// Exceed the loopback send buffer so closing the client interrupts a live response.
+$length=8*FT_CHUNK_BYTES;
+$streamId=ft_begin_push($db,1,1,'stream.bin',$length);
+$chunk=str_repeat('x',FT_CHUNK_BYTES);
+$digest=hash_init('sha256');
+for ($offset=0;$offset<$length;$offset+=FT_CHUNK_BYTES) {
+    ft_append_browser_chunk($db,1,$streamId,$offset,$chunk);
+    hash_update($digest,$chunk);
+}
+$streamJob=ft_complete_push($db,1,$streamId,hash_final($digest));
+ft_same($streamJob,ft_claim_http()['id'],'claim interrupted stream');
+$url="file_transfer_content.php?job=$streamJob";
+$db->exec('CREATE TABLE stream_progress (stamp DATETIME(6))');
+$db->exec('CREATE TRIGGER count_progress AFTER UPDATE ON file_transfers FOR EACH ROW
+    INSERT INTO stream_progress VALUES (NEW.last_progress_at)');
+$writes=static function () use ($db): int {
+    // The single-threaded server finishes the previous request before answering this one.
+    ft_same(400,ft_test_http('file_transfer_content.php?job=0')[0],'stream request finished');
+    return (int)$db->query('SELECT COUNT(*) FROM stream_progress')->fetchColumn();
+};
+ft_same(416,ft_test_http($url,1,null,["Range: bytes=$length-"])[0],'no file bytes sent');
+ft_same(0,$writes(),'no progress without file bytes');
+$socket=stream_socket_client("tcp://$address",$errno,$error,5);
+ft_check(is_resource($socket),'open stream client');
+stream_set_timeout($socket,10);
+fwrite($socket,"GET /api/$url HTTP/1.0\r\nHost: $address\r\nX-Forwarded-Proto: https\r\nAuthorization: Bearer {$tokens[1]}\r\n\r\n");
+ft_check(str_contains((string)fgets($socket),' 200 '),'interrupted stream starts');
+while (($line=fgets($socket))!==false && $line!=="\r\n") {}
+ft_check(stream_get_contents($socket,131072)===substr($chunk,0,131072),'first two flushes reached the client');
+fclose($socket);
+ft_same(1,$writes(),'short response records one progress update');
+ft_same(206,ft_test_http($url,1,null,['Range: bytes='.($length-1).'-'])[0],'complete resumed response');
+ft_same(2,$writes(),'normal last flush records only one more update');
+$db->exec('DROP TRIGGER count_progress');
+ft_cancel($db,1,$streamId);
+
 [$id,$job]=ft_push_fixture($body);
 $file=ft_disk($id);
 ft_same('600',decoct(fileperms($file)&0777),'private file mode');
@@ -355,6 +431,11 @@ ft_same(404,ft_test_http($content)[0],'revoked requester cannot authorize conten
 $db->exec("UPDATE users SET role='admin' WHERE id=1");
 $hold=ft_hold($db,1,1);
 ft_same(429,ft_test_http($content)[0],'per-agent cap');
+touch("$app/removed");
+foreach ([ft_test_http($content),ft_test_http($upload.'&offset=0',1,'x')] as $response) {
+    ft_same([404,'{"ok":false}'],array_slice($response,0,2),'non-pilot refusal precedes the busy slot');
+}
+unlink("$app/removed");
 ft_release($db,$hold);
 $holds=[ft_hold($db,1,3),ft_hold($db,1,4)];
 ft_refused(fn()=>ft_hold($db,1,5),429);
@@ -377,31 +458,35 @@ ft_refused(fn()=>ft_hold($db,3,8),429);
 ft_same(429,ft_test_http($content)[0],'global cap');
 foreach ($holds as $held) ft_release($db,$held);
 // Simulate a PHP worker blocked in output: its SQL session stays completely idle during the wait.
-$leaseDb=new PDO("mysql:host={$dbConfig['host']};port={$dbConfig['port']};dbname={$dbConfig['name']}",
-    $dbConfig['user'],$dbConfig['pass'],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);
-$stuck=ft_hold($leaseDb,1,1);
-ft_same(FT_SLOT_IDLE_SECONDS,(int)$leaseDb->query('SELECT @@SESSION.wait_timeout')->fetchColumn(),'server owns the slot deadline');
-$leaseDb->exec('SET SESSION wait_timeout=1');
-ft_refused(fn()=>ft_hold($db,1,1),429);
-$until=microtime(true)+6;
-do {
-    usleep(100000);
-    try { $replacement=ft_hold($db,1,1); break; }
-    catch (FtRefused $e) { ft_same(429,$e->getCode(),'busy while stalled session lives'); }
-} while (microtime(true)<$until);
-ft_check(isset($replacement),'idle database session gives its slots back with the PHP worker still alive');
-$releaseLog="$root/release-errors";
-touch($releaseLog);
-$oldLog=ini_set('error_log',$releaseLog);
-$oldLogging=ini_set('log_errors','1');
-try { ft_release($leaseDb,$stuck); }
-finally {
-    ini_set('error_log',$oldLog);
-    ini_set('log_errors',$oldLogging);
+foreach ([false,true] as $emulate) {
+    $leaseDb=new PDO("mysql:host={$dbConfig['host']};port={$dbConfig['port']};dbname={$dbConfig['name']};charset=utf8mb4",
+        $dbConfig['user'],$dbConfig['pass'],[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>$emulate]);
+    $stuck=ft_hold($leaseDb,1,1);
+    ft_same(FT_SLOT_IDLE_SECONDS,(int)$leaseDb->query('SELECT @@SESSION.wait_timeout')->fetchColumn(),'server owns the slot deadline');
+    $leaseDb->exec('SET SESSION wait_timeout=1');
+    ft_refused(fn()=>ft_hold($db,1,1),429);
+    unset($replacement);
+    $until=microtime(true)+6;
+    do {
+        usleep(100000);
+        try { $replacement=ft_hold($db,1,1); break; }
+        catch (FtRefused $e) { ft_same(429,$e->getCode(),'busy while stalled session lives'); }
+    } while (microtime(true)<$until);
+    ft_check(isset($replacement),'idle database session gives its slots back with the PHP worker still alive');
+    $releaseLog="$root/release-errors";
+    touch($releaseLog);
+    $oldLog=ini_set('error_log',$releaseLog);
+    $oldLogging=ini_set('log_errors','1');
+    try { ft_release($leaseDb,$stuck); }
+    finally {
+        ini_set('error_log',$oldLog);
+        ini_set('log_errors',$oldLogging);
+    }
+    ft_same('',file_get_contents($releaseLog),'release of a dropped connection emits no mysqlnd warning');
+    ft_refused(fn()=>ft_hold($db,1,1),429);
+    ft_release($db,$replacement);
 }
-ft_same('',file_get_contents($releaseLog),'release of a dropped connection emits no mysqlnd warning');
-ft_refused(fn()=>ft_hold($db,1,1),429);
-ft_release($db,$replacement);
 $in=fopen('php://temp','w+b'); fwrite($in,$body); rewind($in);
 $hold=ft_hold($db,1,1);
 ft_same($body,ft_read_upload($db,$hold,$in,$size),'bounded reader preserves chunk bytes');
@@ -431,6 +516,7 @@ ft_same('done',ft_job($job)['status'],'terminal job status');
 ft_same($pushResult,json_decode(ft_job($job)['output'],true),'terminal receipt is immutable');
 $db->prepare('UPDATE file_transfers SET expires_at=UTC_TIMESTAMP() WHERE id=?')->execute([$id]);
 ft_same(200,ft_receipt($job,$pushResult),'completed push remains acknowledged past the byte deadline');
+$finishedPush=$job;
 
 [$id,$job]=ft_pull_fixture();
 $upload="file_transfer_upload.php?job=$job";
@@ -451,6 +537,7 @@ ft_same(503,ft_test_http($upload.'&offset=0',1,'x')[0],'kill switch stops upload
 unlink("$app/disabled");
 touch("$app/removed");
 ft_same(404,ft_test_http($upload.'&offset=0',1,'x')[0],'pilot removal stops upload');
+ft_same(404,ft_test_http($upload.'&offset=0',1,str_repeat('x',FT_CHUNK_BYTES+1))[0],'pilot refusal precedes body checks');
 ft_same(404,ft_test_http("$upload&offset=0&final=1&sha256=$hash&bytes=$size",1,$body)[0],'pilot removal stops seal');
 ft_same(0,(int)ft_record($id)['stored_bytes'],'refused uploads leave no bytes');
 unlink("$app/removed");
@@ -472,6 +559,7 @@ ft_same(409,ft_test_http("$upload&offset=$size&final=1&sha256=".hash('sha256','d
     'conflicting retry cannot replace an accepted seal');
 ft_same(200,ft_receipt($job,$pullResult),'verified pull result HTTP status');
 ft_same('ready',ft_record($id)['state'],'both receipts make a pull ready');
+ft_check_technician_history($ordinary,$finishedPush,$job);
 ft_check_success_replay($id,$job,$pullResult);
 $CONFIG['file_transfer']['enabled']=false;
 ft_refused(fn()=>ft_open_download($db,1,$id),503);
@@ -512,6 +600,23 @@ ft_same(true,is_file($young),'disabled sweep preserves young orphan');
 ft_same(false,is_file($file),'disabled sweep purges expired file');
 ft_same('expired',ft_record($id)['state'],'retention while disabled');
 unset($CONFIG['file_transfer']['enabled']);
+[$id,$job]=ft_pull_fixture();
+ft_same($job,ft_claim_http()['id'],'claim pull for missing-content replay');
+ft_same(200,ft_test_http("file_transfer_upload.php?job=$job&offset=0&final=1&sha256=$hash&bytes=$size",1,$body)[0],
+    'seal pull before content loss');
+ft_same(200,ft_receipt($job,$pullResult),'settle pull before content loss');
+ft_same('ready',ft_record($id)['state'],'pull ready before content loss');
+unlink(ft_disk($id));
+ft_refused(fn()=>ft_open_download($db,1,$id),410);
+$failed=ft_record($id);
+$settled=ft_job($job);
+ft_same('failed',$failed['state'],'verification closes the missing pull');
+ft_same('done',$settled['status'],'original successful job stays closed');
+$audits=$db->query('SELECT COUNT(*) FROM audit_log')->fetchColumn();
+ft_same(404,ft_receipt($job,$pullResult),'lost content cannot be acknowledged again');
+ft_same($failed,ft_record($id),'missing-content replay preserves transfer');
+ft_same($settled,ft_job($job),'missing-content replay preserves job');
+ft_same($audits,$db->query('SELECT COUNT(*) FROM audit_log')->fetchColumn(),'no missing-content replay audit');
 $removedDir="$storage/19";
 mkdir($removedDir,0700);
 $orphan=$removedDir.'/'.bin2hex(random_bytes(16));
