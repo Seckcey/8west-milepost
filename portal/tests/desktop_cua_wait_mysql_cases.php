@@ -186,6 +186,33 @@ dx_check($receipt['state']==='executed'&&$receipt['result']['contract']===MP_CUA
 $again=$shellSvc('cua_result',$identity+['action_id'=>$command['action_id']]);
 dx_check(isset($again['response_unavailable'],$again['observation_unavailable'])&&!isset($again['response'])&&!isset($again['observation']),
     'neither the result nor the read is replayed');
+// Exercise the HTTP cleanup policy with a writable store, then with a failed mount.
+require_once $root.'/lib/desktop_http.php';
+foreach([false,true] as $ready){
+    $shellSvc('cua',$cua($identity,$click,['observe'=>$observe]));
+    $claimed=$shellNative('poll',['clock_version'=>1])['cua'];
+    $answer=array_replace($result,['action_id'=>$claimed['action_id'],'finished_at'=>time()]);
+    $answer['response']['isError']=true;
+    $lookup=$identity+['action_id'=>$claimed['action_id']];
+    $directory=desktop_transient_directory();
+    $before=scandir($directory);
+    desktop_http_cleanup_gate('cua_result');
+    desktop_native_dispatch($p,$pair['native_capability'],['contract'=>MP_DESKTOP_CONTRACT,'pairing_id'=>$pair['pairing_id'],
+        'operation'=>'cua_result','data'=>$answer],null,$ready?true:null);
+    if(!$ready)dx_check(scandir($directory)===$before,'closed cleanup gate stores neither response nor screen read');
+    if(!$ready)$GLOBALS['CONFIG']['desktop_companion']['volatile_directory']=$root;
+    try{
+        desktop_http_cleanup_gate('cua_result');
+        desktop_http_service_prune('cua_result');
+        $outcome=$shellSvc('cua_result',$lookup);
+    }finally{$GLOBALS['CONFIG']['desktop_companion']['volatile_directory']=$directory;}
+    dx_check($outcome['state']==='refused'&&$outcome['result']['state']==='returned'&&$outcome['result']['driver_error']===true,
+        'driver error survives cleanup and mount failure');
+    if($ready)dx_check($outcome['response']===$answer['response']&&$outcome['observation']===$answer['observation'],
+        'healthy cleanup preserves both one-time payloads');
+    else dx_check($outcome['response_unavailable']==='cleanup_unavailable'&&!isset($outcome['response'])&&!isset($outcome['observation']),
+        'the receipt survives a failed mount and reports the withheld response');
+}
 $shellSvc('cua',$cua($identity,$click,['observe'=>null]));$command=$shellNative('poll',['clock_version'=>1])['cua'];
 dx_check($command['contract']===MP_CUA_CONTRACT_V2&&array_key_exists('observe',$command)&&$command['observe']===null,'a v2 command without a read says so');
 $extra=['contract'=>MP_CUA_CONTRACT_V2,'session_id'=>$pair['pairing_id']]+$local+['action_id'=>$command['action_id'],

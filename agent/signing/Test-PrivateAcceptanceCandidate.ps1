@@ -40,7 +40,7 @@ function Get-PrivateLinesSha256([string[]]$Lines) {
 function Get-PrivateReviewedSource([string]$Name) {
     if ($Name -ceq 'milepost') {
         return [pscustomobject]@{
-            repository='https://github.com/Seckcey/8westit_webapp.git'
+            repository='https://github.com/Seckcey/8west-milepost.git'
             baseCommit='d749cd03674e7a13982296f28c5155f323fd67e4'
             candidateCommit='6ff48db4f5baf8e2a2baadb01e78bc820c490f52';fileCount=37
             rawDeltaSha256='2fce10e1f5d90fd26adf1418c12f39dc73e02ae74ce9cff941b44b6965d86fa8'
@@ -145,7 +145,7 @@ function Assert-PrivateAcceptancePolicy($Policy, [string]$CandidateSha, [string]
     [string]$Repository, [string]$Confirmation, [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow) {
     Assert-PrivateAcceptanceScope $Policy $CandidateSha
     if ($EventName -cne 'workflow_dispatch' -or $Ref -cne 'refs/heads/main' -or
-        $Repository -cne 'Seckcey/8westit_webapp' -or $Confirmation -cne 'SIGN PRIVATE 8WV-FRANKIE ONLY') {
+        $Repository -cne 'Seckcey/8west-milepost' -or $Confirmation -cne 'SIGN PRIVATE 8WV-FRANKIE ONLY') {
         throw 'Private acceptance requires the exact manual main invocation.'
     }
     foreach ($sha in @($CandidateSha,$ExpectedMainSha,$RunSha,$CurrentMainSha)) {
@@ -224,8 +224,8 @@ function Invoke-PrivateAcceptanceAdmission([string]$TrustedRoot, [string]$Source
     }
     if ([string]::IsNullOrWhiteSpace($env:GH_TOKEN)) { throw 'Read-only GitHub identity is unavailable.' }
     $headers = @{Authorization = "Bearer $env:GH_TOKEN"; Accept = 'application/vnd.github+json'}
-    $main = Invoke-RestMethod -Uri 'https://api.github.com/repos/Seckcey/8westit_webapp/git/ref/heads/main' -Headers $headers
-    $repo = Invoke-RestMethod -Uri 'https://api.github.com/repos/Seckcey/8westit_webapp' -Headers $headers
+    $main = Invoke-RestMethod -Uri 'https://api.github.com/repos/Seckcey/8west-milepost/git/ref/heads/main' -Headers $headers
+    $repo = Invoke-RestMethod -Uri 'https://api.github.com/repos/Seckcey/8west-milepost' -Headers $headers
     if ($repo.private -ne $true) { throw 'Acceptance artifacts require the private repository.' }
     $policy = Get-Content -LiteralPath (Join-Path $TrustedRoot 'agent/signing/private-acceptance-allowlist.json') -Raw | ConvertFrom-Json
     Assert-PrivateAcceptancePolicy $policy $env:PRIVATE_CANDIDATE_SHA $env:PRIVATE_MAIN_SHA $env:GITHUB_SHA `

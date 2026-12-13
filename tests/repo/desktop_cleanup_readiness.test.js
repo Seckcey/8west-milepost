@@ -17,8 +17,9 @@ test('all desktop HTTP admission paths gate cleanup while Stop bypasses volatile
     assert.ok(source.indexOf('desktop_http_cleanup_gate(')<source.indexOf(`${name==='desktop_pair'?'desktop_pair':'desktop_native_dispatch'}(db()`));
   }
   const source=read('portal/public/api/svc/desktop_sessions.php');
-  assert.match(source,/if\(!in_array\(\$action,\['preview','stop','sign_out','state','result','shell_result','shell_cancel','shell_preferences','terminal_result','terminal_cancel','terminal_preferences','control_result','control_cancel'\],true\)\)desktop_transient_prune\(\)/);
-  assert.ok(source.indexOf('desktop_http_cleanup_gate(')<source.indexOf('desktop_service_dispatch('));
+  assert.match(read('portal/lib/desktop_http.php'),/function desktop_http_service_prune\(string \$action\):void\s*\{\s*if\(!in_array\(\$action,\['preview','stop','sign_out','state','result','shell_result','shell_cancel','shell_preferences','terminal_result','terminal_cancel','terminal_preferences','control_result','control_cancel','cua_result'\],true\)\)desktop_transient_prune\(\);\s*\}/);
+  assert.match(source,/desktop_http_cleanup_gate\(\$action\);\s*desktop_http_service_prune\(\$action\);\s*\$result=desktop_service_dispatch\(/);
+  assert.doesNotMatch(source,/desktop_transient_prune\(/);
   assert.match(read('portal/public/api/desktop_native.php'),/\$request\['data'\]\['observation'\]=null/);
 });
 test('service setup has fixed user, bounded execution, independent timers and no external notification', () => {
