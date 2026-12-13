@@ -334,7 +334,8 @@ function repair_execution_assert_idle(PDO $pdo, int $agentId, bool $retireExpire
         if ($shellJob!==null && (int)$r['job_id']===$shellJob) continue;
         if (!$retireExpired && (int)$r['safely_retireable']===1) { $retireable[(int)$r['job_id']]=true; continue; }
         if (repair_execution_unsettled($r,$pdo)) {
-            $state = $r['status'] !== 'expired' && (int)$r['lease_live'] === 1 ? 'active' : 'unknown_receipt';
+            $active = $r['status'] === 'queued' || ($r['status'] === 'running' && (int)$r['lease_live'] === 1);
+            $state = $active ? 'active' : 'unknown_receipt';
             throw new RepairExecutionRefused($state, 'Device execution requires reconciliation');
         }
     }
