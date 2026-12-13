@@ -34,7 +34,7 @@ foreach ([
 foreach ([
     [[], false, 'clear'],
     [[], true, 'clear'],
-    [['KB5000001'], false, 'failed'],
+    [['KB5000001'], false, 'rescan'],
     [['KB5000001'], true, 'await_restart'],
 ] as [$pending, $reboot, $expected]) {
     $actual = patch_post_install_verdict($pending, $reboot);

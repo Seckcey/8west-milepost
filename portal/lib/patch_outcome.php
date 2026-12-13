@@ -26,7 +26,6 @@ function patch_post_install_verdict(array $stillPending, bool $rebootPending, st
 {
     if (!$stillPending) return 'clear';
     if (str_starts_with($output, 'Install found no matching updates')) return 'failed';
-    if (!$rebootPending && str_contains($output, 'REBOOT REQUIRED')) return 'rescan';
     // Windows can keep an installed update on offer until the next boot.
-    return $rebootPending ? 'await_restart' : 'failed';
+    return $rebootPending ? 'await_restart' : 'rescan';
 }

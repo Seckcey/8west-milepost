@@ -41,11 +41,10 @@ test('target hold evidence cannot change a rollout decision', () => {
   const step = cron.slice(stepStart, cron.indexOf('\nfunction ', stepStart + 1));
   assert.doesNotMatch(step, /\b(?:mp_audit_write|patch_rollout_hold_observe)\s*\(/);
   assert.doesNotMatch(cron, /\b(?:patch_hold_restart_outcome|patch_rollout_restart_expiries)\s*\(/);
+  assert.doesNotMatch(cron, /patch_hold_event_decode|patch_hold_text/);
   const clientReturn = /if \(\(\$hold = \$clientBlocked\(\(int\)\$t\['client_id'\]\)\) !== null\) return;/g;
-  assert.equal((step.match(clientReturn) || []).length, 2);
-  const postMint = /\$hold = \$installDone > 0 && \$nowTs < \$earliest\s*\? patch_hold_make\('restart_grace', \$earliest\) : patch_hold_make\('restart_window'\);/;
-  assert.match(step.slice(step.indexOf('patch_restart_mint(')), postMint);
-  const remaining = step.replace('?array &$hold = null', '').replace(clientReturn, '').replace(postMint, '');
+  assert.equal((step.match(clientReturn) || []).length, 1);
+  const remaining = step.replace('?array &$hold = null', '').replace(clientReturn, '');
   for (const line of remaining.split('\n').filter(line => /\$hold\b/.test(line))) {
     const assignment = line.trim().match(/^\$hold = (null|patch_hold_make\([^;]*\)|\[[^;]*\]);$/);
     assert.ok(assignment, 'hold must only receive the observation: ' + line);
@@ -65,20 +64,15 @@ test('target hold evidence cannot change a rollout decision', () => {
   assert.doesNotMatch(tick.slice(verdict), /\$(?:hold|latest)\b/);
 });
 
-test('restart expiry lookup binds candidate ids and decodes job payloads in PHP', () => {
+test('restart waits use tenant-bound scan evidence, independent of old job payloads', () => {
   const lib = read('portal/lib/patch.php');
-  const start = lib.indexOf('function patch_rollout_restart_expiries(');
-  assert.ok(start >= 0, 'the batch expiry reader exists');
-  const reader = lib.slice(start, lib.indexOf('\n}', start) + 2);
-  assert.match(reader, /tenant_require\(\)/);
-  assert.match(reader, /json_decode\s*\(/);
-  const sql = reader.match(/tenant_query\(\$pdo,\s*([\s\S]+?),\s*\[/)?.[1];
-  assert.ok(sql, 'the tenant query takes its values as separate parameters');
-  const placeholders = /['"]\s*\.\s*implode\(',',\s*array_fill\(0,\s*count\(\$\w+\),\s*'\?'\)\)\s*\.\s*['"]/;
-  assert.match(sql, placeholders, 'the IN list is built from question marks');
-  assert.doesNotMatch(sql.replace(placeholders, '?'), /\$|['"]\s*\./, 'no values are interpolated or concatenated into SQL');
-  assert.doesNotMatch(sql, /\bJSON_\w+\s*\([^)]*\bpayload\b|\bpayload\s*->|\bpayload\s+AS\s+JSON\b/i,
-    'job payloads can be empty or plain text');
+  const count = lib.split('function patch_rollout_restart_waiting(')[1].split('\n}')[0];
+  assert.match(count, /tenant_query\(\$pdo,[\s\S]*?\[tenant_require\(\), \$rolloutId\]/);
+  assert.match(count, /a\.tenant_id=r\.tenant_id[\s\S]*?r\.tenant_id=\? AND r\.id=\?/);
+  assert.doesNotMatch(count, /payload|FROM jobs|JOIN jobs/);
+  assert.match(count, /reboot_pending=1/);
+  assert.match(count, /'pending','installed'/);
+  assert.doesNotMatch(read('portal/public/patch_rollout_holds.php'), /reboot_job_id|restart_grace/);
 });
 
 function element(tag) {

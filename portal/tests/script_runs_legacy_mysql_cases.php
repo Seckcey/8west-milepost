@@ -111,14 +111,14 @@ function sr_ordinary_routes(string $stage): void
 {
     global $p;
     $p->exec('DELETE FROM jobs');
-    $id = jrc_insert(1, 'restart', 'synthetic restart', 'queued', 'poll', 'NULL');
+    $id = jrc_insert(1, 'restart', '', 'queued', 'poll', 'NULL');
     $heartbeat = au_heartbeat(1, '1.24.0', ['powershell_jobs']);
     au_check(($heartbeat['ok'] ?? false) && $heartbeat['pending_jobs'] === 1, "$stage: ordinary heartbeat");
     $claim = au_page('api/jobs.php', ['method' => 'GET', 'auth' => 'synthetic-token-1']);
     au_check(($claim['job']['id'] ?? null) === $id && jrc_job($id)['status'] === 'running', "$stage: ordinary poll claim");
     $receipt = au_page('api/jobs.php', ['method' => 'POST', 'auth' => 'synthetic-token-1'], ['job_id' => $id, 'status' => 'done', 'exit_code' => 0, 'output' => 'Synthetic result']);
     au_check(($receipt['ok'] ?? false) && jrc_job($id)['exit_code'] === 0, "$stage: ordinary result");
-    $rt = jrc_insert(1, 'restart', 'synthetic restart', 'running', 'realtime', 'NOW()');
+    $rt = jrc_insert(1, 'restart', '', 'running', 'realtime', 'NOW()');
     au_check(jrc_claim('synthetic-token-1', (string)$rt)['reason'] === 'ok', "$stage: ordinary by-id claim");
     $p->exec('DELETE FROM jobs');
 }

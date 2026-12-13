@@ -2579,7 +2579,7 @@ PS,
         [
             'key' => 'fix_restart_overdue', 'category' => 'remediation',
             'name' => 'Repair — Restart computer (restart overdue)', 'language' => 'powershell', 'risk_level' => 'high',
-            'description' => 'Schedules a restart in five minutes to finish updates when nobody is using the computer and Windows is not installing software. Open programs close and unsaved work is lost.',
+            'description' => 'This repair is unavailable. The update finishes the next time the computer is restarted.',
             'self_heal' => [
                 'triggers' => [['rule_key' => 'custom_restart_overdue_days:Windows', 'metric_key' => 'custom_restart_overdue_days', 'instance' => 'Windows']],
                 'cooldown_min' => 1440, 'max_per_day' => 1, 'verification_timeout_min' => 720,

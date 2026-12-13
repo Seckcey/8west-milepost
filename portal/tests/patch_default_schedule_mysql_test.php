@@ -345,7 +345,8 @@ foreach ([1,30,32,40,101] as $agent) {
     $online($agent, $agent !== 32);
 }
 $offer(1, [...$kbs, ['kb'=>'KB5001002','classification'=>'.NET 8.0,Critical Updates'],
-    ['kb'=>'KB5001003','classification'=>'Drivers','severity'=>'Critical'], ['kb'=>'KB5001004','classification'=>'Feature Packs']]);
+    ['kb'=>'KB5001003','classification'=>'Drivers','severity'=>'Critical'], ['kb'=>'KB5001004','classification'=>'Feature Packs'],
+    ['kb'=>'KB5001005','classification'=>'Definition Updates']]);
 $q("INSERT INTO agent_app_updates(agent_id,last_scan_at,apps_json)
     SELECT id,UTC_TIMESTAMP(),? FROM agents WHERE tenant_id=1 AND id=1", [json_encode([['id'=>'Example.App']])]);
 $q("INSERT INTO maintenance_windows(id,tenant_id,scope_type,scope_id,is_enabled,starts_at,ends_at,recurrence,purpose)
@@ -378,6 +379,12 @@ $targetLock->execute([1,$weekly,30]);
 check((int)$targetLock->fetchColumn() > 0, 'the target lock releases with the tick transaction');
 
 $finish($oldJob);
+$q('UPDATE agent_patch_status SET reboot_pending=1 WHERE agent_id=1');
+$tick();
+check($jobs(1) === ['patch_install'] && $target($workstations,1)['state'] === 'pending'
+    && patch_rollout_hold_latest($p,$workstations)[1]['reason'] === 'restart_person',
+    'the next weekly run defers both the earlier KB and a newer approved KB until a personal restart');
+$q('UPDATE agent_patch_status SET reboot_pending=0,last_scan_at=UTC_TIMESTAMP() WHERE agent_id=1');
 $q('UPDATE client_autonomy_policies SET updates_paused_at=NULL WHERE tenant_id=1 AND client_id=3');
 $bake($weekly);
 $tick();
@@ -405,7 +412,7 @@ check($target($weekly,30)['reboot_job_id'] === null && $jobs(30) === ['patch_ins
     && patch_rollout_get($weekly)['current_ring'] === 'broad' && patch_rollout_get($weekly)['status'] === 'running',
     'the client stop holds both new jobs while open earlier-ring targets keep the empty last ring running');
 $q('UPDATE maintenance_windows SET is_enabled=0 WHERE tenant_id=1 AND id=1');
-check(patch_restart_waiting_count($p, patch_rollout_get($weekly), [], time()) === 1, 'the display includes an earlier ring waiting for a window');
+check(patch_rollout_restart_waiting($p, $weekly) === 1, 'the display includes an earlier ring waiting for a restart');
 $offer(30, [], false);
 $tick();
 check($target($weekly,30)['state'] === 'verified' && $jobs(30) === ['patch_install'] && patch_rollout_get($weekly)['status'] === 'running',
@@ -478,14 +485,11 @@ check($target($once,32)['reboot_job_id'] === null, 'a stop prevents an ordinary 
 $q('UPDATE client_autonomy_policies SET stopped_at=NULL WHERE tenant_id=1 AND client_id=3');
 $online(32, true);
 $tick();
-$restart = (int)$target($once,32)['reboot_job_id'];
-check($restart > 0, 'resuming the same client releases the restart inside that window');
+check($target($once,32)['reboot_job_id'] === null && $target($once,32)['state'] === 'installed'
+    && patch_rollout_get($once)['current_ring'] === 'canary', 'resuming in a window leaves a one-time plan waiting for a person');
 $q('UPDATE client_autonomy_policies SET stopped_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND client_id=3');
-$finish($restart);
 $tick();
-$scan = (int)$target($once,32)['reboot_scan_job_id'];
-check($scan > 0, 'post-restart verification of work already sent continues during a stop');
-$finish($scan);
+check(patch_rollout_restart_waiting($p,$once) === 1, 'a stop preserves the restart wait');
 $offer(32, []);
 $tick();
 check($target($once,32)['state'] === 'verified' && patch_rollout_get($once)['current_ring'] === 'broad',
@@ -605,15 +609,8 @@ $graceEvent = ['reason'=>'restart_grace','until'=>$until] + $labEvent;
 $seedEvent(1, 201, $graceEvent);
 [, $detail] = $holds('1');
 $grace = array_column($detail['computers'], null, 'agent_id')[201]['hold'];
-check($grace['until'] === $until && !str_contains($grace['reason'], 'minutes') && str_contains($grace['release'], "$until UTC"),
-    'a partial minute never becomes a guessed grace period and the recorded deadline is retained');
-$q("UPDATE jobs SET finished_at='2026-12-09 07:00:00' WHERE id=?", [$graceJob]);
-$unusedJob = mp_job_insert($p, 201, null, 'winget_install', 'Example.App');
-$q("UPDATE jobs SET status='done',finished_at='2026-12-09 07:10:00' WHERE id=?", [$unusedJob]);
-$q("UPDATE patch_rollout_targets SET winget_job_id=?,app_list='' WHERE id=?", [$unusedJob,$labTarget]);
-[, $detail] = $holds('1');
-check(str_contains(array_column($detail['computers'], null, 'agent_id')[201]['hold']['reason'], '60 minutes'),
-    'a whole grace period uses only the install track that the cron considered');
+check($grace['until'] === $until && $grace['reason'] === 'An earlier version of Milepost was waiting to restart this computer.'
+    && !str_contains($grace['release'], 'window'), 'a historical grace wait retains its date without predicting a restart');
 $seedEvent(1, 202, ['state'=>'resumed','observed_at'=>$until,'result'=>'install started'] + $event);
 $q("UPDATE patch_rollout_targets SET state='installing' WHERE rollout_id=? AND agent_id=202", [$holdPlan]);
 [, $detail] = $holds('1');
@@ -626,90 +623,18 @@ $seedEvent(1, 201, ['state'=>'resumed', 'observed_at'=>$until, 'result'=>'restar
 [, $detail] = $holds('1');
 $sent = array_column($detail['computers'], null, 'agent_id')[201];
 check($sent['hold'] === null && $sent['resumed']['result'] === 'restart sent', 'a sent restart initially appears in history');
-$tag = json_encode(['patch_rollout_target_id'=>$labTarget], JSON_THROW_ON_ERROR);
-$otherTarget = (int)$target($holdPlan, 202)['id'];
-$otherTag = json_encode(['patch_rollout_target_id'=>$otherTarget], JSON_THROW_ON_ERROR);
-$foreignTarget = (int)$target($holdPlan, 2)['id'];
-$foreignTag = json_encode(['patch_rollout_target_id'=>$foreignTarget], JSON_THROW_ON_ERROR);
-$finished = '2026-12-09 08:05:00';
-$finishJobSql = 'UPDATE jobs SET status=?,output=?,finished_at=? WHERE id=?';
-foreach ([
-    ['restart','expired',PATCH_RESTART_HELD,$otherTag,$finished],
-    ['restart','expired',PATCH_RESTART_HELD,$tag,$observed],
-    ['restart','expired',PATCH_RESTART_HELD,'',$finished],
-    ['restart','expired',PATCH_RESTART_HELD,'plain text',$finished],
-    ['restart','expired',strtolower(PATCH_RESTART_HELD),$tag,$finished],
-    ['restart','done',PATCH_RESTART_HELD,$tag,$finished],
-    ['message','expired',PATCH_RESTART_HELD,$tag,$finished],
-] as [$type,$status,$output,$payload,$at]) {
-    $job = mp_job_insert($p, 201, null, $type, $payload);
-    $q($finishJobSql, [$status,$output,$at,$job]);
-}
-check($holds('1')[1] === $detail, 'old, unrelated and untagged jobs leave the entire response unchanged');
-
-$seedEvent(1, 202, ['state'=>'resumed', 'observed_at'=>$finished, 'result'=>'install started'] + $event);
-$heldJob = mp_job_insert($p, 201, null, 'restart', $tag);
-$q($finishJobSql, ['expired',PATCH_RESTART_HELD,$finished,$heldJob]);
-[, $detail] = $holds('1');
-$heldRow = array_column($detail['computers'], null, 'agent_id')[201];
-check(array_column($detail['computers'], 'agent_id') === [201,203,202]
-    && $heldRow['hold'] === ['code'=>'restart_window'] + patch_hold_text(patch_hold_make('restart_window'), ['has_window'=>false])
-        + ['until'=>null, 'since'=>$finished]
-    && $heldRow['resumed'] === array_replace($sent['resumed'], [
-        'result'=>'restart sent, then held: the maintenance window had closed before the computer picked it up',
-    ]),
-    'a claim outside the window puts the computer back among waiting rows with the applicable window instructions');
+$seedEvent(1, 202, ['state'=>'resumed', 'observed_at'=>'2026-12-09 08:05:00', 'result'=>'install started'] + $event);
 $setPlanStatus = 'UPDATE patch_rollouts SET status=? WHERE tenant_id=1 AND id=?';
 foreach (['completed','draft'] as $inactiveStatus) {
     $q($setPlanStatus, [$inactiveStatus,$holdPlan]);
     [$http,$inactive] = $holds('1');
     check($http === 200 && $inactive['rollout']['status'] === $inactiveStatus
         && array_column($inactive['computers'], 'agent_id') === [202,201]
-        && $inactive['computers'][1] === array_replace($heldRow, ['hold'=>null]),
-        "a $inactiveStatus plan shows the held restart in history with its corrected result and no active hold");
+        && $inactive['computers'][1] === $sent,
+        "a $inactiveStatus plan keeps its restart history without an active hold");
 }
 $q($setPlanStatus, ['running',$holdPlan]);
-$candidate = ['target_id'=>$labTarget, 'agent_id'=>201, 'since'=>$until];
-check(patch_rollout_restart_expiries($p, $holdPlan, [$candidate]) === [201=>['kind'=>'held', 'finished_at'=>$finished]],
-    'the reader returns the matching agent and finish time');
-check(patch_rollout_restart_expiries($p, $holdPlan, [
-    ['since'=>'2026-12-09 08:10:00'] + $candidate, ['target_id'=>$otherTarget, 'agent_id'=>202, 'since'=>$observed],
-]) === [], 'each candidate in the batch uses its own resume time');
-tenant_unbind();
-try {
-    tenant_scope(2, static function () use ($p, $q, $holdPlan, $candidate, $tag, $foreignTag, $finished, $finishJobSql): void {
-        foreach ([$tag,$foreignTag] as $payload) {
-            $job = mp_job_insert($p, 2, null, 'restart', $payload);
-            $q($finishJobSql, ['expired',PATCH_RESTART_ALREADY_DONE,$finished,$job]);
-        }
-        check(patch_rollout_restart_expiries($p, $holdPlan, [$candidate]) === [], 'another tenant cannot read the expiry');
-    });
-} finally { tenant_bind(1); }
-check($holds('2') === [404,$foreign] && $holds('1')[1] === $detail && patch_rollout_restart_expiries($p, $holdPlan, [
-    ['target_id'=>$foreignTarget, 'agent_id'=>2, 'since'=>$until], ['agent_id'=>2] + $candidate,
-]) === [], 'foreign jobs cannot change the panel or supply an expiry for a mismatched target or agent');
-
-$linkedJob = mp_job_insert($p, 201, null, 'restart', $tag);
-$q('UPDATE patch_rollout_targets SET reboot_job_id=? WHERE id=?', [$linkedJob,$labTarget]);
-$queued = array_column($holds('1')[1]['computers'], null, 'agent_id')[201];
-check($queued['hold']['code'] === 'restart_queued' && $queued['resumed'] === null,
-    'the live queue supersedes a legacy restart sent message');
-$q(script_runs_legacy_sql($p,"UPDATE jobs SET status='running',picked_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=201
-    AND job_type='restart'/*script_run_legacy*/"), [$linkedJob]);
-check(array_column($holds('1')[1]['computers'], null, 'agent_id')[201] === $sent,
-    'a handed-out restart keeps the recorded resume unchanged');
-$q('UPDATE patch_rollout_targets SET reboot_job_id=NULL WHERE id=?', [$labTarget]);
-$q($finishJobSql, ['expired',PATCH_RESTART_ALREADY_DONE,$finished,$linkedJob]);
-$earlierJob = mp_job_insert($p, 201, null, 'restart', $tag);
-$q($finishJobSql, ['expired',PATCH_RESTART_HELD,$until,$earlierJob]);
-[, $detail] = $holds('1');
-$done = array_column($detail['computers'], null, 'agent_id')[201];
-$expected = $sent;
-$expected['resumed']['result'] = 'restart not needed: this computer was already restarted after the updates';
-check($done === $expected && $detail['computers'][0]['agent_id'] === 203,
-    'the newest expiry by finish time and then job id changes only the result of a restart already completed');
-
-$q($finishJobSql, ['expired',PATCH_RESTART_HELD,$finished,$earlierJob]);
+check($holds('2') === [404,$foreign], 'another tenant cannot read restart history');
 check($post(['action'=>'rollout_status','id'=>$holdPlan,'to'=>'paused'])[0] === 200, 'staff pause accepted');
 [, $detail] = $holds('1');
 check($detail['plan_hold']['code'] === 'plan_paused' && str_contains($detail['plan_hold']['reason'], 'Pat West')
@@ -747,6 +672,29 @@ foreach ($historyTargets->fetchAll(PDO::FETCH_ASSOC) as $t) {
 [, $detail] = $holds('1');
 check(array_column($detail['computers'], 'agent_id') === [600,599,203,...range(401,597)] && $detail['more'] === 3,
     'the wait comes first and the cap keeps the newest resumes, breaking ties by ascending target id');
+
+$at = strtotime('2026-12-12 12:00:00 UTC');
+foreach ([201,202,203] as $id) $offer($id, [], $id !== 203);
+$q('UPDATE agent_patch_status SET reboot_pending_since=FROM_UNIXTIME(?) WHERE agent_id IN (201,203)', [$at-7*86400-1]);
+$q('UPDATE agent_patch_status SET reboot_pending_since=FROM_UNIXTIME(?) WHERE agent_id=202', [$at-7*86400]);
+$late = patch_restart_overdue($p,$at,7,16);
+check(count($late) === 1 && (int)$late[0]['agent_id'] === 201 && $late[0]['name'] === 'Lab PC'
+    && $late[0]['client'] === 'Hold test client' && $late[0]['since'] === '2026-12-05 11:59:59',
+    'strictly more than seven days, measured from the Windows flag');
+$q("UPDATE agents SET client_id=NULL WHERE id=201");
+check(in_array(201,array_map('intval',array_column(patch_restart_overdue($p,$at),'agent_id')),true),
+    'a computer without a client still appears in the fleet list');
+$q("UPDATE agents SET client_id=16 WHERE id=201");
+check(patch_restart_overdue($p,$at,7,3) === [], 'another client cannot appear');
+$q('UPDATE agents SET is_archived=1 WHERE id=201');
+check(patch_restart_overdue($p,$at,7,16) === [], 'archived computers are omitted');
+$q('UPDATE agents SET is_archived=0 WHERE id=201');
+tenant_unbind();
+try {
+    tenant_scope(2, static function () use ($p,$at): void {
+        check(patch_restart_overdue($p,$at,7,16) === [], 'a foreign client has no visible restart waits');
+    });
+} finally { tenant_bind(1); }
 
 $q('UPDATE patch_rollout_schedules SET is_enabled=1 WHERE tenant_id=1 AND id=?', [$first]);
 $legacySlot = '2027-03-03 18:00:00';
@@ -861,6 +809,22 @@ check($savedZones() === [null,'Australia/Sydney'] && $allSchedules() === $before
     && json_decode($zoneAudits[2], true, 8, JSON_THROW_ON_ERROR) ===
         ['client_id'=>1,'old'=>['update_time_zone'=>'UTC'],'new'=>['update_time_zone'=>null]],
     'saving explicit UTC on a legacy UTC row stores and audits NULL without changing any schedule or the other tenant');
+
+$p->exec('ALTER TABLE policies MODIFY id INT UNSIGNED NOT NULL AUTO_INCREMENT, ADD description TEXT, ADD created_by INT');
+$p->exec('ALTER TABLE policy_assignments MODIFY id INT UNSIGNED NOT NULL AUTO_INCREMENT');
+$fields = ['action'=>'prule_save','scope_type'=>'device','scope_id'=>203,'ring'=>'early','reboot_policy'=>'force','grace_min'=>5];
+[$code,$created] = $post($fields);
+check($code === 200 && $created['ok'], 'a rule can be saved with an old editor');
+$rule = $created['policy_id'];
+$readRule = static fn() => json_decode($q('SELECT doc_json FROM policies WHERE tenant_id=1 AND id=?',[$rule])->fetchColumn(),true)['patch_settings'];
+check(!array_key_exists('reboot',$readRule()), 'new rules ignore restart settings');
+$original = ['policy'=>'never','grace_min'=>60,'prompt_user'=>false];
+$q('UPDATE policies SET doc_json=? WHERE tenant_id=1 AND id=?',[json_encode(['patch_settings'=>['reboot'=>$original]]),$rule]);
+check($post(['policy_id'=>$rule]+$fields)[0] === 200 && $readRule()['reboot'] === $original && $readRule()['ring'] === 'early',
+    'a saved rule preserves the previous restart section unchanged');
+$data = json_decode($run('data-1'),true,512,JSON_THROW_ON_ERROR);
+check(in_array((int)$rule, array_column($data['rules'],'policy_id'), true)
+    && !str_contains(json_encode($data['rules'],JSON_THROW_ON_ERROR),'"reboot"'), 'rules hide even stored restart sections');
 
 $q("UPDATE tenants SET status='suspended' WHERE id=1");
 try { patch_default_schedules_ensure($p, $now); throw new RuntimeException('Inactive tenant unexpectedly accepted'); }

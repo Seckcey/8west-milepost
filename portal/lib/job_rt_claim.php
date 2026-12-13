@@ -18,7 +18,7 @@
  *   - a powershell/cmd payload is not known cleanup the owner stopped for this computer;
  *   - it is claimed within 300 s of the push (picked_at), the portal's own default push deadline.
  *
- * A refusal answers job:null with a reason. A held rollout restart is closed and unlinked.
+ * A refusal answers job:null with a reason. An old rollout restart is expired and unlinked.
  * On other refusals, the agent declines the frame, the backend requeues the job, and the
  * polling claim (with all of its gates) decides. jobs.id stays the end-to-end idempotency key.
  */
@@ -47,7 +47,7 @@ function mp_job_rt_claim_id($raw): int
  * @param array $agent the row require_agent() returned (id, auth_token_hash)
  * @return array{job: ?array{id:int,job_type:string,payload:string,not_after:int}, reason: string}
  *         reason: ok | bad_id | tenant_inactive | unauthorized | not_claimable | job_type_refused
- *                 | cleanup_stopped | expired | polling_required | maintenance_window
+ *                 | cleanup_stopped | expired | polling_required | restart_refused
  */
 function mp_job_rt_claim(PDO $pdo, array $agent, int $tenantId, int $jobId, int $now): array
 {
@@ -97,11 +97,9 @@ function mp_job_rt_claim(PDO $pdo, array $agent, int $tenantId, int $jobId, int 
         $allowed = in_array($type, mp_agent_allowed_job_types($claimAgent), true);
         if ($type === 'restart') {
             require_once __DIR__ . '/patch_restart_gate.php';
-            // Even a platform refusal must release a rollout waiting for a person.
-            if (($allowed || patch_restart_needs_person_now($pdo, (int)$claimAgent['id'], $claimAgent))
-                && !patch_restart_claim_allowed($pdo, (int)$claimAgent['id'], $job)) {
+            if (!patch_restart_claim_allowed($pdo, (int)$claimAgent['id'], $job)) {
                 if (!$pdo->commit()) throw new RuntimeException('Restart hold commit failed');
-                return $none('maintenance_window');
+                return $none('restart_refused');
             }
         }
         if (!$allowed) {

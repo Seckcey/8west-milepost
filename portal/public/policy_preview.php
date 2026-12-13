@@ -45,9 +45,6 @@ function pv_setting_label(string $path): string
         'sensor_av_posture.interval_minutes' => 'Antivirus state checked every',
         'patch_settings.ring' => 'Update stage',
         'patch_settings.auto_approve' => 'Updates installed automatically',
-        'patch_settings.reboot.policy' => 'Restart after updates',
-        'patch_settings.reboot.grace_min' => 'Wait before a restart',
-        'patch_settings.reboot.prompt_user' => 'Give a 5-minute warning before an automatic restart',
         'patch_settings.winget.auto_upgrade' => 'Update apps that are not from Microsoft',
     ];
     if (isset($names[$path])) return $names[$path];
@@ -88,9 +85,6 @@ function pv_value_plain(string $path, string|int|float|bool|null $leaf): string
     if ($path === 'max_blast_radius') return $text . ' at a time';
     if ($path === 'patch_settings.ring') {
         return ['canary' => 'Test computers', 'early' => 'Early group', 'broad' => 'Everyone', 'server' => 'Servers', 'exclude' => 'Skip'][$text] ?? $text;
-    }
-    if ($path === 'patch_settings.reboot.policy') {
-        return ['if_required' => 'Only if needed', 'never' => 'Never', 'force' => 'Any time'][$text] ?? $text;
     }
     return $text;
 }
@@ -137,7 +131,6 @@ function pv_scope_label(string $scope, ?int $sid, array $names): string
     switch ($scope) {
         case 'default': return 'Milepost default';
         case 'server_os': return 'Windows Server or unknown Windows edition';
-        case 'manual_restart': return 'Windows workstation not confirmed';
         case 'global':  return 'All computers';
         case 'client':  return 'Client' . (isset($names['client'][$sid]) ? ' — ' . $names['client'][$sid] : ($sid !== null ? " #$sid" : ''));
         case 'site':    return 'Site' . (isset($names['site'][$sid]) ? ' — ' . $names['site'][$sid] : ($sid !== null ? " #$sid" : ''));
@@ -241,9 +234,8 @@ catch (Throwable $e) { /* pre-migration DB — ids only */ }
 
 $SERVER_ONLY = ['thresholds', 'patch_settings'];
 $leaves = policy_flatten_leaves($effective);
-if (isset($leaves['patch_settings.reboot.prompt_user'])) {
-    $leaves['patch_settings.reboot.prompt_user'] = true;
-    $sources['patch_settings.reboot.prompt_user'] = ['scope'=>'default', 'scope_id'=>null, 'overridden'=>false];
+foreach (array_keys($leaves) as $path) {
+    if ($path === 'patch_settings.reboot' || str_starts_with($path, 'patch_settings.reboot.')) unset($leaves[$path], $sources[$path]);
 }
 if (patch_is_server_os($agent)) {
     $configured = $leaves['patch_settings.ring'] ?? null;
@@ -252,14 +244,6 @@ if (patch_is_server_os($agent)) {
         $leaves['patch_settings.ring'] = $ring;
         $sources['patch_settings.ring'] = ['scope'=>'server_os', 'scope_id'=>null, 'overridden'=>$configured !== null];
     }
-}
-$agent['inventory_os'] = patch_restart_inventory_captions(db(), $agentId)[$agentId] ?? null;
-if (patch_restart_requires_person($agent)) {
-    $configured = $leaves['patch_settings.reboot.policy'] ?? null;
-    $leaves['patch_settings.reboot.policy'] = 'never';
-    $sources['patch_settings.reboot.policy'] = ['scope'=>patch_is_server_os($agent) ? 'server_os' : 'manual_restart',
-        'scope_id'=>null, 'overridden'=>$configured !== null && $configured !== 'never'];
-    unset($leaves['patch_settings.reboot.grace_min'], $leaves['patch_settings.reboot.prompt_user']);
 }
 $deviceLabel = $agent['display_name'] ?: $agent['hostname'] ?: ('#' . (int)$agent['id']);
 ?>

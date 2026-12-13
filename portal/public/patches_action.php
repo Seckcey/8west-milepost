@@ -10,7 +10,7 @@ $user = current_user();
 if (!$user) json_err('Unauthorized', 401);
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_err('POST required', 405);
 csrf_check();
-// Patch automation installs updates + reboots endpoints fleet-wide — admin-only.
+// Only administrators may change fleet-wide update plans and rules.
 if (($user['role'] ?? '') !== 'admin') json_err('Only admins can manage patch rollouts.', 403);
 
 $uid    = (int)$user['id'];
@@ -373,11 +373,9 @@ if ($action === 'prule_save') {
         $a = (string)$a;
         if (in_array($a, $validClasses, true) && !in_array($a, $auto, true)) $auto[] = $a;
     }
-    $rpolicy = in_array(($_POST['reboot_policy'] ?? 'if_required'), ['if_required', 'never', 'force'], true) ? (string)$_POST['reboot_policy'] : 'if_required';
     $ps = [
         'ring'         => $ring,
         'auto_approve' => $auto,
-        'reboot'       => ['policy' => $rpolicy, 'grace_min' => max(0, (int)($_POST['grace_min'] ?? 60)), 'prompt_user' => true],
         'winget'       => ['auto_upgrade' => !empty($_POST['winget_auto_upgrade']), 'include' => 'all', 'exclude' => []],
     ];
     $name = mb_substr(trim((string)($_POST['name'] ?? '')), 0, 128);
@@ -396,6 +394,10 @@ if ($action === 'prule_save') {
             if ($c === false) throw new RuntimeException('patch policy no longer exists');
             $doc = json_decode((string)$c, true);
             if (!is_array($doc)) $doc = [];
+            // Keep legacy data intact for older readers. The editor cannot create or change it.
+            if (is_array($doc['patch_settings'] ?? null) && array_key_exists('reboot', $doc['patch_settings'])) {
+                $ps['reboot'] = $doc['patch_settings']['reboot'];
+            }
             $doc['patch_settings'] = $ps;
             tenant_prepare($transactionPdo, 'UPDATE policies SET name=?, doc_json=? WHERE id=? AND tenant_id=?')
                 ->execute([$name, json_encode($doc, JSON_UNESCAPED_SLASHES), $policyId, $tenantId]);

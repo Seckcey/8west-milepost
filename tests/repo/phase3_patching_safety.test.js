@@ -92,7 +92,7 @@ test('agent 1.31.0 retains the 1.16.0 capability boundary for patch installation
   assert.match(WORKER, /return "1\.31\.0";/, 'the assembly-version fallback moves with the release');
 });
 
-test('periodic scan cadence persists and controlled restart is bounded', () => {
+test('periodic scan cadence persists and the manual restart remains bounded', () => {
   assert.match(STATE, /public string PatchLastScanAtUtc \{ get; set; \} = "";/);
   assert.match(STATE, /public string WingetLastScanAtUtc \{ get; set; \} = "";/);
   assert.match(WORKER, /PeriodicScanDue\(_state\.PatchLastScanAtUtc/);
@@ -102,8 +102,7 @@ test('periodic scan cadence persists and controlled restart is bounded', () => {
   assert.match(RUNNER, /var result = RunShell\("shutdown\.exe"/,
     'restart success means shutdown.exe accepted the controlled restart request');
   assert.match(CRON, /reboot_scan_job_id/);
-  assert.match(CRON, /computer did not return after controlled restart/);
-  assert.match(CRON, /post-restart patch scan failed/);
+  assert.doesNotMatch(CRON, /computer did not return after controlled restart|post-restart patch scan failed|no patch scan received after the computer was restarted/);
 });
 
 test('only a person-started rollout can select the server stage', () => {
@@ -121,61 +120,41 @@ test('only a person-started rollout can select the server stage', () => {
   assert.match(preview, /patch_is_server_os\(\$agent\)[\s\S]*?patch_ring_for\(/, 'the preview must also apply the OS override');
 });
 
-test('the rule editor and effective preview explain the server restart override', () => {
-  const editor = UI.slice(UI.indexOf('id="pr-editor"'), UI.indexOf('</form>', UI.indexOf('id="pr-editor"')));
-  assert.match(editor, /Milepost installs; a person restarts\./);
-  assert.match(editor, /Workstation restart/);
-  const rule = 'Milepost restarts a computer by itself only when it is sure it is a Windows 10 or 11 workstation. Otherwise a person restarts it.';
-  assert.ok(editor.includes(rule));
-  assert.ok(UI.slice(UI.indexOf('<h3>Update rules</h3>'), UI.indexOf('id="pr-editor"')).includes(rule));
-  assert.match(readN('portal/public/policy_preview.php'), /patch_restart_requires_person\(\$agent\)[\s\S]*?\$leaves\['patch_settings\.reboot\.policy'\] = 'never'/);
+test('a rule cannot enable or promise automatic restarts', () => {
+  assert.doesNotMatch(UI, /pr-reboot|pr-grace|pr-prompt|reboot_policy|Restart in a maintenance window/);
+  assert.match(UI, /The update finishes the next time the computer is restarted\./);
+  assert.doesNotMatch(ACTION, /reboot_policy|grace_min|prompt_user/);
+  assert.doesNotMatch(DATA, /restart_requires_person|inventory_os/);
+  assert.match(readN('portal/public/policy_preview.php'), /patch_settings\.reboot/);
+  assert.doesNotMatch(readN('portal/lib/script_catalog.php'), /Schedules a restart in five minutes to finish updates/);
+  assert.match(readN('portal/lib/audit_trail.php'), /because the maintenance window was closed/);
+  assert.match(readN('portal/lib/patch.php'), /function patch_allows_overdue_restart[^{]+\{\s*return false;/);
 });
 
-test('the agent fallback is isolated to patch enrollment and the restart gate', () => {
+test('the mobile rule labels follow the six visible columns', () => {
+  const css = readN('portal/public/assets/css/updates.css');
+  assert.match(css, /\.upd-t-rules td:nth-child\(5\)\{--fs-label:"On"\}/);
+  assert.match(css, /\.upd-t-rules tbody td:nth-child\(6\)::before\{content:none\}/);
+  assert.doesNotMatch(css, /\.upd-t-rules .*?(?:nth-child\(7\)|"Restart")/);
+});
+
+
+test('the fallback stays out of workstation enrollment', () => {
   const patch = readN('portal/lib/patch.php');
   const ring = patch.slice(patch.indexOf('function patch_is_server_os('), patch.indexOf('function patch_ring_for('));
   assert.match(ring, /strcasecmp\(trim\(\$os\), 'Windows'\) === 0/);
   assert.match(ring, /mp_agent_platform\(\$agentRow\) === 'windows'[\s\S]*mp_os_name_is_server\(\$os\)/);
-  assert.doesNotMatch(ring, /patch_restart_requires_person|inventory_os/);
+  assert.doesNotMatch(ring, /inventory_os/);
   assert.match(DATA, /\$agent\['windows'\] = mp_agent_platform\(\$agent\) === 'windows'/);
   assert.match(DATA, /\$agent\['server_ring'\] = patch_is_server_os\(\$agent\)/);
 });
 
-test('automatic restarts require both captions and read inventory without locking it', () => {
-  const gate = readN('portal/lib/patch_restart_gate.php');
-  const lookup = gate.split('function patch_restart_inventory_captions(')[1]?.split('\n}')[0] || '';
-  assert.match(lookup, /FROM inventory i JOIN agents a ON a\.id=i\.agent_id/);
-  assert.match(lookup, /a\.tenant_id=\? AND a\.is_archived=0/);
-  assert.match(lookup, /\$\.system\.os/);
-  assert.doesNotMatch(lookup, /FOR UPDATE|FOR SHARE|LOCK IN SHARE MODE/i);
-  assert.match(gate, /!patch_restart_workstation_caption\(\$agent\['os_name'\] \?\? null\)[\s\S]*?\|\| !patch_restart_workstation_caption\(\$agent\['inventory_os'\] \?\? null\)/);
-  for (const fn of ['patch_restart_mint', 'patch_restart_claim_allowed']) {
-    const code = gate.split('function ' + fn + '(')[1].split('\n}')[0];
-    assert.match(code, /FOR UPDATE[\s\S]*patch_restart_needs_person_now\(\$pdo, \$agentId,/);
-  }
-  assert.match(readN('portal/lib/patch.php'), /function patch_allows_overdue_restart[\s\S]*?FOR UPDATE[\s\S]*?patch_restart_needs_person_now\(\$pdo, \$agentId,/);
-  const waiting = gate.split('function patch_restart_waiting_count(')[1].split('\n}')[0];
-  assert.match(waiting, /patch_restart_needs_person_now\([\s\S]*?patch_settings_for_agent\(/, 'a cached rule cannot override a change in either caption');
-});
-
-test('the automatic warning is fixed at five minutes even for old opt-outs', () => {
-  assert.match(readN('portal/lib/westy_adaptive.php'), /\$restart\['prompt_user'\]\s*=\s*true;[\s\S]*?json_encode\(\$restart,/);
-  assert.doesNotMatch(UI, /pr-prompt|30-second warning/);
-  assert.match(UI, /always get a 5-minute warning/);
-  assert.match(ACTION, /'prompt_user' => true/);
-  assert.doesNotMatch(CRON, /prompt_user|\? 300 : 30/);
-  const gate = readN('portal/lib/patch_restart_gate.php');
-  assert.doesNotMatch(gate, /prompt_user|\? 300 : 30/);
-  assert.match(gate, /const PATCH_RESTART_WARNING = 300;/);
-  assert.match(gate, /\$warning === PATCH_RESTART_WARNING/);
-});
-
-test('client update holds precede new installs and restarts on the target computer', () => {
+test('client update holds precede new installs on the target computer', () => {
   const target = CRON.slice(CRON.indexOf('function patch_target_step('), CRON.indexOf('function rollout_install_failed('));
   const pending = target.slice(target.indexOf("if ($state === 'pending')"), target.indexOf("if ($state === 'installing')"));
   assert.match(pending.slice(0, pending.indexOf('mp_job_insert(')), /if \(\(\$hold = \$clientBlocked\(\(int\)\$t\['client_id'\]\)\) !== null\) return;/);
-  assert.match(target.slice(0, target.indexOf('patch_restart_mint(')), /if \(\$needBoot && \(int\)\$t\['reboot_job_id'\] === 0\) \{\s*(?:\/\/[^\n]*\n\s*)?if \(\(\$hold = \$clientBlocked\(\(int\)\$t\['client_id'\]\)\) !== null\) return;/);
-  assert.ok(pending.includes('mp_job_insert(') && target.includes('patch_restart_mint('));
+  assert.ok(pending.includes('mp_job_insert('));
+  assert.doesNotMatch(target.slice(target.indexOf("if ($state === 'installed')")), /\$clientBlocked\(/);
   assert.doesNotMatch(target, /if \(\$clientBlocked\(/);
   const tick = CRON.slice(CRON.indexOf('function patch_rollout_tick('), CRON.indexOf('function patch_target_step('));
   assert.match(tick, /\$blocks = \[\];\s*\$clientBlocked = static function \(int \$clientId\) use \(\$pdo, \$nowTs, &\$blocks\): \?array \{\s*if \(!array_key_exists\(\$clientId, \$blocks\)\) \$blocks\[\$clientId\] = patch_client_block\(\$pdo, \$clientId, \$nowTs\);\s*return \$blocks\[\$clientId\];\s*\};/);
@@ -224,21 +203,13 @@ test('staff-created templates start off and enabled schedules expand once per te
   assert.match(UI, /Recurring plan saved off/);
 });
 
-test('rollout restarts require one covering occurrence at mint and at both delivery paths', () => {
-  assert.doesNotMatch(CRON, /\(\s*\$policy\s*===\s*'force'\s*\)\s*\|\|/);
+test('both delivery paths retire old plan restarts and only app installs consult windows', () => {
   const gate = readN('portal/lib/patch_restart_gate.php');
-  assert.match(gate, /return \$start \+ \$warningSeconds \+ 600;/);
-  assert.match(gate, /\$covers\(\$nowTs, patch_restart_through\(\$nowTs, \$warningSeconds\)\)/);
-  assert.match(gate, /mw_is_active_now\(\$window, \$now, patch_restart_through\(\$now, \$warning\), 'restart'\)/);
-  assert.match(gate, /patch_restart_window_covers\(\$pdo, \$agentId, \$windowId, \$now, patch_restart_through\(\$now, \$warning\)/);
-  for (const fn of ['patch_restart_mint', 'patch_restart_claim_allowed']) {
-    const body = gate.slice(gate.indexOf('function ' + fn + '(')).split('\nfunction ')[0];
-    assert.match(body, /patch_restart_busy\(/, fn + ' checks other work under the computer lock');
-  }
-  assert.doesNotMatch(gate, /\(\s*\$policy\s*===\s*'force'\s*\)\s*\|\|/);
-  assert.match(CRON, /patch_restart_mint\(/);
-  assert.match(gate, /maintenance_active_for_agent\(\$agentId, \$start, \$through, 'restart'\)/);
-  assert.match(gate, /mw_is_active_now\(\$window, \$start, \$through, 'restart'\)/);
+  assert.match(gate, /PATCH_RESTART_OFF/);
+  assert.match(gate, /created_by[\s\S]*patch_rollout_target_id/);
+  assert.match(gate, /SET t\.reboot_job_id=NULL/);
+  assert.match(readN('portal/lib/job_rt_claim.php'), /restart_refused/);
+  assert.doesNotMatch(gate, /maintenance_active_for_agent|mw_is_active_now|mp_job_insert/);
   assert.match(CRON, /maintenance_active_for_agent\(\$agentId, \$nowTs, null, 'restart'\)/);
   assert.match(CRON, /mw_is_active_now\(\$win, \$nowTs, null, 'restart'\)/);
   assert.match(readN('portal/public/api/jobs.php'), /patch_restart_claim_allowed\(/);
@@ -247,7 +218,7 @@ test('rollout restarts require one covering occurrence at mint and at both deliv
   assert.match(create, /if \(\$window->fetch\(\) === false\) return null;[\s\S]*INSERT INTO patch_rollouts/);
   assert.match(create, /if \(\$rid === null\) json_err\('scope or maintenance window not found', 404\)/);
   assert.doesNotMatch(UI, /Restart any time/);
-  assert.match(UI, /waiting for a maintenance window/i);
+  assert.match(UI, /waiting for a restart/i);
 });
 
 test('installed target reads and changes use the target computer and tenant', () => {
@@ -259,26 +230,16 @@ test('installed target reads and changes use the target computer and tenant', ()
   assert.match(readN('portal/lib/winget.php').split('function winget_status(')[1], /a\.tenant_id=\? AND s\.agent_id=\?/);
 });
 
-test('restart checks read the queue under the existing lock without locking the job history', () => {
-  const gate = readN('portal/lib/patch_restart_gate.php');
-  const busy = gate.slice(gate.indexOf('function patch_restart_busy('), gate.indexOf('function patch_restart_allowed('));
-  assert.doesNotMatch(busy, /FOR UPDATE/);
-  assert.match(busy, /j\.status='queued'[\s\S]*j\.created_at/);
-  assert.match(busy, /j\.id<>\?/);
-  const claim = gate.slice(gate.indexOf('function patch_restart_claim_allowed('));
-  assert.match(claim, /patch_restart_claim_evidence\([^;]*\$installDone\);[\s\S]*?patch_restart_busy\([^;]*installDone: \$installDone/);
+test('a pending Windows restart defers Windows updates but preserves app upgrades', () => {
   const pending = CRON.slice(CRON.indexOf("if ($state === 'pending')"), CRON.indexOf("if ($state === 'installing')"));
-  assert.match(pending.slice(0, pending.indexOf('mp_job_insert(')), /patch_restart_busy\(.*restartsOnly: true/);
-});
-
-test('an evidence wait preserves the restart and allows the next poll candidate', () => {
-  const gate = readN('portal/lib/patch_restart_gate.php');
-  assert.match(gate, /\$boot\['sample_ts'\] > \$createdTs/);
-  assert.match(gate, /\$scanTs > \$createdTs/);
-  assert.match(gate, /mp_job_demote_to_poll\(\$pdo, \$jobId\)/);
+  assert.match(pending, /patch_auto_approve_kbs\([^)]*\$restartPending\)[\s\S]*?if \(\$kbs && \$restartPending\)[\s\S]*?\$kbs = \[\]/);
+  assert.doesNotMatch(pending, /patch_status\(/, 'the Windows offers and restart flag must come from the same read');
+  assert.match(pending, /rollout_restart_in_progress\(/);
+  assert.match(CRON, /if \(!\$kbList && patch_auto_approve_kbs\([\s\S]*?SET t\.state='pending'[\s\S]*?if \(!\$kbList && !\$freshPatch\)/, 'a deferred Windows install returns to pending before app-only scan handling');
+  assert.match(CRON, /rollout_release_restart\(\$pdo, \$t\)/);
+  assert.match(CRON, /patch_hold_make\('restart_scan'\)/);
   const poll = readN('portal/public/api/jobs.php');
   assert.match(poll.slice(poll.indexOf('while ($next ='), poll.indexOf('$candidate = $next; break;')), /patch_restart_claim_allowed\([\s\S]*continue;/);
-  assert.match(CRON, /rollout_restart_evidence_scan\(/);
 });
 
 test('app-only installs require a fresh patch report and a failed confirmation can still receive a report', () => {
@@ -289,16 +250,17 @@ test('app-only installs require a fresh patch report and a failed confirmation c
 
 test('Quiet hours and Updates show which kind of window is selected', () => {
   const alerts = readN('portal/public/alerts.php');
+  assert.match(readN('portal/public/alerts_action.php'), /Update the database before saving a window for app updates/);
   assert.match(alerts, /<option value="quiet_hours">Quiet hours \(pause alerts and fixes\)<\/option>/);
-  assert.match(alerts, /<option value="restarts_only">Restarts only \(alerts and fixes keep running\)<\/option>/);
+  assert.match(alerts, /<option value="restarts_only">App updates only \(alerts and fixes keep running\)<\/option>/);
   assert.match(alerts, /Quiet hours pause computer alerts and automatic fixes\./);
-  assert.match(alerts, /w\.purpose === 'restarts_only' \? 'Restarts only' : 'Quiet hours'/);
+  assert.match(alerts, /w\.purpose === 'restarts_only' \? 'App updates only' : 'Quiet hours'/);
   assert.match(alerts, /const columns = \['Name', 'Kind', 'Scope', 'When', 'Repeat', 'Status', ''\]/);
   assert.match(alerts, /columns\.forEach\(\(label, i\) => \{ tr\.children\[i\]\.dataset\.label = label \|\| 'Actions'/);
   assert.match(alerts, /purpose: \$\('mw-purpose'\)\.value/);
   assert.match(readN('portal/public/alerts_data.php'), /'purpose'\s*=> \$w\['purpose'\] \?\? 'quiet_hours'/);
   assert.match(DATA, /'purpose' => \$w\['purpose'\] \?\? 'quiet_hours'/);
-  assert.match(UI, /w\.purpose === 'restarts_only' \? 'restarts only' : 'quiet hours'/);
+  assert.match(UI, /w\.purpose === 'restarts_only' \? 'app updates only' : 'quiet hours'/);
   assert.match(UI, /el\('option', null, w\.name \+ ' \(' \+ kind \+ '\)'\)/);
 });
 

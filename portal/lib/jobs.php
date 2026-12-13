@@ -87,6 +87,9 @@ function mp_job_insert_scoped(PDO $pdo, int $agentId, ?int $createdBy, string $j
     if (!array_key_exists($jobType, mp_job_requirements())) {
         throw new InvalidArgumentException('mp_job_insert: unknown job type');
     }
+    if ($jobType === 'restart' && $createdBy === null) {
+        throw new InvalidArgumentException('mp_job_insert: a restart requires a creating user');
+    }
     $unknown = array_diff(array_keys($opts), ['status', 'delivered_via', 'tool_action_id', 'execution', 'script_run_id', 'person_act']);
     if ($unknown) {
         throw new InvalidArgumentException('mp_job_insert: unknown option ' . implode(',', $unknown));
