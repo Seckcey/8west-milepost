@@ -9,6 +9,33 @@ function ft_expect(bool $ok, string $label): void
     if (!$ok) throw new RuntimeException($label);
 }
 
+$full=array_fill(1,20,range(1,50));
+foreach ([[7=>[1234]],[1=>[2,1],8=>[3]],$full] as $valid) {
+    ft_expect(ft_pilot_parse($valid)===$valid,'valid tenant and computer lists');
+}
+foreach ([null,false,true,1,'all',[],[[1]],[0=>[1]],[-1=>[1]],['07'=>[1]],['all'=>[1]],
+    [1=>[]],[1=>1],[1=>true],[1=>'all'],[1=>[1=>2]],[1=>[0]],[1=>[-1]],[1=>[true]],[1=>[1.0]],
+    [1=>['1']],[1=>[[1]]],[1=>[2,1,2]],[1=>[1],2=>[3,'4']],[1=>range(1,51)],$full+[21=>[1]]] as $bad) {
+    ft_expect(ft_pilot_parse($bad)===[],'one bad entry closes the entire pilot');
+}
+
+$fixture=json_decode(file_get_contents(__DIR__.'/fixtures/file_transfer_paths.json'),true,8,JSON_THROW_ON_ERROR);
+ft_expect($fixture['v']===1 && $fixture['names'] && $fixture['paths'],'shared file transfer fixture');
+foreach ($fixture['names'] as $case) {
+    ft_expect(ft_clean_name($case['in'],$case['complete'])===$case['out'],'clean name: '.$case['in']);
+}
+foreach ($fixture['paths'] as $case) {
+    $problem=ft_pull_path_problem($case['path']);
+    ft_expect(($problem??'ok')===$case['verdict'] && ft_pull_path($case['path'])===($problem===null),
+        'pull path: '.$case['path']);
+}
+ft_expect(!ft_pull_path(null) && !ft_pull_path([]) && ft_pull_path_problem("C:\\bad\xff")==='format','invalid path input');
+
+foreach ([[FT_MAX_BYTES-FT_CHUNK_BYTES,1,false],[1,1_000_000_000,false],[1,9_999_999_999,false],
+    [1,10_000_000_000,true],[1,11_000_000_000,true],[0,1,true]] as [$remaining,$elapsed,$due]) {
+    ft_expect(ft_stream_progress_due($remaining,$elapsed)===$due,'stream progress every ten seconds and at completion');
+}
+
 $name = 'report.txt';
 $path = 'C:\\Reports\\report.txt';
 $hash = hash('sha256', 'ab');

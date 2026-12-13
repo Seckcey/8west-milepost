@@ -34,7 +34,8 @@ if ($jobId > 0) {
     $j = tenant_prepare(db(), 'SELECT j.id, j.job_type, j.status, j.exit_code, j.output, j.created_at, j.finished_at,
                 j.delivered_via, j.tool_action_id, t.display_name AS action_name
            FROM jobs j LEFT JOIN tool_actions t ON t.id = j.tool_action_id AND (t.tenant_id IS NULL OR t.tenant_id = ?)
-          WHERE j.id=? AND j.agent_id=? AND ' . $nativeVisibility . ' AND ' . $runHistory['sql']
+          WHERE j.id=? AND j.agent_id=? AND j.job_type NOT IN ("file_push","file_pull")
+            AND ' . $nativeVisibility . ' AND ' . $runHistory['sql']
     );
     $j->execute(array_merge([tenant_require(), $jobId, $id], $runHistory['params']));
     $row = $j->fetch();
@@ -60,7 +61,8 @@ $runIdColumn = script_runs_job_column(db()) ? 'j.script_run_id' : 'NULL';
 $rows = tenant_prepare(db(), 'SELECT j.id, j.job_type, j.status, j.exit_code, j.output, j.created_at, j.finished_at,
             j.delivered_via, j.tool_action_id, j.picked_at, t.display_name AS action_name, ' . $runIdColumn . ' AS script_run_id
        FROM jobs j LEFT JOIN tool_actions t ON t.id = j.tool_action_id AND (t.tenant_id IS NULL OR t.tenant_id = ?)
-      WHERE j.agent_id=? AND ' . $nativeVisibility . ' AND ' . $runHistory['sql'] . ' ORDER BY j.id DESC LIMIT 20'
+      WHERE j.agent_id=? AND j.job_type NOT IN ("file_push","file_pull")
+        AND ' . $nativeVisibility . ' AND ' . $runHistory['sql'] . ' ORDER BY j.id DESC LIMIT 20'
 );
 $rows->execute(array_merge([tenant_require(), $id], $runHistory['params']));
 $out = [];

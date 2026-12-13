@@ -441,6 +441,7 @@
       winget_upgrade: 'App upgrades', winget_install: 'Install app', winget_scan: 'App inventory scan',
       rustdesk_refresh: 'Remote-access repair', agent_update: 'Milepost agent update',
       powershell: 'PowerShell command', cmd: 'Command Prompt command', restart: 'Restart computer',
+      file_push: 'Send a file', file_pull: 'Get a file',
       message: 'Message to user', script: 'Saved script' };
     // The words agent.php's Recent commands table uses for a job's state and result: change both together.
     var STATUS_LABELS = { queued: 'Waiting', running: 'Running', done: 'Finished', error: 'Failed', expired: 'Did not finish in time' };

@@ -26,7 +26,8 @@ if (!$own->fetch()) json_err('Not found', 404);
 
 require_once __DIR__ . '/../lib/native_management.php';
 $runHistory = script_runs_history_filter(db());
-$stmt = db()->prepare('SELECT id, status, exit_code, output FROM jobs WHERE agent_id=? AND ' . mp_native_job_visibility_sql('jobs')
+$stmt = db()->prepare('SELECT id, status, exit_code, output FROM jobs WHERE agent_id=? AND job_type NOT IN ("file_push","file_pull")
+    AND ' . mp_native_job_visibility_sql('jobs')
     . ' AND ' . $runHistory['sql'] . ' ORDER BY id DESC LIMIT 20');
 $stmt->execute(array_merge([$agentId], $runHistory['params']));
 $jobs = [];
