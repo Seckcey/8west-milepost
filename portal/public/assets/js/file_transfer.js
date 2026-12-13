@@ -508,6 +508,12 @@
     }
   }
 
+  function showTransfer(id) {
+    if (!matchMedia('(max-width: 640px)').matches) return;
+    const behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth';
+    body.querySelector('[data-transfer="' + id + '"]')?.scrollIntoView({ block: 'nearest', behavior });
+  }
+
   async function start(event) {
     event.preventDefault();
     const sending = event.currentTarget === send;
@@ -530,10 +536,12 @@
         checked = null;
         form.reset();
         runUpload(upload);
+        showTransfer(transfer);
       } else {
-        await request('get_request', { agent, confirm, path: find('#ft-path').value });
+        const { transfer } = await request('get_request', { agent, confirm, path: find('#ft-path').value });
         form.reset();
         await refresh();
+        showTransfer(transfer);
       }
     } catch (e) {
       error.textContent = sending && e.status === 400 && (!e.problem || e.problem === 'name') ? badName : message(e);

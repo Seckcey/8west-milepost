@@ -178,6 +178,9 @@ try {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), key + ' fits');
       if (width === 375) {
         assert.ok(await page.locator('#ft-files button:visible').evaluateAll(buttons => buttons.every(b => b.offsetHeight >= 44)));
+        if (key === 'failed' || key === 'busy-by-other') {
+          assert.equal(await page.locator('#ft-history td:last-child').evaluate(td => td.getClientRects().length), 0);
+        }
         assert.equal(await page.locator('#ft-send').evaluate(el => el.getBoundingClientRect().left),
           await page.locator('#ft-get').evaluate(el => el.getBoundingClientRect().left));
       } else {
@@ -185,6 +188,13 @@ try {
           await page.locator('#ft-path').evaluate(el => el.getBoundingClientRect().top), key + ' fields line up');
       }
       await page.screenshot({ path: path.join(out, view + '-' + key + '.png'), fullPage: true, animations: 'disabled' });
+    };
+    const checkStart = async () => {
+      const transfer = page.locator('#ft-history tr[data-transfer="' + row.id + '"]');
+      assert.ok(await transfer.evaluate(tr => {
+        const rect = tr.getBoundingClientRect();
+        return rect.top >= -1 && rect.bottom <= innerHeight + 1 && !tr.closest('section').contains(document.activeElement);
+      }), 'the new phone row is in view without moving focus to the list');
     };
     const upload = async buffer => {
       offsets.length = 0;
@@ -223,6 +233,7 @@ try {
     await shot('idle');
     await holdUpload();
     await visible('Uploading to Milepost… 1 of 3 MB');
+    if (width === 375) await checkStart();
     await shot('uploading');
     hold.release();
     await visible('Waiting for the computer to pick it up (usually under a minute).');
@@ -233,6 +244,14 @@ try {
     await visible(empty);
     await focused();
     assert.equal(posts.at(-1), 'cancel');
+    if (width === 375) {
+      await show();
+      await page.locator('#ft-path').fill('C:\\Logs\\app.log');
+      await page.locator('#ft-get-confirm').fill(name);
+      await click('Get');
+      await visible('Waiting for the computer to pick it up (usually under a minute).');
+      await checkStart();
+    }
     await show({ direction: 'pull', state: 'receiving', bytes: null, stored_bytes: 12 * mb });
     await visible('Receiving from the computer… 12 MB so far');
     await shot('receiving');

@@ -54,10 +54,11 @@ function ft_test_http_start(string $root, array $options = []): string
     $address = stream_socket_get_name($socket, false);
     fclose($socket);
     $sink = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+    // Xdebug develop mode can crash PHP 8.3.6 on the post_max_size startup warning.
     $server = proc_open([PHP_BINARY,'-d','display_errors=0','-d','log_errors=1','-d','error_log='.$root.'/php-errors',
         '-d','zend.exception_ignore_args=1','-d','session.save_path='.$root, ...$options,
-        '-d','opcache.enable_cli=0','-S',$address,'-t',"$root/public"],
-        [0=>['file',$sink,'r'],1=>['file',$sink,'a'],2=>['file',$sink,'a']], $pipes);
+        '-d','xdebug.mode=off','-d','opcache.enable_cli=0','-S',$address,'-t',"$root/public"],
+        [0=>['file',$sink,'r'],1=>['file',$sink,'a'],2=>['file',$sink,'a']], $pipes, null, ['XDEBUG_MODE'=>'off'] + getenv());
     ft_check(is_resource($server), 'start HTTP process');
     register_shutdown_function(static function () use ($server): void { proc_terminate($server); proc_close($server); });
     for ($i=0; $i<150; $i++) {

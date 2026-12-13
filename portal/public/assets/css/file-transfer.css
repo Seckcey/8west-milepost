@@ -33,5 +33,5 @@
   #ft-history tbody{display:grid;gap:12px}
   #ft-history tr{display:grid;gap:10px;min-width:0;padding:14px;background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-md)}
   #ft-history td:nth-child(2)::before{content:"Requested by ";color:var(--slate)}
-  #ft-history td:last-child:empty{height:0}
+  #ft-history td:last-child:empty{display:none}
 }
