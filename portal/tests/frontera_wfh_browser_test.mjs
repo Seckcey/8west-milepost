@@ -283,6 +283,8 @@ async function scenario({ browser: origin, host: signal }, proof, removeAssignme
     const starting = nextAction('wfh_connect');
     void submitted?.catch(() => {});
     void starting.catch(() => {});
+    const assets = testRelay ? checkAssignedRelayAssets(viewer, origin, webDist) : null;
+    void assets?.catch(() => {});
     await choice.press('Enter');
     if (submitted) {
       const response = await submitted;
@@ -296,9 +298,7 @@ async function scenario({ browser: origin, host: signal }, proof, removeAssignme
     await waitText(viewer, '[data-frontera-status]', 'Waiting for the computer.');
 
     stage = 'signed device proof and viewer claim';
-    const assets = testRelay ? checkAssignedRelayAssets(viewer, origin, webDist) : null;
     const viewerIssued = testRelay ? nextAction('wfh_viewer') : null;
-    void assets?.catch(() => {});
     void viewerIssued?.catch(() => {});
     const ticket = await proof.launch();
     assert.ok(ticket.state === 'authorized' && Object.keys(ticket).length === 3
