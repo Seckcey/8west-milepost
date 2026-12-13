@@ -38,11 +38,11 @@ namespace EightWest.Agent
         public static JobResult Execute(string type, string payload)
             => Execute(type, payload, RecycleCleanup.Run, RunPowerShell);
 
-        internal static JobResult Execute(string type, string payload, long? receivedAt)
-            => Execute(type, payload, RecycleCleanup.Run, RunPowerShell, receivedAt);
+        internal static JobResult Execute(string type, string payload, long? receivedAt, WaitHandle stop = null)
+            => Execute(type, payload, RecycleCleanup.Run, RunPowerShell, receivedAt, stop);
 
         internal static JobResult Execute(string type, string payload, Func<char, JobResult> runCleanup,
-            Func<string, JobResult> runPowerShell, long? receivedAt = null)
+            Func<string, JobResult> runPowerShell, long? receivedAt = null, WaitHandle stop = null)
         {
             switch ((type ?? "").ToLowerInvariant())
             {
@@ -50,7 +50,7 @@ namespace EightWest.Agent
                     if (RecycleCleanup.TryMatch(payload, out char letter)) return runCleanup(letter);
                     return runPowerShell(payload);
                 case "cmd":        return RunShell("cmd.exe", "/Q /C \"" + EscapeForCmd(payload) + "\"", null);
-                case "restart":    return Restart(payload, receivedAt);
+                case "restart":    return Restart(payload, receivedAt, stop);
                 case "message":    return ShowMessage(payload);
                 // LAN discovery (Phase 5): payload = the target MAC (any common form).
                 // lan_scan is NOT here — it needs the API/state, so it lives in Worker.DrainJobs.
@@ -169,7 +169,7 @@ namespace EightWest.Agent
         public static RestartPlan ParseRestartPlan(string payload)
         {
             var plan = new RestartPlan();
-            if (string.IsNullOrEmpty(payload)) return plan;
+            if (string.IsNullOrWhiteSpace(payload)) return plan;
             plan.Refusal = "The restart request is unreadable.";
             try
             {
@@ -192,6 +192,8 @@ namespace EightWest.Agent
                     plan.Refusal = "The wait limit is missing or unreadable.";
                     if (!d.TryGetValue("max_wait_seconds", out var limit) || !(limit is int seconds)
                         || seconds < 1 || seconds > 86400) return plan;
+                    plan.Refusal = "The restart warning is unreadable.";
+                    if (d.TryGetValue("warning_seconds", out var warning) && !(warning is int)) return plan;
                     plan.Deadline = deadline;
                     plan.MaxWaitSeconds = seconds;
                 }
@@ -224,46 +226,57 @@ namespace EightWest.Agent
             catch { return null; }
         }
 
-        private static JobResult RefuseRestart(string reason) => new JobResult {
-            Success = false, ExitCode = 75, Output = "Restart not run: " + reason
-        };
+        private static JobResult RefuseRestart(string reason)
+        {
+            var output = "Restart not run: " + reason;
+            Log.Warn(output);
+            return new JobResult { Success = false, ExitCode = 75, Output = output };
+        }
 
         private static JobResult Shutdown(RestartPlan plan, int delay)
         {
             var args = "/r /t " + delay + " /d p:2:17 /c \"" + plan.Comment + "\"";
             var result = RunShell("shutdown.exe", args, null);
-            if (result.Success)
-                result.Output = delay == 0 ? "Restart requested after the warning." : "Restart scheduled in " + delay + " seconds.";
+            if (result.Success) result.Output = "Restart scheduled in " + delay + " seconds.";
             return result;
         }
 
-        // Windows /a has no owner token. Keep the rollout warning local so a replacement
-        // shutdown can never be aborted, even if the computer slept during the warning.
-        private static JobResult RolloutCountdown(RestartPlan plan, long receivedAt)
+        // Windows owns the final 30 seconds. Only the earlier warning can be withdrawn.
+        private static JobResult RolloutCountdown(RestartPlan plan, long started, WaitHandle stop)
         {
-            var message = "Restart in " + plan.WarningSeconds + " seconds. " + plan.Comment;
-            var warning = WarnForTests?.Invoke(message) ?? ShowMessage(message, plan.WarningSeconds);
-            if (!warning.Success) return RefuseRestart("The restart warning could not be shown.");
-            var started = ReceiptTime();
-            if (!started.HasValue || started < receivedAt) return RefuseRestart("The wait time is unknown.");
-            if (started - receivedAt > plan.MaxWaitSeconds * 1000L) return RefuseRestart("The wait limit was exceeded.");
-            var duration = plan.WarningSeconds * 1000L;
-            while (true)
+            const int windowsSeconds = 30;
+            const string stopped = "The agent stopped during the warning.";
+            var hold = (plan.WarningSeconds - windowsSeconds) * 1000L;
+            bool TooLate() => plan.Deadline.Value - UtcNow < TimeSpan.FromSeconds(windowsSeconds);
+            if (stop?.WaitOne(0) == true) return RefuseRestart(stopped);
+            if (hold > 0)
             {
-                var current = ReceiptTime();
-                if (!current.HasValue || current < started) return RefuseRestart("The wait time is unknown.");
-                if (UtcNow > plan.Deadline.Value)
+                var message = "Restart in " + plan.WarningSeconds + " seconds. " + plan.Comment;
+                if (!ShowMessage(message, plan.WarningSeconds).Success)
+                    Log.Warn("The early restart notice could not be shown.");
+                long previous = started;
+                while (true)
                 {
-                    Log.Warn("Rollout restart cancelled during the warning because its deadline passed.");
-                    return RefuseRestart("The deadline passed during the warning.");
+                    if (stop?.WaitOne(0) == true) return RefuseRestart(stopped);
+                    var current = ReceiptTime();
+                    if (!current.HasValue || current < previous) return RefuseRestart("The wait time is unknown.");
+                    previous = current.Value;
+                    if (TooLate()) return RefuseRestart("The warning would end after the deadline.");
+                    var elapsed = previous - started;
+                    if (elapsed > hold + 30000) return RefuseRestart("The warning ran too long.");
+                    if (elapsed >= hold) break;
+                    int step = (int)Math.Min(1000, hold - elapsed);
+                    if (DelayForTests != null) DelayForTests(step);
+                    else if (stop != null) stop.WaitOne(step);
+                    else Thread.Sleep(step);
                 }
-                var remaining = duration - (current.Value - started.Value);
-                if (remaining <= 0) return Shutdown(plan, 0);
-                (DelayForTests ?? Thread.Sleep)((int)Math.Min(1000, remaining));
             }
+            if (TooLate()) return RefuseRestart("The warning would end after the deadline.");
+            if (stop?.WaitOne(0) == true) return RefuseRestart(stopped);
+            return Shutdown(plan, windowsSeconds);
         }
 
-        private static JobResult Restart(string payload, long? receivedAt)
+        private static JobResult Restart(string payload, long? receivedAt, WaitHandle stop)
         {
             var plan = ParseRestartPlan(payload);
             if (plan.Refusal != null) return RefuseRestart(plan.Refusal);
@@ -276,7 +289,7 @@ namespace EightWest.Agent
                     return RefuseRestart("The wait limit was exceeded.");
                 if (plan.Deadline.Value - UtcNow < TimeSpan.FromSeconds(plan.WarningSeconds))
                     return RefuseRestart("The warning would end after the deadline.");
-                return RolloutCountdown(plan, receivedAt.Value);
+                return RolloutCountdown(plan, now.Value, stop);
             }
             return Shutdown(plan, plan.WarningSeconds);
         }
@@ -286,6 +299,7 @@ namespace EightWest.Agent
             // msg.exe shows a message box to the active console user.
             try
             {
+                if (WarnForTests != null) return WarnForTests(msg);
                 var options = timeout > 0 ? "* /time:" + timeout + " " : "* ";
                 Process.Start(new ProcessStartInfo("msg.exe", options + EscapeForCmd(msg))
                 { UseShellExecute = false, CreateNoWindow = true });

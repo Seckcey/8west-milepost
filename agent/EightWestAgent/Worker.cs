@@ -182,15 +182,15 @@ namespace EightWest.Agent
 
         public void Stop()
         {
-            _modules?.Stop();
-            try { _endpointTerminal?.Dispose(); } catch { }
-            try { _desktopPairing?.Dispose(); } catch { }
             try { _stop.Set(); }
             catch (Exception ex)
             {
                 RuntimeDiagnostics.Phase("worker_stop_signal_failed",
                     RuntimeDiagnostics.DescribeException(ex));
             }
+            _modules?.Stop();
+            try { _endpointTerminal?.Dispose(); } catch { }
+            try { _desktopPairing?.Dispose(); } catch { }
             UpdateSession updates;
             lock (_updateGate) updates = _state?.ActiveUpdateSession;
             updates?.Stop();
@@ -669,7 +669,7 @@ namespace EightWest.Agent
                 _rt = new RealtimeClient(
                     url,
                     () => _state.AuthToken,
-                    JobRunner.Execute,
+                    ExecuteJob,
                     _metrics,
                     _state,
                     _api,
@@ -1786,6 +1786,9 @@ namespace EightWest.Agent
         private ITransferApi TransferApi() => _runtimeTestHooks?.TransferApi?.Invoke()
             ?? new ApiClient(_cfg.PortalUrl, _state.AuthToken);
 
+        internal JobResult ExecuteJob(string type, string payload, long? receivedAt)
+            => JobRunner.Execute(type, payload, receivedAt, _stop);
+
         private void DrainJobs()
         {
             for (int i = 0; i < 25; i++) // safety cap per cycle
@@ -2115,9 +2118,14 @@ namespace EightWest.Agent
                 // and an RT-pushed job can never run concurrently on this machine.
                 JobResult result;
                 JobRunner.ExecGate.Wait();
-                try { result = JobRunner.Execute(type, payload, receivedAt); }
+                try { result = ExecuteJob(type, payload, receivedAt); }
                 finally { JobRunner.ExecGate.Release(); }
 
+                if (string.Equals(type, "restart", StringComparison.OrdinalIgnoreCase))
+                {
+                    CompletePolledJob(id, result, type);
+                    continue;
+                }
                 if (id != 0) _state.MarkJobSeen(id);
                 PostPortal("/api/jobs.php", new Dictionary<string, object>
                 {
@@ -2693,13 +2701,13 @@ namespace EightWest.Agent
         {
             try
             {
-                new ApiClient(_cfg.PortalUrl, _state.AuthToken).Post("/api/jobs.php", new Dictionary<string, object>
+                PostPortal("/api/jobs.php", new Dictionary<string, object>
                 {
                     ["job_id"] = result.JobId,
                     ["status"] = result.Status,
                     ["exit_code"] = result.ExitCode,
                     ["output"] = result.Output ?? "",
-                });
+                }, client: new ApiClient(_cfg.PortalUrl, _state.AuthToken));
                 return true;
             }
             catch (ApiException ex)

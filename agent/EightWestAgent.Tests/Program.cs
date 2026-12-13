@@ -280,6 +280,8 @@ namespace EightWest.Agent.Tests
         private static int Main(string[] args)
         {
             InstallCrashGuard();
+            JobRunner.ShutdownForTests = _ => throw new InvalidOperationException("Unexpected shutdown in harness");
+            JobRunner.WarnForTests = _ => throw new InvalidOperationException("Unexpected message in harness");
             // Self-tests of the crash guard: this harness runs itself with one of these and checks
             // that it gets an exit code and a FATAL line back, not a crash dialog. The first two
             // are outside the try below on purpose, so they reach the unhandled-error handler.
@@ -373,7 +375,6 @@ namespace EightWest.Agent.Tests
             AgentState.StorageDirectoryOverrideForTests = testState;
             ProtectedRuntimeStaging.RootDirectoryOverrideForTests = testStaging;
             Log.SinkForTests = testLog;
-            JobRunner.ShutdownForTests = _ => throw new InvalidOperationException("Unexpected shutdown in harness");
             if (args.Length == 0 || (args.Length == 1 && args[0] == "--restart-only"))
             {
                 RestartDeadlineTests.Run(Assert);
@@ -7597,9 +7598,10 @@ namespace EightWest.Agent.Tests
             }
         }
 
-        private sealed class TrackingWebSocket : WebSocket
+        internal sealed class TrackingWebSocket : WebSocket
         {
             private WebSocketState _state = WebSocketState.Open;
+            internal Action<string> Sent;
 
             public int DisposeCalls { get; private set; }
             public override WebSocketCloseStatus? CloseStatus { get; }
@@ -7644,7 +7646,10 @@ namespace EightWest.Agent.Tests
             public override Task SendAsync(ArraySegment<byte> buffer,
                 WebSocketMessageType messageType, bool endOfMessage,
                 CancellationToken cancellationToken)
-                => Task.CompletedTask;
+            {
+                Sent?.Invoke(Encoding.UTF8.GetString(buffer.Array, buffer.Offset, buffer.Count));
+                return Task.CompletedTask;
+            }
         }
 
         private static string ComputeSha(string path)
