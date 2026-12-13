@@ -34,15 +34,18 @@ function patch_rollout_hold_details(PDO $pdo, int $tenantId, array $rollout, int
     $current = (string)$rollout['current_ring'];
     $override = in_array($status, ['paused','halted'], true);
     $latest = patch_rollout_hold_latest($pdo, $id);
-    $targets = tenant_query($pdo, 'SELECT t.id, t.agent_id, t.ring, t.state, t.reboot_job_id FROM patch_rollout_targets t
+    $targets = tenant_query($pdo, 'SELECT t.id, t.agent_id, t.ring, t.state, t.reboot_job_id,
+            j.status AS restart_status, j.created_at AS restart_created FROM patch_rollout_targets t
         JOIN patch_rollouts r ON r.id=t.rollout_id JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id
-        WHERE r.tenant_id=? AND r.id=? ORDER BY t.id', [$tenantId, $id])->fetchAll(PDO::FETCH_ASSOC);
+        LEFT JOIN jobs j ON j.id=t.reboot_job_id AND j.agent_id=a.id AND j.job_type=?
+        WHERE r.tenant_id=? AND r.id=? ORDER BY t.id', ['restart', $tenantId, $id])->fetchAll(PDO::FETCH_ASSOC);
     $candidates = [];
     foreach ($targets as $target) {
         $agentId = (int)$target['agent_id'];
         $event = $latest[$agentId] ?? null;
         if ($target['state'] === 'installed' && (int)$target['reboot_job_id'] === 0
-            && ($event['target'] ?? null) === (int)$target['id'] && $event['state'] === 'resumed' && $event['result'] === 'restart sent') {
+            && ($event['target'] ?? null) === (int)$target['id'] && $event['state'] === 'resumed'
+            && in_array($event['result'], ['restart queued','restart sent'], true)) {
             $candidates[] = ['target_id'=>(int)$target['id'], 'agent_id'=>$agentId, 'since'=>$event['observed_at']];
         }
     }
@@ -59,6 +62,12 @@ function patch_rollout_hold_details(PDO $pdo, int $tenantId, array $rollout, int
         $event = $latest[$agentId] ?? null;
         if (($event['target'] ?? null) !== (int)$target['id']) $event = null;
         $state = $target['state'];
+        // The live job also covers older audit rows and restarts queued without a prior hold.
+        if ($state === 'installed' && $target['restart_status'] === 'queued') {
+            $event = patch_hold_make('restart_queued') + ['state'=>'held', 'since'=>$target['restart_created']];
+        } elseif (($event['result'] ?? null) === 'restart queued' && in_array($target['restart_status'], ['running','done','error'], true)) {
+            $event['result'] = 'restart sent';
+        }
         $resumed = ($event['state'] ?? null) === 'resumed';
         $outcome = patch_hold_restart_outcome($event, $state, (int)$target['reboot_job_id'] > 0, $expiries[$agentId] ?? null);
         if ($outcome !== null) $event['result'] = $outcome['result'];

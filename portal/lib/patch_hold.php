@@ -7,7 +7,7 @@ const PATCH_HOLD_JSON = JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNES
 const PATCH_HOLD_TARGET_REASONS = [
     'client_stopped', 'updates_stopped', 'updates_paused', 'offline', 'install_open', 'earlier_command',
     'apps_window', 'scan_wait', 'restart_grace', 'restart_window', 'restart_boot_check', 'restart_person',
-    'restart_busy', 'restart_policy', 'app_restart_scan', 'restart_warning',
+    'restart_busy', 'restart_policy', 'app_restart_scan', 'restart_warning', 'restart_queued',
 ];
 
 function patch_hold_make(string $reason, ?int $untilTs = null): array
@@ -74,7 +74,7 @@ function patch_hold_result(string $state, string $lastError, bool $restartQueued
     return match ($state) {
         'installing' => 'install started',
         'verified' => 'nothing left to install',
-        'installed' => $restartQueued ? 'restart sent' : 'installed, waiting for scan',
+        'installed' => $restartQueued ? 'restart queued' : 'installed, waiting for scan',
         'failed' => $lastError === '' ? 'failed' : mb_substr('failed: ' . $lastError, 0, 160),
         default => 'waiting for the next rollout check',
     };
@@ -82,7 +82,7 @@ function patch_hold_result(string $state, string $lastError, bool $restartQueued
 
 function patch_hold_restart_outcome(?array $event, string $state, bool $restartLinked, ?array $expired): ?array
 {
-    if (($event['state'] ?? null) !== 'resumed' || ($event['result'] ?? null) !== 'restart sent'
+    if (($event['state'] ?? null) !== 'resumed' || !in_array($event['result'] ?? null, ['restart queued','restart sent'], true)
         || $state !== 'installed' || $restartLinked || !patch_hold_timestamp($expired['finished_at'] ?? null)
         || !patch_hold_timestamp($event['observed_at'] ?? null) || $expired['finished_at'] < $event['observed_at']) return null;
 
@@ -155,6 +155,8 @@ function patch_hold_text(array $hold, array $ctx): array
         'restart_grace' => ["Restart waits $grace after install so people can save their work.", $until === null
             ? 'Restarts inside a maintenance window after the grace period.' : "Earliest restart at $until, inside a maintenance window."],
         'restart_boot_check' => ["Checking the computer's last restart before restarting it.", 'Checked again within 15 minutes.'],
+        'restart_queued' => ['Restart queued. Waiting for the computer to confirm it has not already restarted.',
+            'Milepost checks again before sending the restart.'],
         'restart_person' => ['Updates are installed. A person must restart this computer.', 'Finishes after the next restart.'],
         'restart_busy' => ['Another job or restart may still be in progress.', 'Milepost checks again before installing updates or scheduling a restart.'],
         'restart_warning' => ['The queued restart did not include the required 5-minute warning.',

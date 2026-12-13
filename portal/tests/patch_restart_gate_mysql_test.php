@@ -206,14 +206,6 @@ $p->prepare('UPDATE maintenance_windows SET ends_at=? WHERE id=8')->execute([gmd
 check($viewWaits($now) === 1 && $claim() === null, 'a queued 300-second warning is held when 220 seconds remain');
 $waiting('insufficient warning time leaves the target available');
 $p->exec('UPDATE maintenance_windows SET is_enabled=0 WHERE id=8');
-$manual = mp_job_insert($p, 1, 1, 'restart', '');
-check($claim()['id'] === $manual, 'manual restart with no window is delivered');
-$finish = $p->prepare(script_runs_legacy_sql($p, "UPDATE jobs SET status='done', exit_code=0, finished_at=UTC_TIMESTAMP()
-    WHERE id=? AND agent_id=?/*script_run_legacy*/"));
-$finish->execute([$manual,1]);
-$retireManual = $p->prepare(script_runs_legacy_sql($p,"UPDATE jobs SET picked_at='2020-01-01',finished_at='2020-01-01'
-    WHERE id=? AND agent_id=1 AND job_type='restart' AND created_by IS NOT NULL/*script_run_legacy*/"));
-$retireManual->execute([$manual]);
 
 $first = strtotime('2026-11-02 23:55:00 UTC');
 foreach (['daily'=>1, 'weekly'=>7] as $recurrence => $days) {
@@ -228,6 +220,16 @@ foreach (['daily'=>1, 'weekly'=>7] as $recurrence => $days) {
     check($claim() === null, 'disabled recurring occurrence is refused on delivery');
 }
 
+$manual = mp_job_insert($p, 1, 1, 'restart', '');
+check($claim()['id'] === $manual, 'manual restart with no window is delivered');
+$finish = $p->prepare(script_runs_legacy_sql($p, "UPDATE jobs SET status='done', exit_code=0, finished_at=UTC_TIMESTAMP()
+    WHERE id=? AND agent_id=?/*script_run_legacy*/"));
+$finish->execute([$manual,1]);
+// Reuse the original install but keep button results inside the busy check's lookback.
+$retireManual = $p->prepare(script_runs_legacy_sql($p,"UPDATE jobs SET picked_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR,
+    finished_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR
+    WHERE id=? AND agent_id=1 AND job_type='restart' AND created_by IS NOT NULL/*script_run_legacy*/"));
+$retireManual->execute([$manual]);
 $before = (int)$p->query('SELECT COUNT(*) FROM patch_rollouts')->fetchColumn();
 foreach (['999999','5'] as $wid) {
     [$code, $reply] = $request('create', $wid);
@@ -310,17 +312,27 @@ $mint($now);
 $waiting('a just-finished personal restart blocks mint without evidence');
 $p->prepare(script_runs_legacy_sql($p,"UPDATE jobs SET picked_at=FROM_UNIXTIME(?),finished_at=FROM_UNIXTIME(?)
     WHERE id=? AND agent_id=1 AND job_type='restart'/*script_run_legacy*/"))->execute([$now-900,$now-180,$manualRecent]);
+$p->prepare('UPDATE agent_patch_status SET last_scan_at=FROM_UNIXTIME(?) WHERE agent_id=1')->execute([$now-300]);
+$sample->execute([5,$now-165]);
+check(patch_restart_busy($p,1,0,$now-165,true), 'a clock discrepancy cannot release an install during the button warning');
 $sample->execute([60,$now-300]);
 $mint($now);
 $waiting('a sample from before the personal restart finished cannot release its hold');
+$sample->execute([110,$now]);
+check(!patch_restart_busy($p,1,0,$now,true), 'a boot 70 seconds after the button is proof the countdown ended');
 $sample->execute([30,$now]);
 $mint($now);
 check((int)$target()['reboot_job_id'] > 0 && $claim() === null,'later proof releases the busy hold and retires the obsolete command');
 $waiting('a personal restart is never followed by another hand-out');
 $p->exec('DELETE FROM agent_metrics_latest WHERE agent_id=1');
-$retireManual->execute([$manualRecent]);
 $pickup = $p->prepare(script_runs_legacy_sql($p, "UPDATE jobs SET status=?, picked_at=FROM_UNIXTIME(?), created_at=FROM_UNIXTIME(?), exit_code=NULL
     WHERE id=? AND agent_id=?/*script_run_legacy*/"));
+$pickup->execute(['expired',$now-180,$now-181,$manualRecent,1]);
+$sample->execute([110,$now]);
+check(patch_restart_busy($p,1,0,$now,true), 'a restart without a result keeps the full boot margin');
+$p->exec('DELETE FROM agent_metrics_latest WHERE agent_id=1');
+$finish->execute([$manualRecent,1]);
+$retireManual->execute([$manualRecent]);
 $busyHeld = static function (int $jobId) use ($held,$waiting): void {
     $held->execute([$jobId]);
     check($held->fetch() === ['status'=>'expired','output'=>PATCH_RESTART_BUSY], 'busy claim expires with the specific hold');

@@ -9,6 +9,7 @@ const PATCH_RESTART_BUSY = 'Restart held: another job may still be running';
 const PATCH_RESTART_WARNING_HELD = 'Restart held: the job did not include the required 5-minute warning';
 const PATCH_RESTART_BUSY_LIMIT = 12 * 3600;
 const PATCH_RESTART_WARNING = 300;
+const PATCH_RESTART_BUTTON_WARNING = 30;
 const PATCH_RESTART_BOOT_MARGIN = 120;
 const PATCH_RESTART_SAMPLE_FRESH = 180;
 const PATCH_RESTART_SAMPLE_WAIT = 900;
@@ -121,6 +122,19 @@ function patch_restart_boot_state(PDO $pdo, int $agentId, int $afterTs, int $now
     return patch_restart_boot_evidence($metric, $lastScanTs, $afterTs, $nowTs);
 }
 
+/** A completed button restart can explain a boot too close to the install for the usual clock margin. */
+function patch_restart_install_boot(PDO $pdo, int $agentId, int $installDone, int $now): array
+{
+    $boot = patch_restart_boot_state($pdo, $agentId, $installDone, $now);
+    if ($installDone <= 0 || $boot['boot_ts'] === null || $boot['boot_ts'] <= $installDone || $boot['sample_ts'] > $now) return $boot;
+    $button = $pdo->prepare("SELECT 1 FROM jobs j JOIN agents a ON a.id=j.agent_id
+        WHERE a.tenant_id=? AND a.id=? AND j.job_type='restart' AND j.created_by IS NOT NULL AND j.payload=''
+          AND j.status='done' AND j.finished_at>FROM_UNIXTIME(?) AND j.finished_at<FROM_UNIXTIME(?) LIMIT 1");
+    $button->execute([tenant_require(),$agentId,$installDone,$boot['boot_ts']]);
+    $boot['personal'] = (bool)$button->fetchColumn();
+    return $boot;
+}
+
 /** The agent's own scans can occupy its execution gate without a job row. */
 function patch_restart_through(int $start, int $warningSeconds): int
 {
@@ -133,7 +147,8 @@ function patch_restart_busy(PDO $pdo, int $agentId, int $exceptId, int $now, boo
 {
     $scanFirst = false;
     $limit = $now - PATCH_RESTART_BUSY_LIMIT;
-    $st = $pdo->prepare("SELECT j.id, j.job_type, j.status, j.created_by, s.reboot_pending,
+    $st = $pdo->prepare("SELECT j.id, j.job_type, j.status, s.reboot_pending,
+            (j.job_type='restart' AND j.created_by IS NOT NULL AND j.payload='') AS button,
             UNIX_TIMESTAMP(COALESCE(j.picked_at,j.created_at)) AS pickup, UNIX_TIMESTAMP(j.finished_at) AS finished,
             IF(j.job_type='restart',j.output,NULL) AS reason, UNIX_TIMESTAMP(s.last_scan_at) AS scan_ts
         FROM jobs j JOIN agents a ON a.id=j.agent_id
@@ -151,9 +166,17 @@ function patch_restart_busy(PDO $pdo, int $agentId, int $exceptId, int $now, boo
                 PATCH_RESTART_PERSON, PATCH_RESTART_ALREADY_DONE], true)) continue;
         if ($row['status'] !== 'queued') {
             $pickup = (int)$row['pickup'];
-            $finished = in_array($row['status'], ['done','error'], true) ? max($pickup, (int)$row['finished']) : null;
-            if ($finished !== null && $row['created_by'] !== null && $finished <= $installDone) continue;
+            $finished = $row['finished'] !== null && in_array($row['status'], ['done','error'], true)
+                ? max($pickup, (int)$row['finished']) : null;
+            if ($finished !== null && $row['button'] && $finished <= $installDone) continue;
             $boot ??= patch_restart_boot_state($pdo, $agentId, $pickup, $now);
+            if ($finished !== null && $row['button']) {
+                // Only the button uses the short countdown. A report during shutdown cannot clear it.
+                if ($now <= $finished + PATCH_RESTART_BUTTON_WARNING) return true;
+                if ($boot['boot_ts'] > $finished && $boot['sample_ts'] <= $now) continue;
+                if ($row['scan_ts'] > $finished + PATCH_RESTART_BUTTON_WARNING && $row['scan_ts'] <= $now) continue;
+                return true;
+            }
             if ($boot['boot_ts'] !== null && $boot['boot_ts'] > ($finished ?? $pickup) + PATCH_RESTART_BOOT_MARGIN) continue;
             if ($finished !== null) {
                 // A still-pending scan during shutdown is not proof that Windows restarted.
@@ -325,8 +348,10 @@ function patch_restart_evidence(?int $createdTs, int $installDone, array $boot, 
 }
 
 /** Tagged and legacy rollout jobs both require evidence from the linked computer. */
-function patch_restart_claim_evidence(PDO $pdo, int $agentId, int $targetId, int $jobId, ?int $createdTs, int $nowTs): string
+function patch_restart_claim_evidence(PDO $pdo, int $agentId, int $targetId, int $jobId, ?int $createdTs, int $nowTs,
+                                      ?int &$installDone = null): string
 {
+    $installDone = 0;
     $tenantId = tenant_require();
     try {
         $row = tenant_query($pdo, "SELECT s.reboot_pending, UNIX_TIMESTAMP(s.last_scan_at) AS scan_ts,
@@ -345,7 +370,8 @@ function patch_restart_claim_evidence(PDO $pdo, int $agentId, int $targetId, int
     }
     if (!$row) return 'wait';
     $installDone = max((int)$row['wu_done'], (int)$row['app_done']);
-    $boot = patch_restart_boot_state($pdo, $agentId, $installDone, $nowTs);
+    $boot = patch_restart_install_boot($pdo, $agentId, $installDone, $nowTs);
+    if (!empty($boot['personal'])) return 'done';
     return patch_restart_evidence($createdTs, $installDone, $boot, isset($row['scan_ts']) ? (int)$row['scan_ts'] : null,
         isset($row['reboot_pending']) ? (int)$row['reboot_pending'] : null, $nowTs);
 }
@@ -395,10 +421,10 @@ function patch_restart_claim_allowed(PDO $pdo, int $agentId, array $job, ?callab
         && $warning === PATCH_RESTART_WARNING) {
         $now = $clock === null ? time() : $clock();
         $createdTs = $link['created_ts'] === null ? null : (int)$link['created_ts'];
-        $evidence = patch_restart_claim_evidence($pdo, $agentId, (int)$link['target_id'], $jobId, $createdTs, $now);
+        $evidence = patch_restart_claim_evidence($pdo, $agentId, (int)$link['target_id'], $jobId, $createdTs, $now, $installDone);
         if ($evidence === 'done') {
             $reason = PATCH_RESTART_ALREADY_DONE;
-        } elseif (patch_restart_busy($pdo, $agentId, $jobId, $now, scanFirst: $scanFirst)) {
+        } elseif (patch_restart_busy($pdo, $agentId, $jobId, $now, installDone: $installDone, scanFirst: $scanFirst)) {
             $reason = PATCH_RESTART_BUSY;
         } else {
             $windowId = $link['window_id'] === null ? null : (int)$link['window_id'];

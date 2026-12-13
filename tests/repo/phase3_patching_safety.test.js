@@ -125,8 +125,9 @@ test('the rule editor and effective preview explain the server restart override'
   const editor = UI.slice(UI.indexOf('id="pr-editor"'), UI.indexOf('</form>', UI.indexOf('id="pr-editor"')));
   assert.match(editor, /Milepost installs; a person restarts\./);
   assert.match(editor, /Workstation restart/);
-  assert.match(editor, /recognized Windows workstation edition at enrollment and in the latest inventory/);
-  assert.match(UI, /If either record is missing or unrecognized, a person must restart the computer/);
+  const rule = 'Milepost restarts a computer by itself only when it is sure it is a Windows 10 or 11 workstation. Otherwise a person restarts it.';
+  assert.ok(editor.includes(rule));
+  assert.ok(UI.slice(UI.indexOf('<h3>Update rules</h3>'), UI.indexOf('id="pr-editor"')).includes(rule));
   assert.match(readN('portal/public/policy_preview.php'), /patch_restart_requires_person\(\$agent\)[\s\S]*?\$leaves\['patch_settings\.reboot\.policy'\] = 'never'/);
 });
 
@@ -158,6 +159,7 @@ test('automatic restarts require both captions and read inventory without lockin
 });
 
 test('the automatic warning is fixed at five minutes even for old opt-outs', () => {
+  assert.match(readN('portal/lib/westy_adaptive.php'), /\$restart\['prompt_user'\]\s*=\s*true;[\s\S]*?json_encode\(\$restart,/);
   assert.doesNotMatch(UI, /pr-prompt|30-second warning/);
   assert.match(UI, /always get a 5-minute warning/);
   assert.match(ACTION, /'prompt_user' => true/);
@@ -263,6 +265,8 @@ test('restart checks read the queue under the existing lock without locking the 
   assert.doesNotMatch(busy, /FOR UPDATE/);
   assert.match(busy, /j\.status='queued'[\s\S]*j\.created_at/);
   assert.match(busy, /j\.id<>\?/);
+  const claim = gate.slice(gate.indexOf('function patch_restart_claim_allowed('));
+  assert.match(claim, /patch_restart_claim_evidence\([^;]*\$installDone\);[\s\S]*?patch_restart_busy\([^;]*installDone: \$installDone/);
   const pending = CRON.slice(CRON.indexOf("if ($state === 'pending')"), CRON.indexOf("if ($state === 'installing')"));
   assert.match(pending.slice(0, pending.indexOf('mp_job_insert(')), /patch_restart_busy\(.*restartsOnly: true/);
 });

@@ -160,7 +160,7 @@ check($jobs(13) === ['winget_install'] && $target(13)['state'] === 'installing',
 check($jobs(11) === ['patch_install', 'restart'] && (int)$target(11)['reboot_job_id'] > 0 && $target(11)['app_list'] === '',
     'the window releases the restart without adding the skipped app to this plan');
 $restartResult = patch_rollout_hold_latest($p, 1)[11];
-check($restartResult['state'] === 'resumed' && $restartResult['result'] === 'restart sent', 'a linked restart ends the hold with its actual outcome');
+check($restartResult['state'] === 'resumed' && $restartResult['result'] === 'restart queued', 'a linked restart is queued until pickup');
 
 // Deliver that exact restart with the telemetry table still missing.
 require_once $root . '/lib/job_rt_claim.php';
@@ -920,6 +920,10 @@ foreach ([801,802,803] as $id) {
     }
     check($poll($id,$id === 802 ? $rid : null) === null && $jobRow($id,$rid) === $before,
         'the first request after a personal restart keeps the original queue time and returns nothing');
+    $queued = $waitingRows(805)[$id];
+    check($queued['hold']['code'] === 'restart_queued' && $queued['resumed'] === null
+        && str_contains($queued['hold']['reason'],'confirm it has not already restarted'),
+        'a queued restart waiting for proof is shown even without a previous hold');
     $tick();
     check($poll($id) === null && $jobs($id) === ['patch_install','restart'],'ticks and polls do not move the evidence threshold');
     $p->prepare('UPDATE agent_metrics_latest SET uptime_secs=?,sampled_at=FROM_UNIXTIME(?) WHERE agent_id=?')
@@ -1077,5 +1081,67 @@ foreach ([831,832] as $id) {
 check($jobs(833) === ['patch_install'] && $jobs(834) === ['patch_install'] && $poll(841) === null
     && patch_rollout_get(845)['status'] === 'halted' && $jobs(841) === ['patch_install','restart'],
     'unknown OS, in-flight install and halted plan have no new restart in the window');
+
+// A person's restart can finish shortly before the computer boots and the next plan starts.
+$beforeInstall = [851,852,853,854];
+$afterInstall = [855,856];
+$startPlan(859,'force',[...$beforeInstall,...$afterInstall]);
+$buttonTime = $p->prepare(script_runs_legacy_sql($p,"UPDATE jobs SET status='done',exit_code=0,
+    picked_at=FROM_UNIXTIME(?),finished_at=FROM_UNIXTIME(?)
+    WHERE agent_id=? AND id=? AND job_type='restart' AND created_by IS NOT NULL/*script_run_legacy*/"));
+$button = static function (int $id, int $at) use ($p,$poll,$buttonTime): int {
+    $job = mp_job_insert($p,$id,1,'restart','');
+    check(($poll($id)['id'] ?? null) === $job, 'a person can restart before the maintenance window');
+    $buttonTime->execute([$at-1,$at,$id,$job]);
+    return $job;
+};
+$buttons = [];
+foreach ($beforeInstall as $id) $buttons[$id] = $button($id,time());
+$tick();
+$at = time();
+foreach ($beforeInstall as $id) {
+    check($jobs($id) === ['restart'] && $resultTarget($id)['state'] === 'pending',
+        'an install cannot begin during the button countdown');
+    $buttonTime->execute([$at-3601,$at-3600,$id,$buttons[$id]]);
+    if ($id <= 852) $sample->execute([$id,3600-70-120,$at-120]);
+    $p->prepare('UPDATE agent_patch_status SET reboot_pending=1,last_scan_at=FROM_UNIXTIME(?) WHERE agent_id=?')
+        ->execute([$at-($id <= 852 ? 4200 : 2700),$id]);
+}
+$tick();
+foreach ([...$beforeInstall,...$afterInstall] as $id) {
+    check($resultTarget($id)['state'] === 'installing','a later boot or scan releases the install');
+    // One button boot falls inside the normal two-minute margin after the install.
+    $jobResult($id,'patch_install','done','',$id === 855 ? 2 : 30);
+    $p->prepare('UPDATE agent_patch_status SET reboot_pending=1,last_scan_at=FROM_UNIXTIME(?) WHERE agent_id=?')
+        ->execute([$at-($id === 855 ? 100 : 900),$id]);
+}
+$tick();
+foreach ($afterInstall as $id) $button($id,$at-90);
+$tick();
+foreach ([...$beforeInstall,...$afterInstall] as $id) s1_fixture_install_window($p,true,$id);
+$tick();
+foreach ($afterInstall as $id) check($jobs($id) === ['patch_install','restart'] && !$resultTarget($id)['reboot_job_id'],
+    'a button restart after the install blocks mint until newer evidence arrives');
+$sample->execute([855,20,$at]);
+foreach ($afterInstall as $id) patch_upsert_status($id,['pending'=>[],'reboot_pending'=>$id === 855]);
+foreach ($beforeInstall as $id) {
+    $rid = (int)$resultTarget($id)['reboot_job_id'];
+    check($rid > 0 && $jobs($id) === ['restart','patch_install','restart'],'the window admits one rollout restart');
+    $ageRestart->execute([$at-60,$rid,$id]);
+    if ($id <= 852) {
+        $p->prepare('UPDATE agent_metrics_latest SET sampled_at=FROM_UNIXTIME(?),uptime_secs=? WHERE agent_id=?')
+            ->execute([$at,3600-70,$id]);
+    } else {
+        patch_upsert_status($id,['pending'=>$kbs,'reboot_pending'=>true]);
+    }
+    check(($poll($id,$id % 2 === 0 ? $rid : null)['id'] ?? null) === $rid,
+        'poll and real-time agree with mint about a button restart before the install');
+}
+$tick();
+$tick();
+foreach ($beforeInstall as $id) check($poll($id) === null && $jobs($id) === ['restart','patch_install','restart'],
+    'a later tick and poll never repeat the automatic restart');
+foreach ($afterInstall as $id) check($resultTarget($id)['state'] === 'verified' && $poll($id) === null
+    && $jobs($id) === ['patch_install','restart'],'a personal restart after the install finishes the plan without a second restart');
 
 echo "Patch rollout install MySQL checks passed\n";

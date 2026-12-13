@@ -405,8 +405,9 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
         $wuVerdict = 'clear';
         $noMatch = str_starts_with((string)($wu['output'] ?? ''), 'Install found no matching updates');
         $scanTs = !empty($status['last_scan_at']) ? strtotime($status['last_scan_at'] . ' UTC') : null;
-        $boot = $installDone > 0 ? patch_restart_boot_state($pdo, $aid, $installDone, $nowTs) : null;
-        $bootTs = ($boot['boot_ts'] ?? 0) > $installDone + PATCH_RESTART_BOOT_MARGIN ? $boot['boot_ts'] : null;
+        $boot = $installDone > 0 ? patch_restart_install_boot($pdo, $aid, $installDone, $nowTs) : null;
+        $buttonBoot = !empty($boot['personal']);
+        $bootTs = $buttonBoot || ($boot['boot_ts'] ?? 0) > $installDone + PATCH_RESTART_BOOT_MARGIN ? $boot['boot_ts'] : null;
         $afterBoot = $bootTs !== null && $scanTs >= $bootTs;
         $linked = (int)$t['reboot_job_id'];
         $reboot = $linked ? rollout_job_times($pdo, $aid, $linked, 'restart') : null;
@@ -519,7 +520,7 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
         $graceMin = max(0, (int)($ps['reboot']['grace_min'] ?? 60));
         $automatic = in_array($policy, ['if_required', 'force'], true);
         $personalComplete = $afterBoot && $scanTs > $bootTs && $wuVerdict === 'clear'
-            && ($ps['restart_requires_person'] || (!$linked && $rebootPending && rollout_restart_already_done($pdo, $aid, $installDone)));
+            && ($buttonBoot || $ps['restart_requires_person'] || (!$linked && $rebootPending && rollout_restart_already_done($pdo, $aid, $installDone)));
         $needBoot = !$noMatch && !$personalComplete && $rebootPending && ($automatic || $ps['restart_requires_person'] || $wuVerdict === 'await_restart');
         if ($needBoot && (int)$t['reboot_job_id'] === 0) {
             // A hold prevents a new restart while results of a restart already sent still get collected.
@@ -529,7 +530,7 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
                 return;
             }
             if ($installDone > 0) {
-                if ($boot['state'] === 'booted') {
+                if ($buttonBoot || $boot['state'] === 'booted') {
                     rollout_rescan_after_restart($pdo, $t, $boot['boot_ts'], $nowTs);
                     return;
                 }

@@ -691,8 +691,13 @@ check($holds('2') === [404,$foreign] && $holds('1')[1] === $detail && patch_roll
 
 $linkedJob = mp_job_insert($p, 201, null, 'restart', $tag);
 $q('UPDATE patch_rollout_targets SET reboot_job_id=? WHERE id=?', [$linkedJob,$labTarget]);
+$queued = array_column($holds('1')[1]['computers'], null, 'agent_id')[201];
+check($queued['hold']['code'] === 'restart_queued' && $queued['resumed'] === null,
+    'the live queue supersedes a legacy restart sent message');
+$q(script_runs_legacy_sql($p,"UPDATE jobs SET status='running',picked_at=UTC_TIMESTAMP() WHERE id=? AND agent_id=201
+    AND job_type='restart'/*script_run_legacy*/"), [$linkedJob]);
 check(array_column($holds('1')[1]['computers'], null, 'agent_id')[201] === $sent,
-    'a currently linked restart keeps the recorded resume unchanged');
+    'a handed-out restart keeps the recorded resume unchanged');
 $q('UPDATE patch_rollout_targets SET reboot_job_id=NULL WHERE id=?', [$labTarget]);
 $q($finishJobSql, ['expired',PATCH_RESTART_ALREADY_DONE,$finished,$linkedJob]);
 $earlierJob = mp_job_insert($p, 201, null, 'restart', $tag);

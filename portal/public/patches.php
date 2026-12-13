@@ -393,7 +393,7 @@ layout_header('Updates', $user);
   </div>
   <p class="muted small">Set which stage each computer is in, which kinds of updates install automatically, and how restarts are handled.
      A rule for one computer beats a rule for its group, site or client. Without a rule, workstations use <b>Everyone</b>. Windows Server computers use <b>Servers</b> and wait for an admin to start their plan. A person restarts them.
-     By default, workstations install <b>Security and Critical</b> updates. Computers confirmed as workstations at enrollment and in the latest inventory restart <b>only if needed, during a maintenance window</b>. If either record is missing or unrecognized, a person must restart the computer.</p>
+     By default, workstations install <b>Security and Critical</b> updates and restart <b>only if needed, during a maintenance window</b>. Milepost restarts a computer by itself only when it is sure it is a Windows 10 or 11 workstation. Otherwise a person restarts it.</p>
   <div id="pr-list"><div class="upd-skel-rows" aria-hidden="true"><span class="mp-skel"></span><span class="mp-skel"></span><span class="mp-skel"></span></div></div>
 
   <?php if ($isAdmin): ?>
@@ -422,7 +422,7 @@ layout_header('Updates', $user);
       <p class="muted small"><b>Windows Server or unconfirmed workstation</b> &mdash; Milepost installs; a person restarts.</p>
       <label>Wait before restart (min)<input type="number" id="pr-grace" class="upd-narrow" value="60" step="1"></label>
     </div>
-    <p class="muted small">Automatic restarts require a recognized Windows workstation edition at enrollment and in the latest inventory. Restarts happen during a maintenance window, after the wait period. People always get a 5-minute warning.</p>
+    <p class="muted small">Milepost restarts a computer by itself only when it is sure it is a Windows 10 or 11 workstation. Otherwise a person restarts it. Restarts happen during a maintenance window, after the wait period. People always get a 5-minute warning.</p>
     <div class="rule-editor-row">
       <label class="chk"><input type="checkbox" id="pr-winget"> Also update non-Microsoft apps (Chrome, Zoom, etc.) during plans</label>
     </div>
