@@ -442,7 +442,8 @@ $render_vuln = function () use ($id, $inventory): void {
 
 require_once __DIR__ . '/../lib/native_management.php';
 $runHistory = script_runs_history_filter(db());
-$jobs = db()->prepare('SELECT * FROM jobs WHERE agent_id=? AND ' . mp_native_job_visibility_sql('jobs')
+$jobs = db()->prepare('SELECT * FROM jobs WHERE agent_id=? AND job_type NOT IN ("file_push","file_pull")
+    AND ' . mp_native_job_visibility_sql('jobs')
     . ' AND ' . $runHistory['sql'] . ' ORDER BY id DESC LIMIT 20');
 $jobs->execute(array_merge([$id], $runHistory['params']));
 $jobRows = $jobs->fetchAll();
@@ -658,6 +659,7 @@ mp_computer_confirm_dialog($agent);
 // it can open a terminal (its own filter), and the live channel the terminal runs over set up.
 // Offline, the computer's button there is disabled, so the link is not offered.
 require_once __DIR__ . '/../lib/terminal_grant.php';
+require_once __DIR__ . '/../lib/file_transfer.php';
 // A computer whose enrollment key cannot be used again cannot renew its sign-in key (hello v2). The
 // portal records each refusal; say so here, with the reason, instead of leaving it to a log.
 require_once __DIR__ . '/../lib/rt_hello.php';
@@ -678,6 +680,8 @@ $render_pagehead = function () use ($online, $agent, $wolMac, $wolSender, $wolVe
         'isAdmin' => $isAdmin, 'remoteDecision' => $remoteDecision, 'liveUser' => $liveUser, 'liveUptime' => $liveUptime,
         'curVer' => $curVer, 'csrf' => $csrf, 'isoBadge' => $isoBadge, 'canWake' => $canWake, 'wolMac' => $wolMac,
         'wolSender' => $wolSender, 'wolVerdict' => $wolVerdict, 'toolsOn' => $toolsOn, 'rdRepairAgentOk' => $rdRepairAgentOk,
+        'canFiles' => $isAdmin && $agentPlatform === 'windows'
+            && $agent['client_name'] !== null && ft_pilot_allows(tenant_require(), (int)$agent['id']),
         'canTerminal' => $canTerminal]);
 };
 

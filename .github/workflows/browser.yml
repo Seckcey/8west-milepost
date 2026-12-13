@@ -79,6 +79,9 @@ jobs:
             PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
             node portal/tests/computer_page_browser_test.mjs
           NODE_PATH="$playwright_root/node_modules" \
+            PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
+            node portal/tests/file_transfer_browser_test.mjs "${RUNNER_TEMP:?}/file-transfer-screens"
+          NODE_PATH="$playwright_root/node_modules" \
             PLAYWRIGHT_BROWSERS_PATH="$browsers_root" MP_REQUIRE_PLAYWRIGHT=1 \
             node portal/tests/computer_entry_browser_test.mjs
           NODE_PATH="$playwright_root/node_modules" \
@@ -125,6 +128,14 @@ jobs:
             PLAYWRIGHT_BROWSERS_PATH="$browsers_root" MP_REQUIRE_PLAYWRIGHT=1 \
             node portal/tests/palette_keys_browser_test.mjs
 
+      - name: Upload file transfer screenshots
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: file-transfer-screens
+          path: ${{ runner.temp }}/file-transfer-screens/*.png
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload network install review and progress screenshots
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

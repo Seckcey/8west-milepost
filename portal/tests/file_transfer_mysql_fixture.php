@@ -45,7 +45,7 @@ function ft_test_database(): array
     return [$pdo,$config];
 }
 
-function ft_test_http_start(string $root): string
+function ft_test_http_start(string $root, array $options = []): string
 {
     $bind = gethostbyname((string)(getenv('MILEPOST_TEST_HTTP_BIND') ?: getenv('MILEPOST_TEST_DB_HOST')));
     $packed = @inet_pton($bind);
@@ -54,10 +54,11 @@ function ft_test_http_start(string $root): string
     $address = stream_socket_get_name($socket, false);
     fclose($socket);
     $sink = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
+    // Xdebug develop mode can crash PHP 8.3.6 on the post_max_size startup warning.
     $server = proc_open([PHP_BINARY,'-d','display_errors=0','-d','log_errors=1','-d','error_log='.$root.'/php-errors',
-        '-d','zend.exception_ignore_args=1',
-        '-d','opcache.enable_cli=0','-S',$address,'-t',"$root/public"],
-        [0=>['file',$sink,'r'],1=>['file',$sink,'a'],2=>['file',$sink,'a']], $pipes);
+        '-d','zend.exception_ignore_args=1','-d','session.save_path='.$root, ...$options,
+        '-d','xdebug.mode=off','-d','opcache.enable_cli=0','-S',$address,'-t',"$root/public"],
+        [0=>['file',$sink,'r'],1=>['file',$sink,'a'],2=>['file',$sink,'a']], $pipes, null, ['XDEBUG_MODE'=>'off'] + getenv());
     ft_check(is_resource($server), 'start HTTP process');
     register_shutdown_function(static function () use ($server): void { proc_terminate($server); proc_close($server); });
     for ($i=0; $i<150; $i++) {
@@ -87,17 +88,25 @@ function ft_test_errors(string $app): array
     return array_map(static fn(string $line): string=>preg_replace('/^\[[^\]]+\] /','',$line),$lines);
 }
 
+/** Agent routes are relative to public/api/. */
 function ft_test_http(string $route, int $agent = 1, ?string $body = null, array $headers = []): array
 {
-    global $address, $tokens;
+    global $tokens;
+    if (isset($tokens[$agent])) $headers[] = 'Authorization: Bearer ' . $tokens[$agent];
+    return ft_test_request("api/$route", $body === null ? 'GET' : 'POST', $body, $headers);
+}
+
+/** Paths are relative to the public directory, without a leading slash. */
+function ft_test_request(string $route, string $method, ?string $body, array $headers): array
+{
+    global $address;
     $headers[] = 'Connection: close';
     $headers[] = 'X-Forwarded-Proto: https';
     if ($body!==null && !preg_grep('/^Content-Type:/i',$headers)) $headers[]='Content-Type: application/octet-stream';
-    if (isset($tokens[$agent])) $headers[] = 'Authorization: Bearer ' . $tokens[$agent];
-    $options = ['method'=>$body === null ? 'GET' : 'POST','header'=>implode("\r\n",$headers),
+    $options = ['method'=>$method,'header'=>implode("\r\n",$headers),
         'ignore_errors'=>true,'follow_location'=>0,'timeout'=>10];
     if ($body !== null) $options['content'] = $body;
-    $response = file_get_contents("http://$address/api/$route", false, stream_context_create(['http'=>$options]));
+    $response = file_get_contents("http://$address/$route", false, stream_context_create(['http'=>$options]));
     $lines = function_exists('http_get_last_response_headers') ? http_get_last_response_headers() : ($http_response_header ?? []);
     ft_check(is_string($response) && preg_match('~^HTTP/\S+ (\d+)~',$lines[0] ?? '',$match) === 1,'receive HTTP status');
     $fields = [];

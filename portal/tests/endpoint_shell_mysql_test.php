@@ -9,7 +9,8 @@ $shellScope=['provider_slug'=>'8west','customer_id'=>$uuid(10),'identity_tenant_
 dx_feed();tenant_bind(1);
 $pair=desktop_pair($p,['id'=>1,'tenant_id'=>1],['contract'=>MP_DESKTOP_CONTRACT,'windows_sid'=>'S-1-5-21-1-2-3-1001','logon_sid'=>'S-1-5-5-1-2','windows_session'=>1,'companion_version'=>'0.1.0']);
 $shellSvc=static fn(string $action,array $input,?array $actor=null):array=>desktop_service_dispatch($p,['action'=>$action,'scope'=>$actor??$shellScope,'input'=>$input]);
-$shellNative=static fn(string $op,array $data=[]):array=>desktop_native_dispatch($p,$pair['native_capability'],['contract'=>MP_DESKTOP_CONTRACT,'pairing_id'=>$pair['pairing_id'],'operation'=>$op,'data'=>$data]);
+// The normal synthetic Companion has healthy cleanup. Failure cases use the actual readiness check.
+$shellNative=static fn(string $op,array $data=[]):array=>desktop_native_dispatch($p,$pair['native_capability'],['contract'=>MP_DESKTOP_CONTRACT,'pairing_id'=>$pair['pairing_id'],'operation'=>$op,'data'=>$data],null,true);
 $shellSvc('bind',['session_id'=>$pair['pairing_id']]);
 $policy=westy_policy_defaults();$policy['screen_read']=false;$policy['computer_use']=false;
 $p->prepare('INSERT INTO westy_tenant_policies VALUES(1,1,?)')->execute([json_encode($policy)]);

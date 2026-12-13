@@ -119,6 +119,7 @@ function mp_job_type_label(string $type): string
         'rustdesk_refresh' => 'Remote-access repair', 'agent_update' => 'Milepost agent update',
         'powershell' => 'PowerShell command', 'cmd' => 'Command Prompt command', 'restart' => 'Restart computer',
         'message' => 'Message to user', 'script' => 'Saved script',
+        'file_push' => 'Send a file', 'file_pull' => 'Get a file',
     ];
     return $map[$type] ?? str_replace('_', ' ', $type);
 }
