@@ -8,7 +8,7 @@ if (PHP_SAPI !== 'cli') {
 }
 
 /**
- * @param array{portal_origin:string,web_dir:string}|null $media
+ * @param array{portal_origin:string,web_dir:string,synthetic_relay?:bool}|null $media
  * @return array{process:resource,config:array{origin:string,secret:string,managed_preview?:bool}}
  */
 function frontera_fixture_start_bridge(string $root, string $serverDir, ?array $media = null): array
@@ -21,6 +21,9 @@ function frontera_fixture_start_bridge(string $root, string $serverDir, ?array $
     if ($media !== null) {
         $environment['FRONTERA_MANAGED_PORTAL_ORIGIN'] = $media['portal_origin'];
         $environment['FRONTERA_MANAGED_WEB_DIR'] = $media['web_dir'];
+        if (($media['synthetic_relay'] ?? false) === true) {
+            $environment['MP_FRONTERA_TEST_RELAY'] = '1';
+        }
         $args = ['go', 'test', '.', '-run', '^TestManagedMediaLoopbackFixture$', '-count=1', '-timeout=150s'];
     }
     $process = proc_open(
