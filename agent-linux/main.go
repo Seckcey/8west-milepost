@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -11,6 +13,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -120,23 +123,34 @@ func agentExitCode(err error) int {
 }
 
 type agentRunner struct {
-	cfg             config
-	store           stateStore
-	state           agentState
-	credentialEpoch uint64
-	portal          portalAPI
-	collector       agentCollector
-	localIP         localIPProvider
-	lastUser        string
-	enrollmentOS    string
-	enrollmentReady bool
-	inventoryCancel context.CancelFunc
-	jobs            *jobManager
-	jobErrors       <-chan error
-	capabilities    []string
-	telemetry       telemetrySampler
-	telemetryPortal nativeTelemetryPortal
-	operations      *operationExecutor
+	cfg                            config
+	store                          stateStore
+	state                          agentState
+	credentialEpoch                uint64
+	portal                         portalAPI
+	collector                      agentCollector
+	localIP                        localIPProvider
+	lastUser                       string
+	enrollmentOS                   string
+	enrollmentReady                bool
+	inventoryCancel                context.CancelFunc
+	jobs                           *jobManager
+	jobErrors                      <-chan error
+	capabilities                   []string
+	telemetry                      telemetrySampler
+	telemetryPortal                nativeTelemetryPortal
+	operations                     *operationExecutor
+	terminal                       terminalHelper
+	realtime                       *realtimeClient
+	lastTerminal                   terminalStatus
+	terminalKey                    string
+	terminalAgentID                uint64
+	gate                           *credentialGate
+	rotations                      chan rotationResult
+	rotating, authDuringBind, once bool
+	nextBind                       time.Time
+	bindDelay                      time.Duration
+	follow                         <-chan time.Time
 	// launchInventory is an injectable scheduling seam used by deterministic concurrency tests.
 	// Production leaves it nil and launchInventoryTask starts a goroutine directly.
 	launchInventory func(func())
@@ -149,7 +163,7 @@ type stateStore interface {
 
 type portalAPI interface {
 	enroll(context.Context, enrollRequest) (enrollResponse, error)
-	heartbeat(context.Context, string, heartbeatRequest) error
+	heartbeat(context.Context, string, heartbeatRequest) (heartbeatResponse, error)
 	postInventory(context.Context, string, map[string]any) error
 }
 
@@ -165,7 +179,10 @@ func newAgentRunner(cfg config, store stateStore) (*agentRunner, error) {
 		return nil, err
 	}
 	operations := newOperationExecutor(p)
+	terminal := newTerminalHelper()
 	return &agentRunner{
+		terminal:        terminal,
+		realtime:        newRealtimeClient(terminal),
 		cfg:             cfg,
 		store:           store,
 		portal:          p,
@@ -179,6 +196,9 @@ func newAgentRunner(cfg config, store stateStore) (*agentRunner, error) {
 }
 
 func (r *agentRunner) run(ctx context.Context, once bool) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	r.once = once
 	st, err := r.store.loadState()
 	if err != nil {
 		return fmt.Errorf("state refused: %w", err)
@@ -222,17 +242,35 @@ func (r *agentRunner) run(ctx context.Context, once bool) error {
 		}
 	}
 
+	r.initGate()
 	if once {
 		return r.runCycle(ctx, true)
+	}
+	// Wait for the first pending-file check before admitting an update.
+	r.gate.pending.Store(r.terminal != nil)
+	if r.realtime != nil {
+		stopped := make(chan struct{})
+		go func() {
+			defer close(stopped)
+			r.realtime.Run(ctx)
+		}()
+		defer func() {
+			// Give the writer a bounded chance to send bye on shutdown.
+			cancel()
+			select {
+			case <-stopped:
+			case <-time.After(time.Second):
+			}
+		}()
 	}
 	if r.jobs != nil || (r.telemetry != nil && r.telemetryPortal != nil) {
 		jobErrors := make(chan error, 2)
 		r.jobErrors = jobErrors
 		if r.jobs != nil {
-			go func() { jobErrors <- r.jobs.Run(ctx, r.state.Token) }()
+			go func() { jobErrors <- r.jobs.run(ctx, r.gate) }()
 		}
 		if r.telemetry != nil && r.telemetryPortal != nil {
-			go func() { jobErrors <- nativeTelemetryLoop(ctx, r.state.Token, r.telemetryPortal, r.telemetry) }()
+			go func() { jobErrors <- nativeTelemetryLoop(ctx, r.gate, r.telemetryPortal, r.telemetry) }()
 		}
 	}
 
@@ -290,28 +328,48 @@ func (r *agentRunner) prepareEnrollmentFacts() {
 	r.enrollmentReady = true
 }
 
+func (r *agentRunner) awaitRecovery(ctx context.Context) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case result := <-r.rotations:
+		return r.finishRotation(ctx, result)
+	}
+}
+
 func (r *agentRunner) runCycle(ctx context.Context, doInventory bool) error {
-	if err := r.runHeartbeat(ctx); err != nil {
+	err := r.runHeartbeat(ctx)
+	if errors.Is(err, errAuthPending) {
+		err = r.awaitRecovery(ctx)
+	}
+	if err != nil {
 		return err
 	}
 	if !doInventory {
 		return nil
 	}
 
-	snapshot := r.currentCredential()
-	result := r.collectAndPostInventory(ctx, snapshot)
-	current, succeeded, err := r.applyInventoryResult(ctx, result)
-	if !current {
-		return errors.New("inventory result ignored after credential rotation")
+	for attempt := 0; attempt < 2; attempt++ {
+		result := r.collectAndPostInventory(ctx, r.currentCredential())
+		current, succeeded, err := r.applyInventoryResult(ctx, result)
+		if !current {
+			return errors.New("inventory result ignored after credential rotation")
+		}
+		if errors.Is(err, errAuthPending) {
+			if err = r.awaitRecovery(ctx); err == nil {
+				continue
+			}
+		}
+		if err != nil {
+			return err
+		}
+		if succeeded {
+			log.Printf("inventory uploaded")
+			return nil
+		}
+		break
 	}
-	if err != nil {
-		return err
-	}
-	if !succeeded {
-		return errors.New("inventory did not receive a portal receipt")
-	}
-	log.Printf("inventory uploaded")
-	return nil
+	return errors.New("inventory did not receive a portal receipt")
 }
 
 func (r *agentRunner) runHeartbeat(ctx context.Context) error {
@@ -338,12 +396,29 @@ func (r *agentRunner) runHeartbeat(ctx context.Context) error {
 		AgentVersion: agentVersion,
 		Capabilities: r.capabilitiesForHeartbeat(ctx),
 	}
-	if err := r.portal.heartbeat(ctx, r.state.Token, hb); err != nil {
+	keyCap := slices.Contains(hb.Capabilities, "linux_terminal_key")
+	if !keyCap {
+		r.clearTerminal()
+	}
+	if keyCap && r.terminalAgentID == r.lastTerminal.AgentID && validBearerToken(r.terminalKey) {
+		digest := sha256.Sum256([]byte("milepost-term-key-id|" + r.terminalKey))
+		hb.TerminalKeyID = hex.EncodeToString(digest[:8])
+	}
+	response, err := r.portal.heartbeat(ctx, r.state.Token, hb)
+	if r.rotating && r.gate.Current() != r.currentCredential() {
+		// The bind installed a newer credential during this request.
+		return errAuthPending
+	}
+	if err != nil {
 		if errors.Is(err, errUnauthorized) {
 			return r.recoverUnauthorized(ctx)
 		}
 		return fmt.Errorf("heartbeat: %w", err)
 	}
+	if keyCap {
+		r.updateTerminal(response)
+	}
+	r.considerRotation(ctx, response)
 	if r.operations != nil && r.operations.helper != nil {
 		confirmCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 		_ = r.operations.helper.ConfirmUpdate(confirmCtx)
@@ -452,12 +527,67 @@ func (r *agentRunner) currentCapabilities() []string {
 	return r.capabilities
 }
 
-// capabilitiesForHeartbeat returns a fresh snapshot so helper recovery or
-// failure is reflected by the next heartbeat without mutating shared runner
-// state. The fixed unprivileged capabilities remain available when the helper
-// is absent, times out, or reports no optional operations.
+func (r *agentRunner) clearTerminal() {
+	r.terminalKey, r.terminalAgentID = "", 0
+	if r.realtime != nil {
+		r.realtime.SetTarget("", "", "", r.credentialEpoch)
+	}
+}
+
+func (r *agentRunner) updateTerminal(h heartbeatResponse) {
+	if h.AgentID == 0 || h.AgentID != r.lastTerminal.AgentID {
+		r.clearTerminal()
+		return
+	}
+	if r.terminalAgentID != h.AgentID {
+		r.terminalKey = ""
+	}
+	r.terminalAgentID = h.AgentID
+	if h.TerminalKey != "" && h.TerminalKey != r.terminalKey {
+		r.terminalKey = ""
+		if validBearerToken(h.TerminalKey) {
+			r.terminalKey = h.TerminalKey
+			r.scheduleHeartbeat()
+		}
+	}
+	if r.realtime != nil {
+		r.realtime.setTarget(realtimeTarget{
+			url: h.RealtimeURL, uid: r.state.AgentUID, token: r.state.Token,
+			epoch: r.credentialEpoch, agentID: h.AgentID, key: r.terminalKey,
+		})
+	}
+}
+
+// Keep the status used for this heartbeat so the response uses the same binding.
 func (r *agentRunner) capabilitiesForHeartbeat(ctx context.Context) []string {
 	capabilities := append([]string(nil), advertisedCapabilities...)
+	if r.terminal != nil {
+		r.initGate()
+		probe, cancel := context.WithTimeout(ctx, helperCapabilityProbeTimeout)
+		r.lastTerminal = r.terminal.TerminalStatus(probe)
+		cancel()
+		s := r.lastTerminal
+		if !r.rotating && r.nextBind.IsZero() {
+			r.gate.pending.Store(s.BindPending)
+		}
+		if s.Available {
+			capabilities = append(capabilities, "linux_realtime_ws")
+			bound := s.Bound && !s.BindPending && s.AgentUID == r.state.AgentUID && s.AgentID != 0
+			if bound {
+				capabilities = append(capabilities, "linux_terminal_key")
+			}
+			switch s.Reason {
+			case "policy_off", "policy_invalid":
+				capabilities = append(capabilities, "linux_terminal_off")
+			case "no_trust_key", "storage", "no_shell", "no_unit":
+				capabilities = append(capabilities, "linux_terminal_blocked")
+			case "":
+				if bound && s.Ready && r.terminalAgentID == s.AgentID && validBearerToken(r.terminalKey) {
+					capabilities = append(capabilities, "linux_terminal")
+				}
+			}
+		}
+	}
 	executor := r.operations
 	if executor == nil || executor.helper == nil {
 		return capabilities
@@ -481,6 +611,7 @@ func (r *agentRunner) capabilitiesForHeartbeat(ctx context.Context) []string {
 }
 
 func (r *agentRunner) runResident(ctx context.Context, heartbeatTicks, inventoryTicks <-chan time.Time) error {
+	r.initGate()
 	results := make(chan inventoryResult, 1)
 	inventoryDue := true
 	inventoryRunning := false
@@ -518,13 +649,33 @@ func (r *agentRunner) runResident(ctx context.Context, heartbeatTicks, inventory
 
 	for {
 		select {
+		case rejected := <-r.gate.rejected:
+			if r.credentialMatches(rejected) {
+				if err := r.recoverUnauthorized(ctx); errors.Is(err, errEnrollmentBlocked) {
+					return err
+				}
+			}
+		case result := <-r.rotations:
+			if err := r.finishRotation(ctx, result); errors.Is(err, errEnrollmentBlocked) {
+				return err
+			}
+		case <-r.follow:
+			r.follow = nil
+			if err := r.runHeartbeat(ctx); errors.Is(err, errEnrollmentBlocked) {
+				return err
+			} else if err == nil {
+				startInventory()
+			}
 		case jobErr, ok := <-r.jobErrors:
 			if !ok {
 				r.jobErrors = nil
 				continue
 			}
 			if errors.Is(jobErr, errUnauthorized) {
-				return r.recoverUnauthorized(ctx)
+				if err := r.recoverUnauthorized(ctx); errors.Is(err, errEnrollmentBlocked) {
+					return err
+				}
+				continue
 			}
 			if jobErr != nil && !errors.Is(jobErr, context.Canceled) {
 				log.Printf("native job worker stopped: %v", jobErr)
@@ -596,13 +747,17 @@ func (r *agentRunner) cancelRunningInventory() {
 	r.inventoryCancel = nil
 }
 
-// recoverUnauthorized turns any current-credential 401 into a durable local enrollment block. The
-// retained enrollment key is never used automatically: an administrative reset/archive must stop the
-// endpoint until a local operator explicitly replaces its identity/configuration.
-func (r *agentRunner) recoverUnauthorized(_ context.Context) error {
+// Only explicit local recovery may replace a permanently rejected identity.
+func (r *agentRunner) blockEnrollment() error {
 	r.state.Token = ""
 	r.state.EnrollmentBlocked = true
 	r.credentialEpoch++
+	if r.gate != nil {
+		r.gate.mu.Lock()
+		r.gate.snapshot = r.currentCredential()
+		r.gate.mu.Unlock()
+	}
+	r.clearTerminal()
 	// Cancel before attempting the durable write. Even if persistence fails and the resident loop
 	// remains alive to retry it, a current-token 401 must prevent an in-flight collector from
 	// reaching the inventory endpoint after it eventually returns.

@@ -90,7 +90,7 @@ func TestPortalExactOutboundContracts(t *testing.T) {
 		t.Fatalf("enroll failed: %#v %v", response, err)
 	}
 	hb := heartbeatRequest{LastUser: "alice", LocalIP: "192.0.2.1", AgentVersion: agentVersion, Capabilities: advertisedCapabilities}
-	if err := client.heartbeat(context.Background(), response.Token, hb); err != nil {
+	if _, err := client.heartbeat(context.Background(), response.Token, hb); err != nil {
 		t.Fatalf("heartbeat failed: %v", err)
 	}
 	if err := client.postInventory(context.Background(), response.Token, map[string]any{"linux_health": map[string]any{"schema": linuxHealthSchema}}); err != nil {
@@ -130,9 +130,10 @@ func TestConcurrentAuthenticatedRequestsUseImmutableCredentialSnapshots(t *testi
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			clientErrors <- client.heartbeat(context.Background(), token, heartbeatRequest{
+			_, err := client.heartbeat(context.Background(), token, heartbeatRequest{
 				LastUser: identity, AgentVersion: agentVersion, Capabilities: advertisedCapabilities,
 			})
+			clientErrors <- err
 		}()
 	}
 	wg.Wait()
@@ -155,7 +156,7 @@ func TestPortal401AndBoundaries(t *testing.T) {
 		t.Fatalf("401 did not map to revocation sentinel: %v", err)
 	}
 	client := &portalClient{baseURL: "https://example.invalid", http: http.DefaultClient}
-	if err := client.heartbeat(context.Background(), "", heartbeatRequest{}); err == nil || !strings.Contains(err.Error(), "valid bearer") {
+	if _, err := client.heartbeat(context.Background(), "", heartbeatRequest{}); err == nil || !strings.Contains(err.Error(), "valid bearer") {
 		t.Fatalf("tokenless request was not refused locally: %v", err)
 	}
 	tooLarge := map[string]any{"blob": strings.Repeat("x", maxRequestBytes)}
@@ -172,7 +173,7 @@ func TestAuthenticated401WinsOverOversizedResponseBody(t *testing.T) {
 	defer server.Close()
 
 	client := &portalClient{baseURL: server.URL, http: server.Client()}
-	err := client.heartbeat(context.Background(), testToken, heartbeatRequest{})
+	_, err := client.heartbeat(context.Background(), testToken, heartbeatRequest{})
 	if !errors.Is(err, errUnauthorized) {
 		t.Fatalf("oversized 401 response bypassed revocation sentinel: %v", err)
 	}

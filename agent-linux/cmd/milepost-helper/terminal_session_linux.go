@@ -30,7 +30,7 @@ func (m *terminalManager) dispatch(conn *net.UnixConn, req terminalRequest, agen
 		req.peerUID = agentUID
 		reply = handleTerminalBind(req)
 	case "terminal_bind_commit":
-		reply = handleTerminalBindCommit()
+		reply = handleTerminalBindCommit(req.Token)
 	default:
 		reply.Reason = "error"
 	}

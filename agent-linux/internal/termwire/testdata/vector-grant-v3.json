@@ -1,5 +1,11 @@
 {
-  "note": "Synthetic vector from the repo PHP minter (portal/lib/terminal_grant.php mp_term_mint_grant_v3) at repo eaac8668, with a throwaway Ed25519 key (private key discarded), generated 2026-12-13. The supplied ACK used user \"root\". Linux ACKs use an empty user, so the ACK is deferred to stage 2.",
+  "note": "Synthetic vector from the repo PHP minter (portal/lib/terminal_grant.php mp_term_mint_grant_v3) at repo eaac8668, with a throwaway Ed25519 key (private key discarded), generated 2026-12-13. The original ACK used user \"root\". The corrected PHP ACK uses an empty Linux user. The PHP hello credential uses the raw bytes of the synthetic token digest.",
+  "ack_proof": "d8e551e50f190bc5c59f1220e284b9d0e1b250efad1e83dbd69a504eb6eb0f12",
+  "hello_cred": "b3dccfb35208be669b7bda2ca94c8447d4100599fc3f09acbe20b56770089baf",
+  "hello_inputs": {
+    "token_digest_hex": "f0e1d2c3b4a5968778695a4b3c2d1e0f00112233445566778899aabbccddeeff",
+    "agent_uid": "agent-uid-4242-test"
+  },
   "grant": "v3.4242.17.3.system.admin.0oV00o5941gYUtIKU8roLw.1800000120.3a233ea4c4a177c46cea2ba603b7634291365072579b2a6b14a110f30ed3eb0c.eaf866d94aa3559f79bafed7654699ac3c039617c4c6bcf9ba0a4c3a0ae3b6c5b666e70567ad73752a9bb130394accd596f83689f140ac310f40720282597b0c",
   "public_key_hex": "c0ac74386e460f2530d43a19cb38bddf91eff1dfd9a37106e6434e285a3f9206",
   "terminal_key_hex": "a1b2c3d4e5f60718293a4b5c6d7e8f90112233445566778899aabbccddeeff00",

@@ -18,7 +18,9 @@ func runTerminalRunner(string) int                { return 1 }
 func handleTerminalBind(terminalRequest) terminalResponse {
 	return terminalResponse{Reason: "unavailable"}
 }
-func handleTerminalBindCommit() terminalResponse { return terminalResponse{Reason: "unavailable"} }
+func handleTerminalBindCommit(string) terminalResponse {
+	return terminalResponse{Reason: "unavailable"}
+}
 func loadTerminalBinding() (terminalBinding, bool, error) {
 	return terminalBinding{}, false, errTerminalData
 }

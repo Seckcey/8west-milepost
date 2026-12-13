@@ -80,7 +80,7 @@ func TestTerminalDispatchStrict(t *testing.T) {
 		}
 	}
 	for _, line := range []string{
-		`{"action":"terminal_status"}`, `{"action":"terminal_bind_commit"}`,
+		`{"action":"terminal_status"}`, `{"action":"terminal_bind_commit","token":"` + bindRequestFixture().Bearer + `"}`,
 		`{"action":"terminal_open","grant":"bad","cols":20,"rows":5}`,
 		`{"action":"terminal_bind","agent_uid":"` + bindUID + `","bearer":"` + bindRequestFixture().Bearer + `","recover":false}`,
 	} {

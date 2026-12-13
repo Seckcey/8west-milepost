@@ -7,7 +7,11 @@ func decodeTerminalRequest(data []byte) (terminalRequest, error) {
 		return terminalRequest{}, errTerminalData
 	}
 	switch r.Action {
-	case "terminal_status", "terminal_bind_commit":
+	case "terminal_bind_commit":
+		if len(fields) == 2 && terminalField(fields, "token", &r.Token) && hexDigestRE.MatchString(r.Token) {
+			return r, nil
+		}
+	case "terminal_status":
 		if len(fields) == 1 {
 			return r, nil
 		}
@@ -30,6 +34,7 @@ type terminalRequest struct {
 	Action   string
 	AgentUID string
 	Bearer   string
+	Token    string
 	Recover  bool
 	Grant    string
 	Cols     int

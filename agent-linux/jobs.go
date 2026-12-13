@@ -80,13 +80,18 @@ type jobManager struct {
 	path       string
 	now        func() time.Time
 	retryDelay time.Duration
+	wait       func(context.Context, time.Duration) error
 }
 
 func newJobManager(portal jobPortal, executor nativeOperationExecutor, path string) *jobManager {
-	return &jobManager{portal: portal, executor: executor, path: path, now: time.Now, retryDelay: jobPollInterval}
+	return &jobManager{portal: portal, executor: executor, path: path, now: time.Now, retryDelay: jobPollInterval, wait: waitJobLoop}
 }
 
 func (m *jobManager) Run(ctx context.Context, token string) error {
+	return m.run(ctx, newCredentialGate(credentialSnapshot{token, 1}))
+}
+
+func (m *jobManager) run(ctx context.Context, gate *credentialGate) error {
 	journal, err := loadJobJournal(m.path)
 	if err != nil {
 		return fmt.Errorf("job journal refused: %w", err)
@@ -123,8 +128,10 @@ func (m *jobManager) Run(ctx context.Context, token string) error {
 		// if a recovered journal contains both states.
 		if index := nextUnreceived(journal); index >= 0 {
 			record := journal.Records[index]
-			err := m.portal.postJobResult(ctx, token, jobResultRequest{
-				JobID: record.ID, Status: record.Status, ExitCode: record.ExitCode, Output: record.Output,
+			err := gate.Use(func(c credentialSnapshot) error {
+				return m.portal.postJobResult(ctx, c.Token, jobResultRequest{
+					JobID: record.ID, Status: record.Status, ExitCode: record.ExitCode, Output: record.Output,
+				})
 			})
 			if errors.Is(err, errUnauthorized) {
 				return err
@@ -171,7 +178,12 @@ func (m *jobManager) Run(ctx context.Context, token string) error {
 			}
 			continue
 		}
-		envelope, err := m.portal.pollJob(ctx, token)
+		var envelope *jobEnvelope
+		err := gate.Use(func(c credentialSnapshot) error {
+			var pollErr error
+			envelope, pollErr = m.portal.pollJob(ctx, c.Token)
+			return pollErr
+		})
 		if errors.Is(err, errUnauthorized) {
 			return err
 		}
@@ -221,9 +233,7 @@ func (m *jobManager) Run(ctx context.Context, token string) error {
 		if payloadErr != nil {
 			result.Output = "job refused: " + payloadErr.Error()
 		} else {
-			jobCtx, cancel := context.WithTimeout(ctx, time.Duration(payload.TimeoutSeconds)*time.Second)
-			result = m.executor.Execute(jobCtx, payload, token)
-			cancel()
+			result = m.executeJob(ctx, gate, payload)
 		}
 		if result.Pending {
 			if record.Operation != "agent_update" || result.UpdateKey != record.UpdateKey || !updateKeyRE.MatchString(result.UpdateKey) {
@@ -251,6 +261,52 @@ func (m *jobManager) Run(ctx context.Context, token string) error {
 			return errUnauthorized
 		}
 	}
+}
+
+func (m *jobManager) executeJob(ctx context.Context, g *credentialGate, p nativeJobPayload) operationResult {
+	timeout := time.Duration(p.TimeoutSeconds) * time.Second
+	execute := func(token string) operationResult {
+		jobCtx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		return m.executor.Execute(jobCtx, p, token)
+	}
+	if p.Operation != "agent_update" {
+		// A command can itself exit 75. Report its result without replaying it.
+		return execute(g.Current().Token)
+	}
+	until := m.now().Add(10 * time.Minute)
+	result := operationResult{Status: "error", ExitCode: 75, Output: "update not staged while credential rotation was pending"}
+	for ctx.Err() == nil && m.now().Before(until) {
+		// Check inside Use so a concurrent bind either waits for us or goes first.
+		waiting := false
+		err := g.Use(func(c credentialSnapshot) error {
+			waiting = g.pending.Load()
+			if !waiting {
+				result = execute(c.Token)
+			}
+			return result.Err
+		})
+		if errors.Is(err, errEnrollmentBlocked) {
+			return operationResult{Status: "error", ExitCode: 77, Output: "portal authentication rejected"}
+		}
+		if errors.Is(err, errAuthPending) {
+			result.Err = nil
+		} else if !waiting && !updateAdmissionRefused(result) {
+			return result
+		}
+		remaining := until.Sub(m.now())
+		if remaining <= 0 || m.wait(ctx, min(m.retryDelay, remaining)) != nil {
+			break
+		}
+		timeout = min(timeout, until.Sub(m.now()))
+	}
+	return result
+}
+
+func updateAdmissionRefused(r operationResult) bool {
+	return !r.Pending && r.Status == "error" &&
+		((r.ExitCode == 75 && r.Output == "another privileged operation is active") ||
+			(r.ExitCode == 77 && r.Output == "terminal rotation is unresolved"))
 }
 
 func decodeNativeJob(envelope *jobEnvelope) (nativeJobPayload, error) {

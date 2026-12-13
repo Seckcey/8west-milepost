@@ -362,11 +362,18 @@ func TestSourceHasNoExecutionRemoteOrInboundSurface(t *testing.T) {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
 			continue
 		}
-		combined.WriteString(readContractFile(t, entry.Name()))
+		body := readContractFile(t, entry.Name())
+		if entry.Name() != "realtime_ws.go" && strings.Contains(strings.ToLower(body), "websocket") {
+			t.Fatal("upgrade outside the outbound dialer")
+		}
+		combined.WriteString(body)
 	}
 	source := combined.String()
+	if strings.Count(source, "func dialRealtime(") != 1 || strings.Count(source, `req.Header.Set("Upgrade", "websocket")`) != 1 {
+		t.Fatal("expected exactly one outbound upgrade")
+	}
 	for _, forbidden := range []string{
-		`/api/agent_update.php`, `net.Listen(`, `http.ListenAndServe`, `websocket`,
+		`/api/agent_update.php`, `net.Listen`, `http.ListenAndServe`, `http.Serve(`, `http.Server`, `http.Hijacker`, `websocket.Upgrader`,
 		`rustdesk`, `golang.org/x/crypto/ssh`, `exec.Command("sh"`, `exec.Command("bash"`,
 	} {
 		if strings.Contains(strings.ToLower(source), strings.ToLower(forbidden)) {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"crypto/tls"
 	"errors"
 	"net"
@@ -159,15 +160,17 @@ func (paths *terminalBindPaths) bind(req terminalRequest, configure func(*termin
 	var pace terminalBindPace
 	if !req.Recover {
 		info, err := lock.Stat()
-		if err != nil || info.Size() > 1 {
+		if err != nil {
 			return unavailable
 		}
 		if info.Size() == 1 {
 			var outcome [1]byte
-			if _, err = lock.ReadAt(outcome[:], 0); err != nil || outcome[0] < bindApplied || outcome[0] > bindLegacy {
+			if _, err = lock.ReadAt(outcome[:], 0); err != nil {
 				return unavailable
 			}
-			pace = terminalBindPace{info.ModTime().Unix(), outcome[0]}
+			if outcome[0] >= bindApplied && outcome[0] <= bindLegacy {
+				pace = terminalBindPace{info.ModTime().Unix(), outcome[0]}
+			}
 		}
 	}
 	before := pace
@@ -181,7 +184,7 @@ func (paths *terminalBindPaths) bind(req terminalRequest, configure func(*termin
 	defer cancel()
 	reply := b.bind(ctx, req, prior, pending, time.Now())
 	if before != pace {
-		if _, err = lock.WriteAt([]byte{pace.Outcome}, 0); err != nil || lock.Sync() != nil {
+		if _, err = lock.WriteAt([]byte{pace.Outcome}, 0); err != nil || lock.Truncate(1) != nil || lock.Sync() != nil {
 			// A legacy server already invalidated B and chose its own token.
 			if pace.Outcome != bindLegacy {
 				return unavailable
@@ -191,15 +194,26 @@ func (paths *terminalBindPaths) bind(req terminalRequest, configure func(*termin
 	return reply
 }
 
-func handleTerminalBindCommit() terminalResponse { return commitTerminalBind(terminalFiles.pending) }
+func handleTerminalBindCommit(token string) terminalResponse {
+	return commitTerminalBind(terminalFiles.pending, token)
+}
 
-func commitTerminalBind(path string) terminalResponse {
+func commitTerminalBind(path, token string) terminalResponse {
 	if !bindMu.TryLock() {
 		return terminalResponse{Reason: "busy"}
 	}
 	defer bindMu.Unlock()
 	p, err := readTerminalPending(path)
-	if err != nil || p.Token == "" || os.Remove(path) != nil || syncDirectory(filepath.Dir(path)) != nil {
+	if err != nil {
+		return terminalResponse{Reason: "unavailable"}
+	}
+	if p.Token == "" {
+		return terminalResponse{OK: true}
+	}
+	if subtle.ConstantTimeCompare([]byte(p.Token), []byte(token)) != 1 {
+		return terminalResponse{Reason: "refused"}
+	}
+	if os.Remove(path) != nil || syncDirectory(filepath.Dir(path)) != nil {
 		return terminalResponse{Reason: "unavailable"}
 	}
 	return terminalResponse{OK: true}

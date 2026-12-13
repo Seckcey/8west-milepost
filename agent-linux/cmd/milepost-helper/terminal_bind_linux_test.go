@@ -105,7 +105,7 @@ func TestTerminalBindStorageRecovery(t *testing.T) {
 	if got, err := readTerminalPending(paths.pending); err != nil || got != p {
 		t.Fatal("recovery modified pending")
 	}
-	if !commitTerminalBind(paths.pending).OK || terminalBindUnresolved(paths.pending) {
+	if !commitTerminalBind(paths.pending, p.Token).OK || terminalBindUnresolved(paths.pending) {
 		t.Fatal("commit failed")
 	}
 	if _, err := os.Lstat(paths.pending); !os.IsNotExist(err) {
@@ -115,7 +115,7 @@ func TestTerminalBindStorageRecovery(t *testing.T) {
 		if err := os.WriteFile(paths.pending, []byte(raw), 0600); err != nil {
 			t.Fatal(err)
 		}
-		if !terminalBindUnresolved(paths.pending) || paths.bind(req, noConfig).Reason != "unavailable" || commitTerminalBind(paths.pending).OK {
+		if !terminalBindUnresolved(paths.pending) || paths.bind(req, noConfig).Reason != "unavailable" || commitTerminalBind(paths.pending, p.Token).OK {
 			t.Fatal("unsafe pending accepted")
 		}
 	}
@@ -228,7 +228,7 @@ func TestTerminalBindStoragePacing(t *testing.T) {
 					t.Fatal("expected refusal")
 				}
 			} else {
-				if !r.OK || !commitTerminalBind(paths.pending).OK {
+				if !r.OK || !commitTerminalBind(paths.pending, r.Token).OK {
 					t.Fatal("token not delivered")
 				}
 				req.Bearer = r.Token
@@ -247,5 +247,41 @@ func TestTerminalBindStoragePacing(t *testing.T) {
 				t.Fatal("sensitive pacing data")
 			}
 		})
+	}
+}
+
+func TestTerminalBindStorageCommitProof(t *testing.T) {
+	if os.Geteuid() != 0 || os.Getegid() != 0 {
+		t.Skip("root storage")
+	}
+	dir := t.TempDir()
+	initMust(t, os.Chmod(dir, 0700))
+	paths := bindPaths(dir)
+	old := strings.Repeat("a", 64)
+	for _, unresolved := range []bool{true, false} {
+		p := terminalPending{1, bindUID, strings.Repeat("d", 64), 1000, unresolved}
+		initMust(t, writeRootJSONAtomic(paths.pending, p))
+		if r := commitTerminalBind(paths.pending, old); r.OK || r.Reason != "refused" {
+			t.Fatal("accepted late commit")
+		}
+		if got, err := readTerminalPending(paths.pending); err != nil || got != p {
+			t.Fatal("changed pending rotation")
+		}
+		for i := 0; i < 2; i++ {
+			if r := commitTerminalBind(paths.pending, p.Token); !r.OK || r.Reason != "" {
+				t.Fatal("commit not idempotent")
+			}
+			if _, err := os.Lstat(paths.pending); !os.IsNotExist(err) {
+				t.Fatal("pending survived commit")
+			}
+		}
+	}
+	for _, data := range []string{"x", "unexpected"} {
+		initMust(t, os.WriteFile(paths.lock, []byte(data), 0600))
+		reached := false
+		paths.bind(bindRequestFixture(), func(*terminalBinder) bool { reached = true; return false })
+		if !reached {
+			t.Fatal("unknown lock contents blocked bind")
+		}
 	}
 }

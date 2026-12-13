@@ -441,3 +441,31 @@ func TestBindStorageFailureAfterRotation(t *testing.T) {
 		t.Fatal("unable to recover after failed binding write")
 	}
 }
+
+func TestRotationIndependentOfHeartbeatInterval(t *testing.T) {
+	for _, extra := range []string{"", `,"heartbeat_secs":30`} {
+		for _, rotation := range []string{"applied", "already"} {
+			f := newBindFixture(t)
+			if rotation == "already" {
+				f.pending = terminalPending{1, bindUID, f.req.Bearer, 1000, true}
+			}
+			r := f.call(`{"ok":true,"token":"","rotation":"` + rotation + `","agent_id":17` + extra + `}`)
+			if !r.OK || !f.prior.bound() || f.pending.Unresolved || r.Token != f.pending.Token {
+				t.Fatal("rotation depended on heartbeat interval", rotation)
+			}
+		}
+	}
+}
+
+func TestTerminalCommitDecoder(t *testing.T) {
+	token := bindRequestFixture().Bearer
+	prefix := `{"action":"terminal_bind_commit"`
+	for _, suffix := range []string{"}", `,"token":null}`, `,"token":1}`, `,"token":""}`, `,"token":"invalid"}`, `,"token":"` + token + `","token":"` + token + `"}`} {
+		if _, err := decodeTerminalRequest([]byte(prefix + suffix)); err == nil {
+			t.Fatal("invalid commit")
+		}
+	}
+	if _, err := decodeTerminalRequest([]byte(prefix + `,"token":"` + token + `"}`)); err != nil {
+		t.Fatal("valid commit refused")
+	}
+}

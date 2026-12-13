@@ -196,9 +196,8 @@ func (b terminalBinder) rotate(ctx context.Context, endpoint string, body []byte
 	if fields["rotation"] == nil && hexDigestRE.MatchString(a.token) {
 		return rotationAnswer{kind: "legacy", token: a.token}
 	}
-	var heartbeat int
 	if a.token != "" || !terminalField(fields, "rotation", &a.kind) || (a.kind != "applied" && a.kind != "already") ||
-		!terminalField(fields, "agent_id", &a.id) || a.id == 0 || a.id > termwire.MaxID || !terminalField(fields, "heartbeat_secs", &heartbeat) || heartbeat != 60 {
+		!terminalField(fields, "agent_id", &a.id) || a.id == 0 || a.id > termwire.MaxID {
 		return rotationAnswer{}
 	}
 	return a
