@@ -52,6 +52,7 @@ test('the pilot gates requests and bytes but leaves settlement and cleanup avail
 
 test('slot renewal stays independent of transfer progress and warnings are scoped to release', () => {
   const route = read('portal/public/api/file_transfer_content.php');
+  assert.match(route, /ignore_user_abort\(true\)[\s\S]+while \(\$remaining>0 && !connection_aborted\(\)/);
   assert.match(route, /if \(\$remaining===0 \|\| \$now-\$lastSlot>=1_000_000_000\) \{\s+ft_check_slot\(/);
   assert.match(route, /if \(ft_stream_progress_due\(\$remaining,\$now-\$lastProgress\)\) \{\s+ft_stream_progress\(/);
   assert.doesNotMatch(route, /FT_CHUNK_BYTES/);
@@ -165,6 +166,9 @@ test('agent routes authenticate, bind tenancy and leave SQL and byte handling to
     assert.match(route, /require_agent\(\)/);
     assert.match(route, /tenant_bind\(tenant_of_agent\(/);
     assert.match(route, /ft_hold\(/);
+    const pilot = route.indexOf("ft_pilot_allows(tenant_require(),(int)$agent['id'])");
+    assert.ok(pilot > route.indexOf('tenant_bind(') && pilot < route.indexOf('ft_hold('), name);
+    if (name === 'upload') assert.ok(pilot < route.indexOf('php://input'));
     assert.doesNotMatch(route, /->(?:exec|query|prepare)\s*\(|\b(?:audit|error_log|file_put_contents)\s*\(/);
   }
   const lib = read('portal/lib/file_transfer.php');
