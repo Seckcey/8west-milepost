@@ -49,8 +49,7 @@ $remaining=$size-$offset;
 header('Content-Type: application/octet-stream');
 header('Content-Length: '.$remaining);
 $lastFlush=hrtime(true);
-$checkpoint=$lastFlush;
-$unrecorded=0;
+$lastSlot=$lastProgress=$lastFlush;
 try {
     while ($remaining>0 && !connection_aborted() && time()<$open['deadline']) {
         if (fstat($file)['nlink']!==1) break;
@@ -61,15 +60,15 @@ try {
         $now=hrtime(true);
         if (connection_aborted() || $now-$lastFlush>=FT_SLOT_IDLE_SECONDS*1_000_000_000) break;
         $lastFlush=$now;
-        $sent=strlen($data);
-        $remaining-=$sent;
-        $unrecorded+=$sent;
-        if ($remaining===0 || $unrecorded>=FT_CHUNK_BYTES || $now-$checkpoint>=1_000_000_000) {
+        $remaining-=strlen($data);
+        if ($remaining===0 || $now-$lastSlot>=1_000_000_000) {
             ft_check_slot($pdo,$hold);
-            ft_stream_progress($pdo,$agent,$query['job'],$open['transfer']);
             set_time_limit(FT_SLOT_IDLE_SECONDS);
-            $unrecorded=0;
-            $checkpoint=$now;
+            $lastSlot=$now;
+        }
+        if (ft_stream_progress_due($remaining,$now-$lastProgress)) {
+            ft_stream_progress($pdo,$agent,$query['job'],$open['transfer']);
+            $lastProgress=$now;
         }
     }
 } catch (Throwable) {
