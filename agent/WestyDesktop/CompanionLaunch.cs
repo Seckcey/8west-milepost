@@ -3,6 +3,34 @@ using System;
 namespace EightWest.Desktop
 {
     public enum FailureScope { Temporary, Task, Pairing }
+    public enum Resume { None, SignIn, Reconnect }
+
+    // Only automatic connections that reached the sign-in page count towards the
+    // rolling hour. A click starts the retries over but cannot spend another slot.
+    public sealed class ReconnectSchedule
+    {
+        private static readonly int[] Delays = { 5, 15, 30, 60, 120, 300, 300, 300, 300, 300 };
+        private int failures;
+        private long retryAt;
+        private long? lastSuccess, previousSuccess;
+        public bool Exhausted => failures > Delays.Length;
+        public bool Due(long nowMs) => !Exhausted && nowMs >= retryAt
+            && (!lastSuccess.HasValue || nowMs - lastSuccess.Value >= 600000)
+            && (!previousSuccess.HasValue || nowMs - previousSuccess.Value >= 3600000);
+        public void Failed(long nowMs)
+        {
+            if (Exhausted) return;
+            if (failures < Delays.Length) retryAt = nowMs + Delays[failures] * 1000;
+            failures++;
+        }
+        public void ResetFailures() { failures = 0; retryAt = 0; }
+        public void Connected(long nowMs)
+        {
+            ResetFailures();
+            previousSuccess = lastSuccess;
+            lastSuccess = nowMs;
+        }
+    }
 
     // One slow or failed check is not a lost connection. Computer work pauses only after
     // several checks in a row went unanswered, with no confirmed answer between them.
@@ -18,9 +46,35 @@ namespace EightWest.Desktop
 
     // Each launch (manual, --show or the --background logon start) makes one ordinary
     // Connect through the agent broker, bound only by the person's own signed-in portal
-    // session. Revealing a window never pairs, and launching never consents to a task.
+    // session. Launching never consents to a task.
     public static class CompanionLaunch
     {
+        public static Resume ResumeAfter(string reason, bool wasPaired, bool connectFailed)
+        {
+            switch (reason)
+            {
+                case "pairing_expired": case "expired": case "session_expired":
+                    return wasPaired ? Resume.Reconnect : Resume.SignIn;
+                case "broker_unavailable": case "pairing_agent_unavailable": case "pairing_unavailable":
+                case "pairing_backend_unavailable": case "pairing_timeout":
+                    return connectFailed ? Resume.Reconnect : Resume.None;
+                default:
+                    return Resume.None;
+            }
+        }
+
+        public static bool RefreshSignIn(Resume pending, bool connected, bool paired, long pageAgeMs)
+            => connected ? !paired && pageAgeMs > 240000 : pending == Resume.SignIn;
+
+        // A task reply can also revoke the pairing. Its own expiry is not a
+        // reason to reconnect, and an old reply cannot revoke a new pairing.
+        public static bool RejectsCurrentPairing(string reason, string expected, string current)
+            => expected != null && expected == current && EndsPairing(reason)
+                && ResumeAfter(reason, true, false) == Resume.None;
+
+        public static string ConnectButton(Resume pending)
+            => pending == Resume.SignIn ? "Sign in to Westy" : "Reconnect Westy";
+
         // Only deliberate native controls pause new requests. Server task Stop
         // still ends its grant, without turning a completed/refused task into a
         // persistent device-wide pause. Windows/session loss cancels local work.
@@ -99,9 +153,10 @@ namespace EightWest.Desktop
         // before the connection ends. A refusal that clears sooner never asks for a new sign-in.
         public const int RefusedChecksBeforeDisconnect = 24;
 
-        public static string IdleStatus(bool paired, bool interrupted, bool paused, string commands)
+        public static string IdleStatus(bool paired, bool interrupted, bool paused, string commands, bool afterLapse = false)
         {
             if (interrupted) return "Connection interrupted. Westy is checking the connection. Existing work will not be retried.";
+            if (!paired && afterLapse) return "Westy was disconnected for a while, so it needs you to sign in again.";
             if (!paired) return "Waiting for sign-in to finish in this Westy window.";
             if (paused) return "Computer work is paused. Choose Resume computer checks to allow new requested work.";
             if (commands == "unavailable") return "Connected to your support account. Computer commands are temporarily unavailable; Westy is checking again.";
@@ -115,6 +170,7 @@ namespace EightWest.Desktop
         // it: a failed reconnect or a chat that could not open still reports its own reason.
         public const string SignedOutPath = "/portal/signed-out.php";
         public const string SignedOutMessage = "You signed out of Westy. Choose Reconnect Westy to sign in again. Computer control is off.";
+        public const string SignedOutTooltip = "Westy Companion - signed out";
 
         public static bool ShowsSignedOutPage(string pageUrl, string portalUrl)
         {
@@ -150,6 +206,14 @@ namespace EightWest.Desktop
         {
             switch (reason)
             {
+                case "reconnecting":
+                    return "Westy lost its connection and is reconnecting. Nothing will be repeated.";
+                case "reconnect_failed":
+                    return "Westy couldn't reconnect. Check your internet connection, then choose Reconnect Westy. Computer control is off; nothing will be repeated.";
+                case "sign_in_needed":
+                    return "Sign in to use Westy on this computer.";
+                case "connection_lease_invalid":
+                    return "Westy's connection check failed. Choose Reconnect Westy to continue. Computer control is off; nothing will be repeated.";
                 case "pairing_expired": case "session_expired": case "expired":
                     return "Your computer connection expired. Reconnect Westy to continue. Computer control is off.";
                 case "revoked": case "unauthorized": case "actor_unavailable": case "device_reassigned":
