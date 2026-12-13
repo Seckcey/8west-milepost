@@ -111,7 +111,7 @@ function desktop_cua_authority(PDO $pdo,array $session,array $metadata):void
     if($tool==='launch_app'&&!$permissions['launch'])throw new DesktopRefused('tool_restriction',403);
 }
 
-function desktop_cua_result(PDO $pdo,array $session,array $data):array
+function desktop_cua_result(PDO $pdo,array $session,array $data,bool $retainPayload):array
 {
     // A v2 result carries one more field: what the read after the action returned, or null.
     $v2=($data['contract']??null)===MP_CUA_CONTRACT_V2;
@@ -133,11 +133,11 @@ function desktop_cua_result(PDO $pdo,array $session,array $data):array
         ||($v2&&$data['observation']!==null&&($metadata['observe_tool']??null)===null))throw new DesktopRefused('invalid_result',400);
     // Screen, DOM and typed text remain in the existing private volatile store.
     // The durable receipt records that MCP returned, never an invented UI pass.
-    $payload=$data['response']===null?null:desktop_transient_put($data['response']);
+    $payload=$retainPayload&&$data['response']!==null?desktop_transient_put($data['response']):null;
     $receipt=$data;unset($receipt['response'],$receipt['observation']);$receipt['cua_payload']=$payload;
     // The service receipt keeps one contract name whichever native version carried it.
     $receipt['contract']=MP_CUA_CONTRACT;
-    if($v2&&$data['observation']!==null)$receipt['cua_observation_payload']=desktop_transient_put($data['observation']);
+    if($retainPayload&&$v2&&$data['observation']!==null)$receipt['cua_observation_payload']=desktop_transient_put($data['observation']);
     $receipt['driver_error']=($data['response']['isError']??false)===true;
     $state=$data['state']==='returned'?($receipt['driver_error']?'refused':'executed'):$data['state'];
     tenant_query($pdo,'UPDATE desktop_interactive_actions SET state=?,result_json=?,finished_at=UTC_TIMESTAMP() WHERE tenant_id=? AND action_id=?',
@@ -153,6 +153,8 @@ function desktop_cua_receipt(PDO $pdo,array $session,array $input):array
     if(($receipt['result']['contract']??null)!==MP_CUA_CONTRACT)return $receipt;
     $payload=$receipt['result']['cua_payload']??null;$observed=$receipt['result']['cua_observation_payload']??null;
     unset($receipt['result']['cua_payload'],$receipt['result']['cua_observation_payload']);
+    // A returned action always supplied a response. Cleanup can withhold it before storage.
+    if($payload===null&&$receipt['result']['state']==='returned')$receipt['response_unavailable']='cleanup_unavailable';
     if($payload!==null){
         try{$receipt['response']=desktop_transient_take($payload);}
         catch(DesktopRefused $error){$receipt['response_unavailable']=$error->reason;}
