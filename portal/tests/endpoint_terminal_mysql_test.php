@@ -365,6 +365,15 @@ dx_check($waiting['state']==='awaiting_approval'&&is_string($waiting['approval_f
 $settleYolo($command);$GLOBALS['yolo_review_reply']=null;
 echo "PASS $checks cumulative database assertions through personal YOLO preferences, commands and stdin\n";
 
+$windowContract=file_get_contents(dirname(__DIR__,2).'/docs/contracts/terminal_capability_windows_v1.json');
+// Safeharbor mirror app/tests/fixtures/milepost_terminal_capability_windows_v1.json
+// change both repos together, Safeharbor widens first.
+dx_check(is_string($windowContract)&&hash('sha256',$windowContract)===
+    '329794bb14bdcdd2661254b4cf28643dac220e46913303f547dd5bffd4442fc1','terminal capability windows match the pinned SHA-256');
+$windows=json_decode($windowContract,true,4,JSON_THROW_ON_ERROR)['terminal_capability_window_seconds'];
+dx_check($windows===['user'=>ENDPOINT_TERMINAL_PEER_PRESENCE_SECONDS,'system'=>ENDPOINT_TERMINAL_SYSTEM_PRESENCE_SECONDS],
+    'user and SYSTEM presence match the shared terminal capability windows');
+
 $peer=$pair['pairing_id'];$marker=endpoint_terminal_tty_marker(1,1,$peer);
 $capScope=$binding+$shellScope;
 $cap=endpoint_terminal_capabilities($p,$capScope,1);

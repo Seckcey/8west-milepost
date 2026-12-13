@@ -46,6 +46,7 @@ tools/help/sync-help-catalog.sh text eol=lf
 
 # S11: shared byte for byte with Safeharbor and pinned by hash; Git must not rewrite its line endings.
 portal/tests/fixtures/svc_alert_vectors.json -text
+docs/contracts/terminal_capability_windows_v1.json -text
 
 # The pre-disk temp cleanup fixture is pinned by its LF SHA-256.
 portal/tests/fixtures/maint_clear_temp_pre_disk.ps1 text eol=lf
