@@ -56,15 +56,23 @@ function execution_review_shells(PDO $pdo, int $agentId, ?string $actionId, bool
         .($actionId===null?'':' AND n.action_id=?').' ORDER BY n.action_id'.($lock?' FOR UPDATE':''),$params)->fetchAll(PDO::FETCH_ASSOC);
 }
 
-function execution_review_job_detail(array $job): ?string
+/** Use the same creation time displayed and bound in the unsent confirmation. */
+function execution_review_old_queue(array $job, int $now): bool
 {
-    if ($job['script_run_id']!==null || $job['exit_code']!==null || $job['delivered_via']!=='poll'
+    if ($job['status']!=='queued') return false;
+    $created=westy_workflow_utc($job['created_at']);
+    return $created!==null && $created<=$now-86400;
+}
+
+function execution_review_job_detail(array $job, int $now): ?string
+{
+    if ($job['script_run_id']!==null || $job['exit_code']!==null || !in_array($job['delivered_via'],['poll','realtime'],true)
         || !in_array($job['job_type'],['powershell','cmd'],true) || !is_string($job['sha'])) return null;
-    if ($job['status']==='queued' && $job['picked_at']===null && $job['finished_at']===null
-        && westy_workflow_utc($job['created_at'])!==null) return 'job='.$job['id'].' created='.$job['created_at'];
+    if ($job['status']==='queued' && $job['delivered_via']==='poll' && $job['picked_at']===null
+        && $job['finished_at']===null && execution_review_old_queue($job,$now)) return 'job='.$job['id'].' created='.$job['created_at'];
     $picked = westy_workflow_utc($job['picked_at']);
     $expiry = westy_workflow_utc($job['finished_at'] ?? $job['picked_at']);
-    if ($job['status']!=='expired' || $picked===null || $expiry===null || $expiry<$picked || $expiry>time()) return null;
+    if ($job['status']!=='expired' || $picked===null || $expiry===null || $expiry<$picked || $expiry>$now) return null;
     return 'job='.$job['id'].' generation=0 picked='.$job['picked_at'].' sha='.$job['sha']
         .' client='.(int)$job['client_id'].' outcome=ended_unknown basis=reboot_proven_admin';
 }
@@ -115,7 +123,7 @@ function execution_closed_by_admin(PDO $pdo, int $agentId, int $jobId): bool
         $job = execution_review_jobs($pdo,$agentId,$jobId,false)[0] ?? null;
         if (!$job || $job['status']!=='expired' || tenant_device_job_has_receipt($pdo,$agentId,$jobId,false)
             || tenant_device_has_native_job($pdo,$agentId,$jobId,false)) return false;
-        $detail = execution_review_job_detail($job);
+        $detail = execution_review_job_detail($job,time());
         return $detail!==null && execution_review_record($pdo,$agentId,'job='.$jobId,$detail);
     } catch (PDOException $e) {
         require_once __DIR__.'/westy_stop.php';
@@ -150,16 +158,19 @@ function execution_review_apply(PDO $pdo, int $agentId, int $userId, array $toke
     return mp_active_tenant_write($pdo,$tid,static function () use ($pdo,$tid,$agentId,$userId,$tokens): array {
         $results=array_fill_keys(array_keys($tokens['items']),'access');
         $agent=execution_review_agent($pdo,$agentId,true);
-        if (!$agent || ai_staff_current()!==null) return $results;
-        $user=tenant_query($pdo,"SELECT id FROM users WHERE tenant_id=? AND id=? AND role='admin' AND is_active=1 FOR UPDATE",
-            [$tid,$userId])->fetchColumn();
-        if (!$user) return $results;
-        $view=execution_review_collect($pdo,$agent,true);
-        if (array_diff(array_keys($view['waiting']),$tokens['waiting'])) return array_fill_keys(array_keys($results),'waiting');
-        if ($view['scope']===($tokens['scope'] ?? null)) {
+        if (!$agent) return $results; // Never attach history to a foreign or missing device.
+        $user=tenant_query($pdo,'SELECT id,role,is_active FROM users WHERE tenant_id=? AND id=? FOR UPDATE',
+            [$tid,$userId])->fetch(PDO::FETCH_ASSOC);
+        $actorId=$user && ai_staff_current()===null ? $userId : null;
+        $view=null;
+        if ((string)$agent['is_archived']==='0' && $actorId!==null && $user['role']==='admin' && (int)$user['is_active']===1) {
+            $view=execution_review_collect($pdo,$agent,true);
+            if (array_diff(array_keys($view['waiting']),$tokens['waiting'])) return array_fill_keys(array_keys($results),'waiting');
+        }
+        if ($view!==null && $view['scope']===($tokens['scope'] ?? null)) {
             $results=array_fill_keys(array_keys($results),'changed');
             foreach ($view['items'] as $item) {
-                if ($item['kind']==='other' && $item['why']==='progress') {
+                if ($item['kind']==='other' && $item['why']==='progress' && $item['sent']) {
                     foreach ($tokens['items'] as $key=>$wanted) {
                         if ($wanted['kind']==='queued' && $wanted['ref']===$item['ref']) $results[$key]='picked';
                     }
@@ -205,7 +216,7 @@ function execution_review_apply(PDO $pdo, int $agentId, int $userId, array $toke
             }
         }
         $refused=array_diff($results,['closed','cancelled']);
-        if ($refused) mp_audit_write($pdo,$tid,$userId,$agentId,'execution_review_refused',
+        if ($refused) mp_audit_write($pdo,$tid,$actorId,$agentId,'execution_review_refused',
             'refused='.count($refused).' reasons='.implode(',',array_unique($refused)),'',true);
         return $results;
     });
@@ -221,7 +232,7 @@ function execution_review_waiting(PDO $pdo, int $agentId, bool $lock): array
     foreach ($rows as $row) {
         $creator = json_decode($row['creator_snapshot_json'],true,flags:JSON_THROW_ON_ERROR);
         $person=trim((string)($creator['display_name'] ?? ''));
-        $runs[(int)$row['id']] = ['name'=>$row['script_name'],'person'=>$person ?: 'Administrator','when'=>$row['created_at']];
+        $runs[(int)$row['id']] = ['name'=>$row['script_name'],'person'=>$person,'when'=>$row['created_at']];
     }
     return $runs;
 }
@@ -239,8 +250,10 @@ function execution_review_job_owner(PDO $pdo, array $agent, array $job, bool $lo
         $r=tenant_query($pdo,"SELECT r.client_id,r.customer_id,r.delivered_at,r.refused_at,($closed) AS case_closed
             FROM repair_executions r $joins WHERE r.tenant_id=? AND r.agent_id=? AND r.job_id=?".$suffix,
             [$tid,$aid,$jid])->fetch(PDO::FETCH_ASSOC);
-        if (!$r || (int)$r['client_id']!==(int)$agent['client_id'] || $r['customer_id']!==$agent['customer_id']) return 'contact';
-        if ($r['refused_at']!==null && $r['delivered_at']===null && $job['status']==='expired' && $job['picked_at']===null) return 'omit';
+        if (!$r) return 'contact';
+        if ($job['status']==='expired' && $job['picked_at']===null && $r['delivered_at']===null
+            && ($r['refused_at']!==null || repair_execution_unsent_candidates($pdo,1,$jid))) return 'omit';
+        if ((int)$r['client_id']!==(int)$agent['client_id'] || $r['customer_id']!==$agent['customer_id']) return 'contact';
         if ($job['script_run_id']!==null) return $job['status']==='queued'?'saved':'contact';
         if (!$r['case_closed']) return 'open_case';
         if ($job['status']!=='expired') return 'progress';
@@ -263,8 +276,9 @@ function execution_review_job_owner(PDO $pdo, array $agent, array $job, bool $lo
 
 function execution_review_agent(PDO $pdo, int $agentId, bool $lock): ?array
 {
-    $q=$pdo->prepare('SELECT id,hostname,display_name,client_id,last_seen_at,os_name FROM agents
-        WHERE tenant_id=? AND id=? AND is_archived=0'.($lock?' FOR UPDATE':''));
+    // Only confirmation needs to distinguish an archived device from one no longer in this tenant.
+    $q=$pdo->prepare('SELECT id,hostname,display_name,client_id,last_seen_at,os_name,is_archived FROM agents
+        WHERE tenant_id=? AND id=?'.($lock?' FOR UPDATE':' AND is_archived=0'));
     $q->execute([tenant_require(),$agentId]);
     return $q->fetch(PDO::FETCH_ASSOC) ?: null;
 }
@@ -285,6 +299,10 @@ function execution_review_collect(PDO $pdo, array $agent, bool $lock, bool $noti
     $agent['customer_id']=$customer;
     $scope=hash('sha256',json_encode([tenant_require(),$aid,$agent['client_id'],$customer],JSON_THROW_ON_ERROR));
     $jobs=execution_review_jobs($pdo,$aid,null,$lock);
+    $now=time();
+    if ($noticeOnly) {
+        $jobs=array_filter($jobs,static fn(array $job):bool=>$job['status']==='expired' || execution_review_old_queue($job,$now));
+    }
     $owners=[];
     foreach ($jobs as $job) $owners[$job['id']]=execution_review_job_owner($pdo,$agent,$job,$lock);
     $shells=execution_review_shells($pdo,$aid,null,$lock);
@@ -305,12 +323,15 @@ function execution_review_collect(PDO $pdo, array $agent, bool $lock, bool $noti
         $kind=$queued?'queued':($job['status']==='expired' && $job['picked_at']!==null?'delivered':'other');
         $type=$job['job_type']==='cmd'?'Command Prompt command':'PowerShell command';
         $since=$job['picked_at'] ?? $job['created_at'];
-        $detail=execution_review_job_detail($job);
+        $detail=execution_review_job_detail($job,$now);
         if ($job['status']==='running') $why='progress';
+        elseif ($job['status']==='queued' && !execution_review_old_queue($job,$now)) $why ??= 'progress';
         elseif ($detail===null) $why ??= 'contact';
-        $items[]=execution_review_item($agent,$proof,$kind,$id,$type,$since,$detail,$job['sha'],$why,$lock);
+        $items[]=execution_review_item($agent,$proof,$kind,$id,$type,$since,$detail,$job['sha'],$why,$lock,channel:$job['delivered_via'])
+            + ['sent'=>$job['picked_at']!==null];
     }
     foreach ($shells as $row) {
+        if ($noticeOnly && $row['state']!=='unknown') continue;
         $id=$row['action_id'];
         if ($row['state']==='unknown' && (($row['job_id']!==null && repair_execution_native_ended($pdo,$aid,$id))
             || endpoint_shell_closed_by_admin($pdo,$aid,$id))) continue;
@@ -318,20 +339,20 @@ function execution_review_collect(PDO $pdo, array $agent, bool $lock, bool $noti
         $why=$row['state']!=='unknown'?'progress':($detail===null?'contact':null);
         $items[]=execution_review_item($agent,$proof,'native',$id,'Westy Companion command',
             $row['started_at'] ?? $row['created_at'],$detail,$row['script_sha256'],$why,$lock,
-            max($row['started_at'],$row['expires_at']));
+            max($row['started_at'],$row['expires_at'])) + ['started'=>$row['started_at']!==null];
     }
     return compact('items','waiting','scope');
 }
 
 function execution_review_item(array $agent, array $proof, string $kind, int|string $ref, string $type, string $since,
-    ?string $detail, ?string $sha, ?string $why, bool $lock, ?string $start=null): array
+    ?string $detail, ?string $sha, ?string $why, bool $lock, ?string $start=null, ?string $channel=null): array
 {
     $token=$detail===null?'':hash('sha256',$detail);
-    $binding=hash('sha256',json_encode([$kind,$ref,$type,$since,$sha,$token],JSON_THROW_ON_ERROR));
+    $binding=hash('sha256',json_encode([$kind,$ref,$type,$since,$sha,$token,$channel],JSON_THROW_ON_ERROR));
     $boot=null;
     $can=null;
     if ($why===null && !execution_review_enabled()) $why='contact';
-    if ($why===null && $kind==='queued') {
+    if ($why===null && $kind==='queued' && $detail!==null) {
         $can='cancel';
         $why='unsent';
     } elseif ($why===null && $detail!==null) {

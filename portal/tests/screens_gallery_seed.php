@@ -444,8 +444,10 @@ if ($reviewSet) {
         'origin_channel'=>'companion','request_key'=>$key,'request_hash'=>token(),'script_sha256'=>token(),
         'mode'=>'script','effect'=>'Synthetic','state'=>'unknown','created_at'=>at(42*86400),
         'started_at'=>at(42*86400-10),'expires_at'=>at(42*86400-120)]);
-    put($pdo,'script_runs',['id'=>561,'tenant_id'=>1,'script_name'=>'Check available storage',
-        'creator_snapshot_json'=>['display_name'=>'Sample operator'],'created_at'=>at(600),'expires_at'=>ahead(86400)]);
+    foreach ([561=>'Check available storage',563=>'Review storage history'] as $runId=>$runName) {
+        put($pdo,'script_runs',['id'=>$runId,'tenant_id'=>1,'request_key'=>uuid($runId),'script_name'=>$runName,'phase'=>'all',
+            'creator_snapshot_json'=>['display_name'=>'Sample operator'],'created_at'=>at(600),'expires_at'=>ahead(86400)]);
+    }
     put($pdo,'script_run_targets',['run_id'=>561,'tenant_id'=>1,'agent_id'=>$aid,'client_id_snapshot'=>10,
         'state'=>'pending','reason_code'=>'execution_guard_deny']);
     foreach (['CRD-OP2','CRD-DR-LAPTOP','BAG-FS01'] as $computer) $job($computer,'powershell',[],'expired',null,'',86400);
@@ -457,7 +459,7 @@ if ($reviewSet) {
     $customer = $pdo->query('SELECT suite_customer_id FROM clients WHERE id=10')->fetchColumn();
     foreach (['automatic'=>null,'case'=>562,'linked'=>null] as $reason=>$sid) {
         $jid = $job($server,'powershell',[],'expired',null,'',10*86400);
-        if ($reason==='linked') $pdo->prepare('UPDATE jobs SET script_run_id=? WHERE id=?')->execute([561,$jid]);
+        if ($reason==='linked') $pdo->prepare('UPDATE jobs SET script_run_id=? WHERE id=?')->execute([563,$jid]);
         if ($sid) put($pdo,'westy_diag_sessions',['id'=>$sid,'tenant_id'=>1,'agent_id'=>$agentIds[$server],'user_id'=>1,'status'=>'active']);
         put($pdo,'repair_executions',['tenant_id'=>1,'agent_id'=>$agentIds[$server],'client_id'=>10,'customer_id'=>$customer,
             'job_id'=>$jid,'session_id'=>$sid,'owner_kind'=>$sid?'westy':'operator','owner_token'=>token(),

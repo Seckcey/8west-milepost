@@ -55,3 +55,11 @@ test('old commands has a private shell, a screen entry, both review steps and CI
     assert.ok(read('tests/' + file).includes('PHP_SAPI'));
   }
 });
+
+test('the hold and review screens describe the available controls and use short headings', () => {
+  const page = read('public/execution_review.php');
+  assert.match(read('lib/repair_execution.php'), /An administrator can review this older command under Old commands\. Otherwise the hold ends by itself on /);
+  assert.match(page, /<h2>Saved runs waiting<\/h2>\s*<p>These saved runs are waiting/);
+  assert.doesNotMatch(page, /<h2>.*\$line|Stop the run to cancel it/);
+  assert.match(page, /'saved'=>.*Cancel remaining work/);
+});

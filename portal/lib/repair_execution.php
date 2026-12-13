@@ -213,7 +213,7 @@ function repair_execution_hold_notice(PDO $pdo, int $agentId): ?array
     } elseif ($hold['receipt']) {
         $path = 'Automatic and scheduled work is paused on this computer until its open Westy case is finished or handed off.';
     } else {
-        $path = 'Automatic and scheduled work is paused on this computer. This older command has no early release. The hold ends by itself on '
+        $path = 'Automatic and scheduled work is paused on this computer. An administrator can review this older command under Old commands. Otherwise the hold ends by itself on '
             .$hold['releases_at'].'. You can still run a command yourself.';
     }
     return ['text'=>REPAIR_EXECUTION_HELD_TEXT, 'job_id'=>$hold['job_id'], 'since'=>$hold['since'], 'releases_at'=>$hold['releases_at'], 'path'=>$path];
@@ -962,8 +962,8 @@ function repair_execution_refuse_unsent(PDO $pdo, int $agentId, int $jobId, bool
     return true;
 }
 
-/** Unlocked discovery only. The device transaction rechecks every candidate. */
-function repair_execution_unsent_candidates(PDO $pdo, int $limit): array
+/** Unlocked discovery only. Review can check one exact job before the sweep's batch limit. */
+function repair_execution_unsent_candidates(PDO $pdo, int $limit, ?int $jobId = null): array
 {
     if ($limit <= 0 || !repair_execution_required($pdo)) return [];
     require_once __DIR__ . '/endpoint_shell.php';
@@ -982,10 +982,12 @@ function repair_execution_unsent_candidates(PDO $pdo, int $limit): array
         WHERE r.tenant_id=? AND r.expires_at<=UTC_TIMESTAMP() AND ' . REPAIR_EXECUTION_UNSENT_RECEIPT_SQL .
         ' AND ' . REPAIR_EXECUTION_UNSENT_JOB_SQL . '/*script_run_legacy*/ AND ' . $owners . $native . "
         AND NOT EXISTS (SELECT 1 FROM audit_log l
-            WHERE l.tenant_id=r.tenant_id AND l.agent_id=r.agent_id AND l.action='job_requeue' AND l.detail=CONCAT('job=',j.id))
-        ORDER BY ROW_NUMBER() OVER (PARTITION BY r.agent_id ORDER BY j.id), j.id LIMIT ?", 'j'));
+            WHERE l.tenant_id=r.tenant_id AND l.agent_id=r.agent_id AND l.action='job_requeue' AND l.detail=CONCAT('job=',j.id))"
+        . ($jobId === null ? '' : ' AND j.id=?') . '
+        ORDER BY ROW_NUMBER() OVER (PARTITION BY r.agent_id ORDER BY j.id), j.id LIMIT ?', 'j'));
     $q->bindValue(1, tenant_require(), PDO::PARAM_INT);
-    $q->bindValue(2, min(100, $limit), PDO::PARAM_INT);
+    if ($jobId !== null) $q->bindValue(2, $jobId, PDO::PARAM_INT);
+    $q->bindValue($jobId === null ? 2 : 3, min(100, $limit), PDO::PARAM_INT);
     $q->execute();
     return $q->fetchAll(PDO::FETCH_ASSOC);
 }

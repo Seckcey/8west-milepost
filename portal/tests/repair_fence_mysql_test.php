@@ -70,7 +70,7 @@ if ($group === 'admission') {
         'closed Westy case shows restart and read-only deadline');
     $legacy=repair_execution_hold_notice($p,3);
     check($legacy['releases_at']===gmdate('Y-m-d H:i:s',strtotime($legacy['since'].' UTC')+7*86400)
-        && $legacy['path'] === 'Automatic and scheduled work is paused on this computer. This older command has no early release. The hold ends by itself on '
+        && $legacy['path'] === 'Automatic and scheduled work is paused on this computer. An administrator can review this older command under Old commands. Otherwise the hold ends by itself on '
             .$legacy['releases_at'].'. You can still run a command yourself.', 'the older delivery displays its actual seven-day deadline');
     fence_transaction($p,static function () use ($p,$deadline): void {
         $p->exec("UPDATE westy_diag_sessions SET closed_at=NULL,status='active' WHERE id=94");
@@ -305,10 +305,11 @@ if ($group==='review_poll') {
     $p->exec("UPDATE tenants SET slug='8west' WHERE id=1");
     $p->exec('ALTER TABLE agents ADD auth_token_hash CHAR(64) NULL');
     $p->exec('ALTER TABLE jobs ADD script_run_id INT UNSIGNED NULL');
-    $p->exec('CREATE TABLE script_runs(id INT PRIMARY KEY,tenant_id INT,script_name VARCHAR(160),creator_snapshot_json JSON,
-        created_at DATETIME,closed_at DATETIME,cancel_requested_at DATETIME,expires_at DATETIME)');
+    $p->exec("CREATE TABLE script_runs(id INT PRIMARY KEY,tenant_id INT,script_name VARCHAR(160),creator_snapshot_json JSON,
+        created_at DATETIME,closed_at DATETIME,cancel_requested_at DATETIME,expires_at DATETIME,paused_at DATETIME,
+        phase VARCHAR(24) DEFAULT 'all',pilot_agent_id INT)");
     $p->exec('CREATE TABLE script_run_targets(run_id INT,tenant_id INT,agent_id INT,client_id_snapshot INT,state VARCHAR(24),
-        reason_code VARCHAR(64),PRIMARY KEY(run_id,agent_id))');
+        reason_code VARCHAR(64),job_id INT,sent_at DATETIME,PRIMARY KEY(run_id,agent_id))');
     $GLOBALS['CONFIG']['repair_execution']['scope']='internal_pilot';
     file_put_contents($root.'/config/config.php','<?php return '.var_export($GLOBALS['CONFIG'],true).';');
     $token=bin2hex(random_bytes(32));
@@ -321,7 +322,7 @@ if ($group==='review_poll') {
     };
     foreach ([52001,52002] as $id) {
         repair_test_seed_unknown_job($p,$id,1,'Synthetic polling command');
-        intake_sql($p,"UPDATE jobs SET status='queued',picked_at=NULL,finished_at=NULL WHERE id=?",[$id]);
+        intake_sql($p,"UPDATE jobs SET status='queued',picked_at=NULL,finished_at=NULL,created_at=UTC_TIMESTAMP()-INTERVAL 2 DAY WHERE id=?",[$id]);
         $selection=$review();
         if ($id===52001) {
             check((int)(fence_agent_poll($root,$token)['id']??0)===$id,'poll claims first');

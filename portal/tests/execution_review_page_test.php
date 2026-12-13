@@ -8,6 +8,8 @@ require __DIR__.'/execution_review_mysql_test.php';
 review_wait($p,651);
 review_wait($p,652,2);
 review_wait($p,653,1,3);
+review_wait($p,655,reason:'');
+$p->exec("UPDATE script_runs SET creator_snapshot_json='{}' WHERE id=655");
 if (!is_dir($root.'/public')) mkdir($root.'/public');
 copy(__DIR__.'/../public/execution_review.php',$root.'/public/execution_review.php');
 file_put_contents($root.'/lib/render.php', <<<'PHP'
@@ -57,7 +59,9 @@ $review=static function()use($request,$field):array{
     check($request($post)[0]===303,'review redirects to a read-only confirmation');
     [$status,$confirm]=$request(null,501,'admin',true);
     foreach ([$html,$confirm] as $screen) {
-        foreach (['These saved runs are waiting for this computer. They will start once nothing is blocking it.',
+        check(!str_contains($screen,'Started by Administrator'),'missing creator name never implies an administrator');
+        foreach (['<h2>Saved runs waiting</h2>','These saved runs are waiting for this computer. They will start once nothing is blocking it.',
+            'Sample run 655','Started on 3 Jan 2026 11:30 UTC',
             'Sample run 651','Sample operator','3 Jan 2026 11:30','script_run.php?id=651','every computer',
             'Westy Companion command','PowerShell command'] as $text) check(str_contains($screen,$text),'both screens show '.$text);
     }
@@ -76,6 +80,13 @@ $post=$review()+['confirm'=>'1'];
 $request(array_replace($post,['tokens'=>explode(',',$post['tokens'])[0]]));
 check(review_audits($p)===0,'changing the reviewed set writes nothing');
 $post=$review()+['confirm'=>'1'];
+$p->exec('UPDATE agents SET is_archived=1 WHERE id=501');
+check($request($post)[0]===404 && review_audits($p)===0
+    && (int)$p->query("SELECT COUNT(*) FROM audit_log WHERE tenant_id=1 AND agent_id=501 AND user_id=1
+        AND action='execution_review_refused' AND detail='refused=2 reasons=access'")->fetchColumn()===1,
+    'a valid confirmation after archiving records one refusal without exposing the computer');
+$p->exec('UPDATE agents SET is_archived=0 WHERE id=501');
+$post=$review()+['confirm'=>'1'];
 review_wait($p,654);
 $request($post);
 check(review_audits($p)===0 && str_contains($request()[1],'A saved run started waiting since you opened this page. Check the list, then confirm again.'),'new wait refuses confirmation');
@@ -84,12 +95,31 @@ check($request($post)[0]===303 && review_audits($p)===2 && str_contains($request
 $request($post);
 check(review_audits($p)===2,'one-use review cannot be replayed');
 repair_test_seed_unknown_job($p,51010,501,'private payload');
+$p->exec("UPDATE jobs SET status='running',finished_at=NULL WHERE id=51010");
+check(str_contains($request()[1],'PowerShell command, sent '),'in-progress row says when it was sent');
 $p->exec("UPDATE jobs SET status='queued',picked_at=NULL,finished_at=NULL WHERE id=51010");
+[, $young]=$request();
+check(str_contains($young,'This command is still in progress. Nothing to do here.') && !str_contains($young,'name="review_token"'),
+    'no review button for a newly queued command');
+$p->exec("UPDATE jobs SET created_at=UTC_TIMESTAMP()-INTERVAL 2 DAY WHERE id=51010");
+$p->exec('UPDATE jobs SET script_run_id=651 WHERE id=51010');
+check(str_contains($request()[1],'This belongs to a saved run. Open a run and choose Cancel remaining work'),
+    'saved work points at the actual run control');
+$p->exec('UPDATE jobs SET script_run_id=NULL WHERE id=51010');
 [, $list]=$request();
 check(str_contains($list,'It was never sent to this computer.'),'distinguishes the unsent row');
 $request(['step'=>'review','csrf'=>'sample-csrf','review_token'=>$field($list,'review_token'),'tokens'=>$field($list,'tokens')]);
 [, $confirm]=$request(null,501,'admin',true);
 check(str_contains($confirm,'These commands will never be sent. Nothing is sent to the computer.')
     && str_contains($confirm,'Cancel 1 command') && review_audits($p)===2,'cancel also requires review');
+review_wait($p,656,reason:'computer_busy');
+$request(['step'=>'confirm','confirm'=>'1','csrf'=>'sample-csrf','review_token'=>$field($confirm,'review_token'),'tokens'=>$field($confirm,'tokens')]);
+[, $list]=$request();
+check(str_contains($list,'A saved run started waiting since you opened this page. Check the list, then confirm again.')
+    && str_contains($list,'Sample run 656') && review_audits($p)===2
+    && $p->query('SELECT status FROM jobs WHERE id=51010')->fetchColumn()==='queued','new queue-only wait stops cancellation');
+$request(['step'=>'review','csrf'=>'sample-csrf','review_token'=>$field($list,'review_token'),'tokens'=>$field($list,'tokens')]);
+[, $confirm]=$request(null,501,'admin',true);
+check(str_contains($confirm,'Sample run 656'),'queue-only wait is visible before confirming again');
 $request(['step'=>'confirm','confirm'=>'1','csrf'=>'sample-csrf','review_token'=>$field($confirm,'review_token'),'tokens'=>$field($confirm,'tokens')]);
 check(str_contains($request()[1],'1 command cancelled. It was never sent.') && review_audits($p)===3,'one confirmed cancellation');

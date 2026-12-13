@@ -7,8 +7,7 @@ $user = require_admin();
 if ($_SERVER['REQUEST_METHOD']==='POST') csrf_check();
 $pdo = db();
 $id = filter_var($_GET['id'] ?? null,FILTER_VALIDATE_INT,['options'=>['min_range'=>1]]);
-$agent = $id ? execution_review_agent($pdo,$id,false) : null;
-if (!$agent) { http_response_code(404); exit('Computer not found.'); }
+if (!$id) { http_response_code(404); exit('Computer not found.'); }
 $csrf = csrf_token();
 $url = 'execution_review.php?id='.$id;
 $owner = [tenant_require(),(int)$user['id'],$id];
@@ -32,7 +31,8 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
     if ($form && $owner===$form['owner'] && $step===$form['step'] && $tokens) {
         $selection = $form['selection'];
         $subset = array_intersect_key($selection['items'],array_flip($tokens));
-        if ($step==='review' && array_keys($subset)===$tokens && count(array_unique(array_column($subset,'can')))===1) {
+        if ($step==='review' && array_keys($subset)===$tokens && count(array_unique(array_column($subset,'can')))===1
+            && execution_review_agent($pdo,$id,false)) {
             $selection['items']=$subset;
             $_SESSION['execution_pending'][$flashKey]=$selection;
             header('Location: '.$url.'&review=1',true,303);
@@ -48,6 +48,13 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
             }
         }
     }
+}
+
+// A valid confirmation must reach the locked access check even if the computer
+// was archived after preview. Never render a missing, foreign or archived device.
+$agent=execution_review_agent($pdo,$id,false);
+if (!$agent) { http_response_code(404); exit('Computer not found.'); }
+if ($_SERVER['REQUEST_METHOD']==='POST') {
     $_SESSION['execution_results'][$flashKey]=compact('results','labels');
     header('Location: '.$url,true,303);
     exit;
@@ -144,12 +151,13 @@ foreach ($results as $token=>$result) if (isset($refusals[$result])): ?>
 <?php if ($confirming): ?><h2>Please confirm</h2><?php endif; ?>
 <?php if ($view['waiting']): ?>
   <section class="card">
-    <h2>These saved runs are waiting for this computer. They will start once nothing is blocking it.</h2>
+    <h2>Saved runs waiting</h2>
+    <p>These saved runs are waiting for this computer. They will start once nothing is blocking it.</p>
     <p>Open a run and choose Cancel remaining work to stop it on every computer still waiting for it.</p>
     <ul>
     <?php foreach ($view['waiting'] as $runId=>$run): ?>
       <li><a href="<?= e('script_run.php?id='.$runId) ?>"><?= e($run['name']) ?></a>
-        — Started by <?= e($run['person']) ?> on <?= e($date($run['when'])) ?> UTC</li>
+        — Started<?php if ($run['person']!==''): ?> by <?= e($run['person']) ?><?php endif; ?> on <?= e($date($run['when'])) ?> UTC</li>
     <?php endforeach; ?>
     </ul>
   </section>
@@ -168,9 +176,10 @@ foreach ($results as $token=>$result) if (isset($refusals[$result])): ?>
 <?php foreach ($items as $item):
     $line=$item['type'].match ($item['kind']) {
         'queued'=>', waiting since '.$date($item['since'],true).'. It was never sent to this computer.',
-        'native'=>', started '.$date($item['since']).'. No result came back.',
+        'native'=>($item['started']?', started ':', waiting since ').$date($item['since']).'.'
+            .($item['why']==='progress'?'':' No result came back.'),
         'delivered'=>', sent '.$date($item['since']).'. No result came back.',
-        default=>', '.$date($item['since']).'.',
+        default=>($item['sent']?', sent ':', waiting since ').$date($item['since']).'.',
     };
     $reason=match ($item['why']) {
         'ready'=>'This computer restarted on '.$date($item['boot']).', after this command was sent. A restart ends any command that was still running.',
@@ -181,14 +190,14 @@ foreach ($results as $token=>$result) if (isset($refusals[$result])): ?>
         'automatic'=>'Milepost closes this one by itself a few minutes after the computer restarts and checks in.',
         'open_case'=>'This command belongs to an open Westy case. Finish or hand off the case first.',
         'progress'=>'This command is still in progress. Nothing to do here.',
-        'saved'=>'This belongs to a saved run. Stop the run to cancel it.',
+        'saved'=>'This belongs to a saved run. Open a run and choose Cancel remaining work to stop it on every computer still waiting for it.',
         'unsent'=>'',
         default=>'Contact 8 West.',
     };
 ?>
   <section class="card">
-    <p class="muted"><?= e($reference($item)) ?></p>
-    <h2><?= e($line) ?></h2>
+    <h2><?= e($reference($item)) ?></h2>
+    <p><?= e($line) ?></p>
     <?php if ($reason!==''): ?><p><?= e($reason) ?></p><?php endif; ?>
     <?php if (!$confirming && $item['can']!==null) $renderForm([$item['token']],$item['can']==='close'?'Close this command':'Cancel'); ?>
   </section>

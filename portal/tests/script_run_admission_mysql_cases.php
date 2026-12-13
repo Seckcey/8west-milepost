@@ -146,6 +146,10 @@ foreach (script_run_busy_types() as $type) foreach (['queued','running'] as $sta
     $q->execute([$type,$status,$status]);$busy=(int)$p->lastInsertId();$prior=srm_row('jobs',$busy);
     srm_check(sra_claim()===null && srm_targets($run)[0]['reason_code']==='computer_busy'
         && srm_row('jobs',$busy)===$prior && script_run_heartbeat_hint($p,srm_row('agents',1))===0,'busy '.$type.'/'.$status);
+    if ($status==='queued') {
+        $waiting=script_runs_waiting_on_execution($p,1,false);
+        srm_check(count($waiting)===1 && (int)$waiting[0]['id']===$run,'review includes run held by queued '.$type);
+    }
     sra_empty($run,'busy leaves no linked job or reservation '.$type.'/'.$status);
 }
 sra_reset();sra_approve();$run=sra_seed();
