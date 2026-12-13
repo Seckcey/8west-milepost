@@ -308,6 +308,7 @@ $resp = [
         'relay_key'  => $rd['relay_key'] ?? '',
     ],
 ];
+if (mp_platform_from_os_name($osName) === 'linux') $resp['agent_id'] = $agentId;
 // Advertise the real-time WS endpoint so agents learn it without an MSI change, but only to an
 // agent that treats a realtime frame as a wake-up (1.27.0+). An older agent would run whatever
 // a frame carried, so it is not told about the endpoint and stays on polling.

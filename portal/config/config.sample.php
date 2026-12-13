@@ -738,6 +738,8 @@ return [
     // switch-on step for the owner. Use 64 random hex characters; never commit the real value.
     'terminal' => [
         'key_secret' => '',
+        // Set false to stop new Linux terminals across the fleet. Defaults to true.
+        'linux_enabled' => true,
     ],
 
     // --- Vulnerability / USB visibility evidence (Phase 6.2a) ---

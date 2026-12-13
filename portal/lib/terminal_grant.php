@@ -313,10 +313,17 @@ function mp_term_heartbeat_key(array $caps, $reportedId, string $termKeyHex, str
     return [array_values(array_diff($caps, $accepted)), $expected !== '' ? $termKeyHex : ''];
 }
 
+function mp_term_linux_enabled(): bool
+{
+    $terminal = cfg('terminal', []);
+    return !is_array($terminal) || !in_array($terminal['linux_enabled'] ?? true, [false, 0, '0', 'false'], true);
+}
+
 /** Only a confirmed Linux terminal advertisement can offer the root shell. */
 function mp_term_linux_ready(array $agent): bool
 {
-    return mp_agent_supports_capability($agent, 'linux_terminal') && mp_agent_supports_capability($agent, 'linux_realtime_ws')
+    return mp_term_linux_enabled() && mp_agent_supports_capability($agent, 'linux_terminal')
+        && mp_agent_supports_capability($agent, 'linux_realtime_ws')
         && mp_token_rotated($agent['capabilities_json'] ?? null);
 }
 

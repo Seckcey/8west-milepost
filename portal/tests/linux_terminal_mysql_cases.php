@@ -53,6 +53,15 @@ $setCaps = static function (int $id, array $caps) use ($p): void {
     $p->prepare('UPDATE agents SET capabilities_json=? WHERE id=?')->execute([json_encode($caps), $id]);
 };
 $ready = rth_caps($linuxId);
+$config['terminal']['linux_enabled'] = false; au_config_save();
+$r = $openLinux([], ['MP_TEST_BEFORE_PRESENCE'=>'1']);
+au_check(empty($r['ok']) && !isset($r['ticket']) && rth_audits($linuxId, 'terminal_open') === []
+    && rth_audits($linuxId, 'terminal_close') === [], 'the Linux switch refuses before presence or audit');
+$offPage = au_page('terminal.php', ['session'=>$session]);
+au_check(is_string($offPage) && str_contains($offPage, 'data-platform="windows"')
+    && !str_contains($offPage, 'data-platform="linux"') && !str_contains($offPage, 'Windows or Linux computer'),
+    'the picker offers only Windows when Linux terminals are off');
+unset($config['terminal']['linux_enabled']); au_config_save();
 $r = $openLinux(['mode'=>'user'], ['MP_TEST_BEFORE_PRESENCE'=>'1']);
 au_check(empty($r['ok']) && !isset($r['ticket']) && rth_audits($linuxId, 'terminal_open') === []
     && rth_audits($linuxId, 'terminal_close') === [], 'a refused Linux shell mode writes no open or close row');
@@ -100,6 +109,9 @@ au_check(is_string($html) && str_contains($html, 'data-term-open="'.$linuxId.'"'
 $techPage = au_page('terminal.php', ['session'=>['uid'=>8] + $session]);
 au_check(is_string($techPage) && !str_contains($techPage, 'data-term-open="'.$linuxId.'"'), 'a technician cannot see a Linux open control');
 au_check(str_contains($html, 'Windows or Linux computer'), 'the mixed fleet picker describes both platforms');
+$config['terminal']['linux_enabled'] = true; au_config_save();
+$r = $openLinux();
+au_check(!empty($r['ok']) && isset($r['ticket']), 'explicitly enabling Linux also allows a ready computer to open');
 $setCaps($linuxId, []);
 $windowsPage = au_page('terminal.php', ['session'=>$session]);
 au_check(is_string($windowsPage) && str_contains($windowsPage, 'Type commands on a Windows computer as they run.')
