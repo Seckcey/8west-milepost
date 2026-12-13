@@ -98,6 +98,13 @@ test('the job id is claimed atomically on both paths, so a requeue racing the re
   assert.doesNotMatch(drain, /_state\.HasSeenJob\(id\)/, 'the polling path no longer checks and marks in two steps');
 });
 
+test('realtime commands use the worker executor that observes service stop', () => {
+  const worker = stripCs(read('agent/EightWestAgent/Worker.cs'));
+  const start = method(worker, 'private void StartRealtime()', 'private void MarkFirstHeartbeatFailure(');
+  assert.match(start, /_rt\s*=\s*new RealtimeClient\(\s*url,\s*\(\)\s*=>\s*_state\.AuthToken,\s*ExecuteJob\s*,/);
+  assert.match(worker, /JobResult ExecuteJob\([^)]*\)\s*=>\s*JobRunner\.Execute\(type,\s*payload,\s*receivedAt,\s*_stop\);/);
+});
+
 test('the portal uses the realtime channel only for agents that treat a frame as a wake-up', () => {
   const RTLIB = read('portal/lib/realtime.php');
   const WAKE = read('portal/lib/rt_wakeup.php');

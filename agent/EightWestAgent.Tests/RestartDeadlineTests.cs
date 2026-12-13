@@ -110,6 +110,7 @@ namespace EightWest.Agent.Tests
                 HoldAndHandoff(check, calls, warnings, log);
                 DeliveryCases(check, calls, warnings);
                 StopCases(check, calls, warnings);
+                RealTickAndStop(check, calls);
                 check(!unsafeCall, "every shutdown invocation excludes abort and zero timeout");
             }
             finally
@@ -120,6 +121,40 @@ namespace EightWest.Agent.Tests
                 JobRunner.DelayForTests = null;
                 JobRunner.UtcNowForTests = null;
                 JobRunner.TicksForTests = null;
+            }
+        }
+
+        private static void RealTickAndStop(Action<bool, string> check, List<string> calls)
+        {
+            JobRunner.TicksForTests = null;
+            JobRunner.DelayForTests = null;
+            JobRunner.UtcNowForTests = () => Start;
+            var first = JobRunner.ReceiptTime();
+            var second = JobRunner.ReceiptTime();
+            check(first > 0 && second >= first, "Windows uptime is positive and non-decreasing");
+
+            calls.Clear();
+            using (var notice = new ManualResetEvent(false))
+            using (var stop = new ManualResetEvent(false))
+            {
+                JobRunner.WarnForTests = message => { notice.Set(); return new JobResult { Success = true }; };
+                var stopper = new Thread(() => {
+                    if (!notice.WaitOne(2000)) return;
+                    Thread.Sleep(75);
+                    stop.Set();
+                });
+                var body = Valid.Replace("{", "{\"warning_seconds\":31,");
+                stopper.Start();
+                try
+                {
+                    var timer = System.Diagnostics.Stopwatch.StartNew();
+                    var result = JobRunner.Execute("restart", body, JobRunner.ReceiptTime(), stop);
+                    timer.Stop();
+                    check(Refused(result) && result.Output == Stopped && calls.Count == 0 && stop.WaitOne(0)
+                        && timer.ElapsedMilliseconds >= 50 && timer.ElapsedMilliseconds < 1000,
+                        "another thread interrupts the real one-second hold before Windows hand-off");
+                }
+                finally { stopper.Join(); }
             }
         }
 
