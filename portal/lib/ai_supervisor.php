@@ -623,6 +623,9 @@ function ai_supervisor_digest_data(PDO $pdo,int $hours,?int $now=null):array
     try{$data['intake']=westy_intake_block($pdo,$now);}
     catch(TenantScopeMissing|TenantNotScoped $e){throw $e;}
     catch(Throwable){$data['intake']=null;$data['intake_unavailable']=true;}
+    try{$data['claims']=westy_claim_alarm($pdo,$now);}
+    catch(TenantScopeMissing|TenantNotScoped $e){throw $e;}
+    catch(Throwable){$data['claims']=null;}
     return $data;
 }
 
@@ -671,6 +674,7 @@ function ai_supervisor_digest_text(array $data,bool $active,int $hours,?int $now
     }
     $paused=$data['paused']??[];
     $intake=$data['intake']??null;
+    $claims=$data['claims']??null;
     $intakeStatus='running';
     if(!empty($data['intake_unavailable']))$intakeStatus='status unavailable';
     elseif($intake['alarm']??false)$intakeStatus='blocked since '.$intake['since'].' UTC. '.westy_intake_block_sentence($intake);
@@ -683,6 +687,8 @@ function ai_supervisor_digest_text(array $data,bool $active,int $hours,?int $now
         'Client levels lowered: '.$counts['demote'].'   Clients stopped: '.$counts['stop'],
         'Clients paused now: '.(empty($data['paused_unavailable'])?count($paused):'status unavailable'),
         'Alert intake: '.$intakeStatus,
+        'Ticket claims not accepted (24 hours): '.($claims===null?'status unavailable':
+            $claims['refused'].' refused, '.$claims['conflict'].' conflicts, '.$claims['unanswered'].' never answered'),
         'AI spend (including reservations with unknown cost): $'.number_format($data['spend']['day_cost']/1e6,2)
             .' in 24 hours, $'.number_format($data['spend']['today_cost']/1e6,2).' today UTC, $'
             .number_format($data['spend']['month_cost']/1e6,2).' this UTC month.',

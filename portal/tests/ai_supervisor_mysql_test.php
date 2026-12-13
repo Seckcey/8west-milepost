@@ -372,6 +372,16 @@ function s6_digest_cases(PDO $p,int $now):void
     $old=ai_supervisor_at($now-9*86400);
     s6_sql($p,'UPDATE client_autonomy_policies SET stopped_at=?,stopped_by=NULL WHERE tenant_id=1 AND client_id=1',[$old]);
     $current=ai_supervisor_digest_data($p,24,$now);
+    s5_check(str_contains(ai_supervisor_digest_text($current,true,24,$now),
+        'Ticket claims not accepted (24 hours): 0 refused, 0 conflicts, 0 never answered'),'digest always reports claim counts');
+    $p->beginTransaction();
+    try{
+        $claim=s6_case($p,901,$now,'working');
+        s6_sql($p,"UPDATE westy_alert_workflows SET remote_state='unclaimed',ticket_id=NULL,attempts=10,
+            last_error='claim_refused:workflow_scope_conflict' WHERE id=?",[$claim['id']]);
+        s5_check(str_contains(ai_supervisor_digest_text(ai_supervisor_digest_data($p,24,$now),true,24,$now),
+            'Ticket claims not accepted (24 hours): 1 refused, 1 conflicts, 0 never answered'),'digest includes conflicts in refused claims');
+    }finally{$p->rollBack();}
     s5_check($current['paused']===[['name'=>'Synthetic client','since'=>$old,'by'=>'the AI Supervisor']],
         'nine-day Supervisor Stop appears in current pauses with its name, date and actor');
     s6_sql($p,"UPDATE users SET full_name='Example Administrator' WHERE tenant_id=1 AND id=1");

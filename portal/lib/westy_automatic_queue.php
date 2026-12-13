@@ -109,6 +109,7 @@ function westy_intake_audit_once(PDO $pdo,string $action,string $detail):void
             match($action){
                 'westy_intake_refused'=>mp_audit_write($pdo,$tid,null,null,'westy_intake_refused',$detail,'',true),
                 'westy_intake_blocked'=>mp_audit_write($pdo,$tid,null,null,'westy_intake_blocked',$detail,'',true),
+                'westy_claim_alarm'=>mp_audit_write($pdo,$tid,null,null,'westy_claim_alarm',$detail,'',true),
             };
         });
     }catch(TenantScopeMissing|TenantNotScoped $e){throw $e;}

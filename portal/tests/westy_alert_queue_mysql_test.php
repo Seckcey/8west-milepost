@@ -135,6 +135,19 @@ foreach(['script_signal'=>'script#12','baseline:mem'=>'mem'] as $rule=>$metric){
     }finally{$p->rollBack();}
 }
 
+foreach (['open'=>'needs_human','resolved'=>'alert_resolved'] as $status=>$reason) {
+    queue_reset();
+    $q=queue_start_one();
+    $sid=(int)queue_item($q)['session_id'];
+    if ($status==='resolved') $p->exec("UPDATE alerts SET status='resolved',resolved_at=UTC_TIMESTAMP() WHERE id=100");
+    $GLOBALS['queue_handoff_receiver']=static fn()=>['ok'=>false,'error'=>'claim_refused','code'=>'human_owns_ticket'];
+    try { westy_queue_tick($p); } finally { unset($GLOBALS['queue_handoff_receiver']); }
+    $item=queue_item($q);
+    check(westy_workflow_for_session($p,$sid)['last_error']==='claim_refused:human_owns_ticket'
+        && westy_diag_session_get($p,1,$sid)['status']==='error' && $item['status']==='needs_human' && $item['reason']===$reason,
+        "refused claim for an $status alert ends with $reason");
+}
+
 queue_reset();
 $retireSid=westy_diag_session_create($p,1,1,3,'Synthetic exhausted claim','auto');
 westy_workflow_attach($p,$retireSid,westy_workflow_alert($p,100));

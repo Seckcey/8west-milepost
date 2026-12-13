@@ -210,6 +210,58 @@ tenant_scope(1,static function () use ($pdo,$customer): void {
     $w=westy_workflow_for_session($pdo,10);
     wf_check($w['pending_payload']!==null,'claim durably queued');
     $request=json_decode($w['pending_payload'],true);
+    $pdo->beginTransaction();
+    try {
+        $pdo->exec('CREATE TABLE audit_log(id INTEGER PRIMARY KEY,tenant_id INTEGER,user_id INTEGER,agent_id INTEGER,action TEXT,detail TEXT,ip TEXT)');
+        $sent=0;
+        $refuse=static function(string $body) use (&$sent):array {
+            $sent++;
+            return ['ok'=>false,'error'=>'claim_refused','code'=>'human_owns_ticket'];
+        };
+        $ended=westy_workflow_deliver($pdo,10,$refuse);
+        wf_check((int)$ended['attempts']===10 && $ended['last_error']==='claim_refused:human_owns_ticket'
+            && $ended['pending_payload']===$w['pending_payload'],'first refusal closes the frozen claim immediately');
+        westy_workflow_deliver($pdo,10,$refuse);
+        wf_check($sent===1,'refused claim is not sent again');
+        $audit=$pdo->query("SELECT detail FROM audit_log WHERE tenant_id=1 AND agent_id=4 AND action='westy_claim_refused'");
+        wf_check($audit->fetchAll(PDO::FETCH_COLUMN)===['session=10 workflow='.$w['id'].' code=human_owns_ticket sent=1 alert=open'],
+            'refusal records one actual send');
+        $public=westy_workflow_public($ended);
+        wf_check($public['state']==='ticket_handled' && !$public['handoff_pending'] && !$public['needs_operator'],'handled ticket ends quietly');
+        $public=westy_workflow_public(array_replace($ended,['last_error'=>'claim_refused:event_key_conflict']));
+        wf_check($public['state']==='claim_conflict' && !$public['handoff_pending'] && $public['needs_operator'],'conflict needs review without polling');
+        $public=westy_workflow_public(array_replace($ended,['last_error'=>'handoff_needs_operator']));
+        wf_check($public['state']==='unclaimed' && $public['needs_operator'],'exhausted claim keeps its operator warning');
+    } finally { $pdo->rollBack(); }
+
+    foreach (['human_owns_ticket','ticket_customer_conflict','workflow_scope_conflict','workflow_already_claimed','event_key_conflict'] as $reason) {
+        $GLOBALS['wf_http']=[409,json_encode(['ok'=>false,'error'=>$reason])];
+        wf_check(westy_workflow_send($w['pending_payload'])===['ok'=>false,'error'=>'claim_refused','code'=>$reason],'exact claim refusal '.$reason);
+    }
+    $raw='{"ok":false,"error":"human_owns_ticket"}';
+    foreach ([false,'{',str_repeat(' ',32768).$raw,'{"ok":false,"error":"active_customer_binding_required"}',
+        '{"ok":false,"error":"other"}','{"ok":false,"error":"human_owns_ticket","extra":1}',
+        '{"ok":true,"ok":false,"error":"human_owns_ticket"}','{"ok":true,"error":"human_owns_ticket"}'] as $bad) {
+        wf_check(westy_workflow_claim_refusal(409,$request,$bad)===null,'ambiguous or temporary claim refusal retries');
+    }
+    foreach ([0,200,401,403,404,405,408,422,429,500] as $http)
+        wf_check(westy_workflow_claim_refusal($http,$request,$raw)===null,'no refusal on HTTP '.$http);
+    foreach (['action'=>'progress','expected_version'=>1,'schema_version'=>2] as $key=>$value)
+        wf_check(westy_workflow_claim_refusal(409,array_replace($request,[$key=>$value]),$raw)===null,'claim requires original '.$key);
+    $GLOBALS['wf_http']=[200,'{"ok":false,"error":"claim_refused","code":"human_owns_ticket"}'];
+    wf_check(westy_workflow_send($w['pending_payload'])['error']==='handoff_http_200','success body cannot forge a refusal');
+    foreach (['other code','status','remote version','ticket id','working'] as $case) {
+        $pdo->beginTransaction();
+        try {
+            $body=$case==='status'?json_encode(array_replace($request,['action'=>'status'])):$w['pending_payload'];
+            $pdo->prepare('UPDATE westy_alert_workflows SET pending_payload=?,remote_version=?,ticket_id=?,remote_state=? WHERE session_id=10')
+                ->execute([$body,$case==='remote version'?1:0,$case==='ticket id'?30:null,$case==='working'?'working':'unclaimed']);
+            $retry=westy_workflow_deliver($pdo,10,static fn()=>['ok'=>false,'error'=>'claim_refused','code'=>$case==='other code'?'other':'human_owns_ticket']);
+            wf_check((int)$retry['attempts']===1 && $retry['last_error']==='handoff_retry_pending' && $retry['pending_payload']===$body,
+                'injected refusal still retries for '.$case);
+        } finally { $pdo->rollBack(); }
+    }
+
     $receipt=['ok'=>true,'action'=>'claim','event_key'=>$request['event_key'],'receipt_id'=>$request['event_key'],'workflow_key'=>$w['id'],'tenant_slug'=>'fixture','customer_id'=>$customer,'alert_key'=>'alert:6','version'=>1,'state'=>'working','ticket_id'=>30,'ticket_url'=>'https://safeharbor.8westit.com/ticket.php?id=30'];
     wf_check(westy_workflow_receipt_valid($request,$receipt),'scoped exact receipt accepted');
     foreach (['tenant_slug'=>'other','customer_id'=>westy_workflow_uuid(),'event_key'=>westy_workflow_uuid(),'alert_key'=>'alert:7','version'=>2,'ticket_url'=>'https://example.com/ticket.php?id=30'] as $key=>$value) {

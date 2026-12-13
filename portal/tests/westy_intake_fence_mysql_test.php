@@ -271,6 +271,34 @@ try{
     check($stored===$claim&&westy_workflow_public($stored)['needs_operator']===true,'the unchanged case still needs an operator');
     $p->exec('ROLLBACK TO SAVEPOINT unstarted_claim');
 
+    $now=time();
+    $at=gmdate('Y-m-d H:i:s',$now);
+    intake_sql($p,'UPDATE westy_alert_workflows SET updated_at=? WHERE id=?',[$at,$key]);
+    $alarm=westy_claim_alarm($p,$now);
+    check($alarm['alarm']&&$alarm['unanswered']===1&&$alarm['refused']===0,'one unanswered claim raises the alarm');
+    $notice=westy_intake_notices($p,$now)[0];
+    check($notice['text']==="Safeharbor did not accept Westy's ticket claim for 1 alert in the last 24 hours (0 refused, 1 never answered). "
+        ."Westy did not work on those alerts. Latest: session $sid at $at UTC. Check those tickets and the Safeharbor ticket link."
+        &&$notice['links']===[['Open latest case','westy_diag.php?session='.$sid]],'singular notice links the latest case');
+    intake_sql($p,"UPDATE westy_alert_workflows SET last_error='claim_refused:ticket_customer_conflict' WHERE id=?",[$key]);
+    $alarm=westy_claim_alarm($p,$now);
+    check($alarm['alarm']&&$alarm['refused']===1&&$alarm['conflict']===1&&$alarm['unanswered']===0,'one conflict counts as a refusal and alarms');
+    foreach([1,2,3] as $count){
+        [$latest,$id]=$count===1?[$sid,$key]:$seedClaim();
+        intake_sql($p,"UPDATE westy_alert_workflows SET last_error='claim_refused:human_owns_ticket',updated_at=? WHERE id=?",
+            [gmdate('Y-m-d H:i:s',$now-3+$count),$id]);
+        $alarm=westy_claim_alarm($p,$now);
+        check($alarm['refused']===$count&&$alarm['conflict']===0&&$alarm['alarm']===($count===3)
+            &&$alarm['latest_session']===$latest,"quiet refusal threshold at $count");
+    }
+    check(str_contains(westy_intake_notices($p,$now)[0]['text'],"3 alerts in the last 24 hours (3 refused, 0 never answered)"),
+        'plural notice counts each refusal once');
+    intake_sql($p,'UPDATE westy_alert_workflows SET tenant_id=2 WHERE id=?',[$id]);
+    $alarm=westy_claim_alarm($p,$now);
+    check(!$alarm['alarm']&&$alarm['refused']===2,'another tenant cannot raise the alarm');
+    check(westy_claim_alarm($p,$now+25*3600)['refused']===0,'old claims age out');
+    $p->exec('ROLLBACK TO SAVEPOINT unstarted_claim');
+
     // Seed the foreign-key parents before adding either kind of repair evidence.
     $sha=hash('sha256','Synthetic check');
     repair_test_seed_unknown_job($p,40001,4,'Synthetic check');
@@ -330,6 +358,20 @@ try{
         intake_sql($p,$case[0],$case[1]);
         $block=westy_queue_session_blocker($p);
         check(($block['reason']??null)===($case[2]??'existing_session')&&$block['session_id']===$sid,"claim blocks on $label");
+        $p->exec('ROLLBACK TO SAVEPOINT claim_history');
+    }
+    foreach(['human_owns_ticket','ticket_customer_conflict','workflow_scope_conflict','workflow_already_claimed','event_key_conflict'] as $code){
+        intake_sql($p,'UPDATE westy_alert_workflows SET last_error=? WHERE id=?',['claim_refused:'.$code,$key]);
+        check(westy_queue_session_blocker($p)===null,"exact refusal releases intake for $code");
+    }
+    foreach(['claim_refused:other','claim_refused:active_customer_binding_required','Claim_refused:human_owns_ticket'] as $error){
+        intake_sql($p,'UPDATE westy_alert_workflows SET last_error=? WHERE id=?',[$error,$key]);
+        check(intake_refused_reason($p)==='existing_session',"unknown refusal still blocks for $error");
+    }
+    foreach(['attempts below ten','ticket id','session active','item verified','approval'] as $label){
+        intake_sql($p,"UPDATE westy_alert_workflows SET last_error='claim_refused:human_owns_ticket' WHERE id=?",[$key]);
+        intake_sql($p,$cases[$label][0],$cases[$label][1]);
+        check(intake_refused_reason($p)==='existing_session',"refused claim still blocks on $label");
         $p->exec('ROLLBACK TO SAVEPOINT claim_history');
     }
 
@@ -487,6 +529,14 @@ try{
         &&array_column($pause['links'],1)===array_map(static fn($id)=>'client_autonomy.php?id='.$id,range(31,35)),
         'pause notice caps its five named links, counts only this tenant and resolves only its staff');
 }finally{$p->rollBack();}
+
+[, $alarmKey]=$seedClaim();
+intake_sql($p,"UPDATE westy_alert_workflows SET last_error='claim_refused:event_key_conflict',updated_at=UTC_TIMESTAMP() WHERE id=?",[$alarmKey]);
+foreach([1,2] as $run){
+    [$exit,$out,$err]=$cron('unconfigured');
+    check($exit===0&&str_contains($err,'Westy ticket claims not accepted: tenant=1 refused=1 conflict=1 unanswered=0')
+        &&count($audit('westy_claim_alarm'))===1,"claim alarm reports without failing cron or repeating its audit on run $run");
+}
 
 // No case, ticket, provider spend or queue item for the paused client, even for a Stop committed during preview.
 intake_sql($p,'DELETE FROM endpoint_shell_actions WHERE tenant_id=1');

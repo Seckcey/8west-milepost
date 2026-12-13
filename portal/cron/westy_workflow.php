@@ -154,6 +154,15 @@ try {
             ai_assistant_notice_tick($pdo);
         } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
         catch (Throwable $e) { error_log('[milepost] assistant approval notice unavailable: ' . get_class($e)); }
+        try {
+            $claims=westy_claim_alarm($pdo);
+            if ($claims['alarm']) {
+                $detail='refused='.$claims['refused'].' conflict='.$claims['conflict'].' unanswered='.$claims['unanswered'];
+                fwrite(STDERR,'Westy ticket claims not accepted: tenant='.$tid.' '.$detail.PHP_EOL);
+                westy_intake_audit_once($pdo,'westy_claim_alarm',$detail);
+            }
+        } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
+        catch (Throwable $e) { error_log('[milepost] Westy claim alarm unavailable: ' . get_class($e)); }
         } finally { diag_unlock($pdo, $queueLock); }
     });
     // Recording delivery has its own pass, after real work, including terminal/held cases.
