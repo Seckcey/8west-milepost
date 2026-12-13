@@ -94,8 +94,8 @@ test('S4 G5 execution class comes from exact server identity or recipe code', ()
 test('S4 G6 the existing isolation pin is unchanged and S4 scenarios are registered', () => {
   const pin = 'tests/repo/phase6_1c_isolation.test.js';
   // The isolation guard allows the lan_install and file transfer jobs ENUM migrations.
-  // It pins all 28 Windows agent 1.31.0 baseline capabilities, including rustdesk_inbound_watch_v1.
-  assert.equal(crypto.createHash('sha256').update(read(pin)).digest('hex'), '7e00d846a0078a428cb52203213d1dd356358a649cc4dcc0842efda4f2bace11');
+  // It pins all 29 Windows agent 1.32.0 baseline capabilities, including file_transfer.
+  assert.equal(crypto.createHash('sha256').update(read(pin)).digest('hex'), 'ae2e59fedafe665d437256c4d53682cbae45d622bf9f9e6e30a2c6d3a5c7ab1c');
   const ci = read('.github/workflows/ci.yml');
   assert.match(ci, /php portal\/tests\/westy_autonomy_s4_test\.php/);
   assert.match(ci, /for desktop_suite in [^\n]*westy_autonomy_s4_mysql_test/);

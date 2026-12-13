@@ -10,6 +10,8 @@ on:
       - portal/resources/immutable_installer_bootstrap.ps1
       - portal/resources/views/setup_not_showing.php
       - portal/tests/ImmutableInstallerBootstrap.Tests.ps1
+      - portal/lib/file_transfer.php
+      - portal/tests/fixtures/file_transfer_paths.json
       - portal/lib/script_catalog.php
       - portal/lib/script_catalog_pins.php
       - portal/lib/customer_device_recipes.php
@@ -28,6 +30,8 @@ on:
       - portal/resources/immutable_installer_bootstrap.ps1
       - portal/resources/views/setup_not_showing.php
       - portal/tests/ImmutableInstallerBootstrap.Tests.ps1
+      - portal/lib/file_transfer.php
+      - portal/tests/fixtures/file_transfer_paths.json
       - portal/lib/script_catalog.php
       - portal/lib/script_catalog_pins.php
       - portal/lib/customer_device_recipes.php
@@ -334,7 +338,7 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.product == 'true') }}
     runs-on: windows-2025
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
@@ -365,6 +369,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $runtime = & ./agent/EndpointRuntime/Fetch-Runtime.ps1
+          dotnet build agent/EightWestAgent.Tests/EightWestAgent.Tests.csproj -c Release --nologo
+          if ($LASTEXITCODE -ne 0) { throw 'File transfer harness build failed' }
           ./agent/EndpointRuntime.Tests/Invoke-StorageIdentityChecks.ps1 -RuntimePath $runtime
   authenticode-readiness:
     name: Authenticode readiness

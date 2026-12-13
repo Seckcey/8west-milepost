@@ -45,7 +45,7 @@ Session downloads have no concurrency cap. Each open holds a PHP worker while st
 
 ## Polling contract
 
-Only the file-transfer library can mint a job. The tenant and the computer must be active, the requester must be an active administrator of that tenant, and the computer must advertise `file_transfer` on Windows with agent version 1.32.0 or later. This is the planned protocol floor. The capability registry records a released minimum when a Windows build ships. A generic job, script, schedule, automation, or real-time dispatch cannot create or deliver a transfer.
+Only the file-transfer library can mint a job. The tenant and the computer must be active, the requester must be an active administrator of that tenant, and the computer must advertise `file_transfer` on Windows with agent version 1.32.0 or later. The capability registry records 1.32.0 as the released Windows minimum. A generic job, script, schedule, automation, or real-time dispatch cannot create or deliver a transfer.
 
 The normal bearer-authenticated job poll returns `payload` as a JSON **string**. Decode it once. The two v1 objects have exactly these members, with JSON integers for numbers. Digests are 64 lowercase hexadecimal characters. The following field descriptions use placeholders.
 
@@ -63,6 +63,8 @@ Call `GET /api/file_transfer_content.php?job=<job id>`. A complete response is H
 To resume, send exactly one open-ended `Range: bytes=N-`. A valid start yields 206 and `Content-Range: bytes N-(size-1)/size`. Invalid, closed, multiple and end-of-file ranges yield 416 with `Content-Range: bytes */size`. An empty file is a 200 with length zero. The portal checks the size and SHA-256 of the opened file before sending any bytes, including on a resume. A missing or changed blob fails the transfer with 410. An interrupted stream can resume while the job and deadline permit.
 
 The Windows handler must write beneath the fixed directory `C:\ProgramData\Milepost\Transfers` using the supplied clean basename, verify the complete size and hash, and report the exact resulting absolute path. If Windows resolves `CommonApplicationData` anywhere other than `C:\ProgramData`, the handler must report `write_failed`. Publish only a complete verified file. If the name already exists, replace it atomically only when the target is a safe regular file. Fail the transfer if safe replacement is impossible. Never choose a numbered or alternate name.
+
+If Send refuses a pre-existing `Milepost` or `Transfers` folder, move any files you need to keep elsewhere, delete the refused folder and let the agent recreate it on the next Send. Do not change its permissions by hand.
 
 ### Get a file from the computer
 
