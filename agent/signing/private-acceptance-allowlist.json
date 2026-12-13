@@ -14,7 +14,7 @@
   "companionVersion": "0.1.14",
   "nativeSourceArchiveSha256": "68f3326e9f56915ed38e6610c83e3a257eaa82cff3c519e40bcfdf280f060435",
   "milepost": {
-    "repository": "https://github.com/Seckcey/8westit_webapp.git",
+    "repository": "https://github.com/Seckcey/8west-milepost.git",
     "baseCommit": "d749cd03674e7a13982296f28c5155f323fd67e4",
     "candidateCommit": "6ff48db4f5baf8e2a2baadb01e78bc820c490f52",
     "fileCount": 37,
