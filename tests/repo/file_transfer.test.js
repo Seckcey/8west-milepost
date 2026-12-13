@@ -7,6 +7,7 @@ const test = require('node:test');
 const { REPO_ROOT } = require('./_helpers');
 const read = rel => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 
+<<<<<<< HEAD
 test('browser SHA-256 handles padding, unaligned chunks and repeated finish attempts', () => {
   const { createHash } = require('node:crypto');
   const Sha256 = require('node:vm').runInNewContext(read('portal/public/assets/js/sha256_stream.js') + '\nSha256Stream');
@@ -20,6 +21,8 @@ test('browser SHA-256 handles padding, unaligned chunks and repeated finish atte
   }
 });
 
+=======
+>>>>>>> origin/main
 test('portal and Windows path cases share one versioned fixture', () => {
   const cases = JSON.parse(read('portal/tests/fixtures/file_transfer_paths.json'));
   assert.equal(cases.v, 1);
@@ -77,7 +80,10 @@ test('the file-transfer migration appends exactly two ordinals and preserves the
 
 const excludeTransfers = 'job_type NOT IN ("file_push","file_pull")';
 const displayOnly = {
+<<<<<<< HEAD
   'public/file_transfer_api.php': ["mp_agent_job_decision($agent,'file_push')['ok']"],
+=======
+>>>>>>> origin/main
   'public/job_status.php': ['FROM jobs WHERE agent_id=? AND ' + excludeTransfers],
   'public/agent.php': ['FROM jobs WHERE agent_id=? AND ' + excludeTransfers],
   'public/agent_jobs.php': ['WHERE j.id=? AND j.agent_id=? AND j.' + excludeTransfers,
@@ -99,6 +105,7 @@ test('transfer actions stay out of Westy, quick actions, automation and customer
     'automation_dispatch', 'customer_portal', 'customer_security_installations']) {
     assert.doesNotMatch(read('portal/lib/' + name + '.php'), /\bfile_(?:push|pull|transfers?)\b|\bft_\w+\(/, name);
   }
+<<<<<<< HEAD
   const forbidden = /\b(?:file_transfer|ft_)\w*/i;
   assert.doesNotMatch(read('docs/contracts/MISSION_CONTROL_READ_CONTRACT_V1.md'), forbidden);
   for (const dir of ['lib', 'cron', 'public']) {
@@ -131,6 +138,8 @@ test('session routes check role, ownership and pilot before transfer operations'
   assert.match(read('portal/public/file_transfer.php'), /mp_page_head\('Files'/);
   assert.match(read('portal/lib/asset_version.php'), /define\('MP_ASSET_VER', '(?!20261213-file-transfer')[^']+'\)/);
   assert.match(read('.github/workflows/browser.yml'), /node portal\/tests\/file_transfer_browser_test\.mjs/);
+=======
+>>>>>>> origin/main
 });
 
 test('transfer creation belongs only to the transfer library and its canonical polling mint', () => {
@@ -147,8 +156,12 @@ test('transfer creation belongs only to the transfer library and its canonical p
       if (item.isDirectory()) walk(rel);
       else if (item.name.endsWith('.php') && item.name !== 'config.php' && rel !== 'lib/file_transfer.php') {
         let source = read('portal/' + rel);
+<<<<<<< HEAD
         assert.doesNotMatch(source, /\bFtJobMint::insert\s*\(|\bft_create\s*\(/, rel);
         if (/\bft_(begin_push|request_pull|complete_push|append_browser_chunk|cancel|open_download)\s*\(/.test(source)) callers.push(rel);
+=======
+        assert.doesNotMatch(source, /\bFtJobMint::insert\s*\(|\bft_(begin_push|request_pull|complete_push|create)\s*\(/, rel);
+>>>>>>> origin/main
         for (const use of displayOnly[rel] || []) source = source.replace(use, '');
         if (!allowed.has(rel)) assert.doesNotMatch(source, /\bfile_(push|pull)\b|\bFtJobMint::/, rel);
       }

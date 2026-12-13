@@ -43,6 +43,20 @@ The Files page submits the download form to a hidden same-origin frame with `fra
 
 Session downloads have no concurrency cap. Each open holds a PHP worker while streaming, and a double-click can record two audited opens.
 
+## Pilot access
+
+No computer is included by default. The `file_transfer.enabled` kill switch defaults to true, but the portal also requires the computer ID under its own tenant in `file_transfer.pilot_computers`. For example, the following entry inside `file_transfer` admits only computer 1234 in tenant 7. Both IDs are synthetic. The computer ID is the number in `agent.php?id=1234`.
+
+```php
+'pilot_computers' => [7 => [1234]],
+```
+
+Use 1–20 positive integer tenant keys, each with a list of 1–50 distinct positive integer computer IDs. An absent or empty list admits nobody. One malformed entry closes the entire pilot and the minute sweep logs one fixed warning without values. Re-enrollment gives a computer a new ID that must be listed separately. There is no wildcard. Opening access to all computers requires a later release.
+
+For a computer outside the pilot, a transfer request, browser upload or finish, agent byte request and requester download return HTTP 404. The job mint refuses with 409. Switching off `enabled` returns 503 for requests, uploads, finishes and downloads. A queued job refused at pickup closes with reason `disabled`.
+
+Removing an ID, emptying the list or setting `enabled` to false also blocks access to already fetched files. A response already streaming can finish, so cancel unfinished transfers before changing the list. Changes apply on the next request once the configuration cache refreshes. Cancellation, result settlement and retention continue while access is off.
+
 ## Polling contract
 
 Only the file-transfer library can mint a job. The tenant and the computer must be active, the requester must be an active administrator of that tenant, and the computer must advertise `file_transfer` on Windows with agent version 1.32.0 or later. This is the planned protocol floor. The capability registry records a released minimum when a Windows build ships. A generic job, script, schedule, automation, or real-time dispatch cannot create or deliver a transfer.

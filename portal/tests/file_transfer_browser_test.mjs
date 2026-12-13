@@ -179,6 +179,9 @@ try {
         assert.ok(await page.locator('#ft-files button:visible').evaluateAll(buttons => buttons.every(b => b.offsetHeight >= 44)));
         assert.equal(await page.locator('#ft-send').evaluate(el => el.getBoundingClientRect().left),
           await page.locator('#ft-get').evaluate(el => el.getBoundingClientRect().left));
+      } else {
+        assert.equal(await page.locator('#ft-file').evaluate(el => el.getBoundingClientRect().top),
+          await page.locator('#ft-path').evaluate(el => el.getBoundingClientRect().top), key + ' fields line up');
       }
       await page.screenshot({ path: path.join(out, view + '-' + key + '.png'), fullPage: true, animations: 'disabled' });
     };

@@ -6,4 +6,8 @@
  */
 declare(strict_types=1);
 
+<<<<<<< HEAD
 if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261213-file-transfer-history');
+=======
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261213-file-transfer');
+>>>>>>> origin/main
