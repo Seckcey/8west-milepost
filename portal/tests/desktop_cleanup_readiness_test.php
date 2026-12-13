@@ -59,6 +59,12 @@ cr_check(str_contains($readerSource,"!private_runtime_identity_same(fstat(\$fd),
     &&str_contains($readerSource,"if(!private_runtime_identity_same(@lstat(\$dir),\$dirBefore,\$same)||(\$fixed&&private_runtime_acl(\$dir)!==\$dirAcl))return false;")
     &&PRIVATE_RUNTIME_LEAF_STAT===[...PRIVATE_RUNTIME_DIRECTORY_STAT,'size','mtime','ctime']&&!array_intersect(['size','mtime','ctime'],PRIVATE_RUNTIME_DIRECTORY_STAT),
     'a read receipt is unchanged in size and times on its descriptor and name; a directory compares identity and ACL only');
+// The test host has no selector, so availability returns before it builds the receipt reader.
+$availableSource=strstr($readerSource,'function desktop_cleanup_available():bool');
+cr_check(is_string($availableSource)&&str_contains($availableSource,'$read=static fn():bool=>desktop_cleanup_receipts_ready(DESKTOP_CLEANUP_ROOT,time(),'),
+    'runtime reads the current time inside the strict receipt check on each attempt');
+cr_check(str_contains($availableSource,'return desktop_cleanup_settled($read);'),'runtime retries the strict receipt check through desktop_cleanup_settled');
+cr_check(str_contains($readerSource,'if($pause===null)usleep(DESKTOP_CLEANUP_RETRY_MICROSECONDS);'),'the default pause uses the cleanup retry constant');
 require_once __DIR__.'/../lib/desktop_http.php';
 // CI/dev only: no installed cleanup receipts, selector record, database or application bootstrap.
 cr_check(private_runtime_identity_selection()===null,'test host has no protected runtime identity selector');
