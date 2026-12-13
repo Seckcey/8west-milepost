@@ -15,8 +15,18 @@ mp_test_execute_sql_file($p, mp_test_migration('2026-07-02_phase3_patch_rollout.
 mp_test_execute_sql_file($p, mp_test_migration('2026-07-02_phase3_winget_rollout.sql'));
 $p->exec('ALTER TABLE patch_rollouts ADD tenant_id INT UNSIGNED NOT NULL DEFAULT 1');
 $p->exec('ALTER TABLE agents ADD auth_token_hash CHAR(64) NULL');
-$p->prepare('UPDATE agents SET capabilities_json=?, auth_token_hash=? WHERE id=1')
+$p->prepare("UPDATE agents SET os_name='Windows 11 Pro', capabilities_json=?, auth_token_hash=? WHERE id=1")
     ->execute([json_encode(['powershell_jobs','action_patch_reboot','action_patch_install','action_winget_install']), hash('sha256', 'patch-fixture')]);
+$snapshot = static fn(string $caption): string => json_encode(['system'=>['os'=>$caption]], JSON_THROW_ON_ERROR);
+$setInventory = static function (?string $json) use ($p): void {
+    if ($json === null) {
+        $p->exec('DELETE FROM inventory WHERE agent_id=1');
+        return;
+    }
+    $p->prepare('INSERT INTO inventory(agent_id,data_json,updated_at) VALUES(1,?,UTC_TIMESTAMP())
+        ON DUPLICATE KEY UPDATE data_json=?, updated_at=UTC_TIMESTAMP()')->execute([$json,$json]);
+};
+$setInventory($snapshot('Windows 11 Pro'));
 $p->exec("INSERT INTO patch_rollouts(id,tenant_id,name,ring_order,status) VALUES(1,1,'fixture','[\"broad\"]','running')");
 $p->exec("INSERT INTO patch_rollout_targets(id,rollout_id,agent_id,state) VALUES(1,1,1,'installed')");
 
@@ -461,7 +471,7 @@ foreach (['poll','rt'] as $route) {
     check($claim() === null, 'an untagged job without a creator cannot restart a server');
     $held->execute([$anonymous]);
     check($held->fetch() === ['status'=>'expired','output'=>PATCH_RESTART_PERSON], 'a missing creator does not prove a manual restart');
-    $setOs->execute(['Windows 11',tenant_require(),1]);
+    $setOs->execute(['Windows 11 Pro',tenant_require(),1]);
     $mint($now);
     $unknownJob = (int)$target()['reboot_job_id'];
     if ($route === 'rt') $realtime->execute([$unknownJob,1]);
@@ -470,7 +480,7 @@ foreach (['poll','rt'] as $route) {
     $held->execute([$unknownJob]);
     check($held->fetch() === ['status'=>'expired','output'=>PATCH_RESTART_PERSON], "$route preserves the hold through platform refusal");
     $waiting("$route releases an unknown computer without failing the install");
-    $setOs->execute(['Windows 11',tenant_require(),1]);
+    $setOs->execute(['Windows 11 Pro',tenant_require(),1]);
 }
 $mint($now);
 $jobId = (int)$target()['reboot_job_id'];
@@ -484,7 +494,7 @@ $waiting('missing OS releases the target without failure');
 $before = $count();
 $mint($now);
 check($count() === $before, 'missing OS cannot mint a restart');
-$setOs->execute(['Windows 11',tenant_require(),1]);
+$setOs->execute(['Windows 11 Pro',tenant_require(),1]);
 
 $beforeBoot = $p->prepare('UPDATE jobs SET created_at=UTC_TIMESTAMP() - INTERVAL 5 MINUTE WHERE id=?');
 $pending = $p->prepare('UPDATE agent_patch_status SET reboot_pending=1, last_scan_at=FROM_UNIXTIME(?) WHERE agent_id=1');
@@ -539,6 +549,84 @@ $pickup->execute(['done',$now-43201,$now-43202,$linkedLegacy,1]);
 $p->prepare('UPDATE patch_rollout_targets SET reboot_job_id=NULL WHERE id=1 AND reboot_job_id=?')->execute([$linkedLegacy]);
 $p->exec('DELETE FROM agent_metrics_latest WHERE agent_id=1');
 
+$pro = 'Microsoft Windows 11 Pro';
+$p->prepare('INSERT INTO inventory(agent_id,data_json,updated_at) VALUES(2,?,UTC_TIMESTAMP())')->execute([$snapshot($pro)]);
+check(patch_restart_inventory_captions($p,2) === [] && !isset(patch_restart_inventory_captions($p)[2]),
+    'neither a device nor a fleet lookup exposes another tenant inventory');
+$cases = [];
+foreach (['Home','Home N','Home Single Language','Pro','Pro N','Pro for Workstations','Pro Education',
+          'Education','Education N','Enterprise','Enterprise N','Enterprise LTSC 2021','Enterprise LTSB 2016',
+          'IoT Enterprise','IoT Enterprise LTSC','IoT Enterprise LTSC 2024','Business','SE'] as $edition) {
+    $cases[$edition] = [" Microsoft®  wInDoWs™  11 $edition ", $snapshot("Windows 10 $edition"), true];
+}
+foreach (['Windows', '', null, 'Microsoft Windows 12 Pro','Windows 11 Enterprise multi-session',
+          'Windows Server 2022 Standard','Windows 11 Professionnel','macOS','Windows 11 New Edition'] as $i=>$caption) {
+    $cases["stored $i"] = [$caption, $snapshot($pro), false];
+    $cases["inventory $i"] = [$pro, json_encode(['system'=>['os'=>$caption]], JSON_THROW_ON_ERROR), false];
+}
+foreach (['absent'=>null, 'corrupt'=>'{', 'no caption'=>'{"system":{}}', 'wrong type'=>'{"system":{"os":["Windows 11 Pro"]}}'] as $label=>$json) {
+    $cases[$label] = [$pro,$json,false];
+}
+$cases['read failure'] = [$pro,$snapshot($pro),false];
+$cases['legacy'] = [$pro,$snapshot('Windows Server 2022 Standard'),false];
+foreach ($cases as $label=>[$stored,$inventory,$automatic]) {
+    foreach (['poll','rt'] as $route) {
+        $setOs->execute([$automatic ? $stored : $pro,tenant_require(),1]);
+        $setInventory($automatic ? $inventory : $snapshot($pro));
+        $mint($now);
+        $id = (int)$target()['reboot_job_id'];
+        check($id > 0, "$label has a valid restart before $route pickup");
+        $ageJob->execute([$now-90,$id,1]);
+        if ($label === 'legacy') {
+            $p->prepare(script_runs_legacy_sql($p,"UPDATE jobs SET payload=? WHERE id=? AND agent_id=1
+                AND job_type='restart'/*script_run_legacy*/"))->execute([$legacyPayload,$id]);
+        }
+        $pending->execute([$now-10]);
+        if ($route === 'rt') $realtime->execute([$id,1]);
+        $setOs->execute([$stored,tenant_require(),1]);
+        $setInventory($inventory);
+        if ($label === 'read failure') $p->exec('RENAME TABLE inventory TO unavailable_inventory');
+        try {
+            if ($route === 'poll') {
+                check($viewWaits($now+3600) === (int)$automatic, "queued window count uses both captions: $label");
+            }
+            $delivered = $claim($route,$id);
+            if ($automatic) {
+                check(($delivered['id'] ?? null) === $id, "$route delivers a known edition: $label");
+                $pickup->execute(['done',$now-43201,$now-43202,$id,1]);
+                $p->prepare('UPDATE patch_rollout_targets SET reboot_job_id=NULL WHERE id=1 AND reboot_job_id=?')->execute([$id]);
+            } else {
+                check($delivered === null, "$route withholds a changed caption: $label");
+                $held->execute([$id]);
+                check($held->fetch() === ['status'=>'expired','output'=>PATCH_RESTART_PERSON], "$route person hold: $label");
+                $waiting("$route releases the target: $label");
+                $before = $count();
+                $mint($now);
+                check($count() === $before, "force cannot mint for $label");
+                $waiting("no failure after refused mint for $label");
+                check($viewWaits($now+3600) === 0, "a cached rule cannot turn a personal hold into a window wait: $label");
+            }
+
+            // The restart gate never adds a restriction to a person's button. The platform contract still applies.
+            $setOs->execute([$pro,tenant_require(),1]);
+            $manual = mp_job_insert($p,1,1,'restart','');
+            $setOs->execute([$stored,tenant_require(),1]);
+            if ($route === 'rt') $realtime->execute([$manual,1]);
+            if (mp_platform_from_os_name((string)$stored) === 'windows') {
+                check(($claim($route,$manual)['id'] ?? null) === $manual, "$route manual restart for $label");
+            } else {
+                mp_active_tenant_write($p,tenant_require(),static function (PDO $pdo) use ($manual,$label): void {
+                    check(patch_restart_claim_allowed($pdo,1,['id'=>$manual,'payload'=>'']), "manual gate for $label");
+                });
+            }
+            $pickup->execute(['done',$now-43201,$now-43202,$manual,1]);
+        } finally {
+            if ($label === 'read failure') $p->exec('RENAME TABLE unavailable_inventory TO inventory');
+        }
+    }
+}
+$setOs->execute([$pro,tenant_require(),1]);
+$setInventory($snapshot($pro));
 $mint($now);
 $tagged = (int)$target()['reboot_job_id'];
 // The old cron minted this exact payload with no creating user or durable payload tag.

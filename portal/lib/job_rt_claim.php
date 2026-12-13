@@ -98,7 +98,7 @@ function mp_job_rt_claim(PDO $pdo, array $agent, int $tenantId, int $jobId, int 
         if ($type === 'restart') {
             require_once __DIR__ . '/patch_restart_gate.php';
             // Even a platform refusal must release a rollout waiting for a person.
-            if (($allowed || patch_restart_requires_person($claimAgent))
+            if (($allowed || patch_restart_needs_person_now($pdo, (int)$claimAgent['id'], $claimAgent))
                 && !patch_restart_claim_allowed($pdo, (int)$claimAgent['id'], $job)) {
                 if (!$pdo->commit()) throw new RuntimeException('Restart hold commit failed');
                 return $none('maintenance_window');

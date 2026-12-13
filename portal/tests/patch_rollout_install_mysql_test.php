@@ -24,7 +24,9 @@ $p->exec("INSERT INTO patch_rollouts(id,tenant_id,scope_type,scope_id,ring_order
           VALUES(1,1,'client',3,'[\"broad\"]','running')");
 
 $agent = $p->prepare("INSERT INTO agents(id,tenant_id,client_id,os_name,agent_version,last_seen_at,capabilities_json)
-                      VALUES(?,1,3,'Windows 11','1.24.0',UTC_TIMESTAMP(),?)");
+                      VALUES(?,1,3,'Windows 11 Pro','1.24.0',UTC_TIMESTAMP(),?)");
+$inventory = $p->prepare("INSERT INTO inventory(agent_id,data_json,updated_at)
+    SELECT id,JSON_OBJECT('system',JSON_OBJECT('os',os_name)),UTC_TIMESTAMP() FROM agents WHERE tenant_id=1 AND id=?");
 $scan = $p->prepare('INSERT INTO agent_patch_status(agent_id,last_scan_at,pending_json) VALUES(?,UTC_TIMESTAMP(),?)');
 $appScan = $p->prepare('INSERT INTO agent_app_updates(agent_id,last_scan_at,apps_json) VALUES(?,UTC_TIMESTAMP(),?)');
 $kbs = [['kb' => 'KB5000001', 'classification' => 'SecurityUpdates']];
@@ -34,6 +36,7 @@ $capabilities = ['powershell_jobs', 'action_patch_install', 'action_patch_reboot
 $offers = [11 => [$kbs, $apps], 12 => [$kbs, []], 13 => [[], $apps], 14 => [$kbs, $apps], 15 => [$kbs, $apps]];
 foreach ($offers as $id => [$kbOffer, $appOffer]) {
     $agent->execute([$id, json_encode($id === 15 ? $capabilities : [...$capabilities, 'action_winget_install'])]);
+    $inventory->execute([$id]);
     $scan->execute([$id, json_encode($kbOffer)]);
     $appScan->execute([$id, json_encode($appOffer)]);
 }
@@ -178,6 +181,7 @@ $p->exec($metricsSchema);
 $p->exec('UPDATE patch_rollouts SET max_failure_pct=100 WHERE id=1');
 foreach (range(21, 30) as $id) {
     $agent->execute([$id, json_encode([...$capabilities, 'patch_scan'])]);
+    $inventory->execute([$id]);
     $scan->execute([$id, json_encode($kbs)]);
 }
 $tick();
@@ -280,7 +284,8 @@ $p->prepare('UPDATE client_autonomy_policies SET updates_paused_at=UTC_TIMESTAMP
 $p->exec("INSERT INTO patch_rollouts(id,tenant_id,scope_type,scope_id,ring_order,status) VALUES(2,1,'group',501,'[\"broad\"]','running')");
 foreach ([41=>4, 42=>5, 43=>4] as $id => $client) {
     $p->prepare("INSERT INTO agents(id,tenant_id,client_id,group_id,os_name,agent_version,last_seen_at,capabilities_json)
-        VALUES(?,1,?,501,'Windows 11','1.24.0',UTC_TIMESTAMP(),?)")->execute([$id, $client, json_encode($capabilities)]);
+        VALUES(?,1,?,501,'Windows 11 Pro','1.24.0',UTC_TIMESTAMP(),?)")->execute([$id, $client, json_encode($capabilities)]);
+    $inventory->execute([$id]);
     $scan->execute([$id, json_encode($kbs)]);
 }
 $p->exec('UPDATE agents SET last_seen_at=NULL WHERE id=41');
@@ -334,12 +339,13 @@ $p->exec('DROP TRIGGER hold_fixture_outage');
 // Two equivalent fleets give a control for a failed history read. Each has work, an offline PC and a compliant PC.
 $p->exec("UPDATE patch_rollouts SET status='halted' WHERE tenant_id=1 AND id IN (1,2)");
 $caseAgent = $p->prepare("INSERT INTO agents(id,tenant_id,client_id,group_id,os_name,agent_version,last_seen_at,capabilities_json)
-    VALUES(?,1,4,?,'Windows 11','1.24.0',UTC_TIMESTAMP(),?)");
+    VALUES(?,1,4,?,'Windows 11 Pro','1.24.0',UTC_TIMESTAMP(),?)");
 foreach ([3=>51,4=>61] as $planId=>$base) {
     $p->prepare("INSERT INTO patch_rollouts(id,tenant_id,scope_type,scope_id,ring_order,status)
         VALUES(?,1,'group',?,'[\"broad\"]','running')")->execute([$planId,500 + $planId]);
     foreach (range($base, $base + 2) as $id) {
         $caseAgent->execute([$id,500 + $planId,json_encode($capabilities)]);
+        $inventory->execute([$id]);
         $scan->execute([$id,json_encode($id === $base + 2 ? [] : $kbs)]);
         $appScan->execute([$id,'[]']);
     }
@@ -360,6 +366,7 @@ check((int)$holdCount->fetchColumn() === 0 && (patch_rollout_hold_latest($p, 4)[
     'unavailable history writes nothing even when the equivalent control observes a new hold');
 
 $caseAgent->execute([54,503,json_encode($capabilities)]);
+$inventory->execute([54]);
 $scan->execute([54,json_encode($kbs)]);
 $tick('observer_refusal', 1);
 check($jobs(54) === [] && (int)$p->query('SELECT COUNT(*) FROM patch_rollout_targets WHERE rollout_id=3 AND agent_id=54')->fetchColumn() === 0
@@ -373,7 +380,7 @@ check($jobs(52) === [] && $jobs(54) === ['patch_install']
 
 // Keep the retry, automatic restart and personal restart plans independent.
 $startPlan = static function (int $group, string $policy, array $members, array $mixed = [], string $ring = 'broad') use (
-    $p, $caseAgent, $capabilities, $scan, $appScan, $kbs, $apps
+    $p, $caseAgent, $inventory, $capabilities, $scan, $appScan, $kbs, $apps
 ): void {
     $tenant = tenant_require();
     tenant_query($p, 'INSERT INTO policies(id,tenant_id,doc_json) VALUES(?,?,?)', [$group, $tenant, json_encode([
@@ -383,6 +390,7 @@ $startPlan = static function (int $group, string $policy, array $members, array 
         VALUES(?,?,?,'group',?,100,1)", [$group,$tenant,$group,$group]);
     foreach ($members as $id) {
         $caseAgent->execute([$id,$group,json_encode([...$capabilities, 'patch_scan', 'action_winget_install'])]);
+        $inventory->execute([$id]);
         $scan->execute([$id,json_encode($kbs)]);
         $withApps = in_array($id, $mixed, true);
         $appScan->execute([$id,json_encode($withApps ? $apps : [])]);
@@ -589,6 +597,11 @@ foreach ([712,713] as $id) {
 }
 $servers = [731,732,733];
 $startPlan(735, 'force', $servers, [], 'server');
+foreach ([734=>'',740=>null] as $id=>$caption) {
+    $caseAgent->execute([$id,735,json_encode($capabilities)]);
+    $inventory->execute([$id]);
+    $p->prepare('UPDATE agents SET os_name=? WHERE tenant_id=? AND id=?')->execute([$caption,tenant_require(),$id]);
+}
 foreach ($servers as $id) {
     $p->prepare('UPDATE agents SET os_name=? WHERE tenant_id=? AND id=?')->execute([$id === 733 ? '  wInDoWs ' : 'Windows Server 2022',tenant_require(),$id]);
     s1_fixture_install_window($p, true, $id);
@@ -618,6 +631,37 @@ $tick();
 foreach ($servers as $id) check($resultTarget($id)['state'] === 'verified' && $jobs($id) === ['patch_install'],
     'the post-boot scan clears the personal hold even with a lingering restart flag');
 check(patch_rollout_get(735)['status'] === 'completed', 'an admin-started server plan finishes after the personal boot');
+
+$people = [736,737,738];
+$startPlan(739,'force',$people);
+$p->exec("UPDATE agents SET os_name='Windows 11 New Edition' WHERE tenant_id=1 AND id=736");
+$p->exec("UPDATE inventory SET data_json=JSON_OBJECT('system',JSON_OBJECT('os','Windows Server 2022')) WHERE agent_id=737");
+$p->exec('DELETE FROM inventory WHERE agent_id=738');
+foreach ($people as $id) {
+    s1_fixture_install_window($p,true,$id);
+    $effective = patch_settings_for_agent($id);
+    check($effective['ring'] === 'broad' && $effective['reboot']['policy'] === 'never' && $effective['restart_requires_person'],
+        'an unconfirmed workstation keeps its update stage and needs a person to restart');
+}
+$enrolled = patch_ring_agents(['scope_type'=>'group','scope_id'=>739,'schedule_id'=>1], 'broad');
+sort($enrolled);
+check($enrolled === $people, 'the automatic restart test does not remove workstations from recurring updates');
+$tick();
+foreach ($people as $id) {
+    $jobResult($id,'patch_install','done');
+    patch_upsert_status($id,['pending'=>[],'reboot_pending'=>true]);
+}
+$tick();
+$tick();
+$rows = $waitingRows(739);
+foreach ($people as $id) {
+    check($jobs($id) === ['patch_install'] && $rows[$id]['hold']['code'] === 'restart_person',
+        'an unconfirmed workstation installs updates and waits for a person inside a window');
+    $sample->execute([$id,300,time()]);
+    patch_upsert_status($id,['pending'=>[],'reboot_pending'=>false]);
+}
+$tick();
+check(patch_rollout_get(739)['status'] === 'completed', 'a personal restart finishes the update plan');
 
 $startPlan(745, 'force', [741,742]);
 $startPlan(746, 'force', [743,744]);

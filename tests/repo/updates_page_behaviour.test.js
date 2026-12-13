@@ -122,17 +122,22 @@ function open({ admin = true, replies = [GOOD()] } = {}) {
 test('a forced rule only offers automatic restarts for workstations', async () => {
   const data = GOOD();
   data.scopes.agents = [
-    { id: 31, name: 'Server', windows: true, restart_requires_person: true },
+    { id: 31, name: 'Server', windows: true, server_ring: true, restart_requires_person: true },
     { id: 32, name: 'Workstation', windows: true, restart_requires_person: false },
     { id: 33, name: 'Mac', windows: false, restart_requires_person: true },
     { id: 34, name: 'Linux', windows: false, restart_requires_person: true },
-    { id: 35, name: 'Windows', windows: true, restart_requires_person: true },
+    { id: 35, name: 'Windows', windows: true, server_ring: true, restart_requires_person: true },
+    { id: 36, name: 'New edition', windows: true, server_ring: false, restart_requires_person: true },
   ];
   data.rules = data.scopes.agents.map(a => ({ id: a.id, name: 'Synthetic rule', scope_type: 'device',
     scope_id: a.id, scope_label: a.name, is_enabled: true, patch_settings: { ring: 'broad', reboot: { policy: 'force' } } }));
   const p = open({ replies: [data] });
   await p.settle();
-  const [server, workstation, mac, linux, fallback] = p.$('pr-list').children[0].children[1].children;
+  const [server, workstation, mac, linux, fallback, unlisted] = p.$('pr-list').children[0].children[1].children;
+  assert.match(unlisted.textContent, /Everyone/);
+  assert.match(unlisted.textContent, /Milepost installs; a person restarts\./);
+  assert.doesNotMatch(unlisted.textContent, /Server|Restart in a maintenance window/);
+  assert.match(server.textContent, /Servers/);
   for (const row of [mac, linux]) {
     assert.doesNotMatch(row.textContent, /Milepost installs|a person restarts|Restart in a maintenance window/);
     assert.match(row.textContent, /Windows only/);
@@ -144,7 +149,7 @@ test('a forced rule only offers automatic restarts for workstations', async () =
   await p.$('pr-add').fire('click');
   p.$('pr-scope-type').value = 'device';
   await p.$('pr-scope-type').fire('change');
-  for (const [id, disabled] of [['31', true], ['32', false], ['99', true]]) {
+  for (const [id, disabled] of [['31', true], ['32', false], ['36', true], ['99', true]]) {
     p.$('pr-scope-id').value = id;
     await p.$('pr-scope-id').fire('change');
     for (const field of ['pr-reboot', 'pr-grace']) assert.equal(p.$(field).disabled, disabled);

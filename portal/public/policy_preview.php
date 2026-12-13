@@ -253,6 +253,7 @@ if (patch_is_server_os($agent)) {
         $sources['patch_settings.ring'] = ['scope'=>'server_os', 'scope_id'=>null, 'overridden'=>$configured !== null];
     }
 }
+$agent['inventory_os'] = patch_restart_inventory_captions(db(), $agentId)[$agentId] ?? null;
 if (patch_restart_requires_person($agent)) {
     $configured = $leaves['patch_settings.reboot.policy'] ?? null;
     $leaves['patch_settings.reboot.policy'] = 'never';

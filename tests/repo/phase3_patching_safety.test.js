@@ -125,13 +125,36 @@ test('the rule editor and effective preview explain the server restart override'
   const editor = UI.slice(UI.indexOf('id="pr-editor"'), UI.indexOf('</form>', UI.indexOf('id="pr-editor"')));
   assert.match(editor, /Milepost installs; a person restarts\./);
   assert.match(editor, /Workstation restart/);
+  assert.match(editor, /recognized Windows workstation edition at enrollment and in the latest inventory/);
+  assert.match(UI, /If either record is missing or unrecognized, a person must restart the computer/);
   assert.match(readN('portal/public/policy_preview.php'), /patch_restart_requires_person\(\$agent\)[\s\S]*?\$leaves\['patch_settings\.reboot\.policy'\] = 'never'/);
 });
 
 test('the agent fallback is isolated to patch enrollment and the restart gate', () => {
-  assert.match(readN('portal/lib/patch_restart_gate.php'), /strcasecmp\(trim\(\$os\), 'Windows'\) === 0/);
-  assert.match(readN('portal/lib/patch.php'), /mp_agent_platform\(\$agentRow\) === 'windows' && patch_restart_requires_person\(\$agentRow\)/);
+  const patch = readN('portal/lib/patch.php');
+  const ring = patch.slice(patch.indexOf('function patch_is_server_os('), patch.indexOf('function patch_ring_for('));
+  assert.match(ring, /strcasecmp\(trim\(\$os\), 'Windows'\) === 0/);
+  assert.match(ring, /mp_agent_platform\(\$agentRow\) === 'windows'[\s\S]*mp_os_name_is_server\(\$os\)/);
+  assert.doesNotMatch(ring, /patch_restart_requires_person|inventory_os/);
   assert.match(DATA, /\$agent\['windows'\] = mp_agent_platform\(\$agent\) === 'windows'/);
+  assert.match(DATA, /\$agent\['server_ring'\] = patch_is_server_os\(\$agent\)/);
+});
+
+test('automatic restarts require both captions and read inventory without locking it', () => {
+  const gate = readN('portal/lib/patch_restart_gate.php');
+  const lookup = gate.split('function patch_restart_inventory_captions(')[1]?.split('\n}')[0] || '';
+  assert.match(lookup, /FROM inventory i JOIN agents a ON a\.id=i\.agent_id/);
+  assert.match(lookup, /a\.tenant_id=\? AND a\.is_archived=0/);
+  assert.match(lookup, /\$\.system\.os/);
+  assert.doesNotMatch(lookup, /FOR UPDATE|FOR SHARE|LOCK IN SHARE MODE/i);
+  assert.match(gate, /!patch_restart_workstation_caption\(\$agent\['os_name'\] \?\? null\)[\s\S]*?\|\| !patch_restart_workstation_caption\(\$agent\['inventory_os'\] \?\? null\)/);
+  for (const fn of ['patch_restart_mint', 'patch_restart_claim_allowed']) {
+    const code = gate.split('function ' + fn + '(')[1].split('\n}')[0];
+    assert.match(code, /FOR UPDATE[\s\S]*patch_restart_needs_person_now\(\$pdo, \$agentId,/);
+  }
+  assert.match(readN('portal/lib/patch.php'), /function patch_allows_overdue_restart[\s\S]*?FOR UPDATE[\s\S]*?patch_restart_needs_person_now\(\$pdo, \$agentId,/);
+  const waiting = gate.split('function patch_restart_waiting_count(')[1].split('\n}')[0];
+  assert.match(waiting, /patch_restart_needs_person_now\([\s\S]*?patch_settings_for_agent\(/, 'a cached rule cannot override a change in either caption');
 });
 
 test('the automatic warning is fixed at five minutes even for old opt-outs', () => {

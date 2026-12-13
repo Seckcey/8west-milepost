@@ -36,18 +36,20 @@ foreach (['2026-08-12_phase3_recurring_patch_plans.sql','2026-11-24_patch_planne
 }
 $q('INSERT INTO westy_tenant_sponsors(tenant_id,user_id,accepted_at,recorded_by,audit_id,updated_at) VALUES(1,1,UTC_TIMESTAMP(),1,1,UTC_TIMESTAMP())');
 $caps = json_encode(['powershell_jobs','patch_scan','action_patch_install','action_patch_reboot','action_winget_install'], JSON_THROW_ON_ERROR);
-$q('UPDATE agents SET capabilities_json=? WHERE tenant_id=1 AND id=1', [$caps]);
+$q("UPDATE agents SET os_name='Windows 11 Pro', capabilities_json=? WHERE tenant_id=1 AND id=1", [$caps]);
+$q("INSERT INTO inventory VALUES(1,JSON_OBJECT('system',JSON_OBJECT('os','Windows 11 Pro')),UTC_TIMESTAMP())");
 $addAgent = static function (int $id, int $client, string $os, int $archived = 0) use ($q, $caps): void {
     $q("INSERT INTO agents(id,tenant_id,client_id,os_name,is_archived,capabilities_json,agent_version,last_seen_at)
         VALUES(?,1,?,?,?,?, '1.24.0',UTC_TIMESTAMP())", [$id, $client, $os, $archived, $caps]);
+    $q("INSERT INTO inventory VALUES(?,JSON_OBJECT('system',JSON_OBJECT('os',?)),UTC_TIMESTAMP())", [$id,$os]);
 };
-foreach ([3,5,7,8,9,10,11,12,13] as $client) $addAgent(10*$client, $client, 'Windows 11');
-$addAgent(32, 3, 'Windows 11');                // Offline canary.
+foreach ([3,5,7,8,9,10,11,12,13] as $client) $addAgent(10*$client, $client, 'Windows 11 Pro');
+$addAgent(32, 3, 'Windows 11 Pro');            // Offline canary.
 $addAgent(40, 4, 'Windows Server 2022');        // Server-only client.
-$addAgent(60, 6, 'Windows 11', 1);
+$addAgent(60, 6, 'Windows 11 Pro', 1);
 $addAgent(61, 6, 'Ubuntu Server');
 $addAgent(101, 1, 'Windows Server 2025');       // Inherits explicit broad.
-$addAgent(102, 1, 'Windows 11');                // Assigned to Servers by hand.
+$addAgent(102, 1, 'Windows 11 Pro');            // Assigned to Servers by hand.
 $addAgent(103, 1, 'macOS');
 $addAgent(104, 1, 'Windows Server 2022');       // Explicitly excluded.
 $setRing = static function (int $policy, string $scope, int $id, string $ring) use ($q): void {
@@ -502,7 +504,7 @@ check(patch_client_block_reason($p, 3, $now) === 'client_stopped', 'the same cli
 // One client's failure rolls back only that schedule. Other clients are still attempted.
 foreach ([14,15] as $client) {
     $q('INSERT INTO clients(id,tenant_id,name) VALUES(?,1,?)', [$client,"Client $client"]);
-    $addAgent($client*10, $client, 'Windows 11');
+    $addAgent($client*10, $client, 'Windows 11 Pro');
 }
 $p->exec("CREATE TRIGGER refuse_fixture_standard BEFORE INSERT ON patch_rollout_schedules FOR EACH ROW
     BEGIN IF NEW.tenant_id=1 AND NEW.scope_type='client' AND NEW.scope_id=14 THEN
@@ -520,7 +522,7 @@ $p->exec("ALTER TABLE users ADD full_name VARCHAR(128) DEFAULT '', ADD username 
 $q("UPDATE users SET full_name='Pat West' WHERE tenant_id=1 AND id=1");
 $q("INSERT INTO clients(id,tenant_id,name) VALUES(16,1,'Hold test client')");
 foreach ([201=>'Lab PC',202=>'Field PC',203=>'Later PC'] as $id=>$name) {
-    $addAgent($id, 16, 'Windows 11');
+    $addAgent($id, 16, 'Windows 11 Pro');
     $q('UPDATE agents SET display_name=? WHERE tenant_id=1 AND id=?', [$name,$id]);
 }
 $setRing(51, 'device', 201, 'canary');
@@ -722,7 +724,7 @@ check($detail['plan_hold']['code'] === 'plan_stopped' && count($detail['computer
 $seedEvent(1, 201, ['state'=>'resumed','observed_at'=>$until,'result'=>'nothing left to install'] + $graceEvent);
 $q("UPDATE patch_rollout_targets SET state='verified' WHERE rollout_id=? AND agent_id IN (201,202)", [$holdPlan]);
 foreach (range(401,600) as $id) {
-    $addAgent($id, 16, 'Windows 11');
+    $addAgent($id, 16, 'Windows 11 Pro');
     $q("INSERT INTO patch_rollout_targets(rollout_id,agent_id,ring,state) VALUES(?,?,'canary','pending')", [$holdPlan,$id]);
 }
 [, $detail] = $holds('1');

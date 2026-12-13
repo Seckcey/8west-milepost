@@ -543,6 +543,10 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
                 return;
             }
             $blocked = patch_restart_mint($pdo, (int)$ro['id'], $tid, $aid, $policy, $installDone, $graceMin, $nowTs);
+            if ($blocked === 'restart_person') {
+                $hold = patch_hold_make('restart_person');
+                return;
+            }
             if ($blocked === 'restart_busy') {
                 $hold = patch_hold_make('restart_busy');
                 return;

@@ -316,7 +316,7 @@ layout_header('Updates', $user);
   <div class="card-head"><h3>Update plans</h3></div>
   <p class="muted small upd-plans-intro">A plan runs the stages you include, starting with Test computers if selected.
      In each stage, Windows updates install as soon as each computer is online. App upgrades and restarts wait for a maintenance window.
-     Only workstations can restart automatically. A person restarts Windows Server computers.
+     Only confirmed Windows workstations can restart automatically. A person restarts Windows Server computers.
      It moves on by itself when things look healthy and stops if too many computers fail. Each computer's stage is set in <a href="patches.php?tab=rules">Update rules</a>.</p>
   <div class="upd-callout is-caution" id="upd-load-error" role="alert" hidden>
     <div>
@@ -352,7 +352,7 @@ layout_header('Updates', $user);
         <label>Restart during<select id="ro-window"><option value="">Any maintenance window for the computer</option></select></label>
         <a class="upd-form-link" href="alerts.php">Set maintenance windows</a>
       </div>
-      <div id="ro-window-warn" class="alert alert-info" hidden>Windows updates will install, but app upgrades and restarts wait until a maintenance window is set. A person must restart Windows Server computers even in a window.</div>
+      <div id="ro-window-warn" class="alert alert-info" hidden>Windows updates will install, but app upgrades and restarts wait until a maintenance window is set. A person must restart servers and unconfirmed workstations even in a window.</div>
     </div>
     <div class="upd-step" role="group" aria-labelledby="ro-step-3">
       <h5 class="upd-step-title" id="ro-step-3"><span class="upd-step-n" aria-hidden="true">3</span> How carefully</h5>
@@ -392,7 +392,8 @@ layout_header('Updates', $user);
     <?php if ($isAdmin): ?><button type="button" class="btn-sm btn-ghost" id="pr-add">Add rule</button><?php endif; ?>
   </div>
   <p class="muted small">Set which stage each computer is in, which kinds of updates install automatically, and how restarts are handled.
-     A rule for one computer beats a rule for its group, site or client. Without a rule, workstations use <b>Everyone</b>. Windows Server computers use <b>Servers</b> and wait for an admin to start their plan. A person restarts them. By default, workstations install <b>Security and Critical</b> updates and restart <b>only if needed, during a maintenance window</b>.</p>
+     A rule for one computer beats a rule for its group, site or client. Without a rule, workstations use <b>Everyone</b>. Windows Server computers use <b>Servers</b> and wait for an admin to start their plan. A person restarts them.
+     By default, workstations install <b>Security and Critical</b> updates. Computers confirmed as workstations at enrollment and in the latest inventory restart <b>only if needed, during a maintenance window</b>. If either record is missing or unrecognized, a person must restart the computer.</p>
   <div id="pr-list"><div class="upd-skel-rows" aria-hidden="true"><span class="mp-skel"></span><span class="mp-skel"></span><span class="mp-skel"></span></div></div>
 
   <?php if ($isAdmin): ?>
@@ -418,10 +419,10 @@ layout_header('Updates', $user);
     </div>
     <div class="rule-editor-row">
       <label>Workstation restart<select id="pr-reboot"><option value="if_required">Restart only if needed</option><option value="never">Never restart (just report)</option><option value="force">Restart in a maintenance window</option></select></label>
-      <p class="muted small"><b>Windows Server</b> &mdash; Milepost installs; a person restarts. This also applies when the Windows edition is unknown.</p>
+      <p class="muted small"><b>Windows Server or unconfirmed workstation</b> &mdash; Milepost installs; a person restarts.</p>
       <label>Wait before restart (min)<input type="number" id="pr-grace" class="upd-narrow" value="60" step="1"></label>
     </div>
-    <p class="muted small"><b>Workstations</b> &mdash; Automatic restarts happen during a maintenance window, after the wait period. People always get a 5-minute warning.</p>
+    <p class="muted small">Automatic restarts require a recognized Windows workstation edition at enrollment and in the latest inventory. Restarts happen during a maintenance window, after the wait period. People always get a 5-minute warning.</p>
     <div class="rule-editor-row">
       <label class="chk"><input type="checkbox" id="pr-winget"> Also update non-Microsoft apps (Chrome, Zoom, etc.) during plans</label>
     </div>
@@ -774,13 +775,13 @@ layout_header('Updates', $user);
       tr.appendChild(scope);
       const device = r.scope_type === 'device' && optionsFor('device').find(a => String(a.id) === String(r.scope_id));
       const applies = r.scope_type !== 'device' || (device && device.windows === true);
-      const stage = device && device.restart_requires_person && ps.ring !== 'exclude' ? 'server' : ps.ring || 'broad';
+      const stage = device && device.server_ring && ps.ring !== 'exclude' ? 'server' : ps.ring || 'broad';
       tr.appendChild(el('td', null, applies ? stageLbl(stage) : '—'));
       tr.appendChild(el('td', 'muted small', applies ? (((ps.auto_approve || []).map(a => CLS[a] || a).join(', ')) || '—') + (ps.winget && ps.winget.auto_upgrade ? ' + non-Microsoft apps' : '') : 'Windows only'));
       const restart = REBOOT[(ps.reboot && ps.reboot.policy) || 'if_required'] || 'Restart only if needed';
       const manual = 'Milepost installs; a person restarts.';
       const summary = r.scope_type === 'device' ? (personalRestart(r.scope_type, r.scope_id) ? manual : restart)
-        : 'Workstations: ' + restart + '. Servers: ' + manual;
+        : 'Confirmed workstations: ' + restart + '. Other Windows computers: ' + manual;
       tr.appendChild(el('td', 'muted small', applies ? summary : '—'));
       const on = el('td'); on.appendChild(onOff(!!r.is_enabled)); tr.appendChild(on);
       const actTd = el('td'), act = el('div', 'row-actions upd-row-actions'); actTd.appendChild(act);
