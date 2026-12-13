@@ -454,6 +454,7 @@ jobs:
           php portal/tests/lan_install_mysql_test.php
           php portal/tests/file_transfer_migration_mysql_test.php
           php portal/tests/file_transfer_mysql_test.php
+          php portal/tests/file_transfer_session_mysql_test.php
           php portal/tests/lan_install_page_mysql_test.php
           php portal/tests/script_dispatch_mysql_test.php
           php portal/tests/script_runs_mysql_test.php

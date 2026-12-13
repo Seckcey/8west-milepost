@@ -22,6 +22,11 @@ internal static class Program
     private static void Main()
     {
         ChatWindowSizeCases();
+        PairingLifetimeCases();
+        ResumeCases();
+        ReconnectScheduleCases();
+        ConnectionMessageCases();
+        DisconnectDiagnosticCases();
         foreach (var reason in new[] { "native_stop" })
             Check(CompanionLaunch.PausesNewWork(reason) && CompanionLaunch.StopsAllWork(reason), "explicit control ends all work and pauses new requests: " + reason);
         foreach (var reason in new[] { "stopped", "result_unknown", "support_busy", "action_expired" })
@@ -269,6 +274,154 @@ internal static class Program
         Check(gate.ClaimCua(Command(), Now) == "step_limit", "finite task budget remains enforced");
         Check(!gate.CanObserve(Now + 300), "task expires without trusting local wall time");
         Console.WriteLine("PASS " + assertions + " task authority, connection and Cua contract assertions");
+    }
+
+    private static void PairingLifetimeCases()
+    {
+        ConnectionLease Renewal(long now, long expires) => new ConnectionLease {
+            version = 1, pairing_id = Id('a'), server_unix_ms = now * 1000, expires_at = expires };
+        var end = Now + 8 * 3600;
+        var staff = new PairingLifetime(Id('a'), Now + 1800, Now);
+        for (var now = Now + 1200; now < end; now += 1200)
+            staff.Accept(Renewal(now, Math.Min(now + 1800, end)), now, 100);
+        Check(staff.ExpiresAt == end, "the server can end renewals at eight hours");
+        try { staff.Accept(Renewal(end, end + 1800), end, 0); Check(false, "revived an expired staff pairing"); }
+        catch (InvalidOperationException error) { Check(error.Message == "pairing_expired", "staff pairing expires at exactly eight hours"); }
+
+        var lifetime = new PairingLifetime(Id('a'), Now + 1800, Now);
+        for (var elapsed = 1200; elapsed <= 30 * 86400; elapsed += 1200)
+        {
+            var now = Now + elapsed;
+            lifetime.Accept(Renewal(now, now + 1800), now, 3000);
+            Check(lifetime.ExpiresAt == now + 1800, "server renewal after " + elapsed + " seconds");
+        }
+        var last = Now + 30 * 86400;
+        foreach (var roundTrip in new[] { -1, 3001 })
+        {
+            try { lifetime.Accept(Renewal(last, last + 1700), last, roundTrip); Check(false, "invalid round trip accepted"); }
+            catch (InvalidOperationException error)
+            { Check(error.Message == "connection_lease_invalid" && lifetime.ExpiresAt == last + 1800, "round trip bound still applies after renewal"); }
+        }
+    }
+
+    private static void ResumeCases()
+    {
+        foreach (var error in new Exception[] { new System.Net.Http.HttpRequestException("service_temporarily_unavailable"),
+            new TaskCanceledException(), new System.IO.IOException(), new InvalidOperationException("desktop_clock_invalid") })
+        {
+            Check(CompanionLaunch.ResumeAfter(error.Message, false, true, error) == Resume.Reconnect, "temporary Connect failure uses the retry schedule");
+            Check(CompanionLaunch.ResumeAfter(error.Message, true, false, error) == Resume.None, "temporary failures outside Connect do not start a new pairing");
+        }
+        foreach (var reason in new[] { "revoked", "signed_out", "unauthorized", "device_reassigned", "invalid_response",
+            "connection_lease_invalid", "service_temporarily_unavailable", "unknown" })
+            Check(CompanionLaunch.ResumeAfter(reason, false, true, new InvalidOperationException(reason)) == Resume.None,
+                "a refusal or unknown word is not a temporary transport failure: " + reason);
+        foreach (var reason in new[] { "pairing_expired", "expired", "session_expired" })
+        {
+            Check(CompanionLaunch.ResumeAfter(reason, true, false) == Resume.Reconnect, "signed-in lapse reconnects: " + reason);
+            Check(CompanionLaunch.ResumeAfter(reason, false, false) == Resume.SignIn, "unsigned lapse waits for the person: " + reason);
+        }
+        foreach (var reason in new[] { "broker_unavailable", "pairing_agent_unavailable", "pairing_unavailable",
+            "pairing_backend_unavailable", "pairing_timeout" })
+        {
+            Check(CompanionLaunch.ResumeAfter(reason, false, true) == Resume.Reconnect, "temporary Connect failure retries: " + reason);
+            Check(CompanionLaunch.ResumeAfter(reason, true, false) == Resume.None, "only a failed Connect retries: " + reason);
+        }
+        foreach (var reason in new[] { "revoked", "unauthorized", "signed_out", "actor_unavailable", "device_reassigned",
+            "device_unavailable", "tenant_mismatch", "customer_unavailable", "customer_access_changed", "customer_other",
+            "unsupported_platform", "native_pairing_changed", "invalid_response", "connection_lease_invalid", "redirect_refused",
+            "response_too_large", "peer_signature", "peer_publisher", "peer_path", "peer_session", "peer_unreadable",
+            "peer_file", "peer_reparse", "peer_service", "broker_unverified", "pairing_invalid", "pairing_identity_unavailable",
+            "capability_disabled", "webview_unavailable", "rate_limit", "companion_closed", "unknown", "expired\n", "", null })
+            foreach (var paired in new[] { false, true })
+                foreach (var failed in new[] { false, true })
+                    Check(CompanionLaunch.ResumeAfter(reason, paired, failed) == Resume.None, "never automatically resume: " + reason);
+
+        Check(CompanionLaunch.RefreshSignIn(Resume.SignIn, false, false, 0), "opening the window starts a waiting sign-in");
+        Check(!CompanionLaunch.RefreshSignIn(Resume.None, false, false, 300000)
+            && !CompanionLaunch.RefreshSignIn(Resume.Reconnect, false, false, 300000), "opening cannot undo a disconnect or skip a retry delay");
+        Check(!CompanionLaunch.RefreshSignIn(Resume.None, true, false, 240000)
+            && CompanionLaunch.RefreshSignIn(Resume.None, true, false, 240001), "only refresh a sign-in page over four minutes old");
+        Check(!CompanionLaunch.RefreshSignIn(Resume.None, true, true, 300000), "a sign-in that finished while waiting must be kept");
+        foreach (var reason in new[] { "revoked", "unauthorized", "device_reassigned", "customer_access_changed",
+            "invalid_response", "native_pairing_changed", "connection_lease_invalid" })
+        {
+            Check(CompanionLaunch.RejectsCurrentPairing(reason, Id('a'), Id('a')), "an authority or integrity failure applies even on a task reply: " + reason);
+            Check(!CompanionLaunch.RejectsCurrentPairing(reason, Id('a'), Id('b')), "a late failure cannot end a new pairing: " + reason);
+        }
+        foreach (var reason in new[] { "expired", "pairing_expired", "session_expired", "task_changed", "action_expired", "unknown" })
+            Check(!CompanionLaunch.RejectsCurrentPairing(reason, Id('a'), Id('a')), "a task end or time lapse is not a revocation: " + reason);
+    }
+
+    private static void ReconnectScheduleCases()
+    {
+        var schedule = new ReconnectSchedule();
+        long now = 0;
+        Check(schedule.Due(now) && !schedule.Exhausted, "a lapse can reconnect on the next check");
+        foreach (var seconds in new[] { 5, 15, 30, 60, 120, 300, 300, 300, 300, 300 })
+        {
+            schedule.Failed(now);
+            Check(schedule.RetryStatus(now) == "reconnecting", "ordinary retry delays keep the reconnecting message");
+            now += seconds * 1000;
+            Check(!schedule.Exhausted && !schedule.Due(now - 1) && schedule.Due(now), "retry delay in seconds: " + seconds);
+        }
+        schedule.Failed(now);
+        Check(schedule.Exhausted && !schedule.Due(now + 86400000), "no more retries after the last attempt fails");
+        schedule.ResetFailures();
+        Check(!schedule.Exhausted && schedule.Due(now), "the button resets exhausted retries");
+
+        schedule.Connected(now);
+        Check(schedule.RetryStatus(now + 599999) == "reconnect_failed" && schedule.RetryStatus(now + 600000) == "reconnecting",
+            "show the manual reconnect message until the ten-minute floor lifts");
+        Check(!schedule.Due(now + 599999) && schedule.Due(now + 600000), "ten minutes between automatic connections");
+        schedule.Connected(now + 600000);
+        schedule.ResetFailures();
+        Check(schedule.RetryStatus(now + 3599999) == "reconnect_failed" && schedule.RetryStatus(now + 3600000) == "reconnecting"
+            && CompanionLaunch.ConnectButton(Resume.Reconnect) == "Reconnect Westy", "the hourly cap leaves the button available");
+        Check(!schedule.Due(now + 3599999) && schedule.Due(now + 3600000), "only two automatic handoffs per rolling hour, even across a click");
+        schedule.Connected(now + 3600000);
+        Check(!schedule.Due(now + 4199999) && schedule.Due(now + 4200000), "the second handoff still counts in the next hour");
+        schedule.Failed(now + 4200000);
+        Check(!schedule.Due(now + 4204999) && schedule.Due(now + 4205000), "failure delays restart after success");
+    }
+
+    private static void ConnectionMessageCases()
+    {
+        Check(CompanionLaunch.ConnectionMessage("reconnecting") == "Westy lost its connection and is reconnecting. Nothing will be repeated.",
+            "automatic reconnection explains that work is not repeated");
+        Check(CompanionLaunch.ConnectionMessage("reconnect_failed") == "Westy couldn't reconnect. Check your internet connection, then choose Reconnect Westy. Computer control is off; nothing will be repeated.",
+            "exhausted retries explain the button");
+        Check(CompanionLaunch.ConnectionMessage("sign_in_needed") == "Sign in to use Westy on this computer.", "unsigned pairing rests at sign-in");
+        Check(CompanionLaunch.ConnectButton(Resume.SignIn) == "Sign in to Westy" && CompanionLaunch.ConnectButton(Resume.None) == "Reconnect Westy",
+            "resting sign-in and exhausted retries have different buttons");
+        Check(CompanionLaunch.ConnectionMessage("connection_lease_invalid") == "Westy's connection check failed. Choose Reconnect Westy to continue. Computer control is off; nothing will be repeated.",
+            "lease refusal explains the failed check");
+        Check(CompanionLaunch.IdleStatus(false, false, false, "checking", true) == "Westy was disconnected for a while, so it needs you to sign in again.",
+            "an unsigned connection after a lapse explains why sign-in is needed");
+        Check(CompanionLaunch.IdleStatus(false, false, false, "checking") == "Waiting for sign-in to finish in this Westy window.",
+            "first sign-in keeps its message");
+        Check(CompanionLaunch.IdleStatus(true, false, true, "ready", true) == CompanionLaunch.IdleStatus(true, false, true, "ready"),
+            "a previous lapse cannot hide a pause after sign-in");
+        Check(CompanionLaunch.SignedOutTooltip == "Westy Companion - signed out", "tray shows signed-out state");
+    }
+
+    private static void DisconnectDiagnosticCases()
+    {
+        foreach (var reason in new[] { "pairing_expired", "expired", "session_expired" })
+            Check(CompanionDiagnostics.DisconnectClass(reason) == "expired", "connection expired: " + reason);
+        foreach (var reason in new[] { "revoked", "unauthorized", "actor_unavailable", "device_reassigned", "device_unavailable",
+            "tenant_mismatch", "customer_unavailable", "customer_access_changed" })
+            Check(CompanionDiagnostics.DisconnectClass(reason) == "revoked", "authority ended: " + reason);
+        Check(CompanionDiagnostics.DisconnectClass("connection_lease_invalid") == "lease_refused", "lease refusal is distinct");
+        foreach (var reason in new[] { "invalid_response", "native_pairing_changed", "webview_unavailable", "unknown\ntext", "", null })
+            Check(CompanionDiagnostics.DisconnectClass(reason) == "ended", "other endings have one fixed label");
+        foreach (var reason in new[] { "expired", "revoked", "lease_refused", "ended", "reconnecting", "reconnected", "reconnect_failed", "sign_in_needed" })
+            Check(CompanionDiagnostics.Format("connect", reason, ageSeconds: 42).EndsWith(" operation=connect reason=" + reason + " age_s=42"),
+                "diagnostic keeps the fixed class and whole seconds: " + reason);
+        Check(CompanionDiagnostics.Format("connection", "ended", ageSeconds: 0).EndsWith(" operation=connection reason=ended age_s=0"),
+            "a connection can end in the first second");
+        Check(CompanionDiagnostics.Format("unknown\noperation", "unknown\nreason").EndsWith(" operation=other reason=unclassified"),
+            "untrusted content and absent age are omitted");
     }
 
     private static void ChatWindowSizeCases()

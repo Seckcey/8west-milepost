@@ -1,6 +1,6 @@
 # Administrator file transfers
 
-The portal accepts one administrator-requested file for one Windows computer. This slice supplies the transfer library, polling protocol and retention. The browser, session routes and Windows handlers belong to later slices.
+The portal accepts one administrator-requested file for one Windows computer. The page and session routes use the transfer library, polling protocol and retention described below. The Windows handlers ship separately.
 
 ## Pilot access
 
@@ -12,9 +12,36 @@ No computer is included by default. The `file_transfer.enabled` kill switch defa
 
 Use 1–20 positive integer tenant keys, each with a list of 1–50 distinct positive integer computer IDs. An absent or empty list admits nobody. One malformed entry closes the entire pilot and the minute sweep logs one fixed warning without values. Re-enrollment gives a computer a new ID that must be listed separately. There is no wildcard. Opening access to all computers requires a later release.
 
-For a computer outside the pilot, a transfer request, browser upload or finish, agent byte request and requester download return HTTP 404. The job mint refuses with 409. Switching off `enabled` returns 503 for requests, uploads, finishes and downloads. A queued job refused at pickup closes with reason `disabled`.
+For a computer outside the pilot, a transfer request, browser upload or finish, agent byte request and requester download return HTTP 404. The job mint refuses with 409. With `enabled` switched off, the transfer library returns 503 for requests, uploads, finishes and downloads. A queued job refused at pickup closes with reason `disabled`.
 
 Removing an ID, emptying the list or setting `enabled` to false also blocks access to already fetched files. A response already streaming can finish, so cancel unfinished transfers before changing the list. Changes apply on the next request once the configuration cache refreshes. Cancellation, result settlement and retention continue while access is off.
+
+## Administrator page and session routes
+
+On a listed Windows computer, open **More actions → Files** beside **Open terminal**. The classic layout shows **Files** in the computer header. Enter the computer's name to send or fetch one file. A Send replaces a file of the same name in the administrator-only Transfers folder. Milepost never opens or runs it. A delivered file stays there until an administrator removes it. A Get needs the full local path. Only the requester can download the copy or cancel unfinished work.
+
+__GET /file_transfer.php?id=N__ returns an empty 404 unless the session belongs to an administrator of the computer's tenant, the active computer belongs to a client in that tenant and the pilot admits it.
+
+__GET /file_transfer_api.php?agent=N__ returns `ok`, `computer` (name, online, agent_version, ready), `limits` (max_bytes, chunk_bytes, send_dir) and `transfers` for that computer. The list contains the newest 20 requests in the last 2 days, newest first. A fetched file is deleted after 24 hours. Its row then says “Deleted after 24 hours.” Each row has id, direction, state, reason, name, bytes (null while unknown), stored_bytes, requester_name, mine, created_at and expires_at. Times are UTC. Only the requester's rows include path. For a cancelled Send the list reports `cancelled_after_pickup` if the computer picked up the job. A copy may have arrived.
+
+__POST /file_transfer_api.php__ takes form fields `csrf` and `action` plus the fields below. The API checks the session (401), administrator role (404), method (405), POST token (403), computer and pilot (404), in order. Transfer IDs resolve only for the requester and the original computer. While the switch is off, the page and session routes return 404 before calling the transfer library, except that the requester can still cancel on a listed computer. An empty or malformed list closes all session routes.
+
+| Action | Fields | Success |
+| --- | --- | --- |
+| `send_begin` | agent, confirm, name, bytes | JSON with ok and transfer |
+| `send_chunk` | transfer, offset, chunk (multipart file, 1 byte to 1 MiB) | JSON with ok and bytes committed |
+| `send_finish` | transfer, sha256 (lowercase hex) | JSON with ok |
+| `get_request` | agent, confirm, path | JSON with ok and transfer |
+| `cancel` | transfer | JSON with ok |
+| `download` | transfer, submitted as a browser form | Full binary attachment with length, ASCII and UTF-8 names, no-store, nosniff and sandbox CSP |
+
+Starting a request checks the typed display name or hostname, ignoring case and surrounding spaces. A bad name, confirmation or path returns 400. The problem field distinguishes `confirm`, `format` and `protected`. Offline, busy or unsupported computers and cancellation of finished work return 409. The size limit returns 413, the tenant cap 429 and unavailable storage 503.
+
+The browser sends chunks in order, hashes incrementally and finishes even a zero-byte file. Replaying the last identical chunk is safe. A gap, conflicting replay or early finish returns 409 with the committed byte count. A failed integrity check returns 410. The browser retries interrupted chunks and finish requests with delays of 1 to 30 seconds. New bytes in flight and increases in committed bytes count as progress. After five minutes without progress, **Try again** continues in the same tab. After a reload, use **Clear it** and start again. The page polls every two seconds for your queued, delivering or receiving transfer and every 15 seconds otherwise. Polling pauses while the tab is hidden.
+
+The Files page submits the download form to a hidden same-origin frame with `frame=1`. A refusal returns only the HTTP status as plain text so the page can show a message without interrupting an upload. Downloads stop at the deadline. Range requests do not resume a partial response. Click **Download** again for a fresh, audited open while the file is available.
+
+Session downloads have no concurrency cap. Each open holds a PHP worker while streaming, and a double-click can record two audited opens.
 
 ## Polling contract
 
@@ -100,9 +127,9 @@ An unfinished transfer gets 30 minutes to leave the queue or make progress. This
 
 The byte deadline is the earlier of the recorded expiry and 24 hours after request creation in UTC. Authorized opens stop at that boundary. The minute job removes expired bytes before marking the row expired, and marks any still-owned unfinished job expired. Push completion and failure remove their file. A failed pull also removes its unverified bytes. Failed erasure remains eligible for cleanup. The minute sweep removes unreferenced files older than 24 hours, including files in private directories belonging to removed tenants. Physical erasure occurs on the next successful tick when the storage is accessible.
 
-## Library calls for the browser slice
+## Library calls for the session routes
 
-All calls use the bound tenant. Pass the authenticated requester's user ID and the selected computer ID. The library checks the active tenant, current device and administrator in storage. The future session routes own login, CSRF and attachment headers.
+All calls use the bound tenant. Pass the authenticated requester's user ID and the selected computer ID. The library checks the active tenant, current device and administrator in storage. The session routes own login, CSRF and attachment headers.
 
 | Operation | PHP call and return value |
 | --- | --- |
