@@ -156,9 +156,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $_SESSION['mp_flash'] = ['err', 'Only admins can run scripts.'];
         } else {
             $sid = (int)($_POST['script_id'] ?? 0);
-            $jid = $sid > 0 ? script_run_on_agent($sid, $id, (int)$user['id']) : 0;
+            try {
+                $jid = $sid > 0 ? script_run_on_agent($sid, $id, (int)$user['id']) : 0;
+            } catch (Throwable $e) {
+                $text = repair_execution_refusal_text($e, 'this script');
+                if ($text === null) throw $e;
+                $_SESSION['mp_flash'] = ['err', $text];
+                $jid = null;
+            }
             if ($jid > 0) { audit((int)$user['id'], $id, 'run_script', "script#$sid job#$jid"); $_SESSION['mp_flash'] = ['ok', 'Script queued — it runs on the next agent check-in.']; }
-            else { $_SESSION['mp_flash'] = ['err', 'Pick a script to run.']; }
+            elseif ($jid === 0) { $_SESSION['mp_flash'] = ['err', 'Pick a script to run.']; }
         }
     } elseif ($action === 'update_agent') {
         $name = mb_substr(trim((string)($_POST['display_name'] ?? '')), 0, 128);

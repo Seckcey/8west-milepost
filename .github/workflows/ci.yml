@@ -567,6 +567,7 @@ jobs:
           php portal/tests/westy_intake_fence_mysql_test.php
           php portal/tests/repair_settlement_mysql_test.php
           php portal/tests/repair_fence_mysql_test.php
+          php portal/tests/execution_refusal_message_mysql_test.php
           php portal/tests/westy_desk_outage_mysql_test.php
           php portal/tests/westy_capability_policy_mysql_test.php
           php portal/tests/westy_s11_mysql_test.php
