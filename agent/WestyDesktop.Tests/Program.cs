@@ -306,6 +306,16 @@ internal static class Program
 
     private static void ResumeCases()
     {
+        foreach (var error in new Exception[] { new System.Net.Http.HttpRequestException("service_temporarily_unavailable"),
+            new TaskCanceledException(), new System.IO.IOException(), new InvalidOperationException("desktop_clock_invalid") })
+        {
+            Check(CompanionLaunch.ResumeAfter(error.Message, false, true, error) == Resume.Reconnect, "temporary Connect failure uses the retry schedule");
+            Check(CompanionLaunch.ResumeAfter(error.Message, true, false, error) == Resume.None, "temporary failures outside Connect do not start a new pairing");
+        }
+        foreach (var reason in new[] { "revoked", "signed_out", "unauthorized", "device_reassigned", "invalid_response",
+            "connection_lease_invalid", "service_temporarily_unavailable", "unknown" })
+            Check(CompanionLaunch.ResumeAfter(reason, false, true, new InvalidOperationException(reason)) == Resume.None,
+                "a refusal or unknown word is not a temporary transport failure: " + reason);
         foreach (var reason in new[] { "pairing_expired", "expired", "session_expired" })
         {
             Check(CompanionLaunch.ResumeAfter(reason, true, false) == Resume.Reconnect, "signed-in lapse reconnects: " + reason);
@@ -351,6 +361,7 @@ internal static class Program
         foreach (var seconds in new[] { 5, 15, 30, 60, 120, 300, 300, 300, 300, 300 })
         {
             schedule.Failed(now);
+            Check(schedule.RetryStatus(now) == "reconnecting", "ordinary retry delays keep the reconnecting message");
             now += seconds * 1000;
             Check(!schedule.Exhausted && !schedule.Due(now - 1) && schedule.Due(now), "retry delay in seconds: " + seconds);
         }
@@ -360,9 +371,13 @@ internal static class Program
         Check(!schedule.Exhausted && schedule.Due(now), "the button resets exhausted retries");
 
         schedule.Connected(now);
+        Check(schedule.RetryStatus(now + 599999) == "reconnect_failed" && schedule.RetryStatus(now + 600000) == "reconnecting",
+            "show the manual reconnect message until the ten-minute floor lifts");
         Check(!schedule.Due(now + 599999) && schedule.Due(now + 600000), "ten minutes between automatic connections");
         schedule.Connected(now + 600000);
         schedule.ResetFailures();
+        Check(schedule.RetryStatus(now + 3599999) == "reconnect_failed" && schedule.RetryStatus(now + 3600000) == "reconnecting"
+            && CompanionLaunch.ConnectButton(Resume.Reconnect) == "Reconnect Westy", "the hourly cap leaves the button available");
         Check(!schedule.Due(now + 3599999) && schedule.Due(now + 3600000), "only two automatic handoffs per rolling hour, even across a click");
         schedule.Connected(now + 3600000);
         Check(!schedule.Due(now + 4199999) && schedule.Due(now + 4200000), "the second handoff still counts in the next hour");

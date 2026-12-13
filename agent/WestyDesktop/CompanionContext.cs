@@ -243,14 +243,14 @@ namespace EightWest.Desktop
             else if (connecting) CompanionDiagnostics.Record("connect", label);
             connected = false; paired = false; transport.Disconnect();
         }
-        private void Disconnect(string reason)
+        private void Disconnect(string reason, Exception connectError = null)
         {
             disconnectReason = reason;
             // Sign out in this window revokes the pairing; its signed-out page stays readable. A
             // failed Connect (Reconnect pressed on that page) always reports its own reason.
             var signedOut = !connecting && SignedOutPageShowing();
             refreshRequested = false;
-            pendingResume = signedOut ? Resume.None : CompanionLaunch.ResumeAfter(reason, paired, connecting);
+            pendingResume = signedOut ? Resume.None : CompanionLaunch.ResumeAfter(reason, paired, connecting, connectError);
             if (!connecting) afterLapse = pendingResume == Resume.Reconnect;
             var label = signedOut ? "revoked" : CompanionDiagnostics.DisconnectClass(reason);
             if (pendingResume == Resume.SignIn) label = "sign_in_needed";
@@ -267,7 +267,7 @@ namespace EightWest.Desktop
             else
             {
                 if (web != null) web.Visible = false;
-                status.Text = CompanionLaunch.ConnectionMessage(pendingResume == Resume.Reconnect ? "reconnecting"
+                status.Text = CompanionLaunch.ConnectionMessage(pendingResume == Resume.Reconnect ? reconnect.RetryStatus(clock.ElapsedMilliseconds)
                     : pendingResume == Resume.SignIn ? "sign_in_needed" : reason);
             }
             UpdateConnect();
@@ -395,7 +395,7 @@ namespace EightWest.Desktop
                 else checksPaused = false;
                 connect.Visible = false; UpdateIdleStatus();
             }
-            catch (Exception error) { if (!exiting) Disconnect(error.Message); }
+            catch (Exception error) { if (!exiting) Disconnect(error.Message, error); }
             finally { connecting = false; if (!exiting) UpdateConnect(); }
         }
 

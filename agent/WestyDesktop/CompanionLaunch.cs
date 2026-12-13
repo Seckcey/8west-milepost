@@ -5,8 +5,8 @@ namespace EightWest.Desktop
     public enum FailureScope { Temporary, Task, Pairing }
     public enum Resume { None, SignIn, Reconnect }
 
-    // Only automatic connections that reached the sign-in page count towards the
-    // rolling hour. A click starts the retries over but cannot spend another slot.
+    // Every successful automatic connection counts towards the rolling hour.
+    // A click resets the failure delays without changing that count.
     public sealed class ReconnectSchedule
     {
         private static readonly int[] Delays = { 5, 15, 30, 60, 120, 300, 300, 300, 300, 300 };
@@ -14,9 +14,11 @@ namespace EightWest.Desktop
         private long retryAt;
         private long? lastSuccess, previousSuccess;
         public bool Exhausted => failures > Delays.Length;
-        public bool Due(long nowMs) => !Exhausted && nowMs >= retryAt
+        private bool CanRetry(long nowMs) => !Exhausted
             && (!lastSuccess.HasValue || nowMs - lastSuccess.Value >= 600000)
             && (!previousSuccess.HasValue || nowMs - previousSuccess.Value >= 3600000);
+        public bool Due(long nowMs) => CanRetry(nowMs) && nowMs >= retryAt;
+        public string RetryStatus(long nowMs) => CanRetry(nowMs) ? "reconnecting" : "reconnect_failed";
         public void Failed(long nowMs)
         {
             if (Exhausted) return;
@@ -49,7 +51,7 @@ namespace EightWest.Desktop
     // session. Launching never consents to a task.
     public static class CompanionLaunch
     {
-        public static Resume ResumeAfter(string reason, bool wasPaired, bool connectFailed)
+        public static Resume ResumeAfter(string reason, bool wasPaired, bool connectFailed, Exception error = null)
         {
             switch (reason)
             {
@@ -59,7 +61,7 @@ namespace EightWest.Desktop
                 case "pairing_backend_unavailable": case "pairing_timeout":
                     return connectFailed ? Resume.Reconnect : Resume.None;
                 default:
-                    return Resume.None;
+                    return connectFailed && TemporaryConnectionFailure(error) ? Resume.Reconnect : Resume.None;
             }
         }
 
