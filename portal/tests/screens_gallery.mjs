@@ -244,7 +244,9 @@ const SCREEN_STATES = {
       ['sophos', 'bd_sophos', '[data-bd-protection]:has-text("Sophos Endpoint Agent")'],
       ['consumer', 'bd_consumer', '[data-bd-protection]:has-text("a home product")'],
       ['no-antivirus', 'bd_no_av', '[data-bd-protection] strong:has-text("No antivirus seen")'],
-      ['failed', 'online_windows', '[data-bd-panel-src] button:has-text("Try again")'],
+      ['empty-list', 'bd_empty', '[data-bd-protection]:has-text("not known")'],
+      ['failed', 'online_windows', '[data-bd-protection] .tag:has-text("Cannot tell")'],
+      ['load-failed', 'online_windows', '[data-bd-panel-src] button:has-text("Try again")'],
     ].map(([scenario, agent, waitFor]) => ({
       state: 'bitdefender-' + scenario, query: 'id={agent.' + agent + '}&tab=actions#bitdefender-deploy',
       connected: true, own: true, waitFor, roles: ['tech'], views: ['desktop-light', 'mobile-light'],
@@ -313,8 +315,9 @@ const SCREEN_STATES = {
   // Exercise the production queue and rendered fragment with the gallery's synthetic reader.
   'bitdefender.php': [{ state: 'default' }, { state: 'connected', connected: true },
     { state: 'connected-mid-load', connected: true, holdTimers: true, waitFor: '[data-bd-state="protected"]', roles: ['tech'] },
-    { state: 'connected-all-computers', connected: true, waitFor: '[data-bd-progress]:has-text("Checked 4 of 4 clients")', click: '[data-bd-state-filter="all"]' },
-    { state: 'connected-one-failed', connected: true, own: true, bdFail: '20', waitFor: '[data-bd-retries] button', roles: ['tech'] },
+    { state: 'connected-all-computers', connected: true, waitFor: '[data-bd-progress]:has-text("Read 4 of 4 clients.")', click: '[data-bd-state-filter="all"]' },
+    { state: 'connected-one-failed', connected: true, own: true, bdFail: '20', waitFor: '[data-bd-progress]:has-text("Read 3 of 4 clients. 1 could not be read.")', roles: ['tech'] },
+    { state: 'companies-off', connected: true, own: true, waitFor: '[data-bd-progress]:has-text("Read 4 of 4 clients.")', roles: ['tech'] },
     { state: 'connected-no-js', connected: true, own: true, noJS: true, roles: ['tech'] },
     { state: 'connected-needs-a-look', connected: true, click: '[data-bd-state-tile="look"]' },
     { state: 'connected-one-client', query: 'tab=computers&client_id=10', connected: true },
@@ -592,6 +595,7 @@ $overrides = json_decode((string)file_get_contents(__DIR__ . '/gallery-overrides
 if (($_COOKIE['mp_gallery_setup'] ?? '') !== '1') {
     unset($overrides['security_gateway']['deploy_enabled'], $overrides['security_gateway']['customer_companies_enabled']);
 }
+if (isset($_COOKIE['mp_gallery_companies_off'])) $overrides['security_gateway']['customer_companies_enabled'] = false;
 return array_replace_recursive($c, $overrides);
 `);
 
@@ -728,7 +732,7 @@ function fill(query, seed) {
   });
 }
 
-async function signedInContext(role, view, dataset, { connected = false, sso = null, noJS = false, bdFail = null } = {}) {
+async function signedInContext(role, view, dataset, { state, connected = false, sso = null, noJS = false, bdFail = null } = {}) {
   const context = await browser.newContext({
     javaScriptEnabled: !noJS,
     viewport: { width: view.width, height: view.height }, colorScheme: view.theme, reducedMotion: 'reduce',
@@ -736,6 +740,7 @@ async function signedInContext(role, view, dataset, { connected = false, sso = n
   });
   const cookies = [{ name: 'mp_gallery_dataset', value: dataset, url: BASE }];
   if (connected) cookies.push({ name: 'mp_gallery_setup', value: '1', url: BASE });
+  if (state === 'companies-off') cookies.push({ name: 'mp_gallery_companies_off', value: '1', url: BASE });
   if (bdFail) cookies.push({ name: 'mp_gallery_bd_fail', value: bdFail, url: BASE });
   if (sso) cookies.push({ name: 'ewid_token', value: suiteToken(sso), url: BASE });
   await context.addCookies(cookies);
@@ -835,11 +840,14 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
       });
     }
     // Stop at a deterministic in-flight frame without delaying the shared PHP server.
-    if (state === 'connected-mid-load' || state === 'bitdefender-placeholder') {
+    if (state === 'connected-mid-load' || state === 'bitdefender-placeholder' || state === 'bitdefender-load-failed') {
       await page.addInitScript((scenario) => {
         const send = window.fetch.bind(window);
         window.fetch = (input, options) => {
           const url = new URL(input instanceof Request ? input.url : input, location.href);
+          if (scenario === 'bitdefender-load-failed' && url.origin === location.origin && url.pathname === '/agent_bitdefender.php') {
+            return Promise.resolve(new Response('', { status: 503, headers: { 'X-Milepost-Fragment': 'bitdefender-panel' } }));
+          }
           if (url.origin === location.origin && (scenario === 'bitdefender-placeholder'
             ? url.pathname === '/agent_bitdefender.php'
             : url.pathname === '/bitdefender_status.php' && url.searchParams.get('client_id') !== '10')) {

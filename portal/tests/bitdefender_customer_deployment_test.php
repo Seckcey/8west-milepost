@@ -156,7 +156,10 @@ customer_check(array_keys($local['agents']) === [14] && (int)$local['evidence'][
 customer_check(mp_bd_protection_local($pdo, 22, 14)['agents'] === [] && mp_bd_protection_local($pdo, 23)['agents'] === []
     && mp_bd_protection_local($pdo, 0)['agents'] === [], 'another client, another tenant and the unassigned group cannot widen the selection');
 $visible = [$package, $otherPackage];
-$pickerTransport = static function ($url, $headers, $timeout, $max, $method, $body) use ($binding, &$visible): array {
+$calls = [];
+$pickerTransport = static function ($url, $headers, $timeout, $max, $method, $body) use ($binding, &$visible, &$calls): array {
+    $calls[] = basename($url);
+    if (str_ends_with($url, '/summary')) return ['status' => 503, 'error' => '', 'body' => ''];
     $items = str_ends_with($url, '/packages') ? $visible : [];
     return ['status' => 200, 'error' => '', 'body' => json_encode(['binding' => $binding, 'source_mode' => 'live', 'observed_at' => gmdate('c'), 'items' => $items])];
 };
@@ -164,7 +167,14 @@ $picker = static fn() => bd_deploy_page_context($pdo, $newAgent, ['id'=>7,'role'
 $fullCatalogue = static fn(array $context): bool => $context['customer']['client_id'] === 21 && $context['may_request']
     && $context['current_package_name'] === null && $context['package_preparing'] === false
     && array_column($context['packages'], 'package_ref') === [$package['package_ref'], $otherPackage['package_ref']];
-customer_check($fullCatalogue($picker()), 'a missing choice table still offers every package in the bound customer catalogue');
+$firstPanel = $picker();
+customer_check($fullCatalogue($firstPanel), 'a missing choice table still offers every package in the bound customer catalogue');
+customer_check($firstPanel['protection']['key'] === 'unprotected' && $firstPanel['protection']['av_status'] === 'seen',
+    'a missing account summary does not override a readable customer report or local Sophos evidence');
+customer_check($calls === ['packages', 'endpoints', 'summary'], 'the panel reuses the customer report and never reads account endpoints');
+$placeholder = mp_bd_protection_local($pdo, 21, 11, receiptOnly: true);
+customer_check($placeholder['links'] === [] && $placeholder['receipt']['state'] === bd_deploy_latest_for_agent($pdo, 11)['state'],
+    'the placeholder only reads the latest receipt for this computer');
 
 // An already queued install keeps its receipt, even after the current package changes for new reviews.
 $pdo->exec('CREATE TABLE bitdefender_client_protection (tenant_id INTEGER, client_id INTEGER, edr_mode TEXT, package_generation INTEGER, current_package_name TEXT, retired_package_names TEXT, updated_by INTEGER)');
@@ -231,25 +241,6 @@ customer_check($mayReviewClient('admin', array_replace($config, ['customer_compa
 $wireDetail=$detail+['tenant_id'=>'tenant-a','provider'=>'bitdefender','machine_type'=>'computer','product_outdated'=>false,'online_state'=>'online','malware'=>['detected_last_24h'=>'no','infected'=>'no']];
 $wireDetail['security_agent']['signatures_outdated']='no';
 $catalogue=['binding'=>$binding,'source_mode'=>'live','observed_at'=>gmdate('c'),'items'=>[$wireDetail]];
-$calls = [];
-$panelTransport = static function ($url) use (&$calls, $catalogue, $otherPackage): array {
-    $kind = basename($url);
-    $calls[] = $kind;
-    if ($kind === 'packages') $catalogue['items'] = [$otherPackage];
-    return ['status' => 200, 'error' => '', 'body' => json_encode($catalogue)];
-};
-// Even a unique name during an in-flight install must not turn a page read into a ledger write.
-$pdo->exec('PRAGMA query_only = ON');
-try {
-    $panel = bd_deploy_page_context($pdo, $agent, ['id' => 7, 'role' => 'tech'], $config, $panelTransport);
-    customer_check($panel['protection']['key'] === 'look' && !$panel['protection']['may_install']
-        && empty($panel['deployment']['endpoint_ref']) && $panel['deployment']['state'] === 'awaiting_enrollment',
-        'the panel is read-only even while a receipt could be matched');
-    sort($calls);
-    customer_check($calls === ['endpoints', 'packages'], 'the verdict reuses the single customer inventory read');
-} finally {
-    $pdo->exec('PRAGMA query_only = OFF');
-}
 $transport=static function($url,$headers,$timeout,$max,$method,$body)use(&$catalogue,$uuid):array{
     customer_check(str_contains($url,'/customers/'.$uuid.'/') && $method==='GET' && $body==='','transport uses the scoped read route');
     return ['status'=>200,'body'=>json_encode($catalogue),'error'=>''];

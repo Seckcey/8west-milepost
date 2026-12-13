@@ -12,20 +12,46 @@ function mp_bd_protection_unavailable(string $clock): string
     return "Milepost could not read this client's Bitdefender report just now ($clock UTC). Try again.";
 }
 
-/** Only known product names leave the inventory boundary. A driver such as Sentinel Runtime is not AV. */
+/** Strip only known edition/version suffixes. Helpers, browsers and removal tools retain their full names. */
 function mp_bd_protection_software(array $software): array
 {
+    static $pattern = null;
+    $pattern ??= '~^(' . implode('|', [
+        'bitdefender endpoint security tools', 'bitdefender total security',
+        'sophos endpoint agent', 'sentinel agent', 'norton 360', 'norton security', 'norton antivirus',
+        'mcafee', 'mcafee livesafe', 'mcafee total protection', 'mcafee antivirus', 'mcafee virusscan enterprise',
+        'mcafee endpoint security', 'mcafee endpoint security threat prevention',
+        'eset endpoint antivirus', 'eset endpoint security', 'eset nod32 antivirus', 'eset internet security', 'eset security',
+        'crowdstrike windows sensor', 'crowdstrike falcon sensor', 'falcon sensor',
+        'trend micro apex one security agent', 'trend micro security agent', 'trend micro officescan agent',
+        'trend micro worry-free business security agent', 'trend micro maximum security', 'trend micro internet security',
+        'webroot secureanywhere', 'webroot secureanywhere antivirus', 'webroot secureanywhere endpoint protection',
+        'kaspersky endpoint security', 'kaspersky anti-virus', 'kaspersky internet security', 'kaspersky total security',
+        'kaspersky standard', 'kaspersky plus', 'kaspersky premium', 'avast free antivirus', 'avast antivirus',
+        'avast premium security', 'avast business antivirus', 'avast business security', 'avg antivirus', 'avg internet security',
+        'avira security', 'avira free antivirus', 'avira antivirus', 'malwarebytes', 'malwarebytes anti-malware',
+        'malwarebytes endpoint protection', 'cylanceprotect', 'blackberry cylanceprotect',
+        'carbon black cloud', 'carbon black cloud sensor', 'vmware carbon black cloud', 'vmware carbon black cloud sensor',
+        'cortex xdr', 'cortex xdr agent', 'palo alto networks cortex xdr agent',
+    ]) . ')(?:[ -]+(?:for windows|free|premium|deluxe|plus|standard|pro|(?:version |v)?[0-9]+(?:[.-][0-9]+)*+|\((?:32-bit|64-bit|x86|x64)\)))*$~D';
     $managed = $consumer = null;
     $other = [];
     foreach ($software as $entry) {
         $name = is_array($entry) ? ($entry['name'] ?? null) : $entry;
         if (!is_string($name)) continue;
-        $name = strtolower(trim($name));
+        $name = strtolower(trim(str_replace(['®', '™'], '', $name)));
+        if (!preg_match($pattern, $name, $match)) continue;
+        $name = $match[1];
         switch ($name) {
             case 'bitdefender endpoint security tools': $managed = ucwords($name); break;
             case 'bitdefender total security': $consumer = ucwords($name); break;
-            case 'sophos endpoint agent':
-            case 'sentinel agent': $other[$name] = ucwords($name); break;
+            default:
+                $other[$name] = strtr(ucwords($name), [
+                    'Eset' => 'ESET', 'Nod32' => 'NOD32', 'Mcafee' => 'McAfee', 'Livesafe' => 'LiveSafe',
+                    'Crowdstrike' => 'CrowdStrike', 'Officescan' => 'OfficeScan', 'Secureanywhere' => 'SecureAnywhere',
+                    'Avg' => 'AVG', 'Cylanceprotect' => 'CylancePROTECT', 'Blackberry' => 'BlackBerry',
+                    'Vmware' => 'VMware', 'Xdr' => 'XDR',
+                ]);
         }
     }
     return ['managed' => $managed, 'consumer' => $consumer, 'other' => array_values($other)];
@@ -57,7 +83,8 @@ function mp_bd_protection_facts(array $evidence, int $now): array
     $products = mp_bd_protection_software($evidence['software'] ?? []);
     $sent = mp_bd_protection_time($evidence['software_at'] ?? null);
     $date = $sent === null ? null : gmdate('M j', $sent);
-    $fresh = $sent !== null && $sent <= $now && $now - $sent <= 14 * 86400;
+    $fresh = $sent !== null && $sent <= $now && $now - $sent <= 14 * 86400
+        && ($evidence['has_software'] ?? !empty($evidence['software']));
     $other = $notes = [];
     if ($products['consumer'] !== null) {
         $other[] = $products['consumer'];
@@ -72,9 +99,14 @@ function mp_bd_protection_facts(array $evidence, int $now): array
     $defender = (float)($sample['rtp'] ?? 0) === 1.0 && $at !== null && $at <= $now && $now - $at <= 86400;
     if ($defender) {
         $other[] = 'Microsoft Defender';
-        $notes[] = 'Microsoft Defender real-time protection is on (reported ' . gmdate('M j', $at) . ').';
+        $notes[] = 'Microsoft Defender seen, with real-time scanning on (reported ' . gmdate('M j', $at) . ').';
     }
-    $av = $defender || ($fresh && ($other || $products['managed'])) ? 'seen' : ($fresh ? 'none_seen' : 'unknown');
+    $av = match (true) {
+        ($evidence['platform'] ?? '') !== 'windows' => 'unknown',
+        $defender, $fresh && ($other || $products['managed']) => 'seen',
+        $fresh => 'none_seen',
+        default => 'unknown',
+    };
     if ($av === 'none_seen') {
         $notes[] = "No other antivirus seen in its software list ($date).";
     } elseif ($av === 'unknown' && !$products['managed']) {
@@ -95,11 +127,11 @@ function mp_bd_protection_status(array $evidence, ?int $now = null): array
     $date = $facts['date'];
     $managed = $facts['managed'];
     $platform = $evidence['platform'] ?? 'unknown';
-    $stale = mp_bd_protection_date($evidence['stale_link_seen_at'] ?? null);
+    $stale = !empty($evidence['stale_link']);
     $verdict = static function (string $key, string $why, ?string $since = null, array $notes = [])
         use ($facts, $state, $platform, $stale): array {
         if ($key === 'unprotected') $notes = $facts['notes'];
-        if ($stale !== null) $notes[] = "An earlier Bitdefender record for this computer (last seen $stale) is no longer current.";
+        if ($stale) $notes[] = 'An earlier Bitdefender record for this computer is no longer current.';
         return ['key' => $key, 'label' => MP_BD_COMPUTER_STATES[$key], 'why' => $why, 'since' => $since,
             'notes' => $notes, 'other_av' => $facts['other_av'],
             'av_status' => $key === 'unprotected' ? $facts['av_status'] : null,
@@ -160,7 +192,7 @@ function mp_bd_protection_status(array $evidence, ?int $now = null): array
     if ($state === 'not_connected') {
         if (!$facts['fresh']) {
             return $verdict('unknown', 'This client is not connected to Bitdefender, and this computer '
-                . ($date === null ? 'has never sent one.' : "last sent a software list on $date."), $date);
+                . ($date === null ? 'has never sent a software list.' : "last sent a software list on $date."), $date);
         }
         return $verdict('unprotected', "No Bitdefender from 8 West in this computer's software list ($date). This client is not connected to Bitdefender.", $date);
     }

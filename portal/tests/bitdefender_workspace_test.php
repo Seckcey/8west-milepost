@@ -221,7 +221,7 @@ bd_workspace_check(strpos($html, '>ALPHA-PROTECTED<') < strpos($html, '>ZED-PROT
 $avRows = $show($listModel + ['evidence' => [
     4 => ['software_at' => gmdate('c', $at), 'software' => ['Sophos Endpoint Agent']],
     5 => ['software_at' => gmdate('c', $at - 15 * 86400), 'software' => []],
-    7 => ['software_at' => gmdate('c', $at), 'software' => []],
+    7 => ['software_at' => gmdate('c', $at), 'software' => ['Sample editor']],
 ]]);
 bd_workspace_check(str_contains($avRows, 'data-bd-no-av>1 with no antivirus seen</span>')
     && substr_count($avRows, '>No antivirus seen</strong>') === 1
@@ -268,7 +268,7 @@ bd_workspace_check(substr_count($ledHtml, $lead) === 1 && strpos($ledHtml, $lead
 bd_workspace_check(!str_contains($show($oneClient), 'client-lead') && !str_contains($show(['clientLead' => ['not', 'markup']] + $oneClient), 'client-lead')
     && !str_contains($ledHtml, '>Open client</a>') && str_contains($ledHtml, '<p class="bd-scope">Viewing Harbor Dental</p>'),
     'without a lead nothing is printed in its place, and the view has no Open client link of its own: the crumb leads to the client');
-bd_workspace_check(str_contains($html, 'assets/css/bitdefender.css?v=12') && str_contains($html, 'assets/js/bitdefender.js?v=4'), 'the changed stylesheet and script have new versions');
+bd_workspace_check(str_contains($html, 'assets/css/bitdefender.css?v=12') && str_contains($html, 'assets/js/bitdefender.js?v=5'), 'the changed stylesheet and script have new versions');
 
 // A provider computer with no link, or with links that disagree, that carries a managed computer's name.
 bd_workspace_check($key(null, ['possible_match' => true] + $ok) === 'look'
@@ -330,7 +330,7 @@ foreach ($assemble($listModel) as $id => $state) {
 $oneClient['visibleEndpoints'] = null;
 $oneClient['reportState'] = 'unavailable';
 $html = $show($oneClient);
-bd_workspace_check($tile($html, 'unknown') === '7' && substr_count($html, '>Open client report</a>') === 7
+bd_workspace_check($tile($html, 'unknown') === '0' && str_contains($html, 'of 0 checked') && substr_count($html, '>Open client report</a>') === 7
     && !str_contains($html, '>Install protection</a>') && str_contains($html, 'just now (08:00 UTC). Try again.'), 'no account row fills in for a failed client report');
 
 $old = $listModel; $old['reportState'] = 'not_connected';
@@ -343,17 +343,17 @@ bd_workspace_check($tile($html, 'unknown') === '7' && $tile($html, 'protected') 
     && str_contains($html, 'test data, not a real report') && str_contains($html, 'data-bd-state-filter="all" aria-pressed="true"'), 'test data: every computer is Cannot tell, and nothing is offered as an install');
 $unread = $listModel; $unread['visibleEndpoints'] = null; $unread['summary'] = null; $unread['connected'] = false; $unread['reportState'] = 'unavailable';
 $html = $show($unread);
-bd_workspace_check($tile($html, 'unknown') === '7' && str_contains($html, 'Milepost could not read this client&#039;s Bitdefender report just now (08:00 UTC). Try again.') && !str_contains($html, '>No managed Bitdefender</span><small>')
+bd_workspace_check($tile($html, 'unknown') === '0' && substr_count($html, 'data-bd-state="unknown"') === 7 && str_contains($html, 'Milepost could not read this client&#039;s Bitdefender report just now (08:00 UTC). Try again.') && !str_contains($html, '>No managed Bitdefender</span><small>')
     && !str_contains($html, '>Install protection</a>') && substr_count($html, '>Open client report</a>') === 7, 'reports unread: Cannot tell, and a link to the client report');
 $perClient = $listModel; $perClient['customerVisible'] = true; unset($perClient['reportState']);
 $html = $show($perClient);
-bd_workspace_check($tile($html, 'unknown') === '0' && $tile($html, 'unprotected') === '0' && $tile($html, 'protected') === '0' && $tile($html, 'look') === '0'
+bd_workspace_check(array_sum(mp_bd_workspace_computer_list($perClient, [])['counts']) === 0
     && substr_count($html, '>Open client report</a>') === 7 && substr_count($html, 'Not checked yet') === 7
-    && substr_count($html, 'data-bd-state="pending"') === 7 && str_contains($html, 'of 0 checked') && str_contains($html, 'data-bd-state-filter="unknown"')
+    && substr_count($html, 'data-bd-state="pending"') === 7 && !str_contains($html, 'of 0 checked') && !str_contains($html, '0 with no antivirus seen') && substr_count($html, '<span class="mp-stat-val">—</span>') === 4 && str_contains($html, 'data-bd-state-filter="unknown"')
     && !str_contains($html, '>Install protection</a>'), 'pending computers have no bucket and have a usable fallback without JavaScript');
 $otherAv = $listModel;
 $otherAv['evidence'][6] = ['software' => ['Sophos Endpoint Agent'], 'software_at' => gmdate('c', $at)];
-$otherAv['evidence'][7] = ['software' => [], 'software_at' => gmdate('c', $at)];
+$otherAv['evidence'][7] = ['software' => ['Sample editor'], 'software_at' => gmdate('c', $at)];
 $html = $show($otherAv);
 bd_workspace_check(strpos($html, '>OLD-AGENT<') < strpos($html, '>&lt;script&gt;x&lt;/script&gt;<') && str_contains($html, 'Other antivirus seen: Sophos Endpoint Agent'), 'no other antivirus sorts first within the bucket');
 $none = $listModel; $none['visibleAgents'] = [];
@@ -364,6 +364,11 @@ $selected = $listModel; $selected['clientId'] = 21; $selected['client'] = ['id' 
 $html = $show($selected);
 bd_workspace_check(!str_contains($html, 'class="bd-client-overview"') && str_contains($html, 'Company connection: <strong>') && str_contains($html, 'Computers for Harbor &lt;b&gt;Dental&lt;/b&gt;')
     && str_contains($html, 'Client provider evidence is unavailable.'), 'a selected client: the tiles lead, its connection and counts are one line, and an unverified report still says so');
+$disconnected = ['reportState' => 'not_connected', 'visibleEndpoints' => null, 'evidence' => [
+    4 => ['software' => ['Sample editor'], 'software_at' => gmdate('c', $at)],
+]] + $selected;
+bd_workspace_check(!str_contains($show($disconnected), 'refresh this page before judging protection')
+    && str_contains($show($disconnected), 'software list (Jan 15)'), 'dated disconnected evidence needs no refresh warning');
 $selected['query'] = ['tab' => 'billing'];
 bd_workspace_check(str_contains($show($selected), 'class="bd-client-overview"'), 'the other tabs keep the client overview as it was');
 

@@ -248,8 +248,10 @@ function mp_bd_workspace_render(array $m): void
     <?php else:
       $list = mp_bd_workspace_computer_list($m, $m['protection'] ?? []);
       $counts = $list['counts']; $total = count($list['rows']);
-      $checked = array_sum($counts);
-      $pending = $checked < $total; ?>
+      $pending = array_sum($counts) < $total;
+      $reportState = $m['reportState'] ?? null;
+      $tiles = $reportState === 'unavailable' ? array_fill_keys(array_keys($counts), 0) : $counts;
+      $checked = array_sum($tiles); ?>
     <?php if ($pending): ?>
     <p class="bd-help" data-bd-progress aria-live="polite" hidden
        data-bd-tags="<?= e(json_encode(MP_BD_STATE_TAGS)) ?>"
@@ -259,19 +261,19 @@ function mp_bd_workspace_render(array $m): void
     <?php endif; ?>
     <div class="mp-cards bd-tiles" data-bd-state-tiles>
       <div class="mp-stat" data-bd-state-tile="protected"><span class="mp-stat-label">Protected</span>
-        <span class="mp-stat-val"><?= (int)$counts['protected'] ?> <small>of <?= $checked ?> checked</small></span>
-        <progress class="bd-meter" max="<?= max(1, $checked) ?>" value="<?= (int)$counts['protected'] ?>" aria-hidden="true"></progress></div>
+        <span class="mp-stat-val"><?= $pending ? '—' : (int)$tiles['protected'] ?><?php if (!$pending): ?> <small>of <?= $checked ?> checked</small><?php endif; ?></span>
+        <progress class="bd-meter" max="<?= max(1, $checked) ?>" value="<?= (int)$tiles['protected'] ?>" aria-hidden="true"<?= $pending ? ' hidden' : '' ?>></progress></div>
       <div class="mp-stat" data-bd-state-tile="look"><span class="mp-stat-label">Needs a look</span>
-        <span class="mp-stat-val"><?= (int)$counts['look'] ?></span><span class="bd-tile-note">out of date, or the report needs a review</span></div>
+        <span class="mp-stat-val"><?= $pending ? '—' : (int)$tiles['look'] ?></span><span class="bd-tile-note">out of date, or the report needs a review</span></div>
       <div class="mp-stat" data-bd-state-tile="unprotected"><span class="mp-stat-label">No managed Bitdefender</span>
-        <span class="mp-stat-val"><?= (int)$counts['unprotected'] ?></span><span class="bd-tile-note" data-bd-no-av><?= $list['noAv'] ?> with no antivirus seen</span></div>
+        <span class="mp-stat-val"><?= $pending ? '—' : (int)$tiles['unprotected'] ?></span><span class="bd-tile-note" data-bd-no-av><?php if (!$pending): ?><?= $list['noAv'] ?> with no antivirus seen<?php endif; ?></span></div>
       <div class="mp-stat" data-bd-state-tile="unknown"><span class="mp-stat-label">Cannot tell</span>
-        <span class="mp-stat-val"><?= (int)$counts['unknown'] ?></span><span class="bd-tile-note">not enough evidence to decide</span></div>
+        <span class="mp-stat-val"><?= $pending ? '—' : (int)$tiles['unknown'] ?></span><span class="bd-tile-note">not enough evidence to decide</span></div>
     </div>
     <p class="bd-help bd-caution">Protected means Bitdefender reports its software is current. It does not prove a computer is free of threats.</p>
     <?php if ($clientId > 0 && isset($overview)): ?>
       <p class="bd-help bd-client-facts">Company connection: <strong><?= e($overview['connection']['label']) ?></strong> · Computers in Bitdefender: <strong><?= $overview['reported'] === null ? 'Unavailable' : (int)$overview['reported'] ?></strong> · Active licenses reported: <strong><?= $overview['active_licenses'] === null ? 'Unavailable' : (int)$overview['active_licenses'] ?></strong></p>
-      <?php if ($overview['reported'] === null): ?><p class="bd-overview-attention">Client provider evidence is unavailable. Review the company connection and refresh this page before judging protection.</p><?php endif; ?>
+      <?php if ($overview['reported'] === null && $reportState !== 'not_connected'): ?><p class="bd-overview-attention">Client provider evidence is unavailable. Review the company connection and refresh this page before judging protection.</p><?php endif; ?>
     <?php endif; ?>
     <div class="bd-computer-tools" data-bd-computer-tools hidden>
       <div class="seg" role="group" aria-label="Show computers">
@@ -327,7 +329,7 @@ function mp_bd_workspace_render(array $m): void
       <?php else: ?><?php if (count($m['waitingRequests']) > 100): ?><p class="bd-help">Showing the oldest 100 waiting requests.</p><?php endif; ?><?php mp_cbrn_render_open($m['waitingRequests']); ?><?php endif; ?>
     <?php endif; ?>
     <div class="bd-section-head"><h2>Install history</h2><a href="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>">Choose a computer</a></div>
-    <p class="bd-help">Installation receipts and current protection are separate. Open a computer to review its latest report.</p>
+    <p class="bd-help">Installation receipts and current protection are separate. Open an in-progress computer to reconcile its latest provider evidence.</p>
     <?php if ($m['deployments'] === null): ?><div class="bd-empty">Deployment history is unavailable.</div>
     <?php else: ?>
       <?php if (count($m['deployments']) > 100): ?><p class="bd-help">Showing the latest 100 deployments.</p><?php endif; ?>
@@ -359,6 +361,6 @@ function mp_bd_workspace_render(array $m): void
     <p class="bd-help">Managed Milepost computers are not MDR consumption. Included bundle components and the aggregate endpoint count must not become duplicate charges. Removing a computer does not erase earlier usage in the billing period.</p>
   <?php endif; ?>
 </div>
-<script src="assets/js/bitdefender.js?v=4" defer></script>
+<script src="assets/js/bitdefender.js?v=5" defer></script>
 <?php
 }

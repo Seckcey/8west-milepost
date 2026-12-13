@@ -5,7 +5,7 @@ require_once __DIR__ . '/bitdefender_customer_deployment.php';
 require_once __DIR__ . '/capabilities.php';
 
 /** Client zero is the unassigned group, never a wildcard. Only scoped agents can supply local facts. */
-function mp_bd_protection_local(PDO $pdo, int $clientId, ?int $agentId = null): array
+function mp_bd_protection_local(PDO $pdo, int $clientId, ?int $agentId = null, bool $receiptOnly = false): array
 {
     $tenant = tenant_require();
     $params = ['tenant' => $tenant];
@@ -33,7 +33,7 @@ function mp_bd_protection_local(PDO $pdo, int $clientId, ?int $agentId = null): 
         // Discard the rest of the inventory before reading the next computer.
         $products = mp_bd_protection_software($hasList ? $list : []);
         $evidence[$id] = ['software' => array_filter([$products['managed'], $products['consumer'], ...$products['other']]),
-            'software_at' => $hasList ? $row['updated_at'] : null,
+            'software_at' => $hasList ? $row['updated_at'] : null, 'has_software' => $hasList && $list !== [],
             'defender' => ['rtp' => $row['rtp'], 'sampled_at' => $row['sampled_at']]];
         unset($row['data_json'], $row['updated_at'], $row['rtp'], $row['sampled_at']);
         $agents[$id] = $row;
@@ -41,18 +41,18 @@ function mp_bd_protection_local(PDO $pdo, int $clientId, ?int $agentId = null): 
     // Keep competing claims when projecting just one computer. They can veto a link, never add an agent.
     $links = [];
     $receipt = null;
-    if ($agents) {
-        $st = tenant_prepare($pdo, 'SELECT d.agent_id, d.endpoint_ref, d.state, d.created_at
+    if ($agents && $receiptOnly) {
+        $st = tenant_prepare($pdo, 'SELECT d.state, d.created_at FROM bitdefender_deployments d
+            JOIN agents a ON a.id = d.agent_id AND a.tenant_id = :agent_tenant
+            WHERE d.tenant_id = :tenant AND d.agent_id = :selected ORDER BY d.id DESC LIMIT 1');
+        $st->execute(['tenant' => $tenant, 'agent_tenant' => $tenant, 'selected' => $agentId]);
+        $receipt = $st->fetch(PDO::FETCH_ASSOC) ?: null;
+    } elseif ($agents) {
+        $st = tenant_prepare($pdo, 'SELECT d.agent_id, d.endpoint_ref
             FROM bitdefender_deployments d JOIN agents a ON a.id = d.agent_id AND a.tenant_id = :agent_tenant
-            WHERE d.tenant_id = :tenant AND (d.endpoint_ref IS NOT NULL OR d.agent_id = :selected)
-            ORDER BY d.id DESC');
-        $st->execute(['tenant' => $tenant, 'agent_tenant' => $tenant, 'selected' => $agentId ?? 0]);
-        while ($row = $st->fetch(PDO::FETCH_ASSOC)) {
-            if ((int)$row['agent_id'] === $agentId && $receipt === null) {
-                $receipt = ['state' => $row['state'], 'created_at' => $row['created_at']];
-            }
-            if ($row['endpoint_ref'] !== null) $links[] = ['agent_id' => (int)$row['agent_id'], 'endpoint_ref' => $row['endpoint_ref']];
-        }
+            WHERE d.tenant_id = :tenant AND d.endpoint_ref IS NOT NULL');
+        $st->execute(['tenant' => $tenant, 'agent_tenant' => $tenant]);
+        $links = $st->fetchAll(PDO::FETCH_ASSOC);
     }
     return ['client_id' => $clientId, 'agents' => $agents, 'evidence' => $evidence, 'links' => $links, 'receipt' => $receipt];
 }
@@ -63,7 +63,7 @@ function mp_bd_protection_from_read(?array $client, array $read, ?int $now = nul
     $code = $read['error'] ?? null;
     $state = match (true) {
         $client === null => 'no_client',
-        !mp_bd_customer_uuid_valid($client['suite_customer_id'] ?? null), $code === 'conflict' => 'not_connected',
+        !mp_bd_customer_uuid_valid($client['suite_customer_id'] ?? null), in_array($code, ['conflict', 'customer_connection_unavailable'], true) => 'not_connected',
         ($read['ok'] ?? false) === true && ($read['binding']['customer_id'] ?? null) === $client['suite_customer_id'] => 'ok',
         default => 'unavailable',
     };
@@ -79,32 +79,19 @@ function mp_bd_protection_report(string $slug, ?array $client, array $raw, ?call
     return mp_bd_protection_from_read($client, $read, $now);
 }
 
-/** An account receipt absent from the client's report can supply a historical date, never a current link. */
-function mp_bd_protection_old_links(array $local, array $report): array
+/** All screens use the same connection mode. A live, disconnected company alone needs account endpoints. */
+function mp_bd_protection_sources(array $report, string $slug, array $raw, ?callable $transport = null, ?array $summaryResult = null): array
 {
-    $current = array_column($report['endpoints'] ?? [], null, 'endpoint_ref');
-    $owned = array_fill_keys(array_column($local['agents'], 'id'), true);
-    $old = [];
-    foreach ($local['links'] ?? [] as $link) {
-        $ref = $link['endpoint_ref'];
-        if (isset($owned[$link['agent_id']]) && !isset($current[$ref])) $old[$ref][] = (int)$link['agent_id'];
-    }
-    return $old;
-}
-
-/** Use cached account evidence only for disconnected clients or the date of an old receipt. */
-function mp_bd_protection_account(array $local, array &$report, string $slug, array $raw, ?callable $transport = null): ?array
-{
-    if ($report['state'] === 'no_client' || $slug === '') return null;
-    if ($report['state'] === 'ok' && !mp_bd_protection_old_links($local, $report)) return null;
-    if ($report['state'] === 'unavailable' && $report['code'] !== 'invalid_response') return null;
-    $summary = mp_security_gateway_read_summary($slug, $raw, $transport)['data'] ?? null;
+    if ($report['state'] === 'no_client' || $slug === '') return [$report, null];
+    $summaryResult ??= mp_security_gateway_read_summary($slug, $raw, $transport);
+    $summary = $summaryResult['data'] ?? null;
     if (($summary['last_source_mode'] ?? '') === 'mock') {
         $report['state'] = 'mock';
-        return null;
+        $report['endpoints'] = [];
     }
-    if (!mp_bd_workspace_report_fresh($summary) || $report['state'] === 'unavailable') return null;
-    return mp_security_gateway_read_endpoints($slug, $raw, $transport)['data'] ?? null;
+    $account = $report['state'] === 'not_connected' && mp_bd_workspace_report_fresh($summary)
+        ? (mp_security_gateway_read_endpoints($slug, $raw, $transport)['data'] ?? null) : null;
+    return [$report, $account];
 }
 
 /** A single bounded projection for the directory, one client, and the computer fragment. */
@@ -125,19 +112,11 @@ function mp_bd_protection_client(array $local, array $report, ?array $accountEnd
         $items = array_filter($accountEndpoints ?? [], static fn(array $row): bool => mp_bd_protection_account_current($row, $now));
     }
     $links = $local['links'] ?? [];
-    $old = [];
-    if ($accountEndpoints && ($connected || $report['state'] === 'not_connected')) {
-        $missing = mp_bd_protection_old_links($local, ['endpoints' => $items]);
-        foreach ($accountEndpoints ?? [] as $row) {
-            $ids = array_unique($missing[$row['endpoint_ref']] ?? []);
-            $seen = mp_bd_protection_time($row['last_seen_at'] ?? null);
-            if (count($ids) === 1 && $seen !== null && $seen < $now && !mp_bd_protection_account_current($row, $now)) {
-                $old[$ids[0]] = max($old[$ids[0]] ?? 0, $seen);
-            }
-        }
-    }
-    // A historic receipt outside this inventory cannot conflict with this company's live endpoint.
     $refs = array_column($items, null, 'endpoint_ref');
+    $old = [];
+    foreach ($links as $link) {
+        if ($connected && !isset($refs[$link['endpoint_ref']])) $old[(int)$link['agent_id']] = true;
+    }
     $links = array_filter($links, static fn(array $link): bool => isset($refs[$link['endpoint_ref']]));
     $claimed = array_column($links, 'agent_id', 'endpoint_ref');
     $linked = $loose = [];
@@ -161,7 +140,7 @@ function mp_bd_protection_client(array $local, array $report, ?array $accountEnd
             'report' => $report, 'endpoint' => $connected ? ($linked[$id] ?? null) : null,
             'account_endpoint' => !$connected ? ($linked[$id] ?? null) : null,
             'possible_match' => (bool)array_intersect_key($loose, array_flip($names)),
-            'stale_link_seen_at' => isset($old[$id]) ? gmdate('c', $old[$id]) : null] + ($local['evidence'][$id] ?? []), $now);
+            'stale_link' => isset($old[$id])] + ($local['evidence'][$id] ?? []), $now);
         $computers[$id] = $status;
         $counts[$status['key']]++;
     }

@@ -57,19 +57,53 @@ $check($disconnected + ['account_endpoint' => $account], 'Protected', $healthy,
     ['From the 8 West account report; this client is not connected.']);
 $none = 'No managed Bitdefender';
 $check(['account_endpoint' => $account], $none, $missing, ['No software list from this computer yet.'], true);
-$check($disconnected + ['software_at' => gmdate('c', $now - 14 * 86400)], $none,
+$check($disconnected + ['software' => ['Sample editor'], 'software_at' => gmdate('c', $now - 14 * 86400)], $none,
     "No Bitdefender from 8 West in this computer's software list (Nov 29). This client is not connected to Bitdefender.",
     ['No other antivirus seen in its software list (Nov 29).']);
 $check($disconnected + ['software_at' => gmdate('c', $now - 14 * 86400 - 1)], 'Cannot tell',
     'This client is not connected to Bitdefender, and this computer last sent a software list on Nov 29.');
 $check($disconnected + ['account_endpoint' => ['last_seen_at' => gmdate('c', $now - 30 * 86400 - 1)] + $account],
-    'Cannot tell', 'This client is not connected to Bitdefender, and this computer has never sent one.');
+    'Cannot tell', 'This client is not connected to Bitdefender, and this computer has never sent a software list.');
 foreach (['macos', 'linux'] as $platform) {
     $check(['platform' => $platform], $none, "Not in this client's Bitdefender report. Milepost installs Bitdefender on Windows only.",
         ['No software list from this computer yet.']);
     $check(['platform' => $platform, 'endpoint' => $current], 'Protected', $healthy);
 }
 $list = ['software_at' => '2026-12-12 04:00:00'];
+foreach ([
+    ['Norton 360 Deluxe 24.3', 'Norton Secure VPN'],
+    ['Norton 360', 'Norton 360 Browser Extension'],
+    ['Kaspersky Endpoint Security 12.5 for Windows', 'Kaspersky Password Manager'],
+    ['McAfee Endpoint Security Threat Prevention 10.7', 'McAfee WebAdvisor'],
+    ['ESET Endpoint Antivirus 11.0', 'ESET Endpoint Antivirus Removal Tool'],
+    ['CrowdStrike Windows Sensor 7.2', 'CrowdStrike Windows Sensor Helper'],
+    ['CrowdStrike Falcon Sensor', 'Falcon Sensor Uninstaller'],
+    ['Trend Micro Apex One Security Agent', 'Trend Micro Password Manager'],
+    ['Webroot SecureAnywhere', 'Webroot SecureAnywhere Browser Extension'],
+    ['Kaspersky Endpoint Security for Windows 12.5', 'Kaspersky VPN Secure Connection'],
+    ['Avast Free Antivirus', 'Avast Secure Browser'],
+    ['AVG AntiVirus FREE', 'AVG Secure Browser'],
+    ['Avira Security', 'Avira Security Helper'],
+    ['Malwarebytes version 5.1.4', 'Malwarebytes Browser Guard'],
+    ['CylancePROTECT', 'CylancePROTECT Removal Tool'],
+    ['VMware Carbon Black Cloud Sensor 3.9', 'Carbon Black Cloud Sensor Helper'],
+    ['Cortex XDR Agent 8.3', 'Cortex XDR Agent Uninstaller'],
+    ['Sentinel Agent 23.2', 'Sentinel Runtime'],
+    ['Sophos Endpoint Agent 2026.1', 'Sophos Endpoint Agent Helper'],
+] as [$product, $helper]) {
+    foreach ([$product => 'seen', $helper => 'none_seen', "Remove $product" => 'none_seen'] as $name => $expected) {
+        $s = mp_bd_protection_status($list + ['software' => [['name' => $name]]] + $base, $now);
+        if ($s['av_status'] !== $expected || (bool)$s['other_av'] !== ($expected === 'seen')) {
+            throw new RuntimeException("Unexpected antivirus evidence for $name");
+        }
+    }
+}
+foreach (['macos', 'linux', 'windows'] as $platform) {
+    $s = mp_bd_protection_status($list + ['software' => $platform === 'windows' ? [] : ['Sample editor'], 'platform' => $platform] + $base, $now);
+    if ($s['av_status'] !== 'unknown' || !str_contains(implode(' ', $s['notes']), 'not known')) {
+        throw new RuntimeException('A partial inventory cannot prove antivirus is absent');
+    }
+}
 $home = [['name' => 'Bitdefender Total Security'], ['name' => 'Sentinel Runtime']];
 if (mp_bd_protection_software($home) !== ['managed' => null, 'consumer' => 'Bitdefender Total Security', 'other' => []]
     || mp_bd_protection_software([['name' => 'Sentinel Agent'], ['name' => 'Sentinel Agent Helper']])['other'] !== ['Sentinel Agent']) {
@@ -79,18 +113,22 @@ $check($list + ['software' => $home], $none, $missing,
     ['Other antivirus seen: Bitdefender Total Security, a home product 8 West does not manage (software list, Dec 12).'], true);
 $check($list + ['software' => [['name' => 'Sophos Endpoint Agent']]], $none, $missing,
     ['Other antivirus seen: Sophos Endpoint Agent (software list, Dec 12).'], true);
-$check(['defender' => ['rtp' => 1, 'sampled_at' => gmdate('c', $now - 86400)], 'stale_link_seen_at' => '2026-10-01 10:00:00'],
-    $none, $missing, ['Microsoft Defender real-time protection is on (reported Dec 12).',
-        'An earlier Bitdefender record for this computer (last seen Oct 1) is no longer current.'], true);
+$check(['defender' => ['rtp' => 1, 'sampled_at' => gmdate('c', $now - 86400)], 'stale_link' => true],
+    $none, $missing, ['Microsoft Defender seen, with real-time scanning on (reported Dec 12).',
+        'An earlier Bitdefender record for this computer is no longer current.'], true);
 foreach ([[0, 10], [1, 86401], [1, -60]] as [$rtp, $age]) {
-    $s = $check($list + ['defender' => ['rtp' => $rtp, 'sampled_at' => gmdate('c', $now - $age)]], $none, $missing,
+    $s = $check($list + ['software' => ['Sample editor'], 'defender' => ['rtp' => $rtp, 'sampled_at' => gmdate('c', $now - $age)]], $none, $missing,
         ['No other antivirus seen in its software list (Dec 12).'], true);
     if ($s['other_av'] !== [] || $s['av_status'] !== 'none_seen') throw new RuntimeException('Defender must be on and recent');
 }
 foreach ([
     [[], 'unknown'],
     [['software_at' => gmdate('c', $now - 14 * 86400 - 1)], 'unknown'],
-    [['software_at' => gmdate('c', $now - 14 * 86400)], 'none_seen'],
+    [['software' => ['Sample editor'], 'software_at' => gmdate('c', $now - 14 * 86400)], 'none_seen'],
+    [$list + ['software' => []], 'unknown'],
+    [$list + ['platform' => 'macos', 'software' => ['Sample editor']], 'unknown'],
+    [$list + ['platform' => 'linux', 'software' => ['Sample editor']], 'unknown'],
+    [$list + ['software' => ['Huntress Agent']], 'none_seen'],
     [$list + ['software' => ['Sentinel Runtime']], 'none_seen'],
     [$list + ['software' => $home], 'seen'],
     [$list + ['software' => ['Sophos Endpoint Agent']], 'seen'],

@@ -21,6 +21,13 @@ test('protection evidence and the status route only read, with no reconciliation
   assert.match(store, /a\.client_id IS NULL[\s\S]*a\.client_id = :client/);
   assert.match(store, /a\.tenant_id = :agent_tenant[\s\S]*d\.tenant_id = :tenant/);
   assert.match(store, /'tenant' => \$tenant, 'agent_tenant' => \$tenant/);
+  assert.match(store, /d\.tenant_id = :tenant AND d\.agent_id = :selected ORDER BY d\.id DESC LIMIT 1/);
+  assert.doesNotMatch(store, /&\$report\b/);
+  assert.match(store, /\$report\['state'\] === 'not_connected' && mp_bd_workspace_report_fresh\(\$summary\)\s*\? \(mp_security_gateway_read_endpoints\(/);
+  for (const path of ['public/bitdefender.php', 'public/bitdefender_status.php', 'lib/bitdefender_deploy_store.php']) {
+    assert.match(read(path), /mp_bd_protection_sources\(/, path);
+  }
+  assert.doesNotMatch(read('public/bitdefender.php'), /mp_security_gateway_read_endpoints\(/);
 });
 
 test('status requires a signed-in operator, canonical GET and owned client before unlocking the session', () => {

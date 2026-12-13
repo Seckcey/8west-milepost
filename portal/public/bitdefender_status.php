@@ -34,7 +34,7 @@ if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
 
 $result = tenant_scope($tenantId, static function () use ($slug, $client, $raw, $local, $tenantId): array {
     $report = mp_bd_protection_report($slug, $client, $raw);
-    $account = mp_bd_protection_account($local, $report, $slug, $raw);
+    [$report, $account] = mp_bd_protection_sources($report, $slug, $raw);
     return mp_bd_protection_client($local, $report, $account, $tenantId);
 });
 $report = $result['report'];

@@ -33,8 +33,8 @@ explicit admin/tech decision, a reviewable target list and individual receipts.
 
 ## How status is decided
 
-**Protection → Computers** checks up to three clients at a time. Counts include only computers
-with a result. If a report fails, use **Try again** for that client. Without JavaScript, open the
+**Protection → Computers** checks up to three clients at a time. Tile counts exclude pending
+computers and those whose client report failed. If a report fails, use **Try again** for that client. Without JavaScript, open the
 client report. The time on a failure is the time of the attempt.
 
 The client's report takes priority. **Protected** requires a linked computer that Bitdefender
@@ -43,13 +43,14 @@ installation missing from the report mean **Needs a look**. An old account recei
 an earlier installation but cannot override the client's report.
 
 For a disconnected client, Milepost can use a linked, current account record seen within 30 days.
-A software list up to 14 days old can establish **No managed Bitdefender**. A managed installation
+A nonempty software list up to 14 days old can establish **No managed Bitdefender**. A managed installation
 in that list still needs review. Other products and Defender observations from the last 24 hours
-are supporting details only. **No antivirus seen** highlights computers with a current list
+are supporting details only. **No antivirus seen** highlights Windows computers with a current list
 showing no recognized antivirus and no recent Defender reading showing it on. They come first
-and have a separate count. An old or missing list alone never counts toward that warning.
+and have a separate count. Empty, old or missing lists and Mac or Linux inventories never trigger that warning.
 **Cannot tell** means evidence is missing, unreadable or simulated.
-Reading status never starts an install or advances a receipt. Installation remains Windows-only.
+The status endpoint only reads reports. Opening the computer panel still recovers and reconciles
+existing installations. Installation remains Windows-only.
 
 ## Connect a new client
 

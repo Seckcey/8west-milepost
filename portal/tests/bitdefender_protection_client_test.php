@@ -71,8 +71,8 @@ protection_check($list['counts'] === ['unprotected' => 2, 'look' => 1, 'protecte
 $states = [];
 foreach ($list['rows'] as $row) $states[$row['agent']['id']] = $row['state'];
 protection_check($states[101]['label'] === 'No managed Bitdefender' && in_array(
-    'An earlier Bitdefender record for this computer (last seen Oct 1) is no longer current.', $states[101]['notes'], true),
-    'a dead account receipt becomes a dated note, never a verdict');
+    'An earlier Bitdefender record for this computer is no longer current.', $states[101]['notes'], true),
+    'a dead receipt becomes a note, never a verdict');
 protection_check($states[102]['label'] === 'Needs a look' && $states[102]['why'] ===
     'Bitdefender is installed. This computer has been offline since Dec 11, so its virus definitions are from Dec 10. It should update when it is back online.',
     'the linked computer explains the offline signature age');
@@ -100,11 +100,23 @@ protection_check(mp_bd_protection_client($local, ['state' => 'not_connected'], $
 $expired = ['endpoint_ref' => $live, 'last_seen_at' => '2026-10-01T12:00:00Z'] + $account[0];
 $historic = ['links' => [$links[0], ['agent_id' => 101, 'endpoint_ref' => $live]]] + $local;
 $dual = mp_bd_protection_client($historic, ['state' => 'not_connected'], [$expired, $account[0]], 7, $now)['computers'][101];
-protection_check($dual['key'] === 'protected' && in_array(
-    'An earlier Bitdefender record for this computer (last seen Oct 1) is no longer current.', $dual['notes'], true),
+protection_check($dual['key'] === 'protected' && $dual['notes'] === ['From the 8 West account report; this client is not connected.'],
     'a dead receipt cannot conflict with a current account link for a disconnected client');
 protection_check(mp_bd_protection_client($local, ['state' => 'unavailable'], $account, 7, $now)['computers'][101]['key'] === 'unknown',
     'an outage never falls through to the account');
+$never = static function (): array { throw new RuntimeException('unexpected gateway read'); };
+foreach ([['customer_companies_enabled' => false], ['customer_tenant_slugs' => ['other']]] as $off) {
+    protection_check(mp_bd_protection_report('sample', $clients[1], $off + $raw, $never, $now)['state'] === 'not_connected',
+        'disabled or disallowed companies are disconnected');
+}
+foreach (['ok', 'not_connected', 'unavailable'] as $state) {
+    $input = ['state' => $state] + $report;
+    [$mock, $accountData] = mp_bd_protection_sources($input, 'sample', $raw, $never, ['data' => ['last_source_mode' => 'mock']]);
+    protection_check($input['state'] === $state && $mock['state'] === 'mock' && $accountData === null, 'mock evidence takes precedence without mutating input');
+}
+[$liveReport, $accountData] = mp_bd_protection_sources($report, 'sample', $raw, $never, ['data' => ['last_source_mode' => 'live']]);
+protection_check($accountData === null && mp_bd_protection_client($local, $liveReport, null, 7, $now)['computers'][101] === $states[101],
+    'a receipt absent from a connected company needs no account evidence for the stale note');
 $capable = ['agent_version' => '1.25.2', 'capabilities_json' => '["bitdefender_install"]'] + $agents[0];
 protection_check(mp_bd_protection_next($capable, $states[101])['text'] === 'Install protection'
     && mp_bd_protection_next(['agent_version' => '1.24.0'] + $capable, $states[101])['text'] === 'Update Milepost agent'

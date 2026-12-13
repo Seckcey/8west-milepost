@@ -76,6 +76,7 @@
       const tiles = Array.from(root.querySelectorAll('[data-bd-state-tile]'));
       const order = stateButtons.map(button => button.dataset.bdStateFilter);
       const groups = new Map();
+      const unread = new Set();
       const queue = [];
       let active = 0;
       const first = root.querySelector('[data-bd-state="pending"] [data-bd-verdict]');
@@ -96,17 +97,19 @@
           const key = row.dataset.bdState;
           counts[key] = (counts[key] || 0) + 1;
         }
-        const checked = computerRows.length - (counts.pending || 0);
+        const failedRows = computerRows.filter(row => unread.has(row.dataset.bdClient)).length;
+        const checked = computerRows.length - (counts.pending || 0) - failedRows;
         noAv.textContent = computerRows.filter(row => row.dataset.bdAv === 'none_seen').length + ' with no antivirus seen';
         for (const tile of tiles) {
           const key = tile.dataset.bdStateTile;
           const value = tile.querySelector('.mp-stat-val');
-          value.textContent = counts[key] || 0;
+          value.textContent = (counts[key] || 0) - (key === 'unknown' ? failedRows : 0);
           const meter = tile.querySelector('progress');
           if (meter) {
             const detail = document.createElement('small');
             detail.textContent = ' of ' + checked + ' checked';
             value.append(detail);
+            meter.hidden = checked === 0;
             meter.max = Math.max(1, checked);
             meter.value = counts[key] || 0;
           }
@@ -115,7 +118,8 @@
           button.querySelector('small').textContent = counts[button.dataset.bdStateFilter] || 0;
         }
         const done = Array.from(groups.values()).filter(rows => rows.every(row => row.dataset.bdState !== 'pending')).length;
-        progress.textContent = 'Checked ' + done + ' of ' + groups.size + (groups.size === 1 ? ' client' : ' clients');
+        progress.textContent = 'Read ' + (done - unread.size) + ' of ' + groups.size + (groups.size === 1 ? ' client.' : ' clients.')
+          + (unread.size ? ' ' + unread.size + ' could not be read.' : '');
         if (!counts.pending) {
           // Keep alphabetical order within each group. Only explicit warnings sort first.
           const body = computerRows[0].parentNode;
@@ -150,17 +154,19 @@
           const link = document.createElement('a');
           link.href = item.next.href;
           link.textContent = item.next.text;
-          link.className = 'btn-ghost btn-sm';
+          if (item.next.text === 'Install protection') link.className = 'btn-ghost btn-sm';
           row.querySelector('[data-bd-next]').replaceChildren(link);
         }
       }
       function offerRetry(client, rows) {
+        unread.add(client);
         const retry = document.createElement('button');
         retry.type = 'button';
         retry.className = 'btn-ghost btn-sm';
         retry.textContent = rows[0].cells[1].textContent + ' · Try again';
         retry.addEventListener('click', () => {
           retry.remove();
+          unread.delete(client);
           for (const row of rows) display(row, { key: 'pending', label: checking, why: reading, notes: [] });
           recount();
           queue.push(client);

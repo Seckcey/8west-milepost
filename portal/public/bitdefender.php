@@ -191,15 +191,9 @@ $autoOfferCompanySetup = $autoVisible && is_array($autoRequests) && is_array($cu
 $connected = $config !== null && $slug !== null && mp_security_gateway_tenant_allowed($slug, $config);
 $summaryResult = $connected ? mp_security_gateway_read_summary($slug, $rawConfig) : ['ok' => false];
 $summary = $summaryResult['ok'] ? $summaryResult['data'] : null;
-$endpointResult = $summary !== null ? mp_security_gateway_read_endpoints($slug, $rawConfig) : ['ok' => false];
-$endpoints = $endpointResult['ok'] ? $endpointResult['data'] : null;
-$accountEndpoints = mp_bd_workspace_report_fresh($summary) ? $endpoints : null;
 $customerInventory = $client !== null && $customerVisible;
-$clientRead = null;
-if ($customerInventory) {
-    $clientRead = $endpointResult = bd_customer_read($slug, (string)$client['suite_customer_id'], 'endpoints', $rawConfig);
-    $endpoints = $endpointResult['ok'] ? $endpointResult['data'] : null;
-}
+$clientRead = $customerInventory ? bd_customer_read($slug, (string)$client['suite_customer_id'], 'endpoints', $rawConfig) : null;
+$endpoints = $clientRead['data'] ?? null;
 $ledgerAvailable = true;
 $links = [];
 try {
@@ -210,13 +204,15 @@ try {
     $ledgerAvailable = false;
 }
 $protection = [];
+$reportState = null;
 if ($query['tab'] === 'computers' && $client !== null) {
     // Reuse the existing company inventory. No account row can fill in for a failed company read.
-    $report = mp_bd_protection_from_read($client, $clientRead ?? []);
-    if (($summary['last_source_mode'] ?? '') === 'mock') $report['state'] = 'mock';
+    $report = mp_bd_protection_from_read($client, $clientRead ?? ['error' => 'customer_connection_unavailable']);
+    [$report, $accountEndpoints] = mp_bd_protection_sources($report, (string)$slug, $rawConfig, summaryResult: $summaryResult);
     $local = mp_bd_protection_local(db(), $clientId);
     $protection = mp_bd_protection_client($local, $report, $accountEndpoints, $tenantId)['computers'];
-    $endpoints = $report['state'] === 'ok' ? $report['endpoints'] : null;
+    $reportState = $report['state'];
+    $endpoints = $reportState === 'ok' ? $report['endpoints'] : null;
 }
 if ($endpoints !== null) {
     $refs = array_column($endpoints, null, 'endpoint_ref');
@@ -281,7 +277,7 @@ $model = compact('user', 'clientLead', 'query', 'clientId', 'client', 'clients',
     'ledgerAvailable', 'agentLimitReached', 'customerVisible', 'customerCanMap', 'customerCatalogue',
     'customerError', 'customerNotice', 'customerInventory', 'installationAgent', 'installationContext', 'installationReview', 'installationFlash',
     'installationReplacement', 'canProvision','provisionNotice','provisionOperations','autoRequests','autoOfferCompanySetup',
-    'autoVisible', 'edrChoice', 'clientSubscription', 'waitingRequests', 'protection');
+    'autoVisible', 'edrChoice', 'clientSubscription', 'waitingRequests', 'protection', 'reportState');
 // While an install review is open, its one-time review_token is in the page's forms
 // (lib/bitdefender_customer_install_view.php prints them exactly when it is set), so the page draws the
 // secret-page shell: a self-only policy (no Westy script beside the token), no search, nothing cached.

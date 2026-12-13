@@ -185,7 +185,7 @@ function mp_gallery_bitdefender_company(string $tenant, string $resource, callab
             if (($_COOKIE['mp_gallery_bd_fail'] ?? '') === (string)$id) return $reply([], 503);
             $items = [];
             foreach (mp_gallery_bitdefender_endpoints($tenant, $iso, $id) as $row) {
-                if (in_array($row['milepost_agent_id'], [1002, 1004, 1005], true)) continue;
+                if (in_array($row['milepost_agent_id'], [1002, 1003, 1004, 1005, 1007], true)) continue;
                 $offline = $row['protection_state'] === 'stale';
                 if ($offline) $row['protection_state'] = 'attention_required';
                 $items[] = $row + ['detail_state' => 'complete', 'online_state' => 'unknown',

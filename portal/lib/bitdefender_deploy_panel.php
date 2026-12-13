@@ -26,7 +26,7 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent): st
     try {
 ?>
   <section class="card" id="bitdefender-deploy">
-    <div data-bd-protection<?= !empty($context['protection_unavailable']) ? ' data-bd-unavailable' : '' ?>>
+    <div data-bd-protection>
       <h3>Bitdefender protection</h3>
       <span class="<?= e(trim('tag ' . MP_BD_STATE_TAGS[$status['key']])) ?>"><?= e($status['label']) ?></span>
       <p data-bd-why><?= e($status['why']) ?></p>
@@ -85,7 +85,8 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent): st
           <p class="muted small">Bitdefender shows more than one computer that could be this one.
             An admin or technician needs to pick the right one.</p>
         <?php else: ?>
-          <p class="muted small">Scheduled checks move the deployment forward only on Bitdefender's own evidence.</p>
+          <p class="muted small">Milepost checks Bitdefender each time this page loads and moves the
+            deployment forward only on Bitdefender's own evidence.</p>
         <?php endif; ?>
       <?php endif; ?>
     <?php endif; ?>
@@ -173,7 +174,7 @@ function bd_deploy_render_panel_placeholder(array $agent, ?array $localFacts = n
     $id = (int)$agent['id'];
     $lines = [];
     if (isset($localFacts['evidence'][$id])) {
-        $facts = mp_bd_protection_facts($localFacts['evidence'][$id], time());
+        $facts = mp_bd_protection_facts(['platform' => mp_agent_platform($agent)] + $localFacts['evidence'][$id], time());
         if ($facts['managed']) $lines[] = 'Its software list (' . $facts['date'] . ') shows ' . $facts['managed'] . ' installed.';
         array_push($lines, ...$facts['notes']);
     }

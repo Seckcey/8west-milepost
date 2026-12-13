@@ -132,7 +132,7 @@ panel_check(str_contains($oldAgent, 'agent.php?id=17&amp;tab=details#agent-updat
 $html = $render(['customer' => ['client_id' => 23]]);
 panel_check(!str_contains($html, '>No antivirus seen</strong>') && str_contains($html, 'Sophos Endpoint Agent'),
     'other antivirus is reported separately from a missing managed installation');
-$bare = mp_bd_protection_status(['report' => $report, 'software_at' => $report['checked_at']], strtotime($report['checked_at']));
+$bare = mp_bd_protection_status(['report' => $report, 'platform' => 'windows', 'software' => ['Sample editor'], 'software_at' => $report['checked_at']], strtotime($report['checked_at']));
 panel_check(str_contains($render(['protection' => $bare]), '>No antivirus seen</strong>'),
     'a current list without antivirus gets the same explicit warning as the directory');
 panel_check(str_contains($html, 'href="bitdefender.php?tab=computers&amp;client_id=23&amp;agent_id=17#client-installation"')
@@ -173,6 +173,13 @@ panel_check(substr_count($html, '<form') === 1 && str_contains($html, $formTarge
     && str_contains($html, 'desk.example.test'), 'authorized matching presents both candidates and posts to this computer');
 panel_check(str_contains($html, 'Deployment history') && str_contains($html, 'installing &rarr; awaiting_enrollment')
     && str_contains($html, '&lt;b&gt;reported&lt;/b&gt;') && !str_contains($html, '<b>reported</b>'), 'history is visible and its text is escaped');
+$unknown = mp_bd_protection_status(['report' => ['state' => 'unavailable']]);
+$unread = $render(['protection' => $unknown] + $match);
+panel_check(str_contains($unread, 'Cannot tell') && str_contains($unread, 'Deployment history')
+    && str_contains($unread, 'bitdefender_confirm_match') && str_contains($unread, 'Back desk')
+    && str_contains($render(['protection' => $unknown]), 'bitdefender_deploy'), 'a report failure keeps the normal receipt, choices and eligible forms');
+panel_check(bd_deploy_reason_text('already_protected') === 'Bitdefender is already installed, so Milepost will not install it again.',
+    'an installed product may still require attention');
 $match['may_confirm_match'] = false;
 $html = $render($match);
 panel_check(str_contains($html, 'An admin or technician needs to pick') && $noControls($html), 'matching requires the existing role permission');
