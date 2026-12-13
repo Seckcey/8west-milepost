@@ -252,7 +252,7 @@ s1_fixture_sponsor($p);
 if (defined('WESTY_PRESTATE_TEST_BOOTSTRAP')) return;
 check(repair_execution_required($p),'installed schema enforces shared ownership');
 try {
-    repair_execution_refuse_unsent($p,1,1,'test');
+    repair_execution_refuse_unsent($p,1,1);
     check(false,'receipt proof requires a transaction');
 } catch (LogicException) { check(true,'receipt proof requires a transaction'); }
 try {
@@ -264,7 +264,7 @@ try {
 $gap=mp_job_insert($p,1,null,'powershell','synthetic gap');
 $p->exec("UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id=$gap");
 $p->exec("UPDATE repair_executions SET owner_kind='automation',subject_id=1,expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE job_id=$gap");
-$mark=static fn(bool $sweep=false):bool=>repair_execution_refuse_unsent($p,1,$gap,'test',$sweep);
+$mark=static fn(bool $sweep=false):bool=>repair_execution_refuse_unsent($p,1,$gap,$sweep);
 $p->beginTransaction();
 try {
     $p->query('SELECT id FROM tenants WHERE id=1 FOR UPDATE');
@@ -277,6 +277,10 @@ try {
         'customer'=>"UPDATE repair_executions SET subject_id=NULL WHERE job_id=$gap",
         'missing run'=>"UPDATE repair_executions SET session_id=1 WHERE job_id=$gap",
         'operator'=>"UPDATE repair_executions SET owner_kind='operator' WHERE job_id=$gap",
+        'westy'=>"UPDATE repair_executions SET owner_kind='westy',session_id=1 WHERE job_id=$gap",
+        'rollback'=>"UPDATE repair_executions SET owner_kind='rollback' WHERE job_id=$gap",
+        'native'=>"UPDATE repair_executions SET owner_token='native:1' WHERE job_id=$gap",
+        'print'=>"UPDATE repair_executions SET owner_token='print:1' WHERE job_id=$gap",
         'wait token'=>"UPDATE repair_executions SET owner_token='wait:1' WHERE job_id=$gap",
         'unknown token'=>"UPDATE repair_executions SET owner_token=REPEAT('z',64) WHERE job_id=$gap",
         'picked'=>"UPDATE jobs SET picked_at=UTC_TIMESTAMP() WHERE id=$gap",
@@ -292,6 +296,12 @@ try {
         $before=$p->query("SELECT * FROM repair_executions WHERE job_id=$gap")->fetch();
         check(!$mark()&&!$mark(true)&&$before===$p->query("SELECT * FROM repair_executions WHERE job_id=$gap")->fetch(),
             'source and sweep leave uncertain evidence alone: '.$case);
+        if (in_array($case,['westy','rollback','native','print'],true)) {
+            try {
+                repair_execution_assert_idle($p,1);
+                check(false,'source exclusion must still block: '.$case);
+            } catch (RepairExecutionRefused $e) { check($e->state==='unknown_receipt','source exclusion stays unknown: '.$case); }
+        }
         $p->exec('ROLLBACK TO SAVEPOINT before_doubt');
     }
     $p->exec("UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()+INTERVAL 1 HOUR WHERE job_id=$gap");
@@ -320,7 +330,7 @@ try {
     check((int)repair_execution_unsent_candidates($p,1)[0]['job_id']===$gap,'discovery sees the gap');
     mp_active_tenant_write($other,1,static function()use($other,$gap):void{
         $other->query('SELECT id FROM agents WHERE tenant_id=1 AND id=1 FOR UPDATE');
-        check(repair_execution_refuse_unsent($other,1,$gap,'expired',true),'another transaction commits first');
+        check(repair_execution_refuse_unsent($other,1,$gap,true),'another transaction commits first');
     });
     check(repair_execution_unsent_tick($p)===['refused'=>0,'computers'=>0,'errors'=>0],
         'locking recheck skips the already committed refusal');

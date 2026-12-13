@@ -119,12 +119,15 @@ try {
     $p->query('SELECT id FROM agents WHERE tenant_id=1 AND id=3 FOR UPDATE');
     $beforeProof=westy_repair_predecessor_proof($p,$w,$oldItem);
     $beforeSweep=$repairHistory();
-    check(repair_execution_unsent_tick($p)['refused']===0 && $repairHistory()===$beforeSweep,
-        'a finished session is still outside the background sweep');
-    check(repair_execution_refuse_unsent($p,3,$oldJob,'claim_refused'),'a matching source refusal can be recorded');
+    check(repair_execution_unsent_tick($p)===['refused'=>1,'computers'=>1,'errors'=>0],
+        'a finished repair with consumed approval qualifies for the sweep');
     $afterProof=westy_repair_predecessor_proof($p,$w,$oldItem);
     check($beforeProof['execution']['refused_at']===null && $afterProof['execution']['refused_at']!==null,
         'the proof returns the new receipt timestamp');
+    foreach ($beforeSweep['repair_executions'] as $index=>$priorReceipt) {
+        if ((int)$priorReceipt['job_id']===$oldJob) $beforeSweep['repair_executions'][$index]['refused_at']=$afterProof['execution']['refused_at'];
+    }
+    check($repairHistory()===$beforeSweep,'the sweep preserves all other predecessor history');
     unset($beforeProof['execution']['refused_at'],$afterProof['execution']['refused_at']);
     check($beforeProof===$afterProof,'the unsent repair predecessor proof otherwise stays identical');
 } finally { $p->rollBack(); }

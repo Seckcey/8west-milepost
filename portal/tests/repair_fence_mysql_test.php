@@ -494,11 +494,12 @@ if ($group === 'poll' || $group === 'legacy_poll') {
         $seedQueued(71004,'schedule','Synthetic native command');
         $p->exec("UPDATE repair_executions SET owner_token='native:1' WHERE job_id=71004");
         $seedQueued(71005,'automation','Synthetic session without a matching run',700);
+        $seedQueued(71007,'westy','Synthetic session probe',701);
         $p->exec("UPDATE agents SET capabilities_json=JSON_ARRAY() WHERE tenant_id=1 AND id=1");
         check(fence_agent_poll($root,$token)===null,'no capability poll leaves native and unproven ownership alone');
-        foreach ([71004,71005] as $id) {
+        foreach ([71004,71005,71007] as $id) {
             check($job($id)['status']==='expired' && $receipt($id)['refused_at']===null
-                && repair_execution_unsettled($receipt($id)+$job($id),$p),'native or unproven session ownership stays blocking');
+                && repair_execution_unsettled($receipt($id)+$job($id),$p),'native, unproven session or Westy ownership stays blocking');
         }
         $p->exec("UPDATE agents SET capabilities_json=JSON_ARRAY('winget_scan') WHERE tenant_id=1 AND id=1");
         $seedQueued(71006,'schedule','Synthetic partial capability');

@@ -74,8 +74,14 @@ if(defined('WESTY_POLICY_TEST_BOOTSTRAP'))return;
 // Inject at the same device read the active driver performs, after it has acquired the session lock.
 $faultPdo=new class($dsn.';dbname='.$schema,$config['db']['user'],$config['db']['pass'],$options) extends PDO {
     public ?Throwable $fault=null;
+    public ?int $closeBeforePrompt=null;
     public int $hits=0;
     public function prepare(string $query,array $options=[]):PDOStatement|false {
+        if ($this->closeBeforePrompt!==null && str_contains($query,'UPDATE westy_diag_sessions SET status = ?')) {
+            $sid=$this->closeBeforePrompt;
+            $this->closeBeforePrompt=null;
+            check(westy_diag_session_close($this,1,$sid,'error',null),'session closes just before the prompt update');
+        }
         if($this->fault!==null && str_contains($query,'SELECT id,client_id FROM agents WHERE id=? AND tenant_id=? FOR UPDATE')){
             ++$this->hits;throw $this->fault;
         }
@@ -572,7 +578,11 @@ try {
     $p->exec("UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE,
         ai_staff_id=(SELECT id FROM ai_staff_members WHERE tenant_id=1 AND role_key='l1_tech' LIMIT 1) WHERE job_id=$recipeJob");
     $historyIds=static fn():array=>[$p->query('SELECT id FROM jobs ORDER BY id')->fetchAll(PDO::FETCH_COLUMN),
+        $p->query('SELECT id FROM westy_queue_approvals ORDER BY id')->fetchAll(PDO::FETCH_COLUMN),
         $p->query('SELECT id FROM westy_diag_sessions ORDER BY id')->fetchAll(PDO::FETCH_COLUMN)];
+    $refusalLedger=static fn():array=>$p->query("SELECT phase,outcome FROM ai_actions WHERE tenant_id=1 AND job_id=$recipeJob
+        AND phase IN ('refused','settled')")->fetchAll(PDO::FETCH_ASSOC);
+    $oneRefusal=[['phase'=>'refused','outcome'=>'never_delivered']];
     $idsBefore=$historyIds();
     check(queue_item($q)['status']==='active' && repair_execution_unsent_tick($p)['refused']===0 && westy_queue_unsettled($p,$i),
         'an active session stays fenced after its automation lease expires');
@@ -581,28 +591,37 @@ try {
     check($historyIds()===$idsBefore,'the active queue cannot send a successor');
     $p->exec('ROLLBACK TO SAVEPOINT active_case');
     $remote=$remoteBeforeRefusal;
-    westy_diag_session_close($p,1,(int)$i['session_id'],'error',null);
+    check(westy_diag_session_close($p,1,(int)$i['session_id'],'error',null),'the recipe case closes before the item finishes');
     foreach (['active','draining'] as $status) {
         $p->prepare('UPDATE westy_alert_queue_items SET status=? WHERE tenant_id=1 AND id=?')->execute([$status,$i['id']]);
-        check(repair_execution_unsent_tick($p)['refused']===0
+        check(repair_execution_unsent_candidates($p,100)===[] && !repair_execution_refuse_unsent($p,1,$recipeJob,true)
+            && repair_execution_unsent_tick($p)['refused']===0
             && $p->query("SELECT refused_at FROM repair_executions WHERE job_id=$recipeJob")->fetchColumn()===null,
             'closed case with a live queue item stays outside the sweep: '.$status);
     }
-    $p->exec('ROLLBACK TO SAVEPOINT active_case');
-    $p->exec('SAVEPOINT wrong_automation');
-    $p->exec("UPDATE repair_executions SET subject_id=9999 WHERE job_id=$recipeJob");
-    check(!repair_execution_refuse_unsent($p,1,$recipeJob,'claim_refused'),'a different automation cannot prove ownership');
-    $p->exec('ROLLBACK TO SAVEPOINT wrong_automation');
-    check(repair_execution_refuse_unsent($p,1,$recipeJob,'claim_refused')
-        && !repair_execution_refuse_unsent($p,1,$recipeJob,'claim_refused'),'the source refusal marks a matching case once');
-    westy_diag_session_close($p,1,(int)$i['session_id'],'error',null);
+    westy_queue_finish_item($p,queue_item($q),'needs_human','needs_human');
+    check(queue_item($q)['status']==='needs_human' && repair_execution_unsent_tick($p)===['refused'=>1,'computers'=>1,'errors'=>0]
+        && $refusalLedger()===$oneRefusal,'the same closed case qualifies when its item finishes and records only a refusal');
+    check(repair_execution_unsent_tick($p)['refused']===0 && $refusalLedger()===$oneRefusal,'repeating the sweep writes no ledger event');
     westy_queue_tick($p);
     westy_workflow_reconcile($p,westy_diag_session_get($p,1,(int)$i['session_id']));
-    repair_execution_unsent_tick($p);
-    check($historyIds()===$idsBefore,'a queue tick and reconciliation after refusal create no job or successor session');
-    $ledger=$p->query("SELECT phase,outcome FROM ai_actions WHERE tenant_id=1 AND job_id=$recipeJob
-        AND phase IN ('refused','settled')")->fetchAll(PDO::FETCH_ASSOC);
-    check($ledger===[['phase'=>'refused','outcome'=>'never_delivered']],'one refusal and no settlement are recorded');
+    check($historyIds()===$idsBefore,'the closed-case sweep creates no job, approval or successor through reconciliation');
+    $p->exec('ROLLBACK TO SAVEPOINT active_case');
+    $remote=$remoteBeforeRefusal;
+    $p->exec('SAVEPOINT wrong_automation');
+    $p->exec("UPDATE repair_executions SET subject_id=9999 WHERE job_id=$recipeJob");
+    check(!repair_execution_refuse_unsent($p,1,$recipeJob),'a different automation cannot prove ownership');
+    $p->exec('ROLLBACK TO SAVEPOINT wrong_automation');
+    check(repair_execution_refuse_unsent($p,1,$recipeJob)
+        && !repair_execution_refuse_unsent($p,1,$recipeJob),'the source refusal marks a matching case once');
+    check(queue_item($q)['status']==='active' && westy_diag_session_get($p,1,(int)$i['session_id'])['closed_at']===null
+        && !westy_queue_unsettled($p,$i),'the live recipe is no longer held after source refusal');
+    westy_queue_tick($p);
+    westy_workflow_reconcile($p,westy_diag_session_get($p,1,(int)$i['session_id']));
+    if (queue_item($q)['status']==='active') westy_queue_tick($p);
+    check($historyIds()===$idsBefore && queue_item($q)['status']==='needs_human',
+        'the live case hands off without a job, approval or successor session');
+    check($refusalLedger()===$oneRefusal,'one source refusal and no settlement are recorded');
 } finally { $p->rollBack(); $remote=$remoteBeforeRefusal; }
 $p->beginTransaction();
 $recipeAutomation=mp_lock_row($p,'automations',(int)$a['subject_id']);$recipeScript=mp_lock_row($p,'scripts',(int)$recipeAutomation['script_id']);
@@ -668,6 +687,18 @@ foreach (['Spooler'=>['verified','sustained_monitoring','resolve',true],
     check([$result['state'],$result['reason'],$result['action'],$result['history_verified']]===$expected && $result['job_count']===1,
         'resolved alert after one successful job and a full window: '.$case.' '.$expected[0]);
 }
+
+// Model a close winning after the post-provider active check, immediately before saving an approval.
+queue_reset(); $q=queue_start_one(); $i=queue_item($q);
+$faultPdo->fault=null;
+$faultPdo->closeBeforePrompt=(int)$i['session_id'];
+$GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['hypothesis'=>'Synthetic','explanation'=>'Synthetic',
+    'probe_script'=>'Write-Output "synthetic outside reviewed catalog"','done'=>false,'report'=>null]];
+diag_advance($faultPdo,1,1,westy_diag_session_get($p,1,(int)$i['session_id']),diag_load_agent($p,1,3),null);
+check($faultPdo->closeBeforePrompt===null && westy_diag_session_get($p,1,(int)$i['session_id'])['closed_at']!==null
+    && (int)$p->query('SELECT COUNT(*) FROM westy_diag_probes')->fetchColumn()===0
+    && (int)$p->query('SELECT COUNT(*) FROM westy_queue_approvals')->fetchColumn()===0
+    && (int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0,'the driver cannot propose on a closed session');
 
 foreach (['pause','stop'] as $control) {
     queue_reset(); $q=queue_start_one(); $i=queue_item($q);
