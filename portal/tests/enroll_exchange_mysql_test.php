@@ -52,14 +52,15 @@ $parse = static function (array $headers, string $wire) use ($scan): array {
     $scan(implode("\r\n", $headers)."\r\n\r\n".$wire);
     return [(int)$m[1], $wire, $retry];
 };
-$post = static function (bool $exchange, string $credential, array $fields = [], ?string $bearer = null, string $method = 'POST')
+$post = static function (bool $exchange, string $credential, array $fields = [], ?string $bearer = null, string $method = 'POST',
+    ?string $rawBody = null)
     use ($body, $address, $parse): array {
     $headers = ['Content-Type: application/json'];
     if ($bearer !== null) $headers[] = 'Authorization: Bearer '.$bearer;
     $presented = $exchange ? ['enroll_token'=>$credential] : ['enrollment_key'=>$credential];
     $payload = $presented + $fields + $body;
     $ctx = stream_context_create(['http'=>['method'=>$method,'header'=>$headers, 'follow_location'=>0,
-        'ignore_errors'=>true, 'timeout'=>10, 'content'=>json_encode($payload, JSON_THROW_ON_ERROR)]]);
+        'ignore_errors'=>true, 'timeout'=>10, 'content'=>$rawBody ?? json_encode($payload, JSON_THROW_ON_ERROR)]]);
     $wire = file_get_contents('http://'.$address.($exchange ? '/api/enroll_exchange.php' : '/api/enroll.php'), false, $ctx);
     if ($wire === false) throw new RuntimeException('Missing fixture response');
     return $parse($http_response_header, $wire);

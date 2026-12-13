@@ -16,6 +16,7 @@ new endpoint file that is not added here — or that matches no known auth class
 |---|---|---|
 | `session-page` | Browser session (`require_login()`) | HTML pages for tenant staff (admin + tech). Any state-changing POST must `csrf_check()`. In live `pool` mode, every read/write remains bound to the signed-in user's resolved tenant; a tenant's staff may view only that tenant's non-archived agents. |
 | `session-page-admin` | `require_admin()` | Admin-only surfaces (user/key/policy management, approvals). CSRF on POST. |
+| `file-transfer-admin` | `current_user()` and an explicit administrator check | Only the GET-only Files page. Return an empty 404 for every refusal, including a missing session or a computer outside the tenant's pilot. |
 | `script-run-admin` | Closed `script_run_web_user()` boundary | HTTPS, staff login, current active same-tenant administrator, private/no-store. Preparation and control POSTs require CSRF. No technician access in PR 2b. |
 | `session-json-read` | Session (`current_user()` else `json_err('Unauthorized', 401)`) | GET JSON endpoints for the UI. 404 (never 403) for missing/archived ids. No CSRF (no state change). |
 | `session-json-action` | Session + `csrf_check()` | POST JSON endpoints that change state. Same 401/404 discipline. |
@@ -99,6 +100,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | Endpoint | Class | Purpose |
 |---|---|---|
 | `audit_export.php` | session-page-admin | Audit-trail CSV export (read-only; same filters as the page; capped, honest-empty). |
+| `file_transfer.php` | file-transfer-admin | Administrator Files page for an active Windows computer in the tenant's pilot. |
 | `branding.php` | session-page-admin | Current own-tenant administrator upload/reset with CSRF and current enrolled provider rechecked under lock; raster validation, revision and metadata-only audit commit atomically. |
 | `mobile_devices.php` | session-page | Read-only Phones & tablets view for authenticated admin/tech users. GET only; a client outside the tenant returns 404. Lists the tenant's customers with exactly one protected Intune binding and reads one chosen customer's Intune device list live through the read-only Graph connector, with counts by type and compliance. Nothing is stored and there are no device actions. |
 | `android_devices.php` | session-page-admin | The Google Android view inside Phones & tablets. Customer-owned Android inventory, setup, policy/enrollment forms, operations and security alerts. Page reads do not contact Google or dispatch work; the dedicated CSRF-protected actions below require explicit admin submissions. |
@@ -165,6 +167,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | Endpoint | Class | Purpose |
 |---|---|---|
 | `alerts_action.php` | session-json-action | Alert acknowledge/close. |
+| `file_transfer_api.php` | session-json-action | Pilot administrators read two days of computer history by GET. CSRF-checked POST starts a transfer or lets its requester upload chunks, finish, cancel or download a streamed attachment. |
 | `api/help_vote.php` | session-json-action | Technicians and administrators can set or clear their own vote on an article they can read. Accepts a form-encoded POST of up to 256 bytes with `csrf`, `article` and `helpful` (1, 0 or empty). Votes expire 400 days after the last vote. |
 | `assistant_action.php` | session-json-action | AI assistant actions (gated by `ai.enabled`). |
 | `api/assistant_chat.php` | session-json-action | Westy chat bubble — advise-only Q&A + optional validated policy-draft card (internal roles; Assistant approval-gated; bounded audit, lengths only). On a client page an optional `client_id` binds the read-only `get_network_topology` tool: resolved through the tenant-scoped client lookup (404 otherwise), run only for an administrator (like the network page), only for network questions and only once an administrator turns on Network map (off by default, because it sends customer network data to the AI provider); for a technician client_id is ignored entirely (no lookup, identical answers); device text reaches the model only as an ASCII-escaped data block (at most 48 KB) in the user turn, a network turn never returns a draft card, and the reply carries a Milepost-built diagram. |
