@@ -11,6 +11,24 @@ $missingReport = rth_beat($linuxToken, ['agent_version'=>'0.3.0']);
 au_check(!isset($missingReport['realtime_url']), 'Linux needs a current transport advertisement to receive the WebSocket address');
 $r = rth_beat($linuxToken, ['terminal_key_id'=>$linuxKid] + $linuxBeat);
 au_check(($r['realtime_url'] ?? null) === $config['realtime']['agent_ws_url'], 'the authenticated Linux heartbeat advertises the terminal transport');
+// Render the real computer page before replacing the picker chrome and realtime peer.
+require_once $root.'/lib/render.php';
+require_once $root.'/lib/native_workspace.php';
+$savedConfig = $GLOBALS['CONFIG'];
+$GLOBALS['CONFIG'] = $config;
+$computer = au_agent($linuxId) + ['local_ip'=>'', 'client_name'=>'Fixture'];
+au_check(agent_is_online($computer), 'the ready Linux computer is online');
+foreach ([['linux_enabled'=>false], []] as $settings) {
+    $GLOBALS['CONFIG']['terminal'] = $settings + $config['terminal'];
+    ob_start();
+    mp_native_workspace(['agent'=>$computer, 'user'=>['id'=>7, 'role'=>'admin'], 'csrf'=>'fixture', 'tab'=>'overview',
+        'snapshot'=>null, 'inventory'=>[], 'history'=>[], 'flash'=>null, 'unavailable'=>false, 'openAlerts'=>[],
+        'healthPreview'=>[], 'previewKey'=>'', 'advice'=>null]);
+    $page = ob_get_clean();
+    au_check(str_contains($page, 'href="terminal.php#computer-'.$linuxId.'">Open terminal</a>') === ($settings === []),
+        'the administrator link disappears when disabled and returns when the switch is absent');
+}
+$GLOBALS['CONFIG'] = $savedConfig;
 foreach (['terminal', 'terminal_open', 'agent'] as $page) copy(__DIR__.'/../public/'.$page.'.php', $root.'/public/'.$page.'.php');
 file_put_contents($root.'/lib/render.php', <<<'PHP'
 <?php
@@ -179,8 +197,14 @@ $liveMissing = "Terminal: the portal's live connection service is not set up.";
 au_check($why() === $liveMissing, 'after re-enrollment the missing live service is visible');
 $refused->execute([1, $linuxId, gmdate('Y-m-d H:i:s', time() - 60)]);
 au_check(str_contains($why(), mp_rotation_refusal_text('expired_key')), 'a higher refusal id wins even with an earlier timestamp');
+$changed = $p->prepare("INSERT INTO audit_log (tenant_id,agent_id,action,detail,created_at)
+    VALUES (1,?,'token_rotation_refused','reason=state_changed',UTC_TIMESTAMP())");
+$changed->execute([$linuxId]);
+au_check(str_contains($why(), mp_rotation_refusal_text('expired_key')), 'a transient state change preserves the last real refusal');
 $success->execute([1, $linuxId, 'enroll']);
 au_check($why() === $liveMissing, 'a newer enroll also clears the refusal');
+$changed->execute([$linuxId]);
+au_check($why() === $liveMissing, 'a transient state change after enrollment does not call for reinstalling');
 $p->prepare('UPDATE agents SET last_seen_at=NULL WHERE id=?')->execute([$linuxId]);
 $unseen = $computer(7);
 au_check(str_contains($unseen, 'This computer has not reported yet.') && !str_contains($unseen, 'Terminal:'),

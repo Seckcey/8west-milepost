@@ -316,7 +316,8 @@ function mp_term_heartbeat_key(array $caps, $reportedId, string $termKeyHex, str
 function mp_term_linux_enabled(): bool
 {
     $terminal = cfg('terminal', []);
-    return !is_array($terminal) || !in_array($terminal['linux_enabled'] ?? true, [false, 0, '0', 'false'], true);
+    return is_array($terminal) && (!array_key_exists('linux_enabled', $terminal)
+        || in_array($terminal['linux_enabled'], [true, 1, '1', 'true'], true));
 }
 
 /** Only a confirmed Linux terminal advertisement can offer the root shell. */
@@ -380,11 +381,12 @@ function mp_term_linux_update_active(PDO $pdo, int $tenantId, array $agent): boo
     return in_array($st->fetchColumn(), ['queued', 'running'], true);
 }
 
-/** A later enrollment clears the refusal, even within the same second. */
+/** A rotation race is transient. The latest other outcome wins, even within the same second. */
 function mp_term_linux_last_refusal(PDO $pdo, int $tenantId, int $agentId): ?array
 {
     $st = $pdo->prepare("SELECT action, detail, created_at FROM audit_log
-        WHERE tenant_id=? AND agent_id=? AND action IN (?, 'enroll', 'enroll_reattach')
+        WHERE tenant_id=? AND agent_id=?
+          AND (action IN ('enroll', 'enroll_reattach') OR (action=? AND COALESCE(detail, '') <> 'reason=state_changed'))
         ORDER BY id DESC LIMIT 1");
     $st->execute([$tenantId, $agentId, MP_ROTATION_REFUSED_ACTION]);
     $row = $st->fetch(PDO::FETCH_ASSOC);

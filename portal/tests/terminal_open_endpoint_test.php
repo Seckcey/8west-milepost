@@ -260,15 +260,15 @@ $checkRefusal = static function (array $r, string $text, string $case): void {
     term_check(count($r['queries']) === 1 && str_contains($r['queries'][0]['sql'], 'FROM agents')
         && $r['queries'][0]['params'] === [5, 42, 5], "$case: only the scoped computer lookup");
 };
-foreach ([false, 0, '0', 'false'] as $off) {
+foreach ([false, 0, '0', 'false', null, '', 'off', 'no', 'FALSE', 'TRUE', 2, []] as $off) {
     $cfg['terminal']['linux_enabled'] = $off;
     $r = $run(['cfg' => $cfg, 'post' => $open] + $linux);
     $checkRefusal($r, "Terminal: switched off for Linux computers in this portal's settings.", 'the Linux switch takes priority');
 }
-foreach ([true, null, '', 'off', 'FALSE'] as $on) {
+foreach ([true, 1, '1', 'true'] as $on) {
     $cfg['terminal']['linux_enabled'] = $on;
     $r = $run(['cfg' => $cfg, 'post' => $open] + $linux);
-    term_check(($r['sign_attempts'] ?? 0) === 1, 'other values keep Linux signing enabled');
+    term_check(($r['sign_attempts'] ?? 0) === 1, 'explicit on values keep Linux signing enabled');
 }
 $cfg['terminal']['linux_enabled'] = false;
 $r = $run(['cfg' => $cfg, 'post' => $open, 'ack' => 'good'] + $v2);
