@@ -1181,10 +1181,12 @@ $render_bitdefender = function () use ($csrf, $agent): void {
     try {
         // The agent already passed the signed-in tenant's lookup. Keep this gate local to that tenant.
         $gateOpen = tenant_scope((int)$agent['tenant_id'], static fn(): bool => bd_deploy_panel_gate_open(db()));
+        $localFacts = $gateOpen ? tenant_scope((int)$agent['tenant_id'],
+            static fn(): array => mp_bd_protection_local(db(), (int)$agent['client_id'], (int)$agent['id'], receiptOnly: true)) : null;
     } catch (Throwable $e) {
         $gateOpen = false;
     }
-    echo $gateOpen ? bd_deploy_render_panel_placeholder($agent) : bd_deploy_render_panel(null, $csrf, $agent);
+    echo $gateOpen ? bd_deploy_render_panel_placeholder($agent, $localFacts) : bd_deploy_render_panel(null, $csrf, $agent);
 };
 
 $render_runcmd = function () use ($isAdmin, $csrf, $agent): void {

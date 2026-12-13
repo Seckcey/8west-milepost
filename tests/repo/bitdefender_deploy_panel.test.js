@@ -11,7 +11,8 @@ test('the computer page renders the local gate and leaves the provider read to t
   const page = read('portal/public/agent.php');
   assert.ok(!/\bbd_deploy_page_context\s*\(/.test(page), 'the initial page must not wait on Bitdefender');
   assert.match(page, /bd_deploy_panel_gate_open\(db\(\)\)/);
-  assert.match(page, /bd_deploy_render_panel_placeholder\(\$agent\)/);
+  assert.match(page, /mp_bd_protection_local\(db\(\), \(int\)\$agent\['client_id'\], \(int\)\$agent\['id'\], receiptOnly: true\)/);
+  assert.match(page, /bd_deploy_render_panel_placeholder\(\$agent, \$localFacts\)/);
   assert.match(page, /bd_deploy_render_panel\(null,\s*\$csrf,\s*\$agent\)/);
   assert.match(page, /assets\/js\/bitdefender-panel\.js\?v=[^\n]*MP_ASSET_VER/);
 });
@@ -58,7 +59,13 @@ test('the loader checks status and the exact marker before reading and replacing
   assert.match(js, /cache: 'no-store'/);
   assert.match(js, /Accept: 'text\/html'/);
   assert.match(js, /abort\(\), 60_?000\)/);
-  assert.match(js, /Bitdefender status could not be loaded\. The rest of this page is unaffected\./);
+  assert.match(js, /response\.status === 503[\s\S]*?throw[\s\S]*?replaceWith\(/);
+  assert.match(js, /Cannot tell/);
+  assert.match(js, /className = 'tag'/);
+  assert.match(js, /retry\.className = 'btn-ghost btn-sm cp-gap-8'/);
+  assert.doesNotMatch(js, /data-bd-unavailable/);
+  assert.match(js, /status\.textContent = .*bdFailure/);
+  assert.doesNotMatch(js, /innerHTML|outerHTML|insertAdjacentHTML/);
   assert.match(js, /Try again/);
   assert.match(js, /location\.hash === '#bitdefender-deploy'[\s\S]*?scrollIntoView\(/);
 });
@@ -70,4 +77,16 @@ test('newly inserted workspace forms keep the Run tab on submit and use the dele
   assert.match(js, /value = 'actions'/);
   const confirm = read('portal/public/assets/js/computer_confirm.js');
   assert.match(confirm, /document\.addEventListener\('submit'[\s\S]*?form\.hasAttribute\('data-cp-confirm'\)/);
+});
+
+test('only the deployment context retains page-view recovery and reconciliation', () => {
+  const store = read('portal/lib/bitdefender_deploy_store.php');
+  const context = store.match(/^function bd_deploy_page_context\b[\s\S]*?^\}/m)?.[0] || '';
+  assert.match(context, /bd_deploy_agent_ladder\([\s\S]*bd_deploy_recover_from_job\([\s\S]*bd_deploy_reconcile_states\([\s\S]*bd_deploy_reconcile\([\s\S]*bd_deploy_history\(/);
+  assert.match(context, /\$choices = \$reconciled\['choices'\]/);
+  assert.match(context, /bd_customer_current_endpoint\(/);
+  assert.match(context, /mp_bd_protection_client\(/);
+  assert.match(context, /mp_bd_protection_from_read\(\$owner, \$inventory/);
+  assert.doesNotMatch(store, /bd_deploy_refresh_for_request/);
+  assert.doesNotMatch(context, /bd_deploy_(?:record_match|transition|create)\s*\(|\baudit\(/);
 });
