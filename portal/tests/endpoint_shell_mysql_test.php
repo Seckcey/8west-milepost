@@ -59,12 +59,19 @@ $p->beginTransaction();
 try {
     $p->prepare('UPDATE endpoint_shell_actions SET started_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR,expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE action_id=?')
         ->execute([$command['action_id']]);
-    $seed=$p->prepare("INSERT INTO audit_log SELECT 1,501,1,'execution_closed_unknown',
-        CONCAT('shell=',action_id,' started=',expires_at,' sha=',script_sha256,' client=',?,' outcome=ended_unknown basis=reboot_proven_admin')
-        FROM endpoint_shell_actions WHERE action_id=?");
-    $seed->execute([11,$command['action_id']]);
+    // Build the expected bytes independently of MySQL's ASCII and UTF-8 collations.
+    $evidence=$p->prepare('SELECT action_id,expires_at,script_sha256 FROM endpoint_shell_actions
+        WHERE tenant_id=1 AND agent_id=1 AND action_id=?');
+    $evidence->execute([$command['action_id']]);
+    $row=$evidence->fetch(PDO::FETCH_ASSOC);
+    dx_check($row!==false,'unknown native action exists for this computer');
+    $detail=static fn(int $client):string=>'shell='.$row['action_id'].' started='.$row['expires_at']
+        .' sha='.$row['script_sha256'].' client='.$client.' outcome=ended_unknown basis=reboot_proven_admin';
+    $seed=$p->prepare("INSERT INTO audit_log(tenant_id,user_id,agent_id,action,detail)
+        VALUES(1,501,1,'execution_closed_unknown',?)");
+    $seed->execute([$detail(11)]);
     dx_check(dx_denied(fn()=>endpoint_shell_assert_idle($p,1)),'wrong client cannot clear unknown native work');
-    $seed->execute([10,$command['action_id']]);
+    $seed->execute([$detail(10)]);
     endpoint_shell_assert_idle($p,1);
     dx_check(endpoint_shell_closed_by_admin($p,1,$command['action_id']),'exact native evidence clears admission on older audit storage');
 } finally {
