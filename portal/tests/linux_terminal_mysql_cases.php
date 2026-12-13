@@ -30,18 +30,6 @@ foreach ([['linux_enabled'=>false], []] as $settings) {
 }
 $GLOBALS['CONFIG'] = $savedConfig;
 foreach (['terminal', 'terminal_open', 'agent'] as $page) copy(__DIR__.'/../public/'.$page.'.php', $root.'/public/'.$page.'.php');
-file_put_contents($root.'/lib/render.php', <<<'PHP'
-<?php
-require_once __DIR__.'/auth.php';
-require_once __DIR__.'/agent_presence.php';
-require_once __DIR__.'/capabilities.php';
-const MP_ASSET_VER = 'test';
-function layout_header(...$args): void {}
-function layout_footer(): void {}
-PHP);
-require_once __DIR__ . '/page_head_standin.php';
-file_put_contents($root.'/lib/render.php', "\n" . page_head_source() . render_functions_source(['time_ago', 'workspace_enabled']), FILE_APPEND);
-file_put_contents($root.'/lib/help_page.php', '<?php function mp_help_link(...$args): string { return ""; }');
 file_put_contents($root.'/lib/realtime.php', <<<'PHP'
 <?php
 function rt_enabled(): bool { return true; }
@@ -75,6 +63,33 @@ $setCaps = static function (int $id, array $caps) use ($p): void {
     $p->prepare('UPDATE agents SET capabilities_json=? WHERE id=?')->execute([json_encode($caps), $id]);
 };
 $ready = rth_caps($linuxId);
+// Capture the status separately so any extra bytes in the JSON fail the comparison.
+file_put_contents($root.'/public/refused_open.php', <<<'PHP'
+<?php
+register_shutdown_function(static function () {
+    if (!in_array(realpath(__DIR__.'/../lib/render.php'), get_included_files(), true)) throw new RuntimeException('Missing render.php');
+    echo "\n" . http_response_code();
+});
+require __DIR__.'/terminal_open.php';
+PHP);
+$setCaps($linuxId, ['linux_terminal_off']);
+$refusedOpen = au_page('refused_open.php', ['method'=>'POST', 'session'=>$session, 'post'=>$post, 'env'=>['MP_TEST_BEFORE_PRESENCE'=>'1']]);
+$turnedOff = 'Terminal: turned off on this computer. The computer\'s owner controls this. To turn it on, someone with root access on the computer sets "allow_terminal": true in /etc/milepost-agent/terminal-policy.json. The terminal is offered here a few minutes later.';
+au_check($refusedOpen === json_encode(['ok'=>false, 'error'=>$turnedOff], JSON_UNESCAPED_SLASHES) . "\n409",
+    'the real render library leaves the refused open response clean and unchanged');
+$setCaps($linuxId, $ready);
+
+file_put_contents($root.'/lib/render.php', <<<'PHP'
+<?php
+require_once __DIR__.'/auth.php';
+require_once __DIR__.'/capabilities.php';
+const MP_ASSET_VER = 'test';
+function layout_header(...$args): void {}
+function layout_footer(): void {}
+PHP);
+require_once __DIR__ . '/page_head_standin.php';
+file_put_contents($root.'/lib/render.php', "\n" . page_head_source() . render_functions_source(['agent_is_online', 'time_ago', 'workspace_enabled']), FILE_APPEND);
+file_put_contents($root.'/lib/help_page.php', '<?php function mp_help_link(...$args): string { return ""; }');
 $config['terminal']['linux_enabled'] = false; au_config_save();
 $r = $openLinux([], ['MP_TEST_BEFORE_PRESENCE'=>'1']);
 au_check(empty($r['ok']) && !isset($r['ticket']) && rth_audits($linuxId, 'terminal_open') === []

@@ -26,8 +26,9 @@ mkdir($root . '/public', 0700, true); mkdir($root . '/lib', 0700);
 copy(__DIR__ . '/../public/terminal_open.php', $root . '/public/terminal_open.php');
 copy(__DIR__ . '/../lib/terminal_grant.php', $root . '/lib/terminal_grant.php');
 copy(__DIR__ . '/../lib/rt_hello.php', $root . '/lib/rt_hello.php');
-copy(__DIR__ . '/../lib/agent_presence.php', $root . '/lib/agent_presence.php');
-$written = ['public/terminal_open.php', 'lib/terminal_grant.php', 'lib/rt_hello.php', 'lib/agent_presence.php', 'lib/native_update.php', 'lib/auth.php', 'lib/tenancy.php', 'lib/realtime.php', 'lib/capabilities.php', 'run.php'];
+require_once __DIR__ . '/page_head_standin.php';
+file_put_contents($root . '/lib/render.php', "<?php\n" . render_functions_source(['agent_is_online']));
+$written = ['public/terminal_open.php', 'lib/terminal_grant.php', 'lib/rt_hello.php', 'lib/render.php', 'lib/native_update.php', 'lib/auth.php', 'lib/tenancy.php', 'lib/realtime.php', 'lib/capabilities.php', 'run.php'];
 register_shutdown_function(static function () use ($root, $written): void {
     foreach ($written as $file) @unlink($root . '/' . $file);
     @rmdir($root . '/public'); @rmdir($root . '/lib'); @rmdir($root);

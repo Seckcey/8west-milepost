@@ -32,7 +32,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';
-require_once __DIR__ . '/../lib/agent_presence.php';
+require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/realtime.php';
 require_once __DIR__ . '/../lib/capabilities.php';

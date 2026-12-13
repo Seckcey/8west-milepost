@@ -5,7 +5,7 @@
  *   php portal/tests/palette_data_test.php
  *
  * Runs the real portal/public/palette_data.php in a child process behind a synthetic signed-in
- * boundary: the real mp_nav_pages() and agent_is_online() lifted from their libraries, the real
+ * boundary: the real mp_nav_pages() and agent_is_online() lifted from lib/render.php, the real
  * lib/settings_access.php, and a small tenant seam over SQLite holding two MSPs. It proves what the
  * search field hands the browser:
  *
@@ -34,7 +34,7 @@ function t(string $name, bool $cond): void
 function lift_function(string $src, string $name): string
 {
     $at = strpos($src, "function $name(");
-    if ($at === false) { throw new RuntimeException("Missing function $name"); }
+    if ($at === false) { throw new RuntimeException("render.php no longer defines $name"); }
     $open = strpos($src, '{', $at);
     $depth = 0;
     for ($i = $open, $n = strlen($src); $i < $n; $i++) {
@@ -112,8 +112,7 @@ function db(): PDO
 }
 PHP;
 $clientDashboard = (string)file_get_contents(__DIR__ . '/../lib/client_dashboard.php');
-$presence = (string)file_get_contents(__DIR__ . '/../lib/agent_presence.php');
-file_put_contents($root . '/lib/render.php', $stub . "\n" . lift_function($presence, 'agent_is_online') . "\n"
+file_put_contents($root . '/lib/render.php', $stub . "\n" . lift_function($render, 'agent_is_online') . "\n"
     . lift_function($render, 'agent_is_online_with_presence') . "\n" . lift_function($render, 'mp_nav_pages') . "\n"
     . lift_function($render, 'mp_tab_family') . "\n" . lift_function($clientDashboard, 'client_dashboard_tab_family') . "\n");
 file_put_contents($root . '/lib/tenancy.php', "<?php\n");

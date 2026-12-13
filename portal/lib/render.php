@@ -2,7 +2,6 @@
 /** Shared HTML layout + small view helpers for the dashboard. */
 declare(strict_types=1);
 require_once __DIR__ . '/auth.php';
-require_once __DIR__ . '/agent_presence.php';
 require_once __DIR__ . '/alerts.php';
 require_once __DIR__ . '/capabilities.php';
 require_once __DIR__ . '/remote_readiness.php';
@@ -32,6 +31,14 @@ function workspace_enabled(?array $w = null): bool
     }
     if (array_key_exists('enabled', $w)) return !empty($w['enabled']);
     return true;   // Phase 5.1: DEFAULT ON — only an explicit enabled=false opts out
+}
+
+/** Online if seen within 2.5x its heartbeat interval. */
+function agent_is_online(array $a): bool
+{
+    if (empty($a['last_seen_at'])) return false;
+    $hb = max(30, (int)($a['heartbeat_secs'] ?: 60));
+    return (time() - strtotime($a['last_seen_at'] . ' UTC')) <= $hb * 2.5;
 }
 
 /** Polling status plus additive real-time presence, shared by fleet and client dashboards. */

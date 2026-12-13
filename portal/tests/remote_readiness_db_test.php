@@ -82,7 +82,6 @@ $portalDir = dirname(__DIR__);
 // this process, and duplicating the literal would let the fixture drift from production.
 require_once $portalDir . '/lib/remote_readiness.php';
 $libFiles = [
-    'agent_presence.php',
     'alert_rule_keys.php',
     'alerts.php',
     'asset_version.php',
