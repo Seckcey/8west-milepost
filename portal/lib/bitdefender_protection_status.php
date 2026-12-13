@@ -18,22 +18,25 @@ function mp_bd_protection_software(array $software): array
     static $pattern = null;
     $pattern ??= '~^(' . implode('|', [
         'bitdefender endpoint security tools', 'bitdefender total security',
-        'sophos endpoint agent', 'sentinel agent', 'norton 360', 'norton security', 'norton antivirus',
+        'bitdefender antivirus plus', 'bitdefender internet security', 'bitdefender antivirus free',
+        'sophos endpoint agent', 'sophos endpoint', 'sophos anti-virus', 'sentinel agent',
+        'norton 360', 'norton security ultra', 'norton security', 'norton antivirus',
         'mcafee', 'mcafee livesafe', 'mcafee total protection', 'mcafee antivirus', 'mcafee virusscan enterprise',
         'mcafee endpoint security', 'mcafee endpoint security threat prevention',
         'eset endpoint antivirus', 'eset endpoint security', 'eset nod32 antivirus', 'eset internet security', 'eset security',
-        'crowdstrike windows sensor', 'crowdstrike falcon sensor', 'falcon sensor',
+        'eset smart security premium', 'crowdstrike windows sensor', 'crowdstrike falcon sensor', 'falcon sensor',
         'trend micro apex one security agent', 'trend micro security agent', 'trend micro officescan agent',
         'trend micro worry-free business security agent', 'trend micro maximum security', 'trend micro internet security',
         'webroot secureanywhere', 'webroot secureanywhere antivirus', 'webroot secureanywhere endpoint protection',
         'kaspersky endpoint security', 'kaspersky anti-virus', 'kaspersky internet security', 'kaspersky total security',
-        'kaspersky standard', 'kaspersky plus', 'kaspersky premium', 'avast free antivirus', 'avast antivirus',
+        'kaspersky standard', 'kaspersky plus', 'kaspersky premium', 'kaspersky',
+        'avast one', 'avast free antivirus', 'avast antivirus',
         'avast premium security', 'avast business antivirus', 'avast business security', 'avg antivirus', 'avg internet security',
         'avira security', 'avira free antivirus', 'avira antivirus', 'malwarebytes', 'malwarebytes anti-malware',
-        'malwarebytes endpoint protection', 'cylanceprotect', 'blackberry cylanceprotect',
+        'malwarebytes endpoint protection', 'cylanceprotect', 'cylance protect', 'blackberry cylanceprotect',
         'carbon black cloud', 'carbon black cloud sensor', 'vmware carbon black cloud', 'vmware carbon black cloud sensor',
         'cortex xdr', 'cortex xdr agent', 'palo alto networks cortex xdr agent',
-    ]) . ')(?:[ -]+(?:for windows|free|premium|deluxe|plus|standard|pro|(?:version |v)?[0-9]+(?:[.-][0-9]+)*+|\((?:32-bit|64-bit|x86|x64)\)))*$~D';
+    ]) . ')(?:[ -]+(?:for windows|free|premium|deluxe|plus|standard|pro|(?:32|64)-bit|(?:version |v)?[0-9]+(?:[.-][0-9]+)*+|\((?:32-bit|64-bit|x86|x64)\)))*$~D';
     $managed = $consumer = null;
     $other = [];
     foreach ($software as $entry) {
@@ -44,12 +47,16 @@ function mp_bd_protection_software(array $software): array
         $name = $match[1];
         switch ($name) {
             case 'bitdefender endpoint security tools': $managed = ucwords($name); break;
+            case 'bitdefender antivirus plus':
+            case 'bitdefender internet security':
+            case 'bitdefender antivirus free':
             case 'bitdefender total security': $consumer = ucwords($name); break;
             default:
                 $other[$name] = strtr(ucwords($name), [
                     'Eset' => 'ESET', 'Nod32' => 'NOD32', 'Mcafee' => 'McAfee', 'Livesafe' => 'LiveSafe',
                     'Crowdstrike' => 'CrowdStrike', 'Officescan' => 'OfficeScan', 'Secureanywhere' => 'SecureAnywhere',
                     'Avg' => 'AVG', 'Cylanceprotect' => 'CylancePROTECT', 'Blackberry' => 'BlackBerry',
+                    'Cylance Protect' => 'Cylance PROTECT', 'Sophos Anti-virus' => 'Sophos Anti-Virus',
                     'Vmware' => 'VMware', 'Xdr' => 'XDR',
                 ]);
         }
@@ -101,22 +108,23 @@ function mp_bd_protection_facts(array $evidence, int $now): array
         $other[] = 'Microsoft Defender';
         $notes[] = 'Microsoft Defender seen, with real-time scanning on (reported ' . gmdate('M j', $at) . ').';
     }
+    $windows = ($evidence['platform'] ?? '') === 'windows';
     $av = match (true) {
-        ($evidence['platform'] ?? '') !== 'windows' => 'unknown',
+        !$windows => 'unknown',
         $defender, $fresh && ($other || $products['managed']) => 'seen',
         $fresh => 'none_seen',
         default => 'unknown',
     };
     if ($av === 'none_seen') {
         $notes[] = "No other antivirus seen in its software list ($date).";
-    } elseif ($av === 'unknown' && !$products['managed']) {
+    } elseif ($av === 'unknown' && !$products['managed'] && ($windows || !$other)) {
         $notes[] = $date === null ? 'No software list from this computer yet.' : "Current antivirus not known. The last software list was sent on $date.";
     }
     return ['managed' => $products['managed'], 'date' => $date, 'fresh' => $fresh,
         'av_status' => $av, 'other_av' => $other, 'notes' => $notes];
 }
 
-/** @return array{key:string,label:string,why:string,since:?string,notes:list<string>,other_av:list<string>,av_status:?string,may_install:bool} */
+/** @return array{key:string,label:string,why:string,since:?string,notes:list<string>,other_av:list<string>,av_status:?string,may_install:bool,report_unavailable?:true} */
 function mp_bd_protection_status(array $evidence, ?int $now = null): array
 {
     $now ??= time();
@@ -141,7 +149,7 @@ function mp_bd_protection_status(array $evidence, ?int $now = null): array
     if ($state === 'no_client') return $verdict('unknown', 'This computer is not assigned to a client, so no Bitdefender report covers it.');
     if (!in_array($state, ['ok', 'not_connected'], true)) {
         return $verdict('unknown', mp_bd_protection_unavailable($clock),
-            "$clock UTC", $managed ? ["Its software list ($date) shows $managed installed."] : []);
+            "$clock UTC", $managed ? ["Its software list ($date) shows $managed installed."] : []) + ['report_unavailable' => true];
     }
 
     $endpoint = $state === 'ok' ? ($evidence['endpoint'] ?? null) : null;

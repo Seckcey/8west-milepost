@@ -82,7 +82,10 @@
       const first = root.querySelector('[data-bd-state="pending"] [data-bd-verdict]');
       const checking = first.querySelector('.tag').textContent;
       const reading = first.querySelector('small').textContent;
-      const unknown = root.querySelector('[data-bd-state-tile="unknown"] .mp-stat-label').textContent;
+      const unknownTile = root.querySelector('[data-bd-state-tile="unknown"]');
+      const unknown = unknownTile.querySelector('.mp-stat-label').textContent;
+      const unknownNote = unknownTile.querySelector('.bd-tile-note');
+      const defaultNote = unknownNote.textContent;
       for (const row of computerRows) {
         if (row.dataset.bdState !== 'pending') continue;
         const client = row.dataset.bdClient;
@@ -98,6 +101,7 @@
           counts[key] = (counts[key] || 0) + 1;
         }
         const failedRows = computerRows.filter(row => unread.has(row.dataset.bdClient)).length;
+        unknownNote.textContent = failedRows ? failedRows + ' not read' : defaultNote;
         const checked = computerRows.length - (counts.pending || 0) - failedRows;
         noAv.textContent = computerRows.filter(row => row.dataset.bdAv === 'none_seen').length + ' with no antivirus seen';
         for (const tile of tiles) {

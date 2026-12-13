@@ -73,6 +73,18 @@ $list = ['software_at' => '2026-12-12 04:00:00'];
 foreach ([
     ['Norton 360 Deluxe 24.3', 'Norton Secure VPN'],
     ['Norton 360', 'Norton 360 Browser Extension'],
+    ['Norton Security Ultra', 'Norton Security Ultra Helper'],
+    ['Kaspersky', 'Kaspersky VPN'],
+    ['McAfee', 'McAfee Security Scan Plus'],
+    ['ESET Smart Security Premium', 'ESET Smart Security Premium Removal Tool'],
+    ['Avast One', 'Avast One Browser'],
+    ['Cylance PROTECT', 'Cylance PROTECT Uninstaller'],
+    ['Carbon Black Cloud Sensor 64-bit', 'Carbon Black Cloud Sensor 64-bit Helper'],
+    ['Carbon Black Cloud Sensor 32-bit', 'Carbon Black Cloud Sensor 32-bit Removal Tool'],
+    ['VMware Carbon Black Cloud Sensor 64-bit', 'VMware Carbon Black Cloud Sensor 64-bit Helper'],
+    ['VMware Carbon Black Cloud Sensor 32-bit', 'VMware Carbon Black Cloud Sensor 32-bit Uninstaller'],
+    ['Sophos Anti-Virus', 'Sophos Anti-Virus Removal Tool'],
+    ['Sophos Endpoint', 'Sophos Endpoint Helper'],
     ['Kaspersky Endpoint Security 12.5 for Windows', 'Kaspersky Password Manager'],
     ['McAfee Endpoint Security Threat Prevention 10.7', 'McAfee WebAdvisor'],
     ['ESET Endpoint Antivirus 11.0', 'ESET Endpoint Antivirus Removal Tool'],
@@ -97,6 +109,19 @@ foreach ([
             throw new RuntimeException("Unexpected antivirus evidence for $name");
         }
     }
+}
+foreach (['Bitdefender Antivirus Plus', 'Bitdefender Internet Security', 'Bitdefender Antivirus Free'] as $name) {
+    $check($list + ['software' => [$name]], $none, $missing,
+        ["Other antivirus seen: $name, a home product 8 West does not manage (software list, Dec 12)."], true);
+    if (mp_bd_protection_software([$name]) !== ['managed' => null, 'consumer' => $name, 'other' => []]
+        || mp_bd_protection_software(["$name Uninstaller", 'Bitdefender Agent', 'Bitdefender VPN']) !== ['managed' => null, 'consumer' => null, 'other' => []]) {
+        throw new RuntimeException("Unexpected home product classification for $name");
+    }
+}
+foreach (['macos', 'linux'] as $platform) {
+    $check($list + ['platform' => $platform, 'software' => ['Sophos Endpoint']], $none,
+        "Not in this client's Bitdefender report. Milepost installs Bitdefender on Windows only.",
+        ['Other antivirus seen: Sophos Endpoint (software list, Dec 12).']);
 }
 foreach (['macos', 'linux', 'windows'] as $platform) {
     $s = mp_bd_protection_status($list + ['software' => $platform === 'windows' ? [] : ['Sample editor'], 'platform' => $platform] + $base, $now);

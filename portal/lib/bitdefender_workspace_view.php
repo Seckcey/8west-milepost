@@ -268,7 +268,7 @@ function mp_bd_workspace_render(array $m): void
       <div class="mp-stat" data-bd-state-tile="unprotected"><span class="mp-stat-label">No managed Bitdefender</span>
         <span class="mp-stat-val"><?= $pending ? '—' : (int)$tiles['unprotected'] ?></span><span class="bd-tile-note" data-bd-no-av><?php if (!$pending): ?><?= $list['noAv'] ?> with no antivirus seen<?php endif; ?></span></div>
       <div class="mp-stat" data-bd-state-tile="unknown"><span class="mp-stat-label">Cannot tell</span>
-        <span class="mp-stat-val"><?= $pending ? '—' : (int)$tiles['unknown'] ?></span><span class="bd-tile-note">not enough evidence to decide</span></div>
+        <span class="mp-stat-val"><?= $pending ? '—' : (int)$tiles['unknown'] ?></span><span class="bd-tile-note"><?= $reportState === 'unavailable' ? $total . ' not read' : 'not enough evidence to decide' ?></span></div>
     </div>
     <p class="bd-help bd-caution">Protected means Bitdefender reports its software is current. It does not prove a computer is free of threats.</p>
     <?php if ($clientId > 0 && isset($overview)): ?>
@@ -361,6 +361,6 @@ function mp_bd_workspace_render(array $m): void
     <p class="bd-help">Managed Milepost computers are not MDR consumption. Included bundle components and the aggregate endpoint count must not become duplicate charges. Removing a computer does not erase earlier usage in the billing period.</p>
   <?php endif; ?>
 </div>
-<script src="assets/js/bitdefender.js?v=5" defer></script>
+<script src="assets/js/bitdefender.js?v=6" defer></script>
 <?php
 }

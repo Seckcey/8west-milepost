@@ -268,7 +268,7 @@ bd_workspace_check(substr_count($ledHtml, $lead) === 1 && strpos($ledHtml, $lead
 bd_workspace_check(!str_contains($show($oneClient), 'client-lead') && !str_contains($show(['clientLead' => ['not', 'markup']] + $oneClient), 'client-lead')
     && !str_contains($ledHtml, '>Open client</a>') && str_contains($ledHtml, '<p class="bd-scope">Viewing Harbor Dental</p>'),
     'without a lead nothing is printed in its place, and the view has no Open client link of its own: the crumb leads to the client');
-bd_workspace_check(str_contains($html, 'assets/css/bitdefender.css?v=12') && str_contains($html, 'assets/js/bitdefender.js?v=5'), 'the changed stylesheet and script have new versions');
+bd_workspace_check(str_contains($html, 'assets/css/bitdefender.css?v=12') && str_contains($html, 'assets/js/bitdefender.js?v=6'), 'the changed stylesheet and script have new versions');
 
 // A provider computer with no link, or with links that disagree, that carries a managed computer's name.
 bd_workspace_check($key(null, ['possible_match' => true] + $ok) === 'look'
@@ -330,6 +330,7 @@ foreach ($assemble($listModel) as $id => $state) {
 $oneClient['visibleEndpoints'] = null;
 $oneClient['reportState'] = 'unavailable';
 $html = $show($oneClient);
+bd_workspace_check(str_contains($html, '<span class="bd-tile-note">7 not read</span>'), 'the tile explains the seven unread computers in the filter');
 bd_workspace_check($tile($html, 'unknown') === '0' && str_contains($html, 'of 0 checked') && substr_count($html, '>Open client report</a>') === 7
     && !str_contains($html, '>Install protection</a>') && str_contains($html, 'just now (08:00 UTC). Try again.'), 'no account row fills in for a failed client report');
 

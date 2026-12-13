@@ -9,10 +9,14 @@ export async function galleryRouteContracts(page, { screen, state, role, respons
     if (state === 'bitdefender-load-failed') {
       assert.equal(await panel.locator('.tag').textContent(), 'Cannot tell');
       assert.equal(await panel.locator('button.btn-ghost.cp-gap-8').textContent(), 'Try again');
+      const retry = await panel.locator('button.btn-ghost').boundingBox();
+      const facts = await panel.locator('button.btn-ghost + div').boundingBox();
+      assert.ok(facts.y >= retry.y + retry.height + 8, 'leave space between retry and local facts');
       assert.match(await panel.textContent(), /Last seen by Milepost/);
     } else if (state === 'bitdefender-failed') {
       assert.equal(await panel.locator('[data-bd-protection] .tag').textContent(), 'Cannot tell');
-      assert.match(await panel.locator('[data-bd-why]').textContent(), /just now/);
+      assert.match(await panel.locator('[data-bd-why]').textContent(), /just now \(\d\d:\d\d UTC\)\. Reload the page to try again\.$/);
+      assert.doesNotMatch(await panel.textContent(), /could not reach Bitdefender|Try again shortly/);
       assert.equal(await panel.locator('a:has-text("Open Protection")').count(), 1);
       assert.equal(await panel.locator('button:has-text("Try again")').count(), 0);
     } else if (state === 'bitdefender-empty-list') {
@@ -61,6 +65,9 @@ export async function galleryRouteContracts(page, { screen, state, role, respons
       for (const id of [50, 99999]) assert.equal((await get(id)).status(), 404, 'foreign and absent clients are indistinguishable');
     } else if (state === 'connected-one-failed') {
       assert.equal(await page.locator('[data-bd-progress]').textContent(), 'Read 3 of 4 clients. 1 could not be read.');
+      const unread = await page.locator('[data-bd-client="20"]').count();
+      assert.ok(unread > 0);
+      assert.equal(await page.locator('[data-bd-state-tile="unknown"] .bd-tile-note').textContent(), unread + ' not read');
       const checked = await page.locator('[data-bd-computer-row]:not([data-bd-client="20"])').count();
       assert.equal((await page.locator('.mp-stat-val small').textContent()).trim(), 'of ' + checked + ' checked');
       const counts = await page.locator('[data-bd-state-tile] .mp-stat-val').allTextContents();

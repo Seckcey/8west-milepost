@@ -174,6 +174,10 @@ panel_check(substr_count($html, '<form') === 1 && str_contains($html, $formTarge
 panel_check(str_contains($html, 'Deployment history') && str_contains($html, 'installing &rarr; awaiting_enrollment')
     && str_contains($html, '&lt;b&gt;reported&lt;/b&gt;') && !str_contains($html, '<b>reported</b>'), 'history is visible and its text is escaped');
 $unknown = mp_bd_protection_status(['report' => ['state' => 'unavailable']]);
+$failedPanel = $render(['protection' => $unknown, 'eligibility' => ['ok' => false, 'reason' => 'customer_gateway_unavailable']]);
+panel_check(str_contains($failedPanel, e("Milepost could not read this client's Bitdefender report just now ({$unknown['since']}). Reload the page to try again."))
+    && !str_contains($failedPanel, bd_deploy_reason_text('customer_gateway_unavailable')) && $noControls($failedPanel),
+    'a failed report explains how to reload once without offering installation');
 $unread = $render(['protection' => $unknown] + $match);
 panel_check(str_contains($unread, 'Cannot tell') && str_contains($unread, 'Deployment history')
     && str_contains($unread, 'bitdefender_confirm_match') && str_contains($unread, 'Back desk')

@@ -82,7 +82,8 @@ function mp_bd_protection_report(string $slug, ?array $client, array $raw, ?call
 /** All screens use the same connection mode. A live, disconnected company alone needs account endpoints. */
 function mp_bd_protection_sources(array $report, string $slug, array $raw, ?callable $transport = null, ?array $summaryResult = null): array
 {
-    if ($report['state'] === 'no_client' || $slug === '') return [$report, null];
+    // bd_customer_read accepts only live client reports.
+    if (in_array($report['state'], ['ok', 'no_client'], true) || $slug === '') return [$report, null];
     $summaryResult ??= mp_security_gateway_read_summary($slug, $raw, $transport);
     $summary = $summaryResult['data'] ?? null;
     if (($summary['last_source_mode'] ?? '') === 'mock') {

@@ -20,6 +20,8 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent): st
     }
     $deployment = $context['deployment'];
     $status = $context['protection'] ?? mp_bd_protection_status([]);
+    $unavailable = !empty($status['report_unavailable']);
+    $why = $unavailable ? str_replace('Try again.', 'Reload the page to try again.', $status['why']) : $status['why'];
     $installStep = mp_bd_protection_install_step($agent, $status);
     $action = 'agent.php?id=' . (int)$agent['id'];
     ob_start();
@@ -29,7 +31,7 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent): st
     <div data-bd-protection>
       <h3>Bitdefender protection</h3>
       <span class="<?= e(trim('tag ' . MP_BD_STATE_TAGS[$status['key']])) ?>"><?= e($status['label']) ?></span>
-      <p data-bd-why><?= e($status['why']) ?></p>
+      <p data-bd-why><?= e($why) ?></p>
       <?php if ($status['av_status'] === 'none_seen'): ?><strong class="tag tag-st-open"><?= e(MP_BD_NO_AV) ?></strong><?php endif; ?>
       <?php foreach ($status['notes'] as $note): ?><p class="muted small"><?= e($note) ?></p><?php endforeach; ?>
       <?php if ($status['since'] !== null): ?><p class="muted small">Evidence as of <?= e($status['since']) ?></p><?php endif; ?>
@@ -93,7 +95,9 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent): st
 
     <?php if (!empty($context['package_preparing'])): ?><p class="muted"><?= e(MP_BD_EDR_PREPARING) ?></p><?php endif; ?>
     <?php if (!$context['eligibility']['ok']): ?>
-      <p class="muted"><?php bd_customer_install_render_reason($context, (int)($agent['client_id'] ?? 0)); ?></p>
+      <?php if (!$unavailable || $context['eligibility']['reason'] !== 'customer_gateway_unavailable'): ?>
+        <p class="muted"><?php bd_customer_install_render_reason($context, (int)($agent['client_id'] ?? 0)); ?></p>
+      <?php endif; ?>
       <?php if ($installStep === 'update_agent'): $next = mp_bd_protection_next($agent, $status); ?>
         <p><a href="<?= e($next['href']) ?>"><?= e($next['text']) ?></a></p>
       <?php endif; ?>
@@ -186,7 +190,7 @@ function bd_deploy_render_panel_placeholder(array $agent, ?array $localFacts = n
     return '<section class="card" id="bitdefender-deploy" data-bd-panel-src="agent_bitdefender.php?id=' . $id . '"'
         . ' data-bd-failure="' . e(mp_bd_protection_unavailable('{time}')) . '">'
         . '<h3>Bitdefender protection</h3><p class="muted" aria-live="polite">Checking this client\'s Bitdefender report…</p>'
-        . '<div class="muted small">' . implode('<br>', array_map('e', $lines)) . '</div>'
+        . '<div class="muted small cp-gap-8">' . implode('<br>', array_map('e', $lines)) . '</div>'
         . '<noscript><a href="bitdefender.php">Open Protection</a></noscript></section>';
 }
 

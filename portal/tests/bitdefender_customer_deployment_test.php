@@ -170,8 +170,8 @@ $fullCatalogue = static fn(array $context): bool => $context['customer']['client
 $firstPanel = $picker();
 customer_check($fullCatalogue($firstPanel), 'a missing choice table still offers every package in the bound customer catalogue');
 customer_check($firstPanel['protection']['key'] === 'unprotected' && $firstPanel['protection']['av_status'] === 'seen',
-    'a missing account summary does not override a readable customer report or local Sophos evidence');
-customer_check($calls === ['packages', 'endpoints', 'summary'], 'the panel reuses the customer report and never reads account endpoints');
+    'the readable customer report and local Sophos evidence suffice');
+customer_check($calls === ['packages', 'endpoints'], 'the panel reuses the customer report without reading the account summary or endpoints');
 $placeholder = mp_bd_protection_local($pdo, 21, 11, receiptOnly: true);
 customer_check($placeholder['links'] === [] && $placeholder['receipt']['state'] === bd_deploy_latest_for_agent($pdo, 11)['state'],
     'the placeholder only reads the latest receipt for this computer');

@@ -36,7 +36,9 @@ foreach ([1, 2, 3] as $id) {
         'observed_at' => gmdate('c', $now), 'source_mode' => 'live', 'items' => $id === 2 ? [$offline] : []];
 }
 $failed = null;
-$transport = static function ($url, $headers, $timeout, $max, $method, $body) use ($fixtures, &$failed): array {
+$calls = [];
+$transport = static function ($url, $headers, $timeout, $max, $method, $body) use ($fixtures, &$failed, &$calls): array {
+    $calls[] = basename(dirname($url));
     protection_check($method === 'GET' && $body === ''
         && preg_match('~/tenants/sample/customers/([^/]+)/endpoints$~', $url, $m) && isset($fixtures[$m[1]]), 'scoped reader only');
     return ['status' => $m[1] === $failed ? 503 : 200, 'body' => json_encode($fixtures[$m[1]]), 'error' => ''];
@@ -64,6 +66,14 @@ $fixture = static function (int $id) use ($now, $clients, $raw, $transport, $age
     protection_check(array_keys($result['computers']) === [100 + $id], 'no other client or foreign tenant enters this result');
     return $result['computers'];
 };
+$calls = [];
+foreach ($clients as $client) {
+    $liveReport = mp_bd_protection_report('sample', $client, $raw, $transport, $now);
+    protection_check($liveReport['state'] === 'ok'
+        && mp_bd_protection_sources($liveReport, 'sample', $raw, $transport) === [$liveReport, null],
+        'a validated client report needs no summary or account data');
+}
+protection_check($calls === array_column($clients, 'suite_customer_id'), 'one endpoint read per connected client');
 $resolved = $fixture(1) + $fixture(2) + $fixture(3);
 $list = mp_bd_workspace_computer_list($model, $resolved);
 protection_check($list['counts'] === ['unprotected' => 2, 'look' => 1, 'protected' => 0, 'unknown' => 0],
@@ -109,7 +119,9 @@ foreach ([['customer_companies_enabled' => false], ['customer_tenant_slugs' => [
     protection_check(mp_bd_protection_report('sample', $clients[1], $off + $raw, $never, $now)['state'] === 'not_connected',
         'disabled or disallowed companies are disconnected');
 }
-foreach (['ok', 'not_connected', 'unavailable'] as $state) {
+protection_check(mp_bd_protection_sources($report, 'sample', $raw, $never, ['data' => ['last_source_mode' => 'mock']]) === [$report, null],
+    'a cached summary cannot override a validated live client report');
+foreach (['not_connected', 'unavailable'] as $state) {
     $input = ['state' => $state] + $report;
     [$mock, $accountData] = mp_bd_protection_sources($input, 'sample', $raw, $never, ['data' => ['last_source_mode' => 'mock']]);
     protection_check($input['state'] === $state && $mock['state'] === 'mock' && $accountData === null, 'mock evidence takes precedence without mutating input');
