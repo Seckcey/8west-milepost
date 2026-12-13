@@ -87,7 +87,7 @@ try{
         file_put_contents($log,'');
     }
     cr_check(DESKTOP_CLEANUP_RETRY_MICROSECONDS===80000,'cleanup retry delay is 80 ms');
-    $blocked=['pair','start','bind','consent','poll','lease','observe','observation','action','cua_result',str_repeat('a',40)];
+    $blocked=['pair','start','bind','consent','poll','lease','observe','observation','action',str_repeat('a',40)];
     $invalid=['','Poll','poll1',"poll\n",str_repeat('a',41)];
     foreach([...$blocked,...$invalid] as $operation){
         try{desktop_http_cleanup_gate($operation);throw new RuntimeException('admission unexpectedly allowed');}
@@ -97,7 +97,7 @@ try{
         cr_check(count($lines)===1&&str_ends_with($lines[0],'[milepost] desktop cleanup gate refused operation='.$op),'filtered refusal log for '.$op);
         file_put_contents($log,'');
     }
-    foreach(['stop','sign_out','state','result'] as $operation){desktop_http_cleanup_gate($operation);cr_check(true,'preserved '.$operation);}
+    foreach(['stop','sign_out','state','result','cua_result'] as $operation){desktop_http_cleanup_gate($operation);cr_check(true,'preserved '.$operation);}
     cr_check(file_get_contents($log)==='','preserved operations do not log a refusal');
 }finally{ini_set('error_log',(string)$priorLog);unlink($log);}
 echo "PASS $checks desktop cleanup readiness checks\n";
