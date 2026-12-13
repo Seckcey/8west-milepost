@@ -369,6 +369,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $runtime = & ./agent/EndpointRuntime/Fetch-Runtime.ps1
+          dotnet build agent/EightWestAgent.Tests/EightWestAgent.Tests.csproj -c Release --nologo
+          if ($LASTEXITCODE -ne 0) { throw 'File transfer harness build failed' }
           ./agent/EndpointRuntime.Tests/Invoke-StorageIdentityChecks.ps1 -RuntimePath $runtime
   authenticode-readiness:
     name: Authenticode readiness

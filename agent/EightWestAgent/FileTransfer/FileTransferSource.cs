@@ -36,9 +36,22 @@ namespace EightWest.Agent
         internal const uint OpenReparsePoint = 0x00200000, OpenNoRecall = 0x00100000;
         public bool IsFixed(string root) => GetDriveType(root) == 3;
 
-        public SafeFileHandle Open(string path) =>
-            OpenFile(path, 0x100081, FileShare.ReadWrite | FileShare.Delete, FileMode.Open,
-                OpenReparsePoint | OpenNoRecall | 0x08000000);
+        public SafeFileHandle Open(string path)
+        {
+            try
+            {
+                return OpenFile(path, 0x100081, FileShare.ReadWrite | FileShare.Delete, FileMode.Open,
+                    OpenReparsePoint | OpenNoRecall | 0x08000000);
+            }
+            catch (Win32Exception e) when (e.NativeErrorCode == 5)
+            {
+                // Classification only. Never retry the open with broader access.
+                uint attributes = GetFileAttributes(@"\\?\" + path);
+                if (attributes != uint.MaxValue && (attributes & 0x10) != 0)
+                    throw new FileTransferRefused("not_a_file", 5);
+                throw;
+            }
+        }
 
         internal static SafeFileHandle OpenFile(string path, uint access, FileShare share, FileMode mode, uint flags)
         {
@@ -76,6 +89,8 @@ namespace EightWest.Agent
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
         private static extern uint GetDriveType(string root);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern uint GetFileAttributes(string path);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern SafeFileHandle CreateFile(string path, uint access, FileShare share, IntPtr security,
             FileMode mode, uint flags, IntPtr template);
         [DllImport("kernel32.dll", SetLastError = true)]
@@ -93,6 +108,20 @@ namespace EightWest.Agent
         {
             if (!FileTransferRules.IsPullPath(path) || FileTransferRules.IsCredentialStore(path))
                 throw new FileTransferRefused("protected_path");
+            return Bounded(() => {
+                try
+                {
+                    if (!probe.IsFixed(path.Substring(0, 3))) throw new FileTransferRefused("not_a_file");
+                    var handle = probe.Open(path);
+                    try { return new OpenedSource(handle, path, maxBytes, probe, stop); }
+                    catch { handle.Dispose(); throw; }
+                }
+                catch (Win32Exception e) { throw OpenError(e.NativeErrorCode); }
+            }, limit, stop, source => source.Dispose());
+        }
+
+        internal static T Bounded<T>(Func<T> work, TimeSpan limit, CancellationToken stop, Action<T> late = null)
+        {
             stop.ThrowIfCancellationRequested();
             var gate = new object();
             SafeWaitHandle thread = null;
@@ -109,14 +138,7 @@ namespace EightWest.Agent
                         if (abandoned) throw new FileTransferRefused("timed_out");
                         thread = current;
                     }
-                    try
-                    {
-                        if (!probe.IsFixed(path.Substring(0, 3))) throw new FileTransferRefused("not_a_file");
-                        var handle = probe.Open(path);
-                        try { return new OpenedSource(handle, path, maxBytes, probe, stop); }
-                        catch { handle.Dispose(); throw; }
-                    }
-                    catch (Win32Exception e) { throw OpenError(e.NativeErrorCode); }
+                    try { return work(); }
                     finally { lock (gate) thread = null; }
                 }
             }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
@@ -127,18 +149,30 @@ namespace EightWest.Agent
                     return task.GetAwaiter().GetResult();
             }
             catch (OperationCanceledException) { }
+            // Let cooperative work finish cleanup before cancelling a native call on its thread.
+            if (limit == Timeout.InfiniteTimeSpan && Task.WaitAny(new Task[] { task }, 250) == 0)
+                return task.GetAwaiter().GetResult();
             // A filter can ignore cancellation. Dispose any handle returned after the caller has left.
             task.ContinueWith(t => {
-                if (t.Status == TaskStatus.RanToCompletion) t.Result.Dispose();
+                if (t.Status == TaskStatus.RanToCompletion) late?.Invoke(t.Result);
                 else _ = t.Exception;
             }, TaskScheduler.Default);
+            int error = 0;
             lock (gate)
             {
                 abandoned = true;
                 if (thread != null && !CancelSynchronousIo(thread))
-                    throw new FileTransferRefused("timed_out", Marshal.GetLastWin32Error());
+                    error = Marshal.GetLastWin32Error();
             }
-            throw new FileTransferRefused("timed_out");
+            throw TimeoutError(task, error);
+        }
+
+        internal static FileTransferRefused TimeoutError(Task task, int error)
+        {
+            // Allow cancellation to unwind, but never wait indefinitely for a filter driver.
+            if (Task.WaitAny(new[] { task }, 500) == 0 && task.Exception?.GetBaseException() is FileTransferRefused refusal)
+                error = refusal.Code;
+            return new FileTransferRefused("timed_out", error);
         }
 
         private static FileTransferRefused OpenError(int code)
@@ -185,7 +219,7 @@ namespace EightWest.Agent
             if (Length < 0 || Length > maxBytes) throw new FileTransferRefused("too_large");
         }
 
-        internal int Read(byte[] buffer, int count)
+        internal int Read(byte[] buffer, int count, int limitMilliseconds = 60000)
         {
             if (count < 0 || count > buffer.Length) throw new ArgumentOutOfRangeException(nameof(count));
             count = (int)Math.Min(count, Length - _read);
@@ -202,7 +236,7 @@ namespace EightWest.Agent
             });
             try
             {
-                if (Task.WaitAny(new Task[] { task }, 60000, _stop) == 0)
+                if (Task.WaitAny(new Task[] { task }, limitMilliseconds, _stop) == 0)
                 {
                     var n = task.GetAwaiter().GetResult();
                     _read += n;
@@ -211,13 +245,15 @@ namespace EightWest.Agent
             }
             catch (OperationCanceledException) { }
             task.ContinueWith(t => { _ = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
-            if (!CancelIoEx(_file, IntPtr.Zero)) throw new FileTransferRefused("timed_out", Marshal.GetLastWin32Error());
-            throw new FileTransferRefused("timed_out");
+            int error = CancelIoEx(_file, IntPtr.Zero) ? 0 : Marshal.GetLastWin32Error();
+            throw FileTransferSource.TimeoutError(task, error);
         }
 
-        internal void RecheckIdentity()
+        internal void RecheckIdentity() => RecheckIdentity(TimeSpan.FromSeconds(60));
+
+        internal void RecheckIdentity(TimeSpan limit)
         {
-            var current = _probe.Inspect(_file);
+            var current = FileTransferSource.Bounded(() => _probe.Inspect(_file), limit, _stop);
             if (!current.Disk || current.Links != 1 || current.Attributes != _opened.Attributes
                 || current.Volume != _opened.Volume || current.FileId != _opened.FileId || current.FinalPath != _opened.FinalPath)
                 throw new FileTransferRefused("is_a_link");

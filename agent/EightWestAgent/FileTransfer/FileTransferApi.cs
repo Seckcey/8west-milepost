@@ -43,6 +43,16 @@ namespace EightWest.Agent
 
     public partial class ApiClient : ITransferApi
     {
+        internal static void WriteTransferBody(Stream stream, byte[] body, int count, CancellationToken stop)
+        {
+            const int slice = 16384;
+            for (int offset = 0; offset < count; offset += slice)
+            {
+                stop.ThrowIfCancellationRequested();
+                stream.Write(body, offset, Math.Min(slice, count - offset));
+            }
+        }
+
         private ContentResponse TransferRequest(string path, long offset, byte[] body, int count, CancellationToken stop,
             bool json = false)
         {
@@ -67,7 +77,7 @@ namespace EightWest.Agent
                         req.ContentLength = count;
                         req.AllowWriteStreamBuffering = false;
                         if (count > 0)
-                            using (var stream = req.GetRequestStream()) stream.Write(body, 0, count);
+                            using (var stream = req.GetRequestStream()) WriteTransferBody(stream, body, count, stop);
                     }
                     response.Response = (HttpWebResponse)req.GetResponse();
                 }
@@ -77,7 +87,12 @@ namespace EightWest.Agent
                 }
                 var http = response.Response;
                 response.Status = (int)http.StatusCode;
-                if (json) return response;
+                if (json)
+                {
+                    if ((response.Status == 404 || response.Status == 410) && !IsTransferRefusal(http))
+                        response.Status = 0;
+                    return response;
+                }
                 if ((response.Status == 200 || response.Status == 206) && !string.IsNullOrEmpty(http.ContentEncoding)
                     && !string.Equals(http.ContentEncoding, "identity", StringComparison.OrdinalIgnoreCase))
                     throw new FileTransferRefused(body == null ? "download_failed" : "upload_failed", response.Status);
@@ -126,6 +141,22 @@ namespace EightWest.Agent
                     && fields.TryGetValue("bytes", out var size) && size is long committed && committed >= 0
                     && committed <= FileTransferRules.MaxBytes) reply.Bytes = committed;
                 return reply;
+            }
+        }
+
+        private static bool IsTransferRefusal(HttpWebResponse response)
+        {
+            // Only the typed jobs.php refusal authorizes removal of a published file.
+            const string expected = "{\"ok\":false,\"error\":\"Transfer unavailable\"}";
+            if (!string.Equals(response.ContentType?.Split(';')[0].Trim(), "application/json", StringComparison.OrdinalIgnoreCase)
+                || response.ContentLength >= 0 && response.ContentLength != expected.Length
+                || !string.IsNullOrEmpty(response.ContentEncoding)
+                    && !string.Equals(response.ContentEncoding, "identity", StringComparison.OrdinalIgnoreCase)) return false;
+            using (var stream = response.GetResponseStream())
+            {
+                foreach (char c in expected)
+                    if (stream.ReadByte() != c) return false;
+                return stream.ReadByte() == -1;
             }
         }
 

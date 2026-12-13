@@ -22,14 +22,16 @@ namespace EightWest.Agent
         private static readonly WindowsFileProbe Probe = new WindowsFileProbe();
         private static readonly byte[] Zone = Encoding.ASCII.GetBytes("[ZoneTransfer]\r\nZoneId=3\r\n");
 
+        internal static bool IsStandardRoot(string root) =>
+            string.Equals(root, @"C:\ProgramData", StringComparison.OrdinalIgnoreCase);
+
         private static string Root
         {
             get
             {
                 if (RootDirectoryOverrideForTests != null) return RootDirectoryOverrideForTests;
                 var root = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData);
-                if (AgentState.StorageDirectoryOverrideForTests != null
-                    || !string.Equals(root, @"C:\ProgramData", StringComparison.OrdinalIgnoreCase))
+                if (AgentState.StorageDirectoryOverrideForTests != null || !IsStandardRoot(root))
                     throw new FileTransferRefused("write_failed");
                 return root;
             }
@@ -44,7 +46,9 @@ namespace EightWest.Agent
         internal static ManagedDirectoryChain PrepareSendDirectory()
         {
             var parent = Path.Combine(Root, "Milepost");
-            return Prepare(parent, Path.Combine(parent, "Transfers"));
+            var send = Prepare(parent, Path.Combine(parent, "Transfers"));
+            try { send.RequireManagedFiles(); return send; }
+            catch (Exception e) { send.Dispose(); throw WriteError(e); }
         }
 
         internal static ManagedDirectoryChain PrepareStaging()
@@ -96,15 +100,22 @@ namespace EightWest.Agent
 
         internal static void PurgeStaging(string staging)
         {
-            foreach (var path in Directory.EnumerateFiles(staging, "*.part"))
+            string[] paths;
+            try { paths = Directory.GetFiles(staging, "*.part"); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException) { return; }
+            foreach (var path in paths)
             {
                 if (!path.EndsWith(".part", StringComparison.OrdinalIgnoreCase)) continue;
-                using (var file = OpenFile(path, Delete | ReadAttributes, FileShare.None, FileMode.Open, OpenReparsePoint | OpenNoRecall))
+                try
                 {
-                    try { RequireRegular(file, path); }
-                    catch (FileTransferRefused) { continue; }
-                    Discard(file);
+                    using (var file = OpenFile(path, Delete | ReadAttributes, FileShare.None, FileMode.Open, OpenReparsePoint | OpenNoRecall))
+                    {
+                        RequireRegular(file, path);
+                        Discard(file);
+                    }
                 }
+                catch (Exception e) when (e is Win32Exception || e is FileTransferRefused)
+                { Log.Warn("File transfer staging cleanup skipped a part."); }
             }
         }
 
@@ -114,28 +125,44 @@ namespace EightWest.Agent
                 throw new Win32Exception(Marshal.GetLastWin32Error());
         }
 
-        internal static bool DeletePublished(PublishedFile receipt) => MatchPublished(receipt, true);
+        internal static bool DeletePublished(PublishedFile receipt, Func<bool> pending = null) =>
+            MatchPublished(receipt, pending ?? (() => true));
 
-        internal static bool MatchPublished(PublishedFile receipt, bool delete = false)
+        internal static bool MatchPublished(PublishedFile receipt, Func<bool> delete = null)
         {
-            if (receipt == null || receipt.Name == null || FileTransferRules.CleanName(receipt.Name, true) != receipt.Name)
+            if (receipt == null || receipt.FileId == 0 || receipt.Name == null
+                || FileTransferRules.CleanName(receipt.Name, true) != receipt.Name)
                 return false;
             using (var send = PrepareSendDirectory())
             {
                 var path = Path.Combine(send.Path, receipt.Name);
-                using (var file = OpenFile(path, delete ? Delete | ReadAttributes : ReadAttributes,
-                    FileShare.None, FileMode.Open, OpenReparsePoint | OpenNoRecall))
+                SafeFileHandle opened;
+                try
+                {
+                    opened = OpenFile(path, delete != null ? Delete | ReadAttributes : ReadAttributes,
+                        FileShare.Read | FileShare.Delete, FileMode.Open, OpenReparsePoint | OpenNoRecall);
+                }
+                catch (Win32Exception e) when (e.NativeErrorCode == 2) { return false; }
+                using (var file = opened)
                 {
                     var info = RequireRegular(file, path);
                     if (info.FileId != receipt.FileId || info.Volume != receipt.Volume) return false;
-                    if (delete) Discard(file);
+                    if (delete != null)
+                    {
+                        if (!delete()) return false;
+                        Discard(file);
+                    }
                     return true;
                 }
             }
         }
 
+        private static int TryPosixReplace(SafeFileHandle file, byte[] rename) =>
+            SetFileInformationByHandle(file, 22, rename, rename.Length) ? 0 : Marshal.GetLastWin32Error();
+
         internal static PublishedFile Publish(FileStream part, ManagedDirectoryChain send, string name,
-            Action<PublishedFile> beforeRename = null)
+            Action<PublishedFile> beforeRename = null, Func<SafeFileHandle, byte[], int> tryPosix = null,
+            Action check = null)
         {
             if (name == null || FileTransferRules.CleanName(name, true) != name) throw new FileTransferRefused("write_failed");
             var path = Path.Combine(send.Path, name);
@@ -159,15 +186,33 @@ namespace EightWest.Agent
                 int lengthOffset = 2 * IntPtr.Size, nameOffset = lengthOffset + sizeof(int);
                 var rename = new byte[nameOffset + bytes.Length + 2];
                 // FileRenameInfoEx permits atomic replacement while the inspected target is still open.
-                const int fileRenameInfo = 3, fileRenameInfoEx = 22;
-                if (old != null) rename[0] = 3; // REPLACE_IF_EXISTS | POSIX_SEMANTICS
                 BitConverter.GetBytes(bytes.Length).CopyTo(rename, lengthOffset);
                 bytes.CopyTo(rename, nameOffset);
-                if (!SetFileInformationByHandle(part.SafeFileHandle, old == null ? fileRenameInfo : fileRenameInfoEx, rename, rename.Length))
-                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                if (old != null)
+                {
+                    rename[0] = 3; // REPLACE_IF_EXISTS | POSIX_SEMANTICS
+                    check?.Invoke();
+                    int error = (tryPosix ?? TryPosixReplace)(part.SafeFileHandle, rename);
+                    if (error != 0)
+                    {
+                        if (error != 1 && error != 50 && error != 87) throw new Win32Exception(error);
+                        old.Dispose();
+                        old = null;
+                        send.Verify();
+                        rename[0] = 1;
+                    }
+                }
+                if (old == null)
+                {
+                    check?.Invoke();
+                    if (!SetFileInformationByHandle(part.SafeFileHandle, 3, rename, rename.Length))
+                        throw new Win32Exception(Marshal.GetLastWin32Error());
+                }
+                check?.Invoke();
                 var info = RequireRegular(part.SafeFileHandle, path);
                 if (info.Volume != identity.Volume || info.FileId != identity.FileId)
                     throw new FileTransferRefused("write_failed");
+                check?.Invoke();
                 return identity;
             }
             catch (FileTransferRefused) { throw; }

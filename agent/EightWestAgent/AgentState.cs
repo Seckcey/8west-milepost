@@ -15,6 +15,8 @@ namespace EightWest.Agent
         public string PendingOutput { get; set; }
         public bool PendingOk { get; set; }
         public bool Publishing { get; set; }
+        public long CreatedUtcTicks { get; set; }
+        public int DeleteStatus { get; set; }
         public PublishedFile Published { get; set; }
     }
 

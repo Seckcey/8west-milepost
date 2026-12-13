@@ -17,6 +17,31 @@ namespace EightWest.Agent
         private static AgentState _state;
         private static ActiveFileTransfer _latest;
         private static bool _stopping;
+        private static readonly long MarkerLifetime = TimeSpan.FromDays(3).Ticks;
+
+        private static bool Trim(AgentState state)
+        {
+            var markers = state.FileTransfers;
+            long now = DateTime.UtcNow.Ticks;
+            bool changed = markers.RemoveAll(m => m == null) != 0;
+            foreach (var marker in markers.ToArray())
+            {
+                if (marker.CreatedUtcTicks == 0) { marker.CreatedUtcTicks = now; changed = true; }
+                if (marker.CreatedUtcTicks <= now && marker.CreatedUtcTicks > now - MarkerLifetime) continue;
+                Drop(marker);
+            }
+            if (markers.Count > 8)
+                foreach (var marker in markers.OrderBy(m => m.CreatedUtcTicks).Take(markers.Count - 8).ToArray())
+                    Drop(marker);
+            return changed;
+
+            void Drop(ActiveFileTransfer marker)
+            {
+                markers.Remove(marker);
+                changed = true;
+                Log.Warn($"File transfer marker dropped job={marker.JobId}");
+            }
+        }
 
         internal static void StartupRecover(AgentState state, Func<ITransferApi> api)
         {
@@ -24,21 +49,13 @@ namespace EightWest.Agent
             {
                 _state = state;
                 _stopping = false;
+                bool changed = Trim(state);
                 foreach (var marker in state.FileTransfers)
                 {
                     if (marker == null || Running.ContainsKey(marker)) continue;
-                    if (marker.Publishing)
-                    {
-                        // A crash can fall on either side of the atomic rename.
-                        bool published;
-                        try { published = FileTransferFolder.MatchPublished(marker.Published); }
-                        catch { published = false; }
-                        if (!published) Interrupted(marker);
-                        marker.Publishing = false;
-                    }
                     if (marker.PendingOutput == null) Interrupted(marker);
                 }
-                if (state.FileTransfers.Count != 0) Save(state);
+                if (changed || state.FileTransfers.Count != 0) Save(state);
             }
             if (Slot.Wait(0))
             {
@@ -54,6 +71,7 @@ namespace EightWest.Agent
             lock (Gate)
             {
                 if (_stopping || state != _state) return;
+                if (Trim(state)) Save(state);
                 foreach (var marker in state.FileTransfers)
                     if (marker?.PendingOutput != null && !Running.ContainsKey(marker))
                         Start(marker, stop => Deliver(marker, state, api, stop));
@@ -67,9 +85,10 @@ namespace EightWest.Agent
                 if (_stopping || state != _state || state.FileTransfers.Any(m => m?.JobId == id)) return;
                 if (_latest != null && (_latest.PendingOutput == null || _latest.Publishing) && Running.TryGetValue(_latest, out var previous))
                     Cancel(previous);
-                var marker = new ActiveFileTransfer { JobId = id, Type = type };
+                var marker = new ActiveFileTransfer { JobId = id, Type = type, CreatedUtcTicks = DateTime.UtcNow.Ticks };
                 _latest = marker;
                 state.FileTransfers.Add(marker);
+                Trim(state);
                 bool saved = Save(state);
                 Start(marker, stop => {
                     var clock = new TransferClock();
@@ -78,7 +97,7 @@ namespace EightWest.Agent
                         : TransferResult.Failed(type == "file_push" ? "write_failed" : "upload_failed");
                     lock (Gate)
                     {
-                        if (state != _state) return;
+                        if (state != _state || !state.FileTransfers.Contains(marker)) return;
                         marker.PendingOutput = result.Output;
                         marker.PendingOk = result.Success;
                         marker.Published = result.Published;
@@ -87,7 +106,7 @@ namespace EightWest.Agent
                     }
                     int status = Deliver(marker, state, api, stop);
                     string outcome = status >= 200 && status < 300 ? "accepted"
-                        : status >= 400 && status < 500 ? "refused" : "pending";
+                        : TerminalRefusal(status) ? "refused" : "pending";
                     Log.Info($"File transfer end job={id} direction={type} bytes={result.Bytes} "
                         + $"outcome={outcome} reason={result.Reason ?? "none"} code={result.Code} http={status} ms={(long)clock.Elapsed.TotalMilliseconds}");
                 });
@@ -123,7 +142,8 @@ namespace EightWest.Agent
         {
             lock (Gate)
             {
-                if (_stopping || marker != _latest) throw new FileTransferRefused("timed_out");
+                if (_stopping || marker != _latest || !_state.FileTransfers.Contains(marker))
+                    throw new FileTransferRefused("timed_out");
                 marker.Published = identity;
                 marker.PendingOutput = output;
                 marker.PendingOk = true;
@@ -139,26 +159,54 @@ namespace EightWest.Agent
             marker.PendingOk = false;
         }
 
+        private static bool TerminalRefusal(int status) => status >= 400 && status < 500 && status != 408 && status != 429;
+
         private static int Deliver(ActiveFileTransfer marker, AgentState state, Func<ITransferApi> api, CancellationToken stop)
         {
-            int status;
-            try
+            bool Pending()
             {
-                using (var budget = stop.IsCancellationRequested ? new CancellationTokenSource(3000) : null)
-                    status = api().PostTransferResult(marker.JobId, marker.PendingOk, marker.PendingOutput, budget?.Token ?? stop);
+                lock (Gate) return state == _state && state.FileTransfers.Contains(marker)
+                    && marker.CreatedUtcTicks > DateTime.UtcNow.Ticks - MarkerLifetime;
             }
-            catch { return 0; }
-            if (status == 404 || status == 410)
+            if (!Pending()) return 0;
+            if (marker.Publishing)
             {
-                if (marker.Type == "file_push" && marker.PendingOk && marker.Published != null)
+                // A crash can fall on either side of the rename. An inaccessible file proves neither.
+                bool published;
+                try { published = FileTransferFolder.MatchPublished(marker.Published); }
+                catch { return 0; }
+                lock (Gate)
                 {
-                    bool deleted;
-                    try { deleted = FileTransferFolder.DeletePublished(marker.Published); }
-                    catch { deleted = false; }
-                    Log.Info($"File transfer job={marker.JobId} http={status} deleted={deleted}");
+                    if (!Pending()) return 0;
+                    if (!published) Interrupted(marker);
+                    marker.Publishing = false;
+                    Save(state);
                 }
             }
-            if (status >= 200 && status < 300 || status >= 400 && status < 500)
+            int status = marker.DeleteStatus;
+            if (status != 404 && status != 410)
+            {
+                try
+                {
+                    using (var budget = stop.IsCancellationRequested ? new CancellationTokenSource(3000) : null)
+                        status = api().PostTransferResult(marker.JobId, marker.PendingOk, marker.PendingOutput, budget?.Token ?? stop);
+                }
+                catch { return 0; }
+            }
+            if ((status == 404 || status == 410) && marker.Type == "file_push" && marker.PendingOk && marker.Published != null)
+            {
+                lock (Gate)
+                {
+                    if (!Pending()) return 0;
+                    marker.DeleteStatus = status;
+                    Save(state);
+                }
+                bool deleted = false;
+                try { deleted = FileTransferFolder.DeletePublished(marker.Published, Pending); }
+                catch { return 0; }
+                finally { Log.Info($"File transfer job={marker.JobId} http={status} deleted={deleted}"); }
+            }
+            if (status >= 200 && status < 300 || TerminalRefusal(status))
             {
                 lock (Gate)
                 {

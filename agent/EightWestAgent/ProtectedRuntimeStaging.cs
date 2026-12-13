@@ -389,11 +389,21 @@ namespace EightWest.Agent
             return security;
         }
 
+        internal static bool CanAdoptTransferDirectory(bool protectedAcl, string owner, IEnumerable<StagingAclRule> rules,
+            IEnumerable<string> childOwners)
+        {
+            if (childOwners == null || !IsExactManagedDirectoryPolicy(protectedAcl, owner, rules)) return false;
+            foreach (var child in childOwners)
+                if (child != LocalSystemSid && child != AdministratorsSid) return false;
+            return true;
+        }
+
         internal sealed class ManagedDirectoryChain : IDisposable
         {
             internal string Path { get; private set; }
             private readonly List<SafeFileHandle> _held = new List<SafeFileHandle>();
             private readonly string _owner;
+            private bool _checkFiles;
 
             internal ManagedDirectoryChain(string owner) { _owner = owner; }
 
@@ -402,24 +412,24 @@ namespace EightWest.Agent
                 var policy = BuildMachineOnlyAcl(_owner);
                 Directory.CreateDirectory(path, policy);
                 // LIST_DIRECTORY participates in sharing. Hold each parent without delete sharing.
-                var handle = EightWest.Endpoint.ModuleImage.OpenEntry(path, true, 0x000e0081, 3);
+                var handle = EightWest.Endpoint.ModuleImage.OpenEntry(path, true, 0x00020081, 3);
                 _held.Add(handle);
                 Path = path;
-                var current = Read(handle);
-                if (Exact(current)) return;
-                var owner = current.GetOwner(typeof(SecurityIdentifier)).Value;
-                if (RootDirectoryOverrideForTests != null || (owner != LocalSystemSid && owner != AdministratorsSid)
-                    || HasDangerousUntrustedAccess(ReadRules(current)))
+                if (!Exact(Read(handle), false))
                     throw new InvalidOperationException("managed_directory_untrusted");
-                if (!SetKernelObjectSecurity(handle, 0x80000005, policy.GetSecurityDescriptorBinaryForm()))
-                    throw new Win32Exception(Marshal.GetLastWin32Error());
-                if (!Exact(Read(handle))) throw new InvalidOperationException("managed_directory_acl_not_exact");
+            }
+
+            internal void RequireManagedFiles()
+            {
+                _checkFiles = true;
+                Verify();
             }
 
             internal void Verify()
             {
                 foreach (var handle in _held)
-                    if (!Exact(Read(handle))) throw new InvalidOperationException("managed_directory_changed");
+                    if (!Exact(Read(handle), _checkFiles && handle == _held[_held.Count - 1]))
+                        throw new InvalidOperationException("managed_directory_changed");
             }
 
             private static DirectorySecurity Read(SafeFileHandle handle)
@@ -430,19 +440,46 @@ namespace EightWest.Agent
                 var bytes = new byte[65536];
                 if (!GetKernelObjectSecurity(handle, 5, bytes, bytes.Length, out int used) || used < 20 || used > bytes.Length)
                     throw new Win32Exception(Marshal.GetLastWin32Error());
+                // GetAccessRules can omit ACE types it cannot represent.
+                if (new RawSecurityDescriptor(bytes, 0).DiscretionaryAcl?.Count != 2)
+                    throw new InvalidOperationException("managed_directory_untrusted");
                 var policy = new DirectorySecurity();
                 policy.SetSecurityDescriptorBinaryForm(bytes);
                 return policy;
             }
 
-            private bool Exact(DirectorySecurity policy)
+            private IEnumerable<string> ChildOwners()
             {
-                if (policy.GetOwner(typeof(SecurityIdentifier)).Value != _owner) return false;
+                var bytes = new byte[65536];
+                foreach (var entry in Directory.EnumerateFileSystemEntries(Path))
+                {
+                    using (var child = WindowsFileProbe.OpenFile(entry, 0x20080, FileShare.ReadWrite | FileShare.Delete,
+                        FileMode.Open, WindowsFileProbe.OpenReparsePoint | WindowsFileProbe.OpenNoRecall))
+                    {
+                        var info = EightWest.Endpoint.ModuleImage.Inspect(child);
+                        if ((info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0)
+                            throw new InvalidOperationException("managed_directory_entry");
+                        if (!GetKernelObjectSecurity(child, 1, bytes, bytes.Length, out int used) || used < 20 || used > bytes.Length)
+                            throw new Win32Exception(Marshal.GetLastWin32Error());
+                        var owner = new RawSecurityDescriptor(bytes, 0).Owner?.Value;
+                        yield return owner == _owner ? LocalSystemSid : owner;
+                    }
+                }
+            }
+
+            private bool Exact(DirectorySecurity policy, bool checkFiles)
+            {
+                var owner = policy.GetOwner(typeof(SecurityIdentifier)).Value;
                 var rules = ReadRules(policy);
                 if (_owner != LocalSystemSid)
+                {
+                    if (owner != _owner) return false;
+                    owner = LocalSystemSid;
                     foreach (var rule in rules)
                         if (rule.Sid == _owner) rule.Sid = LocalSystemSid;
-                return IsExactManagedDirectoryPolicy(policy.AreAccessRulesProtected, LocalSystemSid, rules);
+                }
+                return CanAdoptTransferDirectory(policy.AreAccessRulesProtected, owner, rules,
+                    checkFiles ? ChildOwners() : Array.Empty<string>());
             }
 
             public void Dispose()
@@ -453,9 +490,7 @@ namespace EightWest.Agent
 
             [DllImport("advapi32.dll", SetLastError = true)]
             private static extern bool GetKernelObjectSecurity(SafeFileHandle handle, uint sections,
-                byte[] descriptor, int length, out int used);
-            [DllImport("advapi32.dll", SetLastError = true)]
-            private static extern bool SetKernelObjectSecurity(SafeFileHandle handle, uint sections, byte[] descriptor);
+                [Out] byte[] descriptor, int length, out int used);
         }
 
         internal static ManagedDirectoryChain SecureManagedDirectoryChain(string[] order)
