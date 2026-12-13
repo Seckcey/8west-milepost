@@ -82,7 +82,7 @@ EOF
     if [ -d /etc/milepost-agent ]; then
       find -P /etc/milepost-agent -mindepth 1 -maxdepth 1 \
         \( -name terminal-policy.json -o -name '.terminal-policy.*' \) \
-        -type f -uid 0 -links 1 -delete
+        -type f -uid 0 -delete
     fi
     if [ -d /var/lib/milepost-agent-updater ]; then
       find -P /var/lib/milepost-agent-updater -mindepth 1 -maxdepth 1 \

@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -231,7 +232,8 @@ func TestBuildAndDebPackagingContracts(t *testing.T) {
 	packageScript := readContractFile(t, "scripts/package-deb.sh")
 	for _, needle := range []string{
 		"VERSION=${2:-0.3.0-1}", `[ "$VERSION" = 0.3.0-1 ]`, "Depends: ca-certificates, systemd, passwd, dpkg, apt",
-		"dpkg-deb --build --root-owner-group", "usr/lib/milepost-agent", "amd64|arm64",
+		"dpkg-deb --build --root-owner-group -Zxz", "usr/lib/milepost-agent", "amd64|arm64",
+		`ar t "$OUTPUT"`, "debian-binary\ncontrol.tar.xz\ndata.tar.xz",
 		"install -d -m 0755", `chmod 0644 "$PKG/DEBIAN/control"`,
 		`require_mode 755 "$PKG/usr/lib/milepost-agent/milepost-agent"`,
 		`require_mode 644 "$PKG/lib/systemd/system/milepost-agent.service"`,
@@ -547,6 +549,15 @@ func TestTerminalLogArguments(t *testing.T) {
 				}
 				if s, ok := call.Fun.(*ast.SelectorExpr); ok {
 					id, ok := s.X.(*ast.Ident)
+					if ok && id.Name == "fmt" && len(call.Args) > 0 {
+						switch s.Sel.Name {
+						case "Fprint", "Fprintf", "Fprintln":
+							switch strings.Trim(types.ExprString(call.Args[0]), "()") {
+							case "os.Stdout", "os.Stderr":
+								t.Error("terminal console write", set.Position(call.Pos()))
+							}
+						}
+					}
 					if !ok || id.Name != "log" {
 						return true
 					}

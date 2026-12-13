@@ -37,14 +37,14 @@ cleanup() {
     sudo rmdir "$drop/$unit.d" 2>/dev/null
   done
   sudo systemctl daemon-reload
-  sudo rm -f -- "$etc/ci-switch"
+  sudo rm -f -- "$etc/ci-switch" "$etc/.terminal-policy.link"
   sudo dpkg --purge milepost-agent >/dev/null
   for account in milepost-agent milepost-jobs; do
     sudo userdel "$account" 2>/dev/null
     sudo groupdel "$account" 2>/dev/null
   done
   sudo rmdir /var/lib/milepost-jobs 2>/dev/null
-  rm -f -- "$work/test" "$work/sleep"
+  rm -f -- "$work/test" "$work/sleep" "$work/target"
   rmdir "$work"
 }
 trap cleanup EXIT
@@ -77,8 +77,15 @@ for path in "$state/.update-ci" "$etc/.terminal-policy.ci" "$state/terminal-bind
   sudo install -m 0600 /dev/null "$path"
 done
 sudo install -m 0700 /dev/null "$state/.update-executable"
+sudo install -m 0600 /dev/null "$policy"
+sudo ln "$policy" "$etc/.terminal-policy.interrupted"
+sudo install -m 0600 /dev/null "$work/target"
+sudo ln -s "$work/target" "$etc/.terminal-policy.link"
 sudo dpkg --purge milepost-agent
-for path in "$state/.update-ci" "$state/.update-executable" "$etc/.terminal-policy.ci" "$state/terminal-bind-pending.json" "$marker"; do
+sudo test -L "$etc/.terminal-policy.link"
+sudo test -f "$work/target"
+sudo rm -- "$etc/.terminal-policy.link"
+for path in "$state/.update-ci" "$state/.update-executable" "$policy" "$etc/.terminal-policy.ci" "$etc/.terminal-policy.interrupted" "$state/terminal-bind-pending.json" "$marker"; do
   sudo test ! -e "$path"
 done
 # Simulate files left by the previous release's purge.

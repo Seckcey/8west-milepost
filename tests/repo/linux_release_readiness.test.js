@@ -139,7 +139,7 @@ function makeManifest(bundle, artifacts) {
   fs.writeFileSync(path.join(bundle, 'linux-agent-release.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 }
 
-function buildDeb(bundle, arch, { actualVersion = VERSION, ownsConfig = false, ownsSwitch = false, omitTemplate = false } = {}) {
+function buildDeb(bundle, arch, { actualVersion = VERSION, ownsConfig = false, ownsSwitch = false, omitTemplate = false, compression = 'xz' } = {}) {
   const root = fs.mkdtempSync(path.join(bundle, `.pkg-${arch}-`));
   fs.mkdirSync(path.join(root, 'DEBIAN'), { recursive: true });
   fs.mkdirSync(path.join(root, 'usr', 'lib', 'milepost-agent'), { recursive: true });
@@ -181,7 +181,7 @@ Description: fixture
     fs.writeFileSync(path.join(root, 'etc', 'milepost-agent', 'config.json'), '{}\n');
   }
   const output = path.join(bundle, `milepost-agent-${arch}.deb`);
-  const result = run('dpkg-deb', ['--build', '--root-owner-group', root, output]);
+  const result = run('dpkg-deb', ['--build', '--root-owner-group', '-Z' + compression, root, output]);
   fs.rmSync(root, { recursive: true, force: true });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   return output;
@@ -310,7 +310,8 @@ test('bundle validator rejects mismatched Debian metadata and package-owned endp
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /must not own endpoint configuration/);
     for (const [options, reason] of [[{ ownsSwitch: true }, /must not own the terminal switch/],
-      [{ omitTemplate: true }, /terminal template is missing/]]) {
+      [{ omitTemplate: true }, /terminal template is missing/],
+      [{ compression: 'gzip' }, /unexpected Debian archive members/]]) {
       const invalid = makeBundle(t, { amd64: options });
       result = run('bash', [path.join(TOOLS, 'validate-bundle.sh'), invalid, COMMIT]);
       assert.notEqual(result.status, 0);

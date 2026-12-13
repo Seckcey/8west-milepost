@@ -72,7 +72,7 @@ function fixture(t, previousRelease = false) {
         for (const name of ['milepost-agent', 'milepost-helper']) write(path.join(pkg, `usr/lib/milepost-agent/${name}`), crypto.randomBytes(4096), 0o755);
         for (const name of ['milepost-agent', 'milepost-agent-helper', 'milepost-agent-update-supervisor', 'milepost-agent-terminal@']) write(path.join(pkg, `lib/systemd/system/${name}.service`), '[Service]\n');
         write(path.join(pkg, 'etc/milepost-agent/helper-policy.json'), '{}\n', 0o600);
-        checked(run('dpkg-deb', ['--build', '--root-owner-group', pkg, target]));
+        checked(run('dpkg-deb', ['--build', '--root-owner-group', '-Zxz', pkg, target]));
       } else {
         // Only the archive validator's Mach-O header is represented; never executable code.
         write(target, Buffer.concat([Buffer.from(arch === 'amd64' ? 'cffaedfe07000001' : 'cffaedfe0c000001', 'hex'), crypto.randomBytes(4096)]));

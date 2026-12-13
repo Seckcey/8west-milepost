@@ -13,7 +13,7 @@ printf '%s\n' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([+~-][A-Za-z0-9.]+)
   || { echo "invalid Debian version" >&2; exit 2; }
 [ "$VERSION" = 0.3.0-1 ] \
   || { echo "this reviewed agent source must be packaged as 0.3.0-1" >&2; exit 2; }
-for REQUIRED_COMMAND in awk cat chmod dirname dpkg-deb grep install mkdir mktemp rm stat tar; do
+for REQUIRED_COMMAND in ar awk cat chmod dirname dpkg-deb grep install mkdir mktemp rm stat tar; do
   command -v "$REQUIRED_COMMAND" >/dev/null 2>&1 || { echo "$REQUIRED_COMMAND is required" >&2; exit 1; }
 done
 
@@ -90,7 +90,12 @@ for SCRIPT in preinst postinst prerm postrm; do
 done
 
 OUTPUT="$ROOT_DIR/dist/milepost-agent_${VERSION}_${ARCH}.deb"
-dpkg-deb --build --root-owner-group "$PKG" "$OUTPUT"
+# Debian 11 cannot unpack the zstd default on newer build hosts.
+dpkg-deb --build --root-owner-group -Zxz "$PKG" "$OUTPUT"
+MEMBERS=$(ar t "$OUTPUT")
+[ "$MEMBERS" = 'debian-binary
+control.tar.xz
+data.tar.xz' ] || { echo "unexpected Debian archive members" >&2; exit 1; }
 
 # Verify the built archive, not only the staging tree. These checks are intentionally suitable for
 # the same unprivileged Debian/Ubuntu CI job that creates the artifact.

@@ -286,6 +286,7 @@ func (m *jobManager) executeJob(ctx context.Context, g *credentialGate, p native
 		return execute(g.Current().Token)
 	}
 	until := m.now().Add(10 * time.Minute)
+	var lastProbe *helperStatus
 	result := operationResult{Status: "error", ExitCode: 75, Output: "update not staged while credential rotation was pending"}
 	for ctx.Err() == nil && m.now().Before(until) {
 		// Check inside Use so a concurrent bind either waits for us or goes first.
@@ -296,9 +297,11 @@ func (m *jobManager) executeJob(ctx context.Context, g *credentialGate, p native
 				probe, cancel := context.WithTimeout(ctx, min(helperCapabilityProbeTimeout, until.Sub(m.now())))
 				status := helper.Status(probe)
 				cancel()
+				lastProbe = &status
 				waiting = !status.Available || !status.AgentUpdate || !m.now().Before(until)
 			}
 			if !waiting {
+				lastProbe = nil
 				result = execute(c.Token)
 			}
 			return result.Err
@@ -314,6 +317,14 @@ func (m *jobManager) executeJob(ctx context.Context, g *credentialGate, p native
 		remaining := until.Sub(m.now())
 		if remaining <= 0 || m.wait(ctx, min(m.retryDelay, remaining)) != nil {
 			break
+		}
+	}
+	if lastProbe != nil {
+		if !lastProbe.Available {
+			return operationResult{Status: "error", ExitCode: 69, Output: "privileged helper is unavailable"}
+		}
+		if !lastProbe.AgentUpdate {
+			return operationResult{Status: "error", ExitCode: 77, Output: "update staging unavailable (check helper policy and prerequisites)"}
 		}
 	}
 	return result

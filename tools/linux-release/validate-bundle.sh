@@ -10,7 +10,7 @@ EXPECTED_COMMIT="${2:-}"
   echo "usage: validate-bundle.sh <bundle-dir> <expected-source-commit>" >&2
   exit 2
 }
-for command in php dpkg-deb sha256sum stat tar; do
+for command in ar php dpkg-deb sha256sum stat tar; do
   command -v "$command" >/dev/null 2>&1 || { echo "linux-release: $command is required" >&2; exit 1; }
 done
 [[ "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo 'linux-release: invalid source commit' >&2; exit 1; }
@@ -38,6 +38,9 @@ for record in "${records[@]}"; do
     || { echo "linux-release: package size mismatch: $file" >&2; exit 1; }
   [[ "$actual_sha" == "$expected_sha" ]] \
     || { echo "linux-release: package SHA-256 mismatch: $file" >&2; exit 1; }
+  members=$(ar t "$package_path")
+  [[ "$members" == $'debian-binary\ncontrol.tar.xz\ndata.tar.xz' ]] \
+    || { echo "linux-release: unexpected Debian archive members: $file" >&2; exit 1; }
   [[ "$(dpkg-deb --field "$package_path" Package)" == "$package" \
       && "$(dpkg-deb --field "$package_path" Version)" == "$version" \
       && "$(dpkg-deb --field "$package_path" Architecture)" == "$arch" ]] \

@@ -552,3 +552,18 @@ func TestUpdateRetryChecksStaging(t *testing.T) {
 		}
 	}
 }
+
+func TestUpdateWaitReportsLastProbe(t *testing.T) {
+	for _, denial := range []operationResult{{Status: "error", ExitCode: 75, Output: "another privileged operation is active"}, {Status: "error", ExitCode: 77, Output: "terminal rotation is unresolved"}} {
+		e := &probingUpdate{retryExecutor: retryExecutor{results: []operationResult{denial}}}
+		m := newJobManager(nil, e, "")
+		now := time.Unix(1000, 0)
+		m.now = func() time.Time { return now }
+		m.retryDelay = 5 * time.Minute
+		m.wait = func(_ context.Context, d time.Duration) error { now = now.Add(d); return nil }
+		got := m.executeJob(context.Background(), newCredentialGate(credentialSnapshot{testToken, 1}), opPayload("agent_update", "{}"))
+		if e.calls != 1 || e.helper.probes != 1 || got.Status != "error" || got.ExitCode != 77 || got.Output != "update staging unavailable (check helper policy and prerequisites)" {
+			t.Error("stale admission failure after staging probe", got.Output)
+		}
+	}
+}
