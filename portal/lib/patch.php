@@ -339,7 +339,10 @@ function patch_default_settings(): array
 
 function patch_is_server_os(array $agentRow): bool
 {
-    return mp_agent_platform($agentRow) === 'windows' && stripos((string)($agentRow['os_name'] ?? ''), 'Server') !== false;
+    // An unlisted edition still receives workstation updates. The bare family is an agent fallback.
+    $os = (string)($agentRow['os_name'] ?? '');
+    return mp_agent_platform($agentRow) === 'windows'
+        && (strcasecmp(trim($os), 'Windows') === 0 || mp_os_name_is_server($os));
 }
 
 function patch_ring_for(string $policyRing, bool $explicit, bool $isServer): string
@@ -395,7 +398,8 @@ function patch_settings_for_agent(int $agentId): array
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "default rings"
     catch (Throwable $e) { /* pre-migration / no policy tables */ }
     $s['ring'] = patch_ring_for($s['ring'], $explicit, patch_is_server_os($row));
-    $s['restart_requires_person'] = patch_restart_requires_person($row);
+    $s['restart_requires_person'] = patch_restart_needs_person_now(db(), $agentId, $row);
+    $s['reboot']['prompt_user'] = true;
     if (!$s['policy_readable'] || $s['restart_requires_person']) $s['reboot']['policy'] = 'never';
     return $cache[$ck] = $s;
 }
@@ -438,7 +442,7 @@ function patch_allows_overdue_restart(PDO $pdo, int $agentId): bool
             WHERE id=? AND tenant_id=? AND is_archived=0 FOR UPDATE');
         $query->execute([$agentId, tenant_require()]);
         $agent = $query->fetch(PDO::FETCH_ASSOC);
-        if (!$agent || patch_restart_requires_person($agent)) return false;
+        if (!$agent || patch_restart_needs_person_now($pdo, $agentId, $agent)) return false;
         $scopes = policy_scope_chain($agent);
         if (!in_array('client', array_column($scopes, 0), true)) return false;
         $assignments = patch_overdue_restart_assignments($pdo, $scopes);
@@ -635,14 +639,22 @@ function patch_rollout_restart_expiries(PDO $pdo, int $rolloutId, array $candida
     foreach ($candidates as ['target_id'=>$targetId, 'agent_id'=>$agentId, 'since'=>$since]) {
         $sinceByTarget[$targetId][$agentId] = min($sinceByTarget[$targetId][$agentId] ?? $since, $since);
     }
+    $kinds = [
+        PATCH_RESTART_HELD => 'held',
+        PATCH_RESTART_PERSON => 'person',
+        PATCH_RESTART_BUSY => 'busy',
+        PATCH_RESTART_WARNING_HELD => 'warning',
+        PATCH_RESTART_ALREADY_DONE => 'already_done',
+    ] + array_flip(PATCH_RESTART_STOP_OUTPUTS);
     $jobs = tenant_query($pdo, 'SELECT t.id AS target_id, t.agent_id, j.payload, j.output, j.finished_at
         FROM patch_rollouts r JOIN patch_rollout_targets t ON t.rollout_id=r.id
         JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id JOIN jobs j ON j.agent_id=a.id
         WHERE r.tenant_id=? AND r.id=? AND t.id IN (' . implode(',', array_fill(0, count($sinceByTarget), '?')) . ')
-          AND j.job_type=? AND j.status=? AND CAST(j.output AS BINARY) IN (?,?,?,?) AND j.finished_at>=?
+          AND j.job_type=? AND j.status=? AND CAST(j.output AS BINARY) IN (?,?,?,?,?, ?,?,?,?,?,?,?)
+          AND j.finished_at>=?
         ORDER BY j.finished_at DESC, j.id DESC',
         [tenant_require(), $rolloutId, ...array_keys($sinceByTarget), 'restart', 'expired',
-         PATCH_RESTART_HELD, PATCH_RESTART_PERSON, PATCH_RESTART_BUSY, PATCH_RESTART_ALREADY_DONE, min(array_column($candidates, 'since'))]);
+         ...array_keys($kinds), min(array_column($candidates, 'since'))]);
     $expiries = [];
     foreach ($jobs as $job) {
         $agentId = (int)$job['agent_id'];
@@ -651,12 +663,7 @@ function patch_rollout_restart_expiries(PDO $pdo, int $rolloutId, array $candida
         if (isset($expiries[$agentId]) || $since === null || $job['finished_at'] < $since) continue;
         $payload = json_decode((string)$job['payload'], true);
         if (($payload['patch_rollout_target_id'] ?? null) !== $targetId) continue;
-        $kind = match ($job['output']) {
-            PATCH_RESTART_HELD => 'held',
-            PATCH_RESTART_PERSON => 'person',
-            PATCH_RESTART_BUSY => 'busy',
-            PATCH_RESTART_ALREADY_DONE => 'already_done',
-        };
+        $kind = $kinds[$job['output']];
         $expiries[$agentId] = ['kind'=>$kind, 'finished_at'=>$job['finished_at']];
     }
     return $expiries;
@@ -691,6 +698,15 @@ function patch_rollout_hold_observe(PDO $pdo, array $rollout, array $target, ?ar
         if ($hold === null && !$wasHeld) return;
         if ((int)$rollout['tenant_id'] !== tenant_require() || (int)$target['rollout_id'] !== $rolloutId) {
             throw new TenantNotScoped('patch hold target is outside the bound rollout');
+        }
+        // Keep collecting evidence during a stop, but show staff what prevents the restart.
+        if (in_array($hold['reason'] ?? null, ['scan_wait','app_restart_scan','restart_policy'], true)
+            && $target['state'] === 'installed' && empty($target['reboot_job_id'])) {
+            $stop = patch_client_block($pdo, (int)$target['client_id'], strtotime($observedAt . ' UTC'));
+            if ($stop !== null) $hold = $stop;
+            elseif (array_intersect($rollout['blocked_kbs'], patch_kb_sanitize($target['kb_list']))) {
+                $hold = patch_hold_make('kb_blocked');
+            }
         }
         $result = '';
         if ($hold === null) {

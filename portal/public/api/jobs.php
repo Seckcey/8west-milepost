@@ -97,11 +97,12 @@ if ($method === 'GET') {
         }
 
         $allowedJobTypes = mp_agent_allowed_job_types($claimAgent);
-        if (!in_array('restart', $allowedJobTypes, true)
-            && (mp_agent_platform($claimAgent) === 'unknown' || mp_os_name_is_server((string)$claimAgent['os_name']))) {
+        if (!in_array('restart', $allowedJobTypes, true)) {
             // Otherwise bulk expiry would strand the installed target on a refused job.
             require_once __DIR__ . '/../../lib/patch_restart_gate.php';
-            patch_restart_hold_unclaimable($pdo, (int)$claimAgent['id']);
+            if (patch_restart_needs_person_now($pdo, (int)$claimAgent['id'], $claimAgent)) {
+                patch_restart_hold_unclaimable($pdo, (int)$claimAgent['id']);
+            }
         }
         if ($allowedJobTypes === []) {
             $refusedIds = $pdo->prepare(
@@ -169,6 +170,10 @@ if ($method === 'GET') {
                 if (in_array($next['job_type'], ['patch_install','winget_install'], true)) {
                     require_once __DIR__ . '/../../lib/patch_stop.php';
                     if (!patch_install_claim_allowed($pdo, (int)$claimAgent['id'], $next)) continue;
+                }
+                if ($next['job_type'] === 'restart') {
+                    require_once __DIR__ . '/../../lib/patch_restart_gate.php';
+                    if (!patch_restart_claim_allowed($pdo, (int)$claimAgent['id'], $next)) continue;
                 }
                 if (in_array($next['job_type'], ['powershell','cmd'], true)) {
                     require_once __DIR__ . '/../../lib/endpoint_shell_alert.php';
@@ -264,10 +269,6 @@ if ($method === 'GET') {
                 if ($claimAllowed && !mp_native_is_job((string)$candidate['job_type'])
                     && ($coordinateShell ?? repair_execution_required($pdo,(int)$claimAgent['id']))) {
                     $claimAllowed=repair_execution_claim($pdo,(int)$candidate['id'],(int)$claimAgent['id']);
-                }
-                if ($claimAllowed && $candidate['job_type'] === 'restart') {
-                    require_once __DIR__ . '/../../lib/patch_restart_gate.php';
-                    $claimAllowed = patch_restart_claim_allowed($pdo, (int)$claimAgent['id'], $candidate);
                 }
                 if ($claimAllowed && in_array($candidate['job_type'],['file_push','file_pull'],true)) {
                     require_once __DIR__ . '/../../lib/file_transfer.php';

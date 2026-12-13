@@ -28,9 +28,13 @@ try {
     $aSt = $pdo->prepare("SELECT id, client_id, site_id, group_id, os_name, COALESCE(NULLIF(display_name,''), NULLIF(hostname,''), CONCAT('agent#',id)) AS name
                             FROM agents WHERE is_archived=0 AND tenant_id = ? ORDER BY name");
     $aSt->execute([$scTid]);
+    $captions = patch_restart_inventory_captions($pdo);
     foreach ($aSt->fetchAll(PDO::FETCH_ASSOC) as $agent) {
+        $agent['windows'] = mp_agent_platform($agent) === 'windows';
+        $agent['server_ring'] = patch_is_server_os($agent);
+        $agent['inventory_os'] = $captions[(int)$agent['id']] ?? null;
         $agent['restart_requires_person'] = patch_restart_requires_person($agent);
-        unset($agent['os_name']);
+        unset($agent['os_name'], $agent['inventory_os']);
         $agents[] = $agent;
     }
     $windowRows = tenant_query($pdo, 'SELECT * FROM maintenance_windows WHERE tenant_id = ? ORDER BY name', [$scTid])->fetchAll(PDO::FETCH_ASSOC);
@@ -132,7 +136,7 @@ foreach (patch_rollouts_list() as $ro) {
     }
     $restartWaiting = null;
     if ($ro['status'] === 'running' && $by['installed'] > 0 && $enabledWindows !== null) {
-        try { $restartWaiting = patch_restart_waiting_count($pdo, $ro, $enabledWindows, $nowTs); }
+        try { $restartWaiting = patch_restart_waiting_count($pdo, $ro, $enabledWindows, $nowTs, $captions); }
         catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
         catch (PDOException $e) { /* Older schemas can still show ordinary rollout progress. */ }
     }

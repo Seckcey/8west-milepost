@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__.'/desktop_sessions.php';
 require_once __DIR__.'/desktop_control_v2.php';
 require_once __DIR__.'/desktop_cua.php';
+require_once __DIR__.'/desktop_cleanup_readiness.php';
 require_once __DIR__.'/desktop_hold.php';
 
 function desktop_native_session(PDO $pdo,string $capability,string $pairing): array
@@ -51,7 +52,7 @@ function desktop_native_watch(PDO $pdo,string $session): ?array
  * during the wait therefore loses nothing: no action is ever claimed onto a socket that sat idle.
  * A hold needs a place (one per pairing, a fixed number across the server). Without one, with
  * holds off, or with nothing to wait for, the poll answers at once. */
-function desktop_native_dispatch(PDO $pdo,string $capability,array $request,?callable $pause=null): array
+function desktop_native_dispatch(PDO $pdo,string $capability,array $request,?callable $pause=null,?bool $cleanupReady=null): array
 {
     $started=microtime(true);$data=$request['data']??null;$hold=null;
     if(($request['operation']??null)==='poll'&&is_array($data)&&desktop_keys($data,['clock_version','wait_ms'])){
@@ -59,7 +60,7 @@ function desktop_native_dispatch(PDO $pdo,string $capability,array $request,?cal
             throw new DesktopRefused('invalid_request',400);
         $hold=min($data['wait_ms'],desktop_native_hold_limit());$request['data']=['clock_version'=>1];
     }
-    $reply=desktop_native_once($pdo,$capability,$request);
+    $reply=desktop_native_once($pdo,$capability,$request,$cleanupReady);
     if($hold===null)return $reply;
     $place=$hold>0&&desktop_native_quiet_reply($reply)?desktop_hold_acquire('poll',$request['pairing_id']):null;
     if($place!==null){
@@ -79,13 +80,15 @@ function desktop_native_dispatch(PDO $pdo,string $capability,array $request,?cal
     $reply['desktop_clock']=['version'=>1,'server_unix_ms'=>(int)ceil($now*1000),'held_ms'=>max(0,(int)floor(($now-$started)*1000))];
     return $reply;
 }
-function desktop_native_once(PDO $pdo,string $capability,array $request): array
+function desktop_native_once(PDO $pdo,string $capability,array $request,?bool $cleanupReady=null): array
 {
     if(!desktop_keys($request,['contract','pairing_id','operation','data'])||$request['contract']!==MP_DESKTOP_CONTRACT
         ||!is_string($request['pairing_id'])||!is_string($request['operation'])||!is_array($request['data']))throw new DesktopRefused('invalid_request',400);
     $initial=desktop_native_session($pdo,$capability,$request['pairing_id']);tenant_bind((int)$initial['tenant_id']);
     $clockRequested=$request['operation']==='poll'&&desktop_keys($request['data'],['clock_version'])&&$request['data']['clock_version']===1;
-    $reply=desktop_transaction($pdo,static function()use($pdo,$initial,$request,$clockRequested):array{
+    // Check before taking locks. The response is still needed to validate and classify the outcome.
+    $retainCuaPayload=$request['operation']==='cua_result'&&($cleanupReady??desktop_cleanup_available());
+    $reply=desktop_transaction($pdo,static function()use($pdo,$initial,$request,$clockRequested,$retainCuaPayload):array{
         $agent=desktop_agent($pdo,(int)$initial['tenant_id'],(int)$initial['agent_id'],true,true);
         $row=desktop_session($pdo,$initial['session_id'],(int)$initial['tenant_id'],(int)$initial['client_id']);
         if(!hash_equals($initial['native_capability_hash'],$row['native_capability_hash']))throw new DesktopRefused('unauthorized',401);
@@ -231,7 +234,7 @@ function desktop_native_once(PDO $pdo,string $capability,array $request): array
             return ['ok'=>true,'state'=>'active'];
         }
         if($op==='result')return desktop_native_result($pdo,$row,$data);
-        if($op==='cua_result')return desktop_cua_result($pdo,$row,$data);
+        if($op==='cua_result')return desktop_cua_result($pdo,$row,$data,$retainCuaPayload);
         throw new DesktopRefused('unsupported_action',400);
     });
     if($clockRequested)$reply['desktop_clock']=['version'=>1,'server_unix_ms'=>(int)ceil(microtime(true)*1000)];

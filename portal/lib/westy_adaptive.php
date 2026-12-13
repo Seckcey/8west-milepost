@@ -443,7 +443,8 @@ function westy_adaptive_plan(PDO $pdo,array $session,array $agent):?array
         require_once __DIR__.'/patch.php';
         $effective=effective_policy_for_agent((int)$session['agent_id'])['effective'];
         $restart=array_replace(patch_default_settings()['reboot'],$effective['patch_settings']['reboot']??[]);
-        if(patch_restart_requires_person($agent))$restart['policy']='never';
+        $restart['prompt_user']=true;
+        if(patch_restart_needs_person_now($pdo,(int)$session['agent_id'],$agent))$restart['policy']='never';
         $plan['instructions'][]='Current configured restart policy: '.json_encode($restart,JSON_THROW_ON_ERROR)
             .'. Honor its grace/prompt rules and current interactive work; use the existing independently reviewed action/approval path. Updates do not restart automatically.';
     }catch(TenantScopeMissing|TenantNotScoped $e){throw $e;}

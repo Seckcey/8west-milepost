@@ -58,10 +58,21 @@ hold_check(patch_hold_restart_outcome($sent, 'installed', false, ['kind'=>'perso
     'waiting'=>true, 'hold'=>patch_hold_make('restart_person') + ['since'=>$finished],
     'result'=>'restart held: a person must restart this computer',
 ], 'a server refused at claim waits for a person even before the next tick');
+hold_check(patch_hold_restart_outcome($sent, 'installed', false, ['kind'=>'warning', 'finished_at'=>$finished]) === [
+    'waiting'=>true, 'hold'=>patch_hold_make('restart_warning') + ['since'=>$finished],
+    'result'=>'restart held: the job did not include the required 5-minute warning',
+], 'an old warning is replaced on the next eligible tick');
 hold_check(patch_hold_restart_outcome($sent, 'installed', false, ['kind'=>'busy', 'finished_at'=>$finished]) === [
     'waiting'=>true, 'hold'=>patch_hold_make('restart_busy') + ['since'=>$finished],
     'result'=>'restart held: another job may still be running',
 ], 'a busy claim is a wait even before the next tick');
+foreach (['updates_stopped_all','updates_stopped','updates_paused','client_stopped','kb_blocked','restart_plan','restart_policy'] as $code) {
+    $outcome = patch_hold_restart_outcome(['result'=>'restart queued'] + $resumed, 'installed', false,
+        ['kind'=>$code,'finished_at'=>$finished]);
+    hold_check($outcome['waiting'] && $outcome['hold'] === patch_hold_make($code) + ['since'=>$finished]
+        && str_contains($outcome['result'], patch_hold_text(patch_hold_make($code), [])['reason']),
+        "show the specific $code hold before the next tick");
+}
 hold_check(patch_hold_restart_outcome($sent, 'installed', false, ['kind'=>'already_done', 'finished_at'=>$end]) === [
     'waiting'=>false, 'hold'=>null, 'result'=>'restart not needed: this computer was already restarted after the updates',
 ], 'a restart found unnecessary in the same second as the resume stays in history');
@@ -81,7 +92,7 @@ foreach ([
 }
 
 foreach ([['installing','',false,'install started'], ['verified','',false,'nothing left to install'],
-          ['installed','',true,'restart sent'], ['installed','',false,'installed, waiting for scan'],
+          ['installed','',true,'restart queued'], ['installed','',false,'installed, waiting for scan'],
           ['failed','scan timed out',false,'failed: scan timed out']] as [$state,$error,$queued,$expected]) {
     hold_check(patch_hold_result($state, $error, $queued) === $expected, 'result describes the step taken');
 }
@@ -110,14 +121,22 @@ hold_check(patch_hold_plan_reason($rollout, [], null, $deadline) === null, 'soak
 hold_check(patch_hold_plan_reason(['status'=>'completed'] + $rollout, ['held'=>true], null, $now) === null, 'finished plans have no active wait');
 foreach (['plan_paused','plan_stopped','stage_health','stage_soak','stage_waiting','client_stopped','updates_stopped',
           'updates_paused','offline','install_open','earlier_command','apps_window','scan_wait','restart_grace',
-          'restart_window','restart_boot_check','restart_person','restart_busy','restart_policy','updates_stopped_all','kb_blocked'] as $code) {
+          'restart_window','restart_boot_check','restart_queued','restart_person','restart_busy','restart_policy','app_restart_scan',
+          'restart_warning','updates_stopped_all','kb_blocked','restart_plan'] as $code) {
     foreach ([null, $deadline] as $until) {
         $text = patch_hold_text(patch_hold_make($code, $until), $rollout);
         hold_check(trim($text['reason']) !== '' && trim($text['release']) !== '', "explain $code with and without an end");
     }
 }
 $person = patch_hold_make('restart_person');
-foreach (['restart_busy','restart_policy','updates_stopped_all','kb_blocked'] as $code) {
+hold_check(patch_hold_text(patch_hold_make('restart_queued'), []) === [
+    'reason'=>'Restart queued. Waiting for the computer to confirm it has not already restarted.',
+    'release'=>'Milepost checks again before sending the restart.',
+], 'the queue is still waiting for evidence');
+hold_check(patch_hold_restart_outcome(['result'=>'restart queued'] + $resumed, 'installed', false, $expired)['hold']['reason'] === 'restart_window',
+    'a queued restart can still expire before pickup');
+foreach (['restart_busy','restart_policy','app_restart_scan','restart_warning','restart_queued',
+          'updates_stopped_all','kb_blocked','restart_plan'] as $code) {
     $event = patch_hold_event_next(null, 7, patch_hold_make($code), $start, '');
     hold_check(patch_hold_event_decode(42, $detail($event)) === $event, "$code survives the audit round trip");
 }

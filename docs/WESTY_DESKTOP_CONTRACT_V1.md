@@ -192,6 +192,9 @@ task cannot keep an older local grant alive merely by reporting an active state.
 * `api/svc/desktop_sessions.php`: dedicated signed customer-service contract;
   exact path/context/body/timestamp/nonce authentication plus existing current
   customer authorization helpers. It must not broaden the generic service API.
+  Only `preview` and `bind` may return `seat`, a server-only, 64-character lowercase
+  hex digest identifying a Windows account on one installation within its tenant
+  and client. If absent, use ordinary sign-in.
   Its `sign_out` action is how the person bound to a pairing ends it when they
   sign out of the Companion window: work stops and the native capability stops
   resolving. A new sign-in needs a new pairing.

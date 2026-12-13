@@ -35,6 +35,7 @@ require __DIR__ . '/lib/bootstrap.php';
 require_once __DIR__ . '/lib/tenancy.php';
 tenant_bind(1);
 $GLOBALS['CONFIG']['patch'] = ['enabled'=>true];
+$GLOBALS['CONFIG']['realtime'] = ['enabled'=>false];
 // Use the real CSRF check renamed by the shared synthetic sign-in fixture.
 function current_user(): ?array { return $GLOBALS['fixtureActor']; }
 function csrf_check(): void {
@@ -53,7 +54,7 @@ register_shutdown_function(static function (): void {
     $body = ob_get_clean();
     echo json_encode([http_response_code() ?: 200, $_SESSION['mp_flash'] ?? json_decode($body, true)]);
 });
-require __DIR__ . ($action === 'patch_install' ? '/public/agent.php' : '/public/patch_stop_action.php');
+require __DIR__ . (in_array($action, ['patch_install','queue_job'], true) ? '/public/agent.php' : '/public/patch_stop_action.php');
 PHP);
 $post = static function (int $uid, string $action, array $args = [], string $method = 'POST') use ($root): array {
     $data = json_encode($args + ['csrf'=>'fixture-token'], JSON_THROW_ON_ERROR);
@@ -80,7 +81,7 @@ check($jobs() === 0 && patch_tenant_stop($p) === $empty && patch_rollout_get(1)[
     && $q('SELECT alert_email_to FROM tenant_settings WHERE tenant_id=2')->fetchColumn() === 'preserved',
     'two migration passes preserve existing settings and start no work');
 check($post(4,'stop')[0] === 403 && $post(5,'stop')[0] === 403, 'foreign and inactive actors refused under lock');
-foreach (['','KB','KB123456','KB12345678','KB7000001,KB7000002',"7000001\n",' 7000001', ['7000001']] as $bad) {
+foreach (['','KB','KB123','KB12345678901','KB7000001,KB7000002',"700\n0001",' KB 7000001', ['7000001']] as $bad) {
     [$code,$reply] = $post(3,'block',['kb'=>$bad]);
     check($code >= 400 && $code < 500 && !empty($reply['error']), 'malformed KB refused with an explanation');
 }
@@ -98,6 +99,12 @@ check($post(3,'block',['kb'=>'7000051'])[0] === 409 && count(patch_tenant_stop($
 $q('UPDATE tenant_settings SET patch_blocked_kbs=? WHERE tenant_id=1', [json_encode($stored)]);
 check($post(3,'unblock',['kb'=>'KB7000001'])[0] === 403 && $post(3,'resume')[0] === 403, 'a tech cannot unblock or resume');
 check($post(1,'unblock',['kb'=>'KB7000001'])[0] === 200 && patch_tenant_stop($p) === $empty, 'administrator can unblock');
+foreach (['kb0123'=>'KB0123', ' Kb123456 '=>'KB123456', 'KB12345678'=>'KB12345678',
+          "7000001\n"=>'KB7000001', ' 7000001'=>'KB7000001', 'kB0123456789'=>'KB0123456789'] as $input=>$canonical) {
+    check($post(3,'block',['kb'=>$input])[0] === 200 && patch_tenant_stop($p)['blocked_kbs'] === [$canonical]
+        && $post(1,'unblock',['kb'=>strtolower($canonical)])[0] === 200 && patch_tenant_stop($p) === $empty,
+        "$canonical survives block, storage and unblock");
+}
 
 $target = static fn(int $id): array => $q('SELECT * FROM patch_rollout_targets WHERE agent_id=?', [$id])->fetch();
 $status = static fn(int $id): string => $q('SELECT status FROM jobs WHERE id=?', [$id])->fetchColumn();
@@ -213,6 +220,11 @@ check($jobs() === $before && $target(1)['state'] === 'installed' && $target(1)['
     'stopped scheduled and one-time plans wait while a previously picked-up install finishes without a restart');
 check(patch_rollout_hold_latest($p,1)[1]['reason'] === 'updates_stopped_all'
     && patch_rollout_hold_latest($p,3)[61]['reason'] === 'updates_stopped_all', 'both waiting states explain the tenant stop');
+$p->exec('UPDATE agent_patch_status SET last_scan_at=UTC_TIMESTAMP()-INTERVAL 3 HOUR WHERE agent_id=1');
+$tick();
+check(patch_rollout_hold_latest($p,1)[1]['reason'] === 'updates_stopped_all' && $target(1)['reboot_job_id'] === null,
+    'the stop remains visible when the next scan is also overdue');
+$p->exec('UPDATE agent_patch_status SET last_scan_at=UTC_TIMESTAMP() WHERE agent_id=1');
 check((int)$q('SELECT COUNT(*) FROM patch_rollouts WHERE tenant_id=1 AND schedule_id IS NOT NULL')->fetchColumn() === 1
     && $q("SELECT last_run_at FROM patch_rollout_schedules WHERE tenant_id=1 AND scope_type='global'")->fetchColumn() !== null,
     'a stopped global schedule consumes its slot without creating a plan');
@@ -265,40 +277,73 @@ check($target(70)['reboot_job_id'] === null && patch_rollout_hold_latest($p,3)[7
 // Change storage behind an already queued restart so cancellation cannot hide a missing claim check.
 $held = static function (int $job, string $why, string $route = 'poll', string $reason = PATCH_RESTART_STOP) use ($claim, $target, $status, $q): void {
     check($claim($route, $job) === null && $status($job) === 'expired' && $target(1)['reboot_job_id'] === null
-        && $target(1)['state'] === 'installed' && $q('SELECT output FROM jobs WHERE id=?', [$job])->fetchColumn() === $reason,
+        && $target(1)['state'] === 'installed' && $target(1)['last_error'] === ''
+        && $q('SELECT output FROM jobs WHERE id=?', [$job])->fetchColumn() === $reason,
         "$why holds and unlinks the restart at $route claim");
 };
 $p->exec("UPDATE tenant_settings SET updates_stopped_at=UTC_TIMESTAMP() WHERE tenant_id=1");
 $held((int)$target(1)['reboot_job_id'], 'tenant stop');
+$overlap = $restart(1);
+$jobUpdate($overlap, "payload=JSON_OBJECT('warning_seconds',30,'patch_rollout_target_id',1)");
+$p->exec("UPDATE patch_rollouts SET status='paused' WHERE tenant_id=1 AND id=1");
+$setInventory(null);
+$held($overlap, 'tenant stop before a paused plan, missing inventory and a short warning');
+$setInventory($snapshot('Windows 11 Pro'));
+$p->exec("UPDATE patch_rollouts SET status='running' WHERE tenant_id=1 AND id=1");
 $anonymousRestart = mp_job_insert($p, 1, null, 'restart', '');
 $held($anonymousRestart, 'no proof of a manual restart during stop');
-$manualRestart = mp_job_insert($p, 1, 1, 'restart', '');
+[, $flash] = $post(1,'queue_job',['job_type'=>'restart']);
+$manualRestart = (int)$q("SELECT j.id FROM jobs j JOIN agents a ON a.id=j.agent_id
+    WHERE a.tenant_id=1 AND a.id=1 AND j.created_by=1 AND j.job_type='restart' AND j.payload='' AND j.status='queued'")->fetchColumn();
+check($flash[0] === 'ok' && $manualRestart > 0, 'the Restart button queues a personal restart during Stop');
 check($claim()['id'] === $manualRestart, 'a manual restart still works during Stop');
 $jobUpdate($manualRestart, "status='done',finished_at=UTC_TIMESTAMP()");
+$manualRt = mp_job_insert($p, 1, 1, 'restart', '');
+$jobUpdate($manualRt, "status='running',delivered_via='realtime',picked_at=UTC_TIMESTAMP()");
+check($claim('rt',$manualRt)['id'] === $manualRt, 'a manual restart still works over realtime during Stop');
+foreach ([$manualRestart,$manualRt] as $button) {
+    $jobUpdate($button, "status='done',picked_at=UTC_TIMESTAMP()-INTERVAL 13 HOUR,finished_at=UTC_TIMESTAMP()-INTERVAL 13 HOUR");
+}
 [, $flash] = $post(1,'patch_install',['kb'=>['KB7000003']]);
 check($flash[0] === 'err' && str_contains($flash[1],'KB7000003'), 'manual install identifies the blocked KB');
 [, $flash] = $post(1,'patch_install',['kb'=>['KB7000002']]);
 $manualInstall = $claim();
 check($flash[0] === 'ok' && $manualInstall['payload'] === 'KB7000002', 'manual single-computer install still works during Stop');
 $jobUpdate($manualInstall['id'], "status='done',finished_at=UTC_TIMESTAMP()");
-$beforeBlock = mp_job_insert($p,1,1,'patch_install','KB7000004');
-patch_kb_block($p,$actor,'KB7000004','');
-check($claim() === null && $status($beforeBlock) === 'queued', 'a new block holds an earlier manual job at polling pickup');
-$jobUpdate($beforeBlock, "status='running',delivered_via='realtime',picked_at=UTC_TIMESTAMP()");
-check($claim('rt',$beforeBlock) === null && $status($beforeBlock) === 'running', 'a block withholds an install on realtime pickup without claiming cancellation');
-$jobUpdate($beforeBlock, "status='done',finished_at=UTC_TIMESTAMP()");
+$beforeBlock = mp_job_insert($p,1,1,'patch_install','KB7000002,KB700004');
+$p->exec('INSERT INTO agents(id,tenant_id,os_name,agent_version,last_seen_at,capabilities_json)
+    SELECT 72,tenant_id,os_name,agent_version,UTC_TIMESTAMP(),capabilities_json FROM agents WHERE tenant_id=2 AND id=2');
+tenant_unbind();
+try { $manualForeign = tenant_scope(2, static fn(): int => mp_job_insert($p,72,4,'patch_install','KB700004')); }
+finally { tenant_bind(1); }
+$manualReport = patch_kb_block($p,$actor,' kb700004 ','');
+check($claim() === null && $status($beforeBlock) === 'expired' && $status($manualForeign) === 'queued'
+    && $manualReport['installs'] === 1 && $manualReport['computer_ids']['installs'] === [1]
+    && str_contains($q('SELECT output FROM jobs WHERE id=?', [$beforeBlock])->fetchColumn(), 'KB700004')
+    && !patch_restart_busy($p,1,0,time()), 'a block cancels a queued manual install without leaving a restart blocker');
+$stale = mp_job_insert($p,1,1,'patch_install','KB700004');
+check($claim() === null && $status($stale) === 'expired' && !patch_restart_busy($p,1,0,time()),
+    'a manual job left queued by an older block is closed at poll');
+$manualPicked = mp_job_insert($p,1,1,'patch_install','KB7000004');
+$jobUpdate($manualPicked, "status='running',delivered_via='realtime',picked_at=UTC_TIMESTAMP()");
+$pickedReport = patch_kb_block($p,$actor,'KB7000004','');
+check($claim('rt',$manualPicked) === null && $status($manualPicked) === 'running' && $pickedReport['installs'] === 0,
+    'a block withholds an install on realtime pickup without claiming cancellation');
+$jobUpdate($manualPicked, "status='done',finished_at=UTC_TIMESTAMP()");
 $p->exec("UPDATE tenant_settings SET updates_stopped_at=NULL WHERE tenant_id=1");
 $p->exec("UPDATE client_autonomy_policies SET updates_stopped_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND client_id=1");
-$held($restart(1),'client stop');
+$held($restart(1),'client stop','poll',PATCH_RESTART_STOP_OUTPUTS['updates_stopped']);
 $p->exec('UPDATE client_autonomy_policies SET updates_stopped_at=NULL WHERE tenant_id=1 AND client_id=1');
+$p->exec('UPDATE client_autonomy_policies SET updates_paused_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND client_id=1');
+$held($restart(1),'client pause','poll',PATCH_RESTART_STOP_OUTPUTS['updates_paused']);
+$p->exec('UPDATE client_autonomy_policies SET updates_paused_at=NULL WHERE tenant_id=1 AND client_id=1');
 $p->exec("UPDATE patch_rollout_targets SET kb_list='KB7000003' WHERE id=1");
-$held($restart(1),'blocked KB');
+$held($restart(1),'blocked KB','poll',PATCH_RESTART_STOP_OUTPUTS['kb_blocked']);
 $rt = $restart(1);
 $jobUpdate($rt, "status='running',delivered_via='realtime',picked_at=UTC_TIMESTAMP()");
-$held($rt,'blocked KB','rt');
-check(mp_active_tenant_write($p,1,static fn(PDO $pdo): bool => patch_restart_busy($pdo,1,0,time())),
-    'a realtime restart with a pickup stamp still prevents a second restart after a block');
-$jobUpdate($rt, 'picked_at=UTC_TIMESTAMP()-INTERVAL 13 HOUR');
+$held($rt,'blocked KB','rt',PATCH_RESTART_STOP_OUTPUTS['kb_blocked']);
+check(!mp_active_tenant_write($p,1,static fn(PDO $pdo): bool => patch_restart_busy($pdo,1,0,time())),
+    'a refused realtime restart was never handed out and cannot hold the next restart');
 $p->exec("UPDATE patch_rollout_targets SET kb_list='KB7000001' WHERE id=1");
 foreach (['draft','paused','halted','completed'] as $state) {
     $job = $restart(1);
@@ -306,7 +351,21 @@ foreach (['draft','paused','halted','completed'] as $state) {
     $held($job,$state,'poll',PATCH_RESTART_PLAN);
 }
 $p->exec("UPDATE patch_rollouts SET status='running' WHERE tenant_id=1 AND id=1");
+$unreadable = $restart(1);
+$jobUpdate($unreadable, 'created_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE');
+$p->exec('UPDATE agent_patch_status SET last_scan_at=UTC_TIMESTAMP() WHERE agent_id=1');
+$p->exec('RENAME TABLE policy_assignments TO unavailable_assignments');
+try { $held($unreadable,'unreadable restart policy','poll',PATCH_RESTART_STOP_OUTPUTS['restart_policy']); }
+finally { $p->exec('RENAME TABLE unavailable_assignments TO policy_assignments'); }
 $ready = $restart(1);
+$jobUpdate($ready, 'created_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE');
+$p->exec('UPDATE agent_patch_status SET last_scan_at=UTC_TIMESTAMP() WHERE agent_id=1');
+$p->exec('INSERT INTO agent_metrics_latest VALUES(1,NULL,UTC_TIMESTAMP())');
+check($claim() === null && $status($ready) === 'queued', 'a fresh scan cannot override an unreadable uptime sample');
+$p->exec('DELETE FROM agent_metrics_latest WHERE agent_id=1');
+$p->exec('RENAME TABLE agent_metrics_latest TO unavailable_metrics');
+try { check($claim() === null && $status($ready) === 'queued', 'a failed sample lookup cannot authorize a restart'); }
+finally { $p->exec('RENAME TABLE unavailable_metrics TO agent_metrics_latest'); }
 check($claim()['id'] === $ready, 'the same in-window restart is eligible for a running plan');
 $jobUpdate($ready, "status='done',finished_at=UTC_TIMESTAMP()");
 
@@ -340,6 +399,78 @@ foreach (['patch_stop_all','patch_resume_all','patch_kb_block','patch_kb_unblock
     check((int)$q('SELECT COUNT(*) FROM audit_log WHERE tenant_id=1 AND action=? AND user_id IN (1,3)', [$event])->fetchColumn() > 0,
         "$event has a tenant and a staff actor");
 }
+
+// Let the already completed restart age out. Only the original one-time plan needs to run here.
+$jobUpdate($ready, 'picked_at=UTC_TIMESTAMP()-INTERVAL 13 HOUR,finished_at=UTC_TIMESTAMP()-INTERVAL 13 HOUR');
+$p->exec("UPDATE patch_rollouts SET status='paused' WHERE tenant_id=1 AND id IN (3,4)");
+$p->exec("UPDATE agents SET capabilities_json=JSON_ARRAY_APPEND(capabilities_json,'$', 'patch_scan'),
+    last_seen_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND id=1");
+$p->exec("UPDATE agent_patch_status SET last_scan_at=UTC_TIMESTAMP()-INTERVAL 10 MINUTE,reboot_pending=1 WHERE agent_id=1");
+$expiry = static function () use ($p): ?string {
+    $expired = patch_rollout_restart_expiries($p,1,[['target_id'=>1,'agent_id'=>1,'since'=>gmdate('Y-m-d H:i:s',time()-3600)]]);
+    return $expired[1]['kind'] ?? null;
+};
+$tick();
+$waiting = (int)$target(1)['reboot_job_id'];
+check($waiting > $ready, 'an eligible installed target gets a new restart in the window');
+$jobUpdate($waiting, 'created_at=UTC_TIMESTAMP()-INTERVAL 4 MINUTE');
+check($claim() === null && $status($waiting) === 'queued', 'poll waits for newer restart evidence');
+$jobUpdate($waiting, "status='running',delivered_via='realtime',picked_at=UTC_TIMESTAMP()");
+check($claim('rt',$waiting) === null && $status($waiting) === 'queued', 'a realtime evidence wait returns to polling');
+$tick();
+$scan = (int)$q("SELECT id FROM jobs WHERE agent_id=1 AND job_type='patch_scan' AND status='queued'")->fetchColumn();
+check($scan > $waiting, 'the real tick queues an evidence scan behind the waiting restart');
+[$code,$stopped] = $post(3,'stop');
+check($code === 200 && $stopped['restarts'] === 1 && $stopped['computer_ids']['restarts'] === [1]
+    && $stopped['restarts_handed_off'] === 0 && $status($waiting) === 'expired' && $status($scan) === 'queued'
+    && $target(1)['reboot_job_id'] === null && $target(1)['state'] === 'installed' && $expiry() === 'updates_stopped_all',
+    'stop cancels the waiting restart, preserves its scan and reports the stop before another tick');
+check($claim('rt',$waiting) === null && $claim()['id'] === $scan, 'only the evidence scan reaches the computer');
+$jobUpdate($scan,"status='done',finished_at=UTC_TIMESTAMP()");
+$p->exec('UPDATE agent_patch_status SET last_scan_at=UTC_TIMESTAMP() WHERE agent_id=1');
+$tick();
+check($claim() === null && $claim('rt',$waiting) === null && $target(1)['reboot_job_id'] === null,
+    'a new scan cannot release or recreate a restart during Stop');
+$p->exec('UPDATE maintenance_windows SET ends_at=UTC_TIMESTAMP()+INTERVAL 899 SECOND WHERE tenant_id=1 AND id=1');
+$before = $jobs();
+check($post(1,'resume')[0] === 200 && $jobs() === $before, 'resume itself queues nothing');
+$tick();
+check($target(1)['reboot_job_id'] === null, 'the full warning and delivery time must fit after resume');
+$p->exec('UPDATE maintenance_windows SET ends_at=UTC_TIMESTAMP()+INTERVAL 2 HOUR WHERE tenant_id=1 AND id=1');
+$setInventory(null);
+$tick();
+check($target(1)['reboot_job_id'] === null, 'resume cannot replace a positive workstation match');
+$setInventory($snapshot('Windows 11 Pro'));
+$busy = mp_job_insert($p,1,1,'patch_install','KB765432');
+$tick();
+check($target(1)['reboot_job_id'] === null, 'resume cannot override queued work');
+$post(3,'block',['kb'=>'Kb765432']);
+check($status($busy) === 'expired', 'the six-digit block removes the unpicked manual install');
+$tick();
+$replacement = (int)$target(1)['reboot_job_id'];
+check($replacement > $waiting && $claim() === null && $status($replacement) === 'queued'
+    && json_decode($q('SELECT payload FROM jobs WHERE id=?',[$replacement])->fetchColumn(),true)['warning_seconds'] === 300,
+    'the replacement has the full warning and needs its own evidence');
+[$code,$blocked] = $post(3,'block',['kb'=>'KB7000001']);
+check($code === 200 && $blocked['computer_ids']['restarts'] === [1] && $status($replacement) === 'expired'
+    && $target(1)['reboot_job_id'] === null && $target(1)['state'] === 'installed' && $expiry() === 'kb_blocked'
+    && $claim() === null && $claim('rt',$replacement) === null, 'blocking a queued restart releases the target on both paths');
+$post(1,'unblock',['kb'=>'7000001']);
+$tick();
+$between = (int)$target(1)['reboot_job_id'];
+check($between > $replacement, 'unblocking permits another eligible mint');
+$jobUpdate($between,'created_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE');
+$p->exec('UPDATE agent_patch_status SET last_scan_at=UTC_TIMESTAMP() WHERE agent_id=1');
+$p->exec('UPDATE tenant_settings SET updates_stopped_at=UTC_TIMESTAMP() WHERE tenant_id=1');
+$nextScan = mp_job_insert($p,1,null,'patch_scan','');
+check($claim()['id'] === $nextScan && $status($between) === 'expired' && $target(1)['reboot_job_id'] === null
+    && $expiry() === 'updates_stopped_all', 'stop between mint and poll beats fresh evidence and the poll continues to a scan');
+$jobUpdate($nextScan,"status='done',finished_at=UTC_TIMESTAMP()");
+$staleRt = $restart(1);
+$jobUpdate($staleRt,"status='running',delivered_via='realtime',picked_at=UTC_TIMESTAMP()");
+$held($staleRt,'stop before realtime evidence','rt');
+check(!patch_restart_busy($p,1,0,time()), 'a realtime stop leaves no false busy restart');
+$p->exec('UPDATE tenant_settings SET updates_stopped_at=NULL WHERE tenant_id=1');
 
 // A broken reader must stop both directions of delivery without treating damage as an empty list.
 $brokenRestart = $restart(1);

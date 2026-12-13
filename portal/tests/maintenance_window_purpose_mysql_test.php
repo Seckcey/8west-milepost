@@ -107,6 +107,11 @@ check(maintenance_active_for_agent(1, $now, null, 'restart') === $hasWindow
 check($viewWaits($now) === ($hasWindow ? 0 : 1), "Updates waiting count in $purposeCase");
 $mint($now);
 check($count() === (int)$hasWindow, "mint count in $purposeCase");
+if ($hasWindow) {
+    $p->prepare(script_runs_legacy_sql($p,"UPDATE jobs SET created_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE
+        WHERE agent_id=1 AND id=? AND job_type='restart'/*script_run_legacy*/"))->execute([$target()['reboot_job_id']]);
+    $p->exec('UPDATE agent_patch_status SET last_scan_at=UTC_TIMESTAMP() WHERE agent_id=1');
+}
 $claimed = $claim();
 if ($hasWindow) {
     check(($claimed['job_type'] ?? null) === 'restart' && $claimed['id'] === (int)$target()['reboot_job_id'],

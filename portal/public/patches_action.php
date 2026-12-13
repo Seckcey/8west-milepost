@@ -377,7 +377,7 @@ if ($action === 'prule_save') {
     $ps = [
         'ring'         => $ring,
         'auto_approve' => $auto,
-        'reboot'       => ['policy' => $rpolicy, 'grace_min' => max(0, (int)($_POST['grace_min'] ?? 60)), 'prompt_user' => !empty($_POST['prompt_user'])],
+        'reboot'       => ['policy' => $rpolicy, 'grace_min' => max(0, (int)($_POST['grace_min'] ?? 60)), 'prompt_user' => true],
         'winget'       => ['auto_upgrade' => !empty($_POST['winget_auto_upgrade']), 'include' => 'all', 'exclude' => []],
     ];
     $name = mb_substr(trim((string)($_POST['name'] ?? '')), 0, 128);

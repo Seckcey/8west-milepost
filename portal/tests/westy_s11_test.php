@@ -16,7 +16,7 @@ foreach (['tenancy','westy_routes','westy_automatic_queue','automation_alert_age
     'westy_probe_policy','westy_adaptive','repair_execution','repair_settlement','endpoint_terminal_policy','endpoint_shell_policy','westy_sponsor','westy_stop',
     'westy_alert_queue','westy_queue_policy','westy_workflow','westy_self_recovery','terminal_grant','westy_workflow_learning','westy_lesson_sources','westy_workflow_continuation','westy_automatic_retry',
     'westy_repair_continuation','westy_takeback','westy_capability_policy','westy_untrusted','ai_staff','script_catalog','repair_recipes','westy_case_check_parser','svc_notify',
-    'svc_triage','alerts','alert_rule_keys','baseline_alerts','patch','patch_hold','patch_restart_gate','patch_outcome','policy','operator_language','script_metric','native_telemetry','native_contract','endpoint_terminal_fence',
+    'svc_triage','alerts','alert_rule_keys','baseline_alerts','patch','patch_hold','patch_stop','patch_restart_gate','patch_outcome','policy','operator_language','script_metric','native_telemetry','native_contract','endpoint_terminal_fence',
     'baseline_repair','self_healing','repair_observation','script_catalog_pins','westy_recipe_allow','automation_approval'] as $name) {
     copy(__DIR__.'/../lib/'.$name.'.php',$root.'/lib/'.$name.'.php');
 }

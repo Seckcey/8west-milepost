@@ -118,10 +118,10 @@ foreach(['hardware_failure','incomplete_inventory'] as $case){
     $plan=westy_adaptive_plan($p,$session,diag_load_agent($p,1,3));
     check(strlen($plan['context'])>WESTY_UNTRUSTED_FIELD_BYTES,'planner fixture exceeds the actor adaptive-data cap');
     $setRestart=tenant_prepare($p,'UPDATE policies SET doc_json=? WHERE tenant_id=? AND id=?',tenant_require());
-    $setRestart->execute([json_encode(['patch_settings'=>['reboot'=>['policy'=>'force']+$restartPolicy]],JSON_THROW_ON_ERROR),tenant_require(),99001]);
+    $setRestart->execute([json_encode(['patch_settings'=>['reboot'=>['policy'=>'force','prompt_user'=>false]+$restartPolicy]],JSON_THROW_ON_ERROR),tenant_require(),99001]);
     $serverPlan=westy_adaptive_plan($p,$session,['os_name'=>'Windows Server 2022']+diag_load_agent($p,1,3));
     check(str_contains(implode(' ',$serverPlan['instructions']),json_encode($restartPolicy,JSON_THROW_ON_ERROR)),
-        'server guidance reports never even when the device rule requests force');
+        'server guidance reports never and keeps the warning even when a forced rule opted out');
     $setRestart->execute([json_encode(['patch_settings'=>['reboot'=>$restartPolicy]],JSON_THROW_ON_ERROR),tenant_require(),99001]);
     $GLOBALS['queue_provider_requests']=[];
     $GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['hypothesis'=>'','explanation'=>'','probe_script'=>null,'done'=>true,'report'=>'Synthetic unresolved assessment.']];

@@ -47,7 +47,7 @@ function pv_setting_label(string $path): string
         'patch_settings.auto_approve' => 'Updates installed automatically',
         'patch_settings.reboot.policy' => 'Restart after updates',
         'patch_settings.reboot.grace_min' => 'Wait before a restart',
-        'patch_settings.reboot.prompt_user' => 'Warn people who are signed in before a restart',
+        'patch_settings.reboot.prompt_user' => 'Give a 5-minute warning before an automatic restart',
         'patch_settings.winget.auto_upgrade' => 'Update apps that are not from Microsoft',
     ];
     if (isset($names[$path])) return $names[$path];
@@ -136,7 +136,7 @@ function pv_scope_label(string $scope, ?int $sid, array $names): string
 {
     switch ($scope) {
         case 'default': return 'Milepost default';
-        case 'server_os': return 'Windows Server';
+        case 'server_os': return 'Windows Server or unknown Windows edition';
         case 'manual_restart': return 'Windows workstation not confirmed';
         case 'global':  return 'All computers';
         case 'client':  return 'Client' . (isset($names['client'][$sid]) ? ' — ' . $names['client'][$sid] : ($sid !== null ? " #$sid" : ''));
@@ -241,6 +241,10 @@ catch (Throwable $e) { /* pre-migration DB — ids only */ }
 
 $SERVER_ONLY = ['thresholds', 'patch_settings'];
 $leaves = policy_flatten_leaves($effective);
+if (isset($leaves['patch_settings.reboot.prompt_user'])) {
+    $leaves['patch_settings.reboot.prompt_user'] = true;
+    $sources['patch_settings.reboot.prompt_user'] = ['scope'=>'default', 'scope_id'=>null, 'overridden'=>false];
+}
 if (patch_is_server_os($agent)) {
     $configured = $leaves['patch_settings.ring'] ?? null;
     $ring = patch_ring_for(is_string($configured) ? $configured : 'broad', is_string($configured), true);
@@ -249,6 +253,7 @@ if (patch_is_server_os($agent)) {
         $sources['patch_settings.ring'] = ['scope'=>'server_os', 'scope_id'=>null, 'overridden'=>$configured !== null];
     }
 }
+$agent['inventory_os'] = patch_restart_inventory_captions(db(), $agentId)[$agentId] ?? null;
 if (patch_restart_requires_person($agent)) {
     $configured = $leaves['patch_settings.reboot.policy'] ?? null;
     $leaves['patch_settings.reboot.policy'] = 'never';

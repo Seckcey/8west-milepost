@@ -450,7 +450,8 @@ $render_vuln = function () use ($id, $inventory): void {
 
 require_once __DIR__ . '/../lib/native_management.php';
 $runHistory = script_runs_history_filter(db());
-$jobs = db()->prepare('SELECT * FROM jobs WHERE agent_id=? AND ' . mp_native_job_visibility_sql('jobs')
+$jobs = db()->prepare('SELECT * FROM jobs WHERE agent_id=? AND job_type NOT IN ("file_push","file_pull")
+    AND ' . mp_native_job_visibility_sql('jobs')
     . ' AND ' . $runHistory['sql'] . ' ORDER BY id DESC LIMIT 20');
 $jobs->execute(array_merge([$id], $runHistory['params']));
 $jobRows = $jobs->fetchAll();

@@ -15,6 +15,7 @@ tenant_bind(tenant_of_agent($agent));
 try {
     $query=ft_wire_query($_SERVER['QUERY_STRING'] ?? '',true);
     if (!ft_enabled()) throw new FtRefused(503);
+    if (!ft_pilot_allows(tenant_require(),(int)$agent['id'])) throw new FtRefused(404);
     $pdo=db();
     $hold=ft_hold($pdo,tenant_require(),(int)$agent['id']);
     register_shutdown_function('ft_release',$pdo,$hold);

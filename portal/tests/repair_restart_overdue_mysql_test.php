@@ -19,6 +19,11 @@ require_once __DIR__.'/repair_policy_queue_fixture.php';
 require_once $root.'/lib/script_metric.php';
 require_once $root.'/lib/patch.php';
 
+$p->exec("UPDATE agents SET os_name='Windows 11 Pro' WHERE tenant_id=1 AND id=1");
+$currentOs = '{"system":{"os":"Windows 11 Pro"}}';
+$serverOs = '{"system":{"os":"Windows Server 2022 Standard"}}';
+$inventory = $p->prepare('INSERT INTO inventory(agent_id,data_json,updated_at) VALUES(1,?,UTC_TIMESTAMP())');
+$inventory->execute([$currentOs]);
 $p->exec('ALTER TABLE clients ADD UNIQUE KEY uq_clients_tenant_id(tenant_id,id)');
 mp_test_execute_sql_file($p,mp_test_migration('2026-11-19_client_autonomy.sql'));
 repair_test_queue_policy($p,$customer);
@@ -206,7 +211,7 @@ if ($restart) {
     $patch('force');
     check($dispatch(true)['ok'],'an explicit valid force policy is readable');
     $setOs = $p->prepare('UPDATE agents SET os_name=? WHERE tenant_id=? AND id=?');
-    foreach (['Windows Server 2022', null, '', 'unrecognized'] as $os) {
+    foreach (['Windows Server 2022', '  wINDOWs ', null, '', 'unrecognized', 'Windows 11 Enterprise multi-session', 'Windows 12 Pro'] as $os) {
         $setOs->execute([$os,tenant_require(),1]);
         $trial(static function() use ($p):void {
             check(!patch_allows_overdue_restart($p,1),'force requires a known workstation in the locked read');
@@ -214,7 +219,14 @@ if ($restart) {
         check(empty($dispatch(true)['ok']),'no overdue restart preview for a server or unreadable OS');
         $refused('no automatic overdue restart or attempt for a server or unreadable OS');
     }
-    $setOs->execute(['Windows 11',tenant_require(),1]);
+    $setOs->execute(['Windows 11 Pro',tenant_require(),1]);
+    foreach ([$serverOs, '{', '{}', null] as $badInventory) {
+        $p->exec('DELETE FROM inventory WHERE agent_id=1');
+        if ($badInventory !== null) $inventory->execute([$badInventory]);
+        check(empty($dispatch(true)['ok']), 'overdue preview requires a workstation in inventory');
+        $refused('no automatic overdue restart when inventory is unavailable or disagrees');
+    }
+    $inventory->execute([$currentOs]);
     check($dispatch(true)['ok'],'the same workstation is eligible again under force');
     $p->exec('CREATE TEMPORARY TABLE policy_assignments(id INT PRIMARY KEY)');
     $trial(static function() use ($p):void {
@@ -295,6 +307,17 @@ if ($restart) {
         $setOs->execute(['Windows Server 2022',tenant_require(),1]);
         check(!repair_execution_claim($p,$job,1),'a queued overdue repair cannot restart a newly identified server');
     });
+    $trial(static function() use ($p,$job,$setOs):void {
+        $setOs->execute(['Windows',tenant_require(),1]);
+        check(!repair_execution_claim($p,$job,1),'a queued overdue repair cannot restart a computer reporting the fallback');
+    });
+    foreach ([$serverOs, '{', '{}', null] as $badInventory) {
+        $trial(static function() use ($p,$job,$inventory,$badInventory):void {
+            $p->exec('DELETE FROM inventory WHERE agent_id=1');
+            if ($badInventory !== null) $inventory->execute([$badInventory]);
+            check(!repair_execution_claim($p,$job,1),'a queued overdue repair rechecks current inventory');
+        });
+    }
 }
 $p->beginTransaction();
 check(repair_execution_claim($p,$job,1),'the same queued job passes claim in its allowed window state for '.$mode);

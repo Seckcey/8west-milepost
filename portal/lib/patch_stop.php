@@ -5,12 +5,15 @@ declare(strict_types=1);
 const PATCH_STOP_NOT_READY = 'Update controls need a database update. Nothing was changed.';
 const PATCH_STOP_CANCELLED = 'Cancelled before pickup because ';
 
+function patch_stop_parse_kb(string $input): ?string
+{
+    return preg_match('/^(?:KB)?([0-9]{4,10})$/iD', trim($input), $matches) ? 'KB' . $matches[1] : null;
+}
+
 function patch_stop_kb(string $input): string
 {
-    if (!preg_match('/^(?:KB)?([0-9]{7})$/D', $input, $matches)) {
-        throw new DomainException('Enter seven digits, with or without KB, such as KB1234567.', 400);
-    }
-    return 'KB' . $matches[1];
+    return patch_stop_parse_kb($input)
+        ?? throw new DomainException('Enter 4 to 10 digits, with or without KB, such as KB123456.', 400);
 }
 
 /** Only absent columns mean the portal has shipped ahead of its migration. */
@@ -28,12 +31,12 @@ function patch_stop_settings(PDO $pdo): ?array
     if (!is_array($entries) || count($entries) > 50) throw new UnexpectedValueException('Invalid update block list');
     $blocks = [];
     foreach ($entries as $entry) {
-        if (!is_string($entry->kb ?? null) || !preg_match('/^KB[0-9]{7}$/D', $entry->kb)
-            || isset($blocks[$entry->kb]) || !is_string($entry->at ?? null)
+        $kb = is_string($entry->kb ?? null) ? patch_stop_parse_kb($entry->kb) : null;
+        if ($kb === null || isset($blocks[$kb]) || !is_string($entry->at ?? null)
             || !is_int($entry->by ?? null) || !is_string($entry->note ?? null)) {
             throw new UnexpectedValueException('Invalid update block');
         }
-        $blocks[$entry->kb] = (array)$entry;
+        $blocks[$kb] = ['kb'=>$kb] + (array)$entry;
     }
     return ['stopped_at'=>$row['updates_stopped_at'] ?? null,
         'stopped_by'=>isset($row['updates_stopped_by']) ? (int)$row['updates_stopped_by'] : null, 'blocks'=>$blocks];
@@ -72,8 +75,18 @@ function patch_install_claim_allowed(PDO $pdo, int $agentId, array $job): bool
     $link = $rows[0];
     if ($link['status'] === 'queued' && $link['picked_at'] !== null) return false;
     $stop = patch_tenant_stop($pdo);
-    if ($job['job_type'] === 'patch_install'
-        && array_intersect($stop['blocked_kbs'], patch_kb_sanitize($job['payload'], PHP_INT_MAX))) return false;
+    if ($job['job_type'] === 'patch_install') {
+        $blocked = array_intersect($stop['blocked_kbs'], patch_kb_sanitize($job['payload'], PHP_INT_MAX));
+        if ($blocked) {
+            // Older blocks can still have a manual job in the polling queue.
+            if ($link['target_id'] === null && $link['created_by'] !== null && $link['status'] === 'queued') {
+                require_once __DIR__ . '/repair_execution.php';
+                repair_execution_expire_unpicked_job($pdo, $agentId, (int)$job['id'],
+                    PATCH_STOP_CANCELLED . reset($blocked) . ' was blocked.', false);
+            }
+            return false;
+        }
+    }
     if ($link['target_id'] === null && $link['created_by'] !== null) return true;
     if ($link['target_id'] !== null && $link['rollout_id'] === null) return false;
     return patch_stop_automatic_reason($pdo, (int)$link['client_id'], (string)$link['kb_list'], time(), $stop) === null;
@@ -94,7 +107,7 @@ function patch_stop_lock_settings(PDO $pdo, array $actor, bool $admin): array
 }
 
 /** Only the delivery transaction may close a running restart. Stop works on unpicked jobs. */
-function patch_stop_cancel_queued(PDO $pdo, ?int $clientId, array $kbs, string $reason): array
+function patch_stop_cancel_queued(PDO $pdo, ?int $clientId, array $kbs, string $reason, string $restartHold = 'updates_stopped_all'): array
 {
     if (!$pdo->inTransaction()) throw new LogicException('Update cancellation requires a transaction');
     if ($kbs) require_once __DIR__ . '/patch.php';
@@ -127,7 +140,7 @@ function patch_stop_cancel_queued(PDO $pdo, ?int $clientId, array $kbs, string $
             $kind = $restart ? 'restarts_handed_off' : 'installs_running';
         } elseif ($restart) {
             require_once __DIR__ . '/patch_restart_gate.php';
-            patch_restart_expire($pdo, $agent, $job, $reason, true);
+            patch_restart_expire($pdo, $agent, $job, PATCH_RESTART_STOP_OUTPUTS[$restartHold], true);
             $clear = tenant_query($pdo, "UPDATE patch_rollout_targets t JOIN patch_rollouts r ON r.id=t.rollout_id
                 SET t.reboot_job_id=NULL WHERE r.tenant_id=? AND t.id=? AND t.agent_id=? AND t.state='installed'
                 AND t.reboot_job_id=?", [$tenant,$row['id'],$agent,$job]);
@@ -157,6 +170,29 @@ function patch_stop_cancel_queued(PDO $pdo, ?int $clientId, array $kbs, string $
             [$keepWu ? $wu : null, (int)$keepWu, $keepWu ? 'installing' : 'pending', (int)!$keepWu,
              $tenant, $target, $row['agent_id']]);
         if ($reset->rowCount() !== 1) throw new RuntimeException('Install target changed');
+    }
+    // A manual install has no rollout target. Only a matching KB block applies to it.
+    if ($kbs) {
+        require_once __DIR__ . '/repair_execution.php';
+        $manual = tenant_query($pdo, script_runs_legacy_sql($pdo, "SELECT j.id, j.agent_id, j.payload, j.status, j.picked_at
+            FROM jobs j JOIN agents a ON a.id=j.agent_id
+            WHERE a.tenant_id=? AND (? IS NULL OR a.client_id=?) AND j.created_by IS NOT NULL
+              AND j.job_type='patch_install' AND j.status IN ('queued','running')/*script_run_legacy*/
+              AND NOT EXISTS (SELECT 1 FROM patch_rollout_targets t JOIN patch_rollouts r ON r.id=t.rollout_id
+                  WHERE r.tenant_id=a.tenant_id AND t.agent_id=a.id AND t.install_job_id=j.id)
+            ORDER BY a.id,j.id FOR UPDATE", 'j'), [$tenant,$clientId,$clientId]);
+        foreach ($manual->fetchAll(PDO::FETCH_ASSOC) as $row) {
+            if (!array_intersect($kbs, patch_kb_sanitize($row['payload'], PHP_INT_MAX))) continue;
+            $agent = (int)$row['agent_id'];
+            if ($row['status'] !== 'queued' || $row['picked_at'] !== null) {
+                $kind = 'installs_running';
+            } else {
+                if (!repair_execution_expire_unpicked_job($pdo, $agent, (int)$row['id'], $reason, false)) continue;
+                $kind = 'installs';
+            }
+            ++$counts[$kind];
+            $computers[$kind][$agent] = $agent;
+        }
     }
     return $counts + ['computer_ids'=>array_map('array_values', $computers)];
 }
@@ -205,7 +241,7 @@ function patch_kb_block(PDO $pdo, array $actor, string $kb, string $note): array
         $blocks[$kb] ??= ['kb'=>$kb, 'at'=>gmdate('Y-m-d H:i:s'), 'by'=>(int)$actor['id'], 'note'=>$note];
         tenant_query($pdo, 'UPDATE tenant_settings SET patch_blocked_kbs=? WHERE tenant_id=?',
             [json_encode(array_values($blocks), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE), tenant_require()]);
-        $result = patch_stop_cancel_queued($pdo, null, [$kb], "$kb was blocked.");
+        $result = patch_stop_cancel_queued($pdo, null, [$kb], "$kb was blocked.", 'kb_blocked');
         mp_audit_write($pdo, tenant_require(), (int)$actor['id'], null, 'patch_kb_block', $kb . ' ' . patch_stop_detail($result), '', true);
         return $result + ['state'=>patch_stop_settings($pdo)];
     });

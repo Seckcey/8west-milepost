@@ -14,7 +14,7 @@ register_shutdown_function(static function () use ($dir): void {
 foreach (['bootstrap','tenancy','winget','patch_schedule','patch_health_gate','ai_staff','westy_autonomy'] as $dependency) {
     file_put_contents($dir.'/'.$dependency.'.php', '<?php');
 }
-foreach (['capabilities','policy','client_autonomy','patch_hold','patch_restart_gate','patch_outcome','patch','patch_planner'] as $name) {
+foreach (['capabilities','policy','client_autonomy','patch_hold','patch_stop','patch_restart_gate','patch_outcome','patch','patch_planner'] as $name) {
     copy(__DIR__.'/../lib/'.$name.'.php', $dir.'/'.$name.'.php');
     require_once $dir.'/'.$name.'.php';
 }
@@ -35,6 +35,9 @@ foreach ([[['broad','canary','early','canary'],['canary','early','broad']], [['e
 }
 $server = ['os_name'=>'Microsoft Windows SERVER 2022'];
 planner_check(patch_is_server_os($server), 'Windows Server without a stored platform');
+planner_check(patch_is_server_os(['os_name'=>'  wINdows ']) && !patch_is_server_os(['os_name'=>'Microsoft Windows 11 Pro']),
+    'the agent fallback gets the server stage without changing a real workstation');
+planner_check(mp_platform_from_os_name('Windows') === 'windows', 'the shared platform classifier stays unchanged');
 planner_check(!patch_is_server_os(['os_name'=>'Ubuntu Server']) && !patch_is_server_os(['os_name'=>'Windows 11']),
     'server detection requires both the Windows platform and the Server name');
 planner_check(!patch_is_server_os($server + ['platform'=>'linux']), 'a conflicting platform does not resolve to Windows');
