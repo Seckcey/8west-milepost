@@ -55,7 +55,7 @@ function ft_test_http_start(string $root): string
     fclose($socket);
     $sink = PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null';
     $server = proc_open([PHP_BINARY,'-d','display_errors=0','-d','log_errors=1','-d','error_log='.$root.'/php-errors',
-        '-d','zend.exception_ignore_args=1',
+        '-d','zend.exception_ignore_args=1','-d','session.save_path='.$root,
         '-d','opcache.enable_cli=0','-S',$address,'-t',"$root/public"],
         [0=>['file',$sink,'r'],1=>['file',$sink,'a'],2=>['file',$sink,'a']], $pipes);
     ft_check(is_resource($server), 'start HTTP process');
@@ -97,7 +97,8 @@ function ft_test_http(string $route, int $agent = 1, ?string $body = null, array
     $options = ['method'=>$body === null ? 'GET' : 'POST','header'=>implode("\r\n",$headers),
         'ignore_errors'=>true,'follow_location'=>0,'timeout'=>10];
     if ($body !== null) $options['content'] = $body;
-    $response = file_get_contents("http://$address/api/$route", false, stream_context_create(['http'=>$options]));
+    $path = str_starts_with($route,'/') ? $route : "/api/$route";
+    $response = file_get_contents("http://$address$path", false, stream_context_create(['http'=>$options]));
     $lines = function_exists('http_get_last_response_headers') ? http_get_last_response_headers() : ($http_response_header ?? []);
     ft_check(is_string($response) && preg_match('~^HTTP/\S+ (\d+)~',$lines[0] ?? '',$match) === 1,'receive HTTP status');
     $fields = [];

@@ -107,6 +107,11 @@ function desktop_service_once(PDO $pdo,array $request,?callable $reviewProvider=
         if(mp_agent_platform($deviceAgent)==='macos'&&!in_array($action,['preview','bind','state','renew','stop','sign_out'],true))
             throw new DesktopRefused('unsupported_platform',409);
         $session=desktop_session($pdo,$unlocked['session_id'],$binding['tenant_id'],$binding['client_id']);
+        // Only the sign-in exchange gets a seat. The shared projection also reaches the page.
+        if($action==='preview'||$action==='bind'){
+            $seat=desktop_seat($session,$deviceAgent);
+            $seatFields=$seat===null?[]:['seat'=>$seat];
+        }
         if($action==='preview'){
             // What the sign-in page shows before the person approves: which computer this pairing is on.
             // Only someone who could bind it learns that, and nothing about it changes.
@@ -116,7 +121,7 @@ function desktop_service_once(PDO $pdo,array $request,?callable $reviewProvider=
                 if(!is_array($old)||!desktop_actor_matches($old,$scope))throw new DesktopRefused('pairing_already_used',403);
             }
             return ['session_id'=>$session['session_id'],'device_name'=>(string)$session['device_name'],'state'=>$session['state'],
-                'expires_at'=>strtotime($session['expires_at'].' UTC')];
+                'expires_at'=>strtotime($session['expires_at'].' UTC')]+$seatFields;
         }
         if($action==='bind'){
             // Pairing also checks the current actor, customer assignment and policy
@@ -127,12 +132,12 @@ function desktop_service_once(PDO $pdo,array $request,?callable $reviewProvider=
             if($session['state']!=='pairing'){
                 $old=json_decode((string)$session['actor_scope_json'],true);
                 if(!is_array($old)||!desktop_actor_matches($old,$scope))throw new DesktopRefused('pairing_already_used',403);
-                return desktop_projection($session,$pdo,$binding);
+                return desktop_projection($session,$pdo,$binding)+$seatFields;
             }
             tenant_prepare($pdo,"UPDATE desktop_interactive_sessions SET actor_scope_json=?,state='paired' WHERE tenant_id=? AND session_id=? AND state='pairing'")
                 ->execute([json_encode($scope,JSON_THROW_ON_ERROR),$binding['tenant_id'],$session['session_id']]);
             $session['actor_scope_json']=json_encode($scope,JSON_THROW_ON_ERROR);$session['state']='paired';
-            desktop_event($pdo,$session,'paired');return desktop_projection($session,$pdo,$binding);
+            desktop_event($pdo,$session,'paired');return desktop_projection($session,$pdo,$binding)+$seatFields;
         }
         $stored=json_decode((string)$session['actor_scope_json'],true);
         if(!is_array($stored)||!desktop_actor_matches($stored,$scope))throw new DesktopRefused('actor_unavailable',403);
