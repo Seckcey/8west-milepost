@@ -161,9 +161,11 @@ updates_check(!str_contains($loose, 'client.php') && !str_contains($loose, 'data
 foreach (['id="deploy-plans"', 'id="ro-editor"', 'id="ro-list"', 'id="ro-schedule-list"', 'id="pr-add"', 'id="pr-editor"', 'id="pr-list"',
           'id="ro-name"', 'id="ro-scope-type"', 'id="ro-scope-id"', 'id="ro-window"', 'id="ro-recurrence"', 'id="ro-at"', 'id="ro-dow"',
           'id="ro-dom"', 'id="ro-advance"', 'id="ro-maxfail"', 'class="ro-ring"', 'id="pr-policy-id"', 'id="pr-ring"', 'id="pr-reboot"',
-          'id="pr-grace"', 'id="pr-prompt"', 'id="pr-winget"', 'class="pr-auto"'] as $hook) {
+          'id="pr-grace"', 'id="pr-winget"', 'class="pr-auto"'] as $hook) {
     updates_check(str_contains($h, $hook), "Hook kept: $hook");
 }
+updates_check(!str_contains($h, 'pr-prompt'), 'The restart warning cannot be switched off');
+updates_check(str_contains($h, 'People always get a 5-minute warning.'), 'The rule editor explains the fixed restart warning');
 foreach (["action: recurrence === 'once' ? 'rollout_create' : 'schedule_create'", "action: 'rollout_status'", "action: 'rollout_rollback'",
           "action: 'rollout_delete'", "action: 'schedule_toggle'", "action: 'schedule_delete'", "action: 'prule_save'", "action: 'prule_delete'"] as $action) {
     updates_check(str_contains($h, $action), "Action still posted: $action");

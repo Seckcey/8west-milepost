@@ -972,12 +972,20 @@ check($jobs(807) === ['patch_install','restart','patch_install'],'new boot evide
 
 
 // App offers and Windows restart markers are separate reports.
-$startPlan(815,'force',[811,812,813],[811,812,813]);
+$appOnly = [811,812,813,814];
+$startPlan(815,'force',$appOnly,$appOnly);
 $p->exec("UPDATE agent_patch_status SET pending_json='[]',reboot_pending=1,last_scan_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR
-    WHERE agent_id IN (811,812,813)");
+    WHERE agent_id IN (811,812,813,814)");
+// This report must still predate pickup when the install is aged past the scan deadline.
+$p->exec("UPDATE agent_patch_status SET last_scan_at=UTC_TIMESTAMP()-INTERVAL 9 HOUR WHERE agent_id=813");
 $tick();
-foreach ([811,812,813] as $id) $jobResult($id,'winget_install','done');
-$p->exec("UPDATE agent_app_updates SET apps_json='[]',last_scan_at=UTC_TIMESTAMP() WHERE agent_id IN (811,812,813)");
+foreach ($appOnly as $id) $jobResult($id,'winget_install','done');
+$p->exec("UPDATE agent_app_updates SET apps_json='[]',last_scan_at=UTC_TIMESTAMP() WHERE agent_id IN (811,812,813,814)");
+$ageApp = $p->prepare(script_runs_legacy_sql($p,"UPDATE jobs SET created_at=UTC_TIMESTAMP()-INTERVAL 490 MINUTE,
+    queued_at=UTC_TIMESTAMP()-INTERVAL 490 MINUTE,picked_at=UTC_TIMESTAMP()-INTERVAL 8 HOUR,finished_at=UTC_TIMESTAMP()-INTERVAL 7 HOUR
+    WHERE agent_id=? AND job_type='winget_install'/*script_run_legacy*/"));
+// Give the positive report a post-install timestamp before cron decides whether to request a scan.
+$ageApp->execute([814]);
 $tick();
 $tick();
 $tick();
@@ -987,13 +995,17 @@ foreach ([811,812] as $id) {
     $jobResult($id,'patch_scan','done','',0);
     patch_upsert_status($id,['pending'=>[],'reboot_pending'=>$id === 812]);
 }
-$p->prepare(script_runs_legacy_sql($p,"UPDATE jobs SET picked_at=UTC_TIMESTAMP()-INTERVAL 8 HOUR,finished_at=UTC_TIMESTAMP()-INTERVAL 7 HOUR
-    WHERE agent_id=? AND job_type='winget_install'/*script_run_legacy*/"))->execute([813]);
+$ageApp->execute([813]);
 $tick();
 check($resultTarget(811)['state'] === 'verified' && $jobs(811) === ['winget_install','patch_scan'],'a cleared marker verifies the app');
 check($jobs(812) === ['winget_install','patch_scan','restart'],'a fresh positive marker permits the restart');
 check($resultTarget(813)['state'] === 'verified' && $jobs(813) === ['winget_install','patch_scan'],
     'a verified app with no Windows report settles without restarting at the deadline');
+$appRestart = (int)$resultTarget(814)['reboot_job_id'];
+check($appRestart > 0 && $jobs(814) === ['winget_install','restart'],
+    'a two-hour-old positive Windows report after app installation began permits one restart to be queued');
+check($poll(814) === null && $jobRow(814,$appRestart)['status'] === 'queued',
+    'that report predates the queued restart and cannot authorize delivery');
 
 $startPlan(825,'force',[821,822]);
 $tick();
@@ -1001,14 +1013,16 @@ foreach ([821,822] as $id) {
     $jobResult($id,'patch_install','done','Install succeeded for 1 update. REBOOT REQUIRED.');
     patch_upsert_status($id,['pending'=>$kbs,'reboot_pending'=>false]);
 }
+// Only the next report may resolve a failed confirmation.
+$p->exec('UPDATE agent_patch_status SET last_scan_at=UTC_TIMESTAMP()-INTERVAL 10 MINUTE WHERE agent_id IN (821,822)');
 $tick();
 $tick();
-foreach ([821,822] as $id) $jobResult($id,'patch_scan',$id === 821 ? 'error' : 'expired','',0);
+$p->prepare(script_runs_legacy_sql($p,"UPDATE jobs SET created_at=UTC_TIMESTAMP()-INTERVAL 7 MINUTE,queued_at=UTC_TIMESTAMP()-INTERVAL 7 MINUTE
+    WHERE agent_id IN (?,?) AND job_type='patch_scan'/*script_run_legacy*/"))->execute([821,822]);
+foreach ([821,822] as $id) $jobResult($id,'patch_scan',$id === 821 ? 'error' : 'expired','',1);
 $tick();
 foreach ([821,822] as $id) check($resultTarget($id)['state'] === 'installed' && $jobs($id) === ['patch_install','patch_scan'],
     'a failed confirmation waits for another report without another job or halt');
-$p->prepare(script_runs_legacy_sql($p,"UPDATE jobs SET created_at=UTC_TIMESTAMP()-INTERVAL 3 MINUTE,finished_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE
-    WHERE agent_id IN (?,?) AND job_type='patch_scan'/*script_run_legacy*/"))->execute([821,822]);
 patch_upsert_status(821,['pending'=>[],'reboot_pending'=>false]);
 patch_upsert_status(822,['pending'=>$kbs,'reboot_pending'=>false]);
 $tick();
