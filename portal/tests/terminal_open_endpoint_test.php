@@ -26,7 +26,9 @@ mkdir($root . '/public', 0700, true); mkdir($root . '/lib', 0700);
 copy(__DIR__ . '/../public/terminal_open.php', $root . '/public/terminal_open.php');
 copy(__DIR__ . '/../lib/terminal_grant.php', $root . '/lib/terminal_grant.php');
 copy(__DIR__ . '/../lib/rt_hello.php', $root . '/lib/rt_hello.php');
-$written = ['public/terminal_open.php', 'lib/terminal_grant.php', 'lib/rt_hello.php', 'lib/native_update.php', 'lib/auth.php', 'lib/tenancy.php', 'lib/realtime.php', 'lib/capabilities.php', 'run.php'];
+require_once __DIR__ . '/page_head_standin.php';
+file_put_contents($root . '/lib/render.php', "<?php\n" . render_functions_source(['agent_is_online']));
+$written = ['public/terminal_open.php', 'lib/terminal_grant.php', 'lib/rt_hello.php', 'lib/render.php', 'lib/native_update.php', 'lib/auth.php', 'lib/tenancy.php', 'lib/realtime.php', 'lib/capabilities.php', 'run.php'];
 register_shutdown_function(static function () use ($root, $written): void {
     foreach ($written as $file) @unlink($root . '/' . $file);
     @rmdir($root . '/public'); @rmdir($root . '/lib'); @rmdir($root);
@@ -77,7 +79,10 @@ PHP);
 file_put_contents($root . '/lib/realtime.php', <<<'PHP'
 <?php
 function rt_enabled(): bool { return true; }
-function rt_agent_online(int $agentId, int $tenantId): bool { return $GLOBALS['FX']['online']; }
+function rt_agent_online(int $agentId, int $tenantId): bool {
+    $GLOBALS['T']['presence_checked'] = true;
+    return $GLOBALS['FX']['online'];
+}
 function rt_call(string $m, string $path, array $body = [], string $q = '', int $timeout = 0): ?array {
     $GLOBALS['T']['rt_calls'][] = ['path' => $path, 'body' => array_keys($body), 'grant_version' => substr((string)($body['grant'] ?? ''), 0, 2)];
     if ($path === '/svc-term-close') return $GLOBALS['FX']['close_ok'] ? ['ok' => true, 'closed' => true] : null;
@@ -249,12 +254,17 @@ $linuxCaps = ['linux_realtime_ws', 'linux_terminal', 'linux_terminal_key', 'toke
 $linux = ['agent' => ['os_name' => 'linux', 'capabilities_json' => json_encode($linuxCaps)] + $agent,
     'caps' => $linuxCaps, 'cfg' => $v2['cfg']];
 $cfg = $linux['cfg'];
+$checkRefusal = static function (array $r, string $text, string $case): void {
+    term_check($r['status'] === 409 && $r['body'] === ['ok' => false, 'error' => $text], $case);
+    term_check($r['warnings'] === [] && $r['audits'] === [] && $r['rt_calls'] === []
+        && !isset($r['presence_checked']) && !isset($r['sign_attempts']), "$case: no warnings, audit, presence, signing or dispatch");
+    term_check(count($r['queries']) === 1 && str_contains($r['queries'][0]['sql'], 'FROM agents')
+        && $r['queries'][0]['params'] === [5, 42, 5], "$case: only the scoped computer lookup");
+};
 foreach ([false, 0, '0', 'false', null, '', 'off', 'no', 'FALSE', 'TRUE', 2, []] as $off) {
     $cfg['terminal']['linux_enabled'] = $off;
     $r = $run(['cfg' => $cfg, 'post' => $open] + $linux);
-    term_check($r['status'] === 409 && $r['body'] === ['ok' => false, 'error' => 'Linux terminals are turned off for this portal.']
-        && $r['audits'] === [] && $r['rt_calls'] === [] && !isset($r['sign_attempts']),
-        'the Linux switch refuses before audit, signing or dispatch');
+    $checkRefusal($r, "Terminal: switched off for Linux computers in this portal's settings.", 'the Linux switch takes priority');
 }
 foreach ([true, 1, '1', 'true'] as $on) {
     $cfg['terminal']['linux_enabled'] = $on;
@@ -269,9 +279,20 @@ $r = $run($linux + ['post' => ['mode' => 'user'] + $open]);
 term_check($r['status'] === 400 && str_contains($r['body']['error'], 'shell')
     && $r['audits'] === [] && $r['rt_calls'] === [] && !isset($r['sign_attempts']),
     'a Linux user-shell request is refused before audit, signing or dispatch');
-$r = $run(['caps' => ['linux_realtime_ws'], 'post' => $open] + $linux);
-term_check($r['status'] === 409 && str_contains($r['body']['error'], 'local settings') && str_contains($r['body']['error'], 'check-in'),
-    'an unready Linux computer gives local recovery steps');
+$offline = 'Terminal: this computer is offline. The terminal is available when it checks in again.';
+foreach ([
+    ['missing version', [], 'Terminal: needs Milepost agent 0.3.0 or later. This computer has not reported its version. Update the agent, then check again after its next check-in.'],
+    ['old agent', ['agent_version'=>'0.2.4'], 'Terminal: needs Milepost agent 0.3.0 or later. This computer has 0.2.4. Update the agent, then check again after its next check-in.'],
+    ['never seen', ['agent_version'=>'0.3.0'], $offline],
+    ['stale heartbeat', ['agent_version'=>'0.3.0', 'last_seen_at'=>gmdate('Y-m-d H:i:s', time() - 600)], $offline],
+    ['turned off', ['agent_version'=>'0.3.0', 'last_seen_at'=>gmdate('Y-m-d H:i:s')],
+        'Terminal: turned off on this computer. The computer\'s owner controls this. To turn it on, someone with root access on the computer sets "allow_terminal": true in /etc/milepost-agent/terminal-policy.json. The terminal is offered here a few minutes later.'],
+] as [$case, $fields, $expected]) {
+    $caps = ['linux_realtime_ws'];
+    if ($case === 'turned off') $caps[] = 'linux_terminal_off';
+    $row = $fields + ['heartbeat_secs'=>60, 'capabilities_json'=>json_encode($caps)] + $linux['agent'];
+    $checkRefusal($run(['agent'=>$row, 'caps'=>$caps, 'post'=>$open] + $linux), $expected, $case);
+}
 $r = $run(['agent' => ['capabilities_json' => '["token_rotated_v2"]'] + $linux['agent'], 'post' => $open] + $linux);
 term_check($r['status'] === 409 && str_contains($r['body']['error'], 'next check-in'), 'a missing key receipt tells the administrator when to retry');
 $r = $run($linux + ['post' => $open]);
