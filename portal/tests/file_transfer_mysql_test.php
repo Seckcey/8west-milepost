@@ -158,8 +158,8 @@ function ft_check_technician_history(int $ordinary, int $push, int $pull): void
     $_SESSION=['uid'=>3,'auth_origin'=>'local'];
     $cookie=['Cookie: '.session_name().'='.session_id()];
     session_write_close();
-    foreach (['/job_status.php?agent=1','/agent_jobs.php?id=1'] as $route) {
-        [$code,$wire]=ft_test_http($route,0,null,$cookie);
+    foreach (['job_status.php?agent=1','agent_jobs.php?id=1'] as $route) {
+        [$code,$wire]=ft_test_request($route,'GET',null,$cookie);
         ft_same(200,$code,"technician history $route");
         $rows=json_decode($wire,true,8,JSON_THROW_ON_ERROR)['jobs'];
         $ids=array_column($rows,'id');
@@ -167,9 +167,9 @@ function ft_check_technician_history(int $ordinary, int $push, int $pull): void
         ft_same([],array_intersect([$push,$pull],$ids),"transfer jobs hidden in $route");
     }
     foreach ([$push,$pull] as $job) {
-        ft_same(404,ft_test_http("/agent_jobs.php?id=1&job=$job",0,null,$cookie)[0],'transfer detail hidden');
+        ft_same(404,ft_test_request("agent_jobs.php?id=1&job=$job",'GET',null,$cookie)[0],'transfer detail hidden');
     }
-    [$code,$wire]=ft_test_http("/agent_jobs.php?id=1&job=$ordinary",0,null,$cookie);
+    [$code,$wire]=ft_test_request("agent_jobs.php?id=1&job=$ordinary",'GET',null,$cookie);
     ft_same(200,$code,'technician can view ordinary job detail');
     ft_same('ordinary result',json_decode($wire,true,8,JSON_THROW_ON_ERROR)['job']['output'],'ordinary output visible');
     $db->exec('UPDATE agents SET client_id=NULL WHERE id=1');
