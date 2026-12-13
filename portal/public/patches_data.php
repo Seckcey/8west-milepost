@@ -214,8 +214,14 @@ try {
 } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e;   // a refusal must never read as "no patch policies"
 } catch (Throwable $e) { $rules = []; }
 
+$controls = null;
+if (in_array(current_user()['role'] ?? '', ['admin','tech'], true)) {
+    try { $controls = patch_stop_display_state($pdo, patch_stop_settings($pdo)); }
+    catch (Throwable $e) { error_log('Update control status unavailable. ' . get_class($e)); }
+}
 json_out([
     'ok'       => true,
+    'update_controls' => $controls,
     'enabled'  => patch_enabled(),
     'rollouts' => $rollouts,
     'schedules'=> $schedules,

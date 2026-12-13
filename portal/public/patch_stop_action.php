@@ -20,11 +20,17 @@ try {
         'unblock' => patch_kb_unblock(db(), $actor, $kb),
         default => throw new DomainException('Unknown update action.', 400),
     };
+    $result['state'] = patch_stop_display_state(db(), $result['state']);
     json_out(['ok'=>true] + $result);
 } catch (DomainException $e) {
     json_err($e->getMessage(), $e->getCode());
 } catch (TenantLifecycleInvalid $e) {
     json_err('This account is unavailable. The change was not confirmed.', 409);
 } catch (Throwable $e) {
-    json_err('Could not confirm the update settings. Reload Updates to check before trying again.', 503);
+    error_log('Update setting could not be saved. ' . get_class($e));
+    json_err(match ($action) {
+        'stop' => 'Updates were not stopped by this request. Reload Updates to check the current setting.',
+        'block' => 'The update was not blocked by this request. Reload Updates to check the current setting.',
+        default => 'Could not confirm the update settings. Reload Updates to check before trying again.',
+    }, 503);
 }

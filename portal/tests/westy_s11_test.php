@@ -88,6 +88,7 @@ $p=new class('sqlite::memory:',null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPT
 };
 $p->exec("CREATE TABLE agents(id INTEGER PRIMARY KEY,tenant_id INTEGER,client_id INTEGER,is_archived INTEGER);
     INSERT INTO agents VALUES(1,1,1,0),(2,2,2,0);
+    CREATE TABLE tenant_settings(tenant_id INTEGER PRIMARY KEY,updates_stopped_at TEXT,updates_stopped_by INTEGER,patch_blocked_kbs TEXT);
     CREATE TABLE clients(id INTEGER PRIMARY KEY,tenant_id INTEGER,suite_customer_id TEXT); INSERT INTO clients VALUES(1,1,NULL),(2,2,NULL);
     CREATE TABLE users(id INTEGER,tenant_id INTEGER,role TEXT,is_active INTEGER); INSERT INTO users VALUES(1,1,'admin',1);
     CREATE TABLE westy_tenant_sponsors(tenant_id INTEGER,user_id INTEGER,accepted_at TEXT,revoked_at TEXT);

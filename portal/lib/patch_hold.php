@@ -142,7 +142,9 @@ function patch_hold_text(array $hold, array $ctx): array
         'client_stopped' => ['Westy is stopped for this client.', "Resumes when an administrator presses Resume Westy for this client on the client's page."],
         'updates_stopped' => ['Updates are stopped for this client.', 'Resumes when an administrator presses Resume updates.'],
         'updates_stopped_all' => ['Automatic updates are stopped for all computers.', 'An administrator can resume updates on the Updates page.'],
-        'kb_blocked' => ['An update for this computer is blocked.', 'An administrator can unblock it on the Updates page.'],
+        'kb_blocked' => [empty($ctx['blocked_kbs']) ? 'An update for this computer is blocked.'
+            : 'The following updates are blocked on this computer. ' . implode(', ', $ctx['blocked_kbs']) . '.',
+            'An administrator can unblock it on the Updates page.'],
         'restart_plan' => ['The update plan is not running.', 'Only a running plan can schedule another restart.'],
         'updates_paused' => ['Updates are paused for this client.', $until === null
             ? 'Resumes when an administrator presses Resume updates.' : "Expires at $until, or sooner if an administrator presses Resume updates."],

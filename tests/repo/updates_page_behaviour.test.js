@@ -35,6 +35,7 @@ class El {
   constructor(tag, id) { this.tag = tag; this.id = id || ''; this.children = []; this.options = []; this.handlers = {}; this.attrs = {}; this.hidden = false; this.value = ''; this.className = ''; this._text = ''; this.checked = false; }
   get textContent() { return this._text + this.children.map((c) => c.textContent).join(''); }
   set textContent(v) { this._text = String(v); this.children = []; this.options = []; }
+  replaceChildren() { this.textContent = ''; }
   get length() { return this.options.length; }
   set length(n) { this.options.length = n; }
   appendChild(c) { this.children.push(c); if (c.tag === 'option') this.options.push(c); return c; }
@@ -76,7 +77,7 @@ function open({ admin = true, replies = [GOOD()], controls = null, actions = [] 
   els.get('upd-load-error').hidden = true;
   if (controls) {
     for (const id of ['upd-controls','upd-stop-title','upd-stop-toggle','upd-block-form','upd-block-kb','upd-block-note',
-      'upd-block-submit','upd-block-list','upd-stop-result']) els.set(id, new El('div', id));
+      'upd-block-submit','upd-block-list','upd-stop-result','upd-live-work']) els.set(id, new El('div', id));
     els.get('upd-controls').setAttribute('data-state', JSON.stringify(controls));
   }
   const calls = [];
@@ -453,6 +454,23 @@ test('a technician can stop from Updates and see cancellations separately from w
   assert.equal(p.$('upd-stop-toggle').hidden, true);
   assert.match(p.$('upd-block-list').textContent, /KB7000001.*<review>/);
   assert.doesNotMatch(p.$('upd-block-list').textContent, /Unblock/);
+});
+
+test('a saved stop with a failed sweep reports the hold, and a later resume clears the stale retry', async () => {
+  const controls = { stopped_at: null, blocks: {} };
+  const state = { stopped_at: '2026-12-01 12:30:00', stopped_name: 'Operator A', blocks: {},
+    live: { installs_running: [5], restarts_handed_off: [] } };
+  const p = open({ admin: false, controls, replies: [GOOD(), { ...GOOD(), update_controls: controls }],
+    actions: [{ ok: true, state, cancellation_failed: true, warning: 'Automatic updates are stopped. Work will be refused at pickup.' }] });
+  await p.settle();
+  await p.$('upd-stop-toggle').fire('click');
+  assert.match(p.$('upd-stop-result').textContent, /stopped.*refused at pickup.*Retry cancellation/);
+  assert.doesNotMatch(p.$('upd-stop-result').textContent, /installs cancelled/);
+  assert.match(p.$('upd-live-work').textContent, /#5/);
+  await p.tick();
+  assert.equal(p.$('upd-stop-toggle').textContent, 'Stop all updates');
+  assert.doesNotMatch(p.$('upd-stop-result').textContent, /Retry cancellation|are stopped/);
+  assert.equal(p.$('upd-live-work').textContent, '');
 });
 
 test('a refused stop keeps the prior state and a block submits only the entered fields', async () => {

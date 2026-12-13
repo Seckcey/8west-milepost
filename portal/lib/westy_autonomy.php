@@ -59,6 +59,15 @@ function westy_autonomy_client_limits(?array $row,string $class,?array $recipe=n
  */
 function westy_autonomy_tenant_limits(PDO $pdo,string $class):array
 {
+    if ($class==='C2-updates') {
+        require_once __DIR__.'/patch_stop.php';
+        try {
+            if (patch_tenant_stop($pdo)['stopped_at']!==null) return ['update_stop'=>'off'];
+        } catch (Throwable $e) {
+            if (westy_stop_retryable_database_error($e)) throw $e;
+            return ['unavailable'=>'off'];
+        }
+    }
     $lock=$pdo->inTransaction();
     $limits=['sponsor'=>westy_sponsor_active($pdo,$lock)!==null?'auto':(westy_autonomy_defaults()[$class]??'propose')];
     // client_autonomy.php loads nothing else that defines it (the 2026-11-29 release removed the indirect load).
@@ -309,7 +318,8 @@ function westy_autonomy_gate(PDO $pdo,array $session,string $script,?array $save
         $refusal=null;$class=westy_autonomy_class($script,$saved['stage']??null);
         $effective=westy_autonomy_effective($pdo,$session,$class);
         if($effective['level']==='off'){
-            $refusal=['class'=>$class,'level'=>'off','reason'=>($effective['limits']['stop']??null)==='off'?'stopped':'autonomy_off'];
+            $stopped=($effective['limits']['stop']??null)==='off' || ($effective['limits']['update_stop']??null)==='off';
+            $refusal=['class'=>$class,'level'=>'off','reason'=>$stopped?'stopped':'autonomy_off'];
             return 'refuse';
         }
         $policy=westy_policy_read($pdo,$pdo->inTransaction());
@@ -330,6 +340,8 @@ function westy_autonomy_probe_enabled(PDO $pdo,array $session,array $probe):bool
     try{
         $saved=($probe['terminal_review_json']??null)===null?null:json_decode($probe['terminal_review_json'],true,16,JSON_THROW_ON_ERROR);
         $class=westy_autonomy_class((string)$probe['script'],$saved['stage']??null);
+        if (($saved['stage']['name']??null)==='install_updates'
+            && ($class!=='C2-updates' || !westy_adaptive_install_allowed($pdo,$session,(int)$probe['id'],$saved['stage']))) return false;
         return westy_autonomy_effective($pdo,$session,$class)['level']!=='off';
     }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return false;}
 }

@@ -379,8 +379,12 @@ $targetLock->execute([1,$weekly,30]);
 check((int)$targetLock->fetchColumn() > 0, 'the target lock releases with the tick transaction');
 
 $finish($oldJob);
-$q('UPDATE client_autonomy_policies SET updates_paused_at=NULL WHERE tenant_id=1 AND client_id=3');
 $bake($weekly);
+$tick();
+$tick();
+check(patch_rollout_get($weekly)['current_ring']==='canary' && $enrolled($weekly)===[30,32]
+    && $jobs(30)===[], 'a pause longer than the soak does not promote a stage');
+$q('UPDATE client_autonomy_policies SET updates_paused_at=NULL WHERE tenant_id=1 AND client_id=3');
 $tick();
 check($jobs(1) === ['patch_install','patch_install'] && $target($workstations,1)['state'] === 'installing', 'replacement proceeds after the earlier install finishes');
 $standardTarget = $target($workstations,1);
@@ -398,13 +402,13 @@ $finish($install);
 $offer(30, [], true);
 $tick();
 check($target($weekly,30)['state'] === 'installed' && $target($weekly,32)['state'] === 'pending'
-    && patch_rollout_get($weekly)['current_ring'] === 'early', 'the baked ring advances with one restart-waiting and one offline computer');
+    && patch_rollout_get($weekly)['current_ring'] === 'canary', 'a stopped stage stays put with one restart-waiting and one offline computer');
 $online(32, true);
 $tick();
 $tick();
 check($target($weekly,30)['reboot_job_id'] === null && $jobs(30) === ['patch_install'] && $jobs(32) === []
-    && patch_rollout_get($weekly)['current_ring'] === 'broad' && patch_rollout_get($weekly)['status'] === 'running',
-    'the client stop holds both new jobs while open earlier-ring targets keep the empty last ring running');
+    && patch_rollout_get($weekly)['current_ring'] === 'canary' && patch_rollout_get($weekly)['status'] === 'running',
+    'the client stop holds both new jobs and the later stages');
 $q('UPDATE maintenance_windows SET is_enabled=0 WHERE tenant_id=1 AND id=1');
 check(patch_restart_waiting_count($p, patch_rollout_get($weekly), [], time()) === 1, 'the display includes an earlier ring waiting for a window');
 $offer(30, [], false);
@@ -412,6 +416,15 @@ $tick();
 check($target($weekly,30)['state'] === 'verified' && $jobs(30) === ['patch_install'] && patch_rollout_get($weekly)['status'] === 'running',
     'a scan after a personal restart verifies the earlier ring even while stopped');
 $q('UPDATE client_autonomy_policies SET updates_stopped_at=NULL WHERE tenant_id=1 AND client_id=3');
+$online(32, false);
+$tick();
+check(patch_rollout_get($weekly)['current_ring'] === 'canary','resume starts a new soak before promotion');
+$bake($weekly);
+$tick();
+check(patch_rollout_get($weekly)['current_ring'] === 'early','a baked stage can again advance past an offline computer');
+$tick();
+check(patch_rollout_get($weekly)['current_ring'] === 'broad','the empty early stage may now advance');
+$online(32, true);
 foreach (['patch_install'=>'KB5001001','winget_install'=>'Example.App'] as $kind=>$payload) {
     $open = mp_job_insert($p, 32, null, $kind, $payload);
     foreach (['queued','running'] as $status) {

@@ -111,7 +111,7 @@ function mp_job_rt_claim(PDO $pdo, array $agent, int $tenantId, int $jobId, int 
         if (in_array($type, ['patch_install','winget_install'], true)) {
             require_once __DIR__ . '/patch_stop.php';
             if (!patch_install_claim_allowed($pdo, (int)$claimAgent['id'], $job)) {
-                $pdo->rollBack();
+                if (!$pdo->commit()) throw new RuntimeException('Install hold commit failed');
                 return $none('updates_held');
             }
         }

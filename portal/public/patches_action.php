@@ -161,7 +161,7 @@ if ($action === 'rollout_status') {
     });
     if ($statusResult === 'not_found') json_err('Not found', 404);
     if ($statusResult === 'bad_transition') json_err('bad transition', 400);
-    json_out(['ok' => true]);
+    json_out(['ok' => true] + ($to === 'running' ? patch_stop_start_notice($pdo) : []));
 }
 
 if ($action === 'schedule_create') {
@@ -247,7 +247,7 @@ if ($action === 'schedule_toggle') {
         return true;
     });
     if ($changed === null) json_err('Not found', 404);
-    json_out(['ok' => true, 'changed' => $changed, 'enabled' => $on]);
+    json_out(['ok' => true, 'changed' => $changed, 'enabled' => $on] + ($on ? patch_stop_start_notice($pdo) : []));
 }
 
 if ($action === 'schedule_delete') {

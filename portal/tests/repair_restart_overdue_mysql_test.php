@@ -18,6 +18,8 @@ require __DIR__.'/repair_execution_mysql_test.php';
 require_once __DIR__.'/repair_policy_queue_fixture.php';
 require_once $root.'/lib/script_metric.php';
 require_once $root.'/lib/patch.php';
+mp_test_execute_sql_file($p,mp_test_migration('2026-08-10_phase7_t6_tenant_settings.sql'));
+mp_test_execute_sql_file($p,mp_test_migration('2026-12-14_tenant_update_stop.sql'));
 
 $p->exec("UPDATE agents SET os_name='Windows 11 Pro' WHERE tenant_id=1 AND id=1");
 $currentOs = '{"system":{"os":"Windows 11 Pro"}}';
@@ -234,6 +236,26 @@ if ($restart) {
     });
     $p->exec('DROP TEMPORARY TABLE policy_assignments');
     $patch('if_required');
+    $p->exec('CREATE TABLE agent_patch_status(agent_id INT PRIMARY KEY,reboot_pending TINYINT,pending_json TEXT)');
+    $p->exec('CREATE TABLE patch_rollouts(id INT PRIMARY KEY,tenant_id INT)');
+    $p->exec('CREATE TABLE patch_rollout_targets(rollout_id INT,agent_id INT,state VARCHAR(32),kb_list TEXT)');
+    $p->exec("INSERT INTO agent_patch_status VALUES(1,1,JSON_ARRAY(JSON_OBJECT('kb','KB123456')))");
+    $p->exec("INSERT INTO patch_rollouts VALUES(1,1)");
+    $p->exec("INSERT INTO patch_rollout_targets VALUES(1,1,'installed','KB654321')");
+    $restartHolds = [
+        'all updates'=>'UPDATE tenant_settings SET updates_stopped_at=UTC_TIMESTAMP() WHERE tenant_id=1',
+        'client stop'=>'UPDATE client_autonomy_policies SET updates_stopped_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND client_id=1',
+        'client pause'=>'UPDATE client_autonomy_policies SET updates_paused_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND client_id=1',
+    ];
+    foreach (['KB123456','KB654321'] as $kb) {
+        $restartHolds[$kb]="UPDATE tenant_settings SET patch_blocked_kbs=JSON_ARRAY(JSON_OBJECT('kb','$kb','by',1,'note','','at','2026-01-01 00:00:00')) WHERE tenant_id=1";
+    }
+    foreach ($restartHolds as $name=>$sql) {
+        $p->exec($sql);
+        $refused('overdue restart dispatch respects '.$name);
+        $p->exec('UPDATE tenant_settings SET updates_stopped_at=NULL,patch_blocked_kbs=NULL WHERE tenant_id=1');
+        $p->exec('UPDATE client_autonomy_policies SET updates_stopped_at=NULL,updates_paused_at=NULL WHERE tenant_id=1 AND client_id=1');
+    }
     $p->exec("UPDATE client_autonomy_policies SET stopped_at=UTC_TIMESTAMP(),stopped_by=1 WHERE client_id=1");
     $refused('client Stop denies an in-window automatic restart');
     $p->exec('UPDATE client_autonomy_policies SET stopped_at=NULL,stopped_by=NULL WHERE client_id=1');
@@ -303,6 +325,12 @@ $trial(static function() use ($restart,$mode,$p,$job,$window,$patch):void {
 });
 if ($restart) {
     $window(true);
+    foreach ($restartHolds as $name=>$sql) {
+        $trial(static function() use ($p,$job,$sql,$name):void {
+            $p->exec($sql);
+            check(!repair_execution_claim($p,$job,1),'overdue restart pickup respects '.$name);
+        });
+    }
     $trial(static function() use ($p,$job,$setOs):void {
         $setOs->execute(['Windows Server 2022',tenant_require(),1]);
         check(!repair_execution_claim($p,$job,1),'a queued overdue repair cannot restart a newly identified server');
@@ -327,6 +355,8 @@ $p->commit();
 $trial(static function() use ($p,$w,$window,$restart,$mode,$job):void {
     $window(true);
     $p->prepare("UPDATE jobs SET status='running',picked_at=UTC_TIMESTAMP() WHERE id=?")->execute([$job]);
+    if ($restart) check(array_column(patch_stop_running_repairs($p,null),'agent_id')===[1],
+        'the delivered overdue restart is visible until the job finishes');
     $decision=westy_repair_reconcile($p,$w);
     check($restart ? $decision['state']==='dispatched' : ($decision['state']==='failed' && $decision['reason']==='authority_or_ownership_changed'),
         'reconcile an undecided '.$mode.' attempt inside a still-open maintenance window');

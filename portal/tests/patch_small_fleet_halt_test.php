@@ -23,6 +23,7 @@ class SmallFleetPDO extends PDO
 }
 class TenantNotScoped extends RuntimeException {}
 function tenant_require(): int { return 1; }
+function patch_client_block(PDO $pdo, int $clientId, int $now): ?array { return null; }
 function tenant_query(PDO $pdo, string $sql, array $params): PDOStatement {
     $st = $pdo->prepare($sql);
     $st->execute($params);

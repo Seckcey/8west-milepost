@@ -127,11 +127,21 @@ function patch_rollout_hold_details(PDO $pdo, int $tenantId, array $rollout, int
         $agents->execute([$id, $tenantId, ...array_keys($rows)]);
         $byId = array_column($agents->fetchAll(PDO::FETCH_ASSOC), null, 'id');
         $windows = null;
+        $blocks = null;
         foreach ($rows as $agentId=>$row) {
             $agent = $byId[$agentId] ?? [];
             $ctx = $rollout;
             $event = $row['event'];
             $hold = $row['restart_hold'] ?? null;
+            if (($hold['reason'] ?? $event['reason'] ?? null) === 'kb_blocked') {
+                $blocks ??= patch_tenant_stop($pdo)['blocked_kbs'];
+                $numbers = patch_kb_sanitize($agent['kb_list'] ?? '', PHP_INT_MAX);
+                if ($blocks && !array_intersect($blocks, $numbers)) {
+                    $offers = json_decode(patch_status((int)$agentId)['pending_json'] ?? '[]', true);
+                    if (is_array($offers)) $numbers = patch_kb_sanitize(array_column($offers, 'kb'), PHP_INT_MAX);
+                }
+                $ctx['blocked_kbs'] = array_values(array_intersect($blocks, $numbers));
+            }
             $resumed = null;
             if ($agent && ($event['reason'] ?? null) === 'restart_grace' && $event['until'] !== null) {
                 // Use the same applicable tracks and UTC completion times as the restart decision.

@@ -235,8 +235,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                         audit((int)$user['id'], $id, 'patch_install', count($kbs) . ' KBs: ' . implode(',', $kbs));
                         return ['ok', count($kbs) . ' update(s) queued to install — this can take several minutes. Use "Scan now" afterward to refresh.'];
                     });
+                } catch (WestyAdaptiveUpdateBusy $e) {
+                    $_SESSION['mp_flash'] = ['err', 'A Windows update is already queued or running on this computer.'];
                 } catch (Throwable $e) {
-                    $_SESSION['mp_flash'] = ['err', 'Could not verify blocked updates or confirm this install. Check the computer before trying again.'];
+                    error_log('Manual Windows install could not be confirmed. ' . get_class($e));
+                    $_SESSION['mp_flash'] = ['err', 'Could not confirm this install. Check the computer before trying again.'];
                 }
             }
         }

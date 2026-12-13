@@ -9,6 +9,7 @@ require_once $root.'/lib/ai_staff.php';
 mp_test_execute_sql_file($p,mp_test_migration('2026-07-02_phase3_patch_rollout.sql'));
 $p->exec('ALTER TABLE patch_rollouts ADD tenant_id INT UNSIGNED NOT NULL');
 mp_test_execute_sql_file($p,mp_test_migration('2026-07-02_phase3_winget_rollout.sql'));
+mp_test_execute_sql_file($p,mp_test_migration('2026-12-14_tenant_update_stop.sql'));
 
 function s4m_post(PDO $pdo,callable $act,int $uid=1):mixed
 {
@@ -369,6 +370,40 @@ foreach(['pause_auto','stop_auto','pause_approved','expired'] as $case){
     $p->beginTransaction();try{s4m_reason(fn()=>endpoint_terminal_alert_reserve_scoped($p,3,$job,$install,['probe_id'=>$probe,'session_id'=>$s['id']]),'client_action_off');}finally{$p->rollBack();}
     $p->beginTransaction();try{s4m_reason(fn()=>endpoint_shell_alert_authority($p,$row),'staff_authority_changed');}finally{$p->rollBack();}
     check($p->query('SELECT delivered_at FROM repair_executions WHERE job_id='.$job)->fetchColumn()===null,'T24 held install remains undelivered '.$case);
+}
+
+$resetS4();$enableUpdates();$q=$startS1();$ready=$prepare($q,$install,$stage);
+$job=$dispatch($ready,$install);
+check(patch_stop_live_work($p)['installs_running']===[],'an undelivered native install is not reported as running');
+$claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']??null;
+check(is_array($claim) && patch_stop_live_work($p)['installs_running']===[3],'a delivered Westy install appears on reload');
+$p->beginTransaction();
+try {
+    check(patch_stop_cancel_queued($p,1,[],'client updates stopped.')['computer_ids']['installs_running']===[3]
+        && patch_stop_cancel_queued($p,2,[],'client updates stopped.')['installs_running']===0,'only the current client reports the delivered install');
+} finally { $p->rollBack(); }
+$finish(3,$claim);
+check(patch_stop_live_work($p)['installs_running']===[],'the completed Westy install leaves the live list');
+
+// A new stop must also cover a previously approved exact script.
+$p->exec('INSERT INTO tenant_settings(tenant_id) VALUES(1) ON DUPLICATE KEY UPDATE tenant_id=1');
+foreach (['stop','block','unreadable'] as $change) foreach ([false,true] as $approved) {
+    $resetS4();$enableUpdates();$q=$startS1();$ready=$prepare($q,$install,$stage,null,$approved);
+    $job=$dispatch($ready,$install,$approved);$authorityControl($job);$s=$ready[0];$probe=(int)$ready[1]['id'];
+    if ($change==='stop') $p->exec('UPDATE tenant_settings SET updates_stopped_at=UTC_TIMESTAMP() WHERE tenant_id=1');
+    else $p->prepare('UPDATE tenant_settings SET patch_blocked_kbs=? WHERE tenant_id=1')->execute([
+        $change==='block' ? json_encode([['kb'=>'KB123456','at'=>gmdate('Y-m-d H:i:s'),'by'=>1,'note'=>'']]) : '{}'
+    ]);
+    if ($change!=='block') check(westy_autonomy_effective($p,$s,'C2-updates')['level']==='off','workspace stop disables update plans');
+    $p->beginTransaction();
+    try {
+        check(!repair_execution_session_authorized($p,(int)$s['id'],3,!$approved,$probe),'queued update loses authority after '.$change);
+        s4m_reason(fn()=>endpoint_terminal_alert_reserve_scoped($p,3,$job,$install,['probe_id'=>$probe,'session_id'=>$s['id']]),'client_action_off');
+    } finally { $p->rollBack(); }
+    $reply=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);
+    check(!isset($reply['terminal']) && $p->query('SELECT delivered_at FROM repair_executions WHERE job_id='.$job)->fetchColumn()===null,
+        'no native install is delivered after '.$change);
+    $p->exec('UPDATE tenant_settings SET updates_stopped_at=NULL,patch_blocked_kbs=NULL WHERE tenant_id=1');
 }
 
 // T25: deterministic daytime clock in the fixture, production recipe/dispatch code unchanged.

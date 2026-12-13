@@ -443,6 +443,7 @@ function patch_allows_overdue_restart(PDO $pdo, int $agentId): bool
         $query->execute([$agentId, tenant_require()]);
         $agent = $query->fetch(PDO::FETCH_ASSOC);
         if (!$agent || patch_restart_needs_person_now($pdo, $agentId, $agent)) return false;
+        if (!patch_stop_overdue_restart_allowed($pdo, $agentId, (int)$agent['client_id'])) return false;
         $scopes = policy_scope_chain($agent);
         if (!in_array('client', array_column($scopes, 0), true)) return false;
         $assignments = patch_overdue_restart_assignments($pdo, $scopes);
@@ -650,7 +651,7 @@ function patch_rollout_restart_expiries(PDO $pdo, int $rolloutId, array $candida
         FROM patch_rollouts r JOIN patch_rollout_targets t ON t.rollout_id=r.id
         JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id JOIN jobs j ON j.agent_id=a.id
         WHERE r.tenant_id=? AND r.id=? AND t.id IN (' . implode(',', array_fill(0, count($sinceByTarget), '?')) . ')
-          AND j.job_type=? AND j.status=? AND CAST(j.output AS BINARY) IN (?,?,?,?,?, ?,?,?,?,?,?,?)
+          AND j.job_type=? AND j.status=? AND CAST(j.output AS BINARY) IN (?,?,?,?,?, ?,?,?,?,?,?)
           AND j.finished_at>=?
         ORDER BY j.finished_at DESC, j.id DESC',
         [tenant_require(), $rolloutId, ...array_keys($sinceByTarget), 'restart', 'expired',

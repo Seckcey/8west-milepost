@@ -18,7 +18,6 @@ const PATCH_RESTART_STOP_OUTPUTS = [
     'updates_paused' => 'Restart held: updates are paused for this client',
     'kb_blocked' => 'Restart held: a Windows update is blocked',
     'restart_plan' => PATCH_RESTART_PLAN,
-    'restart_policy' => 'Restart held: the restart rule could not be read',
 ];
 const PATCH_RESTART_BUSY_LIMIT = 12 * 3600;
 const PATCH_RESTART_WARNING = 300;
@@ -117,10 +116,9 @@ function patch_restart_lookup_failed(PDOException $e, int $agentId): void
     error_log("Update rollout could not read restart evidence for computer $agentId (SQLSTATE " . $e->getCode() . ').');
 }
 
-function patch_restart_boot_state(PDO $pdo, int $agentId, int $afterTs, int $nowTs, ?bool &$sampleReadable = null): array
+function patch_restart_boot_state(PDO $pdo, int $agentId, int $afterTs, int $nowTs): array
 {
     $tenantId = tenant_require();
-    $sampleReadable = true;
     try {
         $st = $pdo->prepare('SELECT m.uptime_secs, m.sampled_at, UNIX_TIMESTAMP(s.last_scan_at) AS last_scan_ts
             FROM agent_metrics_latest m JOIN agents a ON a.id=m.agent_id
@@ -131,19 +129,15 @@ function patch_restart_boot_state(PDO $pdo, int $agentId, int $afterTs, int $now
     } catch (PDOException $e) {
         patch_restart_lookup_failed($e, $agentId);
         $metric = null;
-        $sampleReadable = false;
     }
     $lastScanTs = isset($metric['last_scan_ts']) ? (int)$metric['last_scan_ts'] : null;
-    $boot = patch_restart_boot_evidence($metric, $lastScanTs, $afterTs, $nowTs);
-    // A missing row permits independent scan evidence. A broken read or invalid measurement does not.
-    if ($metric !== null && $boot['boot_ts'] === null) $sampleReadable = false;
-    return $boot;
+    return patch_restart_boot_evidence($metric, $lastScanTs, $afterTs, $nowTs);
 }
 
 /** A completed button restart can explain a boot too close to the install for the usual clock margin. */
-function patch_restart_install_boot(PDO $pdo, int $agentId, int $installDone, int $now, ?bool &$sampleReadable = null): array
+function patch_restart_install_boot(PDO $pdo, int $agentId, int $installDone, int $now): array
 {
-    $boot = patch_restart_boot_state($pdo, $agentId, $installDone, $now, $sampleReadable);
+    $boot = patch_restart_boot_state($pdo, $agentId, $installDone, $now);
     if ($installDone <= 0 || $boot['boot_ts'] === null || $boot['boot_ts'] <= $installDone || $boot['sample_ts'] > $now) return $boot;
     $button = $pdo->prepare("SELECT 1 FROM jobs j JOIN agents a ON a.id=j.agent_id
         WHERE a.tenant_id=? AND a.id=? AND j.job_type='restart' AND j.created_by IS NOT NULL AND j.payload=''
@@ -398,11 +392,10 @@ function patch_restart_claim_evidence(PDO $pdo, int $agentId, int $targetId, int
     }
     if (!$row) return 'wait';
     $installDone = max((int)$row['wu_done'], (int)$row['app_done']);
-    $boot = patch_restart_install_boot($pdo, $agentId, $installDone, $nowTs, $sampleReadable);
+    $boot = patch_restart_install_boot($pdo, $agentId, $installDone, $nowTs);
     if (!empty($boot['personal'])) return 'done';
-    $decision = patch_restart_evidence($createdTs, $installDone, $boot, isset($row['scan_ts']) ? (int)$row['scan_ts'] : null,
+    return patch_restart_evidence($createdTs, $installDone, $boot, isset($row['scan_ts']) ? (int)$row['scan_ts'] : null,
         isset($row['reboot_pending']) ? (int)$row['reboot_pending'] : null, $nowTs);
-    return $decision === 'ready' && !$sampleReadable ? 'wait' : $decision;
 }
 
 /** The platform check runs before ordinary claim when the OS is missing. Manual jobs stay subject to that check. */
@@ -441,17 +434,13 @@ function patch_restart_claim_allowed(PDO $pdo, int $agentId, array $job, ?callab
     $stop = patch_tenant_stop($pdo);
     $standalone = $link['target_id'] === null && !$tagged && !$legacyRollout;
     if ($standalone && $link['created_by'] !== null) return true;
-    $now = $clock === null ? time() : $clock();
     $owned = $link['rollout_id'] !== null;
     // Stop wins over a pending evidence scan, a short warning or any other reason to wait.
-    $hold = patch_stop_automatic_reason($pdo, (int)$link['client_id'], (string)$link['kb_list'], $now, $stop);
+    $hold = patch_stop_automatic_reason($pdo, (int)$link['client_id'], (string)$link['kb_list'], time(), $stop);
     if ($standalone && $stop['blocked_kbs']) $hold ??= 'kb_blocked';
     if ($owned && ($link['rollout_status'] !== 'running' || $link['state'] !== 'installed')) $hold ??= 'restart_plan';
     $person = $hold === null && patch_restart_needs_person_now($pdo, $agentId, $link);
     if ($standalone && $hold === null && !$person) return true;
-    if ($owned && $hold === null && !$person && !patch_settings_for_agent($agentId)['policy_readable']) {
-        $hold = 'restart_policy';
-    }
     $warning = $plan['warning_seconds'] ?? null;
     $reason = $person ? PATCH_RESTART_PERSON : PATCH_RESTART_HELD;
     if ($hold !== null) {
@@ -460,6 +449,7 @@ function patch_restart_claim_allowed(PDO $pdo, int $agentId, array $job, ?callab
         $reason = PATCH_RESTART_WARNING_HELD;
     } elseif ($owned && !$person && (!$tagged || $plan['patch_rollout_target_id'] === (int)$link['target_id'])
         && $warning === PATCH_RESTART_WARNING) {
+        $now = $clock === null ? time() : $clock();
         $createdTs = $link['created_ts'] === null ? null : (int)$link['created_ts'];
         $evidence = patch_restart_claim_evidence($pdo, $agentId, (int)$link['target_id'], $jobId, $createdTs, $now, $installDone);
         if ($evidence === 'done') {

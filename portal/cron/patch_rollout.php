@@ -159,10 +159,14 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
         'SELECT is_default FROM patch_rollout_schedules WHERE tenant_id=? AND id=?', [tenant_require(), $ro['schedule_id']])->fetchColumn();
 
     // Initialize the current ring on first run.
+    $setRing = static function (string $stage, ?string $started) use ($pdo, $roId): void {
+        tenant_query($pdo, "UPDATE patch_rollouts SET current_ring=?, ring_started_at=? WHERE id=? AND tenant_id=? AND status='running'",
+            [$stage, $started, $roId, tenant_require()]);
+    };
     $ring = (string)$ro['current_ring'];
     if ($ring === '' || !in_array($ring, $rings, true)) {
         $ring = (string)$rings[0];
-        tenant_query($pdo, "UPDATE patch_rollouts SET current_ring=?, ring_started_at=? WHERE id=? AND tenant_id=? AND status='running'", [$ring, $now, $roId, tenant_require()]);
+        $setRing($ring, $now);
         $ro['ring_started_at'] = $now;
     }
 
@@ -194,14 +198,26 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
         patch_rollout_hold_error($pdo, $e);
         $latest = null; // Unknown history cannot establish a new episode or a release.
     }
+    $stageStopped = false;
     foreach ($ts->fetchAll() as $t) {
         try {
+            // A stopped stage is different from a baked stage with an offline computer.
+            if ($recurring && !$stageStopped && $t['ring'] === $ring && !in_array($t['state'], ['verified','failed'], true)) {
+                $stageStopped = $clientBlocked((int)$t['client_id']) !== null;
+                if (!$stageStopped && !empty($ro['blocked_kbs'])) {
+                    $numbers = $t['state'] === 'pending'
+                        ? patch_auto_approve_kbs((int)$t['agent_id'], $ro['is_default'])
+                        : patch_kb_sanitize($t['kb_list']);
+                    $stageStopped = (bool)array_intersect($numbers, $ro['blocked_kbs']);
+                }
+            }
             patch_target_step($pdo, $ro, $t, $nowTs, $failedInstallAgents, $clientBlocked, $hold);
         } catch (PatchHoldObservationUnavailable $e) {
             patch_rollout_hold_error($pdo, $e->getPrevious() ?? $e);
             continue;
         } catch (Throwable $e) {
             if (!$pdo->inTransaction() || ($e instanceof PDOException && patch_restart_serialization_failure($e))) throw $e;
+            if ($recurring && $t['ring'] === $ring) $stageStopped = true;
             if ($tenantFailures < 9999) $tenantFailures++;
             continue;
         }
@@ -227,6 +243,14 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
     }
     $by = ($byRing[$ring] ?? []) + ['verified'=>0, 'failed'=>0];
     $total = array_sum($by);
+    if ($stageStopped) {
+        if ($ro['ring_started_at'] !== null) $setRing($ring, null);
+        return;
+    }
+    if ($recurring && empty($ro['ring_started_at']) && $total > 0) {
+        $setRing($ring, $now);
+        $ro['ring_started_at'] = $now;
+    }
     $baked    = !empty($ro['ring_started_at']) && ($nowTs - strtotime($ro['ring_started_at'] . ' UTC')) >= ((int)$ro['advance_after_min'] * 60);
     if (patch_ring_may_advance($recurring, (int)$ro['advance_after_min'], $baked, $by)) {
         $idx = array_search($ring, $rings, true);
@@ -371,7 +395,8 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
                 [tenant_require(), $ro['id'], $aid, $jid, $type])->fetch(PDO::FETCH_ASSOC);
             if (!$job) { $err = "$label job missing"; break; }
             if ($type === 'patch_install' && $t['winget_job_id'] && $job['status'] === 'expired'
-                && $job['picked_at'] === null && str_starts_with((string)$job['output'], PATCH_STOP_CANCELLED)) {
+                && (($job['picked_at'] === null && str_starts_with((string)$job['output'], PATCH_STOP_CANCELLED))
+                    || str_starts_with((string)$job['output'], PATCH_STOP_REFUSED))) {
                 $cancelledWindows = true;
                 continue;
             }
@@ -397,7 +422,7 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
             $retry ??= 'Windows install cancelled before pickup';
         }
         if ($retry !== null) {
-            rollout_install_retry($pdo, $t, $retry);
+            rollout_install_retry($pdo, $t, $retry, $cancelledWindows);
             return;
         }
         tenant_query($pdo, "UPDATE patch_rollout_targets t JOIN patch_rollouts r ON r.id=t.rollout_id
@@ -650,13 +675,14 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
 }
 
 /** The next tick must pick from the latest offers and recheck both install gates. */
-function rollout_install_retry(PDO $pdo, array $target, string $reason): void
+function rollout_install_retry(PDO $pdo, array $target, string $reason, bool $refundAttempt = false): void
 {
     tenant_query($pdo, "UPDATE patch_rollout_targets t
         JOIN patch_rollouts r ON r.id=t.rollout_id JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id
-        SET t.state='pending', t.install_job_id=NULL, t.winget_job_id=NULL, t.kb_list='', t.app_list='', t.last_error=?
+        SET t.state='pending', t.install_job_id=NULL, t.winget_job_id=NULL, t.kb_list='', t.app_list='', t.last_error=?,
+            t.attempts=t.attempts-IF(? AND t.attempts>0,1,0)
         WHERE t.id=? AND t.state=? AND t.agent_id=? AND r.tenant_id=?",
-        [mb_substr('Will retry: ' . $reason, 0, 255), $target['id'], $target['state'], $target['agent_id'], tenant_require()]);
+        [mb_substr('Will retry: ' . $reason, 0, 255), (int)$refundAttempt, $target['id'], $target['state'], $target['agent_id'], tenant_require()]);
 }
 
 /** The caller locked this target. Record an alert candidate only for a committed install transition. */

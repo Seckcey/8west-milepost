@@ -129,6 +129,8 @@ foreach (['plan_paused','plan_stopped','stage_health','stage_soak','stage_waitin
     }
 }
 $person = patch_hold_make('restart_person');
+hold_check(str_contains(patch_hold_text(patch_hold_make('kb_blocked'), ['blocked_kbs'=>['KB123456']])['reason'],'KB123456'),
+    'the blocked computer identifies the number that staff can unblock');
 hold_check(patch_hold_text(patch_hold_make('restart_queued'), []) === [
     'reason'=>'Restart queued. Waiting for the computer to confirm it has not already restarted.',
     'release'=>'Milepost checks again before sending the restart.',

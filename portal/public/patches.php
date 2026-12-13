@@ -23,8 +23,7 @@ $stopState = null;
 $stopError = null;
 if ($canAddComputer) {
     try {
-        $stopState = patch_stop_settings(db());
-        if ($stopState === null) $stopError = PATCH_STOP_NOT_READY;
+        $stopState = patch_stop_display_state(db(), patch_stop_settings(db()));
     } catch (Throwable $e) {
         $stopError = 'Could not check automatic updates or blocked updates. Reload this page to check their status.';
     }
@@ -154,11 +153,18 @@ layout_header('Updates', $user);
            data-state="<?= e(json_encode($stopState, JSON_THROW_ON_ERROR)) ?>">
     <div>
       <strong id="upd-stop-title">Automatic updates for all computers</strong>
-      <p id="upd-stop-help">Stop cancels queued installs and restarts from update plans for every client, including computers with no client.
-        It cannot recall work already sent. The manual Restart button still works.
-        Administrators can still install unblocked updates on one computer.</p>
+      <p id="upd-stop-help">Stop covers Milepost update plans, Westy’s Windows update installs and the restarts that finish them.
+        Nothing new starts until an administrator resumes updates.</p>
+      <details class="mp-adv">
+        <summary>What can still run?</summary>
+        <p>Stop cancels queued work across all clients, including computers without a client. Work already sent can finish.
+          Windows can still update itself. The manual Restart button still works. Administrators can still start a manual install
+          of an unblocked update. Stop also leaves scripts and other software installs alone.</p>
+      </details>
       <details class="mp-adv">
         <summary>Block a Windows update</summary>
+        <p>Blocking a KB prevents Milepost from installing that number. A replacement with a new number is not blocked.
+          Windows can still install the update itself.</p>
         <form id="upd-block-form" class="rule-editor-row" method="post" action="patch_stop_action.php">
           <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
           <input type="hidden" name="action" value="block">
@@ -168,6 +174,7 @@ layout_header('Updates', $user);
         </form>
       </details>
       <div id="upd-block-list"></div>
+      <div id="upd-live-work"></div>
       <div id="upd-stop-result" role="status" aria-live="polite"></div>
     </div>
     <button id="upd-stop-toggle" class="btn-sm btn-danger" type="button" aria-describedby="upd-stop-help" hidden>Stop all updates</button>
@@ -490,49 +497,70 @@ layout_header('Updates', $user);
   const calm = () => { const m = document.documentElement.getAttribute('data-motion'); return m === 'reduce' || m === 'reduced' || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches); };
   const reveal = (node) => node.scrollIntoView({ behavior: calm() ? 'auto' : 'smooth', block: 'center' });
 
-  async function post(p) { p.csrf = CSRF; const r = await fetch('patches_action.php', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(p) }); return r.json().catch(() => ({ ok: false })); }
+  async function post(p) {
+    p.csrf = CSRF;
+    const r = await fetch('patches_action.php', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(p) });
+    const reply = await r.json().catch(() => ({ ok: false }));
+    if (reply.warning) report(false, reply.warning);
+    return reply;
+  }
 
   function updateControls(panel) {
     const toggle = $('upd-stop-toggle'), submit = $('upd-block-submit'), result = $('upd-stop-result');
     const list = $('upd-block-list'), kb = $('upd-block-kb'), note = $('upd-block-note');
-    let stopped, saving = false;
+    let stopped, lastSettings, saving = false, revision = 0;
+    function line(container, message, computers) {
+      const row = container.appendChild(el('p', '', message));
+      for (const id of computers) {
+        const link = row.appendChild(el('a', '', ' Computer #' + id));
+        link.href = 'agent.php?id=' + id;
+      }
+    }
     function render(state) {
+      const settings = JSON.stringify([state.stopped_at, state.stopped_by, state.blocks]);
+      if (settings !== lastSettings) result.textContent = '';
+      lastSettings = settings;
       stopped = state.stopped_at !== null;
       panel.classList.toggle('is-caution', stopped);
       $('upd-stop-title').textContent = stopped
-        ? 'Automatic updates stopped for all computers since ' + state.stopped_at + ' UTC.' + (ADMIN ? '' : ' Only an administrator can resume them.')
+        ? 'Automatic updates stopped by ' + state.stopped_name + ' on ' + state.stopped_at + ' UTC.' + (ADMIN ? '' : ' Only an administrator can resume them.')
         : 'Automatic updates for all computers';
       toggle.hidden = stopped && !ADMIN;
       toggle.className = stopped ? 'btn-sm btn-primary' : 'btn-sm btn-danger';
       toggle.textContent = stopped ? 'Resume updates' : 'Stop all updates';
-      list.textContent = '';
+      list.replaceChildren();
       const blocks = Object.values(state.blocks);
       list.appendChild(el('p', 'small', blocks.length ? 'Blocked updates (' + blocks.length + ')' : 'No blocked updates.'));
       for (const entry of blocks) {
         const row = list.appendChild(el('div', 'upd-head-actions'));
-        row.appendChild(el('span', '', entry.kb + (entry.note ? ' — ' + entry.note : '')));
+        row.appendChild(el('span', '', entry.kb + ' blocked by ' + entry.by_name + ' on ' + entry.at + ' UTC.' + (entry.note ? ' ' + entry.note : '')));
         if (ADMIN) row.appendChild(btn('Unblock ' + entry.kb, 'btn-sm btn-ghost', () => send({ action: 'unblock', kb: entry.kb })));
       }
+      const live = $('upd-live-work');
+      live.replaceChildren();
+      if (!stopped) return;
+      if (!state.live) {
+        live.textContent = 'Milepost could not check which computers are still working.';
+        return;
+      }
+      const { installs_running: installs, restarts_handed_off: restarts } = state.live;
+      if (installs.length) line(live, 'Still installing. Milepost will not restart these computers for updates while stopped.', installs);
+      if (restarts.length) line(live, 'Restart already sent and not yet finished.', restarts);
     }
-    function reportJobs(reply) {
+    function reportJobs(reply, action) {
       const ids = reply.computer_ids;
-      const line = (message, computers) => {
-        const row = result.appendChild(el('p', '', message));
-        for (const id of computers) {
-          const link = row.appendChild(el('a', '', ' Computer #' + id));
-          link.href = 'agent.php?id=' + id;
-        }
-      };
-      line(reply.installs + (reply.installs === 1 ? ' install' : ' installs') + ' cancelled.', ids.installs);
-      line(reply.restarts + (reply.restarts === 1 ? ' restart' : ' restarts') + ' cancelled.', ids.restarts);
+      line(result, reply.installs + (reply.installs === 1 ? ' install' : ' installs') + ' cancelled.', ids.installs);
+      line(result, reply.restarts + (reply.restarts === 1 ? ' restart' : ' restarts') + ' cancelled.', ids.restarts);
+      if (action === 'stop' && stopped && reply.state.live) return;
       const n = ids.installs_running.length;
-      if (n) line(n + (n === 1 ? ' computer had' : ' computers had') + ' already started installing. '
+      if (n) line(result, n + (n === 1 ? ' computer had' : ' computers had') + ' already started installing. '
         + 'The work can finish. Milepost will not restart ' + (n === 1 ? 'it' : 'them') + ' for this work while the stop or block is in place.', ids.installs_running);
-      if (reply.restarts_handed_off) line(reply.restarts_handed_off + (reply.restarts_handed_off === 1 ? ' restart was' : ' restarts were')
+      if (reply.restarts_handed_off) line(result, reply.restarts_handed_off + (reply.restarts_handed_off === 1 ? ' restart was' : ' restarts were')
         + ' already sent and cannot be recalled.', ids.restarts_handed_off);
     }
     async function send(fields) {
       if (saving) return;
+      revision++;
       saving = toggle.disabled = submit.disabled = true;
       result.textContent = 'Saving…';
       try {
@@ -543,15 +571,17 @@ layout_header('Updates', $user);
           return;
         }
         render(reply.state);
-        result.textContent = {
+        result.textContent = reply.warning || {
           stop: 'Automatic updates stopped.', resume: 'Stop lifted. Eligible plans can continue on the next check.',
           block: 'Update blocked.', unblock: 'Update unblocked. Eligible plans can continue on the next check.'
         }[fields.action];
-        if (reply.computer_ids) reportJobs(reply);
+        if (reply.cancellation_failed) result.appendChild(btn('Retry cancellation', 'btn-sm btn-ghost', () => send(fields)));
+        if (reply.computer_ids) reportJobs(reply, fields.action);
         if (fields.action === 'block') kb.value = note.value = '';
       } catch {
         result.textContent = 'Change not confirmed. Reload to check the current settings.';
       } finally {
+        revision++;
         saving = toggle.disabled = submit.disabled = false;
       }
     }
@@ -561,8 +591,12 @@ layout_header('Updates', $user);
       return send({ action: 'block', kb: kb.value, note: note.value });
     });
     render(JSON.parse(panel.getAttribute('data-state')));
+    return (state, previous = revision) => {
+      if (state === undefined) return revision;
+      if (!saving && state && previous === revision) render(state);
+    };
   }
-  if ($('upd-controls')) updateControls($('upd-controls'));
+  const refreshControls = $('upd-controls') ? updateControls($('upd-controls')) : () => {};
 
   // Loading rows are only ever a waiting state: a failed request replaces them with a message and a retry.
   function skeleton(id) {
@@ -586,12 +620,14 @@ layout_header('Updates', $user);
     }
   }
   async function load() {
+    const controlsVersion = refreshControls();
     try {
       const r = await fetch('patches_data.php', { headers: { 'Accept': 'application/json' } });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       const next = await r.json();
       if (!next || next.ok !== true || !Array.isArray(next.rollouts)) throw new Error('Unexpected reply');
       data = next; loadedOnce = true; showLoadError(false);
+      refreshControls(next.update_controls, controlsVersion);
       renderSchedules(); renderRollouts(); renderRules(); fillScopeSelects();
     } catch (e) { showLoadError(true); }
   }

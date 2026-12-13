@@ -259,18 +259,65 @@ function westy_adaptive_assessment(array $row):?array
     return $v;
 }
 
+function westy_adaptive_evidence(array $history):string
+{
+    return json_encode(array_map(static fn(array $r):array=>['probe_id'=>(int)$r['id'],'job_id'=>$r['job_id'],
+        'script_sha256'=>$r['script_sha256'],'result_sha256'=>hash('sha256',(string)$r['output'])],$history),JSON_THROW_ON_ERROR);
+}
+
 function westy_adaptive_command(string $name,string $script,int $timeout,array $history,array $updates=[]):array
 {
-    $evidence=json_encode(array_map(static fn(array $r):array=>['probe_id'=>(int)$r['id'],'job_id'=>$r['job_id'],
-        'script_sha256'=>$r['script_sha256'],'result_sha256'=>hash('sha256',(string)$r['output'])],$history),JSON_THROW_ON_ERROR);
+    $evidence=westy_adaptive_evidence($history);
     return ['stage'=>westy_adaptive_stage($name,$timeout,$evidence,$updates),'turn'=>[
         'hypothesis'=>$name==='install_updates'?'Fresh Windows Update evidence identifies applicable updates.':'Establish the current OS, update state and hardware before choosing a repair.',
         'explanation'=>$name==='install_updates'?'Install the exact Windows and driver update identities from the current scan. Record each result and any restart requirement; do not restart automatically.':'Read current OS, Windows and driver updates, reboot state and hardware facts. This check changes no settings.',
         'probe_script'=>$script,'done'=>false,'report'=>null],'context'=>''];
 }
 
+/** Only the original scan can map an exact update identity to all its article numbers. */
+function westy_adaptive_unblocked(array $updates,array $offers,array $blocked):array
+{
+    if (!$blocked) return $updates;
+    require_once __DIR__.'/patch_stop.php';
+    $key=static fn(array $u):string=>strtolower($u['id']).':'.$u['revision'].':'.$u['type'];
+    $allowed=[];
+    foreach ($offers as $offer) {
+        $id=$key($offer);
+        $allowed[$id]=!isset($allowed[$id]) && is_string($offer['kb']??null);
+        if (!$allowed[$id]) continue;
+        foreach (explode(',',$offer['kb']) as $number) {
+            $kb=patch_stop_parse_kb($number);
+            if ($kb===null || in_array($kb,$blocked,true)) {
+                $allowed[$id]=false;
+                break;
+            }
+        }
+    }
+    return array_values(array_filter($updates,static fn(array $u):bool=>$allowed[$key($u)]??false));
+}
+
+/** Reservation and delivery cannot edit a reviewed command. Refuse the entire batch if its evidence changed. */
+function westy_adaptive_install_allowed(PDO $pdo,array $session,int $probeId,array $stage):bool
+{
+    require_once __DIR__.'/patch_stop.php';
+    $stop=patch_tenant_stop($pdo);
+    if ($stop['stopped_at']!==null) return false;
+    if (!$stop['blocked_kbs']) return true;
+    return westy_adaptive_stage_unblocked(westy_adaptive_history($pdo,$session),$probeId,$stage,$stop['blocked_kbs']);
+}
+
+function westy_adaptive_stage_unblocked(array $history,int $probeId,array $stage,array $blocked):bool
+{
+    $current=array_pop($history);
+    if ($probeId<=0 || (int)($current['id']??0)!==$probeId || !$history) return false;
+    $scan=westy_adaptive_assessment(end($history));
+    if (!$scan || $scan['update_scan']['state']!=='complete') return false;
+    return hash_equals(hash('sha256',westy_adaptive_evidence($history)),$stage['evidence_sha256'])
+        && westy_adaptive_unblocked($stage['updates'],$scan['update_scan']['updates'],$blocked)===$stage['updates'];
+}
+
 /** Pure stage selection. Historical failures are facts, not a blanket execution block. */
-function westy_adaptive_reduce(array $history):array
+function westy_adaptive_reduce(array $history,array $blockedKbs=[]):array
 {
     if(!$history)return westy_adaptive_command('assess',westy_adaptive_assessment_script(),300,[]);
     $assessment=null;$assessmentRow=null;$last=$history[count($history)-1];$attempted=[];
@@ -311,6 +358,9 @@ function westy_adaptive_reduce(array $history):array
     // Select only from this still-current assessment before any subsequent action.
     // Later diagnosis may change applicability, so it must obtain a new scan.
     if($updates&&$assessmentRow['id']===$last['id']){
+        $updates=westy_adaptive_unblocked($updates,$assessment['update_scan']['updates'],$blockedKbs);
+        if (!$updates) return ['context'=>$context,'opportunities'=>$opportunities,'instructions'=>[
+            'The remaining updates are blocked or have no readable KB. Do not install updates or run an updater. Continue diagnosing the original symptom.']];
         // Bound the existing command wire, not the number of updates eventually
         // handled. A new post-install scan can select the next fresh identities.
         while(strlen(westy_adaptive_install_script($updates))>8000)array_pop($updates);
@@ -422,6 +472,18 @@ function westy_adaptive_plan(PDO $pdo,array $session,array $agent):?array
     $history=westy_adaptive_history($pdo,$session);
     if(!westy_adaptive_eligible($agent,$history))return null;
     $plan=westy_adaptive_reduce($history);
+    if (($plan['stage']['name']??null)==='install_updates') {
+        require_once __DIR__.'/patch_stop.php';
+        require_once __DIR__.'/westy_stop.php';
+        try {
+            $stop=patch_tenant_stop($pdo);
+            if ($stop['stopped_at']!==null) $plan=westy_adaptive_without_install($plan);
+            elseif ($stop['blocked_kbs']) $plan=westy_adaptive_reduce($history,$stop['blocked_kbs']);
+        } catch (Throwable $e) {
+            if (westy_stop_retryable_database_error($e)) throw $e;
+            $plan=westy_adaptive_without_install($plan);
+        }
+    }
     if(($plan['stage']['name']??null)==='install_updates'&&westy_adaptive_active_update($pdo,(int)$session['agent_id'])!==null)
         $plan=['context'=>$plan['context'],'waiting'=>'A Windows update is already queued or running on this computer. This case will continue after that update returns its result.'];
     if(($plan['stage']['name']??null)==='install_updates'){
