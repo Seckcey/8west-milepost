@@ -140,13 +140,16 @@ if (function_exists('sodium_crypto_sign_keypair')) {
             $dir = $root.'/go';
             mkdir($dir, 0700);
             try {
-                copy(__DIR__.'/../../agent-linux/cmd/milepost-helper/update_contract.go', $dir.'/update_contract.go');
-                copy(__DIR__.'/fixtures/linux_terminal_domains_test.go', $dir.'/linux_terminal_domains_test.go');
+                $helperDir = dirname(__DIR__, 2).'/agent-linux/cmd/milepost-helper';
+                $overlay = $dir.'/linux-overlay.json';
+                file_put_contents($overlay, json_encode(['Replace'=>[
+                    $helperDir.'/portal_terminal_domains_test.go'=>__DIR__.'/fixtures/linux_terminal_domains_test.go',
+                ]], JSON_THROW_ON_ERROR));
                 file_put_contents($dir.'/vectors.json', json_encode(['PublicKey'=>base64_encode($public),
                     'Manifest'=>$signed['manifest_b64'], 'Release'=>$signed['signature_b64'], 'Grant'=>$grant,
                     'Now'=>$manifest['issued_at'], 'Mac'=>$macReleases], JSON_THROW_ON_ERROR));
-                $process = proc_open(['go', 'test', '-count=1', 'update_contract.go', 'linux_terminal_domains_test.go'],
-                    [1=>STDOUT, 2=>STDERR], $pipes, $dir);
+                $process = proc_open(['go', 'test', '-overlay='.$overlay, '-count=1', '-run', '^TestPortalSigningDomains$',
+                    '.', '-args', '-terminal-vectors='.$dir.'/vectors.json'], [1=>STDOUT, 2=>STDERR], $pipes, $helperDir);
                 native_check(is_resource($process) && proc_close($process) === 0, 'the actual Go update verifier enforces both signature domains');
 
                 $macDir = dirname(__DIR__, 2).'/agent-mac';
@@ -159,7 +162,7 @@ if (function_exists('sodium_crypto_sign_keypair')) {
                 native_check(is_resource($process) && proc_close($process) === 0, 'the shipped Mac release verifier refuses portal terminal signatures');
                 printf("Linux and Mac Go signature checks: %.3f seconds\n", (hrtime(true) - $goStarted) / 1e9);
             } finally {
-                foreach (['mac-overlay.json', 'vectors.json', 'linux_terminal_domains_test.go', 'update_contract.go'] as $file) {
+                foreach (['mac-overlay.json', 'vectors.json', 'linux-overlay.json'] as $file) {
                     if (is_file($dir.'/'.$file)) unlink($dir.'/'.$file);
                 }
                 rmdir($dir);

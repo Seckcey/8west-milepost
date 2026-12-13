@@ -87,6 +87,9 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) == 3 && os.Args[1] == "--terminal-runner" && terminalRefRE.MatchString(os.Args[2]) {
+		os.Exit(runTerminalRunner(os.Args[2]))
+	}
 	if len(os.Args) != 1 {
 		fatal("arguments are not accepted")
 	}
@@ -116,6 +119,17 @@ func main() {
 	if err := os.Chmod(socketPath, 0o660); err != nil {
 		fatal("chmod helper socket: " + err.Error())
 	}
+	server := helperServer{terminals: newTerminalManager(), policy: loadPolicy, confirm: confirmUpdateAfterHeartbeat}
+	if !server.terminals.Sweep(8 * time.Second) {
+		go func() {
+			for {
+				time.Sleep(30 * time.Second)
+				if server.terminals.Sweep(8 * time.Second) {
+					return
+				}
+			}
+		}()
+	}
 	// systemd orders the network agent after this readiness notification. Its
 	// initial capability probe must never race socket creation or permissions.
 	if err := notifySystemdReady(os.Getenv("NOTIFY_SOCKET")); err != nil {
@@ -138,11 +152,17 @@ func main() {
 		if err != nil {
 			fatal("accept: " + err.Error())
 		}
-		go serve(connection, agent.uid, jobs)
+		go server.serve(connection, agent.uid, jobs)
 	}
 }
 
-func serve(connection *net.UnixConn, agentUID uint32, jobs identity) {
+type helperServer struct {
+	terminals *terminalManager
+	policy    func(string) (policy, error)
+	confirm   func(uint32) error
+}
+
+func (s *helperServer) serve(connection *net.UnixConn, agentUID uint32, jobs identity) {
 	defer connection.Close()
 	_ = connection.SetDeadline(time.Now().Add(16 * time.Minute))
 	uid, err := peerUID(connection)
@@ -150,12 +170,29 @@ func serve(connection *net.UnixConn, agentUID uint32, jobs identity) {
 		writeResponse(connection, response{OK: false, Output: "peer authorization failed"})
 		return
 	}
-	var req request
-	message, readErr := bufio.NewReader(io.LimitReader(connection, maxMessage+1)).ReadBytes('\n')
+	if connection.SetReadDeadline(time.Now().Add(5*time.Second)) != nil {
+		return
+	}
+	reader := bufio.NewReader(io.LimitReader(connection, maxMessage+1))
+	message, readErr := reader.ReadBytes('\n')
 	if readErr != nil || len(message) > maxMessage {
 		writeResponse(connection, response{OK: false, Output: "invalid helper request"})
 		return
 	}
+	var peek struct {
+		Action string `json:"action"`
+	}
+	_ = json.Unmarshal(message, &peek)
+	if strings.HasPrefix(peek.Action, "terminal_") {
+		req, err := decodeTerminalRequest(message)
+		if err != nil || reader.Buffered() != 0 {
+			_ = json.NewEncoder(connection).Encode(terminalResponse{Reason: "error"})
+			return
+		}
+		s.terminals.dispatch(connection, req, agentUID)
+		return
+	}
+	var req request
 	decoder := json.NewDecoder(bytes.NewReader(message))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&req); err != nil {
@@ -166,7 +203,7 @@ func serve(connection *net.UnixConn, agentUID uint32, jobs identity) {
 		writeResponse(connection, response{OK: false, Output: "invalid helper request"})
 		return
 	}
-	p, err := loadPolicy(policyPath)
+	p, err := s.policy(policyPath)
 	if err != nil {
 		writeResponse(connection, response{OK: false, Output: "root-owned helper policy is unavailable or invalid"})
 		return
@@ -176,7 +213,7 @@ func serve(connection *net.UnixConn, agentUID uint32, jobs identity) {
 		return
 	}
 	if req.Action == "confirm_update" {
-		if err := confirmUpdateAfterHeartbeat(agentUID); err != nil {
+		if err := s.confirm(agentUID); err != nil {
 			writeResponse(connection, response{OK: false, Output: "update acknowledgement refused"})
 		} else {
 			writeResponse(connection, response{OK: true})
@@ -363,12 +400,8 @@ func features(p policy, agentUID uint32) featureSet {
 }
 
 func peerUID(connection *net.UnixConn) (uint32, error) {
-	f, err := connection.File()
-	if err != nil {
-		return 0, err
-	}
-	defer f.Close()
-	credentials, err := syscall.GetsockoptUcred(int(f.Fd()), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
+	// File().Fd() can put the shared socket in blocking mode and defeat deadlines.
+	credentials, err := terminalPeer(connection)
 	if err != nil {
 		return 0, err
 	}
