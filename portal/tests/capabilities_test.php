@@ -64,6 +64,10 @@ foreach ([
     ['ready', $ready, true, true, true, null, false, ''],
     ['portal_off', $ready, true, false, true, null, false,
         "Terminal: switched off for Linux computers in this portal's settings."],
+    ['portal_off', $linux([], '0.2.4'), false, false, false, null, false,
+        "Terminal: switched off for Linux computers in this portal's settings."],
+    ['old_version', $linux([], ''), false, true, true, null, false,
+        'Terminal: needs Milepost agent 0.3.0 or later. This computer has not reported its version. Update the agent, then check again after its next check-in.'],
     ['old_version', $linux(['linux_terminal_off'], '0.2.4'), false, true, true, null, false,
         'Terminal: needs Milepost agent 0.3.0 or later. This computer has 0.2.4. Update the agent, then check again after its next check-in.'],
     ['offline', $off, false, true, true, null, false,
@@ -86,6 +90,11 @@ foreach ([
 check(mp_term_linux_status($linux([], '0.3.0-beta'), true, true, true, null, false)['state'] === 'old_version', 'unstable versions need an update');
 check(mp_term_linux_status($ready, false, true, true, null, false)['state'] === 'offline', 'offline computers cannot offer a terminal');
 check(!str_contains(mp_term_linux_status($blocked, true, true, true, ['reason' => 'untrusted'], false)['text'], 'untrusted'), 'only known refusal text is shown');
+function rt_enabled(): bool { return false; }
+function tenant_require(): int { return 1; }
+function db(): PDO { throw new RuntimeException('Unavailable display data'); }
+check(mp_term_linux_status_text($blocked, true) === mp_term_linux_status($blocked, true, true, false, null, false)['text'],
+    'a display read failure preserves the first explanation');
 
 check(($reg['rustdesk_inbound_watch_v1']['platforms'] ?? null) === ['windows']
       && $reg['rustdesk_inbound_watch_v1']['min_version'] === MP_RUSTDESK_INBOUND_WATCH_MIN_VERSION,

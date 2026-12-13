@@ -46,6 +46,7 @@ test('Linux terminal has its own platform and version keys and no job type or na
 test('only Linux admins get the shared reason, and only after the open readiness check refuses', () => {
   const page = read('portal/lib/native_workspace.php');
   const endpoint = read('portal/public/terminal_open.php');
+  assert.doesNotMatch(endpoint, /render\.php/);
   assert.match(page, /\$isAdmin && \$platform === 'linux' && !\$canTerminal\s*\? mp_term_linux_status_text\(\$agent, \$online\)/);
   assert.match(endpoint, /if \(!mp_term_linux_ready\(\$agent\)\) \{[^}]*json_err\(mp_term_linux_status_text\(\$agent, \$online\), 409\);/);
   assert.ok(endpoint.indexOf('mp_term_linux_status_text(') < endpoint.indexOf("audit($uid, $agentId, 'terminal_open'"));

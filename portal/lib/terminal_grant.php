@@ -339,8 +339,8 @@ function mp_term_linux_status(array $agent, bool $online, bool $portalEnabled, b
     }
     $version = trim((string)($agent['agent_version'] ?? ''));
     if (!mp_version_sends_hello_v2($version, 'linux')) {
-        if ($version === '') $version = 'Not reported';
-        return ['state' => 'old_version', 'text' => "Terminal: needs Milepost agent 0.3.0 or later. This computer has $version. Update the agent, then check again after its next check-in."];
+        $reported = $version === '' ? 'not reported its version' : $version;
+        return ['state' => 'old_version', 'text' => "Terminal: needs Milepost agent 0.3.0 or later. This computer has $reported. Update the agent, then check again after its next check-in."];
     }
     if (!$online) {
         return ['state' => 'offline', 'text' => 'Terminal: this computer is offline. The terminal is available when it checks in again.'];
@@ -380,6 +380,19 @@ function mp_term_linux_update_active(PDO $pdo, int $tenantId, array $agent): boo
     return in_array($st->fetchColumn(), ['queued', 'running'], true);
 }
 
+/** A later enrollment clears the refusal, even within the same second. */
+function mp_term_linux_last_refusal(PDO $pdo, int $tenantId, int $agentId): ?array
+{
+    $st = $pdo->prepare("SELECT action, detail, created_at FROM audit_log
+        WHERE tenant_id=? AND agent_id=? AND action IN (?, 'enroll', 'enroll_reattach')
+        ORDER BY id DESC LIMIT 1");
+    $st->execute([$tenantId, $agentId, MP_ROTATION_REFUSED_ACTION]);
+    $row = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$row || $row['action'] !== MP_ROTATION_REFUSED_ACTION
+        || $row['created_at'] < gmdate('Y-m-d H:i:s', time() - MP_ROTATION_REFUSED_SHOW_SECS)) return null;
+    return ['reason' => mp_rotation_refusal_reason_from_detail($row['detail'])];
+}
+
 /** Only for a Linux administrator after the button or open has already been refused. */
 function mp_term_linux_status_text(array $agent, bool $online): string
 {
@@ -391,9 +404,9 @@ function mp_term_linux_status_text(array $agent, bool $online): string
     try {
         $tenantId = tenant_require();
         $pdo = db();
-        $last = mp_rotation_last_refusal($pdo, $tenantId, (int)$agent['id'], time() - MP_ROTATION_REFUSED_SHOW_SECS);
+        $last = mp_term_linux_last_refusal($pdo, $tenantId, (int)$agent['id']);
         $active = $last === null && mp_term_linux_update_active($pdo, $tenantId, $agent);
-    } catch (PDOException $e) {
+    } catch (Throwable $e) {
         return $status['text'];
     }
     return mp_term_linux_status($agent, $online, $enabled, $live, $last, $active)['text'];
