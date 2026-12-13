@@ -8,7 +8,7 @@
  */
 
 const { test } = require('node:test');
-const { once } = require('node:events');
+const { roundTrip, testPreAttach } = require('./terminal_helpers');
 const assert = require('node:assert');
 
 const {
@@ -81,11 +81,7 @@ async function attachBrowser(ctx, tokens, sid) {
   return browser;
 }
 
-// Wait until the server has processed earlier frames on this socket.
-async function roundTrip(client) {
-  client.ws.ping();
-  await once(client.ws, 'pong', { signal: AbortSignal.timeout(2000) });
-}
+testPreAttach(1, fields => makeTermTokens(fields));
 
 const marker = 'synthetic-prompt-marker';
 const prompt = Buffer.from(marker).toString('base64');
@@ -156,10 +152,15 @@ test('attach timeout discards pending output and closes the session', async t =>
   const sid = await openSession(ctx, agent, makeTermTokens({ agentId: 42 }));
   const session = ctx.app.terminal.sessions.get(sid);
   agent.send('term_out', { sid, data: prompt });
+  await roundTrip(agent);
+  assert.deepStrictEqual(session.pending, [prompt]);
+  assert.strictEqual(session.pendingChars, prompt.length);
+  assert.strictEqual(ctx.app.terminal.pendingChars, prompt.length);
   assert.strictEqual((await agent.waitFor('term_close', 3000)).d.sid, sid);
   assert.ok(!ctx.app.terminal.sessions.has(sid));
   assert.deepStrictEqual(session.pending, []);
   assert.strictEqual(session.pendingChars, 0);
+  assert.strictEqual(ctx.app.terminal.pendingChars, 0);
 });
 
 /* ── Grant/ticket verification (pure seams; mirrors portal terminal_grant.php) ── */

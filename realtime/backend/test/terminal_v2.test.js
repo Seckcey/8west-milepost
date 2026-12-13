@@ -14,6 +14,7 @@ const http = require('node:http');
 const crypto = require('node:crypto');
 const { bootBackend, MockAgent, signedRequest, termKey, termCredDigest, serviceSign, TEST_SECRET } = require('./helpers');
 const terminal = require('../src/terminal');
+const { testPreAttach } = require('./terminal_helpers');
 
 const nowSec = () => Math.floor(Date.now() / 1000);
 // The portal-only secret exists only in this test: the backend under test never receives it.
@@ -39,12 +40,18 @@ function v2Tokens({ mode = 'user', role = 'tech', now = nowSec() } = {}) {
   };
 }
 
-function signedAnswer(t, session, user) {
+function signedAnswer(t, session, user, key = TK) {
   return {
     mode: t.mode, session, user,
-    proof: terminal.ackProof(TK, { snonce: t.snonce, mode: t.mode, session, user }),
+    proof: terminal.ackProof(key, { snonce: t.snonce, mode: t.mode, session, user }),
   };
 }
+
+testPreAttach(2, fields => {
+  const key = terminal.termKeyHex(SYNTH_SEED, fields.agentId, termCredDigest().toString('hex'));
+  const args = { ...fields, mode: 'user', role: 'tech' };
+  return { grant: terminal.mintGrantV2(key, args), answer: signedAnswer(args, 2, 'tester', key) };
+});
 
 test('cross-language reference values: term_key, grants and proofs', () => {
   // Pinned identically by portal/tests/terminal_grant_test.php (section I) and the agent's C# tests.
