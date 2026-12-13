@@ -139,6 +139,10 @@ function diag_snapshot(PDO $pdo, int $tid, int $uid, int $sessionId, ?string $er
     try {
         $workflow = $readOnly ? westy_workflow_snapshot($pdo,$sessionId)
             : westy_workflow_public(westy_workflow_reconcile($pdo,$session));
+        if (!$readOnly && $status==='active' && in_array($workflow['state']??null,['ticket_handled','claim_conflict'],true)) {
+            // Reconciliation can close a staff-started claim during this snapshot.
+            $status=westy_diag_session_get($pdo,$tid,$sessionId)['status']??$status;
+        }
     } catch (Throwable $e) {
         try { $history=westy_workflow_snapshot($pdo,$sessionId); } catch(Throwable $ignored) { $history=null; }
         // A completed local abort must remain usable when the remote integration/storage is down.

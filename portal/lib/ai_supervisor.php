@@ -688,7 +688,8 @@ function ai_supervisor_digest_text(array $data,bool $active,int $hours,?int $now
         'Clients paused now: '.(empty($data['paused_unavailable'])?count($paused):'status unavailable'),
         'Alert intake: '.$intakeStatus,
         'Ticket claims not accepted (24 hours): '.($claims===null?'status unavailable':
-            $claims['refused'].' refused, '.$claims['conflict'].' conflicts, '.$claims['unanswered'].' never answered'),
+            $claims['refused'].' refused'.($claims['refused']?' ('.$claims['conflict'].' of them conflicts)':'')
+            .', '.$claims['unanswered'].' never answered'),
         'AI spend (including reservations with unknown cost): $'.number_format($data['spend']['day_cost']/1e6,2)
             .' in 24 hours, $'.number_format($data['spend']['today_cost']/1e6,2).' today UTC, $'
             .number_format($data['spend']['month_cost']/1e6,2).' this UTC month.',

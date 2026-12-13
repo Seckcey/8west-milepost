@@ -458,6 +458,30 @@ check(!in_array((int)$freshItem['session_id'],$selected,true)&&westy_workflow_fo
 
 $p->exec("UPDATE tenants SET slug='test' WHERE id=1");$GLOBALS['CONFIG']['westy_workflow']['tenant_slugs']=['test'];
 
+foreach (['start','poll','snapshot'] as $path) {
+    queue_reset();
+    $queueLock=diag_lock($p,'queue');
+    $sid=westy_diag_session_create($p,1,1,3,'Synthetic staff claim','auto');
+    $sessionLock=diag_lock($p,'session:'.$sid);
+    check($queueLock!==null && $sessionLock!==null,'staff case holds queue and session locks');
+    $GLOBALS['queue_handoff_receiver']=static fn()=>['ok'=>false,'error'=>'claim_refused','code'=>'human_owns_ticket'];
+    try {
+        westy_workflow_attach($p,$sid,westy_workflow_alert($p,100));
+        $session=westy_diag_session_get($p,1,$sid);
+        if ($path==='start') diag_advance($p,1,1,$session,diag_load_agent($p,1,3),null);
+        if ($path==='poll') diag_poll_step($p,1,1,$session);
+        if ($path!=='snapshot') check(westy_diag_session_get($p,1,$sid)['status']==='error',"staff $path closes before the snapshot");
+        $snapshot=reset_fixture_snapshot($p,1,1,$sid,null,false);
+        check($snapshot['status']==='error' && $snapshot['workflow']['state']==='ticket_handled'
+            && !$snapshot['workflow']['handoff_pending'] && westy_queue_session_blocker($p)===null,
+            "staff $path refusal stops polling and releases intake in the same pass");
+    } finally {
+        unset($GLOBALS['queue_handoff_receiver']);
+        diag_unlock($p,$sessionLock);
+        diag_unlock($p,$queueLock);
+    }
+}
+
 queue_reset();
 $key=westy_workflow_uuid(); $q=westy_queue_start($p,1,[101,102,100,103],$key);
 check(westy_queue_start($p,1,[101,102,100,103],$key)['id']===$q['id'],'duplicate Start reconciles the same durable queue');

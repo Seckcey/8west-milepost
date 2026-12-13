@@ -179,6 +179,7 @@ CREATE TABLE agents(id INTEGER PRIMARY KEY,tenant_id INTEGER,client_id INTEGER,i
 CREATE TABLE clients(id INTEGER PRIMARY KEY,tenant_id INTEGER,suite_customer_id TEXT);
 CREATE TABLE alerts(id INTEGER PRIMARY KEY,agent_id INTEGER,status TEXT,rule_key TEXT);
 CREATE TABLE westy_diag_sessions(id INTEGER PRIMARY KEY,tenant_id INTEGER,workflow_key TEXT,agent_id INTEGER);
+CREATE TABLE audit_log(id INTEGER PRIMARY KEY,tenant_id INTEGER,user_id INTEGER,agent_id INTEGER,action TEXT,detail TEXT,ip TEXT);
 CREATE TABLE westy_alert_workflows(id TEXT PRIMARY KEY,tenant_id INTEGER,alert_id INTEGER,agent_id INTEGER,session_id INTEGER,tenant_slug TEXT,customer_id TEXT,remote_version INTEGER DEFAULT 0,remote_state TEXT DEFAULT 'unclaimed',ticket_id INTEGER,ticket_url TEXT,pending_payload TEXT,attempts INTEGER DEFAULT 0,next_attempt_at TEXT,last_error TEXT,created_at TEXT DEFAULT CURRENT_TIMESTAMP,updated_at TEXT DEFAULT CURRENT_TIMESTAMP,UNIQUE(tenant_id,alert_id),UNIQUE(session_id));
 INSERT INTO agents VALUES(4,1,3,0,'2026-09-07 12:00:00'),(5,2,4,0,'2026-09-07 12:00:00');");
 $pdo->exec('INSERT INTO westy_diag_sessions VALUES(10,1,NULL,4)');
@@ -212,7 +213,11 @@ tenant_scope(1,static function () use ($pdo,$customer): void {
     $request=json_decode($w['pending_payload'],true);
     $pdo->beginTransaction();
     try {
-        $pdo->exec('CREATE TABLE audit_log(id INTEGER PRIMARY KEY,tenant_id INTEGER,user_id INTEGER,agent_id INTEGER,action TEXT,detail TEXT,ip TEXT)');
+        $pdo->exec('CREATE TABLE westy_alert_queues(id INTEGER PRIMARY KEY);
+            CREATE TABLE westy_queue_approvals(id INTEGER PRIMARY KEY);
+            CREATE TABLE westy_alert_queue_items(id INTEGER PRIMARY KEY,tenant_id INTEGER,session_id INTEGER);
+            INSERT INTO westy_alert_queue_items VALUES(1,1,10)');
+        $pdo->exec('SAVEPOINT before_refusal');
         $sent=0;
         $refuse=static function(string $body) use (&$sent):array {
             $sent++;
@@ -232,6 +237,17 @@ tenant_scope(1,static function () use ($pdo,$customer): void {
         wf_check($public['state']==='claim_conflict' && !$public['handoff_pending'] && $public['needs_operator'],'conflict needs review without polling');
         $public=westy_workflow_public(array_replace($ended,['last_error'=>'handoff_needs_operator']));
         wf_check($public['state']==='unclaimed' && $public['needs_operator'],'exhausted claim keeps its operator warning');
+        westy_workflow_hold($pdo,10);
+        wf_check(westy_workflow_for_session($pdo,10)===$ended,'a later hold preserves the refused claim');
+        $pdo->exec('ROLLBACK TO SAVEPOINT before_refusal');
+        $pdo->exec("CREATE TRIGGER fail_claim_audit BEFORE INSERT ON audit_log
+            BEGIN SELECT RAISE(ABORT,'synthetic audit failure'); END");
+        $sent=0;
+        westy_workflow_deliver($pdo,10,$refuse);
+        $failedAudit=westy_workflow_deliver($pdo,10,$refuse);
+        wf_check($sent===1 && (int)$failedAudit['attempts']===10 && $failedAudit['last_error']==='claim_refused:human_owns_ticket'
+            && $failedAudit['pending_payload']===$w['pending_payload'] && !$pdo->query('SELECT COUNT(*) FROM audit_log')->fetchColumn(),
+            'failed refusal audit cannot reopen the outbox or repeat the send');
     } finally { $pdo->rollBack(); }
 
     foreach (['human_owns_ticket','ticket_customer_conflict','workflow_scope_conflict','workflow_already_claimed','event_key_conflict'] as $reason) {
@@ -448,7 +464,6 @@ tenant_scope(1,static function () use ($pdo,$customer): void {
             CREATE TABLE ai_actions(id INTEGER PRIMARY KEY,tenant_id INTEGER,agent_id INTEGER,session_id INTEGER,job_id INTEGER,phase TEXT,action TEXT,action_class TEXT,outcome TEXT);
             CREATE TABLE endpoint_shell_actions(tenant_id INTEGER,agent_id INTEGER,staff_session_id INTEGER,job_id INTEGER,state TEXT,terminal_progress_json TEXT);
             CREATE TABLE repair_executions(tenant_id INTEGER,agent_id INTEGER,session_id INTEGER,job_id INTEGER,delivered_at TEXT);
-            CREATE TABLE audit_log(id INTEGER PRIMARY KEY,tenant_id INTEGER,agent_id INTEGER,action TEXT,detail TEXT);
             UPDATE alerts SET status='resolved',resolved_at=datetime('now','-1 minute'),metric_key='disk_pct' WHERE id=6;
             UPDATE westy_diag_sessions SET status='error',created_at=datetime('now','-5 minutes'),closed_at=CURRENT_TIMESTAMP WHERE id=10;
             INSERT INTO alert_state VALUES(4,'disk',CURRENT_TIMESTAMP,'none');
@@ -458,7 +473,7 @@ tenant_scope(1,static function () use ($pdo,$customer): void {
         $ordinary='Westy stopped troubleshooting. A technician must review the saved command history and continue the ticket.';
         wf_check(westy_workflow_closed_summary($pdo,$w)===$cleared,'a freshly cleared C0-only case gives the exact unverified handoff');
         $pdo->exec("INSERT INTO endpoint_shell_actions VALUES(1,4,10,100,'unknown','{\"sequence\":0,\"state\":\"running\"}');
-            INSERT INTO audit_log VALUES(17,1,4,'westy_session_closed','session=10 cause=escalation:execution_unknown')");
+            INSERT INTO audit_log(id,tenant_id,agent_id,action,detail) VALUES(17,1,4,'westy_session_closed','session=10 cause=escalation:execution_unknown')");
         wf_check(westy_workflow_closed_summary($pdo,$w,'Preserve unknown history.')==='Preserve unknown history.','a framed C0 UNKNOWN closed as error keeps the UNKNOWN handoff even with fresh recovery');
         $pdo->exec("UPDATE westy_diag_sessions SET status='aborted' WHERE id=10");
         wf_check(westy_workflow_closed_summary($pdo,$w,'Preserve unknown history.')==='Preserve unknown history.','a queue stopped while a check was uncertain retains the UNKNOWN handoff');
@@ -492,7 +507,7 @@ tenant_scope(1,static function () use ($pdo,$customer): void {
         wf_check(westy_workflow_closed_summary($pdo,$w)===$ordinary,'an open original alert keeps the ordinary escalation');
         $pdo->exec("UPDATE alerts SET status='resolved' WHERE id=6; UPDATE alert_state SET last_eval_at=datetime('now','-301 seconds')");
         wf_check(westy_workflow_closed_summary($pdo,$w)===$ordinary,'stale monitoring cannot assert the alert cleared');
-        $pdo->exec("UPDATE alert_state SET last_eval_at=CURRENT_TIMESTAMP; INSERT INTO audit_log VALUES(1,1,4,'assistant_diag_abort','session=10 cancelled_pending=0')");
+        $pdo->exec("UPDATE alert_state SET last_eval_at=CURRENT_TIMESTAMP; INSERT INTO audit_log(id,tenant_id,agent_id,action,detail) VALUES(1,1,4,'assistant_diag_abort','session=10 cancelled_pending=0')");
         wf_check(westy_workflow_closed_summary($pdo,$w)===$ordinary,'an operator Stop retains the ordinary escalation');
     }finally{$pdo->rollBack();}
     global $CONFIG;

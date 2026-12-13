@@ -183,7 +183,8 @@ function westy_workflow_hold(PDO $pdo, int $sid): void
 {
     $tid = tenant_require();
     mp_active_tenant_write($pdo, $tid, static function (PDO $pdo) use ($tid,$sid): void {
-        $held=tenant_query($pdo, "UPDATE westy_alert_workflows SET attempts=10,last_error=?,updated_at=? WHERE tenant_id=? AND session_id=? AND (last_error IS NULL OR last_error NOT LIKE 'operator_retired:%')",
+        $held=tenant_query($pdo, "UPDATE westy_alert_workflows SET attempts=10,last_error=?,updated_at=? WHERE tenant_id=? AND session_id=?
+            AND (last_error IS NULL OR (last_error NOT LIKE 'operator_retired:%' AND last_error NOT LIKE 'claim_refused:%'))",
             ['workflow_needs_operator',gmdate('Y-m-d H:i:s'),$tid,$sid]);
         if ($held->rowCount()===1) westy_workflow_log($pdo,'clear_lost_retries',$sid);
     });
@@ -630,9 +631,16 @@ function westy_workflow_deliver(PDO $pdo, int $sid, ?callable $sender = null, ?b
                 WHERE tenant_id=? AND id=? AND pending_payload=?',
                 ['claim_refused:'.$r['code'],gmdate('Y-m-d H:i:s'),$tid,$w['id'],$w['pending_payload']]);
             if ($closed->rowCount()!==1) throw new RuntimeException('Claim outbox changed');
-            mp_audit_write($pdo,$tid,null,(int)$w['agent_id'],'westy_claim_refused',
+            // The queue closes its own sessions. Staff starts have no queue tick.
+            require_once __DIR__.'/westy_alert_queue.php';
+            if (!westy_queue_installed($pdo) || tenant_session_without_queue_item($pdo,$sid)) {
+                require_once __DIR__.'/westy_diag.php';
+                westy_diag_session_close($pdo,$tid,$sid,'error',null);
+            }
+            require_once __DIR__.'/ai_staff.php';
+            ai_staff_record_after($pdo,static fn()=>mp_audit_write($pdo,$tid,null,(int)$w['agent_id'],'westy_claim_refused',
                 'session='.$sid.' workflow='.$w['id'].' code='.$r['code'].' sent='.((int)$w['attempts']+1)
-                .' alert='.($alert['status']==='resolved'?'resolved':'open'),'',true);
+                .' alert='.($alert['status']==='resolved'?'resolved':'open'),'',true),'Westy claim refusal audit unavailable');
         } else {
             $attempt = (int)$w['attempts'] + 1;
             $s = tenant_prepare($pdo, 'UPDATE westy_alert_workflows SET attempts=?,next_attempt_at=?,last_error=?,updated_at=? WHERE id=? AND tenant_id=?');

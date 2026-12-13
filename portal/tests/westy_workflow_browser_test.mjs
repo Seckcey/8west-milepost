@@ -562,7 +562,7 @@ try {
   await blocked.context.close();
 
   for (const [state, message] of [
-    ['ticket_handled', 'Safeharbor did not give this ticket to Westy because the ticket is already closed or a person is working on it. Westy did not start work on this alert. Nothing more is needed here.'],
+    ['ticket_handled', 'Safeharbor did not give this ticket to Westy. The ticket is already closed, or a person or another Westy case has it. Westy did not start work on this alert.'],
     ['claim_conflict', "Safeharbor refused Westy's ticket claim because its records for this alert do not match Milepost's. An administrator needs to check the ticket and the client link in Safeharbor. Westy did not start work on this alert."]
   ]) {
     const ended = await newFixture({query:'session=101',initial:snapshot({status:'error',

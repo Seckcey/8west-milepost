@@ -180,15 +180,19 @@ function westy_queue_claim_never_started(PDO $pdo, array $w, ?array $s): bool
 
     $sid=(int)$w['session_id'];
     $item=westy_queue_item_for_session($pdo,$sid);
-    if (!$item || $item['status']!=='needs_human' || (int)$item['tenant_id']!==(int)$w['tenant_id']
-        || (int)$item['agent_id']!==(int)$w['agent_id'] || (int)$item['alert_id']!==(int)$w['alert_id']
-        || $item['customer_id']!==$w['customer_id']) return false;
-    $started=westy_workflow_utc($item['started_at']??null);
-    $finished=westy_workflow_utc($item['finished_at']??null);
-    if ($started===null || $finished===null || $started>$finished || $closed>$finished || $finished>$now) return false;
+    if (!$item) {
+        if ($w['last_error']==='handoff_needs_operator' || !tenant_session_without_queue_item($pdo,$sid)) return false;
+    } else {
+        if ($item['status']!=='needs_human' || (int)$item['tenant_id']!==(int)$w['tenant_id']
+            || (int)$item['agent_id']!==(int)$w['agent_id'] || (int)$item['alert_id']!==(int)$w['alert_id']
+            || $item['customer_id']!==$w['customer_id']) return false;
+        $started=westy_workflow_utc($item['started_at']??null);
+        $finished=westy_workflow_utc($item['finished_at']??null);
+        if ($started===null || $finished===null || $started>$finished || $closed>$finished || $finished>$now) return false;
 
-    $queue=westy_queue_get($pdo,$item['queue_id']);
-    if (!$queue || !array_key_exists('active_item_id',$queue) || (int)$queue['active_item_id']===(int)$item['id']) return false;
+        $queue=westy_queue_get($pdo,$item['queue_id']);
+        if (!$queue || !array_key_exists('active_item_id',$queue) || (int)$queue['active_item_id']===(int)$item['id']) return false;
+    }
     $args=[tenant_require(),$sid];
     return tenant_query($pdo,'SELECT id FROM westy_queue_approvals WHERE tenant_id=? AND session_id=? LIMIT 1',$args)->fetchColumn()===false
         && tenant_query($pdo,'SELECT generation FROM repair_executions WHERE tenant_id=? AND session_id=? LIMIT 1',$args)->fetchColumn()===false;
@@ -274,7 +278,7 @@ function westy_intake_block(PDO $pdo,?int $now=null,array $observers=[]):?array
 function westy_claim_alarm(PDO $pdo, ?int $now=null): array
 {
     $now??=time();
-    $rows=tenant_query($pdo,"SELECT session_id,last_error,updated_at FROM westy_alert_workflows
+    $rows=tenant_query($pdo,"SELECT session_id,last_error,updated_at,pending_payload FROM westy_alert_workflows
         WHERE tenant_id=? AND remote_state='unclaimed' AND remote_version=0 AND ticket_id IS NULL
         AND attempts>=10 AND updated_at>? AND updated_at<=? ORDER BY updated_at DESC,session_id DESC",
         [tenant_require(),gmdate('Y-m-d H:i:s',$now-86400),gmdate('Y-m-d H:i:s',$now)]);
@@ -282,8 +286,11 @@ function westy_claim_alarm(PDO $pdo, ?int $now=null): array
     $refused=$conflict=$unanswered=0;
     $latestSession=$latestAt=null;
     while ($row=$rows->fetch(PDO::FETCH_ASSOC)) {
-        if ($row['last_error']==='handoff_needs_operator') $unanswered++;
-        elseif (in_array($row['last_error'],$refusals,true)) {
+        if ($row['last_error']==='handoff_needs_operator') {
+            $request=westy_continuation_json($row['pending_payload']??'');
+            if (($request['action']??null)!=='claim') continue;
+            $unanswered++;
+        } elseif (in_array($row['last_error'],$refusals,true)) {
             $refused++;
             if ($row['last_error']!=='claim_refused:human_owns_ticket') $conflict++;
         } else continue;
