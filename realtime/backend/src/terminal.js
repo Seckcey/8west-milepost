@@ -7,6 +7,7 @@
  *  - grant shape checks and cryptographic verification of the portal's browser ticket,
  *  - the /term browser connection (term_hello auth, then term_in/term_resize in,
  *    term_ready/term_out/term_close out),
+ *  - a bounded queue for prompts and banners between open acknowledgment and browser attach,
  *  - the session registry {sid → session}, in-memory only (source-of-truth principle),
  *  - the portal-facing open flow used by POST /svc-term-open (term_open → term_open_ack),
  *  - the spec limits: max 2 concurrent sessions per agent, 15 min idle (no term_in),
@@ -76,6 +77,7 @@ const SNONCE_B64URL_RE = /^[A-Za-z0-9_-]{22}$/; // 16 random bytes, base64url no
 const SNONCE_BYTES = 16;
 const MAX_IN_BYTES = 32768; // term_in decoded cap (mirrors the agent's 32 KB term_out chunking)
 const MAX_TOKEN_CHARS = 4096;
+const PREATTACH_MAX_CHARS = 87384; // Two separately encoded 32 KiB frames.
 const GRANT_MAX_CHARS = 512; // mirrors the agent's MaxGrantLength
 const POS_DECIMAL_RE = /^[0-9]{1,18}$/;
 const LOWER_HEX_64_RE = /^[a-f0-9]{64}$/;
@@ -367,6 +369,8 @@ class TerminalManager {
       state: 'pending', // pending → open → closed
       conn,
       browser: null,
+      pending: [],
+      pendingChars: 0,
       cols,
       rows,
       openedAt: Date.now(),
@@ -487,7 +491,18 @@ class TerminalManager {
         break;
       case 'term_out':
         if (session.state !== 'open' || typeof d.data !== 'string') return;
-        if (session.browser) session.browser.sendOut(d.data);
+        if (session.browser) {
+          session.browser.sendOut(d.data);
+        } else if (d.data.length > PREATTACH_MAX_CHARS) {
+          session.pending.length = 0;
+          session.pendingChars = 0;
+        } else {
+          session.pending.push(d.data);
+          session.pendingChars += d.data.length;
+          while (session.pendingChars > PREATTACH_MAX_CHARS) {
+            session.pendingChars -= session.pending.shift().length;
+          }
+        }
         break;
       case 'term_close':
         this.closeSession(session.sid, session.grantVersion === 3 && !V3_CLOSE_REASONS.has(d.reason) ? 'error' : String(d.reason || 'error'), {
@@ -536,6 +551,8 @@ class TerminalManager {
     const session = this.sessions.get(sid);
     if (!session || session.state === 'closed') return;
     session.state = 'closed';
+    session.pending.length = 0;
+    session.pendingChars = 0;
     const { toAgent = true, toBrowser = true, exitCode } = opts;
 
     if (session.idleTimer) clearTimeout(session.idleTimer);
@@ -717,7 +734,12 @@ class BrowserTermConnection {
       this._helloTimer = null;
     }
     // Open already acked → ready now; otherwise sendReady fires from _finishOpen.
-    if (session.state === 'open') this.sendReady();
+    if (session.state === 'open') {
+      this.sendReady();
+      for (const data of session.pending) this.sendOut(data);
+      session.pending.length = 0;
+      session.pendingChars = 0;
+    }
   }
 
   _ownsSid(env) {
@@ -806,6 +828,7 @@ module.exports = {
   GRANT_MAX_TTL_SECS,
   GRANT_MAX_FUTURE_SECS,
   TICKET_MAX_TTL_SECS,
+  PREATTACH_MAX_CHARS,
   TERM_CLOSE,
   deriveTermKey,
   b64urlEncode,

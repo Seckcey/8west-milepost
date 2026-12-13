@@ -8,6 +8,7 @@
  */
 
 const { test } = require('node:test');
+const { once } = require('node:events');
 const assert = require('node:assert');
 
 const {
@@ -79,6 +80,87 @@ async function attachBrowser(ctx, tokens, sid) {
   assert.strictEqual(ready.d.rows, 24);
   return browser;
 }
+
+// Wait until the server has processed earlier frames on this socket.
+async function roundTrip(client) {
+  client.ws.ping();
+  await once(client.ws, 'pong', { signal: AbortSignal.timeout(2000) });
+}
+
+const marker = 'synthetic-prompt-marker';
+const prompt = Buffer.from(marker).toString('base64');
+const fullFrames = [1, 2, 3].map(n => Buffer.alloc(32768, n).toString('base64'));
+
+for (const [name, before, expected] of [
+  ['flushes in order before live output', ['AAE=', prompt], ['AAE=', prompt]],
+  ['keeps the last two whole maximum frames', fullFrames, fullFrames.slice(1)],
+  ['clears earlier output on an oversized frame', [prompt, 'A'.repeat(87388)], []],
+]) {
+  test('pre-attach output: ' + name, async t => {
+    const ctx = await bootBackend({ portalHandlers: { verify_agent: () => ({ ...IDENTITY }) } });
+    t.after(() => ctx.close());
+    const lines = [];
+    for (const level of ['debug', 'info', 'warn', 'error']) {
+      ctx.app.log[level] = (...args) => lines.push(JSON.stringify(args));
+    }
+    const agent = await bootAgentOnline(ctx);
+    const tokens = makeTermTokens({ agentId: 42 });
+    const sid = await openSession(ctx, agent, tokens);
+    for (const data of before) agent.send('term_out', { sid, data });
+    await roundTrip(agent);
+    const browser = new MockAgent(ctx.termUrl);
+    await browser.open();
+    browser.send('term_hello', { ticket: tokens.ticket });
+    await roundTrip(browser);
+    assert.deepStrictEqual(browser.inbox.map(e => e.t), ['term_ready', ...expected.map(() => 'term_out')]);
+    agent.send('term_out', { sid, data: 'AgM=' });
+    agent.send('term_close', { sid, reason: 'exit' });
+    await browser.waitFor('term_close');
+    assert.deepStrictEqual(browser.inbox.slice(1).map(e => e.d.data), [...expected, 'AgM=']);
+    assert.ok(lines.length > 0);
+    assert.ok(lines.every(line => !line.includes(marker) && !line.includes(prompt)));
+  });
+}
+
+test('early browser gets ready and live output once after ack', async t => {
+  const ctx = await bootBackend({ portalHandlers: { verify_agent: () => ({ ...IDENTITY }) } });
+  t.after(() => ctx.close());
+  const agent = await bootAgentOnline(ctx);
+  const tokens = makeTermTokens({ agentId: 42 });
+  const response = signedRequest(ctx.httpBase, 'POST', '/svc-term-open', {
+    agent_id: 42, grant: tokens.grant, cols: 80, rows: 24,
+  });
+  const open = await agent.waitFor('term_open');
+  const sid = open.d.sid;
+  const browser = new MockAgent(ctx.termUrl);
+  await browser.open();
+  browser.send('term_hello', { ticket: tokens.ticket });
+  await roundTrip(browser);
+  agent.send('term_out', { sid, data: 'AAE=' });
+  agent.send('term_open_ack', { sid, accepted: true }, { ref: open.id });
+  assert.strictEqual((await response).json.opened, true);
+  agent.send('term_out', { sid, data: prompt });
+  agent.send('term_close', { sid, reason: 'exit' });
+  await browser.waitFor('term_close');
+  assert.deepStrictEqual(browser.inbox.map(e => e.t), ['term_ready', 'term_out']);
+  assert.strictEqual(browser.inbox[1].d.data, prompt);
+});
+
+test('attach timeout discards pending output and closes the session', async t => {
+  const ctx = await bootBackend({
+    cfg: { TERM_ATTACH_TIMEOUT_SECS: 1 },
+    portalHandlers: { verify_agent: () => ({ ...IDENTITY }) },
+  });
+  t.after(() => ctx.close());
+  const agent = await bootAgentOnline(ctx);
+  const sid = await openSession(ctx, agent, makeTermTokens({ agentId: 42 }));
+  const session = ctx.app.terminal.sessions.get(sid);
+  agent.send('term_out', { sid, data: prompt });
+  assert.strictEqual((await agent.waitFor('term_close', 3000)).d.sid, sid);
+  assert.ok(!ctx.app.terminal.sessions.has(sid));
+  assert.deepStrictEqual(session.pending, []);
+  assert.strictEqual(session.pendingChars, 0);
+});
 
 /* ── Grant/ticket verification (pure seams; mirrors portal terminal_grant.php) ── */
 
