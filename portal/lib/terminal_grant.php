@@ -328,6 +328,92 @@ function mp_term_linux_ready(array $agent): bool
         && mp_token_rotated($agent['capabilities_json'] ?? null);
 }
 
+/** Display only. Mirror readiness with the supplied switch so this reads no configuration. */
+function mp_term_linux_status(array $agent, bool $online, bool $portalEnabled, bool $liveServiceReady, ?array $lastRefusal, bool $updateActive): array
+{
+    if ($portalEnabled && $online && $liveServiceReady && mp_agent_supports_capability($agent, 'linux_terminal')
+        && mp_agent_supports_capability($agent, 'linux_realtime_ws') && mp_token_rotated($agent['capabilities_json'] ?? null)) {
+        return ['state' => 'ready', 'text' => ''];
+    }
+    if (!$portalEnabled) {
+        return ['state' => 'portal_off', 'text' => "Terminal: switched off for Linux computers in this portal's settings."];
+    }
+    $version = trim((string)($agent['agent_version'] ?? ''));
+    if (!mp_version_sends_hello_v2($version, 'linux')) {
+        $reported = $version === '' ? 'not reported its version' : $version;
+        return ['state' => 'old_version', 'text' => "Terminal: needs Milepost agent 0.3.0 or later. This computer has $reported. Update the agent, then check again after its next check-in."];
+    }
+    if (!$online) {
+        return ['state' => 'offline', 'text' => 'Terminal: this computer is offline. The terminal is available when it checks in again.'];
+    }
+    if (mp_agent_supports_capability($agent, 'linux_terminal_off')) {
+        return ['state' => 'turned_off', 'text' => 'Terminal: turned off on this computer. The computer\'s owner controls this. To turn it on, someone with root access on the computer sets "allow_terminal": true in /etc/milepost-agent/terminal-policy.json. The terminal is offered here a few minutes later.'];
+    }
+    if ($lastRefusal !== null) {
+        $reason = mp_rotation_refusal_text((string)($lastRefusal['reason'] ?? ''));
+        return ['state' => 'reinstall', 'text' => "Terminal: this computer needs to be reinstalled. $reason Everything else keeps working. To use the terminal, reinstall Milepost on it with a current enrollment key for this client."];
+    }
+    if ($updateActive) {
+        return ['state' => 'updating', 'text' => 'Terminal: the agent is updating. Check again in a few minutes.'];
+    }
+    if (mp_agent_supports_capability($agent, 'linux_terminal_blocked')) {
+        return ['state' => 'cannot_start', 'text' => 'Terminal: it can\'t start on this computer. On the computer, check that the Milepost helper service is running and that the system is Debian 11, Ubuntu 20.04 or later. The agent guide lists the checks under "Terminal not available".'];
+    }
+    if (!$liveServiceReady) {
+        return ['state' => 'live_service', 'text' => "Terminal: the portal's live connection service is not set up."];
+    }
+    return ['state' => 'not_ready_yet', 'text' => 'Terminal: not ready yet. It usually becomes available within a few minutes of an install, update or restart. If this message is still here after 15 minutes, restart the Milepost services on the computer.'];
+}
+
+/** The page's recent history can omit the newest update. Include both manual and automatic jobs. */
+function mp_term_linux_update_active(PDO $pdo, int $tenantId, array $agent): bool
+{
+    require_once __DIR__ . '/native_auto_update.php';
+    $params = [$tenantId, (int)$agent['id'], (int)$agent['client_id']];
+    $automatic = native_auto_update_storage_ready($pdo);
+    $st = tenant_prepare($pdo,
+        "SELECT j.status, j.id AS update_id FROM native_job_requests r JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
+         WHERE r.tenant_id=? AND r.agent_id=? AND r.client_id=? AND r.operation='agent_update'"
+        . ($automatic ? " UNION ALL SELECT j.status, j.id FROM agent_auto_updates u JOIN jobs j ON j.id=u.job_id AND j.agent_id=u.agent_id
+                          WHERE u.tenant_id=? AND u.agent_id=? AND u.client_id=?" : '')
+        . ' ORDER BY update_id DESC LIMIT 1');
+    $st->execute($automatic ? array_merge($params, $params) : $params);
+    return in_array($st->fetchColumn(), ['queued', 'running'], true);
+}
+
+/** A rotation race is transient. The latest other outcome wins, even within the same second. */
+function mp_term_linux_last_refusal(PDO $pdo, int $tenantId, int $agentId): ?array
+{
+    $st = $pdo->prepare("SELECT action, detail, created_at FROM audit_log
+        WHERE tenant_id=? AND agent_id=?
+          AND (action IN ('enroll', 'enroll_reattach') OR (action=? AND COALESCE(detail, '') <> 'reason=state_changed'))
+        ORDER BY id DESC LIMIT 1");
+    $st->execute([$tenantId, $agentId, MP_ROTATION_REFUSED_ACTION]);
+    $row = $st->fetch(PDO::FETCH_ASSOC);
+    if (!$row || $row['action'] !== MP_ROTATION_REFUSED_ACTION
+        || $row['created_at'] < gmdate('Y-m-d H:i:s', time() - MP_ROTATION_REFUSED_SHOW_SECS)) return null;
+    return ['reason' => mp_rotation_refusal_reason_from_detail($row['detail'])];
+}
+
+/** Only for a Linux administrator after the button or open has already been refused. */
+function mp_term_linux_status_text(array $agent, bool $online): string
+{
+    $enabled = mp_term_linux_enabled();
+    $live = rt_enabled() && mp_term_ws_url() !== '';
+    $status = mp_term_linux_status($agent, $online, $enabled, $live, null, false);
+    if (!in_array($status['state'], ['cannot_start', 'live_service', 'not_ready_yet'], true)) return $status['text'];
+
+    try {
+        $tenantId = tenant_require();
+        $pdo = db();
+        $last = mp_term_linux_last_refusal($pdo, $tenantId, (int)$agent['id']);
+        $active = $last === null && mp_term_linux_update_active($pdo, $tenantId, $agent);
+    } catch (Throwable $e) {
+        return $status['text'];
+    }
+    return mp_term_linux_status($agent, $online, $enabled, $live, $last, $active)['text'];
+}
+
 /** A config key change between heartbeats invalidates the old receipt immediately. */
 function mp_term_linux_holds_key(array $agent, string $termKeyHex): bool
 {

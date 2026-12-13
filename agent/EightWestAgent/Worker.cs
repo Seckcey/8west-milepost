@@ -25,6 +25,7 @@ namespace EightWest.Agent
         public Action RustDeskProvisioningFinished { get; set; }
         public Func<DateTime> UtcNow { get; set; }
         internal Func<Config> ReadEnrollmentConfig { get; set; }
+        internal Func<ITransferApi> TransferApi { get; set; }
         internal Func<IInstallIntakeKey> OpenAgentKey { get; set; }
         internal Func<TimeSpan> EnrollmentElapsed { get; set; }
         internal Func<TimeSpan, bool> WaitForEnrollment { get; set; }
@@ -59,7 +60,7 @@ namespace EightWest.Agent
                     return v.Major + "." + v.Minor + "." + (v.Build < 0 ? 0 : v.Build);
             }
             catch { /* fall through to the literal */ }
-            return "1.31.0";
+            return "1.32.0";
         }
 
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);
@@ -193,6 +194,7 @@ namespace EightWest.Agent
             lock (_updateGate) updates = _state?.ActiveUpdateSession;
             updates?.Stop();
             try { SnmpCollector.Stop(); } catch { }
+            FileTransfers.Stop();
             try { LanInstaller.Stop(); } catch { }
             try { _rt?.Stop(); } catch { }
             try
@@ -320,6 +322,9 @@ namespace EightWest.Agent
                         RotateTokenForHelloV2(portalAsks: false);
                     }
 
+                    if (_stop.WaitOne(0)) return;
+                    FileTransfers.StartupRecover(_state, TransferApi);
+
                     // Optional identity-only broker. It never runs UI or returns the
                     // agent token, and startup failure cannot impair core monitoring.
                     try
@@ -359,6 +364,7 @@ namespace EightWest.Agent
                 catch (Exception ex)
                 {
                     RuntimeDiagnostics.Phase("worker_supervisor_failure", RuntimeDiagnostics.DescribeException(ex));
+                    FileTransfers.Stop();
                     _state?.ActiveUpdateSession?.Stop();
                     try { _endpointTerminal?.Dispose(); } catch { }
                     _endpointTerminal = null;
@@ -1129,6 +1135,7 @@ namespace EightWest.Agent
                 _state.RetryPendingTokenSave();
                 try
                 {
+                    FileTransfers.RetryPendingResult(_state, TransferApi);
                     var pending = RunHeartbeatAndScheduleWorkers();
                     portalContact = true;
                     PublishUpdate(_pendingUpdate);
@@ -1577,6 +1584,7 @@ namespace EightWest.Agent
             "sensor_usb_storage",
             "bitdefender_install",
             "modules_v1",
+            "file_transfer",
         };
 
         /// <summary>terminal_v2_capable always requests bootstrap key delivery. terminal_v2 is
@@ -1773,6 +1781,9 @@ namespace EightWest.Agent
             }
         }
 
+        private ITransferApi TransferApi() => _runtimeTestHooks?.TransferApi?.Invoke()
+            ?? new ApiClient(_cfg.PortalUrl, _state.AuthToken);
+
         private void DrainJobs()
         {
             for (int i = 0; i < 25; i++) // safety cap per cycle
@@ -1814,6 +1825,12 @@ namespace EightWest.Agent
                         // the RT path owns delivery. Do NOT execute or fabricate a result.
                         Log.Info($"Job {id} is owned by the realtime path; skipping poll execution.");
                     }
+                    continue;
+                }
+
+                if (type == "file_push" || type == "file_pull")
+                {
+                    if (id > 0) FileTransfers.Begin(id, type, payload, _state, TransferApi);
                     continue;
                 }
 
