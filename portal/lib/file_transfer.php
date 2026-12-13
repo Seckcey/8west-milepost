@@ -51,30 +51,37 @@ const FT_CREDENTIAL_STORES = [
     'basename'=>['local state','signons.sqlite','unattend.xml','autounattend.xml','.git-credentials','.netrc','_netrc'],
     'basename_pattern'=>[
         '/\A(?:ntuser\.dat|usrclass\.dat|ntds\.dit|login data(?: for account)?|web data|cookies|key[34]\.db)(?:[.-].*)?\z/D',
-        '/\Aid_(?:rsa|ecdsa|ed25519)(?:-cert(?:\.pub)?)?\z/D',
-        '/\.(?:kdbx?|pfx|p12|keychain(?:-db)?|ppk)\z/D'
+        '/\Aid_(?:rsa|ecdsa|ed25519|dsa)(?:-cert(?:\.pub)?)?\z/D',
+        '/\.(?:kdbx?|pfx|p12|keychain(?:-db)?|ppk|pem|key)\z/D',
+        '/\A(?:sam|security|system)(?:\.(?:sav|save|hiv|hive|bak|old|reg))?\z/D',
+        '/\Alsass.*\.dmp\z/D'
     ]
 ];
 
-/** Windows must also check the actual opened file, volume, aliases and reparse points in slice 2. */
 function ft_pull_path(mixed $path): bool
 {
-    if (!is_string($path) || strlen($path)>240 || !preg_match('~\A[A-Za-z]:\\\\~D',$path)
-        || !mb_check_encoding($path,'UTF-8') || preg_match('~[/<>"|?*\p{Cc}\p{Cf}]~u',$path)) return false;
+    return is_string($path) && ft_pull_path_problem($path)===null;
+}
+
+/** Windows must also check the actual opened file, volume, aliases and reparse points in slice 2. */
+function ft_pull_path_problem(string $path): ?string
+{
+    if (strlen($path)>240 || !preg_match('~\A[A-Za-z]:\\\\~D',$path)
+        || !mb_check_encoding($path,'UTF-8') || preg_match('~[/<>"|?*\p{Cc}\p{Cf}]~u',$path)) return 'format';
     $parts = explode('\\',substr($path,3));
     foreach ($parts as $part) {
         if ($part === '' || trim($part) !== $part || str_ends_with($part,'.') || str_contains($part,':')
-            || ft_clean_name($part) === null) return false;
+            || ft_clean_name($part) === null) return 'format';
     }
-    if (ft_clean_name(end($parts),true)===null) return false;
+    if (ft_clean_name(end($parts),true)===null) return 'format';
     $lower = array_map('strtolower',$parts);
     $base = end($lower);
     $normalized='/'.implode('/',$lower);
-    if (array_intersect($lower,FT_CREDENTIAL_STORES['component']) || in_array($base,FT_CREDENTIAL_STORES['basename'],true)) return false;
-    foreach (FT_CREDENTIAL_STORES['subpath'] as $store) if (str_contains($normalized.'/',$store)) return false;
-    foreach (FT_CREDENTIAL_STORES['path_ending'] as $store) if (str_ends_with($normalized,$store)) return false;
-    foreach (FT_CREDENTIAL_STORES['basename_pattern'] as $pattern) if (preg_match($pattern,$base)) return false;
-    return true;
+    if (array_intersect($lower,FT_CREDENTIAL_STORES['component']) || in_array($base,FT_CREDENTIAL_STORES['basename'],true)) return 'protected';
+    foreach (FT_CREDENTIAL_STORES['subpath'] as $store) if (str_contains($normalized.'/',$store)) return 'protected';
+    foreach (FT_CREDENTIAL_STORES['path_ending'] as $store) if (str_ends_with($normalized,$store)) return 'protected';
+    foreach (FT_CREDENTIAL_STORES['basename_pattern'] as $pattern) if (preg_match($pattern,$base)) return 'protected';
+    return null;
 }
 
 function ft_bytes(mixed $value): bool
@@ -165,6 +172,28 @@ function ft_enabled(): bool
 {
     $config = cfg('file_transfer',[]);
     return is_array($config) && (!array_key_exists('enabled',$config) || $config['enabled']===true);
+}
+
+function ft_pilot_parse(mixed $raw): array
+{
+    if (!is_array($raw) || array_is_list($raw) || count($raw)>20) return [];
+    foreach ($raw as $tenant=>$agents) {
+        if (!is_int($tenant) || $tenant<1 || !is_array($agents) || !array_is_list($agents)
+            || !$agents || count($agents)>50) return [];
+        $seen=[];
+        foreach ($agents as $agent) {
+            if (!is_int($agent) || $agent<1 || isset($seen[$agent])) return [];
+            $seen[$agent]=true;
+        }
+    }
+    return $raw;
+}
+
+function ft_pilot_allows(int $tenant, int $agent): bool
+{
+    if (!ft_enabled()) return false;
+    $pilot=ft_pilot_parse(cfg('file_transfer',[])['pilot_computers'] ?? []);
+    return in_array($agent,$pilot[$tenant] ?? [],true);
 }
 
 /** Only a canonical private directory, disjoint from both application roots, can hold server bytes. */
@@ -280,7 +309,7 @@ function ft_row(PDO $pdo, int $id): ?array
 
 function ft_job_row(PDO $pdo, int $agent, int $id): ?array
 {
-    $q = $pdo->prepare(script_runs_legacy_sql($pdo,'SELECT j.id,j.agent_id,j.created_by,j.job_type,j.status,j.payload,j.delivered_via
+    $q = $pdo->prepare(script_runs_legacy_sql($pdo,'SELECT j.id,j.agent_id,j.created_by,j.job_type,j.status,j.payload,j.delivered_via,j.output
         FROM jobs j JOIN agents a ON a.id=j.agent_id WHERE a.tenant_id=? AND j.agent_id=? AND j.id=?
         AND j.job_type IN ("file_push","file_pull")/*script_run_legacy*/ FOR UPDATE','j'));
     $q->execute([tenant_require(),$agent,$id]);
@@ -407,7 +436,8 @@ final class FtJobMint
         require_once __DIR__ . '/jobs.php';
         if (!$pdo->inTransaction() || self::$current!==null) throw new FtRefused(409);
         $row = ft_row($pdo,$transfer);
-        if (!$row || $row['job_id']!==null || !ft_enabled() || ft_deadline($row)<=time() || ft_stalled($row)
+        if (!$row || $row['job_id']!==null || !ft_pilot_allows(tenant_require(),(int)$row['agent_id'])
+            || ft_deadline($row)<=time() || ft_stalled($row)
             || !ft_admin($pdo,(int)$row['requester_id'])
             || $row['state']!==($row['direction']==='push'?'uploading':'queued')) throw new FtRefused(409);
         $type = 'file_'.$row['direction'];
@@ -434,11 +464,12 @@ function ft_create(PDO $pdo, int $agent, int $user, string $direction, string $n
     }) throw new FtRefused(400);
     return ft_active($pdo,static function () use ($pdo,$agent,$user,$direction,$name,$path,$bytes): int {
         if (!ft_enabled()) throw new FtRefused(503);
+        $tenant = tenant_require();
+        if (!ft_pilot_allows($tenant,$agent)) throw new FtRefused(404);
         ft_base();
         if (!ft_admin($pdo,$user)) throw new FtRefused(404);
         require_once __DIR__ . '/capabilities.php';
         if (!mp_agent_job_decision(ft_agent($pdo,$agent),'file_'.$direction)['ok']) throw new FtRefused(409);
-        $tenant = tenant_require();
         // The tenant row serializes new reservations, including concurrent requests on different devices.
         $usage = tenant_query($pdo,"SELECT
             COALESCE(SUM(state IN ('uploading','queued','delivering','receiving')),0) AS active_count,
@@ -483,6 +514,8 @@ function ft_requester_row(PDO $pdo, int $requester, int $id, string $direction):
     if (!$row || (int)$row['requester_id']!==$requester || $row['direction']!==$direction
         || ft_deadline($row)<=time() || ft_stalled($row) || !ft_admin($pdo,$requester)) throw new FtRefused(404);
     ft_agent($pdo,(int)$row['agent_id']);
+    if (!ft_enabled()) throw new FtRefused(503);
+    if (!ft_pilot_allows(tenant_require(),(int)$row['agent_id'])) throw new FtRefused(404);
     return $row;
 }
 
@@ -533,7 +566,6 @@ function ft_append_browser_chunk(PDO $pdo, int $requester, int $id, int $offset,
 {
     return ft_active($pdo,static function () use ($pdo,$requester,$id,$offset,$chunk) {
         $row = ft_requester_row($pdo,$requester,$id,'push');
-        if (!ft_enabled()) throw new FtRefused(503);
         if ($row['state']!=='uploading') throw new FtRefused(409);
         try { return ft_append($pdo,$row,$offset,$chunk); }
         catch (FtRefused $e) {
@@ -549,7 +581,6 @@ function ft_complete_push(PDO $pdo, int $requester, int $id, string $sha256): in
     if (!ft_digest($sha256)) throw new FtRefused(400);
     return ft_active($pdo,static function () use ($pdo,$requester,$id,$sha256) {
         $row = ft_requester_row($pdo,$requester,$id,'push');
-        if (!ft_enabled()) throw new FtRefused(503);
         if ($row['state']==='queued' && $row['sha256']===$sha256 && $row['job_id']!==null) return (int)$row['job_id'];
         if ($row['state']!=='uploading') throw new FtRefused(409);
         if ((int)$row['stored_bytes']<(int)$row['file_bytes']) throw new FtRefused(409,(int)$row['stored_bytes']);
@@ -584,7 +615,7 @@ function ft_claim_locked(PDO $pdo, int $agent, int $id, ?array $unsupportedJob=n
         ft_deadline($row)<=time() => 'expired',
         ft_stalled($row) => 'stalled',
         $unsupportedJob!==null => 'unsupported_agent',
-        !ft_enabled() => 'disabled',
+        !ft_pilot_allows(tenant_require(),$agent) => 'disabled',
         $row['state']!=='queued' => 'state_changed',
         !ft_pinned($row,$job) => 'invalid_payload',
         !ft_admin($pdo,(int)$row['requester_id']) => 'requester_inactive',
@@ -618,6 +649,7 @@ function ft_refuse_unsupported(PDO $pdo, int $agent, int $id): bool
 function ft_running(PDO $pdo, array $agent, int $id, string $type): array
 {
     $current = ft_agent($pdo,(int)$agent['id'],$agent['auth_token_hash']);
+    if (!ft_pilot_allows(tenant_require(),(int)$current['id'])) throw new FtRefused(404);
     $job = ft_job_row($pdo,(int)$current['id'],$id);
     if (!$job || $job['job_type']!==$type || $job['status']!=='running' || $job['delivered_via']!=='poll') throw new FtRefused(404);
     $row = ft_for_job($pdo,(int)$current['id'],$id);
@@ -646,6 +678,11 @@ function ft_content(PDO $pdo, array $agent, int $id): array
         }
         return ['handle'=>$file,'transfer'=>(int)$row['id'],'bytes'=>(int)$row['file_bytes'],'deadline'=>ft_deadline($row)];
     });
+}
+
+function ft_stream_progress_due(int $remaining, int $elapsedNs): bool
+{
+    return $remaining===0 || $elapsedNs>=10_000_000_000;
 }
 
 /** Called by the content handler only after a nonempty write and flush have returned. */
@@ -708,8 +745,19 @@ function ft_apply_result(PDO $pdo, array $agent, int $id, string $status, ?int $
     ft_active($pdo,static function () use ($pdo,$agent,$id,$status,$exit,$output) {
         ft_agent($pdo,(int)$agent['id'],$agent['auth_token_hash']);
         $job = ft_job_row($pdo,(int)$agent['id'],$id);
-        if (!$job || $job['status']!=='running' || $job['delivered_via']!=='poll') throw new FtRefused(404);
+        if (!$job || $job['delivered_via']!=='poll' || !in_array($job['status'],['running','done'],true)) throw new FtRefused(404);
         $row = ft_for_job($pdo,(int)$agent['id'],$id);
+        // A lost reply must not cause the agent to remove a successfully delivered file.
+        if ($job['status']==='done') {
+            if (!$row || $status!=='done' || ($exit!==null && $exit!==0)
+                || $job['job_type']!=='file_'.$row['direction']) throw new FtRefused(404);
+            $settled=$row['direction']==='push' ? $row['state']==='done'
+                : in_array($row['state'],['ready','downloaded'],true) && ft_deadline($row)>time();
+            $receipt=ft_parse_result($row['direction'],$output,$row['file_name']);
+            if (!$settled || !$receipt['ok']
+                || $receipt!==ft_parse_result($row['direction'],$job['output'],$row['file_name'])) throw new FtRefused(404);
+            return null;
+        }
         if (!$row) {
             ft_missing_job($pdo,$job,false);
             return new FtRefused(404);
@@ -846,13 +894,15 @@ function ft_read_upload(PDO $pdo, array $held, $input, ?int $declared): string
 
 function ft_release(PDO $pdo, array $names): void
 {
+    // mysqlnd can warn about the dropped session before throwing its disconnect exception.
+    set_error_handler(static fn(): bool=>true,E_WARNING);
     try {
         $q = $pdo->prepare('SELECT RELEASE_LOCK(?)');
         foreach (array_reverse($names) as $name) { $q->execute([$name]); $q->closeCursor(); }
     } catch (PDOException $e) {
         // A timed-out/disconnected MySQL session has already relinquished all its named locks.
         if (!ft_disconnected($e)) throw $e;
-    }
+    } finally { restore_error_handler(); }
 }
 
 /** Reject PHP-normalized duplicates, arrays, overflow and partial final metadata on the wire. */
