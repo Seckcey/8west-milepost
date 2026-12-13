@@ -166,6 +166,10 @@ if ($method === 'GET') {
             $pollHold = null;
             while ($next = $stmt->fetch()) {
                 if (native_update_claim_deferred($pdo, $claimAgent, $next)) continue;
+                if (in_array($next['job_type'], ['patch_install','winget_install'], true)) {
+                    require_once __DIR__ . '/../../lib/patch_stop.php';
+                    if (!patch_install_claim_allowed($pdo, (int)$claimAgent['id'], $next)) continue;
+                }
                 if (in_array($next['job_type'], ['powershell','cmd'], true)) {
                     require_once __DIR__ . '/../../lib/endpoint_shell_alert.php';
                     // Native work has its own authenticated claimant. Preserve its

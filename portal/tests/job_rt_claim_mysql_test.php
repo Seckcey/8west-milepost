@@ -39,6 +39,7 @@ foreach(['enroll','heartbeat','agent_update','native_update','jobs']as$f)copy(__
 copy(__DIR__.'/../public/agent_update_policy.php',$root.'/public/agent_update_policy.php');
 $ddl=[
 "CREATE TABLE patch_rollouts(id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,window_id INT UNSIGNED NULL,status VARCHAR(20),halted_at DATETIME) ENGINE=InnoDB",
+"CREATE TABLE tenant_settings(tenant_id INT UNSIGNED PRIMARY KEY)",
 "CREATE TABLE patch_rollout_targets(id INT UNSIGNED PRIMARY KEY,rollout_id INT UNSIGNED,agent_id INT UNSIGNED,reboot_job_id INT UNSIGNED NULL,state VARCHAR(20),last_error TEXT) ENGINE=InnoDB",
 "CREATE TABLE tenants(id INT UNSIGNED PRIMARY KEY,slug VARCHAR(40),status VARCHAR(20))",
 "CREATE TABLE users(id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,is_active TINYINT,role VARCHAR(20),username VARCHAR(40),full_name VARCHAR(40),suite_subject VARCHAR(64) NULL)",
@@ -50,6 +51,7 @@ $ddl=[
 "CREATE TABLE inventory(agent_id INT UNSIGNED PRIMARY KEY,updated_at DATETIME)",
 "CREATE TABLE agent_metric_samples(agent_id INT UNSIGNED NOT NULL,metric_key VARCHAR(64) NOT NULL,instance VARCHAR(64) NOT NULL,value DOUBLE NOT NULL,sampled_at DATETIME NOT NULL,PRIMARY KEY(agent_id,metric_key,instance,sampled_at))"
 ];foreach($ddl as$sql)$p->exec($sql.' ENGINE=InnoDB');
+$p->exec("ALTER TABLE patch_rollout_targets ADD kb_list VARCHAR(1000) NOT NULL DEFAULT ''");
 $checks=0;
 function au_check(bool $ok,string $name):void{global$checks;if(!$ok)throw new RuntimeException('FAIL '.$name);$checks++;echo "ok $name\n";}
 function au_refuses(callable $fn):bool{try{$fn();return false;}catch(Throwable$e){return true;}}

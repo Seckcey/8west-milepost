@@ -4,6 +4,7 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
 define('WESTY_QUEUE_TEST_BOOTSTRAP', true);
 require __DIR__.'/repair_execution_mysql_test.php';
+mp_test_execute_sql_file($p, mp_test_migration('2026-08-10_phase7_t6_tenant_settings.sql'));
 require_once $root.'/lib/patch_planner.php';
 require_once $root.'/lib/patch_restart_gate.php';
 require_once $root.'/lib/jobs.php';

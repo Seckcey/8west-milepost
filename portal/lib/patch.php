@@ -15,6 +15,7 @@ require_once __DIR__ . '/capabilities.php';
 require_once __DIR__ . '/patch_schedule.php';
 require_once __DIR__ . '/patch_health_gate.php';
 require_once __DIR__ . '/patch_hold.php';
+require_once __DIR__ . '/patch_stop.php';
 require_once __DIR__ . '/patch_outcome.php';
 require_once __DIR__ . '/patch_restart_gate.php';
 
@@ -347,10 +348,12 @@ function patch_ring_for(string $policyRing, bool $explicit, bool $isServer): str
     return $policyRing;
 }
 
-function patch_client_block(PDO $pdo, int $clientId, int $nowTs): ?array
+function patch_client_block(PDO $pdo, int $clientId, int $nowTs, ?array $stop = null): ?array
 {
+    $stop ??= patch_tenant_stop($pdo);
+    if ($stop['stopped_at'] !== null) return patch_hold_make('updates_stopped_all');
     require_once __DIR__.'/client_autonomy.php';
-    $policy = westy_client_policy_row($pdo, $clientId ?: null, false);
+    $policy = westy_client_policy_row($pdo, $clientId ?: null);
     $row = $policy['row'];
     $reason = $row === null ? null : client_updates_blocked($row, $nowTs);
     if ($reason === null) return null;

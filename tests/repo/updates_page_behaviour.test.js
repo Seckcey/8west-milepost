@@ -69,11 +69,16 @@ const GOOD = () => ({
 });
 
 /** Runs the page script. `replies` is a queue of replies for fetch; the last one repeats. */
-function open({ admin = true, replies = [GOOD()] } = {}) {
+function open({ admin = true, replies = [GOOD()], controls = null, actions = [] } = {}) {
   const els = new Map();
   for (const id of [...EVERYONE, ...(admin ? ADMIN_ONLY : [])]) els.set(id, new El(id.includes('scope') || id === 'ro-window' ? 'select' : 'div', id));
   if (admin) { els.get('ro-recurrence').value = 'once'; els.get('ro-scope-type').value = 'global'; els.get('ro-at').value = '03:00'; els.get('ro-advance').value = '1440'; els.get('ro-maxfail').value = '20'; els.get('ro-editor').hidden = true; els.get('ro-window').appendChild(new El('option')); }
   els.get('upd-load-error').hidden = true;
+  if (controls) {
+    for (const id of ['upd-controls','upd-stop-title','upd-stop-toggle','upd-block-form','upd-block-kb','upd-block-note',
+      'upd-block-submit','upd-block-list','upd-stop-result']) els.set(id, new El('div', id));
+    els.get('upd-controls').setAttribute('data-state', JSON.stringify(controls));
+  }
   const calls = [];
   const docHandlers = [];
   let timer = null;
@@ -94,6 +99,10 @@ function open({ admin = true, replies = [GOOD()] } = {}) {
     toasts: [],
     fetch: async (url, opts = {}) => {
       calls.push({ url, method: (opts.method || 'GET').toUpperCase(), body: opts.body || null });
+      if (url === 'patch_stop_action.php') {
+        const reply = actions.shift();
+        return { ok: reply.ok, json: async () => reply };
+      }
       if ((opts.method || 'GET').toUpperCase() === 'POST') return { ok: true, status: 200, json: async () => ({ ok: true, id: 9 }) };
       const reply = replies.length > 1 ? replies.shift() : replies[0];
       if (reply === 'network') throw new Error('offline');
@@ -407,4 +416,68 @@ test('a technician page wires no plan controls', async () => {
   assert.strictEqual(p.calls.length, 1, 'a row click does nothing for a technician');
   assert.strictEqual(p.posts().length, 0);
   assert.match(p.$('ro-list').textContent, /Synthetic plan/, 'the plan list still shows');
+});
+
+test('a technician can stop from Updates and see cancellations separately from work already handed out', async () => {
+  const controls = { stopped_at: null, blocks: {} };
+  const state = { stopped_at: '2026-12-01 12:30:00', blocks: { KB7000001: { kb: 'KB7000001', note: '<review>' } } };
+  const receipt = { ok: true, state, installs: 3, restarts: 2, installs_running: 1, restarts_handed_off: 1,
+    computer_ids: { installs: [7, 8, 9], restarts: [10, 11], installs_running: [12], restarts_handed_off: [13] } };
+  const p = open({ admin: false, controls, actions: [receipt] });
+  await p.settle();
+  assert.equal(p.posts().length, 0);
+  assert.equal(p.$('upd-stop-toggle').textContent, 'Stop all updates');
+  assert.match(PAGE, /manual Restart button still works/i);
+  await p.$('upd-stop-toggle').fire('click');
+  const [sent] = p.posts();
+  assert.equal(sent.url, 'patch_stop_action.php');
+  assert.equal(sent.body.get('csrf'), 'synthetic-csrf');
+  assert.equal(sent.body.get('action'), 'stop');
+  const result = p.$('upd-stop-result').textContent;
+  for (const text of ['3 installs cancelled', '2 restarts cancelled', '1 computer had already started installing',
+    'will not restart', '1 restart was already sent', '#12', '#13']) assert.ok(result.includes(text), text);
+  assert.equal(p.$('upd-stop-toggle').hidden, true);
+  assert.match(p.$('upd-block-list').textContent, /KB7000001.*<review>/);
+  assert.doesNotMatch(p.$('upd-block-list').textContent, /Unblock/);
+});
+
+test('a refused stop keeps the prior state and a block submits only the entered fields', async () => {
+  const controls = { stopped_at: null, blocks: {} };
+  const p = open({ controls, actions: [{ ok: false, error: 'Database update required' }, { ok: false, error: 'Invalid number' }] });
+  await p.$('upd-stop-toggle').fire('click');
+  assert.equal(p.$('upd-stop-result').textContent, 'Database update required');
+  assert.equal(p.$('upd-stop-toggle').textContent, 'Stop all updates');
+  p.$('upd-block-kb').value = 'bad';
+  p.$('upd-block-note').value = 'review';
+  await p.$('upd-block-form').fire('submit');
+  assert.deepEqual(Object.fromEntries(p.posts()[1].body), { action: 'block', kb: 'bad', note: 'review', csrf: 'synthetic-csrf' });
+  assert.equal(p.$('upd-stop-result').textContent, 'Invalid number');
+});
+
+test('the update number reaches validation without truncating an overlong paste into a different KB', () => {
+  const input = PAGE.match(/<input id="upd-block-kb"[^>]*>/);
+  assert.ok(input);
+  assert.doesNotMatch(input[0], /maxlength/i);
+});
+
+test('an administrator can unblock without resuming, then lift the stop without creating a plan', async () => {
+  const stopped_at = '2026-12-01 12:30:00';
+  const controls = { stopped_at, blocks: { KB7000001: { kb: 'KB7000001', note: 'review' } } };
+  const p = open({ controls, actions: [
+    { ok: true, state: { stopped_at, blocks: [] } },
+    { ok: true, state: { stopped_at: null, blocks: [] } },
+  ] });
+  await p.settle();
+  const unblock = p.$('upd-block-list').children[1].children.find(c => c.tag === 'button');
+  assert.equal(unblock.textContent, 'Unblock KB7000001');
+  await unblock.fire('click');
+  assert.match(p.$('upd-block-list').textContent, /No blocked updates/);
+  assert.equal(p.$('upd-stop-toggle').textContent, 'Resume updates');
+  await p.$('upd-stop-toggle').fire('click');
+  assert.equal(p.$('upd-stop-toggle').textContent, 'Stop all updates');
+  assert.match(p.$('upd-stop-result').textContent, /next check/);
+  assert.deepEqual(p.posts().map(post => Object.fromEntries(post.body)), [
+    { action: 'unblock', kb: 'KB7000001', csrf: 'synthetic-csrf' },
+    { action: 'resume', csrf: 'synthetic-csrf' },
+  ]);
 });

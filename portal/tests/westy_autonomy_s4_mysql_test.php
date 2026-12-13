@@ -6,6 +6,9 @@ define('WESTY_S3_TEST_BOOTSTRAP',true);
 require __DIR__.'/westy_s1_mysql_test.php';
 require_once $root.'/lib/client_autonomy.php';
 require_once $root.'/lib/ai_staff.php';
+mp_test_execute_sql_file($p,mp_test_migration('2026-07-02_phase3_patch_rollout.sql'));
+$p->exec('ALTER TABLE patch_rollouts ADD tenant_id INT UNSIGNED NOT NULL');
+mp_test_execute_sql_file($p,mp_test_migration('2026-07-02_phase3_winget_rollout.sql'));
 
 function s4m_post(PDO $pdo,callable $act,int $uid=1):mixed
 {

@@ -417,6 +417,8 @@ function client_updates_stop(PDO $pdo,int $client):array
     return client_autonomy_write($pdo,$client,false,static function(array $actor,array $old)use($pdo):array{
         $next=$old;$next['updates_stopped_at']=gmdate('Y-m-d H:i:s');$next['updates_stopped_by']=(int)$actor['id'];
         $next=client_autonomy_store($pdo,$old,$next,$actor,'Updates stopped by signed-in staff');
+        require_once __DIR__.'/patch_stop.php';
+        patch_stop_cancel_queued($pdo, (int)$old['client_id'], [], 'client updates were stopped.');
         mp_audit_write($pdo,tenant_require(),(int)$actor['id'],null,'client_updates_stop',client_autonomy_audit_detail($old,$next),'',true);
         return $next;
     });
@@ -440,6 +442,8 @@ function client_updates_pause(PDO $pdo,int $client,?string $until):array
             throw new DomainException('Only a current MSP administrator can shorten a pause.');
         $next=$old;$next['updates_paused_at']=gmdate('Y-m-d H:i:s');$next['updates_paused_until']=$until;$next['updates_paused_by']=(int)$actor['id'];
         $next=client_autonomy_store($pdo,$old,$next,$actor,'Updates paused by signed-in staff');
+        require_once __DIR__.'/patch_stop.php';
+        patch_stop_cancel_queued($pdo, (int)$old['client_id'], [], 'client updates were paused.');
         mp_audit_write($pdo,tenant_require(),(int)$actor['id'],null,'client_updates_pause',client_autonomy_audit_detail($old,$next),'',true);
         return $next;
     });

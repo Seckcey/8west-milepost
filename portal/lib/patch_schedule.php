@@ -201,7 +201,18 @@ function patch_schedule_expand(PDO $pdo, array $schedule, int $nowTs): ?int
     if ($claim->rowCount() !== 1) throw new RuntimeException('schedule claim failed');
 
     // A stop consumes the slot. A pause leaves a run for the tick to resume.
-    $reason = $schedule['scope_type'] === 'client' ? patch_client_block_reason($pdo, (int)$schedule['scope_id'], $nowTs) : null;
+    $scope = $schedule['scope_id'];
+    $client = match ($schedule['scope_type']) {
+        'global' => 0,
+        'client' => (int)$scope,
+        'site' => (int)tenant_query($pdo, 'SELECT c.id FROM sites s JOIN clients c ON c.id=s.client_id
+            WHERE c.tenant_id=? AND s.id=?', [$tenant,$scope])->fetchColumn(),
+        'group' => (int)tenant_query($pdo, 'SELECT c.id FROM device_groups g JOIN clients c ON c.id=g.client_id
+            WHERE c.tenant_id=? AND g.id=?', [$tenant,$scope])->fetchColumn(),
+        'device' => (int)tenant_query($pdo, 'SELECT c.id FROM agents a JOIN clients c ON c.id=a.client_id AND c.tenant_id=a.tenant_id
+            WHERE a.tenant_id=? AND a.id=?', [$tenant,$scope])->fetchColumn(),
+    };
+    $reason = patch_client_block_reason($pdo, $client, $nowTs);
     if ($reason === 'updates_paused') $reason = null;
     // Only workstation rings may enter a recurring run, including runs copied from older templates.
     $saved = json_decode((string)$schedule['ring_order'], true);

@@ -100,6 +100,10 @@ $pdo->exec("CREATE TABLE users(id INTEGER PRIMARY KEY,tenant_id INTEGER,role TEX
  INSERT INTO users VALUES(1,1,'admin',1,'<b>Sponsor</b>','admin','auto'),(2,1,'tech',1,'Tech','tech','auto'),(3,2,'admin',1,'Other','other','ask');
  CREATE TABLE clients(id INTEGER PRIMARY KEY,tenant_id INTEGER,name TEXT);INSERT INTO clients VALUES(1,1,'<script>Client</script>'),(2,2,'Other client');
  CREATE TABLE agents(id INTEGER PRIMARY KEY,tenant_id INTEGER,client_id INTEGER);INSERT INTO agents VALUES(1,1,1);
+ CREATE TABLE patch_rollouts(id INTEGER PRIMARY KEY,tenant_id INTEGER);
+ CREATE TABLE patch_rollout_targets(id INTEGER PRIMARY KEY,rollout_id INTEGER,agent_id INTEGER,state TEXT,
+     kb_list TEXT,install_job_id INTEGER,winget_job_id INTEGER,reboot_job_id INTEGER);
+ CREATE TABLE jobs(id INTEGER PRIMARY KEY,agent_id INTEGER,job_type TEXT,status TEXT,picked_at TEXT);
  CREATE TABLE westy_tenant_sponsors(tenant_id INTEGER PRIMARY KEY,user_id INTEGER,accepted_at TEXT,revoked_at TEXT);
  INSERT INTO westy_tenant_sponsors VALUES(1,1,'2026-01-01 00:00:00',NULL);
  CREATE TABLE westy_diag_sessions(id INTEGER PRIMARY KEY,tenant_id INTEGER,agent_id INTEGER,user_id INTEGER,workflow_key TEXT);

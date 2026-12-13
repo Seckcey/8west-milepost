@@ -8,6 +8,7 @@ require_once $root . '/lib/patch_restart_gate.php';
 require_once $root . '/lib/patch.php';
 require_once $root . '/lib/alerts.php';
 require_once $root . '/lib/jobs.php';
+mp_test_execute_sql_file($p, mp_test_migration('2026-08-10_phase7_t6_tenant_settings.sql'));
 
 // Fresh HTTP requests require tenant 1 to have the house slug in pool mode.
 $p->exec("UPDATE tenants SET slug='8west' WHERE id=1");
@@ -62,6 +63,7 @@ $claim = static function (string $route = 'poll', int $job = 0) use ($request): 
     check($status === 200 && ($reply['ok'] ?? null) === true && array_key_exists('job', $reply), 'claim returns a job decision');
     return $reply['job'];
 };
+if (defined('PATCH_STOP_TEST_FIXTURE')) return;
 $p->exec('CREATE TABLE agent_patch_status(agent_id INT UNSIGNED PRIMARY KEY,reboot_pending TINYINT NOT NULL,last_scan_at DATETIME NOT NULL)');
 $p->exec('INSERT INTO agent_patch_status VALUES(1,1,UTC_TIMESTAMP() - INTERVAL 10 MINUTE)');
 $p->exec('CREATE TABLE agent_metrics_latest (agent_id INT UNSIGNED PRIMARY KEY,uptime_secs BIGINT UNSIGNED,sampled_at DATETIME) ENGINE=InnoDB');

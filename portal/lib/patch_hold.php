@@ -7,7 +7,7 @@ const PATCH_HOLD_JSON = JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNES
 const PATCH_HOLD_TARGET_REASONS = [
     'client_stopped', 'updates_stopped', 'updates_paused', 'offline', 'install_open', 'earlier_command',
     'apps_window', 'scan_wait', 'restart_grace', 'restart_window', 'restart_boot_check', 'restart_person',
-    'restart_busy', 'restart_policy',
+    'restart_busy', 'restart_policy', 'updates_stopped_all', 'kb_blocked',
 ];
 
 function patch_hold_make(string $reason, ?int $untilTs = null): array
@@ -134,6 +134,8 @@ function patch_hold_text(array $hold, array $ctx): array
             : ["Waiting for the $stage stage to finish first.", 'Starts when that stage is done.'],
         'client_stopped' => ['Westy is stopped for this client.', "Resumes when an administrator presses Resume Westy for this client on the client's page."],
         'updates_stopped' => ['Updates are stopped for this client.', 'Resumes when an administrator presses Resume updates.'],
+        'updates_stopped_all' => ['Automatic updates are stopped for all computers.', 'An administrator can resume updates on the Updates page.'],
+        'kb_blocked' => ['An update for this computer is blocked.', 'An administrator can unblock it on the Updates page.'],
         'updates_paused' => ['Updates are paused for this client.', $until === null
             ? 'Resumes when an administrator presses Resume updates.' : "Expires at $until, or sooner if an administrator presses Resume updates."],
         'offline' => ['This computer is offline.', 'Resumes when it checks in.'],

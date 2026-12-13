@@ -110,14 +110,14 @@ hold_check(patch_hold_plan_reason($rollout, [], null, $deadline) === null, 'soak
 hold_check(patch_hold_plan_reason(['status'=>'completed'] + $rollout, ['held'=>true], null, $now) === null, 'finished plans have no active wait');
 foreach (['plan_paused','plan_stopped','stage_health','stage_soak','stage_waiting','client_stopped','updates_stopped',
           'updates_paused','offline','install_open','earlier_command','apps_window','scan_wait','restart_grace',
-          'restart_window','restart_boot_check','restart_person','restart_busy','restart_policy'] as $code) {
+          'restart_window','restart_boot_check','restart_person','restart_busy','restart_policy','updates_stopped_all','kb_blocked'] as $code) {
     foreach ([null, $deadline] as $until) {
         $text = patch_hold_text(patch_hold_make($code, $until), $rollout);
         hold_check(trim($text['reason']) !== '' && trim($text['release']) !== '', "explain $code with and without an end");
     }
 }
 $person = patch_hold_make('restart_person');
-foreach (['restart_busy','restart_policy'] as $code) {
+foreach (['restart_busy','restart_policy','updates_stopped_all','kb_blocked'] as $code) {
     $event = patch_hold_event_next(null, 7, patch_hold_make($code), $start, '');
     hold_check(patch_hold_event_decode(42, $detail($event)) === $event, "$code survives the audit round trip");
 }

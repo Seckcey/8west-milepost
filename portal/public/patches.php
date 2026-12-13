@@ -19,6 +19,16 @@ $isAdmin = ($user['role'] ?? '') === 'admin';
 // The same roles the top bar offers "Add computer" to (lib/render.php).
 $canAddComputer = in_array((string)($user['role'] ?? ''), ['admin', 'tech'], true);
 $patchOn = patch_enabled();
+$stopState = null;
+$stopError = null;
+if ($canAddComputer) {
+    try {
+        $stopState = patch_stop_settings(db());
+        if ($stopState === null) $stopError = PATCH_STOP_NOT_READY;
+    } catch (Throwable $e) {
+        $stopError = 'Could not check automatic updates or blocked updates. Reload this page to check their status.';
+    }
+}
 
 $report     = patch_compliance_report_or_null();
 $loadFailed = $report === null;   // the query could not run: unknown, not "no computers"
@@ -136,6 +146,33 @@ layout_header('Updates', $user);
 <?php },
 ]); ?>
 <?= mp_tabs('Updates', mp_tab_family('updates', $user), $tab) ?>
+
+<?php if ($stopError !== null): ?>
+  <div class="upd-callout is-caution" role="alert"><div><?= e($stopError) ?></div></div>
+<?php elseif ($stopState !== null): ?>
+  <section class="upd-callout" id="upd-controls" aria-labelledby="upd-stop-title"
+           data-state="<?= e(json_encode($stopState, JSON_THROW_ON_ERROR)) ?>">
+    <div>
+      <strong id="upd-stop-title">Automatic updates for all computers</strong>
+      <p id="upd-stop-help">Stop cancels queued installs and restarts from update plans for every client, including computers with no client.
+        It cannot recall work already sent. The manual Restart button still works.
+        Administrators can still install unblocked updates on one computer.</p>
+      <details class="mp-adv">
+        <summary>Block a Windows update</summary>
+        <form id="upd-block-form" class="rule-editor-row" method="post" action="patch_stop_action.php">
+          <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+          <input type="hidden" name="action" value="block">
+          <label>Update number<input id="upd-block-kb" name="kb" required placeholder="KB1234567 or 1234567"></label>
+          <label>Note (optional)<input id="upd-block-note" name="note" maxlength="255"></label>
+          <button class="btn-sm btn-ghost" id="upd-block-submit" type="submit">Block update</button>
+        </form>
+      </details>
+      <div id="upd-block-list"></div>
+      <div id="upd-stop-result" role="status" aria-live="polite"></div>
+    </div>
+    <button id="upd-stop-toggle" class="btn-sm btn-danger" type="button" aria-describedby="upd-stop-help" hidden>Stop all updates</button>
+  </section>
+<?php endif; ?>
 
 <?php if (!$patchOn): ?>
   <div class="upd-callout" data-upd-off>
@@ -455,6 +492,78 @@ layout_header('Updates', $user);
   const reveal = (node) => node.scrollIntoView({ behavior: calm() ? 'auto' : 'smooth', block: 'center' });
 
   async function post(p) { p.csrf = CSRF; const r = await fetch('patches_action.php', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(p) }); return r.json().catch(() => ({ ok: false })); }
+
+  function updateControls(panel) {
+    const toggle = $('upd-stop-toggle'), submit = $('upd-block-submit'), result = $('upd-stop-result');
+    const list = $('upd-block-list'), kb = $('upd-block-kb'), note = $('upd-block-note');
+    let stopped, saving = false;
+    function render(state) {
+      stopped = state.stopped_at !== null;
+      panel.classList.toggle('is-caution', stopped);
+      $('upd-stop-title').textContent = stopped
+        ? 'Automatic updates stopped for all computers since ' + state.stopped_at + ' UTC.' + (ADMIN ? '' : ' Only an administrator can resume them.')
+        : 'Automatic updates for all computers';
+      toggle.hidden = stopped && !ADMIN;
+      toggle.className = stopped ? 'btn-sm btn-primary' : 'btn-sm btn-danger';
+      toggle.textContent = stopped ? 'Resume updates' : 'Stop all updates';
+      list.textContent = '';
+      const blocks = Object.values(state.blocks);
+      list.appendChild(el('p', 'small', blocks.length ? 'Blocked updates (' + blocks.length + ')' : 'No blocked updates.'));
+      for (const entry of blocks) {
+        const row = list.appendChild(el('div', 'upd-head-actions'));
+        row.appendChild(el('span', '', entry.kb + (entry.note ? ' — ' + entry.note : '')));
+        if (ADMIN) row.appendChild(btn('Unblock ' + entry.kb, 'btn-sm btn-ghost', () => send({ action: 'unblock', kb: entry.kb })));
+      }
+    }
+    function reportJobs(reply) {
+      const ids = reply.computer_ids;
+      const line = (message, computers) => {
+        const row = result.appendChild(el('p', '', message));
+        for (const id of computers) {
+          const link = row.appendChild(el('a', '', ' Computer #' + id));
+          link.href = 'agent.php?id=' + id;
+        }
+      };
+      line(reply.installs + (reply.installs === 1 ? ' install' : ' installs') + ' cancelled.', ids.installs);
+      line(reply.restarts + (reply.restarts === 1 ? ' restart' : ' restarts') + ' cancelled.', ids.restarts);
+      const n = ids.installs_running.length;
+      if (n) line(n + (n === 1 ? ' computer had' : ' computers had') + ' already started installing. '
+        + 'The work can finish. Milepost will not restart ' + (n === 1 ? 'it' : 'them') + ' for this work while the stop or block is in place.', ids.installs_running);
+      if (reply.restarts_handed_off) line(reply.restarts_handed_off + (reply.restarts_handed_off === 1 ? ' restart was' : ' restarts were')
+        + ' already sent and cannot be recalled.', ids.restarts_handed_off);
+    }
+    async function send(fields) {
+      if (saving) return;
+      saving = toggle.disabled = submit.disabled = true;
+      result.textContent = 'Saving…';
+      try {
+        const response = await fetch('patch_stop_action.php', { method: 'POST', body: new URLSearchParams({ ...fields, csrf: CSRF }) });
+        const reply = await response.json();
+        if (!response.ok || !reply.ok) {
+          result.textContent = reply.error || 'Change not confirmed. Reload to check the current settings.';
+          return;
+        }
+        render(reply.state);
+        result.textContent = {
+          stop: 'Automatic updates stopped.', resume: 'Stop lifted. Eligible plans can continue on the next check.',
+          block: 'Update blocked.', unblock: 'Update unblocked. Eligible plans can continue on the next check.'
+        }[fields.action];
+        if (reply.computer_ids) reportJobs(reply);
+        if (fields.action === 'block') kb.value = note.value = '';
+      } catch {
+        result.textContent = 'Change not confirmed. Reload to check the current settings.';
+      } finally {
+        saving = toggle.disabled = submit.disabled = false;
+      }
+    }
+    toggle.addEventListener('click', () => send({ action: stopped ? 'resume' : 'stop' }));
+    $('upd-block-form').addEventListener('submit', event => {
+      event.preventDefault();
+      return send({ action: 'block', kb: kb.value, note: note.value });
+    });
+    render(JSON.parse(panel.getAttribute('data-state')));
+  }
+  if ($('upd-controls')) updateControls($('upd-controls'));
 
   // Loading rows are only ever a waiting state: a failed request replaces them with a message and a retry.
   function skeleton(id) {

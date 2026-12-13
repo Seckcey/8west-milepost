@@ -301,6 +301,10 @@ const MP_AUDIT_ACTION_LABELS = [
     // updates
     'patch_scan'            => 'Checked for Windows updates',
     'patch_install'         => 'Installed Windows updates',
+    'patch_stop_all'        => 'Stopped automatic updates for all computers',
+    'patch_resume_all'      => 'Resumed automatic updates for all computers',
+    'patch_kb_block'        => 'Blocked a Windows update',
+    'patch_kb_unblock'      => 'Unblocked a Windows update',
     'patch_rollback'        => 'Rolled back a Windows update',
     'winget_scan'           => 'Checked for app updates',
     'winget_install'        => 'Updated apps',

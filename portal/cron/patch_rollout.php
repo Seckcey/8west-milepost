@@ -110,6 +110,8 @@ $tenantRun = mp_run_active_tenants($pdo, function () use ($pdo, $now, $nowTs, $l
                         $lock->execute([(int)$candidate['id'], $tenantId]);
                         $rollout = $lock->fetch();
                         if (!is_array($rollout)) return;
+                        // Fail the whole run before enrollment if the block list cannot be read.
+                        $rollout['blocked_kbs'] = patch_tenant_stop($transactionPdo)['blocked_kbs'];
                         patch_rollout_tick(
                             $transactionPdo,
                             $rollout,
@@ -295,8 +297,13 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
         }
         // Standard schedules install only the approved security and critical Windows updates.
         $appsKnown = true;
-        $kbs  = array_slice(patch_auto_approve_kbs($aid, $ro['is_default'], $windowsKnown), 0, 100);
+        $approved = patch_auto_approve_kbs($aid, $ro['is_default'], $windowsKnown);
+        $kbs = array_slice(array_diff($approved, $ro['blocked_kbs']), 0, 100);
         $apps = $ro['is_default'] ? [] : array_slice(winget_auto_upgrade_ids($aid, $appsKnown), 0, 100);
+        if ($approved && !$kbs && !$apps) {
+            $hold = patch_hold_make('kb_blocked');
+            return;
+        }
         // A held computer can finish without a job when every applicable scan confirms no work.
         if ($kbs || $apps || !$windowsKnown || !$appsKnown) {
             $expired = repair_execution_expired_hold($pdo, $aid, null, null, false);
@@ -348,15 +355,21 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
         $err = null;
         $retry = null;
         $waiting = false;
+        $cancelledWindows = false;
         $tracks = ['install_job_id'=>['patch_install','WU install'], 'winget_job_id'=>['winget_install','winget upgrade']];
         foreach ($tracks as $col => [$type,$label]) {
             $jid = (int)$t[$col];
             if ($jid === 0) continue;
-            $job = tenant_query($pdo, 'SELECT j.status, j.output FROM jobs j JOIN agents a ON a.id=j.agent_id
+            $job = tenant_query($pdo, 'SELECT j.status, j.output, j.picked_at FROM jobs j JOIN agents a ON a.id=j.agent_id
                 JOIN patch_rollouts r ON r.tenant_id=a.tenant_id
                 WHERE r.tenant_id=? AND r.id=? AND a.id=? AND j.id=? AND j.job_type=?',
                 [tenant_require(), $ro['id'], $aid, $jid, $type])->fetch(PDO::FETCH_ASSOC);
             if (!$job) { $err = "$label job missing"; break; }
+            if ($type === 'patch_install' && $t['winget_job_id'] && $job['status'] === 'expired'
+                && $job['picked_at'] === null && str_starts_with((string)$job['output'], PATCH_STOP_CANCELLED)) {
+                $cancelledWindows = true;
+                continue;
+            }
             $verdict = patch_install_job_verdict($type, $job['status'], (string)$job['output'], (int)$t['attempts']);
             if ($verdict === 'wait') { $waiting = true; continue; }
             if ($verdict === 'done' || $verdict === 'scan_decides') continue;
@@ -370,6 +383,14 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
             return;
         }
         if ($waiting) return;
+        if ($cancelledWindows) {
+            // An app finishing cannot erase a block on its Windows sibling or trigger a restart through it.
+            if (array_intersect(patch_kb_sanitize($t['kb_list']), $ro['blocked_kbs'])) {
+                $hold = patch_hold_make('kb_blocked');
+                return;
+            }
+            $retry ??= 'Windows install cancelled before pickup';
+        }
         if ($retry !== null) {
             rollout_install_retry($pdo, $t, $retry);
             return;
@@ -501,6 +522,10 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
         if ($needBoot && (int)$t['reboot_job_id'] === 0) {
             // A hold prevents a new restart while results of a restart already sent still get collected.
             if (($hold = $clientBlocked((int)$t['client_id'])) !== null) return;
+            if (array_intersect($kbList, $ro['blocked_kbs'])) {
+                $hold = patch_hold_make('kb_blocked');
+                return;
+            }
             if (!rollout_online($pdo, $aid, $nowTs)) {
                 $hold = patch_hold_make('offline');
                 return;
@@ -520,8 +545,8 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
                 return;
             }
             $blocked = patch_restart_mint($pdo, (int)$ro['id'], $tid, $aid, $policy, $installDone, $graceMin, $prompt, $nowTs);
-            if ($blocked === 'restart_busy') {
-                $hold = patch_hold_make('restart_busy');
+            if ($blocked !== null) {
+                $hold = patch_hold_make($blocked);
                 return;
             }
             // The mint also returns normally when it links a job or fails the target.
