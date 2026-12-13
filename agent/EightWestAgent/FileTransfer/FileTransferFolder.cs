@@ -14,6 +14,8 @@ namespace EightWest.Agent
         public string Name { get; set; }
         public uint Volume { get; set; }
         public long FileId { get; set; }
+        public long Length { get; set; }
+        public long LastWrite { get; set; }
     }
 
     internal static class FileTransferFolder
@@ -43,12 +45,60 @@ namespace EightWest.Agent
             catch (Exception e) { throw WriteError(e); }
         }
 
-        internal static ManagedDirectoryChain PrepareSendDirectory()
+        internal static ManagedDirectoryChain PrepareSendDirectory(AgentState state = null, Action beforeSave = null)
         {
             var parent = Path.Combine(Root, "Milepost");
             var send = Prepare(parent, Path.Combine(parent, "Transfers"));
-            try { send.RequireManagedFiles(); return send; }
+            try
+            {
+                var id = send.Identity;
+                if (state != null && id.Volume != 0 && id.FileId != 0)
+                {
+                    if (send.Created) beforeSave?.Invoke();
+                    lock (AgentState.FileGate)
+                    {
+                        if (send.Created)
+                        {
+                            state.TransferDirectoryVolume = id.Volume;
+                            state.TransferDirectoryFileId = id.FileId;
+                            try { state.Save(); }
+                            catch { state.TransferDirectoryVolume = 0; state.TransferDirectoryFileId = 0; throw; }
+                        }
+                        if (state.TransferDirectoryVolume == id.Volume && state.TransferDirectoryFileId == id.FileId) return send;
+                    }
+                }
+                send.RequireManagedFiles();
+                return send;
+            }
             catch (Exception e) { send.Dispose(); throw WriteError(e); }
+        }
+
+        // FILE_OPEN_IF reports creation on the very handle we inspect and hold.
+        internal static SafeFileHandle OpenDirectory(string path, byte[] policy, out bool created)
+        {
+            string full = @"\??\" + path;
+            var name = new UnicodeString { Length = checked((ushort)(full.Length * 2)), Maximum = checked((ushort)(full.Length * 2 + 2)) };
+            var attributes = new ObjectAttributes { Length = Marshal.SizeOf(typeof(ObjectAttributes)), Attributes = 0x40 };
+            try
+            {
+                name.Buffer = Marshal.StringToHGlobalUni(full);
+                attributes.Name = Marshal.AllocHGlobal(Marshal.SizeOf(name));
+                Marshal.StructureToPtr(name, attributes.Name, false);
+                attributes.Security = Marshal.AllocHGlobal(policy.Length);
+                Marshal.Copy(policy, 0, attributes.Security, policy.Length);
+                int status = NtCreateFile(out var handle, 0x120081, ref attributes, out var result, IntPtr.Zero,
+                    0, FileShare.ReadWrite, 3, OpenReparsePoint | 0x21, IntPtr.Zero, 0);
+                created = result.Information == (IntPtr)2;
+                if (status == 0 && !handle.IsInvalid && (created || result.Information == (IntPtr)1)) return handle;
+                handle.Dispose();
+                throw new FileTransferRefused("write_failed", status);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(attributes.Security);
+                Marshal.FreeHGlobal(attributes.Name);
+                Marshal.FreeHGlobal(name.Buffer);
+            }
         }
 
         internal static ManagedDirectoryChain PrepareStaging()
@@ -125,15 +175,16 @@ namespace EightWest.Agent
                 throw new Win32Exception(Marshal.GetLastWin32Error());
         }
 
-        internal static bool DeletePublished(PublishedFile receipt, Func<bool> pending = null) =>
-            MatchPublished(receipt, pending ?? (() => true));
+        internal static bool DeletePublished(PublishedFile receipt, Func<bool> pending = null, Action modified = null,
+            AgentState state = null) => MatchPublished(receipt, pending ?? (() => true), modified, state);
 
-        internal static bool MatchPublished(PublishedFile receipt, Func<bool> delete = null)
+        internal static bool MatchPublished(PublishedFile receipt, Func<bool> delete = null, Action modified = null,
+            AgentState state = null)
         {
             if (receipt == null || receipt.FileId == 0 || receipt.Name == null
                 || FileTransferRules.CleanName(receipt.Name, true) != receipt.Name)
                 return false;
-            using (var send = PrepareSendDirectory())
+            using (var send = PrepareSendDirectory(state))
             {
                 var path = Path.Combine(send.Path, receipt.Name);
                 SafeFileHandle opened;
@@ -149,6 +200,11 @@ namespace EightWest.Agent
                     if (info.FileId != receipt.FileId || info.Volume != receipt.Volume) return false;
                     if (delete != null)
                     {
+                        if (receipt.LastWrite <= 0 || info.LastWrite != receipt.LastWrite || info.Length != receipt.Length)
+                        {
+                            modified?.Invoke();
+                            return false;
+                        }
                         if (!delete()) return false;
                         Discard(file);
                     }
@@ -162,7 +218,7 @@ namespace EightWest.Agent
 
         internal static PublishedFile Publish(FileStream part, ManagedDirectoryChain send, string name,
             Action<PublishedFile> beforeRename = null, Func<SafeFileHandle, byte[], int> tryPosix = null,
-            Action check = null)
+            Action check = null, Action renamed = null)
         {
             if (name == null || FileTransferRules.CleanName(name, true) != name) throw new FileTransferRefused("write_failed");
             var path = Path.Combine(send.Path, name);
@@ -172,9 +228,13 @@ namespace EightWest.Agent
                 var staged = Probe.Inspect(part.SafeFileHandle);
                 if (!staged.Disk || staged.Links != 1 || staged.FinalPath == null || staged.FileId == 0)
                     throw new FileTransferRefused("write_failed");
-                var identity = new PublishedFile { Name = name, Volume = staged.Volume, FileId = staged.FileId };
+                var identity = new PublishedFile {
+                    Name = name, Volume = staged.Volume, FileId = staged.FileId, Length = staged.Length, LastWrite = staged.LastWrite
+                };
                 beforeRename?.Invoke(identity);
+                check?.Invoke();
                 send.Verify();
+                check?.Invoke();
                 try
                 {
                     old = OpenFile(path, Delete | ReadAttributes, FileShare.Read | FileShare.Delete,
@@ -198,6 +258,7 @@ namespace EightWest.Agent
                         if (error != 1 && error != 50 && error != 87) throw new Win32Exception(error);
                         old.Dispose();
                         old = null;
+                        check?.Invoke();
                         send.Verify();
                         rename[0] = 1;
                     }
@@ -208,11 +269,10 @@ namespace EightWest.Agent
                     if (!SetFileInformationByHandle(part.SafeFileHandle, 3, rename, rename.Length))
                         throw new Win32Exception(Marshal.GetLastWin32Error());
                 }
-                check?.Invoke();
+                renamed?.Invoke();
                 var info = RequireRegular(part.SafeFileHandle, path);
                 if (info.Volume != identity.Volume || info.FileId != identity.FileId)
                     throw new FileTransferRefused("write_failed");
-                check?.Invoke();
                 return identity;
             }
             catch (FileTransferRefused) { throw; }

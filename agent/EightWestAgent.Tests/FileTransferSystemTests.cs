@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.IO.Pipes;
@@ -72,6 +73,8 @@ namespace EightWest.Agent.Tests
                     BlockedOpen(Path.Combine(root, "blocked.bin"));
                     step = "blocked read";
                     BlockedRead();
+                    step = "first send";
+                    FirstSend();
                 }
                 Console.WriteLine("ALL SYSTEM FILE TRANSFER CHECKS PASSED");
                 return 0;
@@ -81,6 +84,64 @@ namespace EightWest.Agent.Tests
                 int code = e is Win32Exception native ? native.NativeErrorCode : e.HResult;
                 Console.WriteLine($"SYSTEM file transfer check failed step={step} code={code}");
                 return 1;
+            }
+        }
+
+        private static void RequireAbsent(string path)
+        {
+            try { File.GetAttributes(path); }
+            catch (FileNotFoundException) { return; }
+            throw new InvalidOperationException();
+        }
+
+        private static void FirstSend()
+        {
+            RequireAbsent(@"C:\ProgramData\Milepost");
+            RequireAbsent(@"C:\ProgramData\8WestIT");
+            var created = new Stack<FileFacts>();
+            var api = new FileTransferTests.Delivery();
+            var request = new PushRequest { Name = "first.bin", Bytes = api.Bytes.Length };
+            PublishedFile current = null;
+            ManagedDirectoryChain.OpenedForTests = (info, isNew) => {
+                if (isNew && info.FileId != 0) { created.Push(info); return; }
+                foreach (var item in created)
+                    if (item.FileId == info.FileId && item.Volume == info.Volume && item.FinalPath == info.FinalPath) return;
+                throw new InvalidOperationException();
+            };
+            try
+            {
+                for (int id = 1; id <= 2; id++)
+                {
+                    api.Bytes[0]++;
+                    request.Sha256 = FileTransferTests.Hash(api.Bytes);
+                    var result = FileTransferJob.RunPush(request, id, api, default, new TransferClock());
+                    if (!result.Success || result.Published == null) throw new InvalidOperationException();
+                    var prior = current;
+                    current = result.Published;
+                    if (!FileTransferFolder.MatchPublished(current) || prior != null && FileTransferFolder.MatchPublished(prior))
+                        throw new InvalidOperationException();
+                }
+                if (created.Count != 5 || !FileTransferFolder.DeletePublished(current)) throw new InvalidOperationException();
+                current = null;
+                RequireAbsent(Path.Combine(FileTransferRules.SendDir, request.Name));
+            }
+            finally
+            {
+                try { if (current != null) FileTransferFolder.DeletePublished(current); }
+                finally
+                {
+                    ManagedDirectoryChain.OpenedForTests = null;
+                    foreach (var item in created)
+                    {
+                        using (var handle = EightWest.Endpoint.ModuleImage.OpenEntry(item.FinalPath, true, 0x10080, 3))
+                        {
+                            var info = new WindowsFileProbe().Inspect(handle);
+                            if (!info.Disk || (info.Attributes & 0x410) != 0x10 || info.FinalPath != item.FinalPath
+                                || info.Volume != item.Volume || info.FileId != item.FileId) throw new InvalidOperationException();
+                            FileTransferFolder.Discard(handle); // Empty directories only.
+                        }
+                    }
+                }
             }
         }
 

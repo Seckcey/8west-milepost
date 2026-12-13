@@ -400,7 +400,10 @@ namespace EightWest.Agent
 
         internal sealed class ManagedDirectoryChain : IDisposable
         {
+            [field: ThreadStatic] internal static Action<FileFacts, bool> OpenedForTests { get; set; }
             internal string Path { get; private set; }
+            internal bool Created { get; private set; }
+            internal FileFacts Identity { get; private set; }
             private readonly List<SafeFileHandle> _held = new List<SafeFileHandle>();
             private readonly string _owner;
             private bool _checkFiles;
@@ -409,14 +412,20 @@ namespace EightWest.Agent
 
             internal void Secure(string path)
             {
-                var policy = BuildMachineOnlyAcl(_owner);
-                Directory.CreateDirectory(path, policy);
-                // LIST_DIRECTORY participates in sharing. Hold each parent without delete sharing.
-                var handle = EightWest.Endpoint.ModuleImage.OpenEntry(path, true, 0x00020081, 3);
-                _held.Add(handle);
-                Path = path;
-                if (!Exact(Read(handle), false))
-                    throw new InvalidOperationException("managed_directory_untrusted");
+                try
+                {
+                    var policy = BuildMachineOnlyAcl(_owner);
+                    var handle = FileTransferFolder.OpenDirectory(path, policy.GetSecurityDescriptorBinaryForm(), out bool created);
+                    _held.Add(handle);
+                    Path = path;
+                    Created = created;
+                    Identity = new WindowsFileProbe().Inspect(handle);
+                    if (!Identity.Disk || !string.Equals(Identity.FinalPath, path, StringComparison.OrdinalIgnoreCase)
+                        || !Exact(Read(handle), false))
+                        throw new InvalidOperationException("managed_directory_untrusted");
+                    OpenedForTests?.Invoke(Identity, created);
+                }
+                catch { Log.Warn("File transfer folder is not managed."); throw; }
             }
 
             internal void RequireManagedFiles()
@@ -427,9 +436,22 @@ namespace EightWest.Agent
 
             internal void Verify()
             {
-                foreach (var handle in _held)
-                    if (!Exact(Read(handle), _checkFiles && handle == _held[_held.Count - 1]))
-                        throw new InvalidOperationException("managed_directory_changed");
+                DirectorySecurity policy = null;
+                try
+                {
+                    foreach (var handle in _held)
+                    {
+                        policy = Read(handle);
+                        if (!Exact(policy, false)) throw new InvalidOperationException("managed_directory_changed");
+                    }
+                }
+                catch { Log.Warn("File transfer folder policy changed."); throw; }
+                if (!_checkFiles) return;
+                try
+                {
+                    if (!Exact(policy, true)) throw new InvalidOperationException("managed_directory_entry");
+                }
+                catch { Log.Warn("File transfer folder has an unsafe entry."); throw; }
             }
 
             private static DirectorySecurity Read(SafeFileHandle handle)

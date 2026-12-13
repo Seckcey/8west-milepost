@@ -26,8 +26,8 @@ namespace EightWest.Agent
             bool changed = markers.RemoveAll(m => m == null) != 0;
             foreach (var marker in markers.ToArray())
             {
-                if (marker.CreatedUtcTicks == 0) { marker.CreatedUtcTicks = now; changed = true; }
-                if (marker.CreatedUtcTicks <= now && marker.CreatedUtcTicks > now - MarkerLifetime) continue;
+                if (marker.CreatedUtcTicks == 0 || marker.CreatedUtcTicks > now) { marker.CreatedUtcTicks = now; changed = true; }
+                if (marker.CreatedUtcTicks > now - MarkerLifetime) continue;
                 Drop(marker);
             }
             if (markers.Count > 8)
@@ -127,7 +127,7 @@ namespace EightWest.Agent
                     if (marker.Type == "file_push")
                         return TryParsePush(payload, out var push, out var reason)
                             ? FileTransferJob.RunPush(push, marker.JobId, api(), stop, clock,
-                                (identity, output) => PreparePublication(marker, identity, output))
+                                (identity, output) => PreparePublication(marker, identity, output), state: _state)
                             : TransferResult.Failed(reason);
                     return TryParsePull(payload, out var pull)
                         ? FileTransferJob.RunPull(pull, marker.JobId, api(), stop, clock) : TransferResult.Failed("protected_path");
@@ -173,7 +173,7 @@ namespace EightWest.Agent
             {
                 // A crash can fall on either side of the rename. An inaccessible file proves neither.
                 bool published;
-                try { published = FileTransferFolder.MatchPublished(marker.Published); }
+                try { published = FileTransferFolder.MatchPublished(marker.Published, state: state); }
                 catch { return 0; }
                 lock (Gate)
                 {
@@ -201,10 +201,14 @@ namespace EightWest.Agent
                     marker.DeleteStatus = status;
                     Save(state);
                 }
-                bool deleted = false;
-                try { deleted = FileTransferFolder.DeletePublished(marker.Published, Pending); }
+                bool deleted = false, modified = false;
+                try { deleted = FileTransferFolder.DeletePublished(marker.Published, Pending, () => modified = true, state); }
                 catch { return 0; }
-                finally { Log.Info($"File transfer job={marker.JobId} http={status} deleted={deleted}"); }
+                finally
+                {
+                    Log.Info(modified ? $"File transfer job={marker.JobId} kept modified file"
+                        : $"File transfer job={marker.JobId} http={status} deleted={deleted}");
+                }
             }
             if (status >= 200 && status < 300 || TerminalRefusal(status))
             {

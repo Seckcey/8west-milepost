@@ -215,6 +215,8 @@ namespace EightWest.Agent
 
         // Only one transfer runs. A prior result may still need its own REST acknowledgement.
         public List<ActiveFileTransfer> FileTransfers { get; set; } = new List<ActiveFileTransfer>();
+        public uint TransferDirectoryVolume { get; set; }
+        public long TransferDirectoryFileId { get; set; }
 
         private const int SeenJobIdCap = 256;
 
@@ -248,6 +250,9 @@ namespace EightWest.Agent
 
                 if (TryLoadFile(BackupFilePath, out loaded))
                 {
+                    // A stale folder claim must not bypass adoption after state loss.
+                    loaded.TransferDirectoryVolume = 0;
+                    loaded.TransferDirectoryFileId = 0;
                     RuntimeDiagnostics.Phase("state_recovered_from_backup");
                     return loaded;
                 }
@@ -580,7 +585,8 @@ namespace EightWest.Agent
                 var protectTerminalState = StateFileNeedsProtection(TerminalKey, AuthToken,
                     StorageDirectoryOverrideForTests != null);
                 // A computer that lost its sign-in can still hold the previous enrollment credential.
-                protectTerminalState |= StorageDirectoryOverrideForTests == null && !string.IsNullOrEmpty(PreviousEnrollKey);
+                protectTerminalState |= StorageDirectoryOverrideForTests == null
+                    && (!string.IsNullOrEmpty(PreviousEnrollKey) || TransferDirectoryFileId != 0);
                 if (protectTerminalState)
                 {
                     if (File.Exists(FilePath)) File.SetAccessControl(FilePath, TerminalStateFileSecurity());
