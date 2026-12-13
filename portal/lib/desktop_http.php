@@ -5,10 +5,15 @@ require_once __DIR__.'/desktop_cleanup_readiness.php';
 function desktop_http_cleanup_gate(string $operation):void
 {
     if(!in_array($operation,['preview','stop','sign_out','state','result','shell_result','shell_cancel','shell_finish','shell_refuse','shell_stop','shell_pause','shell_lease','shell_preferences',
-        'terminal_progress','terminal_stop','terminal_result','terminal_cancel','terminal_preferences','terminal_tasks','terminal_task_result','terminal_task_cancel','terminal_recovery','terminal_reconcile','control_result','control_cancel'],true)&&!desktop_cleanup_available()){
+        'terminal_progress','terminal_stop','terminal_result','terminal_cancel','terminal_preferences','terminal_tasks','terminal_task_result','terminal_task_cancel','terminal_recovery','terminal_reconcile','control_result','control_cancel','cua_result'],true)&&!desktop_cleanup_available()){
         error_log('[milepost] desktop cleanup gate refused operation='.(preg_match('/\A[a-z_]{1,40}\z/',$operation)===1?$operation:'other'));
         throw new DesktopRefused('cleanup_unavailable',503);
     }
+}
+// Stop/read-only receipts must survive a missing or failed volatile mount.
+function desktop_http_service_prune(string $action):void
+{
+    if(!in_array($action,['preview','stop','sign_out','state','result','shell_result','shell_cancel','shell_preferences','terminal_result','terminal_cancel','terminal_preferences','control_result','control_cancel','cua_result'],true))desktop_transient_prune();
 }
 function desktop_http_headers(): void
 {

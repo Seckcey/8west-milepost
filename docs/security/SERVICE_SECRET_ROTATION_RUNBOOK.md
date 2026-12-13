@@ -7,6 +7,8 @@ separate from Mission Control's `45.33.125.99`). This document remains the stand
 future rotation. It de-risks prerequisite **P3**
 of `../V1_0_RELEASE_BOUNDARY_PROPOSAL.md`.
 
+Westy's saved sign-ins do not depend on any secret. `desktop_companion.service_secret` is a different secret, shared with Safeharbor. Changing it (both servers together) ends no saved sign-in: Westy windows opened in the previous 30 minutes need one Reconnect, and nothing is logged as theft.
+
 Context: the 2026-07 public-backup exposure
 (`INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md`)
 compromised `service_secret` — the symmetric HMAC secret guarding the portal's `/api/svc/*`
