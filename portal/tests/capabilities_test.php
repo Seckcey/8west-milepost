@@ -19,8 +19,8 @@ function check(bool $cond, string $name): void {
 $reg = mp_capabilities_registry();
 check(is_array($reg) && count($reg) >= 10, 'A1 registry has the v1 capability set');
 check(count($reg) === 52, 'the merged registry has exactly 52 capabilities');
-check(($reg['file_transfer'] ?? null) === ['label'=>'Administrator file transfer','platforms'=>['windows'],'min_version'=>null],
-      'the planned Windows file transfer row has no released minimum');
+check(($reg['file_transfer'] ?? null) === ['label'=>'Administrator file transfer','platforms'=>['windows'],'min_version'=>'1.32.0'],
+      'Windows file transfer has a 1.32.0 minimum');
 check(isset($reg['sensor_script_signals']), 'A2 the planned 6.1 sensor row exists (zero-support honesty)');
 check(isset($reg['snmp_collector']) && $reg['snmp_collector']['min_version'] === '1.17.0'
       && $reg['snmp_collector']['platforms'] === ['windows'],
@@ -37,7 +37,7 @@ check(($reg['macos_rustdesk_remote_in']['min_version'] ?? null) === '0.3.0'
       'A3b Mac remote-in has its independent 0.3.0 capability contract');
 check($reg['lan_scan']['min_version'] === '1.7.0', 'A4 lan_scan min matches the heartbeat 1.7.0+ comment');
 $mins = array_filter(array_column($reg, 'min_version'));
-check(count($mins) === 39, 'A5 documented minimum versions include the five Linux terminal capabilities and the Windows inbound watch');
+check(count($mins) === 40, 'A5 the 40 recorded minimums include the five Linux terminal capabilities, Windows inbound watch and file transfer');
 foreach (['linux_realtime_ws', 'linux_terminal', 'linux_terminal_key', 'linux_terminal_off', 'linux_terminal_blocked'] as $cap) {
     check($reg[$cap]['platforms'] === ['linux'] && $reg[$cap]['min_version'] === '0.3.0', "$cap has its own Linux version line");
     $row = ['os_name'=>'Linux', 'agent_version'=>'0.3.0', 'capabilities_json'=>json_encode([$cap])];
@@ -282,6 +282,11 @@ foreach ([...$expectedJobs, 'lan_install', 'file_push', 'file_pull'] as $jobType
     $allAllowed = $allAllowed && mp_agent_job_decision($windowsAll, $jobType)['ok'];
 }
 check($allAllowed, 'F3 Windows with every required advertised capability may receive every current job type');
+foreach (['file_push', 'file_pull'] as $type) {
+    check(!mp_agent_job_decision(['agent_version'=>'1.31.0'] + $windowsAll, $type)['ok']
+          && !mp_agent_job_decision(['capabilities_json'=>'[]'] + $windowsAll, $type)['ok'],
+          "$type requires Windows 1.32.0 and the file transfer advertisement");
+}
 
 $windowsShellOnly = [
     'os_name' => 'Microsoft Windows 11 Pro',

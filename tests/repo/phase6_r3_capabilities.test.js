@@ -49,7 +49,7 @@ test('the hermetic capability suite passes', (t) => {
   assert.match(stdout, /PHASE 6 R3 CAPABILITY TESTS PASSED/, stdout);
 });
 
-test('the registry is the closed universe: 52 rows, one planned zero-support row, exactly 39 recorded minimums', () => {
+test('the registry is the closed universe: 52 rows, one planned zero-support row, exactly 40 recorded minimums', () => {
   const rows = LIB.match(/=> \['label' =>/g) || [];
   // 6.1b b1: count moved 14 -> 15 (sensor_rw_canary); b2 moved its min null -> 1.12.0.
   // 6.2b: count moved 15 -> 16 (sensor_usb_storage); min moved 5 -> 6 (1.15.0 recorded).
@@ -73,13 +73,15 @@ test('the registry is the closed universe: 52 rows, one planned zero-support row
   // S2 adds modules_v1 (43 -> 44), min 32 -> 33: 1.28.0 supports the module store.
   // LAN install v2 adds its own Windows advertisement (44 -> 45). No release floor is allocated yet.
   // The Windows inbound watch adds a release-owned version floor.
-  // Linux terminal transport, terminal and key delivery each record their 0.3.0 minimum.
-  // File transfer has a planned Windows row. The inbound watch has a release-owned version floor.
+  // All five Linux terminal capabilities record a 0.3.0 minimum.
+  // The first Windows file transfer handlers ship in 1.32.0.
   assert.equal(rows.length, 52, `registry must hold exactly 52 capability rows (found ${rows.length})`);
-  assert.match(LIB, /'file_transfer' => \['label' => 'Administrator file transfer', 'platforms' => \['windows'\], 'min_version' => null\]/);
+  assert.match(LIB, /'file_transfer' => \['label' => 'Administrator file transfer', 'platforms' => \['windows'\], 'min_version' => '1\.32\.0'\]/);
   assert.match(LIB, /'linux_realtime_ws' => \['label' => 'Linux real-time channel', 'platforms' => \['linux'\], 'min_version' => '0\.3\.0'\]/);
   assert.match(LIB, /'linux_terminal' => \['label' => 'Linux administrator terminal', 'platforms' => \['linux'\], 'min_version' => '0\.3\.0'\]/);
   assert.match(LIB, /'linux_terminal_key' => \['label' => 'Linux terminal key handshake', 'platforms' => \['linux'\], 'min_version' => '0\.3\.0'\]/);
+  assert.match(LIB, /'linux_terminal_off' => \['label' => 'Linux terminal turned off', 'platforms' => \['linux'\], 'min_version' => '0\.3\.0'\]/);
+  assert.match(LIB, /'linux_terminal_blocked' => \['label' => 'Linux terminal cannot start', 'platforms' => \['linux'\], 'min_version' => '0\.3\.0'\]/);
   assert.match(LIB, /'rustdesk_inbound_watch_v1'\s+=> \[[^\n]*'platforms' => \['windows'\], 'min_version' => MP_RUSTDESK_INBOUND_WATCH_MIN_VERSION\]/);
   assert.match(LIB, /'lan_agent_install_v2'\s+=> \['label' => 'Install over the network \(signed core installer\)', 'platforms' => \['windows'\], 'min_version' => null\]/);
   assert.match(LIB, /'lan_install'\s+=> \['platforms' => \['windows'\], 'capability' => 'lan_agent_install_v2'\]/);
@@ -101,7 +103,7 @@ test('the registry is the closed universe: 52 rows, one planned zero-support row
   assert.match(LIB, /'action_host_isolate' => \['label' => '[^']*\(6\.1c\)'/,
     'the 6.1c governed-isolation row must ship in the registry');
   const mins = LIB.match(/'min_version' => (?:'[^']+'|MP_RUSTDESK_INBOUND_WATCH_MIN_VERSION\b)/g) || [];
-  assert.equal(mins.length, 39, `exactly the thirty-nine code-documented minimums may be recorded (found ${mins.length})`);
+  assert.equal(mins.length, 40, `exactly the forty code-documented minimums may be recorded (found ${mins.length})`);
   for (const key of ['macos_rustdesk_managed_credential', 'macos_rustdesk_attended', 'macos_westy_companion']) {
     assert.match(LIB, new RegExp(`'${key}' => \\[[^\\n]*'platforms' => \\['macos'\\][^\\n]*'min_version' => '0\\.6\\.0'`),
       `${key} is a Mac-only 0.6.0 capability`);
@@ -201,15 +203,15 @@ test('the Windows agent advertises a compile-time constant set and the harness p
     'action_patch_install', 'action_patch_reboot', 'winget_scan', 'action_winget_install', 'lan_scan',
     'lan_agent_install', 'lan_agent_install_v2', 'snmp_collector', 'snmp_interface_polling',
     'snmp_lldp_topology', 'self_update_signed', 'realtime_ws', 'sensor_av_posture', 'action_host_isolate',
-    'sensor_rw_canary', 'sensor_usb_storage', 'bitdefender_install', 'modules_v1',
-  ].sort(), 'the baseline array must contain exactly the 28 shipped Windows capability keys');
+    'sensor_rw_canary', 'sensor_usb_storage', 'bitdefender_install', 'modules_v1', 'file_transfer',
+  ].sort(), 'the baseline array must contain exactly the 29 shipped Windows capability keys');
   assert.ok(!WORKER.includes('"sensor_script_signals"'),
     'the Windows agent must NOT advertise the planned 6.1 sensor before it exists');
-  assert.match(CSPROJ, /<Version>1\.31\.0<\/Version>/, 'the capability-advertising build is release candidate agent 1.31.0');
+  assert.match(CSPROJ, /<Version>1\.32\.0<\/Version>/, 'the capability-advertising build is release candidate agent 1.32.0');
   assert.match(HARNESS, /var caps = Worker\.AdvertisedCapabilities;\s*AssertBaselineCapabilities\(caps\);/,
     'the full harness must pass the actual advertised array to its baseline assertions');
-  assert.match(HARNESS, /caps\.Length == 28 && caps\.Contains\("rustdesk_inbound_watch_v1"\)/,
-    'the harness must pin exactly 28 Windows capabilities including rustdesk_inbound_watch_v1');
+  assert.match(HARNESS, /caps\.Length == 29 && caps\.Contains\("rustdesk_inbound_watch_v1"\)/,
+    'the harness must pin exactly 29 Windows capabilities including rustdesk_inbound_watch_v1');
   assert.match(HARNESS, /caps\.Contains\("sensor_av_posture"\)/, 'the harness must pin the shipped 6.1a sensor');
   assert.match(HARNESS, /caps\.Contains\("action_host_isolate"\)/, 'the harness must pin the shipped 6.1c i2 capability');
   assert.match(HARNESS, /!caps\.Contains\("sensor_script_signals"\)/, 'the harness must pin the honesty exclusion');
