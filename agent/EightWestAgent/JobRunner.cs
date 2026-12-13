@@ -1,9 +1,12 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 
@@ -35,8 +38,11 @@ namespace EightWest.Agent
         public static JobResult Execute(string type, string payload)
             => Execute(type, payload, RecycleCleanup.Run, RunPowerShell);
 
+        internal static JobResult Execute(string type, string payload, long? receivedAt)
+            => Execute(type, payload, RecycleCleanup.Run, RunPowerShell, receivedAt);
+
         internal static JobResult Execute(string type, string payload, Func<char, JobResult> runCleanup,
-            Func<string, JobResult> runPowerShell)
+            Func<string, JobResult> runPowerShell, long? receivedAt = null)
         {
             switch ((type ?? "").ToLowerInvariant())
             {
@@ -44,7 +50,7 @@ namespace EightWest.Agent
                     if (RecycleCleanup.TryMatch(payload, out char letter)) return runCleanup(letter);
                     return runPowerShell(payload);
                 case "cmd":        return RunShell("cmd.exe", "/Q /C \"" + EscapeForCmd(payload) + "\"", null);
-                case "restart":    return Restart(payload);
+                case "restart":    return Restart(payload, receivedAt);
                 case "message":    return ShowMessage(payload);
                 // LAN discovery (Phase 5): payload = the target MAC (any common form).
                 // lan_scan is NOT here — it needs the API/state, so it lives in Worker.DrainJobs.
@@ -88,6 +94,7 @@ namespace EightWest.Agent
 
         private static JobResult RunShell(string exe, string args, string stdin)
         {
+            if (exe == "shutdown.exe" && ShutdownForTests != null) return ShutdownForTests(args);
             var psi = new ProcessStartInfo(exe, args)
             {
                 UseShellExecute = false,
@@ -149,16 +156,46 @@ namespace EightWest.Agent
         {
             public int WarningSeconds = 30;
             public string Comment = "8 West IT scheduled restart";
+            internal string Refusal;
+            internal DateTime? Deadline;
+            internal int MaxWaitSeconds;
         }
+
+        // JavaScriptSerializer also accepts unquoted keys, single quotes and non-JSON numbers.
+        private static readonly Regex JsonToken = new Regex(
+            @"\G(?:[ \t\r\n{}\[\],:]+|""(?:[^""\\\x00-\x1f]|\\(?:[""\\/bfnrt]|u[0-9a-fA-F]{4}))*""|"
+            + @"(?:true|false|null|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)(?=[ \t\r\n]*[,}\]]))");
 
         public static RestartPlan ParseRestartPlan(string payload)
         {
             var plan = new RestartPlan();
-            if (string.IsNullOrWhiteSpace(payload)) return plan;
+            if (string.IsNullOrEmpty(payload)) return plan;
+            plan.Refusal = "The restart request is unreadable.";
             try
             {
-                var d = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(payload);
+                var d = new JavaScriptSerializer().DeserializeObject(payload) as Dictionary<string, object>;
                 if (d == null) return plan;
+                for (int i = 0; i < payload.Length;)
+                {
+                    var token = JsonToken.Match(payload, i);
+                    if (!token.Success) return plan;
+                    i += token.Length;
+                }
+                if (d.ContainsKey("patch_rollout_target_id"))
+                {
+                    plan.Refusal = "The restart deadline is missing or unreadable.";
+                    if (!d.TryGetValue("not_after_utc", out var raw) || !(raw is string utc)
+                        || utc.EndsWith(".Z", StringComparison.Ordinal)
+                        || !DateTime.TryParseExact(utc, new[] { "yyyy-MM-dd'T'HH:mm:ss'Z'", "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'" },
+                            CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal,
+                            out var deadline)) return plan;
+                    plan.Refusal = "The wait limit is missing or unreadable.";
+                    if (!d.TryGetValue("max_wait_seconds", out var limit) || !(limit is int seconds)
+                        || seconds < 1 || seconds > 86400) return plan;
+                    plan.Deadline = deadline;
+                    plan.MaxWaitSeconds = seconds;
+                }
+                plan.Refusal = null;
                 if (d.ContainsKey("warning_seconds"))
                     plan.WarningSeconds = Math.Max(30, Math.Min(900, Convert.ToInt32(d["warning_seconds"])));
                 if (d.ContainsKey("comment"))
@@ -168,26 +205,89 @@ namespace EightWest.Agent
                     if (clean.Length > 0) plan.Comment = clean.Substring(0, Math.Min(120, clean.Length));
                 }
             }
-            catch { /* malformed payload keeps the safe legacy defaults */ }
+            catch { /* Preserve legacy warning defaults without losing a refusal. */ }
             return plan;
         }
 
-        private static JobResult Restart(string payload)
+        internal static Func<string, JobResult> ShutdownForTests;
+        internal static Func<string, JobResult> WarnForTests;
+        internal static Action<int> DelayForTests;
+        internal static Func<DateTime> UtcNowForTests;
+        internal static Func<long> TicksForTests;
+        private static DateTime UtcNow => UtcNowForTests?.Invoke() ?? DateTime.UtcNow;
+
+        [DllImport("kernel32.dll")] private static extern ulong GetTickCount64();
+        internal static long? ReceiptTime()
         {
-            var plan = ParseRestartPlan(payload);
-            var result = RunShell("shutdown.exe",
-                "/r /t " + plan.WarningSeconds + " /d p:2:17 /c \"" + plan.Comment + "\"", null);
+            // Uptime includes sleep. Never substitute wall time for a missing reading.
+            try { return TicksForTests?.Invoke() ?? (long)GetTickCount64(); }
+            catch { return null; }
+        }
+
+        private static JobResult RefuseRestart(string reason) => new JobResult {
+            Success = false, ExitCode = 75, Output = "Restart not run: " + reason
+        };
+
+        private static JobResult Shutdown(RestartPlan plan, int delay)
+        {
+            var args = "/r /t " + delay + " /d p:2:17 /c \"" + plan.Comment + "\"";
+            var result = RunShell("shutdown.exe", args, null);
             if (result.Success)
-                result.Output = "Restart scheduled in " + plan.WarningSeconds + " seconds.";
+                result.Output = delay == 0 ? "Restart requested after the warning." : "Restart scheduled in " + delay + " seconds.";
             return result;
         }
 
-        private static JobResult ShowMessage(string msg)
+        // Windows /a has no owner token. Keep the rollout warning local so a replacement
+        // shutdown can never be aborted, even if the computer slept during the warning.
+        private static JobResult RolloutCountdown(RestartPlan plan, long receivedAt)
+        {
+            var message = "Restart in " + plan.WarningSeconds + " seconds. " + plan.Comment;
+            var warning = WarnForTests?.Invoke(message) ?? ShowMessage(message, plan.WarningSeconds);
+            if (!warning.Success) return RefuseRestart("The restart warning could not be shown.");
+            var started = ReceiptTime();
+            if (!started.HasValue || started < receivedAt) return RefuseRestart("The wait time is unknown.");
+            if (started - receivedAt > plan.MaxWaitSeconds * 1000L) return RefuseRestart("The wait limit was exceeded.");
+            var duration = plan.WarningSeconds * 1000L;
+            while (true)
+            {
+                var current = ReceiptTime();
+                if (!current.HasValue || current < started) return RefuseRestart("The wait time is unknown.");
+                if (UtcNow > plan.Deadline.Value)
+                {
+                    Log.Warn("Rollout restart cancelled during the warning because its deadline passed.");
+                    return RefuseRestart("The deadline passed during the warning.");
+                }
+                var remaining = duration - (current.Value - started.Value);
+                if (remaining <= 0) return Shutdown(plan, 0);
+                (DelayForTests ?? Thread.Sleep)((int)Math.Min(1000, remaining));
+            }
+        }
+
+        private static JobResult Restart(string payload, long? receivedAt)
+        {
+            var plan = ParseRestartPlan(payload);
+            if (plan.Refusal != null) return RefuseRestart(plan.Refusal);
+            if (plan.Deadline.HasValue)
+            {
+                var now = ReceiptTime();
+                if (!receivedAt.HasValue || !now.HasValue || receivedAt < 0 || now < receivedAt)
+                    return RefuseRestart("The wait time is unknown.");
+                if (now - receivedAt > plan.MaxWaitSeconds * 1000L)
+                    return RefuseRestart("The wait limit was exceeded.");
+                if (plan.Deadline.Value - UtcNow < TimeSpan.FromSeconds(plan.WarningSeconds))
+                    return RefuseRestart("The warning would end after the deadline.");
+                return RolloutCountdown(plan, receivedAt.Value);
+            }
+            return Shutdown(plan, plan.WarningSeconds);
+        }
+
+        private static JobResult ShowMessage(string msg, int timeout = 0)
         {
             // msg.exe shows a message box to the active console user.
             try
             {
-                Process.Start(new ProcessStartInfo("msg.exe", "* " + EscapeForCmd(msg))
+                var options = timeout > 0 ? "* /time:" + timeout + " " : "* ";
+                Process.Start(new ProcessStartInfo("msg.exe", options + EscapeForCmd(msg))
                 { UseShellExecute = false, CreateNoWindow = true });
                 return new JobResult { Success = true, ExitCode = 0, Output = "Message sent." };
             }

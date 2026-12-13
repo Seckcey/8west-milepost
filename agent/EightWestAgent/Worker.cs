@@ -19,6 +19,7 @@ namespace EightWest.Agent
     {
         public Func<int> Heartbeat { get; set; }
         public Func<string, object, bool, Dictionary<string, object>> PortalPost { get; set; }
+        internal Func<Dictionary<string, object>> PollJobs { get; set; }
         public Action StartRealtime { get; set; }
         public Action QueueSecurityPreflight { get; set; }
         public Func<KeyValuePair<bool, string>> RustDeskSetup { get; set; }
@@ -1585,6 +1586,7 @@ namespace EightWest.Agent
             "bitdefender_install",
             "modules_v1",
             "file_transfer",
+            "restart_deadline",
         };
 
         /// <summary>terminal_v2_capable always requests bootstrap key delivery. terminal_v2 is
@@ -1789,7 +1791,8 @@ namespace EightWest.Agent
             for (int i = 0; i < 25; i++) // safety cap per cycle
             {
                 if (_stop.WaitOne(0)) return;
-                var resp = _api.Get("/api/jobs.php");
+                var resp = _runtimeTestHooks?.PollJobs?.Invoke() ?? _api.Get("/api/jobs.php");
+                var receivedAt = JobRunner.ReceiptTime();
                 var job = resp.ContainsKey("job") ? resp["job"] as Dictionary<string, object> : null;
                 if (job == null) return;
 
@@ -2112,11 +2115,11 @@ namespace EightWest.Agent
                 // and an RT-pushed job can never run concurrently on this machine.
                 JobResult result;
                 JobRunner.ExecGate.Wait();
-                try { result = JobRunner.Execute(type, payload); }
+                try { result = JobRunner.Execute(type, payload, receivedAt); }
                 finally { JobRunner.ExecGate.Release(); }
 
                 if (id != 0) _state.MarkJobSeen(id);
-                _api.Post("/api/jobs.php", new Dictionary<string, object>
+                PostPortal("/api/jobs.php", new Dictionary<string, object>
                 {
                     ["job_id"] = id,
                     ["status"] = result.Success ? "done" : "error",

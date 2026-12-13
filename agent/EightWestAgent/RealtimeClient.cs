@@ -48,7 +48,7 @@ namespace EightWest.Agent
 
         private readonly string _url;
         private readonly Func<string> _tokenProvider;
-        private readonly Func<string, string, JobResult> _executor;
+        private readonly Func<string, string, long?, JobResult> _executor;
         private readonly MetricsCollector _metrics;
         private readonly AgentState _state;
         private readonly Func<string> _rustDeskIdProvider;
@@ -80,7 +80,7 @@ namespace EightWest.Agent
         public RealtimeClient(
             string url,
             Func<string> tokenProvider,
-            Func<string, string, JobResult> executor,
+            Func<string, string, long?, JobResult> executor,
             MetricsCollector metrics,
             AgentState state,
             ApiClient restFallback,
@@ -548,6 +548,7 @@ namespace EightWest.Agent
         // the portal returned. Whatever type and payload the frame itself carries are ignored.
         private async Task OnCommand(string commandId, Dictionary<string, object> d, CancellationToken ct)
         {
+            var receivedAt = JobRunner.ReceiptTime();
             int jobId = (int)Num(d, "job_id", 0);
             long frameNotAfter = (long)Num(d, "not_after", 0);
 
@@ -613,7 +614,7 @@ namespace EightWest.Agent
             await SendCmdAck(commandId, jobId, true, "", ct).ConfigureAwait(false);
 
             // Run on the thread-pool with single-flight gating so we keep serving the socket.
-            var pending = await Task.Run(() => RunJobGated(jobId, jobType, payload, claimed.NotAfter)).ConfigureAwait(false);
+            var pending = await Task.Run(() => RunJobGated(jobId, jobType, payload, claimed.NotAfter, receivedAt)).ConfigureAwait(false);
 
             // Persist the result to disk BEFORE we try to send, so a crash can't lose it.
             _state.EnqueueResult(pending);
@@ -625,7 +626,7 @@ namespace EightWest.Agent
         public const string DeadlinePassedOutput =
             "Not run: the job's deadline passed while this computer was busy with another job.";
 
-        private PendingResult RunJobGated(int jobId, string jobType, string payload, long notAfter)
+        private PendingResult RunJobGated(int jobId, string jobType, string payload, long notAfter, long? receivedAt)
         {
             // Shared single-flight gate (JobRunner.ExecGate): never overlap a poll-path job.
             JobRunner.ExecGate.Wait();
@@ -649,7 +650,7 @@ namespace EightWest.Agent
                 }
                 Log.Info($"Realtime: running job {jobId} ({jobType}).");
                 JobResult r;
-                try { r = _executor(jobType, payload); }
+                try { r = _executor(jobType, payload, receivedAt); }
                 catch (Exception ex)
                 {
                     r = new JobResult { Success = false, ExitCode = -1,

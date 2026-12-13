@@ -18,7 +18,9 @@ function check(bool $cond, string $name): void {
 /* ── A. registry shape ─────────────────────────────────────────────────────────────── */
 $reg = mp_capabilities_registry();
 check(is_array($reg) && count($reg) >= 10, 'A1 registry has the v1 capability set');
-check(count($reg) === 50, 'the merged registry has exactly 50 capabilities');
+check(count($reg) === 51, 'the merged registry has exactly 51 capabilities');
+check(($reg['restart_deadline'] ?? null) === ['label'=>'Rollout restart deadline','platforms'=>['windows'],'min_version'=>'1.32.0'],
+      'Windows restart deadline has a 1.32.0 minimum');
 check(($reg['file_transfer'] ?? null) === ['label'=>'Administrator file transfer','platforms'=>['windows'],'min_version'=>'1.32.0'],
       'Windows file transfer has a 1.32.0 minimum');
 check(isset($reg['sensor_script_signals']), 'A2 the planned 6.1 sensor row exists (zero-support honesty)');
@@ -37,7 +39,7 @@ check(($reg['macos_rustdesk_remote_in']['min_version'] ?? null) === '0.3.0'
       'A3b Mac remote-in has its independent 0.3.0 capability contract');
 check($reg['lan_scan']['min_version'] === '1.7.0', 'A4 lan_scan min matches the heartbeat 1.7.0+ comment');
 $mins = array_filter(array_column($reg, 'min_version'));
-check(count($mins) === 38, 'A5 documented minimum versions include the Linux terminal capabilities, Windows inbound watch and file transfer');
+check(count($mins) === 39, 'A5 documented minimum versions include the Linux terminal capabilities, Windows inbound watch, file transfer and restart deadlines');
 foreach (['linux_realtime_ws', 'linux_terminal', 'linux_terminal_key'] as $cap) {
     check($reg[$cap]['platforms'] === ['linux'] && $reg[$cap]['min_version'] === '0.3.0', "$cap has its own Linux version line");
     $row = ['os_name'=>'Linux', 'agent_version'=>'0.3.0', 'capabilities_json'=>json_encode([$cap])];

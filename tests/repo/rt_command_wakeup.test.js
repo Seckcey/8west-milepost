@@ -45,7 +45,9 @@ test('what runs comes from the portal claim, after the idempotency check and bef
   const claimAt = body.indexOf('ClaimFromPortal(jobId, answer, frameNotAfter, out refusal)');
   const ackAt = body.indexOf('SendCmdAck(commandId, jobId, true, "", ct)');
   const markAt = body.indexOf('if (!_state.TryMarkJobSeen(jobId))');
-  const runAt = body.indexOf('RunJobGated(jobId, jobType, payload, claimed.NotAfter)');
+  const receiptAt = body.indexOf('var receivedAt = JobRunner.ReceiptTime();');
+  assert.ok(receiptAt > 0 && receiptAt < fetchAt, 'the wait budget includes the portal claim');
+  const runAt = body.indexOf('RunJobGated(jobId, jobType, payload, claimed.NotAfter, receivedAt)');
   assert.ok(seenAt > 0 && fetchAt > seenAt && claimAt > fetchAt && markAt > claimAt && ackAt > markAt && runAt > ackAt,
     'idempotency check, portal claim, decision, atomic id claim, ack, run: in that order');
   assert.match(body, /string jobType = claimed\.JobType;\s*string payload = claimed\.Payload;/, 'the type and payload run are the claimed ones');
@@ -82,14 +84,14 @@ test('the job id is claimed atomically on both paths, so a requeue racing the re
   const claimAt = body.indexOf('ClaimFromPortal(jobId, answer, frameNotAfter, out refusal)');
   const tryAt = body.indexOf('if (!_state.TryMarkJobSeen(jobId))');
   const ackAt = body.indexOf('SendCmdAck(commandId, jobId, true, "", ct)');
-  const runAt = body.indexOf('RunJobGated(jobId, jobType, payload, claimed.NotAfter)');
+  const runAt = body.indexOf('RunJobGated(jobId, jobType, payload, claimed.NotAfter, receivedAt)');
   assert.ok(claimAt > 0 && tryAt > claimAt && ackAt > tryAt && runAt > ackAt,
     'realtime path: portal claim, then the atomic id claim, then the ack, then the run');
   assert.doesNotMatch(body, /_state\.MarkJobSeen\(jobId\)/, 'the realtime path no longer marks the id without checking');
   const gated = stripCs(method(RT, 'private PendingResult RunJobGated(', 'private Task SendHello('));
   const waitAt = gated.indexOf('JobRunner.ExecGate.Wait();');
   const recheckAt = gated.indexOf('if (notAfter > 0 && NowUnix() > notAfter)');
-  const execAt = gated.indexOf('_executor(jobType, payload)');
+  const execAt = gated.indexOf('_executor(jobType, payload, receivedAt)');
   assert.ok(waitAt > 0 && recheckAt > waitAt && execAt > recheckAt, 'the deadline is checked again after the gate wait and before the job starts');
   const drain = stripCs(method(WORKER, 'private void DrainJobs()', 'private void CompletePolledJob('));
   assert.match(drain, /if \(id != 0 && !_state\.TryMarkJobSeen\(id\)\)/, 'polling path: the same atomic claim, before any branch runs the job');

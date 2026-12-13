@@ -341,8 +341,9 @@ namespace EightWest.Agent.Tests
 
         private static void AssertBaselineCapabilities(string[] caps)
         {
-            Assert(caps.Length == 29 && caps.Contains("rustdesk_inbound_watch_v1") && caps.Contains("file_transfer"),
-                "exactly 29 baseline capabilities advertised including rustdesk_inbound_watch_v1 and file_transfer");
+            Assert(caps.Length == 30 && caps.Contains("rustdesk_inbound_watch_v1")
+                && caps.Contains("file_transfer") && caps.Contains("restart_deadline"),
+                "exactly 30 baseline capabilities including rustdesk_inbound_watch_v1, file_transfer and restart_deadline");
             var expected = new[]
             {
                 "heartbeat_presence", "terminal", "terminal_v2_capable", "inventory", "powershell_jobs", "metrics_stream",
@@ -350,7 +351,7 @@ namespace EightWest.Agent.Tests
                 "action_patch_install", "action_patch_reboot", "winget_scan", "action_winget_install", "lan_scan",
                 "lan_agent_install", "lan_agent_install_v2", "snmp_collector", "snmp_interface_polling",
                 "snmp_lldp_topology", "self_update_signed", "realtime_ws", "sensor_av_posture", "action_host_isolate",
-                "sensor_rw_canary", "sensor_usb_storage", "bitdefender_install", "modules_v1", "file_transfer",
+                "sensor_rw_canary", "sensor_usb_storage", "bitdefender_install", "modules_v1", "file_transfer", "restart_deadline",
             };
             Assert(new HashSet<string>(caps, StringComparer.Ordinal).SetEquals(expected),
                 "the baseline contains every shipped Windows capability by name");
@@ -372,6 +373,17 @@ namespace EightWest.Agent.Tests
             AgentState.StorageDirectoryOverrideForTests = testState;
             ProtectedRuntimeStaging.RootDirectoryOverrideForTests = testStaging;
             Log.SinkForTests = testLog;
+            JobRunner.ShutdownForTests = _ => throw new InvalidOperationException("Unexpected shutdown in harness");
+            if (args.Length == 0 || (args.Length == 1 && args[0] == "--restart-only"))
+            {
+                RestartDeadlineTests.Run(Assert);
+                if (args.Length != 0)
+                {
+                    AssertBaselineCapabilities(Worker.AdvertisedCapabilities);
+                    Console.WriteLine(SummaryLine(_passed, _failed, _skipped));
+                    return _failed == 0 ? 0 : 1;
+                }
+            }
             if (args.Length == 0 || (args.Length == 1 && args[0] == "--file-transfer-only"))
             {
                 FileTransferTests.Run(Assert);
@@ -3697,7 +3709,7 @@ namespace EightWest.Agent.Tests
             {
                 var realtime = new RealtimeClient(realtimeTarget.AbsoluteUri,
                     () => { crossHostTokenCalls++; return diagnosticSecret; },
-                    (action, args) => null, metrics, new AgentState(), null, null,
+                    (action, args, receivedAt) => null, metrics, new AgentState(), null, null,
                     crossHostConnector);
                 crossHostResult = ((Task<bool>)connectAndServe.Invoke(
                     realtime, new object[] { CancellationToken.None }))
@@ -3739,7 +3751,7 @@ namespace EightWest.Agent.Tests
             {
                 var realtime = new RealtimeClient(realtimeTarget.AbsoluteUri,
                     () => { downgradeTokenCalls++; return diagnosticSecret; },
-                    (action, args) => null, metrics, new AgentState(), null, null,
+                    (action, args, receivedAt) => null, metrics, new AgentState(), null, null,
                     downgradeConnector);
                 downgradeResult = ((Task<bool>)connectAndServe.Invoke(
                     realtime, new object[] { CancellationToken.None }))
@@ -6708,7 +6720,7 @@ namespace EightWest.Agent.Tests
                     var onCommand = typeof(RealtimeClient).GetMethod("OnCommand", BindingFlags.Instance | BindingFlags.NonPublic);
                     Func<Func<int, Dictionary<string, object>>, List<string>, List<int>, AgentState, RealtimeClient> build =
                         (fetch, ran, asked, st) => new RealtimeClient("wss://realtime.example/agent", () => "unused",
-                            (type, body) => { ran.Add(type + "|" + body); return new JobResult { Success = true, ExitCode = 0, Output = "ok" }; },
+                            (type, body, receivedAt) => { ran.Add(type + "|" + body); return new JobResult { Success = true, ExitCode = 0, Output = "ok" }; },
                             new MetricsCollector(), st, null, null, null,
                             id => { asked.Add(id); return fetch(id); });
                     Func<int, Dictionary<string, object>> hostileFrame = id => new Dictionary<string, object>
@@ -6750,7 +6762,7 @@ namespace EightWest.Agent.Tests
                     Assert(ran5.Count == 0 && asked5.Count == 0, "a frame with no job id runs nothing and asks nothing");
 
                     var noClient = new RealtimeClient("wss://realtime.example/agent", () => "unused",
-                        (type, body) => { ran5.Add("no-client"); return null; }, new MetricsCollector(), new AgentState(), null);
+                        (type, body, receivedAt) => { ran5.Add("no-client"); return null; }, new MetricsCollector(), new AgentState(), null);
                     ((Task)onCommand.Invoke(noClient, new object[] { "c-7", hostileFrame(905), CancellationToken.None })).GetAwaiter().GetResult();
                     Assert(ran5.Count == 0, "with no portal client there is nobody to ask, so nothing runs");
 
