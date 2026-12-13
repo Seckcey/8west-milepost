@@ -15,6 +15,7 @@ require_once __DIR__ . '/capabilities.php';
 require_once __DIR__ . '/patch_schedule.php';
 require_once __DIR__ . '/patch_health_gate.php';
 require_once __DIR__ . '/patch_hold.php';
+require_once __DIR__ . '/patch_outcome.php';
 require_once __DIR__ . '/patch_restart_gate.php';
 
 function patch_enabled(): bool

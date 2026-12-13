@@ -6,7 +6,7 @@ const PATCH_HOLD_ACTION = 'patch_rollout_target_hold';
 const PATCH_HOLD_JSON = JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES;
 const PATCH_HOLD_TARGET_REASONS = [
     'client_stopped', 'updates_stopped', 'updates_paused', 'offline', 'install_open', 'earlier_command',
-    'apps_window', 'scan_wait', 'restart_grace', 'restart_window', 'restart_boot_check',
+    'apps_window', 'scan_wait', 'restart_grace', 'restart_window', 'restart_boot_check', 'restart_person',
 ];
 
 function patch_hold_make(string $reason, ?int $untilTs = null): array
@@ -148,6 +148,7 @@ function patch_hold_text(array $hold, array $ctx): array
         'restart_grace' => ["Restart waits $grace after install so people can save their work.", $until === null
             ? 'Restarts inside a maintenance window after the grace period.' : "Earliest restart at $until, inside a maintenance window."],
         'restart_boot_check' => ["Checking the computer's last restart before restarting it.", 'Checked again within 15 minutes.'],
+        'restart_person' => ['Updates are installed. A person must restart this computer.', 'Finishes after the next restart.'],
     };
     return ['reason'=>$reason, 'release'=>$release];
 }

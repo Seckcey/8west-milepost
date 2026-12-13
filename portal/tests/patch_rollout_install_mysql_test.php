@@ -363,4 +363,201 @@ $tick('step_refusal', 1);
 check($jobs(52) === [] && $jobs(54) === ['patch_install']
     && $p->query('SELECT status FROM patch_rollouts WHERE tenant_id=1 AND id=3')->fetchColumn() === 'halted',
     'a tenant refusal in the step counts as a failure but commits the other computer and the halt verdict');
+
+// Keep the retry, automatic restart and personal restart plans independent.
+$startPlan = static function (int $group, string $policy, array $members, array $mixed = []) use (
+    $p, $caseAgent, $capabilities, $scan, $appScan, $kbs, $apps
+): void {
+    $tenant = tenant_require();
+    tenant_query($p, 'INSERT INTO policies(id,tenant_id,doc_json) VALUES(?,?,?)', [$group, $tenant, json_encode([
+        'patch_settings'=>['reboot'=>['policy'=>$policy,'grace_min'=>0], 'winget'=>['auto_upgrade'=>true]],
+    ], JSON_THROW_ON_ERROR)]);
+    tenant_query($p, "INSERT INTO policy_assignments(id,tenant_id,policy_id,scope_type,scope_id,priority,is_enabled)
+        VALUES(?,?,?,'group',?,100,1)", [$group,$tenant,$group,$group]);
+    foreach ($members as $id) {
+        $caseAgent->execute([$id,$group,json_encode([...$capabilities, 'patch_scan', 'action_winget_install'])]);
+        $scan->execute([$id,json_encode($kbs)]);
+        $withApps = in_array($id, $mixed, true);
+        $appScan->execute([$id,json_encode($withApps ? $apps : [])]);
+        if ($withApps) s1_fixture_install_window($p, true, $id);
+    }
+    mp_active_tenant_write($p, $tenant, static function (PDO $pdo) use ($group, $tenant): void {
+        tenant_query($pdo, "INSERT INTO patch_rollouts(id,tenant_id,scope_type,scope_id,ring_order,status,advance_after_min,max_failure_pct)
+            VALUES(?,?,'group',?,?,'running',0,100)", [$group,$tenant,$group,json_encode(['broad'])]);
+    });
+};
+$resultTarget = static fn(int $id): array => tenant_query($p, 'SELECT t.* FROM patch_rollout_targets t
+    JOIN patch_rollouts r ON r.id=t.rollout_id JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id
+    WHERE r.tenant_id=? AND t.agent_id=?', [tenant_require(),$id])->fetch(PDO::FETCH_ASSOC);
+$jobResult = static function (int $id, string $type, string $status, string $output = '', int $minutesAgo = 30) use ($p): void {
+    $update = tenant_query($p, script_runs_legacy_sql($p, "UPDATE jobs j JOIN agents a ON a.id=j.agent_id
+        JOIN patch_rollout_targets t ON t.agent_id=a.id JOIN patch_rollouts r ON r.id=t.rollout_id AND a.tenant_id=r.tenant_id
+        SET j.status=?, j.output=?, j.picked_at=UTC_TIMESTAMP()-INTERVAL ? MINUTE,
+            j.finished_at=IF(?='running',NULL,UTC_TIMESTAMP()-INTERVAL ? MINUTE)
+        WHERE r.tenant_id=? AND j.agent_id=? AND j.job_type=? AND j.status IN ('queued','running')/*script_run_legacy*/", 'j'),
+        [$status,$output,$minutesAgo+5,$status,$minutesAgo,tenant_require(),$id,$type]);
+    if ($update->rowCount() !== 1) throw new RuntimeException("Expected one open $type for $id");
+};
+
+$startPlan(705, 'if_required', range(701,708), [704,705,706,707,708]);
+$tick();
+$noMatch = 'Install found no matching updates for 1 requested update(s).';
+foreach ([701,702,705] as $id) $jobResult($id, 'patch_install', 'error', $noMatch);
+patch_upsert_status(701, ['pending'=>[]]);
+foreach ([703,704] as $id) $jobResult($id, 'patch_install', 'error', 'WUA scan timed out');
+$jobResult(704, 'winget_install', 'running');
+$jobResult(706, 'patch_install', 'running');
+$jobResult(706, 'winget_install', 'expired');
+$jobResult(707, 'patch_install', 'error', 'Install failed');
+$jobResult(708, 'winget_install', 'error', 'App failed');
+$links = [];
+foreach ([704,705,706] as $id) $links[$id] = $resultTarget($id);
+$tick();
+foreach ([701,702] as $id) check($resultTarget($id)['state'] === 'installed', "no-match waits for scan verification on $id");
+foreach ($links as $id=>$before) {
+    $after = $resultTarget($id);
+    check($after['state'] === 'installing' && $before['install_job_id'] === $after['install_job_id']
+        && $before['winget_job_id'] === $after['winget_job_id'] && $jobs($id) === ['patch_install','winget_install'],
+        "both links survive while the other track is queued or running on $id");
+}
+check($resultTarget(707)['state'] === 'failed' && $resultTarget(708)['state'] === 'failed',
+    'a plain error on either track fails immediately despite a queued peer');
+$retryPending = static function (int $id, array $expectedJobs) use ($resultTarget, $jobs, $p): void {
+    $t = $resultTarget($id);
+    check($t['state'] === 'pending' && (int)$t['attempts'] === 1 && $t['install_job_id'] === null && $t['winget_job_id'] === null
+        && $t['kb_list'] === '' && $t['app_list'] === '' && str_starts_with($t['last_error'], 'Will retry: ')
+        && $jobs($id) === $expectedJobs && patch_failed_install_metric($p, $id, patch_status($id)['pending_json'], time()) === 0,
+        "retry on $id is visible for a tick without a failure or a replacement job");
+};
+$retryPending(703, ['patch_install']);
+$jobResult(704, 'winget_install', 'done');
+$jobResult(705, 'winget_install', 'done');
+$jobResult(706, 'patch_install', 'done');
+$p->exec("UPDATE agent_app_updates SET apps_json='[]', last_scan_at=UTC_TIMESTAMP() WHERE agent_id IN (704,705)");
+foreach ([705,706] as $id) patch_upsert_status($id, ['pending'=>[]]);
+$tick();
+check($resultTarget(701)['state'] === 'verified' && $resultTarget(702)['state'] === 'failed'
+    && $resultTarget(702)['last_error'] === 'updates still pending after install',
+    'the fresh scan decides both no-match outcomes');
+check($resultTarget(705)['state'] === 'installed', 'the no-match can advance once the app finishes');
+$retryPending(704, ['patch_install','winget_install']);
+$retryPending(706, ['patch_install','winget_install']);
+check($jobs(703) === ['patch_install','patch_install'] && (int)$resultTarget(703)['attempts'] === 2
+    && $resultTarget(703)['state'] === 'installing' && $resultTarget(703)['last_error'] === '',
+    'the next tick starts exactly one second attempt and clears the retry notice');
+$jobResult(703, 'patch_install', 'error', 'WUA scan timed out');
+$tick();
+check($resultTarget(703)['state'] === 'failed' && $resultTarget(703)['last_error'] === 'WU install: WUA scan timed out'
+    && $jobs(703) === ['patch_install','patch_install'], 'the second timeout fails without a third attempt');
+check($resultTarget(705)['state'] === 'verified' && $jobs(704) === ['patch_install','winget_install','patch_install']
+    && $jobs(706) === ['patch_install','winget_install','winget_install'], 'a retry uses only offers still present after both jobs end');
+
+// Exercise the same disclosure a technician opens, including the history left after a hold ends.
+$p->exec('ALTER TABLE agents ADD display_name VARCHAR(128), ADD hostname VARCHAR(128)');
+mkdir($root . '/public', 0700);
+copy(__DIR__ . '/../public/patch_rollout_holds.php', $root . '/public/patch_rollout_holds.php');
+copy(__DIR__ . '/westy_s1_fixture.php', $root . '/fixture_user.php');
+file_put_contents($root . '/holds.php', <<<'PHP'
+<?php
+require __DIR__ . '/fixture_user.php';
+require __DIR__ . '/lib/patch.php';
+tenant_bind(1);
+$GLOBALS['s1_fixture_user'] = ['id'=>1, 'role'=>'tech', 'tenant_id'=>1];
+$_SERVER['REQUEST_METHOD'] = 'GET';
+$_GET = ['id'=>$argv[1]];
+require __DIR__ . '/public/patch_rollout_holds.php';
+PHP);
+$waitingRows = static function (int $plan) use ($root): array {
+    $proc = proc_open([PHP_BINARY, $root . '/holds.php', (string)$plan], [STDIN, ['pipe','w'], STDERR], $pipes);
+    if (!is_resource($proc)) throw new RuntimeException('Could not start hold disclosure');
+    $body = stream_get_contents($pipes[1]);
+    fclose($pipes[1]);
+    if (proc_close($proc) !== 0) throw new RuntimeException('Hold disclosure failed');
+    $reply = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+    check($reply['ok'] && $reply['rollout']['id'] === $plan, 'hold disclosure returned the requested plan');
+    return array_column($reply['computers'], null, 'agent_id');
+};
+
+$controlled = [711,712,713];
+$personal = [721,722];
+$startPlan(715, 'if_required', [...$controlled,714]);
+$startPlan(725, 'never', [...$personal,723]);
+foreach ($personal as $id) s1_fixture_install_window($p, true, $id);
+$tick();
+foreach ([...$controlled,714,...$personal,723] as $id) {
+    $jobResult($id, 'patch_install', 'done', 'Install succeeded. REBOOT REQUIRED');
+    $p->prepare('UPDATE agent_patch_status SET last_scan_at=UTC_TIMESTAMP()-INTERVAL 20 MINUTE, reboot_pending=1 WHERE agent_id=?')
+        ->execute([$id]);
+}
+patch_upsert_status(723, ['pending'=>[], 'reboot_pending'=>true]);
+$sample->execute([714, 300, time()]);
+s1_fixture_install_window($p, true, 714);
+$tick();
+$tick();
+foreach ($controlled as $id) {
+    check($resultTarget($id)['state'] === 'installed' && $jobs($id) === ['patch_install']
+        && patch_rollout_hold_latest($p, 715)[$id]['reason'] === 'restart_window',
+        "a still-listed KB waits for a restart window on $id");
+}
+require_once $root . '/lib/alerts.php';
+$windows = tenant_query($p, 'SELECT * FROM maintenance_windows WHERE tenant_id=? AND is_enabled=1', [tenant_require()])->fetchAll(PDO::FETCH_ASSOC);
+check(patch_restart_waiting_count($p, patch_rollout_get(715), $windows, time()) === 3, 'three computers need a restart window');
+check($resultTarget(723)['state'] === 'verified' && $jobs(723) === ['patch_install'],
+    'never with all requested updates gone can verify without a restart');
+$rows = $waitingRows(725);
+foreach ($personal as $id) {
+    check($rows[$id]['state'] === 'installed' && $rows[$id]['hold']['code'] === 'restart_person'
+        && $rows[$id]['hold']['until'] === null && $rows[$id]['resumed'] === null && $jobs($id) === ['patch_install'],
+        "even an open window leaves $id waiting for a person");
+}
+check(patch_rollout_get(725)['status'] === 'running' && patch_restart_waiting_count($p, patch_rollout_get(725), [], time()) === 0,
+    'personal restarts keep a one-time plan running without inflating the maintenance-window count');
+
+check($jobs(714) === ['patch_install','patch_scan'], 'a boot before minting takes precedence over the open window');
+patch_upsert_status(714, ['pending'=>$kbs, 'reboot_pending'=>true]);
+$jobResult(714, 'patch_scan', 'done', '', 0);
+foreach ($controlled as $id) s1_fixture_install_window($p, true, $id);
+foreach ($personal as $id) $sample->execute([$id, 300, time()]);
+$tick();
+check($resultTarget(714)['state'] === 'failed' && $resultTarget(714)['last_error'] === 'updates still pending after restart'
+    && $jobs(714) === ['patch_install','patch_scan'], 'a still-listed KB after a proven boot never triggers a second restart');
+foreach ($controlled as $id) {
+    check((int)$resultTarget($id)['reboot_job_id'] > 0 && $jobs($id) === ['patch_install','restart'],
+        "the window releases exactly one linked restart for $id");
+    $jobResult($id, 'restart', 'done', '', 12);
+}
+$tick();
+$rows = $waitingRows(725);
+foreach ($personal as $id) {
+    check($jobs($id) === ['patch_install','patch_scan'] && $resultTarget($id)['reboot_job_id'] === null
+        && $rows[$id]['hold'] === null && $rows[$id]['resumed']['result'] === 'installed, waiting for scan',
+        "boot evidence clears the personal hold and queues just one scan on $id");
+    patch_upsert_status($id, ['pending'=>$id === 721 ? [] : $kbs, 'reboot_pending'=>false]);
+    $jobResult($id, 'patch_scan', 'done', '', 0);
+}
+foreach ($controlled as $id) {
+    check((int)$resultTarget($id)['reboot_scan_job_id'] > 0 && $jobs($id) === ['patch_install','restart','patch_scan'],
+        "controlled restart on $id is followed by a linked scan");
+    patch_upsert_status($id, ['pending'=>$id === 711 ? [] : $kbs, 'reboot_pending'=>$id === 713]);
+}
+$tick();
+$rows = $waitingRows(725);
+foreach ($personal as $id) {
+    $expected = $id === 721 ? 'verified' : 'failed';
+    check((int)patch_status($id)['reboot_pending'] === 0 && $resultTarget($id)['state'] === $expected
+        && $rows[$id]['hold'] === null && $rows[$id]['state'] === $expected && $jobs($id) === ['patch_install','patch_scan'],
+        "the post-boot report clears the restart flag and settles $id as $expected");
+}
+check($resultTarget(722)['last_error'] === 'updates still pending after restart'
+    && patch_rollout_get(725)['status'] === 'completed', 'the personal restart plan finishes after both reports');
+foreach ($controlled as $id) {
+    check($resultTarget($id)['state'] === 'installed', "a report alone cannot settle the linked scan on $id");
+    $jobResult($id, 'patch_scan', 'done', '', 0);
+}
+$tick();
+check($resultTarget(711)['state'] === 'verified', 'a clean scan verifies the controlled restart');
+foreach ([712,713] as $id) {
+    check($resultTarget($id)['state'] === 'failed' && $resultTarget($id)['last_error'] === 'updates still pending after restart'
+        && $jobs($id) === ['patch_install','restart','patch_scan'], "a remaining KB on $id fails without a second restart");
+}
 echo "Patch rollout install MySQL checks passed\n";

@@ -102,12 +102,19 @@ hold_check(patch_hold_plan_reason($rollout, [], null, $deadline) === null, 'soak
 hold_check(patch_hold_plan_reason(['status'=>'completed'] + $rollout, ['held'=>true], null, $now) === null, 'finished plans have no active wait');
 foreach (['plan_paused','plan_stopped','stage_health','stage_soak','stage_waiting','client_stopped','updates_stopped',
           'updates_paused','offline','install_open','earlier_command','apps_window','scan_wait','restart_grace',
-          'restart_window','restart_boot_check'] as $code) {
+          'restart_window','restart_boot_check','restart_person'] as $code) {
     foreach ([null, $deadline] as $until) {
         $text = patch_hold_text(patch_hold_make($code, $until), $rollout);
         hold_check(trim($text['reason']) !== '' && trim($text['release']) !== '', "explain $code with and without an end");
     }
 }
+$person = patch_hold_make('restart_person');
+$waiting = patch_hold_event_next(null, 7, $person, $start, '');
+hold_check(patch_hold_event_decode(42, $detail($waiting)) === $waiting, 'a personal restart wait survives the audit round trip');
+hold_check(patch_hold_text($person, ['has_window'=>false]) === [
+    'reason'=>'Updates are installed. A person must restart this computer.',
+    'release'=>'Finishes after the next restart.',
+], 'a personal restart never promises a maintenance window');
 $window = patch_hold_make('apps_window');
 hold_check(str_contains(patch_hold_text($window, ['has_window'=>false])['release'], 'No maintenance window'), 'missing window needs a specific action');
 hold_check(str_contains(patch_hold_text($window, ['has_window'=>true,'window_name'=>'Office hours'])['release'], 'Office hours'), 'name the selected window');

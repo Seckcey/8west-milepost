@@ -4,9 +4,8 @@
  *
  * Drives each `running` patch_rollouts row through its ring order. Per current-ring device:
  *   pending -> installing when online with approved Windows updates or app upgrades inside a window
- *   installing -> (job done) installed | (job error) failed
- *   installed -> (auto-approve updates gone) [reboot if required + policy allows] -> verified
- *                | (still pending) failed
+ *   installing -> installed for scan verification, pending for one retry, or failed
+ *   installed -> verify the scans, waiting for a restart when Windows needs one
  * When the ring is complete + baked, advance to the next ring. Failures in a ring or across
  * the run can halt it. Reuses the 2a patch_install job, maintenance windows, and the patch policy.
  * PORTAL-ONLY — no agent change. Gated by config.php patch.enabled.
@@ -307,7 +306,9 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
             }
         }
         if (!$kbs && !$apps) {   // nothing auto-approvable pending → this device is already compliant
-            $pdo->prepare("UPDATE patch_rollout_targets SET state='verified' WHERE id=? AND state='pending'")->execute([$tid]);
+            tenant_query($pdo, "UPDATE patch_rollout_targets t JOIN patch_rollouts r ON r.id=t.rollout_id
+                SET state='verified', last_error='' WHERE t.id=? AND t.state='pending' AND t.agent_id=? AND r.tenant_id=?",
+                [$tid, $aid, tenant_require()]);
             return;
         }
         // A vendor app installer can restart Windows. Outside a window, a mixed target leaves apps for the next plan.
@@ -335,30 +336,48 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
         if ($apps) {
             $wingetJob = mp_job_insert($pdo, $aid, null, 'winget_install', $appPayload);
         }
-        $pdo->prepare("UPDATE patch_rollout_targets SET state='installing', install_job_id=?, winget_job_id=?, kb_list=?, app_list=?, attempts=attempts+1 WHERE id=? AND state='pending'")
-            ->execute([$installJob, $wingetJob, $kbPayload, $appPayload, $tid]);
+        tenant_query($pdo, "UPDATE patch_rollout_targets t JOIN patch_rollouts r ON r.id=t.rollout_id
+            SET t.state='installing', t.install_job_id=?, t.winget_job_id=?, t.kb_list=?, t.app_list=?, t.attempts=t.attempts+1, t.last_error=''
+            WHERE t.id=? AND t.state='pending' AND t.agent_id=? AND r.tenant_id=?",
+            [$installJob, $wingetJob, $kbPayload, $appPayload, $tid, $aid, tenant_require()]);
         return;
     }
 
     if ($state === 'installing') {
-        // Wait for BOTH tracks (whichever exist). Any error => failed; all present jobs done => installed.
-        $err = null; $allDone = true;
-        foreach (['install_job_id' => 'WU install', 'winget_job_id' => 'winget upgrade'] as $col => $label) {
+        // Only a hard failure can finish the target while another install is still in flight.
+        $err = null;
+        $retry = null;
+        $waiting = false;
+        $tracks = ['install_job_id'=>['patch_install','WU install'], 'winget_job_id'=>['winget_install','winget upgrade']];
+        foreach ($tracks as $col => [$type,$label]) {
             $jid = (int)$t[$col];
             if ($jid === 0) continue;
-            $js = $pdo->prepare('SELECT status, output FROM jobs WHERE id=?'); $js->execute([$jid]);
-            $job = $js->fetch();
+            $job = tenant_query($pdo, 'SELECT j.status, j.output FROM jobs j JOIN agents a ON a.id=j.agent_id
+                JOIN patch_rollouts r ON r.tenant_id=a.tenant_id
+                WHERE r.tenant_id=? AND r.id=? AND a.id=? AND j.id=? AND j.job_type=?',
+                [tenant_require(), $ro['id'], $aid, $jid, $type])->fetch(PDO::FETCH_ASSOC);
             if (!$job) { $err = "$label job missing"; break; }
-            if ($job['status'] === 'error') { $err = mb_substr($label . ': ' . (string)$job['output'], 0, 255); break; }
-            if ($job['status'] === 'expired') { $err = mb_substr($label . ': job expired', 0, 255); break; }
-            if ($job['status'] !== 'done') $allDone = false;
+            $verdict = patch_install_job_verdict($type, $job['status'], (string)$job['output'], (int)$t['attempts']);
+            if ($verdict === 'wait') { $waiting = true; continue; }
+            if ($verdict === 'done' || $verdict === 'scan_decides') continue;
+            $reason = $label . ': ' . ($job['status'] === 'expired' ? 'job expired' : (string)$job['output']);
+            if ($verdict === 'retry') { $retry ??= $reason; continue; }
+            $err = mb_substr($reason, 0, 255);
+            break;
         }
         if ($err !== null) {
             rollout_install_failed($pdo, $t, $err, $failedInstallAgents);
             return;
         }
-        if ($allDone) $pdo->prepare("UPDATE patch_rollout_targets SET state='installed' WHERE id=? AND state='installing'")->execute([$tid]);
-        return;   // queued/running → wait
+        if ($waiting) return;
+        if ($retry !== null) {
+            rollout_install_retry($pdo, $t, $retry);
+            return;
+        }
+        tenant_query($pdo, "UPDATE patch_rollout_targets t JOIN patch_rollouts r ON r.id=t.rollout_id
+            SET t.state='installed' WHERE t.id=? AND t.state='installing' AND t.agent_id=? AND r.tenant_id=?",
+            [$tid, $aid, tenant_require()]);
+        return;
     }
 
     if ($state === 'installed') {
@@ -371,16 +390,21 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
         $appList = winget_id_sanitize((string)$t['app_list']);
         $wu  = ($kbList  && (int)$t['install_job_id'] > 0) ? rollout_job_times($pdo, (int)$t['install_job_id']) : null;
         $app = ($appList && (int)$t['winget_job_id']  > 0) ? rollout_job_times($pdo, (int)$t['winget_job_id'])  : null;
+        $installDone = max((int)($wu['done'] ?? 0), (int)($app['done'] ?? 0));
+        $status = patch_status($aid);
+        $rebootPending = (int)($status['reboot_pending'] ?? 0) === 1;
+        $wuVerdict = 'clear';
 
         // --- WU (OS patch) track ---
         if ($kbList) {
-            $ps     = patch_status($aid);
-            $scanTs = ($ps && !empty($ps['last_scan_at'])) ? strtotime($ps['last_scan_at'] . ' UTC') : null;
+            $scanTs = !empty($status['last_scan_at']) ? strtotime($status['last_scan_at'] . ' UTC') : null;
             // Fresh = the rescan STARTED after the install began. The agent rescans + self-reports BEFORE
             // it posts the job result, so last_scan_at can land after picked_at but before finished_at —
             // so compare against job START (picked_at), not completion, or a real success would wait to 6h.
             $fresh = $scanTs !== null && $wu !== null && $wu['start'] !== null && $scanTs > $wu['start'];
-            if (!$fresh) {
+            $known = false;
+            $approved = $fresh ? patch_auto_approve_kbs($aid, $ro['is_default'], $known) : [];
+            if (!$known) {
                 if ($wu !== null && $wu['done'] !== null && ($nowTs - $wu['done']) >= PATCH_ROLLOUT_SCAN_TIMEOUT) {
                     rollout_install_failed($pdo, $t, 'no post-install scan received', $failedInstallAgents);
                 } else {
@@ -388,8 +412,13 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
                 }
                 return;   // keep waiting (bounded by the 6h-after-completion check above)
             }
-            if (array_intersect($kbList, patch_auto_approve_kbs($aid, $ro['is_default']))) {
-                rollout_install_failed($pdo, $t, 'updates still pending after install', $failedInstallAgents);
+            $wuVerdict = patch_post_install_verdict(array_intersect($kbList, $approved), $rebootPending);
+            if ($wuVerdict === 'failed' && (int)$t['reboot_job_id'] === 0) {
+                // A personal restart has no linked restart job. The new scan can already have cleared the flag.
+                $boot = patch_restart_boot_state($pdo, $aid, $installDone, $nowTs);
+                $afterBoot = $boot['boot_ts'] > $installDone + PATCH_RESTART_BOOT_MARGIN && $boot['boot_ts'] <= $scanTs;
+                $reason = $afterBoot ? 'updates still pending after restart' : 'updates still pending after install';
+                rollout_install_failed($pdo, $t, $reason, $failedInstallAgents);
                 return;
             }
         }
@@ -413,13 +442,13 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
             }
         }
 
-        // Both tracks verified by a fresh scan → reboot (WU, per policy) or verify.
+        // A listed KB can require a restart even when policy leaves that step to a person.
         $ps       = patch_settings_for_agent($aid);
-        $policy   = (string)($ps['reboot']['policy'] ?? 'if_required');
+        $policy   = (string)($ps['reboot']['policy'] ?? 'never');
         $graceMin = max(0, (int)($ps['reboot']['grace_min'] ?? 60));
         $prompt   = !empty($ps['reboot']['prompt_user']);
-        $status   = patch_status($aid);
-        $needBoot = $status && (int)$status['reboot_pending'] === 1 && in_array($policy, ['if_required', 'force'], true);
+        $automatic = in_array($policy, ['if_required', 'force'], true);
+        $needBoot = $rebootPending && ($automatic || $wuVerdict === 'await_restart');
         if ($needBoot && (int)$t['reboot_job_id'] === 0) {
             // A hold prevents a new restart while results of a restart already sent still get collected.
             if (($hold = $clientBlocked((int)$t['client_id'])) !== null) return;
@@ -427,17 +456,24 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
                 $hold = patch_hold_make('offline');
                 return;
             }
-            $installDone = max((int)($wu['done'] ?? 0), (int)($app['done'] ?? 0));
             if ($installDone > 0) {
                 $boot = patch_restart_boot_state($pdo, $aid, $installDone, $nowTs);
                 if ($boot['state'] === 'booted') {
                     rollout_rescan_after_restart($pdo, $t, $boot['boot_ts'], $nowTs);
                     return;
                 }
-                if (patch_restart_wait_for_sample($boot, $installDone, $nowTs)) {
+                if ($wuVerdict === 'await_restart' && $boot['boot_ts'] > $installDone + PATCH_RESTART_BOOT_MARGIN) {
+                    rollout_restart_failed($pdo, $t, 'updates still pending after restart');
+                    return;
+                }
+                if ($automatic && patch_restart_wait_for_sample($boot, $installDone, $nowTs)) {
                     $hold = patch_hold_make('restart_boot_check', min($installDone, $boot['sample_ts']) + PATCH_RESTART_SAMPLE_WAIT);
                     return;
                 }
+            }
+            if (!$automatic) {
+                $hold = patch_hold_make('restart_person');
+                return;
             }
             patch_restart_mint($pdo, (int)$ro['id'], $tid, $aid, $policy, $installDone, $graceMin, $prompt, $nowTs);
             // The mint also returns normally when it links a job or fails the target.
@@ -452,7 +488,8 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
             }
             return;
         }
-        if ($needBoot && (int)$t['reboot_job_id'] !== 0) {
+        // The agent posts its scan before it finishes the job. Collect the linked result even if the flag cleared.
+        if ((int)$t['reboot_job_id'] !== 0) {
             $reboot = rollout_job_state($pdo, (int)$t['reboot_job_id']);
             if ($reboot === null) {
                 $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error='restart job missing' WHERE id=? AND state='installed'")->execute([$tid]);
@@ -486,16 +523,29 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
                 return;
             }
             if ($scan['status'] !== 'done') return;
-            $postStatus = patch_status($aid);
-            if (!$postStatus || (int)$postStatus['reboot_pending'] === 1) {
+            if ($wuVerdict !== 'clear') {
+                rollout_restart_failed($pdo, $t, 'updates still pending after restart');
+                return;
+            }
+            if (!$status || $rebootPending) {
                 $pdo->prepare("UPDATE patch_rollout_targets SET state='failed', last_error='restart is still pending after controlled restart' WHERE id=? AND state='installed'")->execute([$tid]);
                 return;
             }
-            $pdo->prepare("UPDATE patch_rollout_targets SET state='verified' WHERE id=? AND state='installed'")->execute([$tid]);
-            return;
         }
-        $pdo->prepare("UPDATE patch_rollout_targets SET state='verified' WHERE id=? AND state='installed'")->execute([$tid]);
+        tenant_query($pdo, "UPDATE patch_rollout_targets t JOIN patch_rollouts r ON r.id=t.rollout_id
+            SET t.state='verified' WHERE t.id=? AND t.state='installed' AND t.agent_id=? AND r.tenant_id=?",
+            [$tid, $aid, tenant_require()]);
     }
+}
+
+/** The next tick must pick from the latest offers and recheck both install gates. */
+function rollout_install_retry(PDO $pdo, array $target, string $reason): void
+{
+    tenant_query($pdo, "UPDATE patch_rollout_targets t
+        JOIN patch_rollouts r ON r.id=t.rollout_id JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id
+        SET t.state='pending', t.install_job_id=NULL, t.winget_job_id=NULL, t.kb_list='', t.app_list='', t.last_error=?
+        WHERE t.id=? AND t.state=? AND t.agent_id=? AND r.tenant_id=?",
+        [mb_substr('Will retry: ' . $reason, 0, 255), $target['id'], $target['state'], $target['agent_id'], tenant_require()]);
 }
 
 /** The caller locked this target. Record an alert candidate only for a committed install transition. */

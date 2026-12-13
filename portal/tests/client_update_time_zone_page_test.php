@@ -89,7 +89,7 @@ register_shutdown_function(static function () use ($root): void {
     rmdir($root);
 });
 copy(__DIR__.'/../public/client_autonomy.php', $root.'/public/client_autonomy.php');
-foreach (['client_autonomy','client_dashboard','patch_schedule','patch'] as $lib) copy(__DIR__.'/../lib/'.$lib.'.php', $root.'/lib/'.$lib.'.php');
+foreach (['client_autonomy','client_dashboard','patch_schedule','patch_outcome','patch'] as $lib) copy(__DIR__.'/../lib/'.$lib.'.php', $root.'/lib/'.$lib.'.php');
 foreach (['render','help_page','westy_autonomy','bootstrap','tenancy','policy','winget','capabilities','patch_health_gate','patch_hold','patch_restart_gate'] as $lib) {
     file_put_contents($root.'/lib/'.$lib.'.php', '<?php');
 }
