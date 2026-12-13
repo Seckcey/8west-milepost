@@ -1,12 +1,21 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/capabilities.php';
 
 const PATCH_RESTART_COMMENT = 'Milepost is restarting this computer to finish approved updates. Save your work now.';
 const PATCH_RESTART_HELD = 'Restart held: outside the maintenance window';
+const PATCH_RESTART_PERSON = 'Restart held: a person must restart this computer';
 const PATCH_RESTART_BOOT_MARGIN = 120;
 const PATCH_RESTART_SAMPLE_FRESH = 180;
 const PATCH_RESTART_SAMPLE_WAIT = 900;
 const PATCH_RESTART_ALREADY_DONE = 'Restart not sent: this computer was already restarted after the updates';
+
+/** A forced restart still needs evidence that this is a Windows workstation. */
+function patch_restart_requires_person(array $agent): bool
+{
+    $os = (string)($agent['os_name'] ?? '');
+    return mp_platform_from_os_name($os) !== 'windows' || mp_os_name_is_server($os);
+}
 
 /** Compare the server's UTC sample with install completion and the last patch scan. */
 function patch_restart_boot_evidence(?array $metric, ?int $lastScanTs, int $afterTs, int $nowTs): array
@@ -88,11 +97,12 @@ function patch_restart_window_covers(PDO $pdo, int $agentId, ?int $windowId, int
     require_once __DIR__ . '/alerts.php';
     if (!$pdo->inTransaction() || $pdo !== db()) throw new LogicException('Restart window requires the claim transaction');
     $tenantId = tenant_require();
-    $agent = $pdo->prepare('SELECT id, client_id, site_id, group_id FROM agents
+    $agent = $pdo->prepare('SELECT id, client_id, site_id, group_id, os_name FROM agents
         WHERE id=? AND tenant_id=? AND is_archived=0 FOR UPDATE');
     $agent->execute([$agentId, $tenantId]);
     $chain = $agent->fetch(PDO::FETCH_ASSOC);
-    if (!$chain) return false;
+    if (!$chain || patch_restart_requires_person($chain)) return false;
+    unset($chain['os_name']); // Compare only the scope columns with policy_agent_chain below.
 
     if ($windowId !== null) {
         $st = tenant_prepare($pdo, 'SELECT * FROM maintenance_windows
@@ -160,7 +170,7 @@ function patch_restart_mint(PDO $pdo, int $rolloutId, int $targetId, int $agentI
 function patch_restart_waiting_count(PDO $pdo, array $rollout, array $windows, int $now): int
 {
     // Recurring runs may have restart-waiting computers in any enrolled ring.
-    $targets = tenant_query($pdo, "SELECT a.id, a.client_id, a.site_id, a.group_id, j.payload
+    $targets = tenant_query($pdo, "SELECT a.id, a.client_id, a.site_id, a.group_id, a.os_name, j.payload
         FROM patch_rollout_targets t JOIN patch_rollouts r ON r.id=t.rollout_id
         JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id AND a.is_archived=0
         JOIN agent_patch_status s ON s.agent_id=a.id AND s.reboot_pending=1
@@ -169,6 +179,7 @@ function patch_restart_waiting_count(PDO $pdo, array $rollout, array $windows, i
           AND (t.reboot_job_id IS NULL OR t.reboot_job_id=0 OR j.status='queued')", [tenant_require(), $rollout['id'], (int)isset($rollout['schedule_id'])]);
     $waiting = 0;
     foreach ($targets->fetchAll(PDO::FETCH_ASSOC) as $agent) {
+        if (patch_restart_requires_person($agent)) continue;
         if ($agent['payload'] === null) {
             $reboot = patch_settings_for_agent((int)$agent['id'])['reboot'];
             if (!in_array($reboot['policy'], ['force', 'if_required'], true)) continue;
@@ -233,13 +244,25 @@ function patch_restart_claim_already_done(PDO $pdo, int $agentId, int $targetId,
     return $installDone > 0 && patch_restart_boot_state($pdo, $agentId, $installDone, $nowTs)['state'] === 'booted';
 }
 
+/** The platform check runs before ordinary claim when the OS is missing. Manual jobs stay subject to that check. */
+function patch_restart_hold_unclaimable(PDO $pdo, int $agentId): void
+{
+    $queued = $pdo->prepare(script_runs_legacy_sql($pdo, "SELECT j.id, j.payload FROM jobs j
+        JOIN agents a ON a.id=j.agent_id WHERE a.tenant_id=? AND a.id=? AND j.status='queued'
+          AND j.job_type='restart'/*script_run_legacy*/ ORDER BY j.id FOR UPDATE", 'j'));
+    $queued->execute([tenant_require(), $agentId]);
+    foreach ($queued->fetchAll(PDO::FETCH_ASSOC) as $job) {
+        patch_restart_claim_allowed($pdo, $agentId, $job);
+    }
+}
+
 /** Called with the authenticated agent and candidate job locked, immediately before delivery. */
 function patch_restart_claim_allowed(PDO $pdo, int $agentId, array $job): bool
 {
     if (!$pdo->inTransaction()) throw new LogicException('Restart claim requires the job transaction');
     $tenantId = tenant_require();
     $jobId = (int)$job['id'];
-    $lookup = tenant_prepare($pdo, "SELECT j.created_by, UNIX_TIMESTAMP(j.created_at) AS created_ts, t.id AS target_id, r.id AS rollout_id, r.window_id
+    $lookup = tenant_prepare($pdo, "SELECT j.created_by, a.os_name, UNIX_TIMESTAMP(j.created_at) AS created_ts, t.id AS target_id, r.id AS rollout_id, r.window_id
         FROM jobs j JOIN agents a ON a.id=j.agent_id
         LEFT JOIN patch_rollout_targets t ON t.agent_id=a.id AND t.reboot_job_id=j.id
         LEFT JOIN patch_rollouts r ON r.id=t.rollout_id AND r.tenant_id=a.tenant_id
@@ -253,18 +276,19 @@ function patch_restart_claim_allowed(PDO $pdo, int $agentId, array $job): bool
     // A plan deletion cascades its targets. Older cron jobs have the exact controlled-restart
     // comment and no creating user. The admin Restart button has an empty payload.
     $legacyRollout = $link['created_by'] === null && ($plan['comment'] ?? null) === PATCH_RESTART_COMMENT;
-    if ($link['target_id'] === null && !$tagged && !$legacyRollout) return true;
+    $person = patch_restart_requires_person($link);
+    if ($link['target_id'] === null && !$tagged && !$legacyRollout && (!$person || $link['created_by'] !== null)) return true;
 
     $owned = $link['rollout_id'] !== null;
     $warning = $plan['warning_seconds'] ?? null;
-    $reason = PATCH_RESTART_HELD;
+    $reason = $person ? PATCH_RESTART_PERSON : PATCH_RESTART_HELD;
     if ($owned && (!$tagged || $plan['patch_rollout_target_id'] === (int)$link['target_id'])
         && is_int($warning) && $warning >= 30 && $warning <= 900) {
         $now = time();
         $createdTs = $link['created_ts'] === null ? null : (int)$link['created_ts'];
         if ($tagged && patch_restart_claim_already_done($pdo, $agentId, (int)$link['target_id'], $jobId, $createdTs, $now)) {
             $reason = PATCH_RESTART_ALREADY_DONE;
-        } else {
+        } elseif (!$person) {
             $windowId = $link['window_id'] === null ? null : (int)$link['window_id'];
             if (patch_restart_window_covers($pdo, $agentId, $windowId, $now, patch_restart_through($now, $warning), null)) return true;
         }

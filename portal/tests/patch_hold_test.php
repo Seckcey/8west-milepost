@@ -54,6 +54,10 @@ hold_check(patch_hold_restart_outcome($sent, 'installed', false, $expired) === [
     'waiting'=>true, 'hold'=>patch_hold_make('restart_window') + ['since'=>$finished],
     'result'=>'restart sent, then held: the maintenance window had closed before the computer picked it up',
 ], 'a claim after the window closes starts a new wait at expiry');
+hold_check(patch_hold_restart_outcome($sent, 'installed', false, ['kind'=>'person', 'finished_at'=>$finished]) === [
+    'waiting'=>true, 'hold'=>patch_hold_make('restart_person') + ['since'=>$finished],
+    'result'=>'restart held: a person must restart this computer',
+], 'a server refused at claim waits for a person even before the next tick');
 hold_check(patch_hold_restart_outcome($sent, 'installed', false, ['kind'=>'already_done', 'finished_at'=>$end]) === [
     'waiting'=>false, 'hold'=>null, 'result'=>'restart not needed: this computer was already restarted after the updates',
 ], 'a restart found unnecessary in the same second as the resume stays in history');

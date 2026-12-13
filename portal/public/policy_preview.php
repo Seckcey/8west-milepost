@@ -137,6 +137,7 @@ function pv_scope_label(string $scope, ?int $sid, array $names): string
     switch ($scope) {
         case 'default': return 'Milepost default';
         case 'server_os': return 'Windows Server';
+        case 'manual_restart': return 'Windows workstation not confirmed';
         case 'global':  return 'All computers';
         case 'client':  return 'Client' . (isset($names['client'][$sid]) ? ' — ' . $names['client'][$sid] : ($sid !== null ? " #$sid" : ''));
         case 'site':    return 'Site' . (isset($names['site'][$sid]) ? ' — ' . $names['site'][$sid] : ($sid !== null ? " #$sid" : ''));
@@ -247,6 +248,13 @@ if (patch_is_server_os($agent)) {
         $leaves['patch_settings.ring'] = $ring;
         $sources['patch_settings.ring'] = ['scope'=>'server_os', 'scope_id'=>null, 'overridden'=>$configured !== null];
     }
+}
+if (patch_restart_requires_person($agent)) {
+    $configured = $leaves['patch_settings.reboot.policy'] ?? null;
+    $leaves['patch_settings.reboot.policy'] = 'never';
+    $sources['patch_settings.reboot.policy'] = ['scope'=>patch_is_server_os($agent) ? 'server_os' : 'manual_restart',
+        'scope_id'=>null, 'overridden'=>$configured !== null && $configured !== 'never'];
+    unset($leaves['patch_settings.reboot.grace_min'], $leaves['patch_settings.reboot.prompt_user']);
 }
 $deviceLabel = $agent['display_name'] ?: $agent['hostname'] ?: ('#' . (int)$agent['id']);
 ?>

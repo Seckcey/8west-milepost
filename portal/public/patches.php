@@ -316,6 +316,7 @@ layout_header('Updates', $user);
   <div class="card-head"><h3>Update plans</h3></div>
   <p class="muted small upd-plans-intro">A plan runs the stages you include, starting with Test computers if selected.
      In each stage, Windows updates install as soon as each computer is online. App upgrades and restarts wait for a maintenance window.
+     Only workstations can restart automatically. A person restarts Windows Server computers.
      It moves on by itself when things look healthy and stops if too many computers fail. Each computer's stage is set in <a href="patches.php?tab=rules">Update rules</a>.</p>
   <div class="upd-callout is-caution" id="upd-load-error" role="alert" hidden>
     <div>
@@ -351,7 +352,7 @@ layout_header('Updates', $user);
         <label>Restart during<select id="ro-window"><option value="">Any maintenance window for the computer</option></select></label>
         <a class="upd-form-link" href="alerts.php">Set maintenance windows</a>
       </div>
-      <div id="ro-window-warn" class="alert alert-info" hidden>Windows updates will install, but app upgrades and restarts wait until a maintenance window is set.</div>
+      <div id="ro-window-warn" class="alert alert-info" hidden>Windows updates will install, but app upgrades and restarts wait until a maintenance window is set. A person must restart Windows Server computers even in a window.</div>
     </div>
     <div class="upd-step" role="group" aria-labelledby="ro-step-3">
       <h5 class="upd-step-title" id="ro-step-3"><span class="upd-step-n" aria-hidden="true">3</span> How carefully</h5>
@@ -391,7 +392,7 @@ layout_header('Updates', $user);
     <?php if ($isAdmin): ?><button type="button" class="btn-sm btn-ghost" id="pr-add">Add rule</button><?php endif; ?>
   </div>
   <p class="muted small">Set which stage each computer is in, which kinds of updates install automatically, and how restarts are handled.
-     A rule for one computer beats a rule for its group, site or client. Without a rule, workstations use <b>Everyone</b>. Windows Server computers use <b>Servers</b> and wait for an admin to start their plan. Computers in a plan install <b>Security and Critical</b> updates and restart <b>only if needed, during a maintenance window</b>.</p>
+     A rule for one computer beats a rule for its group, site or client. Without a rule, workstations use <b>Everyone</b>. Windows Server computers use <b>Servers</b> and wait for an admin to start their plan. A person restarts them. By default, workstations install <b>Security and Critical</b> updates and restart <b>only if needed, during a maintenance window</b>.</p>
   <div id="pr-list"><div class="upd-skel-rows" aria-hidden="true"><span class="mp-skel"></span><span class="mp-skel"></span><span class="mp-skel"></span></div></div>
 
   <?php if ($isAdmin): ?>
@@ -416,12 +417,12 @@ layout_header('Updates', $user);
       </label>
     </div>
     <div class="rule-editor-row">
-      <label>Restart<select id="pr-reboot"><option value="if_required">Restart only if needed</option><option value="never">Never restart (just report)</option><option value="force">Restart in a maintenance window</option></select></label>
-      <p class="muted small">Restarts happen only inside a maintenance window, and computers wait if none is set.</p>
+      <label>Workstation restart<select id="pr-reboot"><option value="if_required">Restart only if needed</option><option value="never">Never restart (just report)</option><option value="force">Restart in a maintenance window</option></select></label>
+      <p class="muted small"><b>Servers</b> &mdash; Milepost installs; a person restarts. This also applies when the operating system is unknown.</p>
       <label>Wait before restart (min)<input type="number" id="pr-grace" class="upd-narrow" value="60" step="1"></label>
       <label class="chk"><input type="checkbox" id="pr-prompt" checked> Give signed-in users a 5-minute warning</label>
     </div>
-    <p class="muted small">Restarts happen during a maintenance window, after the wait period. Users get a
+    <p class="muted small"><b>Workstations</b> &mdash; Restarts happen during a maintenance window, after the wait period. Users get a
        5-minute Windows warning with the box checked and a 30-second warning with it unchecked.</p>
     <div class="rule-editor-row">
       <label class="chk"><input type="checkbox" id="pr-winget"> Also update non-Microsoft apps (Chrome, Zoom, etc.) during plans</label>
@@ -745,6 +746,12 @@ layout_header('Updates', $user);
     tb.appendChild(body); w.appendChild(tb);
   }
 
+  function personalRestart(type, id) {
+    if (type !== 'device') return false;
+    const agent = optionsFor('device').find(a => String(a.id) === String(id));
+    return !agent || agent.restart_requires_person !== false;
+  }
+
   function renderRules() {
     const w = $('pr-list'); w.textContent = '';
     if (!data.rules.length) {
@@ -769,7 +776,11 @@ layout_header('Updates', $user);
       tr.appendChild(scope);
       tr.appendChild(el('td', null, stageLbl(ps.ring || 'broad')));
       tr.appendChild(el('td', 'muted small', (((ps.auto_approve || []).map(a => CLS[a] || a).join(', ')) || '—') + (ps.winget && ps.winget.auto_upgrade ? ' + non-Microsoft apps' : '')));
-      tr.appendChild(el('td', 'muted small', REBOOT[(ps.reboot && ps.reboot.policy) || 'if_required'] || 'Restart only if needed'));
+      const restart = REBOOT[(ps.reboot && ps.reboot.policy) || 'if_required'] || 'Restart only if needed';
+      const manual = 'Milepost installs; a person restarts.';
+      const summary = r.scope_type === 'device' ? (personalRestart(r.scope_type, r.scope_id) ? manual : restart)
+        : 'Workstations: ' + restart + '. Servers: ' + manual;
+      tr.appendChild(el('td', 'muted small', summary));
       const on = el('td'); on.appendChild(onOff(!!r.is_enabled)); tr.appendChild(on);
       const actTd = el('td'), act = el('div', 'row-actions upd-row-actions'); actTd.appendChild(act);
       if (ADMIN) {
@@ -799,6 +810,7 @@ layout_header('Updates', $user);
       if (ws.value !== keep) ws.value = '';
     }
     updateRoWindowWarn();
+    if (!$('pr-editor').hidden) updateRuleRestart();
   }
   function planHasWindow() {
     const enabled = data.enabled_window_scopes;
@@ -848,6 +860,14 @@ layout_header('Updates', $user);
       if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
   }
+  let workstationRestart;
+  function updateRuleRestart() {
+    const manual = personalRestart($('pr-scope-type').value, $('pr-scope-id').value);
+    const reboot = $('pr-reboot');
+    if (!reboot.disabled) workstationRestart = reboot.value;
+    reboot.value = manual ? 'never' : workstationRestart;
+    for (const field of [reboot, $('pr-grace'), $('pr-prompt')]) field.disabled = manual;
+  }
   function openRule(r) {
     showPart('rules');
     $('pr-editor').hidden = false; $('pr-msg').textContent = '';
@@ -859,12 +879,14 @@ layout_header('Updates', $user);
     $('pr-ring').value = ps.ring || 'broad';
     const auto = ps.auto_approve || (r ? [] : ['SecurityUpdates', 'CriticalUpdates']);
     document.querySelectorAll('.pr-auto').forEach(c => { c.checked = auto.indexOf(c.value) !== -1; });
+    $('pr-reboot').disabled = false;
     $('pr-reboot').value = (ps.reboot && ps.reboot.policy) || 'if_required';
     $('pr-grace').value = (ps.reboot && ps.reboot.grace_min != null) ? ps.reboot.grace_min : 60;
     $('pr-prompt').checked = ps.reboot ? !!ps.reboot.prompt_user : true;
     $('pr-winget').checked = !!(ps.winget && ps.winget.auto_upgrade);
     fillTarget('pr-scope-type', 'pr-target-wrap', 'pr-scope-id');
     if (r && r.scope_id) $('pr-scope-id').value = r.scope_id;
+    updateRuleRestart();
     $('pr-editor').scrollIntoView({ behavior: calm() ? 'auto' : 'smooth', block: 'nearest' });
   }
 
@@ -970,7 +992,11 @@ layout_header('Updates', $user);
     });
     $('pr-add').addEventListener('click', () => openRule(null));
     $('pr-cancel').addEventListener('click', () => { $('pr-editor').hidden = true; });
-    $('pr-scope-type').addEventListener('change', () => fillTarget('pr-scope-type', 'pr-target-wrap', 'pr-scope-id'));
+    $('pr-scope-type').addEventListener('change', () => {
+      fillTarget('pr-scope-type', 'pr-target-wrap', 'pr-scope-id');
+      updateRuleRestart();
+    });
+    $('pr-scope-id').addEventListener('change', updateRuleRestart);
     $('pr-editor').addEventListener('submit', async (e) => {
       e.preventDefault();
       const p = { action: 'prule_save', policy_id: $('pr-policy-id').value || '', name: $('pr-name').value, scope_type: $('pr-scope-type').value, ring: $('pr-ring').value, reboot_policy: $('pr-reboot').value, grace_min: $('pr-grace').value, is_enabled: $('pr-enabled').checked ? 1 : 0, prompt_user: $('pr-prompt').checked ? 1 : 0, winget_auto_upgrade: $('pr-winget').checked ? 1 : 0 };

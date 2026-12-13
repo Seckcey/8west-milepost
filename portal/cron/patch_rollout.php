@@ -448,7 +448,7 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
         $graceMin = max(0, (int)($ps['reboot']['grace_min'] ?? 60));
         $prompt   = !empty($ps['reboot']['prompt_user']);
         $automatic = in_array($policy, ['if_required', 'force'], true);
-        $needBoot = $rebootPending && ($automatic || $wuVerdict === 'await_restart');
+        $needBoot = $rebootPending && ($automatic || $ps['restart_requires_person'] || $wuVerdict === 'await_restart');
         if ($needBoot && (int)$t['reboot_job_id'] === 0) {
             // A hold prevents a new restart while results of a restart already sent still get collected.
             if (($hold = $clientBlocked((int)$t['client_id'])) !== null) return;

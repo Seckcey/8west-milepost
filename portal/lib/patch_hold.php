@@ -88,6 +88,8 @@ function patch_hold_restart_outcome(?array $event, string $state, bool $restartL
     return match ($expired['kind'] ?? null) {
         'held' => ['waiting'=>true, 'hold'=>patch_hold_make('restart_window') + ['since'=>$expired['finished_at']],
             'result'=>'restart sent, then held: the maintenance window had closed before the computer picked it up'],
+        'person' => ['waiting'=>true, 'hold'=>patch_hold_make('restart_person') + ['since'=>$expired['finished_at']],
+            'result'=>'restart held: a person must restart this computer'],
         'already_done' => ['waiting'=>false, 'hold'=>null,
             'result'=>'restart not needed: this computer was already restarted after the updates'],
         default => null,

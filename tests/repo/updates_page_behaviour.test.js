@@ -119,6 +119,39 @@ function open({ admin = true, replies = [GOOD()] } = {}) {
     gets: () => calls.filter((c) => c.method === 'GET'), posts: () => calls.filter((c) => c.method === 'POST') };
 }
 
+test('a forced rule only offers automatic restarts for workstations', async () => {
+  const data = GOOD();
+  data.scopes.agents = [
+    { id: 31, name: 'Server', restart_requires_person: true },
+    { id: 32, name: 'Workstation', restart_requires_person: false },
+  ];
+  data.rules = data.scopes.agents.map(a => ({ id: a.id, name: 'Synthetic rule', scope_type: 'device',
+    scope_id: a.id, scope_label: a.name, is_enabled: true, patch_settings: { ring: 'broad', reboot: { policy: 'force' } } }));
+  const p = open({ replies: [data] });
+  await p.settle();
+  const [server, workstation] = p.$('pr-list').children[0].children[1].children;
+  assert.match(server.textContent, /Milepost installs; a person restarts\./);
+  assert.doesNotMatch(server.textContent, /Restart in a maintenance window/);
+  assert.match(workstation.textContent, /Restart in a maintenance window/);
+  await p.$('pr-add').fire('click');
+  p.$('pr-scope-type').value = 'device';
+  await p.$('pr-scope-type').fire('change');
+  for (const [id, disabled] of [['31', true], ['32', false], ['99', true]]) {
+    p.$('pr-scope-id').value = id;
+    await p.$('pr-scope-id').fire('change');
+    for (const field of ['pr-reboot', 'pr-grace', 'pr-prompt']) assert.equal(p.$(field).disabled, disabled);
+    if (disabled) assert.equal(p.$('pr-reboot').value, 'never');
+  }
+  p.$('pr-scope-id').value = '32';
+  await p.$('pr-scope-id').fire('change');
+  assert.equal(p.$('pr-reboot').value, 'if_required');
+  p.$('pr-reboot').value = 'force';
+  data.scopes.agents[1].restart_requires_person = true;
+  await p.tick();
+  assert.equal(p.$('pr-reboot').value, 'never', 'an open editor reflects newly reported server inventory');
+  assert.equal(p.$('pr-reboot').disabled, true);
+});
+
 test('opening an editor shows its own part of the page and marks its tab, with no request and no reload', async () => {
   const p = open();
   await p.settle();

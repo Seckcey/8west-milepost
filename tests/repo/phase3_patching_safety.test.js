@@ -121,6 +121,13 @@ test('only a person-started rollout can select the server stage', () => {
   assert.match(preview, /patch_is_server_os\(\$agent\)[\s\S]*?patch_ring_for\(/, 'the preview must also apply the OS override');
 });
 
+test('the rule editor and effective preview explain the server restart override', () => {
+  const editor = UI.slice(UI.indexOf('id="pr-editor"'), UI.indexOf('</form>', UI.indexOf('id="pr-editor"')));
+  assert.match(editor, /Milepost installs; a person restarts\./);
+  assert.match(editor, /Workstation restart/);
+  assert.match(readN('portal/public/policy_preview.php'), /patch_restart_requires_person\(\$agent\)[\s\S]*?\$leaves\['patch_settings\.reboot\.policy'\] = 'never'/);
+});
+
 test('client update holds precede new installs and restarts on the target computer', () => {
   const target = CRON.slice(CRON.indexOf('function patch_target_step('), CRON.indexOf('function rollout_install_failed('));
   const pending = target.slice(target.indexOf("if ($state === 'pending')"), target.indexOf("if ($state === 'installing')"));

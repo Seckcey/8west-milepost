@@ -365,7 +365,7 @@ check($jobs(52) === [] && $jobs(54) === ['patch_install']
     'a tenant refusal in the step counts as a failure but commits the other computer and the halt verdict');
 
 // Keep the retry, automatic restart and personal restart plans independent.
-$startPlan = static function (int $group, string $policy, array $members, array $mixed = []) use (
+$startPlan = static function (int $group, string $policy, array $members, array $mixed = [], string $ring = 'broad') use (
     $p, $caseAgent, $capabilities, $scan, $appScan, $kbs, $apps
 ): void {
     $tenant = tenant_require();
@@ -381,9 +381,9 @@ $startPlan = static function (int $group, string $policy, array $members, array 
         $appScan->execute([$id,json_encode($withApps ? $apps : [])]);
         if ($withApps) s1_fixture_install_window($p, true, $id);
     }
-    mp_active_tenant_write($p, $tenant, static function (PDO $pdo) use ($group, $tenant): void {
+    mp_active_tenant_write($p, $tenant, static function (PDO $pdo) use ($group, $tenant, $ring): void {
         tenant_query($pdo, "INSERT INTO patch_rollouts(id,tenant_id,scope_type,scope_id,ring_order,status,advance_after_min,max_failure_pct)
-            VALUES(?,?,'group',?,?,'running',0,100)", [$group,$tenant,$group,json_encode(['broad'])]);
+            VALUES(?,?,'group',?,?,'running',0,100)", [$group,$tenant,$group,json_encode([$ring])]);
     });
 };
 $resultTarget = static fn(int $id): array => tenant_query($p, 'SELECT t.* FROM patch_rollout_targets t
@@ -560,4 +560,25 @@ foreach ([712,713] as $id) {
     check($resultTarget($id)['state'] === 'failed' && $resultTarget($id)['last_error'] === 'updates still pending after restart'
         && $jobs($id) === ['patch_install','restart','patch_scan'], "a remaining KB on $id fails without a second restart");
 }
+$servers = [731,732];
+$startPlan(735, 'force', $servers, [], 'server');
+foreach ($servers as $id) {
+    $p->prepare('UPDATE agents SET os_name=? WHERE tenant_id=? AND id=?')->execute(['Windows Server 2022',tenant_require(),$id]);
+    s1_fixture_install_window($p, true, $id);
+    $effective = patch_settings_for_agent($id);
+    check($effective['ring'] === 'server' && $effective['reboot']['policy'] === 'never', 'server OS overrides force');
+}
+$tick();
+foreach ($servers as $id) {
+    $jobResult($id, 'patch_install', 'done');
+    patch_upsert_status($id, ['pending'=>$id === 731 ? $kbs : [], 'reboot_pending'=>true]);
+}
+$tick();
+$tick();
+$rows = $waitingRows(735);
+foreach ($servers as $id) {
+    check($resultTarget($id)['state'] === 'installed' && $jobs($id) === ['patch_install']
+        && $rows[$id]['hold']['code'] === 'restart_person', 'a server waits for a person even inside a window, with or without listed KBs');
+}
+check(patch_restart_waiting_count($p, patch_rollout_get(735), [], time()) === 0, 'servers never wait for an automatic restart window');
 echo "Patch rollout install MySQL checks passed\n";

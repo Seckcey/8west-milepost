@@ -97,6 +97,12 @@ if ($method === 'GET') {
         }
 
         $allowedJobTypes = mp_agent_allowed_job_types($claimAgent);
+        if (!in_array('restart', $allowedJobTypes, true)
+            && (mp_agent_platform($claimAgent) === 'unknown' || mp_os_name_is_server((string)$claimAgent['os_name']))) {
+            // Otherwise bulk expiry would strand the installed target on a refused job.
+            require_once __DIR__ . '/../../lib/patch_restart_gate.php';
+            patch_restart_hold_unclaimable($pdo, (int)$claimAgent['id']);
+        }
         if ($allowedJobTypes === []) {
             $refusedIds = $pdo->prepare(
                 script_runs_legacy_sql($pdo, 'SELECT id FROM jobs WHERE agent_id=? AND status="queued"/*script_run_legacy*/ ORDER BY id FOR UPDATE')

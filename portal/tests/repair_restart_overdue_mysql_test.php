@@ -205,6 +205,17 @@ if ($restart) {
     $refused('explicitly unreadable client reboot policy cannot fall back to if_required');
     $patch('force');
     check($dispatch(true)['ok'],'an explicit valid force policy is readable');
+    $setOs = $p->prepare('UPDATE agents SET os_name=? WHERE tenant_id=? AND id=?');
+    foreach (['Windows Server 2022', null, '', 'unrecognized'] as $os) {
+        $setOs->execute([$os,tenant_require(),1]);
+        $trial(static function() use ($p):void {
+            check(!patch_allows_overdue_restart($p,1),'force requires a known workstation in the locked read');
+        });
+        check(empty($dispatch(true)['ok']),'no overdue restart preview for a server or unreadable OS');
+        $refused('no automatic overdue restart or attempt for a server or unreadable OS');
+    }
+    $setOs->execute(['Windows 11',tenant_require(),1]);
+    check($dispatch(true)['ok'],'the same workstation is eligible again under force');
     $p->exec('CREATE TEMPORARY TABLE policy_assignments(id INT PRIMARY KEY)');
     $trial(static function() use ($p):void {
         check(!patch_allows_overdue_restart($p,1),'missing assignment storage cannot supply the rollout default');
@@ -278,7 +289,13 @@ $trial(static function() use ($restart,$mode,$p,$job,$window,$patch):void {
     else $window(!$restart);
     check(!repair_execution_claim($p,$job,1),'claim checks changed '.($mode==='card'?'patch policy':'maintenance').' before delivery for '.$mode);
 });
-if ($restart) $window(true);
+if ($restart) {
+    $window(true);
+    $trial(static function() use ($p,$job,$setOs):void {
+        $setOs->execute(['Windows Server 2022',tenant_require(),1]);
+        check(!repair_execution_claim($p,$job,1),'a queued overdue repair cannot restart a newly identified server');
+    });
+}
 $p->beginTransaction();
 check(repair_execution_claim($p,$job,1),'the same queued job passes claim in its allowed window state for '.$mode);
 $q=tenant_query($p,"SELECT action_class FROM ai_actions WHERE tenant_id=? AND job_id=? AND phase='delivered'",[1,$job]);

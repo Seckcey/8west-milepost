@@ -200,6 +200,65 @@ check($code === 200 && $created['ok'] && $p->query('SELECT window_id FROM patch_
 $selectWindow->execute([8]);
 $p->prepare('UPDATE maintenance_windows SET is_enabled=1, ends_at=? WHERE id=8')->execute([gmdate('Y-m-d H:i:s', $now+1800)]);
 
+$setOs = $p->prepare('UPDATE agents SET os_name=? WHERE tenant_id=? AND id=?');
+$realtime = $p->prepare(script_runs_legacy_sql($p, "UPDATE jobs SET status='running', delivered_via='realtime', picked_at=UTC_TIMESTAMP()
+    WHERE id=? AND agent_id=? AND status='queued'/*script_run_legacy*/"));
+foreach (['poll','rt'] as $route) {
+    $mint($now);
+    $jobId = (int)$target()['reboot_job_id'];
+    check($jobId > 0, 'force still mints for the workstation in its window');
+    if ($route === 'rt') $realtime->execute([$jobId,1]);
+    // The OS can change after minting, even in the same maintenance window.
+    $setOs->execute(['Windows Server 2022',tenant_require(),1]);
+    check($viewWaits($now+3600) === 0, 'a queued server restart is not waiting on a window');
+    check($claim($route, $jobId) === null, "$route withholds an existing restart from a server");
+    $held->execute([$jobId]);
+    check($held->fetch() === ['status'=>'expired','output'=>PATCH_RESTART_PERSON], "$route records a personal restart hold");
+    $waiting("$route releases the server without failing the install");
+    $expiry = patch_rollout_restart_expiries($p, 1, [['target_id'=>1,'agent_id'=>1,'since'=>gmdate('Y-m-d H:i:s',$now-60)]]);
+    check($expiry[1]['kind'] === 'person', 'the waiting list can distinguish a server from a closed window');
+    $outcome = patch_hold_restart_outcome(['state'=>'resumed','result'=>'restart sent','observed_at'=>gmdate('Y-m-d H:i:s',$now-60)],
+        'installed', false, $expiry[1]);
+    check($outcome['hold']['reason'] === 'restart_person', 'the server waits for a person inside its maintenance window');
+    $before = $count();
+    $mint($now);
+    check($count() === $before, 'a stale force decision cannot mint a server restart in an open window');
+    $manual = mp_job_insert($p, 1, 1, 'restart', '');
+    check($claim()['id'] === $manual, 'an administrator can still restart a server');
+    if ($route === 'rt') {
+        $manualRt = mp_job_insert($p, 1, 1, 'restart', '');
+        $realtime->execute([$manualRt,1]);
+        check($claim('rt', $manualRt)['id'] === $manualRt, 'the realtime route also delivers a manual server restart');
+    }
+    $anonymous = mp_job_insert($p, 1, null, 'restart', '');
+    check($claim() === null, 'an untagged job without a creator cannot restart a server');
+    $held->execute([$anonymous]);
+    check($held->fetch() === ['status'=>'expired','output'=>PATCH_RESTART_PERSON], 'a missing creator does not prove a manual restart');
+    $setOs->execute(['Windows 11',tenant_require(),1]);
+    $mint($now);
+    $unknownJob = (int)$target()['reboot_job_id'];
+    if ($route === 'rt') $realtime->execute([$unknownJob,1]);
+    $setOs->execute([null,tenant_require(),1]);
+    check($unknownJob > 0 && $claim($route, $unknownJob) === null, "$route cannot deliver after the OS disappears");
+    $held->execute([$unknownJob]);
+    check($held->fetch() === ['status'=>'expired','output'=>PATCH_RESTART_PERSON], "$route preserves the hold through platform refusal");
+    $waiting("$route releases an unknown computer without failing the install");
+    $setOs->execute(['Windows 11',tenant_require(),1]);
+}
+$mint($now);
+$jobId = (int)$target()['reboot_job_id'];
+$setOs->execute([null,tenant_require(),1]);
+mp_active_tenant_write($p, tenant_require(), static function (PDO $pdo) use ($jobId): void {
+    $job = $pdo->prepare(script_runs_legacy_sql($pdo, 'SELECT id,payload FROM jobs WHERE id=? AND agent_id=?/*script_run_legacy*/ FOR UPDATE'));
+    $job->execute([$jobId,1]);
+    check(!patch_restart_claim_allowed($pdo,1,$job->fetch(PDO::FETCH_ASSOC)), 'an unreadable OS cannot admit a queued restart');
+});
+$waiting('missing OS releases the target without failure');
+$before = $count();
+$mint($now);
+check($count() === $before, 'missing OS cannot mint a restart');
+$setOs->execute(['Windows 11',tenant_require(),1]);
+
 $beforeBoot = $p->prepare('UPDATE jobs SET created_at=UTC_TIMESTAMP() - INTERVAL 5 MINUTE WHERE id=?');
 $pending = $p->prepare('UPDATE agent_patch_status SET reboot_pending=1, last_scan_at=FROM_UNIXTIME(?) WHERE agent_id=1');
 foreach (['boot after job', 'job during reboot', 'later scan cleared'] as $evidence) {

@@ -94,7 +94,17 @@ function mp_job_rt_claim(PDO $pdo, array $agent, int $tenantId, int $jobId, int 
             $pdo->rollBack();
             return $none('polling_required');
         }
-        if (!in_array($type, mp_agent_allowed_job_types($claimAgent), true)) {
+        $allowed = in_array($type, mp_agent_allowed_job_types($claimAgent), true);
+        if ($type === 'restart') {
+            require_once __DIR__ . '/patch_restart_gate.php';
+            // Even a platform refusal must release a rollout waiting for a person.
+            if (($allowed || patch_restart_requires_person($claimAgent))
+                && !patch_restart_claim_allowed($pdo, (int)$claimAgent['id'], $job)) {
+                if (!$pdo->commit()) throw new RuntimeException('Restart hold commit failed');
+                return $none('maintenance_window');
+            }
+        }
+        if (!$allowed) {
             $pdo->rollBack();
             return $none('job_type_refused');
         }
@@ -102,13 +112,6 @@ function mp_job_rt_claim(PDO $pdo, array $agent, int $tenantId, int $jobId, int 
             && mp_cleanup_payload_stopped($pdo, (int)$claimAgent['id'], (string)$job['payload'])) {
             $pdo->rollBack();
             return $none('cleanup_stopped');
-        }
-        if ($type === 'restart') {
-            require_once __DIR__ . '/patch_restart_gate.php';
-            if (!patch_restart_claim_allowed($pdo, (int)$claimAgent['id'], $job)) {
-                if (!$pdo->commit()) throw new RuntimeException('Restart hold commit failed');
-                return $none('maintenance_window');
-            }
         }
         $picked = (int)($job['picked_ts'] ?? 0);
         $notAfter = $picked + MP_JOB_RT_CLAIM_WINDOW_SECS;

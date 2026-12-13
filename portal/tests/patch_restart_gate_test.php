@@ -18,6 +18,16 @@ $cases = [
     ['if_required',  600, 59, false],
 ];
 $failed = 0;
+foreach ([
+    [[], true], [['os_name'=>null], true], [['os_name'=>'  '], true], [['os_name'=>'unknown'], true],
+    [['os_name'=>'Windows Server 2022'], true], [['os_name'=>'WINDOWS SERVER CORE'], true],
+    [['os_name'=>'Windows 11 Pro'], false],
+] as [$row, $manual]) {
+    if (patch_restart_requires_person($row) !== $manual) {
+        fwrite(STDERR, "Incorrect restart decision for " . json_encode($row) . "\n");
+        ++$failed;
+    }
+}
 foreach ($cases as [$policy, $remaining, $elapsed, $expected]) {
     $covers = static fn(int $start, int $through): bool =>
         $remaining !== null && $start === $now && $through <= $now + $remaining;

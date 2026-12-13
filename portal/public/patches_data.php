@@ -25,10 +25,14 @@ try {
     $gSt = tenant_prepare($pdo, 'SELECT g.id, g.name, g.client_id, g.site_id FROM device_groups g JOIN clients c ON c.id = g.client_id AND c.tenant_id = ? ORDER BY g.name');
     $gSt->execute([$scTid]);
     $groups = $gSt->fetchAll();
-    $aSt = $pdo->prepare("SELECT id, client_id, site_id, group_id, COALESCE(NULLIF(display_name,''), NULLIF(hostname,''), CONCAT('agent#',id)) AS name
+    $aSt = $pdo->prepare("SELECT id, client_id, site_id, group_id, os_name, COALESCE(NULLIF(display_name,''), NULLIF(hostname,''), CONCAT('agent#',id)) AS name
                             FROM agents WHERE is_archived=0 AND tenant_id = ? ORDER BY name");
     $aSt->execute([$scTid]);
-    $agents = $aSt->fetchAll();
+    foreach ($aSt->fetchAll(PDO::FETCH_ASSOC) as $agent) {
+        $agent['restart_requires_person'] = patch_restart_requires_person($agent);
+        unset($agent['os_name']);
+        $agents[] = $agent;
+    }
     $windowRows = tenant_query($pdo, 'SELECT * FROM maintenance_windows WHERE tenant_id = ? ORDER BY name', [$scTid])->fetchAll(PDO::FETCH_ASSOC);
     $enabledWindows = [];
     foreach ($windowRows as $w) {
