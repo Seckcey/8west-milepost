@@ -60,6 +60,10 @@ func helperFixture(t *testing.T, action, reply string) *terminalClient {
 				t.Error("bad bind request")
 			}
 			io.WriteString(b, reply)
+			if action == "terminal_open" {
+				// Closing the peer would race the client's deadline reset.
+				io.Copy(io.Discard, b)
+			}
 		}()
 		return a, nil
 	}}
