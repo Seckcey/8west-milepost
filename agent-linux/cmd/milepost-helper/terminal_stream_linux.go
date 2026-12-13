@@ -112,6 +112,13 @@ func (end terminalEnd) frame() []byte {
 }
 
 func streamTerminal(agent, runner *net.UnixConn, master *os.File, started time.Time) terminalEnd {
+	return streamTerminalWithPolicy(agent, runner, master, started, func() bool {
+		enabled, err := loadTerminalPolicy(terminalPolicyPath)
+		return err == nil && enabled
+	})
+}
+
+func streamTerminalWithPolicy(agent, runner *net.UnixConn, master *os.File, started time.Time, allowed func() bool) terminalEnd {
 	activity := make(chan time.Time)
 	done := make(chan struct{})
 	input := make(chan terminalEnd, 1)
@@ -150,8 +157,7 @@ func streamTerminal(agent, runner *net.UnixConn, master *os.File, started time.T
 				life.activity(termwire.Input, now)
 			}
 		case <-policy.C:
-			enabled, err := loadTerminalPolicy(terminalPolicyPath)
-			end.reason = life.reason(time.Now(), err == nil && enabled)
+			end.reason = life.reason(time.Now(), allowed())
 		case <-deadline.C:
 			if end.reason = life.reason(time.Now(), true); end.reason == "" {
 				deadline.Reset(min(time.Until(life.last.Add(terminalIdle)), time.Until(life.start.Add(terminalMaxAge))))

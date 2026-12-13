@@ -61,7 +61,7 @@ jobs:
         working-directory: agent-linux
         run: |
           set -euo pipefail
-          sudo "$(command -v go)" test -count=1 -timeout=30s ./cmd/milepost-helper -run '^(TestPrepareRuntimeDirectory|TestHelperCommand)'
+          sudo "$(command -v go)" test -count=1 -timeout=30s ./cmd/milepost-helper -run '^(TestPrepareRuntimeDirectory|TestHelperCommand|TestTerminal(FileSafety|LedgerProtection|PolicyMetadata|BindStorage|PolicyInit))'
       - name: Cross-build and inspect both Debian packages
         shell: bash
         working-directory: agent-linux

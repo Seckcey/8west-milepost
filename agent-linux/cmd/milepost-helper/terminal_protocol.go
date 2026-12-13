@@ -12,8 +12,8 @@ func decodeTerminalRequest(data []byte) (terminalRequest, error) {
 			return r, nil
 		}
 	case "terminal_bind":
-		if len(fields) == 5 && terminalField(fields, "agent_uid", &r.AgentUID) && terminalField(fields, "bearer", &r.Bearer) &&
-			terminalField(fields, "hostname", &r.Hostname) && terminalField(fields, "os_version", &r.OSVersion) {
+		if len(fields) == 4 && terminalField(fields, "agent_uid", &r.AgentUID) && terminalField(fields, "bearer", &r.Bearer) &&
+			terminalField(fields, "recover", &r.Recover) && terminalUID.MatchString(r.AgentUID) && hexDigestRE.MatchString(r.Bearer) {
 			return r, nil
 		}
 	case "terminal_open":
@@ -26,14 +26,14 @@ func decodeTerminalRequest(data []byte) (terminalRequest, error) {
 }
 
 type terminalRequest struct {
-	Action    string
-	AgentUID  string
-	Bearer    string
-	Hostname  string
-	OSVersion string
-	Grant     string
-	Cols      int
-	Rows      int
+	peerUID  uint32
+	Action   string
+	AgentUID string
+	Bearer   string
+	Recover  bool
+	Grant    string
+	Cols     int
+	Rows     int
 }
 
 type terminalResponse struct {
@@ -41,7 +41,8 @@ type terminalResponse struct {
 	Reason   string          `json:"reason,omitempty"`
 	Terminal *terminalStatus `json:"terminal,omitempty"`
 	Token    string          `json:"token,omitempty"`
-	AgentID  uint64          `json:"agent_id,omitempty"`
+	AgentID  *uint64         `json:"agent_id,omitempty"`
+	Bound    *bool           `json:"bound,omitempty"`
 }
 
 type terminalStatus struct {

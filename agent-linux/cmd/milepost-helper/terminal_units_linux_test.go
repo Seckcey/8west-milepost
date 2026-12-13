@@ -3,6 +3,7 @@ package main
 import (
 	"syscall"
 	"testing"
+	"time"
 )
 
 func TestTerminalUnitState(t *testing.T) {
@@ -50,5 +51,44 @@ func TestTerminalPeer(t *testing.T) {
 	peer, err := terminalPeer(a)
 	if err != nil || peer.Pid <= 0 {
 		t.Fatal("no peer credentials")
+	}
+}
+
+func TestTerminalFailedUnitCleanup(t *testing.T) {
+	const name = terminalUnitPrefix + "0123456789abcdef.service"
+	const failed = name + " loaded failed failed instance\n"
+	for _, tc := range []struct {
+		after           string
+		failReset, want bool
+	}{
+		{"", false, true}, {name + " loaded inactive dead instance", false, true}, {failed, false, false}, {name + " loaded active running instance", false, false}, {"", true, false},
+	} {
+		resets, lists := 0, 0
+		run := func(deadline time.Time, args ...string) (string, error) {
+			if args[len(args)-1] != name {
+				t.Fatal("wrong instance")
+			}
+			switch args[0] {
+			case "stop":
+				return "", nil
+			case "list-units":
+				lists++
+				if lists == 1 {
+					return failed, nil
+				}
+				return tc.after, nil
+			case "reset-failed":
+				resets++
+				if tc.failReset {
+					return "", errTerminalData
+				}
+				return "", nil
+			}
+			t.Fatal("unexpected command")
+			return "", errTerminalData
+		}
+		if stopTerminalUnitsWith(name, time.Now().Add(time.Second), run) != tc.want || resets != 1 {
+			t.Fatal("unconfirmed reset or failed instance retained")
+		}
 	}
 }

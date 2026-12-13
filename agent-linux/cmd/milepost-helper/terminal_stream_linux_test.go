@@ -1,8 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"encoding/binary"
+	"errors"
+	"io"
+	"net"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -149,5 +154,131 @@ func TestTerminalStreamFixedTimeouts(t *testing.T) {
 		}
 		m.Close()
 		s.Close()
+	}
+}
+
+func TestTerminalStalledOutput(t *testing.T) {
+	t.Parallel()
+	agent, helper := unixPair(t)
+	control, _ := unixPair(t)
+	for _, c := range []*net.UnixConn{helper, control} {
+		if err := c.SetDeadline(time.Time{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := helper.SetWriteBuffer(1024); err != nil {
+		t.Fatal(err)
+	}
+	// Force one maximum-sized read and leave the peer unread until timeout.
+	m, err := os.CreateTemp(t.TempDir(), "output")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	payload := bytes.Repeat([]byte("x"), termwire.MaxFrame)
+	if _, err = m.Write(payload); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = m.Seek(0, 0); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Now()
+	done := make(chan terminalEnd, 1)
+	go func() { done <- streamTerminalWithPolicy(helper, control, m, started, func() bool { return true }) }()
+	select {
+	case end := <-done:
+		if end.reason != "socket_lost" || time.Since(started) < 30*time.Second {
+			t.Fatal("incorrect output deadline", end.reason)
+		}
+	case <-time.After(36 * time.Second):
+		t.Fatal("non-reading agent held session")
+	}
+	helper.Close()
+	if err = agent.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := io.ReadAll(agent)
+	if err != nil || len(raw) <= 4 || len(raw) >= 4+len(payload) || !bytes.Equal(raw[:4], []byte{termwire.Output, 0, 128, 0}) || !bytes.Equal(raw[4:], payload[:len(raw)-4]) {
+		t.Fatal("expected partial output without an end frame", len(raw), err)
+	}
+}
+
+func TestTerminalStalledInput(t *testing.T) {
+	t.Parallel()
+	agent, helper := unixPair(t)
+	if err := helper.SetDeadline(time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	// Fill the pipe without assuming its capacity.
+	if err = w.SetWriteDeadline(time.Now().Add(100 * time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		if _, err = w.Write(make([]byte, 4096)); err != nil {
+			break
+		}
+	}
+	if !errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatal(err)
+	}
+	if err := termwire.WriteFrame(agent, termwire.Input, []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan terminalEnd, 1)
+	started := time.Now()
+	go func() { done <- terminalInput(helper, w, make(chan time.Time, 1), make(chan struct{})) }()
+	select {
+	case end := <-done:
+		if end.reason != "error" || time.Since(started) < 10*time.Second {
+			t.Fatal("incorrect input deadline")
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("PTY write hung")
+	}
+}
+
+func TestTerminalLivePolicyFlip(t *testing.T) {
+	t.Parallel()
+	agent, helper := unixPair(t)
+	control, _ := unixPair(t)
+	for _, c := range []*net.UnixConn{agent, helper, control} {
+		if err := c.SetDeadline(time.Now().Add(21 * time.Second)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	var policy atomic.Bool
+	policy.Store(true)
+	done := make(chan terminalEnd, 1)
+	started := time.Now()
+	go func() { done <- streamTerminalWithPolicy(helper, control, r, started, policy.Load) }()
+	if _, err = w.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if kind, _, err := termwire.ReadFrame(agent); err != nil || kind != termwire.Output {
+		t.Fatal("no live output")
+	}
+	policy.Store(false)
+	if kind, p, err := termwire.ReadFrame(agent); err != nil || kind != termwire.End || p[0] != 4 || time.Since(started) < 15*time.Second {
+		t.Fatal("policy did not close live session", err)
+	}
+	select {
+	case end := <-done:
+		if end.reason != "error" {
+			t.Fatal("wrong stop reason")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("policy stop hung")
 	}
 }

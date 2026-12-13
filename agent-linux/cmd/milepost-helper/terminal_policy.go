@@ -14,10 +14,6 @@ var errTerminalData = errors.New("invalid terminal data")
 
 // Struct decoding alone accepts duplicate keys and case-insensitive matches.
 func terminalObject(data []byte) (map[string]json.RawMessage, error) {
-	return readTerminalObject(data, false)
-}
-
-func readTerminalObject(data []byte, enrollment bool) (map[string]json.RawMessage, error) {
 	d := json.NewDecoder(bytes.NewReader(data))
 	t, err := d.Token()
 	if !utf8.Valid(data) || err != nil || t != json.Delim('{') {
@@ -32,11 +28,7 @@ func readTerminalObject(data []byte, enrollment bool) (map[string]json.RawMessag
 			return nil, errTerminalData
 		}
 		if fields[k] != nil {
-			if !enrollment || k != "agent_id" {
-				return nil, errTerminalData
-			}
-			// An ambiguous ID invalidates the binding, but the replacement token is still needed.
-			v = json.RawMessage("null")
+			return nil, errTerminalData
 		}
 		fields[k] = v
 	}

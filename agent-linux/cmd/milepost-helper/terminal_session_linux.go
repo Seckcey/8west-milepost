@@ -13,6 +13,7 @@ import (
 
 type terminalChecks struct {
 	policy, policyErr, update, unit, swept, storage, trust, shell bool
+	clock, pending                                                bool
 }
 
 func (m *terminalManager) dispatch(conn *net.UnixConn, req terminalRequest, agentUID uint32) {
@@ -26,7 +27,8 @@ func (m *terminalManager) dispatch(conn *net.UnixConn, req terminalRequest, agen
 		status := m.Status()
 		reply = terminalResponse{OK: true, Terminal: &status}
 	case "terminal_bind":
-		reply = handleTerminalBind(req, agentUID)
+		req.peerUID = agentUID
+		reply = handleTerminalBind(req)
 	case "terminal_bind_commit":
 		reply = handleTerminalBindCommit()
 	default:
@@ -35,8 +37,8 @@ func (m *terminalManager) dispatch(conn *net.UnixConn, req terminalRequest, agen
 	_ = json.NewEncoder(conn).Encode(reply)
 }
 
-func (c terminalChecks) status(b terminalBinding, now time.Time) terminalStatus {
-	s := terminalStatus{Version: helperVersion, AgentUID: b.AgentUID, Bound: b.bound(), BindPending: b.pending(now)}
+func (c terminalChecks) status(b terminalBinding) terminalStatus {
+	s := terminalStatus{Version: helperVersion, AgentUID: b.AgentUID, Bound: b.bound(), BindPending: c.pending}
 	if s.Bound {
 		s.AgentID = b.AgentID
 	}
@@ -53,6 +55,8 @@ func (c terminalChecks) status(b terminalBinding, now time.Time) terminalStatus 
 		s.Reason = "cleanup_pending"
 	case !c.storage:
 		s.Reason = "storage"
+	case c.clock:
+		s.Reason = "clock"
 	case !s.Bound:
 		s.Reason = "unbound"
 	case !c.trust:
@@ -92,44 +96,82 @@ func updateActive() bool {
 	return !os.IsNotExist(err)
 }
 
-func (m *terminalManager) inspect() (terminalStatus, ed25519.PublicKey) {
-	c := terminalChecks{update: updateActive(), unit: m.supported && terminalUnitReady(), swept: m.swept && m.cleaning == 0}
+type terminalRuntime struct {
+	now   func() time.Time
+	ready func() bool
+	read  func() (terminalChecks, terminalBinding, ed25519.PublicKey)
+	start func(string, terminalSize, time.Time, func(*net.UnixConn, terminalSize) bool) (*net.UnixConn, *os.File, error)
+	stop  func(string, time.Time) bool
+	sleep func(time.Duration)
+}
+
+func terminalSystem() terminalRuntime {
+	return terminalRuntime{now: time.Now, ready: terminalUnitReady, read: readTerminalAccess, start: startTerminalUnit, stop: stopTerminalUnits, sleep: time.Sleep}
+}
+
+func readTerminalAccess() (terminalChecks, terminalBinding, ed25519.PublicKey) {
+	c := terminalChecks{update: updateActive()}
 	policy, err := loadTerminalPolicy(terminalPolicyPath)
 	c.policy, c.policyErr = policy, err != nil
 	key, err := loadUpdatePublicKey()
 	c.trust = err == nil
 	shell, _ := terminalShell()
 	c.shell = shell != ""
-	now := time.Now()
+	binding, _, err := loadTerminalBinding()
+	pending, pendingErr := readTerminalPending(terminalFiles.pending)
+	c.pending = pending.Token != ""
+	c.storage = err == nil && pendingErr == nil
+	return c, binding, key
+}
+
+func (m *terminalManager) inspect(host terminalRuntime, ready bool) (terminalStatus, ed25519.PublicKey) {
+	c, binding, key := host.read()
+	c.unit = m.supported && ready
+	c.swept = m.swept && m.cleaning == 0
+	if c.storage {
+		c.storage = false
+		m.checkLedger(&c, host.now())
+	}
+	return c.status(binding), key
+}
+
+func (m *terminalManager) checkLedger(c *terminalChecks, now time.Time) {
 	if m.swept && m.ledger == nil && m.slots == 0 {
 		m.ledger, _ = openTerminalLedger(ledgerPath, now)
 	}
-	binding, _, err := loadTerminalBinding()
-	if err != nil {
-		binding = terminalBinding{}
+	if m.ledger != nil {
+		ahead, err := m.ledger.clockAhead(now)
+		c.storage, c.clock = err == nil, ahead
 	}
-	c.storage = err == nil && m.ledger != nil && m.ledger.update(now, nil) == nil
-	return c.status(binding, now), key
 }
 
 func (m *terminalManager) Status() terminalStatus {
+	host := terminalSystem()
+	ready := host.ready()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	s, _ := m.inspect()
+	s, _ := m.inspect(host, ready)
 	return s
 }
 
-func (m *terminalManager) admit(g termwire.Grant) (*terminalSlot, string) {
+func (m *terminalManager) admit(g termwire.Grant, host terminalRuntime) (*terminalSlot, string) {
+	m.mu.Lock()
+	full := m.slots >= terminalLimit
+	m.mu.Unlock()
+	if full {
+		return nil, "busy"
+	}
+	ready := host.ready()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.slots >= terminalLimit {
 		return nil, "busy"
 	}
-	s, key := m.inspect()
+	s, key := m.inspect(host, ready)
 	if !s.Ready {
 		return nil, "unsupported"
 	}
-	now := time.Now()
+	now := host.now()
 	if verifyTerminalGrant(g, key, s.AgentID, now) != nil {
 		return nil, "grant_invalid"
 	}
@@ -152,6 +194,10 @@ func terminalPeerWaiting(c *net.UnixConn) bool {
 }
 
 func (m *terminalManager) Open(conn *net.UnixConn, req terminalRequest) {
+	m.open(conn, req, terminalSystem())
+}
+
+func (m *terminalManager) open(conn *net.UnixConn, req terminalRequest, host terminalRuntime) {
 	deadline := time.Now().Add(8 * time.Second)
 	if conn.SetDeadline(deadline) != nil {
 		return
@@ -167,7 +213,7 @@ func (m *terminalManager) Open(conn *net.UnixConn, req terminalRequest) {
 		_ = reply.Encode(terminalResponse{Reason: "grant_invalid"})
 		return
 	}
-	slot, reason := m.admit(g)
+	slot, reason := m.admit(g, host)
 	if slot == nil {
 		<-m.openings
 		_ = reply.Encode(terminalResponse{Reason: reason})
@@ -176,26 +222,18 @@ func (m *terminalManager) Open(conn *net.UnixConn, req terminalRequest) {
 
 	// Recheck after PID 1 starts the runner, before authorizing the shell.
 	authorize := func(c *net.UnixConn, size terminalSize) bool {
-		if !bindMu.TryLock() {
+		// The binding is atomically replaced. A concurrent rotation cannot veto a spent grant.
+		checks, b, key := host.read()
+		if !b.bound() || checks.update || checks.policyErr || !checks.policy || !checks.trust || !checks.shell || !slot.ledger.reserved(g, host.now()) {
 			return false
 		}
-		defer bindMu.Unlock()
-		b, _, err := loadTerminalBinding()
-		if err != nil || !b.bound() || updateActive() {
-			return false
-		}
-		allow, err := loadTerminalPolicy(terminalPolicyPath)
-		if err != nil || !allow || !slot.ledger.reserved(g, time.Now()) {
-			return false
-		}
-		key, err := loadUpdatePublicKey()
-		return err == nil && verifyTerminalGrant(g, key, b.AgentID, time.Now()) == nil && terminalPeerWaiting(conn) && sendTerminalSize(c, size)
+		return verifyTerminalGrant(g, key, b.AgentID, host.now()) == nil && terminalPeerWaiting(conn) && sendTerminalSize(c, size)
 	}
 	until := time.Now().Add(5 * time.Second)
 	if deadline.Before(until) {
 		until = deadline
 	}
-	runner, master, err := startTerminalUnit(slot.instance, normalizedSize(req.Cols, req.Rows), until, authorize)
+	runner, master, err := host.start(slot.instance, normalizedSize(req.Cols, req.Rows), until, authorize)
 	<-m.openings
 	end := terminalEnd{reason: "conpty_failed"}
 	if err != nil {
@@ -210,10 +248,10 @@ func (m *terminalManager) Open(conn *net.UnixConn, req terminalRequest) {
 	}
 	conn.Close()
 	for {
-		confirmed := stopTerminalUnits(terminalUnitPrefix+slot.instance+".service", time.Now().Add(10*time.Second))
+		confirmed := host.stop(terminalUnitPrefix+slot.instance+".service", time.Now().Add(10*time.Second))
 		if m.stopped(slot, end.reason, end.exit, confirmed) {
 			return
 		}
-		time.Sleep(30 * time.Second)
+		host.sleep(30 * time.Second)
 	}
 }

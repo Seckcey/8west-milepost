@@ -52,10 +52,34 @@ func inactiveTerminals(output string) bool {
 }
 
 func stopTerminalUnits(pattern string, deadline time.Time) bool {
+	return stopTerminalUnitsWith(pattern, deadline, terminalSystemctl)
+}
+
+func stopTerminalUnitsWith(pattern string, deadline time.Time, run func(time.Time, ...string) (string, error)) bool {
 	// CollectMode may already have unloaded the unit by the time stop runs.
-	_, _ = terminalSystemctl(deadline, "stop", "--", pattern)
-	output, err := terminalSystemctl(deadline, "list-units", "--all", "--plain", "--full", "--no-legend", "--", pattern)
-	return err == nil && inactiveTerminals(output)
+	_, _ = run(deadline, "stop", "--", pattern)
+	list := func() (string, error) {
+		return run(deadline, "list-units", "--all", "--plain", "--full", "--no-legend", "--", pattern)
+	}
+	output, err := list()
+	if err != nil {
+		return false
+	}
+	if inactiveTerminals(output) {
+		return true
+	}
+	// A denied runner exits nonzero. Confirm cleanup again after reset.
+	for _, line := range strings.Split(output, "\n") {
+		f := strings.Fields(line)
+		if len(f) >= 4 && strings.HasPrefix(f[0], terminalUnitPrefix) && f[1] == "loaded" && f[2] == "failed" && f[3] == "failed" {
+			if _, err = run(deadline, "reset-failed", "--", pattern); err != nil {
+				return false
+			}
+			output, err = list()
+			return err == nil && inactiveTerminals(output)
+		}
+	}
+	return false
 }
 
 func prepareTerminalDirectory() bool {

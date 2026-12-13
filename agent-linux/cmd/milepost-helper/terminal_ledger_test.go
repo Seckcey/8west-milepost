@@ -130,3 +130,113 @@ func TestTerminalLedgerCompaction(t *testing.T) {
 		t.Fatal("compaction allowed replay")
 	}
 }
+
+func TestTerminalLedgerInterruptedAppend(t *testing.T) {
+	now := time.Unix(1000, 0)
+	path := filepath.Join(t.TempDir(), "ledger")
+	l := fixtureLedger(t, path, now.Add(-6*time.Minute))
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, failure := range []error{nil, os.ErrPermission} {
+		l.write = func(f *os.File, p []byte) (int, error) {
+			n, err := f.Write(p[:len(p)/2])
+			if err != nil {
+				return n, err
+			}
+			return n, failure
+		}
+		if l.Spend(ledgerGrant(1, 1100), now) == nil {
+			t.Fatal("short append accepted")
+		}
+		after, err := os.ReadFile(path)
+		if err != nil || !bytes.Equal(before, after) {
+			t.Fatal("failed append was not rolled back")
+		}
+	}
+	l.write = nil
+	for _, at := range []int64{1000, 900} {
+		f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = f.WriteString(`{"v":1,"t":"op`); err != nil {
+			t.Fatal(err)
+		}
+		f.Close()
+		if err = l.recover(time.Unix(at, 0)); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		state, err := parseLedger(data)
+		if err != nil || len(state.rows) != 1 || state.rows[0].Exp != 1150 {
+			t.Fatal("repair lost quarantine")
+		}
+	}
+	if l.Spend(ledgerGrant(1, 1150), now) == nil {
+		t.Fatal("repair allowed replay")
+	}
+	if err = os.WriteFile(path, append(before, []byte("{}\npartial")...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if l.recover(now) == nil {
+		t.Fatal("repaired earlier corruption")
+	}
+}
+
+func TestTerminalLedgerClock(t *testing.T) {
+	now := time.Unix(1000, 0)
+	future := now.Add(time.Hour)
+	l := fixtureLedger(t, filepath.Join(t.TempDir(), "ledger"), future)
+	for _, at := range []time.Time{now, future, future.Add(time.Second), now} {
+		ahead, err := l.clockAhead(at)
+		if err != nil || ahead == at.After(future) {
+			t.Fatal("wrong clock state", at, err)
+		}
+	}
+}
+
+func TestTerminalLedgerKeepsOutstandingOpen(t *testing.T) {
+	now := time.Unix(1050, 0)
+	path := filepath.Join(t.TempDir(), "ledger")
+	l := fixtureLedger(t, path, now.Add(-time.Minute))
+	live := ledgerGrant(2000, 1190)
+	var b bytes.Buffer
+	appendLedgerLine(&b, ledgerRecord{V: 1, Type: "floor", Exp: 1140})
+	appendLedgerLine(&b, terminalOpenRecord(live, now))
+	zero := int64(0)
+	for i := 0; i < 998; i++ {
+		r := terminalOpenRecord(ledgerGrant(i, 1170), now)
+		appendLedgerLine(&b, r)
+		appendLedgerLine(&b, ledgerRecord{V: 1, Type: "close", At: now.Unix(), Ref: r.Ref, Reason: "idle", Secs: &zero})
+	}
+	if err := os.WriteFile(path, b.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, i := range []int{998, 999} {
+		if err := l.Spend(ledgerGrant(i, 1180), now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !l.reserved(live, now) {
+		t.Fatal("lost outstanding reservation")
+	}
+	if err := l.Close(termwire.SessionRef(live.Nonce), "idle", 0, nil); err != nil {
+		t.Fatal(err)
+	}
+	if l.Spend(live, now) == nil {
+		t.Fatal("replayed outstanding grant")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := parseLedger(data)
+	if err != nil || len(s.rows) != 1003 || s.rows[0].Exp != 1170 || len(s.live) != 2 {
+		t.Fatal("bad compacted ledger", err)
+	}
+}

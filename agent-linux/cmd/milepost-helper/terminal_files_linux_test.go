@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 )
 
@@ -52,4 +53,27 @@ func TestTerminalPolicyMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	refused()
+}
+
+func TestTerminalFileSafety(t *testing.T) {
+	if os.Geteuid() != 0 || os.Getegid() != 0 {
+		t.Skip("root-owned files")
+	}
+	path := filepath.Join(t.TempDir(), "file")
+	initMust(t, os.WriteFile(path, []byte("1234"), 0600))
+	if _, err := readTerminalFile(path, 0, 0600, 4); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readTerminalFile(path, 0, 0600, 3); err == nil {
+		t.Fatal("read beyond limit")
+	}
+	initMust(t, os.Chown(path, 0, 12345))
+	if _, err := readTerminalFile(path, 0, 0600, 4); err == nil {
+		t.Fatal("accepted wrong group")
+	}
+	initMust(t, os.Remove(path))
+	initMust(t, syscall.Mkfifo(path, 0600))
+	if _, err := readTerminalFile(path, 0, 0600, 4); err == nil {
+		t.Fatal("accepted fifo")
+	}
 }

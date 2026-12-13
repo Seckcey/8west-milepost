@@ -26,6 +26,7 @@ type terminalLedger struct {
 	path    string
 	open    func(string) (*os.File, error)
 	replace func(string, []byte) error
+	write   func(*os.File, []byte) (int, error)
 }
 
 type ledgerRecord struct {
@@ -152,9 +153,33 @@ func (l *terminalLedger) update(now time.Time, fn func(ledgerState) ([]ledgerRec
 	if err != nil {
 		return err
 	}
-	s, err := parseLedger(data)
+	if len(data) > ledgerLimit+1024 {
+		return errTerminalData
+	}
+	end := bytes.LastIndexByte(data, '\n') + 1
+	s, err := parseLedger(data[:end])
 	if err != nil {
 		return err
+	}
+	if end != len(data) {
+		// A torn final append may have contained a spent nonce.
+		s.rows[0].Exp = max(s.rows[0].Exp, now.Unix()+150)
+		var repaired bytes.Buffer
+		for _, r := range s.rows {
+			appendLedgerLine(&repaired, r)
+		}
+		if err = f.Close(); err != nil {
+			return err
+		}
+		data = repaired.Bytes()
+		if err = l.replace(l.path, data); err != nil {
+			return err
+		}
+		f, err = l.open(l.path)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
 	}
 	if fn == nil {
 		return nil
@@ -182,10 +207,40 @@ func (l *terminalLedger) update(now time.Time, fn func(ledgerState) ([]ledgerRec
 		}
 		return l.replace(l.path, s.compact())
 	}
-	if _, err := f.Write(b.Bytes()); err != nil {
-		return err
+	write := l.write
+	if write == nil {
+		write = (*os.File).Write
 	}
-	return f.Sync()
+	n, err := write(f, b.Bytes())
+	if err == nil && n != b.Len() {
+		err = io.ErrShortWrite
+	}
+	if err == nil {
+		err = f.Sync()
+	}
+	if err != nil {
+		if truncateErr := f.Truncate(int64(len(data))); truncateErr != nil {
+			// Some filesystems cannot truncate an append-only handle.
+			f.Close()
+			if replaceErr := l.replace(l.path, data); replaceErr != nil {
+				return replaceErr
+			}
+			return err
+		}
+		if syncErr := f.Sync(); syncErr != nil {
+			return syncErr
+		}
+	}
+	return err
+}
+
+func (l *terminalLedger) clockAhead(now time.Time) (bool, error) {
+	var ahead bool
+	err := l.update(now, func(s ledgerState) ([]ledgerRecord, error) {
+		ahead = s.rows[0].Exp >= now.Unix()+150
+		return nil, nil
+	})
+	return ahead, err
 }
 
 func (l *terminalLedger) recover(now time.Time) error {

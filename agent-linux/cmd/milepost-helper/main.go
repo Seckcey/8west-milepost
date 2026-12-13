@@ -78,6 +78,9 @@ type identity struct {
 }
 
 func main() {
+	if terminalPolicyInitArgs(os.Args[1:]) {
+		os.Exit(runTerminalPolicyInit())
+	}
 	if os.Geteuid() != 0 {
 		fatal("helper must run as root")
 	}
@@ -396,7 +399,11 @@ func loadPolicy(path string) (policy, error) {
 }
 
 func features(p policy, agentUID uint32) featureSet {
-	return featureSet{Available: true, Command: true, ServiceControl: len(p.AllowedServices) > 0, PackageInstall: len(p.AllowedPackages) > 0, Reboot: p.AllowReboot, AgentUpdate: p.AllowAgentUpdate && updatePrerequisitesReady(agentUID)}
+	return featuresWithUpdate(p, bindUnresolved(), func() bool { return updatePrerequisitesReady(agentUID) })
+}
+
+func featuresWithUpdate(p policy, unresolved bool, ready func() bool) featureSet {
+	return featureSet{Available: true, Command: true, ServiceControl: len(p.AllowedServices) > 0, PackageInstall: len(p.AllowedPackages) > 0, Reboot: p.AllowReboot, AgentUpdate: p.AllowAgentUpdate && !unresolved && ready()}
 }
 
 func peerUID(connection *net.UnixConn) (uint32, error) {

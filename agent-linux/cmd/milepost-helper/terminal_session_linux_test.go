@@ -9,7 +9,6 @@ import (
 )
 
 func TestTerminalStatusDenials(t *testing.T) {
-	now := time.Now()
 	b := terminalBinding{AgentUID: bindUID, AgentID: 17}
 	for _, tc := range []struct {
 		have   terminalChecks
@@ -25,18 +24,17 @@ func TestTerminalStatusDenials(t *testing.T) {
 		{terminalChecks{policy: true, unit: true, swept: true, storage: true, trust: true}, "no_shell"},
 		{terminalChecks{policy: true, unit: true, swept: true, storage: true, trust: true, shell: true}, ""},
 	} {
-		s := tc.have.status(b, now)
+		s := tc.have.status(b)
 		if s.Reason != tc.reason || s.Ready != (tc.reason == "") || !s.Bound || s.AgentID != 17 || s.AgentUID != bindUID || s.Version != helperVersion {
 			t.Fatal("incorrect readiness", tc.reason)
 		}
 	}
 	checks := terminalChecks{policy: true, unit: true, swept: true, storage: true, trust: true, shell: true}
-	if s := checks.status(terminalBinding{}, now); s.Reason != "unbound" || s.Ready || s.Bound || s.BindPending {
+	if s := checks.status(terminalBinding{}); s.Reason != "unbound" || s.Ready || s.Bound || s.BindPending {
 		t.Fatal("unbound")
 	}
-	b.LastAttempt = now.Unix()
-	b.PendingUntil = b.LastAttempt + 3600
-	if s := checks.status(b, now); s.Reason != "unbound" || s.Ready || s.Bound || !s.BindPending || s.AgentID != 0 {
+	checks.pending = true
+	if s := checks.status(terminalBinding{}); s.Reason != "unbound" || s.Ready || s.Bound || !s.BindPending || s.AgentID != 0 {
 		t.Fatal("pending binding reported ready")
 	}
 }
@@ -81,5 +79,21 @@ func TestTerminalLaunchPeer(t *testing.T) {
 	agent.Close()
 	if terminalPeerWaiting(helper) {
 		t.Fatal("closed peer looked available")
+	}
+}
+func TestTerminalClockStatus(t *testing.T) {
+	now := time.Unix(1000, 0)
+	m := newTerminalManager()
+	m.swept = true
+	m.ledger = fixtureLedger(t, filepath.Join(t.TempDir(), "sessions"), now.Add(time.Hour))
+	c := terminalChecks{policy: true, unit: true, swept: true, trust: true, shell: true}
+	m.checkLedger(&c, now)
+	b := terminalBinding{AgentUID: bindUID, AgentID: 17}
+	if s := c.status(b); s.Ready || s.Reason != "clock" {
+		t.Fatal("future floor advertised ready")
+	}
+	m.checkLedger(&c, now.Add(time.Hour+time.Second))
+	if s := c.status(b); !s.Ready {
+		t.Fatal("clock did not recover")
 	}
 }

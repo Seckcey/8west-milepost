@@ -69,6 +69,7 @@ func TestTerminalDispatchStrict(t *testing.T) {
 	for _, line := range []string{
 		`{"action":"terminal_status","grant":""}`, `{"action":"terminal_status","action":"terminal_status"}`,
 		`{"Action":"terminal_status"}`, `{"action":"terminal_status"} {}`, `{"action":"terminal_other"}`,
+		`{"action":"terminal_bind","agent_uid":"test","hostname":"test","os_version":"test","bearer":""}`,
 		`{"action":"terminal_bind","agent_id":1}`, `{"action":"terminal_bind_commit","agent_uid":"x"}`,
 		`{"action":"terminal_open","grant":"bad","cols":20,"rows":5,"sid":"x"}`,
 		`{"action":"terminal_open","grant":"bad","cols":null,"rows":5}`,
@@ -81,7 +82,7 @@ func TestTerminalDispatchStrict(t *testing.T) {
 	for _, line := range []string{
 		`{"action":"terminal_status"}`, `{"action":"terminal_bind_commit"}`,
 		`{"action":"terminal_open","grant":"bad","cols":20,"rows":5}`,
-		`{"action":"terminal_bind","agent_uid":"test","hostname":"test","os_version":"test","bearer":""}`,
+		`{"action":"terminal_bind","agent_uid":"` + bindUID + `","bearer":"` + bindRequestFixture().Bearer + `","recover":false}`,
 	} {
 		if _, err := decodeTerminalRequest([]byte(line)); err != nil {
 			t.Fatal("valid request shape refused")
