@@ -1,0 +1,351 @@
+/** Real gallery pages, scripted session API. Pass a directory for the 27 review screenshots. */
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const { chromium } = createRequire(import.meta.url)('playwright');
+const here = path.dirname(fileURLToPath(import.meta.url));
+const out = path.resolve(process.argv[2] || path.join(os.tmpdir(), 'file-transfer-screens'));
+await mkdir(out, { recursive: true });
+assert.doesNotMatch(await readFile(path.join(here, '../public/assets/js/file_transfer.js'), 'utf8'), /innerHTML/);
+const temp = await mkdtemp(path.join(os.tmpdir(), 'mp-files-'));
+const gallery = spawn(process.execPath, [path.join(here, 'screens_gallery.mjs'), '--serve', '--file-transfer', '--out', temp],
+  { stdio: ['ignore', 'pipe', 'pipe'] });
+let browser, log = '';
+gallery.stdout.on('data', data => { log += data; });
+gallery.stderr.on('data', data => { log += data; });
+const errors = [];
+const mb = 1048576;
+const limits = { max_bytes: 100 * mb, chunk_bytes: mb, send_dir: 'C:\\ProgramData\\Milepost\\Transfers' };
+const file = Buffer.alloc(3 * mb, 'synthetic data');
+const hash = data => createHash('sha256').update(data).digest('hex');
+const unavailable = "File transfer isn't available on this server right now.";
+const empty = 'No files sent or fetched in the last 24 hours.';
+const paused = () => {
+  let release;
+  const wait = new Promise(resolve => { release = resolve; });
+  return { wait, release };
+};
+
+try {
+  for (let i = 0; i < 600 && !log.includes('sign in:') && gallery.exitCode === null; i++) {
+    await new Promise(resolve => setTimeout(resolve, 200));
+  }
+  assert.match(log, /sign in:/, log.slice(-800));
+  const base = /sign in: (http:\/\/[^/]+)/.exec(log)[1];
+  const [, pilot, other] = /transfer computers: (\d+) (\d+)/.exec(log);
+  browser = await chromium.launch();
+  const filesUrl = id => base + '/file_transfer.php?id=' + id;
+  const link = 'a[href^="file_transfer.php?"]';
+  const signIn = async (context, uid) => {
+    const response = await context.request.get(base + '/__gallery_signin.php?uid=' + uid);
+    assert.equal(response.status(), 200);
+  };
+  for (const [uid, id] of [[2, pilot], [1, other]]) {
+    const context = await browser.newContext();
+    await signIn(context, uid);
+    const computer = await context.request.get(base + '/agent.php?id=' + id);
+    assert.equal(computer.status(), 200);
+    assert.doesNotMatch(await computer.text(), /href="file_transfer\.php/);
+    const response = await context.request.get(filesUrl(id));
+    assert.equal(response.status(), 404);
+    assert.equal(await response.text(), '');
+    await context.close();
+  }
+
+  for (const [view, width, theme] of [['desktop-light', 1440, 'light'], ['desktop-dark', 1440, 'dark'], ['phone', 375, 'light']]) {
+    const context = await browser.newContext({ viewport: { width, height: 900 }, locale: 'en-US', timezoneId: 'UTC',
+      colorScheme: theme, reducedMotion: 'reduce' });
+    await context.route('**/*', route => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
+    await context.addInitScript(value => localStorage.setItem('mp-theme', value), theme);
+    await signIn(context, 1);
+    const page = await context.newPage();
+    page.setDefaultTimeout(6000);
+    await page.goto(base + '/agent.php?id=' + pilot);
+    assert.equal(await page.locator(link).getAttribute('href'), 'file_transfer.php?id=' + pilot);
+    const name = (await page.locator('.cp-head-name h1').innerText()).trim();
+    const computer = { name, online: true, agent_version: '1.32.0', ready: true };
+    const created = new Date();
+    const row = { id: 15, name: 'sample.bin', direction: 'push', bytes: file.length, stored_bytes: 0, mine: true,
+      requester_name: 'Alex', created_at: created.toISOString(), expires_at: new Date(created.getTime() + 86400000).toISOString() };
+    let state, mode, hold, expectedError, gets = 0;
+    const posts = [];
+    const offsets = [];
+    page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => {
+      if (message.type() !== 'error') return;
+      if (/^Failed to load resource:/.test(message.text()) && message.location().url.includes('file_transfer_api.php')
+          && /(?:400|409|429|503)\b/.test(message.text())) return;
+      errors.push(message.text());
+    });
+    await page.route('**/file_transfer_api.php*', async route => {
+      const req = route.request();
+      const reply = (json, status = 200) => route.fulfill({ status, json: { ok: status === 200, ...json } });
+      if (req.method() === 'GET') {
+        assert.equal(new URL(req.url()).searchParams.get('agent'), pilot);
+        gets++;
+        return reply(state, state.status || 200);
+      }
+      const body = await new Response(req.postDataBuffer(), { headers: { 'Content-Type': req.headers()['content-type'] } }).formData();
+      const action = body.get('action');
+      assert.ok(body.get('csrf'));
+      posts.push(action);
+      if (action === 'send_begin' || action === 'get_request') {
+        assert.equal(body.get('agent'), pilot);
+        if (expectedError) return reply({ problem: expectedError.problem }, expectedError.status);
+        assert.equal(body.get('confirm'), name);
+        if (action === 'get_request') {
+          assert.equal(body.get('path'), 'C:\\Logs\\app.log');
+          state.transfers = [{ ...row, direction: 'pull', state: 'queued' }];
+        } else {
+          assert.equal(body.get('name'), row.name);
+          assert.equal(Number(body.get('bytes')), mode === 'empty' ? 0 : file.length);
+          state.transfers = [{ ...row, state: 'uploading' }];
+        }
+        return reply({ transfer: row.id });
+      }
+      assert.equal(body.get('transfer'), String(row.id));
+      if (action === 'cancel') {
+        state.transfers = [];
+        return reply({});
+      }
+      if (action === 'download') {
+        assert.equal(req.isNavigationRequest(), true);
+        return route.fulfill({ body: 'test', headers: { 'Content-Disposition': 'attachment; filename="sample.bin"' } });
+      }
+      if (action === 'send_chunk') {
+        const offset = Number(body.get('offset'));
+        offsets.push(offset);
+        const chunk = Buffer.from(await body.get('chunk').arrayBuffer());
+        assert.deepEqual(chunk, file.subarray(offset, offset + mb));
+        if (mode === 'hold' && offset === mb) await hold.wait;
+        if (mode === 'interrupt' && offset === mb) return reply({}, 503);
+        if (mode === 'resync' && offsets.length === 1) return reply({ bytes: mb }, 409);
+        if (mode === 'resync' && offsets.length === 2) return reply({ bytes: 0 }, 409);
+        state.transfers[0].stored_bytes = offset + chunk.length;
+        return reply({ bytes: offset + chunk.length });
+      }
+      assert.equal(action, 'send_finish');
+      assert.equal(body.get('sha256'), hash(mode === 'empty' ? '' : file));
+      state.transfers = [{ ...row, state: 'queued' }];
+      return reply({});
+    });
+    const visible = text => page.getByText(text, { exact: true }).first().waitFor();
+    const click = label => page.getByRole('button', { name: label, exact: true }).click();
+    const show = async (transfer, facts = {}) => {
+      state = { computer: { ...computer, ...facts }, limits, transfers: transfer ? [{ ...row, ...transfer }] : [] };
+      await page.goto(filesUrl(pilot));
+      await page.locator('#ft-history[data-loaded]').waitFor();
+    };
+    const shot = async key => {
+      assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), key + ' fits');
+      if (width === 375) {
+        assert.ok(await page.locator('#ft-files button:visible').evaluateAll(buttons => buttons.every(b => b.offsetHeight >= 44)));
+        assert.equal(await page.locator('#ft-send').evaluate(el => el.getBoundingClientRect().left),
+          await page.locator('#ft-get').evaluate(el => el.getBoundingClientRect().left));
+      }
+      await page.screenshot({ path: path.join(out, view + '-' + key + '.png'), fullPage: true, animations: 'disabled' });
+    };
+    const upload = async buffer => {
+      offsets.length = 0;
+      await page.locator('#ft-file').setInputFiles({ name: row.name, mimeType: 'application/octet-stream', buffer });
+      await page.locator('#ft-send-confirm').fill(name);
+      await click('Send');
+    };
+    await show();
+    await visible(empty);
+    assert.equal(await page.evaluate(() => {
+      const hash = new Sha256Stream();
+      hash.update(new Uint8Array(1000000).fill(97));
+      return hash.hex();
+    }), hash(Buffer.alloc(1000000, 97)));
+    await visible('Send one file (up to 100 MB) to this computer. It lands in ' + limits.send_dir
+      + ', a folder only administrators can open. Milepost never opens or runs it. A file with the same name there is replaced.');
+    await visible('Fetch one file (up to 100 MB) from this computer. Type its full path, like C:\\Logs\\app.log. Folders, shortcuts and password or key stores are never fetched. The copy is kept here for 24 hours, then deleted.');
+    assert.equal(await page.locator('#ft-path').getAttribute('autocapitalize'), 'off');
+    assert.equal(await page.locator('#ft-path').getAttribute('spellcheck'), 'false');
+    await shot('idle');
+    mode = 'hold';
+    hold = paused();
+    await upload(file);
+    await visible('Uploading to Milepost… 1 of 3 MB');
+    await shot('uploading');
+    hold.release();
+    await visible('Waiting for the computer to pick it up (usually under a minute).');
+    assert.deepEqual(offsets, [0, mb, 2 * mb]);
+    assert.deepEqual(posts, ['send_begin', 'send_chunk', 'send_chunk', 'send_chunk', 'send_finish']);
+    await shot('queued');
+    await click('Cancel');
+    await visible(empty);
+    assert.equal(posts.at(-1), 'cancel');
+    await show({ direction: 'pull', state: 'receiving', bytes: null, stored_bytes: 12 * mb });
+    await visible('Receiving from the computer… 12 MB so far');
+    await shot('receiving');
+    await show({ direction: 'pull', state: 'ready', bytes: 12 * mb });
+    await page.getByText(/^Ready: sample\.bin \(12 MB\)\. Kept until .+ tomorrow\.$/).waitFor();
+    await shot('ready');
+    const downloaded = page.waitForEvent('download');
+    await click('Download');
+    assert.equal((await downloaded).suggestedFilename(), row.name);
+    await show({ direction: 'pull', state: 'failed', reason: 'not_found' });
+    await visible("Didn't work: no file at that path.");
+    await shot('failed');
+    await show(null, { online: false });
+    await visible('This computer is offline. Try again when it is online.');
+    assert.equal(await page.locator('#ft-files button:disabled').count(), 2);
+    await shot('offline');
+    await show(null, { ready: false, agent_version: '1.31.0' });
+    await visible('This computer needs Milepost agent 1.32.0 or newer. It has 1.31.0.');
+    await shot('agent-too-old');
+    await show({ state: 'delivering', mine: false });
+    await visible('Alex is transferring a file with this computer. One at a time.');
+    assert.equal(await page.getByRole('button', { name: 'Cancel' }).count(), 0);
+    await shot('busy-by-other');
+    if (view !== 'desktop-light') { await context.close(); continue; }
+
+    await show({ state: 'uploading' });
+    await visible('An earlier upload did not finish');
+    await click('Clear it');
+    await visible(empty);
+    await show({ state: 'delivering' });
+    await visible('Sending to the computer…');
+    await show({ state: 'done' });
+    await visible('Delivered. Saved as ' + limits.send_dir + '\\sample.bin (3 MB).');
+    await show({ direction: 'pull', state: 'downloaded' });
+    await page.getByRole('button', { name: 'Download' }).waitFor();
+    await show({ direction: 'pull', state: 'ready', mine: false });
+    assert.equal(await page.getByRole('button', { name: 'Download' }).count(), 0);
+    await show({ state: 'expired' });
+    await visible('Deleted after 24 hours.');
+    for (const [reason, text] of Object.entries({
+      cancelled: 'Cancelled.',
+      cancelled_after_pickup: 'Cancelled. Check the folder on the computer; a copy may have arrived.',
+      too_large: 'the file is larger than 100 MB.',
+      not_a_file: 'that path is a folder, a device or an online-only file.',
+      is_a_link: "that path is a shortcut, link or alternate name. Type the file's real full path.",
+      protected_path: 'that file is a password or key store. Milepost never fetches those.',
+      access_denied: "Windows wouldn't let Milepost read it (no permission, encrypted, or locked by a program).",
+      no_space: "the computer doesn't have enough free disk space.",
+      write_failed: "the computer couldn't save the file in the Transfers folder.",
+      hash_mismatch: 'the file changed or was damaged on the way, so it was thrown away.',
+      download_failed: 'the connection between the computer and Milepost dropped.',
+      upload_failed: 'the connection between the computer and Milepost dropped.',
+      timed_out: 'it stopped making progress for too long.',
+      stalled: 'it stopped making progress for too long.',
+      disabled: 'file transfer was turned off or unavailable.',
+      storage_unavailable: 'file transfer was turned off or unavailable.',
+      requester_inactive: 'your administrator access changed.',
+      unsupported_agent: "the computer's agent is too old.",
+      unexpected: 'something went wrong. Try again.',
+    })) {
+      await show({ state: 'failed', reason, name: '<b>sample</b>' });
+      await visible(reason.startsWith('cancelled') ? text : "Didn't work: " + text);
+      assert.equal(await page.locator('#ft-history b').count(), 0);
+    }
+    await show();
+    await page.locator('#ft-path').fill('C:\\Logs\\app.log');
+    await page.locator('#ft-get-confirm').fill('different');
+    for (const [status, problem, text] of [
+      [400, 'confirm', "That isn't this computer's name."],
+      [400, 'format', 'Use a full path to one file, like C:\\Folder\\file.txt.'],
+      [400, 'protected', "Didn't work: that file is a password or key store. Milepost never fetches those."],
+      [429, '', 'Too many transfers are waiting for your company. Finish or cancel one first.'],
+      [503, '', unavailable],
+    ]) {
+      expectedError = { status, problem };
+      await click('Get');
+      await visible(text);
+      await page.locator('#ft-get-confirm').fill(name);
+    }
+    expectedError = null;
+    await click('Get');
+    await visible('Waiting for the computer to pick it up (usually under a minute).');
+    await click('Cancel');
+    await visible(empty);
+
+    mode = 'resync';
+    await upload(file);
+    await visible('Waiting for the computer to pick it up (usually under a minute).');
+    assert.deepEqual(offsets, [0, mb, 0, mb, 2 * mb]);
+    await click('Cancel');
+    await visible(empty);
+    mode = 'empty';
+    await upload(Buffer.alloc(0));
+    await visible('Waiting for the computer to pick it up (usually under a minute).');
+    assert.deepEqual(offsets, []);
+    await click('Cancel');
+    await visible(empty);
+
+    await page.clock.install();
+    await show();
+    mode = 'interrupt';
+    const failed = page.waitForResponse(r => r.status() === 503 && r.url().includes('file_transfer_api.php'));
+    await upload(file);
+    await (await failed).finished();
+    await page.clock.fastForward(301000);
+    await visible('Upload interrupted');
+    mode = 'retry';
+    await click('Try again');
+    await visible('Waiting for the computer to pick it up (usually under a minute).');
+    assert.deepEqual(offsets, [0, mb, mb, 2 * mb], 'resume at the committed offset without another begin');
+    const poll = () => page.waitForResponse(r => r.request().method() === 'GET' && r.url().includes('file_transfer_api.php'));
+    const fast = poll();
+    await page.clock.fastForward(2100);
+    await fast;
+    await click('Cancel');
+    await visible(empty);
+    const count = gets;
+    await page.clock.fastForward(14000);
+    assert.equal(gets, count, 'idle polling waits 15 seconds');
+    const slow = poll();
+    await page.clock.fastForward(1100);
+    await slow;
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.clock.fastForward(31000);
+    assert.equal(gets, count + 1, 'no hidden polls');
+    const returned = poll();
+    await page.evaluate(() => {
+      delete document.hidden;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await returned;
+    assert.equal(gets, count + 2, 'one refresh on return');
+
+    const previous = posts.length;
+    await page.locator('#ft-file').evaluate(input => {
+      const files = new DataTransfer();
+      files.items.add(new File(['a'], 'large.bin'));
+      input.files = files.files;
+      Object.defineProperty(input.files[0], 'size', { value: 104857601 });
+      input.dispatchEvent(new Event('change'));
+    });
+    await visible("Didn't work: the file is larger than 100 MB.");
+    assert.equal(posts.length, previous);
+    await context.addInitScript(() => { SubtleCrypto.prototype.digest = async () => new ArrayBuffer(32); });
+    await show();
+    await page.locator('#ft-file').setInputFiles({ name: row.name, mimeType: 'application/octet-stream', buffer: file });
+    await visible("This browser couldn't check the file. Try another browser.");
+    assert.equal(await page.locator('#ft-send button').isDisabled(), true);
+    assert.equal(posts.length, previous);
+    await context.close();
+  }
+  assert.deepEqual(errors, []);
+  console.log('File transfer browser tests passed. Screenshots in ' + out);
+} finally {
+  await browser?.close();
+  if (gallery.exitCode === null) {
+    const stopped = new Promise(resolve => gallery.once('exit', resolve));
+    gallery.kill('SIGINT');
+    await stopped;
+  }
+  await rm(temp, { recursive: true, force: true });
+}
