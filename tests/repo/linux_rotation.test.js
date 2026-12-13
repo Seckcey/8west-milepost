@@ -8,6 +8,15 @@ const read = file => fs.readFileSync(path.join(__dirname, '../..', file), 'utf8'
   .replace(/\r/g, '').replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '');
 const enroll = read('portal/public/api/enroll.php');
 
+test('refusals use the original bearer proof and proposals lock before the transaction', () => {
+  assert.match(enroll, /\$rotation = null;\s*try \{\s*\$rotation = mp_enroll_rotation_agent\(db\(\), \$uid, bearer_token\(\)\);/);
+  assert.match(enroll, /mp_audit_write\(db\(\), null, null, null, 'enroll', 'rejected ' \. \$code, \$ip\)/);
+  const proof = enroll.indexOf('$rotation = mp_enroll_rotation_agent($pdo, $uid, $bearer, $tenantId)');
+  const claim = enroll.indexOf("GET_LOCK(SHA2(CONCAT(DATABASE(), '/enroll-rotation/', ?), 256)");
+  assert.ok(proof > enroll.indexOf("tenant_resolve_by('enrollment_key'") && claim > proof
+    && claim < enroll.indexOf('$pdo->beginTransaction()'));
+});
+
 test('a rotation proposal cannot fall through to ordinary enrollment or the credential recorder', () => {
   const field = enroll.indexOf("array_key_exists('rotation_token_sha256', $in)");
   assert.ok(field > 0 && field < enroll.indexOf('tenant_mode()'));

@@ -5,7 +5,7 @@ if (PHP_SAPI !== 'cli' || !isset($post, $resetWindow, $accepted)) exit(2);
 
 $resetWindow();
 [$keyId, $key, $exchangeToken] = $newKey();
-$linuxUid = $uuid(5150);
+$linuxUid = 'ab'.substr($uuid(5150), 2);
 $linuxFields = ['agent_uid'=>$linuxUid, 'os_name'=>'Linux', 'agent_version'=>'0.3.0'];
 $current = $accepted($post(false, $key, ['agent_version'=>'0.2.4'] + $linuxFields), $linuxUid, 1, 10);
 $next = bin2hex(random_bytes(32));
@@ -15,6 +15,11 @@ $notRotation = $error(403, 'not_rotation');
 $invalid = $error(400, 'Invalid rotation request');
 $uses = static fn(): int => (int)$one('SELECT use_count FROM enrollment_keys WHERE id=?', $keyId)['use_count'];
 $audits = static fn(): array => $p->query('SELECT tenant_id,agent_id,action,detail FROM audit_log ORDER BY id')->fetchAll();
+$checkRefusal = static function (array $row, int $tenant, int $computer, string $reason): void {
+    cp_check($row['action'] === 'token_rotation_refused' && (int)$row['tenant_id'] === $tenant
+        && (int)$row['agent_id'] === $computer && $row['detail'] === 'reason='.$reason,
+        'a proven refusal records '.$reason.' on its own computer');
+};
 array_push($secrets, $current, hash('sha256', $current), $next, $proposal);
 $resetWindow();
 
@@ -39,9 +44,21 @@ $resetWindow();
 $p->prepare("UPDATE agents SET site='Lab', tags='test', display_name='Fixture' WHERE tenant_id=1 AND agent_uid=?")->execute([$linuxUid]);
 $before = $agent($linuxUid);
 $id = (int)$before['id'];
-$success = static fn(string $result): array => [200, json_encode(['ok'=>true, 'token'=>'', 'agent_id'=>$id,
+$success = static fn(string $result, ?int $computer = null): array => [200, json_encode(['ok'=>true, 'token'=>'', 'agent_id'=>$computer ?? $id,
     'rotation'=>$result, 'heartbeat_secs'=>60]), []];
-cp_check($post(false, $key, $bind, $current) === $success('applied'), 'bind applies without returning a credential');
+$oneRow = static fn(): bool => (int)$one('SELECT COUNT(*) AS n FROM agents WHERE agent_uid=?', $linuxUid)['n'] === 1;
+$raw = substr(json_encode(['enrollment_key'=>$key] + $linuxFields, JSON_THROW_ON_ERROR), 0, -1);
+$validField = ',"rotation_token_sha256":"'.hash('sha256', $current).'"';
+$nullField = ',"rotation_token_sha256":null';
+foreach ([[$validField.$nullField, $invalid], [$nullField.$validField, $success('already')]] as [$fields, $expected]) {
+    cp_check($post(false, $key, [], $current, rawBody: $raw.$fields.'}') === $expected
+        && $uses() === 1 && $audits() === [] && $agent($linuxUid) === $before && $oneRow(),
+        'the last proposal wins and neither ordering permits ordinary enrollment');
+}
+cp_check($post(false, $key, ['rotation_token_sha256'=>hash('sha256', $current)] + $bind, $current) === $success('already')
+    && $uses() === 1 && $audits() === [] && $agent($linuxUid) === $before, 'proposing the current hash is a no-op');
+cp_check($post(false, $key, ['agent_uid'=>strtoupper($linuxUid)] + $bind, $current) === $success('applied') && $oneRow(),
+    'bind applies to the same UID in changed case without returning a credential or adding a row');
 $after = $agent($linuxUid);
 $changed = array_flip(['auth_token_hash', 'agent_version', 'capabilities_json']);
 cp_check(hash_equals($proposal, $after['auth_token_hash']) && $after['agent_version'] === '0.3.0'
@@ -55,7 +72,8 @@ cp_check($uses() === 2 && array_column($written, 'action') === ['enroll_reattach
 cp_check($post(false, $key, ['agent_version'=>'0.3.1'] + $bind, $next) === $success('already')
     && $uses() === 2 && $audits() === $written && $agent($linuxUid) === $after, 'a retry with the new bearer makes no writes');
 cp_check($post(false, $key, $bind, $current) === $notRotation && $uses() === 2 && $agent($linuxUid) === $after
-    && count($audits()) === 3 && $audits()[2]['detail'] === 'rejected not_rotation' && $refusal($linuxUid) === null,
+    && count($audits()) === 3 && $audits()[2] === ['tenant_id'=>null, 'agent_id'=>null, 'action'=>'enroll', 'detail'=>'rejected not_rotation']
+    && $refusal($linuxUid) === null,
     'the stale bearer cannot learn that the proposal is current and adds only one address refusal');
 
 $resetWindow();
@@ -66,8 +84,10 @@ $other = $accepted($post(false, $otherTenantKey, ['agent_uid'=>$otherUid] + $lin
 $duplicate = hash('sha256', $other);
 array_push($secrets, $other, $duplicate);
 $fresh = ['rotation_token_sha256'=>hash('sha256', random_bytes(32))] + $bind;
+$resetWindow();
 cp_check($post(false, $key, ['agent_version'=>'0.2.4'] + $fresh, $next) === $notRotation && $agent($linuxUid) === $after,
     'a rotation cannot mark an unsupported version');
+$checkRefusal($audits()[0], 1, $id, 'not_rotation');
 foreach ([$otherClientKey, $otherTenantKey] as $wrongKey) {
     cp_check($post(false, $wrongKey, $fresh, $next) === $notRotation && $agent($linuxUid) === $after,
         'a current bearer cannot bind with another client or tenant key');
@@ -79,7 +99,9 @@ foreach ([0, 1] as $archived) {
     $p->prepare('UPDATE agents SET is_archived=? WHERE agent_uid=? AND tenant_id=2')->execute([$archived, $otherUid]);
     cp_check($post(false, $key, ['rotation_token_sha256'=>$duplicate] + $bind, $next) === $notRotation
         && $agent($linuxUid) === $after, 'a hash on another tenant row is reserved even after archive');
+    $checkRefusal($audits()[4 + $archived], 1, $id, 'not_rotation');
 }
+$resetWindow();
 $setIdentity = $p->prepare('UPDATE agents SET is_archived=?, client_id=?, os_name=? WHERE id=? AND tenant_id=1');
 foreach ([[1, 10, 'Linux'], [0, null, 'Linux'], [0, 10, 'Windows 11']] as $state) {
     $setIdentity->execute([...$state, $id]);
@@ -88,9 +110,37 @@ foreach ([[1, 10, 'Linux'], [0, null, 'Linux'], [0, 10, 'Windows 11']] as $state
         'a bind cannot restore, assign or change the platform of a computer');
 }
 $setIdentity->execute([0, 10, 'Linux', $id]);
+$checkRefusal($audits()[1], 1, $id, 'customer_mismatch');
+$checkRefusal($audits()[2], 1, $id, 'not_rotation');
 cp_check($uses() === 2 && (int)$one('SELECT COUNT(*) AS n FROM enroll_refusals')['n'] === 0, 'refused binds never consume or park');
 
 $resetWindow();
+$refusedKeys = [
+    [$oldKey, $error(403, $expired), 'expired_key'],
+    [$offKey, $error(403, $bad), 'bad_key'],
+    [$deletedKey, $error(403, $bad), 'bad_key'],
+    [$otherClientKey, $notRotation, 'customer_mismatch'],
+    [$otherTenantKey, $notRotation, 'tenant_mismatch'],
+    [$restrictedKey, $generic, 'customer_enrollment_authority'],
+];
+foreach ($refusedKeys as [$refusedKey, $answer]) {
+    cp_check($post(false, $refusedKey, $fresh) === $answer, 'unproven request gets the key or rotation refusal');
+}
+cp_check(count($audits()) === count($refusedKeys) && $refusal($linuxUid) === null, 'unproven refusals write one address audit each');
+foreach ($audits() as $row) {
+    cp_check($row['tenant_id'] === null && $row['agent_id'] === null && $row['action'] === 'enroll',
+        'address accounting is independent of tenant and computer');
+}
+$resetWindow();
+foreach ($refusedKeys as $index => [$refusedKey, $answer, $reason]) {
+    cp_check($post(false, $refusedKey, $fresh, $next) === $answer && count($audits()) === $index + 1,
+        'proof preserves the refusal and adds just one record');
+    $checkRefusal($audits()[$index], 1, $id, $reason);
+}
+$recorded = $audits();
+cp_check($post(false, $offKey, $fresh, $next) === $error(429, 'Too many attempts') && $audits() === $recorded
+    && $refusal($linuxUid) === null && $agent($linuxUid) === $after && $uses() === 2,
+    'the seventh refusal on a computer makes no write');
 for ($i = 0; $i < 10; ++$i) {
     cp_check($post(false, $key, $fresh) === $notRotation, 'unproven bind counts once against the address');
 }
@@ -98,49 +148,136 @@ cp_check($post(false, $key, $fresh) === $error(429, 'Too many attempts') && $ref
     && $post(false, $key, $bind, $next) === $success('already'), 'the address limit never blocks a valid retry');
 $resetWindow();
 
-// Hold the tenant until both requests have verified the same old bearer.
-$worker = <<<'PHP'
+$deletedUid = $uuid(5153);
+$deletedBearer = $accepted($post(false, $otherClientKey, ['agent_uid'=>$deletedUid] + $linuxFields), $deletedUid, 1, 11);
+$secrets[] = $deletedBearer;
+$p->prepare('DELETE FROM agents WHERE tenant_id=1 AND agent_uid=?')->execute([$deletedUid]);
+cp_check($post(false, $otherClientKey, ['agent_uid'=>$deletedUid] + $fresh, $deletedBearer) === $notRotation
+    && $agent($deletedUid) === null, 'a rotation cannot recreate a deleted computer');
+$resetWindow();
+
+// Wait for both proofs before letting the tenant lock or the proposal lock proceed.
+$race = static function (array $requests, bool $sameProposal = false, ?callable $during = null)
+    use ($p, $schema, $root, $scan): array {
+    $worker = <<<'PHP'
 $_SERVER['REQUEST_METHOD'] = 'POST';
 $_SERVER['HTTP_AUTHORIZATION'] = 'Bearer ' . trim(fgets(STDIN));
 $GLOBALS['__MP_CLI_INPUT'] = stream_get_contents(STDIN);
+register_shutdown_function(static function () { echo "\n".http_response_code(); });
 require $argv[1];
 PHP;
-$children = [];
-$hashes = [];
-$p->beginTransaction();
-try {
-    $p->query('SELECT status FROM tenants WHERE id=1 FOR UPDATE')->fetch();
-    for ($i = 0; $i < 2; $i++) {
-        $hashes[$i] = hash('sha256', random_bytes(32));
-        $secrets[] = $hashes[$i];
-        $proc = proc_open([PHP_BINARY, '-r', $worker, $root.'/public/api/enroll.php'],
-            [0=>['pipe','r'], 1=>['pipe','w'], 2=>['pipe','w']], $pipes);
-        if (!is_resource($proc)) throw new RuntimeException('Cannot run enrollment fixture');
-        $children[] = [$proc, $pipes[1], $pipes[2]];
-        fwrite($pipes[0], $next."\n".json_encode(['enrollment_key'=>$key, 'rotation_token_sha256'=>$hashes[$i]] + $linuxFields));
-        fclose($pipes[0]);
-    }
-    for ($until = microtime(true) + 8; microtime(true) < $until; usleep(20000)) {
-        $waiting = 0;
-        foreach ($p->query('SHOW FULL PROCESSLIST')->fetchAll() as $process) {
-            $process = array_change_key_case($process);
-            if ($process['db'] === $schema && preg_match('/^SELECT status FROM tenants WHERE id = .+ FOR UPDATE$/i', (string)$process['info'])) ++$waiting;
+    $children = [];
+    $p->beginTransaction();
+    try {
+        $p->query('SELECT status FROM tenants WHERE id IN (1,2) FOR UPDATE')->fetchAll();
+        foreach ($requests as [$bearer, $credential, $fields]) {
+            $proc = proc_open([PHP_BINARY, '-r', $worker, $root.'/public/api/enroll.php'],
+                [0=>['pipe','r'], 1=>['pipe','w'], 2=>['pipe','w']], $pipes);
+            if (!is_resource($proc)) throw new RuntimeException('Cannot run enrollment fixture');
+            $children[] = [$proc, $pipes[1], $pipes[2]];
+            fwrite($pipes[0], $bearer."\n".json_encode(['enrollment_key'=>$credential] + $fields, JSON_THROW_ON_ERROR));
+            fclose($pipes[0]);
         }
-        if ($waiting === 2) break;
+        for ($until = microtime(true) + 8; microtime(true) < $until; usleep(10000)) {
+            $tenants = $claims = 0;
+            foreach ($p->query('SHOW FULL PROCESSLIST')->fetchAll() as $process) {
+                $process = array_change_key_case($process);
+                if ($process['db'] !== $schema) continue;
+                $sql = (string)$process['info'];
+                if (preg_match('/^SELECT status FROM tenants WHERE id = .+ FOR UPDATE$/i', $sql)) ++$tenants;
+                if (str_starts_with($sql, 'SELECT GET_LOCK(') && str_contains($sql, '/enroll-rotation/')) ++$claims;
+            }
+            if ($tenants + $claims === count($requests) && $claims === (int)$sameProposal) break;
+        }
+        cp_check($tenants === count($requests) - (int)$sameProposal && $claims === (int)$sameProposal,
+            'each enrollment reached its expected lock');
+        if ($during !== null) $during();
+        $p->commit();
+    } finally {
+        if ($p->inTransaction()) $p->rollBack();
+        $answers = [];
+        foreach ($children as [$proc, $out, $err]) {
+            $wire = stream_get_contents($out);
+            $errors = stream_get_contents($err);
+            fclose($out); fclose($err);
+            cp_check(proc_close($proc) === 0 && $errors === '', 'enrollment child completed cleanly');
+            $scan($wire);
+            [$body, $status] = explode("\n", $wire, 2);
+            $answers[] = [(int)$status, $body, []];
+        }
     }
-    cp_check($waiting === 2, 'both proven rotations reached the tenant lock');
-    $p->commit();
-} finally {
-    if ($p->inTransaction()) $p->rollBack();
-    $answers = [];
-    foreach ($children as [$proc, $out, $err]) {
-        $answers[] = stream_get_contents($out);
-        $errors = stream_get_contents($err);
-        fclose($out); fclose($err);
-        cp_check(proc_close($proc) === 0 && $errors === '', 'rotation child completed cleanly');
-    }
-}
-$winner = array_search($success('applied')[1], $answers, true);
-cp_check($winner !== false && $answers[1 - $winner] === $notRotation[1] && $uses() === 3
-    && hash_equals($hashes[$winner], $agent($linuxUid)['auth_token_hash']), 'only the winning rotation changes the token');
+    return $answers;
+};
+$newProposal = static function () use (&$secrets, $linuxFields): array {
+    $token = bin2hex(random_bytes(32));
+    $hash = hash('sha256', $token);
+    array_push($secrets, $token, $hash);
+    return [$token, ['rotation_token_sha256'=>$hash] + $linuxFields];
+};
+$loser = static function () use ($audits): array {
+    $rows = array_values(array_filter($audits(), static fn($row) => $row['action'] === 'token_rotation_refused'));
+    cp_check(count($rows) === 1, 'exactly one proven request lost the race');
+    return $rows[0];
+};
+
+$choices = [$newProposal(), $newProposal()];
+$answers = $race([[$next, $key, $choices[0][1]], [$next, $key, $choices[1][1]]]);
+$winner = array_search($success('applied'), $answers, true);
+cp_check($winner !== false && $answers[1 - $winner] === $notRotation && $uses() === 3
+    && hash_equals($choices[$winner][1]['rotation_token_sha256'], $agent($linuxUid)['auth_token_hash']),
+    'only the winning rotation changes the token');
+$checkRefusal($loser(), 1, $id, 'state_changed');
+$resetWindow();
+
+[$sameToken, $same] = $newProposal();
+$request = [$choices[$winner][0], $key, $same];
+$answers = $race([$request, $request], true);
+$winner = array_search($success('applied'), $answers, true);
+cp_check($winner !== false && $answers[1 - $winner] === $notRotation && $uses() === 4 && $oneRow(),
+    'parallel copies with the old bearer apply once');
+$checkRefusal($loser(), 1, $id, 'state_changed');
+$written = $audits();
+cp_check($post(false, $key, $same, $sameToken) === $success('already') && $audits() === $written && $uses() === 4,
+    'the new bearer confirms the parallel proposal without another write');
+$resetWindow();
+
+$p->prepare('UPDATE agents SET is_archived=0 WHERE tenant_id=2 AND agent_uid=?')->execute([$otherUid]);
+$otherId = (int)$agent($otherUid)['id'];
+[$sharedToken, $shared] = $newProposal();
+$answers = $race([[$sameToken, $key, $shared], [$other, $otherTenantKey, ['agent_uid'=>$otherUid] + $shared]], true);
+$losingIndex = array_search($notRotation, $answers, true);
+cp_check($losingIndex !== false, 'one tenant refuses the shared proposal');
+$winner = 1 - $losingIndex;
+$expected = $success('applied', [$id, $otherId][$winner]);
+cp_check($answers[$winner] === $expected && (int)$one('SELECT COUNT(*) AS n FROM agents WHERE auth_token_hash=?',
+    $shared['rotation_token_sha256'])['n'] === 1 && hash_equals($agent($linuxUid)['auth_token_hash'],
+    $winner === 0 ? $shared['rotation_token_sha256'] : $same['rotation_token_sha256'])
+    && hash_equals($agent($otherUid)['auth_token_hash'], $winner === 1 ? $shared['rotation_token_sha256'] : $duplicate),
+    'only one tenant acquires the proposed hash and the losing computer keeps its token');
+$checkRefusal($loser(), $losingIndex + 1, [$id, $otherId][$losingIndex], 'not_rotation');
+$resetWindow();
+
+$active = $winner === 0 ? $sharedToken : $sameToken;
+[, $proposed] = $newProposal();
+$count = $uses();
+$answers = $race([[$active, $key, $proposed], [$active, $key, ['hostname'=>'Reattached'] + $linuxFields]]);
+$ordinary = $accepted($answers[1], $linuxUid, 1, 10);
+$secrets[] = $ordinary;
+$applied = $answers[0] === $success('applied');
+cp_check(($applied || $answers[0] === $notRotation) && $uses() === $count + 1 + (int)$applied && $oneRow()
+    && (int)$agent($linuxUid)['id'] === $id && $agent($linuxUid)['hostname'] === 'Reattached'
+    && (int)$agent($linuxUid)['is_archived'] === 0, 'ordinary re-enrollment owns the final bearer and the same row');
+if (!$applied) $checkRefusal($loser(), 1, $id, 'state_changed');
+$resetWindow();
+
+$prior = $agent($linuxUid);
+$count = $uses();
+$answers = $race([[$ordinary, $key, $proposed]], false, static function () use ($p, $id): void {
+    $p->prepare('UPDATE agents SET is_archived=1 WHERE tenant_id=1 AND id=?')->execute([$id]);
+});
+$archived = $agent($linuxUid);
+cp_check($answers === [$notRotation] && $oneRow() && $uses() === $count && (int)$archived['is_archived'] === 1
+    && $archived === array_replace($prior, ['is_archived'=>$archived['is_archived']]),
+    'an archive between proof and lock changes only the archive flag');
+$checkRefusal($loser(), 1, $id, 'state_changed');
 $resetWindow();
