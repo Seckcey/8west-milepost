@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__.'/private_runtime_identity.php';
 
 const DESKTOP_CLEANUP_ROOT='/run/8west-desktop-cleanup';
+const DESKTOP_CLEANUP_RETRY_MICROSECONDS=80000;
 
 function desktop_cleanup_record_valid(array $r,string $job,int $now,string $boot):bool
 {
@@ -88,13 +89,26 @@ function desktop_cleanup_receipts_ready(string $directory,int $now,string $boot,
     return !$fixed||private_runtime_identity_same(desktop_cleanup_parent_exact($directory),$root,$same);
 }
 
+/** A receipt can rotate during a read. Only a complete successful read counts. */
+function desktop_cleanup_settled(callable $read,?callable $pause=null):bool
+{
+    if($read())return true;
+    if($pause===null)usleep(DESKTOP_CLEANUP_RETRY_MICROSECONDS);
+    else $pause();
+    if(!$read())return false;
+    error_log('[milepost] desktop cleanup readiness settled on retry');
+    return true;
+}
+
 /** Both owner pairs and the mode come only from the protected selector; this runtime must be its selected pair. */
 function desktop_cleanup_available():bool
 {
     $selection=private_runtime_identity_selection();
     if($selection===null||!private_runtime_identity_effective($selection,'milepost'))return false;
     $boot=@file_get_contents('/proc/sys/kernel/random/boot_id');
+    if(!is_string($boot))return false;
     $owners=[];
     foreach($selection['apps'] as $app=>$e)$owners[$app]=['uid'=>$e['uid'],'gid'=>$e['gid']];
-    return is_string($boot)&&desktop_cleanup_receipts_ready(DESKTOP_CLEANUP_ROOT,time(),trim($boot),$owners,$selection['mode']==='isolated');
+    $read=static fn():bool=>desktop_cleanup_receipts_ready(DESKTOP_CLEANUP_ROOT,time(),trim($boot),$owners,$selection['mode']==='isolated');
+    return desktop_cleanup_settled($read);
 }
