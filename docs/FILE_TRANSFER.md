@@ -22,7 +22,7 @@ On a listed Windows computer, open **More actions → Files** beside **Open term
 
 __GET /file_transfer.php?id=N__ returns an empty 404 unless the session belongs to an administrator of the computer's tenant, the active computer belongs to a client in that tenant and the pilot admits it.
 
-__GET /file_transfer_api.php?agent=N__ returns `ok`, `computer` (name, online, agent_version, ready), `limits` (max_bytes, chunk_bytes, send_dir) and `transfers` for that computer. The list contains the newest 20 requests in the last 24 hours, newest first. Each row has id, direction, state, reason, name, bytes (null while unknown), stored_bytes, requester_name, mine, created_at and expires_at. Times are UTC. Only the requester's rows include path. For a cancelled Send the list reports `cancelled_after_pickup` if the computer picked up the job. A copy may have arrived.
+__GET /file_transfer_api.php?agent=N__ returns `ok`, `computer` (name, online, agent_version, ready), `limits` (max_bytes, chunk_bytes, send_dir) and `transfers` for that computer. The list contains the newest 20 requests in the last 2 days, newest first. A fetched file is deleted after 24 hours. Its row then says “Deleted after 24 hours.” Each row has id, direction, state, reason, name, bytes (null while unknown), stored_bytes, requester_name, mine, created_at and expires_at. Times are UTC. Only the requester's rows include path. For a cancelled Send the list reports `cancelled_after_pickup` if the computer picked up the job. A copy may have arrived.
 
 __POST /file_transfer_api.php__ takes form fields `csrf` and `action` plus the fields below. The API checks the session (401), administrator role (404), method (405), POST token (403), computer and pilot (404), in order. Transfer IDs resolve only for the requester and the original computer. While the switch is off, the requester can still cancel on a listed computer. An empty or malformed list closes all session routes.
 
@@ -37,9 +37,11 @@ __POST /file_transfer_api.php__ takes form fields `csrf` and `action` plus the f
 
 Starting a request checks the typed display name or hostname, ignoring case and surrounding spaces. A bad name, confirmation or path returns 400. The problem field distinguishes `confirm`, `format` and `protected`. Offline, busy or unsupported computers and cancellation of finished work return 409. The size limit returns 413, the tenant cap 429 and unavailable storage 503.
 
-The browser sends chunks in order, hashes incrementally and finishes even a zero-byte file. Replaying the last identical chunk is safe. A gap, conflicting replay or early finish returns 409 with the committed byte count. A failed integrity check returns 410. The browser retries interrupted chunks and finish requests with delays of 1 to 30 seconds. After five minutes without progress, **Try again** continues in the same tab. After a reload, use **Clear it** and start again. The page polls every two seconds for your queued, delivering or receiving transfer and every 15 seconds otherwise. Polling pauses while the tab is hidden.
+The browser sends chunks in order, hashes incrementally and finishes even a zero-byte file. Replaying the last identical chunk is safe. A gap, conflicting replay or early finish returns 409 with the committed byte count. A failed integrity check returns 410. The browser retries interrupted chunks and finish requests with delays of 1 to 30 seconds. New bytes in flight and increases in committed bytes count as progress. After five minutes without progress, **Try again** continues in the same tab. After a reload, use **Clear it** and start again. The page polls every two seconds for your queued, delivering or receiving transfer and every 15 seconds otherwise. Polling pauses while the tab is hidden.
 
-Downloads stop at the deadline. Range requests do not resume a partial response. Click **Download** again for a fresh, audited open while the file is available.
+The Files page submits the download form to a hidden same-origin frame with `frame=1`. A refusal returns only the HTTP status as plain text so the page can show a message without interrupting an upload. Downloads stop at the deadline. Range requests do not resume a partial response. Click **Download** again for a fresh, audited open while the file is available.
+
+Session downloads have no concurrency cap. Each open holds a PHP worker while streaming, and a double-click can record two audited opens.
 
 ## Polling contract
 

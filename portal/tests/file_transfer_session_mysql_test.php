@@ -74,6 +74,7 @@ function session_call(int $expected, array $fields=[], int $user=1, ?string $chu
             $headers[]='Content-Type: multipart/form-data; boundary='.$boundary;
             $body='';
             foreach ($fields as $key=>$value) {
+                if ($value===null) continue;
                 $body.="--$boundary\r\nContent-Disposition: form-data; name=\"$key\"\r\n\r\n$value\r\n";
             }
             $body.="--$boundary\r\nContent-Disposition: form-data; name=\"chunk\"; filename=\"part\"\r\n"
@@ -82,7 +83,8 @@ function session_call(int $expected, array $fields=[], int $user=1, ?string $chu
     }
     [$status,$wire,$reply]=ft_test_request($route,$action===null?'GET':'POST',$body,$headers);
     ft_same($expected,$status,($action ?? 'list')." status for user $user");
-    if ($status===403 || ($action==='download' && $status===200)) return [$wire,$reply];
+    if ($status===403) return [$wire,$reply,strlen($body)];
+    if ($action==='download' && ($status===200 || isset($fields['frame']))) return [$wire,$reply];
     $data=json_decode($wire,true,16,JSON_THROW_ON_ERROR);
     ft_same($status===200,$data['ok'],$action.' result');
     return $data;
@@ -171,12 +173,18 @@ $push=session_call(200,$begin)['transfer'];
 $part=['action'=>'send_chunk','transfer'=>$push,'offset'=>0];
 $finish=['action'=>'send_finish','transfer'=>$push,'sha256'=>hash('sha256','abc')];
 $cancel=['action'=>'cancel','transfer'=>$push];
+$before=session_transfer($push);
+ft_same(200,ft_test_request("file_transfer_api.php?agent=1&action=cancel&transfer=$push",'GET',null,$cookie[1])[0],'GET lists only');
+ft_same($before,session_transfer($push),'GET cannot cancel');
+foreach ([null,'wrong'] as $token) session_call(403,['csrf'=>$token]+$part,1,'abc');
 session_call(409,$get);
 session_call(404,$cancel,4);
 session_call(404,$part,4,'ab');
 session_call(404,$finish,4);
 session_call(400,$part);
 session_call(413,$part,1,str_repeat('a',FT_CHUNK_BYTES+1));
+session_call(413,$part,1,str_repeat('a',2*1024*1024+1));
+ft_same($before,session_transfer($push),'rejected parts leave the upload untouched');
 ft_same(0,session_call(409,['offset'=>1]+$part,1,'a')['bytes'],'gap');
 ft_same(2,session_call(200,$part,1,'ab')['bytes'],'first chunk');
 ft_same(2,session_call(200,$part,1,'ab')['bytes'],'replay');
@@ -220,6 +228,14 @@ session_call(409,['transfer'=>$pull]+$cancel);
 session_call(404,$download,4);
 session_call(404,$download,3);
 session_call(401,$download,0);
+foreach ([0=>401,3=>404] as $user=>$status) {
+    [$text,$headers]=session_call($status,['frame'=>1]+$download,$user);
+    ft_same((string)$status,$text,'frame receives only the refusal status');
+    ft_same('SAMEORIGIN',$headers['x-frame-options'],'only the same origin can frame a refusal');
+    ft_same("default-src 'none'; frame-ancestors 'self'",$headers['content-security-policy'],'inert refusal');
+    ft_same('text/plain; charset=utf-8',$headers['content-type'],'plain text refusal');
+}
+session_call(403,['frame'=>1,'csrf'=>'wrong']+$download);
 $mine=session_call(200)['transfers'][0];
 ft_same($get['path'],$mine['path'],'requester sees path');
 ft_same(true,$mine['mine'],'requester');
@@ -253,9 +269,10 @@ unlink("$app/config/disabled");
 ft_same('ready',session_transfer($pull)['state'],'refused opens leave ready state');
 touch("$app/config/unavailable");
 session_call(503,$download);
+ft_same('503',session_call(503,['frame'=>1]+$download)[0],'storage refusal in frame');
 unlink("$app/config/unavailable");
 for ($i=0;$i<2;$i++) {
-    [$body,$headers]=session_call(200,$download,1,null,$i?['Range: bytes=1-']:[]);
+    [$body,$headers]=session_call(200,$i?['frame'=>1]+$download:$download,1,null,$i?['Range: bytes=1-']:[]);
     ft_same($bytes,$body,'byte-exact complete response');
     ft_same((string)$size,$headers['content-length'],'length');
     ft_same('application/octet-stream',$headers['content-type'],'octet-stream');
@@ -299,14 +316,31 @@ session_call(429,$get);
 foreach ($ids as $id) session_call(200,['transfer'=>$id]+$cancel);
 $recent=session_call(200)['transfers'];
 ft_same($pending,$recent[0]['id'],'other computers excluded');
-$db->prepare("UPDATE file_transfers SET created_at=UTC_TIMESTAMP()-INTERVAL 25 HOUR WHERE id=?")->execute([$active]);
-ft_check(!in_array($active,array_column(session_call(200)['transfers'],'id'),true),'only last 24 hours');
+$old=session_call(200,$get)['transfer'];
+$oldJob=(int)session_transfer($old)['job_id'];
+ft_active($db,static function () use ($db,$oldJob): void {
+    ft_check(ft_claim_locked($db,1,$oldJob),'claim second pull');
+    $db->prepare("UPDATE jobs SET status='running',picked_at=UTC_TIMESTAMP() WHERE id=?")->execute([$oldJob]);
+});
+ft_upload($db,$agent,$oldJob,0,$bytes,$size,$digest);
+ft_apply_result($db,$agent,$oldJob,'done',0,json_encode(['ok'=>true,'bytes'=>$size,'sha256'=>$digest,'name'=>'café.txt']));
+$oldFile="$storage/1/".session_transfer($old)['storage_name'];
+ft_check(is_file($oldFile),'fetched file stored');
+$db->prepare("UPDATE file_transfers SET created_at=UTC_TIMESTAMP()-INTERVAL 25 HOUR,expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE id=?")->execute([$old]);
+ft_sweep($db);
+ft_check(!file_exists($oldFile),'expired file removed');
+ft_same('expired',array_column(session_call(200)['transfers'],'state','id')[$old],'deleted file remains in history');
+$db->prepare("UPDATE file_transfers SET created_at=UTC_TIMESTAMP()-INTERVAL 49 HOUR WHERE id=?")->execute([$old]);
+ft_check(!in_array($old,array_column(session_call(200)['transfers'],'id'),true),'only last 2 days');
 $db->prepare('UPDATE file_transfers SET tenant_id=2 WHERE id=?')->execute([$bad]);
 ft_check(!in_array($bad,array_column(session_call(200)['transfers'],'id'),true),'even a stale foreign row for this device is excluded');
 tenant_unbind();
 $foreign=tenant_scope(2,static fn()=>ft_begin_push($db,2,2,'other.txt',1));
 tenant_bind(1);
 session_call(404,['transfer'=>$foreign]+$cancel);
+session_call(404,['transfer'=>$foreign]+$part,1,'a');
+session_call(404,['transfer'=>$foreign]+$finish);
+session_call(404,['transfer'=>$foreign]+$download);
 for ($i=0;$i<21;$i++) {
     $id=ft_begin_push($db,1,1,'entry.txt',1);
     ft_cancel($db,1,$id);
@@ -314,5 +348,13 @@ for ($i=0;$i<21;$i++) {
 $last=session_call(200)['transfers'];
 ft_same(20,count($last),'list bound');
 ft_same($id,$last[0]['id'],'newest first');
+$large=session_call(200,$begin)['transfer'];
+session_call(200,['transfer'=>$large]+$part,1,'a');
 ft_same([],ft_test_errors($app),'no PHP errors');
+[,,$length]=session_call(403,['transfer'=>$large,'offset'=>1]+$part,1,str_repeat('a',8*1024*1024+1));
+ft_same(1,(int)session_transfer($large)['stored_bytes'],'oversized POST cannot change stored bytes');
+$warnings=ft_test_errors($app);
+ft_same(1,count($warnings),'one post_max_size warning only');
+ft_check(preg_match("/^PHP Warning:  (?:PHP Request Startup: )?POST Content-Length of $length bytes exceeds the limit of 8388608 bytes in Unknown on line 0$/D",$warnings[0])===1,
+    'expected oversized POST warning');
 echo "file transfer session MySQL tests passed\n";

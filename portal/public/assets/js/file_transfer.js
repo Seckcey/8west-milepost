@@ -7,6 +7,10 @@
   const history = find('#ft-history'), body = history.querySelector('tbody');
   const unavailable = "File transfer isn't available on this server right now.";
   const browserError = "This browser couldn't check the file. Try another browser.";
+  const badName = "That file name can't be used on Windows. Rename the file and try again.";
+  const unreadable = "Your browser couldn't read that file. Choose it again, or pick another.";
+  const signedOut = "You've been signed out. Sign in again to continue.";
+  const target = find('iframe[name="ft-download"]');
   const reasons = {
     too_large: 'the file is larger than 100 MB.',
     not_found: 'no file at that path.',
@@ -26,13 +30,15 @@
   reasons.upload_failed = reasons.download_failed;
   reasons.stalled = reasons.timed_out;
   reasons.storage_unavailable = reasons.disabled;
-  const failure = reason => "Didn't work: " + (Object.hasOwn(reasons, reason) ? reasons[reason] : 'something went wrong. Try again.');
+  const failure = reason => "Didn't work: " + (Object.prototype.hasOwnProperty.call(reasons, reason) ? reasons[reason] : 'something went wrong. Try again.');
   const active = row => ['uploading', 'queued', 'delivering', 'receiving'].includes(row.state);
   const mb = bytes => Number((bytes / 1048576).toFixed(2));
-  const size = bytes => bytes > 0 && bytes < 10486 ? bytes + ' bytes' : mb(bytes) + ' MB';
+  const byteCount = bytes => bytes === 1 ? '1 byte' : bytes + ' bytes';
+  const size = bytes => bytes > 0 && bytes < 10486 ? byteCount(bytes) : mb(bytes) + ' MB';
   const clock = date => date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
   let snapshot, upload, checked, busy = false, unavailableList = false, hashOK = false;
   let pollTimer, generation = 0;
+  let loggedOut = false;
 
   function digest(bytes) {
     const hash = new Sha256Stream();
@@ -41,18 +47,20 @@
   }
 
   try {
-    hashOK = !!crypto.subtle && digest(new Uint8Array()) === 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
+    hashOK = typeof fetch === 'function' && !!crypto.subtle?.digest && !!Blob.prototype.arrayBuffer && !!Blob.prototype.slice
+      && !!new AbortController().signal && !!new XMLHttpRequest().upload && !!FormData.prototype.append
+      && digest(new Uint8Array()) === 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
       && digest(new TextEncoder().encode('abc')) === 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad'
       && digest(new Uint8Array(1000000).fill(97)) === 'cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0';
   } catch { hashOK = false; }
   if (!hashOK) find('#ft-send-error').textContent = browserError;
 
   function controls() {
-    const blocked = !snapshot || unavailableList || busy || !!upload || !snapshot.computer.online
+    const blocked = loggedOut || !snapshot || unavailableList || busy || !!upload || !snapshot.computer.online
       || !snapshot.computer.ready || snapshot.transfers.some(active);
     send.querySelector('button').disabled = blocked || !hashOK || !checked;
     get.querySelector('button').disabled = blocked;
-    input.disabled = !snapshot || busy || !!upload || !hashOK;
+    input.disabled = loggedOut || !snapshot || busy || !!upload || !hashOK;
   }
 
   async function checkFile() {
@@ -60,14 +68,29 @@
     checked = null;
     controls();
     const error = find('#ft-send-error');
-    error.textContent = '';
-    if (!file) return;
+    error.textContent = hashOK ? '' : browserError;
+    if (!file || !hashOK) return;
+    const name = file.name.replace(/[\p{Cc}\p{Cf}]/gu, '').trim().replace(/[. ]+$/, '');
+    if (!name || new TextEncoder().encode(file.name).length > 120 || /[<>:"|?*\\/]/.test(name)
+        || /^(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:LPT|COM)[0-9¹²³])(?:\.|$)/iu.test(name)) {
+      error.textContent = badName;
+      return;
+    }
     if (file.size > snapshot.limits.max_bytes) {
       error.textContent = failure('too_large');
       return;
     }
+    let first;
     try {
-      const first = new Uint8Array(await file.slice(0, snapshot.limits.chunk_bytes).arrayBuffer());
+      first = await readBlock(file, 0, snapshot.limits.chunk_bytes);
+    } catch {
+      if (file === input.files[0]) {
+        error.textContent = unreadable;
+        input.value = '';
+      }
+      return;
+    }
+    try {
       const native = new Uint8Array(await crypto.subtle.digest('SHA-256', first));
       if (file !== input.files[0]) return;
       hashOK = digest(first) === Array.from(native, n => n.toString(16).padStart(2, '0')).join('');
@@ -80,7 +103,14 @@
     controls();
   }
 
+  function signOut() {
+    loggedOut = true;
+    clearTimeout(pollTimer);
+    render();
+  }
+
   function message(error) {
+    if (error.status === 401) return '';
     if (error.problem === 'format') return 'Use a full path to one file, like C:\\Folder\\file.txt.';
     if (error.problem === 'protected') return failure('protected_path');
     if (error.problem === 'confirm') return "That isn't this computer's name.";
@@ -90,14 +120,21 @@
     return failure();
   }
 
+  function formData(action, fields) {
+    const data = new FormData();
+    for (const [key, value] of Object.entries({ action, csrf, ...fields })) data.append(key, value);
+    return data;
+  }
+
   async function request(action, fields, signal) {
     const options = { cache: 'no-store', signal };
     if (action) {
       options.method = 'POST';
-      options.body = new FormData();
-      for (const [key, value] of Object.entries({ action, csrf, ...fields })) options.body.append(key, value);
+      options.body = formData(action, fields);
     }
-    const response = await fetch(action ? endpoint : endpoint + '?agent=' + agent, options);
+    const response = await fetch(action ? endpoint : endpoint + '?agent=' + agent, options)
+      .catch(() => { throw { status: 0 }; });
+    if (response.status === 401) signOut();
     const data = await response.json().catch(error => {
       if (response.ok) throw error;
       return {};
@@ -113,7 +150,7 @@
         if (upload?.id !== row.id) return 'An earlier upload did not finish';
         if (upload.paused) return 'Upload interrupted';
         return 'Uploading to Milepost… ' + (row.bytes < 10486
-          ? upload.offset + ' of ' + row.bytes + ' bytes' : mb(upload.offset) + ' of ' + mb(row.bytes) + ' MB');
+          ? upload.offset + ' of ' + byteCount(row.bytes) : mb(upload.offset) + ' of ' + mb(row.bytes) + ' MB');
       case 'queued': return 'Waiting for the computer to pick it up (usually under a minute).';
       case 'delivering': return 'Sending to the computer…';
       case 'receiving': return 'Receiving from the computer… ' + size(row.stored_bytes) + ' so far';
@@ -134,16 +171,33 @@
 
   function element(tag, text, className) {
     const node = document.createElement(tag);
+    if (tag === 'tr' || tag === 'td') node.setAttribute('role', tag === 'tr' ? 'row' : 'cell');
     if (text) node.textContent = text;
     if (className) node.className = className;
     return node;
   }
 
+  // Attachments never navigate the frame. Only a refusal loads a document.
+  target.addEventListener('load', () => {
+    if (target.contentDocument?.URL === 'about:blank') return;
+    const code = Number(target.contentDocument?.body?.textContent);
+    if (code === 401) {
+      signOut();
+      find('#ft-status').scrollIntoView({ block: 'nearest' });
+    } else {
+      const error = find('#ft-action-error');
+      error.textContent = "Milepost couldn't download this file.";
+      error.scrollIntoView({ block: 'nearest' });
+    }
+  });
+
   function download(id) {
     const form = element('form');
     form.method = 'post';
     form.action = endpoint;
-    for (const [name, value] of Object.entries({ action: 'download', csrf, transfer: id })) {
+    form.target = target.name;
+    form.onsubmit = () => { find('#ft-action-error').textContent = ''; };
+    for (const [name, value] of Object.entries({ action: 'download', csrf, transfer: id, frame: 1 })) {
       const field = element('input');
       field.type = 'hidden';
       field.name = name;
@@ -163,7 +217,8 @@
     if (row.mine && row.path) file.append(element('small', row.path));
     const who = element('td', row.requester_name);
     const date = new Date(row.created_at);
-    who.append(element('small', date.toDateString() === new Date().toDateString() ? clock(date) : 'Yesterday ' + clock(date)));
+    const day = date.toDateString() === new Date().toDateString() ? '' : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' ';
+    who.append(element('small', day + clock(date)));
     const state = element('td');
     const label = status(row);
     state.append(element('span', label, label.startsWith("Didn't work") ? 'ft-failed' : ''));
@@ -171,6 +226,9 @@
     if (row.mine && active(row)) {
       const local = upload?.id === row.id;
       const buttons = element('div', '', 'ft-actions');
+      const stop = element('button', row.state === 'uploading' && !local ? 'Clear it' : 'Cancel', 'btn-sm btn-ghost');
+      stop.onclick = event => { if (event.detail < 2) cancel(row.id); };
+      buttons.append(stop);
       if (local) {
         const progress = element('progress');
         progress.max = row.bytes || 1;
@@ -179,13 +237,14 @@
         state.append(progress);
         if (upload.paused) {
           const retry = element('button', 'Try again', 'btn-sm btn-primary');
-          retry.onclick = () => runUpload(upload, true);
+          retry.onclick = () => {
+            if (!upload?.paused || upload.id !== row.id) return;
+            focusTitle();
+            runUpload(upload, true);
+          };
           buttons.append(retry);
         }
       }
-      const stop = element('button', row.state === 'uploading' && !local ? 'Clear it' : 'Cancel', 'btn-sm btn-ghost');
-      stop.onclick = () => cancel(row.id);
-      buttons.append(stop);
       action.append(buttons);
     } else if (row.mine && ['ready', 'downloaded'].includes(row.state)) {
       action.append(download(row.id));
@@ -194,49 +253,84 @@
     return tr;
   }
 
+  const focusTitle = () => find('#ft-title').focus({ preventScroll: true });
+
+  function renderRows(rows) {
+    const old = new Map(Array.from(body.rows, tr => [tr.dataset.transfer, tr]));
+    const focused = document.activeElement;
+    const announcements = [];
+    for (const [index, row] of rows.entries()) {
+      const next = renderRow(row);
+      const current = old.get(String(row.id));
+      const outcome = active(row) ? '' : row.state === 'downloaded' ? 'ready' : row.state;
+      if (outcome && history.hasAttribute('data-loaded') && current?.dataset.outcome !== outcome) {
+        announcements.push(row.name + '. ' + status(row));
+      }
+      const tr = current || next;
+      tr.dataset.outcome = outcome;
+      if (current) {
+        old.delete(current.dataset.transfer);
+        // Keep selected text and focused controls in cells that did not change.
+        Array.from(next.cells).forEach((cell, i) => {
+          if (!current.cells[i].isEqualNode(cell)) current.cells[i].replaceWith(cell);
+        });
+      }
+      if (body.rows[index] !== tr) body.insertBefore(tr, body.rows[index] || null);
+    }
+    for (const tr of old.values()) tr.remove();
+    if (!focused.isConnected) focusTitle();
+    if (announcements.length) find('#ft-outcome').textContent = announcements.join(' ');
+  }
+
   function render() {
     controls();
     const notice = find('#ft-status');
-    let text = unavailableList ? unavailable : '';
+    let text = loggedOut ? signedOut : unavailableList ? unavailable : '';
     if (snapshot) {
       const { computer, transfers } = snapshot;
       const other = transfers.find(row => !row.mine && active(row));
       if (!text && !computer.online) text = 'This computer is offline. Try again when it is online.';
-      if (!text && !computer.ready) text = 'This computer needs Milepost agent 1.32.0 or newer. It has ' + (computer.agent_version || 'no version reported') + '.';
+      if (!text && !computer.ready) {
+        const [major, minor] = (computer.agent_version || '').split('.').map(Number);
+        text = major > 1 || (major === 1 && minor >= 32)
+          ? "This computer's agent hasn't said it can transfer files yet. Try again in a few minutes."
+          : 'This computer needs Milepost agent 1.32.0 or newer. It has ' + (computer.agent_version || 'no version reported') + '.';
+      }
       if (!text && other) text = other.requester_name + ' is transferring a file with this computer. One at a time.';
-      find('#ft-name').textContent = computer.name;
+      find('#ft-files .mp-crumbs li:last-child a').textContent = computer.name;
       find('#ft-presence').classList.toggle('is-online', computer.online);
       find('#ft-presence span').textContent = computer.online ? 'Online' : 'Offline';
       const rows = upload ? [upload.row, ...transfers.filter(row => row.id !== upload.id)].slice(0, 20) : transfers;
       find('#ft-empty').hidden = !!rows.length;
       history.querySelector('table').hidden = !rows.length;
-      const focused = document.activeElement;
-      const id = focused.closest('[data-transfer]')?.dataset.transfer;
-      body.replaceChildren(...rows.map(renderRow));
-      if (id) {
-        const buttons = body.querySelectorAll('[data-transfer="' + id + '"] button');
-        Array.from(buttons).find(button => button.textContent === focused.textContent)?.focus({ preventScroll: true });
-      }
+      renderRows(rows);
       history.dataset.loaded = '';
     }
-    notice.hidden = !text;
-    notice.textContent = text;
+    if (notice.textContent !== text) {
+      if (loggedOut) {
+        const link = element('a', 'Sign in again');
+        link.href = 'login.php';
+        notice.replaceChildren("You've been signed out. ", link, ' to continue.');
+      } else notice.textContent = text;
+    }
   }
 
   function schedule() {
     clearTimeout(pollTimer);
-    if (document.hidden) return;
+    if (document.hidden || loggedOut) return;
     const fast = snapshot?.transfers.some(row => row.mine && ['queued', 'delivering', 'receiving'].includes(row.state));
     pollTimer = setTimeout(refresh, fast ? 2000 : 15000);
   }
 
   async function refresh() {
     clearTimeout(pollTimer);
+    if (loggedOut) return;
     const current = ++generation;
     try {
       const data = await request();
       if (current !== generation) return;
       snapshot = data;
+      if (upload?.paused && !data.transfers.some(row => row.id === upload.id && row.state === 'uploading')) upload = null;
       unavailableList = false;
     } catch {
       if (current !== generation) return;
@@ -248,6 +342,7 @@
 
   async function cancel(id) {
     if (busy) return;
+    focusTitle();
     busy = true;
     const task = upload;
     if (task?.id === id) {
@@ -264,15 +359,23 @@
     controls();
   }
 
+  async function readBlock(file, start, end) {
+    try { return new Uint8Array(await file.slice(start, end).arrayBuffer()); }
+    catch { throw new Error(unreadable); }
+  }
+
   // The digest follows the file, even if the server asks for an earlier or later offset.
-  async function nextChunk(task) {
-    while (task.hashed < task.offset && upload === task) {
+  async function nextChunk(task, signal) {
+    while (task.hashed < task.offset) {
       const end = Math.min(task.hashed + task.chunk, task.offset);
-      task.hash.update(new Uint8Array(await task.file.slice(task.hashed, end).arrayBuffer()));
+      const bytes = await readBlock(task.file, task.hashed, end);
+      if (signal.aborted) return;
+      task.hash.update(bytes);
       task.hashed = end;
     }
-    if (task.offset === task.file.size || upload !== task) return null;
-    const bytes = new Uint8Array(await task.file.slice(task.offset, task.offset + task.chunk).arrayBuffer());
+    if (task.offset === task.file.size) return null;
+    const bytes = await readBlock(task.file, task.offset, task.offset + task.chunk);
+    if (signal.aborted) return;
     const end = task.offset + bytes.length;
     if (task.hashed < end) {
       task.hash.update(bytes.subarray(task.hashed - task.offset));
@@ -281,58 +384,109 @@
     return new Blob([bytes]);
   }
 
+  // Fetch has no upload progress events. Count new bytes in flight, never repeated retries.
+  function postChunk(task, chunk, signal, progress) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', endpoint);
+      xhr.responseType = 'json';
+      xhr.upload.onprogress = event => progress(task.offset + Math.min(chunk.size, event.loaded));
+      xhr.onload = () => {
+        if (xhr.status === 200 && xhr.response?.ok) resolve(xhr.response.bytes);
+        else reject({ ...xhr.response, status: xhr.status });
+      };
+      xhr.onerror = xhr.onabort = () => reject({ status: 0 });
+      const abort = () => xhr.abort();
+      signal.addEventListener('abort', abort);
+      xhr.onloadend = () => signal.removeEventListener('abort', abort);
+      xhr.send(formData('send_chunk', { transfer: task.id, offset: task.offset, chunk }));
+    });
+  }
+
   async function runUpload(task, resume = false) {
-    task.paused = false;
-    render();
-    let progress = Date.now(), high = task.offset, delay = 1000;
-    while (upload === task) {
-      const left = 300000 - (Date.now() - progress);
-      if (left <= 0) {
-        task.paused = true;
-        render();
-        return;
-      }
-      const signal = AbortSignal.any([task.controller.signal, AbortSignal.timeout(Math.min(30000, left))]);
+    const controller = new AbortController();
+    task.controller = controller;
+    const { signal } = controller;
+    let timer, sent = task.offset;
+    function interrupt() {
+      if (upload !== task || signal.aborted) return;
+      controller.abort();
+      task.paused = true;
+      render();
+    }
+    function watch() {
+      clearTimeout(timer);
+      timer = setTimeout(interrupt, 300000);
+    }
+    function progress(bytes) {
+      if (bytes <= sent || signal.aborted) return;
+      sent = bytes;
+      watch();
+    }
+    try {
+      task.paused = false;
+      render();
+      watch();
+      await transfer(task, signal, resume, progress, watch);
+    } catch (e) {
+      if (signal.aborted) return;
+      if (e?.message === unreadable) {
+        find('#ft-send-error').textContent = unreadable;
+        await cancel(task.id);
+      } else interrupt();
+      return;
+    } finally {
+      clearTimeout(timer);
+    }
+    if (signal.aborted) return;
+    upload = null;
+    if (loggedOut) render();
+    await refresh();
+  }
+
+  async function transfer(task, signal, resume, progress, watch) {
+    let high = task.offset, delay = 1000;
+    while (!signal.aborted) {
       let next;
+      const chunk = resume ? null : await nextChunk(task, signal);
+      if (signal.aborted) return;
       try {
         if (resume) {
           const current = await request(null, null, signal);
           const row = current.transfers.find(row => row.id === task.id && row.mine);
-          if (row?.state !== 'uploading') break;
+          if (row?.state !== 'uploading') return;
           next = row.stored_bytes;
           resume = false;
           if (next === task.offset) continue;
+        } else if (chunk) {
+          next = await postChunk(task, chunk, signal, progress);
         } else {
-          const chunk = await nextChunk(task);
-          if (upload !== task) return;
-          if (!chunk) {
-            await request('send_finish', { transfer: task.id, sha256: task.hash.hex() }, signal);
-            break;
-          }
-          next = (await request('send_chunk', { transfer: task.id, offset: task.offset, chunk }, signal)).bytes;
+          await request('send_finish', { transfer: task.id, sha256: task.hash.hex() }, signal);
+          return;
         }
       } catch (e) {
-        if (upload !== task) return;
+        if (signal.aborted) return;
         if (e.status === 409 && Number.isInteger(e.bytes)) {
           next = e.bytes;
+        } else if (e.status === 409 && !chunk && !resume) {
+          // A lost finish reply can race pickup. Read the committed state before retrying.
+          resume = true;
         } else if (e.status && e.status < 500) {
+          if (e.status === 401) signOut();
           if (e.status !== 410) find('#ft-send-error').textContent = message(e);
-          break;
-        }
+          return;
+        } else if (e.status === undefined) throw e;
       }
-      if (upload !== task) return;
+      if (signal.aborted) return;
       if (Number.isInteger(next) && next >= 0 && next <= task.file.size && next !== task.offset) {
-        if (next > high) { high = next; progress = Date.now(); delay = 1000; }
+        if (next > high) { high = next; watch(); delay = 1000; }
         task.offset = next;
         render();
         continue;
       }
-      await new Promise(resolve => setTimeout(resolve, Math.min(delay, Math.max(0, progress + 300000 - Date.now()))));
+      await new Promise(resolve => setTimeout(resolve, delay));
       delay = Math.min(delay * 2, 30000);
     }
-    if (upload !== task) return;
-    upload = null;
-    await refresh();
   }
 
   async function start(event) {
@@ -351,7 +505,7 @@
         const file = checked;
         const { transfer } = await request('send_begin', { agent, confirm, name: file.name, bytes: file.size });
         upload = { id: transfer, file, offset: 0, hashed: 0, hash: new Sha256Stream(),
-          controller: new AbortController(), chunk: snapshot.limits.chunk_bytes,
+          chunk: snapshot.limits.chunk_bytes,
           row: { id: transfer, name: file.name, bytes: file.size, direction: 'push', state: 'uploading',
             mine: true, requester_name: 'You', created_at: new Date().toISOString() } };
         checked = null;
@@ -363,7 +517,7 @@
         await refresh();
       }
     } catch (e) {
-      error.textContent = message(e);
+      error.textContent = sending && e.status === 400 && (!e.problem || e.problem === 'name') ? badName : message(e);
       await refresh();
     } finally {
       busy = false;

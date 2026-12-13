@@ -12,7 +12,7 @@ if (!$user || $user['role'] !== 'admin' || !$agentId || ($_SERVER['REQUEST_METHO
     exit;
 }
 $tenant = tenant_require();
-$agent = tenant_query(db(),'SELECT a.* FROM agents a JOIN clients c ON c.id=a.client_id AND c.tenant_id=?
+$agent = tenant_query(db(),'SELECT a.*,c.name AS client_name FROM agents a JOIN clients c ON c.id=a.client_id AND c.tenant_id=?
     WHERE a.id=? AND a.is_archived=0 AND a.tenant_id=?',[$tenant,$agentId,$tenant])->fetch();
 if (!$agent || mp_agent_platform($agent)!=='windows' || !ft_pilot_allows($tenant,$agentId)) {
     http_response_code(404);
@@ -20,17 +20,19 @@ if (!$agent || mp_agent_platform($agent)!=='windows' || !ft_pilot_allows($tenant
 }
 $name = $agent['display_name'] ?: $agent['hostname'];
 $online = agent_is_online($agent);
-layout_header('Files · '.$name, $user, sensitiveResponse: true, allowSensitiveLocalPolling: true);
+layout_header('Files', $user, sensitiveResponse: true, allowSensitiveLocalPolling: true);
 ?>
 <link rel="stylesheet" href="assets/css/file-transfer.css?v=<?= e(MP_ASSET_VER) ?>">
 <div id="ft-files" data-agent="<?= $agentId ?>" data-csrf="<?= e(csrf_token()) ?>">
-  <?= mp_crumbs([['Back to computer', 'agent.php?id='.$agentId]]) ?>
-  <div class="page-head ep-heading">
-    <div class="ep-title-line"><h1 id="ft-name"><?= e($name) ?></h1>
-      <span id="ft-presence" class="ep-presence<?= $online ? ' is-online' : '' ?>"><i></i><span><?= $online ? 'Online' : 'Offline' ?></span></span>
-    </div>
-  </div>
-  <p id="ft-status" role="status" hidden></p>
+  <?php mp_page_head('Files', [
+      'crumbs' => [['Clients & computers', 'clients.php'], [$agent['client_name'], 'client.php?id='.(int)$agent['client_id']],
+          [$name, 'agent.php?id='.$agentId]],
+      'note' => static function () use ($online): void { ?>
+          <span id="ft-presence" class="ep-presence<?= $online ? ' is-online' : '' ?>"><i></i><span><?= $online ? 'Online' : 'Offline' ?></span></span>
+      <?php },
+  ]); ?>
+  <div id="ft-status" role="status"></div>
+  <div id="ft-outcome" class="sr-only" role="status"></div>
   <div class="ft-cards">
     <form id="ft-send" class="card" method="post">
       <h2>Send a file</h2>
@@ -50,13 +52,14 @@ layout_header('Files · '.$name, $user, sensitiveResponse: true, allowSensitiveL
     </form>
   </div>
   <section id="ft-history" class="card" aria-labelledby="ft-title">
-    <h2 id="ft-title">Last 24 hours</h2>
-    <p id="ft-empty" class="muted" hidden>No files sent or fetched in the last 24 hours.</p>
-    <table class="grid" aria-labelledby="ft-title" hidden>
-      <thead><tr><th>File</th><th>Requested by</th><th>Status</th><th>Action</th></tr></thead>
-      <tbody></tbody>
+    <h2 id="ft-title" tabindex="-1">Last 2 days</h2>
+    <p id="ft-empty" class="muted" hidden>No files sent or fetched in the last 2 days.</p>
+    <table class="grid" role="table" aria-labelledby="ft-title" hidden>
+      <thead role="rowgroup"><tr role="row"><th role="columnheader">File</th><th role="columnheader">Requested by</th><th role="columnheader">Status</th><th role="columnheader">Action</th></tr></thead>
+      <tbody role="rowgroup"></tbody>
     </table>
     <div id="ft-action-error" role="alert"></div>
+    <iframe hidden name="ft-download" title="File download"></iframe>
   </section>
 </div>
 <script src="assets/js/sha256_stream.js?v=<?= e(MP_ASSET_VER) ?>"></script>

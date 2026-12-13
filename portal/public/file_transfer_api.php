@@ -6,11 +6,26 @@ require_once __DIR__ . '/../lib/tenancy.php';
 require_once __DIR__ . '/../lib/terminal_grant.php';
 require_once __DIR__ . '/../lib/file_transfer.php';
 
+function transfer_error(string|array $error, int $status): void
+{
+    // Only an inert status can load in the download target. JSON stays unframeable.
+    if (($_POST['action'] ?? null)==='download' && ($_POST['frame'] ?? null)==='1') {
+        http_response_code($status);
+        security_headers();
+        header('X-Frame-Options: SAMEORIGIN');
+        header("Content-Security-Policy: default-src 'none'; frame-ancestors 'self'");
+        header('Content-Type: text/plain; charset=utf-8');
+        exit((string)$status);
+    }
+    if (is_array($error)) json_out($error,$status);
+    json_err($error,$status);
+}
+
 enforce_https();
 $user = current_user();
 header('Cache-Control: no-store, no-transform');
-if (!$user) json_err('Unauthorized', 401);
-if ($user['role'] !== 'admin') json_err('Not found', 404);
+if (!$user) transfer_error('Unauthorized', 401);
+if ($user['role'] !== 'admin') transfer_error('Not found', 404);
 $method = $_SERVER['REQUEST_METHOD'] ?? '';
 if (!in_array($method, ['GET','POST'], true)) json_err('Method not allowed', 405);
 if ($method === 'POST') csrf_check();
@@ -22,7 +37,7 @@ $pdo = db();
 try {
     if (in_array($action,['send_chunk','send_finish','cancel','download'],true)) {
         $id = filter_var($_POST['transfer'] ?? null, FILTER_VALIDATE_INT, ['options'=>['min_range'=>1]]);
-        if (!$id) json_err('Not found', 404);
+        if (!$id) transfer_error('Not found', 404);
         $agent = tenant_query($pdo,'SELECT a.* FROM agents a JOIN clients c ON c.id=a.client_id AND c.tenant_id=?
             JOIN file_transfers f ON f.agent_id=a.id AND f.tenant_id=a.tenant_id
             WHERE f.id=? AND f.requester_id=? AND a.is_archived=0 AND a.tenant_id=?',[$tenant,$id,$uid,$tenant])->fetch();
@@ -33,11 +48,11 @@ try {
         $agent = tenant_query($pdo,'SELECT a.* FROM agents a JOIN clients c ON c.id=a.client_id AND c.tenant_id=?
             WHERE a.id=? AND a.is_archived=0 AND a.tenant_id=?',[$tenant,$id,$tenant])->fetch();
     }
-    if (!$agent || mp_agent_platform($agent)!=='windows') json_err('Not found', 404);
+    if (!$agent || mp_agent_platform($agent)!=='windows') transfer_error('Not found', 404);
     $agentId = (int)$agent['id'];
     if (!ft_pilot_allows($tenant,$agentId)) {
         // Switch-off still permits cleanup by the requester on a listed computer.
-        if ($action!=='cancel') json_err('Not found', 404);
+        if ($action!=='cancel') transfer_error('Not found', 404);
         $pilot = ft_pilot_parse(cfg('file_transfer',[])['pilot_computers'] ?? []);
         if (!in_array($agentId,$pilot[$tenant] ?? [],true)) json_err('Not found', 404);
     }
@@ -51,7 +66,7 @@ try {
                 u.full_name,u.username,j.picked_at
             FROM file_transfers f LEFT JOIN users u ON u.id=f.requester_id AND u.tenant_id=f.tenant_id
             LEFT JOIN jobs j ON j.id=f.job_id AND j.agent_id=f.agent_id
-            WHERE f.tenant_id=? AND f.agent_id=? AND f.created_at>UTC_TIMESTAMP()-INTERVAL 24 HOUR
+            WHERE f.tenant_id=? AND f.agent_id=? AND f.created_at>UTC_TIMESTAMP()-INTERVAL 2 DAY
             ORDER BY f.created_at DESC,f.id DESC LIMIT 20",[$uid,$tenant,$agentId]);
         $transfers = [];
         foreach ($rows as $row) {
@@ -120,11 +135,11 @@ try {
 } catch (FtRefused $e) {
     $reply = ['ok'=>false];
     if ($e->bytes!==null) $reply['bytes'] = $e->bytes;
-    json_out($reply,$e->getCode());
+    transfer_error($reply,$e->getCode());
 } catch (TenantLifecycleInvalid) {
-    json_err('Not found',404);
+    transfer_error('Not found',404);
 } catch (Throwable) {
-    json_out(['ok'=>false],503);
+    transfer_error(['ok'=>false],503);
 }
 
 $file = $open['handle'];

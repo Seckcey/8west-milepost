@@ -2,7 +2,7 @@
 #ft-files [hidden]{display:none}
 #ft-files h2{margin:0;font:700 18px/1.3 var(--font-display);color:var(--ink)}
 #ft-files p{color:var(--slate);line-height:1.55;margin:10px 0 0}
-#ft-files #ft-status{padding:12px 16px;border-radius:var(--r-md);background:var(--mp-caution-bg);color:var(--mp-caution-ink)}
+#ft-status:not(:empty){margin-top:10px;padding:12px 16px;border-radius:var(--r-md);background:var(--mp-caution-bg);color:var(--mp-caution-ink)}
 .ft-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;margin-top:18px}
 .ft-cards .card{display:flex;flex-direction:column;align-items:flex-start;margin:0;min-width:0}
 #ft-files .ft-cards p{flex:1;margin-bottom:20px}
@@ -17,7 +17,8 @@
 #ft-history th:nth-child(2){width:20%}
 #ft-history th:last-child{width:136px}
 #ft-history small{display:block;color:var(--slate);margin-top:4px}
-#ft-history .ft-actions{display:flex;gap:8px;flex-wrap:wrap}
+#ft-history .ft-actions{display:flex;gap:8px;flex-direction:column;align-items:flex-start}
+#ft-history td:last-child{vertical-align:top}
 #ft-history .ft-failed{color:var(--red)}
 #ft-history progress{display:block;width:100%;height:8px;margin-top:8px;accent-color:var(--mp-accent)}
 @media(max-width:640px){
@@ -25,9 +26,9 @@
   #ft-files button,#ft-files input{min-height:44px}
   .ft-cards input{font-size:16px}
   #ft-history table,#ft-history tbody,#ft-history td{display:block;width:100%;padding:0;border:0;box-shadow:none}
-  #ft-history thead{display:none}
+  #ft-history thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
   #ft-history tbody{display:grid;gap:12px}
   #ft-history tr{display:grid;gap:10px;min-width:0;padding:14px;background:var(--surface-2);border:1px solid var(--line);border-radius:var(--r-md)}
   #ft-history td:nth-child(2)::before{content:"Requested by ";color:var(--slate)}
-  #ft-history td:last-child:empty{display:none}
+  #ft-history td:last-child:empty{height:0}
 }

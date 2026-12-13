@@ -124,7 +124,11 @@ test('session routes check role, ownership and pilot before transfer operations'
   assert.doesNotMatch(api, /\b(?:INSERT|UPDATE|DELETE)\s+|->(?:exec|query|prepare)\s*\(/i);
   assert.match(api, /is_uploaded_file\(/);
   assert.match(api, /while \(ob_get_level\(\)\s*>\s*0\).*ob_end_clean\(\).*fstat\(\$file\)\['nlink'\]/s);
-  assert.doesNotMatch(read('portal/public/assets/js/file_transfer.js'), /innerHTML/);
+  const script = read('portal/public/assets/js/file_transfer.js');
+  assert.doesNotMatch(script, /innerHTML/);
+  assert.doesNotMatch(script, /AbortSignal\.(?:any|timeout)\(/);
+  assert.match(api, /f\.created_at>UTC_TIMESTAMP\(\)-INTERVAL 2 DAY/);
+  assert.match(read('portal/public/file_transfer.php'), /mp_page_head\('Files'/);
   assert.match(read('portal/lib/asset_version.php'), /define\('MP_ASSET_VER', '(?!20261213-file-transfer')[^']+'\)/);
   assert.match(read('.github/workflows/browser.yml'), /node portal\/tests\/file_transfer_browser_test\.mjs/);
 });
@@ -144,7 +148,7 @@ test('transfer creation belongs only to the transfer library and its canonical p
       else if (item.name.endsWith('.php') && item.name !== 'config.php' && rel !== 'lib/file_transfer.php') {
         let source = read('portal/' + rel);
         assert.doesNotMatch(source, /\bFtJobMint::insert\s*\(|\bft_create\s*\(/, rel);
-        if (/\bft_(begin_push|request_pull|complete_push)\s*\(/.test(source)) callers.push(rel);
+        if (/\bft_(begin_push|request_pull|complete_push|append_browser_chunk|cancel|open_download)\s*\(/.test(source)) callers.push(rel);
         for (const use of displayOnly[rel] || []) source = source.replace(use, '');
         if (!allowed.has(rel)) assert.doesNotMatch(source, /\bfile_(push|pull)\b|\bFtJobMint::/, rel);
       }
