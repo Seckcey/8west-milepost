@@ -35,6 +35,18 @@ function desktop_session_automatic_staff(PDO $pdo,array $session): bool
 // The mutual require_once loads declarations once, including for cold callers.
 require_once __DIR__.'/desktop_service.php';
 
+/** Stable across logons and secret rotation, specific to this installation and Windows account. */
+function desktop_seat(array $session,array $agent): ?string
+{
+    $sid=$session['windows_sid']??null;$uid=$agent['agent_uid']??null;
+    if(!is_string($sid)||preg_match('/\AS-1-(?:[0-9]+-){1,15}[0-9]+\z/D',$sid)!==1
+        ||!is_string($uid)||preg_match('/\A[a-f0-9-]{36}\z/Di',$uid)!==1
+        ||!isset($session['tenant_id'],$session['client_id'],$session['agent_id'],$agent['id'])
+        ||(int)$agent['id']!==(int)$session['agent_id'])return null;
+    return hash('sha256',"westy-companion-seat-v1\n{$session['tenant_id']}\n{$session['client_id']}\n{$session['agent_id']}\n"
+        .strtolower($uid)."\n".$sid);
+}
+
 /** Proof, shared with Safeharbor through the signed-service secret, that a handoff came from the
  * Companion window this pairing was minted for rather than from a browser that only knows its id. */
 function desktop_companion_proof(string $pairingId,array $config): string
