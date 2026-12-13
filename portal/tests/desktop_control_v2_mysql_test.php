@@ -8,7 +8,7 @@ $controlInput=static function()use($terminalInput):array{
     $i=$terminalInput();return array_intersect_key($i,array_flip(['run_id','request_key','conversation_id','origin_channel','device_reference','session_id']))
         +['intent'=>'Read the synthetic existing browser and native application.','display_name'=>'Synthetic User'];
 };
-$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME]);
+$shellNative('poll');
 $i=$controlInput();$prepared=$shellSvc('control_start',$i);
 dx_check($prepared['state']==='paired'&&$prepared['control_version']===2,'control prepare remains idle until origin saves binding');
 $legacy=$shellNative('poll');dx_check(array_keys($legacy)===['ok','state']&&!isset($legacy['grant']),'lost prepare cannot expose native grant and legacy wire stays unchanged');
