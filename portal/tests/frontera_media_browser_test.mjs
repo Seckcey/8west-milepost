@@ -4,10 +4,13 @@
  * MP_FRONTERA_BROWSER_OUT can point at a directory for synthetic screenshots.
  * On Windows, MP_FRONTERA_PROOF_HARNESS can point at the absolute EightWestAgent.Tests.exe
  * path. That run covers the viewer-stop scenario with one fresh CNG device key.
+ * MP_FRONTERA_TEST_STARTUP_ONLY=1 runs the waiting, import and pre-attachment Stop cases.
  * MP_FRONTERA_TEST_RENEW=1 runs the viewer-stop scenario with two signed renewals.
  * MP_FRONTERA_TEST_READINESS=1 requires the Windows harness, exercises a
  * readiness handle and broker repoll, and includes the two signed renewals.
  * MP_FRONTERA_TEST_RELAY=1 runs the Windows CNG two-renewal scenario over loopback TURN.
+ * MP_FRONTERA_TEST_SYNTHETIC_RELAY=1 with MP_FRONTERA_TEST_RENEW=1 qualifies the packaged
+ * loopback TURN viewer with an ephemeral Node device key in an isolated Linux lab.
  */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
@@ -19,6 +22,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { checkManagedViewerPreflight } from './frontera_preflight_browser_cases.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 assert.ok(process.argv[2], 'Supply the Frontera server directory.');
@@ -28,8 +32,17 @@ const output = process.env.MP_FRONTERA_BROWSER_OUT;
 const loopback = /^http:\/\/127\.0\.0\.1:[1-9][0-9]{0,4}$/;
 const windowsProof = process.env.MP_FRONTERA_PROOF_HARNESS;
 const testReadiness = process.env.MP_FRONTERA_TEST_READINESS === '1';
-const testRenewal = testReadiness || process.env.MP_FRONTERA_TEST_RENEW === '1';
-const testRelay = process.env.MP_FRONTERA_TEST_RELAY === '1';
+const renewRequested = process.env.MP_FRONTERA_TEST_RENEW === '1';
+const testRenewal = testReadiness || renewRequested;
+const testWindowsRelay = process.env.MP_FRONTERA_TEST_RELAY === '1';
+const testSyntheticRelay = process.env.MP_FRONTERA_TEST_SYNTHETIC_RELAY === '1';
+const testRelay = testWindowsRelay || testSyntheticRelay;
+const testStartup = process.env.MP_FRONTERA_TEST_STARTUP_ONLY === '1';
+assert.ok(!testSyntheticRelay || (process.platform === 'linux' && renewRequested
+  && !windowsProof && !testWindowsRelay && !testReadiness && !testStartup && process.env.MP_FRONTERA_TEST_WFH !== '1'),
+  'The synthetic relay needs Linux, explicit signed renewals and the standalone staff fixture.');
+assert.ok(!testStartup || (!windowsProof && !testRenewal && !testRelay),
+  'Startup-only checks use the standalone synthetic proof flow.');
 const relayHostOrigin = 'https://frontera-host.invalid';
 if (windowsProof) {
   assert.ok(process.platform === 'win32' && isAbsolute(windowsProof)
@@ -38,7 +51,7 @@ if (windowsProof) {
   assert.ok(await stat(windowsProof).then(info => info.isFile()).catch(() => false),
     'The requested Windows proof harness does not exist.');
 }
-assert.ok(!testRelay || (windowsProof && testRenewal),
+assert.ok(!testWindowsRelay || (windowsProof && testRenewal),
   'MP_FRONTERA_TEST_RELAY=1 needs the Windows proof harness and signed renewals.');
 assert.ok(!testReadiness || windowsProof,
   'MP_FRONTERA_TEST_READINESS=1 needs MP_FRONTERA_PROOF_HARNESS.');
@@ -429,10 +442,18 @@ try {
   const responseFor = (page, action, status, timeout = 12_000) => page.waitForResponse(res =>
     actionOf(res.request()) === action && (status === undefined || res.status() === status), { timeout });
   const ended = 'Session ended \u00b7 confirmed';
-  const startupFailures = ['module-timeout', 'waiting-stop', 'module-freeze', 'invalid-module'];
+  const stillWaiting = 'Still waiting for the computer. Check that its desktop is unlocked and the Frontera window is visible. '
+    + 'Select Refresh status to check again, or Stop to cancel the request.';
+  const startupFailures = ['module-timeout', 'waiting-stop', 'module-freeze', 'invalid-module', 'module-unavailable'];
 
-  for (const scenario of windowsProof || testRenewal
-    ? ['viewer-stop'] : ['viewer-stop', 'host-stop', 'missing-host-receipt', ...startupFailures, 'revocation']) {
+  if (testStartup) {
+    const registration = await agentCall(poll);
+    assert.ok(onlyState(registration, 'registered'), 'Register the synthetic device for the managed Connect menu.');
+    await checkManagedViewerPreflight(browser, browserOrigin);
+  }
+
+  const scenarios = testStartup ? startupFailures : ['viewer-stop', 'host-stop', 'missing-host-receipt', ...startupFailures, 'revocation'];
+  for (const scenario of windowsProof || testRenewal ? ['viewer-stop'] : scenarios) {
     const viewerContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const hostContext = await browser.newContext({ viewport: { width: 1100, height: 760 } });
     let viewer;
@@ -451,17 +472,30 @@ try {
     const delayedIntervals = [];
     const testCadence = scenario === 'viewer-stop' && !windowsProof && !testRenewal;
     let waitingPolicy;
+    let moduleStarted = false;
+    let checkpoint = 'pages';
     try {
       await routeBrowserFixture(viewerContext, browserOrigin, false);
       await routeBrowserFixture(hostContext, browserOrigin, testRelay);
       host = await hostContext.newPage();
       viewer = await viewerContext.newPage();
+      if (scenario === 'waiting-stop') {
+        // Exhaust the automatic pending checks without spending the broker's real request lifetime.
+        await viewer.addInitScript(() => {
+          const schedule = window.setTimeout.bind(window);
+          window.setTimeout = (callback, milliseconds, ...args) =>
+            schedule(callback, milliseconds === 3000 ? 25 : milliseconds, ...args);
+        });
+      }
       if (heldModule) {
         await viewer.route(browserOrigin + '/frontera/managed.js', async route => {
+          if (route.request().method() !== 'GET') return route.fallback();
+          moduleStarted = true;
           await heldModule.promise;
           if (scenario === 'invalid-module') {
             return route.fulfill({ contentType: 'text/javascript', body: 'export const startManagedViewer = null;' });
           }
+          if (scenario === 'module-unavailable') return route.fulfill({ status: 503, body: '' });
           return route.fallback();
         });
       }
@@ -580,6 +614,7 @@ try {
       await menu.click({ timeout: timeLeft(connectDeadline) });
       assert.equal(await viewer.getByRole('link', { name: 'RustDesk', exact: true })
         .getAttribute('href', { timeout: timeLeft(connectDeadline) }), 'remote.php?id=31');
+      checkpoint = 'connect';
       const [pending] = await Promise.all([
         responseFor(viewer, 'connect', undefined, timeLeft(connectDeadline)),
         viewer.getByRole('button', { name: 'Frontera', exact: true }).click({ timeout: timeLeft(connectDeadline) }),
@@ -591,7 +626,16 @@ try {
         sameOrigin: /(?:^|;)\s*connect-src 'self'(?:;|$)/.test(csp),
       };
       await waitText(viewer, 'frontera-title', 'Connecting with Frontera', timeLeft(connectDeadline));
+      if (scenario === 'waiting-stop') {
+        await waitText(viewer, 'frontera-message', stillWaiting);
+        assert.equal(started.filter(action => action === 'progress').length, 8, 'The automatic check budget is unchanged.');
+        assert.equal(moduleStarted || started.includes('viewer'), false, 'Pending checks never load or claim a viewer.');
+        const waitingForm = viewer.locator('#frontera-status');
+        assert.equal(await waitingForm.getByRole('button', { name: 'Refresh status', exact: true }).isVisible(), true);
+        assert.equal(await waitingForm.getByRole('button', { name: 'Stop', exact: true }).isVisible(), true);
+      }
 
+      checkpoint = 'device-proof';
       const proofDeadline = testReadiness ? Date.now() + 5000 : connectDeadline;
       if (testReadiness) await nativeProof.command('CLAIM', proofDeadline);
       const challengePoll = nativeProof ? await nativeProof.receive('poll', proofDeadline) : poll;
@@ -624,7 +668,8 @@ try {
         req.method() === 'GET' && req.url() === browserOrigin + '/frontera/managed.js') : null;
       void moduleRequested?.catch(() => {});
       const relayAssets = testRelay ? Promise.all(['/frontera/managed.js', '/frontera/managed-relay.js'].map(path =>
-        viewer.waitForResponse(response => response.url() === browserOrigin + path, { timeout: 12_000 }))) : null;
+        viewer.waitForResponse(response => response.request().method() === 'GET' && response.url() === browserOrigin + path,
+          { timeout: 12_000 }))) : null;
       void relayAssets?.catch(() => {});
       const hostTicket = await agentCall(proof, proofDeadline);
       assert.ok(mediaReply(hostTicket, 'host_key'), 'The enrolled agent received only its one-use host capability.');
@@ -634,6 +679,14 @@ try {
         else await nativeProof.completed(proofDeadline);
       }
 
+      if (scenario === 'waiting-stop') {
+        const [refreshed] = await Promise.all([
+          responseFor(viewer, 'progress', 200),
+          viewer.locator('#frontera-status').getByRole('button', { name: 'Refresh status', exact: true }).click(),
+        ]);
+        assert.equal((await refreshed.json()).state, 'authorized', 'Refresh status checks the current request.');
+        assert.equal(started.filter(action => action === 'connect').length, 1, 'Refresh status never starts another request.');
+      }
       if (heldModule) {
         await moduleRequested;
         assert.equal(started.includes('viewer'), false, 'No viewer capability was requested before the module loaded.');
@@ -647,18 +700,22 @@ try {
           await waitText(viewer, 'frontera-title', 'Frontera stop unconfirmed');
           heldModule.resolve();
         } else {
+          const browserHint = 'Check that this browser can access Frontera on your private network.';
+          const loadFailed = 'The Frontera viewer could not load. ' + browserHint;
           const expected = {
-            'module-timeout': 'The live view could not start.',
+            'module-timeout': 'The Frontera viewer took too long to load. ' + browserHint,
             'module-freeze': 'The viewer page was closed.',
-            'invalid-module': 'The live view is unavailable. Return to the computer to try again.',
+            'invalid-module': loadFailed,
+            'module-unavailable': loadFailed,
           }[scenario];
+          const rejectModule = scenario === 'invalid-module' || scenario === 'module-unavailable';
           if (scenario === 'module-freeze') {
             await viewer.evaluate(() => document.dispatchEvent(new Event('freeze')));
           }
-          if (scenario === 'invalid-module') heldModule.resolve();
+          if (rejectModule) heldModule.resolve();
           await waitText(viewer, 'frontera-message', expected);
           assert.equal(await waitingForm.isHidden(), true, 'The terminal page hides the waiting form.');
-          if (scenario !== 'invalid-module') {
+          if (!rejectModule) {
             const lateModule = viewer.evaluate(async () => {
               const { startManagedViewer } = await import('/frontera/managed.js');
               return typeof startManagedViewer === 'function';
@@ -679,6 +736,7 @@ try {
       }
       heldModule?.resolve();
 
+      checkpoint = 'viewer-attachment';
       await host.evaluate(async ({ ticket, relaySignal }) => {
         if (relaySignal) {
           if (navigator.mediaDevices) {
@@ -703,6 +761,7 @@ try {
         const [bootstrap, runtime] = await relayAssets;
         await checkPackagedRelayViewer(bootstrap, runtime, browserOrigin);
       }
+      checkpoint = 'media-route';
       await waitText(viewer, 'status-label', 'Connected to the shared device');
       await waitText(host, 'status-label', 'Sharing is active');
       await viewer.waitForFunction(() => {
@@ -749,6 +808,7 @@ try {
           assert.ok(onlyState(wrongChallenge, 'unavailable'), 'A different session cannot obtain a renewal challenge.');
 
           for (const offset of [20_000, 40_000]) {
+            checkpoint = offset === 20_000 ? 'first-renewal' : 'second-renewal';
             await delay(Math.max(0, pictureStarted + offset - performance.now()));
             lastRenewal = await renewMedia(renewalSelection, keys?.privateKey, nativeProof);
             assert.ok(onlyState(await agentCall(lastRenewal), 'unavailable'), 'A signed renewal can be applied only once.');
@@ -766,16 +826,20 @@ try {
             'Both slow replies were followed by progress without another two-second wait (' +
               delayedIntervals.map(ms => Math.round(ms)).join(', ') + ' ms).');
         }
+        checkpoint = 'continuing-media-route';
         await waitText(viewer, 'status-label', 'Connected to the shared device');
         if (testRelay) await Promise.all([waitForSelectedRelay(viewer), waitForSelectedRelay(host)]);
+        checkpoint = 'updated-video-frames';
         await waitForUpdatedPicture(video);
         assert.ok(typeof track === 'string' && await video.evaluate(element => element.srcObject?.getVideoTracks()[0]?.id) === track,
           'The same video track continues past the initial freshness window.');
         assert.ok(await video.evaluate(element => element.getVideoPlaybackQuality().totalVideoFrames) > frames,
           'Video frames continue past the viewer freshness limit.');
+        checkpoint = 'continuing-staff-authorization';
         assert.ok(actions.filter(entry => entry.action === 'progress' && entry.status === 200).length >= progress + (testRenewal ? 20 : 3),
           'Fresh staff progress checks kept the viewer authorized.');
 
+        checkpoint = 'viewer-controls';
         const size = await video.boundingBox();
         assert.ok(size && size.width > 0 && size.height > 0);
         await video.click({ position: { x: size.width * .47, y: size.height * .34 } });
@@ -805,6 +869,7 @@ try {
         await waitText(viewer, 'fullscreen-view', 'Full screen');
       }
 
+      checkpoint = 'stop-receipt';
       const stopReceipt = responseFor(viewer, 'stop');
       void stopReceipt.catch(() => {});
       if (scenario === 'revocation') {
@@ -863,6 +928,7 @@ try {
       }
       console.log('PASS managed media ' + scenario + (testRenewal ? ' with two renewals' : '')
         + (nativeProof ? ' using Windows CNG' : '') + (testReadiness ? ' with a repolled staff readiness claim' : '')
+        + (testSyntheticRelay ? ' using an ephemeral Linux test device key' : '')
         + (testRelay ? ' over loopback TURN with both peer candidates relayed' : ''));
     } catch (error) {
       const safePageState = async page => {
@@ -870,17 +936,33 @@ try {
         return page.evaluate(() => {
           const label = document.getElementById('status-label')?.textContent?.trim();
           const message = document.getElementById('frontera-message')?.textContent?.trim();
+          const detail = document.getElementById('status-detail')?.textContent?.trim() ?? '';
+          const stopCause = [
+            ['The technician could not prepare a network route.', 'viewer-ice'],
+            ['The shared device could not prepare the connection.', 'host-ice'],
+            ['A verified peer connection could not be established.', 'unverified-peer'],
+            ['The selected network route did not match the requested test.', 'wrong-route'],
+            ['The shared device did not deliver a picture.', 'no-picture'],
+            ['The peer connection was interrupted.', 'peer-lost'],
+            ['The signaling service rejected the connection.', 'signaling-rejected'],
+            ['The connection was interrupted.', 'interrupted'],
+            ['Session verification failed and access was stopped.', 'verification-failed'],
+            ['The session grant expired.', 'lease-expired'],
+            ['Access to this session ended in Milepost.', 'authorization-ended'],
+          ].find(([prefix]) => detail.startsWith(prefix))?.[1] ?? 'unavailable';
           const stage = {
             'Waiting for the computer to respond.': 'waiting',
             'Opening the Frontera viewer.': 'opening',
-            'Still waiting for the computer. Select Refresh status to check again.': 'pending-timeout',
+            'Still waiting for the computer. Check that its desktop is unlocked and the Frontera window is visible. Select Refresh status to check again, or Stop to cancel the request.': 'pending-timeout',
             'The live view is unavailable. Return to the computer to try again.': 'closed-unavailable',
-            'The live view could not start.': 'closed-start-timeout',
+            'The Frontera viewer took too long to load. Check that this browser can access Frontera on your private network.': 'closed-start-timeout',
+            'The Frontera viewer could not load. Check that this browser can access Frontera on your private network.': 'closed-module',
             'The viewer page was closed.': 'closed-lifecycle',
             'The connection could not be verified.': 'closed-verification',
           }[message] ?? 'unavailable';
           return {
             stage,
+            stopCause,
             managedForm: Boolean(document.getElementById('frontera-request-status') && document.getElementById('frontera-status')),
             label: ['Connecting', 'Connected to the shared device', 'Sharing is active', 'Stopping session',
               'Session ended \u00b7 confirmed', 'Session ended \u00b7 unconfirmed', 'Session unavailable'].includes(label)
@@ -890,11 +972,15 @@ try {
         }).catch(() => ({ stage: 'unavailable' }));
       };
       const diagnostics = {
-        scenario, viewer: await safePageState(viewer), host: await safePageState(host),
+        scenario, checkpoint,
+        failure: error?.message?.endsWith('Updated viewer frames did not arrive.') ? 'no-updated-frames'
+          : ['AssertionError', 'TimeoutError'].includes(error?.name) ? error.name : 'error',
+        viewer: await safePageState(viewer), host: await safePageState(host),
         waitingPolicy, actions: actions.slice(-24), started: started.slice(-24), failed: failed.slice(-24),
         browserErrors: [...browserErrors], assetStatuses: [...assetStatuses],
       };
       console.error('Frontera media diagnostics ' + JSON.stringify(diagnostics));
+      if (testSyntheticRelay) throw new Error('Synthetic relay qualification failed at ' + checkpoint + '.');
       throw error;
     } finally {
       heldModule?.resolve();

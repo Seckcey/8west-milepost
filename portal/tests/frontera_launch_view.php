@@ -14,6 +14,7 @@ require_once __DIR__ . '/../lib/frontera_access.php';
 require_once __DIR__ . '/../lib/scripts.php';
 
 $user = require_login();
+security_headers();
 $agent = db()->query('SELECT a.*, c.name AS client_name FROM agents a JOIN clients c ON a.client_id = c.id WHERE a.id = 31')->fetch();
 $platform = ($_GET['platform'] ?? '') === 'macos' ? 'macos' : mp_agent_platform($agent);
 if ($platform === 'windows' && in_array($user['role'], ['admin', 'tech'], true) && cfg('frontera', []) !== []) {

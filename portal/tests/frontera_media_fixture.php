@@ -22,13 +22,25 @@ if ($serverDir === false || !is_file($serverDir . '/go.mod') || $webDir === fals
     exit(2);
 }
 
-if (getenv('MP_FRONTERA_TEST_RELAY') === '1') {
-    if (PHP_OS_FAMILY !== 'Windows' || getenv('MP_FRONTERA_TEST_RENEW') !== '1'
-        || !getenv('MP_FRONTERA_PROOF_HARNESS') || !is_file($webDir . '/managed-relay-host.js')
-        || !is_file($webDir . '/managed-relay.js')) {
-        fwrite(STDERR, "Relay verification needs the Windows two-renewal fixture and built pilot relay assets.\n");
-        exit(2);
-    }
+$windowsRelay = getenv('MP_FRONTERA_TEST_RELAY') === '1';
+$syntheticRelay = getenv('MP_FRONTERA_TEST_SYNTHETIC_RELAY') === '1';
+$renew = getenv('MP_FRONTERA_TEST_RENEW') === '1';
+$windowsProof = getenv('MP_FRONTERA_PROOF_HARNESS');
+if ($syntheticRelay && (PHP_OS_FAMILY !== 'Linux' || !$renew || $windowsRelay
+    || ($windowsProof !== false && $windowsProof !== '')
+    || getenv('MP_FRONTERA_TEST_READINESS') === '1' || getenv('MP_FRONTERA_TEST_STARTUP_ONLY') === '1'
+    || getenv('MP_FRONTERA_TEST_WFH') === '1')) {
+    fwrite(STDERR, "The synthetic relay needs Linux, explicit signed renewals and the standalone staff fixture.\n");
+    exit(2);
+}
+$relayAssets = is_file($webDir . '/managed-relay-host.js') && is_file($webDir . '/managed-relay.js');
+if ($windowsRelay && (PHP_OS_FAMILY !== 'Windows' || !$renew || !$windowsProof || !$relayAssets)) {
+    fwrite(STDERR, "Relay verification needs the Windows two-renewal fixture and built pilot relay assets.\n");
+    exit(2);
+}
+if ($syntheticRelay && !$relayAssets) {
+    fwrite(STDERR, "The synthetic relay needs the built pilot relay assets.\n");
+    exit(2);
 }
 
 $root = $tempParent . DIRECTORY_SEPARATOR . 'mp-frontera-media-' . bin2hex(random_bytes(9));
@@ -47,13 +59,14 @@ try {
     $bridge = frontera_fixture_start_bridge($root, $serverDir, [
         'portal_origin' => $portalOrigin,
         'web_dir' => $webDir,
+        'synthetic_relay' => $syntheticRelay,
     ]);
     $config = $bridge['config'];
     if (getenv('MP_FRONTERA_TEST_READINESS') === '1') {
         $config['session_pilot'] = ['tenant_id' => 11, 'client_id' => 23, 'agent_id' => 31, 'staff_user_id' => 42];
     }
     frontera_fixture_configure($root, $config);
-    if (getenv('MP_FRONTERA_TEST_RENEW') === '1') {
+    if ($renew) {
         // A cold Go build must not age the synthetic heartbeat before the timed test starts.
         $pdo->exec("UPDATE agents SET last_seen_at = datetime('now') WHERE id = 31");
     }
@@ -64,7 +77,7 @@ try {
     // Publish only committed Stop outcome names for the browser test, with no audit payload or identifiers.
     $stopAudit = $pdo->prepare("SELECT action FROM audit_log
         WHERE action IN ('frontera_stop_confirmed', 'frontera_stop_unconfirmed', 'frontera_request_cancelled')
-        ORDER BY id LIMIT 8");
+        ORDER BY id LIMIT 9");
     $publishedStops = 0;
     $revoked = false;
     $deadline = microtime(true) + 120;
