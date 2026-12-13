@@ -51,6 +51,8 @@ function mp_computer_head(array $c): void
     $fronteraTarget = $frontera['target'] ?? null;
     $canConnectFrontera = ($frontera['state'] ?? null) === 'ready' && is_string($fronteraTarget)
         && preg_match('/\A[0-9a-f]{64}\z/', $fronteraTarget) === 1;
+    $checkFronteraViewer = $canConnectFrontera && function_exists('mp_frontera_bridge_config')
+        && (mp_frontera_bridge_config()['managed_preview'] ?? false) === true;
     // Remote access is not ready: say why under the head, online or offline. Offline, the reasons still
     // apply (and "not currently online" is one of them), so they are not left for another page.
     $remoteCallout = $isWindows && !$canConnect && !$neverSeen;
@@ -102,7 +104,79 @@ function mp_computer_head(array $c): void
               <input type="hidden" name="action" value="connect">
               <button type="submit" aria-describedby="cp-frontera-state">Frontera</button>
             </form>
-            <span class="cp-menu-why" id="cp-frontera-state">Managed access</span>
+            <span class="cp-menu-why" id="cp-frontera-state"<?= $checkFronteraViewer ? ' role="status"' : '' ?>>Managed access</span>
+            <?php if ($checkFronteraViewer): ?>
+            <script>
+            (() => {
+              if (typeof fetch !== 'function' || typeof AbortController !== 'function') return;
+              const status = document.getElementById('cp-frontera-state');
+              const menu = status.closest('details');
+              const form = menu.querySelector('form[action="frontera.php"]');
+              const initial = status.textContent;
+              let pending = null;
+              let submitted = false;
+
+              function clearProbe(probe) {
+                if (!probe || pending !== probe) return false;
+                pending = null;
+                clearTimeout(probe.timer);
+                probe.controller.abort();
+                return true;
+              }
+
+              function abandon() {
+                if (clearProbe(pending)) status.textContent = initial;
+              }
+
+              function finish(probe, unreachable = false) {
+                if (!clearProbe(probe)) return;
+                status.textContent = initial;
+                if (!menu.open || !form.isConnected) return;
+                if (unreachable) {
+                  status.textContent = 'This browser can\u2019t reach the Frontera viewer. Open Milepost in a browser connected to your private network, then try again.';
+                  return;
+                }
+                submitted = true;
+                HTMLFormElement.prototype.submit.call(form);
+              }
+
+              form.addEventListener('submit', async event => {
+                if (event.defaultPrevented) return;
+                event.preventDefault();
+                if (pending || submitted || !menu.open) return;
+
+                const probe = {controller: new AbortController(), expiresAt: performance.now() + 2000};
+                pending = probe;
+                status.textContent = 'Checking the Frontera viewer.';
+                probe.timer = setTimeout(() => finish(probe), 2000);
+                let unreachable = false;
+                try {
+                  const reply = await fetch('/frontera/managed.js', {
+                    method: 'HEAD', mode: 'same-origin', credentials: 'omit', cache: 'no-store',
+                    referrerPolicy: 'no-referrer', redirect: 'error', signal: probe.controller.signal,
+                  });
+                  const type = (reply.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase();
+                  unreachable = performance.now() < probe.expiresAt && ([403, 404, 410].includes(reply.status)
+                    || (reply.ok && reply.status !== 204 && reply.status !== 205
+                      && ['text/html', 'application/xhtml+xml'].includes(type)));
+                } catch {
+                  // An inconclusive probe leaves the ordinary protected form available.
+                }
+                finish(probe, unreachable);
+              });
+
+              menu.addEventListener('toggle', () => { if (!menu.open) abandon(); });
+              menu.addEventListener('click', event => {
+                if (event.target instanceof Element && event.target.closest('a[href], summary')) abandon();
+              });
+              menu.addEventListener('keydown', event => { if (event.key === 'Escape') abandon(); });
+              document.addEventListener('visibilitychange', () => { if (document.hidden) abandon(); });
+              document.addEventListener('freeze', abandon);
+              window.addEventListener('pagehide', abandon);
+              window.addEventListener('pageshow', event => { if (event.persisted) submitted = false; });
+            })();
+            </script>
+            <?php endif; ?>
           <?php else: ?>
             <button type="button" disabled aria-describedby="cp-frontera-state">Frontera</button>
             <span class="cp-menu-why" id="cp-frontera-state"><?= match ($frontera['state'] ?? null) {

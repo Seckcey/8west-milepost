@@ -281,6 +281,7 @@ try {
           await foreground.stop();
         }
       }
+      assert.equal(mediaAssetRequested, false, 'The proof-only menu does not probe or load the viewer.');
     } finally {
       await context.close();
     }

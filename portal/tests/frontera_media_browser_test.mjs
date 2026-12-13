@@ -22,6 +22,7 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { checkManagedViewerPreflight } from './frontera_preflight_browser_cases.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 assert.ok(process.argv[2], 'Supply the Frontera server directory.');
@@ -445,6 +446,12 @@ try {
     + 'Select Refresh status to check again, or Stop to cancel the request.';
   const startupFailures = ['module-timeout', 'waiting-stop', 'module-freeze', 'invalid-module', 'module-unavailable'];
 
+  if (testStartup) {
+    const registration = await agentCall(poll);
+    assert.ok(onlyState(registration, 'registered'), 'Register the synthetic device for the managed Connect menu.');
+    await checkManagedViewerPreflight(browser, browserOrigin);
+  }
+
   const scenarios = testStartup ? startupFailures : ['viewer-stop', 'host-stop', 'missing-host-receipt', ...startupFailures, 'revocation'];
   for (const scenario of windowsProof || testRenewal ? ['viewer-stop'] : scenarios) {
     const viewerContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -482,6 +489,7 @@ try {
       }
       if (heldModule) {
         await viewer.route(browserOrigin + '/frontera/managed.js', async route => {
+          if (route.request().method() !== 'GET') return route.fallback();
           moduleStarted = true;
           await heldModule.promise;
           if (scenario === 'invalid-module') {
@@ -660,7 +668,8 @@ try {
         req.method() === 'GET' && req.url() === browserOrigin + '/frontera/managed.js') : null;
       void moduleRequested?.catch(() => {});
       const relayAssets = testRelay ? Promise.all(['/frontera/managed.js', '/frontera/managed-relay.js'].map(path =>
-        viewer.waitForResponse(response => response.url() === browserOrigin + path, { timeout: 12_000 }))) : null;
+        viewer.waitForResponse(response => response.request().method() === 'GET' && response.url() === browserOrigin + path,
+          { timeout: 12_000 }))) : null;
       void relayAssets?.catch(() => {});
       const hostTicket = await agentCall(proof, proofDeadline);
       assert.ok(mediaReply(hostTicket, 'host_key'), 'The enrolled agent received only its one-use host capability.');
