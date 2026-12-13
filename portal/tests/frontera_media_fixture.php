@@ -64,7 +64,7 @@ try {
     // Publish only committed Stop outcome names for the browser test, with no audit payload or identifiers.
     $stopAudit = $pdo->prepare("SELECT action FROM audit_log
         WHERE action IN ('frontera_stop_confirmed', 'frontera_stop_unconfirmed', 'frontera_request_cancelled')
-        ORDER BY id LIMIT 8");
+        ORDER BY id LIMIT 9");
     $publishedStops = 0;
     $revoked = false;
     $deadline = microtime(true) + 120;

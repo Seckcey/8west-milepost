@@ -9,10 +9,8 @@ require_once __DIR__ . '/endpoint_view.php';   // mp_endpoint_icon()
  * bar by state and the facts a technician asks for first. A platform difference shows as an action that
  * is not there, not as a different head.
  *
- * What the head shows is decided here from facts the page already has: it reads nothing itself. Nothing in
- * it acts by itself either: every button is a link to where the action lives, a review drawer, the
- * existing wake form, or (on the Mac and Linux page) a read-only check the page prints. The pages' POST
- * handlers and the operation endpoints remain the only authority on who may do what.
+ * The head uses the device facts the page already has. The pages' POST handlers and operation
+ * endpoints remain the only authority on who may act.
  *
  * $c keys:
  *  - page:     'agent' (agent.php, any platform; the default) or 'native' (native_device.php)
@@ -89,8 +87,10 @@ function mp_computer_head(array $c): void
       <?php
       $primaryConnect = $canConnect || $canConnectFrontera;
       $summaryClass = $primaryConnect ? 'btn-primary ep-button ep-button-primary' : ($tabbed ? 'ep-button' : 'btn-ghost ep-button');
+      $showFronteraStatus = ($_SERVER['REQUEST_METHOD'] ?? null) === 'GET'
+          && count($_GET) === 2 && ($_GET['id'] ?? null) === (string)$id && ($_GET['frontera_check'] ?? null) === '1';
       ?>
-      <details class="ep-actions-menu cp-menu"<?= $tabbed ? ' data-cp-menu' : '' ?>>
+      <details class="ep-actions-menu cp-menu"<?= $tabbed ? ' data-cp-menu' : '' ?><?= $showFronteraStatus ? ' open' : '' ?>>
         <summary class="<?= $summaryClass ?>"><?= $primaryConnect ? 'Connect' : 'Remote access' ?> <?= mp_endpoint_icon('chevron') ?></summary>
         <div>
           <a href="remote.php?id=<?= $id ?>"><?= $canConnect ? 'RustDesk' : 'RustDesk setup' ?></a>
@@ -110,6 +110,9 @@ function mp_computer_head(array $c): void
                 'waiting' => 'Waiting for Frontera to check in',
                 default => 'Service unavailable',
             } ?></span>
+            <?php if (($frontera['state'] ?? null) === 'waiting'): ?>
+              <a href="agent.php?id=<?= $id ?>&amp;frontera_check=1" aria-describedby="cp-frontera-state">Refresh status</a>
+            <?php endif; ?>
           <?php endif; ?>
         </div>
       </details>

@@ -4,6 +4,7 @@
  * MP_FRONTERA_BROWSER_OUT can point at a directory for synthetic screenshots.
  * On Windows, MP_FRONTERA_PROOF_HARNESS can point at the absolute EightWestAgent.Tests.exe
  * path. That run covers the viewer-stop scenario with one fresh CNG device key.
+ * MP_FRONTERA_TEST_STARTUP_ONLY=1 runs the waiting, import and pre-attachment Stop cases.
  * MP_FRONTERA_TEST_RENEW=1 runs the viewer-stop scenario with two signed renewals.
  * MP_FRONTERA_TEST_READINESS=1 requires the Windows harness, exercises a
  * readiness handle and broker repoll, and includes the two signed renewals.
@@ -30,6 +31,9 @@ const windowsProof = process.env.MP_FRONTERA_PROOF_HARNESS;
 const testReadiness = process.env.MP_FRONTERA_TEST_READINESS === '1';
 const testRenewal = testReadiness || process.env.MP_FRONTERA_TEST_RENEW === '1';
 const testRelay = process.env.MP_FRONTERA_TEST_RELAY === '1';
+const testStartup = process.env.MP_FRONTERA_TEST_STARTUP_ONLY === '1';
+assert.ok(!testStartup || (!windowsProof && !testRenewal && !testRelay),
+  'Startup-only checks use the standalone synthetic proof flow.');
 const relayHostOrigin = 'https://frontera-host.invalid';
 if (windowsProof) {
   assert.ok(process.platform === 'win32' && isAbsolute(windowsProof)
@@ -429,10 +433,12 @@ try {
   const responseFor = (page, action, status, timeout = 12_000) => page.waitForResponse(res =>
     actionOf(res.request()) === action && (status === undefined || res.status() === status), { timeout });
   const ended = 'Session ended \u00b7 confirmed';
-  const startupFailures = ['module-timeout', 'waiting-stop', 'module-freeze', 'invalid-module'];
+  const stillWaiting = 'Still waiting for the computer. Check that its desktop is unlocked and the Frontera window is visible. '
+    + 'Select Refresh status to check again, or Stop to cancel the request.';
+  const startupFailures = ['module-timeout', 'waiting-stop', 'module-freeze', 'invalid-module', 'module-unavailable'];
 
-  for (const scenario of windowsProof || testRenewal
-    ? ['viewer-stop'] : ['viewer-stop', 'host-stop', 'missing-host-receipt', ...startupFailures, 'revocation']) {
+  const scenarios = testStartup ? startupFailures : ['viewer-stop', 'host-stop', 'missing-host-receipt', ...startupFailures, 'revocation'];
+  for (const scenario of windowsProof || testRenewal ? ['viewer-stop'] : scenarios) {
     const viewerContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const hostContext = await browser.newContext({ viewport: { width: 1100, height: 760 } });
     let viewer;
@@ -451,17 +457,28 @@ try {
     const delayedIntervals = [];
     const testCadence = scenario === 'viewer-stop' && !windowsProof && !testRenewal;
     let waitingPolicy;
+    let moduleStarted = false;
     try {
       await routeBrowserFixture(viewerContext, browserOrigin, false);
       await routeBrowserFixture(hostContext, browserOrigin, testRelay);
       host = await hostContext.newPage();
       viewer = await viewerContext.newPage();
+      if (scenario === 'waiting-stop') {
+        // Exhaust the automatic pending checks without spending the broker's real request lifetime.
+        await viewer.addInitScript(() => {
+          const schedule = window.setTimeout.bind(window);
+          window.setTimeout = (callback, milliseconds, ...args) =>
+            schedule(callback, milliseconds === 3000 ? 25 : milliseconds, ...args);
+        });
+      }
       if (heldModule) {
         await viewer.route(browserOrigin + '/frontera/managed.js', async route => {
+          moduleStarted = true;
           await heldModule.promise;
           if (scenario === 'invalid-module') {
             return route.fulfill({ contentType: 'text/javascript', body: 'export const startManagedViewer = null;' });
           }
+          if (scenario === 'module-unavailable') return route.fulfill({ status: 503, body: '' });
           return route.fallback();
         });
       }
@@ -591,6 +608,14 @@ try {
         sameOrigin: /(?:^|;)\s*connect-src 'self'(?:;|$)/.test(csp),
       };
       await waitText(viewer, 'frontera-title', 'Connecting with Frontera', timeLeft(connectDeadline));
+      if (scenario === 'waiting-stop') {
+        await waitText(viewer, 'frontera-message', stillWaiting);
+        assert.equal(started.filter(action => action === 'progress').length, 8, 'The automatic check budget is unchanged.');
+        assert.equal(moduleStarted || started.includes('viewer'), false, 'Pending checks never load or claim a viewer.');
+        const waitingForm = viewer.locator('#frontera-status');
+        assert.equal(await waitingForm.getByRole('button', { name: 'Refresh status', exact: true }).isVisible(), true);
+        assert.equal(await waitingForm.getByRole('button', { name: 'Stop', exact: true }).isVisible(), true);
+      }
 
       const proofDeadline = testReadiness ? Date.now() + 5000 : connectDeadline;
       if (testReadiness) await nativeProof.command('CLAIM', proofDeadline);
@@ -634,6 +659,14 @@ try {
         else await nativeProof.completed(proofDeadline);
       }
 
+      if (scenario === 'waiting-stop') {
+        const [refreshed] = await Promise.all([
+          responseFor(viewer, 'progress', 200),
+          viewer.locator('#frontera-status').getByRole('button', { name: 'Refresh status', exact: true }).click(),
+        ]);
+        assert.equal((await refreshed.json()).state, 'authorized', 'Refresh status checks the current request.');
+        assert.equal(started.filter(action => action === 'connect').length, 1, 'Refresh status never starts another request.');
+      }
       if (heldModule) {
         await moduleRequested;
         assert.equal(started.includes('viewer'), false, 'No viewer capability was requested before the module loaded.');
@@ -647,18 +680,22 @@ try {
           await waitText(viewer, 'frontera-title', 'Frontera stop unconfirmed');
           heldModule.resolve();
         } else {
+          const browserHint = 'Check that this browser can access Frontera on your private network.';
+          const loadFailed = 'The Frontera viewer could not load. ' + browserHint;
           const expected = {
-            'module-timeout': 'The live view could not start.',
+            'module-timeout': 'The Frontera viewer took too long to load. ' + browserHint,
             'module-freeze': 'The viewer page was closed.',
-            'invalid-module': 'The live view is unavailable. Return to the computer to try again.',
+            'invalid-module': loadFailed,
+            'module-unavailable': loadFailed,
           }[scenario];
+          const rejectModule = scenario === 'invalid-module' || scenario === 'module-unavailable';
           if (scenario === 'module-freeze') {
             await viewer.evaluate(() => document.dispatchEvent(new Event('freeze')));
           }
-          if (scenario === 'invalid-module') heldModule.resolve();
+          if (rejectModule) heldModule.resolve();
           await waitText(viewer, 'frontera-message', expected);
           assert.equal(await waitingForm.isHidden(), true, 'The terminal page hides the waiting form.');
-          if (scenario !== 'invalid-module') {
+          if (!rejectModule) {
             const lateModule = viewer.evaluate(async () => {
               const { startManagedViewer } = await import('/frontera/managed.js');
               return typeof startManagedViewer === 'function';
@@ -873,9 +910,10 @@ try {
           const stage = {
             'Waiting for the computer to respond.': 'waiting',
             'Opening the Frontera viewer.': 'opening',
-            'Still waiting for the computer. Select Refresh status to check again.': 'pending-timeout',
+            'Still waiting for the computer. Check that its desktop is unlocked and the Frontera window is visible. Select Refresh status to check again, or Stop to cancel the request.': 'pending-timeout',
             'The live view is unavailable. Return to the computer to try again.': 'closed-unavailable',
-            'The live view could not start.': 'closed-start-timeout',
+            'The Frontera viewer took too long to load. Check that this browser can access Frontera on your private network.': 'closed-start-timeout',
+            'The Frontera viewer could not load. Check that this browser can access Frontera on your private network.': 'closed-module',
             'The viewer page was closed.': 'closed-lifecycle',
             'The connection could not be verified.': 'closed-verification',
           }[message] ?? 'unavailable';

@@ -153,16 +153,22 @@ function mp_frontera_status_page(
         async function openViewer() {
           message.textContent = 'Opening the Frontera viewer.';
           let startManagedViewer;
+          const browserHint = 'Check that this browser can access Frontera on your private network.';
+          const loadFailed = 'The Frontera viewer could not load. ' + browserHint;
+          const loadTimedOut = 'The Frontera viewer took too long to load. ' + browserHint;
           const expiresAt = performance.now() + 4000;
-          const deadline = setTimeout(() => finish('The live view could not start.'), 4000);
+          const deadline = setTimeout(() => finish(loadTimedOut), 4000);
           try {
             ({startManagedViewer} = await import('/frontera/managed.js'));
             if (ended) return;
             if (performance.now() >= expiresAt) {
-              finish('The live view could not start.');
+              finish(loadTimedOut);
               return;
             }
             if (typeof startManagedViewer !== 'function') throw new Error('Viewer module unavailable');
+          } catch {
+            finish(performance.now() >= expiresAt ? loadTimedOut : loadFailed);
+            return;
           } finally {
             clearTimeout(deadline);
           }
@@ -205,7 +211,8 @@ function mp_frontera_status_page(
               if (--remaining > 0) {
                 schedule(3000);
               } else {
-                message.textContent = 'Still waiting for the computer. Select Refresh status to check again.';
+                message.textContent = 'Still waiting for the computer. Check that its desktop is unlocked and the Frontera window is visible. '
+                  + 'Select Refresh status to check again, or Stop to cancel the request.';
               }
               return;
             }

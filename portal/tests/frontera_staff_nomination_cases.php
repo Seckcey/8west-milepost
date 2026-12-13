@@ -60,7 +60,8 @@ function frontera_check_staff_nomination(string $base, string $root, PDO $pdo): 
         $encoded = static fn(string $bytes): string => rtrim(strtr(base64_encode($bytes), '+/', '-_'), '=');
         $session = $encoded(str_repeat('s', 16));
         $reply = match ($op) {
-            'status' => ['state' => 'ready', 'binding' => str_repeat('b', 64)],
+            'status' => ($plan['waiting'] ?? false) ? ['state' => 'waiting']
+                : ['state' => 'ready', 'binding' => $plan['binding'] ?? str_repeat('b', 64)],
             'connect' => ['state' => 'pending', 'attempt' => str_repeat('c', 32)],
             'viewer' => ['state' => 'authorized', 'session' => $session, 'viewer_key' => $encoded(str_repeat('v', 32))],
             'prove_media' => ['state' => 'authorized', 'session' => $session, 'host_key' => $encoded(str_repeat('h', 32))],
@@ -122,6 +123,51 @@ function frontera_check_staff_nomination(string $base, string $root, PDO $pdo): 
         $head = $exchange($read, ['status']);
         $form = frontera_fixture_form($head);
         frontera_check(str_contains($head['body'], 'href="remote.php?id=31"'), 'The nominated computer keeps its RustDesk link');
+
+        $menu = '//details[.//*[@id="cp-frontera-state"]]';
+        $refresh = '//a[normalize-space()="Refresh status" and @aria-describedby="cp-frontera-state"]';
+        $refreshPath = '/fixture-head.php?id=31&frontera_check=1';
+        $refreshMenu = static fn(array $headers = []) => frontera_request($base, $refreshPath, headers: $headers);
+        $waiting = frontera_read_html($exchange($read, ['status'], ['waiting' => true]));
+        frontera_check($waiting->evaluate('count(' . $menu . '[@open])') === 0.0
+            && $waiting->evaluate('string(' . $menu . $refresh . '/@href)') === 'agent.php?id=31&frontera_check=1'
+            && $waiting->evaluate('count(' . $menu . '//button[@disabled and normalize-space()="Frontera"])') === 1.0
+            && $waiting->evaluate('count(' . $menu . '//form)') === 0.0,
+            'Waiting offers a same-device GET with no connection fields, while the Frontera action stays disabled');
+
+        $waitingAgain = frontera_read_html($exchange($refreshMenu, ['status'], ['waiting' => true]));
+        frontera_check($waitingAgain->evaluate('count(' . $menu . '[@open]' . $refresh . ')') === 1.0
+            && $waitingAgain->evaluate('count(' . $menu . '//form)') === 0.0,
+            'The explicit GET opens only the Frontera menu and lets staff check another time');
+        $refreshed = $exchange($refreshMenu, ['status'], ['binding' => str_repeat('d', 64)]);
+        $refreshedMenu = frontera_read_html($refreshed);
+        $freshForm = frontera_fixture_form($refreshed);
+        frontera_check($refreshedMenu->evaluate('count(//details[@open])') === 1.0
+            && $refreshedMenu->evaluate('count(' . $menu . '[@open]//form[@action="frontera.php" and @method="post"])') === 1.0
+            && $refreshedMenu->evaluate('count(' . $menu . '//a[@href="remote.php?id=31"])') === 1.0
+            && $refreshedMenu->evaluate('count(' . $menu . $refresh . ')') === 0.0 && $freshForm['target'] !== $form['target'],
+            'Readiness refresh shows a freshly bound Connect POST and the existing RustDesk option');
+        foreach ([
+            ['GET', 'id=32&frontera_check=1'], ['GET', 'id=031&frontera_check=1'],
+            ['GET', 'id=31&frontera_check[]=1'], ['GET', 'id=31&frontera_check=0'],
+            ['GET', 'id=31&frontera_check=1&action=connect'], ['POST', 'id=31&frontera_check=1'],
+        ] as [$method, $query]) {
+            $unopened = frontera_read_html($exchange(
+                static fn() => frontera_request($base, '/fixture-head.php?' . $query, $method),
+                ['status'], ['waiting' => true]
+            ));
+            frontera_check($unopened->evaluate('count(' . $menu . '[@open])') === 0.0,
+                'Only a canonical same-computer status GET reopens the menu');
+        }
+        foreach (['admin', 'viewer', 'foreign'] as $otherUser) {
+            $other = frontera_read_html($exchange(static fn() => $refreshMenu(['X-Fixture-User' => $otherUser]), []));
+            frontera_check($other->evaluate('count(' . $menu . ' | //details[@open] | //form[@action="frontera.php"])') === 0.0
+                && $other->evaluate('count(//a[@href="remote.php?id=31"])') === 1.0,
+                'The refresh flag leaves the existing controls for users outside the pilot scope');
+        }
+        frontera_check((int)$pdo->query('SELECT COALESCE(MAX(id), 0) FROM audit_log')->fetchColumn() === $before,
+            'Status refreshes never submit Connect or record a request');
+
         $attempt = str_repeat('c', 32);
         $follow = $form + ['attempt' => $attempt];
         $progress = array_replace($follow, ['action' => 'progress']);
