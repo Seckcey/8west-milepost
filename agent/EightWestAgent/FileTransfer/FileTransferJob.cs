@@ -39,27 +39,45 @@ namespace EightWest.Agent
 
     internal static class FileTransferJob
     {
-        private sealed class Progress : IDisposable
+        internal sealed class Progress : IDisposable
         {
             private readonly ITransferClock _clock;
             private readonly CancellationTokenSource _deadline;
             private TimeSpan _last;
             private int _backoff;
             private readonly TimeSpan _localLimit;
+            private readonly FileTransferSource.PushWatchdog _watch;
             internal CancellationToken Token { get; }
 
-            internal Progress(ITransferClock clock, CancellationToken stop, TimeSpan? localLimit = null)
+            internal Progress(ITransferClock clock, CancellationToken stop, TimeSpan? localLimit = null, bool push = false)
             {
                 _clock = clock;
                 _deadline = CancellationTokenSource.CreateLinkedTokenSource(stop);
                 Token = _deadline.Token;
                 _localLimit = localLimit ?? TimeSpan.FromSeconds(60);
+                if (push) _watch = new FileTransferSource.PushWatchdog(Token);
                 Commit();
             }
 
-            internal void Local() => Arm(_localLimit);
+            internal void Local()
+            {
+                Arm(_localLimit);
+                _watch?.Enable(true);
+            }
 
-            internal void NetworkWait() => Arm(TimeSpan.FromMinutes(20));
+            internal void Save()
+            {
+                FinishIo();
+                Arm(_localLimit);
+            }
+
+            internal void FinishIo() => _watch?.Enable(false);
+
+            internal void NetworkWait()
+            {
+                FinishIo();
+                Arm(TimeSpan.FromMinutes(20));
+            }
 
             private void Arm(TimeSpan limit)
             {
@@ -70,6 +88,7 @@ namespace EightWest.Agent
 
             internal void Commit()
             {
+                FinishIo();
                 _last = _clock.Elapsed;
                 _deadline.CancelAfter(TimeSpan.FromMinutes(20));
                 _backoff = 2;
@@ -93,7 +112,11 @@ namespace EightWest.Agent
                 Check();
             }
 
-            public void Dispose() => _deadline.Dispose();
+            public void Dispose()
+            {
+                _watch?.Dispose();
+                _deadline.Dispose();
+            }
         }
 
         private static bool Transient(int status) => status == 0 || status == 429 || status >= 500 && status < 600;
@@ -101,12 +124,16 @@ namespace EightWest.Agent
         private static string Hex(byte[] bytes) => BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
 
         internal static TransferResult RunPush(PushRequest request, int jobId, ITransferApi api, CancellationToken stop,
-            ITransferClock clock, Action<PublishedFile, string> prepare = null, TimeSpan? localLimit = null)
+            ITransferClock clock, Action<PublishedFile, string> prepare = null, TimeSpan? localLimit = null,
+            Action afterRename = null, AgentState state = null)
         {
             try
             {
-                using (var progress = new Progress(clock, stop, localLimit))
-                    return FileTransferSource.Bounded(() => Push(progress), Timeout.InfiniteTimeSpan, progress.Token);
+                using (var progress = new Progress(clock, stop, localLimit, push: true))
+                {
+                    try { return Push(progress); }
+                    catch (Exception) when (progress.Token.IsCancellationRequested) { return TransferResult.Failed("timed_out"); }
+                }
             }
             catch (FileTransferRefused e) { return TransferResult.Failed(e.Reason, e.Code); }
             catch (OperationCanceledException) { return TransferResult.Failed("timed_out"); }
@@ -119,14 +146,17 @@ namespace EightWest.Agent
             TransferResult Push(Progress progress)
             {
                 progress.Local();
-                using (var stage = PrepareStaging())
-                using (var send = PrepareSendDirectory())
+                using var stage = PrepareStaging();
+                progress.Local();
+                using (var send = PrepareSendDirectory(state, progress.Save))
                 {
+                    progress.Local();
                     if (!HasSpace(request.Bytes)) throw new FileTransferRefused("no_space");
+                    progress.Local();
                     PurgeStaging(stage.Path);
                     for (int attempt = 0; ; attempt++)
                     {
-                        progress.Check();
+                        progress.Local();
                         using (var part = CreatePart(stage.Path, jobId))
                         {
                             var handle = part.SafeFileHandle;
@@ -138,22 +168,26 @@ namespace EightWest.Agent
                                     if (resumed && attempt == 0) continue;
                                     throw new FileTransferRefused("hash_mismatch");
                                 }
-                                progress.Check();
+                                progress.Local();
                                 MarkFromInternet(handle);
-                                progress.Check();
+                                progress.Local();
                                 var output = SuccessPush(request.Bytes, request.Sha256, request.Name);
                                 var receipt = Publish(part, send, request.Name, identity => {
-                                    progress.Check();
+                                    progress.Save();
                                     prepare?.Invoke(identity, output);
-                                    progress.Check();
-                                }, check: progress.Check);
+                                }, check: progress.Local, renamed: progress.FinishIo);
                                 published = true;
+                                afterRename?.Invoke();
                                 return new TransferResult {
                                     Success = true, Bytes = request.Bytes, Published = receipt,
                                     Output = output
                                 };
                             }
-                            finally { if (!published) Discard(handle); }
+                            finally
+                            {
+                                progress.FinishIo();
+                                if (!published) Discard(handle);
+                            }
                         }
                     }
                 }
@@ -209,6 +243,7 @@ namespace EightWest.Agent
                 progress.Local();
                 hash.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
                 part.Flush(true);
+                progress.Local();
                 part.Position = 0;
                 using (var verify = SHA256.Create())
                     return part.Length == request.Bytes && Hex(verify.ComputeHash(part)) == request.Sha256

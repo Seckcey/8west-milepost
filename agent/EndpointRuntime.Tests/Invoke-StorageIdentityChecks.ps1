@@ -85,8 +85,13 @@ try {
     if ($null -eq $code) { throw 'Native SYSTEM harness did not return an exit code.' }
     if ($code -eq 0) {
         $env:MILEPOST_DISPOSABLE_TRANSFER_CI = Split-Path -Leaf $PSScriptRoot
-        & (Join-Path $PSScriptRoot 'EightWestAgent.Tests.exe') --file-transfer-system *> (Join-Path $PSScriptRoot 'transfer.log')
-        $code = $LASTEXITCODE
+        try {
+            $ErrorActionPreference = 'Continue'
+            $LASTEXITCODE = $null
+            & (Join-Path $PSScriptRoot 'EightWestAgent.Tests.exe') --file-transfer-system *> (Join-Path $PSScriptRoot 'transfer.log')
+            $code = $LASTEXITCODE
+        } finally { $ErrorActionPreference = 'Stop' }
+        if ($null -eq $code) { throw 'Transfer SYSTEM harness did not return an exit code.' }
     }
     exit $code
 } catch {

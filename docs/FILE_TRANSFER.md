@@ -37,6 +37,8 @@ To resume, send exactly one open-ended `Range: bytes=N-`. A valid start yields 2
 
 The Windows handler must write beneath the fixed directory `C:\ProgramData\Milepost\Transfers` using the supplied clean basename, verify the complete size and hash, and report the exact resulting absolute path. If Windows resolves `CommonApplicationData` anywhere other than `C:\ProgramData`, the handler must report `write_failed`. Publish only a complete verified file. If the name already exists, replace it atomically only when the target is a safe regular file. Fail the transfer if safe replacement is impossible. Never choose a numbered or alternate name.
 
+If Send refuses a pre-existing `Milepost` or `Transfers` folder, move any files you need to keep elsewhere, delete the refused folder and let the agent recreate it on the next Send. Do not change its permissions by hand.
+
 ### Get a file from the computer
 
 The result must echo the final component of the requested path byte for byte, including the casing from the payload even if the on-disk name has different casing.

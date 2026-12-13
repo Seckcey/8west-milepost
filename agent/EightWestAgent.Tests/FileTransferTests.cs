@@ -47,6 +47,7 @@ namespace EightWest.Agent.Tests
                 Log.SinkForTests = (level, text) => { };
                 SourceChecks(check, root);
                 FolderChecks(check, root);
+                FolderIdentity(check, root);
                 Transport(check);
                 Transfers(check, root);
                 Lifecycle(check, root);
@@ -356,6 +357,64 @@ namespace EightWest.Agent.Tests
             }
         }
 
+        private static void FolderIdentity(Action<bool, string> check, DirectoryInfo root)
+        {
+            var prior = ProtectedRuntimeStaging.RootDirectoryOverrideForTests;
+            var log = Log.SinkForTests;
+            var lines = new List<string>();
+            var fixture = root.CreateSubdirectory("identity");
+            try
+            {
+                ProtectedRuntimeStaging.RootDirectoryOverrideForTests = fixture.FullName;
+                Log.SinkForTests = (level, message) => lines.Add(message);
+                var api = new Delivery();
+                TryParsePush(Push("sent.bin", api.Bytes.Length, Hash(api.Bytes)), out var request);
+                TransferResult Send(AgentState state) => FileTransferJob.RunPush(request, 31, api, default, new Clock(), state: state);
+                var first = Send(new AgentState());
+                var state = AgentState.Load();
+                var path = Path.Combine(fixture.FullName, @"Milepost\Transfers");
+                check(first.Success && state.TransferDirectoryVolume != 0 && state.TransferDirectoryFileId != 0,
+                    "first push persists the identity of the folder it created");
+                Directory.CreateDirectory(Path.Combine(path, "extracted"));
+                var second = Send(state);
+                check(second.Success && FileTransferFolder.MatchPublished(second.Published, state: state)
+                    && FileTransferFolder.DeletePublished(second.Published, state: state),
+                    "agent-created folder permits extracted subfolders on send, recovery and deletion");
+                var damaged = AgentState.Load();
+                damaged.TransferDirectoryVolume++;
+                check(Send(damaged).Reason == "write_failed" && Send(new AgentState()).Reason == "write_failed",
+                    "lost or mismatched state restores strict adoption");
+                state.Save();
+                File.WriteAllText(Path.Combine(AgentState.StorageDirectoryOverrideForTests, "state.json"), "{");
+                check(Send(AgentState.Load()).Reason == "write_failed", "backup recovery does not revive a lost folder claim");
+                state.Save();
+                Directory.Move(path, path + ".old");
+                using (FileTransferFolder.PrepareSendDirectory()) { }
+                var foreign = new AgentState();
+                check(Send(foreign).Success && foreign.TransferDirectoryFileId == 0, "existing exact folder is never claimed");
+                Directory.CreateDirectory(Path.Combine(path, "external"));
+                check(Send(state).Reason == "write_failed" && Send(foreign).Reason == "write_failed",
+                    "replacement folder with a different id stays strict");
+                Directory.Delete(Path.Combine(path, "external"));
+                using (var send = FileTransferFolder.PrepareSendDirectory())
+                {
+                    var policy = Directory.GetAccessControl(path);
+                    policy.SetAccessRuleProtection(false, true);
+                    Directory.SetAccessControl(path, policy);
+                    try { send.Verify(); check(false, "changed folder was accepted"); }
+                    catch (InvalidOperationException) { check(true, "held folder policy rechecked"); }
+                }
+                check(Send(state).Reason == "write_failed" && lines.Contains("File transfer folder is not managed.")
+                    && lines.Contains("File transfer folder policy changed.") && lines.Contains("File transfer folder has an unsafe entry.")
+                    && lines.All(l => !l.Contains(fixture.FullName) && !l.Contains(request.Name)), "distinct path-free folder diagnostics");
+            }
+            finally
+            {
+                ProtectedRuntimeStaging.RootDirectoryOverrideForTests = prior;
+                Log.SinkForTests = log;
+            }
+        }
+
         private sealed class Exchange
         {
             internal string Headers;
@@ -509,7 +568,7 @@ namespace EightWest.Agent.Tests
             }
         }
 
-        private static string Hash(byte[] buffer)
+        internal static string Hash(byte[] buffer)
         {
             using (var hash = SHA256.Create())
                 return BitConverter.ToString(hash.ComputeHash(buffer)).Replace("-", "").ToLowerInvariant();
@@ -629,20 +688,60 @@ namespace EightWest.Agent.Tests
             check(timeout.Output == Failure("timed_out") && stall.Elapsed == TimeSpan.FromMinutes(20)
                 && !Directory.GetFiles(staging, "*.part").Any(), "rate limits cannot renew the progress deadline");
             using (var resume = new ManualResetEventSlim())
+            using (var saving = new ManualResetEventSlim())
             {
                 var api = new Delivery();
                 TryParsePush(Push("sample.txt", api.Bytes.Length, Hash(api.Bytes)), out var pending);
                 var timer = Stopwatch.StartNew();
-                var result = FileTransferJob.RunPush(pending, 28, api, default, new Clock(),
-                    (identity, output) => resume.Wait(5000), TimeSpan.FromMilliseconds(300));
-                resume.Set();
+                var push = Task.Run(() => FileTransferJob.RunPush(pending, 28, api, default, new Clock(),
+                    (identity, output) => { saving.Set(); resume.Wait(5000); }, TimeSpan.FromMilliseconds(300)));
+                try { check(saving.Wait(2000) && !push.Wait(1300), "timeout waits for the publication save to end"); }
+                finally { resume.Set(); }
+                var result = push.GetAwaiter().GetResult();
                 check(result.Reason == "timed_out" && timer.ElapsedMilliseconds < 3000, "blocked local push releases its caller");
+                check(!Directory.GetFiles(staging, "*.part").Any(), "no abandoned part when push returns");
                 check(SpinWait.SpinUntil(() => !Directory.GetFiles(staging, "*.part").Any(), 3000) && !File.Exists(dest),
                     "a late push cannot publish");
             }
+            using (var cancel = new CancellationTokenSource())
+            {
+                var api = new Delivery();
+                TryParsePush(Push("sample.txt", api.Bytes.Length, Hash(api.Bytes)), out var request);
+                File.WriteAllText(dest, "old");
+                var result = FileTransferJob.RunPush(request, 29, api, cancel.Token, new Clock(),
+                    afterRename: () => { cancel.Cancel(); Thread.Sleep(900); });
+                check(result.Success && File.ReadAllBytes(dest).SequenceEqual(api.Bytes)
+                    && FileTransferFolder.DeletePublished(result.Published), "cancellation after rename preserves success and receipt");
+            }
+            using (var cancel = new CancellationTokenSource())
+            {
+                int interrupts = 0;
+                using (var watch = new FileTransferSource.PushWatchdog(cancel.Token, () => Interlocked.Increment(ref interrupts)))
+                {
+                    watch.Enable(false);
+                    cancel.Cancel();
+                    Thread.Sleep(300);
+                    check(Volatile.Read(ref interrupts) == 0, "a state save cannot receive native cancellation");
+                    watch.Enable(true);
+                    check(SpinWait.SpinUntil(() => Volatile.Read(ref interrupts) >= 2, 2000), "repeat native cancellation until work ends");
+                    watch.Enable(false);
+                    int stopped = interrupts;
+                    Thread.Sleep(300);
+                    check(interrupts == stopped, "native cancellation stops at publication");
+                }
+            }
+            using (var progress = new FileTransferJob.Progress(new Clock(), default, TimeSpan.FromMilliseconds(600)))
+            {
+                progress.Local();
+                Thread.Sleep(350);
+                progress.Local();
+                Thread.Sleep(350);
+                check(!progress.Token.IsCancellationRequested && progress.Token.WaitHandle.WaitOne(1000),
+                    "each local step gets its own deadline");
+            }
         }
 
-        private sealed class Delivery : ITransferApi
+        internal sealed class Delivery : ITransferApi
         {
             internal int Status = 200;
             internal bool Block;
@@ -842,10 +941,14 @@ namespace EightWest.Agent.Tests
                 Begin(24);
                 Wait();
                 check(state.FileTransfers.Count == 1 && File.Exists(path), "408 keeps a pending success");
+                var now = DateTime.UtcNow.Ticks;
+                state.FileTransfers.Single().CreatedUtcTicks = DateTime.UtcNow.AddHours(1).Ticks;
                 api.Status = 429;
                 FileTransfers.RetryPendingResult(state, () => api);
                 Wait();
                 check(state.FileTransfers.Count == 1 && File.Exists(path), "429 keeps a pending success");
+                check(AgentState.Load().FileTransfers.Any(m => m.CreatedUtcTicks >= now && m.CreatedUtcTicks <= DateTime.UtcNow.Ticks),
+                    "clock rollback re-dates and persists a future receipt");
                 api.Status = 407;
                 FileTransfers.RetryPendingResult(state, () => api);
                 Wait();
@@ -881,6 +984,29 @@ namespace EightWest.Agent.Tests
                 }
                 check(!File.Exists(path) && api.Posts == before && state.FileTransfers.Count == 0,
                     "restart retries only deletion while a delete-sharing reader is open");
+                foreach (bool sameSize in new[] { true, false })
+                {
+                    api.Status = 503;
+                    Begin(sameSize ? 35 : 36);
+                    Wait();
+                    using (File.OpenRead(path))
+                    {
+                        api.Status = 404;
+                        FileTransfers.RetryPendingResult(state, () => api);
+                        Wait();
+                    }
+                    var time = File.GetLastWriteTimeUtc(path);
+                    if (sameSize) File.WriteAllBytes(path, new byte[api.Bytes.Length]);
+                    else File.AppendAllText(path, "edit");
+                    File.SetLastWriteTimeUtc(path, sameSize ? time.AddSeconds(5) : time);
+                    state = AgentState.Load();
+                    int prior = logs.Count;
+                    FileTransfers.StartupRecover(state, () => api);
+                    Wait();
+                    check(File.Exists(path) && state.FileTransfers.Count == 0
+                        && logs.Skip(prior).Count(l => l.Contains("modified")) == 1,
+                        sameSize ? "delayed deletion preserves a same-size edit" : "delayed deletion preserves a size-only edit");
+                }
                 api.Status = 503;
                 for (int id = 26; id <= 34; id++) { Begin(id); Wait(); }
                 check(AgentState.Load().FileTransfers.Select(m => m.JobId).SequenceEqual(Enumerable.Range(27, 8))
@@ -899,6 +1025,26 @@ namespace EightWest.Agent.Tests
                 Wait();
                 check(AgentState.Load().FileTransfers.Count == 0 && logs.Count(l => l.Contains("marker dropped")) == 9,
                     "heartbeat expires old markers and logs each eviction once");
+                using (var started = new ManualResetEventSlim())
+                using (var resume = new ManualResetEventSlim())
+                {
+                    api.Status = 200;
+                    before = api.Posts;
+                    api.Downloaded = () => { started.Set(); resume.Wait(5000); };
+                    try
+                    {
+                        Begin(37);
+                        check(started.Wait(2000), "first push owns the slot");
+                        Begin(38);
+                        check(!FileTransfers.WaitForIdle(1200) && api.Posts == before
+                            && AgentState.Load().FileTransfers.Count(m => m.PendingOutput == null) == 2,
+                            "superseding job cannot report or overtake blocked push work");
+                    }
+                    finally { resume.Set(); Wait(); api.Downloaded = null; }
+                    check(api.Posts == before + 2 && api.Results[37] == Failure("timed_out")
+                        && api.Results[38] == SuccessPush(api.Bytes.Length, sha, name) && state.FileTransfers.Count == 0,
+                        "one final result per push after cancellation and release");
+                }
                 check(logs.Count > 0 && logs.All(line => !line.Contains(root.FullName) && !line.Contains(name)
                     && !line.Contains(sha) && !line.Contains("synthetic content") && !line.Contains(SendDir)),
                     "no name, path, digest or content in logs");

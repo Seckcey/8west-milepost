@@ -21,6 +21,12 @@ test('actual SYSTEM transfer checks run inside the guarded disposable Windows 20
   assert.match(script, /if \(\$guard.Values -contains \$false\)[\s\S]*throw [^\n]+[\s\S]*--file-transfer-system[\s\S]*Register-ScheduledTask/);
   assert.match(script, /ALL SYSTEM FILE TRANSFER CHECKS PASSED/);
   assert.match(read('agent/EightWestAgent.Tests/Program.cs'), /"--file-transfer-system"[\s\S]*FileTransferSystemTests\.Run/);
+  assert.match(workflow, /timeout-minutes: 15\b/);
+  assert.match(script, /ErrorActionPreference = 'Continue'[^}]*--file-transfer-system[^}]*\} finally \{ \$ErrorActionPreference = 'Stop'/);
+  const checks = read('agent/EightWestAgent.Tests/FileTransferSystemTests.cs');
+  assert.match(checks, /!user.IsSystem[\s\S]*MILEPOST_DISPOSABLE_TRANSFER_CI[\s\S]*FirstSend\(\);/);
+  assert.match(checks, /RequireAbsent\(@"C:\\ProgramData\\Milepost"\)[\s\S]*FileTransferJob.RunPush[\s\S]*DeletePublished/);
+  assert.doesNotMatch(checks, /Directory\.Delete|File\.Delete/);
 });
 
 test('only the typed jobs.php JSON refusal can authorize cleanup', () => {

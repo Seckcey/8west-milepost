@@ -20,7 +20,7 @@ namespace EightWest.Agent
     {
         internal bool Disk;
         internal uint Attributes, Links, Volume;
-        internal long Length, FileId;
+        internal long Length, FileId, LastWrite;
         internal string FinalPath;
     }
 
@@ -72,6 +72,7 @@ namespace EightWest.Agent
             return new FileFacts {
                 Disk = true, Attributes = info.Attributes, Links = info.Links, Volume = info.Volume,
                 Length = ((long)info.SizeHigh << 32) | info.SizeLow,
+                LastWrite = ((long)info.Written.dwHighDateTime << 32) | (uint)info.Written.dwLowDateTime,
                 FileId = ((long)info.IndexHigh << 32) | info.IndexLow,
                 FinalPath = final.StartsWith(@"\\?\", StringComparison.Ordinal) && final.Length > 6
                     && final[5] == ':' && final[6] == '\\' ? final.Substring(4) : null
@@ -103,6 +104,58 @@ namespace EightWest.Agent
 
     internal static class FileTransferSource
     {
+        private static SafeWaitHandle CurrentThread()
+        {
+            var id = GetCurrentThreadId();
+            if (id == 0) throw new FileTransferRefused("access_denied");
+            var thread = OpenThread(1, false, id);
+            if (!thread.IsInvalid) return thread;
+            int error = Marshal.GetLastWin32Error();
+            thread.Dispose();
+            throw new FileTransferRefused("access_denied", error);
+        }
+
+        // The job thread owns the push through close. Only the watchdog runs elsewhere.
+        internal sealed class PushWatchdog : IDisposable
+        {
+            private readonly SafeWaitHandle _thread = CurrentThread();
+            private readonly Timer _timer;
+            private readonly CancellationTokenRegistration _registration;
+            private bool _enabled;
+            private bool _reported;
+
+            internal PushWatchdog(CancellationToken token, Action interruptForTests = null)
+            {
+                _timer = new Timer(_ => {
+                    lock (_thread)
+                    {
+                        if (!_enabled) return;
+                        if (interruptForTests != null) interruptForTests();
+                        else if (!CancelSynchronousIo(_thread))
+                        {
+                            int error = Marshal.GetLastWin32Error();
+                            if (error != 1168 && !_reported)
+                            {
+                                _reported = true;
+                                Log.Warn($"File transfer cancel failed code={error}");
+                            }
+                        }
+                    }
+                }, null, Timeout.Infinite, Timeout.Infinite);
+                _registration = token.Register(() => _timer.Change(0, 100));
+            }
+
+            internal void Enable(bool enabled) { lock (_thread) _enabled = enabled; }
+
+            public void Dispose()
+            {
+                Enable(false);
+                _registration.Dispose();
+                _timer.Dispose();
+                _thread.Dispose();
+            }
+        }
+
         internal static OpenedSource Open(string path, long maxBytes, IFileProbe probe, TimeSpan limit,
             CancellationToken stop = default)
         {
@@ -128,11 +181,8 @@ namespace EightWest.Agent
             bool abandoned = false;
             var task = Task.Factory.StartNew(() =>
             {
-                var id = GetCurrentThreadId();
-                if (id == 0) throw new FileTransferRefused("access_denied");
-                using (var current = OpenThread(1, false, id))
+                using (var current = CurrentThread())
                 {
-                    if (current.IsInvalid) throw new FileTransferRefused("access_denied", Marshal.GetLastWin32Error());
                     lock (gate)
                     {
                         if (abandoned) throw new FileTransferRefused("timed_out");
@@ -149,9 +199,6 @@ namespace EightWest.Agent
                     return task.GetAwaiter().GetResult();
             }
             catch (OperationCanceledException) { }
-            // Let cooperative work finish cleanup before cancelling a native call on its thread.
-            if (limit == Timeout.InfiniteTimeSpan && Task.WaitAny(new Task[] { task }, 250) == 0)
-                return task.GetAwaiter().GetResult();
             // A filter can ignore cancellation. Dispose any handle returned after the caller has left.
             task.ContinueWith(t => {
                 if (t.Status == TaskStatus.RanToCompletion) late?.Invoke(t.Result);
