@@ -12,6 +12,8 @@ export const productPaths = [
 ];
 
 export const harnessOnlyPaths = [
+  'portal/lib/file_transfer.php',
+  'portal/tests/fixtures/file_transfer_paths.json',
   'portal/lib/script_catalog.php',
   'portal/lib/script_catalog_pins.php',
   'portal/lib/customer_device_recipes.php',

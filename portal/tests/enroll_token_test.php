@@ -66,6 +66,11 @@ $rows = [71=>['id'=>71,'key_value'=>str_repeat('a', 64),'is_active'=>0]];
 $body = ['enroll_token'=>strtoupper($token), 'enrollment_key'=>str_repeat('b', 64), 'tenant_id'=>42, 'extra'=>'ignored',
     'agent_uid'=>$uid, 'hostname'=>'host'.$token.'suffix', 'os_name'=>strtoupper($token),
     'os_version'=>mp_et_make($secret, 72), 'agent_version'=>$token.' '.$token, 'enroll_stop'=>true];
+foreach ([null, hash('sha256', random_bytes(32))] as $proposal) {
+    $attempt = ['rotation_token_sha256'=>$proposal, 'os_name'=>'Linux'] + $body;
+    et_check(mp_et_exchange_input($secret, json_encode($attempt))['status'] === 400 && $reads === 0,
+        'the exchange cannot discard a rotation request and perform an ordinary enrollment');
+}
 $input = mp_et_exchange_input($secret, json_encode($body), $matched);
 et_check($reads === 1 && $matched === $rows[71] && $input === [
     'agent_uid'=>$uid, 'hostname'=>'host[redacted]suffix', 'os_name'=>'[redacted]', 'os_version'=>'[redacted]',

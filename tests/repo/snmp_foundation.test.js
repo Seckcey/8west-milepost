@@ -161,7 +161,7 @@ test('combined agent 1.21.1 advertises the registered collector and pins the rev
   const advertised = worker.slice(start, worker.indexOf('};', start));
   assert.match(advertised, /snmp_collector/i);
   assert.match(agentProject, /Lextm\.SharpSnmpLib" Version="12\.5\.7"/i);
-  assert.match(agentProject, /<Version>1\.31\.0<\/Version>/);
+  assert.match(agentProject, /<Version>1\.32\.0<\/Version>/);
   assert.match(installer, /<File Id="SharpSnmpLibDll" Source="SharpSnmpLib\.dll" KeyPath="yes" \/>/);
 });
 

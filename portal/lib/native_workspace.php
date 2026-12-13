@@ -30,6 +30,9 @@ function mp_native_workspace(array $ctx): void
     $data = $snapshot['data'] ?? [];
     $fresh = $snapshot && (time() - (strtotime($snapshot['received_at'] . ' UTC') ?: 0)) <= 180;
     $online = agent_is_online($agent);
+    $canTerminal = $isAdmin && $online && mp_term_linux_ready($agent) && rt_enabled() && mp_term_ws_url() !== '';
+    $terminalWhy = $isAdmin && $platform === 'linux' && !$canTerminal
+        ? mp_term_linux_status_text($agent, $online) : '';
     $system = $inventory['system'] ?? [];
     $os = is_string($system['os'] ?? null) ? $system['os'] : trim(($agent['os_name'] ?? '') . ' ' . ($agent['os_version'] ?? ''));
     $config = mp_native_config();
@@ -74,7 +77,7 @@ function mp_native_workspace(array $ctx): void
     <div class="ep-workspace" data-ep-workspace data-agent-id="<?= $id ?>">
       <?php // The one computer head, as on the Windows page: the way back up, the name, the actions and the facts.
       mp_computer_head(['page' => 'native', 'agent' => $agent, 'platform' => $platform, 'online' => $online, 'isAdmin' => $isAdmin,
-          'canTerminal' => $isAdmin && $online && mp_term_linux_ready($agent) && rt_enabled() && mp_term_ws_url() !== '',
+          'canTerminal' => $canTerminal, 'terminalWhy' => $terminalWhy,
           'remoteDecision' => $remoteDecision ?? [], 'liveUser' => $agent['last_user'] ?? null,
           'liveUptime' => $fresh ? ($data['uptime_seconds'] ?? null) : null, 'curVer' => (string)($agent['agent_version'] ?? ''),
           'system' => $os ?: ($platform === 'linux' ? 'Linux' : 'macOS'),

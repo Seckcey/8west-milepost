@@ -20,6 +20,8 @@ test('changed paths select the Windows product jobs and assertion harness', asyn
     [[manifest], false, false],
     [['portal/resources/help/staff/help-manifest.json'], false, false],
     [[catalog], false, true],
+    [['portal/lib/file_transfer.php'], false, true],
+    [['portal/tests/fixtures/file_transfer_paths.json'], false, true],
     [['portal/lib/script_catalog_pins.php'], false, true],
     [['portal/resources/endpoint-shell-policy.json'], true, true],
     [['portal/resources/views/setup_not_showing.php'], true, true],

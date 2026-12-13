@@ -55,7 +55,9 @@ $st = tenant_prepare($pdo,
       ORDER BY c.name IS NULL, c.name, a.hostname');
 $st->execute([$tenantId, $tenantId]);
 foreach ($modes ? $st->fetchAll() : [] as $a) {
-    if (!empty($a['owned_client_id']) && mp_agent_supports_capability($a, 'linux_realtime_ws')) $hasLinuxTransport = true;
+    if (!empty($a['owned_client_id']) && mp_agent_supports_capability($a, 'linux_realtime_ws') && mp_term_linux_enabled()) {
+        $hasLinuxTransport = true;
+    }
     if (!mp_agent_supports_capability($a, 'terminal') && (empty($a['owned_client_id']) || !mp_term_linux_ready($a))) continue;
     $devices[] = $a;
 }
