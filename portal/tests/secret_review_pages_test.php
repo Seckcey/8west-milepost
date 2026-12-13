@@ -32,6 +32,7 @@ secret_shell_control('enroll-keys.php', "'Enrollment keys', \$user");
 
 /* ── The four pages, each with the arguments it now passes. ─────────────────────────────────────── */
 $pages = [
+    'execution_review.php' => '$title, $user, false, true',
     'enroll-keys.php' => "'Enrollment keys', \$user, false, true",
     'automation_approvals.php' => "'Automation Approvals', \$user, false, true",
     'repair_reconciliation.php' => "'Historical task closeout', \$user, false, true",
@@ -236,6 +237,7 @@ foreach ($files as $rel => $src) {
 ksort($secretPages);
 // The scan must find the pages this test already knows about; otherwise it is reading the wrong files.
 foreach (['public/enroll-keys.php', 'public/automation_approvals.php', 'public/repair_reconciliation.php',
+    'public/execution_review.php',
     'public/bitdefender_provision_review.php', 'public/remote.php', 'public/script_library.php'] as $known) {
     t("coverage: the scan finds $known", isset($secretPages[$known]));
 }

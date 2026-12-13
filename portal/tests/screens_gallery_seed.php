@@ -26,6 +26,8 @@ declare(strict_types=1);
 //   approvals_three  a script, a scheduled task and an alert-triggered fix are waiting; one fix is rejected;
 //   approvals_done   everything is approved, so nothing is waiting.
 $approvalsSet = in_array($dataset, ['approvals_three', 'approvals_done'], true) ? $dataset : '';
+$reviewSet = $dataset === 'review';
+if ($reviewSet) $dataset = 'full';
 if ($approvalsSet !== '') $dataset = 'full';
 if (!$schemaFile || !$outFile || !in_array($dataset, ['full', 'connected', 'empty', 'first_run', 'fresh_install'], true)) {
     fwrite(STDERR, "usage: php screens_gallery_seed.php <schema.sqlite> <out.sqlite> <full|connected|empty|first_run|fresh_install>\n");
@@ -419,6 +421,39 @@ $job('LRK-RENDER', 'script', ['script_id' => 3, 'name' => 'Disk usage report', '
 $job('BAG-PARTNER-02', 'powershell', ['command' => 'Get-MpComputerStatus | Select RealTimeProtectionEnabled,AntivirusSignatureAge'], 'done', 0, "RealTimeProtectionEnabled AntivirusSignatureAge\n------------------------- ---------------------\n                    False                     0", 3600);
 $job('CRD-OP2', 'script', ['script_id' => 4, 'name' => 'Flush DNS and renew IP', 'language' => 'cmd'], 'expired', null, '', 86400 * 3 + 600);
 $job('LRK-MBP-JUNE', 'script', ['script_id' => 5, 'name' => 'Check FileVault status', 'language' => 'bash'], 'done', 0, 'FileVault is On.', 86400);
+
+// Only the isolated old-command gallery copy has these synthetic histories.
+if ($reviewSet) {
+    $host = 'CRD-FRONT-01';
+    $aid = $agentIds[$host];
+    $job($host,'powershell',[],'expired',null,'',40*86400);
+    for ($n=0;$n<5;$n++) $job($host,'powershell',[],'queued',null,'',(41+$n)*86400);
+    $key = substr(token(),0,32);
+    put($pdo,'endpoint_shell_actions',['action_id'=>$key,'tenant_id'=>1,'client_id'=>10,'agent_id'=>$aid,
+        'session_id'=>$key,'subject'=>'sample','actor_scope_json'=>[],'conversation_id'=>$key,'run_id'=>$key,
+        'origin_channel'=>'companion','request_key'=>$key,'request_hash'=>token(),'script_sha256'=>token(),
+        'mode'=>'script','effect'=>'Synthetic','state'=>'unknown','created_at'=>at(42*86400),
+        'started_at'=>at(42*86400-10),'expires_at'=>at(42*86400-120)]);
+    put($pdo,'script_runs',['id'=>561,'tenant_id'=>1,'script_name'=>'Check available storage',
+        'creator_snapshot_json'=>['display_name'=>'Sample operator'],'created_at'=>at(600),'expires_at'=>ahead(86400)]);
+    put($pdo,'script_run_targets',['run_id'=>561,'tenant_id'=>1,'agent_id'=>$aid,'client_id_snapshot'=>10,
+        'state'=>'pending','reason_code'=>'execution_guard_deny']);
+    foreach (['CRD-OP2','CRD-DR-LAPTOP','BAG-FS01'] as $computer) $job($computer,'powershell',[],'expired',null,'',86400);
+    $job('CRD-DR-LAPTOP','cmd',[],'queued',null,'',14*86400);
+    $server = 'CRD-SERVER';
+    $job($server,'powershell',[],'running',null,'',120);
+    $saved = $job($server,'powershell',[],'queued',null,'',300);
+    $pdo->prepare('UPDATE jobs SET script_run_id=? WHERE id=?')->execute([561,$saved]);
+    $customer = $pdo->query('SELECT suite_customer_id FROM clients WHERE id=10')->fetchColumn();
+    foreach (['automatic'=>null,'case'=>562,'linked'=>null] as $reason=>$sid) {
+        $jid = $job($server,'powershell',[],'expired',null,'',10*86400);
+        if ($reason==='linked') $pdo->prepare('UPDATE jobs SET script_run_id=? WHERE id=?')->execute([561,$jid]);
+        if ($sid) put($pdo,'westy_diag_sessions',['id'=>$sid,'tenant_id'=>1,'agent_id'=>$agentIds[$server],'user_id'=>1,'status'=>'active']);
+        put($pdo,'repair_executions',['tenant_id'=>1,'agent_id'=>$agentIds[$server],'client_id'=>10,'customer_id'=>$customer,
+            'job_id'=>$jid,'session_id'=>$sid,'owner_kind'=>$sid?'westy':'operator','owner_token'=>token(),
+            'script_sha256'=>token(),'expires_at'=>at(9*86400),'delivered_at'=>at(10*86400-5)]);
+    }
+}
 
 // Checks and actions asked of the Mac and the Linux computer from their own page: a job of the platform's type,
 // bound to that computer and its client by a request row, as mp_native_request() records them. The history

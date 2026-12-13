@@ -744,12 +744,35 @@ function tenant_device_has_foreign_active_native(PDO $pdo,int $agentId,bool $loc
     return $q->fetchColumn()!==false;
 }
 
-/** Current device owner may detect a job's native binding, never read a former tenant's action. */
-function tenant_device_has_native_job(PDO $pdo,int $agentId,int $jobId): bool
+/** A job belongs to its current device. A previous tenant's receipt still excludes
+ * it from manual review. Return only existence, never the earlier owner's data. */
+function tenant_device_job_has_receipt(PDO $pdo, int $agentId, int $jobId, bool $lock): bool
 {
-    if(!$pdo->inTransaction())throw new LogicException('Native binding inspection requires a transaction');
+    $q=$pdo->prepare('SELECT 1 FROM agents a JOIN jobs j ON j.agent_id=a.id
+        JOIN repair_executions r ON r.job_id=j.id
+        WHERE a.tenant_id=? AND a.id=? AND a.is_archived=0 AND j.id=? LIMIT 1'.($lock?' FOR UPDATE':''));
+    $q->execute([tenant_require(),$agentId,$jobId]);
+    return $q->fetchColumn()!==false;
+}
+
+/** A real-time claim can return to poll with no pickup timestamp. Only disclose
+ * whether this exact device/job has such history, including before reassignment.
+ * This must remain an ordinary read, even during the locked confirmation. */
+function tenant_device_job_has_prior_claim(PDO $pdo, int $agentId, int $jobId): bool
+{
+    $q=$pdo->prepare("SELECT 1 FROM agents a JOIN jobs j ON j.agent_id=a.id
+        JOIN audit_log l ON l.agent_id=a.id AND l.action='job_requeue' AND l.detail=?
+        WHERE a.tenant_id=? AND a.id=? AND a.is_archived=0 AND j.id=? LIMIT 1");
+    $q->execute(['job='.$jobId,tenant_require(),$agentId,$jobId]);
+    return $q->fetchColumn()!==false;
+}
+
+/** Current device owner may detect a job's native binding, never read a former tenant's action. */
+function tenant_device_has_native_job(PDO $pdo,int $agentId,int $jobId,bool $lock=true): bool
+{
+    if($lock&&!$pdo->inTransaction())throw new LogicException('Native binding inspection requires a transaction');
     $q=$pdo->prepare('SELECT 1 FROM endpoint_shell_actions n JOIN agents a ON a.id=n.agent_id
-        WHERE a.id=? AND a.tenant_id=? AND a.is_archived=0 AND n.job_id=? LIMIT 1 FOR UPDATE');
+        WHERE a.id=? AND a.tenant_id=? AND a.is_archived=0 AND n.job_id=? LIMIT 1'.($lock?' FOR UPDATE':''));
     $q->execute([$agentId,tenant_require(),$jobId]);
     return $q->fetchColumn()!==false;
 }

@@ -205,6 +205,26 @@ const PUBLIC_SCREENS = ['login.php', 'setup.php', 'password_reset.php'];
  * (`shell`), so a missing mark or a panel without focus shows up as a fact, not only as a picture.
  */
 const SCREEN_STATES = {
+  'execution_review.php': [
+    { state:'empty', query:'id={agent.online_windows}', roles:['admin'] },
+    { state:'mixed-and-waiting', query:'id={agent.online_windows}', dataset:'review', roles:['admin'] },
+    { state:'confirm-close', query:'id={agent.online_windows}', dataset:'review', roles:['admin'], own:true,
+      steps:[{submit:'button:has-text("Close all that can be closed")'}] },
+    { state:'confirm-cancel', query:'id={agent.online_windows}', dataset:'review', roles:['admin'], own:true,
+      steps:[{submit:'button:has-text("Cancel all that were never sent")'}] },
+    { state:'offline', query:'id={agent.offline_windows}', dataset:'review', roles:['admin'] },
+    { state:'no-reading', query:'id={agent.mac}', dataset:'review', roles:['admin'] },
+    { state:'no-restart', query:'id={agent.fs}', dataset:'review', roles:['admin'] },
+    { state:'read-only', query:'id={agent.server}', dataset:'review', roles:['admin'] },
+    { state:'after-close', query:'id={agent.online_windows}', reviewFlash:'closed', roles:['admin'], own:true },
+    { state:'after-cancel', query:'id={agent.mac}', reviewFlash:'cancelled', roles:['admin'], own:true },
+    { state:'new-wait', query:'id={agent.online_windows}', dataset:'review', reviewFlash:'waiting', roles:['admin'], own:true },
+    { state:'picked-up', query:'id={agent.server}', dataset:'review', reviewFlash:'picked', roles:['admin'], own:true },
+    { state:'restart-needed', query:'id={agent.fs}', dataset:'review', reviewFlash:'no_restart', roles:['admin'], own:true },
+    { state:'reading-lost', query:'id={agent.offline_windows}', dataset:'review', reviewFlash:'no_reading', roles:['admin'], own:true },
+    { state:'changed', query:'id={agent.online_windows}', dataset:'review', reviewFlash:'changed', roles:['admin'], own:true },
+    { state:'access-changed', query:'id={agent.online_windows}', dataset:'review', reviewFlash:'access', roles:['admin'], own:true },
+  ],
   'script_run_new.php': [
     { state:'choose-computers', query:'script=3&client=10', dataset:'approvals_done', prepare:'done', prepareRuns:true },
     { state:'review', query:'script=3&client=10', dataset:'approvals_done', prepare:'done', prepareRuns:true, roles:['admin'], own:true,
@@ -238,6 +258,8 @@ const SCREEN_STATES = {
   // layout is drawn where it differs (one role, or light and phone only), so the page does not take a
   // fifth of the whole gallery's time.
   'agent.php': [
+    { state:'old-commands', query:'id={agent.online_windows}', dataset:'review' },
+    { state:'native-old-commands', query:'id={agent.mac}', dataset:'review' },
     { state: 'online', query: 'id={agent.online_windows}' },
     { state: 'offline', query: 'id={agent.offline_windows}', roles: ['admin'] },
     { state: 'server-disk-full', query: 'id={agent.server}', views: ['desktop-light', 'mobile-light'], roles: ['admin'] },
@@ -528,7 +550,7 @@ function db(): PDO
 {
     static $pdo = [];
     $set = (string)($_COOKIE['mp_gallery_dataset'] ?? 'full');
-    if (!in_array($set, ['full', 'connected', 'empty', 'first_run', 'fresh_install', 'approvals_three', 'approvals_done'], true)) $set = 'full';
+    if (!in_array($set, ['full', 'connected', 'empty', 'first_run', 'fresh_install', 'approvals_three', 'approvals_done', 'review'], true)) $set = 'full';
     return $pdo[$set] ??= mp_gallery_pdo(APP_ROOT . '/data/' . $set . '.sqlite', APP_ROOT . '/data/information_schema.sqlite');
 }
 `);
@@ -637,6 +659,13 @@ if (!in_array($uid, [${Object.values(ROLES).join(', ')}], true)) { http_response
 session_start_secure();
 session_regenerate_id(true);
 $_SESSION = ['uid' => $uid, 'auth_origin' => 'local'];
+// Gallery-only one-request messages. No form confirmation, database changes or command records.
+$review = $_GET['reviewFlash'] ?? '';
+$device = (int)($_GET['device'] ?? 0);
+if ($uid===1 && $device>0 && in_array($review,['closed','cancelled','waiting','picked','no_restart','no_reading','changed','access'],true)) {
+    $count = match ($review) { 'closed'=>2, 'cancelled'=>5, default=>1 };
+    $_SESSION['execution_results']['1-1-'.$device] = ['results'=>array_fill(0,$count,$review),'labels'=>[]];
+}
 header('Content-Type: text/plain; charset=utf-8');
 echo 'signed in';
 `);
@@ -646,7 +675,7 @@ async function buildData() {
   const report = JSON.parse(runPhp([path.join(root, 'gallery', 'db.php'), 'build', PORTAL, path.join(root, 'data', 'schema.sqlite'), path.join(root, 'data', 'information_schema.sqlite')]));
   log(`schema: ${report.tables} tables${report.notes.length ? `, notes: ${report.notes.join('; ')}` : ''}`);
   const seeds = {};
-  for (const set of ['full', 'connected', 'empty', 'first_run', 'fresh_install', 'approvals_three', 'approvals_done']) {
+  for (const set of ['full', 'connected', 'empty', 'first_run', 'fresh_install', 'approvals_three', 'approvals_done', 'review']) {
     seeds[set] = JSON.parse(runPhp([path.join(PORTAL, 'tests', 'screens_gallery_seed.php'), path.join(root, 'data', 'schema.sqlite'), path.join(root, 'data', `${set}.sqlite`), set]).trim().split('\n').pop());
   }
   return { schema: report, seeds };
@@ -707,7 +736,7 @@ function fill(query, seed) {
   });
 }
 
-async function signedInContext(role, view, dataset, { connected = false, sso = null } = {}) {
+async function signedInContext(role, view, dataset, { connected = false, sso = null, reviewFlash, query } = {}) {
   const context = await browser.newContext({
     viewport: { width: view.width, height: view.height }, colorScheme: view.theme, reducedMotion: 'reduce',
     deviceScaleFactor: 1, locale: 'en-US', timezoneId: 'UTC', isMobile: view.width < 768, hasTouch: view.width < 768,
@@ -725,7 +754,8 @@ async function signedInContext(role, view, dataset, { connected = false, sso = n
     return route.abort('blockedbyclient');
   });
   if (role && !sso) {
-    const r = await context.request.get(`${BASE}/__gallery_signin.php?uid=${ROLES[role]}`);
+    const extra = reviewFlash ? '&' + new URLSearchParams({ reviewFlash, device:new URLSearchParams(query).get('id') }) : '';
+    const r = await context.request.get(`${BASE}/__gallery_signin.php?uid=${ROLES[role]}${extra}`);
     if (r.status() !== 200) throw new Error(`synthetic sign-in failed for ${role}: ${r.status()} ${await r.text()}`);
   }
   return { context, blocked };

@@ -9,7 +9,7 @@ register_shutdown_function(static function()use($root):void{
     foreach($items as $item){if($item->isDir()&&!$item->isLink())rmdir($item->getPathname());else unlink($item->getPathname());}rmdir($root);
 });
 foreach(['bootstrap.php','tenancy.php','automation_approval.php','ai.php','westy_credentials.php','westy_workflow_policy.php',
-    'endpoint_shell_policy.php','endpoint_terminal_policy.php','westy_adaptive.php','repair_execution.php','repair_settlement.php','script_runs.php','westy_alert_queue.php','westy_queue_policy.php','westy_stop.php',
+    'endpoint_shell_policy.php','endpoint_terminal_policy.php','westy_adaptive.php','repair_execution.php','repair_settlement.php','execution_review.php','script_runs.php','westy_alert_queue.php','westy_queue_policy.php','westy_stop.php',
     'tenant_ai/tenant_ai_client.php','tenant_ai/tenant_ai_provider.php','tenant_ai/tenant_ai_runner.php','tenant_ai/tenant_ai_contract.php',
     'baseline_repair.php','baseline_alerts.php','alert_rule_keys.php','self_healing.php','repair_observation.php','repair_recipes.php','westy_case_check_parser.php','script_catalog.php','script_catalog_pins.php'] as $file)
     if(!copy(__DIR__.'/../lib/'.$file,$root.'/portal/lib/'.$file))throw new RuntimeException('Fixture copy failed');

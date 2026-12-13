@@ -452,3 +452,15 @@ function script_runs_history_filter(PDO $pdo, string $alias = 'jobs'): array
           AND st.agent_id=jobs.agent_id AND st.job_id=jobs.id))';
     return ['sql' => str_replace('jobs.', $alias . '.', $sql), 'params' => [tenant_require(), tenant_require()]];
 }
+
+/** Read-only inventory for a device review. Never return script contents or target history. */
+function script_runs_waiting_on_execution(PDO $pdo, int $agentId, bool $lock): array
+{
+    return tenant_query($pdo,"SELECT r.id,r.script_name,r.creator_snapshot_json,r.created_at
+        FROM script_run_targets t JOIN script_runs r ON r.id=t.run_id AND r.tenant_id=t.tenant_id
+        JOIN agents a ON a.id=t.agent_id AND a.tenant_id=t.tenant_id
+        WHERE t.tenant_id=? AND t.agent_id=? AND a.is_archived=0 AND t.client_id_snapshot<=>a.client_id
+          AND t.state='pending' AND t.reason_code='execution_guard_deny'
+          AND r.closed_at IS NULL AND r.cancel_requested_at IS NULL AND r.expires_at>UTC_TIMESTAMP()
+        ORDER BY r.id".($lock?' FOR UPDATE':''),[tenant_require(),$agentId])->fetchAll(PDO::FETCH_ASSOC);
+}

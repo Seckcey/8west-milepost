@@ -61,7 +61,7 @@ echo "MP_TEMP_ROOT=$root\n";
 
 $portalDir = dirname(__DIR__);
 foreach (['bootstrap.php', 'tenancy.php', 'capabilities.php', 'westy_probe_policy.php', 'westy_diag.php','westy_capability_policy.php','computer_clock.php','ai_staff.php','westy_stop.php',
-    'repair_execution.php','repair_settlement.php','script_runs.php','westy_alert_queue.php','westy_queue_policy.php','westy_workflow_policy.php','endpoint_shell_policy.php',
+    'repair_execution.php','repair_settlement.php','execution_review.php','script_runs.php','westy_alert_queue.php','westy_queue_policy.php','westy_workflow_policy.php','endpoint_shell_policy.php',
     'baseline_repair.php','baseline_alerts.php','alert_rule_keys.php','self_healing.php','repair_observation.php','repair_recipes.php','westy_case_check_parser.php','script_catalog.php','script_catalog_pins.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }

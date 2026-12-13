@@ -52,6 +52,25 @@ dx_check($claimed['approval_required'],'arbitrary script always requires local a
 dx_check(dx_denied(fn()=>$shellNative('shell_start',$command+['approved'=>false])),'model request cannot approve arbitrary script');
 $shellNative('shell_start',$command+['approved'=>true]);$cancelled=$shellSvc('shell_cancel',$common($script));
 dx_check($cancelled['state']==='unknown'&&$shellNative('shell_lease',$command)['state']==='unknown','Stop preserves ambiguous mutation and revokes lease');
+// Earlier audit schemas predate actor_type. Use a temporary table so suites
+// that include this fixture still install their own normal audit storage.
+$p->exec('CREATE TEMPORARY TABLE audit_log(tenant_id INT,user_id INT,agent_id INT,action VARCHAR(64),detail VARCHAR(512))');
+$p->beginTransaction();
+try {
+    $p->prepare('UPDATE endpoint_shell_actions SET started_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR,expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE action_id=?')
+        ->execute([$command['action_id']]);
+    $seed=$p->prepare("INSERT INTO audit_log SELECT 1,501,1,'execution_closed_unknown',
+        CONCAT('shell=',action_id,' started=',expires_at,' sha=',script_sha256,' client=',?,' outcome=ended_unknown basis=reboot_proven_admin')
+        FROM endpoint_shell_actions WHERE action_id=?");
+    $seed->execute([11,$command['action_id']]);
+    dx_check(dx_denied(fn()=>endpoint_shell_assert_idle($p,1)),'wrong client cannot clear unknown native work');
+    $seed->execute([10,$command['action_id']]);
+    endpoint_shell_assert_idle($p,1);
+    dx_check(endpoint_shell_closed_by_admin($p,1,$command['action_id']),'exact native evidence clears admission on older audit storage');
+} finally {
+    $p->rollBack();
+    $p->exec('DROP TEMPORARY TABLE audit_log');
+}
 $followup=$newInput();$followupReceipt=$shellSvc('shell_queue',$followup);
 dx_check($followupReceipt['state']==='queued'&&$shellSvc('shell_result',$common($script))['state']==='unknown','Allow keeps unknown history while accepting a new authorized request');
 $shellSvc('shell_cancel',$common($followup));

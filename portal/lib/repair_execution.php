@@ -73,7 +73,8 @@ function repair_execution_ended(PDO $pdo,int $agent,int $job):bool
 {
     if(repair_execution_not_started($pdo,$agent,$job))return true;
     require_once __DIR__.'/repair_settlement.php';
-    return repair_settlement_recorded($pdo,$agent,$job);
+    require_once __DIR__.'/execution_review.php';
+    return repair_settlement_recorded($pdo,$agent,$job) || execution_closed_by_admin($pdo,$agent,$job);
 }
 
 /** Only the historical alert action linked to this exact ended execution can clear Deny. */
@@ -158,6 +159,8 @@ function repair_execution_hold_released(PDO $pdo, array $row, bool $snapshot): b
 {
     $jobId = (int)$row['job_id'];
     if ($row['generation'] !== null && repair_execution_ended($pdo, (int)$row['agent_id'], $jobId)) return true;
+    require_once __DIR__.'/execution_review.php';
+    if ($row['generation'] === null && execution_closed_by_admin($pdo, (int)$row['agent_id'], $jobId)) return true;
     // The historical validator requires execution storage when coordination is enabled.
     if (!$row['receipt_storage'] && repair_execution_enabled()) return false;
     require_once __DIR__.'/repair_reconciliation.php';
@@ -287,15 +290,17 @@ final class RepairExecutionRefused extends RuntimeException
 function repair_execution_refusal_text(Throwable $e, string $what, bool $admin = true): ?string
 {
     $contact = $admin ? 'contact 8 West' : 'ask an administrator to contact 8 West';
+    $where = " under Old commands on this computer's page.";
     if ($e instanceof DesktopRefused && $e->reason === 'execution_unresolved') {
-        return "Another command on this computer is still in progress or has no known result, so $what was not sent. Nothing new was queued or run. If this keeps happening, $contact.";
+        return "Another command on this computer is still in progress or has no known result, so $what was not sent. Nothing new was queued or run. "
+            . ($admin ? 'If it is an old command, you can review it' : 'If this keeps happening, ask an administrator to review it') . $where;
     }
     if (!$e instanceof RepairExecutionRefused) return null;
     $unknown = "An earlier command on this computer has no known result, so $what was not sent. Nothing new was queued or run. ";
     return match ($e->state) {
-        'active' => "Another command is already queued or running on this computer, so $what was not sent. Nothing new was queued or run. Check its status, then try again.",
+        'active' => "Another command is already queued or running on this computer, so $what was not sent. Nothing new was queued or run. Check its status, then try again. If it has been waiting for days, an administrator can cancel it under Old commands.",
         'unknown_receipt' => $unknown . "This can clear after the computer restarts and checks in. If it doesn't, $contact.",
-        'unknown_legacy' => $unknown . "This can't be cleared from Milepost yet. " . ucfirst($contact) . '.',
+        'unknown_legacy' => $unknown . ($admin ? 'You can review it' : 'Ask an administrator to review it') . $where,
         default => null,
     };
 }
@@ -409,7 +414,9 @@ function repair_execution_staff_assert_idle(PDO $pdo,int $agentId,int $userId,?i
             // Match existing expiry semantics without changing the historical row:
             // expired running is uncertain; expired queued/claimed is unstarted.
             if(!$allow&&$row['mode']==='script'&&in_array($row['state'],['running','unknown'],true)){
-                if($row['state']==='unknown' && repair_execution_native_ended($pdo,$agentId,$row['action_id']))continue;
+                require_once __DIR__.'/execution_review.php';
+                if($row['state']==='unknown' && (repair_execution_native_ended($pdo,$agentId,$row['action_id'])
+                    || endpoint_shell_closed_by_admin($pdo,$agentId,$row['action_id'])))continue;
                 throw new RepairExecutionStaffRefused('Execution guard Deny requires reconciliation');
             }
         }
