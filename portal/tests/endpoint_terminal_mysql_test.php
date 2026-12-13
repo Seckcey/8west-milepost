@@ -376,6 +376,7 @@ dx_check($windows===['user'=>ENDPOINT_TERMINAL_PEER_PRESENCE_SECONDS,'system'=>E
 
 $peer=$pair['pairing_id'];$marker=endpoint_terminal_tty_marker(1,1,$peer);
 $capScope=$binding+$shellScope;
+$shellNative('terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);
 $cap=endpoint_terminal_capabilities($p,$capScope,1);
 dx_check(!$cap['user']['tty_supported']&&!$cap['system']['tty_supported'],'ordinary v2 presence does not imply TTY support');
 $ttyInput=$terminalInput();$ttyInput['command']['tty']=true;$beforeActions=(int)$p->query('SELECT COUNT(*) FROM endpoint_shell_actions')->fetchColumn();
