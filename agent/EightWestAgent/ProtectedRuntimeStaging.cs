@@ -1,8 +1,11 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using Microsoft.Win32.SafeHandles;
 
 namespace EightWest.Agent
 {
@@ -371,9 +374,9 @@ namespace EightWest.Agent
                     "Managed staging ACL verification failed: managed_directory_acl_not_exact");
         }
 
-        private static DirectorySecurity BuildMachineOnlyAcl()
+        private static DirectorySecurity BuildMachineOnlyAcl(string owner = LocalSystemSid)
         {
-            var system = new SecurityIdentifier(LocalSystemSid);
+            var system = new SecurityIdentifier(owner);
             var administrators = new SecurityIdentifier(AdministratorsSid);
             var inheritance = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
             var security = new DirectorySecurity();
@@ -384,6 +387,103 @@ namespace EightWest.Agent
             security.AddAccessRule(new FileSystemAccessRule(administrators, FileSystemRights.FullControl,
                 inheritance, PropagationFlags.None, AccessControlType.Allow));
             return security;
+        }
+
+        internal sealed class ManagedDirectoryChain : IDisposable
+        {
+            internal string Path { get; private set; }
+            private readonly List<SafeFileHandle> _held = new List<SafeFileHandle>();
+            private readonly string _owner;
+
+            internal ManagedDirectoryChain(string owner) { _owner = owner; }
+
+            internal void Secure(string path)
+            {
+                var policy = BuildMachineOnlyAcl(_owner);
+                Directory.CreateDirectory(path, policy);
+                // LIST_DIRECTORY participates in sharing. Hold each parent without delete sharing.
+                var handle = EightWest.Endpoint.ModuleImage.OpenEntry(path, true, 0x000e0081, 3);
+                _held.Add(handle);
+                Path = path;
+                var current = Read(handle);
+                if (Exact(current)) return;
+                var owner = current.GetOwner(typeof(SecurityIdentifier)).Value;
+                if (RootDirectoryOverrideForTests != null || (owner != LocalSystemSid && owner != AdministratorsSid)
+                    || HasDangerousUntrustedAccess(ReadRules(current)))
+                    throw new InvalidOperationException("managed_directory_untrusted");
+                if (!SetKernelObjectSecurity(handle, 0x80000005, policy.GetSecurityDescriptorBinaryForm()))
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                if (!Exact(Read(handle))) throw new InvalidOperationException("managed_directory_acl_not_exact");
+            }
+
+            internal void Verify()
+            {
+                foreach (var handle in _held)
+                    if (!Exact(Read(handle))) throw new InvalidOperationException("managed_directory_changed");
+            }
+
+            private static DirectorySecurity Read(SafeFileHandle handle)
+            {
+                var info = EightWest.Endpoint.ModuleImage.Inspect(handle);
+                if ((info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != FileAttributes.Directory)
+                    throw new InvalidOperationException("managed_directory_reparse");
+                var bytes = new byte[65536];
+                if (!GetKernelObjectSecurity(handle, 5, bytes, bytes.Length, out int used) || used < 20 || used > bytes.Length)
+                    throw new Win32Exception(Marshal.GetLastWin32Error());
+                var policy = new DirectorySecurity();
+                policy.SetSecurityDescriptorBinaryForm(bytes);
+                return policy;
+            }
+
+            private bool Exact(DirectorySecurity policy)
+            {
+                if (policy.GetOwner(typeof(SecurityIdentifier)).Value != _owner) return false;
+                var rules = ReadRules(policy);
+                if (_owner != LocalSystemSid)
+                    foreach (var rule in rules)
+                        if (rule.Sid == _owner) rule.Sid = LocalSystemSid;
+                return IsExactManagedDirectoryPolicy(policy.AreAccessRulesProtected, LocalSystemSid, rules);
+            }
+
+            public void Dispose()
+            {
+                for (int i = _held.Count - 1; i >= 0; i--) _held[i].Dispose();
+                _held.Clear();
+            }
+
+            [DllImport("advapi32.dll", SetLastError = true)]
+            private static extern bool GetKernelObjectSecurity(SafeFileHandle handle, uint sections,
+                byte[] descriptor, int length, out int used);
+            [DllImport("advapi32.dll", SetLastError = true)]
+            private static extern bool SetKernelObjectSecurity(SafeFileHandle handle, uint sections, byte[] descriptor);
+        }
+
+        internal static ManagedDirectoryChain SecureManagedDirectoryChain(string[] order)
+        {
+            var root = RootDirectoryOverrideForTests ?? ProgramDataRoot;
+            string owner = LocalSystemSid;
+            if (RootDirectoryOverrideForTests == null)
+            {
+                if (!TryValidateGenericDirectoryChain(root, out _) || !TryValidateUnmanagedBaseForManagedChild(root, out _))
+                    throw new InvalidOperationException("programdata_unsafe");
+            }
+            else
+            {
+                if (!TryValidateNoReparseDirectoryChain(root, out _)) throw new InvalidOperationException("test_root_unsafe");
+                using (var user = WindowsIdentity.GetCurrent()) owner = user.User.Value;
+            }
+            var chain = new ManagedDirectoryChain(owner);
+            try
+            {
+                foreach (var directory in order)
+                {
+                    if (!string.Equals(Path.GetDirectoryName(Path.GetFullPath(directory)), chain.Path ?? root,
+                            StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException("managed_directory_escape");
+                    chain.Secure(directory);
+                }
+                return chain;
+            }
+            catch { chain.Dispose(); throw; }
         }
 
         private static bool TryValidateGenericDirectoryChain(string directory, out string reason)

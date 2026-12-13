@@ -4,7 +4,7 @@ The portal accepts one administrator-requested file for one Windows computer. Th
 
 ## Polling contract
 
-Only the file-transfer library can mint a job. The tenant and the computer must be active, the requester must be an active administrator of that tenant, and the computer must advertise `file_transfer` on Windows with agent version 1.32.0 or later. This is the planned protocol floor. The capability registry records a released minimum when a Windows build ships. A generic job, script, schedule, automation, or real-time dispatch cannot create or deliver a transfer.
+Only the file-transfer library can mint a job. The tenant and the computer must be active, the requester must be an active administrator of that tenant, and the computer must advertise `file_transfer` on Windows with agent version 1.32.0 or later. The capability registry records 1.32.0 as the released Windows minimum. A generic job, script, schedule, automation, or real-time dispatch cannot create or deliver a transfer.
 
 The normal bearer-authenticated job poll returns `payload` as a JSON **string**. Decode it once. The two v1 objects have exactly these members, with JSON integers for numbers. Digests are 64 lowercase hexadecimal characters. The following field descriptions use placeholders.
 

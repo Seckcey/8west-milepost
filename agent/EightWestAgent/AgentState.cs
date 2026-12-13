@@ -8,6 +8,16 @@ using System.Web.Script.Serialization;
 
 namespace EightWest.Agent
 {
+    public sealed class ActiveFileTransfer
+    {
+        public int JobId { get; set; }
+        public string Type { get; set; }
+        public string PendingOutput { get; set; }
+        public bool PendingOk { get; set; }
+        public bool Publishing { get; set; }
+        public PublishedFile Published { get; set; }
+    }
+
     /// <summary>
     /// A command result the agent must still deliver. Held in the on-disk outbox
     /// until the backend confirms durable persistence (<c>cmd_result_ack</c>) or the
@@ -201,6 +211,9 @@ namespace EightWest.Agent
         /// <summary>Results produced but not yet confirmed persisted.</summary>
         public List<PendingResult> ResultOutbox { get; set; } = new List<PendingResult>();
 
+        // Only one transfer runs. A prior result may still need its own REST acknowledgement.
+        public List<ActiveFileTransfer> FileTransfers { get; set; } = new List<ActiveFileTransfer>();
+
         private const int SeenJobIdCap = 256;
 
         // Guards the auto-update bookkeeping fields. A private field, so the
@@ -267,6 +280,7 @@ namespace EightWest.Agent
             if (s.TerminalAgentId < 0) s.TerminalAgentId = 0;
             if (s.SeenJobIds == null) s.SeenJobIds = new List<int>();
             if (s.ResultOutbox == null) s.ResultOutbox = new List<PendingResult>();
+            if (s.FileTransfers == null) s.FileTransfers = new List<ActiveFileTransfer>();
             // Self-heal marker strings are read via .Length; guard against an explicit
             // null in a hand-edited/older state.json.
             if (s.SelfHealRestartVersion == null) s.SelfHealRestartVersion = "";

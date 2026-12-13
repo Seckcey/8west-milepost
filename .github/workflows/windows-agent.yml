@@ -10,6 +10,8 @@ on:
       - portal/resources/immutable_installer_bootstrap.ps1
       - portal/resources/views/setup_not_showing.php
       - portal/tests/ImmutableInstallerBootstrap.Tests.ps1
+      - portal/lib/file_transfer.php
+      - portal/tests/fixtures/file_transfer_paths.json
       - portal/lib/script_catalog.php
       - portal/lib/script_catalog_pins.php
       - portal/lib/customer_device_recipes.php
@@ -28,6 +30,8 @@ on:
       - portal/resources/immutable_installer_bootstrap.ps1
       - portal/resources/views/setup_not_showing.php
       - portal/tests/ImmutableInstallerBootstrap.Tests.ps1
+      - portal/lib/file_transfer.php
+      - portal/tests/fixtures/file_transfer_paths.json
       - portal/lib/script_catalog.php
       - portal/lib/script_catalog_pins.php
       - portal/lib/customer_device_recipes.php
