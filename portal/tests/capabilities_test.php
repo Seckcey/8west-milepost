@@ -18,7 +18,7 @@ function check(bool $cond, string $name): void {
 /* ── A. registry shape ─────────────────────────────────────────────────────────────── */
 $reg = mp_capabilities_registry();
 check(is_array($reg) && count($reg) >= 10, 'A1 registry has the v1 capability set');
-check(count($reg) === 50, 'the merged registry has exactly 50 capabilities');
+check(count($reg) === 52, 'the merged registry has exactly 52 capabilities');
 check(($reg['file_transfer'] ?? null) === ['label'=>'Administrator file transfer','platforms'=>['windows'],'min_version'=>null],
       'the planned Windows file transfer row has no released minimum');
 check(isset($reg['sensor_script_signals']), 'A2 the planned 6.1 sensor row exists (zero-support honesty)');
@@ -37,8 +37,8 @@ check(($reg['macos_rustdesk_remote_in']['min_version'] ?? null) === '0.3.0'
       'A3b Mac remote-in has its independent 0.3.0 capability contract');
 check($reg['lan_scan']['min_version'] === '1.7.0', 'A4 lan_scan min matches the heartbeat 1.7.0+ comment');
 $mins = array_filter(array_column($reg, 'min_version'));
-check(count($mins) === 37, 'A5 documented minimum versions include the three Linux terminal capabilities and the Windows inbound watch');
-foreach (['linux_realtime_ws', 'linux_terminal', 'linux_terminal_key'] as $cap) {
+check(count($mins) === 39, 'A5 documented minimum versions include the five Linux terminal capabilities and the Windows inbound watch');
+foreach (['linux_realtime_ws', 'linux_terminal', 'linux_terminal_key', 'linux_terminal_off', 'linux_terminal_blocked'] as $cap) {
     check($reg[$cap]['platforms'] === ['linux'] && $reg[$cap]['min_version'] === '0.3.0', "$cap has its own Linux version line");
     $row = ['os_name'=>'Linux', 'agent_version'=>'0.3.0', 'capabilities_json'=>json_encode([$cap])];
     check(mp_agent_supports_capability($row, $cap), "$cap works on its first stable Linux build");
@@ -47,6 +47,46 @@ foreach (['linux_realtime_ws', 'linux_terminal', 'linux_terminal_key'] as $cap) 
     }
     check(!mp_agent_supports_capability(['os_name'=>'Windows'] + $row, $cap), "$cap stays off Windows");
 }
+require_once __DIR__ . '/../lib/rt_hello.php';
+require_once __DIR__ . '/../lib/terminal_grant.php';
+function cfg(string $key, mixed $default = null): mixed { return $default; }
+
+$linux = static fn(array $caps, string $version = '0.3.0'): array =>
+    ['os_name' => 'Linux', 'agent_version' => $version, 'capabilities_json' => json_encode($caps)];
+$ready = $linux(['linux_terminal', 'linux_realtime_ws', 'token_rotated_v2', 'linux_terminal_off']);
+$off = $linux(['linux_terminal_off']);
+$blocked = $linux(['linux_terminal_blocked']);
+$refusal = ['reason' => 'expired_key'];
+check(mp_term_linux_ready($ready), 'a conflicting status cannot override real terminal readiness');
+check(!mp_term_linux_ready($linux(['linux_terminal_off', 'linux_terminal_blocked'])), 'status alone cannot open a terminal');
+check(!mp_term_linux_ready($linux(['linux_realtime_ws', 'token_rotated_v2', 'linux_terminal_blocked'])), 'a status cannot replace the terminal advertisement');
+foreach ([
+    ['ready', $ready, true, true, true, null, false, ''],
+    ['portal_off', $ready, true, false, true, null, false,
+        "Terminal: switched off for Linux computers in this portal's settings."],
+    ['old_version', $linux(['linux_terminal_off'], '0.2.4'), false, true, true, null, false,
+        'Terminal: needs Milepost agent 0.3.0 or later. This computer has 0.2.4. Update the agent, then check again after its next check-in.'],
+    ['offline', $off, false, true, true, null, false,
+        'Terminal: this computer is offline. The terminal is available when it checks in again.'],
+    ['turned_off', $off, true, true, true, $refusal, false,
+        'Terminal: turned off on this computer. The computer\'s owner controls this. To turn it on, someone with root access on the computer sets "allow_terminal": true in /etc/milepost-agent/terminal-policy.json. The terminal is offered here a few minutes later.'],
+    ['reinstall', $blocked, true, true, true, $refusal, true,
+        'Terminal: this computer needs to be reinstalled. The enrollment key it was installed with has expired. Everything else keeps working. To use the terminal, reinstall Milepost on it with a current enrollment key for this client.'],
+    ['updating', $blocked, true, true, true, null, true,
+        'Terminal: the agent is updating. Check again in a few minutes.'],
+    ['cannot_start', $blocked, true, true, false, null, false,
+        'Terminal: it can\'t start on this computer. On the computer, check that the Milepost helper service is running and that the system is Debian 11, Ubuntu 20.04 or later. The agent guide lists the checks under "Terminal not available".'],
+    ['live_service', $linux([]), true, true, false, null, false,
+        "Terminal: the portal's live connection service is not set up."],
+    ['not_ready_yet', $linux(['unregistered']), true, true, true, null, false,
+        'Terminal: not ready yet. It usually becomes available within a few minutes of an install, update or restart. If this message is still here after 15 minutes, restart the Milepost services on the computer.'],
+] as [$state, $computer, $online, $enabled, $live, $last, $active, $text]) {
+    check(mp_term_linux_status($computer, $online, $enabled, $live, $last, $active) === compact('state', 'text'), "Linux terminal: $state");
+}
+check(mp_term_linux_status($linux([], '0.3.0-beta'), true, true, true, null, false)['state'] === 'old_version', 'unstable versions need an update');
+check(mp_term_linux_status($ready, false, true, true, null, false)['state'] === 'offline', 'offline computers cannot offer a terminal');
+check(!str_contains(mp_term_linux_status($blocked, true, true, true, ['reason' => 'untrusted'], false)['text'], 'untrusted'), 'only known refusal text is shown');
+
 check(($reg['rustdesk_inbound_watch_v1']['platforms'] ?? null) === ['windows']
       && $reg['rustdesk_inbound_watch_v1']['min_version'] === MP_RUSTDESK_INBOUND_WATCH_MIN_VERSION,
       'the inbound watch uses the Windows release floor');

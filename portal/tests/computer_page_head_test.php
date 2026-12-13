@@ -209,6 +209,12 @@ head_check($has(native_head(['remoteDecision' => ['state' => 'verification_requi
 $html = native_head(['platform' => 'linux', 'system' => 'Ubuntu 24.04.3 LTS', 'remoteDecision' => ['state' => 'blocked', 'launch_allowed' => false, 'reason_codes' => ['unsupported_platform']]]);
 head_check($none($html, 'remote.php', 'Connect') && $has($html, '<a href="native_device.php?id=12&amp;tab=details#revoke-access">Revoke access</a>', '<dt>System</dt><dd>Ubuntu 24.04.3 LTS</dd>'), 'Linux: no remote access, Revoke access in More actions');
 head_check($has(native_head(['platform'=>'linux', 'canTerminal'=>true]), 'href="terminal.php#computer-12">Open terminal</a>'), 'a ready Linux admin has a link to the selected terminal card');
+$terminalNote = ['platform' => 'linux', 'terminalWhy' => 'Terminal: needs an update. This computer has <version>.'];
+$html = native_head($terminalNote);
+head_check($has($html, e($terminalNote['terminalWhy'])) && $none($html, '<version>', 'Open terminal'), 'the terminal explanation is escaped in place of the link');
+foreach ([['isAdmin' => false], ['platform' => 'macos'], ['canTerminal' => true]] as $over) {
+    head_check($none(native_head($over + $terminalNote), 'Terminal:'), 'only a Linux administrator without the link sees a reason');
+}
 foreach ([['isAdmin'=>false], ['online'=>false], ['platform'=>'macos'], ['canTerminal'=>false]] as $over) {
     head_check($none(native_head($over + ['platform'=>'linux', 'canTerminal'=>true]), 'terminal.php'), 'only an online capable Linux computer offers its administrator the terminal');
 }

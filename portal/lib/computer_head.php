@@ -250,6 +250,9 @@ function mp_computer_head(array $c): void
       <?php if ($canTerminal): ?><a class="ep-button" href="terminal.php#computer-<?= $id ?>">Open terminal</a><?php endif; ?>
     <?php endif; ?>
   </div>
+  <?php if ($native && $agentPlatform === 'linux' && $isAdmin && !$canTerminal && !empty($c['terminalWhy'])): ?>
+    <p class="cp-head-note"><?= e($c['terminalWhy']) ?></p>
+  <?php endif; ?>
   <?php // The facts a technician asks for first, on every tab. Uptime and the signed-in person keep the hooks
         // the live readings update on the Windows page (app.js looks for them page-wide). ?>
   <dl class="cp-facts">

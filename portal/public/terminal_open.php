@@ -123,7 +123,11 @@ if ($isLinux && !mp_term_linux_enabled()) json_err('Linux terminals are turned o
 $termKey    = mp_term_agent_key($agent);
 if ($isLinux) {
     if ($mode !== 'system') json_err('Choose the administrator shell on this Linux computer.', 400);
-    if (!mp_term_linux_ready($agent)) json_err('Update the Linux agent, turn on the terminal in the computer’s local settings, and wait for its next check-in.', 409);
+    if (!mp_term_linux_ready($agent)) {
+        if (!empty($agent['last_seen_at'])) require_once __DIR__ . '/../lib/render.php';
+        $online = !empty($agent['last_seen_at']) && agent_is_online($agent);
+        json_err(mp_term_linux_status_text($agent, $online), 409);
+    }
     if (!mp_term_linux_holds_key($agent, $termKey)) json_err('Wait for this computer’s next check-in, then try opening the terminal again.', 409);
     $signedOpen = true;
 } else {

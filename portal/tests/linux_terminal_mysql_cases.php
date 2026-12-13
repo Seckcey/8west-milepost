@@ -20,6 +20,8 @@ const MP_ASSET_VER = 'test';
 function layout_header(...$args): void {}
 function layout_footer(): void {}
 PHP);
+require_once __DIR__ . '/page_head_standin.php';
+file_put_contents($root.'/lib/render.php', "\n" . render_functions_source(['agent_is_online']), FILE_APPEND);
 file_put_contents($root.'/lib/help_page.php', '<?php function mp_help_link(...$args): string { return ""; }');
 file_put_contents($root.'/lib/realtime.php', <<<'PHP'
 <?php
@@ -116,3 +118,29 @@ $setCaps($linuxId, []);
 $windowsPage = au_page('terminal.php', ['session'=>$session]);
 au_check(is_string($windowsPage) && str_contains($windowsPage, 'Type commands on a Windows computer as they run.')
     && !str_contains($windowsPage, 'data-platform="linux"'), 'the picker keeps its Windows message with no owned Linux transport');
+
+// An unready open uses the computer's status before presence, signing or audit.
+$beforeOpen = rth_audits($linuxId, 'terminal_open');
+$beforeClose = rth_audits($linuxId, 'terminal_close');
+$why = static fn() => $openLinux([], ['MP_TEST_BEFORE_PRESENCE'=>'1'])['error'] ?? '';
+$p->prepare('UPDATE agents SET last_seen_at=UTC_TIMESTAMP() WHERE id=?')->execute([$linuxId]);
+$setCaps($linuxId, ['native_jobs_linux', 'native_update_linux']);
+$requestUpdate = static fn() => mp_native_request($p, $linuxId, 7, bin2hex(random_bytes(16)),
+    ['schema'=>'milepost.native_job.v1', 'operation'=>'agent_update'], 'RUN ' . $linuxId);
+$requestUpdate();
+$updating = 'Terminal: the agent is updating. Check again in a few minutes.';
+au_check($why() === $updating, 'a queued manual update explains the refusal');
+$newest = $requestUpdate();
+$p->prepare("UPDATE jobs SET status='running' WHERE id=?")->execute([$newest]);
+$refused = $p->prepare("INSERT INTO audit_log (tenant_id,agent_id,action,detail,created_at)
+    VALUES (?,?,'token_rotation_refused','reason=expired_key',?)");
+$refused->execute([1, $linuxId, gmdate('Y-m-d H:i:s', time() - MP_ROTATION_REFUSED_SHOW_SECS - 60)]);
+$refused->execute([2, $linuxId, gmdate('Y-m-d H:i:s')]);
+au_check($why() === $updating, 'an old or foreign refusal cannot mask a running update');
+$p->prepare("UPDATE jobs SET status='done' WHERE id=?")->execute([$newest]);
+au_check(str_starts_with($why(), 'Terminal: not ready yet.'), 'a newer completed update supersedes the queued job');
+$requestUpdate();
+$refused->execute([1, $linuxId, gmdate('Y-m-d H:i:s')]);
+au_check(str_contains($why(), mp_rotation_refusal_text('expired_key')), 'a current refusal comes before updating');
+au_check(rth_audits($linuxId, 'terminal_open') === $beforeOpen && rth_audits($linuxId, 'terminal_close') === $beforeClose,
+    'explaining a refusal writes no terminal audit rows');
