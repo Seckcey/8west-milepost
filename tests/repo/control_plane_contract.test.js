@@ -34,6 +34,7 @@ const CLASSES = new Set([
   'suite-customer-metadata', 'suite-client-company',
   'tenant-brand-media', 'tenant-branding-service',
   'session-page', 'session-page-admin', 'session-json-read', 'session-json-action',
+  'file-transfer-admin',
   'script-run-admin',
   'agent', 'service', 'provisioning-service', 'export-service', 'billing-export-service', 'central-read-service', 'customer-portal-service', 'customer-mobile-service', 'desktop-native-capability', 'desktop-session-service', 'suite-feedback-scope', 'public-special',
   'customer-protection-bridge-service', 'hardware-contact-service', 'employee-invitation-authority-service',
@@ -527,6 +528,14 @@ test('each documented class matches the auth markers actually present in the cod
         break;
       case 'session-page-admin':
         if (!has(/require_admin\(/)) bad.push(`${endpoint}: session-page-admin without require_admin()`);
+        break;
+      case 'file-transfer-admin':
+        if (endpoint !== 'file_transfer.php'
+            || !has(/current_user\(\).*?!\$user \|\| \$user\['role'\] !== 'admin'.*?REQUEST_METHOD.*?!== 'GET'.*?http_response_code\(404\);\s*exit;/s)
+            || !has(/tenant_query\(.*?!ft_pilot_allows\(\$tenant,\$agentId\).*?http_response_code\(404\);\s*exit;/s)
+            || has(/\$_POST|\b(?:INSERT INTO|DELETE FROM|UPDATE \w+ SET)\b/i)) {
+          bad.push(`${endpoint}: Files requires a read-only administrator session and pilot check`);
+        }
         break;
       case 'session-json-read':
         if (!has(/current_user\(/) || !has(/json_err\('Unauthorized', 401\)/)) {

@@ -115,6 +115,8 @@ function suiteToken(who) {
  * portal/public/*.php is treated as a screen, so a new page shows up in the gallery by itself.
  */
 const SKIP = {
+  'file_transfer.php': 'pilot only, captured by file_transfer_browser_test.mjs',
+  'file_transfer_api.php': 'administrator transfer JSON and attachment endpoint',
   'script_run_export.php': 'private CSV download; exercised from script run results',
   'agent_bitdefender.php': 'HTML fragment for the Bitdefender panel on the computer page',
   'agent_jobs.php': 'JSON endpoint (job list for the device page)',
@@ -1018,6 +1020,13 @@ async function main() {
   await prepareCopy();
   const data = await buildData();
   const seed = data.seeds.full;
+  if (SERVE && argv.includes('--file-transfer')) {
+    const file = path.join(root, 'config', 'gallery-overrides.json');
+    const options = JSON.parse(await readFile(file, 'utf8'));
+    options.file_transfer = { pilot_computers: { 1: [seed.agent.online_windows] } };
+    await writeFile(file, JSON.stringify(options));
+    log(`transfer computers: ${seed.agent.online_windows} ${seed.agent.offline_windows}`);
+  }
   seed.client10 = { customer_id: '6a1b000a-0d1e-4a5b-9c2d-5ca1ab1e000a' };
   await startServer();
   log(`serving ${root} at ${BASE}`);
