@@ -210,6 +210,27 @@ foreach ([7,8] as $denier) {
         && (int)json_decode($target['admission_actor_json'],true)['id']===8,'Allow preserves creator and acting-person attribution');
 }
 
+// A receipt sweep cannot itself re-arm a parked target. Reconciliation is tested separately.
+sra_reset();sra_approve();$run=sra_seed();
+$p->exec("INSERT INTO endpoint_shell_preferences VALUES(1,10,'synthetic-subject-7','{\"execution_guard\":\"deny\"}')");
+$p->exec("INSERT INTO jobs(agent_id,job_type,payload,status,delivered_via,picked_at)
+    VALUES(1,'powershell','fixture','expired','poll',UTC_TIMESTAMP())");
+$earlier=(int)$p->lastInsertId();
+srm_check(sra_claim()===null && srm_targets($run)[0]['reason_code']==='execution_guard_deny','saved target is parked');
+$p->exec("UPDATE jobs SET status='done',exit_code=0 WHERE id=$earlier");
+$clearGap=static function()use($p):bool{
+    $p->exec("INSERT INTO jobs(agent_id,job_type,payload,status,delivered_via) VALUES(1,'powershell','gap','expired','poll')");
+    $gap=(int)$p->lastInsertId();
+    $p->prepare("INSERT INTO repair_executions(tenant_id,agent_id,job_id,owner_kind,owner_token,script_sha256,expires_at)
+        VALUES(1,1,?,'schedule',SHA2('fixture',256),SHA2('gap',256),UTC_TIMESTAMP()-INTERVAL 1 MINUTE)")->execute([$gap]);
+    return repair_execution_unsent_tick($p)['refused']===1;
+};
+$parked=srm_targets($run);
+srm_check($clearGap() && sra_claim()===null && srm_targets($run)===$parked,
+    'sweep and next poll leave the parked target unchanged');
+sra_reset();sra_approve();$run=sra_seed();
+srm_check($clearGap() && sra_claim()!==null,'an already refused undelivered job does not prevent a new saved run');
+
 // Capacity-only requests make no parent/target writes; skip a full parent for another candidate.
 sra_reset();sra_approve();$run=sra_seed(2,['concurrency_limit'=>1]);$job=sra_claim();
 $before=[srm_row('script_runs',$run),srm_targets($run)];

@@ -251,6 +251,82 @@ $p->exec('CREATE TABLE westy_automatic_intake(tenant_id INT UNSIGNED PRIMARY KEY
 s1_fixture_sponsor($p);
 if (defined('WESTY_PRESTATE_TEST_BOOTSTRAP')) return;
 check(repair_execution_required($p),'installed schema enforces shared ownership');
+try {
+    repair_execution_refuse_unsent($p,1,1,'test');
+    check(false,'receipt proof requires a transaction');
+} catch (LogicException) { check(true,'receipt proof requires a transaction'); }
+try {
+    mp_job_insert($p,1,null,'powershell','fixture',['status'=>'running','delivered_via'=>'realtime']);
+    check(false,'guarded jobs cannot start pre-claimed');
+} catch (RuntimeException $e) {
+    check($e->getMessage()==='Guarded execution requires durable polling delivery','guarded jobs cannot start pre-claimed');
+}
+$gap=mp_job_insert($p,1,null,'powershell','synthetic gap');
+$p->exec("UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id=$gap");
+$p->exec("UPDATE repair_executions SET owner_kind='automation',subject_id=1,expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE job_id=$gap");
+$mark=static fn(bool $sweep=false):bool=>repair_execution_refuse_unsent($p,1,$gap,'test',$sweep);
+$p->beginTransaction();
+try {
+    $p->query('SELECT id FROM tenants WHERE id=1 FOR UPDATE');
+    $p->query('SELECT id FROM agents WHERE tenant_id=1 AND id=1 FOR UPDATE');
+    foreach ([
+        'other tenant'=>"UPDATE repair_executions SET tenant_id=2 WHERE job_id=$gap",
+        'moved device'=>'UPDATE agents SET tenant_id=2 WHERE id=1',
+        'delivered'=>"UPDATE repair_executions SET delivered_at=UTC_TIMESTAMP() WHERE job_id=$gap",
+        'already refused'=>"UPDATE repair_executions SET refused_at=UTC_TIMESTAMP() WHERE job_id=$gap",
+        'customer'=>"UPDATE repair_executions SET subject_id=NULL WHERE job_id=$gap",
+        'missing run'=>"UPDATE repair_executions SET session_id=1 WHERE job_id=$gap",
+        'operator'=>"UPDATE repair_executions SET owner_kind='operator' WHERE job_id=$gap",
+        'wait token'=>"UPDATE repair_executions SET owner_token='wait:1' WHERE job_id=$gap",
+        'unknown token'=>"UPDATE repair_executions SET owner_token=REPEAT('z',64) WHERE job_id=$gap",
+        'picked'=>"UPDATE jobs SET picked_at=UTC_TIMESTAMP() WHERE id=$gap",
+        'exit'=>"UPDATE jobs SET exit_code=0 WHERE id=$gap",
+        'type'=>"UPDATE jobs SET job_type='restart' WHERE id=$gap",
+        'realtime'=>"UPDATE jobs SET delivered_via='realtime' WHERE id=$gap",
+        'queued'=>"UPDATE jobs SET status='queued' WHERE id=$gap",
+        'running'=>"UPDATE jobs SET status='running' WHERE id=$gap",
+        'requeued'=>"INSERT INTO audit_log(tenant_id,agent_id,action,detail) VALUES(1,1,'job_requeue','job=$gap')",
+    ] as $case=>$change) {
+        $p->exec('SAVEPOINT before_doubt');
+        $p->exec($change);
+        $before=$p->query("SELECT * FROM repair_executions WHERE job_id=$gap")->fetch();
+        check(!$mark()&&!$mark(true)&&$before===$p->query("SELECT * FROM repair_executions WHERE job_id=$gap")->fetch(),
+            'source and sweep leave uncertain evidence alone: '.$case);
+        $p->exec('ROLLBACK TO SAVEPOINT before_doubt');
+    }
+    $p->exec("UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()+INTERVAL 1 HOUR WHERE job_id=$gap");
+    try {
+        repair_execution_assert_idle($p,1);
+        check(false,'doubt must still block');
+    } catch (RepairExecutionRefused $e) { check($e->state==='unknown_receipt','doubt retains the unknown receipt message'); }
+    check(!$mark(true)&&$mark()&&!$mark(),'only the source may refuse a live lease, exactly once');
+    repair_execution_assert_idle($p,1);
+} finally { $p->rollBack(); }
+// A second writer cannot win after FOR UPDATE. Force a zero-row CAS at that boundary.
+$p->exec('CREATE TRIGGER fixture_lost_mark BEFORE UPDATE ON repair_executions FOR EACH ROW SET NEW.refused_at=OLD.refused_at');
+try {
+    mp_active_tenant_write($p,1,static function()use($p,$mark):void{
+        $p->exec("UPDATE agents SET is_archived=1 WHERE tenant_id=1 AND id=1");
+        $mark(true);
+    });
+    check(false,'lost refusal must abort the device batch');
+} catch (RuntimeException $e) {
+    check($e->getMessage()==='Unsent receipt changed during refusal'&&!$p->inTransaction()
+        &&(int)$other->query('SELECT is_archived FROM agents WHERE id=1')->fetchColumn()===0,'zero-row refusal rolls back the device batch');
+} finally { $p->exec('DROP TRIGGER fixture_lost_mark'); }
+// A real competing mark between discovery and the lock is a skip, even under an older snapshot.
+$p->beginTransaction();
+try {
+    check((int)repair_execution_unsent_candidates($p,1)[0]['job_id']===$gap,'discovery sees the gap');
+    mp_active_tenant_write($other,1,static function()use($other,$gap):void{
+        $other->query('SELECT id FROM agents WHERE tenant_id=1 AND id=1 FOR UPDATE');
+        check(repair_execution_refuse_unsent($other,1,$gap,'expired',true),'another transaction commits first');
+    });
+    check(repair_execution_unsent_tick($p)===['refused'=>0,'computers'=>0,'errors'=>0],
+        'locking recheck skips the already committed refusal');
+} finally { $p->rollBack(); }
+$p->exec("DELETE FROM repair_executions WHERE job_id=$gap");
+$p->exec("DELETE FROM jobs WHERE id=$gap");
 check(denied(static fn()=>mp_job_insert(db(),2,null,'powershell','test')),'foreign tenant cannot queue');
 $p->beginTransaction(); $id=mp_job_insert($p,1,null,'powershell','test');
 check(denied(static fn()=>mp_job_insert($other,1,null,'powershell','competing')),'independent connection cannot pass ownership transaction');

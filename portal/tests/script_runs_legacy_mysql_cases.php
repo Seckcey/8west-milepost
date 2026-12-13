@@ -141,6 +141,12 @@ function sr_service_routes(string $stage, bool $linked): void
         $p->exec('DELETE FROM jobs WHERE id=' . $id);
     }
     if (!$linked) {
+        $id = jrc_insert(1, 'powershell', 'synthetic poll', 'running', 'poll', 'NOW()');
+        $before = jrc_job($id);
+        $r = au_page('api/svc/job_requeue.php', ['method'=>'POST'], ['agent_id'=>1,'tenant_id'=>1,'job_id'=>$id]);
+        au_check(($r['requeued'] ?? null) === false && ($r['refused'] ?? null) === false && jrc_job($id) === $before,
+            "$stage: realtime requeue never clears a poll pickup");
+        $p->exec('DELETE FROM jobs WHERE id=' . $id);
         $id = jrc_insert(1, 'lan_install', '{}', 'running', 'poll', 'NOW()');
         $before = jrc_job($id);
         $r = au_page('api/svc/job_result.php', ['method'=>'POST'], ['agent_id'=>1,'tenant_id'=>1,'job_id'=>$id,
