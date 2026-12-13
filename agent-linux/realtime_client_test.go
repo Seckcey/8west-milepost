@@ -5,7 +5,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
-	"encoding/hex"
 	"encoding/json"
 	"io"
 	"log"
@@ -20,22 +19,19 @@ import (
 	"time"
 )
 
-// The PHP fixture calls mp_rt_hello_cred with the hex-encoded SHA-256
-// digest of a bearer. Its synthetic digest has no supplied preimage.
+// PHP calls mp_rt_hello_cred with the hex-encoded SHA-256 of bearer_seed.
 func TestHelloCredential(t *testing.T) {
 	var v struct {
-		Hello  string `json:"hello_cred"`
-		Inputs struct {
-			Digest string `json:"token_digest_hex"`
-			UID    string `json:"agent_uid"`
-		} `json:"hello_inputs"`
+		Hello string `json:"hello_cred"`
+		Seed  string `json:"bearer_seed"`
+		UID   string `json:"hello_agent_uid"`
 	}
 	data, err := os.ReadFile("internal/termwire/testdata/vector-grant-v3.json")
 	if err != nil || json.Unmarshal(data, &v) != nil {
 		t.Fatal("fixture")
 	}
-	digest, err := hex.DecodeString(v.Inputs.Digest)
-	if err != nil || len(digest) != 32 || helloFromDigest(digest, v.Inputs.UID) != v.Hello {
+	digest := sha256.Sum256([]byte(v.Seed))
+	if helloFromDigest(digest[:], v.UID) != v.Hello || helloCredential(v.Seed, v.UID) != v.Hello {
 		t.Fatal("PHP hello")
 	}
 	h := sha256.Sum256([]byte(testToken))

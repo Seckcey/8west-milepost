@@ -1,22 +1,20 @@
 {
-  "note": "Synthetic vector from the repo PHP minter (portal/lib/terminal_grant.php mp_term_mint_grant_v3) at repo eaac8668, with a throwaway Ed25519 key (private key discarded), generated 2026-12-13. The original ACK used user \"root\". The corrected PHP ACK uses an empty Linux user. The PHP hello credential uses the raw bytes of the synthetic token digest.",
-  "ack_proof": "d8e551e50f190bc5c59f1220e284b9d0e1b250efad1e83dbd69a504eb6eb0f12",
-  "hello_cred": "b3dccfb35208be669b7bda2ca94c8447d4100599fc3f09acbe20b56770089baf",
-  "hello_inputs": {
-    "token_digest_hex": "f0e1d2c3b4a5968778695a4b3c2d1e0f00112233445566778899aabbccddeeff",
-    "agent_uid": "agent-uid-4242-test"
-  },
-  "grant": "v3.4242.17.3.system.admin.0oV00o5941gYUtIKU8roLw.1800000120.3a233ea4c4a177c46cea2ba603b7634291365072579b2a6b14a110f30ed3eb0c.eaf866d94aa3559f79bafed7654699ac3c039617c4c6bcf9ba0a4c3a0ae3b6c5b666e70567ad73752a9bb130394accd596f83689f140ac310f40720282597b0c",
-  "public_key_hex": "c0ac74386e460f2530d43a19cb38bddf91eff1dfd9a37106e6434e285a3f9206",
-  "terminal_key_hex": "a1b2c3d4e5f60718293a4b5c6d7e8f90112233445566778899aabbccddeeff00",
-  "grant_inputs": {
-    "agent_id": 4242,
-    "user_id": 17,
-    "tenant_id": 3,
-    "mode": "system",
-    "role": "admin",
-    "snonce": "0oV00o5941gYUtIKU8roLw",
-    "now": 1800000000,
-    "exp": 1800000120
-  }
+    "note": "Made by the portal's own PHP code (mp_term_mint_grant_v3, mp_term_ack_proof, mp_rt_hello_cred) with a throwaway signing pair whose private half was deleted. The terminal key and the bearer digest are SHA-256 of the two seed sentences, so no key-like value is stored here. The Linux acknowledgment uses an empty user.",
+    "terminal_seed": "milepost synthetic terminal key",
+    "bearer_seed": "milepost synthetic bearer",
+    "grant": "v3.4242.17.3.system.admin.6nnjZJlrSjj6GT6IAsy2YQ.1800000120.1c2113b1de9d3aa107b5f4289ac0fefaecb87c5c5e672b516de6ccab73ffbf3b.d1d61dd8862bf99682e5d13094204431dddd12c27c9f6cb5f7139bbd11e7c9e389600e3b9ca9ebcbeca06c20416b00a1e589e720587fff5718a44ca407ba950b",
+    "verify_with_base64": "RCzFSqaZawu9YjBcvbBbdziFO3sHOG7kjLX92oMn2hg=",
+    "inputs": {
+        "agent_id": 4242,
+        "user_id": 17,
+        "tenant_id": 3,
+        "mode": "system",
+        "role": "admin",
+        "snonce": "6nnjZJlrSjj6GT6IAsy2YQ",
+        "now": 1800000000,
+        "exp": 1800000120
+    },
+    "ack_proof": "b09e68be46556213b94118a86a2c2e46697508ce84c25bd794f4ea7893b2bc6c",
+    "hello_agent_uid": "agent-uid-4242-test",
+    "hello_cred": "11e53213c0d6e4c33ef6a20355339123374e851794028445e651af3e9d9086c1"
 }

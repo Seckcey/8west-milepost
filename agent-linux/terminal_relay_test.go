@@ -22,7 +22,7 @@ import (
 
 func TestTerminalAckPHP(t *testing.T) {
 	var v struct {
-		Key   string `json:"terminal_key_hex"`
+		Seed  string `json:"terminal_seed"`
 		Ack   string `json:"ack_proof"`
 		Grant string
 	}
@@ -31,8 +31,8 @@ func TestTerminalAckPHP(t *testing.T) {
 		t.Fatal("vector")
 	}
 	g, err := termwire.ParseGrant(v.Grant)
-	key, keyErr := hex.DecodeString(v.Key)
-	if err != nil || keyErr != nil || ackProof(key, g.Nonce) != v.Ack {
+	key := sha256.Sum256([]byte(v.Seed))
+	if err != nil || ackProof(key[:], g.Nonce) != v.Ack {
 		t.Fatal("PHP empty-user ACK")
 	}
 }

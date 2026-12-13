@@ -135,6 +135,15 @@ for (const platform of ['linux', 'mac']) {
     assert.deepEqual(manifest.artifacts.map(a => a.architecture), ['amd64', 'arm64']);
     const calls = fs.readFileSync(path.join(f.root, 'go.log'), 'utf8').trim().split('\n');
     assert.ok(calls.every(call => call.startsWith('local ')));
-    assert.equal(calls.filter(call => call.startsWith('local version -m ')).length, platform === 'linux' ? 4 : 2);
+    const inspections = calls.filter(call => call.startsWith('local version -m '));
+    // Linux checks compiler and build tags separately for both binaries on both architectures.
+    assert.equal(inspections.length, platform === 'linux' ? 8 : 2);
+    if (platform === 'linux') {
+      for (const binary of ['agent', 'helper']) {
+        for (const arch of ['amd64', 'arm64']) {
+          assert.equal(inspections.filter(call => call.includes(`/.milepost-${binary}-${arch}.`)).length, 2);
+        }
+      }
+    }
   });
 }

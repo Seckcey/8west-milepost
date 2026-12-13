@@ -13,7 +13,7 @@ import (
 	"testing"
 )
 
-const testToken = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+var testToken = strings.Repeat("a", 64)
 
 func TestNormalizePortalURL(t *testing.T) {
 	valid := map[string]string{

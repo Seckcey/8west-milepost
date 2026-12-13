@@ -114,7 +114,7 @@ wait_state() {
 
 # Only the controller can install a public key at the fixed production path.
 coproc PEER { sudo -u milepost-agent "$work/test" -test.timeout 3m -test.run '^TestInstalledTerminal$'; }
-peer_pid=$PEER_PID
+client_pid=$PEER_PID
 exec 3<&"${PEER[0]}" 4>&"${PEER[1]}"
 IFS= read -r -t 15 public <&3
 [[ $public =~ ^[A-Za-z0-9+/]{43}=$ ]]
@@ -186,7 +186,7 @@ wait_state "$failed" inactive
 wait_state "$orphan" inactive
 advance complete
 printf 'continue\n' >&4
-wait "$peer_pid"
+wait "$client_pid"
 sudo dpkg --purge milepost-agent
 for path in "$policy" "$marker" "$state/terminal-binding.json" "$state/terminal-sessions.jsonl" "$etc/update-public-key"; do
   sudo test ! -e "$path"

@@ -1,7 +1,7 @@
 package main
 
 import (
-	"encoding/hex"
+	"encoding/base64"
 	"encoding/json"
 	"os"
 	"testing"
@@ -13,11 +13,11 @@ import (
 func TestTerminalPHPGrantSignature(t *testing.T) {
 	var v struct {
 		Grant     string
-		PublicKey string `json:"public_key_hex"`
+		PublicKey string `json:"verify_with_base64"`
 		Inputs    struct {
 			AgentID uint64 `json:"agent_id"`
 			Now     int64
-		} `json:"grant_inputs"`
+		} `json:"inputs"`
 	}
 	data, err := os.ReadFile("../../internal/termwire/testdata/vector-grant-v3.json")
 	if err != nil {
@@ -26,7 +26,7 @@ func TestTerminalPHPGrantSignature(t *testing.T) {
 	if err = json.Unmarshal(data, &v); err != nil {
 		t.Fatal(err)
 	}
-	pub, err := hex.DecodeString(v.PublicKey)
+	pub, err := base64.StdEncoding.DecodeString(v.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
