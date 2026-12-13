@@ -56,7 +56,7 @@ namespace EightWest.Agent.Tests
                 Log.SinkForTests = priorLog;
                 AgentState.StorageDirectoryOverrideForTests = priorState;
                 ProtectedRuntimeStaging.RootDirectoryOverrideForTests = priorRoot;
-                root.Delete(true);
+                Program.DeleteScratch(root);
             }
             Fixture(check);
         }
@@ -107,18 +107,18 @@ namespace EightWest.Agent.Tests
             catch (FileTransferRefused e) { return e.Reason == reason; }
         }
 
-        private sealed class Probe : IFileProbe
+        internal sealed class Probe : IFileProbe
         {
             internal FileFacts Facts = new FileFacts { Disk = true, Links = 1, FinalPath = @"C:\sample.bin" };
             internal bool Fixed = true;
-            internal Action BeforeOpen;
+            internal Action BeforeOpen, BeforeInspect;
             public bool IsFixed(string root) => Fixed;
             public SafeFileHandle Open(string path)
             {
                 BeforeOpen?.Invoke();
                 return new SafeFileHandle(IntPtr.Zero, false);
             }
-            public FileFacts Inspect(SafeFileHandle file) => Facts;
+            public FileFacts Inspect(SafeFileHandle file) { BeforeInspect?.Invoke(); return Facts; }
         }
 
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
@@ -164,6 +164,12 @@ namespace EightWest.Agent.Tests
             }
             using (var release = new ManualResetEventSlim())
             {
+                using (var source = Open(@"C:\sample.bin", mutable))
+                {
+                    mutable.BeforeInspect = () => release.Wait(5000);
+                    check(Refused("timed_out", () => source.RecheckIdentity(TimeSpan.FromMilliseconds(100))),
+                        "blocked identity recheck is bounded");
+                }
                 var blocked = new Probe { BeforeOpen = () => release.Wait(5000) };
                 var timer = Stopwatch.StartNew();
                 try { check(Refused("timed_out", () => Open(@"C:\sample.bin", blocked, 100).Dispose())
@@ -174,7 +180,7 @@ namespace EightWest.Agent.Tests
             var file = Path.Combine(root.FullName, "source.bin");
             File.WriteAllBytes(file, new byte[] { 1, 2, 3 });
             check(Refused("protected_path", () => Open(file + ":stream").Dispose()), "no alternate data stream");
-            check(Refused("access_denied", () => Open(root.FullName).Dispose()), "no directory opens with backup semantics");
+            check(Refused("not_a_file", () => Open(root.FullName).Dispose()), "classify directories without backup semantics");
             using (File.Open(file, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
                 check(Refused("access_denied", () => Open(file).Dispose()), "exclusive lock is respected");
             var alias = file + ".link";
@@ -225,6 +231,29 @@ namespace EightWest.Agent.Tests
 
         private static void FolderChecks(Action<bool, string> check, DirectoryInfo root)
         {
+            const string system = ProtectedRuntimeStaging.LocalSystemSid, admins = ProtectedRuntimeStaging.AdministratorsSid;
+            const string users = "S-1-5-32-545";
+            StagingAclRule Allow(string sid, FileSystemRights rights = FileSystemRights.FullControl) => new StagingAclRule {
+                Sid = sid, Rights = rights, Inheritance = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit
+            };
+            var exact = new[] { Allow(system), Allow(admins) };
+            foreach (var row in new[] {
+                (true, system, exact, new[] { system, admins }, true),
+                (true, admins, exact, Array.Empty<string>(), false),
+                (true, users, exact, Array.Empty<string>(), false),
+                (false, system, exact, Array.Empty<string>(), false),
+                (true, system, exact, new[] { admins, users }, false),
+                (true, system, exact, new[] { (string)null }, false),
+                (true, system, new[] { Allow(system) }, Array.Empty<string>(), false)
+            })
+                check(ProtectedRuntimeStaging.CanAdoptTransferDirectory(row.Item1, row.Item2, row.Item3, row.Item4) == row.Item5,
+                    "transfer adoption checks protected ACL, exact owner and every child owner");
+            foreach (var rights in new[] { FileSystemRights.CreateFiles, FileSystemRights.CreateDirectories,
+                FileSystemRights.Delete, FileSystemRights.ChangePermissions, FileSystemRights.Read })
+                check(!ProtectedRuntimeStaging.CanAdoptTransferDirectory(true, system, exact.Concat(new[] { Allow(users, rights) }),
+                    Array.Empty<string>()), "an extra ACE is never repaired");
+            check(FileTransferFolder.IsStandardRoot(@"C:\ProgramData") && !FileTransferFolder.IsStandardRoot(@"D:\ProgramData")
+                && !FileTransferFolder.IsStandardRoot(@"C:\Elsewhere"), "refuse redirected common data");
             var parent = Path.Combine(root.FullName, "Milepost");
             var target = root.CreateSubdirectory("other");
             LanDeployLowTests.Junction(parent, target.FullName, new List<string>());
@@ -232,8 +261,11 @@ namespace EightWest.Agent.Tests
                 "a redirected delivery directory is refused"); }
             finally { Directory.Delete(parent); }
             Directory.CreateDirectory(parent);
+            var original = Directory.GetAccessControl(parent).GetSecurityDescriptorBinaryForm();
             check(Refused("write_failed", () => FileTransferFolder.PrepareSendDirectory().Dispose()),
                 "a pre-planted unmanaged directory is refused");
+            check(original.SequenceEqual(Directory.GetAccessControl(parent).GetSecurityDescriptorBinaryForm()),
+                "refusal leaves the directory ACL intact");
             Directory.Delete(parent);
             using (var send = FileTransferFolder.PrepareSendDirectory())
             using (var stage = FileTransferFolder.PrepareStaging())
@@ -269,6 +301,13 @@ namespace EightWest.Agent.Tests
                     "a replacement is never deleted on a late refusal");
                 File.Delete(path);
                 File.Move(path + ".moved", path);
+                using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    bool matched;
+                    try { matched = FileTransferFolder.MatchPublished(receipt); }
+                    catch (Win32Exception) { matched = false; }
+                    check(matched, "restart identity check coexists with readers");
+                }
                 check(FileTransferFolder.DeletePublished(receipt) && !File.Exists(path), "the exact rejected identity is removed");
                 Directory.CreateDirectory(path);
                 using (var file = FileTransferFolder.CreatePart(stage.Path, 2))
@@ -281,10 +320,39 @@ namespace EightWest.Agent.Tests
                         && File.ReadAllText(path) == "old", "no replacement of a linked target");
                 File.Delete(path + ".second");
                 File.Delete(path);
+                foreach (int error in new[] { 1, 50, 87, 5, 32 })
+                {
+                    File.WriteAllText(path, "prior");
+                    using (var part = FileTransferFolder.CreatePart(stage.Path, 4))
+                    {
+                        part.WriteByte(42);
+                        part.Flush(true);
+                        bool refused = Refused("write_failed", () => FileTransferFolder.Publish(part, send, "item.bin",
+                            tryPosix: (handle, rename) => error));
+                        check(refused == (error == 5 || error == 32), "only unsupported POSIX replace permits fallback");
+                    }
+                    check(error == 5 || error == 32 ? File.ReadAllText(path) == "prior"
+                        : File.ReadAllBytes(path).SequenceEqual(new byte[] { 42 }), "classic by-handle replace or preserve old file");
+                    File.Delete(path);
+                }
                 File.WriteAllText(Path.Combine(stage.Path, "retain.txt"), "other");
                 FileTransferFolder.PurgeStaging(stage.Path);
                 check(Directory.GetFiles(stage.Path).Length == 1 && Directory.GetFiles(stage.Path, "*.part").Length == 0,
                     "purge removes only regular parts");
+                var locked = Path.Combine(stage.Path, "busy.part");
+                using (File.Open(locked, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    var other = Path.Combine(stage.Path, "other.part");
+                    File.WriteAllText(other, "old");
+                    try { FileTransferFolder.PurgeStaging(stage.Path); }
+                    catch (Win32Exception) { check(false, "purge tolerates a sharing violation"); }
+                    check(File.Exists(locked) && !File.Exists(other), "purge continues after a locked part");
+                    var api = new Delivery();
+                    TryParsePush(Push("next.bin", api.Bytes.Length, Hash(api.Bytes)), out var request);
+                    var result = FileTransferJob.RunPush(request, 5, api, default, new Clock());
+                    check(result.Success && FileTransferFolder.DeletePublished(result.Published), "a busy orphan cannot block a push");
+                }
+                File.Delete(locked);
             }
         }
 
@@ -355,8 +423,46 @@ namespace EightWest.Agent.Tests
             finally { listener.Stop(); }
         }
 
+        private sealed class WriteProbe : MemoryStream
+        {
+            internal int Largest;
+            internal Action Written;
+            public override void Write(byte[] buffer, int offset, int count)
+            {
+                Largest = Math.Max(Largest, count);
+                base.Write(buffer, offset, count);
+                Written?.Invoke();
+            }
+        }
+
         private static void Transport(Action<bool, string> check)
         {
+            using (var stream = new WriteProbe())
+            using (var stop = new CancellationTokenSource())
+            {
+                var data = new byte[ChunkBytes];
+                data[ChunkBytes - 2] = 1;
+                ApiClient.WriteTransferBody(stream, data, data.Length - 1, default);
+                check(stream.Largest <= 16384 && stream.ToArray().SequenceEqual(data.Take(data.Length - 1)),
+                    "upload uses bounded writes and preserves the exact payload");
+                stream.Written = stop.Cancel;
+                try { ApiClient.WriteTransferBody(stream, data, data.Length, stop.Token); check(false, "upload cancellation"); }
+                catch (OperationCanceledException) { check(stream.Length == data.Length - 1 + stream.Largest, "cancel between slices"); }
+            }
+            const string jsonHeader = "Content-Type: application/json; charset=utf-8\r\n";
+            const string refusal = "{\"ok\":false,\"error\":\"Transfer unavailable\"}";
+            foreach (int status in new[] { 404, 410 })
+            {
+                foreach (var body in new[] { "", "<html>missing</html>", refusal + "x", refusal + new string(' ', 2049),
+                    refusal.Replace("unavailable", "missing"), refusal.Replace("false", "true"), refusal })
+                    Loopback(client => check(((ITransferApi)client).PostTransferResult(28, true, "{}", default) == 0,
+                        "proxy or ambiguous refusal is transient"), r => {
+                            r.Status = status; r.Reply(body);
+                            r.Extra = body == refusal ? "Content-Type: text/plain\r\n" : jsonHeader;
+                        });
+                Loopback(client => check(((ITransferApi)client).PostTransferResult(28, true, "{}", default) == status,
+                    "portal refusal carries authority"), r => { r.Status = status; r.Extra = jsonHeader; r.Reply(refusal); });
+            }
             Loopback(client => {
                 ITransferApi api = client;
                 using (var response = api.OpenTransferContent(27, 5, CancellationToken.None))
@@ -386,6 +492,8 @@ namespace EightWest.Agent.Tests
                     && (string)body["status"] == "done" && (int)body["exit_code"] == 0
                     && (string)body["output"] == SuccessPull(2, Digest, "a"), "normal REST result with an exact string receipt");
                 r.Status = 404;
+                r.Extra = jsonHeader;
+                r.Reply(refusal);
             });
         }
 
@@ -416,11 +524,17 @@ namespace EightWest.Agent.Tests
             void PushCase(byte[] expected, string reason, int[] waits, params Action<Exchange>[] steps)
             {
                 var clock = new Clock();
-                var seen = false;
+                int seen = 0;
+                using (var drained = new ManualResetEventSlim())
                 using (var watcher = new FileSystemWatcher(send))
                 {
-                    watcher.Created += (_, e) => seen = true;
-                    watcher.Renamed += (_, e) => seen = true;
+                    var sentinel = Guid.NewGuid().ToString("N");
+                    watcher.Created += (_, e) => {
+                        if (e.Name == sentinel) drained.Set();
+                        else Interlocked.Exchange(ref seen, 1);
+                    };
+                    watcher.Renamed += (_, e) => Interlocked.Exchange(ref seen, 1);
+                    watcher.Error += (_, e) => Interlocked.Exchange(ref seen, 1);
                     watcher.EnableRaisingEvents = true;
                     Loopback(api => {
                         TryParsePush(Push("sample.txt", expected.Length, Hash(expected)), out var request);
@@ -430,7 +544,11 @@ namespace EightWest.Agent.Tests
                             "push result " + (reason ?? "done"));
                         check(clock.Waits.SequenceEqual(waits), "push backoff");
                         check(Directory.GetFiles(staging, "*.part").Length == 0, "no part after push");
-                        check(reason == null ? File.ReadAllBytes(dest).SequenceEqual(expected) : !File.Exists(dest) && !seen,
+                        var barrier = Path.Combine(send, sentinel);
+                        File.WriteAllText(barrier, "");
+                        check(drained.Wait(5000), "watcher reached the post-transfer sentinel");
+                        File.Delete(barrier);
+                        check(reason == null ? File.ReadAllBytes(dest).SequenceEqual(expected) : !File.Exists(dest) && Volatile.Read(ref seen) == 0,
                             "only verified files published");
                     }, steps);
                 }
@@ -510,6 +628,18 @@ namespace EightWest.Agent.Tests
             var timeout = FileTransferJob.RunPush(slow, 27, throttled, CancellationToken.None, stall);
             check(timeout.Output == Failure("timed_out") && stall.Elapsed == TimeSpan.FromMinutes(20)
                 && !Directory.GetFiles(staging, "*.part").Any(), "rate limits cannot renew the progress deadline");
+            using (var resume = new ManualResetEventSlim())
+            {
+                var api = new Delivery();
+                TryParsePush(Push("sample.txt", api.Bytes.Length, Hash(api.Bytes)), out var pending);
+                var timer = Stopwatch.StartNew();
+                var result = FileTransferJob.RunPush(pending, 28, api, default, new Clock(),
+                    (identity, output) => resume.Wait(5000), TimeSpan.FromMilliseconds(300));
+                resume.Set();
+                check(result.Reason == "timed_out" && timer.ElapsedMilliseconds < 3000, "blocked local push releases its caller");
+                check(SpinWait.SpinUntil(() => !Directory.GetFiles(staging, "*.part").Any(), 3000) && !File.Exists(dest),
+                    "a late push cannot publish");
+            }
         }
 
         private sealed class Delivery : ITransferApi
@@ -708,6 +838,67 @@ namespace EightWest.Agent.Tests
                 Wait();
                 check(api.Results[23] == Failure("download_failed") && File.ReadAllText(path) == "different identity",
                     "restart before rename cannot claim or delete another file");
+                api.Status = 408;
+                Begin(24);
+                Wait();
+                check(state.FileTransfers.Count == 1 && File.Exists(path), "408 keeps a pending success");
+                api.Status = 429;
+                FileTransfers.RetryPendingResult(state, () => api);
+                Wait();
+                check(state.FileTransfers.Count == 1 && File.Exists(path), "429 keeps a pending success");
+                api.Status = 407;
+                FileTransfers.RetryPendingResult(state, () => api);
+                Wait();
+                check(state.FileTransfers.Count == 0 && File.Exists(path), "407 stops without deletion");
+                api.Status = 503;
+                Begin(25);
+                Wait();
+                state = AgentState.Load();
+                state.FileTransfers.Single().Publishing = true;
+                state.Save();
+                before = api.Posts;
+                using (EightWest.Endpoint.ModuleImage.OpenEntry(Path.GetDirectoryName(path), true, 1, 0))
+                {
+                    FileTransfers.StartupRecover(state, () => api);
+                    Wait();
+                    check(AgentState.Load().FileTransfers.Single().Publishing && api.Posts == before,
+                        "an inaccessible publication remains unconfirmed across restart");
+                }
+                using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    api.Status = 410;
+                    FileTransfers.RetryPendingResult(state, () => api);
+                    Wait();
+                    check(File.Exists(path) && AgentState.Load().FileTransfers.Single().DeleteStatus == 410
+                        && api.Results[25] == SuccessPush(api.Bytes.Length, sha, name), "busy deletion stays pending");
+                }
+                state = AgentState.Load();
+                before = api.Posts;
+                using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    FileTransfers.StartupRecover(state, () => api);
+                    Wait();
+                }
+                check(!File.Exists(path) && api.Posts == before && state.FileTransfers.Count == 0,
+                    "restart retries only deletion while a delete-sharing reader is open");
+                api.Status = 503;
+                for (int id = 26; id <= 34; id++) { Begin(id); Wait(); }
+                check(AgentState.Load().FileTransfers.Select(m => m.JobId).SequenceEqual(Enumerable.Range(27, 8))
+                    && File.Exists(path), "only eight newest markers survive");
+                state.FileTransfers.Last().DeleteStatus = 404;
+                state.FileTransfers.Last().CreatedUtcTicks = DateTime.UtcNow.AddDays(-3).Ticks;
+                state.Save();
+                state = AgentState.Load();
+                before = api.Posts;
+                FileTransfers.StartupRecover(state, () => api);
+                Wait();
+                check(api.Posts == before + 7 && AgentState.Load().FileTransfers.Count == 7 && File.Exists(path),
+                    "three-day cleanup expiry never deletes the publication");
+                foreach (var marker in state.FileTransfers) marker.CreatedUtcTicks = DateTime.UtcNow.AddDays(-4).Ticks;
+                FileTransfers.RetryPendingResult(state, () => api);
+                Wait();
+                check(AgentState.Load().FileTransfers.Count == 0 && logs.Count(l => l.Contains("marker dropped")) == 9,
+                    "heartbeat expires old markers and logs each eviction once");
                 check(logs.Count > 0 && logs.All(line => !line.Contains(root.FullName) && !line.Contains(name)
                     && !line.Contains(sha) && !line.Contains("synthetic content") && !line.Contains(SendDir)),
                     "no name, path, digest or content in logs");

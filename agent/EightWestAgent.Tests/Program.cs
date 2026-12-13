@@ -280,6 +280,8 @@ namespace EightWest.Agent.Tests
         private static int Main(string[] args)
         {
             InstallCrashGuard();
+            if (args.Length > 0 && args[0] == "--file-transfer-system")
+                return args.Length == 1 ? FileTransferSystemTests.Run() : CrashExitCode;
             // Self-tests of the crash guard: this harness runs itself with one of these and checks
             // that it gets an exit code and a FATAL line back, not a crash dialog. The first two
             // are outside the try below on purpose, so they reach the unhandled-error handler.
@@ -360,7 +362,14 @@ namespace EightWest.Agent.Tests
         {
             var scratch = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "mp-harness-" + Guid.NewGuid().ToString("N")));
             try { return RunAll(args, scratch); }
-            finally { scratch.Delete(true); }
+            finally { DeleteScratch(scratch); }
+        }
+
+        internal static void DeleteScratch(DirectoryInfo scratch)
+        {
+            try { scratch.Delete(true); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            { Console.WriteLine("WARN  Temporary harness cleanup incomplete"); }
         }
 
         private static int RunAll(string[] args, DirectoryInfo scratchRoot)

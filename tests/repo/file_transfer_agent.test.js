@@ -14,6 +14,21 @@ const strings = text => [...text.matchAll(/'([^']*)'/g)].map(m => m[1]).sort();
 const array = key => [...rules.match(new RegExp('string\\[\\] ' + key + ' = \\{([^}]+)\\};'))[1]
   .matchAll(/"([^"]*)"/g)].map(m => m[1]).sort();
 
+test('actual SYSTEM transfer checks run inside the guarded disposable Windows 2025 task', () => {
+  const workflow = read('.github/workflows/windows-agent.yml').split('\n  windows-conpty:')[1].split('\n  authenticode-readiness:')[0];
+  assert.match(workflow, /runs-on: windows-2025[\s\S]*dotnet build agent\/EightWestAgent.Tests\/EightWestAgent.Tests.csproj[\s\S]*Invoke-StorageIdentityChecks.ps1 -RuntimePath/);
+  const script = read('agent/EndpointRuntime.Tests/Invoke-StorageIdentityChecks.ps1');
+  assert.match(script, /if \(\$guard.Values -contains \$false\)[\s\S]*throw [^\n]+[\s\S]*--file-transfer-system[\s\S]*Register-ScheduledTask/);
+  assert.match(script, /ALL SYSTEM FILE TRANSFER CHECKS PASSED/);
+  assert.match(read('agent/EightWestAgent.Tests/Program.cs'), /"--file-transfer-system"[\s\S]*FileTransferSystemTests\.Run/);
+});
+
+test('only the typed jobs.php JSON refusal can authorize cleanup', () => {
+  const refusal = read('portal/public/api/jobs.php').match(/catch \(FtRefused \$e\) \{ json_err\('([^']+)', \$e->getCode\(\)\);/)[1];
+  assert.match(read('portal/lib/bootstrap.php'), /json_out\(\['ok' => false, 'error' => \$msg\], \$code\)/);
+  assert.ok(read(folder + 'FileTransferApi.cs').includes(JSON.stringify(JSON.stringify({ ok: false, error: refusal }))));
+});
+
 test('transfer limits, destination and closed failure codes match the portal', () => {
   for (const [key, field] of [['FT_MAX_BYTES', 'MaxBytes'], ['FT_CHUNK_BYTES', 'ChunkBytes']]) {
     assert.equal(rules.match(new RegExp(field + ' = (\\d+);'))[1], php.match(new RegExp(key + ' = (\\d+);'))[1]);
