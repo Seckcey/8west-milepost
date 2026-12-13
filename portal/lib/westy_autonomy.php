@@ -299,7 +299,9 @@ function westy_autonomy_decision(string $level,string $script,?array $policy,
     // Compiled plans already carried a read_only override in the original driver.
     if($legacyClassifierRequired&&!str_starts_with($identity['key']??'','plan:')
         &&(westy_probe_classify($script)['class']??'unknown')!=='read_only')$base='prompt';
-    return $level==='auto_notify'?westy_autonomy_review_gate($base,$review):$base;
+    if($level==='auto_notify')$base=westy_autonomy_review_gate($base,$review);
+    if($base==='run'&&$identity===null&&westy_probe_power_risk($script)!==[])return 'prompt';
+    return $base;
 }
 
 /** Fresh policy and level at every decision, reservation, claim and start. */

@@ -193,6 +193,99 @@ function westy_probe_scrub(string $script): string
 }
 
 /**
+ * Extra ceiling on free-form automatic work. Inspect copies only, since the original
+ * bytes are also the approval identity. Return fixed reasons, never command contents.
+ */
+function westy_probe_power_risk(string $script): array
+{
+    try {
+        // Bound both the scan and the recursive subexpression handling in the scrubber.
+        if (strlen($script) > 8192 || str_contains($script, "\0") || preg_match('//u', $script) !== 1) {
+            return ['unreadable'];
+        }
+        $match = static function (string $pattern, string $text): bool {
+            $result = preg_match($pattern, $text);
+            if ($result === false) throw new RuntimeException('Probe pattern failed');
+            return $result === 1;
+        };
+        $text = preg_replace(
+            ['/[`^]\h*+\R\h*+/u', '/[`^]/', '/[\p{Pd}\x{2212}]/u', '/\h++/u'],
+            ['', '', '-', ' '], $script
+        );
+        if ($text === null || trim($text) === '' || substr_count($text, '$(') > 64) return ['unreadable'];
+        // Keep literal boundaries for event-log searches, but join split command names.
+        $joined = preg_replace('/(?<=\w)["\']++(?=\w)/', '', $text);
+        if ($joined === null) return ['unreadable'];
+        $code = westy_probe_scrub($joined);
+        $raw = str_replace(['"', "'", '“', '”', '‘', '’'], '', $text);
+        if (trim($raw) === '' || trim($code) === '') return ['unreadable'];
+
+        // Reuse the classifier's patterns directly. Its ordinary hit list does not
+        // distinguish a failed PCRE match from an absent hit.
+        $patterns = westy_probe_mutating_patterns();
+        foreach (['encoded-command','invoke-expression','iex-alias','web-invoke','download-cradle',
+                  'schtasks','msiexec','winget','shutdown'] as $name) {
+            foreach ($patterns[$name] as $pattern) {
+                if ($match($pattern, $code) || ($name !== 'shutdown' && $match($pattern, $raw))) return [$name];
+            }
+        }
+        if ($match('~\b(?:shutdown|reboot|at)\b~i', $code)
+            || $match('~(?:[&/\\\\]|\.\s)\s*+(?:shutdown|reboot|at)\b|\bshutdown(?:\.exe)?\s*[-/]|\bshutdown\.exe\b|\.\s*(?:reboot|shutdown)\s*\(~i', $raw)
+            || $match('~\b(?:psshutdown|logoff|tsdiscon|rwinsta|reset\s+session|rundll32|(?:restart|stop)\s*-\s*computer)\b~i', $raw)
+            || $match('~\b(?:win32shutdown(?:tracker)?|setsuspendstate|exitwindowsex|initiatesystemshutdown(?:ex)?[aw]?|initiateshutdown[aw]?|ntshutdownsystem|powrprof)\b~i', $raw)
+            || $match('~[-/]\s*(?:autoreboot|forcerestart|restart)\b~i', $raw)) {
+            return ['power'];
+        }
+        if ($match('~\b(?:mdsched|systemreset|rstrui|changepk|slui|(?:restore|rename|add|remove)\s*-\s*computer)\b~i', $raw)
+            || ($match('~\breagentc\b~i', $raw) && $match('~[-/]boottore\b~i', $raw))
+            || ($match('~\bpowercfg\b~i', $raw)
+                && !$match('~^\s*(?:&\s*)?(?:[^;&|\r\n]*[/\\\\])?powercfg(?:\.exe)?\s+[-/](?:a|availablesleepstates|q|query|list|l|getactivescheme|requests|lastwake|waketimers)\s*$~iD', $raw))) {
+            return ['system-change'];
+        }
+        if ($match('~\b(?:csrss|wininit|winlogon|lsass|smss|services|rpcss|dcomlaunch)\b~i', $raw)
+            && $match('~\b(?:stop\s*-\s*(?:process|service)|restart\s*-\s*service|taskkill|kill|spps|spsv|(?:sc|net1?)(?:\.exe)?\s+(?:\S+\s+)?stop)\b|\.kill\s*\(~i', $raw)) {
+            return ['critical-stop'];
+        }
+        // A literal system path is common for DISM. A computed target, script or
+        // interpolated path can conceal the entire command.
+        $targets = preg_replace('~\$env:\w++(?=[/\\\\])~i', 'root', $raw);
+        if ($targets === null) return ['unreadable'];
+        if ($match('~(?:&|\.\s)\s*+(?:[$({\[]|<#)~', $targets)
+            || $match('~(?:&|\.\s)[^\r\n;&|$]*+\$~', $targets)
+            || $match('~\.(?:ps1|bat|cmd|vbs|js)\b|(?:^|[;&|\r\n])\h*start\b(?!-)~i', $raw)
+            || $match('~\b(?:start\s*-\s*(?:process|job|threadjob|bitstransfer)|invoke\s*-\s*(?:item|command|cimmethod|wmimethod|expression|webrequest|restmethod))\b~i', $raw)
+            || $match('~\b(?:wmic|add\s*-\s*type|dllimport|(?:set|new)\s*-\s*alias|(?:import|install)\s*-\s*module|iwr|irm|icm|ii|saps|sajb|sal|nal|ipmo)\b~i', $raw)
+            || $match('~\.\s*(?:invokemethod|invoke)\s*\(|\[\s*(?:system\.)?diagnostics\.process\s*\]\s*::\s*start\b|\bscriptblock\s*\]\s*::\s*create\b|-\s*comobject\b~i', $raw)
+            || $match('~\b(?:wscript|cscript|mshta)\b|(?:^|[;&|({\r\n/\\\\])\h*(?:cmd|powershell|pwsh)\b~i', $raw)
+            || $match('~(?<![\w-])(?:cmd|powershell|pwsh)(?:\.exe)?\s*[-/]~i', $raw)) {
+            return ['indirect-execution'];
+        }
+        if ($match('~-\s*scheduledtask\w*|\bnew\s*-\s*service\b|\bsc(?:\.exe)?\s+(?:\S+\s+)?(?:create|config)\b~i', $raw)
+            || $match('~\b(?:register\s*-\s*(?:wmievent|cimindicationevent|objectevent)|managementeventwatcher|root[/\\\\]subscription|__eventfilter|__filtertoconsumerbinding|\w*eventconsumer)\b~i', $raw)) {
+            return ['deferred-execution'];
+        }
+        $write = $match('~\b(?:(?:set|add|new|copy|move|rename|remove|clear)\s*-\s*(?:item(?:property)?|content)|out\s*-\s*file|reg(?:\.exe)?\s+(?:add|copy|import|restore|delete))\b~i', $raw)
+            || $match('~\b(?:copy|move|cp|mv|ni|sp|sc|ac|xcopy|robocopy)\b|(?:\.|::)(?:setvalue|createsubkey|write\w*|append\w*|create|copy|move|save)\s*\(|>~i', $raw);
+        if ($write && $match('~[/\\\\](?:runonce(?:ex)?|run|services)\b|\b(?:commonstartup|startup)\b~i', $raw)) {
+            return ['startup-write'];
+        }
+        // A later command may resolve a newly written file even without its extension.
+        if (($write || str_contains($text, '@"') || str_contains($text, "@'"))
+            && $match('~[;\r\n|&]\h*+\S~', $raw)) {
+            return ['written-command'];
+        }
+        if ($match('~\b(?:install\s*-\s*windowsfeature|add\s*-\s*windows(?:capability|package)|(?:enable|disable)\s*-\s*windowsoptionalfeature)\b~i', $raw)
+            || $match('~\b(?:wusa|\w+\s*-\s*(?:wu\w*|windowsupdate\w*)|usoclient|wuauclt|microsoft\.update|pswindowsupdate)\b~i', $raw)
+            || ($match('~\bdism\b~i', $raw) && $match('~[-/]\s*\w+\s*-\s*\w*(?:feature|package|capabilit|edition)~i', $raw))) {
+            return ['installer'];
+        }
+        return [];
+    } catch (Throwable) {
+        return ['unreadable'];
+    }
+}
+
+/**
  * The type argument of a `New-Object` token, given the text immediately AFTER the token. Returns
  * '' for bare `New-Object` (an inert PSObject) and for `-Property` without a type (also PSObject);
  * returns the normalized (lowercased, `System.` stripped) type name otherwise — including a

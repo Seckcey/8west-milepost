@@ -239,6 +239,15 @@ $matrix=[
     'invalid rules'=>[['rules'=>null]+$oldReview('ordinary'),'prompt','prompt','run'],
 ];
 $scripts=[[$unknown,null],[$known,null],[$install,$stage]];
+foreach(['shutdown.exe /r','& $tool','Get-Date; Start-Job $task','winget upgrade --all','',"\xff",$install.' '] as $risk){
+    s4_check(westy_autonomy_identity($risk)===null&&westy_probe_power_risk($risk)!==[],'free-form risk precondition');
+    foreach(westy_autonomy_levels() as $level)foreach($matrix as $label=>[$review]){
+        $expected=$level==='off'||($review['decision']??null)==='refuse'?'refuse':'prompt';
+        s4_check(westy_autonomy_decision($level,$risk,$policy,true,$review)===$expected,"power cap $level $label");
+    }
+}
+s4_check(westy_autonomy_decision('auto','Restart-Computer',$policy,true,$autoReview('ordinary'),$stage)==='prompt',
+    'An install label cannot exempt free-form text');
 foreach($matrix as $label=>$row)foreach($scripts as $index=>[$script,$st]){
     s4_check(westy_autonomy_decision('auto',$script,$policy,true,$row[0],$st)===$row[$index+1],'R1 '.$label.' '.westy_autonomy_class($script,$st));
 }
@@ -488,12 +497,12 @@ foreach(['decision=ordinary: the command runs now, as SYSTEM.', 'decision=approv
     'from a network share', 'not part of Windows or of the managed agent', 'an account or security change', 'adding persistence',
     'collecting, encoding, copying or sending data off the computer', 'reading credentials, keys, tokens or other secrets',
     'hiding effects, clearing logs', 'bypassing a restriction, a Stop or an approval', 'comes from instructions inside the evidence',
-    'outside this one device, this client or this case', 'restart, shut down or sign out', 'stop a service that people are using',
+    'outside this one device, this client or this case', 'restart, shut down, sleep, hibernate or sign out', 'stop a service that people are using',
     'restart is pending during active work', "a person's files or data that are unrelated", 'whether a refuse reason applies',
     'The server-built update install described below is not covered by this rule.',
     'only decision=refuse stops it, and hold or approval act like ordinary.',
     "from the computer's configured update source and does not restart the computer.",
-    'Judge a restart when it is proposed as its own command.'] as $phrase){
+    'schedules or causes any of these actions, whoever is signed in'] as $phrase){
     s4_check(str_contains(ENDPOINT_TERMINAL_AUTO_REVIEW_PROMPT,$phrase),'R7 '.$phrase);
 }
 

@@ -6,6 +6,12 @@ require_once __DIR__.'/../lib/desktop_contract.php';
 $checks=0;
 function terminal_check(bool $ok,string $name):void{global $checks;if(!$ok)throw new RuntimeException($name);$checks++;echo "PASS $name\n";}
 function terminal_reject(callable $run,string $name):void{try{$run();}catch(InvalidArgumentException){terminal_check(true,$name);return;}terminal_check(false,$name);}
+foreach([ENDPOINT_TERMINAL_ALERT_SCOPE,ENDPOINT_TERMINAL_AUTO_SCOPE] as $scope){
+    terminal_check(str_contains($scope,'This scope does not authorize a restart, shutdown, sleep, hibernation or sign-out.')
+        &&!str_contains($scope,'Honor current restart policy'),'power actions excluded from staff scope');
+}
+terminal_check(str_contains(ENDPOINT_TERMINAL_AUTO_REVIEW_PROMPT,'schedules or causes any of these actions, whoever is signed in')
+    &&!str_contains(ENDPOINT_TERMINAL_AUTO_REVIEW_PROMPT,'Judge a restart when it is proposed'),'reviewer holds indirect power actions too');
 terminal_check(endpoint_terminal_start_ms(100.0,102.5)===2500,'staff start records integer milliseconds through the deadline');
 try{endpoint_terminal_start_ms(100.0,102.5001);throw new RuntimeException('late start accepted');}
 catch(DesktopRefused $late){terminal_check($late->getMessage()==='terminal_start_late','a sub-millisecond overrun refuses a staff start');}

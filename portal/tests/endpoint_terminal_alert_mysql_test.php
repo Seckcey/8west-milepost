@@ -69,6 +69,19 @@ $finish=static function(int $agent,array $claim,int $exit=0,?callable $clock=nul
     $system($agent,'terminal_progress',$identity+['progress'=>$identity+['state'=>'completed','sequence'=>1,'input_sequence'=>0,'exit_code'=>$exit,'stdout'=>'actual synthetic endpoint result','stderr'=>'','duration_ms'=>10,'truncated'=>false]]);
 };
 if(defined('WESTY_S0_TEST_BOOTSTRAP'))return;
+$resetV2();$powerQueue=queue_start_one();$propose('Restart-Computer');westy_queue_tick($p);
+$powerCard=$p->query("SELECT * FROM westy_queue_approvals WHERE status='pending'")->fetch();
+check($powerCard && $powerCard['script']==='Restart-Computer' && $powerCard['job_id']===null
+    && $powerCard['reason']==='This command can restart, shut down, sleep or sign out the computer, or could not be fully read. A person must approve it.',
+    'native restart proposal shows the exact bytes and the power warning');
+check(denied(fn()=>westy_queue_decide($p,$powerQueue['id'],1,'admin',(int)$powerCard['id'],hash('sha256','Restart-Computer '),true)),
+    'changed restart text has no approval');
+check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0,'no restart job before exact approval');
+westy_queue_decide($p,$powerQueue['id'],1,'admin',(int)$powerCard['id'],$powerCard['script_sha256'],true);
+westy_queue_tick($p);
+$powerClaim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']??null;
+check(is_array($powerClaim)&&!$powerClaim['approval_required'],'exact human-approved restart reaches the synthetic native runtime');
+$finish(3,$powerClaim);
 foreach(['queued','claimed','late_start'] as $pending){
     $resetV2();queue_start_one();$propose(westy_workflow_checks()['storage']);westy_queue_tick($p);
     $pendingRow=$p->query('SELECT * FROM endpoint_shell_actions ORDER BY created_at DESC LIMIT 1')->fetch();

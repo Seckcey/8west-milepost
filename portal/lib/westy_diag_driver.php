@@ -599,7 +599,13 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             if ($gate === 'prompt') {
                 westy_diag_session_set_open($pdo, $tid, $sid, 'awaiting_approval');
                 $queueItem = westy_queue_item_for_session($pdo,$sid);
-                if ($queueItem) westy_queue_propose($pdo,$queueItem,'probe',(int)$p['id'],(string)$t['probe_script'],$terminalReview['review']['reason']??(string)$t['explanation']);
+                if ($queueItem) {
+                    $script=(string)$t['probe_script'];
+                    $reason=$terminalReview['review']['reason']??(string)$t['explanation'];
+                    if(westy_autonomy_identity($script,$terminalReview['stage']??null)===null&&westy_probe_power_risk($script)!==[])
+                        $reason='This command can restart, shut down, sleep or sign out the computer, or could not be fully read. A person must approve it.';
+                    westy_queue_propose($pdo,$queueItem,'probe',(int)$p['id'],$script,$reason);
+                }
                 audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' probe=' . $seq . ' pending class=' . $class
                     . ' level=' . $level . ' sha256=' . substr($p['script_sha256'], 0, 12));
                 return null;

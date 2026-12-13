@@ -8,6 +8,15 @@ $checks=0;
 function s0_check(bool $ok,string $label):void{global $checks;if(!$ok)throw new RuntimeException($label);$checks++;}
 $ordinary=['decision'=>'ordinary','review_available'=>true];
 $policy=['capabilities'=>['automatic_updates'=>false],'dangerous_actions_require_approval'=>true];
+foreach(['ordinary','approval'] as $answer){
+    $review=['rules'=>'auto','decision'=>$answer,'review_available'=>true];
+    foreach(['auto','auto_notify'] as $level){
+        s0_check(westy_autonomy_decision($level,'Restart-Computer',$policy,true,$review)==='prompt',
+            "A review alone cannot authorize a restart at $level with $answer");
+    }
+    s0_check(westy_autonomy_decision('auto','Get-Service Spooler',$policy,true,$review)==='run',
+        'An ordinary service query remains automatic');
+}
 // T8: preserve every S0 expectation through the no-client-row defaults. The old parameter named
 // the person's mode; S4's pure function takes the resolved class level instead.
 function s0_decision(string $base,string $script,?array $policy,bool $diagnostics,?array $review=null,?array $stage=null,bool $legacy=false):string
