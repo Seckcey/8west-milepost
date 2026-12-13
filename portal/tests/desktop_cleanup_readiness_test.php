@@ -22,6 +22,8 @@ if(function_exists('posix_geteuid')){
         $legacy=['milepost'=>$own,'safeharbor'=>$own];
         $ready=static fn()=>desktop_cleanup_receipts_ready($dir,1002,$boot,$legacy);
         cr_check($ready(),'both actual files accepted');
+        $stale=static fn()=>desktop_cleanup_receipts_ready($dir,1092,$boot,$legacy);
+        cr_check(!desktop_cleanup_settled($stale,static fn()=>null),'91-second-old receipts still refuse after retry');
         cr_check(!desktop_cleanup_receipts_ready($dir,1002,$boot,['milepost'=>$own,'safeharbor'=>['uid'=>$own['uid']+1,'gid'=>$own['gid']]]),'receipt not owned by its selected UID refuses');
         cr_check(!desktop_cleanup_receipts_ready($dir,1002,$boot,['milepost'=>$own,'safeharbor'=>['uid'=>$own['uid'],'gid'=>$own['gid']+1]]),'receipt not owned by its selected GID refuses');
         cr_check(!desktop_cleanup_receipts_ready($dir,1002,$boot,['milepost'=>$own,'safeharbor'=>$own['uid']]),'a UID without its selected GID refuses');
@@ -32,6 +34,7 @@ if(function_exists('posix_geteuid')){
         chmod($file,0644);cr_check(!$ready(),'public receipt refuses');chmod($file,0600);
         file_put_contents($file,'{bad');cr_check(!$ready(),'malformed refuses');
         file_put_contents($file,json_encode(array_replace($r,['job'=>'safeharbor','exit_code'=>1])));cr_check(!$ready(),'peer failure blocks both');
+        cr_check(!desktop_cleanup_settled($ready,static fn()=>null),'failed peer receipt still refuses after retry');
         file_put_contents($file,json_encode(array_replace($r,['job'=>'safeharbor'])));cr_check($ready(),'real peer success restores');
         rename($file,$dir.'/saved');symlink($dir.'/saved',$file);cr_check(!$ready(),'symlink refuses');unlink($file);
         link($dir.'/saved',$file);cr_check(!$ready(),'hardlink refuses');unlink($file);rename($dir.'/saved',$file);
@@ -60,9 +63,35 @@ require_once __DIR__.'/../lib/desktop_http.php';
 // CI/dev only: no installed cleanup receipts, selector record, database or application bootstrap.
 cr_check(private_runtime_identity_selection()===null,'test host has no protected runtime identity selector');
 cr_check(!desktop_cleanup_available(),'test host has no live cleanup authority');
-foreach(['pair','start','bind','consent','poll','lease','observe','observation','action'] as $operation){
-    try{desktop_http_cleanup_gate($operation);throw new RuntimeException('admission unexpectedly allowed');}
-    catch(DesktopRefused $e){cr_check($e->reason==='cleanup_unavailable'&&$e->status===503,'blocked '.$operation);}
-}
-foreach(['stop','sign_out','state','result'] as $operation){desktop_http_cleanup_gate($operation);cr_check(true,'preserved '.$operation);}
+$log=tempnam(sys_get_temp_dir(),'desktop-cleanup-');
+$priorLog=ini_set('error_log',$log);
+try{
+    foreach([
+        'ready'=>[[true],true,['read']],
+        'settled'=>[[false,true],true,['read','pause','read']],
+        'unavailable'=>[[false,false],false,['read','pause','read']],
+    ] as $name=>[$results,$expected,$sequence]){
+        $calls=[];
+        $read=static function()use(&$calls,&$results):bool{$calls[]='read';return array_shift($results);};
+        $pause=static function()use(&$calls):void{$calls[]='pause';};
+        cr_check(desktop_cleanup_settled($read,$pause)===$expected&&$calls===$sequence,'read and pause sequence for '.$name);
+        $lines=file($log,FILE_IGNORE_NEW_LINES);
+        cr_check($name==='settled'?count($lines)===1&&str_ends_with($lines[0],'[milepost] desktop cleanup readiness settled on retry'):$lines===[],
+            'only a recovered read logs a retry for '.$name);
+        file_put_contents($log,'');
+    }
+    cr_check(DESKTOP_CLEANUP_RETRY_MICROSECONDS===80000,'cleanup retry delay is 80 ms');
+    $blocked=['pair','start','bind','consent','poll','lease','observe','observation','action','cua_result',str_repeat('a',40)];
+    $invalid=['','Poll','poll1',"poll\n",str_repeat('a',41)];
+    foreach([...$blocked,...$invalid] as $operation){
+        try{desktop_http_cleanup_gate($operation);throw new RuntimeException('admission unexpectedly allowed');}
+        catch(DesktopRefused $e){cr_check($e->reason==='cleanup_unavailable'&&$e->status===503,'blocked '.$operation);}
+        $op=in_array($operation,$invalid,true)?'other':$operation;
+        $lines=file($log,FILE_IGNORE_NEW_LINES);
+        cr_check(count($lines)===1&&str_ends_with($lines[0],'[milepost] desktop cleanup gate refused operation='.$op),'filtered refusal log for '.$op);
+        file_put_contents($log,'');
+    }
+    foreach(['stop','sign_out','state','result'] as $operation){desktop_http_cleanup_gate($operation);cr_check(true,'preserved '.$operation);}
+    cr_check(file_get_contents($log)==='','preserved operations do not log a refusal');
+}finally{ini_set('error_log',(string)$priorLog);unlink($log);}
 echo "PASS $checks desktop cleanup readiness checks\n";
