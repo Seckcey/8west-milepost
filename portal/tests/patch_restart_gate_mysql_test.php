@@ -114,7 +114,7 @@ foreach ([4,5,6] as $wid) {
     check($count() === 0, "disabled, foreign or short explicit window $wid refused");
 }
 $selectWindow->execute([null]);
-$window(7, 1, 'client', 1, $now-2000, $now-1000);
+$window(7, 1, 'client', 1, $now-2000, $now-900);
 $p->exec('ALTER TABLE patch_rollout_targets ADD CONSTRAINT reject_restart_link CHECK (reboot_job_id IS NULL)');
 mp_active_tenant_write($p, 1, static function () use ($mint, $now): void {
     check(denied(static fn() => $mint($now-1800)), 'failed target association propagates to the tick');
@@ -173,11 +173,14 @@ $waiting('insufficient warning time leaves the target available');
 $p->exec('UPDATE maintenance_windows SET is_enabled=0 WHERE id=8');
 $manual = mp_job_insert($p, 1, 1, 'restart', '');
 check($claim()['id'] === $manual, 'manual restart with no window is delivered');
+$finish = $p->prepare(script_runs_legacy_sql($p, "UPDATE jobs SET status='done', exit_code=0, finished_at=UTC_TIMESTAMP()
+    WHERE id=? AND agent_id=?/*script_run_legacy*/"));
+$finish->execute([$manual,1]);
 
 $first = strtotime('2026-11-02 23:55:00 UTC');
 foreach (['daily'=>1, 'weekly'=>7] as $recurrence => $days) {
     $wid = 10+$days;
-    $window($wid, 1, 'global', null, $first, $first+1200, $recurrence);
+    $window($wid, 1, 'global', null, $first, $first+1320, $recurrence);
     $selectWindow->execute([$wid]);
     $at = $first + $days*86400 + 420;
     $before = $count();
@@ -203,6 +206,137 @@ $p->prepare('UPDATE maintenance_windows SET is_enabled=1, ends_at=? WHERE id=8')
 $setOs = $p->prepare('UPDATE agents SET os_name=? WHERE tenant_id=? AND id=?');
 $realtime = $p->prepare(script_runs_legacy_sql($p, "UPDATE jobs SET status='running', delivered_via='realtime', picked_at=UTC_TIMESTAMP()
     WHERE id=? AND agent_id=? AND status='queued'/*script_run_legacy*/"));
+$windowEnd = $p->prepare('UPDATE maintenance_windows SET ends_at=FROM_UNIXTIME(?) WHERE tenant_id=? AND id=8');
+$windowEnd->execute([$now+899,tenant_require()]);
+$mint($now);
+check($viewWaits($now) === 1 && !$target()['reboot_job_id'], 'warning plus 599 seconds cannot cover mint');
+$windowEnd->execute([$now+900,tenant_require()]);
+$mint($now);
+$edge = (int)$target()['reboot_job_id'];
+check($edge > 0 && $viewWaits($now) === 0, 'warning plus 600 seconds covers mint and progress');
+$claimAt = static function (int $at) use ($p,$edge): bool {
+    return mp_active_tenant_write($p,tenant_require(),static function (PDO $pdo) use ($edge,$at): bool {
+        $job = $pdo->prepare(script_runs_legacy_sql($pdo, 'SELECT id,payload FROM jobs WHERE id=? AND agent_id=?/*script_run_legacy*/ FOR UPDATE'));
+        $job->execute([$edge,1]);
+        return patch_restart_claim_allowed($pdo,1,$job->fetch(PDO::FETCH_ASSOC),static fn(): int => $at);
+    });
+};
+check($claimAt($now), 'the exact warning plus 600 boundary permits hand-out');
+check(!$claimAt($now+1), 'one second later the same hand-out is refused');
+$waiting('the short window releases the installed target');
+$windowEnd->execute([$now+3600,tenant_require()]);
+$pickup = $p->prepare(script_runs_legacy_sql($p, "UPDATE jobs SET status=?, picked_at=FROM_UNIXTIME(?), created_at=FROM_UNIXTIME(?), exit_code=NULL
+    WHERE id=? AND agent_id=?/*script_run_legacy*/"));
+$busyHeld = static function (int $jobId) use ($held,$waiting): void {
+    $held->execute([$jobId]);
+    check($held->fetch() === ['status'=>'expired','output'=>PATCH_RESTART_BUSY], 'busy claim expires with the specific hold');
+    $waiting('busy claim leaves installed, unlinked and without error');
+};
+foreach (['patch_install','winget_install','powershell'] as $type) {
+    if ($type === 'powershell') {
+        $blocker = 61000;
+        repair_test_seed_unknown_job($p,$blocker,1,'Synthetic prior admin job',7200,1);
+    } else {
+        $blocker = mp_job_insert($p,1,1,$type,$type === 'patch_install' ? 'KB5000001' : 'Example.App');
+    }
+    $pickup->execute(['running',$now-7200,$now-7300,$blocker,1]);
+    $before = $count();
+    $mint($now);
+    check($count() === $before, "a two-hour $type still blocks mint");
+    $manualBusy = mp_job_insert($p,1,1,'restart','');
+    check($claim()['id'] === $manualBusy, "a person can restart during $type");
+    $finish->execute([$manualBusy,1]);
+    $mint($now);
+    check($count() === $before+1, "poll expiry without a result still blocks for $type");
+    foreach (['poll','rt'] as $route) {
+        $finish->execute([$blocker,1]);
+        $before = $count();
+        $mint($now);
+        $mint($now);
+        $jobId = (int)$target()['reboot_job_id'];
+        check($jobId > 0 && $count() === $before+1, "ending $type releases exactly one restart");
+        if ($route === 'rt') $realtime->execute([$jobId,1]);
+        $pickup->execute(['running',$now-60,$now-120,$blocker,1]);
+        check($claim($route,$jobId) === null, "$type blocks $route delivery");
+        $busyHeld($jobId);
+    }
+    $finish->execute([$blocker,1]);
+}
+$pickup->execute(['running',null,$now-7200,$blocker,1]);
+$sample->execute([null,$now]);
+$mint($now);
+check(!$target()['reboot_job_id'], 'missing pickup uses creation and an unreadable sample cannot clear a blocker');
+$pickup->execute(['expired',$now-7200,$now-7300,$blocker,1]);
+$mint($now);
+check(!$target()['reboot_job_id'], 'two hours after pickup an expired row without a result still blocks');
+$sample->execute([7080,$now]);
+$mint($now);
+check(!$target()['reboot_job_id'], 'a boot at the clock margin is not proof that the job ended');
+$sample->execute([300,$now]);
+$mint($now);
+check((int)$target()['reboot_job_id'] > 0, 'a proven boot after pickup clears the expired blocker');
+check($claim() === null, 'boot evidence also retires the obsolete restart');
+$pickup->execute(['running',$now-600,$now-650,$blocker,1]);
+$mint($now);
+check((int)$target()['reboot_job_id'] > 0, 'the same boot clears a running row picked up before it');
+check($claim() === null, 'the obsolete restart is never delivered');
+$p->exec('DELETE FROM agent_metrics_latest WHERE agent_id=1');
+$pickup->execute(['running',$now-43201,$now-43202,$blocker,1]);
+$mint($now);
+check((int)$target()['reboot_job_id'] > 0, 'a running job older than twelve hours no longer blocks');
+$finish->execute([$blocker,1]);
+$windowEnd->execute([$now+899,tenant_require()]);
+check($claim() === null, 'the real poll refuses a short warning window');
+$windowEnd->execute([$now+3600,tenant_require()]);
+
+// An older deployment could have queued both before either was handed out.
+mp_active_tenant_write($p,tenant_require(),static function (PDO $pdo): void {
+    tenant_query($pdo,"INSERT INTO patch_rollouts(id,tenant_id,name,ring_order,status,window_id)
+        VALUES(31,?,'other plan',JSON_ARRAY('broad'),'running',8)",[tenant_require()]);
+    tenant_query($pdo,"INSERT INTO patch_rollout_targets(id,rollout_id,agent_id,state)
+        SELECT 31,r.id,a.id,'installed' FROM patch_rollouts r JOIN agents a ON a.tenant_id=r.tenant_id
+        WHERE r.tenant_id=? AND r.id=31 AND a.id=1",[tenant_require()]);
+});
+$otherMint = static function () use ($p,$now): void {
+    mp_active_tenant_write($p,tenant_require(),static function (PDO $pdo) use ($now): void {
+        patch_restart_mint($pdo,31,31,1,'force',$now-3600,0,true,$now,static fn(): int => $now);
+    });
+};
+$before = $count();
+$mint($now);
+$otherMint();
+check($count() === $before+1, 'two running plans share one open restart');
+$firstRestart = (int)$target()['reboot_job_id'];
+check($claim()['id'] === $firstRestart, 'the first plan hands out its restart');
+$finish->execute([$firstRestart,1]);
+$otherMint();
+check($count() === $before+1, 'job completion without fresh evidence does not admit a second restart');
+$pickup->execute(['done',$now-90,$now-100,$firstRestart,1]);
+$p->prepare('UPDATE agent_patch_status SET last_scan_at=FROM_UNIXTIME(?) WHERE agent_id=1')->execute([$now-30]);
+$otherMint();
+check($count() === $before+1, 'a still-pending scan during the warning is not proof of a restart');
+$p->prepare('UPDATE agent_patch_status SET last_scan_at=FROM_UNIXTIME(?) WHERE agent_id=1')->execute([$now-600]);
+$duplicate = mp_active_tenant_write($p,tenant_require(),static function (PDO $pdo): int {
+    $job = mp_job_insert($pdo,1,null,'restart',json_encode(['warning_seconds'=>300,'patch_rollout_target_id'=>31]));
+    tenant_query($pdo,'UPDATE patch_rollout_targets t JOIN patch_rollouts r ON r.id=t.rollout_id SET t.reboot_job_id=?
+        WHERE r.tenant_id=? AND t.id=31 AND t.agent_id=1',[$job,tenant_require()]);
+    return $job;
+});
+check($claim() === null, 'immediately after boot, before the first sample, the older duplicate is never delivered');
+$held->execute([$duplicate]);
+check($held->fetch() === ['status'=>'expired','output'=>PATCH_RESTART_BUSY], 'the duplicate waits for new evidence');
+$expiry = patch_rollout_restart_expiries($p,31,[['target_id'=>31,'agent_id'=>1,'since'=>gmdate('Y-m-d H:i:s',$now-60)]]);
+check(($expiry[1]['kind'] ?? '') === 'busy', 'the tagged job gives the waiting list the busy reason');
+$pickup->execute(['done',$now-43201,$now-43202,$firstRestart,1]);
+$otherMint();
+check($count() === $before+3, 'a restart that never happened has a bounded hold');
+$windowEnd->execute([$now+899,tenant_require()]);
+check($claim() === null, 'close the second plan restart without delivery');
+$windowEnd->execute([$now+3600,tenant_require()]);
+mp_active_tenant_write($p,tenant_require(),static function (PDO $pdo): void {
+    tenant_query($pdo,"UPDATE patch_rollout_targets t JOIN patch_rollouts r ON r.id=t.rollout_id SET t.reboot_job_id=NULL
+        WHERE r.tenant_id=? AND t.id=1 AND t.agent_id=1 AND t.state='installed'",[tenant_require()]);
+});
 foreach (['poll','rt'] as $route) {
     $mint($now);
     $jobId = (int)$target()['reboot_job_id'];
@@ -225,10 +359,12 @@ foreach (['poll','rt'] as $route) {
     check($count() === $before, 'a stale force decision cannot mint a server restart in an open window');
     $manual = mp_job_insert($p, 1, 1, 'restart', '');
     check($claim()['id'] === $manual, 'an administrator can still restart a server');
+    $finish->execute([$manual,1]);
     if ($route === 'rt') {
         $manualRt = mp_job_insert($p, 1, 1, 'restart', '');
         $realtime->execute([$manualRt,1]);
         check($claim('rt', $manualRt)['id'] === $manualRt, 'the realtime route also delivers a manual server restart');
+        $finish->execute([$manualRt,1]);
     }
     $anonymous = mp_job_insert($p, 1, null, 'restart', '');
     check($claim() === null, 'an untagged job without a creator cannot restart a server');
@@ -296,6 +432,7 @@ $p->exec('UPDATE agents SET is_archived=0 WHERE id=1');
 $manualAfterBoot = mp_job_insert($p, 1, 1, 'restart', '');
 $beforeBoot->execute([$manualAfterBoot]);
 check(($claim()['id'] ?? null) === $manualAfterBoot, 'admin_restart_unaffected_by_boot_evidence');
+$finish->execute([$manualAfterBoot,1]);
 
 // Linked jobs from before the payload tag still follow their original window check.
 $legacyPayload = json_encode(['warning_seconds'=>300, 'comment'=>PATCH_RESTART_COMMENT]);
@@ -303,6 +440,7 @@ $linkedLegacy = mp_job_insert($p, 1, null, 'restart', $legacyPayload);
 $beforeBoot->execute([$linkedLegacy]);
 $p->prepare('UPDATE patch_rollout_targets SET reboot_job_id=? WHERE id=1')->execute([$linkedLegacy]);
 check(($claim()['id'] ?? null) === $linkedLegacy, 'a linked legacy untagged restart keeps its original delivery behavior');
+$pickup->execute(['done',$now-43201,$now-43202,$linkedLegacy,1]);
 $p->prepare('UPDATE patch_rollout_targets SET reboot_job_id=NULL WHERE id=1 AND reboot_job_id=?')->execute([$linkedLegacy]);
 $p->exec('DELETE FROM agent_metrics_latest WHERE agent_id=1');
 

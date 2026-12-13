@@ -58,6 +58,10 @@ hold_check(patch_hold_restart_outcome($sent, 'installed', false, ['kind'=>'perso
     'waiting'=>true, 'hold'=>patch_hold_make('restart_person') + ['since'=>$finished],
     'result'=>'restart held: a person must restart this computer',
 ], 'a server refused at claim waits for a person even before the next tick');
+hold_check(patch_hold_restart_outcome($sent, 'installed', false, ['kind'=>'busy', 'finished_at'=>$finished]) === [
+    'waiting'=>true, 'hold'=>patch_hold_make('restart_busy') + ['since'=>$finished],
+    'result'=>'restart held: another job may still be running',
+], 'a busy claim is a wait even before the next tick');
 hold_check(patch_hold_restart_outcome($sent, 'installed', false, ['kind'=>'already_done', 'finished_at'=>$end]) === [
     'waiting'=>false, 'hold'=>null, 'result'=>'restart not needed: this computer was already restarted after the updates',
 ], 'a restart found unnecessary in the same second as the resume stays in history');
@@ -106,13 +110,17 @@ hold_check(patch_hold_plan_reason($rollout, [], null, $deadline) === null, 'soak
 hold_check(patch_hold_plan_reason(['status'=>'completed'] + $rollout, ['held'=>true], null, $now) === null, 'finished plans have no active wait');
 foreach (['plan_paused','plan_stopped','stage_health','stage_soak','stage_waiting','client_stopped','updates_stopped',
           'updates_paused','offline','install_open','earlier_command','apps_window','scan_wait','restart_grace',
-          'restart_window','restart_boot_check','restart_person'] as $code) {
+          'restart_window','restart_boot_check','restart_person','restart_busy','restart_policy'] as $code) {
     foreach ([null, $deadline] as $until) {
         $text = patch_hold_text(patch_hold_make($code, $until), $rollout);
         hold_check(trim($text['reason']) !== '' && trim($text['release']) !== '', "explain $code with and without an end");
     }
 }
 $person = patch_hold_make('restart_person');
+foreach (['restart_busy','restart_policy'] as $code) {
+    $event = patch_hold_event_next(null, 7, patch_hold_make($code), $start, '');
+    hold_check(patch_hold_event_decode(42, $detail($event)) === $event, "$code survives the audit round trip");
+}
 $waiting = patch_hold_event_next(null, 7, $person, $start, '');
 hold_check(patch_hold_event_decode(42, $detail($waiting)) === $waiting, 'a personal restart wait survives the audit round trip');
 hold_check(patch_hold_text($person, ['has_window'=>false]) === [

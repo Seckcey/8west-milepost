@@ -185,6 +185,14 @@ test('staff-created templates start off and enabled schedules expand once per te
 test('rollout restarts require one covering occurrence at mint and at both delivery paths', () => {
   assert.doesNotMatch(CRON, /\(\s*\$policy\s*===\s*'force'\s*\)\s*\|\|/);
   const gate = readN('portal/lib/patch_restart_gate.php');
+  assert.match(gate, /return \$start \+ \$warningSeconds \+ 600;/);
+  assert.match(gate, /\$covers\(\$nowTs, patch_restart_through\(\$nowTs, \$warningSeconds\)\)/);
+  assert.match(gate, /mw_is_active_now\(\$window, \$now, patch_restart_through\(\$now, \$warning\), 'restart'\)/);
+  assert.match(gate, /patch_restart_window_covers\(\$pdo, \$agentId, \$windowId, \$now, patch_restart_through\(\$now, \$warning\)/);
+  for (const fn of ['patch_restart_mint', 'patch_restart_claim_allowed']) {
+    const body = gate.slice(gate.indexOf('function ' + fn + '(')).split('\nfunction ')[0];
+    assert.match(body, /patch_restart_busy\(/, fn + ' checks other work under the computer lock');
+  }
   assert.doesNotMatch(gate, /\(\s*\$policy\s*===\s*'force'\s*\)\s*\|\|/);
   assert.match(CRON, /patch_restart_mint\(/);
   assert.match(gate, /maintenance_active_for_agent\(\$agentId, \$start, \$through, 'restart'\)/);
@@ -198,6 +206,15 @@ test('rollout restarts require one covering occurrence at mint and at both deliv
   assert.match(create, /if \(\$rid === null\) json_err\('scope or maintenance window not found', 404\)/);
   assert.doesNotMatch(UI, /Restart any time/);
   assert.match(UI, /waiting for a maintenance window/i);
+});
+
+test('installed target reads and changes use the target computer and tenant', () => {
+  const installed = CRON.slice(CRON.indexOf("if ($state === 'installed')"), CRON.indexOf('function rollout_online'));
+  assert.doesNotMatch(installed, /FROM jobs WHERE id=\?|UPDATE patch_rollout_targets SET/);
+  assert.match(installed, /j\.agent_id=\? AND j\.id=\? AND j\.job_type=\?/);
+  assert.match(installed, /JOIN agents a ON a\.id=j\.agent_id[\s\S]*a\.tenant_id=\?/);
+  assert.match(CRON.slice(CRON.indexOf('function rollout_online')), /FROM agents WHERE id=\? AND tenant_id=\?/);
+  assert.match(readN('portal/lib/winget.php').split('function winget_status(')[1], /a\.tenant_id=\? AND s\.agent_id=\?/);
 });
 
 test('Quiet hours and Updates show which kind of window is selected', () => {

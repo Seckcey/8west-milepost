@@ -12,6 +12,9 @@ foreach ([
     ['patch_install', 'done', 'REBOOT REQUIRED', 1, 'done'],
     ['winget_install', 'done', '', 2, 'done'],
     ['patch_install', 'error', $noMatch, 2, 'scan_decides'],
+    ['patch_install', 'error', 'Install succeeded for 1 update(s). Verification failed: timed out', 1, 'scan_decides'],
+    ['patch_install', 'error', 'Install succeeded for 1 update(s). REBOOT REQUIRED. Verification failed: unavailable', 2, 'scan_decides'],
+    ['patch_install', 'error', 'Install succeeded with errors. Verification failed: timed out', 1, 'failed'],
     ['patch_install', 'error', 'Other error: ' . $noMatch, 1, 'failed'],
     ['winget_install', 'error', $noMatch, 1, 'failed'],
     ['patch_install', 'error', 'WUA scan timed out', 1, 'retry'],
@@ -36,5 +39,9 @@ foreach ([
 ] as [$pending, $reboot, $expected]) {
     $actual = patch_post_install_verdict($pending, $reboot);
     if ($actual !== $expected) throw new RuntimeException("Post-install scan expected $expected, got $actual");
+}
+foreach ([[$noMatch,true,'failed'], [$noMatch,false,'failed'], ['Install succeeded for 1 update(s). REBOOT REQUIRED.',false,'rescan'],
+          ['Install succeeded for 1 update(s). REBOOT REQUIRED.',true,'await_restart']] as [$output,$flag,$expected]) {
+    if (patch_post_install_verdict(['KB5000001'], $flag, $output) !== $expected) throw new RuntimeException($output);
 }
 echo "Patch outcome tests passed\n";

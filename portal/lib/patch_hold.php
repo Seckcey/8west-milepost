@@ -7,6 +7,7 @@ const PATCH_HOLD_JSON = JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNES
 const PATCH_HOLD_TARGET_REASONS = [
     'client_stopped', 'updates_stopped', 'updates_paused', 'offline', 'install_open', 'earlier_command',
     'apps_window', 'scan_wait', 'restart_grace', 'restart_window', 'restart_boot_check', 'restart_person',
+    'restart_busy', 'restart_policy',
 ];
 
 function patch_hold_make(string $reason, ?int $untilTs = null): array
@@ -88,6 +89,8 @@ function patch_hold_restart_outcome(?array $event, string $state, bool $restartL
     return match ($expired['kind'] ?? null) {
         'held' => ['waiting'=>true, 'hold'=>patch_hold_make('restart_window') + ['since'=>$expired['finished_at']],
             'result'=>'restart sent, then held: the maintenance window had closed before the computer picked it up'],
+        'busy' => ['waiting'=>true, 'hold'=>patch_hold_make('restart_busy') + ['since'=>$expired['finished_at']],
+            'result'=>'restart held: another job may still be running'],
         'person' => ['waiting'=>true, 'hold'=>patch_hold_make('restart_person') + ['since'=>$expired['finished_at']],
             'result'=>'restart held: a person must restart this computer'],
         'already_done' => ['waiting'=>false, 'hold'=>null,
@@ -151,6 +154,8 @@ function patch_hold_text(array $hold, array $ctx): array
             ? 'Restarts inside a maintenance window after the grace period.' : "Earliest restart at $until, inside a maintenance window."],
         'restart_boot_check' => ["Checking the computer's last restart before restarting it.", 'Checked again within 15 minutes.'],
         'restart_person' => ['Updates are installed. A person must restart this computer.', 'Finishes after the next restart.'],
+        'restart_busy' => ['Another job or restart may still be in progress.', 'Milepost checks again before scheduling a restart.'],
+        'restart_policy' => ['The restart rule could not be read.', 'Milepost checks the rule again on the next update check.'],
     };
     return ['reason'=>$reason, 'release'=>$release];
 }

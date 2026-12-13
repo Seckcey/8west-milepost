@@ -374,23 +374,26 @@ function patch_settings_for_agent(int $agentId): array
     if (array_key_exists($ck, $cache)) return $cache[$ck];
     $s = patch_default_settings();
     $explicit = false;
+    $agent = db()->prepare('SELECT id, client_id, site_id, group_id, os_name FROM agents WHERE tenant_id=? AND id=?');
+    $agent->execute([tenant_require(), $agentId]);
+    $row = $agent->fetch(PDO::FETCH_ASSOC) ?: [];
+    $s['policy_readable'] = false;
     try {
-        $eff = effective_policy_for_agent($agentId)['effective'];
+        // The general policy reader substitutes defaults on failure. Only a successful empty read grants them here.
+        $assignments = policy_load_assignments();
+        $eff = $row && $assignments !== null ? policy_resolve(policy_scope_chain($row), $assignments) : [];
         $ps  = (isset($eff['patch_settings']) && is_array($eff['patch_settings'])) ? $eff['patch_settings'] : [];
         $explicit = isset($ps['ring']) && is_string($ps['ring']);
         if ($explicit) $s['ring'] = $ps['ring'];
         if (isset($ps['auto_approve']) && is_array($ps['auto_approve'])) $s['auto_approve'] = array_values($ps['auto_approve']);
         if (isset($ps['reboot']) && is_array($ps['reboot']))         $s['reboot']       = array_replace($s['reboot'], $ps['reboot']);
         if (isset($ps['winget']) && is_array($ps['winget']))         $s['winget']       = array_replace($s['winget'], $ps['winget']);
+        $s['policy_readable'] = $row && $assignments !== null;
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "default rings"
     catch (Throwable $e) { /* pre-migration / no policy tables */ }
-    // The installed schema derives platform from os_name. An OS read failure must not put a server in broad.
-    $agent = db()->prepare('SELECT os_name FROM agents WHERE tenant_id=? AND id=?');
-    $agent->execute([tenant_require(), $agentId]);
-    $row = $agent->fetch(PDO::FETCH_ASSOC) ?: [];
     $s['ring'] = patch_ring_for($s['ring'], $explicit, patch_is_server_os($row));
     $s['restart_requires_person'] = patch_restart_requires_person($row);
-    if ($s['restart_requires_person']) $s['reboot']['policy'] = 'never';
+    if (!$s['policy_readable'] || $s['restart_requires_person']) $s['reboot']['policy'] = 'never';
     return $cache[$ck] = $s;
 }
 
@@ -633,10 +636,10 @@ function patch_rollout_restart_expiries(PDO $pdo, int $rolloutId, array $candida
         FROM patch_rollouts r JOIN patch_rollout_targets t ON t.rollout_id=r.id
         JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id JOIN jobs j ON j.agent_id=a.id
         WHERE r.tenant_id=? AND r.id=? AND t.id IN (' . implode(',', array_fill(0, count($sinceByTarget), '?')) . ')
-          AND j.job_type=? AND j.status=? AND CAST(j.output AS BINARY) IN (?,?,?) AND j.finished_at>=?
+          AND j.job_type=? AND j.status=? AND CAST(j.output AS BINARY) IN (?,?,?,?) AND j.finished_at>=?
         ORDER BY j.finished_at DESC, j.id DESC',
         [tenant_require(), $rolloutId, ...array_keys($sinceByTarget), 'restart', 'expired',
-         PATCH_RESTART_HELD, PATCH_RESTART_PERSON, PATCH_RESTART_ALREADY_DONE, min(array_column($candidates, 'since'))]);
+         PATCH_RESTART_HELD, PATCH_RESTART_PERSON, PATCH_RESTART_BUSY, PATCH_RESTART_ALREADY_DONE, min(array_column($candidates, 'since'))]);
     $expiries = [];
     foreach ($jobs as $job) {
         $agentId = (int)$job['agent_id'];
@@ -648,6 +651,7 @@ function patch_rollout_restart_expiries(PDO $pdo, int $rolloutId, array $candida
         $kind = match ($job['output']) {
             PATCH_RESTART_HELD => 'held',
             PATCH_RESTART_PERSON => 'person',
+            PATCH_RESTART_BUSY => 'busy',
             PATCH_RESTART_ALREADY_DONE => 'already_done',
         };
         $expiries[$agentId] = ['kind'=>$kind, 'finished_at'=>$job['finished_at']];
