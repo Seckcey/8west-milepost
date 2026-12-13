@@ -152,9 +152,10 @@ See the [Linux terminal contract](../docs/LINUX_TERMINAL.md) for supported syste
 ### Clone and binding repair
 
 Build images before enrollment. An enrolled disk contains the computer's UID, bearer and root binding.
-Copies of that disk share the same portal identity. To repair a clone, keep it offline until you can purge
-its package with `sudo apt purge milepost-agent`. Reinstall it with the current enrollment key for the
-intended client so it gets its own identity. Leave the original computer's portal record in place.
+Keep a clone offline. If it checks in, it can take over the original computer's credential. The original
+then needs to be reinstalled. Purge the clone's package with `sudo apt purge milepost-agent` while it is
+offline. Reinstall it with the current enrollment key for the intended client so it gets its own identity.
+Leave the original computer's portal record in place.
 
 If only the root binding is stale and this computer retains its own valid enrollment, first make sure an
 update or credential change is not in progress. Remove the binding file as root and let the next eligible
@@ -168,12 +169,18 @@ Keep the pending file if a credential change is unresolved. It can be needed to 
 
 ## Build and test
 
-Go 1.21 or newer is required. The module uses only the Go standard library.
+Go 1.21 or newer is enough to run the Go tests. The module declares Go 1.21 in `go.mod` and uses only the
+Go standard library.
 
 ```sh
 cd agent-linux
 go test ./...
 go vet ./...
+```
+
+Release builds require exactly Go 1.26.10. Both build scripts check the local toolchain version before building.
+
+```sh
 ./scripts/build.sh all
 ```
 

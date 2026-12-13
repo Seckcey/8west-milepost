@@ -48,10 +48,14 @@ General timeouts are 1 through 900 seconds. `command` is further capped at 300 s
 {"job_id":123,"status":"done","exit_code":0,"output":"bounded UTF-8 output"}
 ```
 
-Output is capped at 64 KiB including its truncation marker. Exit 64 means invalid job/arguments, 69 means a local
-helper dependency is unavailable, 75 means the agent restarted after claim and the outcome is uncertain,
-77 means root policy denied the request, 124 means timeout/process-group termination, and 127 means a fixed
-operating-system executable is unavailable.
+Output is capped at 64 KiB including its truncation marker. Exit 64 means invalid job or arguments.
+Exit 69 means a local helper or dependency is unavailable.
+Exit 75 can mean the agent restarted after claim and the outcome is uncertain, another privileged operation
+is active, an update transaction was never accepted, or an update could not be staged within the ten-minute wait.
+Exit 77 covers helper refusals, including policy denial and unresolved rotation, as well as
+`update staging unavailable` and `portal authentication rejected`.
+Exit 124 means timeout or process-group termination. Exit 127 means a fixed operating-system executable
+is unavailable.
 
 ## Durable claim and result rules
 
@@ -233,7 +237,12 @@ The portal does not automatically offer the same target version again to a compu
 To retry a corrected release, issue a new update explicitly or publish a newer eligible version. Restore
 the prior release pins to stop offering a newer release to additional computers.
 
-The update channel accepts only forward versions. For a local downgrade, install the verified prior
+The update channel accepts only forward versions. Before a manual downgrade, confirm the computer is
+checking in on 0.3.0. Do not downgrade while check-ins fail and
+`/var/lib/milepost-agent-updater/terminal-bind-pending.json` exists. Agent 0.2.4 cannot finish that credential
+change, and the computer would need a reinstall.
+
+For a local downgrade, install the verified prior
 package for the computer's architecture with `sudo dpkg -i ./milepost-agent_<version>_<arch>.deb`, then
 run `sudo systemctl restart milepost-agent-helper.service`. Verify the installed agent version and
 portal check-in. For future automatic updates, confirm the protected rollback cache matches the package
