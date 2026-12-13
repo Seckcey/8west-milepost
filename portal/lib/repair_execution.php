@@ -276,6 +276,30 @@ function repair_execution_schedule_busy(PDO $pdo, int $agentId): bool
     return $recent->fetchColumn() !== false || repair_execution_expired_hold($pdo, $agentId) !== null;
 }
 
+final class RepairExecutionRefused extends RuntimeException
+{
+    public function __construct(public readonly string $state, string $message)
+    {
+        parent::__construct($message);
+    }
+}
+
+function repair_execution_refusal_text(Throwable $e, string $what, bool $admin = true): ?string
+{
+    $contact = $admin ? 'contact 8 West' : 'ask an administrator to contact 8 West';
+    if ($e instanceof DesktopRefused && $e->reason === 'execution_unresolved') {
+        return "Another command on this computer is still in progress or has no known result, so $what was not sent. Nothing new was queued or run. If this keeps happening, $contact.";
+    }
+    if (!$e instanceof RepairExecutionRefused) return null;
+    $unknown = "An earlier command on this computer has no known result, so $what was not sent. Nothing new was queued or run. ";
+    return match ($e->state) {
+        'active' => "Another command is already queued or running on this computer, so $what was not sent. Nothing new was queued or run. Check its status, then try again.",
+        'unknown_receipt' => $unknown . "This can clear after the computer restarts and checks in. If it doesn't, $contact.",
+        'unknown_legacy' => $unknown . "This can't be cleared from Milepost yet. " . ucfirst($contact) . '.',
+        default => null,
+    };
+}
+
 /** Caller owns tenant then device locks. Passing false checks eligibility without retiring history. */
 function repair_execution_assert_idle(PDO $pdo, int $agentId, bool $retireExpired = true, ?string $shellAction = null, ?int $shellJob = null, ?array $independent = null): void
 {
@@ -298,6 +322,7 @@ function repair_execution_assert_idle(PDO $pdo, int $agentId, bool $retireExpire
         WHERE r.tenant_id=? AND r.agent_id=? AND r.delivered_at IS NULL AND r.refused_at IS NULL AND r.expires_at<=UTC_TIMESTAMP() AND j.status=\'queued\'/*script_run_legacy*/', 'j'), [tenant_require(),$agentId]);
     }
     $q = tenant_query($pdo, 'SELECT r.*,j.status,j.exit_code,
+        (r.expires_at>UTC_TIMESTAMP()) AS lease_live,
         (r.delivered_at IS NULL AND r.refused_at IS NULL AND r.expires_at<=UTC_TIMESTAMP() AND j.status=\'queued\') AS safely_retireable
         FROM repair_executions r
         JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
@@ -308,7 +333,10 @@ function repair_execution_assert_idle(PDO $pdo, int $agentId, bool $retireExpire
     foreach ($q->fetchAll(PDO::FETCH_ASSOC) as $r) {
         if ($shellJob!==null && (int)$r['job_id']===$shellJob) continue;
         if (!$retireExpired && (int)$r['safely_retireable']===1) { $retireable[(int)$r['job_id']]=true; continue; }
-        if (repair_execution_unsettled($r,$pdo)) throw new RuntimeException('Device execution requires reconciliation');
+        if (repair_execution_unsettled($r,$pdo)) {
+            $state = $r['status'] !== 'expired' && (int)$r['lease_live'] === 1 ? 'active' : 'unknown_receipt';
+            throw new RepairExecutionRefused($state, 'Device execution requires reconciliation');
+        }
     }
     // Pre-activation jobs are equally real. A timed-out delivered job still blocks new work.
     $q = $pdo->prepare("SELECT id,status FROM jobs WHERE agent_id=? AND job_type IN ('powershell','cmd')
@@ -320,7 +348,8 @@ function repair_execution_assert_idle(PDO $pdo, int $agentId, bool $retireExpire
         if (!$retireExpired && $legacy['status']==='queued' && isset($retireable[(int)$legacy['id']])) continue;
         if($legacy['status']==='expired'&&repair_execution_ended($pdo,$agentId,(int)$legacy['id']))continue;
         if ($legacy['status']!=='expired' || !repair_reconciliation_released($pdo,(int)$legacy['id'])) {
-            throw new RuntimeException('Earlier device execution is unresolved');
+            $state = $legacy['status'] === 'expired' ? 'unknown_legacy' : 'active';
+            throw new RepairExecutionRefused($state, 'Earlier device execution is unresolved');
         }
     }
 }
