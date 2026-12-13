@@ -57,7 +57,7 @@ $address=ft_test_http_start($app,['-d',"session.save_path=$root/sessions",'-d','
 
 function session_call(int $expected, array $fields=[], int $user=1, ?string $chunk=null, array $extra=[]): array
 {
-    global $cookie,$csrf;
+    global $address,$cookie,$csrf;
     $headers=array_merge($cookie[$user] ?? [],$extra);
     $route='file_transfer_api.php';
     $action=$fields['action'] ?? null;
@@ -81,7 +81,18 @@ function session_call(int $expected, array $fields=[], int $user=1, ?string $chu
                 ."Content-Type: application/octet-stream\r\n\r\n$chunk\r\n--$boundary--\r\n";
         }
     }
-    [$status,$wire,$reply]=ft_test_request($route,$action===null?'GET':'POST',$body,$headers);
+    if ($chunk!==null) {
+        // Read an early refusal while sending, even if PHP closes before the last write.
+        $request=curl_init("http://$address/$route");
+        curl_setopt_array($request,[CURLOPT_POSTFIELDS=>$body,CURLOPT_RETURNTRANSFER=>true,CURLOPT_TIMEOUT=>30,
+            CURLOPT_NOPROXY=>'*',CURLOPT_HTTPHEADER=>[...$headers,'X-Forwarded-Proto: https','Expect:']]);
+        $wire=curl_exec($request);
+        $status=curl_getinfo($request,CURLINFO_RESPONSE_CODE);
+        ft_check(is_string($wire),'multipart response: '.curl_error($request));
+        $reply=[];
+    } else {
+        [$status,$wire,$reply]=ft_test_request($route,$action===null?'GET':'POST',$body,$headers);
+    }
     ft_same($expected,$status,($action ?? 'list')." status for user $user");
     if ($status===403) return [$wire,$reply,strlen($body)];
     if ($action==='download' && ($status===200 || isset($fields['frame']))) return [$wire,$reply];
@@ -351,7 +362,8 @@ ft_same($id,$last[0]['id'],'newest first');
 $large=session_call(200,$begin)['transfer'];
 session_call(200,['transfer'=>$large]+$part,1,'a');
 ft_same([],ft_test_errors($app),'no PHP errors');
-[,,$length]=session_call(403,['transfer'=>$large,'offset'=>1]+$part,1,str_repeat('a',8*1024*1024+1));
+[$refusal,,$length]=session_call(403,['transfer'=>$large,'offset'=>1]+$part,1,str_repeat('a',8*1024*1024+1));
+ft_same('Invalid CSRF token. Go back and try again.',$refusal,'post_max_size discarded the valid token');
 ft_same(1,(int)session_transfer($large)['stored_bytes'],'oversized POST cannot change stored bytes');
 $warnings=ft_test_errors($app);
 ft_same(1,count($warnings),'one post_max_size warning only');

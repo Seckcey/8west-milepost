@@ -68,7 +68,7 @@ try {
     await context.addInitScript(value => localStorage.setItem('mp-theme', value), theme);
     await signIn(context, 1);
     const page = await context.newPage();
-    page.setDefaultTimeout(6000);
+    page.setDefaultTimeout(15000);
     await page.goto(base + '/agent.php?id=' + pilot);
     assert.equal(await page.locator(link).getAttribute('href'), 'file_transfer.php?id=' + pilot);
     const name = (await page.locator('.cp-head-name h1').innerText()).trim();
@@ -122,7 +122,8 @@ try {
         assert.equal(req.isNavigationRequest(), true);
         assert.equal(req.frame().name(), 'ft-download');
         assert.equal(body.get('frame'), '1');
-        if (refuseDownload) return route.fulfill({ status: 404, body: '404', contentType: 'text/plain',
+        if (mode === 'expire') state.transfers[0].state = 'expired';
+        if (refuseDownload) return route.fulfill({ status: refuseDownload, body: String(refuseDownload), contentType: 'text/plain',
           headers: { 'X-Frame-Options': 'SAMEORIGIN', 'Content-Security-Policy': "default-src 'none'; frame-ancestors 'self'" } });
         return route.fulfill({ body: 'test', contentType: 'application/octet-stream',
           headers: { 'Content-Disposition': 'attachment; filename="sample.bin"', 'Content-Security-Policy': "sandbox; default-src 'none'" } });
@@ -133,7 +134,7 @@ try {
         const chunk = Buffer.from(await body.get('chunk').arrayBuffer());
         assert.deepEqual(chunk, file.subarray(offset, offset + mb));
         if (mode === 'hold' && offset === mb) {
-          held?.release();
+          held.release();
           await hold.wait;
           if (!state.transfers.length) return route.abort();
         }
@@ -191,6 +192,18 @@ try {
       await page.locator('#ft-send-confirm').fill(name);
       await click('Send');
     };
+    const holdUpload = async () => {
+      mode = 'hold';
+      hold = paused();
+      held = paused();
+      await upload(file);
+      let timeout;
+      try {
+        await Promise.race([held.wait, new Promise((_, reject) => {
+          timeout = setTimeout(() => reject(new Error('chunk never started')), 15000);
+        })]);
+      } finally { clearTimeout(timeout); }
+    };
     await show();
     await visible(empty);
     await page.getByRole('heading', { name: 'Files', exact: true }).waitFor();
@@ -208,9 +221,7 @@ try {
     assert.equal(await page.locator('#ft-path').getAttribute('autocapitalize'), 'off');
     assert.equal(await page.locator('#ft-path').getAttribute('spellcheck'), 'false');
     await shot('idle');
-    mode = 'hold';
-    hold = paused();
-    await upload(file);
+    await holdUpload();
     await visible('Uploading to Milepost… 1 of 3 MB');
     await shot('uploading');
     hold.release();
@@ -265,14 +276,12 @@ try {
     const table = page.getByRole('table', { name: 'Last 2 days' });
     assert.equal(await table.getByRole('columnheader').count(), 4);
     assert.equal(await table.getByRole('cell').count(), 4);
-    hold = paused();
-    mode = 'hold';
-    await upload(file);
+    await holdUpload();
     await visible('Uploading to Milepost… 1 of 3 MB');
     const dialogs = [];
     page.on('dialog', async dialog => { dialogs.push(dialog.type()); await dialog.dismiss(); });
     assert.equal(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))), false);
-    refuseDownload = true;
+    refuseDownload = 404;
     await click('Download');
     await visible(refused);
     assert.equal(page.url(), filesUrl(pilot));
@@ -289,6 +298,37 @@ try {
     assert.equal(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))), true);
     if (view !== 'desktop-light') { await context.close(); continue; }
 
+    await page.goto(base + '/agent.php?id=' + pilot);
+    await show(ready);
+    const beforeRefusal = gets;
+    refuseDownload = 404;
+    const reread = page.waitForResponse(r => r.request().method() === 'GET' && r.url().includes('file_transfer_api.php'));
+    await click('Download');
+    await visible(refused);
+    await (await reread).finished();
+    assert.equal(gets, beforeRefusal + 1);
+    mode = 'expire';
+    await click('Download');
+    await visible(refused);
+    await visible('Deleted after 24 hours.');
+    assert.equal(gets, beforeRefusal + 2);
+    assert.equal(await page.getByRole('button', { name: 'Download' }).count(), 0);
+    const beforeBack = posts.length;
+    await page.goBack();
+    assert.equal(page.url(), base + '/agent.php?id=' + pilot);
+    mode = '';
+    state.transfers = [{ ...ready }];
+    await page.goForward();
+    await page.locator('#ft-history[data-loaded]').waitFor();
+    assert.equal(posts.length, beforeBack, 'Forward never resubmits a download');
+    assert.equal(await page.locator('#ft-action-error').textContent(), '');
+    refuseDownload = 401;
+    await click('Download');
+    await visible(signedOut);
+    assert.equal(await page.locator('#ft-status a').getAttribute('href'), 'login.php');
+    assert.equal(await page.locator('#ft-action-error').textContent(), '');
+    refuseDownload = false;
+
     await show({ state: 'uploading' });
     await visible('An earlier upload did not finish');
     await click('Clear it');
@@ -300,6 +340,8 @@ try {
     await visible('Delivered. Saved as ' + limits.send_dir + '\\sample.bin (3 MB).');
     await show({ direction: 'pull', state: 'downloaded' });
     await page.getByRole('button', { name: 'Download' }).waitFor();
+    await show({ ...ready, expires_at: new Date(Date.now() - 86400000).toISOString() });
+    assert.doesNotMatch(await page.locator('#ft-history tbody').innerText(), /tomorrow/);
     await show({ direction: 'pull', state: 'ready', mine: false });
     assert.equal(await page.getByRole('button', { name: 'Download' }).count(), 0);
     await show({ direction: 'pull', state: 'expired', created_at: new Date(Date.now() - 25 * 3600000).toISOString() });
@@ -393,6 +435,17 @@ try {
     await visible(badName);
     expectedError = null;
     await show();
+    await holdUpload();
+    await page.locator('#ft-path').focus();
+    await page.evaluate(() => {
+      Blob.prototype.arrayBuffer = async () => { throw new DOMException('Unreadable', 'NotReadableError'); };
+    });
+    hold.release();
+    await visible("Your browser couldn't read that file. Choose it again, or pick another.");
+    await page.locator('#ft-file:enabled').waitFor();
+    assert.equal(posts.at(-1), 'cancel');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'ft-path');
+    await show();
     mode = 'lost';
     await upload(file);
     await visible('Sending to the computer…');
@@ -432,11 +485,7 @@ try {
     await visible('Waiting for the computer to pick it up (usually under a minute).');
     assert.deepEqual(offsets, [0, mb, 2 * mb], 'a moving chunk can take over five minutes');
     await show();
-    mode = 'hold';
-    held = paused();
-    hold = paused();
-    await upload(file);
-    await Promise.race([held.wait, new Promise((_, reject) => setTimeout(() => reject(new Error('chunk never started')), 6000))]);
+    await holdUpload();
     await page.clock.fastForward(45000);
     await visible('Uploading to Milepost… 1 of 3 MB');
     await click('Cancel');

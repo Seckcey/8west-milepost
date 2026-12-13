@@ -59,7 +59,6 @@ layout_header('Files', $user, sensitiveResponse: true, allowSensitiveLocalPollin
       <tbody role="rowgroup"></tbody>
     </table>
     <div id="ft-action-error" role="alert"></div>
-    <iframe hidden name="ft-download" title="File download"></iframe>
   </section>
 </div>
 <script src="assets/js/sha256_stream.js?v=<?= e(MP_ASSET_VER) ?>"></script>

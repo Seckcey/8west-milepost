@@ -10,7 +10,6 @@
   const badName = "That file name can't be used on Windows. Rename the file and try again.";
   const unreadable = "Your browser couldn't read that file. Choose it again, or pick another.";
   const signedOut = "You've been signed out. Sign in again to continue.";
-  const target = find('iframe[name="ft-download"]');
   const reasons = {
     too_large: 'the file is larger than 100 MB.',
     not_found: 'no file at that path.',
@@ -158,7 +157,10 @@
       case 'ready':
       case 'downloaded': {
         const until = new Date(row.expires_at);
-        const day = until.toDateString() === new Date().toDateString() ? ' today' : ' tomorrow';
+        const now = new Date();
+        const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+        const day = until.toDateString() === now.toDateString() ? ' today'
+          : until.toDateString() === tomorrow.toDateString() ? ' tomorrow' : ' on ' + until.toLocaleDateString('en-US');
         return 'Ready: ' + row.name + ' (' + size(row.bytes) + '). Kept until ' + clock(until) + day + '.';
       }
       case 'expired': return 'Deleted after 24 hours.';
@@ -177,10 +179,16 @@
     return node;
   }
 
-  // Attachments never navigate the frame. Only a refusal loads a document.
+  // Create the target only on submit so Forward cannot restore a refused POST.
+  const target = element('iframe');
+  target.hidden = true;
+  target.name = 'ft-download';
+  target.title = 'File download';
+  window.addEventListener('pagehide', () => { find('#ft-action-error').textContent = ''; });
   target.addEventListener('load', () => {
     if (target.contentDocument?.URL === 'about:blank') return;
     const code = Number(target.contentDocument?.body?.textContent);
+    target.remove();
     if (code === 401) {
       signOut();
       find('#ft-status').scrollIntoView({ block: 'nearest' });
@@ -188,6 +196,7 @@
       const error = find('#ft-action-error');
       error.textContent = "Milepost couldn't download this file.";
       error.scrollIntoView({ block: 'nearest' });
+      refresh();
     }
   });
 
@@ -196,7 +205,10 @@
     form.method = 'post';
     form.action = endpoint;
     form.target = target.name;
-    form.onsubmit = () => { find('#ft-action-error').textContent = ''; };
+    form.onsubmit = () => {
+      find('#ft-action-error').textContent = '';
+      if (!target.isConnected) history.append(target);
+    };
     for (const [name, value] of Object.entries({ action: 'download', csrf, transfer: id, frame: 1 })) {
       const field = element('input');
       field.type = 'hidden';
@@ -227,7 +239,11 @@
       const local = upload?.id === row.id;
       const buttons = element('div', '', 'ft-actions');
       const stop = element('button', row.state === 'uploading' && !local ? 'Clear it' : 'Cancel', 'btn-sm btn-ghost');
-      stop.onclick = event => { if (event.detail < 2) cancel(row.id); };
+      stop.onclick = event => {
+        if (event.detail > 1) return;
+        focusTitle();
+        cancel(row.id);
+      };
       buttons.append(stop);
       if (local) {
         const progress = element('progress');
@@ -237,9 +253,13 @@
         state.append(progress);
         if (upload.paused) {
           const retry = element('button', 'Try again', 'btn-sm btn-primary');
-          retry.onclick = () => {
+          retry.onclick = event => {
             if (!upload?.paused || upload.id !== row.id) return;
             focusTitle();
+            // The second press lands on the cell after the button disappears.
+            if (event.detail === 1) document.addEventListener('mousedown', next => {
+              if (next.detail === 2 && document.activeElement === find('#ft-title')) next.preventDefault();
+            }, { once: true });
             runUpload(upload, true);
           };
           buttons.append(retry);
@@ -342,7 +362,6 @@
 
   async function cancel(id) {
     if (busy) return;
-    focusTitle();
     busy = true;
     const task = upload;
     if (task?.id === id) {

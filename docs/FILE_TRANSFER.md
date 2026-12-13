@@ -12,7 +12,7 @@ No computer is included by default. The `file_transfer.enabled` kill switch defa
 
 Use 1–20 positive integer tenant keys, each with a list of 1–50 distinct positive integer computer IDs. An absent or empty list admits nobody. One malformed entry closes the entire pilot and the minute sweep logs one fixed warning without values. Re-enrollment gives a computer a new ID that must be listed separately. There is no wildcard. Opening access to all computers requires a later release.
 
-For a computer outside the pilot, a transfer request, browser upload or finish, agent byte request and requester download return HTTP 404. The job mint refuses with 409. Switching off `enabled` returns 503 for requests, uploads, finishes and downloads. A queued job refused at pickup closes with reason `disabled`.
+For a computer outside the pilot, a transfer request, browser upload or finish, agent byte request and requester download return HTTP 404. The job mint refuses with 409. With `enabled` switched off, the transfer library returns 503 for requests, uploads, finishes and downloads. A queued job refused at pickup closes with reason `disabled`.
 
 Removing an ID, emptying the list or setting `enabled` to false also blocks access to already fetched files. A response already streaming can finish, so cancel unfinished transfers before changing the list. Changes apply on the next request once the configuration cache refreshes. Cancellation, result settlement and retention continue while access is off.
 
@@ -24,7 +24,7 @@ __GET /file_transfer.php?id=N__ returns an empty 404 unless the session belongs 
 
 __GET /file_transfer_api.php?agent=N__ returns `ok`, `computer` (name, online, agent_version, ready), `limits` (max_bytes, chunk_bytes, send_dir) and `transfers` for that computer. The list contains the newest 20 requests in the last 2 days, newest first. A fetched file is deleted after 24 hours. Its row then says “Deleted after 24 hours.” Each row has id, direction, state, reason, name, bytes (null while unknown), stored_bytes, requester_name, mine, created_at and expires_at. Times are UTC. Only the requester's rows include path. For a cancelled Send the list reports `cancelled_after_pickup` if the computer picked up the job. A copy may have arrived.
 
-__POST /file_transfer_api.php__ takes form fields `csrf` and `action` plus the fields below. The API checks the session (401), administrator role (404), method (405), POST token (403), computer and pilot (404), in order. Transfer IDs resolve only for the requester and the original computer. While the switch is off, the requester can still cancel on a listed computer. An empty or malformed list closes all session routes.
+__POST /file_transfer_api.php__ takes form fields `csrf` and `action` plus the fields below. The API checks the session (401), administrator role (404), method (405), POST token (403), computer and pilot (404), in order. Transfer IDs resolve only for the requester and the original computer. While the switch is off, the page and session routes return 404 before calling the transfer library, except that the requester can still cancel on a listed computer. An empty or malformed list closes all session routes.
 
 | Action | Fields | Success |
 | --- | --- | --- |
@@ -42,20 +42,6 @@ The browser sends chunks in order, hashes incrementally and finishes even a zero
 The Files page submits the download form to a hidden same-origin frame with `frame=1`. A refusal returns only the HTTP status as plain text so the page can show a message without interrupting an upload. Downloads stop at the deadline. Range requests do not resume a partial response. Click **Download** again for a fresh, audited open while the file is available.
 
 Session downloads have no concurrency cap. Each open holds a PHP worker while streaming, and a double-click can record two audited opens.
-
-## Pilot access
-
-No computer is included by default. The `file_transfer.enabled` kill switch defaults to true, but the portal also requires the computer ID under its own tenant in `file_transfer.pilot_computers`. For example, the following entry inside `file_transfer` admits only computer 1234 in tenant 7. Both IDs are synthetic. The computer ID is the number in `agent.php?id=1234`.
-
-```php
-'pilot_computers' => [7 => [1234]],
-```
-
-Use 1–20 positive integer tenant keys, each with a list of 1–50 distinct positive integer computer IDs. An absent or empty list admits nobody. One malformed entry closes the entire pilot and the minute sweep logs one fixed warning without values. Re-enrollment gives a computer a new ID that must be listed separately. There is no wildcard. Opening access to all computers requires a later release.
-
-For a computer outside the pilot, a transfer request, browser upload or finish, agent byte request and requester download return HTTP 404. The job mint refuses with 409. Switching off `enabled` returns 503 for requests, uploads, finishes and downloads. A queued job refused at pickup closes with reason `disabled`.
-
-Removing an ID, emptying the list or setting `enabled` to false also blocks access to already fetched files. A response already streaming can finish, so cancel unfinished transfers before changing the list. Changes apply on the next request once the configuration cache refreshes. Cancellation, result settlement and retention continue while access is off.
 
 ## Polling contract
 
