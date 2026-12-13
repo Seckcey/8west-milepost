@@ -10,6 +10,11 @@ function desktop_http_cleanup_gate(string $operation):void
         throw new DesktopRefused('cleanup_unavailable',503);
     }
 }
+// Stop/read-only receipts must survive a missing or failed volatile mount.
+function desktop_http_service_prune(string $action):void
+{
+    if(!in_array($action,['preview','stop','sign_out','state','result','shell_result','shell_cancel','shell_preferences','terminal_result','terminal_cancel','terminal_preferences','control_result','control_cancel','cua_result'],true))desktop_transient_prune();
+}
 function desktop_http_headers(): void
 {
     header('Cache-Control: no-store, private');header('Pragma: no-cache');
