@@ -6,7 +6,7 @@ An administrator types the computer's displayed name to open a root login shell.
 
 Use the amd64 or arm64 Debian package with systemd 245 or later as PID 1. The supported range is Debian 11 and 12 and Ubuntu 20.04, 22.04 and 24.04. SELinux is unsupported.
 
-Debian 12 and Ubuntu 22.04 were tested on real virtual machines. Ubuntu 24.04 runs the hosted installed-package test. Debian 11 and Ubuntu 20.04 are expected to work and have yet to be run.
+Debian 12 and Ubuntu 22.04 were tested on real virtual machines. Ubuntu 24.04 runs the hosted installed-package test. Debian 11 and Ubuntu 20.04 are expected to work and have yet to be run. Debian 13 has not been tested.
 
 ## Who can start a shell
 
@@ -147,7 +147,7 @@ The helper's replay guard and session record share `/var/lib/milepost-agent-upda
 
 `ref` matches the portal audit reference. It is the first 16 hex characters of SHA-256 of `milepost-term-ref|` followed by the encoded nonce. `nh` is the full lowercase hex SHA-256 of the encoded nonce. The records contain metadata only.
 
-The helper writes and syncs the open row before spawn. Admission requires an expiration above the replay floor and clock estimate, outside recorded clock spans, and a nonce hash and reference absent from the retained rows. At 2,000 lines or 512 KiB, the helper rewrites the newest 1,000 records and any older open records still live. The floor advances to cover the largest dropped expiration. On startup, the helper writes an `error` close for any unmatched open. A missing session or clock record, repair of a torn final line and helper startup apply a 165-second floor margin (`terminalStartMargin`). The grant window remains 150 seconds. Invalid complete rows or unsafe file metadata report `storage`. A virtual machine paused by its host keeps its old time after it resumes, so grant times there follow the paused clock until the time service corrects it. Keep time synchronization on.
+The helper writes and syncs the open row before spawn. Admission requires an expiration above the replay floor and clock estimate, outside recorded clock spans, and a nonce hash and reference absent from the retained rows. At 2,000 lines or 512 KiB, the helper rewrites the newest 1,000 records and any older open records still live. The floor advances to cover the largest dropped expiration. On startup, the helper writes an `error` close for any unmatched open. A missing session or clock record, repair of a torn final line and helper startup apply a 165-second floor margin (`terminalStartMargin`). The grant window remains 150 seconds. Invalid complete rows or unsafe file metadata report `storage`. A virtual machine paused by its host keeps its old time after it resumes, so grant times there follow the paused clock. An unused grant issued before the pause can then stay valid for the rest of its 120-second life, counted on that clock. Time synchronization shortens this only when it steps the clock forward, which may take minutes. To refuse such a grant at once, restart the helper after resuming a paused virtual machine (`systemctl restart milepost-agent-helper.service`). New terminal opens are then refused for a minute or two.
 
 A compromised relay can forward a genuine grant while reporting `accepted:false`. The portal records the failed open. The local record tracks the shell, and the helper enforces its session limits.
 
