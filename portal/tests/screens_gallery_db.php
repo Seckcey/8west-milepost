@@ -396,6 +396,10 @@ function mpg_ddl_statements(string $file): array
                 $body = preg_replace('/^.*?\bBEGIN\b/is', '', $trim);
                 foreach (mpg_split_statements((string)$body, ';') as $inner) {
                     $inner = trim($inner);
+                    // Unwrap guarded tenant settings additions without replaying unrelated conditional branches.
+                    if (preg_match('/^IF\s+NOT\s+EXISTS\s*\(.*?\)\s+THEN\s+(ALTER\s+TABLE\s+`?tenant_settings`?\s+ADD\s+COLUMN\b.*)$/is', $inner, $ddl)) {
+                        $inner = $ddl[1];
+                    }
                     if (preg_match('/^(ALTER\s+TABLE|CREATE\s+TABLE|RENAME\s+TABLE|CREATE\s+(UNIQUE\s+)?INDEX|DROP\s+TABLE)\b/i', $inner)) $out[] = $inner;
                     foreach (mpg_quoted_ddl($inner) as $q) $out[] = $q;
                 }

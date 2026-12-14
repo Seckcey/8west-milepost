@@ -9,10 +9,23 @@ const read = file => fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
 const allWriters = JSON.parse(read('portal/tests/script_run_writers.json'));
 const manifest = allWriters.filter(r => r.handling === 'exclude');
 
-test('reviewed exclusions cover all 35 jobs updates and the joined repair receipt update', () => {
-  assert.equal(manifest.length, 36);
-  assert.equal(new Set(manifest.map(r => r.file)).size, 17);
-  assert.equal(manifest.filter(r => /^update jobs\b/.test(r.sql)).length, 35);
+test('the PHP scanner verifies the combined job writer inventory', t => {
+  const { spawnSync } = require('node:child_process');
+  // Linux can load the tokenizer as a shared extension.
+  const options = process.platform === 'win32' ? ['-n'] : [];
+  const result = spawnSync('php', [...options, 'portal/tests/script_run_writer_scan_test.php'],
+    { cwd: REPO_ROOT, encoding: 'utf8' });
+  if (result.error?.code === 'ENOENT' && !process.env.GITHUB_ACTIONS) return t.skip('PHP CLI is unavailable locally');
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.match(result.stdout, /41 writers in 20 files/);
+});
+
+test('reviewed exclusions cover all 36 jobs updates and the joined repair receipt update', () => {
+  assert.equal(manifest.length, 37);
+  assert.equal(new Set(manifest.map(r => r.file)).size, 18);
+  assert.equal(manifest.filter(r => /^update jobs\b/.test(r.sql)).length, 36);
+  const refusal = manifest.find(r => r.context === 'patch_stop_refuse_realtime_install');
+  assert.match(refusal.sql, /status='running' and j\.delivered_via='realtime' and j\.created_by is null/);
   assert.equal(manifest.filter(r => r.next_slice === 'delegate').length, 6);
   for (const row of manifest) {
     assert.equal(row.handling, 'exclude');

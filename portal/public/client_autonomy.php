@@ -41,8 +41,12 @@ if(($_SERVER['REQUEST_METHOD']??'')==='POST'){
                 client_autonomy_save_levels(db(),$clientId,$revision,$levels,$text('reason'));break;
             case 'stop':client_autonomy_stop(db(),$clientId);break;
             case 'resume':client_autonomy_resume(db(),$clientId,$revision);break;
-            case 'updates_pause':client_updates_pause(db(),$clientId,client_autonomy_date($text('until'),true));break;
-            case 'updates_stop':client_updates_stop(db(),$clientId);break;
+            case 'updates_pause':
+                $saved=client_updates_pause(db(),$clientId,client_autonomy_date($text('until'),true));
+                $message='Updates paused. '.patch_stop_client_message($saved['cancellations']);break;
+            case 'updates_stop':
+                $saved=client_updates_stop(db(),$clientId);
+                $message='Updates stopped. '.patch_stop_client_message($saved['cancellations']);break;
             case 'updates_resume':client_updates_resume(db(),$clientId,$revision);break;
             case 'update_time_zone':
                 if (!isset($_POST['update_time_zone'])) throw new DomainException('Choose an update time zone.');

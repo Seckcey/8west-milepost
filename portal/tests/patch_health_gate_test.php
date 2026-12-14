@@ -95,6 +95,7 @@ $end = strpos($cron, 'function patch_target_step(', $start);
 eval(substr($cron, $start, $end - $start));
 $testTenant = 1; $testConfig = [];
 function tenant_require(): int { return $GLOBALS['testTenant']; }
+function patch_client_block(PDO $pdo, int $clientId, int $now): ?array { return null; }
 function tenant_prepare(PDO $pdo, string $sql): PDOStatement { return $pdo->prepare($sql); }
 function tenant_query(PDO $pdo, string $sql, array $bind): PDOStatement { $st=$pdo->prepare($sql); $st->execute($bind); return $st; }
 function cfg(string $key, mixed $default): mixed { return $GLOBALS['testConfig']; }

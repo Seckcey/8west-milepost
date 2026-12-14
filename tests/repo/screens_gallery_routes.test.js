@@ -16,6 +16,35 @@ async function check(screen, result, options = {}, page = {}) {
 }
 const jsonHeaders = {'content-type':'application/json; charset=utf-8', 'cache-control':'no-store'};
 
+test('gallery builds all three update controls columns from the migrations', t => {
+  const { spawnSync } = require('node:child_process');
+  const options = process.platform === 'win32' ? ['-n'] : [];
+  const result = spawnSync('php', [...options, '-r', `
+    require 'portal/tests/screens_gallery_db.php';
+    $schema = new MpgSchema();
+    foreach (['2026-08-10_phase7_t6_tenant_settings.sql','2026-12-14_tenant_update_stop.sql'] as $file) {
+        foreach (mpg_ddl_statements('portal/db/migrations/'.$file) as $stmt) $schema->apply($stmt);
+    }
+    echo json_encode(array_keys($schema->tables['tenant_settings']['cols']), JSON_THROW_ON_ERROR);
+  `], { cwd: REPO_ROOT, encoding: 'utf8' });
+  if (result.error?.code === 'ENOENT' && !process.env.GITHUB_ACTIONS) return t.skip('PHP CLI unavailable');
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  const columns = JSON.parse(result.stdout);
+  for (const name of ['updates_stopped_at', 'updates_stopped_by', 'patch_blocked_kbs']) assert.ok(columns.includes(name), name);
+});
+
+test('Updates gallery keeps stop, block and open form pictures in separate contexts', () => {
+  const source = fs.readFileSync(path.join(REPO_ROOT, 'portal/tests/screens_gallery.mjs'), 'utf8');
+  const definitions = source.slice(source.indexOf('const blockSummary ='), source.indexOf('/** Extra datasets:'));
+  const updates = require('node:vm').runInNewContext(definitions + "\nSCREEN_STATES['patches.php']");
+  for (const name of ['updates-stopped', 'kb-blocked', 'block-form-open']) {
+    const row = updates.find(s => s.state === name);
+    assert.ok(row?.own, name);
+    assert.deepEqual(Array.from(row.roles || ['admin', 'tech']), name === 'block-form-open' ? ['admin'] : ['admin','tech']);
+    assert.deepEqual(Array.from(row.views || ['desktop-light','desktop-dark','mobile-light']), ['desktop-light','desktop-dark','mobile-light']);
+  }
+});
+
 test('gallery accepts only the exact map-action method refusal', async () => {
   for (const role of ['admin', 'tech']) {
     assert.equal((await check('network_map_edit.php', response(405, 'POST required.', {allow:'POST'}), {role})).status, 405);
@@ -69,6 +98,7 @@ test('gallery keeps affected screenshots and fails unexpected renders after writ
   const skipped = source.slice(source.indexOf('const SKIP ='), source.indexOf('const NEEDS ='));
   for (const route of ['network_map_edit.php','network_topology.php','setup.php','setup_status.php','install_report.php']) assert.ok(!skipped.includes(route), route);
   assert.ok(/'installer_stage\.php':\s*'[^']+'/.test(skipped), 'the POST-only installer stage endpoint needs a gallery skip reason');
+  assert.match(skipped, /'patch_stop_action\.php':\s*'POST-only/);
   assert.match(source, /state: 'add-client-more-options', query: 'add=1&onboarding=1', sso: 'house-admin'/);
   assert.match(source, /'network_topology\.php': \[\{ state: 'default', query: 'id=30' \}\]/);
   assert.match(source, /entry\.expected_refusal = await galleryRouteContracts/);
