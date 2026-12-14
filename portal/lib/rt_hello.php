@@ -26,6 +26,8 @@ declare(strict_types=1);
 const MP_RT_HELLO_CONTEXT = 'milepost-rt-hello-v1|';
 /** Server-only capability marker: written by enroll.php only, never accepted from an agent's claim. */
 const MP_TOKEN_ROTATED_MARKER = 'token_rotated_v2';
+/** Server-only, independent of hello v2. The replacement key has not checked in yet. */
+const MP_KEY_CHANGED_MARKER = 'key_changed';
 /** The first agent version that sends hello v2 and rotates its token on first start. */
 const MP_RT_HELLO_V2_MIN_VERSION = '1.27.0';
 const MP_LINUX_RT_HELLO_V2_MIN_VERSION = '0.3.0';
@@ -60,8 +62,31 @@ function mp_token_rotated(?string $capabilitiesJson): bool
     return is_array($caps) && in_array(MP_TOKEN_ROTATED_MARKER, $caps, true);
 }
 
+/** Add the hold to the fresh enrollment list, never to the previous installation's claims. */
+function mp_key_changed_add(?string $json): string
+{
+    $caps = json_decode($json ?? '[]', false, 512, JSON_THROW_ON_ERROR);
+    if (!in_array(MP_KEY_CHANGED_MARKER, $caps, true)) $caps[] = MP_KEY_CHANGED_MARKER;
+    return json_encode($caps, JSON_THROW_ON_ERROR);
+}
+
+function mp_key_changed_has(?string $json): bool
+{
+    if ($json === null || $json === '') return false;
+    $caps = json_decode($json);
+    return is_array($caps) && in_array(MP_KEY_CHANGED_MARKER, $caps, true);
+}
+
+function mp_key_changed_remove(?string $json): ?string
+{
+    $caps = json_decode((string)$json);
+    if (!is_array($caps) || !in_array(MP_KEY_CHANGED_MARKER, $caps, true)) return $json;
+    $caps = array_filter($caps, static fn($cap) => $cap !== MP_KEY_CHANGED_MARKER);
+    return $caps === [] ? null : json_encode(array_values($caps), JSON_THROW_ON_ERROR);
+}
+
 /**
- * PURE: the capabilities_json enroll.php writes. A (re-)enrollment clears the previous build's
+ * PURE: the base list before adding a reattachment hold. A (re-)enrollment clears the previous build's
  * claims (as before) and, for an agent version that sends hello v2, records the rotation marker:
  * the token just minted was never sent to the RT backend. Older versions get NULL, as before.
  */

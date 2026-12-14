@@ -51,6 +51,26 @@ require_once __DIR__ . '/../lib/rt_hello.php';
 require_once __DIR__ . '/../lib/terminal_grant.php';
 function cfg(string $key, mixed $default = null): mixed { return $default; }
 
+check(!array_key_exists('key_changed', $reg) && mp_capabilities_sanitize(['key_changed', ' KEY_CHANGED ']) === [],
+    'a device cannot advertise a key change');
+$held = mp_key_changed_add(mp_enroll_capabilities_json('1.27.0', 'windows'));
+check($held === '["token_rotated_v2","key_changed"]' && mp_key_changed_add($held) === $held
+    && mp_key_changed_add(null) === '["key_changed"]', 'reattachment adds exactly one server hold');
+check(mp_key_changed_has($held) && mp_key_changed_has(mp_capabilities_revoked($held))
+    && mp_capabilities_from_stored($held) === [], 'raw hello revocation preserves the hold, which grants no capability');
+foreach ([null, '', 'bad', '{}', '{"0":"key_changed"}', '"key_changed"', '[true,1,["key_changed"]]',
+          '["KEY_CHANGED","key_changed_extra","token_rotated_v2"]', '[]'] as $cell) {
+    check(!mp_key_changed_has($cell), 'hold requires an exact string in a JSON list: '.var_export($cell, true));
+}
+check(mp_key_changed_remove($held) === '["token_rotated_v2"]'
+    && mp_key_changed_remove('["key_changed"]') === null && mp_key_changed_remove('[]') === '[]'
+    && mp_key_changed_remove('["powershell_jobs","key_changed","terminal"]') === '["powershell_jobs","terminal"]',
+    'only removing the last entry restores NULL, preserving explicit empty reports');
+// Simulate the old heartbeat writer: a reported list replaces storage without a separate release step.
+$reported = mp_heartbeat_keep_rotation(mp_capabilities_sanitize(['powershell_jobs','key_changed']), true);
+check(mp_heartbeat_caps_under_lock(json_encode($reported), $held, '1.27.0', 'windows') === '["powershell_jobs","token_rotated_v2"]',
+    'even the previous heartbeat list write drops the hold');
+
 $linux = static fn(array $caps, string $version = '0.3.0'): array =>
     ['os_name' => 'Linux', 'agent_version' => $version, 'capabilities_json' => json_encode($caps)];
 $ready = $linux(['linux_terminal', 'linux_realtime_ws', 'token_rotated_v2', 'linux_terminal_off']);

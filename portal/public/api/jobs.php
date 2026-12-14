@@ -13,6 +13,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../../lib/script_runs.php';
+require_once __DIR__ . '/../../lib/rt_hello.php';
 require_once __DIR__ . '/../../lib/auth.php';
 require_once __DIR__ . '/../../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../../lib/tools.php';
@@ -96,6 +97,11 @@ if ($method === 'GET') {
             json_err('Unauthorized', 401);
         }
 
+        // Reattachment cleared the old installation's claims. Wait for the new key's heartbeat.
+        if (mp_key_changed_has($claimAgent['capabilities_json'] ?? null)) {
+            $pdo->rollBack();
+            json_out(['ok' => true, 'job' => null]);
+        }
         $allowedJobTypes = mp_agent_allowed_job_types($claimAgent);
         if ($allowedJobTypes === []) {
             $refusedIds = $pdo->prepare(

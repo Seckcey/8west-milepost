@@ -41,9 +41,15 @@ foreach ([null, $current] as $bearer) {
 }
 
 $resetWindow();
-$p->prepare("UPDATE agents SET site='Lab', tags='test', display_name='Fixture' WHERE tenant_id=1 AND agent_uid=?")->execute([$linuxUid]);
+$p->prepare("UPDATE agents SET site='Lab', tags='test', display_name='Fixture', capabilities_json=JSON_ARRAY('native_jobs_linux')
+    WHERE tenant_id=1 AND agent_uid=?")->execute([$linuxUid]);
 $before = $agent($linuxUid);
 $id = (int)$before['id'];
+copy(__DIR__.'/../public/api/jobs.php', $root.'/public/api/jobs.php');
+$p->exec("CREATE TABLE jobs(id INT PRIMARY KEY AUTO_INCREMENT, agent_id INT, job_type VARCHAR(32), payload TEXT,
+    status VARCHAR(20) DEFAULT 'queued', picked_at DATETIME NULL, finished_at DATETIME NULL, output TEXT) ENGINE=InnoDB");
+$p->prepare("INSERT INTO jobs(agent_id,job_type,payload) VALUES (?, 'linux_operation', '{}'), (?, 'linux_operation', '{}')")
+    ->execute([$id, $id]);
 $success = static fn(string $result, ?int $computer = null): array => [200, json_encode(['ok'=>true, 'token'=>'', 'agent_id'=>$computer ?? $id,
     'rotation'=>$result, 'heartbeat_secs'=>60]), []];
 $oneRow = static fn(): bool => (int)$one('SELECT COUNT(*) AS n FROM agents WHERE agent_uid=?', $linuxUid)['n'] === 1;
@@ -62,8 +68,15 @@ cp_check($post(false, $key, ['agent_uid'=>strtoupper($linuxUid)] + $bind, $curre
 $after = $agent($linuxUid);
 $changed = array_flip(['auth_token_hash', 'agent_version', 'capabilities_json']);
 cp_check(hash_equals($proposal, $after['auth_token_hash']) && $after['agent_version'] === '0.3.0'
-    && json_decode($after['capabilities_json'], true) === ['token_rotated_v2']
+    && json_decode($after['capabilities_json'], true) === ['token_rotated_v2', 'key_changed']
     && array_diff_key($before, $changed) === array_diff_key($after, $changed), 'only token hash, version and capabilities change');
+$pollContext = stream_context_create(['http'=>['header'=>['Authorization: Bearer '.$next], 'follow_location'=>0, 'timeout'=>10]]);
+$pollWire = file_get_contents('http://'.$address.'/api/jobs.php', false, $pollContext);
+[$pollStatus, $pollBody] = $parse($http_response_header, $pollWire);
+cp_check($pollStatus === 200 && json_decode($pollBody, true, 16, JSON_THROW_ON_ERROR) === ['ok'=>true, 'job'=>null]
+    && (int)$one("SELECT COUNT(*) AS n FROM jobs WHERE agent_id=? AND status='queued' AND picked_at IS NULL AND finished_at IS NULL", $id)['n'] === 2
+    && !in_array('job_contract_refuse', array_column($audits(), 'action'), true),
+    'Linux rotate-only poll before check-in preserves both queued operations without refusal');
 $written = $audits();
 cp_check($uses() === 2 && array_column($written, 'action') === ['enroll_reattach', 'enrollment_receipt']
     && str_ends_with($written[0]['detail'], ' rotated=yes') && $written[1]['detail'] === "v1 key=$keyId client=10"
