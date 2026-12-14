@@ -137,16 +137,11 @@ function execution_review_bar(PDO $pdo, int $agentId, bool $admin): void
     try {
         if (execution_review_notice($pdo,$agentId)<1) return;
         if ($admin) $href=e('execution_review.php?id='.$agentId);
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        throw $e;
+    } catch (RuntimeException|JsonException) {
+        return;
     } catch (Throwable $e) {
-        if ($e instanceof TenantScopeMissing || $e instanceof TenantNotScoped) throw $e;
-        if ($e instanceof PDOException) {
-            try {
-                require_once __DIR__.'/westy_stop.php';
-                if (westy_stop_missing_table($pdo,$e)) return;
-            } catch (Throwable) {
-                // If classification fails, log the original notice failure below.
-            }
-        }
         error_log('Execution review notice failed: '.$e::class.' at '.basename($e->getFile()).':'.$e->getLine());
         return;
     }

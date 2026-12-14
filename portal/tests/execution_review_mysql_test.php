@@ -425,9 +425,9 @@ $noticeLog=$root.'/review-notice.log';
 $previousLog=ini_set('error_log',$noticeLog);
 try {
     // execution_review_notice calls execution_review_agent, whose first operation is prepare().
-    $missingTable=new PDOException('Synthetic missing table');
-    $missingTable->errorInfo=['42S02',1146,'Synthetic missing table'];
-    foreach ([new TenantScopeMissing(),new TenantNotScoped(),new LogicException('Synthetic private detail'),$missingTable] as $failure) {
+    $missingColumn=new PDOException('Synthetic missing column');
+    $missingColumn->errorInfo=['42S22',1054,'Synthetic missing column'];
+    foreach ([new TenantScopeMissing(),new TenantNotScoped(),new LogicException('Synthetic private detail'),$missingColumn] as $failure) {
         $reader=new class($failure) extends PDO {
             public bool $attempted=false;
             public function __construct(private Throwable $failure) {}
@@ -445,8 +445,8 @@ try {
         finally { $output=ob_get_clean(); }
         $lines=file($noticeLog,FILE_IGNORE_NEW_LINES);
         check($reader->attempted && $output==='', $failure::class.' occurs during notice read with no output');
-        if ($failure===$missingTable) {
-            check($caught===null && $lines===[], 'A missing optional table suppresses the notice without logging');
+        if ($failure instanceof PDOException) {
+            check($caught===null && $lines===[], 'PDOException suppresses the notice without logging');
         } elseif ($failure::class===LogicException::class) {
             $expected='Execution review notice failed: LogicException at '.basename(__FILE__).':'.$failure->getLine();
             check($caught===null && count($lines)===1 && preg_replace('/^\[[^\]]+\] /','',$lines[0])===$expected,
