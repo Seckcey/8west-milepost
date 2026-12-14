@@ -487,9 +487,11 @@ function tool_invoke(string $actionId, int $agentId, array $rawParams, array $us
     // 4) Audit (who/what/when/device) — NEVER the rendered command body. The carve-out note makes
     // a queued-offline lift unmistakable in the ledger (6.1c spec §2.3).
     audit($uid, $agentId, 'tool_action', "action=$actionId tier=$tier via=$via job=$jobId inv=$invId"
-        . ($offlineNote !== '' ? " note=$offlineNote" : ''));
+        . ($offlineNote !== '' ? " note=$offlineNote" : '')
+        . ($d['path'] === 'queued_behind' ? ' note=queued_behind' : ''));
 
-    return ['ok' => true, 'job_id' => $jobId, 'invocation_id' => $invId, 'via' => $via, 'tier' => $tier];
+    $notice = $via === 'poll' ? mp_isolation_wait_notice($actionId, $d['path']) : '';
+    return ['ok' => true, 'job_id' => $jobId, 'invocation_id' => $invId, 'via' => $via, 'tier' => $tier, 'notice' => $notice];
 }
 
 /**

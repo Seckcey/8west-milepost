@@ -1,4 +1,5 @@
 using System.ServiceProcess;
+using System.Threading;
 
 namespace EightWest.Agent
 {
@@ -6,13 +7,41 @@ namespace EightWest.Agent
     public class AgentService : ServiceBase
     {
         private readonly Worker _worker = new Worker();
+        private readonly TerminalGrantReplayGuard _terminalClock;
+        private int _automaticResume;
 
-        public AgentService()
+        public AgentService() : this(TerminalGrantReplayGuard.ProcessWide) { }
+
+        internal AgentService(TerminalGrantReplayGuard terminalClock)
         {
+            _terminalClock = terminalClock;
             ServiceName = Program.ServiceName;
             CanStop = true;
             CanShutdown = true;
+            CanHandlePowerEvent = true;
             AutoLog = true;
+        }
+
+        protected override bool OnPowerEvent(PowerBroadcastStatus status)
+        {
+            switch (status)
+            {
+                case PowerBroadcastStatus.Suspend:
+                    Interlocked.Exchange(ref _automaticResume, 0);
+                    break;
+                case PowerBroadcastStatus.ResumeAutomatic:
+                    Interlocked.Exchange(ref _automaticResume, 1);
+                    _terminalClock.Resume();
+                    break;
+                case PowerBroadcastStatus.ResumeSuspend:
+                    // User activity can follow an automatic resume for the same wake.
+                    if (Interlocked.Exchange(ref _automaticResume, 0) == 0) _terminalClock.Resume();
+                    break;
+                case PowerBroadcastStatus.ResumeCritical:
+                    _terminalClock.Resume();
+                    break;
+            }
+            return true;
         }
 
         protected override void OnStart(string[] args)
