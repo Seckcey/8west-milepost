@@ -1278,6 +1278,8 @@ function self_healing_v2_claim_refusal_apply(
         throw new RuntimeException('self-healing claim refusal job expiry failed');
     }
     if ($job->rowCount() !== 1) return ['applied' => false, 'job_expired' => false, 'outcome_terminalized' => false];
+    require_once __DIR__ . '/repair_execution.php';
+    repair_execution_refuse_unsent($pdo, $agentId, $jobId);
 
     $createdAt = self_healing_v2_utc_parse($context['outcome_created_at'] ?? null);
     $terminalize = ($decision['terminalize_outcome'] ?? null) === true
@@ -1334,6 +1336,10 @@ function self_healing_v2_apply_abandoned_job_row(PDO $pdo, array $row, int $nowT
         [$runId, $at, $jobId, $agentId, $tid, $status]
     );
     if ($job->rowCount() !== 1) return ['updated' => false, 'state' => 'dispatched', 'reason_code' => 'waiting_job'];
+    if ($status === 'queued') {
+        require_once __DIR__ . '/repair_execution.php';
+        repair_execution_refuse_unsent($pdo, $agentId, $jobId);
+    }
     $updated = self_healing_v2_outcome_update($pdo, $runId, 'dispatched', [
         'state' => 'failed',
         'reason_code' => 'job_expired',

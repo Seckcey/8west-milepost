@@ -126,6 +126,11 @@ final class SelfHealingV2FakePdo extends PDO
     }
     public function selfHealingQuery(string $sql, array $params): PDOStatement
     {
+        if ($sql === 'SELECT generation FROM repair_executions WHERE tenant_id=? LIMIT 0' && $params === [tenant_require()]) {
+            $e = new PDOException('Legacy fixture has no execution receipts');
+            $e->errorInfo = ['42S02', 1146, 'table absent'];
+            throw $e;
+        }
         $this->queries[] = ['sql' => $sql, 'params' => $params];
         $this->events[] = 'tenant_query';
         $response = array_shift($this->responses) ?? [];

@@ -1,15 +1,19 @@
 # milepost-rt — Deployment Record (evidence-based)
 
+> **Production RT moved to AWS.** Use the authorized SSH alias `app-relay` for
+> `milepost-rt`. The old Linode address no longer belongs to us. Do not connect to it.
+> Use §0.7 and its linked AWS procedure for current operations. All other sections are historical.
+
 **Produced:** 2026-07-12, Phase 1A documentation-and-test-only sprint. Baseline commit `5a468f5`.
 
 **Current runtime evidence (October 23, 2026):** the later
 [Node security release record](MILEPOST_RT_NODE_SECURITY_20261023.md) supersedes
-the historical host, source and runtime assumptions below. Read it before an
-RT rebuild: the AWS host's copied source differs from its running image.
+the historical host, source and runtime assumptions below. The AWS host's copied
+source differs from its running image. Use the image-only procedure in §0.7.
 Node 24.22.1 is now published and technically verified; §0.7 records the actual
 cutover. Frankie customer acceptance remains **Not tested**.
 
-> ## How to read this record
+> ## Historical Phase 1A preamble — 2026-07-12
 >
 > **No server was entered. No service was probed. No DNS was resolved. No container was inspected.**
 > Every field below is sourced **only** from version-controlled Milepost files in this repository.
@@ -24,7 +28,7 @@ cutover. Frankie customer acceptance remains **Not tested**.
 
 ---
 
-## 0. MEASURED EVIDENCE — added 2026-07-17 (§1 below is still repository-claims-only)
+## 0. HISTORICAL MEASURED EVIDENCE — 2026-07-17 (§1 is repository-claims-only)
 
 **The 2026-07-12 preamble above no longer describes every field.** On 2026-07-17 a bounded, passive,
 **external** measurement was taken (DNS, TLS metadata, one HTTPS HEAD, and the Milepost portal's own live
@@ -49,7 +53,7 @@ the proxy: the banner could belong to a CDN or a front edge ahead of the contain
 **still UNKNOWN**, now with evidence that both existing claims are doubtful. The `/health` 404 likewise does
 **not** prove the backend is unhealthy — the health route may simply not sit at that path on the public edge.
 
-### What is STILL NOT verified (and why it blocks secret rotation)
+### What was unverified on 2026-07-17 and why it blocked secret rotation
 
 Rows **3 (IP)**, **6 (checkout path — `/opt/milepost` vs `/opt/milepost-rt`)**, **7 (compose file)**,
 **9 (systemd unit)**, **13/14 (reverse proxy)**, and the container/runtime rows remain **UNKNOWN** or
@@ -73,7 +77,9 @@ founder-supplied host identity plus an authorization that is demonstrably **not*
 
 ---
 
-## 0.5. HOST-ENTERED EVIDENCE — added 2026-07-20 (founder-authorized; takes precedence over §0 and §1)
+## 0.5. HISTORICAL HOST-ENTERED EVIDENCE — 2026-07-20 (founder-authorized Linode visit)
+
+These findings describe the former Linode at the time of the July 2026 rotation.
 
 **The blocker above cleared on 2026-07-20.** The founder identified and authorized the RT host from hosting
 records, and — for the first time — the host was entered (founder-driven, during the `service_secret`
@@ -86,7 +92,7 @@ same fields. Mission Control was confirmed to be a **different** box and was not
 | M9 | **Distinct from Mission Control** | MC is a **separate** Linode, `45.33.125.99` / `mc.8westit.com` — a different IP entirely; nothing MC runs on the RT box |
 | M10 | **Compose project dir** (was row 6, CONFLICTING) | **`/opt/milepost/realtime`** — the parent is `/opt/milepost`, resolving the `/opt/milepost` vs `/opt/milepost-rt` conflict in favor of the former |
 | M11 | **Compose file** (was row 7) | `docker-compose.app-relay.yml` — `build:` from `./backend`, `container_name: milepost-rt`, `restart: unless-stopped`, published `127.0.0.1:8090:8090` (loopback-only, as designed) |
-| M12 | **Secret mechanism** | `MILEPOST_SERVICE_SECRET` is supplied via **`env_file: ./backend/.env`** (not inline, not baked into the image, not a shell var) — this is where a future rotation edits the RT side |
+| M12 | **Secret mechanism** | On the former Linode, `MILEPOST_SERVICE_SECRET` was supplied via **`env_file: ./backend/.env`** |
 | M13 | **Reverse proxy** (was rows 13/14, UNKNOWN; §0 M5 saw `openresty`) | **`jc21/nginx-proxy-manager`** container on the same box (publishes `:80/:81/:443`). The `openresty` banner M5 measured is NPM's frontend — reconciles M5 with a concrete identity. **Neither** Caddy nor the plain `nginx-proxy` compose the repo claimed |
 | M14 | **Other tenants on the box** (was row 18, SHARED/CONFLICTING) | RustDesk `hbbs`+`hbbr`, and an unrelated **NocoDB + Postgres** stack (founder's own, not Milepost). All are the founder's; none is Mission Control |
 
@@ -96,7 +102,7 @@ value), no `401`s post-cutover, live telemetry resumed.
 No secret value or live fingerprint is committed. §0 and §1 are left intact as the historical
 repository-claims record; where they disagree with the rows above, **these host-verified values win.**
 
-### ⚠️ M15 — The proxy network MUST be declared in the compose file, or a recreate breaks telemetry
+### M15 — July 2026 proxy network incident and fix on Linode
 
 **Incident (2026-07-20):** during the `service_secret` rotation, `milepost-rt` was recreated with
 `docker compose … up -d --force-recreate`. Telemetry and service alerts then **stopped** until the
@@ -112,7 +118,7 @@ container's network attachment was restored by hand. Root cause:
   the container, the agent WSS path died, and live metrics/alerts stopped (polling still carried the fleet;
   nothing was lost, per the additive-RT design).
 
-**Fix / standing rule:** the proxy network is now declared `external: true` in
+**Fix at the time:** the proxy network was declared `external: true` in
 `docker-compose.app-relay.yml` and listed on the `milepost-rt` service, so every `up`/recreate reattaches
 it. **Never rely on a manual `docker network connect` for `milepost-rt`'s proxy path** — if it isn't in the
 compose file, the next recreate will break telemetry again.
@@ -120,14 +126,15 @@ compose file, the next recreate will break telemetry again.
 - **Fragility to clean up later (not urgent):** `milepost-rt` rides on a network named for an *unrelated*
   project (`8westbio-lots_default`); if that stack is torn down the network vanishes and this breaks. The
   durable end-state is a **dedicated proxy network** shared only by nginx-proxy-manager and `milepost-rt`.
-- **Operator note for any future `--force-recreate`** (e.g. a `service_secret` rotation): after recreating,
-  verify BOTH networks are attached —
+- **July 2026 verification procedure:** after recreating, operators checked both network attachments —
   `docker inspect milepost-rt --format '{{range $k,$v := .NetworkSettings.Networks}}{{println $k}}{{end}}'`
-  — and confirm live telemetry on a device page before walking away.
+  — and checked live telemetry on a device page.
 
 ---
 
-## 0.6. T-5 CONTAINER REDEPLOY + HOST CORRECTIONS — added 2026-08-09 (founder-driven; host-verified)
+## 0.6. HISTORICAL T-5 CONTAINER REDEPLOY + HOST CORRECTIONS — 2026-08-09
+
+The copy and build procedures in this section describe work on the former Linode.
 
 **The T-5 backend (tenant-aware routing) went live on this host on 2026-08-09 (~22:07Z),** rebuilt by
 the founder following the copy-update procedure below, portal-first order satisfied (the portal had
@@ -143,9 +150,9 @@ lines after the cutover, so the echoed tenant claims are flowing and validating.
 
 | # | Field | Host-verified value |
 |---|---|---|
-| M16 | **There is NO git checkout on this box.** `/opt/milepost` is a **plain copied tree** (no `.git` anywhere under `/opt` belongs to Milepost). §2's documented `git fetch / git checkout origin/main -- …` procedure is therefore **invalid on the current host** — it was inherited from pre-Phase-1A claims and had never been executed. **The working update procedure (executed today):** from a current `main` checkout on the operator's machine, `scp` the changed `realtime/backend/src/*.js` files into `/opt/milepost/realtime/backend/src/` (never touching `backend/.env` or `backend/data/`), take a `cp -a` backup of `src/` first, then `cd /opt/milepost/realtime && docker compose -f docker-compose.app-relay.yml up -d --build milepost-rt`, then the M15 network check + logs + `/healthz` + a portal device page. |
+| M16 | **There was no Milepost git checkout on the Linode.** `/opt/milepost` was a **plain copied tree** (no `.git` anywhere under `/opt` belongs to Milepost). §2's documented `git fetch / git checkout origin/main -- …` procedure was therefore **invalid on that host** — it was inherited from pre-Phase-1A claims and had never been executed. **Procedure used on 2026-08-09:** from a current `main` checkout on the operator's machine, `scp` the changed `realtime/backend/src/*.js` files into `/opt/milepost/realtime/backend/src/` (never touching `backend/.env` or `backend/data/`), take a `cp -a` backup of `src/` first, then `cd /opt/milepost/realtime && docker compose -f docker-compose.app-relay.yml up -d --build milepost-rt`, then the M15 network check + logs + `/healthz` + a portal device page. |
 | M17 | **A `/opt/mission-control/app/.git` checkout EXISTS on this box**, observed (not inspected) during the M16 discovery. This qualifies M9's "nothing MC runs on the RT box": no MC *service* was observed running, but a checkout is present. Recorded as an observation for the founder; the MC boundary rules mean it was not opened from the Milepost side. |
-| M18 | **Correction to M16 (measured 2026-08-09, later the same evening, from the portal side): "scp the changed files" left the container on a MIXED source baseline.** The five-file T-5 copy (connection/dispatch/liveStore/server/wsAuth) omitted `serviceSign.js` and `portalClient.js`, whose query-aware signing landed in `4bb1579` — a commit never shipped to this box. Measured proof: a signed probe against the running container 401s the query-aware base and accepts the path-only base (the old verifier ignores `rawQuery`), while `/healthz` (query-less, bases identical) passes. Consequence while it stands: the portal (at `9ad2561`, which signs query-aware) gets signature failures on query-carrying presence GETs and degrades to the MySQL-snapshot fallback; dispatch POSTs are unaffected. **Standing rule replacing M16's file list: always `scp` the ENTIRE `realtime/backend/src/*.js` set** (never "the changed files" — the box has no git, so nobody can compute "changed" against its true baseline), still never touching `backend/.env` or `backend/data/`, then rebuild + M15 checks. **RESOLVED 2026-08-09 ~23:51Z — full-`src/` rebuild executed (founder-authorized, assistant-run over the founder's key) and VERIFIED.** Procedure followed as corrected: `cp -a` backup (`src.bak-20260809T235010`; the stray `liveStore.js.bak` moved out of `src/`), all 11 `src/*.js` copied and **SHA-256-verified byte-identical to `main` (`b8914c0`, whose backend source equals release `9ad2561`)**, `docker compose … up -d --build`, M15 check passed (both `8westbio-lots_default` + `realtime_default` re-attached), all 4 agents reconnected within 3 s. Execution proof from the EC2 portal host: (A) a correctly query-aware-signed `/internal/presence` GET → **200** with agent data; (B) the retired path-only signature over the same query-carrying request → **401** (the fallback is really gone in production — the inversion of the pre-rebuild measurement); (C) a signature over a tampered query → **401**; the production helpers show `rt_presence([2],1)` online / `rt_presence([2],2)` offline (tenant filter intact); `/healthz` `{ok, connections:4, portal_reachable}`; zero errors in the container log and zero tenancy refusals/fatals in the portal's Apache log. `agent_ids` and `tenant_id` are now HMAC-protected end-to-end on the portal→backend leg. |
+| M18 | **Correction to M16 (measured 2026-08-09, later the same evening, from the portal side): "scp the changed files" left the container on a MIXED source baseline.** The five-file T-5 copy (connection/dispatch/liveStore/server/wsAuth) omitted `serviceSign.js` and `portalClient.js`, whose query-aware signing landed in `4bb1579` — a commit never shipped to this box. Measured proof: a signed probe against the running container 401s the query-aware base and accepts the path-only base (the old verifier ignores `rawQuery`), while `/healthz` (query-less, bases identical) passes. Before the fix, the portal (at `9ad2561`, which signs query-aware) got signature failures on query-carrying presence GETs and used the MySQL-snapshot fallback. Dispatch POSTs were unaffected. The corrected Linode procedure copied the entire `realtime/backend/src/*.js` set and rebuilt without touching `backend/.env` or `backend/data/`. **RESOLVED 2026-08-09 ~23:51Z — full-`src/` rebuild executed (founder-authorized, assistant-run over the founder's key) and VERIFIED.** Procedure followed as corrected: `cp -a` backup (`src.bak-20260809T235010`; the stray `liveStore.js.bak` moved out of `src/`), all 11 `src/*.js` copied and **SHA-256-verified byte-identical to `main` (`b8914c0`, whose backend source equals release `9ad2561`)**, `docker compose … up -d --build`, M15 check passed (both `8westbio-lots_default` + `realtime_default` re-attached), all 4 agents reconnected within 3 s. Execution proof from the EC2 portal host: (A) a correctly query-aware-signed `/internal/presence` GET → **200** with agent data; (B) the retired path-only signature over the same query-carrying request → **401** (the fallback is really gone in production — the inversion of the pre-rebuild measurement); (C) a signature over a tampered query → **401**; the production helpers show `rt_presence([2],1)` online / `rt_presence([2],2)` offline (tenant filter intact); `/healthz` `{ok, connections:4, portal_reachable}`; zero errors in the container log and zero tenancy refusals/fatals in the portal's Apache log. `agent_ids` and `tenant_id` are now HMAC-protected end-to-end on the portal→backend leg. |
 
 ---
 
@@ -171,11 +178,15 @@ qualified Git-bound image and replaces only the existing RT service; it does not
 rotate settings, overwrite data or restart NPM/RustDesk. Follow the
 [current backend runbook](../../realtime/backend/README.md#current-production-release-aws-image-only)
 and [complete security release record](MILEPOST_RT_NODE_SECURITY_20261023.md) for
-artifact identities, normal publication/rollback commands and private capture
-evidence. No endpoint command or customer acceptance campaign was performed.
+artifact identities, publication/rollback commands and private capture evidence.
+For a settings change, verify the active settings source on the applicable server.
+The AWS references do not establish the production secret file paths. Use the same
+service-only Compose recreation to apply RT settings and verify both network
+attachments and local/public `/healthz`. No endpoint command or customer
+acceptance campaign was performed for the October release.
 **Frankie acceptance: Not tested.**
 
-## 1. Field record
+## 1. Historical field record — July 2026 repository claims
 
 | # | Field | Value | Evidence (file:line) | Status |
 |---|---|---|---|---|
@@ -206,9 +217,9 @@ evidence. No endpoint command or customer acceptance campaign was performed.
 
 ---
 
-## 2. Deployment procedure (as documented — NOT executed, NOT verified)
+## 2. Historical deployment procedure (as documented — NOT executed, NOT verified)
 
-From `CLAUDE.md` (pre-sprint):78-81. **Reproduced as documentation. Phase 1A did not run any of it.**
+Archived from `CLAUDE.md` (pre-sprint):78-81. **Do not run these commands. Use §0.7 for AWS.**
 
 ```
 # On the VPS:
@@ -229,9 +240,9 @@ silent.
 
 ---
 
-## 3. Rollback procedure (as documented — NOT executed, NOT verified)
+## 3. Historical rollback procedure (as documented — NOT executed, NOT verified)
 
-Two independent mechanisms, both documented:
+The July 2026 record listed two mechanisms. **Use the image rollback linked in §0.7 for AWS.**
 
 1. **Config-flag rollback — no server access required.** Set `realtime.enabled = false` in the portal's
    `config.php`. Agents drop the WebSocket within one heartbeat and revert to pure polling.
@@ -247,7 +258,7 @@ health-check-and-verify step after deploy, or any restore procedure. **UNKNOWN.*
 
 ---
 
-## 4. Resource ownership
+## 4. Historical resource ownership claims
 
 | Resource | Ownership |
 |---|---|
@@ -261,10 +272,10 @@ health-check-and-verify step after deploy, or any restore procedure. **UNKNOWN.*
 
 ---
 
-## 5. What must be supplied to complete this record
+## 5. Historical Phase 1A evidence gaps
 
-Phase 1A cannot close these fields without violating its scope. Each needs **read-only output explicitly
-supplied by Frankie** (sanitized — no secrets, no `.env` values):
+Phase 1A left these fields open and listed the evidence it would have needed.
+The table is archived. **Use §0.7 for the AWS deployment.**
 
 | Field | Exact read-only command whose output would resolve it |
 |---|---|
@@ -274,5 +285,4 @@ supplied by Frankie** (sanitized — no secrets, no `.env` values):
 | #18 host role | Frankie simply stating what else the box runs |
 | #24 monitoring | Whether anything polls `/healthz` |
 
-Until then these stay **UNKNOWN** or **CONFLICTING DOCUMENTATION**. They are deliberately **not** filled with
-inferences.
+Phase 1A recorded these fields as **UNKNOWN** or **CONFLICTING DOCUMENTATION**.
