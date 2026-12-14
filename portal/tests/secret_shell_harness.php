@@ -127,6 +127,7 @@ function draw(string $script, string $headerArgs, string $footerArgs): string
         'suite_avatar' => 'https://id.8westit.com/avatars/maya.png'];
     $user = $GLOBALS['test_user'] = ['id' => 8, 'tenant_id' => 2, 'role' => 'admin', 'username' => 'maya', 'full_name' => 'Maya Reyes'];
     ob_start();
+    $title = 'Old commands on Sample computer';
     eval('layout_header(' . $headerArgs . ');');
     echo '<section class="card">one-time token</section>';
     eval('layout_footer(' . $footerArgs . ');');

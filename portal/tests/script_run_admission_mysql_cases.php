@@ -146,6 +146,10 @@ foreach (script_run_busy_types() as $type) foreach (['queued','running'] as $sta
     $q->execute([$type,$status,$status]);$busy=(int)$p->lastInsertId();$prior=srm_row('jobs',$busy);
     srm_check(sra_claim()===null && srm_targets($run)[0]['reason_code']==='computer_busy'
         && srm_row('jobs',$busy)===$prior && script_run_heartbeat_hint($p,srm_row('agents',1))===0,'busy '.$type.'/'.$status);
+    if ($status==='queued') {
+        $waiting=script_runs_waiting_on_execution($p,1,false);
+        srm_check(count($waiting)===1 && (int)$waiting[0]['id']===$run,'review includes run held by queued '.$type);
+    }
     sra_empty($run,'busy leaves no linked job or reservation '.$type.'/'.$status);
 }
 sra_reset();sra_approve();$run=sra_seed();
@@ -209,6 +213,37 @@ foreach ([7,8] as $denier) {
     srm_check($job!==null && $detail['creator_id']===7 && $detail['actor_id']===8 && $detail['admission_revision']===4
         && (int)json_decode($target['admission_actor_json'],true)['id']===8,'Allow preserves creator and acting-person attribution');
 }
+
+// The review screen only links to Cancel remaining work. The ordinary
+// reconciler owns recovery, including a target parked by a native command.
+require_once $root.'/lib/execution_review.php';
+$p->exec('CREATE TEMPORARY TABLE agent_metrics_latest(agent_id INT PRIMARY KEY,uptime_secs BIGINT,sampled_at DATETIME)');
+foreach ([true,false] as $cancelBeforeClose) {
+    sra_reset();sra_approve();$run=sra_seed(1);
+    $p->exec("INSERT INTO endpoint_shell_preferences VALUES(1,10,'synthetic-subject-7','{\"execution_guard\":\"deny\"}')");
+    $aid=sra_native_action('companion','unknown');
+    $p->exec('UPDATE endpoint_shell_actions SET created_at=UTC_TIMESTAMP()-INTERVAL 3 HOUR,
+        started_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR,expires_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR');
+    $p->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP() WHERE id=1');
+    $p->exec('REPLACE INTO agent_metrics_latest VALUES(1,30,UTC_TIMESTAMP())');
+    srm_check(sra_claim()===null && srm_targets($run)[0]['reason_code']==='execution_guard_deny','unknown native command parks run');
+    $view=execution_review_snapshot($p,1);
+    srm_check(array_keys($view['waiting'])===[$run],'waiting target listed for this computer');
+    $selection=execution_review_selection($view,[$view['items'][0]['token']]);
+    if ($cancelBeforeClose) script_run_cancel($p,$run,7);
+    srm_check(array_values(execution_review_apply($p,1,7,$selection))===['closed']
+        && srm_targets($run)[0]['job_id']===null,'close never sends or re-arms a run');
+    $p->exec('UPDATE endpoint_shell_actions SET expires_at=expires_at+INTERVAL 1 SECOND');
+    $shells=$p->query('SELECT * FROM endpoint_shell_actions')->fetchAll();
+    srm_check(script_run_guard_waiting($p,1,false,$shells,[],false),'changed native delivery still blocks');
+    $p->exec('UPDATE endpoint_shell_actions SET expires_at=expires_at-INTERVAL 1 SECOND');
+    srm_check(!script_run_guard_waiting($p,1,false,$shells,[],false),'exact native record clears the wait');
+    script_run_reconcile($p,$run);
+    $next=sra_claim();
+    srm_check($cancelBeforeClose ? ($next===null && srm_targets($run)[0]['job_id']===null)
+        : ($next!==null && srm_targets($run)[0]['state']==='sent'),'only an uncancelled run resumes at reconciliation and poll');
+}
+$p->exec('DROP TEMPORARY TABLE agent_metrics_latest');
 
 // Saved runs consider expired jobs only if picked. Check that distinction with a single gap.
 $seedGap=static function()use($p):int{

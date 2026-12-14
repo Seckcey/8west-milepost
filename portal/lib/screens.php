@@ -106,6 +106,7 @@ function mp_screens(): array
         ['file_transfer.php', '', 'agent.php'],
         ['hardware_outcome.php', '', 'agent.php'],
         ['repair_reconciliation.php', '', 'agent.php'],
+        ['execution_review.php', '', 'agent.php'],
         // A new MSP's first run.
         ['onboarding.php', '', 'index.php'],
         // Phones and tablets, and the two Android results under api/admin/.
