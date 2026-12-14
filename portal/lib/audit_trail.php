@@ -289,6 +289,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'repair_reconcile_refused' => 'Refused a historical task closeout',
     'repair_refused'        => 'Refused a repair because its approval expired or changed',
     'schedule_jobs_expired' => 'Scheduled runs expired (computer did not pick them up)',
+    'queue_jobs_expired' => 'Commands that waited 7 days without being picked up were expired',
     'execution_unsent_refused' => 'Expired commands that never reached this computer were marked as not run',
     'repair_reconciled'     => 'Closed out a historical task whose result was never reported',
     'repair_auto_settled'   => 'Confirmed a task ended with its result still unknown',

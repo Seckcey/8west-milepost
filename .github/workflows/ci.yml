@@ -139,6 +139,8 @@ jobs:
           php portal/tests/sql_file_test.php
           php portal/tests/westy_autonomy_requires_test.php
           php portal/tests/cron_heartbeat_test.php
+          php portal/tests/queue_expiry_cron_test.php
+          php portal/tests/queue_expiry_wording_test.php
           php portal/tests/automation_alert_age_test.php
           php portal/tests/bitdefender_deploy_test.php
           php portal/tests/bitdefender_deploy_store_seam_test.php
@@ -460,6 +462,7 @@ jobs:
           php portal/tests/file_transfer_session_mysql_test.php
           php portal/tests/lan_install_page_mysql_test.php
           php portal/tests/script_dispatch_mysql_test.php
+          php portal/tests/queue_expiry_mysql_test.php
           php portal/tests/script_runs_mysql_test.php
           php portal/tests/script_run_lifecycle_mysql_test.php
           php portal/tests/android_management_mysql_test.php

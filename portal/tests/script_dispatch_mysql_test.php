@@ -432,6 +432,7 @@ $readJob = static fn(int $id, int $tenant = 1): array => $sql('SELECT j.*,r.expi
     WHERE j.id=? AND a.tenant_id=?', [$id, $tenant])->fetch();
 $expiredOutput = 'Expired: this computer did not pick up the scheduled run in time. Nothing was run.';
 
+$pdo->exec('ALTER TABLE jobs ADD created_at DATETIME DEFAULT CURRENT_TIMESTAMP');
 $retry = $schedule('cmd', 'cmd', 'echo retry', 'device', 21);
 $dispatch('fired=1');
 [$stale] = $waitingIds($retry);
@@ -441,6 +442,10 @@ $live = $readJob($stale);
 $dispatch('skipped=1');
 $check($state($retry) === $before && $readJob($stale) === $live, 'A live reservation stays queued without a second claim');
 $sql('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND WHERE tenant_id=1 AND job_id=?', [$stale]);
+$beforeQueueTick = $readJob($stale);
+$queueTick = tenant_scope(1, static fn(): array => repair_execution_expire_stale_queue_tick($pdo));
+$check($queueTick['expired'] === 0 && $queueTick['errors'] === 0 && $readJob($stale) === $beforeQueueTick,
+    'The seven-day pass leaves a recent scheduled reservation to the schedule sweep');
 $dispatch('fired=1, expired_unpicked=1');
 $expired = $readJob($stale);
 $fresh = $waitingIds($retry);
