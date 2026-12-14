@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Web.Script.Serialization;
@@ -10,6 +11,7 @@ namespace EightWest.Agent
     internal sealed class TerminalClockState
     {
         internal const int MaxSpans = 4;
+        private const int MaxGaps = 128; // Two timestamps per gap fit in the 4 KiB checkpoint.
         internal const int SaveSeconds = 30;
         private const int Tolerance = 5, AgreementSeconds = 600;
         private const int Window = TerminalManager.MaxGrantFutureSecs;
@@ -18,11 +20,24 @@ namespace EightWest.Agent
         internal sealed class Span
         {
             public long from, to;
+            public List<long> gaps;
+
+            internal IEnumerable<(long from, long to)> Intervals()
+            {
+                var start = from;
+                for (var i = 0; gaps != null && i < gaps.Count; i += 2)
+                {
+                    yield return (start, gaps[i]);
+                    start = gaps[i + 1];
+                }
+                yield return (start, to);
+            }
         }
 
         public long est, tick;
         public string boot;
         public bool adopted;
+        public long hold;
         public Span open;
         public List<Span> closed = new List<Span>();
         private long _lastWall, _agreementWall, _agreementMono, _floor;
@@ -44,25 +59,51 @@ namespace EightWest.Agent
                 est = Seconds(data, "est"), tick = Seconds(data, "tick"), boot = (string)id,
                 adopted = adopted is bool ahead && ahead, open = active == null ? null : ReadSpan(active)
             };
-            foreach (var span in history) state.closed.Add(ReadSpan(span));
+            if (data.TryGetValue("hold", out var hold))
+            {
+                if (!(hold is int seconds) || seconds < 0 || seconds > Window) throw new InvalidDataException();
+                state.hold = seconds;
+            }
+            foreach (var span in history) state.closed.Add(ReadSpan(span, closedSpan: true));
+            if (state.closed.Sum(s => s.gaps?.Count ?? 0) > 2 * MaxGaps) throw new InvalidDataException();
             return state;
         }
 
         private static long Seconds(Dictionary<string, object> data, string name)
         {
-            if (!data.TryGetValue(name, out var value) || (!(value is int) && !(value is long)))
-                throw new InvalidDataException();
+            if (!data.TryGetValue(name, out var value)) throw new InvalidDataException();
+            return Seconds(value, name == "tick");
+        }
+
+        private static long Seconds(object value, bool tick = false)
+        {
+            if (!(value is int) && !(value is long)) throw new InvalidDataException();
             var seconds = Convert.ToInt64(value);
-            if (name == "tick" ? seconds < 0 || seconds > (long)(ulong.MaxValue / 1000)
+            if (tick ? seconds < 0 || seconds > (long)(ulong.MaxValue / 1000)
                 : seconds <= 0 || seconds > MaxUnixTime) throw new InvalidDataException();
             return seconds;
         }
 
-        private static Span ReadSpan(object value)
+        private static Span ReadSpan(object value, bool closedSpan = false)
         {
             if (!(value is Dictionary<string, object> fields)) throw new InvalidDataException();
             var span = new Span { from = Seconds(fields, "from"), to = Seconds(fields, "to") };
             if (span.from > span.to) throw new InvalidDataException();
+            if (fields.TryGetValue("gaps", out var gaps) && gaps != null)
+            {
+                if (!closedSpan || !(gaps is object[] ends) || ends.Length % 2 != 0) throw new InvalidDataException();
+                span.gaps = new List<long>();
+                var start = span.from;
+                for (var i = 0; i < ends.Length; i += 2)
+                {
+                    var left = Seconds(ends[i]);
+                    var right = Seconds(ends[i + 1]);
+                    if (left < start || left + Window >= right || right > span.to) throw new InvalidDataException();
+                    span.gaps.Add(left);
+                    span.gaps.Add(right);
+                    start = right;
+                }
+            }
             return span;
         }
 
@@ -70,6 +111,7 @@ namespace EightWest.Agent
         {
             var elapsed = identity != null && boot == identity && mono >= tick ? mono - tick : 0;
             est += elapsed;
+            hold = Math.Max(0, hold - elapsed);
             boot = identity;
             _lastWall = _agreementWall = wall;
             tick = _agreementMono = mono;
@@ -85,11 +127,12 @@ namespace EightWest.Agent
             var now = wall ?? projected;
             var gap = now - projected;
             est += elapsed;
+            hold = Math.Max(0, hold - elapsed);
             if (open != null)
             {
                 // Carry the highest reading forward between samples, including small adjustments.
                 var high = open.to + elapsed;
-                if (now < high - Tolerance) Close(high);
+                if (now < high - Tolerance || now > high + Window) Close(high);
                 else open.to = Math.Max(high, now);
             }
             if (gap > Tolerance) _floor = Math.Max(_floor, est + Window);
@@ -121,21 +164,62 @@ namespace EightWest.Agent
             open.to = Math.Max(open.to, projected);
             closed.Add(open);
             open = null;
-            if (closed.Count <= MaxSpans) return;
-            closed.Sort((a, b) => a.from.CompareTo(b.from));
-            int nearest = 0;
-            for (int i = 1; i < closed.Count - 1; i++)
-                if (closed[i + 1].from - closed[i].to < closed[nearest + 1].from - closed[nearest].to)
-                    nearest = i;
-            closed[nearest].to = Math.Max(closed[nearest].to, closed[nearest + 1].to);
-            closed.RemoveAt(nearest + 1);
+            if (closed.Count > MaxSpans) Compact();
+        }
+
+        private void Compact()
+        {
+            var intervals = new List<Span>();
+            foreach (var span in closed.SelectMany(s => s.Intervals()).OrderBy(s => s.from))
+            {
+                if (span.to + Window <= est) continue;
+                var previous = intervals.LastOrDefault();
+                if (previous != null && span.from <= previous.to + Window)
+                    previous.to = Math.Max(previous.to, span.to);
+                else intervals.Add(new Span { from = span.from, to = span.to });
+            }
+            if (intervals.Count <= MaxSpans)
+            {
+                closed = intervals;
+                return;
+            }
+            if (intervals.Count > MaxSpans + MaxGaps)
+            {
+                // Keep the nearest intervals and wait out all current grants.
+                intervals.RemoveAt(intervals.Count - 1);
+                hold = Window;
+            }
+
+            // Keep the four groups separated by the widest gaps. Retain exact edges inside each group.
+            var splits = Enumerable.Range(1, intervals.Count - 1)
+                .OrderByDescending(i => intervals[i].from - intervals[i - 1].to).ThenByDescending(i => i)
+                .Take(MaxSpans - 1).ToArray();
+            closed.Clear();
+            for (var i = 0; i < intervals.Count; i++)
+            {
+                var next = intervals[i];
+                if (i == 0 || splits.Contains(i)) closed.Add(next);
+                else
+                {
+                    var group = closed.Last();
+                    if (group.gaps == null) group.gaps = new List<long>();
+                    group.gaps.Add(group.to);
+                    group.gaps.Add(next.from);
+                    group.to = next.to;
+                }
+            }
         }
 
         internal bool Refuses(long expiry)
         {
+            if (hold > 0) return true;
             if (expiry <= Math.Max(_floor, est)) return true;
-            foreach (var span in closed)
-                if (expiry >= span.from && expiry <= span.to + Window) return true;
+            foreach (var group in closed)
+            {
+                if (expiry < group.from || expiry > group.to + Window) continue;
+                foreach (var span in group.Intervals())
+                    if (expiry >= span.from && expiry <= span.to + Window) return true;
+            }
             return false;
         }
     }
@@ -156,6 +240,7 @@ namespace EightWest.Agent
         private readonly Action<string> _warn;
         private readonly int _capacity;
         private long _lastMono;
+        private bool _elapsedFailed, _resumePending;
         private TerminalClockState _clock;
         private ITerminalClockFile _file;
         private Func<long> _wallSeconds;
@@ -229,7 +314,9 @@ namespace EightWest.Agent
         {
             lock (_gate)
             {
-                if (_file != null && _clock != null) AdvanceLocked(flush: true, resume: true);
+                if (_file == null || _clock == null) return;
+                _resumePending = true;
+                AdvanceLocked();
             }
         }
 
@@ -273,22 +360,33 @@ namespace EightWest.Agent
             }
         }
 
-        private long MonoLocked()
-        {
-            long mono;
-            try { mono = _monotonicSeconds(); }
-            catch { mono = _lastMono; }
-            if (mono > _lastMono) _lastMono = mono;   // a timer that steps back is held at its highest value
-            return _lastMono;
-        }
-
-        private void AdvanceLocked(long? wall = null, bool flush = false, bool resume = false)
+        private bool TryReadElapsedLocked()
         {
             try
             {
+                var mono = _monotonicSeconds();
+                if (mono > _lastMono) _lastMono = mono;
+                _elapsedFailed = false;
+                return true;
+            }
+            catch
+            {
+                if (!_elapsedFailed)
+                    try { _warn("Terminal: the elapsed clock is unavailable. Terminal grants are refused."); } catch { }
+                _elapsedFailed = true;
+                return false;
+            }
+        }
+
+        private void AdvanceLocked(long? wall = null, bool flush = false)
+        {
+            try
+            {
+                if (_elapsedFailed && _clock == null) return;
                 if (_invalidStart && !_file.IsMissing()) return;
                 var stored = _clock == null ? _file?.Read() : null;
-                var mono = MonoLocked();
+                if (!TryReadElapsedLocked()) return;
+                var mono = _lastMono;
                 if (_file != null) wall = _wallSeconds();
                 if (_clock == null)
                 {
@@ -308,7 +406,12 @@ namespace EightWest.Agent
                 else
                 {
                     var previous = _clock.open;
-                    if (resume) _clock.Start(wall.Value, mono, true, _boot);
+                    if (_resumePending)
+                    {
+                        _clock.Start(wall.Value, mono, true, _boot);
+                        _resumePending = false;
+                        flush = true;
+                    }
                     else _clock.Advance(mono, wall);
                     flush |= previous != _clock.open || mono - _savedTick >= SaveSeconds;
                 }
@@ -373,6 +476,7 @@ namespace EightWest.Agent
 
         private bool RefusedLocked(string snonce, long expiryUnix, long mono)
         {
+            if (_elapsedFailed) return true;
             if (_storageFailed || string.IsNullOrEmpty(snonce)) return true;
             if (_clock != null && _clock.Refuses(expiryUnix))
             {

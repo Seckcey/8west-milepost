@@ -69,14 +69,18 @@ namespace EightWest.Agent.Tests
         {
             Console.WriteLine("== Terminal clock ==");
             StartupTests(check);
+            ClockSourceTests(check);
             FileTests(check);
             SaveRetryTests(check);
             EstimateWarningTests(check);
             StepTests(check);
+            ForwardJumpTests(check);
+            HistoryLimitTests(check);
             RecoveryTests(check);
             TimeServiceStepTests(check);
             RebootWithEarlierHardwareClock(check);
             ServiceResumeTests(check);
+            ForwardJumpSequences(check);
             SequenceTests(check, countSleep: true);
             SequenceTests(check, countSleep: false);
             if (TerminalManager.IsSupported) ManagerTests(check);
@@ -192,6 +196,116 @@ namespace EightWest.Agent.Tests
             drift.Wait(300);
             drift.Guard.Tick();
             check(drift.Snapshot.est == drift.Wall, "the full stable interval permits adoption");
+        }
+
+        private static void ForwardJumpTests(Action<bool, string> check)
+        {
+            foreach (var during in new[] { "tick", "stop", "resume" })
+            {
+                var m = Running();
+                m.Wall += 20;
+                m.Guard.Tick();
+                m.Wait(10);
+                var projected = m.Wall;
+                var held = m.True + 120;
+                m.Wall = m.True + Year;
+                if (during == "stop") m.Restart();
+                else if (during == "resume") m.Guard.Resume();
+                else m.Guard.Tick();
+                m.Wait(20);
+                m.Wall = m.True;
+                m.Guard.Prune();
+                check(m.Snapshot.closed.Any(s => s.to == projected)
+                    && m.Snapshot.closed.Any(s => s.from == projected - 20 + Year && s.to == m.True + Year),
+                    "a year step records two projected intervals across " + during);
+                m.Wait(during == "tick" ? 30 : 41);
+                check(!m.Spend("boundary", m.True + 120), "the last covered expiry is inclusive across " + during);
+                m.Wait(1);
+                check(!m.Spend("held", held) && m.Spend("fresh", m.True + 120),
+                    "a fresh grant opens after the local window across " + during);
+            }
+
+            foreach (var jump in new[] { 150, 151 })
+            {
+                var m = Running();
+                m.Wall += 20;
+                m.Guard.Tick();
+                m.Wait(30);
+                m.Wall += jump;
+                m.Guard.Tick();
+                check(m.Snapshot.closed.Count == (jump == 150 ? 0 : 1) && m.Snapshot.open.to == m.Wall,
+                    "the projected window includes exactly 150 seconds, jump=" + jump);
+            }
+
+            var chain = Running();
+            var first = chain.True + 20;
+            foreach (var days in new[] { 0, 1, 10, 50, 365 })
+            {
+                chain.Wall = first + days * 86400;
+                chain.Guard.Tick();
+                chain.Wall = chain.True;
+                chain.Guard.Tick();
+            }
+            check(chain.Guard.WouldRefuse("earlier", first + 150)
+                && !chain.Guard.WouldRefuse("between", first + 151),
+                "the local interval ends at the projected reading plus one grant window");
+            chain.Restart();
+            chain.Wait(62);
+            check(chain.Spend("between", chain.True + 120)
+                && !chain.Guard.WouldRefuse("before", first + 86400 - 1)
+                && chain.Guard.WouldRefuse("later", first + 86400),
+                "separate days retain both windows and the time between them after restart");
+
+            var stale = AfterOfflineBoot(3600);
+            var expiry = stale.True + 120;
+            stale.Wait(30);
+            stale.Wall += Year;
+            stale.Guard.Tick();
+            stale.Wait(110);
+            stale.Wall = expiry - 20;
+            check(!stale.Spend("held", expiry), "the first interval covers a withheld grant with a stale estimate");
+            stale.Wall = stale.True;
+            stale.Wait(31);
+            check(stale.Spend("fresh", stale.True + 120), "a corrected clock accepts the next local window");
+        }
+
+        private static void HistoryLimitTests(Action<bool, string> check)
+        {
+            var m = Running();
+            const long first = 200000000000L;
+            var local = m.True + 20;
+            for (int i = 0; i < 132; i++)
+            {
+                m.Wall = i == 0 ? local : first + i * 86400;
+                m.Guard.Tick();
+            }
+            m.Wall = m.True;
+            m.Guard.Tick();
+            m.Restart();
+            m.Wait(62);
+            check(m.Warnings.Count == 0 && m.Saved.Length <= 4096 && m.Snapshot.closed.Count == 4
+                && m.Spend("local", m.True + 120) && Enumerable.Range(1, 131).All(i =>
+                    m.Guard.WouldRefuse("covered", first + i * 86400 + 150)
+                    && !m.Guard.WouldRefuse("between", first + i * 86400 + 151)),
+                "a full clock checkpoint preserves disjoint grant windows after restart");
+            m.Wait(110);
+            m.Wall = first;
+            m.Guard.Tick();
+            m.Wall = m.True;
+            m.Guard.Tick();
+            m.Wait(31);
+            check(m.Spend("reused", m.True + 120), "an interval covered by the estimate releases its checkpoint space");
+            m.Wall = first + 132 * 86400;
+            m.Guard.Tick();
+            m.Wall = m.True;
+            m.Guard.Tick();
+            m.Wait(80);
+            m.Restart();
+            m.Wait(69);
+            check(!m.Spend("wait", m.True + 120), "the history limit covers the current grant window across restart");
+            m.Wait(1);
+            check(m.Spend("fresh", m.True + 120) && m.Guard.WouldRefuse("covered", first),
+                "the history limit adds at most one grant window");
         }
 
         private static void RecoveryTests(Action<bool, string> check)
@@ -433,6 +547,56 @@ namespace EightWest.Agent.Tests
             check(resumed == 0, "24 seeds of resume with earlier hardware time, accepted=" + resumed);
         }
 
+        private static void ForwardJumpSequences(Action<bool, string> check)
+        {
+            int corrections = 0, heldAccepted = 0, freshRefused = 0, uncovered = 0;
+            for (var seed = 731; seed < 755; seed++)
+            {
+                var random = new Random(seed);
+                var m = Running();
+                for (var trial = 0; trial < 3; trial++)
+                {
+                    var held = m.True + 120;
+                    var near = random.Next(6, 31);
+                    m.Wall += near;
+                    m.Guard.Prune();
+                    m.Wait(random.Next(1, 15));
+                    var through = m.Wall + 150;
+                    var days = random.Next(1, 4);
+                    var count = random.Next(5, 10);
+                    var intervals = new List<(long First, long Last)>();
+                    for (var jump = 0; jump < count; jump++)
+                    {
+                        m.Wall = m.True + (jump == count - 1 ? Year : days * 86400L);
+                        days += random.Next(4, 32);
+                        var start = m.Wall;
+                        var restart = jump == count - 1 && trial != 0;
+                        if (restart && trial == 1) m.Restart();
+                        else if (restart) m.Guard.Resume();
+                        else if (jump % 2 == 0) m.Guard.Tick();
+                        else m.Guard.Prune();
+                        through = Math.Max(through, m.True + (restart ? 181 : 150));
+                        m.Wait(random.Next(1, 6));
+                        intervals.Add((start, m.Wall + 150));
+                    }
+                    m.Wall = m.True;
+                    m.Guard.Prune();
+                    corrections++;
+                    if (m.Spend("held" + trial, held)) heldAccepted++;
+                    var lifetime = seed % 2 == 0 ? 105 : 120;
+                    m.Wait((int)(through + 1 - lifetime - m.True));
+                    if (!m.Spend("fresh" + trial, m.True + lifetime)) freshRefused++;
+                    if (intervals.Any(i => !m.Guard.WouldRefuse("first", i.First)
+                        || !m.Guard.WouldRefuse("last", i.Last))) uncovered++;
+                    m.Wait(180);
+                    m.Guard.Tick();
+                }
+            }
+            check(corrections == 72 && heldAccepted == 0 && uncovered == 0,
+                "24 seeds of consecutive day and year jumps, accepted=" + heldAccepted + ", uncovered=" + uncovered);
+            check(freshRefused == 0, "fresh grants after " + corrections + " corrections, refused=" + freshRefused);
+        }
+
         // Model wall offsets against simulated true time, independent of the saved clock.
         private sealed class ExpectedWindows
         {
@@ -445,18 +609,10 @@ namespace EightWest.Agent.Tests
             {
                 var reference = m.True - Paused;
                 var offset = m.Wall - reference;
-                if (_start.HasValue && (restart || offset < _peakOffset - 5))
+                if (_start.HasValue && (restart || offset < _peakOffset - 5 || offset > _peakOffset + 150))
                 {
                     _closed.Add((_start.Value, reference + _peakOffset + 150));
                     _start = null;
-                    if (_closed.Count > 4)
-                    {
-                        _closed.Sort((left, right) => left.Start.CompareTo(right.Start));
-                        var pair = Enumerable.Range(0, _closed.Count - 1)
-                            .OrderBy(i => _closed[i + 1].Start - _closed[i].End).First();
-                        _closed[pair] = (_closed[pair].Start, Math.Max(_closed[pair].End, _closed[pair + 1].End));
-                        _closed.RemoveAt(pair + 1);
-                    }
                 }
                 if (_start.HasValue) _peakOffset = Math.Max(_peakOffset, offset);
                 else if (offset > 5) { _start = m.Wall; _peakOffset = offset; }
@@ -623,6 +779,61 @@ namespace EightWest.Agent.Tests
             }
         }
 
+        private static void ClockSourceTests(Action<bool, string> check)
+        {
+            var m = new Machine();
+            var samples = "";
+            object gate = null;
+            long Sample(string source, long value)
+            {
+                samples += System.Threading.Monitor.IsEntered(gate) ? source : "?";
+                return value;
+            }
+            var guard = new TerminalGrantReplayGuard(() => Sample("T", m.Tick), warn: m.Warnings.Add);
+            gate = typeof(TerminalGrantReplayGuard).GetField("_gate", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(guard);
+            guard.Start(m, () => Sample("W", m.Wall), () => Boot);
+            guard.Tick();
+            guard.Resume();
+            m.Wait(180);
+            guard.Prune();
+            guard.WouldRefuse("sample", m.True + 120);
+            check(guard.TryUse("sample", m.True + 120, m.Wall + Year) && m.Snapshot.open == null
+                && samples == "TWTWTWTWTWTW", "all six clock samples pair tick and wall under the guard lock");
+
+            var unavailable = new Machine();
+            var failed = new TerminalGrantReplayGuard(() => throw new EntryPointNotFoundException(), warn: unavailable.Warnings.Add);
+            failed.Start(unavailable, () => unavailable.Wall, () => Boot);
+            unavailable.Wait(300);
+            failed.Tick();
+            check(unavailable.Writes == 0 && unavailable.Warnings.Count == 1
+                && failed.WouldRefuse("sample", unavailable.True + 120)
+                && !failed.TryUse("sample", unavailable.True + 120, unavailable.Wall),
+                "an unavailable elapsed source at startup refuses grants without writing a clock");
+
+            var active = new Machine();
+            var online = true;
+            var elapsed = new TerminalGrantReplayGuard(() => online ? active.Tick : throw new IOException(),
+                warn: active.Warnings.Add);
+            elapsed.Start(active, () => active.Wall, () => Boot);
+            active.Wait(180);
+            elapsed.Tick();
+            online = false;
+            check(!elapsed.TryUse("pending", active.True + 120, active.Wall) && active.Warnings.Count == 1,
+                "a failed elapsed reading refuses the current request");
+            online = true;
+            active.Wait(1);
+            check(elapsed.TryUse("pending", active.True + 120, active.Wall) && active.Snapshot.tick == active.Tick,
+                "the next reading uses the same elapsed source");
+            var held = active.Wall + 120;
+            active.Wait(300, counts: false);
+            active.Wall -= 300;
+            online = false;
+            elapsed.Resume();
+            online = true;
+            check(!elapsed.TryUse("resume", held, active.Wall), "the first paired reading after resume applies the start window");
+        }
+
         private static void EstimateWarningTests(Action<bool, string> check)
         {
             var m = Running();
@@ -710,6 +921,10 @@ namespace EightWest.Agent.Tests
                 valid.Replace("1800000000", "\"1800000000\""), valid.Replace("\"tick\"", "\"other\""),
                 valid.Replace("\"boot\"", "\"unknown\""), valid.Replace("\"open\"", "\"other\""),
                 valid.Replace("[]", "[null]"), valid.Replace("[]", "[{\"from\":2,\"to\":1}]"),
+                valid.Replace("[]", "[{\"from\":1,\"to\":500,\"gaps\":[1]}]"),
+                valid.Replace("[]", "[{\"from\":1,\"to\":500,\"gaps\":[1,501]}]"),
+                valid.Replace("[]", "[{\"from\":1,\"to\":500,\"gaps\":[1,100]}]"),
+                valid.Replace("\"hold\":0", "\"hold\":151"),
                 valid.Replace("[]", "[" + string.Join(",", Enumerable.Repeat("{\"from\":1,\"to\":2}", 5)) + "]") })
             {
                 m = new Machine { Saved = text };

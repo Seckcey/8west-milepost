@@ -69,17 +69,22 @@ test('the elapsed estimate retires nonces and refuses grants through their expir
   const code = stripCs(GUARD);
   assert.match(code, /_monotonicSeconds = monotonicSeconds \?\? \(\(\) => \(long\)\(GetTickCount64\(\) \/ 1000\)\);/,
     'elapsed seconds come from the boot tick counter');
-  assert.match(code, /if \(mono > _lastMono\) _lastMono = mono;/, 'a timer that steps back is held at its highest value');
+  assert.match(code, /var mono = _monotonicSeconds\(\);\s*if \(mono > _lastMono\) _lastMono = mono;/,
+    'a timer that steps back is held at its highest value');
+  assert.match(code, /if \(!TryReadElapsedLocked\(\)\) return;\s*var mono = _lastMono;\s*if \(_file != null\) wall = _wallSeconds\(\);/,
+    'the running guard pairs each elapsed reading with its own wall reading');
+  assert.match(code, /if \(_elapsedFailed\) return true;/, 'grants require an elapsed reading');
   assert.match(code, /if \(_expiryByNonce\[nonce\] \+ TerminalManager\.GrantReplayClockSkewSecs <= _clock\.est\)\s*_expiryByNonce\.Remove\(nonce\);/,
     'only the estimate can retire an entry after the retention margin');
   assert.equal((code.match(/_expiryByNonce\.(Remove|Clear)\(/g) || []).length, 1, 'one retirement path');
   assert.match(code, /if \(_clock != null && _clock\.Refuses\(expiryUnix\)\)\s*\{[^{}]*return true;\s*\}/);
   assert.match(code, /if \(expiry <= Math\.Max\(_floor, est\)\) return true;/);
-  assert.match(code, /if \(expiry >= span\.from && expiry <= span\.to \+ Window\) return true;/);
+  assert.match(code, /foreach \(var span in group\.Intervals\(\)\)\s*if \(expiry >= span\.from && expiry <= span\.to \+ Window\) return true;/,
+    'each closed interval in a group covers both endpoints and one grant window');
   assert.match(code, /var elapsed = mono - tick;[\s\S]*?est \+= elapsed;/);
   assert.match(code, /Tolerance = 5, AgreementSeconds = 600;/);
-  assert.match(code, /var high = open\.to \+ elapsed;\s*if \(now < high - Tolerance\) Close\(high\);\s*else open\.to = Math\.Max\(high, now\);/,
-    'the projected high reading covers adjustments across samples');
+  assert.match(code, /var high = open\.to \+ elapsed;\s*if \(now < high - Tolerance \|\| now > high \+ Window\) Close\(high\);\s*else open\.to = Math\.Max\(high, now\);/,
+    'the projected high reading covers small adjustments and separates jumps beyond a grant window');
   assert.match(code, /else if \(duration >= AgreementSeconds\)\s*\{\s*if \(now > est \+ Tolerance\) adopted = true;\s*est = Math\.Max\(est, now\);/,
     'wall agreement can only raise the estimate');
   assert.match(code, /if \(gap > Tolerance\) _floor = Math\.Max\(_floor, est \+ Window\);/);
