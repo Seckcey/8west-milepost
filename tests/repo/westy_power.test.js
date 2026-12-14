@@ -18,6 +18,8 @@ test('automatic review requests a description and power answer before the verdic
   assert.doesNotMatch(review, /'(?:minLength|maxLength)'/);
   assert.match(review, /'what_it_does'[\s\S]*?'can_restart_or_sign_out'[\s\S]*?'power_reason'/);
   assert.match(review, /'script_sha256'=>hash\('sha256',\$proposal\['command'\]\)/);
+  assert.match(review, /'earlier_commands_omitted'=>/);
+  assert.match(review, /'earlier_commands_cut_short'=>/);
   assert.doesNotMatch(source('westy_probe_policy'), /westy_probe_power_risk/);
 });
 

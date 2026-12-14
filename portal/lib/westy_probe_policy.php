@@ -215,7 +215,7 @@ function westy_probe_power_backstop(string $script): array
         $patterns = [
             'encoded' => westy_probe_mutating_patterns()['encoded-command'],
             'power' => [
-                '~\bshutdown(?:\.exe)?\s++[/-](?:[rslhgpoaftmcdie]|sg|soft|fw|hybrid)(?=\s|:|\z)~i',
+                '~\bshutdown(?:\.exe)?\s++[/-](?:[rslhgpoaftmcdie]|sg|soft|fw|hybrid)(?=\s|[:;|&)}]|\z)~i',
                 '~\b(?:restart|stop)-computer\b~i',
                 '~(?:\A|[;\r\n|&({])\h*+(?:logoff|psshutdown|tsdiscon|rwinsta)(?:\.exe)?\b~iu',
                 '~\b(?:SetSuspendState|ExitWindowsEx|InitiateSystemShutdown(?:Ex)?[AW]?|InitiateShutdown[AW]?|NtShutdownSystem|Win32Shutdown|powrprof)\b~i',

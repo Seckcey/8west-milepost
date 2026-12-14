@@ -115,7 +115,7 @@ test('S4 G7 the owner approval binds both pinned unattended reviewer texts', () 
   const scope = /^const ENDPOINT_TERMINAL_AUTO_SCOPE=<<<'SCOPE'\n([^\n]+)\nSCOPE;$/m.exec(policy);
   assert.ok(prompt && scope, 'both complete literal values exist');
   const sha = value => crypto.createHash('sha256').update(value, 'utf8').digest('hex');
-  assert.equal(sha(prompt[1]), 'dad7ef69ae3a8b96c14a1dcff6fb22789a13dc89d44415afdeabea632a1be46b');
+  assert.equal(sha(prompt[1]), '6208729e799139680e657e555c96db9558ca4c889d10b34443fc126ca2ab1f79');
   assert.equal(sha(scope[1]), 'eaccfc07da9dddd5d289ec586cf002fc73c0b7fdee388108ecfdbe34ab0e0cfe');
 });
 

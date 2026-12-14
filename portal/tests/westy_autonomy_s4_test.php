@@ -316,6 +316,13 @@ $d1=static function()use($pdo,$session,$unknown,$autoReview):void{
     s4_check($effective['limits']['base']==='auto'&&$effective['level']==='auto'
         &&westy_autonomy_gate($pdo,$session,$unknown,['review'=>$autoReview('ordinary')],true)==='run','D1 sponsor in an automatic queue runs the same reviewed C4');
 };
+$accented="Write-Output '\u{00e9}'";
+foreach(['ordinary','approval','hold'] as $verdict){
+    $answer=['power'=>$clearPower($accented)]+$autoReview($verdict);
+    $gate=westy_autonomy_gate($pdo,$session,$accented,['review'=>$answer],true,$refusal,$cardLevel,$cardReason);
+    s4_check($gate==='prompt'&&$cardReason===($verdict==='hold'?null:'This command contains characters that a person must check.'),
+        'Only the character rule supplies the character message '.$verdict);
+}
 $ready=endpoint_shell_compile([['command'=>'Get-Service','parameters'=>[['name'=>'Name','values'=>['Sample']]]]]);
 $nonPlain=str_replace('Sample','Sample'.mb_chr(0x100),$ready);
 foreach(['ordinary','approval'] as $verdict){

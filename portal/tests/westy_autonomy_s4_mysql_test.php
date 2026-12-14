@@ -316,6 +316,17 @@ foreach([
         &&$card['reason']===$message&&$card['job_id']===null,'Exact card reason '.$value);
 }
 
+$resetS4();$q=$startS1();[$s,,$item]=$prepare($q,'Get-Disk');
+$accented="Write-Output '\u{00e9}'";
+$propose($accented,'ordinary',null,'no');
+check(diag_advance($p,1,(int)$s['user_id'],$s,diag_load_agent($p,1,3),null)===null,'Character check completes the proposal');
+$pending=westy_diag_probe_pending($p,(int)$s['id']);
+check($pending!==null&&$pending['script']===$accented&&$pending['job_id']===null,'Character check preserves the pending text');
+$card=tenant_query($p,"SELECT * FROM westy_queue_approvals WHERE tenant_id=? AND session_id=? AND item_id=? AND kind='probe' AND subject_id=?",
+    [1,$s['id'],$item['id'],$pending['id']])->fetch(PDO::FETCH_ASSOC);
+check($card&&$card['status']==='pending'&&$card['reason']==='This command contains characters that a person must check.',
+    'Character check explains the pending card');
+
 $resetS4();$q=$startS1();$item=queue_item($q);
 $s=westy_diag_session_get($p,1,(int)$item['session_id']);
 $p->exec("UPDATE agents SET agent_version='1.26.5' WHERE tenant_id=1 AND id=3");

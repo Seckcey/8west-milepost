@@ -99,6 +99,25 @@ terminal_check($sent['proposal']['command']===$read['command']&&$sent['untrusted
     &&array_keys($fields)===['effect','staff_task','earlier_command_0','earlier_command_1','earlier_command_2','earlier_command_3',
         'earlier_command_4','earlier_command_5','observation_0']&&$fields['earlier_command_0']==='Get-Date'
     &&$fields['earlier_command_1']===str_repeat('x',1499)&&$fields['earlier_command_5']==='Get-Process','Bounded history precedes observations');
+terminal_check($sent['earlier_commands_omitted']===1&&$sent['earlier_commands_cut_short']===['earlier_command_1'],
+    'Only included short fields are named separately from omissions');
+$shortened='Get-Date'.str_repeat(' ',1500);
+foreach([
+    [[],0,[]],
+    [['Get-Date'],0,[]],
+    [array_fill(0,7,'Get-Date'),1,[]],
+    [array_fill(0,9,'Get-Date'),3,[]],
+    [[$shortened],0,['earlier_command_0']],
+] as [$commands,$omitted,$cut]){
+    $result=endpoint_terminal_review(ENDPOINT_TERMINAL_AUTO_SCOPE,$read,['earlier_commands'=>$commands],
+        static function($prompt,$wire)use(&$request,$answer){
+            $request=json_decode($wire,true,16,JSON_THROW_ON_ERROR);
+            return ['ok'=>true,'data'=>$answer];
+        },true,false,true);
+    terminal_check($request['earlier_commands_omitted']===$omitted&&$request['earlier_commands_cut_short']===$cut
+        &&$request['untrusted_data']['truncated']===($omitted>0||$cut!==[])&&$result['decision']==='ordinary',
+        'Server history facts match the included fields');
+}
 foreach([array_diff_key($answer,['power_reason'=>1]),$answer+['other'=>1],['can_restart_or_sign_out'=>'NO']+$answer,
     ['power_reason'=>str_repeat('x',301)]+$answer,['what_it_does'=>str_repeat("\u{00e9}",301)]+$answer,
     ['power_reason'=>[]]+$answer,['what_it_does'=>' ']+$answer] as $invalid){
@@ -137,6 +156,24 @@ foreach([null,$identity] as $server){
         &&$request['server_identity']===$server&&$context['truncated']===true
         &&$context['fields']['earlier_command_0']===$history[0]&&!isset($context['fields']['earlier_command_1'])
         &&str_contains($context['fields']['observation_0'],'retained'),'Drop oldest history before losing the current command or observations');
+    terminal_check($fit['decision']===($server===null?'hold':'ordinary'),'Size loss holds only free-form proposals');
+}
+terminal_check($request['earlier_commands_omitted']===3&&$request['earlier_commands_cut_short']===[],
+    'Size omissions are counted in the final request');
+$sizeHistory=array_fill(0,6,"Write-Output '".str_repeat("\u{00e9}",740)."'");
+$sizeHistory[5].=str_repeat(' ',20);
+$extra=['staff_task'=>str_repeat("\u{00e9}",1900),'observations'=>[str_repeat("\u{00e9}",1900)]];
+foreach(['ordinary','approval','hold','refuse'] as $decision){
+    $result=endpoint_terminal_review(ENDPOINT_TERMINAL_AUTO_SCOPE,$read,$extra+['earlier_commands'=>$sizeHistory],
+        static function($prompt,$wire)use(&$request,$answer,$decision){
+            $request=json_decode($wire,true,16,JSON_THROW_ON_ERROR);
+            return ['ok'=>true,'data'=>['decision'=>$decision]+$answer];
+        },true,false,true);
+    terminal_check($request['earlier_commands_omitted']===1&&$request['earlier_commands_cut_short']===[]
+        &&$request['untrusted_data']['truncated']===true&&isset($request['untrusted_data']['fields']['earlier_command_4'])
+        &&!isset($request['untrusted_data']['fields']['earlier_command_5']),'One omission replaces the cut marker for the dropped field');
+    terminal_check($result['decision']===($decision==='refuse'?'refuse':'hold')&&$result['review_available']===true
+        &&$result['power']['answer']==='no'&&endpoint_terminal_review_shape($result,true),'Size loss cannot authorize a read '.$decision);
 }
 foreach([true,false] as $isStaff){
     $result=$runReview(static function($prompt,$wire,$schema)use(&$original){

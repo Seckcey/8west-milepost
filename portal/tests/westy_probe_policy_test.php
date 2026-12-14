@@ -245,6 +245,9 @@ t('F: read_only carries no hits', $r === ['class' => 'read_only', 'hits' => []])
 foreach (['Restart-Computer', 'Stop-Computer -Force', 'shutdown /r /t 0', 'logoff'] as $script) {
     t("direct power command $script", westy_probe_power_backstop($script) === ['power']);
 }
+foreach ([';', '|', '&', ')', '}'] as $end) {
+    t("shutdown switch boundary $end", westy_probe_power_backstop('shutdown /r'.$end) === ['power']);
+}
 foreach ([...range(0x2018, 0x201f), 0x85, 0x2028, 0x2029, 0, 1, 11, 127,
           0xa0, 0x1680, ...range(0x2000, 0x200a), 0x202f, 0x205f, 0x3000] as $code) {
     t("unreadable character $code", westy_probe_power_backstop("Write-Output '".mb_chr($code, 'UTF-8')."'") === ['unreadable']);

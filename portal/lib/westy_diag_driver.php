@@ -542,7 +542,6 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             foreach(array_reverse($history) as $prior){
                 if(!isset($prior['script'])||!in_array($prior['decision']??null,['auto','approved'],true))continue;
                 $earlier[]=$prior['script'];
-                if(count($earlier)>6)break; // The extra row signals truncated history.
             }
             $stage=$adaptive['stage']??null;
             if($check===null&&$retry===null&&$adaptive!==null&&$stage===null)$stage=westy_adaptive_stage($class==='read_only'?'diagnose':'repair',60,
@@ -571,7 +570,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
                 return 'The proposed command was refused by the independent review. A technician must review the task.';
             }
         }
-        $gate=westy_autonomy_gate($pdo,$session,(string)$t['probe_script'],$terminalReview,$terminal,$refusal,$effectiveLevel);
+        $gate=westy_autonomy_gate($pdo,$session,(string)$t['probe_script'],$terminalReview,$terminal,$refusal,$effectiveLevel,$cardReason);
         if($gate==='refuse'){
             mp_audit_write($pdo,$tid,$uid,$agentId,'westy_gate_refused','session='.$sid.' class='.$refusal['class']
                 .' level='.$refusal['level'].' reason='.$refusal['reason'],null,true);
@@ -579,7 +578,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             return 'The proposed command was refused. A technician must review the task.';
         }
         if($retry!==null&&($retry['decision']==='approved'||westy_autonomy_identity($retry['script'],$terminalReview['stage']??null)===null))$gate='prompt';
-        $save=static function()use($pdo,$tid,$uid,$agentId,$sid,$retry,$gate,$seq,$t,$class,$level,$effectiveLevel,$terminalReview,$check):?string{
+        $save=static function()use($pdo,$tid,$uid,$agentId,$sid,$retry,$gate,$seq,$t,$class,$level,$effectiveLevel,$cardReason,$terminalReview,$check):?string{
             if ($check!==null) {
                 $current=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE tenant_id=? AND agent_id=? AND id=? FOR UPDATE',[$tid,$agentId,$sid])->fetch(PDO::FETCH_ASSOC);
                 if (!$current || $current['status']!=='active' || (int)$current['user_id']!==$uid || westy_stop_fence($pdo,$current)!==null
@@ -610,7 +609,8 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
                 if ($queueItem) {
                     $script=(string)$t['probe_script'];
                     $reason=$terminalReview['review']['reason']??(string)$t['explanation'];
-                    if($effectiveLevel==='auto'&&westy_autonomy_identity($script,$terminalReview['stage']??null)===null)
+                    if($cardReason!==null&&$retry===null)$reason=$cardReason;
+                    elseif($effectiveLevel==='auto'&&westy_autonomy_identity($script,$terminalReview['stage']??null)===null)
                         $reason=westy_autonomy_hold_reason($terminalReview['review']??null,$script)??$reason;
                     westy_queue_propose($pdo,$queueItem,'probe',(int)$p['id'],$script,$reason);
                 }
