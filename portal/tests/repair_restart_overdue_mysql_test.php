@@ -18,8 +18,6 @@ require __DIR__.'/repair_execution_mysql_test.php';
 require_once __DIR__.'/repair_policy_queue_fixture.php';
 require_once $root.'/lib/script_metric.php';
 require_once $root.'/lib/patch.php';
-mp_test_execute_sql_file($p,mp_test_migration('2026-08-10_phase7_t6_tenant_settings.sql'));
-mp_test_execute_sql_file($p,mp_test_migration('2026-12-14_tenant_update_stop.sql'));
 
 $p->exec("UPDATE agents SET os_name='Windows 11 Pro' WHERE tenant_id=1 AND id=1");
 $currentOs = '{"system":{"os":"Windows 11 Pro"}}';
@@ -113,21 +111,50 @@ $refused = static function(string $reason) use ($dispatch,$jobs,$attempt):void {
     $r=$dispatch();
     check(empty($r['ok']) && $jobs()===0 && $attempt()===null,$reason);
 };
+// Model an old reservation without reopening a production path to create one.
+$seedRestart = static function() use ($p,$aid,$fix,$customer,$mode,$cards):void {
+    $p->beginTransaction();
+    try {
+        $automation=mp_lock_row($p,'automations',$aid);
+        $fp=mp_locked_fingerprint('automation',$automation,$fix);
+        $job=7001;
+        repair_test_seed_unknown_job($p,$job,1,$fix['body']);
+        $p->prepare("UPDATE jobs SET status='queued',queued_at=UTC_TIMESTAMP(),picked_at=NULL,finished_at=NULL WHERE id=?")->execute([$job]);
+        $p->prepare('INSERT INTO automation_runs (automation_id,alert_id,agent_id,job_id) VALUES (?,1,1,?)')->execute([$aid,$job]);
+        $run=(int)$p->lastInsertId();
+        $p->prepare("INSERT INTO repair_executions
+            (tenant_id,agent_id,client_id,customer_id,job_id,owner_token,owner_kind,subject_id,session_id,script_sha256,approval_fingerprint,expires_at)
+            VALUES (1,1,1,?,?,?,'automation',?,1,?,?,UTC_TIMESTAMP()+INTERVAL 5 MINUTE)")
+            ->execute([$customer,$job,hash('sha256','historical restart'),$aid,hash('sha256',$fix['body']),$fp]);
+        check(self_healing_v2_outcome_reserve($p,$run,['approval_fingerprint'=>$fp]),'historical reservation matches the approved automation');
+        westy_repair_bind($p,1,$run,$fix);
+        if ($mode==='card') {
+            $p->prepare("UPDATE westy_queue_approvals SET status='consumed',job_id=? WHERE id=? AND status='approved'")
+                ->execute([$job,$cards()[0]['id']]);
+        }
+        $p->commit();
+    } catch (Throwable $e) {
+        if ($p->inTransaction()) $p->rollBack();
+        throw $e;
+    }
+};
 if (defined('MW_PURPOSE_TEST_FIXTURE')) return;
 if ($mode==='auto') {
-    // Exercise the production PDO route and tenancy verifier directly, before any other dispatch gate.
-    $trial(static function() use ($p,$patch):void {
-        $allows = static fn():bool => patch_allows_overdue_restart($p,1);
+    // Stored rules cannot restore the retired repair, regardless of assignment scope.
+    $trial(static function() use ($p,$patch,$fix,$aid,$level,$cap,$window):void {
+        $level('auto'); $cap(true); $window(true);
+        $automation=mp_lock_row($p,'automations',$aid);
+        $allows = static fn():bool => westy_repair_authority($p,1,$automation,$fix,true);
         $p->exec('UPDATE agents SET site_id=8 WHERE id=1');
         $patch('if_required');
-        check($allows(),'the real locked policy reader permits this client and computer');
+        check(!$allows(),'if_required cannot enable the repair');
         $patch('never');
-        check(!$allows(),'the same locked policy reader refuses this client at never');
+        check(!$allows(),'never cannot enable the repair');
         $patch('force');
         $p->exec('UPDATE agents SET client_id=NULL WHERE id=1');
         check(!$allows(),'a site and device without a client scope cannot authorize a restart');
         $p->exec('UPDATE agents SET client_id=1 WHERE id=1');
-        check($allows(),'restoring the client scope permits its force policy');
+        check(!$allows(),'restoring the client scope cannot enable force');
 
         $p->exec("INSERT INTO policies VALUES(3,1,'{}'),(4,2,'{}')");
         $p->exec("INSERT INTO policy_assignments VALUES(3,1,3,'client',1,5,1)");
@@ -135,24 +162,24 @@ if ($mode==='auto') {
         foreach (['{', '[]', '{"patch_settings":null}', '{"patch_settings":{"reboot":[]}}',
                   '{"patch_settings":{"reboot":{"policy":"unknown"}}}'] as $bad) {
             $doc->execute([$bad]);
-            check(!$allows(),'even a lower-priority applicable assignment must be readable and valid: '.$bad);
+            check(!$allows(),'malformed policies cannot enable the repair: '.$bad);
         }
         foreach (['{}', '{"patch_settings":{}}', '{"patch_settings":{"reboot":{}}}'] as $inherit) {
             $doc->execute([$inherit]);
-            check($allows(),'an absent reboot mode inherits: '.$inherit);
+            check(!$allows(),'absent reboot modes cannot enable the repair: '.$inherit);
         }
         $p->exec("UPDATE policy_assignments SET policy_id=4,scope_type='site',scope_id=8 WHERE id=3");
         check(!$allows(),'an applicable assignment pointing to another tenant cannot supply a policy');
         $p->exec('UPDATE policy_assignments SET is_enabled=0 WHERE id=3');
-        check($allows(),'a disabled assignment contributes no policy');
+        check(!$allows(),'a disabled assignment contributes no policy');
         $p->exec('UPDATE policy_assignments SET is_enabled=1,scope_id=9 WHERE id=3');
-        check($allows(),'an assignment for another site contributes no policy');
+        check(!$allows(),'an assignment for another site contributes no policy');
         $p->exec("UPDATE policy_assignments SET policy_id=3,scope_type='global',scope_id=NULL WHERE id=3");
         $doc->execute(['{"patch_settings":{"reboot":{"policy":"never"}}}']);
         $p->exec("UPDATE policies SET doc_json='{}' WHERE id=2");
         check(!$allows(),'the client inherits global never when its own reboot mode is absent');
         $patch('if_required');
-        check($allows(),'an explicit client policy overrides the global default');
+        check(!$allows(),'an explicit client policy cannot enable the repair');
         $p->exec("UPDATE policy_assignments SET scope_type='device',scope_id=1 WHERE id=3");
         check(!$allows(),'the effective device policy can still refuse a permitted client');
     });
@@ -195,14 +222,15 @@ if ($restart) {
     $level('auto');
     $refused('the default-off capability denies an otherwise eligible in-window restart');
     $cap(true);
-    check($dispatch(true)===['ok'=>true,'reason'=>'eligible'],'the uncovered client inherits the ordinary if_required patch default');
+    $p->exec("UPDATE client_autonomy_policies SET level_c2_updates='auto',level_c3='auto',level_c4='auto' WHERE tenant_id=1 AND client_id=1");
+    check($dispatch(true)===['ok'=>false,'reason'=>'safety_blocked'],'the patch default cannot enable an overdue restart');
     $p->exec("UPDATE policies SET doc_json=JSON_SET(doc_json,'$.patch_settings',JSON_OBJECT('reboot',JSON_OBJECT('policy','force'))) WHERE id=1");
     foreach (['off','propose','auto_notify','auto'] as $choice) {
         $level($choice); $patch('never');
         $refused("client never denies $choice even with a more permissive device policy");
         check(empty($dispatch(true)['ok']),"client never also withholds a $choice preview");
         $patch('if_required');
-        check((bool)$dispatch(true)['ok']===($choice!=='off'),"permitted patch policy preserves the $choice preview decision");
+        check(empty($dispatch(true)['ok']),"permitted patch policy cannot enable a $choice preview");
     }
     $level('auto');
     $p->exec('UPDATE policy_assignments SET policy_id=83 WHERE id=2');
@@ -211,13 +239,11 @@ if ($restart) {
     $patch(null);
     $refused('explicitly unreadable client reboot policy cannot fall back to if_required');
     $patch('force');
-    check($dispatch(true)['ok'],'an explicit valid force policy is readable');
+    check(empty($dispatch(true)['ok']),'a valid force policy cannot enable the repair');
     $setOs = $p->prepare('UPDATE agents SET os_name=? WHERE tenant_id=? AND id=?');
     foreach (['Windows Server 2022', '  wINDOWs ', null, '', 'unrecognized', 'Windows 11 Enterprise multi-session', 'Windows 12 Pro'] as $os) {
         $setOs->execute([$os,tenant_require(),1]);
-        $trial(static function() use ($p):void {
-            check(!patch_allows_overdue_restart($p,1),'force requires a known workstation in the locked read');
-        });
+        check(!westy_repair_recipe_config_allows($recipe,$p),'force cannot enable the retired recipe');
         check(empty($dispatch(true)['ok']),'no overdue restart preview for a server or unreadable OS');
         $refused('no automatic overdue restart or attempt for a server or unreadable OS');
     }
@@ -229,67 +255,61 @@ if ($restart) {
         $refused('no automatic overdue restart when inventory is unavailable or disagrees');
     }
     $inventory->execute([$currentOs]);
-    check($dispatch(true)['ok'],'the same workstation is eligible again under force');
+    check(empty($dispatch(true)['ok']),'a known workstation remains ineligible under force');
     $p->exec('CREATE TEMPORARY TABLE policy_assignments(id INT PRIMARY KEY)');
-    $trial(static function() use ($p):void {
-        check(!patch_allows_overdue_restart($p,1),'missing assignment storage cannot supply the rollout default');
-    });
+    check(empty($dispatch(true)['ok']),'missing assignment storage cannot enable an overdue restart');
     $p->exec('DROP TEMPORARY TABLE policy_assignments');
     $patch('if_required');
-    $p->exec('CREATE TABLE agent_patch_status(agent_id INT PRIMARY KEY,reboot_pending TINYINT,pending_json TEXT)');
-    $p->exec('CREATE TABLE patch_rollouts(id INT PRIMARY KEY,tenant_id INT)');
-    $p->exec('CREATE TABLE patch_rollout_targets(rollout_id INT,agent_id INT,state VARCHAR(32),kb_list TEXT)');
-    $p->exec("INSERT INTO agent_patch_status VALUES(1,1,JSON_ARRAY(JSON_OBJECT('kb','KB123456')))");
-    $p->exec("INSERT INTO patch_rollouts VALUES(1,1)");
-    $p->exec("INSERT INTO patch_rollout_targets VALUES(1,1,'installed','KB654321')");
-    $restartHolds = [
-        'all updates'=>'UPDATE tenant_settings SET updates_stopped_at=UTC_TIMESTAMP() WHERE tenant_id=1',
-        'client stop'=>'UPDATE client_autonomy_policies SET updates_stopped_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND client_id=1',
-        'client pause'=>'UPDATE client_autonomy_policies SET updates_paused_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND client_id=1',
-    ];
-    foreach (['KB123456','KB654321'] as $kb) {
-        $restartHolds[$kb]="UPDATE tenant_settings SET patch_blocked_kbs=JSON_ARRAY(JSON_OBJECT('kb','$kb','by',1,'note','','at','2026-01-01 00:00:00')) WHERE tenant_id=1";
-    }
-    foreach ($restartHolds as $name=>$sql) {
-        $p->exec($sql);
-        $refused('overdue restart dispatch respects '.$name);
-        $p->exec('UPDATE tenant_settings SET updates_stopped_at=NULL,patch_blocked_kbs=NULL WHERE tenant_id=1');
-        $p->exec('UPDATE client_autonomy_policies SET updates_stopped_at=NULL,updates_paused_at=NULL WHERE tenant_id=1 AND client_id=1');
-    }
     $p->exec("UPDATE client_autonomy_policies SET stopped_at=UTC_TIMESTAMP(),stopped_by=1 WHERE client_id=1");
     $refused('client Stop denies an in-window automatic restart');
     $p->exec('UPDATE client_autonomy_policies SET stopped_at=NULL,stopped_by=NULL WHERE client_id=1');
     check(empty($dispatch(true,null)['ok']) && $jobs()===0,'a session-less automation cannot claim the exact restart alert');
     $trial(static function() use ($p,$fix):void {
-        try { mp_job_insert($p,1,1,'powershell',$fix['body']); $error=''; }
-        catch (RuntimeException $e) { $error=$e->getMessage(); }
-        check($error==='The overdue restart requires its approved case and polling receipt.','the central mint itself refuses direct replay of the reviewed body');
+        $deferred=array_column(mp_builtin_script_catalog(),'body','key')['fix_restart_deferred'];
+        foreach ([[1,$fix['body']],[null,$fix['body']],[null,$deferred],[0,$deferred]] as [$creator,$body]) {
+            try { mp_job_insert($p,1,$creator,'powershell',$body); $error=''; }
+            catch (RuntimeException $e) { $error=$e->getMessage(); }
+            check($error===($body===$deferred?'A person must create this restart job.':'This built-in fix is unavailable for this case.'),
+                'central mint rejects the overdue body for everyone and deferred restart without a person');
+        }
+        check(denied(fn()=>mp_job_insert($p,1,null,'cmd',$deferred)) && denied(fn()=>mp_job_insert($p,1,1,'cmd',$fix['body'])),
+            'a different shell cannot bypass either catalog restriction');
+        $saved = static fn(string $body): string => str_replace("\n", " \t\r\n", str_replace("\r\n", "\n", $body))."\r\n ";
+        check(denied(fn()=>mp_job_insert($p,1,null,'powershell',$saved($deferred)))
+            && denied(fn()=>mp_job_insert($p,1,1,'powershell',$saved($fix['body']))),
+            'saving a copy cannot bypass either catalog restriction');
+        check(mp_job_insert($p,1,1,'powershell',$deferred)>0,'a person can still use the deferred restart tool');
     });
     $window(false); $refused('auto outside the maintenance window mints no job');
     $window(true);
     $p->exec('UPDATE maintenance_windows SET ends_at=UTC_TIMESTAMP()+INTERVAL 2 MINUTE WHERE id=1');
     $refused('an active window ending before the five-minute warning expires cannot authorize the reboot');
     $p->exec('UPDATE maintenance_windows SET ends_at=UTC_TIMESTAMP()+INTERVAL 2 HOUR WHERE id=1');
-    check($dispatch(true,1,3)['ok'],'the second approved automation is eligible before any restart');
+    check(empty($dispatch(true,1,3)['ok']),'another approved automation cannot run the disabled repair');
     if ($mode==='card') {
         $level('propose'); $window(false);
         $refused('propose outside the window cannot dispatch directly without an exact approval');
-        check(westy_repair_step($p,$session()) && $jobs()===0 && count($cards())===1 && $cards()[0]['status']==='pending',
-            'propose outside the window offers exactly one card and creates no job');
+        westy_repair_step($p,$session());
+        check($jobs()===0 && !$cards() && $attempt()===null,'the disabled recipe offers no approval card or job');
+        // Simulate an outstanding card from before the repair was retired.
+        $fp=mp_locked_fingerprint('automation',mp_lock_row($p,'automations',$aid),$fix);
+        westy_queue_propose($p,$item(),'recipe',$aid,$fix['body'],'Historical approval',$fp);
         $card=$cards()[0];
-        foreach (['restart','open programs','unsaved work','locked or disconnected','cannot be undone'] as $term) {
-            check(str_contains(strtolower($card['impact']),$term),"the restart card discloses $term");
-        }
+        check(str_contains($card['impact'],'A person must restart this computer.'),'the card leaves the restart to a person');
         westy_queue_decide($p,$queue,1,'admin',(int)$card['id'],$card['script_sha256'],true);
         $patch('never');
         try { westy_queue_approval_step($p,$item()); $denial=false; }
         catch (WestyQueueRefused $e) { $denial=$e->reason==='needs_human'; }
         check($denial && $jobs()===0 && $cards()[0]['status']==='approved','a real exact human approval cannot override client never');
         $patch('if_required');
-        check(westy_queue_approval_step($p,$item()),'an exact human approval dispatches outside maintenance');
+        try { westy_queue_approval_step($p,$item()); $denial=false; }
+        catch (WestyQueueRefused $e) { $denial=$e->reason==='needs_human'; }
+        check($denial && $jobs()===0 && $cards()[0]['status']==='approved','even a permitted policy and exact approval cannot dispatch');
     } else {
-        check(westy_repair_step($p,$session()) && !$cards(),'auto in maintenance dispatches without a card');
+        westy_repair_step($p,$session());
+        check(!$cards() && $jobs()===0 && $attempt()===null,'auto in maintenance creates neither a card nor a job');
     }
+    $seedRestart();
 } else {
     $level('auto');
     check($dispatch(true)['ok'],'the independently approved '.$mode.' control is eligible outside a window');
@@ -303,9 +323,9 @@ check($job>0 && $jobs()===1 && ($mode!=='card' || ($cards()[0]['status']==='cons
     'one exact fix is bound to this case and any consumed approval');
 if ($mode==='auto') {
     $retry=$dispatch(true);
-    check($retry['reason']==='reconciled' && (int)$retry['job_id']===$job && $jobs()===1,'retry finds the original durable job');
+    check($retry===['ok'=>false,'reason'=>'safety_blocked'] && $jobs()===1,'retry cannot resume an old restart');
     $second=$dispatch(true,1,3);
-    check($second===['ok'=>false,'reason'=>'skipped'] && $jobs()===1,'a second independently approved automation hits the rolling device limit');
+    check($second===['ok'=>false,'reason'=>'safety_blocked'] && $jobs()===1,'another approved automation is blocked before rolling limits');
 }
 // The poll first checks the v2 decision and then checks the separate execution receipt.
 $trial(static function() use ($p,$job,$aid,$fix,$window,$restart):void {
@@ -325,12 +345,6 @@ $trial(static function() use ($restart,$mode,$p,$job,$window,$patch):void {
 });
 if ($restart) {
     $window(true);
-    foreach ($restartHolds as $name=>$sql) {
-        $trial(static function() use ($p,$job,$sql,$name):void {
-            $p->exec($sql);
-            check(!repair_execution_claim($p,$job,1),'overdue restart pickup respects '.$name);
-        });
-    }
     $trial(static function() use ($p,$job,$setOs):void {
         $setOs->execute(['Windows Server 2022',tenant_require(),1]);
         check(!repair_execution_claim($p,$job,1),'a queued overdue repair cannot restart a newly identified server');
@@ -348,17 +362,23 @@ if ($restart) {
     }
 }
 $p->beginTransaction();
-check(repair_execution_claim($p,$job,1),'the same queued job passes claim in its allowed window state for '.$mode);
+check(repair_execution_claim($p,$job,1)===!$restart,'only the non-restart controls can pass claim in an allowed window for '.$mode);
 $q=tenant_query($p,"SELECT action_class FROM ai_actions WHERE tenant_id=? AND job_id=? AND phase='delivered'",[1,$job]);
-check($q->fetchColumn()===$recipe['action_class'],'the delivered job is charged to its actual class');
-$p->commit();
+check($q->fetchColumn()===($restart?false:$recipe['action_class']),'only a delivered job is charged to its actual class');
+if ($restart) {
+    check($p->query('SELECT status FROM jobs WHERE id='.$job)->fetchColumn()==='expired'
+        && (int)$p->query("SELECT COUNT(*) FROM repair_executions WHERE refused_at IS NOT NULL AND delivered_at IS NULL AND job_id=".$job)->fetchColumn()===1
+        && (int)$p->query("SELECT COUNT(*) FROM audit_log WHERE action='repair_refused'")->fetchColumn()>0,
+        'old restart is expired and audited at pickup');
+    $p->rollBack();
+    // The remaining scenarios concern delivery that already happened before retirement.
+    $p->prepare('UPDATE repair_executions SET delivered_at=UTC_TIMESTAMP() WHERE job_id=?')->execute([$job]);
+} else $p->commit();
 $trial(static function() use ($p,$w,$window,$restart,$mode,$job):void {
     $window(true);
     $p->prepare("UPDATE jobs SET status='running',picked_at=UTC_TIMESTAMP() WHERE id=?")->execute([$job]);
-    if ($restart) check(array_column(patch_stop_running_repairs($p,null),'agent_id')===[1],
-        'the delivered overdue restart is visible until the job finishes');
     $decision=westy_repair_reconcile($p,$w);
-    check($restart ? $decision['state']==='dispatched' : ($decision['state']==='failed' && $decision['reason']==='authority_or_ownership_changed'),
+    check($decision['state']==='failed' && $decision['reason']==='authority_or_ownership_changed',
         'reconcile an undecided '.$mode.' attempt inside a still-open maintenance window');
 });
 if (!$restart) {
@@ -403,7 +423,7 @@ $trial(static function() use ($p,$w,$run,$job,$event,$attempt,$jobs):void {
     $p->prepare('UPDATE automation_run_outcomes SET created_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR WHERE automation_run_id=?')->execute([$run]);
     $p->prepare("UPDATE jobs SET status='running',picked_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE id=?")->execute([$job]);
     $decision=westy_repair_reconcile($p,$w);
-    check($decision['state']==='failed' && $decision['reason']==='execution_not_successful'
+    check($decision['state']==='failed' && $decision['reason']==='authority_or_ownership_changed'
         && $event()['action']==='escalate' && $jobs()===1 && $attempt()['rollback_job_id']===null,
         'lost delivery result escalates without a retry or undo');
 });
@@ -431,12 +451,14 @@ foreach ([
         $window(false);
         $history($elapsed,$days);
         if ($mutation!==null) $p->exec($mutation);
+        $current=$attempt();
+        $e=westy_repair_evidence($p,$w,$current);
+        $samples=$p->prepare('SELECT observed_at,healthy FROM repair_observations WHERE generation=? AND observed_at>? ORDER BY observed_at');
+        $samples->execute([$e['generation'],$e['finished_at']]);
+        $e['samples']=$samples->fetchAll(PDO::FETCH_ASSOC);
+        $recovery=westy_repair_recovery($current,$e,time());
+        check($recovery['state']===$state,$name.' historical monitoring still reaches '.$state);
         if ($name==='healthy') {
-            $current=$attempt();
-            $e=westy_repair_evidence($p,$w,$current);
-            $samples=$p->prepare('SELECT observed_at,healthy FROM repair_observations WHERE generation=? AND observed_at>? ORDER BY observed_at');
-            $samples->execute([$e['generation'],$e['finished_at']]);
-            $e['samples']=$samples->fetchAll(PDO::FETCH_ASSOC);
             foreach (['alert_status'=>'open','outcome_state'=>'verification_pending'] as $key=>$value) {
                 check(westy_repair_recovery($current,array_replace($e,[$key=>$value]),time())['state']==='observing',
                     'a complete zero span still waits for '.$key);
@@ -456,9 +478,9 @@ foreach ([
                 check(!westy_queue_service_observation_matches($p,$otherItem,$otherReceipt,$otherJob,$a,$otherRun),
                     'another rule, case, receipt generation, job or run cannot borrow the resolution');
             }
-            check(westy_queue_print_verify_agent($p,westy_queue_active($p),$diag['body'])===1
+            check(westy_queue_print_verify_agent($p,westy_queue_active($p),$diag['body'])===null
                 && westy_queue_print_verify_agent($p,westy_queue_active($p),$fix['body'])===null,
-                'only the exact reviewed diagnostic can run during the observation period');
+                'the retired recipe grants no scheduling exception during observation');
         }
         check($attempt()['state']==='dispatched','fresh undecided attempt for '.$name);
         $decision=westy_repair_reconcile($p,$w);
@@ -466,15 +488,15 @@ foreach ([
         $reason=match ($name) {
             'flag still pending'=>'recovery_not_verified', 'missed hourly check'=>'recovery_window_incomplete', default=>null
         };
-        check($decision['state']===$state && $action===match ($state) {'verified'=>'resolve','failed'=>'escalate',default=>null},
-            $name.' reaches '.$state.' with the matching workflow event');
-        if ($reason!==null) check($decision['reason']===$reason,$name.' escalates on the monitoring evidence');
+        check($decision['state']==='failed' && $decision['reason']==='authority_or_ownership_changed' && $action==='escalate',
+            $name.' loses repair authority and escalates even with historical evidence');
+        if ($reason!==null) check($recovery['reason']===$reason,$name.' retains the original monitoring evidence');
     });
 }
 if ($mode==='auto') {
     // No competing job, hourly charge, cooldown or per-automation history for automation 3.
     // Only the age of automation 2's reservation changes. Neither preview decides the original case.
-    foreach ([86100=>'skipped',86700=>'eligible'] as $age=>$reason) {
+    foreach ([86100,86700] as $age) {
         $reserved=time()-$age;
         $p->prepare('UPDATE automation_runs SET created_at=? WHERE id=?')->execute([$stamp($reserved),$run]);
         $p->prepare('UPDATE automation_run_outcomes SET created_at=? WHERE automation_run_id=?')->execute([$stamp($reserved),$run]);
@@ -483,8 +505,8 @@ if ($mode==='auto') {
         $p->prepare("UPDATE jobs SET created_at=?,queued_at=?,picked_at=?,finished_at=?,status='done',exit_code=0,output=? WHERE id=?")
             ->execute([$stamp($reserved),$stamp($reserved),$stamp($reserved+20),$stamp($reserved+30),$prestate,$job]);
         $second=$dispatch(true,1,3);
-        check($second['reason']===$reason && $second['ok']===($reason==='eligible') && $jobs()===1 && $attempt()['state']==='dispatched',
-            "independent approval at age $age seconds reaches $reason without issuing another job");
+        check($second===['ok'=>false,'reason'=>'safety_blocked'] && $jobs()===1 && $attempt()['state']==='dispatched',
+            "independent approval remains blocked at age $age seconds without issuing another job");
     }
 }
 echo "PASS restart-overdue $mode ($pass checks)\n";

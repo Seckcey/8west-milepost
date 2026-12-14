@@ -34,22 +34,9 @@ function patch_rollout_hold_details(PDO $pdo, int $tenantId, array $rollout, int
     $current = (string)$rollout['current_ring'];
     $override = in_array($status, ['paused','halted'], true);
     $latest = patch_rollout_hold_latest($pdo, $id);
-    $targets = tenant_query($pdo, 'SELECT t.id, t.agent_id, t.ring, t.state, t.reboot_job_id,
-            j.status AS restart_status, j.created_at AS restart_created FROM patch_rollout_targets t
+    $targets = tenant_query($pdo, 'SELECT t.id, t.agent_id, t.ring, t.state, t.kb_list FROM patch_rollout_targets t
         JOIN patch_rollouts r ON r.id=t.rollout_id JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id
-        LEFT JOIN jobs j ON j.id=t.reboot_job_id AND j.agent_id=a.id AND j.job_type=?
-        WHERE r.tenant_id=? AND r.id=? ORDER BY t.id', ['restart', $tenantId, $id])->fetchAll(PDO::FETCH_ASSOC);
-    $candidates = [];
-    foreach ($targets as $target) {
-        $agentId = (int)$target['agent_id'];
-        $event = $latest[$agentId] ?? null;
-        if ($target['state'] === 'installed' && (int)$target['reboot_job_id'] === 0
-            && ($event['target'] ?? null) === (int)$target['id'] && $event['state'] === 'resumed'
-            && in_array($event['result'], ['restart queued','restart sent'], true)) {
-            $candidates[] = ['target_id'=>(int)$target['id'], 'agent_id'=>$agentId, 'since'=>$event['observed_at']];
-        }
-    }
-    $expiries = patch_rollout_restart_expiries($pdo, $id, $candidates);
+        WHERE r.tenant_id=? AND r.id=? ORDER BY t.id', [$tenantId, $id])->fetchAll(PDO::FETCH_ASSOC);
     $enrolled = [];
     $rows = [];
     $history = [];
@@ -62,21 +49,12 @@ function patch_rollout_hold_details(PDO $pdo, int $tenantId, array $rollout, int
         $event = $latest[$agentId] ?? null;
         if (($event['target'] ?? null) !== (int)$target['id']) $event = null;
         $state = $target['state'];
-        // The live job also covers older audit rows and restarts queued without a prior hold.
-        if ($state === 'installed' && $target['restart_status'] === 'queued') {
-            $event = patch_hold_make('restart_queued') + ['state'=>'held', 'since'=>$target['restart_created']];
-        } elseif (($event['result'] ?? null) === 'restart queued' && in_array($target['restart_status'], ['running','done','error'], true)) {
-            $event['result'] = 'restart sent';
-        }
         $resumed = ($event['state'] ?? null) === 'resumed';
-        $outcome = patch_hold_restart_outcome($event, $state, (int)$target['reboot_job_id'] > 0, $expiries[$agentId] ?? null);
-        if ($outcome !== null) $event['result'] = $outcome['result'];
-        $waitingForRestart = $status === 'running' && ($outcome['waiting'] ?? false);
         $waiting = ($override && in_array($state, ['pending','installing','installed'], true))
-            || (!$resumed && in_array($state, ['pending','installed'], true)) || $waitingForRestart;
+            || (!$resumed && in_array($state, ['pending','installed'], true));
         if (!$waiting && !$resumed) continue;
         ++$total;
-        $row = ['stage'=>$target['ring'], 'state'=>$state, 'event'=>$event, 'restart_hold'=>$waitingForRestart ? $outcome['hold'] : null];
+        $row = ['stage'=>$target['ring'], 'state'=>$state, 'event'=>$event, 'kb_list'=>$target['kb_list']];
         if ($waiting) {
             if (count($rows) < 200) $rows[$agentId] = $row;
         } else {
@@ -118,13 +96,9 @@ function patch_rollout_hold_details(PDO $pdo, int $tenantId, array $rollout, int
     $computers = [];
     if ($rows) {
         // Only fetch display data for the rows that will actually be returned. The IN list contains placeholders only.
-        $agents = $pdo->prepare('SELECT a.id, a.client_id, a.site_id, a.group_id, a.display_name, a.hostname,
-            t.kb_list, t.app_list, COALESCE(w.finished_at,w.picked_at) AS wu_done, COALESCE(j.finished_at,j.picked_at) AS app_done
-            FROM agents a LEFT JOIN patch_rollout_targets t ON t.agent_id=a.id AND t.rollout_id=?
-            LEFT JOIN jobs w ON w.id=t.install_job_id AND w.agent_id=a.id
-            LEFT JOIN jobs j ON j.id=t.winget_job_id AND j.agent_id=a.id
+        $agents = $pdo->prepare('SELECT a.id, a.client_id, a.site_id, a.group_id, a.display_name, a.hostname FROM agents a
             WHERE a.tenant_id=? AND a.id IN (' . implode(',', array_fill(0, count($rows), '?')) . ')');
-        $agents->execute([$id, $tenantId, ...array_keys($rows)]);
+        $agents->execute([$tenantId, ...array_keys($rows)]);
         $byId = array_column($agents->fetchAll(PDO::FETCH_ASSOC), null, 'id');
         $windows = null;
         $blocks = null;
@@ -132,10 +106,10 @@ function patch_rollout_hold_details(PDO $pdo, int $tenantId, array $rollout, int
             $agent = $byId[$agentId] ?? [];
             $ctx = $rollout;
             $event = $row['event'];
-            $hold = $row['restart_hold'] ?? null;
-            if (($hold['reason'] ?? $event['reason'] ?? null) === 'kb_blocked') {
+            $hold = null;
+            if (($event['reason'] ?? null) === 'kb_blocked') {
                 $blocks ??= patch_tenant_stop($pdo)['blocked_kbs'];
-                $numbers = patch_kb_sanitize($agent['kb_list'] ?? '', PHP_INT_MAX);
+                $numbers = patch_kb_sanitize($row['kb_list'] ?? '', PHP_INT_MAX);
                 if ($blocks && !array_intersect($blocks, $numbers)) {
                     $offers = json_decode(patch_status((int)$agentId)['pending_json'] ?? '[]', true);
                     if (is_array($offers)) $numbers = patch_kb_sanitize(array_column($offers, 'kb'), PHP_INT_MAX);
@@ -143,15 +117,6 @@ function patch_rollout_hold_details(PDO $pdo, int $tenantId, array $rollout, int
                 $ctx['blocked_kbs'] = array_values(array_intersect($blocks, $numbers));
             }
             $resumed = null;
-            if ($agent && ($event['reason'] ?? null) === 'restart_grace' && $event['until'] !== null) {
-                // Use the same applicable tracks and UTC completion times as the restart decision.
-                $done = max(patch_kb_sanitize((string)$agent['kb_list']) ? ($agent['wu_done'] ?? '') : '',
-                    winget_id_sanitize((string)$agent['app_list']) ? ($agent['app_done'] ?? '') : '');
-                if (patch_hold_timestamp($done)) {
-                    $seconds = strtotime($event['until'].' UTC') - strtotime($done.' UTC');
-                    if ($seconds >= 0 && $seconds % 60 === 0) $ctx['grace_min'] = intdiv($seconds, 60);
-                }
-            }
             if (($event['state'] ?? null) === 'resumed') {
                 $resumed = ['at'=>$event['observed_at'], 'reason'=>patch_hold_text($event, $ctx)['reason'], 'result'=>$event['result']];
             }
@@ -163,7 +128,7 @@ function patch_rollout_hold_details(PDO $pdo, int $tenantId, array $rollout, int
             } elseif ($status === 'running' && ($event['state'] ?? null) === 'held') {
                 $hold = $event;
             }
-            if ($agent && in_array($hold['reason'] ?? null, ['apps_window','restart_window'], true)) {
+            if ($agent && ($hold['reason'] ?? null) === 'apps_window') {
                 $windows ??= tenant_query($pdo, 'SELECT * FROM maintenance_windows WHERE tenant_id=? AND is_enabled=1',
                     [$tenantId])->fetchAll(PDO::FETCH_ASSOC);
                 $ctx += patch_hold_window_context($agent, $rollout['window_id'], $windows);
@@ -180,7 +145,7 @@ function patch_rollout_hold_details(PDO $pdo, int $tenantId, array $rollout, int
         'plan_hold'=>$plan === null ? null : $describe($plan, $rollout), 'computers'=>$computers, 'more'=>$total - count($computers)];
 }
 
-/** A selected window is exclusive. Otherwise the same scope chain as the restart reader applies. */
+/** A selected app window is exclusive. Otherwise use the computer's scope chain. */
 function patch_hold_window_context(array $agent, mixed $windowId, array $windows): array
 {
     $scopes = policy_scope_chain($agent);

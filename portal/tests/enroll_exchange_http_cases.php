@@ -39,6 +39,41 @@ cp_check($post(true,$forged,['enrollment_key'=>$goodKey]+$stop) === $error(410,$
 cp_check($post(false,'',['enroll_token'=>$goodToken]) === $error(400,'Invalid enrollment key') && $agent($uid) === null,
     'row 21 direct enrollment ignores the token field');
 
+// Check each route on first enrollment and again with the device's own bearer.
+$nextDevice = 5140;
+foreach ([false, true] as $exchange) {
+    foreach (['Linux', 'Windows 11', 'macOS'] as $os) {
+        $device = $uuid($nextDevice++);
+        $fields = ['agent_uid'=>$device, 'os_name'=>$os];
+        $bearer = null;
+        $firstId = null;
+        for ($i = 0; $i < 2; $i++) {
+            $reply = $post($exchange, $exchange ? $goodToken : $goodKey, $fields, $bearer);
+            $bearer = $accepted($reply, $device, 1, 10);
+            if ($os === 'Linux') {
+                $firstId ??= (int)$agent($device)['id'];
+                cp_check((json_decode($reply[1], true)['agent_id'] ?? null) === $firstId
+                    && (int)$agent($device)['id'] === $firstId
+                    && (int)$one('SELECT COUNT(*) AS n FROM agents WHERE agent_uid=?', $device)['n'] === 1,
+                    'Linux enrollment and reattachment return the same integer ID for a single row');
+            } else {
+                cp_check($reply[1] === json_encode(['ok'=>true, 'token'=>$bearer, 'heartbeat_secs'=>60,
+                    'rustdesk'=>['relay_host'=>'', 'relay_key'=>'']]), "$os enrollment keeps its exact response bytes");
+            }
+        }
+        if ($os === 'Linux') {
+            foreach ([11, 20] as $client) {
+                [, $foreignKey, $foreignToken] = $newKey($client);
+                cp_check($post($exchange, $exchange ? $foreignToken : $foreignKey, $fields) === $generic
+                    && hash_equals($agent($device)['auth_token_hash'], hash('sha256', $bearer)),
+                    'another client or tenant gets a generic 403 without the Linux ID or a token change');
+            }
+        }
+    }
+}
+
+require __DIR__.'/linux_rotation_mysql_cases.php';
+
 // A single window covers both routes in either order, including ten exchanges and a mixed window.
 foreach ([array_fill(0,10,true), array_fill(0,10,false), array_map(static fn($n)=>$n%2 === 0, range(0,9))] as $mix) {
     foreach ([true,false] as $last) {

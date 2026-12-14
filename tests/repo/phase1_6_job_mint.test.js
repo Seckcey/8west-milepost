@@ -93,7 +93,7 @@ const ROUTED = {
   'portal/lib/tools.php':              { requires: "require_once __DIR__ . '/job_dispatch.php'", mints: 0, dispatches: 1 },
   'portal/public/patches_action.php':  { requires: "require_once __DIR__ . '/../lib/jobs.php'", mints: 1, dispatches: 0 },
   'portal/cron/patch_rollout.php':     { requires: "require_once __DIR__ . '/../lib/jobs.php'", mints: 3, dispatches: 0 },
-  'portal/lib/patch_restart_gate.php': { requires: "require_once __DIR__ . '/jobs.php'", mints: 1, dispatches: 0 },
+  'portal/lib/patch_restart_gate.php': { requires: null, mints: 0, dispatches: 0 },
   'portal/lib/lan_install.php':        { requires: "require_once __DIR__ . '/jobs.php'", mints: 1, dispatches: 0 },
   'portal/lib/file_transfer.php':      { requires: "require_once __DIR__ . '/jobs.php'", mints: 1, dispatches: 0 },
   'portal/lib/job_dispatch.php':       { requires: "require_once __DIR__ . '/jobs.php'", mints: 3, dispatches: 0 },
@@ -368,6 +368,19 @@ test('script run gallery evidence requires the private copied portal', () => {
   assert.match(source, /mp_gallery_dataset.*approvals_done/);
   assert.match(readN('portal/tests/screens_gallery.mjs'), /define\('MP_SCRIPT_RUN_GALLERY_COPY',true\)/);
   assert.equal((stripPhpComments(source).match(/INSERT INTO jobs/gi) || []).length, 1);
+});
+
+test('only the administrator button can request a restart', () => {
+  assert.match(LIB_CODE, /\$jobType === 'restart' && \(\$createdBy \?\? 0\) < 1[\s\S]*?throw/);
+  for (const rel of phpFilesUnder('portal')) {
+    if (rel.includes('/tests/')) continue;
+    const src = stripPhpComments(readN(rel));
+    assert.doesNotMatch(src, /\bpatch_restart_(?:mint|through|busy|allowed|window_covers|evidence|claim_evidence|workstation_caption|waiting_count|wait_for_sample|hold_unclaimable|inventory_captions|requires_person|needs_person_now)\s*\(/, rel);
+    assert.doesNotMatch(src, /\b(?:patch_(?:hold_restart_outcome|rollout_restart_expiries|overdue_restart_assignments)|rollout_(?:restart_already_done|restart_evidence_scan|agent_seen_after))\s*\(/, rel);
+    if (rel !== 'portal/public/agent.php') {
+      assert.doesNotMatch(src, /mp_job_(?:insert|dispatch_rt)(?:_scoped)?\s*\([^;]*?,\s*['"]restart['"]\s*,/s, rel);
+    }
+  }
 });
 
 test('no production PHP outside jobs.php contains a raw jobs INSERT', () => {

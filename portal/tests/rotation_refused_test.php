@@ -89,6 +89,7 @@ refused_check(mp_rotation_refusal_reason('') === 'not_accepted' && mp_rotation_r
 refused_check(mp_rotation_refusal_reason_from_detail('reason=bad_key') === 'bad_key' && mp_rotation_refusal_reason_from_detail('reason=nonsense') === 'not_accepted'
     && mp_rotation_refusal_reason_from_detail(null) === 'not_accepted' && mp_rotation_refusal_reason_from_detail("reason=bad_key\nx") === 'not_accepted'
     && mp_rotation_refusal_reason_from_detail('rejected bad key host=X') === 'not_accepted', 'the reason is read back only from the exact stored form');
+refused_check(mp_rotation_refusal_reason_from_detail('reason=not_rotation') === 'not_rotation', 'rotation-only refusal is recognized');
 $texts = array_map('mp_rotation_refusal_text', mp_rotation_refusal_reasons());
 refused_check(count(array_filter($texts, static fn(string $t): bool => $t === '' || !str_ends_with($t, '.'))) === 0,
     'every reason has a sentence for the computer page');
@@ -120,6 +121,9 @@ refused_check(mp_enroll_rotation_agent($blank, $uidA, '') === null && mp_enroll_
 $lookup = $pdo->executed[0];
 refused_check($lookup['sql'] === 'SELECT id, tenant_id, auth_token_hash FROM agents WHERE agent_uid = ? AND is_archived = 0' && $lookup['params'] === [$uidA]
     && !str_contains(json_encode($pdo->executed), $tokenA), 'the lookup is by agent_uid only; the token never goes into a query');
+refused_check(mp_enroll_rotation_agent($pdo, $uidA, $tokenA, 7) === ['id' => 51, 'tenant_id' => 7]
+    && end($pdo->executed) === ['sql' => $lookup['sql'] . ' AND tenant_id = ?', 'params' => [$uidA, 7]],
+    'a rotation-only lookup is bound to the enrollment tenant');
 
 /* ── counting and reading refusals ── */
 $pdo->audit = [

@@ -507,6 +507,7 @@ function westy_repair_recipe_enabled(array $recipe,?PDO $pdo=null,bool $strict=f
 /** The existing config and capability ceiling, before the optional per-key restriction. */
 function westy_repair_recipe_config_allows(array $recipe, ?PDO $pdo): bool
 {
+    if ($recipe['catalog_key'] === 'fix_restart_overdue') return false;
     $deviceWide = in_array($recipe['catalog_key'], MP_DEVICE_WIDE_HELPERS, true);
     if ($deviceWide) {
         if (!$pdo) return false;
@@ -527,7 +528,6 @@ function westy_repair_recipe_config_allows(array $recipe, ?PDO $pdo): bool
         if ($deviceWide) return westy_policy_allows($pdo,'low_risk_actions');
         return match($recipe['catalog_key']){
             'fix_restart_spooler','maint_clear_print_queue'=>westy_policy_allows($pdo,'print_repair'),
-            'fix_restart_overdue'=>westy_policy_allows($pdo,'computer_restart'),
             'fix_component_cleanup_low_disk'=>westy_policy_allows($pdo,'component_cleanup'),
             'maint_clear_temp'=>westy_policy_allows($pdo,'temporary_cleanup'),
             'sec_defender_update_sigs'=>westy_policy_allows($pdo,'low_risk_actions'),
@@ -535,7 +535,7 @@ function westy_repair_recipe_config_allows(array $recipe, ?PDO $pdo): bool
         };
     }
     if ($recipe['value_kind']==='service_startable') return false;
-    if ($deviceWide || in_array($recipe['catalog_key'], ['fix_restart_overdue','fix_component_cleanup_low_disk'], true)) return false;
+    if ($deviceWide || $recipe['catalog_key'] === 'fix_component_cleanup_low_disk') return false;
     return $recipe['catalog_key'] === 'fix_restart_spooler'
         || (cfg('westy_repairs', [])['recipes'][$recipe['catalog_key']] ?? false) === true;
 }

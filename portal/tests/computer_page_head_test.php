@@ -35,6 +35,11 @@ function head_check(bool $ok, string $why): void { global $checks; if (!$ok) thr
 $GLOBALS['t_workspace'] = true;
 $GLOBALS['t_scripts'] = [['id' => 1, 'name' => 'Clear print queue', 'language' => 'powershell']];
 $GLOBALS['t_lan'] = true;
+$GLOBALS['t_pilot'] = [];
+function tenant_require(): int { return 2; }
+function cfg(string $key, mixed $default = null): mixed {
+    return $key === 'file_transfer' ? ['pilot_computers' => $GLOBALS['t_pilot']] : $default;
+}
 function e($v): string { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
 function workspace_enabled(): bool { return $GLOBALS['t_workspace']; }
 function scripts_list(): array { return $GLOBALS['t_scripts']; }
@@ -50,6 +55,7 @@ function mp_remote_reason_text(string $code): string {
 require_once __DIR__ . '/page_head_standin.php';
 eval(page_head_source());
 require_once __DIR__ . '/../lib/computer_head.php';
+require_once __DIR__ . '/../lib/file_transfer.php';
 
 // ── the real closure, from the real page ──
 $page = str_replace("\r\n", "\n", (string)file_get_contents(__DIR__ . '/../public/agent.php'));
@@ -126,6 +132,21 @@ head_check(mp_term_allowed_modes('admin') === ['system'] && mp_term_allowed_mode
 $html = head(['canTerminal' => false]);
 head_check($none($html, 'terminal.php#computer-7', 'Open terminal'), 'Without canTerminal (a technician) there is no terminal link in the head');
 
+foreach ([true, false] as $workspace) {
+    $GLOBALS['t_workspace'] = $workspace;
+    foreach ([[], [1 => [7]], [2 => [8]]] as $pilot) {
+        $GLOBALS['t_pilot'] = $pilot;
+        head_check($none(head(), 'file_transfer.php'), 'Files needs this computer in this tenant’s pilot');
+    }
+    $GLOBALS['t_pilot'] = [2 => [7]];
+    $html = head();
+    head_check($has($html, 'href="file_transfer.php?id=7">Files</a>') && substr_count($html, 'file_transfer.php') === 1,
+        'A Windows pilot computer offers its administrator one Files link');
+    head_check($none(head(['isAdmin' => false]), 'file_transfer.php'), 'No Files link for a technician in the pilot');
+    head_check($none(head(['agentPlatform' => 'unknown', 'isWindows' => false]), 'file_transfer.php'), 'Files requires Windows even in the pilot');
+}
+$GLOBALS['t_pilot'] = [];
+
 // ── the classic layout: nothing in the head that needs the tabbed page's script ──
 $GLOBALS['t_workspace'] = false;
 $html = head();
@@ -187,6 +208,9 @@ function native_head(array $over = []): string
     return (string)ob_get_clean();
 }
 $html = native_head();
+foreach (['macos', 'linux'] as $platform) {
+    head_check($none(native_head(['platform' => $platform, 'canFiles' => true]), 'file_transfer.php'), 'No Files link on Mac or Linux');
+}
 head_check(str_starts_with($html, '<nav class="mp-crumbs" aria-label="Breadcrumb">') && $has($html, '<a href="client.php?id=3">Cedar Ridge Dental</a>', 'Dr. Patel&#039;s laptop', '<span class="ep-presence is-online"><i></i>Online</span>'),
     'The Mac page has the same trail, name and presence');
 head_check($has($html, '<dt>Signed in</dt><dd><span data-metric="user">apatel</span>', '<dt>System</dt><dd>macOS Sequoia 15.7.1</dd>', '<dt>Address</dt><dd>192.168.10.31</dd>',
@@ -209,6 +233,12 @@ head_check($has(native_head(['remoteDecision' => ['state' => 'verification_requi
 $html = native_head(['platform' => 'linux', 'system' => 'Ubuntu 24.04.3 LTS', 'remoteDecision' => ['state' => 'blocked', 'launch_allowed' => false, 'reason_codes' => ['unsupported_platform']]]);
 head_check($none($html, 'remote.php', 'Connect') && $has($html, '<a href="native_device.php?id=12&amp;tab=details#revoke-access">Revoke access</a>', '<dt>System</dt><dd>Ubuntu 24.04.3 LTS</dd>'), 'Linux: no remote access, Revoke access in More actions');
 head_check($has(native_head(['platform'=>'linux', 'canTerminal'=>true]), 'href="terminal.php#computer-12">Open terminal</a>'), 'a ready Linux admin has a link to the selected terminal card');
+$terminalNote = ['platform' => 'linux', 'terminalWhy' => 'Terminal: needs an update. This computer has <version>.'];
+$html = native_head($terminalNote);
+head_check($has($html, e($terminalNote['terminalWhy'])) && $none($html, '<version>', 'Open terminal'), 'the terminal explanation is escaped in place of the link');
+foreach ([['isAdmin' => false], ['platform' => 'macos'], ['canTerminal' => true]] as $over) {
+    head_check($none(native_head($over + $terminalNote), 'Terminal:'), 'only a Linux administrator without the link sees a reason');
+}
 foreach ([['isAdmin'=>false], ['online'=>false], ['platform'=>'macos'], ['canTerminal'=>false]] as $over) {
     head_check($none(native_head($over + ['platform'=>'linux', 'canTerminal'=>true]), 'terminal.php'), 'only an online capable Linux computer offers its administrator the terminal');
 }

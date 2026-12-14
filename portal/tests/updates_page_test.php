@@ -50,6 +50,16 @@ function patch_enabled(): bool { return (bool)$GLOBALS['test_on']; }
 function patch_compliance_report_or_null(): ?array { $GLOBALS['report_calls']++; return $GLOBALS['test_report']; }
 function patch_compliance_report(): array { throw new LogicException('The page must use the read that can report a failure'); }
 function patch_fleet(?int $clientId = null): array { $GLOBALS['fleet_calls'][] = $clientId; return []; }
+function db(): object { return new stdClass(); }
+function patch_restart_overdue(object $pdo, int $at, int $days, ?int $client): array {
+    if ($days !== 7) throw new LogicException('Expect a week');
+    $unknown = ['agent_id'=>102, 'name'=>'Field <PC>', 'client'=>'Lab & test', 'since'=>null];
+    if ($client === 7) return [$unknown];
+    return $client !== null && $client !== 12 ? [] : [
+        $unknown,
+        ['agent_id'=>101, 'name'=>'Lab <PC>', 'client'=>'Client & 12', 'since'=>'2026-11-01 00:00:00'],
+    ];
+}
 PHP);
 file_put_contents($root . '/run.php', <<<'PHP'
 <?php
@@ -130,6 +140,14 @@ updates_check($f['report_calls'] === 1 && $f['fleet_calls'] === [], 'The filter 
 $none = $run('admin', ['client' => '99']);
 updates_check(substr_count($none['html'], '<tbody data-upd-client') === 0, 'A chosen client with no computers shows no rows, not every client');
 updates_check(preg_match('/data-upd-tile="restart">.*?<span class="mp-stat-val">2<\/span>/s', $h) === 1, 'Waiting to restart tile');
+updates_check(str_contains($h, 'Waiting more than 7 days') && str_contains($h, 'Lab &lt;PC&gt;')
+    && str_contains($h,'Client &amp; 12') && str_contains($h,'2026-11-01') && str_contains($fh,'Lab &lt;PC&gt;')
+    && !str_contains($none['html'],'Lab &lt;PC&gt;'), 'The Status list escapes the computer and client, shows the date and honors the client filter');
+updates_check(str_contains($h, 'Waiting more than 7 days for a restart (1)') && str_contains($h, 'Start date unknown (1)')
+    && str_contains($h, 'Field &lt;PC&gt;') && str_contains($h, 'Lab &amp; test'), 'Unknown starts have a separate count and escaped names');
+$unknownOnly = $run('admin',['client'=>'7'],[$client(7,'Sample',1,1,1,0,0,1,0,[])])['html'];
+updates_check(str_contains($unknownOnly, 'Start date unknown (1)') && str_contains($unknownOnly,'Field &lt;PC&gt;')
+    && !str_contains($unknownOnly, 'Waiting more than 7 days'), 'Unknown dates alone show the card without claiming the week has passed');
 updates_check(preg_match('/data-upd-tile="not-reporting">.*?<span class="mp-stat-val">2<\/span>/s', $h) === 1, 'Not reporting tile');
 updates_check(str_contains($h, '<strong>2 computers need critical security updates.</strong>') && str_contains($h, 'Start with Harbor Dental.'), 'One callout names where to start');
 updates_check(str_contains($h, 'data-upd-callout="critical"') && substr_count($h, 'data-upd-callout=') === 1, 'Exactly one callout');
@@ -160,12 +178,14 @@ updates_check(!str_contains($loose, 'client.php') && !str_contains($loose, 'data
 // Everything the scripts and the guards rely on is still there.
 foreach (['id="deploy-plans"', 'id="ro-editor"', 'id="ro-list"', 'id="ro-schedule-list"', 'id="pr-add"', 'id="pr-editor"', 'id="pr-list"',
           'id="ro-name"', 'id="ro-scope-type"', 'id="ro-scope-id"', 'id="ro-window"', 'id="ro-recurrence"', 'id="ro-at"', 'id="ro-dow"',
-          'id="ro-dom"', 'id="ro-advance"', 'id="ro-maxfail"', 'class="ro-ring"', 'id="pr-policy-id"', 'id="pr-ring"', 'id="pr-reboot"',
-          'id="pr-grace"', 'id="pr-winget"', 'class="pr-auto"'] as $hook) {
+          'id="ro-dom"', 'id="ro-advance"', 'id="ro-maxfail"', 'class="ro-ring"', 'id="pr-policy-id"', 'id="pr-ring"',
+          'id="pr-winget"', 'class="pr-auto"'] as $hook) {
     updates_check(str_contains($h, $hook), "Hook kept: $hook");
 }
-updates_check(!str_contains($h, 'pr-prompt'), 'The restart warning cannot be switched off');
-updates_check(str_contains($h, 'People always get a 5-minute warning.'), 'The rule editor explains the fixed restart warning');
+foreach (['pr-prompt','pr-grace','pr-reboot','reboot_policy','grace_min'] as $removed) {
+    updates_check(!str_contains($h, $removed), "No restart control: $removed");
+}
+updates_check(str_contains($h, 'The update finishes the next time the computer is restarted.'), 'The rule editor explains personal restarts');
 foreach (["action: recurrence === 'once' ? 'rollout_create' : 'schedule_create'", "action: 'rollout_status'", "action: 'rollout_rollback'",
           "action: 'rollout_delete'", "action: 'schedule_toggle'", "action: 'schedule_delete'", "action: 'prule_save'", "action: 'prule_delete'"] as $action) {
     updates_check(str_contains($h, $action), "Action still posted: $action");
@@ -265,10 +285,10 @@ $defaultSummary = 'By default, the plan waits 1 day between stages. It stops whe
 $summaryAt = strpos($form, '<p class="muted small upd-safety-line">' . $defaultSummary . '</p>');
 updates_check(str_contains($form, '<details class="upd-safety">') && !str_contains($form, '<details class="upd-safety" open') && strpos($form, '<details class="upd-safety">') < strpos($form, 'class="ro-ring" value="canary"')
     && $summaryAt !== false && $summaryAt < strpos($form, '<details class="upd-safety">'), 'The default wait and failure threshold are visible above the closed safety settings');
-updates_check(str_contains($form, '<label>Restart during<select id="ro-window"><option value="">Any maintenance window for the computer</option>')
-    && str_contains($form, '<a class="upd-form-link" href="alerts.php">Set maintenance windows</a>'), 'The restart window selector names the default and links to maintenance windows');
-updates_check(str_contains($form, 'Windows updates will install, but app upgrades and restarts wait until a maintenance window is set.'), 'The editor explains what happens without a window');
-updates_check(str_contains($ph, 'Restarts happen during a maintenance window, after the wait period.'), 'The restart rule describes the maintenance window');
+updates_check(str_contains($form, '<label>App upgrades during<select id="ro-window"><option value="">Any maintenance window for the computer</option>')
+    && str_contains($form, '<a class="upd-form-link" href="alerts.php">Set maintenance windows</a>'), 'The app window selector names the default and links to maintenance windows');
+updates_check(str_contains($form, 'App upgrades wait until a maintenance window is set.'), 'The editor explains what happens without a window');
+updates_check(!str_contains($ph, 'Restarts happen during a maintenance window'), 'No restart schedule is promised');
 updates_check(substr_count($form, 'type="submit"') === 1 && str_contains($form, '>Create plan</button>') && !str_contains($form, 'Create and start'), 'One submit: a new plan is still saved, not started');
 $script = substr($ph, (int)strrpos($ph, '<script>'));
 updates_check(str_contains($script, "const PRESETS = { staged: 'canary,broad', full: 'canary,early,broad', all: 'broad' };") && str_contains($script, "document.querySelectorAll('.ro-ring')).filter(c => c.checked).map(c => c.value)"), 'The presets tick the stage boxes; the boxes are what is posted');
@@ -298,8 +318,9 @@ foreach ($said as $value => [$name, $leftOut]) {
         "The choice \"$name\" names its stages and says which computers it leaves out");
 }
 updates_check(str_contains($ph, 'A plan runs the stages you include, starting with Test computers if selected.')
-    && str_contains($ph, 'In each stage, Windows updates install as soon as each computer is online.')
-    && str_contains($ph, 'App upgrades and restarts wait for a maintenance window.'), 'The plan explains which stages run and when each kind of update starts');
+    && str_contains($ph, 'Windows updates install when the computer is online and finish the next time it is restarted.')
+    && str_contains($ph, 'If the computer is already waiting for a restart, further Windows updates wait until then.')
+    && str_contains($ph, 'App upgrades wait for a maintenance window.'), 'The plan explains which stages run and when each kind of update starts');
 updates_check(!str_contains($form, 'Everyone at once') && !str_contains($form, 'Every computer in the plan is offered') && !str_contains($form, 'Everyone else follows') && !str_contains($form, 'all remaining computers')
     && str_contains($form, 'A plan updates only the computers whose stage is one of the stages ticked here. Workstations start in Everyone. Windows Server computers use Servers unless set to Skip.'),
     'No choice or note promises computers that its stages do not reach');

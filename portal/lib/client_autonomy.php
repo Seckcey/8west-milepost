@@ -15,7 +15,7 @@ function client_autonomy_labels():array
         'C0'=>['Checks (read only)','Read computer details and check for problems.'],
         'C1'=>['Reviewed low-risk fixes','Use a reviewed fix, such as print-service recovery.'],
         'C2-updates'=>['Windows and driver updates','Install the exact updates found by this case.'],
-        'C2'=>['Maintenance fixes','Use a reviewed maintenance fix that cannot be undone. Westy can clear a stuck print queue and discard pending jobs, restart an overdue computer and close open programs, or clean up older Windows components on a critically low system drive. With “Ask first” or “Automatic when the reviewer clears it”, a person approves each run. Only “Automatic unless the reviewer refuses” allows it to run unattended.'],
+        'C2'=>['Maintenance fixes','Use a reviewed maintenance fix that cannot be undone. Westy can clear a stuck print queue and discard pending jobs or clean up older Windows components on a critically low system drive. With “Ask first” or “Automatic when the reviewer clears it”, a person approves each run. Only “Automatic unless the reviewer refuses” allows it to run unattended.'],
         'C3'=>['System changes','Use supported recipes that change the system when available.'],
         'C4'=>['Commands Westy writes itself','Run a command Westy creates for the task.'],
     ];
@@ -419,7 +419,7 @@ function client_updates_stop(PDO $pdo,int $client):array
         $next=$old;$next['updates_stopped_at']=gmdate('Y-m-d H:i:s');$next['updates_stopped_by']=(int)$actor['id'];
         $next=client_autonomy_store($pdo,$old,$next,$actor,'Updates stopped by signed-in staff');
         require_once __DIR__.'/patch_stop.php';
-        $result=patch_stop_cancel_queued($pdo, (int)$old['client_id'], [], 'client updates were stopped.', 'updates_stopped');
+        $result=patch_stop_cancel_queued($pdo, (int)$old['client_id'], [], 'client updates were stopped.');
         mp_audit_write($pdo,tenant_require(),(int)$actor['id'],null,'client_updates_stop',patch_stop_client_audit($old,$next,$result),'',true);
         return $next+['cancellations'=>$result];
     });
@@ -444,7 +444,7 @@ function client_updates_pause(PDO $pdo,int $client,?string $until):array
         $next=$old;$next['updates_paused_at']=gmdate('Y-m-d H:i:s');$next['updates_paused_until']=$until;$next['updates_paused_by']=(int)$actor['id'];
         $next=client_autonomy_store($pdo,$old,$next,$actor,'Updates paused by signed-in staff');
         require_once __DIR__.'/patch_stop.php';
-        $result=patch_stop_cancel_queued($pdo, (int)$old['client_id'], [], 'client updates were paused.', 'updates_paused');
+        $result=patch_stop_cancel_queued($pdo, (int)$old['client_id'], [], 'client updates were paused.');
         mp_audit_write($pdo,tenant_require(),(int)$actor['id'],null,'client_updates_pause',patch_stop_client_audit($old,$next,$result),'',true);
         return $next+['cancellations'=>$result];
     });

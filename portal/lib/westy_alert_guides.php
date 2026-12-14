@@ -24,8 +24,7 @@ const WESTY_ALERT_GUIDES = [
         'fix_update_service_bits'=>'Background transfer service repair']],
     'mp-alert-printing'=>['families'=>['custom_print_jobs_stuck'],'fixes'=>[
         'maint_clear_print_queue'=>'Print queue clear','fix_restart_spooler'=>'Print Spooler recovery']],
-    'mp-alert-restart-pending'=>['families'=>['script_signal','custom_restart_overdue_days'],'fixes'=>[
-        'fix_restart_overdue'=>'Overdue computer restart']],
+    'mp-alert-restart-pending'=>['families'=>['script_signal','custom_restart_overdue_days'],'fixes'=>[]],
     'mp-alert-event-log'=>['families'=>['eventlog_error_count'],'fixes'=>[]],
     'mp-alert-antivirus'=>['families'=>WESTY_ALERT_PROTECTION_GUIDE_FAMILIES,'fixes'=>[
         'sec_defender_update_sigs'=>'Defender signature update']],

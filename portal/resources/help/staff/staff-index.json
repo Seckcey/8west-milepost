@@ -1,7 +1,7 @@
 {
   "format": "8west-help-index-v1",
   "index": "staff",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "articles": [
     {
       "id": "mp-find-computer",
@@ -631,12 +631,12 @@
       "audience": [
         "msp_admin"
       ],
-      "title": "Set quiet hours or a restarts-only window",
+      "title": "Set quiet hours or a window for app updates",
       "summary": "Choose which computers get a maintenance window, what it allows, and when it repeats.",
       "keywords": [
         "maintenance window",
         "pause alerts",
-        "update restarts",
+        "app upgrades",
         "local time",
         "repeat"
       ],
@@ -644,7 +644,7 @@
         "Rules and quiet hours",
         "+ Add window",
         "Quiet hours (pause alerts and fixes)",
-        "Restarts only (alerts and fixes keep running)",
+        "App updates only (alerts and fixes keep running)",
         "Start (your local time)",
         "Save window"
       ],
@@ -658,8 +658,8 @@
       "order": 90,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-11-23",
-        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+        "date": "2026-12-13",
+        "commit": "598421ebd8483a646b0866aac3afae9fe1de53f7"
       },
       "body": {
         "format": "blocks",
@@ -672,7 +672,7 @@
             "type": "steps",
             "items": [
               "Open **Alerts** and choose **Rules and quiet hours**. Select **Quiet hours**, then **+ Add window**. Give the window a **Name** you will recognize.",
-              "For **Kind**, choose **Quiet hours (pause alerts and fixes)** to pause computer alerts and automatic fixes. Choose **Restarts only (alerts and fixes keep running)** to allow update restarts while alerts and fixes continue.",
+              "For **Kind**, choose **Quiet hours (pause alerts and fixes)** to pause computer alerts and automatic fixes. Choose **App updates only (alerts and fixes keep running)** to allow app upgrades while alerts and fixes continue.",
               "Under **Scope**, choose **Global (all computers)**, **Client**, **Site**, **Group**, or **Computer**. Pick the **Target** if one is needed. Keep **Enabled** checked to use the window.",
               "Enter **Start (your local time)** and **End (your local time)**. Under **Repeat**, choose **Once**, **Daily**, or **Weekly**. Choose **Save window**."
             ]
@@ -688,8 +688,8 @@
         ]
       },
       "approval": {
-        "approved_by": "opus-5.5",
-        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+        "approved_by": "fable-5.2",
+        "verdict": "Checked window kinds, scope, admin gate and all six ui_labels verbatim against Milepost 598421eb alerts.php; App updates only allows app upgrades, no restart promise left."
       }
     },
     {
@@ -1195,6 +1195,7 @@
       ],
       "ui_labels": [
         "Waiting to restart",
+        "Waiting more than 7 days for a restart",
         "Not reporting",
         "Needs updates",
         "Search clients",
@@ -1211,8 +1212,8 @@
       "order": 170,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-11-23",
-        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+        "date": "2026-12-13",
+        "commit": "598421ebd8483a646b0866aac3afae9fe1de53f7"
       },
       "body": {
         "format": "blocks",
@@ -1224,7 +1225,7 @@
           {
             "type": "steps",
             "items": [
-              "Open **Updates** and choose **Status**. **Up to date** means nothing is waiting to install. **Critical updates** counts computers with urgent updates. **Waiting to restart** counts those that still need a restart. **Not reporting** means Milepost has no Windows update report for that computer.",
+              "Open **Updates** and choose **Status**. **Up to date** means nothing is waiting to install. **Critical updates** counts computers with urgent updates. **Waiting to restart** counts those that still need a restart. If any have waited longer than a week, they appear under **Waiting more than 7 days for a restart**. **Not reporting** means Milepost has no Windows update report for that computer.",
               "Choose **Needs updates**, then type a client or site name in **Search clients**. Read the tag beside the client. For example, **Restart needed** means the next step is a restart. Choose **Export CSV** to download the full report for your team.",
               "For one Windows computer, open its page and find **Windows updates** under **Updates and software**. Choose **Scan now**. The request waits for the computer to check in.",
               "Only an administrator can use **Update this client** or change update plans and rules. The button opens a plan for the chosen client. Only an administrator can use **Install selected** or **Roll back selected** on one computer. A prompt asks them to confirm the updates they picked."
@@ -1232,7 +1233,7 @@
           },
           {
             "type": "paragraph",
-            "text": "**Expected result.** After the computer reports back, **Windows updates** shows the scan time and what is waiting. A computer can have all its updates installed and still need a restart."
+            "text": "**Expected result.** After the computer reports back, **Windows updates** shows the scan time and what is waiting. A computer can have all its updates installed and still need a restart. The update finishes the next time the computer is restarted."
           },
           {
             "type": "paragraph",
@@ -1241,8 +1242,8 @@
         ]
       },
       "approval": {
-        "approved_by": "opus-5.5",
-        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+        "approved_by": "fable-5.2",
+        "verdict": "Checked tiles, 7-day restart list, Restart needed tag, scan and admin-only buttons against Milepost 598421eb patches.php and agent.php; all seven ui_labels verbatim."
       }
     },
     {
@@ -1263,6 +1264,7 @@
       ],
       "ui_labels": [
         "New update plan",
+        "App upgrades during",
         "Show safety settings",
         "Create plan",
         "Held for health",
@@ -1279,8 +1281,8 @@
       "order": 180,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-11-23",
-        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+        "date": "2026-12-13",
+        "commit": "598421ebd8483a646b0866aac3afae9fe1de53f7"
       },
       "body": {
         "format": "blocks",
@@ -1293,7 +1295,7 @@
             "type": "steps",
             "items": [
               "Open **Updates**, then **Update plans**. To use an existing draft, check its name, target and stages. To make your own, choose **New update plan**, enter a name, and use **Applies to** to pick its computers.",
-              "For a single run, choose **One time**. Under **Restart during**, choose a maintenance window. Under **How carefully**, choose the stages you want. A plan reaches only the stages you include. Use **Show safety settings** to check the wait between stages and the failure limit.",
+              "For a single run, choose **One time**. Under **App upgrades during**, choose a maintenance window. Under **How carefully**, choose the stages you want. A plan reaches only the stages you include. Use **Show safety settings** to check the wait between stages and the failure limit.",
               "Choose **Create plan**, check the saved row, then choose **Start** when ready. A recurring plan is saved off. For that kind of plan, check the schedule in **Recurring plans** and choose **Turn on** when ready.",
               "Watch the numbers for each stage. If it says **Held for health**, read the reason and choose **Review alerts**. Use **Pause** to pause a running plan and **Start** to resume it. To stop it from moving to more computers, open **More**, choose **Stop** and confirm.",
               "A paused, stopped, or finished plan may offer **Roll back stage** under **More**. It tries to remove updates this plan installed in the current stage. Read the prompt before you confirm. Some updates may stay installed, and a restart may be needed."
@@ -1301,7 +1303,7 @@
           },
           {
             "type": "paragraph",
-            "text": "**Expected result.** Windows updates can install when the computer is online. Plan restarts and app upgrades need a maintenance window. If both Windows and app updates are due outside a window, Windows updates can go ahead and the apps may wait for a later plan. The row shows how many computers finished or failed."
+            "text": "**Expected result.** Windows updates can install when the computer is online. The plan row can show how many computers are waiting for a restart. Waiting never counts as a failure. The plan holds further Windows updates for those computers. App upgrades can still go ahead during a maintenance window. Milepost never restarts a computer on its own for updates. The update finishes the next time the computer is restarted."
           },
           {
             "type": "paragraph",
@@ -1310,8 +1312,8 @@
         ]
       },
       "approval": {
-        "approved_by": "opus-5.5",
-        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+        "approved_by": "fable-5.2",
+        "verdict": "Checked plan form, restart-wait note, hold on Windows updates, apps in window and no-restart rule against Milepost 598421eb patches.php, patch_rollout.php, patch_hold.php; ui_labels verbatim."
       }
     },
     {
@@ -1320,22 +1322,24 @@
       "audience": [
         "msp_admin"
       ],
-      "title": "Choose update stages, update types, and restart rules",
-      "summary": "Set which Windows computers a rule covers, which updates their plans install, and when those computers can restart.",
+      "title": "Choose stages and update types for Windows computers",
+      "summary": "Set which computers a rule covers, when they join a plan, and which updates the plan installs.",
       "keywords": [
         "drivers",
         "security",
         "critical",
-        "warning",
-        "maintenance window",
+        "test group",
+        "app upgrades",
         "skip"
       ],
       "ui_labels": [
         "Update rules",
         "Add rule",
         "Applies to",
+        "Stage",
         "Which kinds of updates install automatically",
-        "Never restart (just report)",
+        "Also update non-Microsoft apps (Chrome, Zoom, etc.) during plans",
+        "Enabled",
         "Save rule"
       ],
       "related": [
@@ -1348,28 +1352,27 @@
       "order": 190,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-11-23",
-        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+        "date": "2026-12-13",
+        "commit": "598421ebd8483a646b0866aac3afae9fe1de53f7"
       },
       "body": {
         "format": "blocks",
         "blocks": [
           {
             "type": "paragraph",
-            "text": "**Purpose and prerequisites.** Sign in as an administrator to set rules for Windows update plans. With no rule, the computer is in **Everyone**. Its plans install **Security** and **Critical** updates. It restarts only if needed, during a maintenance window."
+            "text": "**Purpose and prerequisites.** Sign in as an administrator to set rules for Windows update plans. Without a rule, workstations use **Everyone** and install **Security** and **Critical** updates. Windows Server computers wait for an administrator to start their plan."
           },
           {
             "type": "steps",
             "items": [
-              "Open **Updates**, choose **Update rules**, then **Add rule**. Give the rule a name. Under **Applies to**, choose all computers, a client, a site, a group, or one computer. Pick the target if asked.",
+              "Open **Updates**, choose **Update rules**, then **Add rule**. Give the rule a name. Under **Applies to**, choose **All computers**, **Client**, **Site**, **Group**, or **Computer**. Pick the target if asked.",
               "Choose its **Stage**. **Test computers** go first in a plan that includes them. **Early group** and **Everyone** run when their stage is included. Choose **Skip** to keep these computers out of staged plans.",
-              "Under **Which kinds of updates install automatically**, select the types you want. Updates marked critical by severity can still be picked for a plan. Turn on the option for non-Microsoft apps if the plan should also upgrade them.",
-              "Under **Restart**, choose **Restart only if needed**, **Never restart (just report)**, or **Restart in a maintenance window**. Set the wait and warning. Leave **Enabled** checked if the rule should apply, then choose **Save rule**."
+              "Under **Which kinds of updates install automatically**, select the types you want. Updates marked critical by severity can still be picked for a plan. Select **Also update non-Microsoft apps (Chrome, Zoom, etc.) during plans** if the plan should upgrade those apps. Leave **Enabled** checked if the rule should apply, then choose **Save rule**."
             ]
           },
           {
             "type": "paragraph",
-            "text": "**Expected result.** The rule appears in the list. A computer’s own rule takes priority over its group, then its site, its client, and finally the rule for all computers. Restarts and app upgrades in a plan wait for a maintenance window."
+            "text": "**Expected result.** The rule appears in the list. A computer’s own rule takes priority over its group, then its site, its client, and finally the rule for all computers. App upgrades in a plan wait for a maintenance window."
           },
           {
             "type": "paragraph",
@@ -1378,8 +1381,8 @@
         ]
       },
       "approval": {
-        "approved_by": "opus-5.5",
-        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+        "approved_by": "fable-5.2",
+        "verdict": "Checked rule form has no restart choices, scope and stage options, workstation and server defaults, app-upgrade window and admin gate against Milepost 598421eb patches.php; ui_labels verbatim."
       }
     },
     {
@@ -1819,8 +1822,8 @@
       "order": 260,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-11-23",
-        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+        "date": "2026-12-13",
+        "commit": "598421ebd8483a646b0866aac3afae9fe1de53f7"
       },
       "body": {
         "format": "blocks",
@@ -1832,7 +1835,7 @@
           {
             "type": "steps",
             "items": [
-              "Review the checkboxes under **Look**, **Updates**, **Fix**, and **Use the screen**. The four that start off are **Network map**, **Automatic Windows and driver updates**, **Restart a computer whose restart is overdue**, and **Component store cleanup on a low system drive**. Read what a choice allows before you turn it on. Choose **Save Westy settings**.",
+              "Review the checkboxes under **Look**, **Updates**, **Fix**, and **Use the screen**. The three that start off are **Network map**, **Automatic Windows and driver updates**, and **Component store cleanup on a low system drive**. Read what a choice allows before you turn it on. Choose **Save Westy settings**.",
               "Under **AI Staff**, check the name of the role before choosing **Stop**. Technicians can stop a role too. Stopping **Dispatcher** prevents new automatic queues. Stopping **L1 Technician** stops new unattended work from that role and asks its current queue to stop.",
               "To restart automatic alert intake after a stop, use **Resume** for each of those two roles that was stopped. When the queue has finished stopping, choose **Resume alert investigation** if shown. Only an administrator can resume.",
               "Under **Sponsor**, choose **Accept responsibility as sponsor** to accept for yourself. Any administrator can choose **Withdraw sponsorship**. Without a sponsor, automatic queues can open. Each action then waits for a named person’s approval.",
@@ -1850,8 +1853,8 @@
         ]
       },
       "approval": {
-        "approved_by": "opus-5.5",
-        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+        "approved_by": "fable-5.2",
+        "verdict": "Checked the four groups and the three off-by-default choices shown, with the restart choice no longer listed, against Milepost 598421eb westy_settings.php and westy_capability_policy.php."
       }
     },
     {
@@ -2169,17 +2172,18 @@
         "msp_admin"
       ],
       "title": "When Windows is waiting for a restart",
-      "summary": "Tell a restart notice from an overdue restart and see how Westy checks for active work before scheduling one.",
+      "summary": "Tell a restart notice from an overdue restart, see what Westy checks, and find out who can restart the computer.",
       "keywords": [
         "reboot",
         "uptime",
         "pending",
         "overdue",
-        "maintenance window",
-        "unsaved work"
+        "unsaved work",
+        "finish updates"
       ],
       "ui_labels": [
-        "Restart overdue"
+        "Restart overdue",
+        "Restart this computer"
       ],
       "related": [
         "mp-updates-status",
@@ -2191,33 +2195,33 @@
       "order": 284,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-12-06",
-        "commit": "137e16158e2914ba9e1c2bb85037b53e6f19875d"
+        "date": "2026-12-13",
+        "commit": "598421ebd8483a646b0866aac3afae9fe1de53f7"
       },
       "body": {
         "format": "blocks",
         "blocks": [
           {
             "type": "paragraph",
-            "text": "**What this alert means.** A scheduled check can flag several problems. A message about a pending restart means Windows may need one to finish an update. **Restart overdue** means a restart is pending and the computer has been running past the alert limit."
+            "text": "**What this alert means.** A restart notice means Windows may need a restart to finish an update. **Restart overdue** means a restart is pending and the computer has been running past the alert limit."
           },
           {
             "type": "paragraph",
-            "text": "**What Westy checks.** Westy checks whether Windows still needs a restart and how long the computer has been running. Before scheduling one, it checks whether anyone is using the computer and whether Windows is installing software."
+            "text": "**What Westy checks.** Westy checks whether Windows still needs a restart and explains what it finds."
           },
           {
             "type": "paragraph",
-            "text": "**What Westy may fix.** A restart notice by itself is for diagnosis only. For a confirmed overdue alert, Westy may run **Overdue computer restart** if the team's settings allow it. Automatic restarts need an open restart window. Open programs close and unsaved work can be lost."
+            "text": "**What Westy may fix.** There is no automatic fix. Westy never restarts the computer."
           },
           {
             "type": "paragraph",
-            "text": "**When Westy hands off to a person.** If someone is working, software is installing, or Westy cannot tell, a technician arranges a suitable time. Afterward, a fresh reading shows whether Windows has cleared the restart request."
+            "text": "**When Westy hands off to a person.** Ask the person using the computer to save their work and restart when ready. Only an administrator can restart it from the computer’s page: under **Run a command**, choose **Restart this computer**, then **Run command**. The update finishes the next time the computer is restarted."
           }
         ]
       },
       "approval": {
         "approved_by": "fable-5.2",
-        "verdict": "Checked fix label, in-use and installing checks, settings gate and notice diagnose-only route against Milepost 137e1615; ui_label verbatim; 974 bytes."
+        "verdict": "Checked alert label, admin-only Restart this computer under Run a command, and no-restart wording against Milepost 598421eb; no-fix line relies on recipe refusal in PR #1122; ui_labels verbatim."
       }
     },
     {

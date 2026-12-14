@@ -269,10 +269,7 @@ function automation_dispatch_candidate_scoped(int $aid, array $al, ?int $session
                         || ($recipe['action_class']==='C2' && (!ai_staff_installed($pdo) || !ai_staff_autonomy_columns($pdo)))
                         || (isset(MP_DEVICE_WIDE_HELPERS[$al['rule_key']]) && !westy_repair_helper_target($pdo,$al,$a['match_rule'])))
                         return ['ok'=>false,'reason'=>'safety_blocked'];
-                    if ($restart) {
-                        require_once __DIR__.'/patch.php';
-                        if (!patch_allows_overdue_restart($pdo,(int)$agent['id'])) return ['ok'=>false,'reason'=>'safety_blocked'];
-                    }
+                    if ($restart) return ['ok'=>false,'reason'=>'safety_blocked'];
                     return ['ok'=>false,'reason'=>'westy_only'];
                 }
                 if ($preview) return ['ok'=>true, 'reason'=>'eligible'];

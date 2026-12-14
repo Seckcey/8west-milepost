@@ -156,9 +156,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $_SESSION['mp_flash'] = ['err', 'Only admins can run scripts.'];
         } else {
             $sid = (int)($_POST['script_id'] ?? 0);
-            $jid = $sid > 0 ? script_run_on_agent($sid, $id, (int)$user['id']) : 0;
+            try {
+                $jid = $sid > 0 ? script_run_on_agent($sid, $id, (int)$user['id']) : 0;
+            } catch (Throwable $e) {
+                $text = repair_execution_refusal_text($e, 'this script');
+                if ($text === null) throw $e;
+                $_SESSION['mp_flash'] = ['err', $text];
+                $jid = null;
+            }
             if ($jid > 0) { audit((int)$user['id'], $id, 'run_script', "script#$sid job#$jid"); $_SESSION['mp_flash'] = ['ok', 'Script queued — it runs on the next agent check-in.']; }
-            else { $_SESSION['mp_flash'] = ['err', 'Pick a script to run.']; }
+            elseif ($jid === 0) { $_SESSION['mp_flash'] = ['err', 'Pick a script to run.']; }
         }
     } elseif ($action === 'update_agent') {
         $name = mb_substr(trim((string)($_POST['display_name'] ?? '')), 0, 128);
@@ -670,6 +677,7 @@ mp_computer_confirm_dialog($agent);
 // it can open a terminal (its own filter), and the live channel the terminal runs over set up.
 // Offline, the computer's button there is disabled, so the link is not offered.
 require_once __DIR__ . '/../lib/terminal_grant.php';
+require_once __DIR__ . '/../lib/file_transfer.php';
 // A computer whose enrollment key cannot be used again cannot renew its sign-in key (hello v2). The
 // portal records each refusal; say so here, with the reason, instead of leaving it to a log.
 require_once __DIR__ . '/../lib/rt_hello.php';
@@ -690,6 +698,8 @@ $render_pagehead = function () use ($online, $agent, $wolMac, $wolSender, $wolVe
         'isAdmin' => $isAdmin, 'remoteDecision' => $remoteDecision, 'liveUser' => $liveUser, 'liveUptime' => $liveUptime,
         'curVer' => $curVer, 'csrf' => $csrf, 'isoBadge' => $isoBadge, 'canWake' => $canWake, 'wolMac' => $wolMac,
         'wolSender' => $wolSender, 'wolVerdict' => $wolVerdict, 'toolsOn' => $toolsOn, 'rdRepairAgentOk' => $rdRepairAgentOk,
+        'canFiles' => $isAdmin && $agentPlatform === 'windows'
+            && $agent['client_name'] !== null && ft_pilot_allows(tenant_require(), (int)$agent['id']),
         'canTerminal' => $canTerminal]);
 };
 
@@ -1189,10 +1199,12 @@ $render_bitdefender = function () use ($csrf, $agent): void {
     try {
         // The agent already passed the signed-in tenant's lookup. Keep this gate local to that tenant.
         $gateOpen = tenant_scope((int)$agent['tenant_id'], static fn(): bool => bd_deploy_panel_gate_open(db()));
+        $localFacts = $gateOpen ? tenant_scope((int)$agent['tenant_id'],
+            static fn(): array => mp_bd_protection_local(db(), (int)$agent['client_id'], (int)$agent['id'], receiptOnly: true)) : null;
     } catch (Throwable $e) {
         $gateOpen = false;
     }
-    echo $gateOpen ? bd_deploy_render_panel_placeholder($agent) : bd_deploy_render_panel(null, $csrf, $agent);
+    echo $gateOpen ? bd_deploy_render_panel_placeholder($agent, $localFacts) : bd_deploy_render_panel(null, $csrf, $agent);
 };
 
 $render_runcmd = function () use ($isAdmin, $csrf, $agent): void {

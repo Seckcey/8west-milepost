@@ -6,7 +6,7 @@
  *                                   returns { ok, job: {id, job_type, payload} } or { ok, job:null }
  *   GET  /api/jobs.php?job_id=N  -> the by-id claim after a realtime wake-up (lib/job_rt_claim.php):
  *                                   returns { ok, job: {id, job_type, payload, not_after}, reason:"ok" }
- *                                   or { ok, job:null, reason }. An out-of-window rollout restart is held. The realtime
+ *                                   or { ok, job:null, reason }. Old rollout restarts are expired. The realtime
  *                                   frame is only a wake-up; the agent runs what THIS returns.
  *   POST /api/jobs.php           -> report a result for a job
  *                                   body: { job_id, status:"done"|"error", exit_code, output }
@@ -97,13 +97,6 @@ if ($method === 'GET') {
         }
 
         $allowedJobTypes = mp_agent_allowed_job_types($claimAgent);
-        if (!in_array('restart', $allowedJobTypes, true)) {
-            // Otherwise bulk expiry would strand the installed target on a refused job.
-            require_once __DIR__ . '/../../lib/patch_restart_gate.php';
-            if (patch_restart_needs_person_now($pdo, (int)$claimAgent['id'], $claimAgent)) {
-                patch_restart_hold_unclaimable($pdo, (int)$claimAgent['id']);
-            }
-        }
         if ($allowedJobTypes === []) {
             $refusedIds = $pdo->prepare(
                 script_runs_legacy_sql($pdo, 'SELECT id FROM jobs WHERE agent_id=? AND status="queued"/*script_run_legacy*/ ORDER BY id FOR UPDATE')
@@ -171,7 +164,8 @@ if ($method === 'GET') {
                     require_once __DIR__ . '/../../lib/patch_stop.php';
                     if (!patch_install_claim_allowed($pdo, (int)$claimAgent['id'], $next)) continue;
                 }
-                if ($next['job_type'] === 'restart') {
+                if ($next['job_type'] === 'restart' || (in_array($next['job_type'], ['powershell','cmd'], true)
+                    && str_contains((string)$next['payload'], 'shutdown.exe'))) {
                     require_once __DIR__ . '/../../lib/patch_restart_gate.php';
                     if (!patch_restart_claim_allowed($pdo, (int)$claimAgent['id'], $next)) continue;
                 }

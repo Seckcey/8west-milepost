@@ -5,6 +5,7 @@ if (PHP_SAPI !== 'cli') exit(2);
 define('PATCH_STOP_TEST_FIXTURE', true);
 require __DIR__ . '/patch_restart_gate_mysql_test.php';
 require_once $root . '/lib/client_autonomy.php';
+mp_test_execute_sql_file($p, mp_test_migration('2026-08-10_phase7_t6_tenant_settings.sql'));
 
 $q = static function (string $sql, array $args = []) use ($p): PDOStatement {
     $stmt = $p->prepare($sql);
@@ -24,8 +25,6 @@ $p->exec("UPDATE users SET full_name='Operator A' WHERE tenant_id=1 AND id=3");
 $p->exec("UPDATE patch_rollouts SET status='draft',scope_type='device',scope_id=1 WHERE tenant_id=1 AND id=1");
 $p->exec("UPDATE patch_rollout_targets SET ring='broad',kb_list='KB7000001' WHERE rollout_id=1");
 $p->exec("INSERT INTO agent_patch_status(agent_id,last_scan_at,pending_json,reboot_pending) VALUES(1,UTC_TIMESTAMP(),'[]',1)");
-$p->exec("INSERT INTO maintenance_windows(id,tenant_id,scope_type,starts_at,ends_at,recurrence,is_enabled,purpose)
-    VALUES(1,1,'global',UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 2 HOUR,'none',1,'restarts_only')");
 $p->exec('DELETE FROM tenant_settings WHERE tenant_id=1');
 $p->exec("INSERT INTO tenant_settings(tenant_id,alert_email_to) VALUES(2,'preserved')");
 
@@ -132,12 +131,6 @@ $queued = static function (int $id, string $kb, int $run = 3) use ($p, $q): int 
         VALUES(?,?,'broad','installing',?,?,1)", [$run,$id,$kb,$job]);
     return $job;
 };
-$restart = static function (int $id) use ($p, $q, $target): int {
-    $t = $target($id);
-    $job = mp_job_insert($p, $id, null, 'restart', json_encode(['warning_seconds'=>300, 'patch_rollout_target_id'=>(int)$t['id']]));
-    $q('UPDATE patch_rollout_targets SET reboot_job_id=? WHERE id=?', [$job,$t['id']]);
-    return $job;
-};
 $p->exec("INSERT INTO patch_rollout_schedules(id,tenant_id,scope_type,scope_id,ring_order)
     VALUES(1,1,'device',61,JSON_ARRAY('broad'))");
 $p->exec("INSERT INTO patch_rollouts(id,tenant_id,scope_type,scope_id,schedule_id,ring_order,status)
@@ -150,28 +143,16 @@ $agent(61, null);
 $install = $queued(61, 'KB7000001');
 $winget = mp_job_insert($p, 61, null, 'winget_install', 'Example.App');
 $q("UPDATE patch_rollout_targets SET winget_job_id=?,app_list='Example.App' WHERE agent_id=61", [$winget]);
-foreach ([62,63] as $id) {
-    $agent($id);
-    $q("INSERT INTO patch_rollout_targets(rollout_id,agent_id,ring,state,kb_list) VALUES(3,?,'broad','installed','KB7000001')", [$id]);
-}
-$waitingRestart = $restart(62);
-$sent = $restart(63);
-$jobUpdate($sent, "status='running',picked_at=UTC_TIMESTAMP()");
-$agent(71);
-$p->exec("INSERT INTO patch_rollout_targets(rollout_id,agent_id,ring,state) VALUES(3,71,'broad','installed')");
-$finishedRestart = $restart(71);
-$jobUpdate($finishedRestart,"status='done',picked_at=UTC_TIMESTAMP()-INTERVAL 2 DAY,finished_at=UTC_TIMESTAMP()-INTERVAL 2 DAY");
 $p->exec("UPDATE patch_rollouts SET status='running' WHERE id=1 AND tenant_id=1");
 $running = mp_job_insert($p, 1, null, 'patch_install', 'KB7000001');
 $q("UPDATE patch_rollout_targets SET state='installing',install_job_id=?,attempts=1 WHERE id=1", [$running]);
 check($claim()['id'] === $running, 'the real polling claim wins before Stop');
-$p->exec("ALTER TABLE patch_rollout_targets ADD CONSTRAINT stop_fixture_reject_clear CHECK (state<>'installed' OR reboot_job_id IS NOT NULL)");
+$p->exec("ALTER TABLE patch_rollout_targets ADD CONSTRAINT stop_fixture_reject_clear CHECK (state<>'pending')");
 [$code,$failedStop] = $post(3,'stop');
 check($code === 200 && $failedStop['ok'] && $failedStop['cancellation_failed'] && !isset($failedStop['installs'])
     && patch_tenant_stop($p)['stopped_by'] === 3 && str_contains($failedStop['warning'],'refused at pickup')
-    && $status($install) === 'queued' && $status($winget) === 'queued' && $status($waitingRestart) === 'queued',
+    && $status($install) === 'queued' && $status($winget) === 'queued',
     'a failed unlink preserves the stop and rolls back only the cancellations');
-$p->exec("UPDATE patch_rollout_targets SET kb_list='KB7000001' WHERE agent_id=62");
 [$code,$failedBlock] = $post(3,'block',['kb'=>'7000001']);
 check($code === 200 && $failedBlock['cancellation_failed'] && patch_tenant_stop($p)['blocked_kbs'] === ['KB7000001']
     && !isset($failedBlock['installs']) && $status($install)==='queued','a failed sweep leaves the block active too');
@@ -182,21 +163,14 @@ $post(1,'unblock',['kb'=>'7000001']);
 $p->exec('ALTER TABLE patch_rollout_targets DROP CHECK stop_fixture_reject_clear');
 [$code,$reply] = $post(3,'stop');
 check($code === 200 && $reply['ok'] && patch_tenant_stop($p)['stopped_by'] === 3, 'technician stops all updates');
-check($reply['installs'] === 2 && $reply['restarts'] === 1 && $reply['installs_running'] === 1 && $reply['restarts_handed_off'] === 1
-    && $reply['computer_ids'] === ['installs'=>[61],'restarts'=>[62],'installs_running'=>[1],'restarts_handed_off'=>[63]],
+check($reply['installs'] === 2 && $reply['installs_running'] === 1
+    && $reply['computer_ids'] === ['installs'=>[61],'installs_running'=>[1]],
     'counts reflect changed jobs, with distinct computer ids and separate in-flight work');
 check($status($install) === 'expired' && $status($winget) === 'expired' && $target(61)['state'] === 'pending'
     && $target(61)['install_job_id'] === null && $target(61)['winget_job_id'] === null && (int)$target(61)['attempts'] === 0,
     'fully cancelled scheduled target without a client gets its attempt back');
-check($status($waitingRestart) === 'expired' && $target(62)['reboot_job_id'] === null && $target(62)['state'] === 'installed',
-    'cancelled restart unlinks and leaves installed state');
-check($status($running) === 'running' && (int)$target(1)['install_job_id'] === $running
-    && $status($sent) === 'running' && (int)$target(63)['reboot_job_id'] === $sent, 'pickup wins for both types');
-check(patch_stop_live_work($p) === ['installs_running'=>[1],'restarts_handed_off'=>[63]]
-    && $status($finishedRestart)==='done','on reload only work that has not finished is reported');
-$jobUpdate($sent,"status='done',finished_at=UTC_TIMESTAMP()");
-check(patch_stop_live_work($p)['restarts_handed_off']===[], 'the last finished restart leaves the live list');
-$p->exec("UPDATE patch_rollout_targets SET state='verified' WHERE agent_id=71");
+check($status($running) === 'running' && (int)$target(1)['install_job_id'] === $running, 'pickup wins before Stop');
+check(patch_stop_live_work($p) === ['installs_running'=>[1]],'on reload only work that has not finished is reported');
 tenant_unbind();
 try { check(tenant_scope(2, static fn(): array => patch_tenant_stop($p)) === $empty && $status($foreign) === 'queued',
     'second tenant settings and open job untouched'); }
@@ -209,7 +183,7 @@ $lost = patch_tenant_stop_set($p,$actor);
 check($lost['installs']===1 && $lost['computer_ids']['installs']===[73] && $status($orphan)==='expired',
     'a plan job with no remaining target is still cancelled and counted');
 $again = patch_tenant_stop_set($p,$actor);
-check($again['installs'] === 0 && $again['restarts'] === 0 && $again['computer_ids']['installs_running'] === [1],
+check($again['installs'] === 0 && $again['computer_ids']['installs_running'] === [1],
     'a second stop never reports the first cancellations again');
 check(patch_client_block_reason($p,0,time()) === 'updates_stopped_all', 'a clientless computer sees the stop');
 
@@ -235,8 +209,8 @@ $agent(64);
 $offer(64,['KB7000001']);
 $p->exec("INSERT INTO patch_rollouts(id,tenant_id,scope_type,scope_id,ring_order,status)
     VALUES(4,1,'device',64,JSON_ARRAY('broad'),'running')");
-$p->exec("UPDATE patch_rollout_targets SET state='verified' WHERE rollout_id=3 AND agent_id IN (62,63)");
 $jobUpdate($running, "status='done',picked_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR,finished_at=UTC_TIMESTAMP()-INTERVAL 90 MINUTE");
+check(patch_stop_live_work($p)['installs_running']===[], 'a completed install leaves the live list');
 $p->exec("INSERT INTO patch_rollout_schedules(tenant_id,scope_type,ring_order,recurrence,at_time,is_enabled)
     VALUES(1,'global',JSON_ARRAY('broad'),'daily','00:00:00',1)");
 $p->exec('CREATE TABLE sites(id INT UNSIGNED PRIMARY KEY, client_id INT UNSIGNED NOT NULL)');
@@ -263,13 +237,9 @@ $tick();
 check($jobs() === $before && $target(1)['state'] === 'installed' && $target(1)['reboot_job_id'] === null
     && $target(61)['state'] === 'pending' && $target(64)['state'] === 'pending',
     'stopped scheduled and one-time plans wait while a previously picked-up install finishes without a restart');
-check(patch_rollout_hold_latest($p,1)[1]['reason'] === 'updates_stopped_all'
-    && patch_rollout_hold_latest($p,3)[61]['reason'] === 'updates_stopped_all', 'both waiting states explain the tenant stop');
-$p->exec('UPDATE agent_patch_status SET last_scan_at=UTC_TIMESTAMP()-INTERVAL 3 HOUR WHERE agent_id=1');
-$tick();
-check(patch_rollout_hold_latest($p,1)[1]['reason'] === 'updates_stopped_all' && $target(1)['reboot_job_id'] === null,
-    'the stop remains visible when the next scan is also overdue');
-$p->exec('UPDATE agent_patch_status SET last_scan_at=UTC_TIMESTAMP() WHERE agent_id=1');
+check(patch_rollout_hold_latest($p,1)[1]['reason'] === 'restart_person'
+    && patch_rollout_hold_latest($p,3)[61]['reason'] === 'updates_stopped_all'
+    && patch_rollout_get(1)['status'] === 'running', 'the completed install waits for its user while pending installs show the stop');
 check((int)$q('SELECT COUNT(*) FROM patch_rollouts WHERE tenant_id=1 AND schedule_id IS NOT NULL')->fetchColumn() === 1
     && $q("SELECT last_run_at FROM patch_rollout_schedules WHERE tenant_id=1 AND scope_type='global'")->fetchColumn() !== null,
     'a stopped global schedule consumes its slot without creating a plan');
@@ -283,15 +253,11 @@ $tick();
 check($jobs() === $before + 1 && $target(61)['kb_list'] === 'KB7000002' && $target(61)['state'] === 'installing'
     && $target(64)['state'] === 'pending' && $target(1)['reboot_job_id'] === null,
     'only the unblocked KB runs on the next tick');
-check(patch_rollout_hold_latest($p,4)[64]['reason'] === 'kb_blocked' && patch_rollout_hold_latest($p,1)[1]['reason'] === 'kb_blocked',
-    'a blocked-only offer is never verified and an installed blocked KB withholds its restart');
+check(patch_rollout_hold_latest($p,4)[64]['reason'] === 'kb_blocked' && patch_rollout_hold_latest($p,1)[1]['reason'] === 'restart_person',
+    'a blocked-only offer is never verified and an installed update still waits for the user');
 $allowed = (int)$target(61)['install_job_id'];
 $agent(65);
 $badInstall = $queued(65, 'KB7000002,KB7000003');
-$agent(66);
-$p->exec("INSERT INTO patch_rollout_targets(rollout_id,agent_id,ring,state,kb_list)
-    VALUES(3,66,'broad','installed','KB7000003')");
-$badRestart = $restart(66);
 $agent(70);
 $cancelledWu = $queued(70, 'KB7000005');
 $activeApp = mp_job_insert($p,70,null,'winget_install','Example.App');
@@ -307,52 +273,23 @@ check($partial['installs'] === 1 && $partial['computer_ids']['installs_running']
     && $status($cancelledWu) === 'expired' && $status($activeApp) === 'running', 'only the unpicked Windows job is cancelled');
 $jobUpdate($activeApp, "status='done',finished_at=UTC_TIMESTAMP()-INTERVAL 90 MINUTE");
 $report = patch_kb_block($p, $actor, '7000003', 'Review');
-check($report['installs'] === 1 && $report['restarts'] === 1 && $report['computer_ids']['installs'] === [65]
-    && $report['computer_ids']['restarts'] === [66] && $status($badInstall) === 'expired' && $status($badRestart) === 'expired'
+check($report['installs'] === 1 && $report['computer_ids']['installs'] === [65] && $status($badInstall) === 'expired'
     && $status($allowed) === 'queued', 'blocking a KB cancels exactly the affected queued targets');
-$p->exec("UPDATE patch_rollout_targets SET state='verified' WHERE rollout_id=3 AND agent_id=66");
 $post(1,'unblock',['kb'=>'7000001']);
+$p->exec('UPDATE patch_rollouts SET ring_started_at=UTC_TIMESTAMP()-INTERVAL 5 DAY WHERE tenant_id=1 AND id=3');
 $tick();
-check((int)$target(1)['reboot_job_id'] > 0 && (int)$target(64)['install_job_id'] > 0,
-    'unblocking allows the waiting restart and install on a subsequent tick');
+check($target(1)['state'] === 'installed' && (int)$target(64)['install_job_id'] > 0,
+    'unblocking allows the pending install while the other computer waits for its user');
 $tick();
-check($target(70)['reboot_job_id'] === null && patch_rollout_hold_latest($p,3)[70]['reason'] === 'kb_blocked',
-    'a picked-up app finishing after cancellation of its Windows sibling cannot restart through the KB block');
+check(patch_rollout_hold_latest($p,3)[70]['reason'] === 'kb_blocked',
+    'finishing the app preserves the block on its cancelled Windows sibling');
+check(patch_rollout_get(3)['ring_started_at']===null, 'a mixed target still held by its Windows block cannot accrue soak time');
 $post(1,'unblock',['kb'=>'7000005']);
 $tick();
 check($target(70)['state']==='pending' && (int)$target(70)['attempts']===0,
     'a stop-cancelled Windows track keeps its automatic retry when its app sibling has settled');
 
-// Change storage behind an already queued restart so cancellation cannot hide a missing claim check.
-$held = static function (int $job, string $why, string $route = 'poll', string $reason = PATCH_RESTART_STOP) use ($claim, $target, $status, $q): void {
-    check($claim($route, $job) === null && $status($job) === 'expired' && $target(1)['reboot_job_id'] === null
-        && $target(1)['state'] === 'installed' && $target(1)['last_error'] === ''
-        && $q('SELECT output FROM jobs WHERE id=?', [$job])->fetchColumn() === $reason,
-        "$why holds and unlinks the restart at $route claim");
-};
 $p->exec("UPDATE tenant_settings SET updates_stopped_at=UTC_TIMESTAMP() WHERE tenant_id=1");
-$held((int)$target(1)['reboot_job_id'], 'tenant stop');
-$overlap = $restart(1);
-$jobUpdate($overlap, "payload=JSON_OBJECT('warning_seconds',30,'patch_rollout_target_id',1)");
-$p->exec("UPDATE patch_rollouts SET status='paused' WHERE tenant_id=1 AND id=1");
-$setInventory(null);
-$held($overlap, 'tenant stop before a paused plan, missing inventory and a short warning');
-$setInventory($snapshot('Windows 11 Pro'));
-$p->exec("UPDATE patch_rollouts SET status='running' WHERE tenant_id=1 AND id=1");
-$anonymousRestart = mp_job_insert($p, 1, null, 'restart', '');
-$held($anonymousRestart, 'no proof of a manual restart during stop');
-[, $flash] = $post(1,'queue_job',['job_type'=>'restart']);
-$manualRestart = (int)$q("SELECT j.id FROM jobs j JOIN agents a ON a.id=j.agent_id
-    WHERE a.tenant_id=1 AND a.id=1 AND j.created_by=1 AND j.job_type='restart' AND j.payload='' AND j.status='queued'")->fetchColumn();
-check($flash[0] === 'ok' && $manualRestart > 0, 'the Restart button queues a personal restart during Stop');
-check($claim()['id'] === $manualRestart, 'a manual restart still works during Stop');
-$jobUpdate($manualRestart, "status='done',finished_at=UTC_TIMESTAMP()");
-$manualRt = mp_job_insert($p, 1, 1, 'restart', '');
-$jobUpdate($manualRt, "status='running',delivered_via='realtime',picked_at=UTC_TIMESTAMP()");
-check($claim('rt',$manualRt)['id'] === $manualRt, 'a manual restart still works over realtime during Stop');
-foreach ([$manualRestart,$manualRt] as $button) {
-    $jobUpdate($button, "status='done',picked_at=UTC_TIMESTAMP()-INTERVAL 13 HOUR,finished_at=UTC_TIMESTAMP()-INTERVAL 13 HOUR");
-}
 [, $flash] = $post(1,'patch_install',['kb'=>['KB7000003']]);
 check($flash[0] === 'err' && str_contains($flash[1],'KB7000003'), 'manual install identifies the blocked KB');
 [, $flash] = $post(1,'patch_install',['kb'=>['KB7000002']]);
@@ -370,10 +307,10 @@ finally { tenant_bind(1); }
 $manualReport = patch_kb_block($p,$actor,' kb700004 ','');
 check($claim() === null && $status($beforeBlock) === 'expired' && $status($manualForeign) === 'queued'
     && $manualReport['installs'] === 1 && $manualReport['computer_ids']['installs'] === [1]
-    && str_contains($q('SELECT output FROM jobs WHERE id=?', [$beforeBlock])->fetchColumn(), 'KB700004')
-    && !patch_restart_busy($p,1,0,time()), 'a block cancels a queued manual install without leaving a restart blocker');
+    && str_contains($q('SELECT output FROM jobs WHERE id=?', [$beforeBlock])->fetchColumn(), 'KB700004'),
+    'a block cancels a queued manual install and reports the affected KB');
 $stale = mp_job_insert($p,1,1,'patch_install','KB700004');
-check($claim() === null && $status($stale) === 'expired' && !patch_restart_busy($p,1,0,time()),
+check($claim() === null && $status($stale) === 'expired',
     'a manual job left queued by an older block is closed at poll');
 $manualPicked = mp_job_insert($p,1,1,'patch_install','KB7000004');
 $jobUpdate($manualPicked, "status='running',delivered_via='realtime',picked_at=UTC_TIMESTAMP()");
@@ -382,48 +319,6 @@ check($claim('rt',$manualPicked) === null && $status($manualPicked) === 'running
     'a block withholds an install on realtime pickup without claiming cancellation');
 $jobUpdate($manualPicked, "status='done',finished_at=UTC_TIMESTAMP()");
 $p->exec("UPDATE tenant_settings SET updates_stopped_at=NULL WHERE tenant_id=1");
-$p->exec("UPDATE client_autonomy_policies SET updates_stopped_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND client_id=1");
-$held($restart(1),'client stop','poll',PATCH_RESTART_STOP_OUTPUTS['updates_stopped']);
-$p->exec('UPDATE client_autonomy_policies SET updates_stopped_at=NULL WHERE tenant_id=1 AND client_id=1');
-$p->exec('UPDATE client_autonomy_policies SET updates_paused_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND client_id=1');
-$held($restart(1),'client pause','poll',PATCH_RESTART_STOP_OUTPUTS['updates_paused']);
-$p->exec('UPDATE client_autonomy_policies SET updates_paused_at=NULL WHERE tenant_id=1 AND client_id=1');
-$p->exec("UPDATE patch_rollout_targets SET kb_list='KB7000003' WHERE id=1");
-$held($restart(1),'blocked KB','poll',PATCH_RESTART_STOP_OUTPUTS['kb_blocked']);
-$rt = $restart(1);
-$jobUpdate($rt, "status='running',delivered_via='realtime',picked_at=UTC_TIMESTAMP()");
-$held($rt,'blocked KB','rt',PATCH_RESTART_STOP_OUTPUTS['kb_blocked']);
-check(!mp_active_tenant_write($p,1,static fn(PDO $pdo): bool => patch_restart_busy($pdo,1,0,time())),
-    'a refused realtime restart was never handed out and cannot hold the next restart');
-$p->exec("UPDATE patch_rollout_targets SET kb_list='KB7000001' WHERE id=1");
-foreach (['draft','paused','halted','completed'] as $state) {
-    $job = $restart(1);
-    $q('UPDATE patch_rollouts SET status=? WHERE tenant_id=1 AND id=1', [$state]);
-    $held($job,$state,'poll',PATCH_RESTART_PLAN);
-}
-$p->exec("UPDATE patch_rollouts SET status='running' WHERE tenant_id=1 AND id=1");
-foreach (['policy','invalid sample','failed lookup'] as $condition) {
-    $ready = $restart(1);
-    $jobUpdate($ready, 'created_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE');
-    $p->exec('UPDATE agent_patch_status SET last_scan_at=UTC_TIMESTAMP() WHERE agent_id=1');
-    if ($condition === 'policy') $p->exec('RENAME TABLE policy_assignments TO unavailable_assignments');
-    if ($condition === 'invalid sample') $p->exec('INSERT INTO agent_metrics_latest VALUES(1,NULL,UTC_TIMESTAMP())');
-    if ($condition === 'failed lookup') $p->exec('RENAME TABLE agent_metrics_latest TO unavailable_metrics');
-    try {
-        check($claim()['id'] === $ready, "a fresh scan independently proves the in-window restart for a running plan ($condition)");
-    } finally {
-        if ($condition === 'policy') $p->exec('RENAME TABLE unavailable_assignments TO policy_assignments');
-        if ($condition === 'invalid sample') $p->exec('DELETE FROM agent_metrics_latest WHERE agent_id=1');
-        if ($condition === 'failed lookup') $p->exec('RENAME TABLE unavailable_metrics TO agent_metrics_latest');
-    }
-    $jobUpdate($ready, "status='done',picked_at=UTC_TIMESTAMP()-INTERVAL 13 HOUR,finished_at=UTC_TIMESTAMP()-INTERVAL 13 HOUR");
-}
-$ready = $restart(1);
-$jobUpdate($ready, 'created_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE');
-$p->exec('UPDATE agent_patch_status SET last_scan_at=UTC_TIMESTAMP() WHERE agent_id=1');
-check($claim()['id'] === $ready, 'the same in-window restart is eligible for a running plan');
-$jobUpdate($ready, "status='done',finished_at=UTC_TIMESTAMP()");
-
 // Client controls use the same cancellation path, including when only one track has started.
 $_SERVER['REQUEST_METHOD'] = 'POST';
 $_POST = ['csrf'=>'synthetic-s1-csrf'];
@@ -433,30 +328,27 @@ $inFlight = $queued(67,'KB7000002');
 $jobUpdate($inFlight, "status='running',picked_at=UTC_TIMESTAMP()");
 $sibling = mp_job_insert($p, 67, null, 'winget_install', 'Example.App');
 $q("UPDATE patch_rollout_targets SET winget_job_id=?, app_list='Example.App' WHERE agent_id=67", [$sibling]);
-$clientRestart = $restart(1);
 $paused = client_updates_pause($p,1,null);
 check($paused['cancellations']['installs']===2 && $paused['cancellations']['computer_ids']['installs']===[64,67]
-    && $paused['cancellations']['restarts']===1
     && $paused['cancellations']['computer_ids']['installs_running']===[67]
     && str_contains(patch_stop_client_message($paused['cancellations']),'#67'), 'pause reports only work it changed and the active computer');
 check($status($sibling) === 'expired' && $status($inFlight) === 'running' && (int)$target(67)['install_job_id'] === $inFlight
     && $target(67)['state'] === 'installing' && (int)$target(67)['attempts'] === 1 && $target(67)['winget_job_id'] === null
-    && $status($clientRestart) === 'expired' && $status($allowed) === 'queued', 'client pause preserves pickups and unassigned computers');
+    && $status($allowed) === 'queued', 'client pause preserves pickups and unassigned computers');
 client_updates_resume($p,1,(int)$paused['revision']);
 $agent(68);
 $queuedWithPickup = $queued(68,'KB7000002');
 $jobUpdate($queuedWithPickup, 'picked_at=UTC_TIMESTAMP()');
 $agent(69);
 $unpicked = $queued(69,'KB7000002');
-$clientRestart = $restart(1);
 $stopped = client_updates_stop($p,1);
 foreach (['client_updates_pause','client_updates_stop'] as $action) {
     $detail=json_decode($q('SELECT detail FROM audit_log WHERE tenant_id=1 AND action=? ORDER BY id DESC LIMIT 1',[$action])->fetchColumn(),true);
-    check($detail['installs']===($action==='client_updates_pause'?2:1) && $detail['restarts']===1
+    check($detail['installs']===($action==='client_updates_pause'?2:1)
         && $detail['installs_running']>=1, 'client audit records the actual changes for '.$action);
 }
 check($stopped['cancellations']['computer_ids']['installs_running']===[67,68], 'client stop reports both computers that already started');
-check($status($unpicked) === 'expired' && $status($clientRestart) === 'expired'
+check($status($unpicked) === 'expired'
     && $status($queuedWithPickup) === 'queued' && (int)$target(68)['install_job_id'] === $queuedWithPickup
     && $status($allowed) === 'queued', 'client stop never cancels a queued row with a pickup stamp');
 client_updates_resume($p,1,(int)$stopped['revision']);
@@ -465,78 +357,10 @@ foreach (['patch_stop_all','patch_resume_all','patch_kb_block','patch_kb_unblock
         "$event has a tenant and a staff actor");
 }
 
-// Let the already completed restart age out. Only the original one-time plan needs to run here.
-$jobUpdate($ready, 'picked_at=UTC_TIMESTAMP()-INTERVAL 13 HOUR,finished_at=UTC_TIMESTAMP()-INTERVAL 13 HOUR');
 $p->exec("UPDATE patch_rollouts SET status='paused' WHERE tenant_id=1 AND id IN (3,4)");
-$p->exec("UPDATE agents SET capabilities_json=JSON_ARRAY_APPEND(capabilities_json,'$', 'patch_scan'),
-    last_seen_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND id=1");
-$p->exec("UPDATE agent_patch_status SET last_scan_at=UTC_TIMESTAMP()-INTERVAL 10 MINUTE,reboot_pending=1 WHERE agent_id=1");
-$expiry = static function () use ($p): ?string {
-    $expired = patch_rollout_restart_expiries($p,1,[['target_id'=>1,'agent_id'=>1,'since'=>gmdate('Y-m-d H:i:s',time()-3600)]]);
-    return $expired[1]['kind'] ?? null;
-};
-$tick();
-$waiting = (int)$target(1)['reboot_job_id'];
-check($waiting > $ready, 'an eligible installed target gets a new restart in the window');
-$jobUpdate($waiting, 'created_at=UTC_TIMESTAMP()-INTERVAL 4 MINUTE');
-check($claim() === null && $status($waiting) === 'queued', 'poll waits for newer restart evidence');
-$jobUpdate($waiting, "status='running',delivered_via='realtime',picked_at=UTC_TIMESTAMP()");
-check($claim('rt',$waiting) === null && $status($waiting) === 'queued', 'a realtime evidence wait returns to polling');
-$tick();
-$scan = (int)$q("SELECT id FROM jobs WHERE agent_id=1 AND job_type='patch_scan' AND status='queued'")->fetchColumn();
-check($scan > $waiting, 'the real tick queues an evidence scan behind the waiting restart');
-[$code,$stopped] = $post(3,'stop');
-check($code === 200 && $stopped['restarts'] === 1 && $stopped['computer_ids']['restarts'] === [1]
-    && $stopped['restarts_handed_off'] === 0 && $status($waiting) === 'expired' && $status($scan) === 'queued'
-    && $target(1)['reboot_job_id'] === null && $target(1)['state'] === 'installed' && $expiry() === 'updates_stopped_all',
-    'stop cancels the waiting restart, preserves its scan and reports the stop before another tick');
-check($claim('rt',$waiting) === null && $claim()['id'] === $scan, 'only the evidence scan reaches the computer');
-$jobUpdate($scan,"status='done',finished_at=UTC_TIMESTAMP()");
-$p->exec('UPDATE agent_patch_status SET last_scan_at=UTC_TIMESTAMP() WHERE agent_id=1');
-$tick();
-check($claim() === null && $claim('rt',$waiting) === null && $target(1)['reboot_job_id'] === null,
-    'a new scan cannot release or recreate a restart during Stop');
-$p->exec('UPDATE maintenance_windows SET ends_at=UTC_TIMESTAMP()+INTERVAL 899 SECOND WHERE tenant_id=1 AND id=1');
-$before = $jobs();
-check($post(1,'resume')[0] === 200 && $jobs() === $before, 'resume itself queues nothing');
-$tick();
-check($target(1)['reboot_job_id'] === null, 'the full warning and delivery time must fit after resume');
-$p->exec('UPDATE maintenance_windows SET ends_at=UTC_TIMESTAMP()+INTERVAL 2 HOUR WHERE tenant_id=1 AND id=1');
-$setInventory(null);
-$tick();
-check($target(1)['reboot_job_id'] === null, 'resume cannot replace a positive workstation match');
-$setInventory($snapshot('Windows 11 Pro'));
 $busy = mp_job_insert($p,1,1,'patch_install','KB765432');
-$tick();
-check($target(1)['reboot_job_id'] === null, 'resume cannot override queued work');
 $post(3,'block',['kb'=>'Kb765432']);
 check($status($busy) === 'expired', 'the six-digit block removes the unpicked manual install');
-$tick();
-$replacement = (int)$target(1)['reboot_job_id'];
-check($replacement > $waiting && $claim() === null && $status($replacement) === 'queued'
-    && json_decode($q('SELECT payload FROM jobs WHERE id=?',[$replacement])->fetchColumn(),true)['warning_seconds'] === 300,
-    'the replacement has the full warning and needs its own evidence');
-[$code,$blocked] = $post(3,'block',['kb'=>'KB7000001']);
-check($code === 200 && $blocked['computer_ids']['restarts'] === [1] && $status($replacement) === 'expired'
-    && $target(1)['reboot_job_id'] === null && $target(1)['state'] === 'installed' && $expiry() === 'kb_blocked'
-    && $claim() === null && $claim('rt',$replacement) === null, 'blocking a queued restart releases the target on both paths');
-$post(1,'unblock',['kb'=>'7000001']);
-$tick();
-$between = (int)$target(1)['reboot_job_id'];
-check($between > $replacement, 'unblocking permits another eligible mint');
-$jobUpdate($between,'created_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE');
-$p->exec('UPDATE agent_patch_status SET last_scan_at=UTC_TIMESTAMP() WHERE agent_id=1');
-$p->exec('UPDATE tenant_settings SET updates_stopped_at=UTC_TIMESTAMP() WHERE tenant_id=1');
-$nextScan = mp_job_insert($p,1,null,'patch_scan','');
-check($claim()['id'] === $nextScan && $status($between) === 'expired' && $target(1)['reboot_job_id'] === null
-    && $expiry() === 'updates_stopped_all', 'stop between mint and poll beats fresh evidence and the poll continues to a scan');
-$jobUpdate($nextScan,"status='done',finished_at=UTC_TIMESTAMP()");
-$staleRt = $restart(1);
-$jobUpdate($staleRt,"status='running',delivered_via='realtime',picked_at=UTC_TIMESTAMP()");
-$held($staleRt,'stop before realtime evidence','rt');
-check(!patch_restart_busy($p,1,0,time()), 'a realtime stop leaves no false busy restart');
-$p->exec('UPDATE tenant_settings SET updates_stopped_at=NULL WHERE tenant_id=1');
-
 foreach (['client_stopped','updates_stopped_all','updates_paused','kb_blocked'] as $why) {
     if ($why==='updates_stopped_all') $p->exec('UPDATE tenant_settings SET updates_stopped_at=UTC_TIMESTAMP() WHERE tenant_id=1');
     if ($why==='client_stopped') $p->exec('UPDATE client_autonomy_policies SET stopped_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND client_id=1');
@@ -594,17 +418,27 @@ check($target(74)['state']==='pending' && patch_rollout_get(90)['current_ring']=
     && (int)$q('SELECT COUNT(*) FROM jobs WHERE agent_id IN (75,76)')->fetchColumn()===0,
     'a blocked canary update cannot promote a later stage');
 $post(1,'unblock',['kb'=>'7000002']);
+$p->exec('UPDATE agent_patch_status SET reboot_pending=1 WHERE agent_id=74');
+$post(3,'stop');
+$p->exec('UPDATE patch_rollouts SET ring_started_at=UTC_TIMESTAMP()-INTERVAL 5 DAY WHERE id=90 AND tenant_id=1');
+$tick();
+check(patch_rollout_get(90)['current_ring']==='canary' && patch_rollout_get(90)['ring_started_at']===null,
+    'a stop holds a recurring stage even when its only computer needs a personal restart');
+$post(1,'resume');
+$tick();
+check(patch_rollout_get(90)['current_ring']==='canary' && patch_rollout_hold_latest($p,90)[74]['reason']==='restart_person',
+    'a fresh soak begins with the computer still waiting');
+$p->exec('UPDATE patch_rollouts SET ring_started_at=UTC_TIMESTAMP()-INTERVAL 5 DAY WHERE id=90 AND tenant_id=1');
+$tick();
+check(patch_rollout_get(90)['current_ring']==='early' && $target(74)['state']==='pending',
+    'the personal wait alone never holds the next recurring stage after its soak');
 $p->exec("UPDATE patch_rollouts SET status='paused' WHERE tenant_id=1 AND id=90");
 $p->exec("UPDATE patch_rollouts SET status='running' WHERE tenant_id=1 AND id=1");
 
-// A broken reader must stop both directions of delivery without treating damage as an empty list.
-$brokenRestart = $restart(1);
 $p->exec("UPDATE tenant_settings SET patch_blocked_kbs='{}' WHERE tenant_id=1");
 $before = $jobs();
 $tick(1);
-check($jobs() === $before && $request('poll')[0] === 503 && $status($brokenRestart) === 'queued',
-    'unreadable blocks prevent cron and restart delivery');
-$jobUpdate($brokenRestart, "status='expired',finished_at=UTC_TIMESTAMP()");
+check($jobs() === $before, 'unreadable blocks prevent cron delivery');
 $brokenInstall = mp_job_insert($p,1,null,'patch_install','KB7000002');
 check($request('poll')[0] === 503 && $status($brokenInstall) === 'queued', 'install pickup also fails closed');
 [, $flash] = $post(1,'patch_install',['kb'=>['KB7000002']]);

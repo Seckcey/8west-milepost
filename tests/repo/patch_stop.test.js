@@ -7,14 +7,13 @@ const path = require('node:path');
 const { REPO_ROOT } = require('./_helpers');
 const read = file => fs.readFileSync(path.join(REPO_ROOT, file), 'utf8').replace(/\r\n/g, '\n');
 
-test('restart claims keep the independent scan path when the uptime lookup fails', () => {
-  const gate = read('portal/lib/patch_restart_gate.php');
-  const evidence = gate.slice(gate.indexOf('function patch_restart_claim_evidence('), gate.indexOf('function patch_restart_hold_unclaimable('));
-  assert.match(evidence, /return patch_restart_evidence\(/);
-  assert.doesNotMatch(gate.slice(gate.indexOf('function patch_restart_claim_allowed(')), /patch_settings_for_agent\(/);
-  const claim = gate.slice(gate.indexOf('function patch_restart_claim_allowed('));
-  assert.ok(claim.indexOf('$now = $clock') > claim.indexOf('patch_restart_needs_person_now('),
-    'the delivery clock is still sampled after the locked stop and workstation checks');
+test('stop controls only manage installs and both delivery paths check them', () => {
+  const stop = read('portal/lib/patch_stop.php');
+  assert.doesNotMatch(stop, /restart|reboot/i);
+  for (const file of ['portal/public/api/jobs.php','portal/lib/job_rt_claim.php']) {
+    assert.match(read(file), /!patch_install_claim_allowed\(/);
+  }
+  assert.doesNotMatch(read('portal/lib/patch_restart_gate.php'), /patch_stop|patch_tenant_stop|PATCH_RESTART_(?:STOP|PLAN)/);
 });
 
 test('Westy uses the KBs belonging to the exact update and revision', t => {
@@ -33,13 +32,10 @@ test('Westy uses the KBs belonging to the exact update and revision', t => {
   assert.equal(result.stdout, '0001001');
 });
 
-test('Westy checks the stop at planning, reservation and pickup including overdue repairs', () => {
+test('Westy checks the stop at planning, reservation and pickup', () => {
   const autonomy = read('portal/lib/westy_autonomy.php');
   assert.match(read('portal/lib/westy_adaptive.php'), /function westy_adaptive_plan\([\s\S]*?patch_tenant_stop\(/);
   assert.match(autonomy.slice(autonomy.indexOf('function westy_autonomy_probe_enabled(')), /westy_adaptive_install_allowed\(/);
-  const patch = read('portal/lib/patch.php');
-  const start = patch.indexOf('function patch_allows_overdue_restart(');
-  assert.match(patch.slice(start, patch.indexOf('\n}', start)), /patch_stop_overdue_restart_allowed\(/);
 });
 
 test('isolated patch fixtures stage the stop library before loading the restart gate', () => {
@@ -97,7 +93,7 @@ test('manual install distinguishes a duplicate and logs unexpected failures with
   assert.doesNotMatch(action, /getMessage\(/);
 });
 
-test('held installs are closed on both claims, with old targets and finished restarts excluded from live work', () => {
+test('held installs close on both claims and finished installs leave the live list', () => {
   const source = read('portal/lib/patch_stop.php');
   assert.match(source, /function patch_stop_release_installs\(/);
   assert.match(source, /function patch_stop_live_work\(/);
@@ -106,11 +102,10 @@ test('held installs are closed on both claims, with old targets and finished res
   assert.match(read('portal/lib/job_rt_claim.php'), /!patch_install_claim_allowed\([^\n]*\{\s*if \(!\$pdo->commit\(\)/);
 });
 
-test('live work and client stop reports include delivered Westy installs and overdue repairs', () => {
+test('live work and client stop reports include delivered Westy installs', () => {
   const source = read('portal/lib/patch_stop.php');
-  assert.equal(source.match(/patch_stop_running_repairs\(/g)?.length, 3);
+  assert.equal(source.match(/patch_stop_running_westy_installs\(/g)?.length, 3);
   assert.match(source, /r\.delivered_at IS NOT NULL/);
-  assert.match(source, /mp_catalog_window_restart\(/);
   assert.match(source, /install_updates/);
 });
 
@@ -137,8 +132,10 @@ test('a stage cannot use time spent stopped as its soak and a cancelled sibling 
 test('staff see the scope, exceptions and replacement KB limitation without a migration alert', () => {
   const source = read('portal/public/patches.php');
   const help = source.slice(source.indexOf('id="upd-stop-help"'), source.indexOf('id="upd-block-form"'));
-  for (const term of ['Westy', 'update plans', 'administrator resumes', 'Restart button', 'manual install',
+  for (const term of ['Westy', 'update plans', 'administrator resumes', 'manual install',
     'scripts', 'other software', 'Windows can still', 'replacement']) assert.ok(help.includes(term), term);
+  assert.doesNotMatch(help, /restart|reboot/i);
+  assert.doesNotMatch(source.slice(source.indexOf('function updateControls('), source.indexOf('const refreshControls')), /restart|reboot/i);
   assert.doesNotMatch(source, /\$stopError\s*=\s*PATCH_STOP_NOT_READY/);
   assert.match(source, /reply\.cancellation_failed[\s\S]*Retry cancellation/);
 });
@@ -164,7 +161,7 @@ test('reloading the Updates panel shows actors and unfinished computers, then cl
   const $ = id => nodes[id] ??= el('div');
   const state = { stopped_at:'2026-01-01 01:00:00', stopped_name:'Operator A',
     blocks:{KB123456:{kb:'KB123456',by_name:'Operator B',at:'2026-01-02 02:00:00',note:''}},
-    live:{installs_running:[7],restarts_handed_off:[9]} };
+    live:{installs_running:[7,9]} };
   const init = new Function('$','el','btn','ADMIN', source.slice(source.indexOf('function updateControls('),
     source.indexOf('\n  const refreshControls')) + '\nreturn updateControls;')($, el, el, true);
   const refresh = init({ ...el('section'), getAttribute: () => JSON.stringify(state) });
@@ -172,7 +169,7 @@ test('reloading the Updates panel shows actors and unfinished computers, then cl
   assert.match(words($('upd-stop-title')), /Operator A.*2026-01-01/);
   assert.match(words($('upd-block-list')), /KB123456.*Operator B.*2026-01-02/);
   assert.match(words($('upd-live-work')), /#7.*#9/);
-  refresh({...state,live:{installs_running:[],restarts_handed_off:[]}});
+  refresh({...state,live:{installs_running:[]}});
   assert.doesNotMatch(words($('upd-live-work')), /#7|#9/);
 });
 

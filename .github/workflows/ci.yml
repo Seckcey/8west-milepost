@@ -143,6 +143,8 @@ jobs:
           php portal/tests/bitdefender_deploy_test.php
           php portal/tests/bitdefender_deploy_store_seam_test.php
           php portal/tests/bitdefender_deploy_panel_test.php
+          php portal/tests/bitdefender_protection_status_test.php
+          php portal/tests/bitdefender_protection_client_test.php
           php portal/tests/bitdefender_workspace_test.php
           php portal/tests/bitdefender_customers_test.php
           php portal/tests/alert_ignore_test.php
@@ -453,6 +455,7 @@ jobs:
           php portal/tests/lan_install_mysql_test.php
           php portal/tests/file_transfer_migration_mysql_test.php
           php portal/tests/file_transfer_mysql_test.php
+          php portal/tests/file_transfer_session_mysql_test.php
           php portal/tests/lan_install_page_mysql_test.php
           php portal/tests/script_dispatch_mysql_test.php
           php portal/tests/script_runs_mysql_test.php
@@ -566,6 +569,7 @@ jobs:
           php portal/tests/westy_intake_fence_mysql_test.php
           php portal/tests/repair_settlement_mysql_test.php
           php portal/tests/repair_fence_mysql_test.php
+          php portal/tests/execution_refusal_message_mysql_test.php
           php portal/tests/westy_desk_outage_mysql_test.php
           php portal/tests/westy_capability_policy_mysql_test.php
           php portal/tests/westy_s11_mysql_test.php

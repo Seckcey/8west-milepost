@@ -51,48 +51,6 @@ function patch_tenant_stop(PDO $pdo): array
         'blocked_kbs'=>array_keys($state['blocks'] ?? [])];
 }
 
-/** The caller locked the current computer and the job or target. */
-function patch_stop_automatic_reason(PDO $pdo, int $clientId, string $kbList, int $now, array $stop): ?string
-{
-    require_once __DIR__ . '/patch.php';
-    $hold = patch_client_block($pdo, $clientId, $now, $stop);
-    if ($hold !== null) return $hold['reason'];
-    return array_intersect($stop['blocked_kbs'], patch_kb_sanitize($kbList, PHP_INT_MAX)) ? 'kb_blocked' : null;
-}
-
-/** An overdue restart could finish an update from either a scan or an installed rollout. */
-function patch_stop_overdue_restart_allowed(PDO $pdo, int $agentId, int $clientId): bool
-{
-    try {
-        $stop = patch_tenant_stop($pdo);
-        if (patch_client_block($pdo, $clientId, time(), $stop) !== null) return false;
-        if (!$stop['blocked_kbs']) return true;
-        $status = $pdo->prepare('SELECT s.reboot_pending,s.pending_json FROM agent_patch_status s
-            JOIN agents a ON a.id=s.agent_id WHERE a.tenant_id=? AND a.id=? FOR UPDATE');
-        $status->execute([tenant_require(), $agentId]);
-        $scan = $status->fetch(PDO::FETCH_ASSOC);
-        if ($scan && (int)$scan['reboot_pending'] === 1) {
-            $offers = json_decode($scan['pending_json'], true, 32, JSON_THROW_ON_ERROR);
-            if (!is_array($offers) || !array_is_list($offers)) return false;
-            foreach ($offers as $offer) {
-                $kb = is_string($offer['kb'] ?? null) ? patch_stop_parse_kb($offer['kb']) : null;
-                if (!$kb || in_array($kb, $stop['blocked_kbs'], true)) return false;
-            }
-        }
-        $targets = tenant_query($pdo, "SELECT t.kb_list FROM patch_rollout_targets t
-            JOIN patch_rollouts r ON r.id=t.rollout_id JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id
-            WHERE r.tenant_id=? AND a.id=? AND t.state='installed' FOR UPDATE", [tenant_require(), $agentId]);
-        foreach ($targets as $target) {
-            if (array_intersect($stop['blocked_kbs'], patch_kb_sanitize($target['kb_list'], PHP_INT_MAX))) return false;
-        }
-        return true;
-    } catch (Throwable $e) {
-        require_once __DIR__.'/westy_stop.php';
-        if (westy_stop_retryable_database_error($e)) throw $e;
-        return false;
-    }
-}
-
 /** Only the locked claim can refuse this reservation. Preserve its pickup stamp and never count it as cancelled. */
 function patch_stop_refuse_realtime_install(PDO $pdo, int $agentId, int $jobId, string $reason): void
 {
@@ -127,9 +85,8 @@ function patch_install_claim_allowed(PDO $pdo, int $agentId, array $job): bool
     $blocked = array_intersect($stop['blocked_kbs'], patch_kb_sanitize($numbers . ',' . $link['kb_list'], PHP_INT_MAX));
     $hold = $manual ? null : patch_client_block($pdo, (int)$link['client_id'], time(), $stop);
     if ($blocked) $hold ??= patch_hold_make('kb_blocked');
-    if (!$manual && $link['id'] === null) $hold ??= patch_hold_make('restart_plan');
-    if ($hold === null) return true;
-    $why = $hold['reason'] === 'restart_plan' ? 'the update plan no longer exists.'
+    if ($hold === null && ($manual || $link['id'] !== null)) return true;
+    $why = $hold === null ? 'the update plan no longer exists.'
         : patch_hold_text($hold, ['blocked_kbs'=>array_values($blocked)])['reason'];
     $id = (int)$job['id'];
     require_once __DIR__ . '/repair_execution.php';
@@ -167,7 +124,7 @@ function patch_stop_lock_settings(PDO $pdo, array $actor, bool $admin): array
     return patch_stop_settings($pdo) ?? throw new DomainException(PATCH_STOP_NOT_READY, 409);
 }
 
-/** Keep a picked-up sibling and the KB scope needed to decide whether it may restart. */
+/** Retain a picked-up sibling until the computer reports its result. */
 function patch_stop_release_installs(PDO $pdo, array $row, array $changed, bool $showBlocked = false): void
 {
     $wu = (int)$row['install_job_id'];
@@ -193,27 +150,25 @@ function patch_stop_open_jobs(PDO $pdo, ?int $clientId, bool $includeManual, boo
         FROM jobs j JOIN agents a ON a.id=j.agent_id
         LEFT JOIN patch_rollout_targets t ON t.agent_id=a.id AND (
             (j.job_type='patch_install' AND t.install_job_id=j.id) OR
-            (j.job_type='winget_install' AND t.winget_job_id=j.id) OR
-            (j.job_type='restart' AND t.reboot_job_id=j.id))
+            (j.job_type='winget_install' AND t.winget_job_id=j.id))
         LEFT JOIN patch_rollouts r ON r.id=t.rollout_id AND r.tenant_id=a.tenant_id
         WHERE a.tenant_id=? AND (? IS NULL OR a.client_id=?) AND (t.id IS NULL OR r.id IS NOT NULL)
-          AND j.status IN ('queued','running') AND j.finished_at IS NULL AND (
-            (j.job_type='restart' AND t.state='installed') OR
-            (j.job_type IN ('patch_install','winget_install') AND (t.state='installing'
-                OR (t.id IS NULL AND (j.created_by IS NULL OR (? AND j.job_type='patch_install'))))))
+          AND j.status IN ('queued','running') AND j.finished_at IS NULL
+          AND j.job_type IN ('patch_install','winget_install') AND (t.state='installing'
+              OR (t.id IS NULL AND (j.created_by IS NULL OR (? AND j.job_type='patch_install'))))
           /*script_run_legacy*/ ORDER BY a.id,j.id" . ($lock ? westy_stop_lock($pdo) : ''), 'j'),
         [tenant_require(),$clientId,$clientId,(int)$includeManual])->fetchAll(PDO::FETCH_ASSOC);
 }
 
-/** A native reservation is not a hand-out. Only count repairs with a delivery receipt and an open job. */
-function patch_stop_running_repairs(PDO $pdo, ?int $clientId): array
+/** Only a delivery receipt and an open job establish that a native install has started. */
+function patch_stop_running_westy_installs(PDO $pdo, ?int $clientId): array
 {
     try {
-        $jobs = tenant_query($pdo, "SELECT a.id AS agent_id,r.owner_kind,r.session_id,r.subject_id,j.id,j.payload
+        $jobs = tenant_query($pdo, "SELECT a.id AS agent_id,r.session_id,r.subject_id,j.id
             FROM repair_executions r JOIN agents a ON a.id=r.agent_id AND a.tenant_id=r.tenant_id
             JOIN jobs j ON j.id=r.job_id AND j.agent_id=a.id
             WHERE r.tenant_id=? AND (? IS NULL OR a.client_id=?) AND r.delivered_at IS NOT NULL
-              AND r.owner_kind IN ('westy','automation') AND j.status='running' AND j.finished_at IS NULL",
+              AND r.owner_kind='westy' AND j.status='running' AND j.finished_at IS NULL",
             [tenant_require(),$clientId,$clientId])->fetchAll(PDO::FETCH_ASSOC);
     } catch (PDOException $e) {
         if ($e->getCode()==='42S02') return []; // Older portals have no repair ledger.
@@ -221,19 +176,13 @@ function patch_stop_running_repairs(PDO $pdo, ?int $clientId): array
     }
     $active = [];
     foreach ($jobs as $job) {
-        if ($job['owner_kind']==='westy') {
-            $review = tenant_query($pdo, 'SELECT p.terminal_review_json FROM westy_diag_sessions s
-                JOIN westy_diag_probes p ON p.session_id=s.id
-                WHERE s.tenant_id=? AND s.agent_id=? AND s.id=? AND p.id=? AND p.job_id=?',
-                [tenant_require(),$job['agent_id'],$job['session_id'],$job['subject_id'],$job['id']])->fetchColumn();
-            if ((json_decode((string)$review,true)['stage']['name'] ?? null)!=='install_updates') continue;
-            $kind = 'installs_running';
-        } else {
-            require_once __DIR__.'/script_catalog.php';
-            if (!mp_catalog_window_restart('custom_restart_overdue_days:Windows', (string)$job['payload'])) continue;
-            $kind = 'restarts_handed_off';
+        $review = tenant_query($pdo, 'SELECT p.terminal_review_json FROM westy_diag_sessions s
+            JOIN westy_diag_probes p ON p.session_id=s.id
+            WHERE s.tenant_id=? AND s.agent_id=? AND s.id=? AND p.id=? AND p.job_id=?',
+            [tenant_require(),$job['agent_id'],$job['session_id'],$job['subject_id'],$job['id']])->fetchColumn();
+        if ((json_decode((string)$review,true)['stage']['name'] ?? null)==='install_updates') {
+            $active[] = (int)$job['agent_id'];
         }
-        $active[] = ['kind'=>$kind,'agent_id'=>(int)$job['agent_id']];
     }
     return $active;
 }
@@ -241,16 +190,13 @@ function patch_stop_running_repairs(PDO $pdo, ?int $clientId): array
 /** Current work only. Never derive a cancellation count from this read. */
 function patch_stop_live_work(PDO $pdo): array
 {
-    $ids = ['installs_running'=>[], 'restarts_handed_off'=>[]];
+    $ids = [];
     foreach (patch_stop_open_jobs($pdo, null, false, false) as $row) {
         if ($row['status'] === 'queued' && $row['picked_at'] === null) continue;
-        $kind = $row['job_type'] === 'restart' ? 'restarts_handed_off' : 'installs_running';
-        $ids[$kind][$row['agent_id']] = (int)$row['agent_id'];
+        $ids[$row['agent_id']] = (int)$row['agent_id'];
     }
-    foreach (patch_stop_running_repairs($pdo, null) as $job) {
-        $ids[$job['kind']][$job['agent_id']] = $job['agent_id'];
-    }
-    return array_map('array_values', $ids);
+    foreach (patch_stop_running_westy_installs($pdo, null) as $agent) $ids[$agent] = $agent;
+    return ['installs_running'=>array_values($ids)];
 }
 
 /** Presentation data stays out of the saved block list and the delivery decision. */
@@ -287,13 +233,13 @@ function patch_stop_start_notice(PDO $pdo): array
     }
 }
 
-/** Only the delivery transaction may close a running restart. Stop works on unpicked jobs. */
-function patch_stop_cancel_queued(PDO $pdo, ?int $clientId, array $kbs, string $reason, string $restartHold = 'updates_stopped_all'): array
+/** Only unpicked installs can be cancelled. */
+function patch_stop_cancel_queued(PDO $pdo, ?int $clientId, array $kbs, string $reason): array
 {
     if (!$pdo->inTransaction()) throw new LogicException('Update cancellation requires a transaction');
     if ($kbs) require_once __DIR__ . '/patch.php';
     $reason = PATCH_STOP_CANCELLED . $reason;
-    $counts = ['installs'=>0, 'restarts'=>0, 'installs_running'=>0, 'restarts_handed_off'=>0];
+    $counts = ['installs'=>0, 'installs_running'=>0];
     $computers = array_fill_keys(array_keys($counts), []);
     $cancelled = [];
     foreach (patch_stop_open_jobs($pdo, $clientId, (bool)$kbs, true) as $row) {
@@ -303,17 +249,8 @@ function patch_stop_cancel_queued(PDO $pdo, ?int $clientId, array $kbs, string $
         }
         $agent = (int)$row['agent_id'];
         $job = (int)$row['job_id'];
-        $restart = $row['job_type'] === 'restart';
         if ($row['status'] !== 'queued' || $row['picked_at'] !== null) {
-            $kind = $restart ? 'restarts_handed_off' : 'installs_running';
-        } elseif ($restart) {
-            require_once __DIR__ . '/patch_restart_gate.php';
-            patch_restart_expire($pdo, $agent, $job, PATCH_RESTART_STOP_OUTPUTS[$restartHold], true);
-            $clear = tenant_query($pdo, "UPDATE patch_rollout_targets t JOIN patch_rollouts r ON r.id=t.rollout_id
-                SET t.reboot_job_id=NULL WHERE r.tenant_id=? AND t.id=? AND t.agent_id=? AND t.state='installed'
-                AND t.reboot_job_id=?", [tenant_require(),$row['id'],$agent,$job]);
-            if ($clear->rowCount() !== 1) throw new RuntimeException('Restart target changed');
-            $kind = 'restarts';
+            $kind = 'installs_running';
         } else {
             require_once __DIR__ . '/repair_execution.php';
             if (!repair_execution_expire_unpicked_job($pdo, $agent, $job, $reason, false)) continue;
@@ -325,9 +262,9 @@ function patch_stop_cancel_queued(PDO $pdo, ?int $clientId, array $kbs, string $
     }
     foreach ($cancelled as $changed) patch_stop_release_installs($pdo, reset($changed), $changed);
     if (!$kbs) {
-        foreach (patch_stop_running_repairs($pdo, $clientId) as $job) {
-            ++$counts[$job['kind']];
-            $computers[$job['kind']][$job['agent_id']] = $job['agent_id'];
+        foreach (patch_stop_running_westy_installs($pdo, $clientId) as $agent) {
+            ++$counts['installs_running'];
+            $computers['installs_running'][$agent] = $agent;
         }
     }
     return $counts + ['computer_ids'=>array_map('array_values', $computers)];
@@ -335,8 +272,7 @@ function patch_stop_cancel_queued(PDO $pdo, ?int $clientId, array $kbs, string $
 
 function patch_stop_detail(array $result): string
 {
-    return sprintf('installs=%d restarts=%d installs_running=%d restarts_handed_off=%d',
-        $result['installs'], $result['restarts'], $result['installs_running'], $result['restarts_handed_off']);
+    return sprintf('installs=%d installs_running=%d', $result['installs'], $result['installs_running']);
 }
 
 function patch_stop_client_audit(array $old, array $next, array $result): string
@@ -348,12 +284,9 @@ function patch_stop_client_audit(array $old, array $next, array $result): string
 
 function patch_stop_client_message(array $result): string
 {
-    $text = $result['installs'] . ($result['installs'] === 1 ? ' install' : ' installs') . ' cancelled. '
-        . $result['restarts'] . ($result['restarts'] === 1 ? ' restart' : ' restarts') . ' cancelled.';
-    foreach (['installs_running'=>'Already installing on', 'restarts_handed_off'=>'Restart already sent to'] as $key=>$label) {
-        $ids = $result['computer_ids'][$key];
-        if ($ids) $text .= " $label computer" . (count($ids)===1 ? '' : 's') . ' #' . implode(', #',$ids) . '.';
-    }
+    $text = $result['installs'] . ($result['installs'] === 1 ? ' install' : ' installs') . ' cancelled.';
+    $ids = $result['computer_ids']['installs_running'];
+    if ($ids) $text .= ' Already installing on computer' . (count($ids)===1 ? '' : 's') . ' #' . implode(', #',$ids) . '.';
     return $text;
 }
 
@@ -421,7 +354,7 @@ function patch_kb_block(PDO $pdo, array $actor, string $kb, string $note): array
         return mp_active_tenant_write($pdo, tenant_require(), static function (PDO $pdo) use ($actor,$kb): array {
             $state = patch_stop_settings($pdo);
             if (!isset($state['blocks'][$kb])) return ['state'=>$state, 'warning'=>"$kb was already unblocked by an administrator."];
-            $result = patch_stop_cancel_queued($pdo, null, [$kb], "$kb was blocked.", 'kb_blocked');
+            $result = patch_stop_cancel_queued($pdo, null, [$kb], "$kb was blocked.");
             mp_audit_write($pdo, tenant_require(), (int)$actor['id'], null, 'patch_kb_cancellations', $kb . ' ' . patch_stop_detail($result), '', true);
             return $result + ['state'=>$state];
         });

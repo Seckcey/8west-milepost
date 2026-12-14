@@ -101,8 +101,8 @@
   {
     "file": "portal/lib/patch_restart_gate.php",
     "context": "patch_restart_expire",
-    "signature": "c054dc60176d2e840c0718ad654869c30a5425096ff3e3b3cb1b922db40160fe",
-    "sql": "update jobs set status='expired', finished_at=utc_timestamp(), output=? where id=? and agent_id=? and job_type='restart' and status in ('queued','running') and exists (select 1 from agents a where a.id=jobs.agent_id and a.tenant_id=?)/*script_run_legacy*/",
+    "signature": "e1a38f1551bb764a5c7261750c3c5923decd564b1d417771738cb667447b0982",
+    "sql": "update jobs set status='expired', finished_at=utc_timestamp(), output=? where id=? and agent_id=? and job_type=? and status in ('queued','running') and exists (select 1 from agents a where a.id=jobs.agent_id and a.tenant_id=?)/*script_run_legacy*/",
     "alias": "jobs",
     "handling": "exclude",
     "next_slice": "exclude"

@@ -139,9 +139,27 @@ $otherPackage = ['package_ref' => 'pkg_' . str_repeat('b',32), 'name' => 'North 
 $pdo->exec('CREATE TABLE bitdefender_provision_requests (tenant_id INTEGER, client_id INTEGER, kind TEXT, state TEXT, PRIMARY KEY(tenant_id,client_id,kind))');
 $pdo->exec("INSERT INTO bitdefender_provision_requests VALUES (7,21,'company','queued'),(7,22,'package','submitted'),(8,21,'package','queued')");
 $pdo->exec("INSERT INTO agents VALUES (14,7,21,0,'NEW-PC','','Windows 11','1.25.2','[\"bitdefender_install\"]')");
+$pdo->exec('ALTER TABLE agents ADD COLUMN last_seen_at TEXT');
+$pdo->exec('ALTER TABLE agents ADD COLUMN heartbeat_secs INTEGER DEFAULT 60');
+$pdo->exec('CREATE TABLE inventory (agent_id INTEGER PRIMARY KEY, data_json TEXT, updated_at TEXT)');
+$pdo->exec('CREATE TABLE agent_metric_samples (agent_id INTEGER, metric_key TEXT, instance TEXT, value REAL, sampled_at TEXT)');
 $newAgent = $pdo->query('SELECT * FROM agents WHERE id=14')->fetch();
+require_once __DIR__ . '/../lib/bitdefender_protection_store.php';
+$pdo->prepare('INSERT INTO inventory VALUES (?, ?, ?)')->execute([14,
+    json_encode(['software' => [['name' => 'Sophos Endpoint Agent'], ['name' => 'Unrelated application']]]), gmdate('Y-m-d H:i:s')]);
+$sample = $pdo->prepare("INSERT INTO agent_metric_samples VALUES (?, 'av_rtp_enabled', '', ?, ?)");
+$sample->execute([14, 1, gmdate('Y-m-d H:i:s', time() - 120)]);
+$sample->execute([14, 0, gmdate('Y-m-d H:i:s')]);
+$local = mp_bd_protection_local($pdo, 21, 14);
+customer_check(array_keys($local['agents']) === [14] && (int)$local['evidence'][14]['defender']['rtp'] === 0
+    && array_values($local['evidence'][14]['software']) === ['Sophos Endpoint Agent'], 'only the latest Defender sample and recognized software leave the local reader');
+customer_check(mp_bd_protection_local($pdo, 22, 14)['agents'] === [] && mp_bd_protection_local($pdo, 23)['agents'] === []
+    && mp_bd_protection_local($pdo, 0)['agents'] === [], 'another client, another tenant and the unassigned group cannot widen the selection');
 $visible = [$package, $otherPackage];
-$pickerTransport = static function ($url, $headers, $timeout, $max, $method, $body) use ($binding, &$visible): array {
+$calls = [];
+$pickerTransport = static function ($url, $headers, $timeout, $max, $method, $body) use ($binding, &$visible, &$calls): array {
+    $calls[] = basename($url);
+    if (str_ends_with($url, '/summary')) return ['status' => 503, 'error' => '', 'body' => ''];
     $items = str_ends_with($url, '/packages') ? $visible : [];
     return ['status' => 200, 'error' => '', 'body' => json_encode(['binding' => $binding, 'source_mode' => 'live', 'observed_at' => gmdate('c'), 'items' => $items])];
 };
@@ -149,7 +167,14 @@ $picker = static fn() => bd_deploy_page_context($pdo, $newAgent, ['id'=>7,'role'
 $fullCatalogue = static fn(array $context): bool => $context['customer']['client_id'] === 21 && $context['may_request']
     && $context['current_package_name'] === null && $context['package_preparing'] === false
     && array_column($context['packages'], 'package_ref') === [$package['package_ref'], $otherPackage['package_ref']];
-customer_check($fullCatalogue($picker()), 'a missing choice table still offers every package in the bound customer catalogue');
+$firstPanel = $picker();
+customer_check($fullCatalogue($firstPanel), 'a missing choice table still offers every package in the bound customer catalogue');
+customer_check($firstPanel['protection']['key'] === 'unprotected' && $firstPanel['protection']['av_status'] === 'seen',
+    'the readable customer report and local Sophos evidence suffice');
+customer_check($calls === ['packages', 'endpoints'], 'the panel reuses the customer report without reading the account summary or endpoints');
+$placeholder = mp_bd_protection_local($pdo, 21, 11, receiptOnly: true);
+customer_check($placeholder['links'] === [] && $placeholder['receipt']['state'] === bd_deploy_latest_for_agent($pdo, 11)['state'],
+    'the placeholder only reads the latest receipt for this computer');
 
 // An already queued install keeps its receipt, even after the current package changes for new reviews.
 $pdo->exec('CREATE TABLE bitdefender_client_protection (tenant_id INTEGER, client_id INTEGER, edr_mode TEXT, package_generation INTEGER, current_package_name TEXT, retired_package_names TEXT, updated_by INTEGER)');

@@ -9,6 +9,17 @@ const read = file => fs.readFileSync(path.join(REPO_ROOT, file), 'utf8');
 const allWriters = JSON.parse(read('portal/tests/script_run_writers.json'));
 const manifest = allWriters.filter(r => r.handling === 'exclude');
 
+test('the PHP scanner verifies the combined job writer inventory', t => {
+  const { spawnSync } = require('node:child_process');
+  // Linux can load the tokenizer as a shared extension.
+  const options = process.platform === 'win32' ? ['-n'] : [];
+  const result = spawnSync('php', [...options, 'portal/tests/script_run_writer_scan_test.php'],
+    { cwd: REPO_ROOT, encoding: 'utf8' });
+  if (result.error?.code === 'ENOENT' && !process.env.GITHUB_ACTIONS) return t.skip('PHP CLI is unavailable locally');
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.match(result.stdout, /40 writers in 19 files/);
+});
+
 test('reviewed exclusions cover all 35 jobs updates and the joined repair receipt update', () => {
   assert.equal(manifest.length, 36);
   assert.equal(new Set(manifest.map(r => r.file)).size, 17);

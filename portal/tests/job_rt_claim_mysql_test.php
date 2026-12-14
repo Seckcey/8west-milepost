@@ -39,7 +39,6 @@ foreach(['enroll','heartbeat','agent_update','native_update','jobs']as$f)copy(__
 copy(__DIR__.'/../public/agent_update_policy.php',$root.'/public/agent_update_policy.php');
 $ddl=[
 "CREATE TABLE patch_rollouts(id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,window_id INT UNSIGNED NULL,status VARCHAR(20),halted_at DATETIME) ENGINE=InnoDB",
-"CREATE TABLE tenant_settings(tenant_id INT UNSIGNED PRIMARY KEY)",
 "CREATE TABLE patch_rollout_targets(id INT UNSIGNED PRIMARY KEY,rollout_id INT UNSIGNED,agent_id INT UNSIGNED,reboot_job_id INT UNSIGNED NULL,state VARCHAR(20),last_error TEXT) ENGINE=InnoDB",
 "CREATE TABLE tenants(id INT UNSIGNED PRIMARY KEY,slug VARCHAR(40),status VARCHAR(20))",
 "CREATE TABLE users(id INT UNSIGNED PRIMARY KEY,tenant_id INT UNSIGNED,is_active TINYINT,role VARCHAR(20),username VARCHAR(40),full_name VARCHAR(40),suite_subject VARCHAR(64) NULL)",
@@ -51,7 +50,6 @@ $ddl=[
 "CREATE TABLE inventory(agent_id INT UNSIGNED PRIMARY KEY,data_json LONGTEXT,updated_at DATETIME)",
 "CREATE TABLE agent_metric_samples(agent_id INT UNSIGNED NOT NULL,metric_key VARCHAR(64) NOT NULL,instance VARCHAR(64) NOT NULL,value DOUBLE NOT NULL,sampled_at DATETIME NOT NULL,PRIMARY KEY(agent_id,metric_key,instance,sampled_at))"
 ];foreach($ddl as$sql)$p->exec($sql.' ENGINE=InnoDB');
-$p->exec("ALTER TABLE patch_rollout_targets ADD kb_list VARCHAR(1000) NOT NULL DEFAULT ''");
 $checks=0;
 function au_check(bool $ok,string $name):void{global$checks;if(!$ok)throw new RuntimeException('FAIL '.$name);$checks++;echo "ok $name\n";}
 function au_refuses(callable $fn):bool{try{$fn();return false;}catch(Throwable$e){return true;}}
@@ -91,8 +89,8 @@ function jrc_claim(string $token, $jobId): array {
 function jrc_job(int $id): array { global $p; $q = $p->prepare('SELECT * FROM jobs WHERE id=?'); $q->execute([$id]); return $q->fetch(); }
 function jrc_insert(int $agentId, string $type, string $payload, string $status, string $via, string $pickedSql): int {
     global $p;
-    $p->prepare("INSERT INTO jobs(agent_id,job_type,payload,status,delivered_via,queued_at,picked_at) VALUES(?,?,?,?,?,NOW(),$pickedSql)")
-      ->execute([$agentId, $type, $payload, $status, $via]);
+    $p->prepare("INSERT INTO jobs(agent_id,job_type,payload,status,delivered_via,queued_at,picked_at,created_by) VALUES(?,?,?,?,?,NOW(),$pickedSql,?)")
+      ->execute([$agentId, $type, $payload, $status, $via, $type === 'restart' ? 1 : null]);
     return (int)$p->lastInsertId();
 }
 $p->exec("UPDATE agents SET capabilities_json='[\"powershell_jobs\"]' WHERE id IN (1,16,20)");
@@ -101,7 +99,7 @@ $t1 = 'synthetic-token-1'; $t16 = 'synthetic-token-16'; $t20 = 'synthetic-token-
 $p->exec("UPDATE agents SET os_name='Windows 11 Pro' WHERE tenant_id=1 AND id=1");
 $p->exec("INSERT INTO inventory(agent_id,data_json,updated_at)
     SELECT id,JSON_OBJECT('system',JSON_OBJECT('os',os_name)),UTC_TIMESTAMP() FROM agents WHERE tenant_id=1 AND id=1");
-$restart = jrc_insert(1, 'restart', 'now', 'running', 'realtime', 'NOW()');
+$restart = jrc_insert(1, 'restart', '', 'running', 'realtime', 'NOW()');
 $shell   = jrc_insert(1, 'powershell', 'Get-Service Spooler', 'running', 'realtime', 'NOW()');
 $queued  = jrc_insert(1, 'powershell', 'Get-Date', 'queued', 'poll', 'NULL');
 $polled  = jrc_insert(1, 'powershell', 'Get-Date', 'running', 'poll', 'NOW()');
@@ -114,7 +112,7 @@ $deadline = static function (int $id) use ($p): int { $q = $p->prepare('SELECT U
 
 $r = jrc_claim($t1, (string)$restart);
 au_check(($r['ok'] ?? null) === true && ($r['reason'] ?? null) === 'ok'
-    && ($r['job'] ?? null) === ['id'=>$restart, 'job_type'=>'restart', 'payload'=>'now', 'not_after'=>$deadline($restart)],
+    && ($r['job'] ?? null) === ['id'=>$restart, 'job_type'=>'restart', 'payload'=>'', 'not_after'=>$deadline($restart)],
     'a realtime-dispatched job is handed out to its own agent with the portal type, payload and push-time deadline');
 $r = jrc_claim($t1, (string)$shell);
 au_check(($r['job']['payload'] ?? null) === 'Get-Service Spooler' && ($r['job']['job_type'] ?? null) === 'powershell'

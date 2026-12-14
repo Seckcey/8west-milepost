@@ -68,6 +68,10 @@ try {
     Copy-Item -LiteralPath $runtime -Destination (Join-Path $root 'codex.exe')
     Copy-Item -LiteralPath $harness -Destination (Join-Path $root 'EndpointRuntime.Tests.exe')
     Copy-Item -LiteralPath ($harness + '.config') -Destination (Join-Path $root 'EndpointRuntime.Tests.exe.config')
+    $agentTests = Join-Path $PSScriptRoot '../EightWestAgent.Tests/bin/Release/net48'
+    foreach ($file in @('EightWestAgent.Tests.exe', 'EightWestAgent.Tests.exe.config', 'EightWestAgent.exe', 'SharpSnmpLib.dll')) {
+        Copy-Item -LiteralPath (Join-Path $agentTests $file) -Destination (Join-Path $root $file)
+    }
     $script = @'
 $ErrorActionPreference = 'Stop'
 try {
@@ -79,6 +83,16 @@ try {
         $code = $LASTEXITCODE
     } finally { $ErrorActionPreference = 'Stop' }
     if ($null -eq $code) { throw 'Native SYSTEM harness did not return an exit code.' }
+    if ($code -eq 0) {
+        $env:MILEPOST_DISPOSABLE_TRANSFER_CI = Split-Path -Leaf $PSScriptRoot
+        try {
+            $ErrorActionPreference = 'Continue'
+            $LASTEXITCODE = $null
+            & (Join-Path $PSScriptRoot 'EightWestAgent.Tests.exe') --file-transfer-system *> (Join-Path $PSScriptRoot 'transfer.log')
+            $code = $LASTEXITCODE
+        } finally { $ErrorActionPreference = 'Stop' }
+        if ($null -eq $code) { throw 'Transfer SYSTEM harness did not return an exit code.' }
+    }
     exit $code
 } catch {
     $_ | Out-String | Set-Content -LiteralPath (Join-Path $PSScriptRoot 'launcher-error.log')
@@ -103,7 +117,7 @@ try {
         $state = (Get-ScheduledTask -TaskName $taskName).State
         $finished = $info.LastRunTime -ge $started.AddSeconds(-1) -and $state -ne 'Running' -and $info.LastTaskResult -ne 267009
     } while (-not $finished -and $watch.Elapsed.TotalSeconds -lt 180)
-    foreach ($name in @('output.log', 'launcher-error.log')) {
+    foreach ($name in @('output.log', 'launcher-error.log', 'transfer.log')) {
         $log = Join-Path $root $name
         if (Test-Path -LiteralPath $log) {
             if ((Get-Item -LiteralPath $log).Length -gt 65536) { throw 'Synthetic SYSTEM log exceeded its bound.' }
@@ -112,6 +126,9 @@ try {
     }
     if (-not $finished) { throw 'Disposable SYSTEM storage test exceeded 180 seconds.' }
     if ($info.LastTaskResult -ne 0) { throw ('Actual SYSTEM storage test failed with task result ' + $info.LastTaskResult) }
+    if ((Get-Content -LiteralPath (Join-Path $root 'transfer.log')) -cnotcontains 'ALL SYSTEM FILE TRANSFER CHECKS PASSED') {
+        throw 'Missing actual SYSTEM file transfer evidence.'
+    }
     $resultPath = Join-Path $root 'result.json'
     if (-not (Test-Path -LiteralPath $resultPath) -or (Get-Item -LiteralPath $resultPath).Length -gt 1024) { throw 'Missing or oversized SYSTEM result.' }
     $result = Get-Content -LiteralPath $resultPath -Raw | ConvertFrom-Json

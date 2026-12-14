@@ -5,7 +5,6 @@ require_once __DIR__ . '/../lib/auth.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/patch.php';
 require_once __DIR__ . '/../lib/patch_planner.php';
-require_once __DIR__ . '/../lib/patch_restart_gate.php';
 require_once __DIR__ . '/../lib/repair_execution.php';
 require_once __DIR__ . '/../lib/alerts.php';   // mw_is_active_now() for the per-rollout window flags
 enforce_https();
@@ -28,13 +27,10 @@ try {
     $aSt = $pdo->prepare("SELECT id, client_id, site_id, group_id, os_name, COALESCE(NULLIF(display_name,''), NULLIF(hostname,''), CONCAT('agent#',id)) AS name
                             FROM agents WHERE is_archived=0 AND tenant_id = ? ORDER BY name");
     $aSt->execute([$scTid]);
-    $captions = patch_restart_inventory_captions($pdo);
     foreach ($aSt->fetchAll(PDO::FETCH_ASSOC) as $agent) {
         $agent['windows'] = mp_agent_platform($agent) === 'windows';
         $agent['server_ring'] = patch_is_server_os($agent);
-        $agent['inventory_os'] = $captions[(int)$agent['id']] ?? null;
-        $agent['restart_requires_person'] = patch_restart_requires_person($agent);
-        unset($agent['os_name'], $agent['inventory_os']);
+        unset($agent['os_name']);
         $agents[] = $agent;
     }
     $windowRows = tenant_query($pdo, 'SELECT * FROM maintenance_windows WHERE tenant_id = ? ORDER BY name', [$scTid])->fetchAll(PDO::FETCH_ASSOC);
@@ -135,8 +131,8 @@ foreach (patch_rollouts_list() as $ro) {
         $winActive     = $anyActive;
     }
     $restartWaiting = null;
-    if ($ro['status'] === 'running' && $by['installed'] > 0 && $enabledWindows !== null) {
-        try { $restartWaiting = patch_restart_waiting_count($pdo, $ro, $enabledWindows, $nowTs, $captions); }
+    if ($ro['status'] === 'running' && ($by['installed'] > 0 || $by['pending'] > 0)) {
+        try { $restartWaiting = patch_rollout_restart_waiting($pdo, (int)$ro['id']); }
         catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
         catch (PDOException $e) { /* Older schemas can still show ordinary rollout progress. */ }
     }
@@ -200,6 +196,7 @@ try {
     ) as $p) {
         $doc = json_decode((string)$p['doc_json'], true);
         if (!is_array($doc) || !isset($doc['patch_settings']) || !is_array($doc['patch_settings'])) continue;
+        unset($doc['patch_settings']['reboot']);
         $sid = $p['scope_id'] !== null ? (int)$p['scope_id'] : null;
         $rules[] = [
             'policy_id'      => (int)$p['pid'],

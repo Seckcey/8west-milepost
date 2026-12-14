@@ -180,7 +180,7 @@ if ($action === 'mw_save') {
             if (!$row) return null;
             $stored = $row['purpose'] ?? 'quiet_hours';
             if ($purpose !== null && $purpose !== $stored) {
-                if (!array_key_exists('purpose', $row)) throw new DomainException('Update the database before saving a restarts-only window.');
+                if (!array_key_exists('purpose', $row)) throw new DomainException('Update the database before saving a window for app updates.');
                 tenant_query($pdo, 'UPDATE maintenance_windows SET purpose=? WHERE id=? AND tenant_id=?', [$purpose, $id, $tid]);
                 $stored = $purpose;
             }
