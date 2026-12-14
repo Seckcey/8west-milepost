@@ -400,7 +400,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
 
     if ($terminal||$workflow||westy_policy_read($pdo)!==null) {
         $instructions[]='Reviewed diagnostic scripts (use exact bytes for automatic checks): '.json_encode(westy_workflow_checks(),JSON_UNESCAPED_SLASHES);
-        $instructions[]='You may put a JSON-encoded pipeline array in probe_script: each stage has command and parameters; each parameter has name and values (literal string array; switches use []). One source followed by up to five filters/sorts/projections. No arbitrary expressions. The server compiles and validates it. Catalog: '.json_encode(endpoint_shell_catalog(),JSON_UNESCAPED_SLASHES);
+        $instructions[]='You may put a JSON-encoded pipeline array in probe_script: each stage has command and parameters; each parameter has name and values (literal string array; switches use []). One source followed by up to five filters/sorts/projections. No arbitrary expressions. The server compiles and validates it. Values must be plain printable ASCII. For a name with other characters, send an ordinary script instead; a technician approves it. Catalog: '.json_encode(endpoint_shell_catalog(),JSON_UNESCAPED_SLASHES);
     }
     // Server-written planner guidance is an instruction; the device facts beside it stay data.
     foreach($adaptive['instructions']??[] as $line)$instructions[]=$line;
