@@ -15,6 +15,7 @@ require_once __DIR__ . '/capabilities.php';
 require_once __DIR__ . '/patch_schedule.php';
 require_once __DIR__ . '/patch_health_gate.php';
 require_once __DIR__ . '/patch_hold.php';
+require_once __DIR__ . '/patch_outcome.php';
 require_once __DIR__ . '/patch_restart_gate.php';
 
 function patch_enabled(): bool
@@ -328,7 +329,6 @@ function patch_default_settings(): array
     return [
         'ring'         => 'broad',                                 // canary|early|broad|server|exclude
         'auto_approve' => ['SecurityUpdates', 'CriticalUpdates'],  // WU classifications that auto-install
-        'reboot'       => ['policy' => 'if_required', 'grace_min' => 60, 'prompt_user' => true],
         // Third-party app (winget) auto-upgrade in a rollout — opt-in, default OFF. include: 'all' or
         // a list of package Ids; exclude: package Ids to never auto-upgrade.
         'winget'       => ['auto_upgrade' => false, 'include' => 'all', 'exclude' => []],
@@ -337,7 +337,10 @@ function patch_default_settings(): array
 
 function patch_is_server_os(array $agentRow): bool
 {
-    return mp_agent_platform($agentRow) === 'windows' && stripos((string)($agentRow['os_name'] ?? ''), 'Server') !== false;
+    // An unlisted edition still receives workstation updates. The bare family is an agent fallback.
+    $os = (string)($agentRow['os_name'] ?? '');
+    return mp_agent_platform($agentRow) === 'windows'
+        && (strcasecmp(trim($os), 'Windows') === 0 || mp_os_name_is_server($os));
 }
 
 function patch_ring_for(string $policyRing, bool $explicit, bool $isServer): string
@@ -373,88 +376,31 @@ function patch_settings_for_agent(int $agentId): array
     if (array_key_exists($ck, $cache)) return $cache[$ck];
     $s = patch_default_settings();
     $explicit = false;
+    $agent = db()->prepare('SELECT id, client_id, site_id, group_id, os_name FROM agents WHERE tenant_id=? AND id=?');
+    $agent->execute([tenant_require(), $agentId]);
+    $row = $agent->fetch(PDO::FETCH_ASSOC) ?: [];
     try {
-        $eff = effective_policy_for_agent($agentId)['effective'];
+        $assignments = policy_load_assignments();
+        $eff = $row && $assignments !== null ? policy_resolve(policy_scope_chain($row), $assignments) : [];
         $ps  = (isset($eff['patch_settings']) && is_array($eff['patch_settings'])) ? $eff['patch_settings'] : [];
         $explicit = isset($ps['ring']) && is_string($ps['ring']);
         if ($explicit) $s['ring'] = $ps['ring'];
         if (isset($ps['auto_approve']) && is_array($ps['auto_approve'])) $s['auto_approve'] = array_values($ps['auto_approve']);
-        if (isset($ps['reboot']) && is_array($ps['reboot']))         $s['reboot']       = array_replace($s['reboot'], $ps['reboot']);
         if (isset($ps['winget']) && is_array($ps['winget']))         $s['winget']       = array_replace($s['winget'], $ps['winget']);
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }   // a refusal must never read as "default rings"
     catch (Throwable $e) { /* pre-migration / no policy tables */ }
-    // The installed schema derives platform from os_name. An OS read failure must not put a server in broad.
-    $agent = db()->prepare('SELECT os_name FROM agents WHERE tenant_id=? AND id=?');
-    $agent->execute([tenant_require(), $agentId]);
-    $s['ring'] = patch_ring_for($s['ring'], $explicit, patch_is_server_os($agent->fetch(PDO::FETCH_ASSOC) ?: []));
+    $s['ring'] = patch_ring_for($s['ring'], $explicit, patch_is_server_os($row));
     return $cache[$ck] = $s;
-}
-
-/** Lock every applicable assignment, including ones whose policy is missing from this tenant. */
-function patch_overdue_restart_assignments(PDO $pdo, array $scopes): ?array
-{
-    $tid = tenant_require();
-    // MySQL's null-safe equality also matches the global scope, whose id is NULL.
-    $matches = implode(' OR ', array_fill(0, count($scopes), '(pa.scope_type = ? AND pa.scope_id <=> ?)'));
-    $rows = tenant_query($pdo, "SELECT pa.scope_type, pa.scope_id, pa.priority, p.doc_json
-        FROM policy_assignments pa LEFT JOIN policies p ON p.id = pa.policy_id AND p.tenant_id = ?
-        WHERE pa.tenant_id = ? AND pa.is_enabled = 1 AND ($matches)
-        ORDER BY pa.id FOR UPDATE", array_merge([$tid, $tid], ...$scopes))->fetchAll(PDO::FETCH_ASSOC);
-
-    $byScope = [];
-    foreach ($rows as $row) {
-        $doc = json_decode((string)$row['doc_json']);
-        if (!($doc instanceof stdClass)) return null;
-        if (!property_exists($doc, 'patch_settings')) continue;
-        $patch = $doc->patch_settings;
-        if (!($patch instanceof stdClass)) return null;
-        if (!property_exists($patch, 'reboot')) continue;
-        $reboot = $patch->reboot;
-        if (!($reboot instanceof stdClass)) return null;
-        if (!property_exists($reboot, 'policy')) continue;
-        if (!in_array($reboot->policy, ['never', 'if_required', 'force'], true)) return null;
-        $key = policy_scope_key($row['scope_type'], $row['scope_id'] === null ? null : (int)$row['scope_id']);
-        $byScope[$key][] = ['priority' => (int)($row['priority'] ?? 100), 'doc' => ['policy' => $reboot->policy]];
-    }
-    return $byScope;
-}
-
-/** Both the client's policy and the computer's effective policy must permit the restart. */
-function patch_allows_overdue_restart(PDO $pdo, int $agentId): bool
-{
-    if (!$pdo->inTransaction()) return false;
-    try {
-        $query = $pdo->prepare('SELECT id,client_id,site_id,group_id FROM agents
-            WHERE id=? AND tenant_id=? AND is_archived=0 FOR UPDATE');
-        $query->execute([$agentId, tenant_require()]);
-        $agent = $query->fetch(PDO::FETCH_ASSOC);
-        if (!$agent) return false;
-        $scopes = policy_scope_chain($agent);
-        if (!in_array('client', array_column($scopes, 0), true)) return false;
-        $assignments = patch_overdue_restart_assignments($pdo, $scopes);
-    } catch (PDOException $e) {
-        require_once __DIR__.'/westy_stop.php';
-        if (westy_stop_retryable_database_error($e)) throw $e;
-        return false;
-    }
-    if ($assignments === null) return false;
-    $clientScopes = array_filter($scopes, static fn(array $scope): bool => in_array($scope[0], ['global', 'client'], true));
-    $defaults = ['policy' => patch_default_settings()['reboot']['policy']];
-    foreach ([$clientScopes, $scopes] as $chain) {
-        $effective = policy_resolve($chain, $assignments, $defaults);
-        if (!in_array($effective['policy'], ['if_required', 'force'], true)) return false;
-    }
-    return true;
 }
 
 /**
  * KBs from an agent's latest scan whose classification/severity matches its auto_approve list.
  * The rollout cron uses this to decide what to auto-install (Security/Critical by default).
  */
-function patch_auto_approve_kbs(int $agentId, bool $standard = false, ?bool &$known = null): array
+function patch_auto_approve_kbs(int $agentId, bool $standard = false, ?bool &$known = null, ?array &$report = null): array
 {
     $known = false;
-    $st = patch_status($agentId);
+    $report = $st = patch_status($agentId);
     if (!$st) return [];
     $raw = (string)($st['pending_json'] ?? '');
     $pending = json_decode($raw, true);
@@ -617,34 +563,43 @@ function patch_rollout_hold_latest(PDO $pdo, int $rolloutId): array
     return $latest;
 }
 
-/** Newest tagged claim expiry since each candidate's resume, read only for this rollout's own agents. */
-function patch_rollout_restart_expiries(PDO $pdo, int $rolloutId, array $candidates): array
+function patch_rollout_restart_waiting(PDO $pdo, int $rolloutId): int
 {
-    if (!$candidates) return [];
-    $sinceByTarget = [];
-    foreach ($candidates as ['target_id'=>$targetId, 'agent_id'=>$agentId, 'since'=>$since]) {
-        $sinceByTarget[$targetId][$agentId] = min($sinceByTarget[$targetId][$agentId] ?? $since, $since);
+    $rows = tenant_query($pdo, "SELECT t.id,t.agent_id,t.state FROM patch_rollout_targets t
+        JOIN patch_rollouts r ON r.id=t.rollout_id JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id
+        JOIN agent_patch_status s ON s.agent_id=a.id
+        WHERE r.tenant_id=? AND r.id=? AND t.state IN ('pending','installed') AND s.reboot_pending=1",
+        [tenant_require(), $rolloutId])->fetchAll(PDO::FETCH_ASSOC);
+    $count = 0;
+    foreach ($rows as $row) {
+        if ($row['state'] === 'installed') {
+            ++$count;
+            continue;
+        }
+        // A pending target can be offline, paused or in a stage that has not started.
+        $latest ??= patch_rollout_hold_latest($pdo, $rolloutId);
+        $event = $latest[(int)$row['agent_id']] ?? null;
+        if (($event['target'] ?? null) === (int)$row['id'] && $event['state'] === 'held'
+            && in_array($event['reason'], ['restart_person','restart_scan'], true)) ++$count;
     }
-    $jobs = tenant_query($pdo, 'SELECT t.id AS target_id, t.agent_id, j.payload, j.output, j.finished_at
-        FROM patch_rollouts r JOIN patch_rollout_targets t ON t.rollout_id=r.id
-        JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id JOIN jobs j ON j.agent_id=a.id
-        WHERE r.tenant_id=? AND r.id=? AND t.id IN (' . implode(',', array_fill(0, count($sinceByTarget), '?')) . ')
-          AND j.job_type=? AND j.status=? AND CAST(j.output AS BINARY) IN (?,?) AND j.finished_at>=?
-        ORDER BY j.finished_at DESC, j.id DESC',
-        [tenant_require(), $rolloutId, ...array_keys($sinceByTarget), 'restart', 'expired',
-         PATCH_RESTART_HELD, PATCH_RESTART_ALREADY_DONE, min(array_column($candidates, 'since'))]);
-    $expiries = [];
-    foreach ($jobs as $job) {
-        $agentId = (int)$job['agent_id'];
-        $targetId = (int)$job['target_id'];
-        $since = $sinceByTarget[$targetId][$agentId] ?? null;
-        if (isset($expiries[$agentId]) || $since === null || $job['finished_at'] < $since) continue;
-        $payload = json_decode((string)$job['payload'], true);
-        if (($payload['patch_rollout_target_id'] ?? null) !== $targetId) continue;
-        $expiries[$agentId] = ['kind'=>$job['output'] === PATCH_RESTART_HELD ? 'held' : 'already_done',
-            'finished_at'=>$job['finished_at']];
-    }
-    return $expiries;
+    return $count;
+}
+
+/** The Windows flag survives offline periods and changes of rollout. */
+function patch_restart_overdue(PDO $pdo, int $nowTs, int $days = 7, ?int $clientId = null): array
+{
+    $tenantId = tenant_require();
+    $args = [$tenantId, $tenantId, gmdate('Y-m-d H:i:s', $nowTs - $days * 86400)];
+    if ($clientId !== null) $args[] = $clientId;
+    return tenant_query($pdo, "SELECT a.id AS agent_id,
+            COALESCE(NULLIF(a.display_name,''), NULLIF(a.hostname,''), CONCAT('#',a.id)) AS name,
+            COALESCE(c.name, '(unassigned)') AS client, s.reboot_pending_since AS since
+        FROM agent_patch_status s JOIN agents a ON a.id=s.agent_id
+        LEFT JOIN clients c ON c.id=a.client_id AND c.tenant_id=?
+        WHERE a.tenant_id=? AND a.is_archived=0 AND s.reboot_pending=1
+          AND (s.reboot_pending_since < ? OR s.reboot_pending_since IS NULL)
+        " . ($clientId === null ? '' : 'AND a.client_id=?') . "
+        ORDER BY s.reboot_pending_since IS NULL, s.reboot_pending_since, a.id", $args)->fetchAll(PDO::FETCH_ASSOC);
 }
 
 /** Audit outages must not change rollout decisions. Tenant refusals and lost transactions still propagate. */
@@ -655,12 +610,9 @@ function patch_rollout_hold_error(PDO $pdo, Throwable $error): void
     error_log('patch rollout target hold observation unavailable');
 }
 
-/** Distinguish a failed post-mint observation from a failure of the restart decision itself. */
-class PatchHoldObservationUnavailable extends RuntimeException {}
-
 function patch_rollout_hold_target(PDO $pdo, int $rolloutId, array $target): ?array
 {
-    return tenant_query($pdo, 'SELECT t.state, t.last_error, t.reboot_job_id FROM patch_rollout_targets t
+    return tenant_query($pdo, 'SELECT t.state, t.last_error FROM patch_rollout_targets t
         JOIN patch_rollouts r ON r.id=t.rollout_id JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id
         WHERE r.tenant_id=? AND r.id=? AND t.id=? AND t.agent_id=?',
         [tenant_require(), $rolloutId, $target['id'], $target['agent_id']])->fetch(PDO::FETCH_ASSOC) ?: null;
@@ -681,7 +633,7 @@ function patch_rollout_hold_observe(PDO $pdo, array $rollout, array $target, ?ar
         if ($hold === null) {
             $row = patch_rollout_hold_target($pdo, $rolloutId, $target);
             if ($row === null) return;
-            $result = patch_hold_result((string)$row['state'], (string)$row['last_error'], (int)$row['reboot_job_id'] > 0);
+            $result = patch_hold_result((string)$row['state'], (string)$row['last_error']);
         }
         $event = patch_hold_event_next($previous, $targetId, $hold, $observedAt, $result);
         if ($event === null) return;
@@ -733,7 +685,7 @@ function patch_rollout_get(int $id): ?array
  * Non-archived agent ids in a rollout's scope whose effective patch_settings.ring == $ring.
  * Slice B: bounded to the tenant in scope (agents.tenant_id, ruling R3) — under the per-tenant
  * cron loop a `global` rollout means "all of THIS tenant's devices", never "any device". One
- * tenant's rollout installing patches (or rebooting machines) on another tenant's fleet is the
+ * tenant's rollout installing patches on another tenant's fleet is the
  * exact hazard the loop exists to close. With one active tenant the predicate matches every row.
  */
 function patch_ring_agents(array $rollout, string $ring): array

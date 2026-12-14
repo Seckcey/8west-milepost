@@ -33,7 +33,7 @@ foreach([$fourteen,$twelve,$eleven,$eight] as $old){
 }
 // The page builds every current key as false, then sets posted checkboxes. Old forms omit the new box.
 $page=file_get_contents(__DIR__.'/../public/westy_settings.php');
-s0p_check(str_contains($page,"'Updates'=>['automatic_updates','computer_restart']")&&str_contains($page,"'temporary_cleanup','component_cleanup','print_repair'")&&str_contains($page,'$values=array_fill_keys(array_keys(westy_capability_catalog()),false);'),'UP-4 settings group and old checkbox handling');
+s0p_check(str_contains($page,"'Updates'=>['automatic_updates']")&&str_contains($page,"'temporary_cleanup','component_cleanup','print_repair'")&&str_contains($page,'$values=array_fill_keys(array_keys(westy_capability_catalog()),false);'),'UP-4 settings group and old checkbox handling');
 $oldForm=array_fill_keys(array_keys(westy_capability_catalog()),false);foreach(array_keys($twelve) as $key)$oldForm[$key]=true;
 $saved=westy_policy_save($pdo,9,1,$oldForm);
 s0p_check(!$saved['capabilities']['automatic_updates']&&!$saved['capabilities']['computer_restart']&&!$saved['capabilities']['component_cleanup'],'UP-4 old form preserves opt-outs');

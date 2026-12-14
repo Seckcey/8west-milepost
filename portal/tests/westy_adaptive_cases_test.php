@@ -46,7 +46,7 @@ foreach ([true,false] as $openWindow) {
             $actor['instructions'],true)
         &&(int)$p->query("SELECT COUNT(*) FROM audit_log WHERE tenant_id=1 AND agent_id=3 AND action='westy_install_deferred' AND detail='session=".$sid." reason=outside_window'")->fetchColumn()===0
         &&str_contains(json_encode($actor['untrusted_data']),'Synthetic network driver'),
-        'UP-5 updates off sends only the assessment and keeps diagnosing with the restart window '.($openWindow?'open':'closed'));
+        'UP-5 updates off sends only the assessment and keeps diagnosing with the maintenance window '.($openWindow?'open':'closed'));
     unset($GLOBALS['queue_provider_requests']);
 }
 // The level decision precedes the window decision. Outside the window, repeated planner ticks keep
@@ -57,8 +57,8 @@ $sid=(int)queue_item($q)['session_id']; $session=westy_diag_session_get($p,1,$si
 $device=diag_load_agent($p,1,3);
 for ($i=0;$i<2;++$i) {
     $plan=westy_adaptive_plan($p,$session,$device);
-    check(!isset($plan['stage']) && !isset($plan['turn']) && str_contains(implode(' ',$plan['instructions']),'outside its restart window'),
-        'no unattended install stage while the restart window is closed');
+    check(!isset($plan['stage']) && !isset($plan['turn']) && str_contains(implode(' ',$plan['instructions']),'outside its maintenance window'),
+        'no unattended install stage while the maintenance window is closed');
 }
 $GLOBALS['queue_provider_requests']=[];
 $GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['hypothesis'=>'','explanation'=>'','probe_script'=>null,'done'=>true,'report'=>'Synthetic service diagnosis.']];
@@ -117,16 +117,23 @@ foreach(['hardware_failure','incomplete_inventory'] as $case){
     $sid=(int)queue_item($q)['session_id'];$session=westy_diag_session_get($p,1,$sid);
     $plan=westy_adaptive_plan($p,$session,diag_load_agent($p,1,3));
     check(strlen($plan['context'])>WESTY_UNTRUSTED_FIELD_BYTES,'planner fixture exceeds the actor adaptive-data cap');
+    $setRestart=tenant_prepare($p,'UPDATE policies SET doc_json=? WHERE tenant_id=? AND id=?',tenant_require());
+    $setRestart->execute([json_encode(['patch_settings'=>['reboot'=>['policy'=>'force','prompt_user'=>false]+$restartPolicy]],JSON_THROW_ON_ERROR),tenant_require(),99001]);
+    $serverPlan=westy_adaptive_plan($p,$session,['os_name'=>'Windows Server 2022']+diag_load_agent($p,1,3));
+    check(str_contains(implode(' ',$serverPlan['instructions']),'Never propose a restart, shutdown, sleep, hibernation or sign-out.')
+        && !str_contains(implode(' ',$serverPlan['instructions']),'prompt_user'),
+        'a legacy force rule cannot change the restart instruction');
+    $setRestart->execute([json_encode(['patch_settings'=>['reboot'=>$restartPolicy]],JSON_THROW_ON_ERROR),tenant_require(),99001]);
     $GLOBALS['queue_provider_requests']=[];
     $GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['hypothesis'=>'','explanation'=>'','probe_script'=>null,'done'=>true,'report'=>'Synthetic unresolved assessment.']];
     westy_queue_tick($p);
     $actor=json_decode($GLOBALS['queue_provider_requests'][0]['user'],true,32,JSON_THROW_ON_ERROR);
     $instructions=implode("\n",$actor['instructions']);
     check($actor['untrusted_data']['truncated']
-        &&str_contains($instructions,'Current configured restart policy: '.json_encode($restartPolicy,JSON_THROW_ON_ERROR))
+        &&substr_count($instructions,'Milepost does not restart computers. Never propose a restart, shutdown, sleep, hibernation or sign-out.')===1 && !str_contains($instructions,'Current configured restart policy:')
         &&str_contains($instructions,$case==='hardware_failure'?'hardware failure':'UPDATE INVENTORY INCOMPLETE')
         &&!str_contains($instructions,$devicePlant),
-        'real driver retains configured restart policy and server steer outside long device evidence: '.$case);
+        'real driver retains the personal restart instruction and server steer outside long device evidence: '.$case);
     if($case==='hardware_failure')check(str_contains($actor['untrusted_data']['fields']['adaptive'],'hardware_failure')
         &&str_contains($actor['untrusted_data']['fields']['adaptive'],$devicePlant),'derived recommendations stay first and untrusted');
     unset($GLOBALS['queue_provider_requests']);

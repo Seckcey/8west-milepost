@@ -105,20 +105,7 @@ function westy_repair_authority(PDO $pdo, int $sid, array $automation, array $sc
         if(!ai_staff_installed($pdo)||!ai_staff_autonomy_columns($pdo))return false;
         if(!$human && !$card && $effective['level']!=='auto')return false;
     }
-    if ($recipe['catalog_key'] === 'fix_restart_overdue') {
-        require_once __DIR__.'/patch.php';
-        $rule = (string)$al['rule_key'];
-        $contract = mp_catalog_self_heal_contract($automation, $script);
-        if (!mp_catalog_window_restart($rule, (string)$script['body']) || $automation['match_rule'] !== $rule
-            || !$contract['ok'] || $contract['mode'] !== 'v2' || !westy_policy_allows($pdo, 'computer_restart')
-            || !patch_allows_overdue_restart($pdo, (int)$s['agent_id'])) return false;
-        // Skip the window check when a person approved this exact action, when previewing a card
-        // at a client level other than auto, or when observing a delivery already proved complete.
-        if (!$human && !($card && $effective['level'] !== 'auto') && $printDeliveryAt === null) {
-            $now = time();
-            if (!maintenance_active_for_agent((int)$s['agent_id'], $now, $now + 300, 'restart')) return false;
-        }
-    }
+    if ($recipe['catalog_key'] === 'fix_restart_overdue') return false;
     if ($recipe['catalog_key'] === 'fix_component_cleanup_low_disk') {
         $rule = (string)$al['rule_key'];
         $contract = mp_catalog_self_heal_contract($automation, $script);

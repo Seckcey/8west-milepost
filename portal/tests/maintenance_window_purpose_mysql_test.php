@@ -27,11 +27,14 @@ if ($purposeCase === 'service' || $purposeCase === 'auto') {
     foreach (['none', 'quiet_hours', 'restarts_only'] as $kind) {
         $window($kind !== 'none');
         $setPurpose->execute([$kind === 'none' ? 'quiet_hours' : $kind]);
-        $allowed = $restart ? $kind !== 'none' : $kind !== 'quiet_hours';
+        $allowed = !$restart && $kind !== 'quiet_hours';
         check((bool)$dispatch(true)['ok'] === $allowed, "$mode preview in $kind");
     }
     $dispatched = $restart ? westy_repair_step($p, $session()) : $dispatch()['ok'];
-    check($dispatched, "$mode dispatch in restarts only");
+    if ($restart) {
+        check(!$jobs() && !$cards() && !$attempt(), 'restarts-only window cannot grant the retired repair');
+        $seedRestart();
+    } else check($dispatched, "$mode dispatch in restarts only");
     $run = (int)$attempt()['automation_run_id'];
     $findJob = $p->prepare('SELECT job_id FROM automation_runs WHERE id=?');
     $findJob->execute([$run]);
@@ -50,7 +53,7 @@ if ($purposeCase === 'service' || $purposeCase === 'auto') {
             $blocked = !$restart && $kind === 'quiet_hours';
             check($v2['allow'] === !$blocked && $v2['reason_code'] === ($blocked ? 'claim_maintenance' : 'ok'),
                 "$mode v2 claim in $kind");
-            $allowed = $restart ? $kind !== 'none' : !$blocked;
+            $allowed = !$restart && !$blocked;
             check(repair_execution_claim($p, $job, 1) === $allowed, "$mode execution receipt in $kind");
         });
     }
@@ -104,16 +107,8 @@ elseif (!$quiet) $p->exec("UPDATE maintenance_windows SET purpose='restarts_only
 if ($purposeCase === 'explicit') $p->exec('UPDATE patch_rollouts SET window_id=90 WHERE id=1');
 check(maintenance_active_for_agent(1, $now, null, 'restart') === $hasWindow
     && maintenance_active_for_agent(1, $now) === $quiet, "separate cached decisions in $purposeCase");
-check($viewWaits($now) === ($hasWindow ? 0 : 1), "Updates waiting count in $purposeCase");
-$mint($now);
-check($count() === (int)$hasWindow, "mint count in $purposeCase");
-$claimed = $claim();
-if ($hasWindow) {
-    check(($claimed['job_type'] ?? null) === 'restart' && $claimed['id'] === (int)$target()['reboot_job_id'],
-        "poll delivers the exact linked restart in $purposeCase");
-} else {
-    check($claimed === null && $target()['reboot_job_id'] === null, 'no restart is linked or delivered without a window');
-}
+check(patch_rollout_restart_waiting($p, 1) === 1, "a pending restart counts regardless of window in $purposeCase");
+check($count() === 0 && $claim() === null && $target()['reboot_job_id'] === null, "no restart in $purposeCase");
 
 // Open a real overdue offline alert. Also exercise delivery of a previously queued alert in quiet hours.
 mp_test_execute_sql_file($p, mp_test_migration('2026-07-01_phase2_alerting.sql'));

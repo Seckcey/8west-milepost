@@ -29,6 +29,10 @@ foreach ([false, true] as $recurring) {
     foreach (['pending','installed'] as $waiting) {
         ps_check(patch_ring_may_advance($recurring, 1440, true, [$waiting=>1]) === $recurring, "$waiting holds only an ordinary baked ring");
         ps_check(!patch_ring_may_advance($recurring, 0, true, [$waiting=>1]), "zero bake keeps the ordinary rule for $waiting");
+        ps_check(patch_ring_may_advance($recurring, 0, true, [$waiting=>1], 1) === $recurring,
+            "with zero delay a restart wait in $waiting holds only a one-time plan");
+        ps_check(!patch_ring_may_advance($recurring, 0, true, [$waiting=>1,'installing'=>1], 1),
+            'a restart wait cannot hide another install in progress');
     }
 }
 

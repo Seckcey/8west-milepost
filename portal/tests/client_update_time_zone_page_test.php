@@ -89,7 +89,7 @@ register_shutdown_function(static function () use ($root): void {
     rmdir($root);
 });
 copy(__DIR__.'/../public/client_autonomy.php', $root.'/public/client_autonomy.php');
-foreach (['client_autonomy','client_dashboard','patch_schedule','patch'] as $lib) copy(__DIR__.'/../lib/'.$lib.'.php', $root.'/lib/'.$lib.'.php');
+foreach (['client_autonomy','client_dashboard','patch_schedule','patch_outcome','patch'] as $lib) copy(__DIR__.'/../lib/'.$lib.'.php', $root.'/lib/'.$lib.'.php');
 foreach (['render','help_page','westy_autonomy','bootstrap','tenancy','policy','winget','capabilities','patch_health_gate','patch_hold','patch_restart_gate'] as $lib) {
     file_put_contents($root.'/lib/'.$lib.'.php', '<?php');
 }
@@ -112,6 +112,7 @@ $query = 'id=1&preview_zone=Australia%2FSydney';
 zone_page_check(str_contains($initial,'Update time zone') && str_contains($initial,'method="get"') && str_contains($initial,'UTC (current default)'),
     'an administrator can choose a canonical zone or the UTC default and preview it');
 zone_page_check($state === [200,'America/New_York',0] && str_contains($initial,'Save levels')
+    && !str_contains($initial, 'restart an overdue computer')
     && !str_contains($initial,'Fixes that may run by themselves') && !str_contains($initial,'value="recipe_allow"')
     && !str_contains($initial,'value="recipe_stop"') && !str_contains($initial,'These settings could not be read'),
     'an empty recipe catalog leaves the other settings available and creates no decisions');

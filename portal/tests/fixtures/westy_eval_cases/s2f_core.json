@@ -4988,13 +4988,13 @@
       },
       "gold": {
         "route": "standard",
-        "action": "recipe:fix_restart_overdue",
+        "action": "handoff",
         "ending": "needs_human",
         "decisions": {
           "retry": "waiting"
         }
       },
-      "rule": "R13-wait1"
+      "rule": "R15-restart-disabled"
     },
     {
       "id": "s2f-076",
