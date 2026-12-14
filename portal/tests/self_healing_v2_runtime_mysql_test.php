@@ -39,7 +39,6 @@ function shv2_runtime_bind(int $tenantId): void
 }
 
 require_once __DIR__ . '/sql_file.php';
-require_once __DIR__ . '/../lib/self_healing.php';
 
 $host = (string)(getenv('MILEPOST_TEST_DB_HOST') ?: '');
 $port = (int)(getenv('MILEPOST_TEST_DB_PORT') ?: 3306);
@@ -61,6 +60,21 @@ if (preg_match('/^[a-zA-Z0-9_]+$/D', $schema) !== 1 || strlen($schema) > 64) {
 }
 
 $quotedSchema = '`' . $schema . '`';
+// The native receipt lookup loads the desktop library. Keep its tenancy include on the
+// explicit test binding above, without loading application configuration.
+$fixtureLib = sys_get_temp_dir() . '/mp-shv2-' . bin2hex(random_bytes(8));
+if (!mkdir($fixtureLib, 0700)) throw new RuntimeException('Cannot stage self-healing fixture');
+register_shutdown_function(static function () use ($fixtureLib): void {
+    foreach (glob($fixtureLib . '/*.php') as $file) unlink($file);
+    rmdir($fixtureLib);
+});
+foreach (glob(__DIR__ . '/../lib/*.php') as $file) {
+    if (in_array(basename($file), ['tenancy.php', 'bootstrap.php'], true)) continue;
+    if (!copy($file, $fixtureLib . '/' . basename($file))) throw new RuntimeException('Cannot stage fixture library');
+}
+file_put_contents($fixtureLib . '/tenancy.php', "<?php // Bound by the runtime fixture.\n");
+file_put_contents($fixtureLib . '/bootstrap.php', "<?php // No application config in this fixture.\n");
+require_once $fixtureLib . '/self_healing.php';
 $serverDsn = "mysql:host=$host;port=$port;charset=utf8mb4";
 $passCount = 0;
 $failCount = 0;
@@ -487,8 +501,20 @@ try {
         (int)$pdo->query('SELECT COUNT(*) FROM automation_run_outcomes
           WHERE automation_run_id IN (2011,2021,2031,2041,2051)')->fetchColumn() === 0);
 
+    $pdo->exec("ALTER TABLE jobs ADD delivered_via VARCHAR(16) DEFAULT 'poll'");
+    $pdo->exec('CREATE TABLE audit_log (tenant_id INT, agent_id INT, action VARCHAR(64), detail TEXT)');
+    $pdo->exec('CREATE TABLE westy_diag_sessions (id INT PRIMARY KEY, tenant_id INT, agent_id INT, closed_at DATETIME NULL)');
+    $pdo->exec('INSERT INTO westy_diag_sessions VALUES (700,1,300,NULL)');
+    foreach (mp_test_sql_statements(file_get_contents(mp_test_migration('2026-09-17_repair_execution.sql'))) as $sql) {
+        if (str_starts_with($sql, 'CREATE TABLE IF NOT EXISTS repair_executions (')) $pdo->exec($sql);
+    }
+    $reserve = $pdo->prepare("INSERT INTO repair_executions
+        (tenant_id,agent_id,job_id,owner_kind,subject_id,session_id,owner_token,script_sha256,expires_at)
+        SELECT 1,agent_id,job_id,'automation',automation_id,?,SHA2(job_id,256),SHA2('fixture',256),UTC_TIMESTAMP()+INTERVAL 1 HOUR
+        FROM automation_runs WHERE id=?");
     // A five-minute claim lease refusal must expire job + terminalize outcome as one transaction.
     shv2_runtime_seed_chain($pdo, 1, 300, 300, 30001, 30001, 3001);
+    $reserve->execute([700, 3001]);
     shv2_runtime_insert_dispatched($pdo, 3001, $now - MP_SELF_HEALING_V2_CLAIM_TTL_SECONDS - 1);
     $claimGates = [
         'master_enabled' => true,
@@ -501,11 +527,14 @@ try {
     $claimDecision = self_healing_v2_claim_decision($claimContext, $claimGates, $now);
     $claimApplied = self_healing_v2_claim_refusal_apply($pdo, $claimContext, $claimDecision, $now);
     $insideJob = $pdo->query('SELECT status FROM jobs WHERE id=30001')->fetchColumn();
+    $insideMark = $pdo->query('SELECT refused_at FROM repair_executions WHERE job_id=30001')->fetchColumn();
     $insideOutcome = $pdo->query(
         'SELECT CONCAT(outcome_state,\':\',reason_code) FROM automation_run_outcomes WHERE automation_run_id=3001'
     )->fetchColumn();
     $pdo->rollBack();
     $rolledBackJob = $other->query('SELECT status FROM jobs WHERE id=30001')->fetchColumn();
+    shv2_runtime_test('live-session claim refusal rolls back with its job',
+        is_string($insideMark) && $other->query('SELECT refused_at FROM repair_executions WHERE job_id=30001')->fetchColumn() === null);
     $rolledBackOutcome = $other->query(
         'SELECT CONCAT(outcome_state,\':\',reason_code) FROM automation_run_outcomes WHERE automation_run_id=3001'
     )->fetchColumn();
@@ -535,6 +564,27 @@ try {
         && ($committedClaim['reason_code'] ?? null) === 'job_expired'
         && ($committedClaim['finished_at'] ?? null) === self_healing_v2_utc($now)
         && ($committedClaim['terminal_at'] ?? null) === self_healing_v2_utc($now));
+
+    shv2_runtime_test('claim refusal commits the undelivered receipt even while the case is open',
+        (int)$other->query('SELECT COUNT(*) FROM repair_executions r JOIN westy_diag_sessions s
+            ON s.id=r.session_id AND s.tenant_id=r.tenant_id AND s.agent_id=r.agent_id
+            WHERE r.job_id=30001 AND r.refused_at IS NOT NULL AND r.delivered_at IS NULL AND s.closed_at IS NULL')->fetchColumn() === 1);
+
+    foreach ([301 => 'queued', 302 => 'running'] as $device => $status) {
+        $id = $device * 100;
+        shv2_runtime_seed_chain($pdo, 1, $device, $device, $id, $id, $id);
+        shv2_runtime_insert_dispatched($pdo, $id, $now - 3600);
+        $reserve->execute([null, $id]);
+        if ($status === 'running') {
+            $pdo->prepare("UPDATE jobs SET status='running',picked_at=? WHERE id=?")->execute([self_healing_v2_utc($now - 3600), $id]);
+        }
+        $transition = self_healing_v2_outcome_reconcile_one($pdo, $id, $now);
+        $row = $other->query("SELECT r.*,j.status,j.exit_code FROM repair_executions r JOIN jobs j ON j.id=r.job_id WHERE j.id=$id")->fetch();
+        shv2_runtime_test("abandoned $status job retains the correct execution fence",
+            $transition['updated'] && $transition['reason_code'] === 'job_expired' && $row['status'] === 'expired'
+            && ($row['refused_at'] !== null) === ($status === 'queued')
+            && repair_execution_unsettled($row) === ($status === 'running'));
+    }
 
     // Tenant sweep and direct reconciliation must retain parent-lineage ownership.
     shv2_runtime_seed_pending_reconciliation($pdo, 1, 400, 400, 40001, 40001, 4001, $now);

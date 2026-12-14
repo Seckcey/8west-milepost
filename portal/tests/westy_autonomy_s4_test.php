@@ -288,6 +288,15 @@ $d1=static function()use($pdo,$session,$unknown,$autoReview):void{
     s4_check($effective['limits']['base']==='auto'&&$effective['level']==='auto'
         &&westy_autonomy_gate($pdo,$session,$unknown,['review'=>$autoReview('ordinary')],true)==='run','D1 sponsor in an automatic queue runs the same reviewed C4');
 };
+$ready=endpoint_shell_compile([['command'=>'Get-Service','parameters'=>[['name'=>'Name','values'=>['Sample']]]]]);
+$nonPlain=str_replace('Sample','Sample'.mb_chr(0x100),$ready);
+foreach(['ordinary','approval'] as $verdict){
+    $saved=['review'=>$autoReview($verdict)];
+    s4_check(westy_autonomy_gate($pdo,$session,$unknown.chr(9).chr(13).chr(10),$saved,true)==='run','plain C4 script at auto');
+    foreach([$nonPlain,$unknown.' #'.mb_chr(0x100),$unknown.chr(0x7F)] as $body)
+        s4_check(westy_autonomy_gate($pdo,$session,$body,$saved,true)==='prompt','C4 values outside plain printable text prompt at auto');
+}
+s4_check(westy_autonomy_gate($pdo,$session,$nonPlain,['review'=>$autoReview('refuse')],true)==='refuse','C4 refusal is preserved');
 foreach($cases as $label=>[$case,$usesSponsor]){
     $d1();
     $effective=westy_autonomy_effective($pdo,$case,'C4');

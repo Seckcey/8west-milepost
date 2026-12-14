@@ -393,7 +393,7 @@ function mp_job_insert_scoped(PDO $pdo, int $agentId, ?int $createdBy, string $j
  *
  * @template T
  * @param callable(PDO):T $effect
- * @return T
+ * @return T|array{delivered:false} A key change returns the pending delivery to polling.
  */
 function mp_job_active_tenant_effect(
     PDO $pdo,
@@ -432,8 +432,10 @@ function mp_job_active_tenant_effect(
         if (!is_array($agentRow)) {
             throw new RuntimeException('mp_job_active_tenant_effect: agent ownership changed');
         }
+        $held = mp_key_changed_has($agentRow['capabilities_json'] ?? null);
         $job = $pdo->prepare(
-            script_runs_legacy_sql($pdo, "SELECT id, job_type, payload FROM jobs WHERE id = ? AND agent_id = ? AND status = 'running'/*script_run_legacy*/ FOR UPDATE")
+            script_runs_legacy_sql($pdo, "SELECT id, job_type, payload FROM jobs WHERE id = ? AND agent_id = ?"
+                . ($held ? " AND delivered_via='realtime'" : '') . " AND status = 'running'/*script_run_legacy*/ FOR UPDATE")
         );
         if (!$job instanceof PDOStatement || $job->execute([$jobId, $agentId]) !== true) {
             throw new RuntimeException('mp_job_active_tenant_effect: job is no longer deliverable');
@@ -445,6 +447,12 @@ function mp_job_active_tenant_effect(
         if(is_file(__DIR__.'/westy_cleanup_stop.php')&&in_array($jobRow['job_type'],['powershell','cmd'],true)){
             require_once __DIR__.'/westy_cleanup_stop.php';
             if(mp_cleanup_payload_stopped($pdo,$agentId,$jobRow['payload']))throw new RuntimeException('Known cleanup is stopped for this computer.');
+        }
+
+        if ($held) {
+            mp_job_demote_to_poll($pdo, $jobId);
+            if (!$pdo->commit()) throw new RuntimeException('mp_job_active_tenant_effect: requeue commit failed');
+            return ['delivered' => false];
         }
 
         // Capabilities and platform can change after the initial mint (for example a re-enrollment

@@ -102,6 +102,18 @@ westy_queue_tick($p);check(queue_item($q)['status']==='active','stale monitoring
 $p->exec("UPDATE alert_state SET last_eval_at=UTC_TIMESTAMP()-INTERVAL 10 SECOND WHERE rule_key='disk_free_gb:E:'");
 westy_queue_tick($p);check(queue_item($q)['status']==='verified','fresh same-drive monitoring verifies original native job');
 
+$reset();[$q,$job,$action]=$issue();
+check($action['mode']==='inspect'&&(int)$action['job_id']===$job,'staff inspect action belongs to the queued job');
+$payload=desktop_transient_take($action['payload_id']);
+$payload['plan'][0]['parameters'][0]['values'][0]='F';
+tenant_query($p,'UPDATE endpoint_shell_actions SET payload_id=? WHERE tenant_id=1 AND action_id=?',[desktop_transient_put($payload),$action['action_id']]);
+check($native('shell_poll',['policy_version'=>1])===['ok'=>true,'state'=>'idle'],'changed staff plan returns idle without a command');
+check(endpoint_shell_alert_for_job($p,3,$job)['state']==='refused','changed staff plan refuses the inspect action');
+$events=tenant_query($p,"SELECT COUNT(*) FROM desktop_interactive_events WHERE tenant_id=1 AND action_id=? AND event='shell_policy_changed'",[$action['action_id']]);
+check((int)$events->fetchColumn()===1,'staff refusal records the plan change once');
+check($p->query('SELECT status FROM jobs WHERE id='.$job)->fetchColumn()==='expired','refused staff check expires the job');
+check((int)tenant_query($p,'SELECT refused_at IS NOT NULL FROM repair_executions WHERE tenant_id=1 AND job_id=?',[$job])->fetchColumn()===1,'staff execution records the refusal time');
+
 $reset();$p->exec("UPDATE endpoint_shell_presence SET last_seen_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE");
 [$q,$job,$action]=$issue();check($action===null,'offline companion chooses existing background route before dispatch');
 $p->beginTransaction();check(repair_execution_claim($p,$job,3),'existing background claim remains usable');$p->rollBack();

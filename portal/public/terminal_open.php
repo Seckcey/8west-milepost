@@ -32,6 +32,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/auth.php';
+require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/realtime.php';
 require_once __DIR__ . '/../lib/capabilities.php';
@@ -119,11 +120,14 @@ if ($confirm === null || !mp_term_confirm_matches($agent, $confirm)) {
 }
 
 $isLinux = mp_agent_platform($agent) === 'linux';
-if ($isLinux && !mp_term_linux_enabled()) json_err('Linux terminals are turned off for this portal.', 409);
+if ($isLinux && !mp_term_linux_enabled()) json_err(mp_term_linux_status_text($agent, false), 409);
 $termKey    = mp_term_agent_key($agent);
 if ($isLinux) {
     if ($mode !== 'system') json_err('Choose the administrator shell on this Linux computer.', 400);
-    if (!mp_term_linux_ready($agent)) json_err('Update the Linux agent, turn on the terminal in the computer’s local settings, and wait for its next check-in.', 409);
+    if (!mp_term_linux_ready($agent)) {
+        $online = agent_is_online($agent);
+        json_err(mp_term_linux_status_text($agent, $online), 409);
+    }
     if (!mp_term_linux_holds_key($agent, $termKey)) json_err('Wait for this computer’s next check-in, then try opening the terminal again.', 409);
     $signedOpen = true;
 } else {

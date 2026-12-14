@@ -30,6 +30,9 @@ function mp_native_workspace(array $ctx): void
     $data = $snapshot['data'] ?? [];
     $fresh = $snapshot && (time() - (strtotime($snapshot['received_at'] . ' UTC') ?: 0)) <= 180;
     $online = agent_is_online($agent);
+    $canTerminal = $isAdmin && $online && mp_term_linux_ready($agent) && rt_enabled() && mp_term_ws_url() !== '';
+    $terminalWhy = $isAdmin && $platform === 'linux' && !$canTerminal
+        ? mp_term_linux_status_text($agent, $online) : '';
     $system = $inventory['system'] ?? [];
     $os = is_string($system['os'] ?? null) ? $system['os'] : trim(($agent['os_name'] ?? '') . ' ' . ($agent['os_version'] ?? ''));
     $config = mp_native_config();
@@ -74,12 +77,13 @@ function mp_native_workspace(array $ctx): void
     <div class="ep-workspace" data-ep-workspace data-agent-id="<?= $id ?>">
       <?php // The one computer head, as on the Windows page: the way back up, the name, the actions and the facts.
       mp_computer_head(['page' => 'native', 'agent' => $agent, 'platform' => $platform, 'online' => $online, 'isAdmin' => $isAdmin,
-          'canTerminal' => $isAdmin && $online && mp_term_linux_ready($agent) && rt_enabled() && mp_term_ws_url() !== '',
+          'canTerminal' => $canTerminal, 'terminalWhy' => $terminalWhy,
           'remoteDecision' => $remoteDecision ?? [], 'liveUser' => $agent['last_user'] ?? null,
           'liveUptime' => $fresh ? ($data['uptime_seconds'] ?? null) : null, 'curVer' => (string)($agent['agent_version'] ?? ''),
           'system' => $os ?: ($platform === 'linux' ? 'Linux' : 'macOS'),
           'native' => ['url' => $url, 'check' => $menuCheck, 'softwareCheck' => ($newScan || $platform === 'macos') ? 'Check for updates' : 'Collect software details']]); ?>
       <?php if ($flash): ?><div class="ep-notice<?= $flash[0] === 'ok' ? ' ep-notice-ok' : '' ?>" role="status"><?= e($flash[1]) ?></div><?php endif; ?>
+      <?php require_once __DIR__.'/execution_review.php'; execution_review_bar(db(), $id, $isAdmin); ?>
       <?php if ($unavailable): ?><div class="ep-notice" role="status">Some records could not be loaded. Refresh the page to try again.</div><?php endif; ?>
       <?php // The suite's one row of tabs (mp_tabs(), render.php); each tab is a page load, so Back and a bookmark work. ?>
       <?= mp_tabs('Computer sections', array_map(static fn(string $key): array => [$tabs[$key], $url . '&tab=' . $key, null, $key], array_keys($tabs)), $tab, 'cp-tabs') ?>

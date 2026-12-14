@@ -38,7 +38,9 @@ function manual_admin_command_assert_idle(PDO $pdo,int $agentId,int $userId,?int
             [$tenant,$agentId])->fetchAll(PDO::FETCH_ASSOC);
         foreach($rows as $row){
             if(in_array($row['state'],['queued','claimed','running'],true))throw new MpManualCommandRefused('execution_busy');
-            if(!$allow&&$row['mode']==='script'&&!repair_execution_native_ended($pdo,$agentId,$row['action_id']))throw new MpManualCommandRefused('execution_unresolved');
+            require_once __DIR__.'/execution_review.php';
+            if(!$allow&&$row['mode']==='script'&&!repair_execution_native_ended($pdo,$agentId,$row['action_id'])
+                &&!endpoint_shell_closed_by_admin($pdo,$agentId,$row['action_id']))throw new MpManualCommandRefused('execution_unresolved');
         }
     }
     // The active agent row is already locked; this legacy table has no tenant_id column.

@@ -444,8 +444,10 @@ function script_run_guard_waiting(PDO $pdo, int $agentId, bool $allow, array $sh
     if ($allow) return false;
     require_once __DIR__ . '/repair_reconciliation.php';
     require_once __DIR__ . '/repair_execution.php';
+    require_once __DIR__ . '/execution_review.php';
     foreach ($shells as $shell) if ($shell['state'] === 'unknown' && $shell['mode'] === 'script'
-        && !repair_execution_native_ended($pdo,$agentId,$shell['action_id'])) return true;
+        && !repair_execution_native_ended($pdo,$agentId,$shell['action_id'])
+        && !endpoint_shell_closed_by_admin($pdo,$agentId,$shell['action_id'])) return true;
     foreach ($priorJobs as $prior) if (in_array($prior['job_type'], ['powershell', 'cmd'], true)
         && $prior['status'] === 'expired' && !repair_execution_ended($pdo,$agentId,(int)$prior['id'])
         && !repair_reconciliation_released($pdo, (int)$prior['id'], true)) return true;

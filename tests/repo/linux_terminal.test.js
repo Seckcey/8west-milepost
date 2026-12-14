@@ -32,7 +32,7 @@ test('terminal rotation and key delivery always take an explicit platform', () =
 
 test('Linux terminal has its own platform and version keys and no job type or native operation', () => {
   const caps = read('portal/lib/capabilities.php');
-  for (const key of ['linux_realtime_ws', 'linux_terminal', 'linux_terminal_key']) {
+  for (const key of ['linux_realtime_ws', 'linux_terminal', 'linux_terminal_key', 'linux_terminal_off', 'linux_terminal_blocked']) {
     const row = caps.split('\n').find(line => line.trimStart().startsWith("'" + key + "' =>"));
     assert.ok(row && row.includes("'platforms' => ['linux']") && row.includes("'min_version' => '0.3.0'"), key);
   }
@@ -41,6 +41,15 @@ test('Linux terminal has its own platform and version keys and no job type or na
   }
   const jobs = caps.slice(caps.indexOf('function mp_job_requirements'), caps.indexOf('function mp_agent_job_decision'));
   assert.doesNotMatch(jobs + read('portal/lib/native_contract.php'), /['"][^'"]*terminal[^'"]*['"]/i);
+});
+
+test('only Linux admins get the shared reason, and only after the open readiness check refuses', () => {
+  const page = read('portal/lib/native_workspace.php');
+  const endpoint = read('portal/public/terminal_open.php');
+  assert.match(endpoint.slice(0, endpoint.indexOf('enforce_https();')), /^require_once __DIR__ \. '\/\.\.\/lib\/render\.php';$/m);
+  assert.match(page, /\$isAdmin && \$platform === 'linux' && !\$canTerminal\s*\? mp_term_linux_status_text\(\$agent, \$online\)/);
+  assert.match(endpoint, /if \(!mp_term_linux_ready\(\$agent\)\) \{[^}]*json_err\(mp_term_linux_status_text\(\$agent, \$online\), 409\);/);
+  assert.ok(endpoint.indexOf('mp_term_linux_status_text(') < endpoint.indexOf("audit($uid, $agentId, 'terminal_open'"));
 });
 
 test('only the Linux branch calls the v3 minter and a signing refusal ends the request', () => {
@@ -73,14 +82,22 @@ function unauthorizedTerminalCall(file, source) {
   return mintCall.test(calls) || /['"]\\?mp_term_mint_grant_v3['"]/i.test(calls);
 }
 
-test('the terminal authority is reachable only through the grant library and administrator open endpoint', () => {
+test('terminal authority stays in the grant library and admin endpoint, status reports stay display-only', () => {
   const violations = [];
   for (const root of ['portal/lib', 'portal/public', 'portal/cron', 'portal/resources']) {
     const entries = fs.readdirSync(path.join(__dirname, '../..', root), {recursive: true, withFileTypes: true});
     for (const entry of entries) {
       if (!entry.isFile()) continue;
       const file = path.relative(path.join(__dirname, '../..'), path.join(entry.parentPath, entry.name)).split(path.sep).join('/');
-      if (unauthorizedTerminalCall(file, read(file))) violations.push(file);
+      const source = read(file);
+      if (unauthorizedTerminalCall(file, source)) violations.push(file);
+      let rest = source;
+      if (file === 'portal/lib/capabilities.php') {
+        rest = rest.replace(/^function mp_capabilities_registry\([\s\S]*?^}/m, '')
+          .replace(/in_array\(\$capability, \[[^\]]*\], true\)/, '');
+      }
+      if (file === 'portal/lib/terminal_grant.php') rest = rest.replace(/^function mp_term_linux_status\([\s\S]*?^}/m, '');
+      if (/linux_terminal_(off|blocked)/i.test(rest)) violations.push(file);
     }
   }
   assert.deepEqual(violations, []);

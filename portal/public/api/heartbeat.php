@@ -232,6 +232,7 @@ try {
             // Try the added column only for a reported list. During the migration window,
             // retry the same full heartbeat without that column before using the older fallback.
             $moduleVariants = $modulesJson === null ? [[]] : [[$modulesJson], []];
+            $writtenCaps = $lockedCaps;
             foreach ($moduleVariants as $moduleValues) {
                 try {
                     $stmt = $transactionPdo->prepare(
@@ -251,6 +252,7 @@ try {
                         $rdVer, $rdVer, $rdStatus, $rdStatus, $capJson, $capJson, $iso, $iso, ...$moduleValues,
                         (int)$agent['id'], $heartbeatTenantId,
                     ]);
+                    if ($capJson !== '') $writtenCaps = $capJson;
                     break;
                 } catch (PDOException $e) {
                     // Pre-migration tolerance: only an unknown column (SQLSTATE 42S22) may
@@ -269,6 +271,16 @@ try {
                         (int)$agent['id'], $heartbeatTenantId,
                     ]);
                 }
+            }
+
+            // A reported list normally replaced the hold already (including explicit []).
+            // Also release on omitted lists, revocation writes and the older schema fallback.
+            if (mp_key_changed_has($writtenCaps)) {
+                $released = mp_key_changed_remove($writtenCaps);
+                $transactionPdo->prepare('UPDATE agents SET capabilities_json = ?
+                    WHERE id = ? AND tenant_id = ? AND is_archived = 0 AND auth_token_hash = ?')
+                    ->execute([$released, (int)$agent['id'], $heartbeatTenantId, (string)$agent['auth_token_hash']]);
+                $capJson = $released ?? '';
             }
 
             if ($macManagedCredential) {

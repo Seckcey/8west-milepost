@@ -151,7 +151,7 @@ function enabled_config(array $base, array $manifest): array
 }
 
 /** Copy ordinary and existing native Linux rebuild pins together, then prove the complete result. */
-function render_config(string $basePath, string $out, array $values, array $expected): void
+function render_config(string $basePath, string $out, array $values, array $base, array $expected): void
 {
     try {
         $source = @file_get_contents($basePath);
@@ -160,7 +160,12 @@ function render_config(string $basePath, string $out, array $values, array $expe
         $native = $expected['native_agent_management']['releases']['linux'] ?? [];
         foreach (['amd64', 'arm64'] as $arch) {
             if (!isset($native[$arch])) continue;
-            $pins = array_intersect_key($native[$arch], array_flip(['sha256', 'size_bytes', 'source_commit']));
+            $fields = ['sha256', 'size_bytes', 'source_commit'];
+            if ($native[$arch]['version'] !== $base['native_agent_management']['releases']['linux'][$arch]['version']) {
+                $fields[] = 'version';
+                $fields[] = 'package_version';
+            }
+            $pins = array_intersect_key($native[$arch], array_flip($fields));
             $source = mp_config_set_path_values($source, ['native_agent_management', 'releases', 'linux', $arch], $pins);
         }
         mp_config_write_new($out, $source);
@@ -211,7 +216,7 @@ if ($command === 'render-config') {
     foreach (['enabled', 'package_version', 'source_commit', 'sha256_amd64', 'sha256_arm64'] as $key) {
         $values[$key] = $expected['linux_agent'][$key];
     }
-    render_config($argv[4], $argv[5], $values, $expected);
+    render_config($argv[4], $argv[5], $values, $base, $expected);
     exit(0);
 }
 if ($command === 'check-config') {

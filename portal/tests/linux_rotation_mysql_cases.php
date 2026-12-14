@@ -41,9 +41,17 @@ foreach ([null, $current] as $bearer) {
 }
 
 $resetWindow();
-$p->prepare("UPDATE agents SET site='Lab', tags='test', display_name='Fixture' WHERE tenant_id=1 AND agent_uid=?")->execute([$linuxUid]);
+$p->prepare("UPDATE agents SET site='Lab', tags='test', display_name='Fixture', capabilities_json=JSON_ARRAY('native_jobs_linux')
+    WHERE tenant_id=1 AND agent_uid=?")->execute([$linuxUid]);
 $before = $agent($linuxUid);
 $id = (int)$before['id'];
+copy(__DIR__.'/../public/api/jobs.php', $root.'/public/api/jobs.php');
+$p->exec("CREATE TABLE jobs(id INT PRIMARY KEY AUTO_INCREMENT, agent_id INT, job_type VARCHAR(32), payload TEXT,
+    status VARCHAR(20) DEFAULT 'queued', picked_at DATETIME NULL, finished_at DATETIME NULL, output TEXT) ENGINE=InnoDB");
+$diagnostics = '{"schema":"milepost.native_job.v1","operation":"diagnostics","args":{},"timeout_seconds":60}';
+$p->prepare("INSERT INTO jobs(agent_id,job_type,payload) VALUES (?, 'linux_operation', ?), (?, 'linux_operation', ?)")
+    ->execute([$id, $diagnostics, $id, $diagnostics]);
+$linuxJobs = $p->query('SELECT id FROM jobs ORDER BY id')->fetchAll(PDO::FETCH_COLUMN);
 $success = static fn(string $result, ?int $computer = null): array => [200, json_encode(['ok'=>true, 'token'=>'', 'agent_id'=>$computer ?? $id,
     'rotation'=>$result, 'heartbeat_secs'=>60]), []];
 $oneRow = static fn(): bool => (int)$one('SELECT COUNT(*) AS n FROM agents WHERE agent_uid=?', $linuxUid)['n'] === 1;
@@ -62,8 +70,15 @@ cp_check($post(false, $key, ['agent_uid'=>strtoupper($linuxUid)] + $bind, $curre
 $after = $agent($linuxUid);
 $changed = array_flip(['auth_token_hash', 'agent_version', 'capabilities_json']);
 cp_check(hash_equals($proposal, $after['auth_token_hash']) && $after['agent_version'] === '0.3.0'
-    && json_decode($after['capabilities_json'], true) === ['token_rotated_v2']
+    && json_decode($after['capabilities_json'], true) === ['token_rotated_v2', 'key_changed']
     && array_diff_key($before, $changed) === array_diff_key($after, $changed), 'only token hash, version and capabilities change');
+$pollContext = stream_context_create(['http'=>['header'=>['Authorization: Bearer '.$next], 'follow_location'=>0, 'timeout'=>10]]);
+$pollWire = file_get_contents('http://'.$address.'/api/jobs.php', false, $pollContext);
+[$pollStatus, $pollBody] = $parse($http_response_header, $pollWire);
+cp_check($pollStatus === 200 && json_decode($pollBody, true, 16, JSON_THROW_ON_ERROR) === ['ok'=>true, 'job'=>null]
+    && (int)$one("SELECT COUNT(*) AS n FROM jobs WHERE agent_id=? AND status='queued' AND picked_at IS NULL AND finished_at IS NULL", $id)['n'] === 2
+    && !in_array('job_contract_refuse', array_column($audits(), 'action'), true),
+    'Linux rotate-only poll before check-in preserves both queued operations without refusal');
 $written = $audits();
 cp_check($uses() === 2 && array_column($written, 'action') === ['enroll_reattach', 'enrollment_receipt']
     && str_ends_with($written[0]['detail'], ' rotated=yes') && $written[1]['detail'] === "v1 key=$keyId client=10"
@@ -147,6 +162,35 @@ for ($i = 0; $i < 10; ++$i) {
 cp_check($post(false, $key, $fresh) === $error(429, 'Too many attempts') && $refusal($linuxUid) === null
     && $post(false, $key, $bind, $next) === $success('already'), 'the address limit never blocks a valid retry');
 $resetWindow();
+
+// The intervening no-op and refusal checks preserved the held row. Complete its first check-in.
+require __DIR__.'/key_change_poll_mysql_fixture.php';
+copy(__DIR__.'/../public/api/heartbeat.php', $root.'/public/api/heartbeat.php');
+$p->exec("ALTER TABLE agents ADD last_user VARCHAR(128), ADD public_ip VARCHAR(45), ADD local_ip VARCHAR(45),
+    ADD rustdesk_id VARCHAR(32), ADD rustdesk_pass VARCHAR(128), ADD rustdesk_version VARCHAR(32), ADD isolated TINYINT DEFAULT 0");
+$p->exec('CREATE TABLE users(id INT PRIMARY KEY,tenant_id INT,is_active TINYINT,role VARCHAR(20))');
+$p->exec("INSERT INTO users VALUES (7,1,1,'tech')");
+$p->exec('CREATE TABLE native_job_requests(job_id INT PRIMARY KEY,tenant_id INT,client_id INT,agent_id INT,requested_by INT,
+    operation VARCHAR(32),payload_sha256 CHAR(64),canceled_at DATETIME NULL,created_at DATETIME,expires_at DATETIME)');
+$p->prepare("INSERT INTO native_job_requests SELECT id,1,10,agent_id,7,'diagnostics',SHA2(payload,256),NULL,NOW(),NOW()+INTERVAL 30 MINUTE
+    FROM jobs WHERE agent_id=?")->execute([$id]);
+$linuxConfig = $config + ['native_agent_management'=>['pilot_customers'=>[['tenant_id'=>1,'client_id'=>10]]]];
+file_put_contents($root.'/config/config.php', '<?php return '.var_export($linuxConfig, true).';');
+$beatContext = stream_context_create(['http'=>['method'=>'POST', 'follow_location'=>0, 'timeout'=>10,
+    'header'=>['Authorization: Bearer '.$next, 'Content-Type: application/json'],
+    'content'=>json_encode(['agent_version'=>'0.3.0', 'capabilities'=>['native_jobs_linux']], JSON_THROW_ON_ERROR)]]);
+$beatWire = file_get_contents('http://'.$address.'/api/heartbeat.php', false, $beatContext);
+[$beatStatus, $beatBody] = $parse($http_response_header, $beatWire);
+cp_check($beatStatus === 200 && json_decode($beatBody, true, 16, JSON_THROW_ON_ERROR)['ok'] === true
+    && json_decode($agent($linuxUid)['capabilities_json'], true) === ['native_jobs_linux','token_rotated_v2'],
+    'the first Linux heartbeat with the replacement key releases the hold');
+$pollWire = file_get_contents('http://'.$address.'/api/jobs.php', false, $pollContext);
+[$pollStatus, $pollBody] = $parse($http_response_header, $pollWire);
+cp_check($pollStatus === 200 && json_decode($pollBody, true, 16, JSON_THROW_ON_ERROR) === ['ok'=>true,
+    'job'=>['id'=>(int)$linuxJobs[0], 'job_type'=>'linux_operation', 'payload'=>$diagnostics]]
+    && $p->query('SELECT status FROM jobs ORDER BY id')->fetchAll(PDO::FETCH_COLUMN) === ['running','queued'],
+    'one Linux poll delivers the oldest operation and leaves the second queued');
+file_put_contents($root.'/config/config.php', '<?php return '.var_export($config, true).';');
 
 $deletedUid = $uuid(5153);
 $deletedBearer = $accepted($post(false, $otherClientKey, ['agent_uid'=>$deletedUid] + $linuxFields), $deletedUid, 1, 11);

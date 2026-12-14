@@ -306,7 +306,7 @@ try {
     'westy_help_health.php','westy_help_health_render.php','westy_intake_notice.php','westy_stop.php','westy_workflow.php','westy_self_recovery.php','terminal_grant.php',
     'westy_workflow_policy.php','westy_workflow_learning.php','endpoint_shell_policy.php','westy_capability_policy.php','westy_workflow_continuation.php','westy_repair_continuation.php','westy_takeback.php',
     'westy_lesson_sources.php','westy_routes.php','repair_recipes.php','script_catalog.php',
-    'westy_automatic_retry.php','repair_execution.php','repair_settlement.php',
+    'westy_automatic_retry.php','repair_execution.php','repair_settlement.php','execution_review.php',
     'westy_opportunities_render.php','westy_adaptive.php','endpoint_terminal_policy.php','westy_alert_queue.php','westy_queue_policy.php','script_runs.php']) {
     await writeFile(path.join(fixtureRoot,'hub','lib',file),await readFile(path.join(PORTAL,'lib',file)));
   }

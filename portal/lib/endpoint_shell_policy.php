@@ -34,9 +34,8 @@ function endpoint_shell_plan(mixed $plan): array
             if(!$type||($type==='switch'?count($values)!==0:count($values)<1||count($values)>20))throw new InvalidArgumentException('unsupported_parameter');
             if(!in_array($type,['names','ids','properties','switch'],true)&&count($values)!==1)throw new InvalidArgumentException('invalid_parameter');
             foreach($values as $value){
-                // PowerShell also treats typographic quotes as delimiters. Reject
-                // them before quoting literal values; ASCII apostrophes are doubled.
-                if(!is_string($value)||strlen($value)>200||preg_match('//u',$value)!==1||preg_match('/[\x00-\x1f\x7f\x{2018}\x{2019}\x{201c}\x{201d}]/u',$value))throw new InvalidArgumentException('invalid_value');
+                // Built-in checks accept plain values only.
+                if(!is_string($value)||strlen($value)>200||preg_match('/\A[\x20-\x7E]*\z/',$value)!==1)throw new InvalidArgumentException('invalid_value');
                 $valid=match($type){
                     'names','literal'=>trim($value)!=='',
                     'property','properties'=>preg_match('/\A[A-Za-z][A-Za-z0-9_]{0,63}\z/D',$value)===1,
@@ -45,6 +44,7 @@ function endpoint_shell_plan(mixed $plan): array
                     'drive'=>preg_match('/\A[A-Za-z]\z/D',$value)===1,
                     'cim_class'=>in_array($value,$catalog['cim_classes'],true),
                     'event_log'=>in_array($value,$catalog['event_logs'],true),
+                    'event_xpath'=>(str_starts_with($value,'*')||str_starts_with($value,'Event'))&&preg_match('~<[A-Za-z_:!?/]~',$value)===0,
                     'tcp_state'=>in_array($value,$catalog['tcp_states'],true),
                     default=>false,
                 };
@@ -78,7 +78,7 @@ function endpoint_shell_script_plan(string $script): ?array
 {
     $prefix='$ErrorActionPreference = \'Stop\'; $ProgressPreference = \'SilentlyContinue\'; ';
     $suffix=' | Microsoft.PowerShell.Utility\\Select-Object -First 100 | Microsoft.PowerShell.Utility\\ConvertTo-Json -Depth 4 -Compress';
-    if(!str_starts_with($script,$prefix)||!str_ends_with($script,$suffix)||strlen($script)>8192)return null;
+    if(!str_starts_with($script,$prefix)||!str_ends_with($script,$suffix)||strlen($script)>8192||preg_match('/[^\x20-\x7E]/',$script))return null;
     // A tokenizer consumes every byte. Quoted pipe/comma/semicolon characters remain literal data.
     $body=substr($script,strlen($prefix),-strlen($suffix));$tokens=[];$offset=0;
     while($offset<strlen($body)){

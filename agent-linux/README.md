@@ -163,8 +163,7 @@ If the computer page says the terminal can't start, check the following on the c
   continuously slow, or restoring a disk snapshot are not covered locally.
   To repair a lasting `clock` state:
   1. Confirm the clock is synchronized (`timedatectl` shows `System clock synchronized: yes`). Repairing while
-     the clock is still wrong is unsafe because previously used or expired grants could be accepted once the
-     clock moves into their window.
+     the clock is still wrong is unsafe: the record would be rebuilt around the wrong time.
   2. Stop the agent and the helper (`sudo systemctl stop milepost-agent.service milepost-agent-helper.service`).
      A running helper can put the old clock file back.
   3. Delete `/var/lib/milepost-agent-updater/terminal-clock.json` and
