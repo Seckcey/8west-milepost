@@ -3,12 +3,18 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { parseGrant, TerminalManager } = require('../src/terminal');
+const { testPreAttach } = require('./terminal_helpers');
 
 const nonce = 'AAECAwQFBgcICQoLDA0ODw';
 // Deliberately not real signatures. This service routes grants and never holds either signing key.
-function grant(exp) {
-  return ['v3', '42', '7', '3', 'system', 'admin', nonce, exp, 'a'.repeat(64), 'b'.repeat(128)].join('.');
+function grant(exp, agentId = 42, snonce = nonce, userId = 7) {
+  return ['v3', agentId, userId, '3', 'system', 'admin', snonce, exp, 'a'.repeat(64), 'b'.repeat(128)].join('.');
 }
+
+testPreAttach(3, ({ exp, agentId, snonce, userId }) => ({
+  grant: grant(exp, agentId, snonce, userId),
+  answer: { mode: 'system', session: 0, user: '', proof: 'a'.repeat(64) },
+}));
 
 test('v3 checks the two signature shapes, identity, authority fields and exclusive lifetime', () => {
   const now = 1700000000;
