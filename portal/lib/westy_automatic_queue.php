@@ -98,21 +98,23 @@ function westy_automatic_queue_predecessor(PDO $pdo,array $context,int $userId):
 }
 
 /** Serialize the rolling 24-hour check and insert, using the tenant's existing write lock. */
-function westy_intake_audit_once(PDO $pdo,string $action,string $detail):void
+function westy_intake_audit_once(PDO $pdo,string $action,string $detail):bool
 {
     $tid=tenant_require();
     try{
-        mp_active_tenant_write($pdo,$tid,static function()use($pdo,$tid,$action,$detail):void{
+        return mp_active_tenant_write($pdo,$tid,static function()use($pdo,$tid,$action,$detail):bool{
             $seen=$pdo->prepare('SELECT id FROM audit_log WHERE tenant_id=? AND created_at>=? AND action=? AND detail=? LIMIT 1');
             $seen->execute([$tid,gmdate('Y-m-d H:i:s',time()-86400),$action,$detail]);
-            if($seen->fetchColumn()!==false)return;
+            if($seen->fetchColumn()!==false)return false;
             match($action){
                 'westy_intake_refused'=>mp_audit_write($pdo,$tid,null,null,'westy_intake_refused',$detail,'',true),
                 'westy_intake_blocked'=>mp_audit_write($pdo,$tid,null,null,'westy_intake_blocked',$detail,'',true),
+                'westy_claim_alarm'=>mp_audit_write($pdo,$tid,null,null,'westy_claim_alarm',$detail,'',true),
             };
+            return true;
         });
     }catch(TenantScopeMissing|TenantNotScoped $e){throw $e;}
-    catch(Throwable){error_log('[milepost] westy_intake_audit_unavailable');}
+    catch(Throwable){error_log('[milepost] westy_intake_audit_unavailable');return false;}
 }
 
 /** Schedule one tenant under its queue mutex. The cron reports the admission outcome even when a queue owns the driver. */

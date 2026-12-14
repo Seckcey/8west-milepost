@@ -561,6 +561,20 @@ try {
   check('an untrusted ticket URL is never offered as navigation',await blocked.page.getByRole('link',{name:'Open Safeharbor ticket'}).count()===0);
   await blocked.context.close();
 
+  for (const [state, message] of [
+    ['ticket_handled', 'Safeharbor did not give this ticket to Westy. The ticket is already closed, or a person or another Westy case has it. Westy did not start work on this alert.'],
+    ['claim_conflict', "Safeharbor refused Westy's ticket claim because its records for this alert do not match Milepost's. An administrator needs to check the ticket and the client link in Safeharbor. Westy did not start work on this alert."]
+  ]) {
+    const ended = await newFixture({query:'session=101',initial:snapshot({status:'error',
+      workflow:{...snapshot().workflow,state,handoff_pending:false,needs_operator:state==='claim_conflict',ticket_url:null}})});
+    await ended.page.locator('#wd-workflow-status').getByText(message,{exact:true}).waitFor();
+    check(state+' clears stale approval controls',await ended.page.locator('#wd-approval button').count()===0);
+    const count=ended.requests.length;
+    await ended.page.clock.runFor(8000);
+    check(state+' stops polling',ended.requests.length===count);
+    await ended.context.close();
+  }
+
   const saved = await newFixture({query:'session=101&fixture_queue=1',initial:snapshot({read_only:true,status:'done',pending:null,report:'Saved queue evidence'})});
   await saved.page.getByText('Saved queue evidence',{exact:true}).waitFor();
   check('queue evidence uses read-only snapshot requests',saved.requests.length>0&&saved.requests.every(r=>r.action==='snapshot'));
