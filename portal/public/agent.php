@@ -699,7 +699,7 @@ $render_pagehead = function () use ($online, $agent, $wolMac, $wolSender, $wolVe
         'curVer' => $curVer, 'csrf' => $csrf, 'isoBadge' => $isoBadge, 'canWake' => $canWake, 'wolMac' => $wolMac,
         'wolSender' => $wolSender, 'wolVerdict' => $wolVerdict, 'toolsOn' => $toolsOn, 'rdRepairAgentOk' => $rdRepairAgentOk,
         'canFiles' => $isAdmin && $agentPlatform === 'windows'
-            && $agent['client_name'] !== null && ft_pilot_allows(tenant_require(), (int)$agent['id']),
+            && $agent['client_name'] !== null && ft_enabled(),
         'canTerminal' => $canTerminal]);
 };
 

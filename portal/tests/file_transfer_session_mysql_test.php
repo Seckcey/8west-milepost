@@ -13,7 +13,7 @@ foreach (['file_transfer','file_transfer_api','job_status','agent_jobs'] as $pag
     core_test_put("$app/public/$page.php",file_get_contents(__DIR__."/../public/$page.php"));
 }
 $settings=['db'=>$dbConfig,'tenancy'=>['mode'=>'pool'],'force_https'=>true,'app_secret'=>bin2hex(random_bytes(32)),
-    'file_transfer'=>['storage_dir'=>$storage,'pilot_computers'=>[1=>[1,3,4,5,6,7],2=>[2]]]];
+    'file_transfer'=>['storage_dir'=>$storage]];
 core_test_put("$app/config/config.php",'<?php $c='.var_export($settings,true).';
     if (is_file(__DIR__."/disabled")) $c["file_transfer"]["enabled"]=false;
     if (is_file(__DIR__."/empty")) $c["file_transfer"]["pilot_computers"]=[];
@@ -44,7 +44,12 @@ foreach (range(1,8) as $id) {
     $tenant=$id===2?2:1;
     $insert->execute([$id,$tenant,$id===7?null:$tenant,bin2hex(random_bytes(32))]);
 }
-
+$setPlatform=$db->prepare('UPDATE agents SET os_name=? WHERE id=?');
+$setPlatform->execute(['macOS',8]);
+$insert->execute([9,1,1,bin2hex(random_bytes(32))]);
+$setPlatform->execute(['Linux',9]);
+$insert->execute([10,1,1,bin2hex(random_bytes(32))]);
+$setPlatform->execute(['Unknown',10]);
 $cookie=$csrf=[];
 foreach ([1,3,4] as $uid) {
     $sid=bin2hex(random_bytes(16));
@@ -54,6 +59,15 @@ foreach ([1,3,4] as $uid) {
 }
 $address=ft_test_http_start($app,['-d',"session.save_path=$root/sessions",'-d','session.serialize_handler=php',
     '-d','output_buffering=4096','-d','upload_max_filesize=2M','-d','post_max_size=8M','-d','memory_limit=128M']);
+
+function session_files_page(int $id): string
+{
+    global $cookie;
+    [$code,$body]=ft_test_request("file_transfer.php?id=$id",'GET',null,$cookie[1]);
+    ft_same(200,$code,'administrator Files page');
+    ft_check(str_contains($body,'id="ft-history"'),'history available');
+    return $body;
+}
 
 function session_call(int $expected, array $fields=[], int $user=1, ?string $chunk=null, array $extra=[]): array
 {
@@ -125,7 +139,7 @@ foreach ([0=>401,3=>404] as $uid=>$status) {
     session_call($status,['csrf'=>'wrong']+$begin,$uid);
     session_call($status,$get,$uid);
 }
-foreach ([2,7,8] as $id) {
+foreach ([2,7,8,9,10] as $id) {
     session_denied_page(1,$id);
     session_call(404,['agent'=>$id]);
     session_call(404,['agent'=>$id]+$begin);
@@ -134,19 +148,14 @@ foreach ([2,7,8] as $id) {
 foreach (['send_begin','send_chunk','send_finish','get_request','cancel','download'] as $action) {
     foreach ([null,'wrong'] as $token) session_call(403,['action'=>$action,'csrf'=>$token,'agent'=>2,'transfer'=>1]);
 }
-foreach (['empty','removed','malformed'] as $flag) {
-    touch("$app/config/$flag");
-    session_denied_page(1,1);
-    session_call(404);
-    session_call(404,$begin);
-    session_call(404,$get);
-    unlink("$app/config/$flag");
-}
 $db->exec('UPDATE agents SET is_archived=1 WHERE id=1');
 session_denied_page(1,1);
 session_call(404,$get);
 $db->exec('UPDATE agents SET is_archived=0,client_id=2 WHERE id=1');
+session_denied_page(1,1);
+session_call(404);
 session_call(404,$begin);
+session_call(404,$get);
 $db->exec('UPDATE agents SET client_id=1 WHERE id=1');
 foreach ([$begin,$get] as $fields) {
     ft_same('confirm',session_call(400,['confirm'=>'wrong']+$fields)['problem'],'confirm on both requests');
@@ -158,16 +167,40 @@ session_call(400,['name'=>'CON']+$begin);
 session_call(413,['bytes'=>FT_MAX_BYTES+1]+$begin);
 session_call(400,['bytes'=>[]]+$begin);
 session_call(400,['action'=>'unknown','agent'=>1]);
-$db->exec("UPDATE agents SET last_seen_at=NULL WHERE id=1");
+$db->prepare('UPDATE agents SET last_seen_at=NULL WHERE id=?')->execute([1]);
 ft_same(false,session_call(200)['computer']['online'],'offline');
+$offline=session_files_page(1);
+ft_check(str_contains($offline,'This computer is offline. Try again when it is online.')
+    && !str_contains($offline,'needs Milepost agent') && str_contains($offline,'<div class="ft-cards">'),'offline first paint');
 session_call(409,$begin);
 session_call(409,$get);
-$db->exec("UPDATE agents SET last_seen_at=UTC_TIMESTAMP(),agent_version='1.31.0' WHERE id=1");
-ft_same(false,session_call(200)['computer']['ready'],'old agent');
-session_call(409,$get);
-$db->exec("UPDATE agents SET agent_version='1.32.0',capabilities_json='[]' WHERE id=1");
+$version=$db->prepare('UPDATE agents SET agent_version=? WHERE id=1');
+foreach (['1.31.0'=>'1.31.0',''=>'no version reported','1.32.bad'=>'no version reported'] as $reported=>$label) {
+    $version->execute([$reported]);
+    $computer=session_call(200)['computer'];
+    ft_same('too_old',$computer['state'],'missing, malformed or old version');
+    ft_same($label==='no version reported'?'':$label,$computer['agent_version'],'reported version for the notice');
+    $oldPage=session_files_page(1);
+    ft_check(str_contains($oldPage,"This computer needs Milepost agent 1.32.0 or newer. It has $label.")
+        && !str_contains($oldPage,'This computer is offline.'),'upgrade notice wins over offline');
+    $visible=preg_replace('~<template id="ft-forms">.*?</template>~s','',$oldPage);
+    ft_check(!str_contains($visible,'id="ft-send"') && !str_contains($visible,'id="ft-get"'),'no active forms on first paint');
+}
+$version->execute(['1.31.0']);
+$db->prepare('UPDATE agents SET last_seen_at=UTC_TIMESTAMP() WHERE id=?')->execute([1]);
+$oldComputer=session_call(200)['computer'];
+ft_same(false,$oldComputer['ready'],'old agent');
+ft_same('too_old',$oldComputer['state'],'old agent state');
 session_call(409,$begin);
-$db->exec("UPDATE agents SET capabilities_json='[\"file_transfer\"]' WHERE id=1");
+session_call(409,$get);
+$version->execute(['1.32.0']);
+$capabilities=$db->prepare('UPDATE agents SET capabilities_json=? WHERE id=1');
+$capabilities->execute(['[]']);
+ft_same('not_reported',session_call(200)['computer']['state'],'missing advertisement');
+ft_check(str_contains(html_entity_decode(session_files_page(1)),"hasn't said it can transfer files yet"),'waiting first paint');
+session_call(409,$begin);
+session_call(409,$get);
+$capabilities->execute(['["file_transfer"]']);
 touch("$app/config/unavailable");
 session_call(503,$begin);
 session_call(503,$get);
@@ -177,9 +210,31 @@ ft_same(0,(int)$db->query('SELECT COUNT(*) FROM jobs')->fetchColumn(),'no job cr
 ft_same([],glob("$storage/*"),'no files or directories created by refusals');
 
 $initial=session_call(200);
-ft_same(['name'=>'Test computer','online'=>true,'agent_version'=>'1.32.0','ready'=>true],$initial['computer'],'computer');
+ft_same(['name'=>'Test computer','online'=>true,'agent_version'=>'1.32.0','ready'=>true,'state'=>'ready'],$initial['computer'],'computer');
 ft_same(['max_bytes'=>FT_MAX_BYTES,'chunk_bytes'=>FT_CHUNK_BYTES,'send_dir'=>FT_SEND_DIR],$initial['limits'],'limits');
 ft_same([],$initial['transfers'],'empty list');
+// Enroll a new Windows computer after setup, without adding it to any configuration.
+$insert->execute([11,1,1,bin2hex(random_bytes(32))]);
+foreach ([1,11] as $computerId) {
+    foreach ([null,'empty','removed','malformed'] as $flag) {
+        if ($flag!==null) touch("$app/config/$flag");
+        session_files_page($computerId);
+        ft_same($initial['computer'],session_call(200,['agent'=>$computerId])['computer'],'unchanged support');
+        foreach ([$begin,$get] as $request) {
+            $created=session_call(200,['agent'=>$computerId]+$request)['transfer'];
+            if ($request===$begin) {
+                session_call(200,['action'=>'send_chunk','transfer'=>$created,'offset'=>0],1,'abc');
+                session_call(200,['action'=>'send_finish','transfer'=>$created,'sha256'=>hash('sha256','abc')]);
+            }
+            $queued=session_transfer($created);
+            ft_same($computerId,(int)$queued['agent_id'],'original computer');
+            ft_same('queued',$queued['state'],'job queued');
+            ft_check((int)$queued['job_id']>0,'job created');
+            session_call(200,['action'=>'cancel','transfer'=>$created]);
+        }
+        if ($flag!==null) unlink("$app/config/$flag");
+    }
+}
 $push=session_call(200,$begin)['transfer'];
 $part=['action'=>'send_chunk','transfer'=>$push,'offset'=>0];
 $finish=['action'=>'send_finish','transfer'=>$push,'sha256'=>hash('sha256','abc')];
@@ -259,14 +314,14 @@ ft_same(['id','direction','state','reason','name','bytes','stored_bytes','reques
     array_keys($other),'no path, job, digest or storage details');
 
 $active=session_call(200,$begin)['transfer'];
-foreach (['empty','removed','malformed'] as $flag) {
-    touch("$app/config/$flag");
-    foreach ([$begin,$get,$download,['transfer'=>$active]+$finish,['transfer'=>$active]+$cancel] as $fields) {
-        session_call(404,$fields+['agent'=>3]);
-    }
-    session_call(404,['transfer'=>$active,'agent'=>3]+$part,1,'abc');
-    unlink("$app/config/$flag");
+// A supplied alternate agent cannot redirect a transfer away from its archived computer.
+$archive=$db->prepare('UPDATE agents SET is_archived=? WHERE id=1');
+$archive->execute([1]);
+foreach ([$begin,$get,$download,['transfer'=>$active]+$finish,['transfer'=>$active]+$cancel] as $fields) {
+    session_call(404,$fields+['agent'=>3]);
 }
+session_call(404,['transfer'=>$active,'agent'=>3]+$part,1,'abc');
+$archive->execute([0]);
 touch("$app/config/disabled");
 session_denied_page(1,1);
 session_call(404);
@@ -275,7 +330,9 @@ session_call(404,$begin);
 session_call(404,$download);
 session_call(404,['transfer'=>$active]+$part,1,'abc');
 session_call(404,['transfer'=>$active]+$finish);
+session_call(404,['transfer'=>$active]+$cancel,4);
 session_call(200,['transfer'=>$active]+$cancel);
+ft_same('cancelled',session_transfer($active)['reason_code'],'only requester can cancel while off');
 unlink("$app/config/disabled");
 ft_same('ready',session_transfer($pull)['state'],'refused opens leave ready state');
 touch("$app/config/unavailable");

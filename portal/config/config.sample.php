@@ -62,11 +62,10 @@ return [
     // Require HTTPS for all portal + API traffic (leave true in production).
     'force_https' => true,
 
-    // Administrator file transfers require a tenant-scoped pilot list and a private storage directory.
-    // The kill switch defaults to on. An absent, empty or invalid list admits no computers.
+    // Administrator file transfers default to on for supported Windows agents in every tenant.
+    // Set enabled to false to stop transfers. Storage must be private. See docs/FILE_TRANSFER.md.
     'file_transfer' => [
         'enabled' => true,
-        // 'pilot_computers' => [], // Tenant ID => list of computer IDs. See docs/FILE_TRANSFER.md.
         'storage_dir' => '/srv/8west/apps/milepost/file-transfers',
     ],
 

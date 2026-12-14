@@ -35,10 +35,9 @@ function head_check(bool $ok, string $why): void { global $checks; if (!$ok) thr
 $GLOBALS['t_workspace'] = true;
 $GLOBALS['t_scripts'] = [['id' => 1, 'name' => 'Clear print queue', 'language' => 'powershell']];
 $GLOBALS['t_lan'] = true;
-$GLOBALS['t_pilot'] = [];
-function tenant_require(): int { return 2; }
+$GLOBALS['t_transfer'] = [];
 function cfg(string $key, mixed $default = null): mixed {
-    return $key === 'file_transfer' ? ['pilot_computers' => $GLOBALS['t_pilot']] : $default;
+    return $key === 'file_transfer' ? $GLOBALS['t_transfer'] : $default;
 }
 function e($v): string { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
 function workspace_enabled(): bool { return $GLOBALS['t_workspace']; }
@@ -134,18 +133,18 @@ head_check($none($html, 'terminal.php#computer-7', 'Open terminal'), 'Without ca
 
 foreach ([true, false] as $workspace) {
     $GLOBALS['t_workspace'] = $workspace;
-    foreach ([[], [1 => [7]], [2 => [8]]] as $pilot) {
-        $GLOBALS['t_pilot'] = $pilot;
-        head_check($none(head(), 'file_transfer.php'), 'Files needs this computer in this tenant’s pilot');
+    foreach ([null, [], [1 => [7]], [2 => [8]], [2 => [7]], [2 => ['bad']]] as $legacy) {
+        $GLOBALS['t_transfer'] = $legacy === null ? [] : ['pilot_computers' => $legacy];
+        $html = head();
+        head_check($has($html, 'href="file_transfer.php?id=7">Files</a>') && substr_count($html, 'file_transfer.php') === 1,
+            'A Windows computer offers its administrator one Files link regardless of obsolete settings');
+        head_check($none(head(['isAdmin' => false]), 'file_transfer.php'), 'No Files link for a technician');
+        head_check($none(head(['agentPlatform' => 'unknown', 'isWindows' => false]), 'file_transfer.php'), 'Files requires Windows');
     }
-    $GLOBALS['t_pilot'] = [2 => [7]];
-    $html = head();
-    head_check($has($html, 'href="file_transfer.php?id=7">Files</a>') && substr_count($html, 'file_transfer.php') === 1,
-        'A Windows pilot computer offers its administrator one Files link');
-    head_check($none(head(['isAdmin' => false]), 'file_transfer.php'), 'No Files link for a technician in the pilot');
-    head_check($none(head(['agentPlatform' => 'unknown', 'isWindows' => false]), 'file_transfer.php'), 'Files requires Windows even in the pilot');
+    $GLOBALS['t_transfer'] = ['enabled' => false];
+    head_check($none(head(), 'file_transfer.php'), 'No Files link while switched off');
 }
-$GLOBALS['t_pilot'] = [];
+$GLOBALS['t_transfer'] = [];
 
 // ── the classic layout: nothing in the head that needs the tabbed page's script ──
 $GLOBALS['t_workspace'] = false;

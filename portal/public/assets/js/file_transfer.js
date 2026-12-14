@@ -1,6 +1,9 @@
 (() => {
   'use strict';
-  const find = selector => document.querySelector(selector);
+  // An old agent starts with inert forms. Keep the same controls and listeners across polls.
+  const template = document.querySelector('#ft-forms');
+  const cards = (template?.content || document).querySelector('.ft-cards');
+  const find = selector => document.querySelector(selector) || cards.querySelector(selector);
   const { agent, csrf } = find('#ft-files').dataset;
   const endpoint = 'file_transfer_api.php';
   const send = find('#ft-send'), get = find('#ft-get'), input = find('#ft-file');
@@ -55,11 +58,12 @@
   if (!hashOK) find('#ft-send-error').textContent = browserError;
 
   function controls() {
-    const blocked = loggedOut || !snapshot || unavailableList || busy || !!upload || !snapshot.computer.online
-      || !snapshot.computer.ready || snapshot.transfers.some(active);
+    const unavailableComputer = loggedOut || !snapshot || !snapshot.computer.online || !snapshot.computer.ready;
+    const blocked = unavailableComputer || unavailableList || busy || !!upload || snapshot.transfers.some(active);
     send.querySelector('button').disabled = blocked || !hashOK || !checked;
     get.querySelector('button').disabled = blocked;
-    input.disabled = loggedOut || !snapshot || busy || !!upload || !hashOK;
+    input.disabled = unavailableComputer || busy || !!upload || !hashOK;
+    for (const field of cards.querySelectorAll('input[type=text]')) field.disabled = unavailableComputer;
   }
 
   async function checkFile() {
@@ -309,12 +313,15 @@
     if (snapshot) {
       const { computer, transfers } = snapshot;
       const other = transfers.find(row => !row.mine && active(row));
+      const tooOld = computer.state === 'too_old';
+      if (tooOld) cards.remove();
+      else if (!cards.isConnected) history.before(cards);
+      if (!text && tooOld) {
+        text = 'This computer needs Milepost agent 1.32.0 or newer. It has ' + (computer.agent_version || 'no version reported') + '.';
+      }
       if (!text && !computer.online) text = 'This computer is offline. Try again when it is online.';
-      if (!text && !computer.ready) {
-        const [major, minor] = (computer.agent_version || '').split('.').map(Number);
-        text = major > 1 || (major === 1 && minor >= 32)
-          ? "This computer's agent hasn't said it can transfer files yet. Try again in a few minutes."
-          : 'This computer needs Milepost agent 1.32.0 or newer. It has ' + (computer.agent_version || 'no version reported') + '.';
+      if (!text && computer.state === 'not_reported') {
+        text = "This computer's agent hasn't said it can transfer files yet. Try again in a few minutes.";
       }
       if (!text && other) text = other.requester_name + ' is transferring a file with this computer. One at a time.';
       find('#ft-files .mp-crumbs li:last-child a').textContent = computer.name;
