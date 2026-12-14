@@ -7,9 +7,8 @@
  *   1. The memory of used grants is one object for the whole process, handed to TerminalManager by
  *      RealtimeClient. The supervisor rebuilds RealtimeClient after a dropped socket; a memory owned
  *      by the manager would be emptied inside the same process.
- *   2. Forgetting never reads the wall clock. An entry is dropped by a clock that cannot go back, and
- *      the same test that lets it be dropped refuses the grant from then on. Setting the computer's
- *      clock back cannot bring a forgotten grant back.
+ *   2. The estimate that retires a nonce never falls, and it also rejects the retired grant.
+ *      Forward gaps and service starts cover a full grant window.
  *   3. A full memory refuses new grants (it never forgets a live one) and logs a warning.
  *   4. A grant may expire at most 150 s ahead; the portal mints 120 s or less. The portal, the
  *      agent and the realtime backend all use that one ceiling.
@@ -26,6 +25,7 @@ const { REPO_ROOT } = require('./_helpers');
 const read = (rel) => fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8').replace(/\r\n/g, '\n');
 const stripCs = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '').replace(/([^:"'])\/\/.*$/gm, '$1');
 const GUARD = read('agent/EightWestAgent/TerminalGrantReplayGuard.cs');
+const CLOCK = read('agent/EightWestAgent/TerminalClockFile.cs');
 const MANAGER = read('agent/EightWestAgent/TerminalManager.cs');
 const RT = read('agent/EightWestAgent/RealtimeClient.cs');
 const WORKER = read('agent/EightWestAgent/Worker.cs');
@@ -35,6 +35,8 @@ const TESTS = read('agent/EightWestAgent.Tests/TerminalGrantV2Tests.cs');
 test('the used-grant memory is process-wide and outlives a rebuilt realtime client', () => {
   assert.match(GUARD, /public static readonly TerminalGrantReplayGuard ProcessWide = new TerminalGrantReplayGuard\(\);/,
     'one memory exists for the life of the process');
+  assert.match(stripCs(RT), /TerminalGrantReplayGuard\.ProcessWide\.Start\(\);\s*_terminal = new TerminalManager\(/,
+    'realtime starts the shared clock before constructing its manager');
   assert.match(RT, /_terminal = new TerminalManager\(tokenProvider, _terminalSink,\s*terminalCredentialsProvider: \(\) => _state\.GetTerminalCredentials\(\),\s*replayGuard: TerminalGrantReplayGuard\.ProcessWide\);/,
     'the realtime client hands the process-wide memory to its terminal manager');
   assert.equal((stripCs(RT).match(/new TerminalManager\(/g) || []).length, 1, 'and builds a terminal manager in one place only');
@@ -55,23 +57,49 @@ test('a grant is checked, then recorded in one step, before any shell is started
   const busyAt = at('_sessions.Count >= MaxSessions');
   const useAt = at('if (!_replayGuard.TryUse(snonce, expiry, now))');
   const spawnAt = at('_spawner.Spawn(');
-  assert.ok(pruneAt < validateAt && validateAt < refuseAt && refuseAt < busyAt && busyAt < useAt && useAt < spawnAt,
-    'prune, validate, refuse a used grant, busy check, record, then spawn');
+  assert.ok(pruneAt < validateAt && validateAt < refuseAt && refuseAt < useAt && useAt < busyAt && busyAt < spawnAt,
+    'prune, validate, refuse a used grant, record, busy check, then spawn');
   assert.match(open, /if \(!_replayGuard\.TryUse\(snonce, expiry, now\)\)\s*return TerminalOpenResult\.Denied\(ReasonGrantInvalid\);/,
     'a grant that cannot be recorded is refused');
+  assert.match(stripCs(GUARD), /public bool TryUse\([^)]*\)\s*\{\s*lock \(_gate\)\s*\{\s*AdvanceLocked\(wallNowUnix\);\s*if \(RefusedLocked\(snonce, expiryUnix, _lastMono\)\) return false;\s*_expiryByNonce\.Add\(snonce, expiryUnix\);/,
+    'the shared guard rechecks and consumes the nonce under one lock');
 });
 
-test('forgetting never reads the wall clock, and a forgotten grant stays refused', () => {
+test('the elapsed estimate retires nonces and refuses grants through their expiry', () => {
   const code = stripCs(GUARD);
-  assert.doesNotMatch(code, /DateTime\.|DateTimeOffset\.|Environment\.TickCount/, 'the memory reads no wall clock');
-  assert.match(code, /return Stopwatch\.GetTimestamp\(\) \/ Stopwatch\.Frequency;/, 'its clock is the monotonic timer');
-  assert.match(code, /if \(mono > _lastMono\) _lastMono = mono;/, 'a timer that steps back is held at its highest value');
-  assert.match(code, /if \(_expiryByNonce\[nonce\] \+ TerminalManager\.GrantReplayClockSkewSecs <= floor\)\s*_expiryByNonce\.Remove\(nonce\);/,
-    'an entry is dropped when the floor passes its expiry plus the margin');
-  assert.match(code, /if \(_anchored && expiryUnix \+ TerminalManager\.GrantReplayClockSkewSecs <= floor\) return true;/,
-    'and the same test refuses the grant, so nothing that could be forgotten is honoured again');
-  assert.match(code, /long seen = Math\.Min\(wallNowUnix, expiryUnix\);\s*_anchorUnix = _anchored \? Math\.Max\(FloorLocked\(mono\), seen\) : seen;/,
-    'the floor only moves forward, and never past the expiry of the grant that set it');
+  assert.match(code, /_monotonicSeconds = monotonicSeconds \?\? \(\(\) => \(long\)\(GetTickCount64\(\) \/ 1000\)\);/,
+    'elapsed seconds come from the boot tick counter');
+  assert.match(code, /var mono = _monotonicSeconds\(\);\s*if \(mono > _lastMono\) _lastMono = mono;/,
+    'a timer that steps back is held at its highest value');
+  assert.match(code, /if \(!TryReadElapsedLocked\(\)\) return;\s*var mono = _lastMono;\s*if \(_file != null\) wall = _wallSeconds\(\);/,
+    'the running guard pairs each elapsed reading with its own wall reading');
+  assert.match(code, /if \(_elapsedFailed\) return true;/, 'grants require an elapsed reading');
+  assert.match(code, /if \(_expiryByNonce\[nonce\] \+ TerminalManager\.GrantReplayClockSkewSecs <= _clock\.est\)\s*_expiryByNonce\.Remove\(nonce\);/,
+    'only the estimate can retire an entry after the retention margin');
+  assert.equal((code.match(/_expiryByNonce\.(Remove|Clear)\(/g) || []).length, 1, 'one retirement path');
+  assert.match(code, /if \(_clock != null && _clock\.Refuses\(expiryUnix\)\)\s*\{[^{}]*return true;\s*\}/);
+  assert.match(code, /if \(expiry <= Math\.Max\(_floor, est\)\) return true;/);
+  assert.match(code, /foreach \(var span in closed\)\s*if \(expiry >= span\.from && expiry <= span\.to \+ Window\) return true;/,
+    'each closed span covers both endpoints and one grant window');
+  assert.match(code, /var elapsed = mono - tick;[\s\S]*?est \+= elapsed;/);
+  assert.match(code, /Tolerance = 5, AgreementSeconds = 600;/);
+  assert.match(code, /var high = open\.to \+ elapsed;\s*if \(now < high - Tolerance \|\| now > high \+ Window\) Close\(high\);\s*else open\.to = Math\.Max\(high, now\);/,
+    'the projected high reading covers small adjustments and separates jumps beyond a grant window');
+  assert.match(code, /else if \(duration >= AgreementSeconds\)\s*\{\s*if \(now > est \+ Tolerance\) adopted = true;\s*est = Math\.Max\(est, now\);/,
+    'wall agreement can only raise the estimate');
+  assert.match(code, /if \(gap > Tolerance\) _floor = Math\.Max\(_floor, est \+ Window\);/);
+  assert.match(code, /const int Window = TerminalManager\.MaxGrantFutureSecs;/);
+  assert.match(code, /var elapsed = identity != null && boot == identity && mono >= tick \? mono - tick : 0;\s*est \+= elapsed;[\s\S]*?if \(persisted\) _floor = est \+ Window \+ SaveSeconds \+ SaveMargin \+ 1;\s*if \(open != null\) Close\(open\.to \+ elapsed\);/,
+    'startup advances the estimate and span together and includes the save interval, retry margin and rounding');
+  assert.match(code, /const int SaveMargin = 5;/);
+  assert.match(code, /_clock\.tick - _savedTick > SaveSeconds \+ TerminalClockState\.SaveMargin;/,
+    'saves use the same retry margin as startup');
+  assert.match(code, /if \(_storageFailed \|\| string\.IsNullOrEmpty\(snonce\)\) return true;/);
+  assert.match(code, /const int SaveSeconds = 30;/);
+  assert.match(code, /new Timer\(_ => Tick\(\), null, SaveSeconds \* 1000, SaveSeconds \* 1000\);[\s\S]*?AppDomain\.CurrentDomain\.ProcessExit \+=[\s\S]*?Tick\(\);/,
+    'both the periodic timer and process exit checkpoint the clock');
+  assert.match(stripCs(CLOCK), /RegistryOptions\.Volatile,\s*AgentRegistryAcl\.BuildMachineOnly\(\)/,
+    'the boot key is volatile and machine-only at creation');
 });
 
 test('a full memory refuses new grants and says so', () => {
