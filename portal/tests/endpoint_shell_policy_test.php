@@ -49,7 +49,7 @@ foreach($filters as $filter){
     shell_check(endpoint_shell_compile($plan)===$script&&endpoint_shell_script_plan($script)===$plan,'event filter round-trip');
 }
 $query='<QueryList><Query Id="0"><Select Path="System">*</Select></Query></QueryList>';
-foreach([$query,' '.$query,'<!--test-->'.$query,'*[System]'.$query,' *',' Event','event','System','*<tag>','Event</tag>','*<!--test-->','*<?xml?>'] as $filter){
+foreach([$query,' '.$query,'<!--test-->'.$query,'*[System]'.$query,' *',' Event','event','System','*<tag>','Event</tag>','*<!--test-->','*<?xml?>','*<_tag>','*<:tag>'] as $filter){
     $reason=null;
     try{endpoint_shell_compile($eventPlan($filter));}catch(InvalidArgumentException $e){$reason=$e->getMessage();}
     shell_check($reason==='unsupported_value','event filter format refused');

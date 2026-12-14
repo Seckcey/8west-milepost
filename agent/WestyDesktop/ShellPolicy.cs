@@ -100,7 +100,7 @@ namespace EightWest.Desktop
                 case "cim_class": return List("cim_classes").Contains(value);
                 case "event_log": return List("event_logs").Contains(value);
                 case "event_xpath": return (value.StartsWith("*", StringComparison.Ordinal) || value.StartsWith("Event", StringComparison.Ordinal))
-                    && !Regex.IsMatch(value, @"<[A-Za-z!?/]");
+                    && !Regex.IsMatch(value, @"<[A-Za-z_:!?/]");
                 case "tcp_state": return List("tcp_states").Contains(value);
                 default: return false;
             }

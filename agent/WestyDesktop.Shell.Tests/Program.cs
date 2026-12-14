@@ -16,8 +16,10 @@ internal static class Program
         try { policy.Compile(plan);Check(false,"expected unsupported_value"); }
         catch(InvalidOperationException e) { Check(e.Message=="unsupported_value","value refusal reason"); }
     }
-    private static void CheckValues(ShellPolicy policy,Fixture service)
+    private static void CheckValues(ShellPolicy policy,Fixture fixture)
     {
+        var json=new JavaScriptSerializer();
+        var service=json.Deserialize<Fixture>(json.Serialize(fixture));
         var names=service.plan[0].parameters.Single(p=>p.name=="Name").values;
         var sample=names.Last();
         for(var point=0x20;point<=0x7E;point++) {
@@ -47,7 +49,7 @@ internal static class Program
         }
         const string query="<QueryList><Query Id=\"0\"><Select Path=\"System\">*</Select></Query></QueryList>";
         foreach(var filter in new[]{query," "+query,"<!--test-->"+query,"*[System]"+query,
-            " *"," Event","event","System","*<tag>","Event</tag>","*<!--test-->","*<?xml?>"})
+            " *"," Event","event","System","*<tag>","Event</tag>","*<!--test-->","*<?xml?>","*<_tag>","*<:tag>"})
             CheckUnsupported(policy,Plan(filter));
     }
     private static ShellCommand Command(string script,ShellStage[] plan=null) => new ShellCommand {
@@ -55,6 +57,11 @@ internal static class Program
         mode=plan==null?"script":"inspect",plan=plan,script=script,fingerprint=DesktopContract.Hash(script),effect="Synthetic test only",
         policy_version=1,timeout_seconds=30,output_limit=16384,expires_at=DesktopContract.Now+120,approval_required=plan==null };
     private static async Task<int> Main(string[] args)
+    {
+        try { return await Run(args); }
+        catch(Exception e) { Console.Error.WriteLine(e);return 1; }
+    }
+    private static async Task<int> Run(string[] args)
     {
         var policy=ShellPolicy.Load();var json=new JavaScriptSerializer();
         // No process or endpoint execution: reproduce the measured six-second
