@@ -94,8 +94,8 @@ test('S4 G5 execution class comes from exact server identity or recipe code', ()
 test('S4 G6 the existing isolation pin is unchanged and S4 scenarios are registered', () => {
   const pin = 'tests/repo/phase6_1c_isolation.test.js';
   // The isolation guard allows the lan_install and file transfer jobs ENUM migrations.
-  // It pins all 28 Windows agent 1.31.0 baseline capabilities, including rustdesk_inbound_watch_v1.
-  assert.equal(crypto.createHash('sha256').update(read(pin)).digest('hex'), '7e00d846a0078a428cb52203213d1dd356358a649cc4dcc0842efda4f2bace11');
+  // It pins all 29 Windows agent 1.32.0 baseline capabilities, including file_transfer.
+  assert.equal(crypto.createHash('sha256').update(read(pin)).digest('hex'), 'ae2e59fedafe665d437256c4d53682cbae45d622bf9f9e6e30a2c6d3a5c7ab1c');
   const ci = read('.github/workflows/ci.yml');
   assert.match(ci, /php portal\/tests\/westy_autonomy_s4_test\.php/);
   assert.match(ci, /for desktop_suite in [^\n]*westy_autonomy_s4_mysql_test/);
@@ -115,8 +115,8 @@ test('S4 G7 the owner approval binds both pinned unattended reviewer texts', () 
   const scope = /^const ENDPOINT_TERMINAL_AUTO_SCOPE=<<<'SCOPE'\n([^\n]+)\nSCOPE;$/m.exec(policy);
   assert.ok(prompt && scope, 'both complete literal values exist');
   const sha = value => crypto.createHash('sha256').update(value, 'utf8').digest('hex');
-  assert.equal(sha(prompt[1]), 'fabc71cd36d6f01d671e99e80988652e38acf7deb1f4363c5e3f9ca732b9c641');
-  assert.equal(sha(scope[1]), '046ffc9687735715ee15880701c5949b27e9debe341b43f2cb58e21e70988901');
+  assert.equal(sha(prompt[1]), '6208729e799139680e657e555c96db9558ca4c889d10b34443fc126ca2ab1f79');
+  assert.equal(sha(scope[1]), 'eaccfc07da9dddd5d289ec586cf002fc73c0b7fdee388108ecfdbe34ab0e0cfe');
 });
 
 test('S4 G8 only automatic staff rules accept hold, and only the exact install can run on hold', () => {
@@ -137,7 +137,7 @@ test('S4 G8 only automatic staff rules accept hold, and only the exact install c
   assert.match(decision, /if\(\$verdict==='refuse'\|\|\$level==='off'\)return 'refuse';[\s\S]*?elseif\(\$review===null\|\|\$identity\['class'\]==='C2-updates'\)\{\s*(?:\/\/[^\n]*\n\s*)?\$allowed=true;/);
   assert.match(decision, /elseif\(\$available===true\)\{\s*\$allowed=\$autoRules\?in_array\(\$verdict,\['ordinary','approval'\],true\)\s*:!array_key_exists\('rules',\$review\)&&\$verdict==='ordinary';/);
   assert.match(decision, /\$base='prompt';[\s\S]*?if\(\$allowed&&\$automaticDiagnostics[\s\S]*?\$base='run';/);
-  assert.match(decision, /return \$level==='auto_notify'\?westy_autonomy_review_gate\(\$base,\$review\):\$base/);
+  assert.match(decision, /if\(\$level==='auto_notify'\)\$base=westy_autonomy_review_gate\(\$base,\$review\);/);
   assert.match(body(autonomy, 'westy_autonomy_review_gate'), /==='ordinary'&&[\s\S]*?\?'run':'prompt'/);
 });
 

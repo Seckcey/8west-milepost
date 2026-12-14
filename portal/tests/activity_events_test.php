@@ -94,6 +94,11 @@ $remoteReplaced = mp_event_from_audit(['id' => 12, 'action' => 'remote_credentia
 t('D: credential replacement has fixed safe copy and never emits audit detail',
     $remoteReplaced['title'] === 'Remote credential replaced' && $remoteReplaced['detail'] === ''
     && !leaks($remoteReplaced, $SENTINEL));
+foreach (['execution_closed_unknown'=>'Command ended, result unknown','execution_cancelled_unsent'=>'Command cancelled before delivery'] as $action=>$title) {
+    $review = mp_event_from_audit(['id'=>511,'action'=>$action,'detail'=>$SENTINEL,'created_at'=>'2026-02-01 12:00:00']);
+    t('D: safe command review entry '.$action, in_array($action,MP_EVENT_AUDIT_KEEP,true)
+        && $review['title']===$title && !leaks($review,$SENTINEL));
+}
 $unknown = mp_event_from_audit(['id' => 10, 'action' => 'password_reset', 'detail' => $SENTINEL,
     'created_at' => '2026-07-18 09:00:00', 'user_id' => 1, 'au' => 'x', 'an' => '']);
 t('D: a non-keep action maps to generic Activity with empty detail (never the raw string)', $unknown['title'] === 'Activity' && $unknown['detail'] === '' && !leaks($unknown, $SENTINEL));

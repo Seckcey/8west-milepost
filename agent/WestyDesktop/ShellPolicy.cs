@@ -73,7 +73,7 @@ namespace EightWest.Desktop
                     if (!new[] { "names", "ids", "properties", "switch" }.Contains(type) && values.Length != 1) throw new InvalidOperationException("invalid_parameter");
                     foreach (var value in values)
                     {
-                        if (value == null || Encoding.UTF8.GetByteCount(value) > 200 || Regex.IsMatch(value, @"[\x00-\x1f\x7f\u2018\u2019\u201c\u201d]") || !Value(type, value))
+                        if (value == null || Encoding.UTF8.GetByteCount(value) > 200 || !Regex.IsMatch(value, @"\A[\x20-\x7E]*\z") || !Value(type, value))
                             throw new InvalidOperationException("unsupported_value");
                     }
                     text += " -" + parameter.name;
@@ -99,6 +99,8 @@ namespace EightWest.Desktop
                 case "drive": return Regex.IsMatch(value, @"\A[A-Za-z]\z");
                 case "cim_class": return List("cim_classes").Contains(value);
                 case "event_log": return List("event_logs").Contains(value);
+                case "event_xpath": return (value.StartsWith("*", StringComparison.Ordinal) || value.StartsWith("Event", StringComparison.Ordinal))
+                    && !Regex.IsMatch(value, @"<[A-Za-z_:!?/]");
                 case "tcp_state": return List("tcp_states").Contains(value);
                 default: return false;
             }

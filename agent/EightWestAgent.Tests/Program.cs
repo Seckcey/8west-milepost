@@ -280,6 +280,8 @@ namespace EightWest.Agent.Tests
         private static int Main(string[] args)
         {
             InstallCrashGuard();
+            if (args.Length > 0 && args[0] == "--file-transfer-system")
+                return args.Length == 1 ? FileTransferSystemTests.Run() : CrashExitCode;
             // Self-tests of the crash guard: this harness runs itself with one of these and checks
             // that it gets an exit code and a FATAL line back, not a crash dialog. The first two
             // are outside the try below on purpose, so they reach the unhandled-error handler.
@@ -341,8 +343,8 @@ namespace EightWest.Agent.Tests
 
         private static void AssertBaselineCapabilities(string[] caps)
         {
-            Assert(caps.Length == 28 && caps.Contains("rustdesk_inbound_watch_v1"),
-                "exactly 28 baseline capabilities advertised including rustdesk_inbound_watch_v1");
+            Assert(caps.Length == 29 && caps.Contains("rustdesk_inbound_watch_v1") && caps.Contains("file_transfer"),
+                "exactly 29 baseline capabilities advertised including rustdesk_inbound_watch_v1 and file_transfer");
             var expected = new[]
             {
                 "heartbeat_presence", "terminal", "terminal_v2_capable", "inventory", "powershell_jobs", "metrics_stream",
@@ -350,7 +352,7 @@ namespace EightWest.Agent.Tests
                 "action_patch_install", "action_patch_reboot", "winget_scan", "action_winget_install", "lan_scan",
                 "lan_agent_install", "lan_agent_install_v2", "snmp_collector", "snmp_interface_polling",
                 "snmp_lldp_topology", "self_update_signed", "realtime_ws", "sensor_av_posture", "action_host_isolate",
-                "sensor_rw_canary", "sensor_usb_storage", "bitdefender_install", "modules_v1",
+                "sensor_rw_canary", "sensor_usb_storage", "bitdefender_install", "modules_v1", "file_transfer",
             };
             Assert(new HashSet<string>(caps, StringComparer.Ordinal).SetEquals(expected),
                 "the baseline contains every shipped Windows capability by name");
@@ -358,6 +360,36 @@ namespace EightWest.Agent.Tests
 
         private static int RunAll(string[] args)
         {
+            var scratch = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "mp-harness-" + Guid.NewGuid().ToString("N")));
+            try { return RunAll(args, scratch); }
+            finally { DeleteScratch(scratch); }
+        }
+
+        internal static void DeleteScratch(DirectoryInfo scratch)
+        {
+            try { scratch.Delete(true); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+            { Console.WriteLine("WARN  Temporary harness cleanup incomplete"); }
+        }
+
+        private static int RunAll(string[] args, DirectoryInfo scratchRoot)
+        {
+            // Restoring a null override between suites would point back at the installed service.
+            var testState = scratchRoot.CreateSubdirectory("state").FullName;
+            var testStaging = scratchRoot.CreateSubdirectory("staging").FullName;
+            Action<string, string> testLog = (level, message) => { };
+            AgentState.StorageDirectoryOverrideForTests = testState;
+            ProtectedRuntimeStaging.RootDirectoryOverrideForTests = testStaging;
+            Log.SinkForTests = testLog;
+            if (args.Length == 0 || (args.Length == 1 && args[0] == "--file-transfer-only"))
+            {
+                FileTransferTests.Run(Assert);
+                if (args.Length != 0)
+                {
+                    Console.WriteLine(SummaryLine(_passed, _failed, _skipped));
+                    return _failed == 0 ? 0 : 1;
+                }
+            }
             if (args.Length == 0 || (args.Length == 1 && args[0] == "--recycle-cleanup-only"))
             {
                 RecycleCleanupTests.Run(Assert);
@@ -786,7 +818,7 @@ namespace EightWest.Agent.Tests
             }
             finally
             {
-                ProtectedRuntimeStaging.RootDirectoryOverrideForTests = null;
+                ProtectedRuntimeStaging.RootDirectoryOverrideForTests = testStaging;
                 try { if (Directory.Exists(updateGateStagingRoot)) Directory.Delete(updateGateStagingRoot, true); } catch { }
             }
 
@@ -3172,7 +3204,7 @@ namespace EightWest.Agent.Tests
             if (discoveryV2Arguments[3] is SnmpCollector.Credential parsedDiscoveryV2Credential)
                 parsedDiscoveryV2Credential.Clear();
 
-            Assert(Worker.Version == "1.31.0", "the agent reports candidate version 1.31.0 (LAN install)");
+            Assert(Worker.Version == "1.32.0", "the agent reports candidate version 1.32.0 (file transfer)");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
@@ -4232,7 +4264,7 @@ namespace EightWest.Agent.Tests
             }
             finally
             {
-                ProtectedRuntimeStaging.RootDirectoryOverrideForTests = null;
+                ProtectedRuntimeStaging.RootDirectoryOverrideForTests = testStaging;
                 try { Directory.Delete(repairRoot, true); } catch { }
             }
 
@@ -5390,7 +5422,7 @@ namespace EightWest.Agent.Tests
                 {
                     workerUnderTest.ResetRuntimeTestHooksForTests();
                     setupFinished.Dispose();
-                    AgentState.StorageDirectoryOverrideForTests = null;
+                    AgentState.StorageDirectoryOverrideForTests = testState;
                     try { if (Directory.Exists(workerStateRoot)) Directory.Delete(workerStateRoot, true); } catch { }
                 }
 
@@ -5433,7 +5465,7 @@ namespace EightWest.Agent.Tests
                     finally
                     {
                         idAbsentWorker.ResetRuntimeTestHooksForTests();
-                        AgentState.StorageDirectoryOverrideForTests = null;
+                        AgentState.StorageDirectoryOverrideForTests = testState;
                         try { if (Directory.Exists(idAbsentStateRoot)) Directory.Delete(idAbsentStateRoot, true); } catch { }
                     }
                 }
@@ -5499,7 +5531,7 @@ namespace EightWest.Agent.Tests
                     finally
                     {
                         legacyWorker.ResetRuntimeTestHooksForTests();
-                        AgentState.StorageDirectoryOverrideForTests = null;
+                        AgentState.StorageDirectoryOverrideForTests = testState;
                         try { if (Directory.Exists(legacyStateRoot)) Directory.Delete(legacyStateRoot, true); } catch { }
                     }
                 }
@@ -5814,7 +5846,7 @@ namespace EightWest.Agent.Tests
                        && !recoveredApplyingReceipt.RustDeskPasswordApplied
                        && recoveredApplyingReceipt.ReportablePassword() == "",
                     "the rolling backup also carries the applying receipt, so corrupt-primary recovery cannot resurrect the old verified credential");
-                AgentState.StorageDirectoryOverrideForTests = null;
+                AgentState.StorageDirectoryOverrideForTests = testState;
                 try { if (Directory.Exists(intentFailureRoot)) Directory.Delete(intentFailureRoot, true); } catch { }
 
                 Console.WriteLine("== 1.21.2 RustDesk periodic background readiness revalidation ==");
@@ -5985,7 +6017,7 @@ namespace EightWest.Agent.Tests
                     {
                         releaseRevalidation.Set();
                         periodicWorker.ResetRuntimeTestHooksForTests();
-                        AgentState.StorageDirectoryOverrideForTests = null;
+                        AgentState.StorageDirectoryOverrideForTests = testState;
                         try { if (Directory.Exists(periodicStateRoot)) Directory.Delete(periodicStateRoot, true); } catch { }
                     }
                 }
@@ -6000,9 +6032,9 @@ namespace EightWest.Agent.Tests
             }
             finally
             {
-                AgentState.StorageDirectoryOverrideForTests = null;
+                AgentState.StorageDirectoryOverrideForTests = testState;
                 RuntimeDiagnostics.DiagnosticSinkForTests = null;
-                Log.SinkForTests = null;
+                Log.SinkForTests = testLog;
             }
 
             Console.WriteLine("== 1.21.1 state persistence: crash-atomic replace + backup recovery ==");
@@ -6039,7 +6071,7 @@ namespace EightWest.Agent.Tests
             }
             finally
             {
-                AgentState.StorageDirectoryOverrideForTests = null;
+                AgentState.StorageDirectoryOverrideForTests = testState;
                 RuntimeDiagnostics.DiagnosticSinkForTests = priorDiagnosticSink;
                 try { if (Directory.Exists(stateRoot)) Directory.Delete(stateRoot, true); } catch { }
             }
@@ -6424,7 +6456,7 @@ namespace EightWest.Agent.Tests
             }
             finally
             {
-                ProtectedRuntimeStaging.RootDirectoryOverrideForTests = null;
+                ProtectedRuntimeStaging.RootDirectoryOverrideForTests = testStaging;
                 try { if (!string.IsNullOrEmpty(outsideLaunchFile)) File.Delete(outsideLaunchFile); } catch { }
                 try { if (Directory.Exists(stagingRoot)) Directory.Delete(stagingRoot, true); } catch { }
             }
@@ -6507,7 +6539,7 @@ namespace EightWest.Agent.Tests
             }
             finally
             {
-                ProtectedRuntimeStaging.RootDirectoryOverrideForTests = null;
+                ProtectedRuntimeStaging.RootDirectoryOverrideForTests = testStaging;
                 try { if (Directory.Exists(validationSessionRoot)) Directory.Delete(validationSessionRoot, true); } catch { }
             }
 

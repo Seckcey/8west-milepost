@@ -138,6 +138,15 @@ foreach ([
     t("A: $name => read_only", $r['class'] === 'read_only');
     t("A: $name => no hits", $r['hits'] === []);
 }
+foreach (range(0, 255) as $byte) {
+    $plain = ($byte >= 0x20 && $byte <= 0x7E) || in_array($byte, [9, 10, 13], true);
+    $result = westy_probe_classify('Get-Date #' . chr($byte));
+    t('plain script text ' . $byte, $result === ($plain
+        ? ['class' => 'read_only', 'hits' => []]
+        : ['class' => 'unknown', 'hits' => ['non-plain-text']]));
+}
+$ready = json_decode(file_get_contents(__DIR__.'/fixtures/endpoint_shell_policy.json'), true, 16, JSON_THROW_ON_ERROR)[1]['script'];
+t('built-in checks accept plain values only', cls(str_replace('-Value '.chr(39), '-Value '.chr(39).chr(0xC4).chr(0x80), $ready)) === 'unknown');
 
 /* ── B. Mutating constructs (spec §2 list) classify mutating ───────────────────────────────── */
 foreach ([
@@ -232,6 +241,42 @@ $r = westy_probe_classify('Get-Date');
 t('F: result keys are exactly class+hits', array_keys($r) === ['class', 'hits']);
 t('F: class vocabulary closed', in_array($r['class'], ['read_only', 'mutating', 'unknown'], true));
 t('F: read_only carries no hits', $r === ['class' => 'read_only', 'hits' => []]);
+
+foreach (['Restart-Computer', 'Stop-Computer -Force', 'shutdown /r /t 0', 'logoff'] as $script) {
+    t("direct power command $script", westy_probe_power_backstop($script) === ['power']);
+}
+foreach ([';', '|', '&', ')', '}'] as $end) {
+    t("shutdown switch boundary $end", westy_probe_power_backstop('shutdown /r'.$end) === ['power']);
+}
+foreach ([...range(0x2018, 0x201f), 0x85, 0x2028, 0x2029, 0, 1, 11, 127,
+          0xa0, 0x1680, ...range(0x2000, 0x200a), 0x202f, 0x205f, 0x3000] as $code) {
+    t("unreadable character $code", westy_probe_power_backstop("Write-Output '".mb_chr($code, 'UTF-8')."'") === ['unreadable']);
+}
+foreach (['', " \t\r\n", "\xff", str_repeat('x', 16001)] as $index => $bad) {
+    t("unreadable input $index", westy_probe_power_backstop($bad) === ['unreadable']);
+}
+$limit = ini_set('pcre.backtrack_limit', '0');
+if ($limit !== false) {
+    try { t('pattern failure requires approval', westy_probe_power_backstop('Get-Service -Name Spooler') === ['unreadable']); }
+    finally { ini_set('pcre.backtrack_limit', $limit); }
+}
+foreach ([
+    'Get-WinEvent -LogName System | Where-Object Message -Match "shutdown"',
+    "Get-WinEvent -LogName System | Where-Object { \$_.Message -match 'shutdown' -or \$_.Id -eq 6008 }",
+    "Select-String -Pattern 'shutdown' -Path events.txt",
+    "Get-WinEvent -LogName System | Where-Object Message -like '*shutdown /r*'",
+    'Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired"',
+    'Get-Service -Name Spooler 2>&1', 'Get-WindowsUpdateLog', 'Get-Disk', 'Get-Volume',
+    'Get-NetAdapter', 'Get-NetIPConfiguration', 'Get-Process | Select-Object Name,Id',
+    'Get-CimInstance Win32_OperatingSystem', 'Get-EventLog -LogName Application -Newest 5',
+    'Restart-Service -Name Spooler', "Get-Date\t\r\n", 'Get-Date'.str_repeat(' ', 15992),
+] as $index => $script) t("clear backstop $index", westy_probe_power_backstop($script) === []);
+
+foreach (['UTF8', 'ASCII', 'Unicode', 'Default', 'OEM', 'UTF7', 'UTF32', 'BigEndianUnicode'] as $encoding) {
+    $read = "Get-Content events.txt -Enc $encoding";
+    t("ordinary file encoding $encoding", westy_probe_power_backstop($read) === []);
+    t("classifier unchanged for $encoding", in_array('pattern:encoded-command', hits($read), true));
+}
 
 echo "\n$PASS passed, $FAIL failed\n";
 if ($FAIL === 0) { echo "WESTY PROBE POLICY TESTS PASSED\n"; }

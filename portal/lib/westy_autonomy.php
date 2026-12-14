@@ -268,6 +268,34 @@ function westy_autonomy_review_gate(string $base,?array $review):string
     return $base==='run'&&($review['decision']??null)==='ordinary'&&($review['review_available']??false)===true?'run':'prompt';
 }
 
+function westy_autonomy_bound_power(?array $review,string $script):?array
+{
+    $power=$review['power']??null;
+    if(($review['rules']??null)!=='auto'||($review['review_available']??null)!==true
+        ||!endpoint_terminal_power_shape($power)||!hash_equals(hash('sha256',$script),$power['script_sha256']))return null;
+    return $power;
+}
+
+function westy_autonomy_power_clear(?array $review,string $script):bool
+{
+    return (westy_autonomy_bound_power($review,$script)['answer']??null)==='no';
+}
+
+function westy_autonomy_hold_reason(?array $review,string $script):?string
+{
+    if(($review['rules']??null)!=='auto')return null;
+    $backstop=westy_probe_power_backstop($script);
+    if($backstop===['power'])return 'This command names a restart, shutdown, sleep or sign-out command. A person must decide.';
+    if($backstop!==[])return 'This command contains text that cannot be checked safely. A person must read it.';
+    $power=westy_autonomy_bound_power($review,$script);
+    return match($power['answer']??null){
+        'no'=>null,
+        'yes'=>'The reviewer found this could restart, shut down, sleep or sign out the computer: '.$power['reason'],
+        'unsure'=>'The reviewer could not rule out a restart or sign-out: '.$power['reason'],
+        default=>'The reviewer did not give a usable answer, so this was not run automatically.',
+    };
+}
+
 /** Pure decision for a server-resolved effective level. The classifier can only refuse more.
  * A free-form script needs a positive, available review under the unattended automatic rules.
  */
@@ -299,15 +327,19 @@ function westy_autonomy_decision(string $level,string $script,?array $policy,
     // Compiled plans already carried a read_only override in the original driver.
     if($legacyClassifierRequired&&!str_starts_with($identity['key']??'','plan:')
         &&(westy_probe_classify($script)['class']??'unknown')!=='read_only')$base='prompt';
-    return $level==='auto_notify'?westy_autonomy_review_gate($base,$review):$base;
+    if($level==='auto_notify')$base=westy_autonomy_review_gate($base,$review);
+    if($base==='run'&&$identity===null&&(!westy_autonomy_power_clear($review,$script)||westy_probe_power_backstop($script)!==[]))return 'prompt';
+    return $base;
 }
 
 /** Fresh policy and level at every decision, reservation, claim and start. */
-function westy_autonomy_gate(PDO $pdo,array $session,string $script,?array $saved,bool $terminal,?array &$refusal=null):string
+function westy_autonomy_gate(PDO $pdo,array $session,string $script,?array $saved,bool $terminal,?array &$refusal=null,?string &$effectiveLevel=null,?string &$cardReason=null):string
 {
     try{
+        $effectiveLevel=null;$cardReason=null;
         $refusal=null;$class=westy_autonomy_class($script,$saved['stage']??null);
         $effective=westy_autonomy_effective($pdo,$session,$class);
+        $effectiveLevel=$effective['level'];
         if($effective['level']==='off'){
             $refusal=['class'=>$class,'level'=>'off','reason'=>($effective['limits']['stop']??null)==='off'?'stopped':'autonomy_off'];
             return 'refuse';
@@ -317,6 +349,10 @@ function westy_autonomy_gate(PDO $pdo,array $session,string $script,?array $save
             $policy,westy_policy_allows($pdo,'automatic_diagnostics'),
             $saved['review']??($terminal?['decision'=>'approval','review_available'=>false]:null),$saved['stage']??null,
             !$terminal&&$policy===null&&westy_workflow_for_session($pdo,(int)$session['id'])===null);
+        if($decision==='run'&&$class==='C4'&&!westy_probe_plain_text($script)){
+            $decision='prompt';
+            $cardReason='This command contains characters that a person must check.';
+        }
         if($decision==='refuse')$refusal=['class'=>$class,'level'=>$effective['level'],'reason'=>'gate_refused'];
         return $decision;
     }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return 'prompt';}

@@ -582,10 +582,11 @@ function bd_deploy_allowed_tenant_slug(PDO $pdo, ?array $rawConfig): ?string
  * @return array{
  *   packages:list<array<string,mixed>>, eligibility:array{ok:bool,reason:string},
  *   deployment:?array<string,mixed>, history:list<array<string,mixed>>,
- *   catalogue_error:?string, may_request:bool, may_review_client:bool
+ *   catalogue_error:?string, may_request:bool, may_review_client:bool, protection:array
  * }|null
  */
-function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $rawConfig = null, ?callable $transport = null): ?array
+function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $rawConfig = null,
+    ?callable $transport = null, ?array $clientRead = null, ?array $protection = null): ?array
 {
     if ($rawConfig === null) {
         $configured = cfg('security_gateway', []);
@@ -640,7 +641,11 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
     if (mp_bd_customer_deployment_pending($rawConfig, $slug)) {
         $owner = bd_customer_storage_ready($pdo) ? bd_customer_agent_owner($pdo, (int)$agentRow['id']) : null;
         $catalogue = $owner === null ? ['ok' => false] : bd_customer_read($slug, $owner['suite_customer_id'], 'packages', $rawConfig, $transport);
-        $inventory = $owner === null ? ['ok' => false] : bd_customer_read($slug, $owner['suite_customer_id'], 'endpoints', $rawConfig, $transport);
+        $inventory = $owner === null ? ['ok' => false] : ($clientRead
+            ?? bd_customer_read($slug, $owner['suite_customer_id'], 'endpoints', $rawConfig, $transport));
+        if (!empty($inventory['ok']) && ($inventory['binding']['customer_id'] ?? null) !== $owner['suite_customer_id']) {
+            $inventory = ['ok' => false, 'error' => 'invalid_response'];
+        }
         $reason = bd_customer_evidence_reason($owner, $catalogue, $inventory);
         if ($reason !== null) {
             $eligibility = ['ok' => false, 'reason' => $reason];
@@ -658,6 +663,18 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
         } else {
             $catalogueError = mp_security_gateway_safe_code($catalogue['error'] ?? null) ?? 'unavailable';
         }
+    }
+
+    if ($protection === null) {
+        require_once __DIR__ . '/bitdefender_protection_store.php';
+        $id = (int)$agentRow['id'];
+        $clientId = (int)($agentRow['client_id'] ?? 0);
+        $local = mp_bd_protection_local($pdo, $clientId, $id);
+        $report = isset($owner, $inventory) ? mp_bd_protection_from_read($owner, $inventory)
+            : mp_bd_protection_from_read($clientId ? ['id' => $clientId] : null, []);
+        [$report, $account] = $local['agents'] ? mp_bd_protection_sources($report, $slug, $rawConfig, $transport) : [$report, null];
+        $protection = mp_bd_protection_client($local, $report, $account, tenant_require())['computers'][$id]
+            ?? mp_bd_protection_status(['report' => ['state' => 'unavailable']]);
     }
 
     $roleAllowed = bd_deploy_role_allowed($user, $rawConfig);
@@ -678,6 +695,7 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
     }
     $offers = mp_bd_edr_package_offers($packages, $settings);
     return $offers + [
+        'protection' => $protection,
         'customer' => $customer,
         'eligibility' => $eligibility,
         'deployment' => $deployment,
@@ -898,7 +916,7 @@ function bd_deploy_handle_match_confirmation(
 function bd_deploy_reason_text(string $reason): string
 {
     return match ($reason) {
-        'already_protected' => 'Bitdefender is already on this computer. Milepost does not reinstall over a working product.',
+        'already_protected' => 'Bitdefender is already installed, so Milepost will not install it again.',
         'provider_evidence_stale' => 'Bitdefender information about this computer is out of date, so Milepost cannot tell whether it is already protected. Wait for the next sync.',
         'provider_evidence_unknown' => 'Bitdefender has not reported on this computer yet, so Milepost cannot tell whether it is already protected.',
         'deployment_in_flight' => 'A Bitdefender deployment is already running on this computer. Wait for it to finish.',

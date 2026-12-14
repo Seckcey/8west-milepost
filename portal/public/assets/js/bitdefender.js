@@ -67,6 +67,158 @@
     });
     computerTools.hidden = false;
     filterComputers();
+
+    const progress = root.querySelector('[data-bd-progress]');
+    if (progress) {
+      const retries = root.querySelector('[data-bd-retries]');
+      const tags = JSON.parse(progress.dataset.bdTags);
+      const noAv = root.querySelector('[data-bd-no-av]');
+      const tiles = Array.from(root.querySelectorAll('[data-bd-state-tile]'));
+      const order = stateButtons.map(button => button.dataset.bdStateFilter);
+      const groups = new Map();
+      const unread = new Set();
+      const queue = [];
+      let active = 0;
+      const first = root.querySelector('[data-bd-state="pending"] [data-bd-verdict]');
+      const checking = first.querySelector('.tag').textContent;
+      const reading = first.querySelector('small').textContent;
+      const unknownTile = root.querySelector('[data-bd-state-tile="unknown"]');
+      const unknown = unknownTile.querySelector('.mp-stat-label').textContent;
+      const unknownNote = unknownTile.querySelector('.bd-tile-note');
+      const defaultNote = unknownNote.textContent;
+      for (const row of computerRows) {
+        if (row.dataset.bdState !== 'pending') continue;
+        const client = row.dataset.bdClient;
+        if (!groups.has(client)) groups.set(client, []);
+        groups.get(client).push(row);
+        row.querySelectorAll('[data-bd-verdict] [hidden]').forEach(el => { el.hidden = false; });
+      }
+      progress.hidden = false;
+      function recount() {
+        const counts = { all: computerRows.length };
+        for (const row of computerRows) {
+          const key = row.dataset.bdState;
+          counts[key] = (counts[key] || 0) + 1;
+        }
+        const failedRows = computerRows.filter(row => unread.has(row.dataset.bdClient)).length;
+        unknownNote.textContent = failedRows ? failedRows + ' not read' : defaultNote;
+        const checked = computerRows.length - (counts.pending || 0) - failedRows;
+        noAv.textContent = computerRows.filter(row => row.dataset.bdAv === 'none_seen').length + ' with no antivirus seen';
+        for (const tile of tiles) {
+          const key = tile.dataset.bdStateTile;
+          const value = tile.querySelector('.mp-stat-val');
+          value.textContent = (counts[key] || 0) - (key === 'unknown' ? failedRows : 0);
+          const meter = tile.querySelector('progress');
+          if (meter) {
+            const detail = document.createElement('small');
+            detail.textContent = ' of ' + checked + ' checked';
+            value.append(detail);
+            meter.hidden = checked === 0;
+            meter.max = Math.max(1, checked);
+            meter.value = counts[key] || 0;
+          }
+        }
+        for (const button of stateButtons) {
+          button.querySelector('small').textContent = counts[button.dataset.bdStateFilter] || 0;
+        }
+        const done = Array.from(groups.values()).filter(rows => rows.every(row => row.dataset.bdState !== 'pending')).length;
+        progress.textContent = 'Read ' + (done - unread.size) + ' of ' + groups.size + (groups.size === 1 ? ' client.' : ' clients.')
+          + (unread.size ? ' ' + unread.size + ' could not be read.' : '');
+        if (!counts.pending) {
+          // Keep alphabetical order within each group. Only explicit warnings sort first.
+          const body = computerRows[0].parentNode;
+          const rank = row => order.indexOf(row.dataset.bdState) * 2 + Number(row.dataset.bdAv !== 'none_seen');
+          [...computerRows].sort((a, b) => rank(a) - rank(b)).forEach(row => body.append(row));
+        }
+        filterComputers();
+      }
+      function display(row, item) {
+        const cell = row.querySelector('[data-bd-verdict]');
+        const tag = document.createElement('span');
+        tag.className = ('tag ' + (tags[item.key] || '')).trim();
+        tag.textContent = item.label;
+        cell.replaceChildren(tag);
+        const why = document.createElement('small');
+        why.textContent = item.why;
+        cell.append(why);
+        if (item.av_status === 'none_seen') {
+          const warning = document.createElement('strong');
+          warning.className = 'tag tag-st-open';
+          warning.textContent = progress.dataset.bdWarning;
+          cell.append(warning);
+        }
+        for (const line of item.notes) {
+          const text = document.createElement('small');
+          text.textContent = line;
+          cell.append(text);
+        }
+        row.dataset.bdState = item.key;
+        row.dataset.bdAv = item.av_status || '';
+        if (item.next) {
+          const link = document.createElement('a');
+          link.href = item.next.href;
+          link.textContent = item.next.text;
+          if (item.next.text === 'Install protection') link.className = 'btn-ghost btn-sm';
+          row.querySelector('[data-bd-next]').replaceChildren(link);
+        }
+      }
+      function offerRetry(client, rows) {
+        unread.add(client);
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'btn-ghost btn-sm';
+        retry.textContent = rows[0].cells[1].textContent + ' · Try again';
+        retry.addEventListener('click', () => {
+          retry.remove();
+          unread.delete(client);
+          for (const row of rows) display(row, { key: 'pending', label: checking, why: reading, notes: [] });
+          recount();
+          queue.push(client);
+          pump();
+        }, { once: true });
+        retries.append(retry);
+      }
+      async function load(client) {
+        const rows = groups.get(client);
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 30000);
+        try {
+          const response = await fetch('bitdefender_status.php?client_id=' + encodeURIComponent(client), {
+            credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store',
+            headers: { Accept: 'application/json' }, signal: controller.signal
+          });
+          if (!response.ok) throw new Error('Report unavailable');
+          const result = await response.json();
+          if (String(result.client_id) !== client || !result.report || !Array.isArray(result.computers)) throw new Error('Invalid group');
+          const byId = new Map(result.computers.map(item => [String(item.agent_id), item]));
+          if (byId.size !== result.computers.length) throw new Error('Duplicate computer');
+          const failed = result.report.state === 'unavailable';
+          for (const row of rows) {
+            const item = byId.get(row.dataset.bdAgent);
+            if (!item || !Object.hasOwn(tags, item.key) || !Array.isArray(item.notes)
+                || !/^(?:agent|bitdefender)\.php\?/.test(item.next?.href)) throw new Error('Invalid computer');
+          }
+          for (const row of rows) display(row, byId.get(row.dataset.bdAgent));
+          if (failed) offerRetry(client, rows);
+        } catch {
+          const why = progress.dataset.bdFailure.replace('{time}', new Date().toISOString().slice(11, 16));
+          for (const row of rows) display(row, { key: 'unknown', label: unknown, why, notes: [] });
+          offerRetry(client, rows);
+        } finally {
+          clearTimeout(timeout);
+          recount();
+        }
+      }
+      function pump() {
+        while (active < 3 && queue.length) {
+          active++;
+          load(queue.shift()).finally(() => { active--; pump(); });
+        }
+      }
+      queue.push(...groups.keys());
+      recount();
+      pump();
+    }
   }
 
   const clientFilters = root.querySelector('[data-bd-client-filters]');

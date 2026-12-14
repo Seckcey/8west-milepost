@@ -118,7 +118,7 @@ test('actual rollout renderer shows held evidence, unknown state and retained hi
   const ui = readN('portal/public/patches.php');
   const render = ui.slice(ui.indexOf('function renderRollouts()'), ui.indexOf('function renderSchedules()'));
   const elSource = ui.slice(ui.indexOf('const el = '), ui.indexOf('const btn = '));
-  const stageSource = ui.slice(ui.indexOf('const STAGE = '), ui.indexOf('const REBOOT = '));
+  const stageSource = ui.slice(ui.indexOf('const STAGE = '), ui.indexOf('const DOW = '));
   const createElement = tag => ({tag, textContent: '', children: [], appendChild(child) { this.children.push(child); return child; }});
   const root = createElement('div');
   const ro = { name: 'Synthetic plan', status: 'running', scope_label: 'Synthetic tenant', current_ring: 'canary', ring_order: ['canary', 'early'], progress: {installed: 1}, total: 1, restart_waiting: 1 };
@@ -132,10 +132,10 @@ test('actual rollout renderer shows held evidence, unknown state and retained hi
   assert.match(text, /Held for health/); assert.match(text, /Observed for 5 min/);
   assert.ok(text.includes(reason), 'reason is literal text, never interpreted HTML');
   assert.match(text, /Health-gate history/); assert.match(text, /Review alerts/);
-  assert.doesNotMatch(text, /waiting for a maintenance window to restart/);
+  assert.doesNotMatch(text, /waiting for a restart/);
   text = draw({held: false, state: 'inactive', history});
   assert.doesNotMatch(text, /Held for health|Observed for/); assert.match(text, /Health-gate history/);
-  assert.match(text, /1 computer is waiting for a maintenance window to restart/);
+  assert.match(text, /1 computer is waiting for a restart/);
   text = draw({held: false, state: 'unavailable', history: []});
   assert.match(text, /current hold state is unknown/);
   text = draw({held: false, state: 'not_recorded', history: []});

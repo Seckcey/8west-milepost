@@ -76,9 +76,11 @@ function endpoint_shell_assert_idle(PDO $pdo,int $agentId,?string $except=null,?
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
         if($row['action_id']===$except)continue;
         $row=endpoint_shell_expire($pdo,$row);
-        if ($row['state']==='unknown' && $row['mode']==='script' && ($row['origin_channel']??null)==='alert') {
+        if ($row['state']==='unknown' && $row['mode']==='script') {
             require_once __DIR__.'/repair_execution.php';
-            if (repair_execution_native_ended($pdo,$agentId,$row['action_id'])) continue;
+            require_once __DIR__.'/execution_review.php';
+            if (endpoint_shell_closed_by_admin($pdo,$agentId,$row['action_id'])) continue;
+            if (($row['origin_channel']??null)==='alert' && repair_execution_native_ended($pdo,$agentId,$row['action_id'])) continue;
         }
         if(in_array($row['state'],['queued','claimed','running'],true)||($row['state']==='unknown'&&$row['mode']==='script'))
             throw new DesktopRefused('execution_unresolved');
@@ -250,6 +252,16 @@ function endpoint_shell_native_scoped(PDO $pdo,array $session,string $op,array $
             // to a queued command whose only payload has already disappeared.
             endpoint_shell_terminate($pdo,$row,'refused','shell_payload_unavailable');
             return ['ok'=>true,'state'=>'idle'];
+        }
+        if($row['mode']==='inspect'){
+            try{
+                $script=endpoint_shell_compile($payload['plan']??[]);
+                $matches=$script===($payload['script']??null)&&hash_equals($row['script_sha256'],hash('sha256',$script));
+            }catch(Throwable){$matches=false;}
+            if(!$matches){
+                endpoint_shell_terminate($pdo,$row,'refused','shell_policy_changed');
+                return ['ok'=>true,'state'=>'idle'];
+            }
         }
         tenant_query($pdo,"UPDATE endpoint_shell_actions SET state='claimed',claimed_at=UTC_TIMESTAMP(),payload_id=NULL WHERE tenant_id=? AND action_id=?",[$row['tenant_id'],$row['action_id']]);
         endpoint_shell_event($pdo,$row,'shell_claimed');

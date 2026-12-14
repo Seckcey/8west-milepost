@@ -192,6 +192,49 @@ function westy_probe_scrub(string $script): string
     return $out;
 }
 
+/** Check direct power actions on a copy so the reviewed bytes stay exact. */
+function westy_probe_power_backstop(string $script): array
+{
+    try {
+        if (strlen($script) > 16000
+            || preg_match('/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x{9f}\x{2018}-\x{201f}\x{2028}\x{2029}]|(?! )\p{Zs}/u', $script) !== 0) {
+            return ['unreadable'];
+        }
+        $text = str_replace(["'", '"', chr(96), '^'], '', $script);
+        $text = preg_replace('/[\p{Pd}\x{2212}]/u', '-', $text);
+        if ($text === null || trim($text) === '') return ['unreadable'];
+
+        // File readers use the short option for the input text format.
+        $text = preg_replace(
+            '~(?:\A|[;\r\n|&({])\h*+(?:Get-Content|Select-String|Import-Csv|gc|cat|type|sls)\b[^;\r\n|&(){}]*?\h\K'
+            . '-enc(?=\h++(?:UTF8|ASCII|Unicode|Default|OEM|UTF7|UTF32|BigEndianUnicode)(?:\s|[;|)}]|\z))~i',
+            '-Encoding', $text
+        );
+        if ($text === null) return ['unreadable'];
+
+        $patterns = [
+            'encoded' => westy_probe_mutating_patterns()['encoded-command'],
+            'power' => [
+                '~\bshutdown(?:\.exe)?\s++[/-](?:[rslhgpoaftmcdie]|sg|soft|fw|hybrid)(?=\s|[:;|&)}]|\z)~i',
+                '~\b(?:restart|stop)-computer\b~i',
+                '~(?:\A|[;\r\n|&({])\h*+(?:logoff|psshutdown|tsdiscon|rwinsta)(?:\.exe)?\b~iu',
+                '~\b(?:SetSuspendState|ExitWindowsEx|InitiateSystemShutdown(?:Ex)?[AW]?|InitiateShutdown[AW]?|NtShutdownSystem|Win32Shutdown|powrprof)\b~i',
+                '~(?:/forcerestart|-AutoReboot)\b~i',
+            ],
+        ];
+        foreach ($patterns as $category => $list) {
+            foreach ($list as $pattern) {
+                $match = preg_match($pattern, $text);
+                if ($match === false) return ['unreadable'];
+                if ($match === 1) return [$category];
+            }
+        }
+        return [];
+    } catch (Throwable) {
+        return ['unreadable'];
+    }
+}
+
 /**
  * The type argument of a `New-Object` token, given the text immediately AFTER the token. Returns
  * '' for bare `New-Object` (an inert PSObject) and for `-Property` without a type (also PSObject);
@@ -223,6 +266,11 @@ function westy_probe_new_object_type(string $after): string
     return $t;
 }
 
+function westy_probe_plain_text(string $script): bool
+{
+    return preg_match('/[^\x20-\x7E\t\r\n]/', $script) === 0;
+}
+
 /**
  * PURE: classify a PowerShell probe body for the Phase 6.3 diagnostics permission model.
  *
@@ -233,6 +281,7 @@ function westy_probe_new_object_type(string $after): string
  */
 function westy_probe_classify(string $script): array
 {
+    if (!westy_probe_plain_text($script)) return ['class' => 'unknown', 'hits' => ['non-plain-text']];
     $clean = westy_probe_scrub($script);
     if (trim($clean) === '') {
         return ['class' => 'unknown', 'hits' => ['empty-input']];

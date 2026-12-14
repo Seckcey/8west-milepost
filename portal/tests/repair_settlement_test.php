@@ -34,4 +34,18 @@ $expect(array_replace($r,['expires_at'=>$stamp(-5)]),$fresh,false,null);
 $expect(array_replace($r,['refused_at'=>$stamp(10)]),$fresh,false,null);
 $expect(array_replace($r,['picked_at'=>'yesterday']),$fresh,true,null);
 $expect($r,array_replace($fresh,['uptime_secs'=>[]]),false,null);
+// A human review never inherits the automatic read-only deadline.
+foreach ([
+    [1131,$fresh,300,true], [1130,$fresh,300,false], [1129,$fresh,300,false],
+    [900,$fresh,10,false], [86401,null,10,false], [86401,$fresh,301,false],
+    [86401,$fresh,null,false], [-1,$fresh,0,false],
+    [86401,['sampled_at'=>$stamp(120),'uptime_secs'=>'0'],10,true],
+    [86401,['sampled_at'=>$stamp(121),'uptime_secs'=>1],10,false],
+    [86401,['sampled_at'=>$stamp(-121),'uptime_secs'=>1],10,false],
+    [86401,['sampled_at'=>$stamp(0),'uptime_secs'=>null],10,false],
+    [86401,['sampled_at'=>$stamp(0),'uptime_secs'=>'-2'],10,false],
+] as [$age,$metric,$seen,$proven]) {
+    $answer=repair_settlement_restart_after($now-$age,$metric,$seen===null?null:$stamp($seen),$now);
+    if ($answer['proven']!==$proven || !isset($answer['why'])) throw new RuntimeException('Manual restart boundary '.json_encode($answer));
+}
 echo "Repair settlement decision matrix passed.\n";

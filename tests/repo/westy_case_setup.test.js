@@ -122,17 +122,17 @@ test('the closed step map uses the settings catalog and its existing writer only
   assert.deepEqual(includes, ['westy_admin_actions.php','ai_staff.php','policy_admin.php','westy_case_log.php','westy_routes.php']);
 });
 
-test('setup enforces all three C1 capability predicates and excludes both opt-in C2 capabilities', () => {
+test('setup enforces the C1 capabilities and repair authority refuses overdue restarts outright', () => {
   const authority = phpFunction(repair, 'westy_repair_authority');
   const a = authority.replace(/\s+/g,'').replaceAll("$recipe['catalog_key']", '$key');
   const s = phpFunction(setup, 'authority').replace(/\s+/g,'');
   const keys = src => [...src.matchAll(/westy_policy_allows\(\$pdo,'([^']+)'\)/g)].map(m => m[1]);
   const shared = ['temporary_cleanup', 'print_repair', 'low_risk_actions'];
   assert.deepEqual(keys(s), ['temporary_cleanup', ...shared]);
-  assert.deepEqual(keys(a), ['computer_restart', 'component_cleanup', 'temporary_cleanup', ...shared]);
+  assert.deepEqual(keys(a), ['component_cleanup', 'temporary_cleanup', ...shared]);
   assert.match(s, /mp_catalog_data_drive_letter\(\$key\)!==null&&!westy_policy_allows\(\$pdo,'temporary_cleanup'\)/);
   assert.match(a, /\$drive=mp_catalog_data_drive_letter\(\$key\);if\(\$drive!==null\)\{[^{}]*\|\|!westy_policy_allows\(\$pdo,'temporary_cleanup'\)\)returnfalse;/);
-  assert.match(a, /if\(\$key==='fix_restart_overdue'\)\{[^{}]*\|\|!westy_policy_allows\(\$pdo,'computer_restart'\)[^{};]*\)returnfalse;/);
+  assert.match(a, /if\(\$key==='fix_restart_overdue'\)returnfalse;/);
   assert.match(a, /if\(\$key==='fix_component_cleanup_low_disk'\)\{[^{}]*\|\|!westy_policy_allows\(\$pdo,'component_cleanup'\)\)returnfalse;/);
   assert.match(phpFunction(setup, 'recipe'), /return \(\$recipe\['action_class'\] \?\? null\) === 'C1' && !westy_route_diagnose_only\(\$rule\) \? \$recipe : null;/);
   assert.match(s, /\|\|!\$recipe\|\|\$recipe\['action_class'\]!=='C1'\|\|!westy_repair_recipe_enabled\([^;{}]*\)\)\{thrownewWestySettingsRefused\('recipe_unavailable',/);

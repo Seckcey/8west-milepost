@@ -744,12 +744,35 @@ function tenant_device_has_foreign_active_native(PDO $pdo,int $agentId,bool $loc
     return $q->fetchColumn()!==false;
 }
 
-/** Current device owner may detect a job's native binding, never read a former tenant's action. */
-function tenant_device_has_native_job(PDO $pdo,int $agentId,int $jobId): bool
+/** A job belongs to its current device. A previous tenant's receipt still excludes
+ * it from manual review. Return only existence, never the earlier owner's data. */
+function tenant_device_job_has_receipt(PDO $pdo, int $agentId, int $jobId, bool $lock): bool
 {
-    if(!$pdo->inTransaction())throw new LogicException('Native binding inspection requires a transaction');
+    $q=$pdo->prepare('SELECT 1 FROM agents a JOIN jobs j ON j.agent_id=a.id
+        JOIN repair_executions r ON r.job_id=j.id
+        WHERE a.tenant_id=? AND a.id=? AND a.is_archived=0 AND j.id=? LIMIT 1'.($lock?' FOR UPDATE':''));
+    $q->execute([tenant_require(),$agentId,$jobId]);
+    return $q->fetchColumn()!==false;
+}
+
+/** A real-time claim can return to poll with no pickup timestamp. Only disclose
+ * whether this exact device/job has such history, including before reassignment.
+ * This must remain an ordinary read, even during the locked confirmation. */
+function tenant_device_job_has_prior_claim(PDO $pdo, int $agentId, int $jobId): bool
+{
+    $q=$pdo->prepare("SELECT 1 FROM agents a JOIN jobs j ON j.agent_id=a.id
+        JOIN audit_log l ON l.agent_id=a.id AND l.action='job_requeue' AND l.detail=?
+        WHERE a.tenant_id=? AND a.id=? AND a.is_archived=0 AND j.id=? LIMIT 1");
+    $q->execute(['job='.$jobId,tenant_require(),$agentId,$jobId]);
+    return $q->fetchColumn()!==false;
+}
+
+/** Current device owner may detect a job's native binding, never read a former tenant's action. */
+function tenant_device_has_native_job(PDO $pdo,int $agentId,int $jobId,bool $lock=true): bool
+{
+    if($lock&&!$pdo->inTransaction())throw new LogicException('Native binding inspection requires a transaction');
     $q=$pdo->prepare('SELECT 1 FROM endpoint_shell_actions n JOIN agents a ON a.id=n.agent_id
-        WHERE a.id=? AND a.tenant_id=? AND a.is_archived=0 AND n.job_id=? LIMIT 1 FOR UPDATE');
+        WHERE a.id=? AND a.tenant_id=? AND a.is_archived=0 AND n.job_id=? LIMIT 1'.($lock?' FOR UPDATE':''));
     $q->execute([$agentId,tenant_require(),$jobId]);
     return $q->fetchColumn()!==false;
 }
@@ -1171,6 +1194,17 @@ function mp_agent_uid_lock(PDO $pdo, string $agentUid): ?array
     if (count($rows) > 1) throw new TenantLifecycleInvalid('agent uid is not unique');
     if (count($rows) === 0) return null;
     return ['id' => (int)$rows[0]['id'], 'tenant_id' => (int)$rows[0]['tenant_id']];
+}
+
+/** Bearer authentication is global. Even an archived row can later be restored. */
+function mp_agent_token_hash_in_use(PDO $pdo, string $hashHex, int $exceptAgentId): bool
+{
+    if (!$pdo->inTransaction() || $exceptAgentId <= 0 || preg_match('/^[0-9a-f]{64}$/D', $hashHex) !== 1) {
+        throw new RuntimeException('Invalid rotation check');
+    }
+    $st = $pdo->prepare('SELECT 1 FROM agents WHERE auth_token_hash = ? AND id <> ? LIMIT 1');
+    if (!$st->execute([$hashHex, $exceptAgentId])) throw new RuntimeException('Rotation check unavailable');
+    return $st->fetchColumn() !== false;
 }
 
 /** Is this the reserved house-client name that ordinary client workflows must never claim? PURE. */

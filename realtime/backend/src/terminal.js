@@ -7,6 +7,7 @@
  *  - grant shape checks and cryptographic verification of the portal's browser ticket,
  *  - the /term browser connection (term_hello auth, then term_in/term_resize in,
  *    term_ready/term_out/term_close out),
+ *  - a bounded queue for prompts and banners between open acknowledgment and browser attach,
  *  - the session registry {sid → session}, in-memory only (source-of-truth principle),
  *  - the portal-facing open flow used by POST /svc-term-open (term_open → term_open_ack),
  *  - the spec limits: max 2 concurrent sessions per agent, 15 min idle (no term_in),
@@ -76,6 +77,9 @@ const SNONCE_B64URL_RE = /^[A-Za-z0-9_-]{22}$/; // 16 random bytes, base64url no
 const SNONCE_BYTES = 16;
 const MAX_IN_BYTES = 32768; // term_in decoded cap (mirrors the agent's 32 KB term_out chunking)
 const MAX_TOKEN_CHARS = 4096;
+const PREATTACH_MAX_CHARS = 87384; // Base64 characters per session (two 32 KiB frames).
+const PREATTACH_MAX_FRAMES = 256; // Frames per session, including tiny base64 strings.
+const PREATTACH_TOTAL_MAX_CHARS = 4194304; // Base64 characters across all sessions.
 const GRANT_MAX_CHARS = 512; // mirrors the agent's MaxGrantLength
 const POS_DECIMAL_RE = /^[0-9]{1,18}$/;
 const LOWER_HEX_64_RE = /^[a-f0-9]{64}$/;
@@ -316,6 +320,8 @@ class TerminalManager {
     // An opened session that no browser joins is closed once the browser ticket can no longer be
     // presented (its 60 s lifetime + slack), so an orphan never holds one of the agent's slots.
     this.attachTimeoutSecs = this.cfg.TERM_ATTACH_TIMEOUT_SECS || TICKET_MAX_TTL_SECS + 5;
+    this.maxPendingChars = PREATTACH_TOTAL_MAX_CHARS;
+    this.pendingChars = 0;
 
     this.sessions = new Map(); // sid → session
     this.bySnonce = new Map(); // session snonce → sid (ticket correlation)
@@ -367,6 +373,8 @@ class TerminalManager {
       state: 'pending', // pending → open → closed
       conn,
       browser: null,
+      pending: [],
+      pendingChars: 0,
       cols,
       rows,
       openedAt: Date.now(),
@@ -452,6 +460,15 @@ class TerminalManager {
     }
   }
 
+  takePending(session, count = session.pending.length) {
+    const frames = session.pending.splice(0, count);
+    for (const data of frames) {
+      session.pendingChars -= data.length;
+      this.pendingChars -= data.length;
+    }
+    return frames;
+  }
+
   /** Inbound terminal frames from an agent socket (connection.js routes them here). */
   onAgentMessage(conn, env) {
     const d = env.d || {};
@@ -487,7 +504,18 @@ class TerminalManager {
         break;
       case 'term_out':
         if (session.state !== 'open' || typeof d.data !== 'string') return;
-        if (session.browser) session.browser.sendOut(d.data);
+        if (session.browser) {
+          session.browser.sendOut(d.data);
+        } else if (d.data.length > PREATTACH_MAX_CHARS) {
+          this.takePending(session);
+        } else if (d.data.length && this.pendingChars + d.data.length <= this.maxPendingChars) {
+          session.pending.push(d.data);
+          session.pendingChars += d.data.length;
+          this.pendingChars += d.data.length;
+          while (session.pendingChars > PREATTACH_MAX_CHARS || session.pending.length > PREATTACH_MAX_FRAMES) {
+            this.takePending(session, 1);
+          }
+        }
         break;
       case 'term_close':
         this.closeSession(session.sid, session.grantVersion === 3 && !V3_CLOSE_REASONS.has(d.reason) ? 'error' : String(d.reason || 'error'), {
@@ -536,6 +564,7 @@ class TerminalManager {
     const session = this.sessions.get(sid);
     if (!session || session.state === 'closed') return;
     session.state = 'closed';
+    this.takePending(session);
     const { toAgent = true, toBrowser = true, exitCode } = opts;
 
     if (session.idleTimer) clearTimeout(session.idleTimer);
@@ -717,7 +746,11 @@ class BrowserTermConnection {
       this._helloTimer = null;
     }
     // Open already acked → ready now; otherwise sendReady fires from _finishOpen.
-    if (session.state === 'open') this.sendReady();
+    if (session.state === 'open') {
+      const pending = this.mgr.takePending(session);
+      this.sendReady();
+      for (const data of pending) this.sendOut(data);
+    }
   }
 
   _ownsSid(env) {
@@ -806,6 +839,9 @@ module.exports = {
   GRANT_MAX_TTL_SECS,
   GRANT_MAX_FUTURE_SECS,
   TICKET_MAX_TTL_SECS,
+  PREATTACH_MAX_CHARS,
+  PREATTACH_MAX_FRAMES,
+  PREATTACH_TOTAL_MAX_CHARS,
   TERM_CLOSE,
   deriveTermKey,
   b64urlEncode,

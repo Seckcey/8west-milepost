@@ -65,8 +65,18 @@ test('session rehydrate, SSO, local login, and enrollment validate mode before a
   ordered(local, ['$runtimeMode = tenant_mode()', 'tenant_resolve($u, $runtimeMode)', 'session_start_secure()', "$_SESSION['uid']"], 'login_attempt');
   assert.doesNotMatch(local, /TenantContextMissing/);
 
-  ordered(ENROLL, ['tenant_mode()', "json_err('Enrollment unavailable', 503)",
-    "$in = defined('MP_ENROLL_EXCHANGE_INPUT') ? MP_ENROLL_EXCHANGE_INPUT : read_json_body()"], 'enroll endpoint');
+  const code = ENROLL.replace(/\/\*[\s\S]*?\*\/|^\s*\/\/.*$/gm, '');
+  const shape = between(code, 'function mp_enroll_preflight(array $in)', '\n}');
+  ordered(shape, ["array_key_exists('rotation_token_sha256', $in)", "preg_match('/^[0-9a-f]{64}$/D', $proposal)",
+    "mp_platform_from_os_name($os) !== 'linux'", "json_err('Invalid rotation request', 400)", 'return $proposal;'], 'proposal shape');
+  assert.equal(shape.match(/\breturn\b/g)?.length, 1);
+  const body = "$in = defined('MP_ENROLL_EXCHANGE_INPUT') ? MP_ENROLL_EXCHANGE_INPUT : read_json_body();";
+  ordered(code, [body, '$proposedHash = mp_enroll_preflight($in);', 'tenant_mode()',
+    "json_err('Enrollment unavailable', 503)", 'mp_enroll_rotation_agent(db()', "tenant_resolve_by('enrollment_key'"], 'enroll endpoint');
+  assert.match(code.slice(code.indexOf(body) + body.length),
+    /^\s*\$proposedHash = mp_enroll_preflight\(\$in\);\s*try \{\s*tenant_mode\(\);\s*\} catch \(TenantModeInvalid \$e\) \{\s*json_err\('Enrollment unavailable', 503\);\s*\}/);
+  assert.doesNotMatch(code.slice(0, code.indexOf('tenant_mode()')),
+    /\b(?:db|tenant_resolve_by|mp_enroll_rotation_agent|mp_rotation_refusals_since|mp_enroll_lock_refusal_address|mp_enroll_address_burst_count|mp_audit_write|audit)\s*\(|->(?:prepare|query|exec)\s*\(/);
 });
 
 test('signed provisioning atomically couples tenant creation to its durable receipt', () => {

@@ -93,7 +93,7 @@ const ROUTED = {
   'portal/lib/tools.php':              { requires: "require_once __DIR__ . '/job_dispatch.php'", mints: 0, dispatches: 1 },
   'portal/public/patches_action.php':  { requires: "require_once __DIR__ . '/../lib/jobs.php'", mints: 1, dispatches: 0 },
   'portal/cron/patch_rollout.php':     { requires: "require_once __DIR__ . '/../lib/jobs.php'", mints: 3, dispatches: 0 },
-  'portal/lib/patch_restart_gate.php': { requires: "require_once __DIR__ . '/jobs.php'", mints: 1, dispatches: 0 },
+  'portal/lib/patch_restart_gate.php': { requires: null, mints: 0, dispatches: 0 },
   'portal/lib/lan_install.php':        { requires: "require_once __DIR__ . '/jobs.php'", mints: 1, dispatches: 0 },
   'portal/lib/file_transfer.php':      { requires: "require_once __DIR__ . '/jobs.php'", mints: 1, dispatches: 0 },
   'portal/lib/job_dispatch.php':       { requires: "require_once __DIR__ . '/jobs.php'", mints: 3, dispatches: 0 },
@@ -203,6 +203,9 @@ const RAW_INSERT_ALLOWLIST = new Set([
   // Native ownership tests seed an already-running Windows job in a scratch MySQL schema
   // to prove the generic result path stays usable while native job types remain fenced.
   'portal/tests/native_operations_mysql_test.php',
+  // Pre-existing work across a key change, seeded only in the two disposable schemas pinned below.
+  'portal/tests/key_change_job_hold_mysql_test.php',
+  'portal/tests/linux_rotation_mysql_cases.php',
   'portal/tests/agent_update_policy_mysql_test.php',
   // Desktop conflict proof seeds a delivered SYSTEM job only in its guarded
   // disposable database; the native input protocol never mints real jobs.
@@ -218,6 +221,30 @@ const RAW_INSERT_ALLOWLIST = new Set([
   // S3 migration preservation proof seeds one legacy row in a random CI-only scratch schema.
   'portal/tests/ai_staff_migration_mysql_test.php',
 ]);
+
+test('key-change job seeds stay in the CLI-only disposable enrollment fixtures', () => {
+  const hold = readN('portal/tests/key_change_job_hold_mysql_test.php');
+  const linux = readN('portal/tests/linux_rotation_mysql_cases.php');
+  for (const source of [hold, linux]) {
+    const code = stripPhpComments(source);
+    assert.match(code, /if \(PHP_SAPI !== 'cli'[^;]*\) exit\(2\);/);
+    assert.equal((code.match(/INSERT INTO jobs/gi) || []).length, 1);
+    assert.match(code, /\$p->prepare\("INSERT INTO jobs\(agent_id,job_type,payload/);
+  }
+  assert.match(hold, /require __DIR__\.'\/rt_hello_mysql_test\.php';/);
+  assert.match(linux, /!isset\(\$post, \$resetWindow, \$accepted\)/);
+  const exchange = readN('portal/tests/enroll_exchange_mysql_test.php');
+  assert.match(exchange, /require __DIR__\.'\/customer_portal_mysql_test\.php';/);
+  assert.match(exchange, /require __DIR__\.'\/enroll_exchange_http_cases\.php';/);
+  assert.match(readN('portal/tests/enroll_exchange_http_cases.php'), /require __DIR__\.'\/linux_rotation_mysql_cases\.php';/);
+  for (const name of ['rt_hello_mysql_test', 'customer_portal_mysql_test']) {
+    const fixture = readN('portal/tests/' + name + '.php');
+    assert.match(fixture, /getenv\('MILEPOST_TEST_DB_ALLOW_DROP'\)\s*!==\s*'YES'/);
+    assert.match(fixture, /\^milepost_\[a-z0-9_\]\*test\[a-z0-9_\]\*\$/);
+    assert.match(fixture, /\$schema\s*=\s*\$base\s*\.\s*'_(?:rth|cp)_'\s*\.\s*bin2hex\(random_bytes\(3\)\)/);
+    assert.match(fixture, /CREATE DATABASE[\s\S]*register_shutdown_function[\s\S]*DROP DATABASE IF EXISTS/);
+  }
+});
 
 test('S3 migration seed cannot create work outside disposable CI MySQL', () => {
   const source = stripPhpComments(readN('portal/tests/ai_staff_migration_mysql_test.php'));
@@ -368,6 +395,19 @@ test('script run gallery evidence requires the private copied portal', () => {
   assert.match(source, /mp_gallery_dataset.*approvals_done/);
   assert.match(readN('portal/tests/screens_gallery.mjs'), /define\('MP_SCRIPT_RUN_GALLERY_COPY',true\)/);
   assert.equal((stripPhpComments(source).match(/INSERT INTO jobs/gi) || []).length, 1);
+});
+
+test('only the administrator button can request a restart', () => {
+  assert.match(LIB_CODE, /\$jobType === 'restart' && \(\$createdBy \?\? 0\) < 1[\s\S]*?throw/);
+  for (const rel of phpFilesUnder('portal')) {
+    if (rel.includes('/tests/')) continue;
+    const src = stripPhpComments(readN(rel));
+    assert.doesNotMatch(src, /\bpatch_restart_(?:mint|through|busy|allowed|window_covers|evidence|claim_evidence|workstation_caption|waiting_count|wait_for_sample|hold_unclaimable|inventory_captions|requires_person|needs_person_now)\s*\(/, rel);
+    assert.doesNotMatch(src, /\b(?:patch_(?:hold_restart_outcome|rollout_restart_expiries|overdue_restart_assignments)|rollout_(?:restart_already_done|restart_evidence_scan|agent_seen_after))\s*\(/, rel);
+    if (rel !== 'portal/public/agent.php') {
+      assert.doesNotMatch(src, /mp_job_(?:insert|dispatch_rt)(?:_scoped)?\s*\([^;]*?,\s*['"]restart['"]\s*,/s, rel);
+    }
+  }
 });
 
 test('no production PHP outside jobs.php contains a raw jobs INSERT', () => {

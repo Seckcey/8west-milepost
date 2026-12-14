@@ -28,6 +28,9 @@ $knownFamily = static function (string $family) use ($metrics,$routed): bool {
 guide_check(!$knownFamily('synthetic_unknown_family') && !$knownFamily('baseline:unregistered'), 'reject unregistered alert families');
 guide_check(array_diff(WESTY_ALERT_PROTECTION_GUIDE_FAMILIES,$metrics) === [], 'protection families belong to the alert vocabulary');
 guide_check(WESTY_ALERT_GUIDES_REQUIRE_ARTICLES, 'every bound alert guide requires a staff article');
+guide_check(WESTY_ALERT_GUIDES['mp-alert-restart-pending']['fixes'] === []
+    && in_array('mp-alert-restart-pending',array_column(westy_alert_guides_for_rule('custom_restart_overdue_days:Windows'),'id'),true),
+    'the pending restart alert has a staff guide and no repair');
 foreach (WESTY_ALERT_GUIDES as $id=>$binding) {
     guide_check(preg_match('/\Amp-alert-[a-z0-9-]{1,50}\z/', $id) === 1 && count($binding['fixes']) <= 12, 'reviewed binding '.$id);
     foreach ($binding['families'] as $family) {

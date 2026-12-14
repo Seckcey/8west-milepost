@@ -11,7 +11,7 @@ const MP_BD_WORKSPACE_TABS = [
 
 /** The four answers to "is this computer protected", in the order the filter shows them. */
 const MP_BD_COMPUTER_STATES = [
-    'unprotected' => 'Not protected', 'look' => 'Needs a look', 'protected' => 'Protected', 'unknown' => 'Cannot tell',
+    'unprotected' => 'No managed Bitdefender', 'look' => 'Needs a look', 'protected' => 'Protected', 'unknown' => 'Cannot tell',
 ];
 
 function mp_bd_workspace_query(array $query): ?array
@@ -109,43 +109,6 @@ function mp_bd_workspace_report_fresh(?array $summary, ?int $now = null): bool
     $last = strtotime((string)($summary['sync_health']['last_success_at'] ?? ''));
     $staleAfter = (int)($summary['sync_health']['stale_after_seconds'] ?? 0);
     return $last !== false && $staleAfter > 0 && $last <= $now + 300 && $now - $last <= $staleAfter;
-}
-
-/**
- * One protection state for one managed computer, from what the page already holds. It never says more
- * than the report does:
- *   Protected      a linked report says the security software is current, and that report can be relied on:
- *                  a detailed report that is complete, or a row of the account report while that is fresh;
- *   Needs a look   there is a linked report and it says anything else, is out of date or is unavailable;
- *   Needs a look   also: no report is linked, but an unlinked computer in Bitdefender carries this computer's
- *                  name. It may already be installed, so the page asks for a check and does not offer an install;
- *   Not protected  the reports were read, none is linked to this computer and none could be it;
- *   Cannot tell    the reports could not be read, the client's own report is not loaded, or it is test data.
- * $context: readable (the reports were read), client_report_needed (this computer's client has its own
- * report and it is not the one loaded), mock (a test connection), fresh (see mp_bd_workspace_report_fresh),
- * possible_match (an unlinked or conflicting provider computer has this computer's name).
- *
- * @return array{key:string,label:string,why:string}
- */
-function mp_bd_workspace_computer_state(?array $endpoint, array $context): array
-{
-    $is = static fn(string $key, string $why): array => ['key' => $key, 'label' => MP_BD_COMPUTER_STATES[$key], 'why' => $why];
-    if (($context['mock'] ?? false) === true) return $is('unknown', 'This connection returns test data, not a real report.');
-    if ($endpoint === null) {
-        if (($context['readable'] ?? false) !== true) return $is('unknown', 'The Bitdefender report could not be read.');
-        if (($context['client_report_needed'] ?? false) === true) return $is('unknown', 'Client report not loaded. Open it to check this computer.');
-        if (($context['possible_match'] ?? false) === true) return $is('look', 'Not linked: a computer in Bitdefender has this name. Check before installing.');
-        return $is('unprotected', 'No Bitdefender report for this computer.');
-    }
-    $detail = $endpoint['detail_state'] ?? null;
-    $state = (string)($endpoint['protection_state'] ?? 'unknown');
-    if ($detail !== null && $detail !== 'complete') {
-        return $is('look', $detail === 'stale' ? 'Report is out of date' : 'Protection evidence unavailable');
-    }
-    if ($detail === null && ($context['fresh'] ?? false) !== true) return $is('look', 'Report is out of date');
-    if (($endpoint['product_outdated'] ?? false) === true) return $is('look', 'Bitdefender reports its software is out of date.');
-    if ($state !== 'agent_current') return $is('look', mp_security_gateway_protection_label($state));
-    return $is('protected', 'Bitdefender reports its software is current.');
 }
 
 /**

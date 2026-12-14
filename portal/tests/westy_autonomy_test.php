@@ -8,6 +8,31 @@ $checks=0;
 function s0_check(bool $ok,string $label):void{global $checks;if(!$ok)throw new RuntimeException($label);$checks++;}
 $ordinary=['decision'=>'ordinary','review_available'=>true];
 $policy=['capabilities'=>['automatic_updates'=>false],'dangerous_actions_require_approval'=>true];
+$read='Get-Service -Name Spooler';
+foreach([$read,'Restart-Computer'] as $text){
+    s0_check((westy_autonomy_hold_reason(null,$text)??'Original explanation')==='Original explanation',
+        'Older route keeps the proposed explanation');
+    s0_check((westy_autonomy_hold_reason($ordinary,$text)??'Service status')==='Service status',
+        'Non-automatic rules preserve the existing reason');
+}
+foreach(['ordinary','approval'] as $answer){
+    $review=['rules'=>'auto','decision'=>$answer,'review_available'=>true];
+    s0_check(westy_autonomy_decision('auto',$read,$policy,true,$review)==='prompt','Missing power answer requires a card');
+    $review['power']=['answer'=>'no','what'=>'Reads services','reason'=>'none','script_sha256'=>hash('sha256','Restart-Computer')];
+    foreach(['auto','auto_notify'] as $level){
+        s0_check(westy_autonomy_decision($level,'Restart-Computer',$policy,true,$review)==='prompt',
+            "A review alone cannot authorize a restart at $level with $answer");
+    }
+    s0_check(westy_autonomy_hold_reason($review,$read)==='The reviewer did not give a usable answer, so this was not run automatically.',
+        'Mismatched answer gets the unavailable message');
+    s0_check(westy_autonomy_hold_reason($review,'')==='This command contains text that cannot be checked safely. A person must read it.',
+        'Unreadable text has its own message');
+    s0_check(!westy_autonomy_power_clear($review,$read),'Another command cannot grant power clearance');
+    $review['power']['script_sha256']=hash('sha256',$read);
+    s0_check(westy_autonomy_hold_reason($review,$read)===null,'A clear answer keeps the existing reason');
+    s0_check(westy_autonomy_decision('auto',$read,$policy,true,$review)==='run',
+        'An ordinary service query remains automatic');
+}
 // T8: preserve every S0 expectation through the no-client-row defaults. The old parameter named
 // the person's mode; S4's pure function takes the resolved class level instead.
 function s0_decision(string $base,string $script,?array $policy,bool $diagnostics,?array $review=null,?array $stage=null,bool $legacy=false):string
@@ -23,6 +48,11 @@ foreach(westy_workflow_checks() as $key=>$script){
     if(str_contains($script,"\n"))s0_check($gate(str_replace("\n","\r\n",$script))==='prompt','AL-4 line endings');
 }
 $plan=[['command'=>'Get-Service','parameters'=>[]]];$compiled=endpoint_shell_compile($plan);
+require_once __DIR__.'/../lib/script_catalog.php';
+foreach(mp_catalog_case_check_bodies() as $key=>$body)
+    s0_check((westy_autonomy_identity($body)['key']??null)==='check:'.$key,'built-in check identity '.$key);
+$ready=str_replace('Get-Service','Get-Service -Name '.endpoint_shell_literal('Sample'.mb_chr(0x100)),$compiled);
+s0_check(westy_autonomy_identity($ready)===null&&westy_autonomy_class($ready)==='C4','built-in checks accept plain values only');
 s0_check($gate($compiled)==='run'&&westy_autonomy_identity($compiled)['script']===$compiled,'AL-5 compiled plan');
 foreach([$compiled.' ',substr($compiled,0,-1),substr($compiled,0,70).';calc'] as $bad)s0_check($gate($bad)==='prompt','AL-5 full rebuild');
 $scripts=['Get-ChildItem C:\Users','Restart-Service Spooler',"Get-Date; [Diagnostics.Process]::Start('cmd','/c calc')",
@@ -46,6 +76,7 @@ $updates=[['id'=>'12345678-1234-1234-1234-123456789abc','revision'=>1,'type'=>'D
 foreach(['assess','recheck_updates','install_updates'] as $name){
     $install=$name==='install_updates';$stage=westy_adaptive_stage($name,$install?3600:300,'synthetic evidence',$install?$updates:[]);
     $script=$install?westy_adaptive_install_script($updates):westy_adaptive_assessment_script($name);
+    s0_check((westy_autonomy_identity($script,$stage)['key']??null)==='adaptive:'.$name,'adaptive identity '.$name);
     s0_check($gate('Get-Date',$stage)==='prompt','AL-7 stage name cannot grant identity');
     foreach([true,false] as $unattended)s0_check($gate($script,$stage,null,$unattended)===($install?'prompt':'run'),'UP-5/6 default off '.$name);
     if($install)foreach(['ask','auto','yolo'] as $level)foreach([true,false] as $unattended)

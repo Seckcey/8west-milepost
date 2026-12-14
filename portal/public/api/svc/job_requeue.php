@@ -10,7 +10,8 @@
  * Response: { ok:true, requeued:bool, refused:bool }
  *
  * Phase 7 / T-5 (blocker 3): tenant derived from the portal's own agents row; the channel's claim
- * must match or the requeue refuses, audited. A platform/capability refusal terminalizes the row
+ * must match or the requeue refuses, audited. While awaiting a new key's heartbeat, return the
+ * job to polling. Otherwise a platform/capability refusal terminalizes the row
  * as expired and closes any linked governed-tool invocation; it is never returned to polling.
  */
 declare(strict_types=1);
@@ -69,7 +70,7 @@ try {
     $row = $lock->fetch();
     if (is_array($row) && !in_array($row['job_type'], ['file_push','file_pull'], true)) {
         $decision = mp_agent_job_decision($row, (string)$row['job_type']);
-        if ($decision['ok']) {
+        if ($decision['ok'] || mp_key_changed_has($row['capabilities_json'] ?? null)) {
             $stmt = $pdo->prepare(
                 script_runs_legacy_sql($pdo, "UPDATE jobs SET status='queued', picked_at=NULL, delivered_via='poll'
                   WHERE id=? AND agent_id=? AND status='running' AND delivered_via='realtime'/*script_run_legacy*/")

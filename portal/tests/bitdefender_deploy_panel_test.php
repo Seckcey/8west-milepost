@@ -43,10 +43,17 @@ $write = $except = null;
 panel_check(stream_select($read, $write, $except, 0) === 0, 'no gate check contacted the gateway');
 fclose($listener);
 
-$agent = ['id' => '17', 'client_id' => '23'];
+$agent = ['id' => '17', 'client_id' => '23', 'tenant_id' => 7, 'is_archived' => 0, 'os_name' => 'Windows 11',
+    'agent_version' => '1.25.2', 'capabilities_json' => '["bitdefender_install"]', 'last_seen_at' => '2026-12-11 14:15:00'];
+$local = ['client_id' => 23, 'agents' => [17 => $agent], 'links' => [],
+    'receipt' => ['state' => 'succeeded', 'created_at' => '2026-10-01 01:00:00'],
+    'evidence' => [17 => ['software' => ['Sophos Endpoint Agent'], 'software_at' => '2026-12-12 16:00:00']]];
+$report = ['state' => 'ok', 'checked_at' => '2026-12-13T14:25:00Z', 'endpoints' => []];
+$protection = mp_bd_protection_client($local, $report, null, 7)['computers'][17];
 $csrf = 'token<&"';
 $packageName = 'Desk <img src=x> & "AV"';
 $context = [
+    'protection' => $protection,
     'deployment' => null, 'history' => [], 'customer' => null, 'catalogue_error' => null,
     'eligibility' => ['ok' => true, 'reason' => ''], 'may_request' => true, 'may_review_client' => true,
     'match_choices' => [], 'may_confirm_match' => false,
@@ -110,7 +117,24 @@ $html = $render(['catalogue_error' => 'unavailable']);
 panel_check(str_contains($html, 'could not read the installation packages') && $noControls($html), 'catalogue failure explains the problem');
 $html = $render(['may_request' => false]);
 panel_check(str_contains($html, 'An admin or technician must confirm') && $noControls($html), 'a viewer cannot request installation');
+panel_check(preg_match('~<section class="card" id="bitdefender-deploy">\s*<div data-bd-protection~', $html) === 1
+    && str_contains($html, e($protection['label'])) && str_contains($html, e($protection['why']))
+    && str_contains($html, e($protection['notes'][0])) && strpos($html, e($protection['why'])) < strpos($html, 'An admin or technician must confirm'),
+    'the same verdict as the directory comes first, even without installation rights');
+$blocked = $render(['customer' => ['client_id' => 23], 'protection' => mp_bd_protection_status(['report' => ['state' => 'mock']])]);
+panel_check(str_contains($blocked, 'Cannot tell') && !str_contains($blocked, 'Review client installation') && $noControls($blocked),
+    'an installation link requires a verdict that allows installation');
+$oldAgent = bd_deploy_render_panel(['customer' => ['client_id' => 23],
+    'eligibility' => ['ok' => false, 'reason' => 'agent_version_unsupported']] + $context,
+    $csrf, ['agent_version' => '1.24.0'] + $agent);
+panel_check(str_contains($oldAgent, 'agent.php?id=17&amp;tab=details#agent-update">Update Milepost agent</a>')
+    && !str_contains($oldAgent, '#client-installation') && $noControls($oldAgent), 'older agents go to the existing update action');
 $html = $render(['customer' => ['client_id' => 23]]);
+panel_check(!str_contains($html, '>No antivirus seen</strong>') && str_contains($html, 'Sophos Endpoint Agent'),
+    'other antivirus is reported separately from a missing managed installation');
+$bare = mp_bd_protection_status(['report' => $report, 'platform' => 'windows', 'software' => ['Sample editor'], 'software_at' => $report['checked_at']], strtotime($report['checked_at']));
+panel_check(str_contains($render(['protection' => $bare]), '>No antivirus seen</strong>'),
+    'a current list without antivirus gets the same explicit warning as the directory');
 panel_check(str_contains($html, 'href="bitdefender.php?tab=computers&amp;client_id=23&amp;agent_id=17#client-installation"')
     && $noControls($html), 'a customer installation links to the right computer in Protection');
 
@@ -149,18 +173,33 @@ panel_check(substr_count($html, '<form') === 1 && str_contains($html, $formTarge
     && str_contains($html, 'desk.example.test'), 'authorized matching presents both candidates and posts to this computer');
 panel_check(str_contains($html, 'Deployment history') && str_contains($html, 'installing &rarr; awaiting_enrollment')
     && str_contains($html, '&lt;b&gt;reported&lt;/b&gt;') && !str_contains($html, '<b>reported</b>'), 'history is visible and its text is escaped');
+$unknown = mp_bd_protection_status(['report' => ['state' => 'unavailable']]);
+$failedPanel = $render(['protection' => $unknown, 'eligibility' => ['ok' => false, 'reason' => 'customer_gateway_unavailable']]);
+panel_check(str_contains($failedPanel, e("Milepost could not read this client's Bitdefender report just now ({$unknown['since']}). Reload the page to try again."))
+    && !str_contains($failedPanel, bd_deploy_reason_text('customer_gateway_unavailable')) && $noControls($failedPanel),
+    'a failed report explains how to reload once without offering installation');
+$unread = $render(['protection' => $unknown] + $match);
+panel_check(str_contains($unread, 'Cannot tell') && str_contains($unread, 'Deployment history')
+    && str_contains($unread, 'bitdefender_confirm_match') && str_contains($unread, 'Back desk')
+    && str_contains($render(['protection' => $unknown]), 'bitdefender_deploy'), 'a report failure keeps the normal receipt, choices and eligible forms');
+panel_check(bd_deploy_reason_text('already_protected') === 'Bitdefender is already installed, so Milepost will not install it again.',
+    'an installed product may still require attention');
 $match['may_confirm_match'] = false;
 $html = $render($match);
 panel_check(str_contains($html, 'An admin or technician needs to pick') && $noControls($html), 'matching requires the existing role permission');
 
 $placeholder = bd_deploy_render_panel_placeholder(['id' => '17" onclick="bad']);
+$facts = bd_deploy_render_panel_placeholder($agent, $local);
+panel_check(str_contains($facts, 'Sophos Endpoint Agent') && str_contains($facts, 'Dec 12') && str_contains($facts, 'Dec 11')
+    && str_contains($facts, 'Oct 1') && str_contains($facts, e(bd_deploy_state_text('succeeded'))) && $noControls($facts),
+    'the placeholder has local evidence and the receipt before any report arrives');
 $error = bd_deploy_render_panel_error();
 foreach ([$placeholder, $error] as $card) {
     panel_check(str_contains($card, 'id="bitdefender-deploy"') && str_contains($card, '<h3>Bitdefender protection</h3>')
         && $noControls($card), 'status card keeps its heading and anchor without install controls');
 }
 panel_check(str_contains($placeholder, 'data-bd-panel-src="agent_bitdefender.php?id=17"') && !str_contains($placeholder, 'onclick')
-    && str_contains($placeholder, 'aria-live="polite"') && str_contains($placeholder, 'Checking Bitdefender')
+    && str_contains($placeholder, 'aria-live="polite"') && str_contains($placeholder, "Checking this client's Bitdefender report…")
     && preg_match('~<noscript>.*?href="bitdefender\.php".*?</noscript>~s', $placeholder) === 1,
     'placeholder uses an integer id, announces progress and links to Protection without JavaScript');
 panel_check(str_contains($error, 'could not check Bitdefender right now') && str_contains(strtolower($error), 'rest of the page is unaffected')

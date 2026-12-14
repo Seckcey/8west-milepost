@@ -4,7 +4,7 @@
     "Get-Process": {"module":"Microsoft.PowerShell.Management","source":true,"parameters":{"Name":"names","Id":"ids"}},
     "Get-Service": {"module":"Microsoft.PowerShell.Management","source":true,"parameters":{"Name":"names","DisplayName":"names"}},
     "Get-CimInstance": {"module":"CimCmdlets","source":true,"required":["ClassName"],"parameters":{"ClassName":"cim_class","Filter":"literal","Property":"properties"}},
-    "Get-WinEvent": {"module":"Microsoft.PowerShell.Diagnostics","source":true,"required":["LogName","MaxEvents"],"parameters":{"LogName":"event_log","MaxEvents":"count","FilterXPath":"literal"}},
+    "Get-WinEvent": {"module":"Microsoft.PowerShell.Diagnostics","source":true,"required":["LogName","MaxEvents"],"parameters":{"LogName":"event_log","MaxEvents":"count","FilterXPath":"event_xpath"}},
     "Get-HotFix": {"module":"Microsoft.PowerShell.Management","source":true,"parameters":{"Id":"names"}},
     "Get-NetAdapter": {"module":"NetAdapter","source":true,"parameters":{"Name":"names"}},
     "Get-NetIPConfiguration": {"module":"NetTCPIP","source":true,"parameters":{}},

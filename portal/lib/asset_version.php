@@ -6,4 +6,4 @@
  */
 declare(strict_types=1);
 
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261213-westy-refused-claims-3');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261214-westy-refused-claims-4');

@@ -86,7 +86,7 @@ enroll_check(($response['ok'] ?? true) === false && !isset($response['token'])
     'foreign-MSP key cannot rotate an existing credential');
 $response = enroll_request($root, $key, $uid(1));
 $old = $p->query('SELECT * FROM agents WHERE id=1')->fetch();
-enroll_check(($response['ok'] ?? false) && $old['capabilities_json'] === null && $old['rustdesk_status_json'] === null,
+enroll_check(($response['ok'] ?? false) && json_decode($old['capabilities_json'], true) === ['key_changed'] && $old['rustdesk_status_json'] === null,
     'existing customer computer reenrolls while clearing previous installation facts');
 $response = enroll_request($root, $key, $uid(3));
 enroll_check(($response['ok'] ?? false) && (int)$p->query('SELECT client_id FROM agents WHERE id=3')->fetchColumn() === 10,

@@ -7,6 +7,9 @@
  * Body: { "enrollment_key": "...", "agent_uid": "GUID", "hostname": "...",
  *         "os_name": "...", "os_version": "...", "agent_version": "..." }
  * Returns: { ok, token, heartbeat_secs, rustdesk: { relay_host, relay_key } }
+ * Optional Linux field: rotation_token_sha256 (64 lowercase hex), with the current bearer.
+ * Rotation only: { ok, token: "", agent_id, rotation: "applied" | "already", heartbeat_secs: 60 }
+ * A failed rotation after key validation returns 403 with error "not_rotation", subject to throttling.
  */
 declare(strict_types=1);
 require_once __DIR__ . '/../../lib/auth.php';
@@ -27,21 +30,37 @@ const ENROLL_FAIL_MAX = 10;
 
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') json_err('POST required', 405);
 
-// Enrollment rotates or creates an agent credential. Refuse before even the throttle/audit lookup
-// if the configured mode cannot safely represent the live registry, so no token or fleet row can be
-// mutated under an ambiguous tenant model.
+function mp_enroll_preflight(array $in): ?string
+{
+    $proposal = null;
+    if (array_key_exists('rotation_token_sha256', $in)) {
+        $proposal = $in['rotation_token_sha256'];
+        $os = $in['os_name'] ?? null;
+        if (!is_string($proposal) || preg_match('/^[0-9a-f]{64}$/D', $proposal) !== 1
+            || !is_string($os) || mb_strlen($os) > 128 || mp_platform_from_os_name($os) !== 'linux') {
+            json_err('Invalid rotation request', 400);
+        }
+        foreach (['enrollment_key', 'agent_uid', 'agent_version'] as $field) {
+            if (!is_string($in[$field] ?? null)) json_err('Invalid rotation request', 400);
+        }
+        if (mb_strlen($in['agent_version']) > 32) json_err('Invalid rotation request', 400);
+    }
+    return $proposal;
+}
+
+$in = defined('MP_ENROLL_EXCHANGE_INPUT') ? MP_ENROLL_EXCHANGE_INPUT : read_json_body();
+$proposedHash = mp_enroll_preflight($in);
+// Check the registry before any credential, throttle or audit lookup.
 try {
     tenant_mode();
 } catch (TenantModeInvalid $e) {
     json_err('Enrollment unavailable', 503);
 }
-
-$in = defined('MP_ENROLL_EXCHANGE_INPUT') ? MP_ENROLL_EXCHANGE_INPUT : read_json_body();
 $key      = trim((string)($in['enrollment_key'] ?? ''));
 $uid      = trim((string)($in['agent_uid'] ?? ''));
-$hostname = mb_substr(trim((string)($in['hostname'] ?? '')), 0, 128);
+$hostname = $proposedHash === null ? mb_substr(trim((string)($in['hostname'] ?? '')), 0, 128) : '';
 $osName   = mb_substr(trim((string)($in['os_name'] ?? '')), 0, 128);
-$osVer    = mb_substr(trim((string)($in['os_version'] ?? '')), 0, 64);
+$osVer    = $proposedHash === null ? mb_substr(trim((string)($in['os_version'] ?? '')), 0, 64) : '';
 $ver      = mb_substr(trim((string)($in['agent_version'] ?? '')), 0, 32);
 
 if ($key === '' || !preg_match('/^[a-f0-9]{64}$/i', $key)) json_err('Invalid enrollment key');
@@ -53,7 +72,7 @@ if (!preg_match('/^[0-9a-fA-F-]{36}$/', $uid)) json_err('Invalid agent_uid');
 $rotation = null;
 try {
     $rotation = mp_enroll_rotation_agent(db(), $uid, bearer_token());
-} catch (Throwable $e) { $rotation = null; /* cannot tell: treat it as an ordinary enrollment */ }
+} catch (Throwable $e) { $rotation = null; }
 if (defined('MP_ENROLL_EXCHANGE_INPUT')) mp_if_exchange_rotation($rotation !== null);
 
 /**
@@ -63,9 +82,7 @@ if (defined('MP_ENROLL_EXCHANGE_INPUT')) mp_if_exchange_rotation($rotation !== n
  *
  * A computer whose rotation keeps being refused is slowed down here, and only here: past
  * MP_ROTATION_REFUSED_BURST_MAX refusals in the window the answer is 429 and no further row is
- * written. Nothing is ever refused before the enrollment key has been evaluated, and a request whose
- * key is accepted never reaches this function. So someone holding a leaked old token can fill the
- * window with bad-key requests, but cannot stop the real computer's good-key rotation.
+ * written. Only refusals reach this check, so a full window cannot block a valid rotation.
  */
 $refuse = static function (string $reason, string $enrollDetail, string $message) use ($rotation): void {
     if ($rotation !== null) {
@@ -84,11 +101,11 @@ $refuse = static function (string $reason, string $enrollDetail, string $message
 };
 
 if ($rotation === null) {
-    // Install the ordinary handler now. It runs only at one of the refusal sites below.
+    // Check the address limit only on refusal, after evaluating the key.
     $legacyRefuse = $refuse;
-    $refuse = static function (string $reason, string $enrollDetail, string $message) use ($legacyRefuse, $uid, $key, $in): void {
+    $refuse = static function (string $reason, string $enrollDetail, string $message) use ($legacyRefuse, $uid, $key, $in, $proposedHash): void {
         $bearer = bearer_token();
-        $hostname = mp_enroll_refusal_field((string)($in['hostname'] ?? ''), 128, $key, $bearer);
+        $hostname = $proposedHash === null ? mp_enroll_refusal_field((string)($in['hostname'] ?? ''), 128, $key, $bearer) : '';
         $detail = strstr($enrollDetail, ' host=', true) . ' host=' . $hostname;
         $ip = client_ip();
         $now = time();
@@ -101,14 +118,25 @@ if ($rotation === null) {
         };
         try {
             mp_enroll_lock_refusal_address(db(), $ip);
-            $status = mp_enroll_record_refusal(db(), $now, [
-                'agent_uid' => $uid, 'reason' => $reason, 'hostname' => $hostname, 'last_ip' => $ip,
-                'os_name' => mp_enroll_refusal_field((string)($in['os_name'] ?? ''), 128, $key, $bearer),
-                'agent_version' => mp_enroll_refusal_field((string)($in['agent_version'] ?? ''), 32, $key, $bearer),
-                'public_key_refusal' => in_array($message, ['Enrollment key not recognized', 'Enrollment key has expired'], true),
-                'enroll_stop' => $in['enroll_stop'] ?? null,
-            ], $detail, (cfg('enroll_refusals', [])['park_old_agents'] ?? true) === true, ENROLL_FAIL_MAX, $countAudited);
+            if ($proposedHash !== null) {
+                // Share the address window, but never park or save request fields for a bind.
+                $count = $countAudited();
+                try { $count += mp_enroll_address_burst_count(db(), $ip, $now); }
+                catch (PDOException $e) { if ($e->getCode() !== '42S02') throw $e; }
+                $status = $count >= ENROLL_FAIL_MAX ? 429 : 403;
+                $code = $status === 429 ? 'throttled' : mp_rotation_refusal_reason($reason);
+                mp_audit_write(db(), null, null, null, 'enroll', 'rejected ' . $code, $ip);
+            } else {
+                $status = mp_enroll_record_refusal(db(), $now, [
+                    'agent_uid' => $uid, 'reason' => $reason, 'hostname' => $hostname, 'last_ip' => $ip,
+                    'os_name' => mp_enroll_refusal_field((string)($in['os_name'] ?? ''), 128, $key, $bearer),
+                    'agent_version' => mp_enroll_refusal_field((string)($in['agent_version'] ?? ''), 32, $key, $bearer),
+                    'public_key_refusal' => in_array($message, ['Enrollment key not recognized', 'Enrollment key has expired'], true),
+                    'enroll_stop' => $in['enroll_stop'] ?? null,
+                ], $detail, (cfg('enroll_refusals', [])['park_old_agents'] ?? true) === true, ENROLL_FAIL_MAX, $countAudited);
+            }
         } catch (Throwable $e) {
+            if ($proposedHash !== null) json_err('Enrollment unavailable', 503);
             // A missing table, failed write or failed prune leaves the old audit-only limit in force.
             try { $limited = $countAudited() >= ENROLL_FAIL_MAX; } catch (Throwable) { $limited = false; }
             if (!$limited) $legacyRefuse($reason, $detail, $message);
@@ -116,13 +144,32 @@ if ($rotation === null) {
         }
         if ($status === 429) {
             try {
-                audit(null, null, 'enroll', 'rejected throttled host=' . $hostname);
+                if ($proposedHash === null) audit(null, null, 'enroll', 'rejected throttled host=' . $hostname);
                 json_err('Too many attempts', 429);
             } catch (Throwable) { $legacyRefuse($reason, $detail, $message); }
         }
         if ($status === 200) json_out(['ok' => true, 'token' => '', 'heartbeat_secs' => MP_ENROLL_WAIT_SECS]);
         if ($status === 410) header('Retry-After: ' . MP_ENROLL_WAIT_SECS);
         json_err($message, $status);
+    };
+}
+
+if ($proposedHash !== null) {
+    $recordRefusal = $refuse;
+    $refuse = static function (string $reason, string $detail, string $message) use ($rotation, $recordRefusal): void {
+        if ($rotation !== null) {
+            // Serialize the count and audit for concurrent refusals on this computer.
+            try {
+                $lock = db()->prepare("SELECT GET_LOCK(SHA2(CONCAT(DATABASE(), '/rotation-refusals/', ?, '/', ?), 256), 3)");
+                $lock->execute([$rotation['tenant_id'], $rotation['id']]);
+                if ((int)$lock->fetchColumn() !== 1) json_err('Enrollment unavailable', 503);
+            } catch (Throwable) { json_err('Enrollment unavailable', 503); }
+        }
+        // Only the computer's audit trail distinguishes the reasons for a failed bind.
+        if (in_array($reason, ['not_rotation', 'customer_mismatch', 'tenant_mismatch', 'state_changed'], true)) {
+            $message = 'not_rotation';
+        }
+        $recordRefusal($reason, $detail, $message);
     };
 }
 
@@ -147,13 +194,28 @@ if (!$gate['ok']) {
 }
 $tenantId = (int)$gate['tenant_id'];
 
-// Issue a fresh token (returned once, stored only as a hash).
-$token = bin2hex(random_bytes(32));
-$tokenHash = hash('sha256', $token);
+// Only ordinary enrollment issues a bearer.
+if ($proposedHash === null) {
+    $token = bin2hex(random_bytes(32));
+    $tokenHash = hash('sha256', $token);
+}
 $pdo = db();
 $agentId = 0;
 $transactionRefusal = 'state_changed';
 try {
+    if ($proposedHash !== null) {
+        // The refusal handler keeps the original proof, even when the key belongs elsewhere.
+        $proof = $rotation;
+        $bearer = bearer_token();
+        $rotation = mp_enroll_rotation_agent($pdo, $uid, $bearer, $tenantId);
+        if ($rotation !== $proof) $rotation = null;
+        if ($rotation !== null) {
+            // Serialize identical proposals before the transaction snapshot. Disconnect releases the lock.
+            $claim = $pdo->prepare("SELECT GET_LOCK(SHA2(CONCAT(DATABASE(), '/enroll-rotation/', ?), 256), 3)");
+            $claim->execute([hash('sha256', $proposedHash)]);
+            if ((int)$claim->fetchColumn() !== 1) throw new RuntimeException('Rotation lock unavailable');
+        }
+    }
     if ($pdo->inTransaction() || !$pdo->beginTransaction() || !$pdo->inTransaction()) {
         throw new RuntimeException('enrollment transaction unavailable');
     }
@@ -214,10 +276,59 @@ try {
     $kPrefix = (string)($ek['name_prefix'] ?? '');
     $displayName = ($kPrefix !== '' ? $kPrefix : '') . $hostname;
 
-    $existing = mp_agent_uid_lock($pdo, $uid);
-    if ($existing && (int)$existing['tenant_id'] !== $tenantId) {
-        $transactionRefusal = 'tenant_mismatch';
-        throw new TenantLifecycleInvalid('agent belongs to another tenant');
+    if ($proposedHash === null) {
+        $existing = mp_agent_uid_lock($pdo, $uid);
+        if ($existing && (int)$existing['tenant_id'] !== $tenantId) {
+            $transactionRefusal = 'tenant_mismatch';
+            throw new TenantLifecycleInvalid('agent belongs to another tenant');
+        }
+    } else {
+        // A restricted key must get the same refusal with or without proof.
+        if ($proof === null) $transactionRefusal = 'not_rotation';
+        elseif ($proof['tenant_id'] !== $tenantId) $transactionRefusal = 'tenant_mismatch';
+        if ($rotation === null) throw new TenantLifecycleInvalid('Rotation proof required');
+        $agentId = $rotation['id'];
+        $clientId = (int)$ek['client_id'];
+        $locked = $pdo->prepare('SELECT os_name, auth_token_hash FROM agents
+            WHERE agent_uid=? AND id=? AND tenant_id=? AND client_id=? AND is_archived=0 FOR UPDATE');
+        $locked->execute([$uid, $agentId, $tenantId, $clientId]);
+        $row = $locked->fetch(PDO::FETCH_ASSOC);
+        if (!$row) {
+            // Distinguish a client mismatch from a row that disappeared or was archived.
+            $owner = $pdo->prepare('SELECT client_id FROM agents WHERE id=? AND tenant_id=? AND agent_uid=? AND is_archived=0 FOR UPDATE');
+            $owner->execute([$agentId, $tenantId, $uid]);
+            $client = $owner->fetch(PDO::FETCH_ASSOC);
+            if ($client && (int)$client['client_id'] !== $clientId) $transactionRefusal = 'customer_mismatch';
+            throw new TenantLifecycleInvalid('Rotation ownership changed');
+        }
+        $stored = (string)$row['auth_token_hash'];
+        if (mp_agent_platform($row) !== 'linux' || !hash_equals($stored, hash('sha256', $bearer))
+            || mp_agent_token_hash_in_use($pdo, $proposedHash, $agentId)) {
+            if (hash_equals($stored, hash('sha256', $bearer))) $transactionRefusal = 'not_rotation';
+            throw new TenantLifecycleInvalid('Rotation refused');
+        }
+        $result = 'already';
+        if (!hash_equals($stored, $proposedHash)) {
+            $caps = mp_enroll_capabilities_json($ver, 'linux');
+            if ($caps === null) {
+                $transactionRefusal = 'not_rotation';
+                throw new TenantLifecycleInvalid('Unsupported rotation version');
+            }
+            $swap = $pdo->prepare('UPDATE agents SET auth_token_hash=?, agent_version=?, capabilities_json=?
+                WHERE id=? AND tenant_id=? AND is_archived=0 AND auth_token_hash=?');
+            $swap->execute([$proposedHash, $ver, mp_key_changed_add($caps), $agentId, $tenantId, $stored]);
+            if ($swap->rowCount() !== 1) throw new TenantLifecycleInvalid('Rotation lost');
+            $used = tenant_prepare($pdo, 'UPDATE enrollment_keys SET use_count = use_count + 1
+                WHERE id=? AND client_id=? AND is_active=1 AND EXISTS (SELECT 1 FROM clients WHERE id=? AND tenant_id=?)', $tenantId);
+            $used->execute([$ek['id'], $clientId, $clientId, $tenantId]);
+            if ($used->rowCount() !== 1) throw new TenantLifecycleInvalid('Enrollment key changed');
+            mp_audit_write($pdo, $tenantId, null, $agentId, 'enroll_reattach', 'version=' . $ver . ' rotated=yes', null, true);
+            mp_audit_write($pdo, $tenantId, null, $agentId, 'enrollment_receipt',
+                mp_enrollment_receipt_detail((int)$ek['id'], $clientId), null, true);
+            $result = 'applied';
+        }
+        if (!$pdo->commit()) throw new RuntimeException('Rotation commit failed');
+        json_out(['ok' => true, 'token' => '', 'agent_id' => $agentId, 'rotation' => $result, 'heartbeat_secs' => 60]);
     }
     if ($existing) {
         // The shared UID lock returns only identity and tenant, not customer ownership.
@@ -234,7 +345,7 @@ try {
 
     // Every mutation and its audit row commit together under the key-derived tenant scope.
     // A hello-v2 agent's fresh token never reaches the RT backend: record that (server-side only)
-    // so it, and only it, can later be handed the terminal key. Older versions store NULL as before.
+    // so it, and only it, can later be handed the terminal key. Only reattachments add a job hold.
     $enrollCaps = mp_enroll_capabilities_json($ver, mp_platform_from_os_name($osName));
     $agentId = tenant_scope($tenantId, function () use ($pdo, $existing, $tenantId, $tokenHash, $hostname, $osName, $osVer, $ver, $ek, $kSite, $kTags, $displayName, $uid, $enrollCaps) {
         if ($existing) {
@@ -249,7 +360,7 @@ try {
             );
             // Re-attachment can replace the installed binary. Clear the previous build's claimed
             // execution surface and remote generation until this installation sends fresh facts.
-            $stmt->execute([$tokenHash, $hostname, $osName, $osVer, $ver, $enrollCaps, $ek['client_id'],
+            $stmt->execute([$tokenHash, $hostname, $osName, $osVer, $ver, mp_key_changed_add($enrollCaps), $ek['client_id'],
                             $kSite, $kTags, $existing['id'], $tenantId]);
             $agentId = (int)$existing['id'];
         } else {
@@ -308,6 +419,7 @@ $resp = [
         'relay_key'  => $rd['relay_key'] ?? '',
     ],
 ];
+if (mp_platform_from_os_name($osName) === 'linux') $resp['agent_id'] = $agentId;
 // Advertise the real-time WS endpoint so agents learn it without an MSI change, but only to an
 // agent that treats a realtime frame as a wake-up (1.27.0+). An older agent would run whatever
 // a frame carried, so it is not told about the endpoint and stays on polling.

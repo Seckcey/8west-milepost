@@ -156,9 +156,16 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $_SESSION['mp_flash'] = ['err', 'Only admins can run scripts.'];
         } else {
             $sid = (int)($_POST['script_id'] ?? 0);
-            $jid = $sid > 0 ? script_run_on_agent($sid, $id, (int)$user['id']) : 0;
+            try {
+                $jid = $sid > 0 ? script_run_on_agent($sid, $id, (int)$user['id']) : 0;
+            } catch (Throwable $e) {
+                $text = repair_execution_refusal_text($e, 'this script');
+                if ($text === null) throw $e;
+                $_SESSION['mp_flash'] = ['err', $text];
+                $jid = null;
+            }
             if ($jid > 0) { audit((int)$user['id'], $id, 'run_script', "script#$sid job#$jid"); $_SESSION['mp_flash'] = ['ok', 'Script queued — it runs on the next agent check-in.']; }
-            else { $_SESSION['mp_flash'] = ['err', 'Pick a script to run.']; }
+            elseif ($jid === 0) { $_SESSION['mp_flash'] = ['err', 'Pick a script to run.']; }
         }
     } elseif ($action === 'update_agent') {
         $name = mb_substr(trim((string)($_POST['display_name'] ?? '')), 0, 128);
@@ -685,11 +692,13 @@ $render_pagehead = function () use ($online, $agent, $wolMac, $wolSender, $wolVe
         'canTerminal' => $canTerminal]);
 };
 
-$render_flash = function (?array $rotationNotice = null) use ($flash, $id): void {
+$render_flash = function (?array $rotationNotice = null) use ($flash, $id, $isAdmin): void {
+    require_once __DIR__.'/../lib/execution_review.php';
     try { $holdNotice = repair_execution_hold_notice(db(), $id); }
     catch (PDOException|WestyQueueRefused|JsonException $e) { $holdNotice = null; }
 ?>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
+<?php execution_review_bar(db(), $id, $isAdmin); ?>
 <?php if ($holdNotice !== null): ?>
 <?php $pathParts = explode($holdNotice['releases_at'], $holdNotice['path'], 2); ?>
 <div class="alert alert-warning"><strong><?= e($holdNotice['text']) ?></strong>
@@ -1181,10 +1190,12 @@ $render_bitdefender = function () use ($csrf, $agent): void {
     try {
         // The agent already passed the signed-in tenant's lookup. Keep this gate local to that tenant.
         $gateOpen = tenant_scope((int)$agent['tenant_id'], static fn(): bool => bd_deploy_panel_gate_open(db()));
+        $localFacts = $gateOpen ? tenant_scope((int)$agent['tenant_id'],
+            static fn(): array => mp_bd_protection_local(db(), (int)$agent['client_id'], (int)$agent['id'], receiptOnly: true)) : null;
     } catch (Throwable $e) {
         $gateOpen = false;
     }
-    echo $gateOpen ? bd_deploy_render_panel_placeholder($agent) : bd_deploy_render_panel(null, $csrf, $agent);
+    echo $gateOpen ? bd_deploy_render_panel_placeholder($agent, $localFacts) : bd_deploy_render_panel(null, $csrf, $agent);
 };
 
 $render_runcmd = function () use ($isAdmin, $csrf, $agent): void {

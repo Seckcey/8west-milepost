@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/bitdefender_deploy_store.php';
 require_once __DIR__ . '/bitdefender_workspace.php';
 require_once __DIR__ . '/bitdefender_install_reason_view.php';
+require_once __DIR__ . '/bitdefender_protection_store.php';
 
 function bd_deploy_panel_gate_open(PDO $pdo, ?array $rawConfig = null): bool
 {
@@ -18,12 +19,23 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent): st
             . '<a href="bitdefender.php">Protection</a>.</p></section>';
     }
     $deployment = $context['deployment'];
+    $status = $context['protection'] ?? mp_bd_protection_status([]);
+    $unavailable = !empty($status['report_unavailable']);
+    $why = $unavailable ? str_replace('Try again.', 'Reload the page to try again.', $status['why']) : $status['why'];
+    $installStep = mp_bd_protection_install_step($agent, $status);
     $action = 'agent.php?id=' . (int)$agent['id'];
     ob_start();
     try {
 ?>
   <section class="card" id="bitdefender-deploy">
-    <h3>Bitdefender protection</h3>
+    <div data-bd-protection>
+      <h3>Bitdefender protection</h3>
+      <span class="<?= e(trim('tag ' . MP_BD_STATE_TAGS[$status['key']])) ?>"><?= e($status['label']) ?></span>
+      <p data-bd-why><?= e($why) ?></p>
+      <?php if ($status['av_status'] === 'none_seen'): ?><strong class="tag tag-st-open"><?= e(MP_BD_NO_AV) ?></strong><?php endif; ?>
+      <?php foreach ($status['notes'] as $note): ?><p class="muted small"><?= e($note) ?></p><?php endforeach; ?>
+      <?php if ($status['since'] !== null): ?><p class="muted small">Evidence as of <?= e($status['since']) ?></p><?php endif; ?>
+    </div>
     <p class="muted small"><a href="bitdefender.php">Open Protection</a></p>
 
     <?php if (is_array($deployment)): ?>
@@ -83,14 +95,21 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent): st
 
     <?php if (!empty($context['package_preparing'])): ?><p class="muted"><?= e(MP_BD_EDR_PREPARING) ?></p><?php endif; ?>
     <?php if (!$context['eligibility']['ok']): ?>
-      <p class="muted"><?php bd_customer_install_render_reason($context, (int)($agent['client_id'] ?? 0)); ?></p>
+      <?php if (!$unavailable || $context['eligibility']['reason'] !== 'customer_gateway_unavailable'): ?>
+        <p class="muted"><?php bd_customer_install_render_reason($context, (int)($agent['client_id'] ?? 0)); ?></p>
+      <?php endif; ?>
+      <?php if ($installStep === 'update_agent'): $next = mp_bd_protection_next($agent, $status); ?>
+        <p><a href="<?= e($next['href']) ?>"><?= e($next['text']) ?></a></p>
+      <?php endif; ?>
     <?php elseif ($context['catalogue_error'] !== null): ?>
       <p class="muted">Milepost could not read the installation packages right now. Try again shortly.</p>
     <?php elseif (!$context['may_request']): ?>
       <p class="muted">An admin or technician must confirm a Bitdefender installation on this computer.</p>
     <?php elseif (($context['customer'] ?? null) !== null): ?>
+      <?php if ($installStep === 'install'): ?>
       <?php if (($context['current_package_name'] ?? null) !== null): ?><p>Current package for this client: <strong><?= e($context['current_package_name']) ?></strong></p><?php endif; ?>
-      <p><a class="btn" href="<?= e('bitdefender.php?tab=computers&client_id=' . (int)$agent['client_id'] . '&agent_id=' . (int)$agent['id'] . '#client-installation') ?>">Review client installation in Protection</a></p>
+      <p><a class="btn" href="<?= e(bd_customer_install_url((int)$agent['client_id'], (int)$agent['id'])) ?>">Review client installation in Protection</a></p>
+      <?php endif; ?>
     <?php else: ?>
       <form method="post" action="<?= e($action) ?>" data-cp-confirm="Install Bitdefender on this computer?" data-cp-confirm-body="It installs the package chosen on the page on this one computer." data-cp-confirm-ok="Install Bitdefender">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
@@ -154,10 +173,24 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent): st
     }
 }
 
-function bd_deploy_render_panel_placeholder(array $agent): string
+function bd_deploy_render_panel_placeholder(array $agent, ?array $localFacts = null): string
 {
-    return '<section class="card" id="bitdefender-deploy" data-bd-panel-src="agent_bitdefender.php?id=' . (int)$agent['id'] . '">'
-        . '<h3>Bitdefender protection</h3><p class="muted" aria-live="polite">Checking Bitdefender…</p>'
+    $id = (int)$agent['id'];
+    $lines = [];
+    if (isset($localFacts['evidence'][$id])) {
+        $facts = mp_bd_protection_facts(['platform' => mp_agent_platform($agent)] + $localFacts['evidence'][$id], time());
+        if ($facts['managed']) $lines[] = 'Its software list (' . $facts['date'] . ') shows ' . $facts['managed'] . ' installed.';
+        array_push($lines, ...$facts['notes']);
+    }
+    $lines[] = 'Last seen by Milepost: ' . mp_bd_workspace_time($agent['last_seen_at'] ?? null);
+    $receipt = $localFacts['receipt'] ?? null;
+    if ($receipt !== null) {
+        $lines[] = 'Installation receipt: ' . bd_deploy_state_text($receipt['state']) . ' · ' . mp_bd_workspace_time($receipt['created_at']);
+    }
+    return '<section class="card" id="bitdefender-deploy" data-bd-panel-src="agent_bitdefender.php?id=' . $id . '"'
+        . ' data-bd-failure="' . e(mp_bd_protection_unavailable('{time}')) . '">'
+        . '<h3>Bitdefender protection</h3><p class="muted" aria-live="polite">Checking this client\'s Bitdefender report…</p>'
+        . '<div class="muted small cp-gap-8">' . implode('<br>', array_map('e', $lines)) . '</div>'
         . '<noscript><a href="bitdefender.php">Open Protection</a></noscript></section>';
 }
 

@@ -64,8 +64,10 @@ function winget_upsert_status(int $agentId, array $data): void
 function winget_status(int $agentId): ?array
 {
     try {
-        $st = db()->prepare('SELECT agent_id, last_scan_at, update_count, apps_json FROM agent_app_updates WHERE agent_id=?');
-        $st->execute([$agentId]);
+        $st = db()->prepare('SELECT s.agent_id, s.last_scan_at, s.update_count, s.apps_json
+            FROM agent_app_updates s JOIN agents a ON a.id=s.agent_id WHERE a.tenant_id=? AND s.agent_id=?');
+        $st->execute([tenant_require(), $agentId]);
         return $st->fetch() ?: null;
-    } catch (Throwable $e) { return null; }
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
+    catch (Throwable $e) { return null; }
 }

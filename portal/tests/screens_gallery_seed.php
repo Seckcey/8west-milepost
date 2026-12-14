@@ -26,6 +26,8 @@ declare(strict_types=1);
 //   approvals_three  a script, a scheduled task and an alert-triggered fix are waiting; one fix is rejected;
 //   approvals_done   everything is approved, so nothing is waiting.
 $approvalsSet = in_array($dataset, ['approvals_three', 'approvals_done'], true) ? $dataset : '';
+$reviewSet = $dataset === 'review';
+if ($reviewSet) $dataset = 'full';
 if ($approvalsSet !== '') $dataset = 'full';
 if (!$schemaFile || !$outFile || !in_array($dataset, ['full', 'connected', 'empty', 'first_run', 'fresh_install'], true)) {
     fwrite(STDERR, "usage: php screens_gallery_seed.php <schema.sqlite> <out.sqlite> <full|connected|empty|first_run|fresh_install>\n");
@@ -306,6 +308,15 @@ foreach ($fleet as $i => [$cid, $site, $host, $display, $osKey, $state, $user, $
     put($pdo, 'agent_metrics_latest', ['agent_id' => $id, 'cpu' => $cpu, 'mem' => $mem, 'disk_c' => $disk, 'uptime_secs' => $state === 'restart' ? 86400 * 23 + 3600 * 4 : 3600 * (5 + $i * 11 % 140), 'logged_user' => $user, 'sampled_at' => $sampled]);
     $sizeGb = str_contains($osKey, '20') ? 931.0 : ($platform === 'macos' ? 494.4 : 476.3);
     $sw = array_merge($platform === 'windows' ? $software : [['Google Chrome', '142.0.7444.60', 'Google LLC'], ['Zoom Workplace', '6.6.2', 'Zoom Communications, Inc.']], $platform === 'windows' ? ($extraSoftware[$cid] ?? []) : []);
+    if ($dataset === 'connected' && ($cid === 40 || in_array($id, [1002, 1003, 1004, 1005, 1007], true))) {
+        $sw = array_filter($sw, static fn(array $app): bool => $app[0] !== 'Bitdefender Endpoint Security Tools');
+        if ($id === 1002) $sw[] = ['Sophos Endpoint Agent', '1.0', 'Sophos'];
+        if ($id === 1003) $sw[] = ['CrowdStrike Falcon Sensor 7.2', '7.2', 'CrowdStrike'];
+        if ($id === 1005) $sw[] = ['Huntress Agent', '1.0', 'Huntress'];
+        if ($id === 1007) $sw = [];
+        if ($id === 1004) $sw[] = ['Bitdefender Total Security', '1.0', 'Bitdefender'];
+        $sw = array_values($sw);
+    }
     $inventory = [
         'system' => ['manufacturer' => $platform === 'macos' ? 'Apple Inc.' : ['Dell Inc.', 'HP', 'Lenovo'][$i % 3], 'model' => $platform === 'macos' ? 'MacBook Pro (14-inch, M3, 2023)' : ['OptiPlex 7010', 'EliteDesk 800 G9', 'ThinkCentre M90q Gen 4'][$i % 3],
             'serial' => strtoupper(substr(hash('crc32b', $host), 0, 8)) . 'GX', 'os' => $osName, 'os_build' => $osVersion, 'uptime' => $state === 'restart' ? '23d 4h' : (5 + $i * 11 % 140) . 'h',
@@ -331,8 +342,9 @@ foreach ($fleet as $i => [$cid, $site, $host, $display, $osKey, $state, $user, $
         $apps = $i % 3 === 0 ? [['id' => 'Google.Chrome', 'name' => 'Google Chrome', 'current' => '141.0.7390.123', 'available' => '142.0.7444.60'], ['id' => 'Zoom.Zoom', 'name' => 'Zoom Workplace', 'current' => '6.5.9', 'available' => '6.6.2']] : [];
         put($pdo, 'agent_app_updates', ['agent_id' => $id, 'last_scan_at' => at(3600 * 5), 'update_count' => count($apps), 'apps_json' => $apps]);
         // Antivirus posture sensor (Phase 6.1a): real-time protection, tamper protection, signature age.
-        $avOff = $state === 'av_off';
+        $avOff = $state === 'av_off' || ($dataset === 'connected' && $id === 1005);
         foreach (['av_rtp_enabled' => $avOff ? 0 : 1, 'av_tamper_protected' => $avOff ? 0 : 1, 'av_signature_age_days' => $avOff ? 9 : 0] as $metric => $value) {
+            if ($dataset === 'connected' && $id === 1007 && $metric === 'av_rtp_enabled') continue;
             put($pdo, 'agent_metric_samples', ['agent_id' => $id, 'metric_key' => $metric, 'instance' => '', 'value' => $value, 'sampled_at' => $sampled]);
         }
     }
@@ -419,6 +431,41 @@ $job('LRK-RENDER', 'script', ['script_id' => 3, 'name' => 'Disk usage report', '
 $job('BAG-PARTNER-02', 'powershell', ['command' => 'Get-MpComputerStatus | Select RealTimeProtectionEnabled,AntivirusSignatureAge'], 'done', 0, "RealTimeProtectionEnabled AntivirusSignatureAge\n------------------------- ---------------------\n                    False                     0", 3600);
 $job('CRD-OP2', 'script', ['script_id' => 4, 'name' => 'Flush DNS and renew IP', 'language' => 'cmd'], 'expired', null, '', 86400 * 3 + 600);
 $job('LRK-MBP-JUNE', 'script', ['script_id' => 5, 'name' => 'Check FileVault status', 'language' => 'bash'], 'done', 0, 'FileVault is On.', 86400);
+
+// Only the isolated old-command gallery copy has these synthetic histories.
+if ($reviewSet) {
+    $host = 'CRD-FRONT-01';
+    $aid = $agentIds[$host];
+    $job($host,'powershell',[],'expired',null,'',40*86400);
+    for ($n=0;$n<5;$n++) $job($host,'powershell',[],'queued',null,'',(41+$n)*86400);
+    $key = substr(token(),0,32);
+    put($pdo,'endpoint_shell_actions',['action_id'=>$key,'tenant_id'=>1,'client_id'=>10,'agent_id'=>$aid,
+        'session_id'=>$key,'subject'=>'sample','actor_scope_json'=>[],'conversation_id'=>$key,'run_id'=>$key,
+        'origin_channel'=>'companion','request_key'=>$key,'request_hash'=>token(),'script_sha256'=>token(),
+        'mode'=>'script','effect'=>'Synthetic','state'=>'unknown','created_at'=>at(42*86400),
+        'started_at'=>at(42*86400-10),'expires_at'=>at(42*86400-120)]);
+    foreach ([561=>'Check available storage',563=>'Review storage history'] as $runId=>$runName) {
+        put($pdo,'script_runs',['id'=>$runId,'tenant_id'=>1,'request_key'=>uuid($runId),'script_name'=>$runName,'phase'=>'all',
+            'creator_snapshot_json'=>['display_name'=>'Sample operator'],'created_at'=>at(600),'expires_at'=>ahead(86400)]);
+    }
+    put($pdo,'script_run_targets',['run_id'=>561,'tenant_id'=>1,'agent_id'=>$aid,'client_id_snapshot'=>10,
+        'state'=>'pending','reason_code'=>'execution_guard_deny']);
+    foreach (['CRD-OP2','CRD-DR-LAPTOP','BAG-FS01'] as $computer) $job($computer,'powershell',[],'expired',null,'',86400);
+    $job('CRD-DR-LAPTOP','cmd',[],'queued',null,'',14*86400);
+    $server = 'CRD-SERVER';
+    $job($server,'powershell',[],'running',null,'',120);
+    $saved = $job($server,'powershell',[],'queued',null,'',300);
+    $pdo->prepare('UPDATE jobs SET script_run_id=? WHERE id=?')->execute([561,$saved]);
+    $customer = $pdo->query('SELECT suite_customer_id FROM clients WHERE id=10')->fetchColumn();
+    foreach (['automatic'=>null,'case'=>562,'linked'=>null] as $reason=>$sid) {
+        $jid = $job($server,'powershell',[],'expired',null,'',10*86400);
+        if ($reason==='linked') $pdo->prepare('UPDATE jobs SET script_run_id=? WHERE id=?')->execute([563,$jid]);
+        if ($sid) put($pdo,'westy_diag_sessions',['id'=>$sid,'tenant_id'=>1,'agent_id'=>$agentIds[$server],'user_id'=>1,'status'=>'active']);
+        put($pdo,'repair_executions',['tenant_id'=>1,'agent_id'=>$agentIds[$server],'client_id'=>10,'customer_id'=>$customer,
+            'job_id'=>$jid,'session_id'=>$sid,'owner_kind'=>$sid?'westy':'operator','owner_token'=>token(),
+            'script_sha256'=>token(),'expires_at'=>at(9*86400),'delivered_at'=>at(10*86400-5)]);
+    }
+}
 
 // Checks and actions asked of the Mac and the Linux computer from their own page: a job of the platform's type,
 // bound to that computer and its client by a request row, as mp_native_request() records them. The history
@@ -686,6 +733,6 @@ if ($dataset === 'connected') {
 }
 
 echo json_encode(['dataset' => $dataset, 'agents' => count($agentIds), 'alerts' => $alertId - 5000, 'jobs' => $jobId - 9000, 'failed_job' => $failedJob,
-    'agent' => ['remote_ready' => $agentIds['CRD-OFFICE-MGR'],'online_windows' => $agentIds['CRD-FRONT-01'], 'offline_windows' => $agentIds['CRD-OP2'], 'mac' => $agentIds['CRD-DR-LAPTOP'], 'linux' => $agentIds['BAG-BACKUP'], 'never' => $agentIds['CRD-SPARE'], 'server' => $agentIds['CRD-SERVER'], 'fs' => $agentIds['BAG-FS01']],
+    'agent' => ['bd_sophos' => 1002, 'bd_consumer' => 1004, 'bd_no_av' => 1005, 'bd_empty' => 1007, 'remote_ready' => $agentIds['CRD-OFFICE-MGR'],'online_windows' => $agentIds['CRD-FRONT-01'], 'offline_windows' => $agentIds['CRD-OP2'], 'mac' => $agentIds['CRD-DR-LAPTOP'], 'linux' => $agentIds['BAG-BACKUP'], 'never' => $agentIds['CRD-SPARE'], 'server' => $agentIds['CRD-SERVER'], 'fs' => $agentIds['BAG-FS01']],
     'alert' => ['server_open' => $serverOpenAlert, 'server_reviewed' => $serverReviewedAlert, 'mac_open' => $macOpenAlert],
     'job' => ['mac_check' => $macCheck, 'mac_waiting' => $macWaiting]], JSON_UNESCAPED_SLASHES), "\n";

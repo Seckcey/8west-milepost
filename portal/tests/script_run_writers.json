@@ -1,5 +1,14 @@
 [
   {
+    "file": "portal/lib/execution_review.php",
+    "context": "execution_review_apply",
+    "signature": "02e22c8de946677413403ccfa72cd313d4d1292de4af2ef50f52570d584ef616",
+    "sql": "update jobs j join agents a on a.id=j.agent_id set j.status='expired',j.finished_at=utc_timestamp(),j.output='cancelled by an administrator before it was sent.' where a.tenant_id=? and a.id=? and j.id=? and j.status='queued' and j.picked_at is null and j.exit_code is null and j.finished_at is null and j.delivered_via='poll' and j.job_type in ('powershell','cmd')/*script_run_legacy*/",
+    "alias": "j",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
     "file": "portal/lib/customer_device_operations.php",
     "context": "mp_co_cancel",
     "signature": "161b294383d71cba7046a94979c1e8d537ec4b05f1ecfdf3b2f9ee95e412678e",
@@ -101,8 +110,8 @@
   {
     "file": "portal/lib/patch_restart_gate.php",
     "context": "patch_restart_expire",
-    "signature": "c054dc60176d2e840c0718ad654869c30a5425096ff3e3b3cb1b922db40160fe",
-    "sql": "update jobs set status='expired', finished_at=utc_timestamp(), output=? where id=? and agent_id=? and job_type='restart' and status in ('queued','running') and exists (select 1 from agents a where a.id=jobs.agent_id and a.tenant_id=?)/*script_run_legacy*/",
+    "signature": "e1a38f1551bb764a5c7261750c3c5923decd564b1d417771738cb667447b0982",
+    "sql": "update jobs set status='expired', finished_at=utc_timestamp(), output=? where id=? and agent_id=? and job_type=? and status in ('queued','running') and exists (select 1 from agents a where a.id=jobs.agent_id and a.tenant_id=?)/*script_run_legacy*/",
     "alias": "jobs",
     "handling": "exclude",
     "next_slice": "exclude"

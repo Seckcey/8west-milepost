@@ -21,6 +21,32 @@ declare(strict_types=1);
 // Set to the first Windows agent release that ships the inbound session watcher.
 const MP_RUSTDESK_INBOUND_WATCH_MIN_VERSION = '1.31.0';
 
+/** Server-only, independent of hello v2. The replacement key has not checked in yet. */
+const MP_KEY_CHANGED_MARKER = 'key_changed';
+
+/** Add the hold to the fresh enrollment list, never to the previous installation's claims. */
+function mp_key_changed_add(?string $json): string
+{
+    $caps = json_decode($json ?? '[]', false, 512, JSON_THROW_ON_ERROR);
+    if (!in_array(MP_KEY_CHANGED_MARKER, $caps, true)) $caps[] = MP_KEY_CHANGED_MARKER;
+    return json_encode($caps, JSON_THROW_ON_ERROR);
+}
+
+function mp_key_changed_has(?string $json): bool
+{
+    if ($json === null || $json === '') return false;
+    $caps = json_decode($json);
+    return is_array($caps) && in_array(MP_KEY_CHANGED_MARKER, $caps, true);
+}
+
+function mp_key_changed_remove(?string $json): ?string
+{
+    $caps = json_decode((string)$json);
+    if (!is_array($caps) || !in_array(MP_KEY_CHANGED_MARKER, $caps, true)) return $json;
+    $caps = array_filter($caps, static fn($cap) => $cap !== MP_KEY_CHANGED_MARKER);
+    return $caps === [] ? null : json_encode(array_values($caps), JSON_THROW_ON_ERROR);
+}
+
 /**
  * The known-capability universe. Keyed by capability key; each row:
  *   label       human-facing name for the NOC card
@@ -77,7 +103,7 @@ function mp_capabilities_registry(): array
         // handed a lan_deploy job. No minimum is recorded until a release is allocated for it.
         'lan_agent_install'  => ['label' => 'Signed agent install over the network', 'platforms' => ['windows'], 'min_version' => null],
         'lan_agent_install_v2' => ['label' => 'Install over the network (signed core installer)', 'platforms' => ['windows'], 'min_version' => null],
-        'file_transfer' => ['label' => 'Administrator file transfer', 'platforms' => ['windows'], 'min_version' => null],
+        'file_transfer' => ['label' => 'Administrator file transfer', 'platforms' => ['windows'], 'min_version' => '1.32.0'],
         // 1.17.0 = the first build containing the fenced, read-only Phase 7.3 SNMP collector.
         'snmp_collector'     => ['label' => 'SNMP network collector (7.3)', 'platforms' => ['windows'], 'min_version' => '1.17.0'],
         // 1.19.0 = the first build containing the bounded IF-MIB/IF-X-MIB snapshot operation.
@@ -88,6 +114,8 @@ function mp_capabilities_registry(): array
         'linux_realtime_ws' => ['label' => 'Linux real-time channel', 'platforms' => ['linux'], 'min_version' => '0.3.0'],
         'linux_terminal' => ['label' => 'Linux administrator terminal', 'platforms' => ['linux'], 'min_version' => '0.3.0'],
         'linux_terminal_key' => ['label' => 'Linux terminal key handshake', 'platforms' => ['linux'], 'min_version' => '0.3.0'],
+        'linux_terminal_off' => ['label' => 'Linux terminal turned off', 'platforms' => ['linux'], 'min_version' => '0.3.0'],
+        'linux_terminal_blocked' => ['label' => 'Linux terminal cannot start', 'platforms' => ['linux'], 'min_version' => '0.3.0'],
         // 1.10.0 = the first agent build shipping the 6.1a sampler (Worker.AdvertisedCapabilities
         // + AvPosture.cs) — the minimum is recorded where the codebase documents it, per doctrine.
         'sensor_av_posture' => ['label' => 'AV/EDR posture sensor (6.1a)', 'platforms' => ['windows'], 'min_version' => '1.10.0'],
@@ -267,7 +295,7 @@ function mp_agent_supports_capability(array $agentRow, string $capability): bool
     if ($capability === 'macos_host_health' || str_starts_with($capability, 'native_')
         || in_array($capability, ['macos_rustdesk_managed_credential', 'macos_rustdesk_attended',
             'macos_westy_companion', 'rustdesk_inbound_watch_v1',
-            'linux_realtime_ws', 'linux_terminal', 'linux_terminal_key'], true)) {
+            'linux_realtime_ws', 'linux_terminal', 'linux_terminal_key', 'linux_terminal_off', 'linux_terminal_blocked'], true)) {
         $version = trim((string)($agentRow['agent_version'] ?? ''));
         if (preg_match('/^\d+\.\d+\.\d+$/D', $version) !== 1
             || version_compare($version, (string)$meta['min_version'], '<')) return false;
