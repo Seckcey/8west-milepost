@@ -197,17 +197,25 @@ function westy_probe_power_backstop(string $script): array
 {
     try {
         if (strlen($script) > 16000
-            || preg_match('/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x{9f}\x{2018}-\x{201f}\x{2028}\x{2029}]/u', $script) !== 0) {
+            || preg_match('/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x{9f}\x{2018}-\x{201f}\x{2028}\x{2029}]|(?! )\p{Zs}/u', $script) !== 0) {
             return ['unreadable'];
         }
         $text = str_replace(["'", '"', chr(96), '^'], '', $script);
         $text = preg_replace('/[\p{Pd}\x{2212}]/u', '-', $text);
         if ($text === null || trim($text) === '') return ['unreadable'];
 
+        // File readers use the short option for the input text format.
+        $text = preg_replace(
+            '~(?:\A|[;\r\n|&({])\h*+(?:Get-Content|Select-String|Import-Csv|gc|cat|type|sls)\b[^;\r\n|&(){}]*?\h\K'
+            . '-enc(?=\h++(?:UTF8|ASCII|Unicode|Default|OEM|UTF7|UTF32|BigEndianUnicode)(?:\s|[;|)}]|\z))~i',
+            '-Encoding', $text
+        );
+        if ($text === null) return ['unreadable'];
+
         $patterns = [
             'encoded' => westy_probe_mutating_patterns()['encoded-command'],
             'power' => [
-                '~\bshutdown(?:\.exe)?\s++[/-]~i',
+                '~\bshutdown(?:\.exe)?\s++[/-](?:[rslhgpoaftmcdie]|sg|soft|fw|hybrid)(?=\s|:|\z)~i',
                 '~\b(?:restart|stop)-computer\b~i',
                 '~(?:\A|[;\r\n|&({])\h*+(?:logoff|psshutdown|tsdiscon|rwinsta)(?:\.exe)?\b~iu',
                 '~\b(?:SetSuspendState|ExitWindowsEx|InitiateSystemShutdown(?:Ex)?[AW]?|InitiateShutdown[AW]?|NtShutdownSystem|Win32Shutdown|powrprof)\b~i',

@@ -571,7 +571,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
                 return 'The proposed command was refused by the independent review. A technician must review the task.';
             }
         }
-        $gate=westy_autonomy_gate($pdo,$session,(string)$t['probe_script'],$terminalReview,$terminal,$refusal);
+        $gate=westy_autonomy_gate($pdo,$session,(string)$t['probe_script'],$terminalReview,$terminal,$refusal,$effectiveLevel);
         if($gate==='refuse'){
             mp_audit_write($pdo,$tid,$uid,$agentId,'westy_gate_refused','session='.$sid.' class='.$refusal['class']
                 .' level='.$refusal['level'].' reason='.$refusal['reason'],null,true);
@@ -579,7 +579,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             return 'The proposed command was refused. A technician must review the task.';
         }
         if($retry!==null&&($retry['decision']==='approved'||westy_autonomy_identity($retry['script'],$terminalReview['stage']??null)===null))$gate='prompt';
-        $save=static function()use($pdo,$tid,$uid,$agentId,$sid,$retry,$gate,$seq,$t,$class,$level,$terminalReview,$check):?string{
+        $save=static function()use($pdo,$tid,$uid,$agentId,$sid,$retry,$gate,$seq,$t,$class,$level,$effectiveLevel,$terminalReview,$check):?string{
             if ($check!==null) {
                 $current=tenant_query($pdo,'SELECT * FROM westy_diag_sessions WHERE tenant_id=? AND agent_id=? AND id=? FOR UPDATE',[$tid,$agentId,$sid])->fetch(PDO::FETCH_ASSOC);
                 if (!$current || $current['status']!=='active' || (int)$current['user_id']!==$uid || westy_stop_fence($pdo,$current)!==null
@@ -610,7 +610,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
                 if ($queueItem) {
                     $script=(string)$t['probe_script'];
                     $reason=$terminalReview['review']['reason']??(string)$t['explanation'];
-                    if(westy_autonomy_identity($script,$terminalReview['stage']??null)===null)
+                    if($effectiveLevel==='auto'&&westy_autonomy_identity($script,$terminalReview['stage']??null)===null)
                         $reason=westy_autonomy_hold_reason($terminalReview['review']??null,$script)??$reason;
                     westy_queue_propose($pdo,$queueItem,'probe',(int)$p['id'],$script,$reason);
                 }

@@ -311,6 +311,8 @@ foreach(['D2'=>[13,true],'D3'=>[14,false],'D4'=>[15,false],'D5'=>[16,true]] as $
 }
 $d1=static function()use($pdo,$session,$unknown,$autoReview):void{
     $effective=westy_autonomy_effective($pdo,$session,'C4');
+    westy_autonomy_gate($pdo,$session,$unknown,['review'=>$autoReview('hold')],true,$refusal,$cardLevel);
+    s4_check($cardLevel===$effective['level'],'Card uses the effective command level');
     s4_check($effective['limits']['base']==='auto'&&$effective['level']==='auto'
         &&westy_autonomy_gate($pdo,$session,$unknown,['review'=>$autoReview('ordinary')],true)==='run','D1 sponsor in an automatic queue runs the same reviewed C4');
 };
@@ -318,9 +320,12 @@ $ready=endpoint_shell_compile([['command'=>'Get-Service','parameters'=>[['name'=
 $nonPlain=str_replace('Sample','Sample'.mb_chr(0x100),$ready);
 foreach(['ordinary','approval'] as $verdict){
     $saved=['review'=>$autoReview($verdict)];
+    $saved['review']['power']=$clearPower($unknown.chr(9).chr(13).chr(10));
     s4_check(westy_autonomy_gate($pdo,$session,$unknown.chr(9).chr(13).chr(10),$saved,true)==='run','plain C4 script at auto');
-    foreach([$nonPlain,$unknown.' #'.mb_chr(0x100),$unknown.chr(0x7F)] as $body)
+    foreach([$nonPlain,$unknown.' #'.mb_chr(0x100),$unknown.chr(0x7F)] as $body){
+        $saved['review']['power']=$clearPower($body);
         s4_check(westy_autonomy_gate($pdo,$session,$body,$saved,true)==='prompt','C4 values outside plain printable text prompt at auto');
+    }
 }
 s4_check(westy_autonomy_gate($pdo,$session,$nonPlain,['review'=>$autoReview('refuse')],true)==='refuse','C4 refusal is preserved');
 foreach($cases as $label=>[$case,$usesSponsor]){
@@ -329,6 +334,8 @@ foreach($cases as $label=>[$case,$usesSponsor]){
     s4_check(westy_autonomy_level($pdo,$case)==='auto'&&$effective['limits']['base']==='auto_notify'
         &&$effective['level']==='auto_notify'&&westy_autonomy_gate($pdo,$case,$unknown,['review'=>$autoReview('ordinary')],true)==='prompt',
         $label.' same client and ordinary review, personal work asks');
+    westy_autonomy_gate($pdo,$case,$unknown,['review'=>$autoReview('hold')],true,$refusal,$cardLevel);
+    s4_check($cardLevel==='auto_notify','Card reflects the lower effective level');
     $withRow[$label]=$personDecisions($case,$usesSponsor,true,$label);
 }
 $pdo->beginTransaction();
@@ -475,9 +482,9 @@ foreach($scripts as [$script,$st]){
         if($auto){
             $schemaExpected['required']=['what_it_does','can_restart_or_sign_out','power_reason','decision','reason'];
             $schemaExpected['properties']=[
-                'what_it_does'=>['type'=>'string','minLength'=>1,'maxLength'=>600],
+                'what_it_does'=>['type'=>'string'],
                 'can_restart_or_sign_out'=>['type'=>'string','enum'=>['no','yes','unsure']],
-                'power_reason'=>['type'=>'string','minLength'=>1,'maxLength'=>300],
+                'power_reason'=>['type'=>'string'],
             ]+$schemaExpected['properties'];
         }
         s4_check($schemaWire===$schemaExpected,'R4 exact schema '.$class.' '.$level);

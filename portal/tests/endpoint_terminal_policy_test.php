@@ -83,7 +83,8 @@ $runReview=static function(callable $provider,bool $automatic=true,bool $staff=t
 };
 $digest=hash('sha256',$read['command']);
 foreach(['no','yes','unsure'] as $value){
-    $result=$runReview(static function($prompt,$wire,$schema)use(&$sent,$answer,$value){
+    $result=$runReview(static function($prompt,$wire,$schema)use(&$sent,&$sentSchema,$answer,$value){
+        $sentSchema=$schema;
         $sent=json_decode($wire,true,16,JSON_THROW_ON_ERROR);
         return ['ok'=>true,'data'=>['can_restart_or_sign_out'=>$value]+$answer];
     });
@@ -92,6 +93,7 @@ foreach(['no','yes','unsure'] as $value){
     $bad=$result;$bad['power']['other']=true;
     terminal_check(!endpoint_terminal_review_shape($bad,true)&&!endpoint_terminal_review_shape($result,false),'Only exact staff power metadata is accepted');
 }
+terminal_check(!preg_match('/minLength|maxLength/',json_encode($sentSchema,JSON_THROW_ON_ERROR)),'Provider schema leaves byte limits to the parser');
 $fields=$sent['untrusted_data']['fields'];
 terminal_check($sent['proposal']['command']===$read['command']&&$sent['untrusted_data']['truncated']===true
     &&array_keys($fields)===['effect','staff_task','earlier_command_0','earlier_command_1','earlier_command_2','earlier_command_3',
@@ -116,6 +118,26 @@ $oversized=endpoint_terminal_review(ENDPOINT_TERMINAL_AUTO_SCOPE,$large,[],stati
     return ['ok'=>false];
 },true,false,true);
 terminal_check(!$called&&!$oversized['review_available']&&$oversized['power']['answer']==='unavailable','Oversized review input cannot authorize a command');
+$identity=['class'=>'C2-updates','key'=>'adaptive:install_updates'];
+terminal_reject(fn()=>endpoint_terminal_review(ENDPOINT_TERMINAL_AUTO_SCOPE,$large,['server_identity'=>$identity],
+    static fn()=>throw new RuntimeException('Unexpected provider call'),true,false,true),'Oversized identified input stops before a verdict');
+$history=['Get-Service -Name Spooler','Get-Disk','Get-Volume','Get-Process'];
+$history=array_map(static fn($name)=>$name.' # '.str_repeat("\u{00e9}",720),$history);
+$longRead=array_replace($read,['command'=>"Write-Output '".str_repeat("\u{00e9}",6500)."'"]);
+foreach([null,$identity] as $server){
+    $calls=0;
+    $fit=endpoint_terminal_review(ENDPOINT_TERMINAL_AUTO_SCOPE,$longRead,
+        ['server_identity'=>$server,'earlier_commands'=>$history,'observations'=>[['result'=>'retained']]],
+        static function($prompt,$wire)use(&$calls,&$request,$answer){
+            $calls++;$request=json_decode($wire,true,16,JSON_THROW_ON_ERROR);
+            return ['ok'=>true,'data'=>$answer];
+        },true,false,true);
+    $context=$request['untrusted_data'];
+    terminal_check($calls===1&&$fit['review_available']&&$request['proposal']['command']===$longRead['command']
+        &&$request['server_identity']===$server&&$context['truncated']===true
+        &&$context['fields']['earlier_command_0']===$history[0]&&!isset($context['fields']['earlier_command_1'])
+        &&str_contains($context['fields']['observation_0'],'retained'),'Drop oldest history before losing the current command or observations');
+}
 foreach([true,false] as $isStaff){
     $result=$runReview(static function($prompt,$wire,$schema)use(&$original){
         $original=$schema;

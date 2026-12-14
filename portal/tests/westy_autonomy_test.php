@@ -9,6 +9,12 @@ function s0_check(bool $ok,string $label):void{global $checks;if(!$ok)throw new 
 $ordinary=['decision'=>'ordinary','review_available'=>true];
 $policy=['capabilities'=>['automatic_updates'=>false],'dangerous_actions_require_approval'=>true];
 $read='Get-Service -Name Spooler';
+foreach([$read,'Restart-Computer'] as $text){
+    s0_check((westy_autonomy_hold_reason(null,$text)??'Original explanation')==='Original explanation',
+        'Older route keeps the proposed explanation');
+    s0_check((westy_autonomy_hold_reason($ordinary,$text)??'Service status')==='Service status',
+        'Non-automatic rules preserve the existing reason');
+}
 foreach(['ordinary','approval'] as $answer){
     $review=['rules'=>'auto','decision'=>$answer,'review_available'=>true];
     s0_check(westy_autonomy_decision('auto',$read,$policy,true,$review)==='prompt','Missing power answer requires a card');

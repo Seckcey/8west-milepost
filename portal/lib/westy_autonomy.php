@@ -283,6 +283,7 @@ function westy_autonomy_power_clear(?array $review,string $script):bool
 
 function westy_autonomy_hold_reason(?array $review,string $script):?string
 {
+    if(($review['rules']??null)!=='auto')return null;
     $backstop=westy_probe_power_backstop($script);
     if($backstop===['power'])return 'This command names a restart, shutdown, sleep or sign-out command. A person must decide.';
     if($backstop!==[])return 'This command contains text that cannot be checked safely. A person must read it.';
@@ -332,11 +333,13 @@ function westy_autonomy_decision(string $level,string $script,?array $policy,
 }
 
 /** Fresh policy and level at every decision, reservation, claim and start. */
-function westy_autonomy_gate(PDO $pdo,array $session,string $script,?array $saved,bool $terminal,?array &$refusal=null):string
+function westy_autonomy_gate(PDO $pdo,array $session,string $script,?array $saved,bool $terminal,?array &$refusal=null,?string &$effectiveLevel=null):string
 {
     try{
+        $effectiveLevel=null;
         $refusal=null;$class=westy_autonomy_class($script,$saved['stage']??null);
         $effective=westy_autonomy_effective($pdo,$session,$class);
+        $effectiveLevel=$effective['level'];
         if($effective['level']==='off'){
             $refusal=['class'=>$class,'level'=>'off','reason'=>($effective['limits']['stop']??null)==='off'?'stopped':'autonomy_off'];
             return 'refuse';

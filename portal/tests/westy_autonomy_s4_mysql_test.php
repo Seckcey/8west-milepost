@@ -316,6 +316,18 @@ foreach([
         &&$card['reason']===$message&&$card['job_id']===null,'Exact card reason '.$value);
 }
 
+$resetS4();$q=$startS1();$item=queue_item($q);
+$s=westy_diag_session_get($p,1,(int)$item['session_id']);
+$p->exec("UPDATE agents SET agent_version='1.26.5' WHERE tenant_id=1 AND id=3");
+$propose($power);
+check(diag_advance($p,1,(int)$s['user_id'],$s,diag_load_agent($p,1,3),null)===null,'Older route completes the proposal');
+$pending=westy_diag_probe_pending($p,(int)$s['id']);
+check($pending!==null&&$pending['script']===$power&&$pending['job_id']===null,'Older route waits for the exact read');
+$card=tenant_query($p,"SELECT * FROM westy_queue_approvals WHERE tenant_id=? AND session_id=? AND item_id=? AND kind='probe' AND subject_id=?",
+    [1,$s['id'],$item['id'],$pending['id']])->fetch(PDO::FETCH_ASSOC);
+check($card&&$card['status']==='pending'&&$card['reason']==='Inspect or repair the synthetic task target',
+    'Older route keeps the proposed explanation');
+
 // The same native terminal and freely proposed command exercise both foreground start paths.
 // Intake requires 1.26.9. At proposal time all cases use 1.26.6, which supports this terminal
 // and goes straight to the fixture planner on a fresh session, before update-first planning.
@@ -365,6 +377,7 @@ foreach(['D2','D3'] as $case){
         $card=tenant_query($p,"SELECT * FROM westy_queue_approvals WHERE tenant_id=? AND item_id=? AND session_id=? AND kind='probe' AND subject_id=?",
             [1,$item['id'],$sid,$pending['id']])->fetch(PDO::FETCH_ASSOC);
         check($card&&$card['status']==='pending'&&$card['script_sha256']===hash('sha256',$script)&&$card['job_id']===null,'D3 exact pending queue approval');
+        check($card['reason']===$saved['review']['reason'],'Lower level preserves the original reason');
     }
     check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0
         &&(int)$p->query("SELECT COUNT(*) FROM ai_actions WHERE phase='reserved'")->fetchColumn()===0,$case.' no job or reservation');

@@ -15,6 +15,7 @@ test('only refusal can return before the final free-form power check', () => {
 test('automatic review requests a description and power answer before the verdict', () => {
   const policy = source('endpoint_terminal_policy');
   const review = policy.slice(policy.indexOf('function endpoint_terminal_review('));
+  assert.doesNotMatch(review, /'(?:minLength|maxLength)'/);
   assert.match(review, /'what_it_does'[\s\S]*?'can_restart_or_sign_out'[\s\S]*?'power_reason'/);
   assert.match(review, /'script_sha256'=>hash\('sha256',\$proposal\['command'\]\)/);
   assert.doesNotMatch(source('westy_probe_policy'), /westy_probe_power_risk/);

@@ -75,8 +75,8 @@ if(defined('WESTY_S0_TEST_BOOTSTRAP'))return;
 $resetV2();$powerQueue=queue_start_one();$propose('Restart-Computer');westy_queue_tick($p);
 $powerCard=$p->query("SELECT * FROM westy_queue_approvals WHERE status='pending'")->fetch();
 check($powerCard && $powerCard['script']==='Restart-Computer' && $powerCard['job_id']===null
-    && $powerCard['reason']==='This command names a restart, shutdown, sleep or sign-out command. A person must decide.',
-    'native restart proposal shows the exact bytes and the power warning');
+    && $powerCard['reason']==='Ordinary action within the assigned synthetic task.',
+    'Non-automatic proposal keeps the exact bytes and original reason');
 check(denied(fn()=>westy_queue_decide($p,$powerQueue['id'],1,'admin',(int)$powerCard['id'],hash('sha256','Restart-Computer '),true)),
     'changed restart text has no approval');
 check((int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0,'no restart job before exact approval');
