@@ -55,8 +55,8 @@ class El {
 const EVERYONE = ['upd-load-error', 'upd-load-error-title', 'upd-load-error-text', 'upd-retry', 'ro-list', 'ro-schedule-list', 'pr-list', 'deploy-plans'];
 const ADMIN_ONLY = ['ro-add', 'ro-editor', 'ro-msg', 'ro-name', 'ro-scope-type', 'ro-target-wrap', 'ro-scope-id', 'ro-window', 'ro-window-warn', 'ro-recurrence',
   'ro-at', 'ro-at-wrap', 'ro-at-local', 'ro-dow', 'ro-dow-wrap', 'ro-dom', 'ro-dom-wrap', 'ro-server', 'ro-server-wrap', 'ro-advance', 'ro-maxfail', 'ro-cancel',
-  'pr-add', 'pr-editor', 'pr-msg', 'pr-policy-id', 'pr-name', 'pr-scope-type', 'pr-target-wrap', 'pr-scope-id', 'pr-ring', 'pr-enabled', 'pr-reboot',
-  'pr-grace', 'pr-prompt', 'pr-winget', 'pr-cancel'];
+  'pr-add', 'pr-editor', 'pr-msg', 'pr-policy-id', 'pr-name', 'pr-scope-type', 'pr-target-wrap', 'pr-scope-id', 'pr-ring', 'pr-enabled',
+  'pr-winget', 'pr-cancel'];
 
 const GOOD = () => ({
   ok: true, enabled: true,
@@ -119,6 +119,33 @@ function open({ admin = true, replies = [GOOD()] } = {}) {
     gets: () => calls.filter((c) => c.method === 'GET'), posts: () => calls.filter((c) => c.method === 'POST') };
 }
 
+test('legacy forced rules have no restart controls or promises on any platform', async () => {
+  const data = GOOD();
+  data.scopes.agents = [
+    { id: 31, name: 'Server', windows: true, server_ring: true },
+    { id: 32, name: 'Workstation', windows: true },
+    { id: 33, name: 'Mac', windows: false },
+    { id: 34, name: 'Linux', windows: false },
+    { id: 35, name: 'Windows', windows: true, server_ring: true },
+    { id: 36, name: 'New edition', windows: true, server_ring: false },
+  ];
+  data.rules = data.scopes.agents.map(a => ({ id: a.id, name: 'Synthetic rule', scope_type: 'device',
+    scope_id: a.id, scope_label: a.name, is_enabled: true, patch_settings: { ring: 'broad', reboot: { policy: 'force' } } }));
+  const p = open({ replies: [data] });
+  await p.settle();
+  const [server, workstation, mac, linux, fallback, unlisted] = p.$('pr-list').children[0].children[1].children;
+  assert.match(unlisted.textContent, /Everyone/);
+  assert.doesNotMatch(unlisted.textContent, /Server|Restart in a maintenance window/);
+  assert.match(server.textContent, /Servers/);
+  for (const row of [mac, linux]) {
+    assert.doesNotMatch(row.textContent, /Milepost installs|a person restarts|Restart in a maintenance window/);
+    assert.match(row.textContent, /Windows only/);
+  }
+  for (const row of [fallback, server, workstation, unlisted]) assert.doesNotMatch(row.textContent, /restart/i);
+  await p.$('pr-add').fire('click');
+  for (const field of ['pr-reboot','pr-grace','pr-prompt']) assert.strictEqual(p.$(field), undefined);
+});
+
 test('opening an editor shows its own part of the page and marks its tab, with no request and no reload', async () => {
   const p = open();
   await p.settle();
@@ -179,7 +206,7 @@ test('planner attribution, stage order and policy warnings explain a draft witho
   assert.equal(p.posts().length, 0);
 });
 
-test('running plans show the restart window wait and clear it on refresh', async () => {
+test('running plans show the personal restart wait and clear it on refresh', async () => {
   const data = GOOD();
   Object.assign(data.rollouts[0], { status: 'running', total: 1, progress: { installed: 1 },
     window_resolvable: false, window_active: false, restart_waiting: 1 });
@@ -187,13 +214,17 @@ test('running plans show the restart window wait and clear it on refresh', async
   Object.assign(next.rollouts[0], data.rollouts[0], { restart_waiting: 0 });
   const outside = GOOD();
   Object.assign(outside.rollouts[0], next.rollouts[0], { window_resolvable: true, progress: { pending: 1 } });
-  const p = open({ replies: [data, next, outside] });
+  const old = GOOD();
+  Object.assign(old.rollouts[0], data.rollouts[0], { status: 'completed' });
+  const p = open({ replies: [data, next, outside, old] });
   await p.settle();
-  assert.match(p.$('ro-list').textContent, /1 computer is waiting for a maintenance window to restart\./);
+  assert.match(p.$('ro-list').textContent, /1 computer is waiting for a restart\./);
   await p.tick();
-  assert.doesNotMatch(p.$('ro-list').textContent, /waiting for a maintenance window|allowed install time/i);
+  assert.doesNotMatch(p.$('ro-list').textContent, /waiting for a restart|waiting for a maintenance window|allowed install time/i);
   await p.tick();
   assert.doesNotMatch(p.$('ro-list').textContent, /maintenance window|allowed install time|app upgrades/i);
+  await p.tick();
+  assert.match(p.$('ro-list').textContent, /1 not finished when the next run started/);
 });
 
 const ROW = { 'data-upd-plan': '12', 'data-upd-plan-name': 'Harbor Dental' };

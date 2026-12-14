@@ -40,7 +40,6 @@ function ai_staff_installed(PDO $pdo):bool { return $GLOBALS['inputs']['staff'];
 function ai_staff_autonomy_columns(PDO $pdo):bool { return $GLOBALS['inputs']['columns']; }
 function westy_policy_read(PDO $pdo):?array { return ($GLOBALS['inputs']['stored']??true) ? ['version'=>1] : null; }
 function westy_policy_allows(PDO $pdo,string $key):bool { return $key===($GLOBALS['capability']??'computer_restart') && $GLOBALS['inputs']['cap']; }
-function patch_allows_overdue_restart(PDO $pdo,int $agent):bool { return $agent===1 && $GLOBALS['inputs']['patch']; }
 function maintenance_active_for_agent(int $agent,int $now,int $through,string $for='quiet'):bool {
     if ($for !== 'restart') throw new RuntimeException('The overdue restart must request restart permission');
     return $agent===1 && $through===$now+300 && $GLOBALS['inputs']['window'];
@@ -58,19 +57,21 @@ $script=$entry+['id'=>2,'tenant_id'=>1,'catalog_key'=>$entry['key'],'catalog_rev
     'catalog_imported_at'=>'2026-11-19 01:00:00','platform'=>'powershell','generated_by_ai'=>0,'ai_review_status'=>'none','review_required'=>1];
 $automation=['id'=>3,'tenant_id'=>1,'match_rule'=>$rule,'cooldown_min'=>1440,'max_per_day'=>1,
     'v2_policy'=>self_healing_v2_profile_bind(3,$entry,$rule)['policy']];
-$good=['level'=>'auto','stopped'=>false,'cap'=>true,'staff'=>true,'columns'=>true,'patch'=>true,'window'=>true];
+$good=['level'=>'auto','stopped'=>false,'cap'=>true,'staff'=>true,'columns'=>true,'window'=>true];
 $inputs=$good;
+rr_assert(!westy_repair_recipe_config_allows(westy_repair_recipe($rule),$p)
+    && !westy_repair_recipe_config_allows(westy_repair_recipe($rule),null),'no policy can enable the overdue restart');
 $authorize=static fn(bool $preview=false):bool=>westy_repair_authority($p,1,$automation,$script,$preview);
 foreach (['off','propose','auto_notify','auto'] as $level) {
     foreach ([false,true] as $window) {
         $inputs=array_replace($good,['level'=>$level,'window'=>$window]);
-        rr_assert($authorize()===($level==='auto' && $window),"unattended $level window=$window");
-        rr_assert($authorize(true)===($level!=='off' && ($level!=='auto' || $window)),"preview $level window=$window");
+        rr_assert(!$authorize(),"unattended restart denied $level window=$window");
+        rr_assert(!$authorize(true),"restart preview denied $level window=$window");
     }
 }
-foreach (['cap'=>false,'staff'=>false,'columns'=>false,'patch'=>false,'stopped'=>true] as $gate=>$bad) {
+foreach (['cap'=>false,'staff'=>false,'columns'=>false,'stopped'=>true] as $gate=>$bad) {
     $inputs=array_replace($good,[$gate=>$bad]); rr_assert(!$authorize(),'in-window refusal for '.$gate);
-    $inputs=$good; rr_assert($authorize(),'same automatic decision after restoring '.$gate);
+    $inputs=$good; rr_assert(!$authorize(),'restart remains disabled after restoring '.$gate);
 }
 $inputs=array_replace($good,['level'=>'propose','window'=>false]);
 rr_assert(preg_match('/^[0-9a-f]{64}$/D',mp_locked_fingerprint('automation',$automation,$script))===1,
@@ -78,14 +79,12 @@ rr_assert(preg_match('/^[0-9a-f]{64}$/D',mp_locked_fingerprint('automation',$aut
 $p->prepare("INSERT INTO westy_queue_approvals VALUES(1,1,1,'recipe',3,7,'approved',?,?,?,?,?,NULL)")
     ->execute([$script['body'],hash('sha256',$script['body']),mp_locked_fingerprint('automation',$automation,$script),
         westy_queue_policy_hash($p,[],'fixture'),gmdate('Y-m-d H:i:s',time()+600)]);
-rr_assert($authorize(),'exact current human approval outside maintenance');
+rr_assert(!$authorize(),'even exact current human approval cannot revive the overdue repair');
 foreach (["status='pending'","decided_by=NULL","policy_sha256='stale'","script_sha256='stale'","expires_at='2000-01-01 00:00:00'"] as $change) {
     $p->beginTransaction();
     try { $p->exec('UPDATE westy_queue_approvals SET '.$change); rr_assert(!$authorize(),'card refusal for '.$change); }
     finally { $p->rollBack(); }
 }
-$inputs['patch']=false; rr_assert(!$authorize(),'never overrides an otherwise exact human approval');
-$inputs['patch']=true; rr_assert($authorize(),'human approval with readable permitted patch policy');
 rr_assert(!westy_repair_authority($p,1,$automation,array_replace($script,['body'=>$script['body'].' '])), 'one changed script byte');
 rr_assert(!westy_repair_authority($p,1,array_replace($automation,['v2_policy'=>null]),$script), 'legacy automation');
 // Reuse the same authority harness with a different exact case and policy capability.
@@ -102,8 +101,8 @@ $p->exec("DELETE FROM westy_queue_approvals;
     INSERT INTO agents VALUES(1,1,1,'cleanup-fixture',0); INSERT INTO clients VALUES(1,1,'fixture')");
 $p->prepare("INSERT INTO westy_device_cleanup_stops VALUES(1,1,1,'fixture',0,?)")->execute([hash('sha256','cleanup-fixture')]);
 $allowed=static fn(bool $preview=false):bool=>westy_repair_authority($p,1,$automation,$script,$preview);
-// Restart's patch policy and mandatory window are both unavailable in the positive cleanup control.
-$good=array_replace($good,['stored'=>true,'patch'=>false,'window'=>false]);
+// The restart window is unavailable in the positive cleanup control.
+$good=array_replace($good,['stored'=>true,'window'=>false]);
 foreach (['off','propose','auto_notify','auto'] as $level) {
     $inputs=array_replace($good,['level'=>$level]);
     rr_assert($allowed()===($level==='auto') && $allowed(true)===($level!=='off'),'component cleanup C2 authority and card preview at '.$level);

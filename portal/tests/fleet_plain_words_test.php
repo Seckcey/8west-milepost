@@ -508,6 +508,10 @@ foreach ([
     words_check(pv_setting_group($key) === $group, "Rules for this computer: $key is shown under $group");
 }
 $pv = $src('public/policy_preview.php');
+words_check(str_contains($pv, "str_starts_with(\$path, 'patch_settings.reboot.')")
+    && str_contains($pv, 'unset($leaves[$path], $sources[$path])')
+    && !str_contains($pv, 'Wait before a restart') && !str_contains($pv, 'Only if needed'),
+    'Rules for this computer hides the stored restart settings and their sources');
 words_check(preg_match("/const PV_GROUPS = \[\n    'updates'    => \['Updates', 'patches\.php', 'Change update rules'\],\n    'alerts'     => \['Alert levels', 'alerts\.php', 'Change alert rules'\],\n    'monitoring' => \['Monitoring', 'policies\.php\?tab=assignments', 'Change rule sets'\],\n    'remote'     => \['Remote control and tools', 'policies\.php\?tab=assignments', 'Change rule sets'\],\n    'other'      => \['Other settings', '', ''\],\n\];/", $pv) === 1,
     'Rules for this computer: a group is what one page writes, and Other settings has no link');
 // The link to Policies is only on settings a rule set may hold: the page's two lists are the library's list.
@@ -605,7 +609,7 @@ $list = static fn (array $items): string => MP_POLICY_LIST_TAG . json_encode($it
 foreach ([
     'metrics_interval_s' => 'How often the computer sends its readings', 'allow_remote' => 'Remote control allowed', 'deny' => 'Blocked tools',
     'thresholds.cpu.warn' => 'Processor alert: warning at', 'thresholds.disk.crit' => 'Disk alert: critical at',
-    'patch_settings.reboot.grace_min' => 'Wait before a restart', 'offline_after_min' => 'Offline alert after',
+    'patch_settings.auto_approve' => 'Updates installed automatically', 'offline_after_min' => 'Offline alert after',
     'something_new.sub_key' => 'Something new, sub key',
 ] as $path => $label) {
     words_check(pv_setting_label($path) === $label, "Setting name for $path: " . pv_setting_label($path));
@@ -614,7 +618,7 @@ foreach ([
     ['allow_remote', true, 'Yes'], ['allow_remote', false, 'No'], ['deny', $list([]), 'None'], ['allowed_tools', $list(['cmd', 'powershell']), 'cmd, powershell'],
     ['auto_approve_tiers', $list(['read']), 'Checks that change nothing'], ['auto_approve_tiers', $list(['read', 'mutate']), 'Checks that change nothing, Actions that change the computer'],
     ['metrics_interval_s', 60, 'Every 60 seconds'], ['thresholds.cpu.warn', 90, '90%'], ['offline_after_min', 30, '30 minutes'],
-    ['max_blast_radius', 1, '1 at a time'], ['patch_settings.ring', 'canary', 'Test computers'], ['patch_settings.reboot.policy', 'if_required', 'Only if needed'],
+    ['max_blast_radius', 1, '1 at a time'], ['patch_settings.ring', 'canary', 'Test computers'], ['patch_settings.ring', 'server', 'Servers'],
     ['patch_settings.auto_approve', $list(['SecurityUpdates', 'CriticalUpdates']), 'Security, Critical'], ['services', $list(['Spooler']), 'Spooler'],
     ['anything', null, 'Cleared'], ['anything', 'as stored', 'as stored'],
 ] as [$path, $value, $plain]) {

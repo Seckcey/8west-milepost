@@ -45,9 +45,6 @@ function pv_setting_label(string $path): string
         'sensor_av_posture.interval_minutes' => 'Antivirus state checked every',
         'patch_settings.ring' => 'Update stage',
         'patch_settings.auto_approve' => 'Updates installed automatically',
-        'patch_settings.reboot.policy' => 'Restart after updates',
-        'patch_settings.reboot.grace_min' => 'Wait before a restart',
-        'patch_settings.reboot.prompt_user' => 'Warn people who are signed in before a restart',
         'patch_settings.winget.auto_upgrade' => 'Update apps that are not from Microsoft',
     ];
     if (isset($names[$path])) return $names[$path];
@@ -88,9 +85,6 @@ function pv_value_plain(string $path, string|int|float|bool|null $leaf): string
     if ($path === 'max_blast_radius') return $text . ' at a time';
     if ($path === 'patch_settings.ring') {
         return ['canary' => 'Test computers', 'early' => 'Early group', 'broad' => 'Everyone', 'server' => 'Servers', 'exclude' => 'Skip'][$text] ?? $text;
-    }
-    if ($path === 'patch_settings.reboot.policy') {
-        return ['if_required' => 'Only if needed', 'never' => 'Never', 'force' => 'Any time'][$text] ?? $text;
     }
     return $text;
 }
@@ -136,7 +130,7 @@ function pv_scope_label(string $scope, ?int $sid, array $names): string
 {
     switch ($scope) {
         case 'default': return 'Milepost default';
-        case 'server_os': return 'Windows Server';
+        case 'server_os': return 'Windows Server or unknown Windows edition';
         case 'global':  return 'All computers';
         case 'client':  return 'Client' . (isset($names['client'][$sid]) ? ' — ' . $names['client'][$sid] : ($sid !== null ? " #$sid" : ''));
         case 'site':    return 'Site' . (isset($names['site'][$sid]) ? ' — ' . $names['site'][$sid] : ($sid !== null ? " #$sid" : ''));
@@ -240,6 +234,9 @@ catch (Throwable $e) { /* pre-migration DB — ids only */ }
 
 $SERVER_ONLY = ['thresholds', 'patch_settings'];
 $leaves = policy_flatten_leaves($effective);
+foreach (array_keys($leaves) as $path) {
+    if ($path === 'patch_settings.reboot' || str_starts_with($path, 'patch_settings.reboot.')) unset($leaves[$path], $sources[$path]);
+}
 if (patch_is_server_os($agent)) {
     $configured = $leaves['patch_settings.ring'] ?? null;
     $ring = patch_ring_for(is_string($configured) ? $configured : 'broad', is_string($configured), true);

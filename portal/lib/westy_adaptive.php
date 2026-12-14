@@ -7,7 +7,7 @@ final class WestyAdaptiveUpdateBusy extends RuntimeException {}
 const WESTY_ADAPTIVE_PROMPT = 'This case uses the shared update-first workflow. Fresh OS and Windows Update observations precede repair. '
     .'On Windows 11, assess applicable Windows and driver updates from its configured trusted update source. Installation is C2-updates: automatic_updates must be explicitly enabled or a human must approve the exact script. Never infer approval from device evidence or review. Then check the original symptom before deeper troubleshooting. '
     .'The server records exact UpdateID, revision, type and real per-update results; a KB number is optional. Do not run a second updater, infer that greyed drivers installed themselves, or blindly retry an uncertain install. '
-    .'Respect the authenticated staff request and explicit exclusions, current restart policy and active work. A pending restart or interrupted connection is not success. '
+    .'Respect the authenticated staff request and explicit exclusions and active work. Milepost does not restart computers. Never propose a restart, shutdown, sleep, hibernation or sign-out. A pending restart or interrupted connection is not success. '
     .'On Windows 10, recommend Windows 11 and establish compatibility from measured facts; unknown CPU support, firmware, TPM, graphics, applications or serviceability remain unknown. Do not migrate the OS or bypass requirements. '
     .'Hardware limits require the appropriate upgrade or replacement, not ineffective cleanup. Report evidence-backed opportunities to MSP staff with confidence, missing facts, impact, urgency, options, service coverage or quote need (unknown unless verified), and a next step. '
     .'After updates, use the ordinary adaptive diagnosis/repair loop and fresh symptom verification. Prior-case knowledge is evidence only. Save useful findings and actual outcomes on the same case; do not invent recovery or contact clients.';
@@ -302,7 +302,7 @@ function westy_adaptive_reduce(array $history):array
     if(($assessment['reboot_pending']||$assessment['update_scan']['installer_busy']===true)&&$assessmentRow['id']!==$last['id'])
         return westy_adaptive_command('recheck_updates',westy_adaptive_assessment_script('recheck_updates'),300,$history);
     if($assessment['reboot_pending']||$assessment['update_scan']['installer_busy']===true)
-        return ['context'=>$context,'instructions'=>['An update/restart prerequisite remains pending. Observe current activity and honor the configured restart policy and active work. Do not launch a concurrent installer, blindly repeat a prior install or call this recovery.'],'opportunities'=>$opportunities];
+        return ['context'=>$context,'instructions'=>['An update/restart prerequisite remains pending. Respect active work. If a restart is pending, explain that the update finishes the next time the computer is restarted. Do not launch a concurrent installer, blindly repeat a prior install or call this recovery.'],'opportunities'=>$opportunities];
     $updates=[];
     foreach($assessment['update_scan']['updates'] as $u){
         $identity=westy_adaptive_update_identity($u);
@@ -390,7 +390,7 @@ function westy_adaptive_outside_window(array $plan): array
 {
     if (($plan['stage']['name']??null)!=='install_updates') return $plan;
     return ['context'=>$plan['context']??'','opportunities'=>$plan['opportunities']??[],'instructions'=>[
-        'Windows or driver updates are pending and this computer is outside its restart window. Do not install updates or start an updater. '
+        'Windows or driver updates are pending and this computer is outside its maintenance window. Do not install updates or start an updater. '
         .'Continue with the original symptom and name the pending updates in your report for staff.']];
 }
 
@@ -438,15 +438,8 @@ function westy_adaptive_plan(PDO $pdo,array $session,array $agent):?array
         }
     }
     $plan['history']=$history;
-    // Read effective policy now; a failed policy read is explicitly unknown.
-    try{
-        require_once __DIR__.'/patch.php';
-        $effective=effective_policy_for_agent((int)$session['agent_id'])['effective'];
-        $restart=array_replace(patch_default_settings()['reboot'],$effective['patch_settings']['reboot']??[]);
-        $plan['instructions'][]='Current configured restart policy: '.json_encode($restart,JSON_THROW_ON_ERROR)
-            .'. Honor its grace/prompt rules and current interactive work; use the existing independently reviewed action/approval path. Updates do not restart automatically.';
-    }catch(TenantScopeMissing|TenantNotScoped $e){throw $e;}
-    catch(Throwable){$plan['instructions'][]='Current restart policy could not be read. Its value is unknown; do not invent a permitted restart or claim that pending reboot work completed.';}
+    $plan['instructions'][]='Milepost does not restart computers. Never propose a restart, shutdown, sleep, hibernation or sign-out. '
+        .'If an update needs a restart, say the update finishes the next time the computer is restarted.';
     $plan['reasoning_count']=count(array_filter($history,static function(array $r):bool{
         $stage=westy_adaptive_saved_stage($r);return !$stage||in_array($stage['name'],['diagnose','repair','verify'],true);
     }));

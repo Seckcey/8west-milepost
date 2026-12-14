@@ -33,7 +33,7 @@ $ddl=[
 "CREATE TABLE agents(id INT UNSIGNED PRIMARY KEY AUTO_INCREMENT,tenant_id INT UNSIGNED NOT NULL,client_id INT UNSIGNED,agent_uid CHAR(36) UNIQUE,auth_token_hash CHAR(64),hostname VARCHAR(128),display_name VARCHAR(128) DEFAULT '',site VARCHAR(128) DEFAULT '',tags VARCHAR(255) DEFAULT '',os_name VARCHAR(128),os_version VARCHAR(64) DEFAULT '',agent_version VARCHAR(32),target_version VARCHAR(32) NULL,capabilities_json JSON NULL,rustdesk_status_json JSON NULL,is_archived TINYINT DEFAULT 0,last_seen_at DATETIME,heartbeat_secs INT DEFAULT 60,last_user VARCHAR(128) DEFAULT '',public_ip VARCHAR(45) DEFAULT '',local_ip VARCHAR(45) DEFAULT '',rustdesk_id VARCHAR(32) DEFAULT '',rustdesk_pass VARCHAR(128) DEFAULT '',rustdesk_version VARCHAR(32) DEFAULT '',isolated TINYINT DEFAULT 0)",
 "CREATE TABLE jobs(id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,agent_id INT UNSIGNED NOT NULL,created_by INT UNSIGNED NULL,job_type VARCHAR(32) NOT NULL DEFAULT 'powershell',payload MEDIUMTEXT NOT NULL,status VARCHAR(20) NOT NULL DEFAULT 'queued',exit_code INT NULL,created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,queued_at DATETIME NULL,picked_at DATETIME NULL,finished_at DATETIME NULL,output MEDIUMTEXT NULL,delivered_via VARCHAR(20) NOT NULL DEFAULT 'poll',tool_action_id VARCHAR(100) NULL)",
 "CREATE TABLE audit_log(id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,tenant_id INT UNSIGNED NULL,user_id INT UNSIGNED NULL,agent_id INT UNSIGNED NULL,action VARCHAR(64),detail TEXT,ip VARCHAR(45),created_at DATETIME DEFAULT CURRENT_TIMESTAMP)",
-"CREATE TABLE inventory(agent_id INT UNSIGNED PRIMARY KEY,updated_at DATETIME)",
+"CREATE TABLE inventory(agent_id INT UNSIGNED PRIMARY KEY,data_json LONGTEXT,updated_at DATETIME)",
 "CREATE TABLE agent_metric_samples(agent_id INT UNSIGNED NOT NULL,metric_key VARCHAR(64) NOT NULL,instance VARCHAR(64) NOT NULL,value DOUBLE NOT NULL,sampled_at DATETIME NOT NULL,PRIMARY KEY(agent_id,metric_key,instance,sampled_at))"
 ];foreach($ddl as$sql)$p->exec($sql.' ENGINE=InnoDB');
 $checks=0;
@@ -69,7 +69,7 @@ function au_heartbeat(int $id,string $version,?array $caps=null):array{
 }
 function jrc_insert(int $agentId, string $type, string $payload, string $status, string $via = 'poll', string $pickedSql = 'NULL'): int {
     global $p;
-    $p->prepare("INSERT INTO jobs(agent_id,job_type,payload,status,delivered_via,queued_at,picked_at) VALUES(?,?,?,?,?,NOW(),$pickedSql)")
-      ->execute([$agentId, $type, $payload, $status, $via]);
+    $p->prepare("INSERT INTO jobs(agent_id,job_type,payload,status,delivered_via,queued_at,picked_at,created_by) VALUES(?,?,?,?,?,NOW(),$pickedSql,?)")
+      ->execute([$agentId, $type, $payload, $status, $via, $type === 'restart' ? 1 : null]);
     return (int)$p->lastInsertId();
 }

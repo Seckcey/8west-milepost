@@ -40,7 +40,7 @@ function endpoint_terminal_alert_policy(PDO $pdo,array $session):string
             'updates_paused_at'=>$row['updates_paused_at'],'updates_paused_until'=>$row['updates_paused_until']]]),JSON_THROW_ON_ERROR));
 }
 /** Review only outside transactions. The saved context is rechecked before reservation and delivery. */
-function endpoint_terminal_alert_review(PDO $pdo,array $session,string $script,string $effect,array $evidence=[],?callable $provider=null,?array $stage=null,?string &$reviewerAudit=null):array
+function endpoint_terminal_alert_review(PDO $pdo,array $session,string $script,string $effect,array $evidence=[],?callable $provider=null,?array $stage=null,?string &$reviewerAudit=null,array $earlier=[]):array
 {
     if($pdo->inTransaction())throw new LogicException('Independent review cannot hold execution locks');
     if(endpoint_shell_scrub($script)!==$script)throw new DesktopRefused('sensitive_text');
@@ -61,7 +61,7 @@ function endpoint_terminal_alert_review(PDO $pdo,array $session,string $script,s
         if($unattended&&$class==='C2-updates'&&$level==='auto_notify')$scope.=ENDPOINT_TERMINAL_AUTOMATIC_UPDATES_SCOPE;
     }
     $review=endpoint_terminal_review($scope,
-        $command,['staff_task'=>$session['problem'],'observations'=>$evidence,
+        $command,['staff_task'=>$session['problem'],'observations'=>$evidence,'earlier_commands'=>$earlier,
             'server_identity'=>$identity===null?null:['class'=>$identity['class'],'key'=>$identity['key']]]
             +($stage===null?[]:['server_planned_stage'=>$stage]),$provider,true,autoRules:$autoRules,reviewerAudit:$reviewerAudit);
     $review['reason']=endpoint_shell_scrub($review['reason']);

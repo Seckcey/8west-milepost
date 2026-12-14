@@ -108,7 +108,7 @@ layout_header('Westy settings',$user);
 $capabilityCatalog=westy_capability_catalog();
 $capabilityGroups=[
     'Look'=>['diagnostics','automatic_diagnostics','alert_automation','network_topology'],
-    'Updates'=>['automatic_updates','computer_restart'],
+    'Updates'=>['automatic_updates'],
     'Fix'=>['low_risk_actions','temporary_cleanup','component_cleanup','print_repair','shell_commands','file_access','system_tools'],
     'Use the screen'=>['screen_read','computer_use'],
 ];

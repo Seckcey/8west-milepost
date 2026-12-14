@@ -194,7 +194,7 @@ mp_page_head('Alerts', [
       <h3>Quiet hours</h3>
       <?php if ($isAdmin): ?><button class="btn-sm btn-ghost" id="mw-add">+ Add window</button><?php endif; ?>
     </div>
-    <p class="muted small">Quiet hours pause computer alerts and automatic fixes. Choose Restarts only to allow update restarts while alerts and fixes keep running.
+    <p class="muted small">Quiet hours pause computer alerts and automatic fixes. Choose App updates only to keep alerts and fixes running during app upgrades.
        The window applies to the computers you choose. Network equipment alerts keep running.
        Enter times in <b>your local time</b>. Milepost stores them in UTC.</p>
     <div id="mw-list"><p class="small"><span class="mp-skel"></span> <span class="mp-skel"></span></p></div>
@@ -207,7 +207,7 @@ mp_page_head('Alerts', [
         <label>Kind
           <select id="mw-purpose">
             <option value="quiet_hours">Quiet hours (pause alerts and fixes)</option>
-            <option value="restarts_only">Restarts only (alerts and fixes keep running)</option>
+            <option value="restarts_only">App updates only (alerts and fixes keep running)</option>
           </select>
         </label>
         <label>Scope
@@ -1029,7 +1029,7 @@ mp_page_head('Alerts', [
     const wins = data.windows || [];
     if (!wins.length) {
       wrap.appendChild(emptyBox('🌙', ADMIN
-        ? 'No windows yet. Add a window to set quiet hours or allow update restarts.'
+        ? 'No windows yet. Add a window to set quiet hours or schedule app upgrades.'
         : 'No windows are set.'));
       return;
     }
@@ -1043,7 +1043,7 @@ mp_page_head('Alerts', [
     for (const w of wins) {
       const tr = el('tr');
       tr.appendChild(el('td', null, w.name));
-      tr.appendChild(el('td', null, w.purpose === 'restarts_only' ? 'Restarts only' : 'Quiet hours'));
+      tr.appendChild(el('td', null, w.purpose === 'restarts_only' ? 'App updates only' : 'Quiet hours'));
       tr.appendChild(el('td', 'muted', w.scope_label));
       const whenTd = el('td', 'muted small');
       whenTd.appendChild(utcSpan(w.starts_at));

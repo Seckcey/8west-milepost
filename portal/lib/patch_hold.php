@@ -6,8 +6,11 @@ const PATCH_HOLD_ACTION = 'patch_rollout_target_hold';
 const PATCH_HOLD_JSON = JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES;
 const PATCH_HOLD_TARGET_REASONS = [
     'client_stopped', 'updates_stopped', 'updates_paused', 'offline', 'install_open', 'earlier_command',
-    'apps_window', 'scan_wait', 'restart_grace', 'restart_window', 'restart_boot_check',
+    'apps_window', 'scan_wait', 'restart_grace', 'restart_window', 'restart_boot_check', 'restart_person',
+    'restart_busy', 'app_restart_scan', 'restart_scan',
 ];
+// Older audit records remain readable, but new steps cannot emit these reasons.
+const PATCH_HOLD_LEGACY_REASONS = ['restart_policy', 'restart_warning', 'restart_queued'];
 
 function patch_hold_make(string $reason, ?int $untilTs = null): array
 {
@@ -28,7 +31,7 @@ function patch_hold_event_decode(int $rolloutId, string $detail): ?array
     $e = json_decode(substr($detail, strlen($prefix)), true);
     if (!is_array($e) || count($e) !== 7 || !is_int($e['target'] ?? null) || $e['target'] <= 0 || $e['target'] > 4294967295
         || !in_array($e['state'] ?? null, ['held','resumed'], true)
-        || !in_array($e['reason'] ?? null, PATCH_HOLD_TARGET_REASONS, true)
+        || !in_array($e['reason'] ?? null, [...PATCH_HOLD_TARGET_REASONS, ...PATCH_HOLD_LEGACY_REASONS], true)
         || !patch_hold_timestamp($e['since'] ?? null) || !patch_hold_timestamp($e['observed_at'] ?? null)
         || $e['since'] > $e['observed_at'] || !array_key_exists('until', $e)
         || ($e['until'] !== null && !patch_hold_timestamp($e['until']))
@@ -68,29 +71,14 @@ function patch_hold_event_next(?array $previous, int $targetId, ?array $hold, st
     return $event;
 }
 
-function patch_hold_result(string $state, string $lastError, bool $restartQueued): string
+function patch_hold_result(string $state, string $lastError): string
 {
     return match ($state) {
         'installing' => 'install started',
         'verified' => 'nothing left to install',
-        'installed' => $restartQueued ? 'restart sent' : 'installed, waiting for scan',
+        'installed' => 'installed, waiting for scan',
         'failed' => $lastError === '' ? 'failed' : mb_substr('failed: ' . $lastError, 0, 160),
         default => 'waiting for the next rollout check',
-    };
-}
-
-function patch_hold_restart_outcome(?array $event, string $state, bool $restartLinked, ?array $expired): ?array
-{
-    if (($event['state'] ?? null) !== 'resumed' || ($event['result'] ?? null) !== 'restart sent'
-        || $state !== 'installed' || $restartLinked || !patch_hold_timestamp($expired['finished_at'] ?? null)
-        || !patch_hold_timestamp($event['observed_at'] ?? null) || $expired['finished_at'] < $event['observed_at']) return null;
-
-    return match ($expired['kind'] ?? null) {
-        'held' => ['waiting'=>true, 'hold'=>patch_hold_make('restart_window') + ['since'=>$expired['finished_at']],
-            'result'=>'restart sent, then held: the maintenance window had closed before the computer picked it up'],
-        'already_done' => ['waiting'=>false, 'hold'=>null,
-            'result'=>'restart not needed: this computer was already restarted after the updates'],
-        default => null,
     };
 }
 
@@ -114,7 +102,6 @@ function patch_hold_text(array $hold, array $ctx): array
     $stage = ['canary'=>'Test computers', 'early'=>'Early group', 'broad'=>'Everyone', 'server'=>'Servers'][$ring] ?? $ring;
     $until = isset($hold['until']) ? $hold['until'] . ' UTC' : null;
     $wait = (int)($ctx['advance_after_min'] ?? 0);
-    $grace = isset($ctx['grace_min']) ? (int)$ctx['grace_min'] . ' minutes' : 'a grace period';
     $who = empty($hold['by']) ? '' : ' by ' . $hold['by'];
     $when = empty($hold['since']) ? '' : ' at ' . $hold['since'] . ' UTC';
     [$reason,$release] = match ($hold['reason']) {
@@ -135,19 +122,24 @@ function patch_hold_text(array $hold, array $ctx): array
         'install_open' => ['Another update install is already running on this computer.', 'Resumes when it finishes.'],
         'earlier_command' => ['An earlier command expired with no result.', 'Open the computer to see how to release it.'
             . ($until === null ? '' : " The hold ends by itself by $until at the latest.")],
-        'apps_window', 'restart_window' => [
-            $hold['reason'] === 'apps_window' ? 'App updates wait for a maintenance window.' : 'Restart waits for a maintenance window.',
+        'apps_window' => [
+            'App updates wait for a maintenance window.',
             ($ctx['has_window'] ?? true) === false ? (isset($ctx['window_id'])
-                ? 'The selected window must be enabled and allow restarts before this can resume.'
+                ? 'The selected window must be enabled before this can resume.'
                 : 'No maintenance window is set for this work. Add or enable one covering this computer to resume.')
                 : (empty($ctx['window_name']) ? 'Resumes in the next maintenance window covering this computer.'
                     : 'Resumes in the next maintenance window (' . $ctx['window_name'] . ').'),
         ],
         'scan_wait' => ['Updates installed. Waiting for the computer to report its update scan.', $until === null
-            ? 'Resumes when the scan arrives. No install completion time was recorded.' : "Marked failed if no scan arrives by $until."],
-        'restart_grace' => ["Restart waits $grace after install so people can save their work.", $until === null
-            ? 'Restarts inside a maintenance window after the grace period.' : "Earliest restart at $until, inside a maintenance window."],
-        'restart_boot_check' => ["Checking the computer's last restart before restarting it.", 'Checked again within 15 minutes.'],
+            ? 'Resumes when the scan arrives.' : "Waiting for a report until $until."],
+        'restart_grace', 'restart_window', 'restart_boot_check', 'restart_queued', 'restart_policy', 'restart_warning' => [
+            'An earlier version of Milepost was waiting to restart this computer.', 'Milepost does not restart computers for updates.'],
+        'restart_person' => ['This computer is waiting for a restart. Its updates finish the next time it is restarted.',
+            "Milepost does not restart computers. Ask the person using it, or an administrator can restart it from the computer's page."],
+        'restart_scan' => ['The computer was restarted. Waiting for its update scan.', 'Resumes when the computer reports its updates.'],
+        'restart_busy' => ['A restart may still be in progress.', 'Milepost checks again before installing updates.'],
+        'app_restart_scan' => ['Apps are up to date. Waiting for Windows to report whether it needs a restart.',
+            $until === null ? 'Waiting for a Windows update scan.' : "Finishes without a restart if no scan arrives by $until."],
     };
     return ['reason'=>$reason, 'release'=>$release];
 }

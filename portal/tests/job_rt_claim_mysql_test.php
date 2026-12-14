@@ -25,7 +25,10 @@ function jrc_job(int $id): array { global $p; $q = $p->prepare('SELECT * FROM jo
 $p->exec("UPDATE agents SET capabilities_json='[\"powershell_jobs\"]' WHERE id IN (1,16,20)");
 $t1 = 'synthetic-token-1'; $t16 = 'synthetic-token-16'; $t20 = 'synthetic-token-20';
 
-$restart = jrc_insert(1, 'restart', 'now', 'running', 'realtime', 'NOW()');
+$p->exec("UPDATE agents SET os_name='Windows 11 Pro' WHERE tenant_id=1 AND id=1");
+$p->exec("INSERT INTO inventory(agent_id,data_json,updated_at)
+    SELECT id,JSON_OBJECT('system',JSON_OBJECT('os',os_name)),UTC_TIMESTAMP() FROM agents WHERE tenant_id=1 AND id=1");
+$restart = jrc_insert(1, 'restart', '', 'running', 'realtime', 'NOW()');
 $shell   = jrc_insert(1, 'powershell', 'Get-Service Spooler', 'running', 'realtime', 'NOW()');
 $queued  = jrc_insert(1, 'powershell', 'Get-Date', 'queued', 'poll', 'NULL');
 $polled  = jrc_insert(1, 'powershell', 'Get-Date', 'running', 'poll', 'NOW()');
@@ -38,7 +41,7 @@ $deadline = static function (int $id) use ($p): int { $q = $p->prepare('SELECT U
 
 $r = jrc_claim($t1, (string)$restart);
 au_check(($r['ok'] ?? null) === true && ($r['reason'] ?? null) === 'ok'
-    && ($r['job'] ?? null) === ['id'=>$restart, 'job_type'=>'restart', 'payload'=>'now', 'not_after'=>$deadline($restart)],
+    && ($r['job'] ?? null) === ['id'=>$restart, 'job_type'=>'restart', 'payload'=>'', 'not_after'=>$deadline($restart)],
     'a realtime-dispatched job is handed out to its own agent with the portal type, payload and push-time deadline');
 $r = jrc_claim($t1, (string)$shell);
 au_check(($r['job']['payload'] ?? null) === 'Get-Service Spooler' && ($r['job']['job_type'] ?? null) === 'powershell'

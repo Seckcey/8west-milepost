@@ -185,6 +185,7 @@ jobs:
           php portal/tests/repair_restart_overdue_test.php
           php portal/tests/patch_restart_gate_test.php
           php portal/tests/patch_hold_test.php
+          php portal/tests/patch_outcome_test.php
           php portal/tests/maintenance_window_purpose_test.php
           php portal/tests/patch_planner_test.php
           php portal/tests/patch_schedule_test.php
@@ -258,6 +259,7 @@ jobs:
           php portal/tests/westy_network_map_test.php
           php tests/desktop_contract.php
           php portal/tests/westy_diag_test.php
+          php portal/tests/westy_probe_policy_test.php
           php portal/tests/westy_workflow_test.php
           php portal/tests/westy_takeback_test.php
           php portal/tests/westy_self_recovery_test.php
