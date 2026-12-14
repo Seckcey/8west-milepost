@@ -12,13 +12,7 @@ foreach (['verify_agent', 'job_requeue'] as $route) {
 }
 // Same CLI service boundary as script_runs_legacy_mysql_cases.php. Device auth and ownership are real.
 file_put_contents($root.'/lib/svc_auth.php', "<?php require_once __DIR__.'/bootstrap.php'; function require_service(): void {}\n");
-// Empty automation joins for unlinked jobs in the normal poll and refusal paths.
-$p->exec('ALTER TABLE agents ADD site_id INT NULL, ADD group_id INT NULL, ADD policy_etag VARCHAR(64) NULL');
-$p->exec('CREATE TABLE automations(id INT PRIMARY KEY,tenant_id INT,is_enabled INT,match_severity VARCHAR(20),scope_type VARCHAR(20),scope_id INT)');
-$p->exec('CREATE TABLE automation_runs(id INT PRIMARY KEY,automation_id INT,agent_id INT,job_id INT,alert_id INT)');
-$p->exec('CREATE TABLE automation_v2_policies(automation_id INT PRIMARY KEY)');
-$p->exec('CREATE TABLE alerts(id INT PRIMARY KEY,agent_id INT,status VARCHAR(20),rule_key VARCHAR(50),metric_key VARCHAR(50),instance VARCHAR(50),severity VARCHAR(20))');
-$p->exec('CREATE TABLE automation_run_outcomes(automation_run_id INT PRIMARY KEY,outcome_state VARCHAR(30),created_at DATETIME,approval_fingerprint CHAR(64),trigger_rule_key VARCHAR(50),trigger_metric_key VARCHAR(50),trigger_instance VARCHAR(50),verification_timeout_min INT)');
+require __DIR__.'/key_change_poll_mysql_fixture.php';
 
 function hold_poll(string $token): array
 {
@@ -140,4 +134,46 @@ foreach ([
         && count(rth_audits($id, 'job_contract_refuse')) === 2,
         "$os $ver ".($list === null ? 'omitted' : 'empty').' list releases the hold and ordinary expiry resumes');
 }
+// Run the real dispatcher. Reattach exactly between the committed mint and its pre-push lock.
+require_once $root.'/lib/job_dispatch.php';
+$dispatch = new class("mysql:host=$host;port=$port;dbname=$schema;charset=utf8mb4", $user, $pass, $opts) extends PDO {
+    public ?Closure $afterMint = null;
+    public function commit(): bool
+    {
+        $ok = parent::commit();
+        if ($ok && $this->afterMint !== null) {
+            $callback = $this->afterMint;
+            $this->afterMint = null;
+            $callback();
+        }
+        return $ok;
+    }
+};
+$beforeDispatch = hold_jobs($win);
+$dispatch->afterMint = static function () use ($win, $beforeDispatch, $uid, $version, &$minted): void {
+    $added = array_diff_key(hold_jobs($win), $beforeDispatch);
+    au_check(array_values($added) === ['running'], 'dispatch commits one running job before reattachment');
+    $minted = array_key_first($added);
+    rth_enroll($uid, $version);
+};
+$pushed = false;
+$result = mp_job_dispatch_rt($dispatch, $win, 7, 'powershell', 'synthetic', [], static fn() => true,
+    static function () use (&$pushed): array { $pushed = true; return ['delivered'=>true]; }, static fn() => true);
+au_check(!$pushed && rth_caps($win) === $held && $result === ['job_id'=>$minted, 'via'=>'poll', 'path'=>'rt_fallback']
+    && hold_jobs($win) === $beforeDispatch + [$minted=>'queued'],
+    'dispatch sees the new hold before pushing and reports polling fallback');
+hold_check_demoted($result['job_id'], 'the dispatcher returns its minted job to polling');
+
+// The fixture lacks modules_json. Only the full retry can store rustdesk_version.
+au_check(!$p->query("SHOW COLUMNS FROM agents LIKE 'modules_json'")->fetch(), 'fixture predates the modules column');
+$retry = rth_enroll($uid, $version)['token'];
+au_check(rth_caps($win) === $held && rth_beat($retry, ['agent_version'=>$version, 'modules'=>[], 'rustdesk_version'=>'1.2.3'])['ok']
+    && au_agent($win)['rustdesk_version'] === '1.2.3' && rth_caps($win) === ['token_rotated_v2'],
+    'retry without modules_json releases the hold even without a capability list');
+// Missing rustdesk_version forces both full writes to fail. Only the legacy write omits the reported list.
+$legacy = rth_enroll($uid, $version)['token'];
+$p->exec('ALTER TABLE agents RENAME COLUMN rustdesk_version TO legacy_rustdesk_version');
+au_check(rth_caps($win) === $held && rth_beat($legacy, ['modules'=>[], 'last_user'=>'synthetic-legacy'] + $report)['ok']
+    && au_agent($win)['last_user'] === 'synthetic-legacy' && rth_caps($win) === ['token_rotated_v2'],
+    'the legacy heartbeat update releases the hold while retaining only the rotation marker');
 echo "PASS key change job hold ($checks checks)\n";
