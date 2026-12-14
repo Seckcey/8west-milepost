@@ -73,7 +73,8 @@ function repair_execution_ended(PDO $pdo,int $agent,int $job):bool
 {
     if(repair_execution_not_started($pdo,$agent,$job))return true;
     require_once __DIR__.'/repair_settlement.php';
-    return repair_settlement_recorded($pdo,$agent,$job);
+    require_once __DIR__.'/execution_review.php';
+    return repair_settlement_recorded($pdo,$agent,$job) || execution_closed_by_admin($pdo,$agent,$job);
 }
 
 /** Only the historical alert action linked to this exact ended execution can clear Deny. */
@@ -158,6 +159,8 @@ function repair_execution_hold_released(PDO $pdo, array $row, bool $snapshot): b
 {
     $jobId = (int)$row['job_id'];
     if ($row['generation'] !== null && repair_execution_ended($pdo, (int)$row['agent_id'], $jobId)) return true;
+    require_once __DIR__.'/execution_review.php';
+    if ($row['generation'] === null && execution_closed_by_admin($pdo, (int)$row['agent_id'], $jobId)) return true;
     // The historical validator requires execution storage when coordination is enabled.
     if (!$row['receipt_storage'] && repair_execution_enabled()) return false;
     require_once __DIR__.'/repair_reconciliation.php';
@@ -210,7 +213,7 @@ function repair_execution_hold_notice(PDO $pdo, int $agentId): ?array
     } elseif ($hold['receipt']) {
         $path = 'Automatic and scheduled work is paused on this computer until its open Westy case is finished or handed off.';
     } else {
-        $path = 'Automatic and scheduled work is paused on this computer. This older command has no early release. The hold ends by itself on '
+        $path = 'Automatic and scheduled work is paused on this computer. An administrator can review this older command under Old commands. Otherwise the hold ends by itself on '
             .$hold['releases_at'].'. You can still run a command yourself.';
     }
     return ['text'=>REPAIR_EXECUTION_HELD_TEXT, 'job_id'=>$hold['job_id'], 'since'=>$hold['since'], 'releases_at'=>$hold['releases_at'], 'path'=>$path];
@@ -287,15 +290,17 @@ final class RepairExecutionRefused extends RuntimeException
 function repair_execution_refusal_text(Throwable $e, string $what, bool $admin = true): ?string
 {
     $contact = $admin ? 'contact 8 West' : 'ask an administrator to contact 8 West';
+    $where = " under Old commands on this computer's page.";
     if ($e instanceof DesktopRefused && $e->reason === 'execution_unresolved') {
-        return "Another command on this computer is still in progress or has no known result, so $what was not sent. Nothing new was queued or run. If this keeps happening, $contact.";
+        return "Another command on this computer is still in progress or has no known result, so $what was not sent. Nothing new was queued or run. "
+            . ($admin ? 'If it is an old command, you can review it' : 'If this keeps happening, ask an administrator to review it') . $where;
     }
     if (!$e instanceof RepairExecutionRefused) return null;
     $unknown = "An earlier command on this computer has no known result, so $what was not sent. Nothing new was queued or run. ";
     return match ($e->state) {
-        'active' => "Another command is already queued or running on this computer, so $what was not sent. Nothing new was queued or run. Check its status, then try again.",
+        'active' => "Another command is already queued or running on this computer, so $what was not sent. Nothing new was queued or run. Check its status, then try again. If it has been waiting for days, an administrator can cancel it under Old commands.",
         'unknown_receipt' => $unknown . "This can clear after the computer restarts and checks in. If it doesn't, $contact.",
-        'unknown_legacy' => $unknown . "This can't be cleared from Milepost yet. " . ucfirst($contact) . '.',
+        'unknown_legacy' => $unknown . ($admin ? 'You can review it' : 'Ask an administrator to review it') . $where,
         default => null,
     };
 }
@@ -409,7 +414,9 @@ function repair_execution_staff_assert_idle(PDO $pdo,int $agentId,int $userId,?i
             // Match existing expiry semantics without changing the historical row:
             // expired running is uncertain; expired queued/claimed is unstarted.
             if(!$allow&&$row['mode']==='script'&&in_array($row['state'],['running','unknown'],true)){
-                if($row['state']==='unknown' && repair_execution_native_ended($pdo,$agentId,$row['action_id']))continue;
+                require_once __DIR__.'/execution_review.php';
+                if($row['state']==='unknown' && (repair_execution_native_ended($pdo,$agentId,$row['action_id'])
+                    || endpoint_shell_closed_by_admin($pdo,$agentId,$row['action_id'])))continue;
                 throw new RepairExecutionStaffRefused('Execution guard Deny requires reconciliation');
             }
         }
@@ -955,8 +962,8 @@ function repair_execution_refuse_unsent(PDO $pdo, int $agentId, int $jobId, bool
     return true;
 }
 
-/** Unlocked discovery only. The device transaction rechecks every candidate. */
-function repair_execution_unsent_candidates(PDO $pdo, int $limit): array
+/** Unlocked discovery only. Review can check one exact job before the sweep's batch limit. */
+function repair_execution_unsent_candidates(PDO $pdo, int $limit, ?int $jobId = null): array
 {
     if ($limit <= 0 || !repair_execution_required($pdo)) return [];
     require_once __DIR__ . '/endpoint_shell.php';
@@ -975,10 +982,12 @@ function repair_execution_unsent_candidates(PDO $pdo, int $limit): array
         WHERE r.tenant_id=? AND r.expires_at<=UTC_TIMESTAMP() AND ' . REPAIR_EXECUTION_UNSENT_RECEIPT_SQL .
         ' AND ' . REPAIR_EXECUTION_UNSENT_JOB_SQL . '/*script_run_legacy*/ AND ' . $owners . $native . "
         AND NOT EXISTS (SELECT 1 FROM audit_log l
-            WHERE l.tenant_id=r.tenant_id AND l.agent_id=r.agent_id AND l.action='job_requeue' AND l.detail=CONCAT('job=',j.id))
-        ORDER BY ROW_NUMBER() OVER (PARTITION BY r.agent_id ORDER BY j.id), j.id LIMIT ?", 'j'));
+            WHERE l.tenant_id=r.tenant_id AND l.agent_id=r.agent_id AND l.action='job_requeue' AND l.detail=CONCAT('job=',j.id))"
+        . ($jobId === null ? '' : ' AND j.id=?') . '
+        ORDER BY ROW_NUMBER() OVER (PARTITION BY r.agent_id ORDER BY j.id), j.id LIMIT ?', 'j'));
     $q->bindValue(1, tenant_require(), PDO::PARAM_INT);
-    $q->bindValue(2, min(100, $limit), PDO::PARAM_INT);
+    if ($jobId !== null) $q->bindValue(2, $jobId, PDO::PARAM_INT);
+    $q->bindValue($jobId === null ? 2 : 3, min(100, $limit), PDO::PARAM_INT);
     $q->execute();
     return $q->fetchAll(PDO::FETCH_ASSOC);
 }

@@ -13,7 +13,7 @@ test('heartbeat serializes every state write with reclaim and rechecks endpoint 
   const heartbeat = readN('portal/public/api/heartbeat.php');
   const gate = heartbeat.slice(
     heartbeat.indexOf('$heartbeatTenantId ='),
-    heartbeat.indexOf("$stmt = db()->prepare('SELECT COUNT(*) FROM jobs")
+    heartbeat.indexOf('} catch (TenantLifecycleInvalid $e)', heartbeat.indexOf('$heartbeatTenantId ='))
   );
   const activeLock = gate.indexOf('mp_active_tenant_write(');
   const agentLock = gate.indexOf('AND tenant_id = ? AND is_archived = 0 AND auth_token_hash = ? FOR UPDATE');
@@ -23,8 +23,14 @@ test('heartbeat serializes every state write with reclaim and rechecks endpoint 
   assert.ok(activeLock >= 0 && agentLock > activeLock && tokenBind > agentLock
     && primary > tokenBind && fallback > primary,
   'heartbeat must lock active tenant, then current endpoint ownership and authenticated token, before either update shape');
-  assert.equal((gate.match(/WHERE id = \? AND tenant_id = \? AND is_archived = 0/g) || []).length, 3,
-    'the ownership lock plus primary and fallback updates must all pin tenant and archive state');
+  assert.equal((gate.match(/WHERE id = \? AND tenant_id = \? AND is_archived = 0/g) || []).length, 4,
+    'the ownership lock, primary, fallback and hold release must all pin tenant and archive state');
+  assert.equal((heartbeat.match(/UPDATE agents SET/g) || []).length, 3, 'all heartbeat agent writes are accounted for');
+  const release = gate.indexOf("UPDATE agents SET capabilities_json = ?");
+  assert.ok(release > fallback && release < gate.indexOf('isolation_record_event('),
+    'the release follows both heartbeat writes inside the ownership transaction');
+  assert.match(gate.slice(fallback), /\$transactionPdo->prepare\('UPDATE agents SET capabilities_json = \?\s+WHERE id = \? AND tenant_id = \? AND is_archived = 0 AND auth_token_hash = \?'\)\s*->execute\(\[\$released, \(int\)\$agent\['id'\], \$heartbeatTenantId, \(string\)\$agent\['auth_token_hash'\]\]\)/,
+    'the separate release must bind the locked agent, tenant and current token on the same connection');
   assert.match(gate, /isolation_record_event\(\s*\$transactionPdo,/,
     'isolation event writes must stay inside the same lifecycle transaction');
   assert.match(heartbeat, /catch \(TenantLifecycleInvalid \$e\)[\s\S]{0,220}json_err\('Not accepted', 403\)/,

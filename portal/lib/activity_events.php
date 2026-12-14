@@ -42,6 +42,7 @@ const MP_EVENT_AUDIT_KEEP = [
     'remote_credential_recorded', 'remote_credential_replaced', 'remote_credential_rotated',
     'remote_credential_reset', 'remote_verification_receipt',
     'enroll', 'agent_update', 'tool_action_denied',
+    'execution_closed_unknown', 'execution_cancelled_unsent',
 ];
 
 /* ── Shared source vocabulary (R2) — the ONE whitelist per source semantic ─────────────────────── */
@@ -209,6 +210,14 @@ function mp_event_from_audit(array $r): array
             } else {
                 $title = 'Remote verification recorded';
             }
+            break;
+        case 'execution_closed_unknown':
+            $title = 'Command ended, result unknown'; $sev = 'warning';
+            $detail = 'An administrator confirmed the end after a restart.';
+            break;
+        case 'execution_cancelled_unsent':
+            $title = 'Command cancelled before delivery';
+            $detail = 'An administrator cancelled it. It was never sent.';
             break;
         case 'tool_action_denied':
             $title = 'Quick action blocked'; $icon = 'denied'; $sev = 'warning';
