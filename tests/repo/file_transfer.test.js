@@ -32,12 +32,14 @@ test('portal and Windows path cases share one versioned fixture', () => {
   assert.match(read('portal/lib/file_transfer.php'), /function ft_pull_path\([^}]+ft_pull_path_problem\(\$path\)===null/);
 });
 
-test('the pilot gates requests and bytes but leaves settlement and cleanup available', () => {
+test('the switch gates requests and bytes but leaves settlement and cleanup available', () => {
   const lib = read('portal/lib/file_transfer.php');
   const body = name => lib.split('function ' + name + '(')[1].split(/\n}/)[0];
   for (const name of ['ft_create', 'insert', 'ft_requester_row', 'ft_claim_locked', 'ft_running']) {
-    assert.match(body(name), /ft_pilot_allows\(/, name);
+    assert.match(body(name), /!ft_enabled\(\)/, name);
   }
+  assert.match(body('insert'), /mp_agent_job_decision\(ft_agent\(\$pdo,\$agent\),\$type\).*FtRefused\(409\)/s);
+  assert.match(body('ft_running'), /\$current = ft_agent\(.*mp_agent_job_decision\(\$current,\$type\).*FtRefused\(404\)/s);
   for (const name of ['ft_append_browser_chunk', 'ft_complete_push', 'ft_open_download']) {
     assert.match(body(name), /ft_requester_row\(/, name);
   }
@@ -45,9 +47,21 @@ test('the pilot gates requests and bytes but leaves settlement and cleanup avail
     assert.match(body(name), /ft_running\(/, name);
   }
   for (const name of ['ft_cancel', 'ft_apply_result', 'ft_sweep', 'ft_sweep_orphans', 'ft_sweep_removed_tenants']) {
-    assert.doesNotMatch(body(name), /ft_(?:pilot_allows|enabled|requester_row|running)\(/, name);
+    assert.doesNotMatch(body(name), /ft_(?:enabled|agent_state|requester_row|running)\(/, name);
   }
-  assert.match(read('portal/config/config.sample.php'), /^\s*\/\/ 'pilot_computers' => \[\],/m);
+  assert.match(read('portal/config/config.sample.php'), /'file_transfer' => \[\s*'enabled' => true,/);
+});
+
+test('only backwards compatibility fixtures may supply the obsolete computer list', () => {
+  const fixtures = new Set(['tests/computer_page_head_test.php', 'tests/file_transfer_mysql_test.php',
+    'tests/file_transfer_session_mysql_test.php']);
+  for (const entry of fs.readdirSync(path.join(REPO_ROOT, 'portal'), { recursive: true })) {
+    const rel = entry.replaceAll('\\', '/');
+    if (/(^|\/)(config\.php|\.env[^/]*)$/i.test(rel) || !fs.statSync(path.join(REPO_ROOT, 'portal', rel)).isFile()) continue;
+    const source = read('portal/' + rel);
+    assert.doesNotMatch(source, /ft_pilot/i, rel);
+    if (!fixtures.has(rel)) assert.doesNotMatch(source, /pilot_computers/i, rel);
+  }
 });
 
 test('slot renewal stays independent of transfer progress and warnings are scoped to release', () => {
@@ -77,7 +91,6 @@ test('the file-transfer migration appends exactly two ordinals and preserves the
 
 const excludeTransfers = 'job_type NOT IN ("file_push","file_pull")';
 const displayOnly = {
-  'public/file_transfer_api.php': ["mp_agent_job_decision($agent,'file_push')['ok']"],
   'public/job_status.php': ['FROM jobs WHERE agent_id=? AND ' + excludeTransfers],
   'public/agent.php': ['FROM jobs WHERE agent_id=? AND ' + excludeTransfers],
   'lib/tenancy.php': ["AND j.job_type NOT IN ('file_push','file_pull')"],
@@ -113,20 +126,24 @@ test('transfer actions stay out of Westy, quick actions, automation and customer
   }
 });
 
-test('session routes check role, ownership and pilot before transfer operations', () => {
+test('session routes check role, ownership, Windows and the switch before transfer operations', () => {
   const api = read('portal/public/file_transfer_api.php');
   for (const source of [api, read('portal/public/file_transfer.php')]) {
-    const before = source.slice(0, source.indexOf('ft_pilot_allows('));
+    const before = source.slice(0, source.indexOf('ft_enabled('));
     assert.match(before, /enforce_https\(\);.*current_user\(\).*\['role'\]\s*!==\s*'admin'.*JOIN clients c.*c\.tenant_id\s*=\s*\?.*a\.is_archived\s*=\s*0.*a\.tenant_id\s*=\s*\?/s);
-    assert.match(source, /ft_pilot_allows\(\$tenant,\s*\$agentId\)/);
+    assert.match(before, /mp_agent_platform\(\$agent\)!=='windows'/);
+    assert.match(source, /!ft_enabled\(\).*ft_agent_state\(\$agent\)/s);
     assert.doesNotMatch(before, /\bft_\w+\s*\(/);
   }
-  assert.match(api, /401\);.*'admin'.*404\);.*405\);.*if \(\$method === 'POST'\) csrf_check\(\);.*JOIN clients c.*ft_pilot_allows\(.*session_write_close\(\);/s);
+  assert.match(api, /401\);.*'admin'.*404\);.*405\);.*if \(\$method === 'POST'\) csrf_check\(\);.*JOIN clients c.*!ft_enabled\(\) && \$action!=='cancel'.*session_write_close\(\);/s);
   assert.doesNotMatch(api, /\b(?:INSERT|UPDATE|DELETE)\s+|->(?:exec|query|prepare)\s*\(/i);
   assert.match(api, /is_uploaded_file\(/);
+  assert.match(api, /'agent_version'=>ft_agent_version\(\$agent\),'ready'=>\$ready,'state'=>\$state/);
   assert.match(api, /while \(ob_get_level\(\)\s*>\s*0\).*ob_end_clean\(\).*fstat\(\$file\)\['nlink'\]/s);
   const script = read('portal/public/assets/js/file_transfer.js');
   assert.doesNotMatch(script, /innerHTML/);
+  assert.doesNotMatch(script, /agent_version.*\.split\(/);
+  assert.match(script, /computer\.state === 'too_old'/);
   assert.doesNotMatch(script, /AbortSignal\.(?:any|timeout)\(/);
   assert.match(api, /f\.created_at>UTC_TIMESTAMP\(\)-INTERVAL 2 DAY/);
   assert.match(read('portal/public/file_transfer.php'), /mp_page_head\('Files'/);
@@ -171,9 +188,9 @@ test('agent routes authenticate, bind tenancy and leave SQL and byte handling to
     assert.match(route, /require_agent\(\)/);
     assert.match(route, /tenant_bind\(tenant_of_agent\(/);
     assert.match(route, /ft_hold\(/);
-    const pilot = route.indexOf("ft_pilot_allows(tenant_require(),(int)$agent['id'])");
-    assert.ok(pilot > route.indexOf('tenant_bind(') && pilot < route.indexOf('ft_hold('), name);
-    if (name === 'upload') assert.ok(pilot < route.indexOf('php://input'));
+    const gate = route.indexOf('if (!ft_enabled()) throw new FtRefused(503)');
+    assert.ok(gate > route.indexOf('tenant_bind(') && gate < route.indexOf('ft_hold('), name);
+    if (name === 'upload') assert.ok(gate < route.indexOf('php://input'));
     assert.doesNotMatch(route, /->(?:exec|query|prepare)\s*\(|\b(?:audit|error_log|file_put_contents)\s*\(/);
   }
   const lib = read('portal/lib/file_transfer.php');

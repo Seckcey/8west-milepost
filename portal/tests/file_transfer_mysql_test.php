@@ -16,12 +16,10 @@ foreach (['job_status','agent_jobs'] as $page) {
     core_test_put("$app/public/$page.php",file_get_contents(__DIR__ . "/../public/$page.php"));
 }
 core_test_put("$app/cron/script_run_reconcile.php",file_get_contents(__DIR__.'/../cron/script_run_reconcile.php'));
-$pilot=[1=>[1,3,4,5,6],2=>[2]];
 $settings = ['db'=>$dbConfig,'tenancy'=>['mode'=>'pool'],'force_https'=>true,
-    'file_transfer'=>['storage_dir'=>$storage,'pilot_computers'=>$pilot],'app_secret'=>bin2hex(random_bytes(32))];
+    'file_transfer'=>['storage_dir'=>$storage],'app_secret'=>bin2hex(random_bytes(32))];
 core_test_put("$app/config/config.php",'<?php $c=' . var_export($settings,true)
     . '; if (is_file(dirname(__DIR__)."/disabled")) $c["file_transfer"]["enabled"]=false;'
-    . ' if (is_file(dirname(__DIR__)."/removed")) $c["file_transfer"]["pilot_computers"]=[2=>[2]];'
     . ' if (is_file(dirname(__DIR__)."/malformed")) $c["file_transfer"]["pilot_computers"][2]=["bad-id"]; return $c;');
 require_once "$app/lib/auth.php";
 require_once "$app/lib/tenancy.php";
@@ -211,26 +209,22 @@ $hash = hash('sha256',$body);
 $pushResult = ['ok'=>true,'bytes'=>$size,'sha256'=>$hash,'saved_as'=>FT_SEND_DIR.'\\report.txt'];
 $pullResult = ['ok'=>true,'bytes'=>$size,'sha256'=>$hash,'name'=>'report.txt'];
 $priorJobs=(int)$db->query('SELECT COUNT(*) FROM jobs')->fetchColumn();
-unset($CONFIG['file_transfer']['pilot_computers']);
-ft_refused(fn()=>ft_begin_push($db,1,1,'test',1),404);
-foreach ([[],[1=>[3]],[1=>[1],2=>['2']]] as $closed) {
-    $CONFIG['file_transfer']['pilot_computers']=$closed;
-    ft_refused(fn()=>ft_request_pull($db,1,1,'C:\\report.txt'),404);
-}
 $CONFIG['file_transfer']['pilot_computers']=[1=>[2],2=>[1]];
-ft_refused(fn()=>ft_begin_push($db,1,1,'test',1),404);
 ft_refused(fn()=>ft_begin_push($db,2,1,'test',1),404);
 tenant_unbind(); tenant_bind(2);
-ft_refused(fn()=>ft_begin_push($db,2,2,'test',1),404);
 ft_refused(fn()=>ft_begin_push($db,1,2,'test',1),404);
 tenant_unbind(); tenant_bind(1);
-$CONFIG['file_transfer']['pilot_computers']=$pilot;
-ft_same(0,(int)$db->query('SELECT COUNT(*) FROM file_transfers')->fetchColumn(),'closed pilot reserves nothing');
-ft_same($priorJobs,(int)$db->query('SELECT COUNT(*) FROM jobs')->fetchColumn(),'closed pilot mints nothing');
-ft_check(!is_dir("$storage/1") && !is_dir("$storage/2"),'closed pilot creates no tenant directory');
+unset($CONFIG['file_transfer']['pilot_computers']);
+$CONFIG['file_transfer']['enabled']=false;
+ft_refused(fn()=>ft_begin_push($db,1,1,'test',1),503);
+ft_refused(fn()=>ft_request_pull($db,1,1,'C:\\report.txt'),503);
+unset($CONFIG['file_transfer']['enabled']);
+ft_same(0,(int)$db->query('SELECT COUNT(*) FROM file_transfers')->fetchColumn(),'refusals reserve nothing');
+ft_same($priorJobs,(int)$db->query('SELECT COUNT(*) FROM jobs')->fetchColumn(),'refusals mint nothing');
+ft_check(!is_dir("$storage/1") && !is_dir("$storage/2"),'refusals create no tenant directory');
 touch("$app/malformed");
-ft_same(0,ft_test_tick($app)['internal_error'],'bad pilot does not interrupt the sweep');
-ft_same(['Invalid file transfer pilot list.'],ft_test_errors($app),'one fixed warning per tick across both tenants');
+ft_same(0,ft_test_tick($app)['internal_error'],'obsolete setting does not interrupt the sweep');
+ft_same([],ft_test_errors($app),'obsolete setting produces no warnings');
 unlink("$app/malformed");
 foreach ([str_repeat("\u{754C}",41),str_repeat('x',117).'.pdf'] as $longName) {
     ft_refused(fn()=>ft_begin_push($db,1,1,$longName,0),400);
@@ -240,20 +234,45 @@ ft_same(0,(int)$db->query('SELECT COUNT(*) FROM file_transfers')->fetchColumn(),
 ft_same($priorJobs,(int)$db->query('SELECT COUNT(*) FROM jobs')->fetchColumn(),'long names mint no job');
 ft_same(false,is_dir("$storage/1"),'long names create no private directory');
 
+foreach ([null,[],[1=>[3]],[1=>[1],2=>['2']],[1=>[2],2=>[1]]] as $legacy) {
+    if ($legacy!==null) $CONFIG['file_transfer']['pilot_computers']=$legacy;
+    [$id,$job]=ft_push_fixture($body);
+    ft_same('file_push',ft_job($job)['job_type'],'send mints regardless of obsolete setting');
+    ft_cancel($db,1,$id);
+    [$id,$job]=ft_pull_fixture();
+    ft_same('file_pull',ft_job($job)['job_type'],'get mints regardless of obsolete setting');
+    ft_cancel($db,1,$id);
+}
+unset($CONFIG['file_transfer']['pilot_computers']);
+
 $id=ft_begin_push($db,1,1,'report.txt',$size);
-$CONFIG['file_transfer']['pilot_computers']=[];
-ft_refused(fn()=>ft_append_browser_chunk($db,1,$id,0,$body),404);
-ft_same(0,(int)ft_record($id)['stored_bytes'],'removal stops browser writes');
-$CONFIG['file_transfer']['pilot_computers']=$pilot;
+$CONFIG['file_transfer']['enabled']=false;
+ft_refused(fn()=>ft_append_browser_chunk($db,1,$id,0,$body),503);
+ft_same(0,(int)ft_record($id)['stored_bytes'],'switch stops browser writes');
+unset($CONFIG['file_transfer']['enabled']);
 ft_append_browser_chunk($db,1,$id,0,$body);
-$CONFIG['file_transfer']['pilot_computers']=[];
-ft_refused(fn()=>ft_complete_push($db,1,$id,$hash),404);
+$beforeMint=$db->prepare('SELECT COUNT(*) FROM jobs');
+$beforeMint->execute();
+$jobCount=(int)$beforeMint->fetchColumn();
+$changeAgent=$db->prepare('UPDATE agents SET os_name=?,agent_version=?,capabilities_json=? WHERE id=1');
+$unsupported=[['Windows','1.31.0','["file_transfer"]'],['Linux','1.32.0','["file_transfer"]'],['Windows','1.32.0','[]']];
+$original=['Windows','1.32.0','["file_transfer"]'];
+foreach ($unsupported as $facts) {
+    $changeAgent->execute($facts);
+    ft_refused(fn()=>ft_complete_push($db,1,$id,$hash),409);
+    ft_same(null,ft_record($id)['job_id'],'unsupported agent cannot finish a push');
+    $beforeMint->execute();
+    ft_same($jobCount,(int)$beforeMint->fetchColumn(),'no unlinked job minted');
+}
+$changeAgent->execute($original);
+$CONFIG['file_transfer']['enabled']=false;
+ft_refused(fn()=>ft_complete_push($db,1,$id,$hash),503);
 $db->prepare('UPDATE file_transfers SET sha256=? WHERE id=?')->execute([$hash,$id]);
 ft_refused(fn()=>ft_active($db,fn()=>FtJobMint::insert($db,$id)),409);
-ft_same(null,ft_record($id)['job_id'],'even an otherwise valid mint requires pilot membership');
+ft_same(null,ft_record($id)['job_id'],'an otherwise valid mint requires the switch');
 ft_cancel($db,1,$id);
-ft_same('cancelled',ft_record($id)['reason_code'],'removal still permits cancellation');
-$CONFIG['file_transfer']['pilot_computers']=$pilot;
+ft_same('cancelled',ft_record($id)['reason_code'],'switch still permits cancellation');
+unset($CONFIG['file_transfer']['enabled']);
 
 // Exercise the exact jobs.output consumed by the existing Mission Control failed-job signal.
 foreach (['pull','push'] as $direction) {
@@ -431,11 +450,11 @@ ft_same(404,ft_test_http($content)[0],'revoked requester cannot authorize conten
 $db->exec("UPDATE users SET role='admin' WHERE id=1");
 $hold=ft_hold($db,1,1);
 ft_same(429,ft_test_http($content)[0],'per-agent cap');
-touch("$app/removed");
+touch("$app/disabled");
 foreach ([ft_test_http($content),ft_test_http($upload.'&offset=0',1,'x')] as $response) {
-    ft_same([404,'{"ok":false}'],array_slice($response,0,2),'non-pilot refusal precedes the busy slot');
+    ft_same([503,'{"ok":false}'],array_slice($response,0,2),'switch refusal precedes the busy slot');
 }
-unlink("$app/removed");
+unlink("$app/disabled");
 ft_release($db,$hold);
 $holds=[ft_hold($db,1,3),ft_hold($db,1,4)];
 ft_refused(fn()=>ft_hold($db,1,5),429);
@@ -495,16 +514,21 @@ ft_refused(fn()=>ft_read_upload($db,$hold,$in,$size+1),400);
 fclose($in); ft_release($db,$hold);
 touch("$app/disabled");
 ft_same(503,ft_test_http($content)[0],'kill switch stops content');
-unlink("$app/disabled");
-touch("$app/removed");
-ft_same(404,ft_test_http($content)[0],'pilot removal stops content');
 $device=li_test_row($db,'SELECT * FROM agents WHERE id=?',[1]);
-$CONFIG['file_transfer']['pilot_computers']=[];
-ft_refused(fn()=>ft_stream_progress($db,$device,$job,$id),404);
-$CONFIG['file_transfer']['pilot_computers']=$pilot;
-ft_same(200,ft_receipt($job,$pushResult),'push result HTTP status');
+$CONFIG['file_transfer']['enabled']=false;
+ft_refused(fn()=>ft_stream_progress($db,$device,$job,$id),503);
+unset($CONFIG['file_transfer']['enabled']);
+unlink("$app/disabled");
+foreach ($unsupported as $facts) {
+    $changeAgent->execute($facts);
+    ft_same(404,ft_test_http($content)[0],'loss of agent support stops content');
+    ft_refused(fn()=>ft_stream_progress($db,$device,$job,$id),404);
+}
+$changeAgent->execute($original);
+touch("$app/disabled");
+ft_same(200,ft_receipt($job,$pushResult),'push result while switched off');
 ft_check_success_replay($id,$job,$pushResult);
-unlink("$app/removed");
+unlink("$app/disabled");
 ft_same(false,file_exists($file),'push result purges immediately');
 ft_same('done',ft_record($id)['state'],'push result transfer state');
 ft_same($pushResult,json_decode(ft_job($job)['output'],true),'only bounded push metadata');
@@ -534,13 +558,17 @@ foreach ([2,3] as $other) {
 ft_same(413,ft_test_http($upload.'&offset=0',1,str_repeat('x',FT_CHUNK_BYTES+1))[0],'chunk cap');
 touch("$app/disabled");
 ft_same(503,ft_test_http($upload.'&offset=0',1,'x')[0],'kill switch stops upload');
+ft_same(503,ft_test_http($upload.'&offset=0',1,str_repeat('x',FT_CHUNK_BYTES+1))[0],'switch precedes body checks');
+ft_same(503,ft_test_http("$upload&offset=0&final=1&sha256=$hash&bytes=$size",1,$body)[0],'switch stops seal');
 unlink("$app/disabled");
-touch("$app/removed");
-ft_same(404,ft_test_http($upload.'&offset=0',1,'x')[0],'pilot removal stops upload');
-ft_same(404,ft_test_http($upload.'&offset=0',1,str_repeat('x',FT_CHUNK_BYTES+1))[0],'pilot refusal precedes body checks');
-ft_same(404,ft_test_http("$upload&offset=0&final=1&sha256=$hash&bytes=$size",1,$body)[0],'pilot removal stops seal');
-ft_same(0,(int)ft_record($id)['stored_bytes'],'refused uploads leave no bytes');
-unlink("$app/removed");
+foreach ($unsupported as $facts) {
+    $changeAgent->execute($facts);
+    ft_same(404,ft_test_http($upload.'&offset=0',1,'x')[0],'loss of agent support stops upload');
+    ft_same(404,ft_test_http("$upload&offset=0&final=1&sha256=$hash&bytes=$size",1,$body)[0],'loss of agent support stops seal');
+    ft_same(0,(int)ft_record($id)['stored_bytes'],'refused uploads leave no bytes');
+    ft_same(null,ft_record($id)['sha256'],'refused seal leaves no digest');
+}
+$changeAgent->execute($original);
 ft_uploaded($upload,1,$body,409,0);
 ft_uploaded($upload,0,substr($body,0,5),200,5);
 ft_uploaded($upload,0,'wrong',409,5);
@@ -564,10 +592,10 @@ ft_check_success_replay($id,$job,$pullResult);
 $CONFIG['file_transfer']['enabled']=false;
 ft_refused(fn()=>ft_open_download($db,1,$id),503);
 unset($CONFIG['file_transfer']['enabled']);
-$CONFIG['file_transfer']['pilot_computers']=[];
+$db->prepare('UPDATE agents SET is_archived=? WHERE id=1')->execute([1]);
 ft_refused(fn()=>ft_open_download($db,1,$id),404);
 ft_same('ready',ft_record($id)['state'],'refused opens preserve ready state');
-$CONFIG['file_transfer']['pilot_computers']=$pilot;
+$db->prepare('UPDATE agents SET is_archived=? WHERE id=1')->execute([0]);
 ft_refused(fn()=>ft_open_download($db,4,$id),404);
 tenant_unbind(); tenant_bind(2);
 ft_refused(fn()=>ft_open_download($db,2,$id),404);
@@ -629,12 +657,12 @@ ft_same(false,is_file($orphan),'cron removes old orphans left by a removed tenan
 ft_same(true,is_file($young),'cron preserves the retained young orphan');
 tenant_bind(1);
 
-foreach (['demotion','inactive','disabled','removed','expired','pin','disk','version','capability'] as $case) {
+foreach (['demotion','inactive','disabled','platform','expired','pin','disk','version','capability'] as $case) {
     [$id,$job]=ft_push_fixture($body);
     if ($case==='demotion') $db->exec("UPDATE users SET role='tech' WHERE id=1");
     if ($case==='inactive') $db->exec('UPDATE users SET is_active=0 WHERE id=1');
     if ($case==='disabled') touch("$app/disabled");
-    if ($case==='removed') touch("$app/removed");
+    if ($case==='platform') $changeAgent->execute(['Linux','1.32.0','["file_transfer"]']);
     if ($case==='expired') $db->prepare('UPDATE file_transfers SET expires_at=UTC_TIMESTAMP() WHERE id=?')->execute([$id]);
     if ($case==='pin') $db->prepare("UPDATE jobs SET payload=REPLACE(payload,'report.txt','other.txt') WHERE id=?")->execute([$job]);
     if ($case==='disk') file_put_contents(ft_disk($id),str_repeat('x',$size));
@@ -643,8 +671,8 @@ foreach (['demotion','inactive','disabled','removed','expired','pin','disk','ver
     ft_same(null,ft_claim_http(),"refused poll job for $case");
     ft_same(false,is_file(ft_disk($id)),"refused claim purges bytes for $case");
     $reason=match ($case) {
-        'demotion','inactive'=>'requester_inactive','disabled','removed'=>'disabled','expired'=>'expired',
-        'pin'=>'invalid_payload','disk'=>'hash_mismatch','version','capability'=>'unsupported_agent'
+        'demotion','inactive'=>'requester_inactive','disabled'=>'disabled','expired'=>'expired',
+        'pin'=>'invalid_payload','disk'=>'hash_mismatch','version','capability','platform'=>'unsupported_agent'
     };
     $stored=ft_job($job);
     $transfer=ft_record($id);
@@ -658,9 +686,8 @@ foreach (['demotion','inactive','disabled','removed','expired','pin','disk','ver
     $audits->execute(["transfer=$id %"]);
     ft_same(1,(int)$audits->fetchColumn(),'exactly one typed refusal audit');
     $db->exec("UPDATE users SET role='admin',is_active=1 WHERE id=1");
-    $db->exec("UPDATE agents SET capabilities_json='[\"file_transfer\"]',agent_version='1.32.0' WHERE id=1");
+    $changeAgent->execute($original);
     if ($case==='disabled') unlink("$app/disabled");
-    if ($case==='removed') unlink("$app/removed");
 }
 foreach (['truncated','corrupt','missing','payload','transfer','size','digest','symlink','hardlink'] as $case) {
     [$id,$job]=ft_push_fixture($body); ft_claim_http();

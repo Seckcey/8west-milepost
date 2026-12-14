@@ -9,15 +9,12 @@ function ft_expect(bool $ok, string $label): void
     if (!$ok) throw new RuntimeException($label);
 }
 
-$full=array_fill(1,20,range(1,50));
-foreach ([[7=>[1234]],[1=>[2,1],8=>[3]],$full] as $valid) {
-    ft_expect(ft_pilot_parse($valid)===$valid,'valid tenant and computer lists');
+$windows=['os_name'=>'Windows','capabilities_json'=>'["file_transfer"]'];
+foreach (['1.32.0'=>'ready','1.31.0'=>'too_old',''=>'too_old','garbage'=>'too_old','1.32.bad'=>'too_old'] as $version=>$state) {
+    ft_expect(ft_agent_state(['agent_version'=>$version]+$windows)===$state,'agent state for '.$version);
 }
-foreach ([null,false,true,1,'all',[],[[1]],[0=>[1]],[-1=>[1]],['07'=>[1]],['all'=>[1]],
-    [1=>[]],[1=>1],[1=>true],[1=>'all'],[1=>[1=>2]],[1=>[0]],[1=>[-1]],[1=>[true]],[1=>[1.0]],
-    [1=>['1']],[1=>[[1]]],[1=>[2,1,2]],[1=>[1],2=>[3,'4']],[1=>range(1,51)],$full+[21=>[1]]] as $bad) {
-    ft_expect(ft_pilot_parse($bad)===[],'one bad entry closes the entire pilot');
-}
+ft_expect(ft_agent_state(['agent_version'=>'1.32.0','capabilities_json'=>'[]']+$windows)==='not_reported','capability missing');
+ft_expect(ft_agent_state(['capabilities_json'=>'[]']+$windows)==='too_old','missing version takes priority');
 
 $fixture=json_decode(file_get_contents(__DIR__.'/fixtures/file_transfer_paths.json'),true,8,JSON_THROW_ON_ERROR);
 ft_expect($fixture['v']===1 && $fixture['names'] && $fixture['paths'],'shared file transfer fixture');

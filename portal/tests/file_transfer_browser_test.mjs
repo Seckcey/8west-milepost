@@ -41,7 +41,7 @@ try {
   }
   assert.match(log, /sign in:/, log.slice(-800));
   const base = /sign in: (http:\/\/[^/]+)/.exec(log)[1];
-  const [, pilot, other] = /transfer computers: (\d+) (\d+)/.exec(log);
+  const [, windowsId, offlineId, linuxId] = /transfer computers: (\d+) (\d+) (\d+)/.exec(log);
   browser = await chromium.launch();
   const filesUrl = id => base + '/file_transfer.php?id=' + id;
   const link = 'a[href^="file_transfer.php?"]';
@@ -49,7 +49,7 @@ try {
     const response = await context.request.get(base + '/__gallery_signin.php?uid=' + uid);
     assert.equal(response.status(), 200);
   };
-  for (const [uid, id] of [[2, pilot], [1, other]]) {
+  for (const [uid, id] of [[2, windowsId], [1, linuxId]]) {
     const context = await browser.newContext();
     await signIn(context, uid);
     const computer = await context.request.get(base + '/agent.php?id=' + id);
@@ -61,6 +61,14 @@ try {
     await context.close();
   }
 
+  const admin = await browser.newContext();
+  await signIn(admin, 1);
+  const offlineComputer = await admin.request.get(base + '/agent.php?id=' + offlineId);
+  assert.equal(offlineComputer.status(), 200);
+  assert.ok((await offlineComputer.text()).includes('href="file_transfer.php?id=' + offlineId + '"'));
+  assert.equal((await admin.request.get(filesUrl(offlineId))).status(), 200);
+  await admin.close();
+
   for (const [view, width, theme] of [['desktop-light', 1440, 'light'], ['desktop-dark', 1440, 'dark'], ['phone', 375, 'light']]) {
     const context = await browser.newContext({ viewport: { width, height: 900 }, locale: 'en-US', timezoneId: 'UTC',
       colorScheme: theme, reducedMotion: 'reduce' });
@@ -69,10 +77,10 @@ try {
     await signIn(context, 1);
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
-    await page.goto(base + '/agent.php?id=' + pilot);
-    assert.equal(await page.locator(link).getAttribute('href'), 'file_transfer.php?id=' + pilot);
+    await page.goto(base + '/agent.php?id=' + windowsId);
+    assert.equal(await page.locator(link).getAttribute('href'), 'file_transfer.php?id=' + windowsId);
     const name = (await page.locator('.cp-head-name h1').innerText()).trim();
-    const computer = { name, online: true, agent_version: '1.32.0', ready: true };
+    const computer = { name, online: true, agent_version: '1.32.0', ready: true, state: 'ready' };
     const created = new Date();
     const row = { id: 15, name: 'sample.bin', direction: 'push', bytes: file.length, stored_bytes: 0, mine: true,
       requester_name: 'Alex', created_at: created.toISOString(), expires_at: new Date(created.getTime() + 86400000).toISOString() };
@@ -91,7 +99,7 @@ try {
       const req = route.request();
       const reply = (json, status = 200) => route.fulfill({ status, json: { ok: status === 200, ...json } });
       if (req.method() === 'GET') {
-        assert.equal(new URL(req.url()).searchParams.get('agent'), pilot);
+        assert.equal(new URL(req.url()).searchParams.get('agent'), windowsId);
         gets++;
         return reply(state, state.status || 200);
       }
@@ -100,7 +108,7 @@ try {
       assert.ok(body.get('csrf'));
       posts.push(action);
       if (action === 'send_begin' || action === 'get_request') {
-        assert.equal(body.get('agent'), pilot);
+        assert.equal(body.get('agent'), windowsId);
         if (expectedError) return reply({ problem: expectedError.problem }, expectedError.status);
         assert.equal(body.get('confirm'), name);
         if (action === 'get_request') {
@@ -166,7 +174,7 @@ try {
     const focused = async () => assert.equal(await page.evaluate(() => document.activeElement.id), 'ft-title');
     const show = async (transfer, facts = {}) => {
       state = { computer: { ...computer, ...facts }, limits, transfers: transfer ? [{ ...row, ...transfer }] : [] };
-      const response = await page.goto(filesUrl(pilot));
+      const response = await page.goto(filesUrl(windowsId));
       const headers = response.headers();
       assert.equal(headers['x-frame-options'], 'DENY');
       assert.match(headers['content-security-policy'], /frame-ancestors 'none'/);
@@ -181,9 +189,11 @@ try {
         if (key === 'failed' || key === 'busy-by-other') {
           assert.equal(await page.locator('#ft-history td:last-child').evaluate(td => td.getClientRects().length), 0);
         }
-        assert.equal(await page.locator('#ft-send').evaluate(el => el.getBoundingClientRect().left),
-          await page.locator('#ft-get').evaluate(el => el.getBoundingClientRect().left));
-      } else {
+        if (key !== 'agent-too-old') {
+          assert.equal(await page.locator('#ft-send').evaluate(el => el.getBoundingClientRect().left),
+            await page.locator('#ft-get').evaluate(el => el.getBoundingClientRect().left));
+        }
+      } else if (key !== 'agent-too-old') {
         assert.equal(await page.locator('#ft-file').evaluate(el => el.getBoundingClientRect().top),
           await page.locator('#ft-path').evaluate(el => el.getBoundingClientRect().top), key + ' fields line up');
       }
@@ -264,13 +274,29 @@ try {
     await show({ direction: 'pull', state: 'failed', reason: 'not_found' });
     await visible("Didn't work: no file at that path.");
     await shot('failed');
-    await show(null, { online: false });
+    await show(null, { online: false, agent_version: '1.32.0' });
     await visible('This computer is offline. Try again when it is online.');
+    assert.doesNotMatch(await page.locator('#ft-status').innerText(), /1\.32\.0/);
+    assert.equal(await page.locator('.ft-cards form:visible').count(), 2);
     assert.equal(await page.locator('#ft-files button:disabled').count(), 2);
     await shot('offline');
-    await show(null, { ready: false, agent_version: '1.31.0' });
+    await show(null, { online: false, ready: false, state: 'too_old', agent_version: '1.31.0' });
     await visible('This computer needs Milepost agent 1.32.0 or newer. It has 1.31.0.');
+    assert.ok(await page.locator('#ft-send').isHidden());
+    assert.ok(await page.locator('#ft-get').isHidden());
+    await visible(empty);
     await shot('agent-too-old');
+    state.computer.agent_version = '';
+    await refresh();
+    await visible('This computer needs Milepost agent 1.32.0 or newer. It has no version reported.');
+    state.computer = { ...computer };
+    await refresh();
+    assert.equal(await page.locator('.ft-cards form:visible').count(), 2);
+    assert.ok(await page.locator('#ft-get button').isEnabled());
+    assert.equal(await page.locator('#ft-status').textContent(), '');
+    state.computer = { ...computer, ready: false, state: 'too_old', agent_version: '1.31.0' };
+    await refresh();
+    assert.equal(await page.locator('.ft-cards form:visible').count(), 0);
     await show({ state: 'delivering', mine: false });
     await visible('Alex is transferring a file with this computer. One at a time.');
     assert.equal(await page.getByRole('button', { name: 'Cancel' }).count(), 0);
@@ -303,7 +329,7 @@ try {
     refuseDownload = 404;
     await click('Download');
     await visible(refused);
-    assert.equal(page.url(), filesUrl(pilot));
+    assert.equal(page.url(), filesUrl(windowsId));
     await shot('refused-download');
     refuseDownload = false;
     const concurrent = page.waitForEvent('download');
@@ -317,7 +343,7 @@ try {
     assert.equal(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))), true);
     if (view !== 'desktop-light') { await context.close(); continue; }
 
-    await page.goto(base + '/agent.php?id=' + pilot);
+    await page.goto(base + '/agent.php?id=' + windowsId);
     await show(ready);
     const beforeRefusal = gets;
     refuseDownload = 404;
@@ -334,7 +360,7 @@ try {
     assert.equal(await page.getByRole('button', { name: 'Download' }).count(), 0);
     const beforeBack = posts.length;
     await page.goBack();
-    assert.equal(page.url(), base + '/agent.php?id=' + pilot);
+    assert.equal(page.url(), base + '/agent.php?id=' + windowsId);
     mode = '';
     state.transfers = [{ ...ready }];
     await page.goForward();
@@ -436,8 +462,10 @@ try {
     state.status = 503;
     await refresh();
     await visible(unavailable);
-    await show(null, { ready: false });
+    await show(null, { ready: false, state: 'not_reported' });
     await visible("This computer's agent hasn't said it can transfer files yet. Try again in a few minutes.");
+    assert.equal(await page.locator('.ft-cards form:visible').count(), 2);
+    assert.equal(await page.locator('.ft-cards button:disabled').count(), 2);
     await show();
     await page.evaluate(() => {
       const read = Blob.prototype.arrayBuffer;

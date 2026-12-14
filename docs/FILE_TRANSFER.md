@@ -2,29 +2,25 @@
 
 The portal accepts one administrator-requested file for one Windows computer. The page and session routes use the transfer library, polling protocol and retention described below. The Windows handlers ship separately.
 
-## Pilot access
+## On by default, one off switch
 
-No computer is included by default. The `file_transfer.enabled` kill switch defaults to true, but the portal also requires the computer ID under its own tenant in `file_transfer.pilot_computers`. For example, the following entry inside `file_transfer` admits only computer 1234 in tenant 7. Both IDs are synthetic. The computer ID is the number in `agent.php?id=1234`.
+File transfer is on by default in every tenant. New and re-enrolled Windows computers qualify as soon as their agent reports version 1.32.0 or newer and advertises `file_transfer`. No computer IDs need to be configured. The portal ignores any old computer list, including empty or malformed values.
 
-```php
-'pilot_computers' => [7 => [1234]],
-```
+Set `file_transfer.enabled` to `false` to stop transfers across all tenants. The change applies on the next request after the configuration cache refreshes. It also blocks new downloads of files already fetched. A response already streaming can finish.
 
-Use 1–20 positive integer tenant keys, each with a list of 1–50 distinct positive integer computer IDs. An absent or empty list admits nobody. One malformed entry closes the entire pilot and the minute sweep logs one fixed warning without values. Re-enrollment gives a computer a new ID that must be listed separately. There is no wildcard. Opening access to all computers requires a later release.
-
-For a computer outside the pilot, a transfer request, browser upload or finish, agent byte request and requester download return HTTP 404. The job mint refuses with 409. With `enabled` switched off, the transfer library returns 503 for requests, uploads, finishes and downloads. A queued job refused at pickup closes with reason `disabled`.
-
-Removing an ID, emptying the list or setting `enabled` to false also blocks access to already fetched files. A response already streaming can finish, so cancel unfinished transfers before changing the list. Changes apply on the next request once the configuration cache refreshes. Cancellation, result settlement and retention continue while access is off.
+While off, the library returns 503 for requests, uploads, finishes and downloads. Job creation refuses with 409. A queued transfer refused at pickup fails with reason `disabled`, its stored bytes are purged and the refusal is audited. Requester cancellation, job results and retention cleanup continue.
 
 ## Administrator page and session routes
 
-On a listed Windows computer, open **More actions → Files** beside **Open terminal**. The classic layout shows **Files** in the computer header. Enter the computer's name to send or fetch one file. A Send replaces a file of the same name in the administrator-only Transfers folder. Milepost never opens or runs it. A delivered file stays there until an administrator removes it. A Get needs the full local path. Only the requester can download the copy or cancel unfinished work.
+On an active Windows computer assigned to a client, open **More actions → Files** beside **Open terminal**. The classic layout shows **Files** in the computer header. Enter the computer's name to send or fetch one file. A Send replaces a file of the same name in the administrator-only Transfers folder. Milepost never opens or runs it. A delivered file stays there until an administrator removes it. A Get needs the full local path. Only the requester can download the copy or cancel unfinished work.
 
-__GET /file_transfer.php?id=N__ returns an empty 404 unless the session belongs to an administrator of the computer's tenant, the active computer belongs to a client in that tenant and the pilot admits it.
+__GET /file_transfer.php?id=N__ returns an empty 404 unless transfers are enabled, the session belongs to an administrator of the computer's tenant and the active Windows computer belongs to a client in that tenant. The link and history remain available when the computer is offline or needs an agent update.
 
-__GET /file_transfer_api.php?agent=N__ returns `ok`, `computer` (name, online, agent_version, ready), `limits` (max_bytes, chunk_bytes, send_dir) and `transfers` for that computer. The list contains the newest 20 requests in the last 2 days, newest first. A fetched file is deleted after 24 hours. Its row then says “Deleted after 24 hours.” Each row has id, direction, state, reason, name, bytes (null while unknown), stored_bytes, requester_name, mine, created_at and expires_at. Times are UTC. Only the requester's rows include path. For a cancelled Send the list reports `cancelled_after_pickup` if the computer picked up the job. A copy may have arrived.
+The page and API use the same support state. `ready` means the agent meets the version and capability requirements. Offline computers show disabled forms. For `too_old` (missing, malformed or older version), the update message takes precedence over offline status and the forms are hidden. Missing or malformed versions appear as an empty `agent_version` in the API and “no version reported” on the page. For `not_reported`, the version qualifies but the agent has yet to advertise support. The forms stay disabled. Polling restores the forms after an upgrade without reloading the page.
 
-__POST /file_transfer_api.php__ takes form fields `csrf` and `action` plus the fields below. The API checks the session (401), administrator role (404), method (405), POST token (403), computer and pilot (404), in order. Transfer IDs resolve only for the requester and the original computer. While the switch is off, the page and session routes return 404 before calling the transfer library, except that the requester can still cancel on a listed computer. An empty or malformed list closes all session routes.
+__GET /file_transfer_api.php?agent=N__ returns `ok`, `computer` (name, online, agent_version, ready, state), `limits` (max_bytes, chunk_bytes, send_dir) and `transfers` for that computer. The list contains the newest 20 requests in the last 2 days, newest first. A fetched file is deleted after 24 hours. Its row then says “Deleted after 24 hours.” Each row has id, direction, state, reason, name, bytes (null while unknown), stored_bytes, requester_name, mine, created_at and expires_at. Times are UTC. Only the requester's rows include path. For a cancelled Send the list reports `cancelled_after_pickup` if the computer picked up the job. A copy may have arrived.
+
+__POST /file_transfer_api.php__ takes form fields `csrf` and `action` plus the fields below. The API checks the session (401), administrator role (404), method (405), POST token (403), active Windows computer and client in the tenant (404), then the switch (404). Transfer IDs resolve only for the requester and the original computer. While switched off, the page and session API return 404 for otherwise valid requests except that the requester can still cancel unfinished work.
 
 | Action | Fields | Success |
 | --- | --- | --- |
@@ -74,7 +70,9 @@ Call `POST /api/file_transfer_upload.php?job=<job id>&offset=<n>` with one raw b
 
 Append `&final=1&sha256=<digest>&bytes=<total>` to seal the file. Send an empty body at the committed end, or include the last chunk at its starting offset. The portal independently hashes the stored file and checks the declared total. Mismatch returns 410, fails the job and removes the private data. A matching final request can be retried. Conflicting retry metadata returns 409 and preserves the accepted seal. If the sealed bytes on disk have changed, a matching retry returns 410 and fails the job. The transfer stays in `receiving` until the separate job result matches.
 
-Both routes require the correct HTTP method and agent bearer. Wrong method is 405, missing or invalid authentication is 401, and an insecure request is 403 when HTTPS is required. Malformed or duplicate query parameters return 400. A computer outside the pilot list receives 404 before the handler takes a slot or reads upload bytes. The same 404 applies to the wrong device, tenant or direction, a missing job, expired authority or an ineligible job state. The agent treats 404 as terminal. An oversized body returns 413. Both routes share the request slots described under **Storage and retention**. A full slot returns 429 with `Retry-After: 2`. The kill switch or unavailable storage returns 503. Error bodies contain no file data.
+Both routes require the correct HTTP method and agent bearer. Wrong method is 405, missing or invalid authentication is 401, and an insecure request is 403 when HTTPS is required. Malformed or duplicate query parameters return 400. When switched off, both routes return 503 before taking a slot or reading upload bytes. A 404 applies to the wrong device, tenant or direction, a missing job, expired authority or an ineligible job state. The agent treats 404 as terminal. An oversized body returns 413. Both routes share the request slots described under **Storage and retention**. A full slot returns 429 with `Retry-After: 2`. Unavailable storage returns 503. Error bodies contain no file data.
+
+Before creating a job, the portal rechecks the locked computer record. If the agent loses support while a browser upload is in progress, finishing it returns 409 without creating a job. After pickup, each content, upload or seal request rechecks the current Windows platform, version and capability. Loss of support returns 404. If no result arrives and progress stops for 30 minutes, cleanup closes the unfinished transfer as `stalled`.
 
 ### Job result
 

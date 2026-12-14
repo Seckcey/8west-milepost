@@ -36,11 +36,6 @@ try {
     } while (count($ids) === 32);
     try {
         require_once __DIR__ . '/../lib/file_transfer.php';
-        $transferConfig=cfg('file_transfer',[]);
-        if (is_array($transferConfig) && array_key_exists('pilot_computers',$transferConfig)
-            && $transferConfig['pilot_computers']!==[] && ft_pilot_parse($transferConfig['pilot_computers'])===[]) {
-            error_log('Invalid file transfer pilot list.');
-        }
         ft_sweep_removed_tenants($pdo);
     } catch (Throwable) { $transferCleanupFailed=true; }
     try {

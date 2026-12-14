@@ -532,9 +532,9 @@ test('each documented class matches the auth markers actually present in the cod
       case 'file-transfer-admin':
         if (endpoint !== 'file_transfer.php'
             || !has(/current_user\(\).*?!\$user \|\| \$user\['role'\] !== 'admin'.*?REQUEST_METHOD.*?!== 'GET'.*?http_response_code\(404\);\s*exit;/s)
-            || !has(/tenant_query\(.*?!ft_pilot_allows\(\$tenant,\$agentId\).*?http_response_code\(404\);\s*exit;/s)
+            || !has(/tenant_query\(.*?mp_agent_platform\(\$agent\)!=='windows' \|\| !ft_enabled\(\).*?http_response_code\(404\);\s*exit;/s)
             || has(/\$_POST|\b(?:INSERT INTO|DELETE FROM|UPDATE \w+ SET)\b/i)) {
-          bad.push(`${endpoint}: Files requires a read-only administrator session and pilot check`);
+          bad.push(`${endpoint}: Files requires a read-only administrator session, Windows and the enabled switch`);
         }
         break;
       case 'session-json-read':

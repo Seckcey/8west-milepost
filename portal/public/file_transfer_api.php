@@ -50,16 +50,12 @@ try {
     }
     if (!$agent || mp_agent_platform($agent)!=='windows') transfer_error('Not found', 404);
     $agentId = (int)$agent['id'];
-    if (!ft_pilot_allows($tenant,$agentId)) {
-        // Switch-off still permits cleanup by the requester on a listed computer.
-        if ($action!=='cancel') transfer_error('Not found', 404);
-        $pilot = ft_pilot_parse(cfg('file_transfer',[])['pilot_computers'] ?? []);
-        if (!in_array($agentId,$pilot[$tenant] ?? [],true)) json_err('Not found', 404);
-    }
+    if (!ft_enabled() && $action!=='cancel') transfer_error('Not found', 404);
     tenant_bind($tenant); // Keep library calls from reopening the session after we release its lock.
     session_write_close();
     $online = agent_is_online($agent);
-    $ready = mp_agent_job_decision($agent,'file_push')['ok'];
+    $state = ft_agent_state($agent);
+    $ready = $state==='ready';
     if ($method === 'GET') {
         $rows = tenant_query($pdo,"SELECT f.id,f.direction,f.state,f.reason_code,f.file_name,f.file_bytes,f.stored_bytes,
                 f.created_at,f.expires_at,f.requester_id,IF(f.requester_id=?,f.remote_path,NULL) AS remote_path,
@@ -84,7 +80,7 @@ try {
             $transfers[] = $item;
         }
         json_out(['ok'=>true,'computer'=>['name'=>$agent['display_name'] ?: $agent['hostname'],
-            'online'=>$online,'agent_version'=>$agent['agent_version'],'ready'=>$ready],
+            'online'=>$online,'agent_version'=>ft_agent_version($agent),'ready'=>$ready,'state'=>$state],
             'limits'=>['max_bytes'=>FT_MAX_BYTES,'chunk_bytes'=>FT_CHUNK_BYTES,'send_dir'=>FT_SEND_DIR],
             'transfers'=>$transfers]);
     }

@@ -2,6 +2,7 @@
 /** One administrator, one device, one private file. The wire decisions below need no portal bootstrap. */
 declare(strict_types=1);
 require_once __DIR__ . '/script_runs.php';
+require_once __DIR__ . '/capabilities.php';
 
 const FT_MAX_BYTES = 104857600;
 const FT_CHUNK_BYTES = 1048576;
@@ -174,26 +175,21 @@ function ft_enabled(): bool
     return is_array($config) && (!array_key_exists('enabled',$config) || $config['enabled']===true);
 }
 
-function ft_pilot_parse(mixed $raw): array
+/** Use the job contract's version format for both the first paint and later polls. */
+function ft_agent_version(array $agent): string
 {
-    if (!is_array($raw) || array_is_list($raw) || count($raw)>20) return [];
-    foreach ($raw as $tenant=>$agents) {
-        if (!is_int($tenant) || $tenant<1 || !is_array($agents) || !array_is_list($agents)
-            || !$agents || count($agents)>50) return [];
-        $seen=[];
-        foreach ($agents as $agent) {
-            if (!is_int($agent) || $agent<1 || isset($seen[$agent])) return [];
-            $seen[$agent]=true;
-        }
-    }
-    return $raw;
+    $version = trim((string)($agent['agent_version'] ?? ''));
+    return preg_match('/^\d+(\.\d+){1,3}$/D',$version) ? $version : '';
 }
 
-function ft_pilot_allows(int $tenant, int $agent): bool
+/** @return 'ready'|'too_old'|'not_reported' */
+function ft_agent_state(array $agent): string
 {
-    if (!ft_enabled()) return false;
-    $pilot=ft_pilot_parse(cfg('file_transfer',[])['pilot_computers'] ?? []);
-    return in_array($agent,$pilot[$tenant] ?? [],true);
+    if (mp_agent_job_decision($agent,'file_push')['ok']) return 'ready';
+    // The job decision checks advertisement first. Older agents may lack both.
+    $version = ft_agent_version($agent);
+    $minimum = mp_job_requirements()['file_push']['min_agent_version'];
+    return $version!=='' && version_compare($version,$minimum,'>=') ? 'not_reported' : 'too_old';
 }
 
 /** Only a canonical private directory, disjoint from both application roots, can hold server bytes. */
@@ -436,13 +432,14 @@ final class FtJobMint
         require_once __DIR__ . '/jobs.php';
         if (!$pdo->inTransaction() || self::$current!==null) throw new FtRefused(409);
         $row = ft_row($pdo,$transfer);
-        if (!$row || $row['job_id']!==null || !ft_pilot_allows(tenant_require(),(int)$row['agent_id'])
+        if (!$row || $row['job_id']!==null || !ft_enabled()
             || ft_deadline($row)<=time() || ft_stalled($row)
             || !ft_admin($pdo,(int)$row['requester_id'])
             || $row['state']!==($row['direction']==='push'?'uploading':'queued')) throw new FtRefused(409);
         $type = 'file_'.$row['direction'];
         $payload = json_encode(ft_payload($row),JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
         $agent = (int)$row['agent_id'];
+        if (!mp_agent_job_decision(ft_agent($pdo,$agent),$type)['ok']) throw new FtRefused(409);
         $user = (int)$row['requester_id'];
         if (ft_parse_payload($type,$payload)===null) throw new FtRefused(409);
         self::$current = [$pdo,$agent,$user,$type,$payload];
@@ -465,10 +462,8 @@ function ft_create(PDO $pdo, int $agent, int $user, string $direction, string $n
     return ft_active($pdo,static function () use ($pdo,$agent,$user,$direction,$name,$path,$bytes): int {
         if (!ft_enabled()) throw new FtRefused(503);
         $tenant = tenant_require();
-        if (!ft_pilot_allows($tenant,$agent)) throw new FtRefused(404);
         ft_base();
         if (!ft_admin($pdo,$user)) throw new FtRefused(404);
-        require_once __DIR__ . '/capabilities.php';
         if (!mp_agent_job_decision(ft_agent($pdo,$agent),'file_'.$direction)['ok']) throw new FtRefused(409);
         // The tenant row serializes new reservations, including concurrent requests on different devices.
         $usage = tenant_query($pdo,"SELECT
@@ -515,7 +510,6 @@ function ft_requester_row(PDO $pdo, int $requester, int $id, string $direction):
         || ft_deadline($row)<=time() || ft_stalled($row) || !ft_admin($pdo,$requester)) throw new FtRefused(404);
     ft_agent($pdo,(int)$row['agent_id']);
     if (!ft_enabled()) throw new FtRefused(503);
-    if (!ft_pilot_allows(tenant_require(),(int)$row['agent_id'])) throw new FtRefused(404);
     return $row;
 }
 
@@ -615,7 +609,7 @@ function ft_claim_locked(PDO $pdo, int $agent, int $id, ?array $unsupportedJob=n
         ft_deadline($row)<=time() => 'expired',
         ft_stalled($row) => 'stalled',
         $unsupportedJob!==null => 'unsupported_agent',
-        !ft_pilot_allows(tenant_require(),$agent) => 'disabled',
+        !ft_enabled() => 'disabled',
         $row['state']!=='queued' => 'state_changed',
         !ft_pinned($row,$job) => 'invalid_payload',
         !ft_admin($pdo,(int)$row['requester_id']) => 'requester_inactive',
@@ -648,8 +642,9 @@ function ft_refuse_unsupported(PDO $pdo, int $agent, int $id): bool
 /** Only the current token and exact polling job can address a file. No transfer ID comes from the URL. */
 function ft_running(PDO $pdo, array $agent, int $id, string $type): array
 {
+    if (!ft_enabled()) throw new FtRefused(503);
     $current = ft_agent($pdo,(int)$agent['id'],$agent['auth_token_hash']);
-    if (!ft_pilot_allows(tenant_require(),(int)$current['id'])) throw new FtRefused(404);
+    if (!mp_agent_job_decision($current,$type)['ok']) throw new FtRefused(404);
     $job = ft_job_row($pdo,(int)$current['id'],$id);
     if (!$job || $job['job_type']!==$type || $job['status']!=='running' || $job['delivered_via']!=='poll') throw new FtRefused(404);
     $row = ft_for_job($pdo,(int)$current['id'],$id);
@@ -661,7 +656,6 @@ function ft_running(PDO $pdo, array $agent, int $id, string $type): array
 function ft_content(PDO $pdo, array $agent, int $id): array
 {
     return ft_active($pdo,static function () use ($pdo,$agent,$id) {
-        if (!ft_enabled()) throw new FtRefused(503);
         [$row,$job]=ft_running($pdo,$agent,$id,'file_push');
         try {
             if (!ft_pinned($row,$job)) throw new FtRefused(410);
@@ -702,7 +696,6 @@ function ft_upload(PDO $pdo, array $agent, int $id, int $offset, #[\SensitivePar
     if (($bytes===null)!==($sha256===null) || ($bytes!==null && (!ft_bytes($bytes) || !ft_digest($sha256)))
         || ($bytes===null && $chunk==='')) throw new FtRefused(400);
     return ft_active($pdo,static function () use ($pdo,$agent,$id,$offset,$chunk,$bytes,$sha256) {
-        if (!ft_enabled()) throw new FtRefused(503);
         [$row,$job]=ft_running($pdo,$agent,$id,'file_pull');
         try {
             if (!ft_pinned($row,$job)) throw new FtRefused(410);
