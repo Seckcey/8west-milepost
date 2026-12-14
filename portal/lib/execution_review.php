@@ -292,12 +292,6 @@ function execution_review_agent(PDO $pdo, int $agentId, bool $lock): ?array
  * private to the locked rebuild. The extra binding also detects edited queued bytes. */
 function execution_review_collect(PDO $pdo, array $agent, bool $lock, bool $noticeOnly=false): array
 {
-    // Historical closeout evidence must be read in one snapshot.
-    if (!$lock && !$pdo->inTransaction()) {
-        $pdo->beginTransaction();
-        try { return execution_review_collect($pdo,$agent,false,$noticeOnly); }
-        finally { $pdo->rollBack(); }
-    }
     require_once __DIR__.'/repair_execution.php';
     require_once __DIR__.'/repair_reconciliation.php';
     $aid=(int)$agent['id'];

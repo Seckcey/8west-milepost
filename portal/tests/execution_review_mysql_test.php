@@ -382,9 +382,21 @@ function fence_transaction(PDO $pdo, callable $test): mixed
 }
 fence_seed_closeout($p,$root,$customer);
 $device=execution_review_agent($p,3,false);
+require_once $root.'/lib/script_run_controls.php';
+$cronWait=static fn()=>script_run_recheck_wait($p,['paused_at'=>null],['reason_code'=>'execution_guard_deny'],
+    $device,[['suite_subject'=>'fence-staff']]);
 check(array_column(execution_review_list($p,3),'ref')===[41001] && !$p->inTransaction(),
     'An expired delivery without closeout remains visible');
+check($cronWait()==='execution_guard_deny' && !$p->inTransaction(),'Cron retains the unresolved hold before closeout');
 fence_reconcile($p);
+check($cronWait()==='' && !$p->inTransaction(),'Cron recognizes recorded closeout without leaving a transaction open');
+try {
+    repair_reconciliation_released($p,41001,false);
+    check(false,'Locking receipt validation must require an existing transaction');
+} catch (LogicException $e) {
+    check($e->getMessage()==='Reconciliation requires an ownership transaction' && !$p->inTransaction(),
+        'A recorded closeout never starts a transaction for a locking read');
+}
 foreach ([false,true] as $snapshot) {
     try {
         repair_reconciliation_context($p,41001,false,true,$snapshot);
@@ -406,22 +418,30 @@ try {
     $p->exec('ROLLBACK TO SAVEPOINT review_caller');
 } finally { $p->rollBack(); }
 
-// A wrong-shaped manifest raises TypeError inside the notice snapshot.
+// A wrong-shaped manifest raises TypeError inside the receipt snapshot.
 $manifestPath=$root.'/resources/repair_reconciliation_20260917.json';
 $manifestBody=file_get_contents($manifestPath);
 $noticeLog=$root.'/review-notice.log';
 $previousLog=ini_set('error_log',$noticeLog);
 try {
+    $savedFixtureUser=$GLOBALS['s1_fixture_user']??null;
+    $savedBinding=tenant_bound();
     tenant_unbind();
-    $missingScope=false;
-    ob_start();
+    $GLOBALS['s1_fixture_user']=null;
     try {
-        execution_review_bar($p,3,true);
-    } catch (TenantScopeMissing $e) {
-        $missingScope=true;
+        $unscoped=false;
+        try { tenant_require(); }
+        catch (TenantScopeMissing $e) { $unscoped=true; }
+        check($unscoped,'With no binding or fixture user, tenant_require throws TenantScopeMissing');
+
+        $missingScope=false;
+        ob_start();
+        try { execution_review_bar($p,3,true); }
+        catch (TenantScopeMissing $e) { $missingScope=true; }
+        finally { $output=ob_get_clean(); }
     } finally {
-        $output=ob_get_clean();
-        tenant_bind(1);
+        $GLOBALS['s1_fixture_user']=$savedFixtureUser;
+        if ($savedBinding!==null) tenant_bind($savedBinding);
     }
     check($missingScope && $output==='' && !$p->inTransaction(),'Missing tenant scope propagates without output or an open transaction');
 
