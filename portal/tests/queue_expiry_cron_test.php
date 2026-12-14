@@ -48,11 +48,11 @@ PHP);
         }
         if ($mode!=='throw') {
             $expected = match ($mode) {
-                'skipped'=>'[milepost] Queue expiry: expired=2 skipped=101 errors=0',
                 'error'=>'[milepost] Queue expiry: expired=0 skipped=0 errors=1',
                 default=>'',
             };
-            if (trim($stderr)!==$expected || ($mode==='skipped')!==str_contains($stdout,' queue_expired=2 ')) {
+            if (trim($stderr)!==$expected || ($mode==='skipped')!==str_contains($stdout,' queue_expired=2 queue_skipped=101 ')
+                || ($mode!=='skipped' && (str_contains($stdout,' queue_expired=') || str_contains($stdout,' queue_skipped=')))) {
                 throw new RuntimeException('Expected fixed queue counts and a summary for completed work');
             }
         }

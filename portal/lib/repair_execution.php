@@ -1165,6 +1165,7 @@ function repair_execution_expire_stale_queue_tick(PDO $pdo, int $limit = 100): a
             if ($pdo->inTransaction()) throw $e;
             ++$result['errors'];
             $result['skipped'] += count($ids);
+            error_log('[milepost] Queue expiry failed for tenant '.$tid.' computer '.$agentId.' ('.get_class($e).')');
             continue;
         }
         $result['skipped'] += count($ids) - count($expired);
@@ -1178,6 +1179,7 @@ function repair_execution_expire_stale_queue_tick(PDO $pdo, int $limit = 100): a
                 tool_invocation_expire_for_job($pdo, $id);
             } catch (Throwable $e) {
                 ++$result['errors'];
+                error_log('[milepost] Invocation expiry failed for tenant '.$tid.' job '.$id.' ('.get_class($e).')');
             }
         }
     }

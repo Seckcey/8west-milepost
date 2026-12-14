@@ -162,7 +162,7 @@ try {
         catch (Throwable $e) { error_log('[milepost] assistant approval notice unavailable: ' . get_class($e)); }
         } finally { diag_unlock($pdo, $queueLock); }
     });
-    if ($expiry['skipped'] || $expiry['errors']) {
+    if ($expiry['errors'] > 0) {
         error_log('[milepost] Queue expiry: expired='.$expiry['expired'].' skipped='.$expiry['skipped'].' errors='.$expiry['errors']);
     }
     // Recording delivery has its own pass, after real work, including terminal/held cases.
@@ -179,6 +179,7 @@ try {
         .' settle_unattributed='.$settlement['unattributed'].' settle_errors='.$settlement['errors']
         .($holdLapsed > 0 ? ' hold_lapsed='.$holdLapsed : '')
         .($expiry['expired'] > 0 ? ' queue_expired='.$expiry['expired'] : '')
+        .($expiry['skipped'] > 0 ? ' queue_skipped='.$expiry['skipped'] : '')
         .' takeback_sent='.$takeback['sent'].' takeback_granted='.$takeback['granted'].' takeback_final='.$takeback['final']
         .' takeback_waiting='.$takeback['waiting'].' takeback_held='.$takeback['held']
         .' takeback_unbound='.$takeback['unbound'].' resume_expired='.$takeback['expired']

@@ -791,7 +791,7 @@ function tenant_stale_queue_jobs(PDO $pdo, array $tables, int $limit, ?int $agen
         $skip[] = "EXISTS (SELECT 1 FROM tool_invocations i
             LEFT JOIN users u ON u.id=i.approved_by
             LEFT JOIN tool_actions t ON t.id=i.action_id
-            WHERE i.job_id=j.id AND (i.agent_id<>a.id OR NOT (u.tenant_id <=> a.tenant_id)
+            WHERE i.job_id=j.id AND (i.agent_id<>a.id OR (i.approved_by IS NOT NULL AND NOT (u.tenant_id <=> a.tenant_id))
                 OR t.id IS NULL OR t.tenant_id<>a.tenant_id))";
     }
     $skipped = $skip ? implode(' OR ', $skip) : '0';

@@ -302,6 +302,12 @@ check($r['expired']===0 && $r['errors']===0 && $audits()===$before && $job(1310)
     && (int)$p->query("SELECT COUNT(*) FROM tool_invocations WHERE job_id IN (1311,1312) AND status='dispatched'")->fetchColumn()===2,
     'Previous tenant targets, installation account and invocations stay with their original owners');
 
+$seed(1313,74,'cmd');
+$p->exec("INSERT INTO tool_invocations(job_id,agent_id,approved_by,status) VALUES(1313,74,NULL,'dispatched')");
+check($tick()['expired']===1 && $job(1313)['status']==='expired'
+    && $p->query('SELECT status FROM tool_invocations WHERE job_id=1313')->fetchColumn()==='expired',
+    'A command with a null approver expires with its invocation');
+
 // Exercise the actual table closure and list endpoint against the same history.
 if (!is_dir($root.'/public')) mkdir($root.'/public',0700);
 copy(__DIR__.'/../public/agent_jobs.php',$root.'/public/agent_jobs.php');
