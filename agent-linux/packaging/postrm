@@ -87,7 +87,7 @@ EOF
     if [ -d /var/lib/milepost-agent-updater ]; then
       find -P /var/lib/milepost-agent-updater -mindepth 1 -maxdepth 1 \
         \( -name terminal-policy-init.json -o -name terminal-binding.json -o -name terminal-bind-pending.json \
-           -o -name terminal-sessions.jsonl -o -name '.update-*' \) \
+           -o -name terminal-sessions.jsonl -o -name terminal-clock.json -o -name '.update-*' \) \
         -type f -uid 0 -gid 0 -links 1 \( -perm 0600 -o \( -name '.update-*' -perm 0700 \) \) -delete
     fi
     rm -f -- /run/milepost-agent/agent.lock /var/lib/milepost-agent/state.json /var/lib/milepost-agent/jobs.json \

@@ -65,7 +65,11 @@ func TestTerminalLedger(t *testing.T) {
 	if err != nil || bytes.Contains(data, []byte(g.Nonce)) || !bytes.Contains(data, []byte(`"reason":"error","secs":2`)) || !bytes.Contains(data, []byte(`"admin":7,"tenant":3,"agent":17`)) {
 		t.Fatal("recovery audit")
 	}
-	g = ledgerGrant(2, 1152)
+	if l.Spend(ledgerGrant(2, 1152), now) == nil {
+		t.Fatal("restart did not quarantine grants expiring within 150s")
+	}
+	now = now.Add(46 * time.Second)
+	g = ledgerGrant(2, now.Unix()+terminalGrantTTL)
 	if err := l.Spend(g, now); err != nil {
 		t.Fatal(err)
 	}
@@ -133,12 +137,15 @@ func TestTerminalLedgerCompaction(t *testing.T) {
 
 func TestTerminalLedgerInterruptedAppend(t *testing.T) {
 	now := time.Unix(1000, 0)
-	path := filepath.Join(t.TempDir(), "ledger")
-	l := fixtureLedger(t, path, now.Add(-6*time.Minute))
+	dir := t.TempDir()
+	clk := newFakeClock(now.Add(-6 * time.Minute))
+	l := newClockLedger(t, dir, clk)
+	path := l.path
 	before, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
+	clk.advance(6 * time.Minute)
 	for _, failure := range []error{nil, os.ErrPermission} {
 		l.write = func(f *os.File, p []byte) (int, error) {
 			n, err := f.Write(p[:len(p)/2])
@@ -192,10 +199,20 @@ func TestTerminalLedgerClock(t *testing.T) {
 	now := time.Unix(1000, 0)
 	future := now.Add(time.Hour)
 	l := fixtureLedger(t, filepath.Join(t.TempDir(), "ledger"), future)
-	for _, at := range []time.Time{now, future, future.Add(time.Second), now} {
-		ahead, err := l.clockAhead(at)
-		if err != nil || ahead == at.After(future) {
-			t.Fatal("wrong clock state", at, err)
+	for _, tc := range []struct {
+		at    time.Time
+		ahead bool
+	}{
+		{now, true},
+		{future, true},
+		{future.Add(time.Second), true},
+		{future.Add(45 * time.Second), true},
+		{future.Add(46 * time.Second), false},
+		{now, true},
+	} {
+		ahead, err := l.clockAhead(tc.at)
+		if err != nil || ahead != tc.ahead {
+			t.Fatal("wrong clock state", tc.at, ahead, err)
 		}
 	}
 }

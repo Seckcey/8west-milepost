@@ -87,6 +87,7 @@ Root is refused at runtime (except `--version`, which performs no I/O).
 | `/var/lib/milepost-agent-updater/terminal-binding.json` | `root:root 0600` | portal-confirmed ID and enrolled UID |
 | `/var/lib/milepost-agent-updater/terminal-bind-pending.json` | `root:root 0600` | pending credential change |
 | `/var/lib/milepost-agent-updater/terminal-sessions.jsonl` | `root:root 0600` | replay protection and session records |
+| `/var/lib/milepost-agent-updater/terminal-clock.json` | `root:root 0600` | clock estimate and grant expiry guard |
 | `/lib/systemd/system/milepost-agent-terminal@.service` | `root:root 0644` | root terminal runner template |
 | `/run/milepost-agent-helper/term/` | `root:root 0700` | private runner sockets |
 | `/var/lib/milepost-jobs/` | `milepost-jobs:milepost-jobs 0700` | isolated script scratch directory |
@@ -134,16 +135,23 @@ during binding. Reload the systemd configuration and restart the affected servic
 If the computer page says the terminal can't start, check the following on the computer.
 
 - Check `systemctl is-active milepost-agent-helper.service` and the helper journal. The Debian package
-  installs the helper. Its unit requires `/etc/milepost-agent/helper-policy.json` to exist.
+  installs the helper. Deleting `/etc/milepost-agent/helper-policy.json` stops the helper service; restore
+  it from backup (`root:root`, mode `0600`) or reinstall with `sudo dpkg --force-confmiss -i <package.deb>`,
+  then start `milepost-agent-helper.service`.
 - Check `systemctl --version`. The terminal needs systemd 245 or later as PID 1. Check that
   `systemctl cat milepost-agent-terminal@.service` finds the package template. The template must be a
   root-owned, single-link regular file with mode 0644. The runner needs its root-owned mode-0700 directory
   under `/run/milepost-agent-helper/term/`.
 - Check the pinned Ed25519 update public key at `/etc/milepost-agent/update-public-key`. It must be the
   portal's matching public key and pass the helper's root ownership, mode and format checks.
-- Check the updater directory and the root-only binding, pending and session record files in the path
-  table. Wrong ownership, permissions or damaged records can prevent startup. Check the host clock if
-  readiness stays pending after the session record is created or repaired.
+- Check the updater directory and the root-only binding, pending, clock state and session record files in the
+  path table. Wrong ownership, permissions or damaged records can prevent startup. A grant is refused once its
+  time has passed, even if the clock changes. After a fresh record or helper restart, readiness stays pending
+  for about 45 seconds while the initial window clears. If the host clock stays wrong without steps for more
+  than 10 minutes, or was wrong during a first install, fix the clock and remove
+  `/var/lib/milepost-agent-updater/terminal-clock.json` and
+  `/var/lib/milepost-agent-updater/terminal-sessions.jsonl` as root so the helper can rebuild them. Restoring
+  a disk snapshot rolls both records back with the disk.
 - Check that root's executable shell is listed in `/etc/shells` or that `/bin/bash` or `/bin/sh` is
   executable. The helper excludes `nologin` and `false` as login shells.
 
@@ -276,7 +284,7 @@ These manual commands intentionally refuse to run when a Debian package record e
 `sudo apt remove milepost-agent` or `sudo apt purge milepost-agent` for a package-owned installation.
 Package removal keeps the protected configuration, local identity and owner switch for a later install.
 Package purge clears the managed configuration, identity, updater state, owner switch and its marker,
-terminal binding, pending credential and session record. Reinstalling after purge needs enrollment configuration.
+terminal binding, pending credential, clock state and session record. Reinstalling after purge needs enrollment configuration.
 
 For permanent removal, reset/archive the endpoint in Milepost, rotate or deactivate any enrollment key that
 may be compromised, and then explicitly remove the local enrollment key, bearer token, state, runtime lock,

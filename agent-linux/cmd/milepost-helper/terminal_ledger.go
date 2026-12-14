@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sync"
 	"time"
@@ -22,11 +23,75 @@ const (
 var terminalRefRE = regexp.MustCompile(`^[0-9a-f]{16}$`)
 
 type terminalLedger struct {
-	mu      sync.Mutex
-	path    string
-	open    func(string) (*os.File, error)
-	replace func(string, []byte) error
-	write   func(*os.File, []byte) (int, error)
+	mu            sync.Mutex
+	path          string
+	clockPath     string
+	open          func(string) (*os.File, error)
+	replace       func(string, []byte) error
+	write         func(*os.File, []byte) (int, error)
+	readClock     func(string) ([]byte, error)
+	replaceClock  func(string, []byte) error
+	now           func() time.Time
+	mono          func() time.Duration
+	clock         clockTracker
+	clockWriteErr bool
+}
+
+func (l *terminalLedger) clockFile() string {
+	if l.clockPath != "" {
+		return l.clockPath
+	}
+	return filepath.Join(filepath.Dir(l.path), clockFileName)
+}
+
+func (l *terminalLedger) wallNow() time.Time {
+	if l.now != nil {
+		return l.now()
+	}
+	return time.Now()
+}
+
+func (l *terminalLedger) monoNow() time.Duration {
+	if l.mono != nil {
+		return l.mono()
+	}
+	return defaultMonotonicNow()
+}
+
+func (l *terminalLedger) loadClockFile() (*clockState, error) {
+	read := l.readClock
+	if read == nil {
+		read = os.ReadFile
+	}
+	data, err := read(l.clockFile())
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, errTerminalData
+	}
+	st, err := parseClockState(data)
+	if err != nil {
+		return nil, err
+	}
+	return &st, nil
+}
+
+func (l *terminalLedger) saveClockFile(st clockState) error {
+	data, err := encodeClockState(st)
+	if err != nil {
+		return err
+	}
+	replace := l.replaceClock
+	if replace == nil {
+		replace = l.replace
+	}
+	if err := replace(l.clockFile(), data); err != nil {
+		l.clockWriteErr = true
+		return err
+	}
+	l.clockWriteErr = false
+	return nil
 }
 
 type ledgerRecord struct {
@@ -129,58 +194,179 @@ func (s ledgerState) compact() []byte {
 	return b.Bytes()
 }
 
-// Revalidate the file on each operation. A missing ledger cannot retain replay memory.
+// Revalidate the ledger and clock files on each operation.
 func (l *terminalLedger) update(now time.Time, fn func(ledgerState) ([]ledgerRecord, error)) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if now.Unix() <= 0 || now.Unix() > termwire.MaxID-150 {
+	return l.updateLocked(now, false, false, fn)
+}
+
+func (l *terminalLedger) Tick(now time.Time) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	nowSec := now.Unix()
+	if nowSec <= 0 || nowSec > termwire.MaxID-terminalGrantWindow {
 		return errTerminalData
 	}
-	f, err := l.open(l.path)
-	if os.IsNotExist(err) {
-		var b bytes.Buffer
-		appendLedgerLine(&b, ledgerRecord{V: 1, Type: "floor", Exp: now.Unix() + 150})
-		if err := l.replace(l.path, b.Bytes()); err != nil {
+	loaded, err := l.loadClockFile()
+	if err != nil {
+		return err
+	}
+	if loaded == nil || !l.clock.initialized {
+		return l.updateLocked(now, !l.clock.initialized, true, nil)
+	}
+	mono := l.monoNow()
+	next := l.clock.clone()
+	next.step(now, mono)
+	if l.clockWriteErr || !next.hasSaved || !next.state.equal(next.saved) {
+		if err := l.saveClockFile(next.state); err != nil {
 			return err
 		}
-		f, err = l.open(l.path)
+		next.saved = next.state.clone()
+		next.hasSaved = true
+		next.lastWrite = mono
 	}
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, ledgerLimit+1025))
-	if err != nil {
-		return err
-	}
-	if len(data) > ledgerLimit+1024 {
+	l.clock = next
+	return nil
+}
+
+func (l *terminalLedger) updateLocked(now time.Time, startup, forceClockWrite bool, fn func(ledgerState) ([]ledgerRecord, error)) error {
+	nowSec := now.Unix()
+	if nowSec <= 0 || nowSec > termwire.MaxID-terminalGrantWindow {
 		return errTerminalData
 	}
-	end := bytes.LastIndexByte(data, '\n') + 1
-	s, err := parseLedger(data[:end])
+	mono := l.monoNow()
+	loaded, err := l.loadClockFile()
 	if err != nil {
 		return err
 	}
-	if end != len(data) {
-		// A torn final append may have contained a spent nonce.
-		s.rows[0].Exp = max(s.rows[0].Exp, now.Unix()+150)
+	var next clockTracker
+	var minFloor int64
+	clockMissing := loaded == nil
+	spanChanged := false
+	if startup || !l.clock.initialized || clockMissing {
+		minFloor, clockMissing = next.start(loaded, now, mono)
+		spanChanged = true
+	} else {
+		next = l.clock.clone()
+		spanChanged = next.step(now, mono)
+	}
+
+	var f *os.File
+	defer func() {
+		if f != nil {
+			f.Close()
+		}
+	}()
+	var data []byte
+	var s ledgerState
+	needLedgerRewrite := false
+
+	f, err = l.open(l.path)
+	if os.IsNotExist(err) {
+		floor := clampUnixAdd(next.state.Est, terminalGrantWindow)
+		if minFloor > floor {
+			floor = minFloor
+		}
+		if !clockMissing {
+			next.state.addClosed(nowSec, clampUnixAdd(nowSec, terminalGrantWindow))
+			spanChanged = true
+		}
+		s = ledgerState{
+			rows: []ledgerRecord{{V: 1, Type: "floor", Exp: floor}},
+			live: make(map[string]int64),
+		}
+		needLedgerRewrite = true
+	} else if err != nil {
+		return err
+	} else {
+		data, err = io.ReadAll(io.LimitReader(f, ledgerLimit+1025))
+		if err != nil {
+			return err
+		}
+		if len(data) > ledgerLimit+1024 {
+			return errTerminalData
+		}
+		end := bytes.LastIndexByte(data, '\n') + 1
+		s, err = parseLedger(data[:end])
+		if err != nil {
+			return err
+		}
+		if end != len(data) {
+			// A torn final append may have contained a spent nonce.
+			if clockMissing {
+				s.rows[0].Exp = max(s.rows[0].Exp, clampUnixAdd(nowSec, terminalGrantWindow))
+			} else {
+				s.rows[0].Exp = max(s.rows[0].Exp, clampUnixAdd(next.state.Est, terminalGrantWindow))
+				next.state.addClosed(nowSec, clampUnixAdd(nowSec, terminalGrantWindow))
+				spanChanged = true
+			}
+			needLedgerRewrite = true
+		}
+		if minFloor > s.rows[0].Exp {
+			s.rows[0].Exp = minFloor
+			needLedgerRewrite = true
+		}
+	}
+
+	rewriteLedger := func() error {
 		var repaired bytes.Buffer
 		for _, r := range s.rows {
 			appendLedgerLine(&repaired, r)
 		}
-		if err = f.Close(); err != nil {
-			return err
+		if f != nil {
+			if err := f.Close(); err != nil {
+				f = nil
+				return err
+			}
+			f = nil
 		}
 		data = repaired.Bytes()
-		if err = l.replace(l.path, data); err != nil {
+		if err := l.replace(l.path, data); err != nil {
 			return err
 		}
-		f, err = l.open(l.path)
-		if err != nil {
-			return err
-		}
-		defer f.Close()
+		var openErr error
+		f, openErr = l.open(l.path)
+		return openErr
 	}
+
+	persistClock := func() error {
+		wantClockWrite := l.clockWriteErr || clockMissing || forceClockWrite || spanChanged || mono-next.lastWrite >= clockWriteInterval
+		if wantClockWrite && (l.clockWriteErr || !next.hasSaved || !next.state.equal(next.saved)) {
+			if err := l.saveClockFile(next.state); err != nil {
+				return err
+			}
+			next.saved = next.state.clone()
+			next.hasSaved = true
+			next.lastWrite = mono
+		}
+		return nil
+	}
+
+	// Order writes for crash safety: when the clock file is missing, raise the
+	// ledger floor before creating it; when present, persist closed spans first.
+	if clockMissing {
+		if needLedgerRewrite {
+			if err := rewriteLedger(); err != nil {
+				return err
+			}
+		}
+		if err := persistClock(); err != nil {
+			return err
+		}
+		l.clock = next
+	} else {
+		if err := persistClock(); err != nil {
+			return err
+		}
+		l.clock = next
+		if needLedgerRewrite {
+			if err := rewriteLedger(); err != nil {
+				return err
+			}
+		}
+	}
+
 	if fn == nil {
 		return nil
 	}
@@ -203,8 +389,10 @@ func (l *terminalLedger) update(now time.Time, fn func(ledgerState) ([]ledgerRec
 	s.rows = append(s.rows, rows...)
 	if len(s.rows) >= 2000 || len(data)+b.Len() >= ledgerLimit {
 		if err := f.Close(); err != nil {
+			f = nil
 			return err
 		}
+		f = nil
 		return l.replace(l.path, s.compact())
 	}
 	write := l.write
@@ -222,6 +410,7 @@ func (l *terminalLedger) update(now time.Time, fn func(ledgerState) ([]ledgerRec
 		if truncateErr := f.Truncate(int64(len(data))); truncateErr != nil {
 			// Some filesystems cannot truncate an append-only handle.
 			f.Close()
+			f = nil
 			if replaceErr := l.replace(l.path, data); replaceErr != nil {
 				return replaceErr
 			}
@@ -234,17 +423,77 @@ func (l *terminalLedger) update(now time.Time, fn func(ledgerState) ([]ledgerRec
 	return err
 }
 
+// Check readiness without mutating clock state or writing files.
 func (l *terminalLedger) clockAhead(now time.Time) (bool, error) {
-	var ahead bool
-	err := l.update(now, func(s ledgerState) ([]ledgerRecord, error) {
-		ahead = s.rows[0].Exp >= now.Unix()+150
-		return nil, nil
-	})
-	return ahead, err
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	nowSec := now.Unix()
+	if nowSec <= 0 || nowSec > termwire.MaxID-terminalGrantWindow {
+		return false, errTerminalData
+	}
+	if l.clockWriteErr {
+		return false, errTerminalData
+	}
+	mono := l.monoNow()
+	loaded, err := l.loadClockFile()
+	if err != nil {
+		return false, err
+	}
+	var preview clockTracker
+	var minFloor int64
+	clockMissing := loaded == nil
+	if !l.clock.initialized || clockMissing {
+		minFloor, clockMissing = preview.start(loaded, now, mono)
+	} else {
+		preview = l.clock.clone()
+		preview.step(now, mono)
+	}
+	f, err := l.open(l.path)
+	if os.IsNotExist(err) {
+		floor := clampUnixAdd(preview.state.Est, terminalGrantWindow)
+		if minFloor > floor {
+			floor = minFloor
+		}
+		if !clockMissing {
+			preview.state.addClosed(nowSec, clampUnixAdd(nowSec, terminalGrantWindow))
+		}
+		return preview.state.blocksWindow(floor, nowSec), nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, ledgerLimit+1025))
+	if err != nil {
+		return false, err
+	}
+	if len(data) > ledgerLimit+1024 {
+		return false, errTerminalData
+	}
+	end := bytes.LastIndexByte(data, '\n') + 1
+	s, err := parseLedger(data[:end])
+	if err != nil {
+		return false, err
+	}
+	floor := s.rows[0].Exp
+	if end != len(data) {
+		if clockMissing {
+			floor = max(floor, clampUnixAdd(nowSec, terminalGrantWindow))
+		} else {
+			floor = max(floor, clampUnixAdd(preview.state.Est, terminalGrantWindow))
+			preview.state.addClosed(nowSec, clampUnixAdd(nowSec, terminalGrantWindow))
+		}
+	}
+	if minFloor > floor {
+		floor = minFloor
+	}
+	return preview.state.blocksWindow(floor, nowSec), nil
 }
 
 func (l *terminalLedger) recover(now time.Time) error {
-	return l.update(now, func(s ledgerState) ([]ledgerRecord, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.updateLocked(now, true, true, func(s ledgerState) ([]ledgerRecord, error) {
 		var rows []ledgerRecord
 		for ref, at := range s.live {
 			secs := max(int64(0), now.Unix()-at)
@@ -256,7 +505,7 @@ func (l *terminalLedger) recover(now time.Time) error {
 
 func (l *terminalLedger) Spend(g termwire.Grant, now time.Time) error {
 	return l.update(now, func(s ledgerState) ([]ledgerRecord, error) {
-		if !validTerminalWindow(g.Exp, now) || g.Exp <= s.rows[0].Exp {
+		if !validTerminalWindow(g.Exp, now) || l.clock.state.refuses(s.rows[0].Exp, g.Exp) {
 			return nil, errInvalidGrant
 		}
 		r := terminalOpenRecord(g, now)
@@ -273,7 +522,7 @@ func (l *terminalLedger) reserved(g termwire.Grant, now time.Time) bool {
 	return l.update(now, func(s ledgerState) ([]ledgerRecord, error) {
 		want := terminalOpenRecord(g, now)
 		want.At = s.live[want.Ref]
-		if want.At != 0 && g.Exp > s.rows[0].Exp {
+		if want.At != 0 && !l.clock.state.refuses(s.rows[0].Exp, g.Exp) {
 			for _, r := range s.rows {
 				if r == want {
 					return nil, nil
@@ -285,7 +534,7 @@ func (l *terminalLedger) reserved(g termwire.Grant, now time.Time) bool {
 }
 
 func (l *terminalLedger) Close(ref, reason string, secs int64, exit *int) error {
-	now := time.Now()
+	now := l.wallNow()
 	return l.update(now, func(s ledgerState) ([]ledgerRecord, error) {
 		if s.live[ref] == 0 {
 			return nil, errTerminalData

@@ -39,15 +39,20 @@ func TestInstalledWrongUID(t *testing.T) {
 	}
 }
 
-func installedGrant(t *testing.T, key ed25519.PrivateKey, id int) string {
+func installedGrantAt(t *testing.T, key ed25519.PrivateKey, id int, exp int64) string {
 	t.Helper()
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
 		t.Fatal("nonce")
 	}
-	fields := fmt.Sprintf("%d.7.3.system.admin.%s.%d", id, base64.RawURLEncoding.EncodeToString(nonce[:]), time.Now().Unix()+120)
+	fields := fmt.Sprintf("%d.7.3.system.admin.%s.%d", id, base64.RawURLEncoding.EncodeToString(nonce[:]), exp)
 	sig := ed25519.Sign(key, []byte("milepost-linux-terminal-grant-v3|v2."+fields))
 	return fmt.Sprintf("v3.%s.%s.%x", fields, strings.Repeat("a", 64), sig)
+}
+
+func installedGrant(t *testing.T, key ed25519.PrivateKey, id int) string {
+	t.Helper()
+	return installedGrantAt(t, key, id, time.Now().Unix()+120)
 }
 
 func installedOpen(t *testing.T, h terminalHelper, grant, want string) terminalStream {
@@ -155,7 +160,7 @@ func TestInstalledTerminal(t *testing.T) {
 		t.Fatal("test signer")
 	}
 	step(base64.StdEncoding.EncodeToString(pub))
-	for _, path := range []string{"/run/milepost-agent-helper/term/.", "/var/lib/milepost-agent-updater/terminal-binding.json", "/var/lib/milepost-agent-updater/terminal-sessions.jsonl"} {
+	for _, path := range []string{"/run/milepost-agent-helper/term/.", "/var/lib/milepost-agent-updater/terminal-binding.json", "/var/lib/milepost-agent-updater/terminal-sessions.jsonl", "/var/lib/milepost-agent-updater/terminal-clock.json"} {
 		if _, err := os.Open(path); !os.IsPermission(err) {
 			t.Fatal("root storage not protected")
 		}
@@ -164,13 +169,27 @@ func TestInstalledTerminal(t *testing.T) {
 		t.Fatal("agent started unit")
 	}
 	h := newTerminalHelper()
-	ready := func() {
+	waitReady := func(expectClockFirst bool) {
 		t.Helper()
-		if s := h.TerminalStatus(context.Background()); !s.Ready || s.AgentID != 17 {
-			t.Fatal("installed helper unavailable", s.Reason)
+		first := h.TerminalStatus(context.Background())
+		if expectClockFirst && (first.Ready || first.Reason != "clock") {
+			t.Fatal("expected initial clock readiness wait", first.Ready, first.Reason)
+		}
+		deadline := time.Now().Add(65 * time.Second)
+		for {
+			s := h.TerminalStatus(context.Background())
+			if s.Ready && s.AgentID == 17 {
+				return
+			}
+			if s.Reason != "clock" || !time.Now().Before(deadline) {
+				t.Fatal("installed helper unavailable", s.Reason)
+			}
+			time.Sleep(time.Second)
 		}
 	}
-	ready()
+	waitReady(true)
+	unusedExp := time.Now().Unix() + 106
+	unusedGrant := installedGrantAt(t, key, 17, unusedExp)
 	grant := func() string { return installedGrant(t, key, 17) }
 	refuse := func(raw, want string) { t.Helper(); installedOpen(t, h, raw, want) }
 	open := func(raw string) terminalStream { t.Helper(); return installedOpen(t, h, raw, "") }
@@ -226,6 +245,15 @@ func TestInstalledTerminal(t *testing.T) {
 	refuse(grant(), "unsupported")
 	installedEnd(t, c, 4, until)
 	step("on")
+	// Wait until the unused grant has passed expiry, then test refusal after a real clock back-step.
+	if wait := time.Until(time.Unix(unusedExp+2, 0)); wait > 0 {
+		time.Sleep(wait)
+	}
+	step("clock-back")
+	waitReady(false)
+	refuse(unusedGrant, "grant_invalid")
+	step("clock-restore")
+	waitReady(false)
 	lastGrant := grant()
 	c = open(lastGrant)
 	shellCheck(t, c, "true")
@@ -235,7 +263,7 @@ func TestInstalledTerminal(t *testing.T) {
 		t.Fatal("stream survived helper death")
 	}
 	c.Close()
-	ready()
+	waitReady(false)
 	refuse(lastGrant, "grant_invalid")
 	installedEnd(t, open(grant()), 5, time.Now().Add(5*time.Second))
 	step("complete")

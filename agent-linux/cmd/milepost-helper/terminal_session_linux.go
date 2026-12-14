@@ -154,6 +154,27 @@ func (m *terminalManager) Status() terminalStatus {
 	return s
 }
 
+func (m *terminalManager) Tick() {
+	m.mu.Lock()
+	if m.swept && m.ledger == nil && m.slots == 0 {
+		m.ledger, _ = openTerminalLedger(ledgerPath, time.Now())
+	}
+	l := m.ledger
+	m.mu.Unlock()
+	if l != nil {
+		_ = l.Tick(l.wallNow())
+	}
+}
+
+func (m *terminalManager) Shutdown() {
+	m.mu.Lock()
+	l := m.ledger
+	m.mu.Unlock()
+	if l != nil {
+		_ = l.Tick(l.wallNow())
+	}
+}
+
 func (m *terminalManager) admit(g termwire.Grant, host terminalRuntime) (*terminalSlot, string) {
 	m.mu.Lock()
 	full := m.slots >= terminalLimit

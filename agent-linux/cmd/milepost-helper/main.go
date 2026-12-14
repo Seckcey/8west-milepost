@@ -16,6 +16,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"os/user"
 	"path/filepath"
 	"regexp"
@@ -143,16 +144,47 @@ func main() {
 	// alive in its own systemd cgroup until it observes this receipt.
 	acknowledgeHelperReload()
 	resumeUpdateTransaction()
+	stop := make(chan struct{})
+	sig := make(chan os.Signal, 1)
+	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
+	go func() {
+		<-sig
+		close(stop)
+		_ = listener.Close()
+	}()
 	go func() {
 		ticker := time.NewTicker(30 * time.Second)
 		defer ticker.Stop()
-		for range ticker.C {
-			resumeUpdateTransaction()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				resumeUpdateTransaction()
+			}
+		}
+	}()
+	go func() {
+		ticker := time.NewTicker(clockWriteInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				server.terminals.Tick()
+			}
 		}
 	}()
 	for {
 		connection, err := listener.AcceptUnix()
 		if err != nil {
+			select {
+			case <-stop:
+				server.terminals.Shutdown()
+				return
+			default:
+			}
 			fatal("accept: " + err.Error())
 		}
 		go server.serve(connection, agent.uid, jobs)

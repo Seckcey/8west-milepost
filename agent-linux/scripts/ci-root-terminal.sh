@@ -29,8 +29,29 @@ done
 
 work=$(mktemp -d /tmp/milepost-terminal.XXXXXXXX)
 child=${work##*/}.service
+clock_stepped=0
+ntp_was_active=0
+restore_clock() {
+  if ((clock_stepped)); then
+    sudo date -s "@$(( $(date +%s) + 68 ))" >/dev/null 2>&1 || true
+    clock_stepped=0
+  fi
+  if ((ntp_was_active)); then
+    sudo timedatectl set-ntp true >/dev/null 2>&1 || true
+    ntp_was_active=0
+  fi
+}
+step_clock_back() {
+  if command -v timedatectl >/dev/null 2>&1 && [[ $(timedatectl show -p NTP --value 2>/dev/null || true) == yes ]]; then
+    ntp_was_active=1
+    sudo timedatectl set-ntp false >/dev/null 2>&1 || true
+  fi
+  sudo date -s "@$(( $(date +%s) - 68 ))" >/dev/null
+  clock_stepped=1
+}
 cleanup() {
   set +e
+  restore_clock
   sudo systemctl stop "$child" "$failed" "$orphan" 'milepost-agent-terminal@*.service' >/dev/null 2>&1
   for unit in "${template}.service" "$failed" "$orphan"; do
     sudo rm -f -- "$drop/$unit.d/ci.conf"
@@ -73,7 +94,7 @@ sudo apt-get -y remove milepost-agent
 sudo dpkg -i "$package"
 sudo test ! -e "$policy"
 sudo test -f "$marker"
-for path in "$state/.update-ci" "$etc/.terminal-policy.ci" "$state/terminal-bind-pending.json"; do
+for path in "$state/.update-ci" "$etc/.terminal-policy.ci" "$state/terminal-bind-pending.json" "$state/terminal-clock.json"; do
   sudo install -m 0600 /dev/null "$path"
 done
 sudo install -m 0700 /dev/null "$state/.update-executable"
@@ -85,7 +106,7 @@ sudo dpkg --purge milepost-agent
 sudo test -L "$etc/.terminal-policy.link"
 sudo test -f "$work/target"
 sudo rm -- "$etc/.terminal-policy.link"
-for path in "$state/.update-ci" "$state/.update-executable" "$policy" "$etc/.terminal-policy.ci" "$etc/.terminal-policy.interrupted" "$state/terminal-bind-pending.json" "$marker"; do
+for path in "$state/.update-ci" "$state/.update-executable" "$policy" "$etc/.terminal-policy.ci" "$etc/.terminal-policy.interrupted" "$state/terminal-bind-pending.json" "$state/terminal-clock.json" "$marker"; do
   sudo test ! -e "$path"
 done
 # Simulate files left by the previous release's purge.
@@ -113,7 +134,7 @@ wait_state() {
 }
 
 # Only the controller can install a public key at the fixed production path.
-coproc PEER { sudo -u milepost-agent "$work/test" -test.timeout 3m -test.run '^TestInstalledTerminal$'; }
+coproc PEER { sudo -u milepost-agent "$work/test" -test.timeout 6m -test.run '^TestInstalledTerminal$'; }
 client_pid=$PEER_PID
 exec 3<&"${PEER[0]}" 4>&"${PEER[1]}"
 IFS= read -r -t 15 public <&3
@@ -126,11 +147,11 @@ printf '%s\n' '{"agent_uid":"12345678-1234-4321-8123-123456789abc","agent_id":17
   sudo tee "$state/terminal-binding.json" >/dev/null
 sudo systemctl start "$helper"
 sudo test -f "$state/terminal-sessions.jsonl"
-# Fresh ledgers exclude grants expiring within 150 seconds of creation.
-sleep 32
+sudo test -f "$state/terminal-clock.json"
 advance() {
+  local timeout=${2:-75}
   printf 'continue\n' >&4
-  IFS= read -r -t 35 phase <&3 && [[ $phase == "$1" ]] || { echo "failed before $1" >&2; exit 1; }
+  IFS= read -r -t "$timeout" phase <&3 && [[ $phase == "$1" ]] || { echo "failed before $1" >&2; exit 1; }
 }
 
 advance arm-recheck
@@ -160,6 +181,10 @@ advance off
 printf '%s\n' '{"schema":"milepost.linux_terminal_policy.v1","allow_terminal":false}' | sudo tee "$policy" >/dev/null
 advance on
 printf '%s\n' '{"schema":"milepost.linux_terminal_policy.v1","allow_terminal":true}' | sudo tee "$policy" >/dev/null
+advance clock-back 140
+step_clock_back
+advance clock-restore
+restore_clock
 advance kill
 sudo systemctl kill --kill-who=main --signal=KILL "$helper"
 deadline=$((SECONDS + 15))
@@ -188,6 +213,6 @@ advance complete
 printf 'continue\n' >&4
 wait "$client_pid"
 sudo dpkg --purge milepost-agent
-for path in "$policy" "$marker" "$state/terminal-binding.json" "$state/terminal-sessions.jsonl" "$etc/update-public-key"; do
+for path in "$policy" "$marker" "$state/terminal-binding.json" "$state/terminal-sessions.jsonl" "$state/terminal-clock.json" "$etc/update-public-key"; do
   sudo test ! -e "$path"
 done

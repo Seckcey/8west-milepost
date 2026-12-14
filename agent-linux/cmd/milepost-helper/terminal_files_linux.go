@@ -7,15 +7,45 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
+const clockBoottime = 7
+
+var processMonoStart = time.Now()
+
+func defaultMonotonicNow() time.Duration {
+	var ts syscall.Timespec
+	_, _, errno := syscall.Syscall(syscall.SYS_CLOCK_GETTIME, clockBoottime, uintptr(unsafe.Pointer(&ts)), 0)
+	if errno == 0 && int64(ts.Sec) >= 0 && int64(ts.Sec) < 1<<32 {
+		return time.Duration(int64(ts.Sec))*time.Second + time.Duration(int64(ts.Nsec))
+	}
+	return time.Since(processMonoStart)
+}
+
 func openTerminalLedger(path string, now time.Time) (*terminalLedger, error) {
-	l := &terminalLedger{path: path, open: func(p string) (*os.File, error) {
-		if validateRootDirectory(filepath.Dir(p), 0700) != nil {
-			return nil, errTerminalData
-		}
-		return openTerminalFile(p, syscall.O_RDWR|syscall.O_APPEND, 0, 0600)
-	}, replace: func(p string, data []byte) error { return copyRootFileAtomic(p, bytes.NewReader(data), 0600) }}
+	l := &terminalLedger{
+		path:      path,
+		clockPath: filepath.Join(filepath.Dir(path), clockFileName),
+		open: func(p string) (*os.File, error) {
+			if validateRootDirectory(filepath.Dir(p), 0700) != nil {
+				return nil, errTerminalData
+			}
+			return openTerminalFile(p, syscall.O_RDWR|syscall.O_APPEND, 0, 0600)
+		},
+		replace: func(p string, data []byte) error {
+			return copyRootFileAtomic(p, bytes.NewReader(data), 0600)
+		},
+		readClock: func(p string) ([]byte, error) {
+			if validateRootDirectory(filepath.Dir(p), 0700) != nil {
+				return nil, errTerminalData
+			}
+			return readTerminalFile(p, 0, 0600, clockFileLimit)
+		},
+		replaceClock: func(p string, data []byte) error {
+			return copyRootFileAtomic(p, bytes.NewReader(data), 0600)
+		},
+	}
 	if err := l.recover(now); err != nil {
 		return nil, err
 	}

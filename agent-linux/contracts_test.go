@@ -492,10 +492,13 @@ StandardError=journal
 		}
 	}
 	purge := readContractFile(t, "packaging/postrm")
-	for _, name := range []string{"terminal-policy.json", ".terminal-policy.*", "terminal-policy-init.json", "terminal-binding.json", "terminal-bind-pending.json", "terminal-sessions.jsonl", ".update-*"} {
+	for _, name := range []string{"terminal-policy.json", ".terminal-policy.*", "terminal-policy-init.json", "terminal-binding.json", "terminal-bind-pending.json", "terminal-sessions.jsonl", "terminal-clock.json", ".update-*"} {
 		if !strings.Contains(purge, name) {
 			t.Error("purge missing", name)
 		}
+	}
+	if !strings.Contains(purge, `! -name supervisor -perm 0600`) {
+		t.Error("postrm safe-file check no longer covers 0600 updater state files")
 	}
 	build := readContractFile(t, "scripts/build.sh")
 	if !strings.Contains(build, "-tags") || strings.Count(build, "check_build_tags ") != 2 {
@@ -575,9 +578,29 @@ func TestTerminalLogArguments(t *testing.T) {
 	}
 }
 
+func TestTerminalGrantTTLContract(t *testing.T) {
+	portal := readContractFile(t, "../portal/lib/terminal_grant.php")
+	ttlMatch := regexp.MustCompile(`(?m)^const\s+MP_TERM_GRANT_TTL\s*=\s*([0-9]+)\s*;`).FindStringSubmatch(portal)
+	maxMatch := regexp.MustCompile(`(?m)^const\s+MP_TERM_GRANT_MAX_FUTURE\s*=\s*([0-9]+)\s*;`).FindStringSubmatch(portal)
+	if len(ttlMatch) != 2 || ttlMatch[1] != "120" || len(maxMatch) != 2 || maxMatch[1] != "150" {
+		t.Fatalf("portal grant lifetime constants drifted: ttl=%v max=%v", ttlMatch, maxMatch)
+	}
+	clockSrc := readContractFile(t, "cmd/milepost-helper/terminal_clock.go")
+	for _, pat := range []string{
+		`(?m)\bterminalGrantTTL\s*=\s*120\b`,
+		`(?m)\bterminalGrantWindow\s*=\s*150\b`,
+		`(?m)\bterminalReadyLow\s*=\s*terminalGrantTTL\s*-\s*15\b`,
+		`(?m)\bterminalReadyHigh\s*=\s*terminalGrantTTL\s*\+\s*15\b`,
+	} {
+		if !regexp.MustCompile(pat).MatchString(clockSrc) {
+			t.Errorf("helper clock contract missing pattern %q", pat)
+		}
+	}
+}
+
 func TestInstalledTerminalCI(t *testing.T) {
 	script := readContractFile(t, "scripts/ci-root-terminal.sh")
-	for _, part := range []string{"go test -c -tags integration", "sudo dpkg -i", "sudo -u milepost-agent", "dpkg-reconfigure", "apt-get", "purge", "trap cleanup EXIT", "reset-failed", "--signal=KILL", "update-public-key"} {
+	for _, part := range []string{"go test -c -tags integration", "sudo dpkg -i", "sudo -u milepost-agent", "dpkg-reconfigure", "apt-get", "purge", "trap cleanup EXIT", "reset-failed", "--signal=KILL", "update-public-key", "terminal-clock.json", "clock-back", "date -s"} {
 		if !strings.Contains(script, part) {
 			t.Error("installed test missing", part)
 		}

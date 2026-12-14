@@ -13,7 +13,7 @@ var errInvalidGrant = errors.New("invalid terminal grant")
 
 func validTerminalWindow(exp int64, now time.Time) bool {
 	t := now.Unix()
-	return t > 0 && exp > t && exp <= termwire.MaxID && exp-t <= 150
+	return t > 0 && exp > t && exp <= termwire.MaxID && exp-t <= terminalGrantWindow
 }
 
 func verifyTerminalGrant(g termwire.Grant, pub ed25519.PublicKey, boundAgentID uint64, now time.Time) error {
