@@ -11,6 +11,45 @@ internal static class Program
     private static int checks;
     private static void Check(bool value,string label) { if(!value)throw new Exception(label);checks++; }
     public sealed class Fixture { public ShellStage[] plan { get;set; } public string script { get;set; } }
+    private static void CheckUnsupported(ShellPolicy policy,ShellStage[] plan)
+    {
+        try { policy.Compile(plan);Check(false,"expected unsupported_value"); }
+        catch(InvalidOperationException e) { Check(e.Message=="unsupported_value","value refusal reason"); }
+    }
+    private static void CheckValues(ShellPolicy policy,Fixture service)
+    {
+        var names=service.plan[0].parameters.Single(p=>p.name=="Name").values;
+        var sample=names.Last();
+        for(var point=0x20;point<=0x7E;point++) {
+            var value="a"+(char)point+"b";
+            names[names.Length-1]=value;
+            Check(policy.Compile(service.plan)==service.script.Replace(sample,value.Replace("'","''")),"printable value matches PHP quoting");
+        }
+        names[names.Length-1]=new string('a',200);
+        Check(policy.Compile(service.plan)==service.script.Replace(sample,names.Last()),"200-byte value compiles");
+        foreach(var value in new[]{"a\nb","a\u007fb","a\u0080b","a\u00e9b","a\u4e00b",new string('a',201)}) {
+            names[names.Length-1]=value;
+            CheckUnsupported(policy,service.plan);
+        }
+    }
+    private static void CheckEventFilters(ShellPolicy policy)
+    {
+        ShellStage[] Plan(string filter) => new[] { new ShellStage { command="Get-WinEvent",parameters=new[] {
+            new ShellParameter { name="LogName",values=new[]{"System"} },
+            new ShellParameter { name="MaxEvents",values=new[]{"1"} },
+            new ShellParameter { name="FilterXPath",values=new[]{filter} }
+        } } };
+        foreach(var filter in new[]{"*[System[(Level<4)]]","Event/System[EventID=1]","Event","Event[System[(Level<4)]]","*/System[(Level<=3)]"}) {
+            var script="$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; "
+                +"Microsoft.PowerShell.Diagnostics\\Get-WinEvent -LogName 'System' -MaxEvents '1' -FilterXPath '"+filter+"'"
+                +" | Microsoft.PowerShell.Utility\\Select-Object -First 100 | Microsoft.PowerShell.Utility\\ConvertTo-Json -Depth 4 -Compress";
+            Check(policy.Compile(Plan(filter))==script,"event filter matches PHP output");
+        }
+        const string query="<QueryList><Query Id=\"0\"><Select Path=\"System\">*</Select></Query></QueryList>";
+        foreach(var filter in new[]{query," "+query,"<!--test-->"+query,"*[System]"+query,
+            " *"," Event","event","System","*<tag>","Event</tag>","*<!--test-->","*<?xml?>"})
+            CheckUnsupported(policy,Plan(filter));
+    }
     private static ShellCommand Command(string script,ShellStage[] plan=null) => new ShellCommand {
         action_id=Guid.NewGuid().ToString("N"),run_id=Guid.NewGuid().ToString("N"),session_id=Guid.NewGuid().ToString("N"),
         mode=plan==null?"script":"inspect",plan=plan,script=script,fingerprint=DesktopContract.Hash(script),effect="Synthetic test only",
@@ -40,12 +79,15 @@ internal static class Program
         try { ShellDeadline.FromResponse(serverNow+180,serverNow*1000,1000,181000,()=>181000,1000);Check(false,"delayed expired reply accepted"); } catch(InvalidOperationException) { checks++; }
         try { ShellDeadline.FromResponse(serverNow+180,serverNow*1000,1000,2000,()=>1999,1000);Check(false,"backward monotonic sample accepted"); } catch(InvalidOperationException) { checks++; }
         if(args.Length<1)throw new Exception("PHP compiler fixture path required");
-        foreach(var fixture in json.Deserialize<Fixture[]>(File.ReadAllText(args[0]))) {
+        var fixtures=json.Deserialize<Fixture[]>(File.ReadAllText(args[0]));
+        foreach(var fixture in fixtures) {
             Check(policy.Compile(fixture.plan)==fixture.script,"PHP and Windows compiler agree byte for byte");
             var command=Command(fixture.script,fixture.plan);policy.Validate(command,DesktopContract.Now);
             command.script+="; throw 'injected'";command.fingerprint=DesktopContract.Hash(command.script);
             try { policy.Validate(command,DesktopContract.Now);Check(false,"modified inspection accepted"); } catch(InvalidOperationException) { checks++; }
         }
+        CheckValues(policy,fixtures.Single(f=>f.plan[0].command=="Get-Service"));
+        CheckEventFilters(policy);
         var arbitrary=Command("'synthetic'");arbitrary.approval_required=false;
         var unicode=ShellPolicy.Scrub(new string('x',16380)+"😀😀");
         Check(System.Text.Encoding.UTF8.GetByteCount(unicode)<=16384&&!char.IsHighSurrogate(unicode.Last()),"UTF-8 truncation retains whole characters");

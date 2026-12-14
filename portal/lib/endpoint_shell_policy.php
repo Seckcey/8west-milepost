@@ -44,6 +44,7 @@ function endpoint_shell_plan(mixed $plan): array
                     'drive'=>preg_match('/\A[A-Za-z]\z/D',$value)===1,
                     'cim_class'=>in_array($value,$catalog['cim_classes'],true),
                     'event_log'=>in_array($value,$catalog['event_logs'],true),
+                    'event_xpath'=>(str_starts_with($value,'*')||str_starts_with($value,'Event'))&&preg_match('~<[A-Za-z!?/]~',$value)===0,
                     'tcp_state'=>in_array($value,$catalog['tcp_states'],true),
                     default=>false,
                 };

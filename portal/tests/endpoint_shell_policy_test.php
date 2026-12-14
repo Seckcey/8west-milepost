@@ -24,28 +24,43 @@ $invalid=[[],[$stage('Remove-Item',['Path'=>['C:\\']])],[$stage('Get-Process',['
 foreach($invalid as $plan){$denied=false;try{endpoint_shell_compile($plan);}catch(InvalidArgumentException){$denied=true;}shell_check($denied,'unsafe/invalid plan refused');}
 $prefix='$ErrorActionPreference = '.chr(39).'Stop'.chr(39).'; $ProgressPreference = '.chr(39).'SilentlyContinue'.chr(39).'; ';
 $suffix=' | Microsoft.PowerShell.Utility\\Select-Object -First 100 | Microsoft.PowerShell.Utility\\ConvertTo-Json -Depth 4 -Compress';
+$eventPlan=static fn(string $v):array=>[$stage('Get-WinEvent',['LogName'=>['System'],'MaxEvents'=>['1'],'FilterXPath'=>[$v]])];
+$eventBody="Microsoft.PowerShell.Diagnostics\\Get-WinEvent -LogName 'System' -MaxEvents '1' -FilterXPath ";
 $cases=static fn(string $v):array=>[
     [[$stage('Get-Service',['Name'=>[$v]])],'Microsoft.PowerShell.Management\\Get-Service -Name '],
     [[$stage('Get-CimInstance',['ClassName'=>['Win32_OperatingSystem'],'Filter'=>[$v]])],
         'CimCmdlets\\Get-CimInstance -ClassName '.endpoint_shell_literal('Win32_OperatingSystem').' -Filter '],
-    [[$stage('Get-WinEvent',['LogName'=>['System'],'MaxEvents'=>['1'],'FilterXPath'=>[$v]])],
-        'Microsoft.PowerShell.Diagnostics\\Get-WinEvent -LogName '.endpoint_shell_literal('System').' -MaxEvents '.endpoint_shell_literal('1').' -FilterXPath '],
     [[$stage('Get-Process'),$stage('Where-Object',['Property'=>['Id'],'EQ'=>[],'Value'=>[$v]])],
         'Microsoft.PowerShell.Management\\Get-Process | Microsoft.PowerShell.Core\\Where-Object -Property '.endpoint_shell_literal('Id').' -EQ -Value '],
 ];
+$filters=['*[System[(Level<4)]]','Event/System[EventID=1]','Event','Event[System[(Level<4)]]','*/System[(Level<=3)]'];
 foreach(range(0x20,0x7E) as $point){
     $value='a'.chr($point).'b';
+    $quote=$point===0x22?"'":'"';
+    $filters[]='*[EventData[Data='.$quote.chr($point).$quote.']]';
     foreach($cases($value) as [$plan,$body]){
         $script=$prefix.$body.endpoint_shell_literal($value).$suffix;
         shell_check(endpoint_shell_compile($plan)===$script&&endpoint_shell_script_plan($script)===$plan,'plain printable values round-trip');
     }
+}
+foreach($filters as $filter){
+    $plan=$eventPlan($filter);
+    $script=$prefix.$eventBody.endpoint_shell_literal($filter).$suffix;
+    shell_check(endpoint_shell_compile($plan)===$script&&endpoint_shell_script_plan($script)===$plan,'event filter round-trip');
+}
+$query='<QueryList><Query Id="0"><Select Path="System">*</Select></Query></QueryList>';
+foreach([$query,' '.$query,'<!--test-->'.$query,'*[System]'.$query,' *',' Event','event','System','*<tag>','Event</tag>','*<!--test-->','*<?xml?>'] as $filter){
+    $reason=null;
+    try{endpoint_shell_compile($eventPlan($filter));}catch(InvalidArgumentException $e){$reason=$e->getMessage();}
+    shell_check($reason==='unsupported_value','event filter format refused');
+    shell_check(endpoint_shell_script_plan($prefix.$eventBody.endpoint_shell_literal($filter).$suffix)===null,'event filter format checked on parse');
 }
 $outside=[chr(0xC0).chr(0xA7),chr(0xE2).chr(0x80),chr(0xFF)];
 foreach([[0,0x1F],[0x7F,0x24F],[0x2B0,0x2FF],[0x2000,0x206F],[0x2212,0x2212],[0x3000,0x301F],
     [0xFEFF,0xFEFF],[0xFF00,0xFF5E],[0x4E00,0x4E00],[0x1F600,0x1F600]] as [$first,$last])
     foreach(range($first,$last) as $point)$outside[]=mb_chr($point,'UTF-8');
 foreach($outside as $part)foreach([$part.'ab','a'.$part.'b','ab'.$part] as $value){
-    foreach($cases($value) as [$plan,$body]){
+    foreach([...$cases($value),[$eventPlan($value),$eventBody]] as [$plan,$body]){
         $reason=null;
         try{endpoint_shell_compile($plan);}catch(InvalidArgumentException $e){$reason=$e->getMessage();}
         shell_check($reason==='invalid_value','values outside plain printable text are refused');
