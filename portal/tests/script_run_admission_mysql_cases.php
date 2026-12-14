@@ -210,6 +210,47 @@ foreach ([7,8] as $denier) {
         && (int)json_decode($target['admission_actor_json'],true)['id']===8,'Allow preserves creator and acting-person attribution');
 }
 
+// Saved runs consider expired jobs only if picked. Check that distinction with a single gap.
+$seedGap=static function()use($p):int{
+    $p->exec("INSERT INTO endpoint_shell_preferences VALUES(1,10,'synthetic-subject-7','{\"execution_guard\":\"deny\"}')");
+    $p->exec("INSERT INTO jobs(agent_id,job_type,payload,status,delivered_via) VALUES(1,'powershell','gap','expired','poll')");
+    $gap=(int)$p->lastInsertId();
+    $p->prepare("INSERT INTO repair_executions(tenant_id,agent_id,job_id,owner_kind,owner_token,script_sha256,expires_at)
+        VALUES(1,1,?,'schedule',SHA2('fixture',256),SHA2('gap',256),UTC_TIMESTAMP()-INTERVAL 1 MINUTE)")->execute([$gap]);
+    return $gap;
+};
+sra_reset();sra_approve();$run=sra_seed();$gap=$seedGap();
+$p->beginTransaction();
+try {
+    $p->query('SELECT id FROM tenants WHERE id=1 FOR UPDATE');
+    $p->query('SELECT id FROM agents WHERE tenant_id=1 AND id=1 FOR UPDATE');
+    $p->exec("UPDATE jobs SET script_run_id=$run WHERE id=$gap");
+    srm_check(!repair_execution_refuse_unsent($p,1,$gap)
+        && $p->query("SELECT refused_at FROM repair_executions WHERE job_id=$gap")->fetchColumn()===null,
+        'a linked job cannot be refused at the source');
+    try {
+        repair_execution_assert_idle($p,1);
+        srm_check(false,'linked gap must still block');
+    } catch (RepairExecutionRefused $e) { srm_check($e->state==='unknown_receipt','linked gap remains unresolved'); }
+} finally { $p->rollBack(); }
+srm_check(sra_claim()!==null && $p->query("SELECT refused_at FROM repair_executions WHERE job_id=$gap")->fetchColumn()===null,
+    'an unpicked expired gap alone cannot park a new saved target even under Deny');
+foreach ([false,true] as $sweepGap) {
+    sra_reset();sra_approve();$run=sra_seed();$gap=$seedGap();
+    script_run_admission_wait($p,srm_row('script_runs',$run),srm_targets($run)[0],'execution_guard_deny',gmdate('Y-m-d H:i:s'));
+    $parked=srm_targets($run);
+    srm_check($parked[0]['reason_code']==='execution_guard_deny' && sra_claim()===null,'existing Deny wait excludes poll');
+    if ($sweepGap) srm_check(repair_execution_unsent_tick($p)['refused']===1,'sweep marks the only gap');
+    srm_check(sra_claim()===null && srm_targets($run)===$parked,'poll and sweep cannot re-arm a parked target');
+    script_run_reconcile($p,$run);
+    srm_check(srm_targets($run)[0]['reason_code']==='' && sra_claim()!==null
+        && ($p->query("SELECT refused_at FROM repair_executions WHERE job_id=$gap")->fetchColumn()!==null)===$sweepGap,
+        'reconciliation re-arms an existing wait with or without the gap mark');
+}
+sra_reset();sra_approve();$run=sra_seed();$seedGap();
+srm_check(repair_execution_unsent_tick($p)['refused']===1 && sra_claim()!==null,
+    'an already refused undelivered job does not prevent a new saved run');
+
 // Capacity-only requests make no parent/target writes; skip a full parent for another candidate.
 sra_reset();sra_approve();$run=sra_seed(2,['concurrency_limit'=>1]);$job=sra_claim();
 $before=[srm_row('script_runs',$run),srm_targets($run)];

@@ -890,6 +890,135 @@ function repair_execution_background_receipt_sql(): string
     return '(' . implode(' OR ', $owners) . ')';
 }
 
+const REPAIR_EXECUTION_UNSENT_JOB_SQL = "j.status='expired' AND j.picked_at IS NULL AND j.exit_code IS NULL
+    AND j.job_type IN ('powershell','cmd') AND j.delivered_via='poll'";
+const REPAIR_EXECUTION_UNSENT_RECEIPT_SQL = "r.delivered_at IS NULL AND r.refused_at IS NULL
+    AND r.owner_token REGEXP '^[0-9a-f]{64}$'";
+const REPAIR_EXECUTION_UNSENT_CASE_SQL = "r.owner_kind=CAST('automation' AS BINARY)
+    AND r.subject_id IS NOT NULL AND r.session_id IS NOT NULL
+    AND EXISTS (SELECT 1 FROM automation_runs ar JOIN automations au ON au.id=ar.automation_id
+        WHERE au.tenant_id=r.tenant_id AND ar.agent_id=r.agent_id AND ar.job_id=r.job_id AND ar.automation_id=r.subject_id)";
+const REPAIR_EXECUTION_CLOSED_CASE_SQL = "EXISTS (SELECT 1 FROM westy_diag_sessions s
+        WHERE s.tenant_id=r.tenant_id AND s.agent_id=r.agent_id AND s.id=r.session_id AND s.closed_at IS NOT NULL)
+    AND NOT EXISTS (SELECT 1 FROM westy_alert_queue_items i
+        LEFT JOIN westy_queue_approvals p ON p.tenant_id=i.tenant_id AND p.item_id=i.id
+            AND p.session_id=i.session_id AND p.status IN ('pending','approved')
+        WHERE i.tenant_id=r.tenant_id AND i.session_id=r.session_id
+            AND (i.status IN ('active','draining') OR p.id IS NOT NULL))";
+
+/** The caller holds tenant and device locks. Share schema probes only within that transaction. */
+function repair_execution_refuse_unsent(PDO $pdo, int $agentId, int $jobId, bool $sweep = false, ?array &$storage = null): bool
+{
+    if (!$pdo->inTransaction()) throw new LogicException('Unsent refusal requires a transaction');
+    if (!$sweep && !($storage['receipts'] ??= repair_execution_required($pdo))) return false;
+    $tid = tenant_require();
+    $job = $pdo->prepare(script_runs_legacy_sql($pdo, 'SELECT j.id FROM jobs j JOIN agents a ON a.id=j.agent_id
+        WHERE a.tenant_id=? AND j.agent_id=? AND j.id=? AND ' . REPAIR_EXECUTION_UNSENT_JOB_SQL .
+        '/*script_run_legacy*/ FOR UPDATE', 'j'));
+    $job->execute([$tid, $agentId, $jobId]);
+    if ($job->fetchColumn() === false) return false;
+
+    $r = tenant_query($pdo, 'SELECT r.* FROM repair_executions r
+        WHERE r.tenant_id=? AND r.agent_id=? AND r.job_id=? AND ' . REPAIR_EXECUTION_UNSENT_RECEIPT_SQL .
+        ($sweep ? ' AND r.expires_at<=UTC_TIMESTAMP()' : '') . ' FOR UPDATE',
+        [$tid, $agentId, $jobId])->fetch(PDO::FETCH_ASSOC);
+    if (!$r) return false;
+    if (!repair_execution_background_receipt($r)) {
+        if ($r['owner_kind'] !== 'automation' || !isset($r['subject_id'], $r['session_id'])) return false;
+        // Read without locking Westy after the receipt. A pending decision can return a finished item to draining.
+        try {
+            $case = tenant_query($pdo, 'SELECT 1 FROM repair_executions r
+                WHERE r.tenant_id=? AND r.agent_id=? AND r.job_id=? AND r.generation=? AND r.subject_id=? AND r.session_id=? AND '
+                . REPAIR_EXECUTION_UNSENT_CASE_SQL . ($sweep ? ' AND ' . REPAIR_EXECUTION_CLOSED_CASE_SQL : ''),
+                [$tid, $agentId, $jobId, $r['generation'], $r['subject_id'], $r['session_id']]);
+            if (!$case->fetchColumn()) return false;
+        } catch (PDOException $e) {
+            if (($e->errorInfo[1] ?? null) === 1146) return false;
+            throw $e;
+        }
+    }
+    require_once __DIR__ . '/endpoint_shell.php';
+    if (($storage['shell'] ??= endpoint_shell_installed($pdo)) && tenant_query($pdo,
+        'SELECT 1 FROM endpoint_shell_actions WHERE tenant_id=? AND agent_id=? AND job_id=? FOR UPDATE',
+        [$tid, $agentId, $jobId])->fetchColumn()) return false;
+    $audit = $pdo->prepare("SELECT 1 FROM audit_log WHERE tenant_id=? AND agent_id=?
+        AND action='job_requeue' AND detail=? LIMIT 1");
+    $audit->execute([$tid, $agentId, 'job=' . $jobId]);
+    if ($audit->fetchColumn() !== false) return false;
+
+    require_once __DIR__ . '/ai_staff.php';
+    ai_staff_execution_event($pdo, $r, 'refused', 'never_delivered');
+    $refused = tenant_query($pdo, 'UPDATE repair_executions SET refused_at=UTC_TIMESTAMP()
+        WHERE tenant_id=? AND agent_id=? AND generation=? AND job_id=? AND delivered_at IS NULL AND refused_at IS NULL',
+        [$tid, $agentId, $r['generation'], $jobId]);
+    if ($refused->rowCount() !== 1) throw new RuntimeException('Unsent receipt changed during refusal');
+    return true;
+}
+
+/** Unlocked discovery only. The device transaction rechecks every candidate. */
+function repair_execution_unsent_candidates(PDO $pdo, int $limit): array
+{
+    if ($limit <= 0 || !repair_execution_required($pdo)) return [];
+    require_once __DIR__ . '/endpoint_shell.php';
+    $owners = repair_execution_background_receipt_sql();
+    $caseTables = $pdo->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE()
+        AND table_name IN ('automation_runs','automations','westy_diag_sessions','westy_alert_queue_items','westy_queue_approvals')");
+    if ((int)$caseTables->fetchColumn() === 5) {
+        $owners = '(' . $owners . ' OR (' . REPAIR_EXECUTION_UNSENT_CASE_SQL . ' AND ' . REPAIR_EXECUTION_CLOSED_CASE_SQL . '))';
+    }
+    $native = endpoint_shell_installed($pdo) ? ' AND NOT EXISTS (SELECT 1 FROM endpoint_shell_actions n
+        WHERE n.tenant_id=r.tenant_id AND n.agent_id=r.agent_id AND n.job_id=r.job_id)' : '';
+    // Take one receipt per computer per round, oldest job first within each round.
+    $q = tenant_prepare($pdo, script_runs_legacy_sql($pdo, 'SELECT r.job_id, r.agent_id FROM repair_executions r
+        JOIN jobs j ON j.id=r.job_id AND j.agent_id=r.agent_id
+        JOIN agents a ON a.id=j.agent_id AND a.tenant_id=r.tenant_id
+        WHERE r.tenant_id=? AND r.expires_at<=UTC_TIMESTAMP() AND ' . REPAIR_EXECUTION_UNSENT_RECEIPT_SQL .
+        ' AND ' . REPAIR_EXECUTION_UNSENT_JOB_SQL . '/*script_run_legacy*/ AND ' . $owners . $native . "
+        AND NOT EXISTS (SELECT 1 FROM audit_log l
+            WHERE l.tenant_id=r.tenant_id AND l.agent_id=r.agent_id AND l.action='job_requeue' AND l.detail=CONCAT('job=',j.id))
+        ORDER BY ROW_NUMBER() OVER (PARTITION BY r.agent_id ORDER BY j.id), j.id LIMIT ?", 'j'));
+    $q->bindValue(1, tenant_require(), PDO::PARAM_INT);
+    $q->bindValue(2, min(100, $limit), PDO::PARAM_INT);
+    $q->execute();
+    return $q->fetchAll(PDO::FETCH_ASSOC);
+}
+
+/** The refusal marks and one audit commit together for each computer. */
+function repair_execution_unsent_tick(PDO $pdo, int $limit = 100): array
+{
+    $tid = tenant_require();
+    $result = ['refused' => 0, 'computers' => 0, 'errors' => 0];
+    $byAgent = [];
+    foreach (repair_execution_unsent_candidates($pdo, $limit) as $row) {
+        $byAgent[(int)$row['agent_id']][] = (int)$row['job_id'];
+    }
+    foreach ($byAgent as $agentId => $ids) {
+        try {
+            $count = mp_active_tenant_write($pdo, $tid, static function () use ($pdo, $tid, $agentId, $ids): int {
+                $device = $pdo->prepare('SELECT id FROM agents WHERE tenant_id=? AND id=? FOR UPDATE');
+                $device->execute([$tid, $agentId]);
+                if ($device->fetchColumn() === false) return 0;
+                $marked = [];
+                $storage = null;
+                foreach ($ids as $id) {
+                    if (repair_execution_refuse_unsent($pdo, $agentId, $id, true, $storage)) $marked[] = $id;
+                }
+                if (!$marked) return 0;
+                $count = count($marked);
+                mp_audit_write($pdo, $tid, null, $agentId, 'execution_unsent_refused',
+                    'count=' . $count . ' first_job=' . $marked[0] . ' last_job=' . $marked[$count - 1], '', true);
+                return $count;
+            });
+            $result['refused'] += $count;
+            if ($count > 0) ++$result['computers'];
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) throw $e;
+            ++$result['errors'];
+        }
+    }
+    return $result;
+}
+
 /** Finish an unpicked job and its self-healing outcome in the caller's tenant/device transaction. */
 function repair_execution_expire_unpicked_job(PDO $pdo, int $agentId, int $jobId, string $output, bool $hasOutcomes = true): bool
 {

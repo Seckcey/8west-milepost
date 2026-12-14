@@ -62,7 +62,7 @@ foreach ([
         last_seen_at DATETIME NULL DEFAULT CURRENT_TIMESTAMP)',
     "jobs (id INT PRIMARY KEY AUTO_INCREMENT, agent_id INT, created_by INT NULL, job_type VARCHAR(40),
         payload TEXT, status VARCHAR(20) DEFAULT 'queued', exit_code INT NULL, output TEXT,
-        picked_at DATETIME NULL, finished_at DATETIME NULL)",
+        picked_at DATETIME NULL, finished_at DATETIME NULL, delivered_via VARCHAR(16) DEFAULT 'poll')",
     'scripts (id INT PRIMARY KEY AUTO_INCREMENT, tenant_id INT NULL, language VARCHAR(20), platform VARCHAR(20) NULL,
         body TEXT, catalog_key VARCHAR(64) NULL, run_count INT DEFAULT 0)',
     "script_schedules (id INT PRIMARY KEY AUTO_INCREMENT, tenant_id INT, script_id INT, name VARCHAR(80),
@@ -304,6 +304,15 @@ foreach ($protectedKinds as $case => $kind) {
 $foreign = $historicalJob(9, 2);
 $legacyQueue = $schedule('cmd', 'cmd', 'echo fixture', 'device', 21);
 $legacyIds = [$historicalJob(21), $historicalJob(21), $historicalJob(21)];
+// Seed through the legacy mint while the coordination tables are still absent.
+$gaps = [];
+foreach ([701, 702, 703] as $device) {
+    $agent->execute([$device, 1, 1, 97, 'fixture-' . $device, 'Windows 11', $windows, '1.26.24', 0]);
+}
+$otherGap = $historicalJob(9, 2);
+for ($n = 0; $n < 250; ++$n) $gaps[] = $historicalJob(701 + $n % 2);
+$doubt = $historicalJob(703);
+$pdo->exec("UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id BETWEEN $otherGap AND $doubt");
 $linkLegacyJobs = static function () use ($pdo, $legacyIds, $legacyQueue): void {
     $link = $pdo->prepare('INSERT INTO script_dispatch_links (job_id, schedule_id, script_id, agent_id)
         SELECT ?, id, script_id, 21 FROM script_schedules WHERE tenant_id=1 AND id=?');
@@ -324,7 +333,7 @@ foreach ([
         session_id INT, script_sha256 CHAR(64), approval_fingerprint CHAR(64), expires_at DATETIME,
         delivered_at DATETIME NULL, refused_at DATETIME NULL)',
     'endpoint_shell_presence (tenant_id INT)',
-    'endpoint_shell_actions (tenant_id INT, agent_id INT, state VARCHAR(20), mode VARCHAR(20), expires_at DATETIME)',
+    'endpoint_shell_actions (tenant_id INT, agent_id INT, state VARCHAR(20), mode VARCHAR(20), expires_at DATETIME, job_id INT)',
     'endpoint_shell_preferences (tenant_id INT, client_id INT, subject VARCHAR(40), tool_restrictions_json TEXT)',
     'maintenance_windows (id INT PRIMARY KEY, tenant_id INT, is_enabled INT)',
     'westy_alert_queues (id INT PRIMARY KEY, tenant_id INT, active_tenant INT)',
@@ -342,7 +351,7 @@ $pdo->prepare("INSERT INTO repair_executions (tenant_id,agent_id,job_id,owner_ki
     (1,12,?,'westy','2001-01-01 00:05:00','2001-01-01 00:00:00'),
     (1,13,?,'operator',UTC_TIMESTAMP() + INTERVAL 1 HOUR,NULL),
     (2,14,?,'operator',UTC_TIMESTAMP() + INTERVAL 1 HOUR,NULL)")->execute([$seed[12], $seed[13], $seed[14]]);
-$pdo->exec("INSERT INTO endpoint_shell_actions VALUES
+$pdo->exec("INSERT INTO endpoint_shell_actions (tenant_id,agent_id,state,mode,expires_at) VALUES
     (1,10,'unknown','script','2001-01-01 00:00:00'),
     (1,15,'running','script',UTC_TIMESTAMP() + INTERVAL 1 HOUR),
     (2,16,'claimed','script',UTC_TIMESTAMP() + INTERVAL 1 HOUR),
@@ -528,5 +537,205 @@ foreach (array_slice($legacyIds, 0, 2) as $id) {
         'An older duplicate has the same terminal output and was never picked');
 }
 $check($sweep() === ['expired' => 0, 'computers' => 0] && count($audit(21)) === 2, 'A repeat sweep writes no duplicate audit');
+
+// Leave all earlier job history intact, with no due schedules during the receipt-only passes.
+$pdo->exec('UPDATE script_schedules SET is_enabled=0');
+$pdo->exec('ALTER TABLE jobs ADD script_run_id INT NULL');
+$pdo->exec('ALTER TABLE endpoint_shell_actions ADD created_at DATETIME');
+$pdo->exec('UPDATE agents SET is_archived=1 WHERE id=702');
+foreach ($gaps as $n => $id) $endedLease($id, $n % 2 ? 'automation' : 'schedule');
+$endedLease($otherGap, 'schedule', 2);
+$endedLease($doubt, 'schedule');
+$sql("UPDATE repair_executions SET owner_token=SHA2(job_id,256) WHERE job_id BETWEEN ? AND ?", [$otherGap, $gaps[249]]);
+$tick = static fn(int $limit): array => tenant_scope(1, static fn(): array => repair_execution_unsent_tick($pdo, $limit));
+$candidateIds = static fn(): array => tenant_scope(1, static fn(): array => array_column(repair_execution_unsent_candidates($pdo, 100), 'job_id'));
+$markDoubt = static function (bool $sweep) use ($pdo, $doubt): bool {
+    return tenant_scope(1, static fn(): bool => mp_active_tenant_write($pdo, 1, static function () use ($pdo, $doubt, $sweep): bool {
+        $pdo->query('SELECT id FROM agents WHERE tenant_id=1 AND id=703 FOR UPDATE');
+        return repair_execution_refuse_unsent($pdo, 703, $doubt, $sweep);
+    }));
+};
+$gapAudit = static fn(): array => $pdo->query("SELECT detail FROM audit_log
+    WHERE tenant_id=1 AND action='execution_unsent_refused' ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
+$assertIdle = static function (int $device) use ($pdo): void {
+    tenant_scope(1, static fn() => mp_active_tenant_write($pdo, 1, static fn() => repair_execution_assert_idle($pdo, $device)));
+};
+$unchanged = static fn(): array => [$pdo->query('SELECT * FROM jobs ORDER BY id')->fetchAll(),
+    $pdo->query('SELECT * FROM script_dispatch_links ORDER BY job_id')->fetchAll()];
+$baseline = $unchanged();
+$check($pdo->query("SELECT COUNT(*) FROM jobs WHERE id BETWEEN $otherGap AND $doubt
+    AND (status IN ('queued','running') OR picked_at IS NOT NULL)")->fetchColumn() === 0,
+    'Gap fixture starts without live or picked gap jobs');
+$pdo->beginTransaction();
+try {
+    $check($tick(500) === ['refused'=>100, 'computers'=>2, 'errors'=>0] && $readJob($otherGap, 2)['refused_at'] === null,
+        'Even a larger limit only drains 100 jobs for the current tenant');
+} finally { $pdo->rollBack(); }
+$pdo->exec("UPDATE tenants SET status='suspended' WHERE id=2");
+$expectedAudit = [];
+foreach ([100, 100, 50, 0] as $index => $count) {
+    $dispatch($count ? 'unsent_refused=' . $count : 'nothing due');
+    $offset = $index * 100;
+    if ($count) foreach ([0, 1] as $parity) {
+        $expectedAudit[] = 'count=' . ($count / 2) . ' first_job=' . $gaps[$offset + $parity]
+            . ' last_job=' . $gaps[$offset + $count - 2 + $parity];
+    }
+    $marked = $sql('SELECT job_id FROM repair_executions WHERE tenant_id=1 AND agent_id IN (701,702)
+        AND refused_at IS NOT NULL ORDER BY job_id', [])->fetchAll(PDO::FETCH_COLUMN);
+    $check($marked === array_slice($gaps, 0, $offset + $count) && $gapAudit() === $expectedAudit && $unchanged() === $baseline,
+        'Oldest first, one audit per changed computer, no job or dispatch link writes on pass ' . $index);
+}
+$assertIdle(701);
+$assertIdle(702);
+
+$sql("UPDATE repair_executions SET owner_token=SHA2(job_id,256) WHERE job_id=?", [$doubt]);
+foreach ([
+    'picked'=>"UPDATE jobs SET picked_at=UTC_TIMESTAMP() WHERE id=?",
+    'exit'=>"UPDATE jobs SET exit_code=0 WHERE id=?",
+    'running'=>"UPDATE jobs SET status='running' WHERE id=?",
+    'queued'=>"UPDATE jobs SET status='queued' WHERE id=?",
+    'realtime'=>"UPDATE jobs SET delivered_via='realtime' WHERE id=?",
+    'delivered'=>"UPDATE repair_executions SET delivered_at=UTC_TIMESTAMP() WHERE job_id=?",
+    'live'=>"UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()+INTERVAL 1 HOUR WHERE job_id=?",
+    'native'=>"UPDATE repair_executions SET owner_token='native:1' WHERE job_id=?",
+    'print'=>"UPDATE repair_executions SET owner_token='print:1' WHERE job_id=?",
+    'shell'=>"INSERT INTO endpoint_shell_actions(tenant_id,agent_id,state,job_id) VALUES(1,703,'completed',?)",
+    'requeued'=>"INSERT INTO audit_log(tenant_id,agent_id,action,detail) VALUES(1,703,'job_requeue',CONCAT('job=',?))",
+    'session'=>"UPDATE repair_executions SET owner_kind='automation',session_id=700 WHERE job_id=?",
+    'westy'=>"UPDATE repair_executions SET owner_kind='westy',session_id=700 WHERE job_id=?",
+    'rollback'=>"UPDATE repair_executions SET owner_kind='rollback' WHERE job_id=?",
+    'operator'=>"UPDATE repair_executions SET owner_kind='operator' WHERE job_id=?",
+] as $case => $change) {
+    $pdo->beginTransaction();
+    try {
+        $sql($change, [$doubt]);
+        if ($case === 'queued') $sql('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()+INTERVAL 1 HOUR WHERE job_id=?', [$doubt]);
+        $before = $readJob($doubt);
+        if (in_array($case, ['shell','requeued'], true)) {
+            $check(!$markDoubt(false) && !$markDoubt(true), "Source and locked sweep refuse to mark $case");
+        }
+        $check($tick(100) === ['refused'=>0, 'computers'=>0, 'errors'=>0] && $readJob($doubt) === $before,
+            "Sweep leaves $case untouched");
+        try {
+            $assertIdle(703);
+            $check(false, "$case still blocks");
+        } catch (RepairExecutionRefused $e) {
+            $check($e->state === ($case === 'queued' ? 'active' : 'unknown_receipt'), "$case keeps its refusal state");
+        }
+    } finally { $pdo->rollBack(); }
+}
+// The cron opens a new connection and discovers the newly installed script-run column.
+$sql('UPDATE jobs SET script_run_id=9001 WHERE id=?', [$doubt]);
+$dispatch('nothing due');
+$check($readJob($doubt)['refused_at'] === null, 'Linked expired jobs stay with their own lifecycle');
+$sql('UPDATE jobs SET script_run_id=NULL WHERE id=?', [$doubt]);
+$sql('UPDATE repair_executions SET tenant_id=2 WHERE job_id=?', [$doubt]);
+$dispatch('nothing due');
+$sql('UPDATE repair_executions SET tenant_id=1 WHERE job_id=?', [$doubt]);
+$pdo->exec('UPDATE agents SET tenant_id=2 WHERE id=703');
+$dispatch('nothing due');
+$pdo->exec('UPDATE agents SET tenant_id=1 WHERE id=703');
+$check($readJob($doubt)['refused_at'] === null && $gapAudit() === $expectedAudit, 'Foreign and moved receipts stay untouched');
+
+// Excluded rows cannot spend a batch slot, even on a computer with a long history.
+$pdo->beginTransaction();
+try {
+    $sql('UPDATE repair_executions SET refused_at=NULL WHERE job_id BETWEEN ? AND ?', [$gaps[0], $gaps[99]]);
+    $sql("INSERT INTO endpoint_shell_actions(tenant_id,agent_id,state,job_id)
+        SELECT tenant_id,agent_id,'completed',job_id FROM repair_executions WHERE job_id BETWEEN ? AND ?", [$gaps[0], $gaps[49]]);
+    $sql("INSERT INTO audit_log(tenant_id,agent_id,action,detail)
+        SELECT tenant_id,agent_id,'job_requeue',CONCAT('job=',job_id) FROM repair_executions WHERE job_id BETWEEN ? AND ?", [$gaps[50], $gaps[99]]);
+    $check($candidateIds() === [$doubt] && $tick(100) === ['refused'=>1, 'computers'=>1, 'errors'=>0]
+        && $readJob($doubt)['refused_at'] !== null && $candidateIds() === [],
+        'A hundred native or requeued jobs do not hide a clean receipt on the first tick');
+} finally { $pdo->rollBack(); }
+
+// A failed device rolls back its entire batch. The next device still commits.
+$sql('UPDATE repair_executions SET refused_at=NULL WHERE job_id IN (?,?,?)', [$gaps[0], $gaps[2], $gaps[1]]);
+$pdo->exec("CREATE TRIGGER fixture_unsent_failure BEFORE UPDATE ON repair_executions FOR EACH ROW BEGIN
+    IF OLD.job_id={$gaps[2]} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='fixture failure'; END IF;
+END");
+try {
+    $dispatch('internal_error=1, unsent_refused=2', 1);
+    $check($readJob($gaps[0])['refused_at'] === null && $readJob($gaps[2])['refused_at'] === null
+        && $readJob($gaps[1])['refused_at'] !== null && $readJob($doubt)['refused_at'] !== null
+        && count($gapAudit()) === count($expectedAudit) + 2 && $unchanged() === $baseline,
+        'Cron counts only committed refusals and audits after a device failure');
+    $pdo->exec('UPDATE repair_executions SET refused_at=NULL WHERE tenant_id=1 AND agent_id=701 AND refused_at IS NOT NULL');
+    foreach ([$gaps[249], $doubt] as $later) {
+        $sql('UPDATE repair_executions SET refused_at=NULL WHERE job_id=?', [$later]);
+        $check(count($candidateIds()) === 100 && $tick(100) === ['refused'=>1, 'computers'=>1, 'errors'=>1]
+            && $readJob($later)['refused_at'] !== null
+            && (int)$pdo->query('SELECT COUNT(*) FROM repair_executions WHERE agent_id=701 AND refused_at IS NULL')->fetchColumn() === 125,
+            'A persistent failure on 125 earlier receipts cannot starve another computer');
+    }
+    // Only the newest 50 receipts on the healthy computer are waiting, behind 76 older failures.
+    $sql('UPDATE repair_executions SET refused_at=NULL WHERE tenant_id=1 AND agent_id=702 AND job_id>=?', [$gaps[151]]);
+    $rounds = [];
+    for ($n = 0; $n < 100; $n += 2) {
+        $rounds[] = $gaps[$n];
+        $rounds[] = $gaps[151 + $n];
+    }
+    $check($candidateIds() === $rounds && $tick(100) === ['refused'=>50, 'computers'=>1, 'errors'=>1]
+        && (int)$pdo->query('SELECT COUNT(*) FROM repair_executions WHERE agent_id=702 AND refused_at IS NULL')->fetchColumn() === 0,
+        'The healthy computer gets every second slot even when the older batch rolls back');
+} finally { $pdo->exec('DROP TRIGGER fixture_unsent_failure'); }
+$check($tick(100)['refused'] === 100 && $tick(100)['refused'] === 25 && $candidateIds() === [],
+    'The failed computer drains in order once its write succeeds');
+
+// Start with a qualifying closed automation case. Change just one fact at a time.
+$pdo->exec('CREATE TABLE westy_diag_sessions(id INT PRIMARY KEY,tenant_id INT,agent_id INT,closed_at DATETIME)');
+$pdo->exec('ALTER TABLE westy_alert_queue_items ADD status VARCHAR(20), ADD UNIQUE KEY uq_westy_queue_session(session_id)');
+$pdo->exec('ALTER TABLE westy_queue_approvals ADD tenant_id INT, ADD item_id INT, ADD session_id INT, ADD status VARCHAR(20),
+    ADD KEY idx_westy_queue_approval_item(tenant_id,item_id,id)');
+$pdo->exec('INSERT INTO westy_diag_sessions VALUES(700,1,703,UTC_TIMESTAMP())');
+$pdo->exec("INSERT INTO westy_alert_queue_items VALUES(712,1,703,700,'needs_human')");
+$pdo->exec("INSERT INTO westy_queue_approvals VALUES(700,1,712,700,'consumed')");
+$sql('INSERT INTO automation_runs VALUES(700,1,703,?)', [$doubt]);
+$sql("UPDATE repair_executions SET refused_at=NULL,owner_kind='automation',session_id=700 WHERE job_id=?", [$doubt]);
+$check($candidateIds() === [$doubt], 'The closed case with a matching run and consumed approval qualifies');
+$checkCaseHeld = static function (string $case) use ($check, $candidateIds, $markDoubt, $tick, $readJob, $doubt, $assertIdle): void {
+    $check($candidateIds() === [] && !$markDoubt(true) && $tick(100) === ['refused'=>0, 'computers'=>0, 'errors'=>0]
+        && $readJob($doubt)['refused_at'] === null, "Discovery and locked check skip $case");
+    try {
+        $assertIdle(703);
+        $check(false, "$case must still block");
+    } catch (RepairExecutionRefused $e) {
+        $check($e->state === 'unknown_receipt', "$case still blocks");
+    }
+};
+foreach ([
+    'open session'=>'UPDATE westy_diag_sessions SET closed_at=NULL WHERE id=700',
+    'missing session'=>'DELETE FROM westy_diag_sessions WHERE id=700',
+    'foreign session'=>'UPDATE westy_diag_sessions SET tenant_id=2 WHERE id=700',
+    'different computer'=>'UPDATE westy_diag_sessions SET agent_id=701 WHERE id=700',
+    'active item'=>"UPDATE westy_alert_queue_items SET status='active' WHERE id=712",
+    'draining item'=>"UPDATE westy_alert_queue_items SET status='draining' WHERE id=712",
+    'pending approval'=>"UPDATE westy_queue_approvals SET status='pending' WHERE id=700",
+    'approved request'=>"UPDATE westy_queue_approvals SET status='approved' WHERE id=700",
+    'pending beside consumed'=>"INSERT INTO westy_queue_approvals VALUES(701,1,712,700,'pending')",
+    'missing run'=>'DELETE FROM automation_runs WHERE id=700',
+    'wrong automation'=>"UPDATE repair_executions SET subject_id=2 WHERE job_id=$doubt",
+    'wrong run device'=>'UPDATE automation_runs SET agent_id=701 WHERE id=700',
+    'Westy probe'=>"UPDATE repair_executions SET owner_kind='westy' WHERE job_id=$doubt",
+    'rollback receipt'=>"UPDATE repair_executions SET owner_kind='rollback' WHERE job_id=$doubt",
+] as $case => $change) {
+    $pdo->beginTransaction();
+    try {
+        $pdo->exec($change);
+        if (in_array($case, ['Westy probe','rollback receipt','missing run','wrong automation','wrong run device'], true)) {
+            $check(!$markDoubt(false), "Source rejects $case on the otherwise matching case");
+        }
+        $checkCaseHeld($case);
+    } finally { $pdo->rollBack(); }
+}
+foreach (['westy_diag_sessions','westy_alert_queue_items','westy_queue_approvals'] as $table) {
+    $pdo->exec("RENAME TABLE $table TO missing_case_table");
+    try { $checkCaseHeld("missing $table"); }
+    finally { $pdo->exec("RENAME TABLE missing_case_table TO $table"); }
+}
+$dispatch('unsent_refused=1');
+$check($readJob($doubt)['refused_at'] !== null && $unchanged() === $baseline, 'Closed case clears without job or link changes');
+$assertIdle(703);
 
 echo "PASS $checks scheduled-script MySQL checks\n";

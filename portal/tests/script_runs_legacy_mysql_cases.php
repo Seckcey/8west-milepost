@@ -141,6 +141,12 @@ function sr_service_routes(string $stage, bool $linked): void
         $p->exec('DELETE FROM jobs WHERE id=' . $id);
     }
     if (!$linked) {
+        $id = jrc_insert(1, 'powershell', 'synthetic poll', 'running', 'poll', 'NOW()');
+        $before = jrc_job($id);
+        $r = au_page('api/svc/job_requeue.php', ['method'=>'POST'], ['agent_id'=>1,'tenant_id'=>1,'job_id'=>$id]);
+        au_check(($r['requeued'] ?? null) === false && ($r['refused'] ?? null) === false && jrc_job($id) === $before,
+            "$stage: realtime requeue never clears a poll pickup");
+        $p->exec('DELETE FROM jobs WHERE id=' . $id);
         $id = jrc_insert(1, 'lan_install', '{}', 'running', 'poll', 'NOW()');
         $before = jrc_job($id);
         $r = au_page('api/svc/job_result.php', ['method'=>'POST'], ['agent_id'=>1,'tenant_id'=>1,'job_id'=>$id,
@@ -221,8 +227,10 @@ $row = ['job_id' => $linked, 'agent_id' => 1];
 $db->exec('CREATE TABLE customer_security_installations(id INT PRIMARY KEY,tenant_id INT,order_id INT,agent_id INT,job_id INT)');
 $db->prepare('INSERT INTO customer_security_installations VALUES(1,1,1,1,?)')->execute([$linked]);
 $db->exec("CREATE TABLE repair_executions(generation INT PRIMARY KEY,tenant_id INT,agent_id INT,job_id INT,session_id INT,
-    owner_kind VARCHAR(20) NOT NULL DEFAULT 'operator',delivered_at DATETIME NULL,refused_at DATETIME NULL)");
-$db->prepare('INSERT INTO repair_executions(generation,tenant_id,agent_id,job_id,session_id) VALUES(1,1,1,?,1)')->execute([$linked]);
+    owner_kind VARCHAR(20) NOT NULL DEFAULT 'operator',owner_token CHAR(64) NOT NULL,
+    delivered_at DATETIME NULL,refused_at DATETIME NULL)");
+$db->prepare('INSERT INTO repair_executions(generation,tenant_id,agent_id,job_id,session_id,owner_token)
+    VALUES(1,1,1,?,1,SHA2(1,256))')->execute([$linked]);
 $domainBefore = [$db->query('SELECT * FROM customer_security_installations')->fetchAll(), $db->query('SELECT * FROM repair_executions')->fetchAll()];
 $db->exec('CREATE TABLE tool_invocations(id INT PRIMARY KEY,job_id INT,status VARCHAR(20),reason VARCHAR(100),decided_at DATETIME NULL)');
 $db->prepare("INSERT INTO tool_invocations VALUES(1,?,'dispatched','synthetic',NULL)")->execute([$linked]);
@@ -267,7 +275,8 @@ au_check([$db->query('SELECT * FROM customer_security_installations')->fetchAll(
 $linkedDone = jrc_insert(1, 'powershell', 'synthetic linked result', 'done', 'poll', 'NOW()');
 $ordinary = jrc_insert(1, 'powershell', 'synthetic ordinary sweep', 'queued', 'poll', 'NULL');
 $p->exec("UPDATE jobs SET script_run_id=7001,exit_code=0,finished_at=NOW() WHERE id=$linkedDone");
-$db->prepare('INSERT INTO repair_executions(generation,tenant_id,agent_id,job_id,session_id) VALUES(2,1,1,?,1),(3,1,1,?,1)')->execute([$linkedDone, $ordinary]);
+$db->prepare('INSERT INTO repair_executions(generation,tenant_id,agent_id,job_id,session_id,owner_token)
+    VALUES(2,1,1,?,1,SHA2(2,256)),(3,1,1,?,1,SHA2(3,256))')->execute([$linkedDone, $ordinary]);
 $linkedBefore = $db->query("SELECT * FROM jobs WHERE id IN ($linked,$linkedDone) ORDER BY id")->fetchAll();
 $repairBefore = $db->query('SELECT * FROM repair_executions WHERE generation IN (1,2) ORDER BY generation')->fetchAll();
 $runBefore = [$db->query('SELECT * FROM script_runs ORDER BY id')->fetchAll(), $db->query('SELECT * FROM script_run_targets ORDER BY run_id,agent_id')->fetchAll()];
