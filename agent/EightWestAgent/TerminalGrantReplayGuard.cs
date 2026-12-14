@@ -10,8 +10,10 @@ namespace EightWest.Agent
     internal sealed class TerminalClockState
     {
         internal const int MaxSpans = 4;
+        internal const int SaveSeconds = 30;
         private const int Tolerance = 5, AgreementSeconds = 600;
         private const int Window = TerminalManager.MaxGrantFutureSecs;
+        private const long MaxUnixTime = 253402300799L;
 
         internal sealed class Span
         {
@@ -20,37 +22,59 @@ namespace EightWest.Agent
 
         public long est, tick;
         public string boot;
+        public bool adopted;
         public Span open;
         public List<Span> closed = new List<Span>();
         private long _lastWall, _agreementWall, _agreementMono, _floor;
+        internal bool Ahead => adopted && _lastWall < est - Tolerance;
 
         internal string Encode() => new JavaScriptSerializer().Serialize(this);
 
         internal static TerminalClockState Decode(string value)
         {
             var json = new JavaScriptSerializer { MaxJsonLength = 4096, RecursionLimit = 6 };
-            var state = json.Deserialize<TerminalClockState>(value);
-            // Only the agent's own representation is valid, including all required fields.
-            if (state == null || state.Encode() != value || state.est <= 0 || state.est > 253402300799L
-                || state.tick < 0 || state.tick > (long)(ulong.MaxValue / 1000)
-                || (state.boot != null && !Guid.TryParseExact(state.boot, "N", out _))
-                || (state.open != null && !Valid(state.open))
-                || state.closed == null || state.closed.Count > MaxSpans || state.closed.Exists(s => !Valid(s)))
+            if (!(json.DeserializeObject(value) is Dictionary<string, object> data)
+                || !data.TryGetValue("boot", out var id) || (id != null && !Guid.TryParseExact(id as string, "N", out _))
+                || !data.TryGetValue("open", out var active)
+                || !data.TryGetValue("closed", out var spans) || !(spans is object[] history) || history.Length > MaxSpans
+                || (data.TryGetValue("adopted", out var adopted) && !(adopted is bool)))
                 throw new InvalidDataException();
+            var state = new TerminalClockState
+            {
+                est = Seconds(data, "est"), tick = Seconds(data, "tick"), boot = (string)id,
+                adopted = adopted is bool ahead && ahead, open = active == null ? null : ReadSpan(active)
+            };
+            foreach (var span in history) state.closed.Add(ReadSpan(span));
             return state;
         }
 
-        private static bool Valid(Span span) =>
-            span != null && span.from > 0 && span.from <= span.to && span.to <= 253402300799L;
+        private static long Seconds(Dictionary<string, object> data, string name)
+        {
+            if (!data.TryGetValue(name, out var value) || (!(value is int) && !(value is long)))
+                throw new InvalidDataException();
+            var seconds = Convert.ToInt64(value);
+            if (name == "tick" ? seconds < 0 || seconds > (long)(ulong.MaxValue / 1000)
+                : seconds <= 0 || seconds > MaxUnixTime) throw new InvalidDataException();
+            return seconds;
+        }
+
+        private static Span ReadSpan(object value)
+        {
+            if (!(value is Dictionary<string, object> fields)) throw new InvalidDataException();
+            var span = new Span { from = Seconds(fields, "from"), to = Seconds(fields, "to") };
+            if (span.from > span.to) throw new InvalidDataException();
+            return span;
+        }
 
         internal void Start(long wall, long mono, bool persisted, string identity = null)
         {
-            if (identity != null && boot == identity && mono >= tick) est += mono - tick;
+            var elapsed = identity != null && boot == identity && mono >= tick ? mono - tick : 0;
+            est += elapsed;
             boot = identity;
             _lastWall = _agreementWall = wall;
             tick = _agreementMono = mono;
-            if (persisted) _floor = est + Window;
-            if (open != null) Close(open.to);
+            if (persisted) _floor = est + Window + SaveSeconds + 1;
+            if (open != null) Close(open.to + elapsed);
             if (wall > est + Tolerance) open = new Span { from = wall, to = wall };
         }
 
@@ -61,7 +85,13 @@ namespace EightWest.Agent
             var now = wall ?? projected;
             var gap = now - projected;
             est += elapsed;
-            if (gap < -Tolerance && open != null) Close(projected);
+            if (open != null)
+            {
+                // Carry the highest reading forward between samples, including small adjustments.
+                var high = open.to + elapsed;
+                if (now < high - Tolerance) Close(high);
+                else open.to = Math.Max(high, now);
+            }
             if (gap > Tolerance) _floor = Math.Max(_floor, est + Window);
 
             // Compare the whole interval too, so small adjustments cannot add up to a step.
@@ -73,6 +103,7 @@ namespace EightWest.Agent
             }
             else if (duration >= AgreementSeconds)
             {
+                if (now > est + Tolerance) adopted = true;
                 est = Math.Max(est, now);
                 if (open != null && open.to <= est) open = null;
                 closed.RemoveAll(span => span.to + Window <= est);
@@ -81,7 +112,6 @@ namespace EightWest.Agent
             }
 
             if (open == null && now > est + Tolerance) open = new Span { from = now, to = now };
-            if (open != null) open.to = Math.Max(open.to, now);
             _lastWall = now;
             tick = mono;
         }
@@ -114,7 +144,8 @@ namespace EightWest.Agent
     public sealed class TerminalGrantReplayGuard
     {
         private const long FullWarningEverySecs = 60;
-        private const int SaveSeconds = 30;
+        private const int SaveSeconds = TerminalClockState.SaveSeconds;
+        private const int SaveMargin = 5;
 
         /// <summary>The one memory the running service uses, for the life of the process.</summary>
         public static readonly TerminalGrantReplayGuard ProcessWide = new TerminalGrantReplayGuard();
@@ -129,8 +160,9 @@ namespace EightWest.Agent
         private ITerminalClockFile _file;
         private Func<long> _wallSeconds;
         private string _boot, _saved;
-        private long _savedTick;
-        private bool _storageFailed;
+        private long _savedTick = -1;
+        private bool _storageFailed, _invalidStart, _savePending;
+        private long? _lastAheadWarning;
         private Timer _timer;
         private bool _warnedFull;
         private long _lastFullWarningMono;
@@ -193,6 +225,14 @@ namespace EightWest.Agent
             lock (_gate) AdvanceLocked(flush: true);
         }
 
+        internal void Resume()
+        {
+            lock (_gate)
+            {
+                if (_file != null && _clock != null) AdvanceLocked(flush: true, resume: true);
+            }
+        }
+
         /// <summary>How many grants are remembered right now.</summary>
         public int Count
         {
@@ -228,6 +268,7 @@ namespace EightWest.Agent
                 AdvanceLocked(wallNowUnix);
                 if (RefusedLocked(snonce, expiryUnix, _lastMono)) return false;
                 _expiryByNonce.Add(snonce, expiryUnix);
+                if (_file != null) SaveLocked(spent: true);
                 return true;
             }
         }
@@ -241,41 +282,46 @@ namespace EightWest.Agent
             return _lastMono;
         }
 
-        private void AdvanceLocked(long? wall = null, bool flush = false)
+        private void AdvanceLocked(long? wall = null, bool flush = false, bool resume = false)
         {
             try
             {
-                var stored = _file?.Read();
-                if (_storageFailed && stored != null) return;
+                if (_invalidStart && !_file.IsMissing()) return;
+                var stored = _clock == null ? _file?.Read() : null;
                 var mono = MonoLocked();
                 if (_file != null) wall = _wallSeconds();
-                if (_clock == null || (_file != null && stored == null))
+                if (_clock == null)
                 {
                     if (!wall.HasValue) return;
                     _saved = stored;
-                    _clock = stored == null ? new TerminalClockState { est = wall.Value }
-                        : TerminalClockState.Decode(stored);
+                    try
+                    {
+                        _clock = stored == null ? new TerminalClockState { est = wall.Value }
+                            : TerminalClockState.Decode(stored);
+                    }
+                    catch { throw new InvalidDataException(); }
+                    if (_boot != null && _clock.boot == _boot && mono >= _clock.tick) _savedTick = _clock.tick;
                     _clock.Start(wall.Value, mono, _file != null, _boot);
+                    _invalidStart = false;
                     flush = true;
                 }
                 else
                 {
-                    if (stored != _saved) throw new InvalidDataException();
                     var previous = _clock.open;
-                    _clock.Advance(mono, wall);
+                    if (resume) _clock.Start(wall.Value, mono, true, _boot);
+                    else _clock.Advance(mono, wall);
                     flush |= previous != _clock.open || mono - _savedTick >= SaveSeconds;
                 }
-                if (_file != null && flush)
+                if (_clock.Ahead && !_lastAheadWarning.HasValue) WarnAheadLocked();
+                if (_file != null && (flush || _savePending)) SaveLocked();
+            }
+            catch (Exception ex)
+            {
+                if (_clock == null && !_invalidStart && (ex is InvalidDataException || ex is System.Text.DecoderFallbackException))
                 {
-                    var value = _clock.Encode();
-                    if (value != _saved) _file.Write(value, _saved != null);
-                    _saved = value;
-                    _savedTick = mono;
+                    _invalidStart = true;
                     _storageFailed = false;
                 }
-            }
-            catch
-            {
                 ClockFailedLocked();
                 return;
             }
@@ -285,18 +331,55 @@ namespace EightWest.Agent
                     _expiryByNonce.Remove(nonce);
         }
 
+        private void SaveLocked(bool spent = false)
+        {
+            try
+            {
+                var value = _clock.Encode();
+                if (spent || _savePending || value != _saved) _file.Write(value, _saved != null);
+                _saved = value;
+                _savedTick = _clock.tick;
+                _savePending = _storageFailed = false;
+            }
+            catch
+            {
+                if (!_savePending)
+                    try { _warn("Terminal: clock save failed. Retrying on the next tick or open."); } catch { }
+                _savePending = true;
+                _storageFailed = _savedTick < 0 || _clock.tick - _savedTick > SaveSeconds + SaveMargin;
+            }
+        }
+
         private void ClockFailedLocked()
         {
             if (_storageFailed) return;
             _storageFailed = true;
-            try { _warn("Terminal: clock storage is unavailable. Terminal grants are refused."); }
+            try
+            {
+                _warn(_invalidStart
+                    ? "Terminal: invalid clock file or permissions. Grants are refused until an administrator removes terminal-clock.json."
+                    : "Terminal: clock storage is unavailable. Terminal grants are refused.");
+            }
+            catch { }
+        }
+
+        private void WarnAheadLocked()
+        {
+            _lastAheadWarning = _lastMono;
+            try { _warn("Terminal: the saved clock estimate is ahead of Windows time. "
+                + "Grants expiring at or before that estimate are refused. Check the system clock."); }
             catch { }
         }
 
         private bool RefusedLocked(string snonce, long expiryUnix, long mono)
         {
             if (_storageFailed || string.IsNullOrEmpty(snonce)) return true;
-            if (_clock != null && _clock.Refuses(expiryUnix)) return true;
+            if (_clock != null && _clock.Refuses(expiryUnix))
+            {
+                if (_clock.Ahead && expiryUnix <= _clock.est && mono - _lastAheadWarning >= 3600)
+                    WarnAheadLocked();
+                return true;
+            }
             if (_expiryByNonce.ContainsKey(snonce)) return true;
             if (_expiryByNonce.Count >= _capacity)
             {

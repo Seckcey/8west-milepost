@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Security.AccessControl;
 using System.Security.Principal;
 using System.Web.Script.Serialization;
@@ -19,15 +20,22 @@ namespace EightWest.Agent.Tests
         {
             internal long True = Start, Wall = Start, Tick = 1000;
             internal string Identity = Boot, Saved;
-            internal int Writes;
-            internal bool WriteFailure;
+            internal int Reads, Writes, Attempts;
+            internal bool ReadFailure, WriteFailure;
             internal readonly List<string> Warnings = new List<string>();
             internal TerminalGrantReplayGuard Guard;
             internal TerminalClockState Snapshot => new JavaScriptSerializer().Deserialize<TerminalClockState>(Saved);
 
-            public string Read() => Saved;
+            public string Read()
+            {
+                Reads++;
+                if (ReadFailure) throw new IOException();
+                return Saved;
+            }
+            public bool IsMissing() => Saved == null;
             public void Write(string value, bool replace)
             {
+                Attempts++;
                 if (WriteFailure || replace != (Saved != null)) throw new IOException();
                 Saved = value;
                 Writes++;
@@ -62,8 +70,13 @@ namespace EightWest.Agent.Tests
             Console.WriteLine("== Terminal clock ==");
             StartupTests(check);
             FileTests(check);
+            SaveRetryTests(check);
+            EstimateWarningTests(check);
             StepTests(check);
             RecoveryTests(check);
+            TimeServiceStepTests(check);
+            RebootWithEarlierHardwareClock(check);
+            ServiceResumeTests(check);
             SequenceTests(check, countSleep: true);
             SequenceTests(check, countSleep: false);
             if (TerminalManager.IsSupported) ManagerTests(check);
@@ -265,8 +278,8 @@ namespace EightWest.Agent.Tests
             ahead.Wall += Year;
             ahead.Restart();
             check(ahead.Snapshot.est == ahead.True && ahead.Snapshot.open.from == ahead.Wall
-                && ahead.Guard.WouldRefuse("boundary", ahead.True + 150)
-                && !ahead.Guard.WouldRefuse("past", ahead.True + 151),
+                && ahead.Guard.WouldRefuse("boundary", ahead.True + 181)
+                && !ahead.Guard.WouldRefuse("past", ahead.True + 182),
                 "rebuilding nonce memory with a clock a year ahead uses the stored estimate");
             ahead.Wait(600);
             ahead.Guard.Tick();
@@ -286,17 +299,191 @@ namespace EightWest.Agent.Tests
                 "a consistently slow initial clock and estimate share the same local grant window");
         }
 
+        private static Machine AfterOfflineBoot(int seconds)
+        {
+            var m = Running();
+            m.Wait(seconds, counts: false);
+            m.Tick = 10;
+            m.Identity = OtherBoot;
+            m.Restart();
+            return m;
+        }
+
+        private static void TimeServiceStepTests(Action<bool, string> check)
+        {
+            foreach (var stale in new[] { false, true })
+            {
+                var m = stale ? AfterOfflineBoot(3600) : Running();
+                var expiry = m.True + 120;
+                for (int i = 0; i < 5; i++) { m.Wait(30); m.Guard.Tick(); }
+                m.Wall -= 74;
+                check(!m.Spend("held", expiry), "a 74-second time service step preserves expiry with "
+                    + (stale ? "a stale estimate" : "a current estimate"));
+            }
+        }
+
+        private static void RebootWithEarlierHardwareClock(Action<bool, string> check)
+        {
+            var m = new Machine { Wall = Start - 2 };
+            m.Restart();
+            m.Wait(180);
+            m.Guard.Tick();
+            m.Wall = m.True;
+            m.Wait(30);
+            var expiry = m.True + 120;
+            m.Wait(180, counts: false);
+            m.Wall = expiry - 74;
+            m.Identity = OtherBoot;
+            m.Tick = 1;
+            m.Restart();
+            check(!m.Spend("held", expiry), "a new boot with a 30-second-old save and earlier hardware time covers the last grant");
+        }
+
+        private static void ServiceResumeTests(Action<bool, string> check)
+        {
+            var service = typeof(TerminalManager).Assembly.GetType("EightWest.Agent.AgentService", true);
+            var onPower = service.GetMethod("OnPowerEvent", BindingFlags.Instance | BindingFlags.NonPublic);
+            var status = onPower.GetParameters()[0].ParameterType;
+            foreach (var reason in new[] { "ResumeAutomatic", "ResumeSuspend", "ResumeCritical" })
+            {
+                var m = Running();
+                using (var instance = (IDisposable)Activator.CreateInstance(service, BindingFlags.Instance | BindingFlags.NonPublic,
+                    null, new object[] { m.Guard }, null))
+                {
+                    bool Notify(string name) => (bool)onPower.Invoke(instance, new[] { Enum.Parse(status, name) });
+                    check((bool)service.GetProperty("CanHandlePowerEvent").GetValue(instance)
+                        && Notify("PowerStatusChange") && m.Spend("before", m.True + 120),
+                        "an ordinary power update preserves the terminal clock");
+                    var expiry = m.True + 120;
+                    Notify("Suspend");
+                    m.Wait(300, counts: false);
+                    m.Wall -= 300;
+                    check(Notify(reason) && !m.Spend("held", expiry) && m.Reads == 1,
+                        "the service applies the startup window on " + reason);
+                    m.Wait(62);
+                    if (reason == "ResumeAutomatic") Notify("ResumeSuspend");
+                    check(m.Spend("after", m.Wall + 120), "one wake applies one window for " + reason);
+                }
+            }
+        }
+
+        private static void InterleavedSequences(Action<bool, string> check, bool countSleep)
+        {
+            int gradual = 0, stopped = 0, rebooted = 0, resumed = 0;
+            for (int seed = 0; seed < 24; seed++)
+            {
+                var random = new Random(731 + seed);
+                var m = AfterOfflineBoot(random.Next(1800, 7201));
+                m.Wait(60);
+                m.Guard.Tick();
+                var expiry = m.True + 120;
+                var interval = seed % 2 == 0 ? 30 : random.Next(5, 16);
+                for (var second = 1; second <= 121; second++)
+                {
+                    m.Wait(1);
+                    if (second % interval == 0)
+                    {
+                        m.Wall -= interval == 30 ? 5 : random.Next(2, 6);
+                        m.Guard.Prune();
+                    }
+                    if (second % 30 == 0) m.Guard.Tick();
+                }
+                if (m.Spend("gradual", expiry)) gradual++;
+                m.Restart();
+                if (m.Spend("after-step", expiry)) gradual++;
+
+                m = AfterOfflineBoot(random.Next(1800, 7201));
+                m.Wait(random.Next(1, 61));
+                m.Guard.Tick();
+                m.Wait(random.Next(80, 121));
+                expiry = m.True + 120;
+                m.Wait(random.Next(150, 211));
+                m.Restart();
+                m.Wall = expiry - random.Next(1, 151);
+                if (m.Spend("stopped", expiry)) stopped++;
+                m.Restart();
+                if (m.Spend("again", expiry)) stopped++;
+
+                var lag = random.Next(1, 16);
+                m = new Machine { Wall = Start - lag };
+                m.Restart();
+                m.Wait(180);
+                m.Guard.Tick();
+                m.Wall = m.True;
+                m.Wait(30);
+                expiry = m.True + 120;
+                m.Wait(random.Next(150, 361), countSleep);
+                m.Identity = OtherBoot;
+                m.Tick = 1;
+                m.Wall = expiry - random.Next(1, 151);
+                m.Restart();
+                if (m.Spend("rebooted", expiry)) rebooted++;
+
+                m = seed % 2 == 0 ? Running() : AfterOfflineBoot(3600);
+                expiry = m.True + 120;
+                var beforeSleep = m.Wall;
+                m.Wait(random.Next(150, 361), countSleep);
+                m.Wall = beforeSleep;
+                m.Guard.Resume();
+                if (m.Spend("resumed", expiry)) resumed++;
+            }
+            check(gradual == 0, "24 seeds of small adjustments between opens and ticks, accepted=" + gradual);
+            check(stopped == 0, "24 seeds of same-boot stops and restarts around a correction, accepted=" + stopped);
+            check(rebooted == 0, "24 seeds of power loss with earlier hardware time, accepted=" + rebooted);
+            check(resumed == 0, "24 seeds of resume with earlier hardware time, accepted=" + resumed);
+        }
+
+        // Model wall offsets against simulated true time, independent of the saved clock.
+        private sealed class ExpectedWindows
+        {
+            private readonly List<(long Start, long End)> _closed = new List<(long, long)>();
+            private long? _start;
+            private long _peakOffset;
+            internal int Paused;
+
+            internal void Observe(Machine m, bool restart = false)
+            {
+                var reference = m.True - Paused;
+                var offset = m.Wall - reference;
+                if (_start.HasValue && (restart || offset < _peakOffset - 5))
+                {
+                    _closed.Add((_start.Value, reference + _peakOffset + 150));
+                    _start = null;
+                    if (_closed.Count > 4)
+                    {
+                        _closed.Sort((left, right) => left.Start.CompareTo(right.Start));
+                        var pair = Enumerable.Range(0, _closed.Count - 1)
+                            .OrderBy(i => _closed[i + 1].Start - _closed[i].End).First();
+                        _closed[pair] = (_closed[pair].Start, Math.Max(_closed[pair].End, _closed[pair + 1].End));
+                        _closed.RemoveAt(pair + 1);
+                    }
+                }
+                if (_start.HasValue) _peakOffset = Math.Max(_peakOffset, offset);
+                else if (offset > 5) { _start = m.Wall; _peakOffset = offset; }
+            }
+
+            internal bool Covers(long expiry) => _closed.Any(w => w.Start <= expiry && expiry <= w.End);
+        }
+
         private static void SequenceTests(Action<bool, string> check, bool countSleep)
         {
-            var random = new Random(731);
+            InterleavedSequences(check, countSleep);
             var offsets = new long[] { -3600, -150, -30, -15, 0, 15, 35, 90, Year };
             var expiredCases = 0;
             var freshCases = 0;
             var expiredAccepted = 0;
             var freshRefused = 0;
-            for (var trial = 0; trial < 128; trial++)
+            for (int seed = 731; seed < 755; seed++)
+            {
+                var random = new Random(seed);
+                for (var trial = 0; trial < (seed == 731 ? 128 : 8); trial++)
+                    RunTrial(random, trial, seed != 731);
+            }
+
+            void RunTrial(Random random, int trial, bool mixed)
             {
                 var m = Running();
+                var windows = new ExpectedWindows();
                 var started = Start;
                 var lastForward = Start;
                 var duringStop = trial % 2 == 0;
@@ -315,9 +502,12 @@ namespace EightWest.Agent.Tests
                 {
                     if (step == sleepAt)
                     {
-                        m.Wait(random.Next(30, 91), countSleep);
-                        if (!countSleep) lastForward = m.True;
-                        m.Guard.Prune();
+                        var slept = random.Next(30, 91);
+                        m.Wait(slept, countSleep);
+                        if (!countSleep) { lastForward = m.True; windows.Paused += slept; }
+                        if (mixed) { m.Guard.Resume(); started = m.True; }
+                        else m.Guard.Prune();
+                        windows.Observe(m, restart: mixed);
                     }
                     m.Wait(step > 10 ? 30 : random.Next(10, 31));
                     if (step == restartAt)
@@ -325,23 +515,25 @@ namespace EightWest.Agent.Tests
                         if (trial % 3 != 0) m.Guard.Tick();
                         if (trial % 3 == 1) { m.Identity = OtherBoot; m.Tick = 1; }
                         m.Restart();
+                        windows.Observe(m, restart: true);
                         started = m.True;
                     }
                     var previous = m.Wall;
-                    if (step < 9) m.Wall = m.True + offsets[random.Next(offsets.Length)];
+                    if (step < 9) m.Wall = mixed && step % 3 != 0 ? previous + random.Next(-5, 6)
+                        : m.True + offsets[random.Next(offsets.Length)];
                     if (step == 9) m.Wall = expiry - random.Next(1, 151);
                     if (step == 10) m.Wall = m.True + 15 * random.Next(-1, 2);
-                    if (Math.Abs(m.Wall - previous) <= 5) m.Wall = previous;
                     if (m.Wall > previous + 5) lastForward = m.True;
-                    m.Guard.Tick();
+                    windows.Observe(m);
+                    if (mixed && step % 3 != 0 && step != restartAt - 1) m.Guard.Prune();
+                    else m.Guard.Tick();
                     if (m.True > expiry && m.Wall < expiry && expiry <= m.Wall + 150)
                     {
                         expiredCases++;
                         if (m.Spend("held", expiry)) expiredAccepted++;
                     }
                     if (Math.Abs(m.Wall - m.True) <= 15 && m.True - started >= 150
-                        && m.True - lastForward >= 150 && !m.Snapshot.closed.Any(s =>
-                            m.True + 105 >= s.from && m.True + 105 <= s.to + 150))
+                        && m.True - lastForward >= 150 && !windows.Covers(m.True + 105))
                     {
                         freshCases++;
                         if (!m.Spend("short" + step, m.True + 105) || !m.Spend("fresh" + step, m.True + 120))
@@ -367,7 +559,7 @@ namespace EightWest.Agent.Tests
                 m.Wall += Year;
                 manager.Open("invalid", 80, 24, "");
                 check(m.Snapshot.open.from == m.Wall, "even an invalid open samples the clock");
-                m.Wait(31);
+                m.Wait(36);
                 m.Wall = m.True;
                 m.WriteFailure = true;
                 var grant = TerminalManager.SignGrant(TerminalManager.DeriveTokenHash("synthetic"),
@@ -400,6 +592,8 @@ namespace EightWest.Agent.Tests
             m.Guard.Tick();
             check(m.Writes == 2 && m.Snapshot.est == m.True && m.Snapshot.tick == m.Tick
                 && !m.Spend("first", m.True + 120), "the timer saves elapsed seconds and the floor is inclusive");
+            m.Wait(31);
+            check(!m.Spend("first", m.True + 120), "the startup window includes the save interval and rounding");
             m.Wait(1);
             var exp = m.True + 120;
             check(m.Spend("first", exp), "a fresh grant past the startup floor is accepted");
@@ -429,13 +623,92 @@ namespace EightWest.Agent.Tests
             }
         }
 
+        private static void EstimateWarningTests(Action<bool, string> check)
+        {
+            var m = Running();
+            m.Wall += 180;
+            m.Guard.Tick();
+            m.Wait(600);
+            m.Guard.Tick();
+            check(m.Warnings.Count == 0, "stable adopted time needs no warning");
+            m.Wall = m.True;
+            m.Guard.Tick();
+            check(m.Warnings.Count == 1 && m.Warnings[0].Contains("estimate")
+                && !m.Spend("early", m.True + 120), "a corrected clock behind the adopted estimate warns once");
+            m.Wait(3599);
+            check(!m.Spend("before", m.True + 120) && m.Warnings.Count == 1,
+                "repeated estimate refusals are quiet within an hour");
+            m.Wait(1);
+            m.Guard.Tick();
+            check(m.Warnings.Count == 1 && !m.Spend("later", m.True + 120) && m.Warnings.Count == 2,
+                "a continuing estimate refusal can warn once after an hour");
+            m.Restart();
+            check(m.Warnings.Count == 3, "a retained adopted estimate explains the refusal after restart");
+        }
+
+        private static void SaveRetryTests(Action<bool, string> check)
+        {
+            var opening = new Machine { ReadFailure = true };
+            opening.Restart();
+            opening.ReadFailure = false;
+            opening.Guard.Tick();
+            opening.Wait(62);
+            check(opening.Spend("retry", opening.True + 120) && opening.Reads == 2,
+                "a transient startup read can finish on the next tick");
+            var m = Running();
+            m.ReadFailure = true;
+            var writes = m.Writes;
+            m.Wait(2);
+            check(m.Spend("one", m.True + 120) && m.Spend("two", m.True + 120)
+                && m.Writes == writes + 2 && m.Snapshot.tick == m.Tick && m.Reads == 1,
+                "each spend checkpoints the clock without reloading it");
+            m.WriteFailure = true;
+            m.Wait(1);
+            check(m.Spend("three", m.True + 120) && !m.Spend("three", m.True + 120),
+                "a recent save permits a spend and retains its nonce during a write retry");
+            var attempts = m.Attempts;
+            m.Guard.Prune();
+            check(m.Attempts > attempts, "an open retries a pending save");
+            attempts = m.Attempts;
+            m.Wait(29);
+            m.Guard.Tick();
+            check(m.Attempts > attempts && m.Spend("four", m.True + 120),
+                "the periodic tick retries within the save margin");
+            m.Wait(5);
+            check(m.Spend("five", m.True + 120), "the last second of the save margin remains usable");
+            m.Wait(1);
+            check(!m.Spend("six", m.True + 120) && m.Warnings.Count == 1,
+                "a save older than the margin refuses new grants and warns once");
+            m.WriteFailure = false;
+            check(m.Spend("six", m.True + 120) && m.Reads == 1 && m.Snapshot.tick == m.Tick,
+                "a successful open retry restores grants from memory");
+            m.WriteFailure = true;
+            m.Wait(36);
+            m.Guard.Tick();
+            check(m.Guard.WouldRefuse("seven", m.True + 120), "a delayed periodic save pauses grants");
+            m.WriteFailure = false;
+            m.Guard.Tick();
+            check(m.Spend("seven", m.True + 120) && m.Reads == 1, "a successful tick restores grants");
+        }
+
         private static void FileTests(Action<bool, string> check)
         {
             var m = new Machine();
             m.Restart();
             var valid = m.Saved;
+            var earlier = new Machine { Saved = "{\"closed\":[],\"boot\":null,\"open\":null,\"tick\":1,\"est\":1800000000}" };
+            earlier.Restart();
+            check(earlier.Warnings.Count == 0 && earlier.Snapshot.est == Start,
+                "a clock in a different field order without optional metadata is readable");
+            var extended = new Machine { Saved = " { \"extra\":42, " + valid.Substring(1) + " " };
+            extended.Restart();
+            extended.Wait(62);
+            check(extended.Spend("future", extended.True + 120) && extended.Warnings.Count == 0,
+                "clock fields tolerate whitespace and additional metadata");
             foreach (var text in new[] { "", "{", "{}", "null", valid.Replace("1800000000", "-1"),
                 valid.Replace("1800000000", "1.5"), valid.Replace(Boot, "x"),
+                valid.Replace("1800000000", "\"1800000000\""), valid.Replace("\"tick\"", "\"other\""),
+                valid.Replace("\"boot\"", "\"unknown\""), valid.Replace("\"open\"", "\"other\""),
                 valid.Replace("[]", "[null]"), valid.Replace("[]", "[{\"from\":2,\"to\":1}]"),
                 valid.Replace("[]", "[" + string.Join(",", Enumerable.Repeat("{\"from\":1,\"to\":2}", 5)) + "]") })
             {
@@ -450,10 +723,10 @@ namespace EightWest.Agent.Tests
             check(!m.Spend("refuse", m.True + 120), "a storage refusal remains until deletion");
             m.Saved = null;
             m.Guard.Tick();
-            m.Wait(31);
+            m.Wait(62);
             check(m.Spend("reset", m.True + 120), "a deleted clock starts a new window");
             m.WriteFailure = true;
-            m.Wait(30);
+            m.Wait(36);
             m.Guard.Tick();
             check(!m.Guard.TryUse("failed-save", m.True + 120, m.Wall) && m.Warnings.Count == 2,
                 "a failed periodic save contains the error and refuses subsequent grants");
@@ -466,6 +739,12 @@ namespace EightWest.Agent.Tests
                 "the machine clock must be a regular file");
             security.SetOwner(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null));
             check(!safe(FileAttributes.Normal), "a clock with a non-machine owner is refused");
+            const string directory = "O:SYG:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
+            check(TerminalClockFile.AcceptsDirectory(new RawSecurityDescriptor(directory))
+                && !TerminalClockFile.AcceptsDirectory(new RawSecurityDescriptor(directory + "(A;;FW;;;BU)"))
+                && !TerminalClockFile.AcceptsDirectory(new RawSecurityDescriptor(directory.Replace("O:SY", "O:BU")))
+                && !TerminalClockFile.AcceptsDirectory(new RawSecurityDescriptor(directory.Replace("D:P", "D:"))),
+                "clock directories require the protected machine owner and access rules");
 
             var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "mp-clock-" + Guid.NewGuid().ToString("N")));
             var path = Path.Combine(root.FullName, "terminal-clock.json");
@@ -479,14 +758,25 @@ namespace EightWest.Agent.Tests
                 m.Wait(30);
                 m.Guard.Tick();
                 m.Restart(file: file);
-                m.Wait(31);
+                m.Wait(62);
                 check(m.Spend("disk", m.True + 120) && File.GetAccessControl(path).AreAccessRulesProtected
                     && Directory.GetFiles(root.FullName).Length == 1,
                     "a protected clock round-trips through create, replacement and reload");
+                using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    m.Wait(30);
+                    m.Guard.Tick();
+                    check(m.Spend("recent", m.True + 120), "a held file permits grants during the save margin");
+                    m.Wait(6);
+                    check(!m.Spend("delayed", m.True + 120), "a held file pauses grants after the save margin");
+                }
+                check(m.Spend("delayed", m.True + 120) && m.Warnings.Count == 1 && Directory.GetFiles(root.FullName).Length == 1,
+                    "releasing the clock allows a replacement on the next open");
+                m.Warnings.Clear();
                 File.WriteAllText(path + ".tmp.partial", "{");
                 m.Wall += Year;
                 m.Restart(file: file);
-                check(m.Guard.WouldRefuse("boundary", m.True + 150) && !m.Guard.WouldRefuse("later", m.True + 151),
+                check(m.Guard.WouldRefuse("boundary", m.True + 181) && !m.Guard.WouldRefuse("later", m.True + 182),
                     "a partial staging file leaves the committed estimate authoritative");
                 m.Wait(31);
                 m.Wall = m.True;
@@ -494,8 +784,15 @@ namespace EightWest.Agent.Tests
                 acl.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.WorldSid, null),
                     FileSystemRights.Read, AccessControlType.Allow));
                 File.SetAccessControl(path, acl);
+                m.Restart(file: file);
                 check(!m.Spend("wide", m.True + 120) && m.Warnings.Count == 1,
-                    "an expanded clock ACL is refused on a running guard");
+                    "an expanded clock ACL is refused on startup");
+                acl.RemoveAccessRuleAll(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.WorldSid, null),
+                    FileSystemRights.Read, AccessControlType.Allow));
+                File.SetAccessControl(path, acl);
+                m.Wait(180);
+                check(!m.Spend("recheck", m.True + 120) && m.Warnings.Single().Contains("administrator"),
+                    "a startup permission refusal persists until removal and explains recovery once");
                 File.Delete(path);
                 m.Guard.Tick();
                 File.WriteAllText(path, "invalid");

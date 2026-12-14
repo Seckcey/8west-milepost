@@ -73,18 +73,19 @@ test('the elapsed estimate retires nonces and refuses grants through their expir
   assert.match(code, /if \(_expiryByNonce\[nonce\] \+ TerminalManager\.GrantReplayClockSkewSecs <= _clock\.est\)\s*_expiryByNonce\.Remove\(nonce\);/,
     'only the estimate can retire an entry after the retention margin');
   assert.equal((code.match(/_expiryByNonce\.(Remove|Clear)\(/g) || []).length, 1, 'one retirement path');
-  assert.match(code, /if \(_clock != null && _clock\.Refuses\(expiryUnix\)\) return true;/);
+  assert.match(code, /if \(_clock != null && _clock\.Refuses\(expiryUnix\)\)\s*\{[^{}]*return true;\s*\}/);
   assert.match(code, /if \(expiry <= Math\.Max\(_floor, est\)\) return true;/);
   assert.match(code, /if \(expiry >= span\.from && expiry <= span\.to \+ Window\) return true;/);
   assert.match(code, /var elapsed = mono - tick;[\s\S]*?est \+= elapsed;/);
   assert.match(code, /Tolerance = 5, AgreementSeconds = 600;/);
-  assert.match(code, /if \(gap < -Tolerance && open != null\) Close\(projected\);/);
-  assert.match(code, /else if \(duration >= AgreementSeconds\)\s*\{\s*est = Math\.Max\(est, now\);/,
+  assert.match(code, /var high = open\.to \+ elapsed;\s*if \(now < high - Tolerance\) Close\(high\);\s*else open\.to = Math\.Max\(high, now\);/,
+    'the projected high reading covers adjustments across samples');
+  assert.match(code, /else if \(duration >= AgreementSeconds\)\s*\{\s*if \(now > est \+ Tolerance\) adopted = true;\s*est = Math\.Max\(est, now\);/,
     'wall agreement can only raise the estimate');
   assert.match(code, /if \(gap > Tolerance\) _floor = Math\.Max\(_floor, est \+ Window\);/);
   assert.match(code, /const int Window = TerminalManager\.MaxGrantFutureSecs;/);
-  assert.match(code, /if \(identity != null && boot == identity && mono >= tick\) est \+= mono - tick;[\s\S]*?if \(persisted\) _floor = est \+ Window;/,
-    'startup advances only for a matching boot and nondecreasing tick, then covers a grant window');
+  assert.match(code, /var elapsed = identity != null && boot == identity && mono >= tick \? mono - tick : 0;\s*est \+= elapsed;[\s\S]*?if \(persisted\) _floor = est \+ Window \+ SaveSeconds \+ 1;\s*if \(open != null\) Close\(open\.to \+ elapsed\);/,
+    'startup advances the estimate and span together and includes the save interval and rounding');
   assert.match(code, /if \(_storageFailed \|\| string\.IsNullOrEmpty\(snonce\)\) return true;/);
   assert.match(code, /const int SaveSeconds = 30;/);
   assert.match(code, /new Timer\(_ => Tick\(\), null, SaveSeconds \* 1000, SaveSeconds \* 1000\);[\s\S]*?AppDomain\.CurrentDomain\.ProcessExit \+=[\s\S]*?Tick\(\);/,

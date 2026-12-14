@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Security.AccessControl;
 using System.Security.Cryptography;
@@ -14,6 +15,7 @@ namespace EightWest.Agent
     internal interface ITerminalClockFile
     {
         string Read();
+        bool IsMissing();
         void Write(string value, bool replace);
     }
 
@@ -54,16 +56,23 @@ namespace EightWest.Agent
             }
         }
 
-        internal static bool Accepts(FileAttributes attributes, RawSecurityDescriptor security, string testOwner = null)
+        internal static bool AcceptsDirectory(RawSecurityDescriptor security) =>
+            security.Owner?.Value == AgentRegistryAcl.LocalSystemSid
+                && MachineOnly(security, AceFlags.ContainerInherit | AceFlags.ObjectInherit, null);
+
+        internal static bool Accepts(FileAttributes attributes, RawSecurityDescriptor security, string testOwner = null) =>
+            (attributes & (FileAttributes.Directory | FileAttributes.Device | FileAttributes.ReparsePoint)) == 0
+                && MachineOnly(security, AceFlags.None, testOwner);
+
+        private static bool MachineOnly(RawSecurityDescriptor security, AceFlags flags, string testOwner)
         {
-            if ((attributes & (FileAttributes.Directory | FileAttributes.Device | FileAttributes.ReparsePoint)) != 0
-                || (security.ControlFlags & ControlFlags.DiscretionaryAclProtected) == 0
+            if ((security.ControlFlags & ControlFlags.DiscretionaryAclProtected) == 0
                 || security.DiscretionaryAcl == null) return false;
             var expected = new HashSet<string> { AgentRegistryAcl.LocalSystemSid, AgentRegistryAcl.AdministratorsSid };
             if (testOwner != null) expected.Add(testOwner);
             if (!expected.Contains(security.Owner?.Value)) return false;
             foreach (GenericAce entry in security.DiscretionaryAcl)
-                if (!(entry is CommonAce ace) || ace.IsCallback || ace.AceFlags != AceFlags.None
+                if (!(entry is CommonAce ace) || ace.IsCallback || ace.AceFlags != flags
                     || ace.AceQualifier != AceQualifier.AccessAllowed || ace.AccessMask != (int)FileSystemRights.FullControl
                     || !expected.Remove(ace.SecurityIdentifier.Value)) return false;
             return expected.Count == 0;
@@ -81,10 +90,26 @@ namespace EightWest.Agent
                     // The harness owns only its temporary directory.
                     if (_testOwner != null) break;
                 }
-                while (parents.Count != 0) held.Handles.Add(ModuleImage.HoldDirectory(parents.Pop(), true));
+                while (parents.Count != 0)
+                {
+                    var handle = ModuleImage.HoldDirectory(parents.Pop(), true);
+                    held.Handles.Add(handle);
+                    // Worker secures the vendor and agent directories before realtime starts.
+                    if (_testOwner == null && parents.Count < 2 && !AcceptsDirectory(ModuleImage.ReadSecurity(handle)))
+                        throw new UnauthorizedAccessException();
+                }
                 return held;
             }
             catch { held.Dispose(); throw; }
+        }
+
+        public bool IsMissing()
+        {
+            using (HoldParents())
+            {
+                try { File.GetAttributes(_path); return false; }
+                catch (FileNotFoundException) { return true; }
+            }
         }
 
         public string Read()
@@ -94,6 +119,8 @@ namespace EightWest.Agent
                 SafeFileHandle handle;
                 try { handle = ModuleImage.OpenEntry(_path, false, 0x80000000, 1); }
                 catch (FileNotFoundException) { return null; }
+                catch (IOException ex) when (ex.InnerException is Win32Exception error && error.NativeErrorCode == 5)
+                { throw new InvalidDataException("Clock file access denied.", ex); }
                 using (handle)
                 {
                     var info = ModuleImage.Inspect(handle);
@@ -124,7 +151,11 @@ namespace EightWest.Agent
                         stream.Write(bytes, 0, bytes.Length);
                         stream.Flush(true);
                     }
-                    if (replace) File.Replace(temp, _path, null);
+                    if (replace)
+                    {
+                        try { File.Replace(temp, _path, null); }
+                        catch (FileNotFoundException) { File.Move(temp, _path); }
+                    }
                     else File.Move(temp, _path);
                 }
                 finally { try { File.Delete(temp); } catch { } }
