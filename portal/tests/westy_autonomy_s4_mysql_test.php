@@ -42,6 +42,20 @@ final class S4mResponse extends RuntimeException
 function s4m_json_out(array $body,int $status=200):never{throw new S4mResponse($body,$status);}
 function s4m_json_err(string $message,int $status=400):never{s4m_json_out(['ok'=>false,'error'=>$message],$status);}
 function s4m_on_shutdown(Closure $callback):void{$GLOBALS['s4m_shutdown'][]=$callback;}
+function s4m_patch_action(PDO $pdo,string $root,string $action,string $kb=''):array
+{
+    $file=$root.'/public/patch_stop_action.php';
+    if(!is_dir(dirname($file)))mkdir(dirname($file),0700,true);
+    // Return the success body in-process so the controller's catch-all cannot swallow it.
+    file_put_contents($file,strtr(file_get_contents(__DIR__.'/../public/patch_stop_action.php'),[
+        'json_out('=>'return (','json_err('=>'s4m_json_err(']));
+    return s4m_post($pdo,static function()use($file,$action,$kb):array{
+        $_POST+=['action'=>$action,'kb'=>$kb];
+        $reply=require $file;
+        check(($reply['ok']??false)===true && empty($reply['cancellation_failed']),'update control succeeds: '.$action);
+        return $reply;
+    });
+}
 function s4m_start_alert_chat(PDO $pdo,string $root,int $alert,int $agent):array
 {
     $dir=$root.'/public/api';
@@ -493,18 +507,78 @@ foreach(['pause_auto','stop_auto','pause_approved','expired'] as $case){
     check($p->query('SELECT delivered_at FROM repair_executions WHERE job_id='.$job)->fetchColumn()===null,'T24 held install remains undelivered '.$case);
 }
 
+// Polling reserves a command. Only the separate start acknowledgement delivers it.
+$collect=static function(int $job)use($p,$system,$identity,$unrefused):array{
+    $claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']??null;
+    $row=endpoint_shell_alert_for_job($p,3,$job);
+    check(is_array($claim) && $row && $row['state']==='claimed' && $row['started_at']===null
+        && $row['action_id']===$identity($claim)['action_id'],'the computer collected this action without starting it');
+    $unrefused($job,'the collected job is still queued and undelivered');
+    return $claim;
+};
+$complete=static function(array $request,string $stdout)use($system):void{
+    $system(3,'terminal_progress',$request+['progress'=>$request+['state'=>'completed','sequence'=>1,'input_sequence'=>0,
+        'exit_code'=>0,'stdout'=>$stdout,'stderr'=>'','duration_ms'=>10,'truncated'=>false]]);
+};
 $resetS4();$enableUpdates();$q=$startS1();$ready=$prepare($q,$install,$stage);
 $job=$dispatch($ready,$install);
 check(patch_stop_live_work($p)['installs_running']===[],'an undelivered native install is not reported as running');
-$claim=$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']??null;
+$claim=$collect($job);
+check(patch_stop_live_work($p)['installs_running']===[],'a claimed Westy install is not yet running');
+$request=$identity($claim);
+check($system(3,'terminal_start',$request+['approved'=>false])['state']==='running','the computer confirms the install start');
 check(is_array($claim) && patch_stop_live_work($p)['installs_running']===[3],'a delivered Westy install appears on reload');
 $p->beginTransaction();
 try {
     check(patch_stop_cancel_queued($p,1,[],'client updates stopped.')['computer_ids']['installs_running']===[3]
         && patch_stop_cancel_queued($p,2,[],'client updates stopped.')['installs_running']===0,'only the current client reports the delivered install');
 } finally { $p->rollBack(); }
-$finish(3,$claim);
+$complete($request,'actual synthetic endpoint result');
 check(patch_stop_live_work($p)['installs_running']===[],'the completed Westy install leaves the live list');
+
+foreach(['stop','block'] as $change){
+    $resetS4();$enableUpdates();$q=$startS1();
+    $installStage=$stage;
+    if($change==='block'){
+        // Only the original scan maps the reviewed update identity to a KB.
+        $scan=westy_adaptive_reduce([]);
+        $scanScript=$scan['turn']['probe_script'];
+        $assessment=$prepare($q,$scanScript,$scan['stage']);
+        $scanRequest=$identity($collect($dispatch($assessment,$scanScript)));
+        $system(3,'terminal_start',$scanRequest+['approved'=>false]);
+        $facts=json_encode(['schema'=>1,'stage'=>'assess','observed_at'=>gmdate('c'),
+            'os'=>['name'=>'Windows 11','build'=>26200,'product_type'=>1],'hardware'=>['disks'=>[]],'reboot_pending'=>false,
+            'update_scan'=>['state'=>'complete','installer_busy'=>false,'total'=>1,'remaining'=>0,
+                'updates'=>[$updates[0]+['kb'=>'123456']]]],JSON_THROW_ON_ERROR);
+        $complete($scanRequest,$facts);
+        westy_diag_probe_store_result($p,(int)$assessment[1]['id'],$facts);
+        $plan=westy_adaptive_reduce(westy_adaptive_history($p,$assessment[0]));
+        check(($plan['turn']['probe_script']??null)===$install,'the scan selects the exact install for KB123456');
+        $installStage=$plan['stage'];
+    }
+    $ready=$prepare($q,$install,$installStage);
+    $job=$dispatch($ready,$install);
+    $request=$identity($collect($job));
+    if($change==='block'){
+        $history=westy_adaptive_history($p,$ready[0]);
+        $probeId=(int)$ready[1]['id'];
+        check(westy_adaptive_stage_unblocked($history,$probeId,$installStage,['KB654321'])
+            && !westy_adaptive_stage_unblocked($history,$probeId,$installStage,['KB123456']),'only the matching KB blocks this scan');
+    }
+    $kb=$change==='block'?'KB123456':'';
+    $reply=s4m_patch_action($p,$root,$change,$kb);
+    check(($change==='stop' ? $reply['state']['stopped_at']!==null : isset($reply['state']['blocks']['KB123456']))
+        && $reply['installs_running']===0,'the '.$change.' is saved before the collected install starts');
+    s4m_reason(fn()=>$system(3,'terminal_start',$request+['approved'=>false]),'staff_authority_changed');
+    $row=tenant_query($p,'SELECT a.started_at,a.terminal_dispatched_at,j.picked_at,r.delivered_at
+        FROM endpoint_shell_actions a JOIN jobs j ON j.id=a.job_id AND j.agent_id=a.agent_id
+        JOIN repair_executions r ON r.tenant_id=a.tenant_id AND r.job_id=j.id AND r.generation=a.execution_generation
+        WHERE a.tenant_id=? AND a.agent_id=? AND a.job_id=?',[tenant_require(),3,$job])->fetch(PDO::FETCH_ASSOC);
+    check($row && $row['started_at']===null && $row['terminal_dispatched_at']===null
+        && $row['picked_at']===null && $row['delivered_at']===null
+        && patch_stop_live_work($p)['installs_running']===[],'no install is delivered when '.$change.' follows collection');
+    s4m_patch_action($p,$root,$change==='stop'?'resume':'unblock',$kb);
+}
 
 // A new stop must also cover a previously approved exact script.
 $p->exec('INSERT INTO tenant_settings(tenant_id) VALUES(1) ON DUPLICATE KEY UPDATE tenant_id=1');
