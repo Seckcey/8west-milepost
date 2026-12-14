@@ -27,14 +27,11 @@ if ($purposeCase === 'service' || $purposeCase === 'auto') {
     foreach (['none', 'quiet_hours', 'restarts_only'] as $kind) {
         $window($kind !== 'none');
         $setPurpose->execute([$kind === 'none' ? 'quiet_hours' : $kind]);
-        $allowed = !$restart && $kind !== 'quiet_hours';
+        $allowed = $restart ? $kind !== 'none' : $kind !== 'quiet_hours';
         check((bool)$dispatch(true)['ok'] === $allowed, "$mode preview in $kind");
     }
     $dispatched = $restart ? westy_repair_step($p, $session()) : $dispatch()['ok'];
-    if ($restart) {
-        check(!$jobs() && !$cards() && !$attempt(), 'restarts-only window cannot grant the retired repair');
-        $seedRestart();
-    } else check($dispatched, "$mode dispatch in restarts only");
+    check($dispatched, "$mode dispatch in restarts only");
     $run = (int)$attempt()['automation_run_id'];
     $findJob = $p->prepare('SELECT job_id FROM automation_runs WHERE id=?');
     $findJob->execute([$run]);
@@ -53,7 +50,7 @@ if ($purposeCase === 'service' || $purposeCase === 'auto') {
             $blocked = !$restart && $kind === 'quiet_hours';
             check($v2['allow'] === !$blocked && $v2['reason_code'] === ($blocked ? 'claim_maintenance' : 'ok'),
                 "$mode v2 claim in $kind");
-            $allowed = !$restart && !$blocked;
+            $allowed = $restart ? $kind !== 'none' : !$blocked;
             check(repair_execution_claim($p, $job, 1) === $allowed, "$mode execution receipt in $kind");
         });
     }

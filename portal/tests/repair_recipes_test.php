@@ -186,7 +186,7 @@ foreach ([false,true] as $allow) {
     $GLOBALS['testCaps']=['component_cleanup'=>$allow,'temporary_cleanup'=>!$allow,'computer_restart'=>!$allow];
     rr_check(westy_repair_recipe_enabled($cleanup,$policyDb)===$allow,'component cleanup requires its own capability');
     $GLOBALS['testCaps']=['computer_restart'=>$allow,'print_repair'=>!$allow,'low_risk_actions'=>!$allow];
-    rr_check(!westy_repair_recipe_enabled($restart,$policyDb),'neither state of the restart capability can enable the recipe');
+    rr_check(westy_repair_recipe_enabled($restart,$policyDb)===$allow,'only the dedicated restart capability enables the recipe');
 }
 foreach ([false,true] as $lowRisk) foreach ([false,true] as $print) {
     $GLOBALS['testCaps']=['low_risk_actions'=>$lowRisk,'print_repair'=>$print];

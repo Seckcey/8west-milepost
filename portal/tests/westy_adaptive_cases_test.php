@@ -123,11 +123,10 @@ foreach(['hardware_failure','incomplete_inventory'] as $case){
     $actor=json_decode($GLOBALS['queue_provider_requests'][0]['user'],true,32,JSON_THROW_ON_ERROR);
     $instructions=implode("\n",$actor['instructions']);
     check($actor['untrusted_data']['truncated']
-        &&str_contains($instructions,'Milepost does not restart computers. Never propose a restart, shutdown, sleep, hibernation or sign-out.')
-        &&!str_contains($instructions,'Current configured restart policy:')
+        &&str_contains($instructions,'Current configured restart policy: '.json_encode($restartPolicy,JSON_THROW_ON_ERROR))
         &&str_contains($instructions,$case==='hardware_failure'?'hardware failure':'UPDATE INVENTORY INCOMPLETE')
         &&!str_contains($instructions,$devicePlant),
-        'real driver retains the fixed power rule and server guidance outside long device evidence: '.$case);
+        'real driver retains configured restart policy and server steer outside long device evidence: '.$case);
     if($case==='hardware_failure')check(str_contains($actor['untrusted_data']['fields']['adaptive'],'hardware_failure')
         &&str_contains($actor['untrusted_data']['fields']['adaptive'],$devicePlant),'derived recommendations stay first and untrusted');
     unset($GLOBALS['queue_provider_requests']);

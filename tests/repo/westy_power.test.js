@@ -9,9 +9,17 @@ test('only refusal can return before the final free-form power check', () => {
   const php = source('westy_autonomy');
   const decision = php.slice(php.indexOf('function westy_autonomy_decision('), php.indexOf('function westy_autonomy_gate('));
   assert.deepEqual([...decision.matchAll(/\breturn\s+([^;]+);/g)].map(m => m[1]), ["'refuse'", "'prompt'", '$base']);
-  assert.match(decision, /westy_autonomy_review_gate\(\$base,\$review\);\s*if\(\$base==='run'&&\$identity===null&&westy_probe_power_risk\(\$script\)!==\[\]\)return 'prompt';\s*return \$base;\s*}/);
+  assert.match(decision, /westy_autonomy_review_gate\(\$base,\$review\);\s*if\(\$base==='run'&&\$identity===null&&\(!westy_autonomy_power_clear\(\$review,\$script\)\|\|westy_probe_power_backstop\(\$script\)!==\[\]\)\)return 'prompt';\s*return \$base;\s*}/);
 });
 
-test('no configuration can re-enable overdue restart', () => {
-  assert.match(source('repair_recipes'), /function westy_repair_recipe_config_allows\([^{]+\{\s*if\s*\(\$recipe\['catalog_key'\]\s*===\s*'fix_restart_overdue'\)\s*return false;/);
+test('automatic review requests a description and power answer before the verdict', () => {
+  const policy = source('endpoint_terminal_policy');
+  const review = policy.slice(policy.indexOf('function endpoint_terminal_review('));
+  assert.match(review, /'what_it_does'[\s\S]*?'can_restart_or_sign_out'[\s\S]*?'power_reason'/);
+  assert.match(review, /'script_sha256'=>hash\('sha256',\$proposal\['command'\]\)/);
+  assert.doesNotMatch(source('westy_probe_policy'), /westy_probe_power_risk/);
+});
+
+test('only automatic reviews add their power answer to the reviewer audit', () => {
+  assert.match(source('westy_diag_driver'), /isset\(\$terminalReview\['review'\]\['power'\]\).*' power='\.\$terminalReview\['review'\]\['power'\]\['answer'\]/);
 });

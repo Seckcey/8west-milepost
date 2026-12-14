@@ -268,6 +268,33 @@ function westy_autonomy_review_gate(string $base,?array $review):string
     return $base==='run'&&($review['decision']??null)==='ordinary'&&($review['review_available']??false)===true?'run':'prompt';
 }
 
+function westy_autonomy_bound_power(?array $review,string $script):?array
+{
+    $power=$review['power']??null;
+    if(($review['rules']??null)!=='auto'||($review['review_available']??null)!==true
+        ||!endpoint_terminal_power_shape($power)||!hash_equals(hash('sha256',$script),$power['script_sha256']))return null;
+    return $power;
+}
+
+function westy_autonomy_power_clear(?array $review,string $script):bool
+{
+    return (westy_autonomy_bound_power($review,$script)['answer']??null)==='no';
+}
+
+function westy_autonomy_hold_reason(?array $review,string $script):?string
+{
+    $backstop=westy_probe_power_backstop($script);
+    if($backstop===['power'])return 'This command names a restart, shutdown, sleep or sign-out command. A person must decide.';
+    if($backstop!==[])return 'This command contains text that cannot be checked safely. A person must read it.';
+    $power=westy_autonomy_bound_power($review,$script);
+    return match($power['answer']??null){
+        'no'=>null,
+        'yes'=>'The reviewer found this could restart, shut down, sleep or sign out the computer: '.$power['reason'],
+        'unsure'=>'The reviewer could not rule out a restart or sign-out: '.$power['reason'],
+        default=>'The reviewer did not give a usable answer, so this was not run automatically.',
+    };
+}
+
 /** Pure decision for a server-resolved effective level. The classifier can only refuse more.
  * A free-form script needs a positive, available review under the unattended automatic rules.
  */
@@ -300,7 +327,7 @@ function westy_autonomy_decision(string $level,string $script,?array $policy,
     if($legacyClassifierRequired&&!str_starts_with($identity['key']??'','plan:')
         &&(westy_probe_classify($script)['class']??'unknown')!=='read_only')$base='prompt';
     if($level==='auto_notify')$base=westy_autonomy_review_gate($base,$review);
-    if($base==='run'&&$identity===null&&westy_probe_power_risk($script)!==[])return 'prompt';
+    if($base==='run'&&$identity===null&&(!westy_autonomy_power_clear($review,$script)||westy_probe_power_backstop($script)!==[]))return 'prompt';
     return $base;
 }
 

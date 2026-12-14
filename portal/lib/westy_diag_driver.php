@@ -536,17 +536,25 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         $terminalReview=null;$retryProof=null;
         if($terminal){
             if(!diag_rate_ok($uid))return 'Westy reached the assistant rate limit. The session will resume after the budget resets.';
-            $evidence=array_slice(westy_diag_probes_for($pdo,$sid),-2);
+            $history=westy_diag_probes_for($pdo,$sid);
+            $evidence=array_slice($history,-2);
+            $earlier=[];
+            foreach(array_reverse($history) as $prior){
+                if(!isset($prior['script'])||!in_array($prior['decision']??null,['auto','approved'],true))continue;
+                $earlier[]=$prior['script'];
+                if(count($earlier)>6)break; // The extra row signals truncated history.
+            }
             $stage=$adaptive['stage']??null;
             if($check===null&&$retry===null&&$adaptive!==null&&$stage===null)$stage=westy_adaptive_stage($class==='read_only'?'diagnose':'repair',60,
                 json_encode(array_map(static fn(array $p):array=>['id'=>$p['id'],'result'=>$p['result_excerpt']],$evidence),JSON_THROW_ON_ERROR));
             if($retryAt!==null&&($wait=westy_diag_infra_retry_wait($pdo,$session,$retryAt))!==null)return $wait;
             $terminalReview=endpoint_terminal_alert_review($pdo,$session,(string)$t['probe_script'],(string)$t['explanation'],
-                array_map(static fn(array $p):array=>['script_sha256'=>$p['script_sha256'],'result'=>mb_strcut($p['result_excerpt']??'',0,6000,'UTF-8')],$evidence),null,$stage,$reviewerAudit);
+                array_map(static fn(array $p):array=>['script_sha256'=>$p['script_sha256'],'result'=>mb_strcut($p['result_excerpt']??'',0,6000,'UTF-8')],$evidence),null,$stage,$reviewerAudit,$earlier);
             // A role Stop at spend reservation means the reviewer was never called. A real verdict still applies.
             if($retryAt!==null&&($terminalReview['review']['review_available']??null)===false&&$terminalReview['review']['reason']==='role_stopped')
                 return westy_diag_infra_retry_wait($pdo,$session,$retryAt);
-            audit($uid,$agentId,'assistant_diag','session='.$sid.' independent_review='.$terminalReview['review']['decision'].' sha256='.$terminalReview['review']['review_sha256'].' '.($reviewerAudit??'reviewer=unavailable'));
+            audit($uid,$agentId,'assistant_diag','session='.$sid.' independent_review='.$terminalReview['review']['decision'].' sha256='.$terminalReview['review']['review_sha256'].' '.($reviewerAudit??'reviewer=unavailable')
+                .(isset($terminalReview['review']['power'])?' power='.$terminalReview['review']['power']['answer']:''));
             $reviewSession=westy_diag_session_get($pdo,$tid,$sid);
             // A retry obtains its live receipt here, before either a review disposition or a locked reservation.
             if(!$reviewSession||!diag_session_still_active($pdo,$tid,$sid,$agentId)||!westy_queue_session_can_dispatch($pdo,$sid)
@@ -602,8 +610,8 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
                 if ($queueItem) {
                     $script=(string)$t['probe_script'];
                     $reason=$terminalReview['review']['reason']??(string)$t['explanation'];
-                    if(westy_autonomy_identity($script,$terminalReview['stage']??null)===null&&westy_probe_power_risk($script)!==[])
-                        $reason='This command can restart, shut down, sleep or sign out the computer, or could not be fully read. A person must approve it.';
+                    if(westy_autonomy_identity($script,$terminalReview['stage']??null)===null)
+                        $reason=westy_autonomy_hold_reason($terminalReview['review']??null,$script)??$reason;
                     westy_queue_propose($pdo,$queueItem,'probe',(int)$p['id'],$script,$reason);
                 }
                 audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' probe=' . $seq . ' pending class=' . $class

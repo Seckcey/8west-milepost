@@ -209,7 +209,8 @@ foreach(westy_autonomy_levels() as $level)foreach([true,false] as $identified)fo
     s4_check(westy_autonomy_decision($level,$identified?$known:$unknown,$policy,true,$review)===$expected,'T7 complete decision matrix');
 }
 // R1: explicit columns are the expected C4, C0 and exact update-install decisions at auto.
-$autoReview=static fn(mixed $decision,bool $available=true):array=>['rules'=>'auto','decision'=>$decision,'review_available'=>$available];
+$clearPower=static fn(string $text):array=>['answer'=>'no','reason'=>'none','what'=>'Reads state','script_sha256'=>hash('sha256',$text)];
+$autoReview=static fn(mixed $decision,bool $available=true):array=>['rules'=>'auto','decision'=>$decision,'review_available'=>$available,'power'=>$clearPower($unknown)];
 $oldReview=static fn(mixed $decision,bool $available=true):array=>['decision'=>$decision,'review_available'=>$available];
 $matrix=[
     'legacy'=>[null,'prompt','run','run'],
@@ -239,14 +240,30 @@ $matrix=[
     'invalid rules'=>[['rules'=>null]+$oldReview('ordinary'),'prompt','prompt','run'],
 ];
 $scripts=[[$unknown,null],[$known,null],[$install,$stage]];
-foreach(['shutdown.exe /r','& $tool','Get-Date; Start-Job $task','winget upgrade --all','',"\xff",$install.' '] as $risk){
-    s4_check(westy_autonomy_identity($risk)===null&&westy_probe_power_risk($risk)!==[],'free-form risk precondition');
-    foreach(westy_autonomy_levels() as $level)foreach($matrix as $label=>[$review]){
-        $expected=$level==='off'||($review['decision']??null)==='refuse'?'refuse':'prompt';
-        s4_check(westy_autonomy_decision($level,$risk,$policy,true,$review)===$expected,"power cap $level $label");
+$read='Get-Service -Name Spooler';
+s4_check(westy_autonomy_identity($read)===null&&westy_probe_power_backstop($read)===[],'Free-form read control');
+foreach([$read,$known] as $identified=>$text){
+    $clear=$clearPower($text);
+    $answers=['no'=>$clear,'yes'=>['answer'=>'yes']+$clear,'unsure'=>['answer'=>'unsure']+$clear,
+        'unavailable'=>['answer'=>'unavailable']+$clear,'absent'=>null,'scalar'=>'no','extra'=>$clear+['other'=>true],
+        'uppercase'=>['answer'=>'NO']+$clear,'other text'=>$clearPower($text.' '),'missing what'=>array_diff_key($clear,['what'=>1]),
+        'bad reason'=>['reason'=>[]]+$clear,'empty what'=>['what'=>' ']+$clear,'long reason'=>['reason'=>str_repeat('a',301)]+$clear];
+    foreach(westy_autonomy_levels() as $level)foreach($matrix as $label=>$row)foreach($answers as $name=>$power){
+        $review=$row[0];
+        if($review!==null){
+            unset($review['power']);
+            if($name!=='absent')$review['power']=$power;
+        }
+        $ordinary=($review['decision']??null)==='ordinary'&&($review['review_available']??null)===true;
+        $expected='prompt';
+        if($level==='off'||($review['decision']??null)==='refuse')$expected='refuse';
+        elseif($level==='auto'&&($identified||$name==='no'))$expected=$row[$identified+1];
+        elseif($level==='auto_notify'&&$identified&&($review===null||$ordinary))$expected='run';
+        s4_check(westy_autonomy_decision($level,$text,$policy,true,$review)===$expected,"Power answer $level $label $name identity=$identified");
     }
 }
-s4_check(westy_autonomy_decision('auto','Restart-Computer',$policy,true,$autoReview('ordinary'),$stage)==='prompt',
+$direct=['power'=>$clearPower('Restart-Computer')]+$autoReview('ordinary');
+s4_check(westy_autonomy_decision('auto','Restart-Computer',$policy,true,$direct,$stage)==='prompt',
     'An install label cannot exempt free-form text');
 foreach($matrix as $label=>$row)foreach($scripts as $index=>[$script,$st]){
     s4_check(westy_autonomy_decision('auto',$script,$policy,true,$row[0],$st)===$row[$index+1],'R1 '.$label.' '.westy_autonomy_class($script,$st));
@@ -328,11 +345,16 @@ $failed=westy_autonomy_effective($pdo,$session,'C4');
 s4_check($failed['level']==='propose'&&$failed['limits']['unavailable']==='propose','D1 unreadable origin asks first');
 $failure=null;
 
-// R6: preserve the five pre-S4 terminal texts and bind both automatic texts at every client level.
+// Pin each instruction separately so only the two revised scopes move.
 $previousTerminal=implode("\n",[WESTY_TERMINAL_ALERT_PROMPT,ENDPOINT_TERMINAL_REVIEW_PROMPT,ENDPOINT_TERMINAL_ALERT_SCOPE,
     ENDPOINT_TERMINAL_ATTENDED_SCOPE,ENDPOINT_TERMINAL_AUTOMATIC_UPDATES_SCOPE]);
-s4_check(hash('sha256',str_replace("\r\n","\n",$previousTerminal))==='a8a765df5d218eb1fe7d80113262a61ad2db86a3a24e26c2536ad5ad4025eb72',
-    'R6 the five existing terminal instructions match origin/main');
+foreach([
+    'WESTY_TERMINAL_ALERT_PROMPT'=>'59e84bb40e8d3d09f8a7b56fcdb962121b38b1391170d6d0e66de27a2dac050d',
+    'ENDPOINT_TERMINAL_REVIEW_PROMPT'=>'a83be91e447abb9ba2e300793cbc55b533ae971fbfb861988de7d21c2793854c',
+    'ENDPOINT_TERMINAL_ATTENDED_SCOPE'=>'a9073cf894522d8d8b26a53a346adcf221394fa695a007b8bc39a248b62cce65',
+    'ENDPOINT_TERMINAL_ALERT_SCOPE'=>'e6893b54e437c5d7bd8655ea79bafe0cd751792b3c318b55f16e263eed4b988f',
+    'ENDPOINT_TERMINAL_AUTOMATIC_UPDATES_SCOPE'=>'ec1e9796e970ed51d92120166bdc289d65f2585594d0700e5b12571eef64492e',
+] as $name=>$digest)s4_check(hash('sha256',str_replace("\r\n","\n",constant($name)))===$digest,'Pinned instruction '.$name);
 $checkMaterial=static function()use(&$config,$previousTerminal):array{
     $hashes=[];
     foreach([false,true] as $enabled){
@@ -412,7 +434,8 @@ $capture=static function(array $case,string $script,?array $st,mixed $answer)use
         $request=[$prompt,json_decode($json,true,16,JSON_THROW_ON_ERROR),$schema];
         if($answer==='offline')throw new RuntimeException('Synthetic offline reviewer');
         if($answer==='role stopped')return ['ai_staff_refusal'=>'role_stopped'];
-        return ['ok'=>true,'data'=>['decision'=>$answer,'reason'=>'Synthetic review reason']];
+        return ['ok'=>true,'data'=>['decision'=>$answer,'reason'=>'Synthetic review reason']
+            +(isset($schema['properties']['what_it_does'])?['what_it_does'=>'Reads state','can_restart_or_sign_out'=>'no','power_reason'=>'none']:[])];
     };
     $saved=endpoint_terminal_alert_review($pdo,$case,$script,'Synthetic effect',[],$provider,$st);
     return [$saved,...$request];
@@ -440,6 +463,14 @@ foreach($scripts as [$script,$st]){
             &&$wire['untrusted_data']['fields']['staff_task']===$session['problem'],'R4 exact prompt and scope '.$class.' '.$level);
         $schemaExpected=['type'=>'object','additionalProperties'=>false,'required'=>['decision','reason'],
             'properties'=>['decision'=>['type'=>'string','enum'=>$auto?[...$oldDecisions,'hold']:$oldDecisions],'reason'=>['type'=>'string']]];
+        if($auto){
+            $schemaExpected['required']=['what_it_does','can_restart_or_sign_out','power_reason','decision','reason'];
+            $schemaExpected['properties']=[
+                'what_it_does'=>['type'=>'string','minLength'=>1,'maxLength'=>600],
+                'can_restart_or_sign_out'=>['type'=>'string','enum'=>['no','yes','unsure']],
+                'power_reason'=>['type'=>'string','minLength'=>1,'maxLength'=>300],
+            ]+$schemaExpected['properties'];
+        }
         s4_check($schemaWire===$schemaExpected,'R4 exact schema '.$class.' '.$level);
         $review=$saved['review'];
         s4_check($auto?($review['rules']==='auto'&&$review['decision']==='hold'&&$review['review_available']===true)
@@ -470,7 +501,9 @@ s4_check($saved['review']['rules']==='auto'&&$saved['review']['review_available'
 $readProbe=static fn(array $envelope)=>endpoint_terminal_alert_probe($pdo,$session,
     ['script'=>$unknown,'terminal_review_json'=>json_encode($envelope,JSON_THROW_ON_ERROR)]);
 s4_check($readProbe($held)===$held,'R3 automatic hold accepted in saved probe');
-$old=$held;unset($old['review']['rules']);$old['review']['decision']='approval';
+$legacyAuto=$held;unset($legacyAuto['review']['power']);
+s4_check($readProbe($legacyAuto)===$legacyAuto&&!westy_autonomy_power_clear($legacyAuto['review'],$unknown),'Older automatic review is readable but cannot clear power');
+$old=$legacyAuto;unset($old['review']['rules']);$old['review']['decision']='approval';
 s4_check($readProbe($old)===$old,'R3 untagged old approval retains its original shape');
 $invalid=$old;$invalid['review']['decision']='hold';
 s4_throws(fn()=>$readProbe($invalid),'staff_review_changed');
@@ -484,6 +517,8 @@ $meta=['version'=>2,'runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty'=>false,'execution
     'review'=>$held['review']+['phase'=>'ready'],'authority_kind'=>'staff'];
 $readMeta=static fn(array $value)=>endpoint_terminal_metadata(['terminal_json'=>json_encode($value,JSON_THROW_ON_ERROR)]);
 s4_check($readMeta($meta)===$meta,'R3 native staff metadata preserves tagged hold');
+$legacyMeta=$meta;unset($legacyMeta['review']['power']);
+s4_check($readMeta($legacyMeta)===$legacyMeta,'Older native actions remain readable');
 $meta['authority_kind']='customer';$meta['execution_context']='user';
 s4_throws(fn()=>$readMeta($meta),'terminal_contract_invalid');
 $meta['review']=$old['review']+['phase'=>'ready'];

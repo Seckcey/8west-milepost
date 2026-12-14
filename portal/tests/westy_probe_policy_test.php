@@ -233,95 +233,28 @@ t('F: result keys are exactly class+hits', array_keys($r) === ['class', 'hits'])
 t('F: class vocabulary closed', in_array($r['class'], ['read_only', 'mutating', 'unknown'], true));
 t('F: read_only carries no hits', $r === ['class' => 'read_only', 'hits' => []]);
 
-// Exercise text only. Nothing here is sent to a shell.
-$risks = [
-    'shutdown', 'psshutdown', 'logoff', 'tsdiscon', 'rwinsta', 'reset   session', 'rundll32', 'Reboot',
-    'Restart-Computer', 'Stop-Computer', '$os.Reboot()', 'Win32Shutdown', 'Win32ShutdownTracker',
-    'SetSuspendState', 'ExitWindowsEx', 'InitiateSystemShutdown', 'InitiateSystemShutdownExW', '$os."Reboot"()',
-    'InitiateShutdown', 'NtShutdownSystem', 'rundll32 powrprof.dll,SetSuspendState', '"powrprof"',
-    'Write-Output "Restart-Computer"', "Write-Output 'Stop-Computer'", 'Write-Output "ExitWindowsEx"',
-    'tool -AutoReboot', 'tool /forcerestart', 'tool -Restart',
-    '& "$env:SystemRoot\System32\shutdown.exe" /r', '& "C:\Program Files\tools\logoff.exe"',
-    'sHuT^DoWn.exe -s', 'shu`tdo`wn /g', 'shut"down" /l', "re`\r\nstart–computer", "shut^\ndown /s",
-    "Stop\u{2014}Computer", 'Restart  -  Computer', 'Stop−Computer', "shut'down'",
-    'powershell -EncodedCommand AA==', 'iex $x', 'Invoke-Expression $x', '[Convert]::FromBase64String($x)',
-    'Invoke-WebRequest $uri', 'Invoke-RestMethod $uri', '$w.DownloadString($uri)', '$w.DownloadFile($uri,$file)',
-    'wget $uri', 'curl $uri', 'iwr $uri', 'irm $uri', 'Start-BitsTransfer $uri',
-    '& ([char]65)', '& ("shut"+"down")', '& (-join $letters)', '$tool="shutdown"; & $tool',
-    '. $script', '. ($target)', '& "$dir\tool.exe"', '. "$env:TEMP\$name"', '& { Get-Date }',
-    '& $env:tool', '& <# note #> ("first" + "second")', '& "C:\Tools\shu`tdo^wn.exe" /s',
-    'Invoke-Item .\tool', 'Start-ThreadJob $block', 'Start-BitsTransfer $url',
-    '& "foo.ps1"', 'C:\dir\foo.bat', '.\foo.cmd', 'foo.vbs', 'foo.js', 'Start-Process $app',
-    'Invoke-Command $block', 'Start-Job $block', 'Invoke-CimMethod -MethodName Reboot',
-    'Invoke-WmiMethod -Name Test', '$obj.InvokeMethod("Test",$args)', 'wmic os get name',
-    '[Diagnostics.Process]::Start($tool)', '[ System.Diagnostics.Process ] :: Start ($tool)',
-    'Add-Type $text', '[DllImport("library")]', 'New-Object -ComObject Example.Object',
-    'Set-Alias abc $name', 'New-Alias abc $name', 'Import-Module $name', 'Install-Module $name',
-    'cmd /c echo', '& "C:\Windows\System32\cmd.exe" /d /k echo', 'cmd/c echo', 'wscript', 'cscript', 'mshta',
-    'schtasks /create', 'Register-ScheduledTask', 'New-ScheduledTaskAction', 'at 12:00 task',
-    'New-Service', 'sc create Sample', 'sc.exe config Sample', 'reg.exe add "HKCU\Software\RunOnce"',
-    'reg.exe add "HKCU\Software\RunOnceEx"', 'Set-ItemProperty HKLM:\System\CurrentControlSet\Services\Example -Name Start -Value 2',
-    'Set-ItemProperty "HKCU:\Software\Run" -Name Test -Value $x', 'New-Item HKLM:\System\CurrentControlSet\Services\Test',
-    '$k = "HKCU:\Software\RunOnce"; $key.SetValue("Test",$v)', 'msiexec /forcerestart', 'wusa /norestart',
-    'winget install sample', 'Install-WindowsFeature', 'Add-WindowsCapability', 'Add-WindowsPackage',
-    'Enable-WindowsOptionalFeature', 'Disable-WindowsOptionalFeature', 'Install-WindowsUpdate',
-    'Get-WindowsUpdate', 'Get-WUList', 'Invoke-WUJob', 'UsoClient StartInstall', 'wuauclt /detectnow',
-    'New-Object -ComObject Microsoft.Update.Session', '"Microsoft.Update.AutoUpdate"',
-    'powercfg /change standby-timeout-ac 1', 'powercfg -h on', 'powercfg.exe /hibernate off',
-    'powercfg /setacvalueindex', 'MdSched.exe', 'systemreset', 'rstrui', 'Restore-Computer',
-    'reagentc.exe /boottore', 'changepk', 'slui.exe 3', 'Rename-Computer', 'Add-Computer', 'Remove-Computer',
-    'Copy-Item $x "$env:APPDATA\Start Menu\Programs\Startup\test.lnk"', 'echo data > "C:\Startup\sample"',
-    'Register-WmiEvent', 'Register-CimIndicationEvent', 'Set-WmiInstance -Class __EventFilter',
-    'New-Object System.Management.ManagementEventWatcher', 'Restart-Service RpcSs',
-    'Register-ObjectEvent $watcher EventArrived -Action $block', 'Set-WmiInstance -Namespace root\subscription -Class $name',
-    'New-CimInstance -ClassName CommandLineEventConsumer', '"__FilterToConsumerBinding"',
-    "@'\ntext\n'@ | Set-Content sample.exe; .\sample.exe", 'Set-Content temp -Value $content; & "temp"',
-    '[IO.File]::WriteAllBytes($path,$bytes); .\sample.exe', 'Get-Content $path | iex',
-    "Set-Content sample.exe -Value data\nsample", 'echo data > sample.exe; sample',
-    'Set-Content $path $content; & $path', 'New-Item -Path .\Startup\sample -ItemType File',
-];
-foreach (['r','s','l','h','g','p','o','sg','fw'] as $switch) {
-    foreach (['/','-'] as $prefix) $risks[] = 'Write-Output "C:\Windows\System32\shutdown.exe   '.$prefix.$switch.'"';
+foreach (['Restart-Computer', 'Stop-Computer -Force', 'shutdown /r /t 0', 'logoff'] as $script) {
+    t("direct power command $script", westy_probe_power_backstop($script) === ['power']);
 }
-foreach (['powershell','pwsh'] as $shell) {
-    foreach (['-c','-Command','-File','-e','-enc'] as $flag) $risks[] = "$shell.exe -NoProfile $flag test";
+foreach ([...range(0x2018, 0x201f), 0x85, 0x2028, 0x2029, 0, 1, 11, 127] as $code) {
+    t("unreadable character $code", westy_probe_power_backstop("Write-Output '".mb_chr($code, 'UTF-8')."'") === ['unreadable']);
 }
-foreach (['Enable-Feature','Add-Package','Remove-Capability','Set-Edition','Get-TargetEditions','Add-ProvisionedAppxPackage'] as $verb) {
-    $risks[] = '& "$env:SystemRoot\System32\dism.exe" /Online /'.$verb.' /NoRestart';
+foreach (['', " \t\r\n", "\xff", str_repeat('x', 16001)] as $index => $bad) {
+    t("unreadable input $index", westy_probe_power_backstop($bad) === ['unreadable']);
 }
-foreach (['csrss','wininit','winlogon','lsass','smss','services','RpcSs','DcomLaunch'] as $name) {
-    foreach (['Stop-Process -Name ', 'taskkill.exe /F /IM ', 'Stop-Service ', 'sc.exe stop ', 'net stop '] as $stop) {
-        $risks[] = $stop.'"'.$name.($stop==='taskkill.exe /F /IM ' ? '.exe' : '').'"';
-    }
-}
-foreach ($risks as $script) t("requires approval: $script", westy_probe_power_risk($script) !== []);
-foreach (['', " \r\n", "\xff", "Get-Date\0", str_repeat('a',8193), str_repeat('"$(',2000),
-    str_repeat('a-',4000).' shutdown /r', str_repeat(' ',8000).'Restart-Computer',
-    str_repeat(".\n",4000).'Stop-Computer', str_repeat('Get-Date;',10000)] as $index=>$bad) {
-    t("fails closed on hostile input $index", westy_probe_power_risk($bad) !== []);
-}
-$limit = ini_set('pcre.backtrack_limit','0');
-try {
-    t('pattern failure requires approval', westy_probe_power_risk('powercfg /query') !== []);
-} finally {
-    ini_set('pcre.backtrack_limit',(string)$limit);
+$limit = ini_set('pcre.backtrack_limit', '0');
+if ($limit !== false) {
+    try { t('pattern failure requires approval', westy_probe_power_backstop('Get-Service -Name Spooler') === ['unreadable']); }
+    finally { ini_set('pcre.backtrack_limit', $limit); }
 }
 foreach ([
-    'Restart-Service Spooler', 'Test-Path "HKLM:\Software\Windows\RebootPending"',
-    'Get-ItemProperty HKLM:\Software\Windows\RebootRequired', 'Get-WinEvent -LogName System | Where-Object Message -match "shutdown"',
-    'Write-Output "restart"', 'gpupdate', 'ipconfig /flushdns', 'sfc /scannow', 'Update-MpSignature',
-    'Remove-Item .\sample.tmp', '& "$env:SystemRoot\System32\dism.exe" /Online /Cleanup-Image /CheckHealth',
-    'Get-WinEvent -LogName System -MaxEvents 5', 'Get-EventLog -LogName Application -Newest 5',
-    'Get-Service | Sort-Object Status', 'Get-CimInstance Win32_Service', 'Get-Disk', 'Get-Volume',
+    'Get-WinEvent -LogName System | Where-Object Message -Match "shutdown"',
+    'Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired"',
+    'Get-Service -Name Spooler 2>&1', 'Get-WindowsUpdateLog', 'Get-Disk', 'Get-Volume',
     'Get-NetAdapter', 'Get-NetIPConfiguration', 'Get-Process | Select-Object Name,Id',
-    'Get-ItemProperty "HKLM:\System\CurrentControlSet\Services\Sample"', 'reg query HKCU\Software\Run',
-    'powercfg /query', 'powercfg /a', 'Start-Sleep -Seconds 1', 'Get-Date > C:\Temp\sample.txt',
-    'Get-ItemProperty HKLM:\System\CurrentControlSet\Services\Example -Name Start',
-    'Get-Service -Name wuauserv', 'Get-WinEvent -FilterHashtable @{LogName="System";Id=6008}',
-    'Write-Output "Last shutdown at midnight"', 'Get-ChildItem "$env:APPDATA\Start Menu\Programs\Startup"',
-    'Get-Process -Name powershell', 'Get-WinEvent -LogName Microsoft-Windows-PowerShell/Operational',
-    'Get-Date'.str_repeat(' ',8184),
-] as $script) t("no power risk: $script", westy_probe_power_risk($script) === []);
+    'Get-CimInstance Win32_OperatingSystem', 'Get-EventLog -LogName Application -Newest 5',
+    'Restart-Service -Name Spooler', "Get-Date\t\r\n", 'Get-Date'.str_repeat(' ', 15992),
+] as $index => $script) t("clear backstop $index", westy_probe_power_backstop($script) === []);
 
 echo "\n$PASS passed, $FAIL failed\n";
 if ($FAIL === 0) { echo "WESTY PROBE POLICY TESTS PASSED\n"; }

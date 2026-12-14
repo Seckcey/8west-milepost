@@ -53,13 +53,16 @@ $resetV2=static function()use($p,$system):void{
     $p->prepare('INSERT INTO westy_tenant_policies(tenant_id,revision,capabilities_json,updated_by,updated_at) VALUES(1,1,?,1,UTC_TIMESTAMP())')->execute([json_encode($policy)]);
     $system(1,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);$system(3,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);
 };
-$propose=static function(string $script,string $decision='ordinary',?callable $duringReview=null):void{
+$propose=static function(string $script,string $decision='ordinary',?callable $duringReview=null,?string $power=null):void{
     $GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['hypothesis'=>'Check the actual alert evidence','explanation'=>'Inspect or repair the synthetic task target','probe_script'=>$script,'done'=>false,'report'=>null]];
     // The real driver makes two distinct provider calls: proposal then independent review.
-    $GLOBALS['queue_provider_hook']=static function()use($decision,$duringReview):void{
-        $GLOBALS['queue_provider_hook']=static function()use($decision,$duringReview):void{
+    $GLOBALS['queue_provider_hook']=static function()use($decision,$duringReview,$power):void{
+        $GLOBALS['queue_provider_hook']=static function()use($decision,$duringReview,$power):void{
             if($duringReview)$duringReview();
-            $GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['decision'=>$decision,'reason'=>$decision==='ordinary'?'Ordinary action within the assigned synthetic task.':'This exact action interrupts the named service.']];
+            if($power==='unavailable'){$GLOBALS['queue_provider_reply']=['ok'=>false];return;}
+            $GLOBALS['queue_provider_reply']=['ok'=>true,'data'=>['decision'=>$decision,'reason'=>$decision==='ordinary'?'Ordinary action within the assigned synthetic task.':'This exact action interrupts the named service.']
+                +($power===null?[]:['what_it_does'=>'Reads state','can_restart_or_sign_out'=>$power,
+                    'power_reason'=>$power==='no'?'none':'Synthetic power reason'])];
         };
     };
 };
@@ -72,7 +75,7 @@ if(defined('WESTY_S0_TEST_BOOTSTRAP'))return;
 $resetV2();$powerQueue=queue_start_one();$propose('Restart-Computer');westy_queue_tick($p);
 $powerCard=$p->query("SELECT * FROM westy_queue_approvals WHERE status='pending'")->fetch();
 check($powerCard && $powerCard['script']==='Restart-Computer' && $powerCard['job_id']===null
-    && $powerCard['reason']==='This command can restart, shut down, sleep or sign out the computer, or could not be fully read. A person must approve it.',
+    && $powerCard['reason']==='This command names a restart, shutdown, sleep or sign-out command. A person must decide.',
     'native restart proposal shows the exact bytes and the power warning');
 check(denied(fn()=>westy_queue_decide($p,$powerQueue['id'],1,'admin',(int)$powerCard['id'],hash('sha256','Restart-Computer '),true)),
     'changed restart text has no approval');
