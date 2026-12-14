@@ -247,11 +247,13 @@ function mp_job_insert_scoped(PDO $pdo, int $agentId, ?int $createdBy, string $j
 
         if ($status === 'running' && isset(mp_isolation_actions()[$jobType])) {
             // The locked agent belongs to this tenant. Even an old running job can be requeued.
+            $types = array_keys(mp_isolation_actions());
+            $marks = implode(',', array_fill(0, count($types), '?'));
             $prior = $pdo->prepare(
-                "SELECT id FROM jobs WHERE agent_id = ? AND job_type IN (?,?)
+                "SELECT id FROM jobs WHERE agent_id = ? AND job_type IN ($marks)
                     AND status IN ('queued','running') LIMIT 1 FOR UPDATE"
             );
-            if (!$prior instanceof PDOStatement || !$prior->execute([$agentId, ...array_keys(mp_isolation_actions())])) {
+            if (!$prior instanceof PDOStatement || !$prior->execute([$agentId, ...$types])) {
                 throw new RuntimeException('mp_job_insert: isolation queue check failed');
             }
             if ($prior->fetchColumn() !== false) throw new MpJobQueueBehind();

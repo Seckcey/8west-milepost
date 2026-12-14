@@ -1443,6 +1443,7 @@ $render_qascript = function () use ($id, $csrf): void {
     else { showOutput(a.display_name, (d && d.error) ? d.error : 'Action failed.', true); }
   }
 
+  const queuedText = "Waiting for this computer's next check-in.";
   function watch(jobId, title, notice = '') {
     activeJob = jobId;
     if (timer) clearTimeout(timer);
@@ -1458,7 +1459,7 @@ $render_qascript = function () use ($id, $csrf): void {
       if (activeJob !== jobId) return;
       if (d.ok && d.job) {
         const j = d.job;
-        const waiting = j.status === 'queued' && notice;
+        const waiting = j.status === 'queued' && (notice || queuedText);
         showOutput(title || (j.action_name || j.job_type), waiting || j.output || (j.running ? 'Running…' : '(no output)'), j.status === 'error');
         if (j.running) { timer = setTimeout(() => pollJob(jobId, title, notice), 1500); return; }
       }
@@ -1471,7 +1472,7 @@ $render_qascript = function () use ($id, $csrf): void {
     try {
       const r = await fetch('agent_jobs.php?id=' + AGENT, { headers: { 'Accept': 'application/json' } });
       const d = await r.json();
-      if (d.ok && (d.jobs || []).length) { const j = d.jobs[0]; if (j.running) watch(j.id, j.action_name || j.job_type); }
+      if (d.ok && (d.jobs || []).length) { const j = d.jobs[0]; if (j.running) watch(j.id, j.action_name || j.job_type, j.status === 'queued' ? queuedText : ''); }
     } catch (e) { /* transient */ }
   }
 

@@ -7,7 +7,7 @@ mkdir($s5Root.'/lib',0700,true);mkdir($s5Root.'/config',0700,true);
 $s5Files=['bootstrap.php','tenancy.php','westy_workflow.php','westy_workflow_continuation.php','westy_repair_continuation.php','westy_takeback.php',
     'endpoint_shell_policy.php','westy_workflow_policy.php','westy_workflow_learning.php','westy_lesson_sources.php','westy_routes.php','westy_automatic_retry.php','westy_queue_policy.php',
     'westy_alert_queue.php','westy_capability_policy.php','ai_staff.php','westy_stop.php','westy_self_recovery.php','terminal_grant.php','westy_case_log.php','repair_recipes.php','westy_case_check_parser.php',
-    'jobs.php','script_runs.php','capabilities.php','rustdesk.php','repair_execution.php','repair_settlement.php','script_catalog.php','baseline_repair.php','baseline_alerts.php','alert_rule_keys.php','self_healing.php','repair_observation.php','script_catalog_pins.php',
+    'jobs.php','isolation.php','script_runs.php','capabilities.php','rustdesk.php','repair_execution.php','repair_settlement.php','script_catalog.php','baseline_repair.php','baseline_alerts.php','alert_rule_keys.php','self_healing.php','repair_observation.php','script_catalog_pins.php',
     'westy_recipe_allow.php','automation_approval.php',...($s5ExtraFiles??[])];
 foreach ($s5Files as $file) {
     $dir=dirname($s5Root.'/lib/'.$file);

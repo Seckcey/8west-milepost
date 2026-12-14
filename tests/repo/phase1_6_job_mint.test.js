@@ -81,7 +81,9 @@ test('jobs.php locks active tenant then current agent before minting', () => {
     'required order is tenant lock, then owned-agent lock, then INSERT');
   assert.ok(repairContract > agentLock && repairBranch > repairContract && repairDedupe > repairBranch && insert > repairDedupe,
     'RustDesk repair must apply the locked shared contract then dedupe active rotations before INSERT');
-  const isolation = LIB_FLAT.indexOf("SELECT id FROM jobs WHERE agent_id = ? AND job_type IN (?,?) AND status IN ('queued','running') LIMIT 1 FOR UPDATE");
+  assert.ok(LIB_FLAT.includes("$types = array_keys(mp_isolation_actions());"));
+  assert.ok(LIB_FLAT.includes("$marks = implode(',', array_fill(0, count($types), '?'));"));
+  const isolation = LIB_FLAT.indexOf("SELECT id FROM jobs WHERE agent_id = ? AND job_type IN ($marks) AND status IN ('queued','running') LIMIT 1 FOR UPDATE");
   assert.ok(isolation > repairContract && isolation < insert, 'check unfinished isolation under the owned agent lock');
   assert.equal((mintCode.match(/\bSELECT\b/gi) || []).length, 5,
     'only tenant, agent, isolation, RustDesk, and canonical Westy probe locking SELECTs may exist in this helper');

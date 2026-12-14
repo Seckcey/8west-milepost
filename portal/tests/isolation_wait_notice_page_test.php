@@ -17,7 +17,7 @@ $script = <<<'JS'
 const assert = require('node:assert/strict');
 const page = require('node:fs').readFileSync(process.argv[1], 'utf8');
 const start = page.indexOf('async function runAction(a, inputs, btn)');
-const end = page.indexOf('async function watchLatest()', start);
+const end = page.indexOf('loadCatalog();', start);
 assert(start >= 0 && end > start);
 const AGENT = 1, CSRF = 'test', notice = '<waiting>';
 let activeJob, timer, output, next, releaseOld, status = 'queued';
@@ -28,9 +28,14 @@ const fetch = async url => url.endsWith('&job=2')
     ? new Promise(resolve => releaseOld = () => resolve({json: async () => ({ok:true, job:{status:'done', output:'old'}})}))
     : ({json: async () => url === 'tools_action.php'
     ? {ok:true, job_id:1, notice}
+    : url === 'agent_jobs.php?id=1' ? {ok:true, jobs:[{id:4, status, running:true, job_type:'test'}]}
     : {ok:true, job:{status, running:status !== 'done', output:status === 'done' ? 'finished' : ''}}});
 eval(page.slice(start, end) + `
 (async () => {
+    await watchLatest();
+    assert.equal(output, "Waiting for this computer's next check-in.");
+    await new Promise(setImmediate);
+    assert.equal(output, "Waiting for this computer's next check-in.");
     await runAction({id:'test', display_name:'Test'}, {}, {});
     assert.equal(output, notice);
     await new Promise(setImmediate);
