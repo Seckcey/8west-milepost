@@ -331,6 +331,7 @@ jobs:
           php portal/tests/palette_data_test.php
           php portal/tests/vuln_test.php
           php portal/tests/isolation_test.php
+          php portal/tests/isolation_wait_notice_page_test.php
           php portal/tests/compliance_pack_test.php
           php portal/tests/updates_page_test.php
           php portal/tests/client_filter_test.php
@@ -468,6 +469,7 @@ jobs:
           php portal/tests/install_cleanup_report_test.php
           php portal/tests/rt_hello_mysql_test.php
           php portal/tests/job_rt_claim_mysql_test.php
+          php portal/tests/isolation_queue_order_mysql_test.php
           php portal/tests/tenant_branding_mysql_test.php
           MP_EIA_MYSQL=YES php portal/tests/employee_invitation_authority_test.php
           php portal/tests/android_operations_mysql_test.php

@@ -59,6 +59,7 @@ function tenant_query(PDO $pdo, string $sql, array $params = []): PDOStatement
 require_once __DIR__.'/fixtures/job_mint_approval.php';
 require_once dirname(__DIR__) . '/lib/jobs.php';
 require_once dirname(__DIR__) . '/lib/job_dispatch.php';
+require_once dirname(__DIR__) . '/lib/isolation.php';
 
 $PASS = 0; $FAIL = 0;
 function t(string $name, bool $cond): void
@@ -96,6 +97,9 @@ final class CaptureStmt extends PDOStatement
         if (stripos($this->rec['sql'], 'SELECT status FROM tenants') !== false) {
             return $this->pdo->tenantStatus;
         }
+        if (str_contains($this->rec['sql'], 'SELECT id FROM jobs')) {
+            return $this->pdo->unfinishedIsolation ? 41 : false;
+        }
         return false;
     }
 
@@ -122,6 +126,7 @@ final class CapturePdo extends PDO
     public array $executed = [];
     public string|false $tenantStatus = 'active';
     public bool $agentFound = true;
+    public bool $unfinishedIsolation = false;
     public bool $jobFound = true;
     public string $agentOsName = 'Microsoft Windows 11 Pro';
     public string $agentCapabilities = '["powershell_jobs"]';
@@ -228,6 +233,29 @@ t('A: mint commits before dispatch; side effect commits under its own lifecycle 
 t('A: dispatch got the minted id + payload', $calls[0][0] === 7
     && $calls[0][1] === 55 && $calls[0][3] === 'Get-Date');
 t('A: no tool/timeout by default', $calls[0][4] === null && $calls[0][5] === null);
+
+[$isolate, $lift] = array_keys(mp_isolation_actions());
+foreach ([true, false] as $waiting) {
+    $pdo = new CapturePdo();
+    $pdo->agentCapabilities = json_encode([mp_isolation_required_capability($lift)]);
+    $pdo->unfinishedIsolation = $waiting;
+    $calls = [];
+    $r = mp_job_dispatch_rt($pdo, 7, 3, $lift, '', ['tool_action_id' => $lift], $online, $deliver);
+    $insert = first_record($pdo, 'INSERT INTO jobs');
+    $check = first_record($pdo, 'SELECT id FROM jobs');
+    t('isolation checks both types under lock', $check !== null && $check['params'] === [7, $isolate, $lift]
+        && str_contains($check['sql'], "status IN ('queued','running')") && str_contains($check['sql'], 'FOR UPDATE'));
+    if ($waiting) {
+        t('unfinished isolation queues without pushing', !$calls && $pdo->rollbacks === 1
+            && $r === ['job_id' => 55, 'via' => 'poll', 'path' => 'queued_behind']);
+        t('one polling mint keeps the tool link', count(array_filter($pdo->executed,
+            static fn(array $rec): bool => str_contains($rec['sql'], 'INSERT INTO jobs'))) === 1
+            && str_contains($insert['sql'], "'poll',?") && $insert['params'] === [7, 3, $lift, '', $lift]);
+    } else {
+        t('no unfinished isolation pushes once', count($calls) === 1 && str_contains($insert['sql'], "'running'")
+            && $r === ['job_id' => 55, 'via' => 'realtime', 'path' => 'realtime']);
+    }
+}
 
 /* B. Online + not delivered: demote the same row, never mint twice. */
 $pdo = new CapturePdo();
