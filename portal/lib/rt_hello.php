@@ -61,7 +61,7 @@ function mp_token_rotated(?string $capabilitiesJson): bool
 }
 
 /**
- * PURE: the capabilities_json enroll.php writes. A (re-)enrollment clears the previous build's
+ * PURE: the base list before adding a reattachment hold. A (re-)enrollment clears the previous build's
  * claims (as before) and, for an agent version that sends hello v2, records the rotation marker:
  * the token just minted was never sent to the RT backend. Older versions get NULL, as before.
  */

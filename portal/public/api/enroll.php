@@ -316,7 +316,7 @@ try {
             }
             $swap = $pdo->prepare('UPDATE agents SET auth_token_hash=?, agent_version=?, capabilities_json=?
                 WHERE id=? AND tenant_id=? AND is_archived=0 AND auth_token_hash=?');
-            $swap->execute([$proposedHash, $ver, $caps, $agentId, $tenantId, $stored]);
+            $swap->execute([$proposedHash, $ver, mp_key_changed_add($caps), $agentId, $tenantId, $stored]);
             if ($swap->rowCount() !== 1) throw new TenantLifecycleInvalid('Rotation lost');
             $used = tenant_prepare($pdo, 'UPDATE enrollment_keys SET use_count = use_count + 1
                 WHERE id=? AND client_id=? AND is_active=1 AND EXISTS (SELECT 1 FROM clients WHERE id=? AND tenant_id=?)', $tenantId);
@@ -345,7 +345,7 @@ try {
 
     // Every mutation and its audit row commit together under the key-derived tenant scope.
     // A hello-v2 agent's fresh token never reaches the RT backend: record that (server-side only)
-    // so it, and only it, can later be handed the terminal key. Older versions store NULL as before.
+    // so it, and only it, can later be handed the terminal key. Only reattachments add a job hold.
     $enrollCaps = mp_enroll_capabilities_json($ver, mp_platform_from_os_name($osName));
     $agentId = tenant_scope($tenantId, function () use ($pdo, $existing, $tenantId, $tokenHash, $hostname, $osName, $osVer, $ver, $ek, $kSite, $kTags, $displayName, $uid, $enrollCaps) {
         if ($existing) {
@@ -360,7 +360,7 @@ try {
             );
             // Re-attachment can replace the installed binary. Clear the previous build's claimed
             // execution surface and remote generation until this installation sends fresh facts.
-            $stmt->execute([$tokenHash, $hostname, $osName, $osVer, $ver, $enrollCaps, $ek['client_id'],
+            $stmt->execute([$tokenHash, $hostname, $osName, $osVer, $ver, mp_key_changed_add($enrollCaps), $ek['client_id'],
                             $kSite, $kTags, $existing['id'], $tenantId]);
             $agentId = (int)$existing['id'];
         } else {

@@ -155,11 +155,18 @@ test('heartbeat receipt: registry-whitelist sanitize, CASE-guard store, 42S22 to
     'storage must keep the prior set on an absent report (the rustdesk_status_json pattern)');
   assert.match(HB, /Pre-migration tolerance[\s\S]*?42S22/, 'the 42S22 fallback comment must survive');
   const fallbackStart = HB.indexOf('$stmt = $transactionPdo->prepare(', HB.indexOf('42S22'));
-  const fallbackEnd = HB.indexOf('// Keep the event', fallbackStart);
+  const fallbackEnd = HB.indexOf('if (mp_key_changed_has($writtenCaps))', fallbackStart);
+  assert.ok(fallbackStart >= 0 && fallbackEnd > fallbackStart, 'the hold release must follow the fallback');
   const fallback = HB.slice(fallbackStart, fallbackEnd);
   assert.match(fallback, /UPDATE agents SET last_seen_at = NOW\(\)/, 'the legacy fallback UPDATE must survive');
   assert.ok(!fallback.includes('capabilities_json'),
     'the fallback statement must stay on the legacy column set (no capabilities_json in it)');
+  const assignments = fallback.slice(fallback.indexOf('SET '), fallback.indexOf('WHERE id'));
+  assert.deepEqual([...assignments.matchAll(/(?:SET |,\s*)(\w+)\s*=/g)].map(m => m[1]),
+    ['last_seen_at', 'last_user', 'public_ip', 'local_ip', 'agent_version', 'rustdesk_id', 'rustdesk_pass'],
+    'the fallback must write only the original legacy fields');
+  assert.match(HB.slice(fallbackEnd), /^if \(mp_key_changed_has\(\$writtenCaps\)\) \{\s*\$released = mp_key_changed_remove\(\$writtenCaps\);\s*\$transactionPdo->prepare\('UPDATE agents SET capabilities_json = \?\s+WHERE/,
+    'only a remaining server hold triggers a separate capability-only update');
 });
 
 test('the migration is the one additive nullable column', () => {
