@@ -4,6 +4,7 @@ require_once __DIR__ . '/script_runs.php';
 require_once __DIR__.'/westy_alert_queue.php';
 
 const MP_SHORT_JOB_RUNNING_TIMEOUT_MINUTES = 15;
+const REPAIR_EXECUTION_QUEUE_MAX_DAYS = 7;
 const REPAIR_EXECUTION_HELD_TEXT = 'Held: an earlier command expired with no result';
 
 /** Activation is separate from deployment and requires the additive migration first. */
@@ -78,7 +79,7 @@ function repair_execution_ended(PDO $pdo,int $agent,int $job):bool
 }
 
 /** Only the historical alert action linked to this exact ended execution can clear Deny. */
-function repair_execution_native_ended(PDO $pdo,int $agentId,string $actionId):bool
+function repair_execution_native_job(PDO $pdo,int $agentId,string $actionId):?int
 {
     $job=tenant_query($pdo,"SELECT r.job_id FROM endpoint_shell_actions n JOIN repair_executions r
         ON r.tenant_id=n.tenant_id AND r.agent_id=n.agent_id AND r.client_id=n.client_id AND r.job_id=n.job_id
@@ -86,7 +87,13 @@ function repair_execution_native_ended(PDO $pdo,int $agentId,string $actionId):b
         AND r.owner_kind='westy' AND r.owner_token LIKE 'native:%'
         WHERE n.tenant_id=? AND n.agent_id=? AND n.action_id=? AND n.origin_channel='alert' AND n.state='unknown' AND n.expires_at<=?",
         [tenant_require(),$agentId,$actionId,gmdate('Y-m-d H:i:s')])->fetchColumn();
-    return $job!==false && repair_execution_ended($pdo,$agentId,(int)$job);
+    return $job===false ? null : (int)$job;
+}
+
+function repair_execution_native_ended(PDO $pdo,int $agentId,string $actionId):bool
+{
+    $job=repair_execution_native_job($pdo,$agentId,$actionId);
+    return $job!==null && repair_execution_ended($pdo,$agentId,$job);
 }
 
 /** A real result or a bound end-of-execution receipt releases the device. */
@@ -1042,6 +1049,141 @@ function repair_execution_expire_unpicked_job(PDO $pdo, int $agentId, int $jobId
         self_healing_v2_job_completion_update($pdo, $jobId, $agentId);
     }
     return true;
+}
+
+/** The caller owns the computer and its candidate jobs. Lock receipts before updating trackers. */
+function repair_execution_expire_queue_batch(PDO $pdo, int $agentId, array $rows, array $tables): array
+{
+    $tid = tenant_require();
+    $eligible = [];
+    foreach ($rows as $row) {
+        if ($row['skip_job']) continue;
+        $id = (int)$row['id'];
+        if (isset($tables['repair_executions']) && tenant_device_job_has_receipt($pdo, $agentId, $id, true, true)) {
+            $receipt = tenant_query($pdo, 'SELECT * FROM repair_executions
+                WHERE tenant_id=? AND agent_id=? AND job_id=? AND delivered_at IS NULL
+                AND (refused_at IS NOT NULL OR expires_at<=UTC_TIMESTAMP()) FOR UPDATE',
+                [$tid, $agentId, $id])->fetch(PDO::FETCH_ASSOC);
+            if (!$receipt) continue;
+            if ($receipt['refused_at'] === null) $row['receipt'] = $receipt;
+        }
+        $eligible[$id] = $row;
+    }
+    $unconfirmed = tenant_device_prior_claims($pdo, $agentId, array_keys($eligible));
+    foreach ($eligible as $id => $row) {
+        if (isset($row['receipt'])) {
+            require_once __DIR__.'/ai_staff.php';
+            ai_staff_execution_event($pdo, $row['receipt'], 'refused', 'reservation_expired');
+            $refused = tenant_query($pdo, 'UPDATE repair_executions SET refused_at=UTC_TIMESTAMP()
+                WHERE tenant_id=? AND agent_id=? AND generation=? AND job_id=? AND delivered_at IS NULL AND refused_at IS NULL',
+                [$tid, $agentId, $row['receipt']['generation'], $id]);
+            if ($refused->rowCount() !== 1) throw new RuntimeException('Queued receipt changed during expiry');
+        }
+        $output = isset($unconfirmed[$id])
+            ? "Expired: this command waited 7 days. Milepost can't confirm whether this computer ran it. Check the computer before sending it again."
+            : 'Expired: this command waited 7 days and this computer never picked it up. Nothing was run. You can send it again.';
+        if (!repair_execution_expire_unpicked_job($pdo, $agentId, $id, $output, isset($tables['automation_run_outcomes']))) {
+            throw new RuntimeException('Queued job changed during expiry');
+        }
+        if ($row['job_type'] === 'lan_install') {
+            require_once __DIR__.'/lan_install.php';
+            li_close_unfinished($pdo, $id);
+            li_discard_secret($pdo, $id);
+        } elseif ($row['job_type'] === 'bitdefender_install' && isset($tables['bitdefender_deployments'])) {
+            require_once __DIR__.'/bitdefender_deploy_store.php';
+            $deployment = bd_deploy_for_job($pdo, $agentId, $id);
+            if ($deployment && !in_array($deployment['state'], bd_deploy_terminal_states(), true)
+                && !bd_deploy_transition($pdo, (int)$deployment['id'], 'failed',
+                    'Not picked up within 7 days. Nothing was installed.', null, 'portal')) {
+                throw new RuntimeException('Installation changed during expiry');
+            }
+        }
+    }
+    if ($eligible) {
+        mp_audit_write($pdo, $tid, null, $agentId, 'queue_jobs_expired',
+            'count=' . count($eligible) . ' first_job=' . array_key_first($eligible) . ' last_job=' . array_key_last($eligible)
+            . ' days=' . REPAIR_EXECUTION_QUEUE_MAX_DAYS . ' unconfirmed=' . count($unconfirmed), '', true);
+    }
+    return array_keys($eligible);
+}
+
+/** Read past retained jobs in id order. Each computer is attempted at most once in a pass. */
+function repair_execution_queue_batches(PDO $pdo, array $tables, int $limit, array &$result): Generator
+{
+    $after = 0;
+    $attempted = [];
+    $byAgent = [];
+    $pending = 0;
+    do {
+        $page = tenant_stale_queue_jobs($pdo, $tables, 100, after: $after);
+        foreach ($page as $row) {
+            $after = (int)$row['id'];
+            $agentId = (int)$row['agent_id'];
+            if ($row['skip_job']) {
+                ++$result['skipped'];
+                continue;
+            }
+            if (isset($attempted[$agentId])) continue;
+            $byAgent[$agentId][] = $after;
+            if (++$pending + $result['expired'] === $limit) {
+                foreach ($byAgent as $computer => $ids) {
+                    $attempted[$computer] = true;
+                    yield $computer => $ids;
+                }
+                if ($result['expired'] >= $limit) return;
+                $byAgent = [];
+                $pending = 0;
+            }
+        }
+    } while (count($page) === 100);
+    yield from $byAgent;
+}
+
+/** One bounded pass per tenant, with a separate transaction for each computer. */
+function repair_execution_expire_stale_queue_tick(PDO $pdo, int $limit = 100): array
+{
+    if ($pdo->inTransaction()) throw new LogicException('Queue expiry owns its transactions');
+    $tid = tenant_require();
+    $result = ['expired'=>0, 'computers'=>0, 'skipped'=>0, 'errors'=>0];
+    if ($limit <= 0) return $result;
+    $tables = array_flip($pdo->query("SELECT table_name FROM information_schema.tables WHERE table_schema=DATABASE()
+        AND table_name IN ('agent_auto_updates','customer_security_installations','endpoint_shell_actions',
+            'customer_benefit_protection_intents','bitdefender_deployments','automation_run_outcomes','tool_invocations',
+            'lan_install_targets')")
+        ->fetchAll(PDO::FETCH_COLUMN));
+    if (repair_execution_required($pdo)) $tables['repair_executions'] = true;
+    foreach (repair_execution_queue_batches($pdo, $tables, min(100, $limit), $result) as $agentId => $ids) {
+        try {
+            $expired = mp_active_tenant_write($pdo, $tid, static function () use ($pdo, $tid, $agentId, $ids, $tables): array {
+                $device = $pdo->prepare('SELECT id FROM agents WHERE tenant_id=? AND id=? FOR UPDATE SKIP LOCKED');
+                $device->execute([$tid, $agentId]);
+                if ($device->fetchColumn() === false) return [];
+                $rows = tenant_stale_queue_jobs($pdo, $tables, count($ids), $agentId, $ids);
+                return repair_execution_expire_queue_batch($pdo, $agentId, $rows, $tables);
+            });
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) throw $e;
+            ++$result['errors'];
+            $result['skipped'] += count($ids);
+            error_log('[milepost] Queue expiry failed for tenant '.$tid.' computer '.$agentId.' ('.get_class($e).')');
+            continue;
+        }
+        $result['skipped'] += count($ids) - count($expired);
+        if (!$expired) continue;
+        ++$result['computers'];
+        $result['expired'] += count($expired);
+        if (!isset($tables['tool_invocations'])) continue;
+        foreach ($expired as $id) {
+            try {
+                require_once __DIR__.'/tools.php';
+                tool_invocation_expire_for_job($pdo, $id);
+            } catch (Throwable $e) {
+                ++$result['errors'];
+                error_log('[milepost] Invocation expiry failed for tenant '.$tid.' job '.$id.' ('.get_class($e).')');
+            }
+        }
+    }
+    return $result;
 }
 
 /** Select in poll order. With a locked device, recheck only its previously discovered jobs. */

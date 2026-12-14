@@ -1265,8 +1265,11 @@ $render_recent = function () use ($id, $jobRows, $isAdmin): void {
     // A job's state and what came back, in words (display only: the tag's class keeps the raw status).
     // app.js builds and updates rows with the same words: change both together.
     $statusWords = ['queued' => 'Waiting', 'running' => 'Running', 'done' => 'Finished', 'error' => 'Failed', 'expired' => 'Did not finish in time'];
-    $resultWords = static function (array $j): string {
+    $priorClaims = tenant_recent_job_prior_claims(db(), $id, $jobRows);
+    $resultWords = static function (array $j) use ($priorClaims): string {
         $status = (string)$j['status'];
+        if (isset($priorClaims[$j['id']])) return "Can't confirm whether it ran";
+        if ($status === 'expired' && $j['picked_at'] === null) return 'Nothing was run';
         if ($j['exit_code'] === null) {
             if (!empty($j['script_run_id']) && in_array($status, ['done','error'], true)) return 'Outcome unknown: no exit code';
             if ($status === 'queued' || $status === 'running') return 'Not finished yet';
@@ -1285,9 +1288,11 @@ $render_recent = function () use ($id, $jobRows, $isAdmin): void {
     <tbody>
     <?php foreach ($jobRows as $j): $startedAt = strtotime((string)$j['created_at'] . ' UTC');
         $statusText = $statusWords[(string)$j['status']] ?? (string)$j['status'];
-        if (!empty($j['script_run_id'])) {
+        if (isset($priorClaims[$j['id']])) $statusText = 'Expired';
+        elseif ($j['status'] === 'expired' && $j['picked_at'] === null) $statusText = 'Not sent';
+        elseif (!empty($j['script_run_id'])) {
             if ($j['status'] === 'running') $statusText = 'Sent, waiting for result';
-            elseif ($j['status'] === 'expired') $statusText = empty($j['picked_at']) ? 'Not started' : 'Result unknown';
+            elseif ($j['status'] === 'expired') $statusText = 'Result unknown';
             elseif (in_array($j['status'], ['done','error'], true) && $j['exit_code'] === null) $statusText = 'Finished; outcome unknown';
         }
     ?>
