@@ -202,14 +202,14 @@ namespace EightWest.Desktop
 
         // Stage the numbered folder first, save profile as .previous, then publish the
         // staged folder as profile. Only then retire and delete .previous. Before
-        // publication, restore both names and defer another swap until the next start.
+        // publication, restore both folders and defer another swap until the next start.
         private bool RecoverSwap()
         {
             var target = Path.Combine(root, Account);
             var recovered = false;
             foreach (var path in Staged())
             {
-                recovered = true;
+                if (path == Previous) recovered = true;
                 if (path == Previous && !CheckPath(target))
                 {
                     WalkTree(path);
@@ -219,16 +219,33 @@ namespace EightWest.Desktop
                 try
                 {
                     if (path == Previous) { Remove(path); continue; }
+                    WalkTree(path);
                     var name = Path.GetFileName(path).Substring(Incoming.Length);
-                    using (Lock(name))
-                    {
-                        WalkTree(path);
-                        move(path, Path.Combine(root, name));
-                    }
+                    if (TryRestore(path, name)) { recovered = true; continue; }
+                    // The original session may already have opened a new folder.
+                    var limit = Directory.GetFileSystemEntries(root).Length + 1;
+                    for (int number = 1; number <= limit; number++)
+                        if (TryRestore(path, number.ToString(CultureInfo.InvariantCulture))) { recovered = true; break; }
                 }
                 catch (Exception) { /* Leave the staged folder for a later start. */ }
             }
             return recovered;
+        }
+
+        private bool TryRestore(string path, string name)
+        {
+            var target = Path.Combine(root, name);
+            FileStream held;
+            try
+            {
+                if (CheckPath(target)) return false;
+                held = Lock(name);
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+            catch (InvalidOperationException) { return false; }
+            using (held) move(path, target);
+            return true;
         }
 
         private void Consolidate()

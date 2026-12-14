@@ -42,6 +42,7 @@ internal static partial class Program
             ProfilePathCases(local, root);
             ProfileResetCases(local);
             ProfileSwapCases(local);
+            ReusedSessionCases(local);
             using (var first = new ChatProfile(local, 2))
             using (var second = new ChatProfile(local, 7))
             {
@@ -241,6 +242,42 @@ internal static partial class Program
                 && !Directory.Exists(next) && !Directory.Exists(previous) && !Directory.Exists(retired),
                 "swap recovery after step " + step);
         }
+    }
+
+    private static void ReusedSessionCases(string local)
+    {
+        Task Open(string path) => Task.CompletedTask;
+        var home = Path.Combine(local, "reused");
+        var root = Path.Combine(home, "8WestIT", "Westy", "WebView");
+        var account = Directory.CreateDirectory(Path.Combine(root, "profile")).FullName;
+        var staged = Path.Combine(root, ".incoming-2");
+        var network = Directory.CreateDirectory(Path.Combine(staged, "EBWebView", "Default", "Network"));
+        File.WriteAllText(Path.Combine(network.FullName, "Cookies"), "staged");
+        var occupied = Path.Combine(root, "2", "saved");
+        using var session = new ChatProfile(home, 2);
+        using (File.Open(account + ".lock", FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+        {
+            Check(session.OpenAsync(Open).GetAwaiter().GetResult(), "session reopens its numbered folder");
+            File.WriteAllText(occupied, "current");
+        }
+        using (File.Open(Path.Combine(root, "1.lock"), FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+        using (var recovery = new ChatProfile(home, 3))
+        {
+            Check(recovery.OpenAsync(Open).GetAwaiter().GetResult() && !Directory.Exists(staged) && !Directory.Exists(Path.Combine(root, "1"))
+                && Directory.GetDirectories(root).Any(path => Path.GetFileName(path).All(char.IsDigit)
+                    && File.Exists(Path.Combine(path, "EBWebView", "Default", "Network", "Cookies")))
+                && File.ReadAllText(occupied) == "current", "a staged folder gets a free number while its session is active");
+        }
+        var pending = Directory.CreateDirectory(Path.Combine(root, ".incoming-5")).FullName;
+        using var later = new ChatProfile(home, 3, (from, to) =>
+        {
+            if (from == pending) throw new IOException();
+            Directory.Move(from, to);
+        });
+        Check(later.OpenAsync(Open).GetAwaiter().GetResult()
+            && File.ReadAllText(Path.Combine(account, "EBWebView", "Default", "Network", "Cookies")) == "staged"
+            && File.ReadAllText(occupied) == "current" && Directory.Exists(pending),
+            "the next start merges the recovered folder and keeps the live and deferred folders");
     }
 
     private static void ProfileResetCases(string local)
