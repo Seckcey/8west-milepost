@@ -191,9 +191,12 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
         patch_rollout_hold_error($pdo, $e);
         $latest = null; // Unknown history cannot establish a new episode or a release.
     }
+    $restartWaits = 0;
     foreach ($ts->fetchAll() as $t) {
         try {
-            patch_target_step($pdo, $ro, $t, $nowTs, $failedInstallAgents, $clientBlocked, $hold);
+            $restartWait = false;
+            patch_target_step($pdo, $ro, $t, $nowTs, $failedInstallAgents, $clientBlocked, $hold, $restartWait);
+            if ($restartWait && $t['ring'] === $ring) ++$restartWaits;
         } catch (Throwable $e) {
             if (!$pdo->inTransaction() || ($e instanceof PDOException && patch_restart_serialization_failure($e))) throw $e;
             if ($tenantFailures < 9999) $tenantFailures++;
@@ -222,7 +225,7 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
     $by = ($byRing[$ring] ?? []) + ['verified'=>0, 'failed'=>0];
     $total = array_sum($by);
     $baked    = !empty($ro['ring_started_at']) && ($nowTs - strtotime($ro['ring_started_at'] . ' UTC')) >= ((int)$ro['advance_after_min'] * 60);
-    if (patch_ring_may_advance($recurring, (int)$ro['advance_after_min'], $baked, $by)) {
+    if (patch_ring_may_advance($recurring, (int)$ro['advance_after_min'], $baked, $by, $restartWaits)) {
         $idx = array_search($ring, $rings, true);
         if ($idx !== false && $idx + 1 < count($rings)) {
             // Health gate (DEFAULT OFF — absent config leaves promotion decisions unchanged):
@@ -268,7 +271,7 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
 }
 
 function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$failedInstallAgents, callable $clientBlocked,
-                           ?array &$hold = null): void
+                           ?array &$hold = null, bool &$restartWait = false): void
 {
     $hold = null;
     $aid   = (int)$t['agent_id'];
@@ -292,7 +295,8 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
         }
         // Standard schedules install only the approved security and critical Windows updates.
         $appsKnown = true;
-        $kbs  = array_slice(patch_auto_approve_kbs($aid, $ro['is_default'], $windowsKnown, $restartPending), 0, 100);
+        $kbs  = array_slice(patch_auto_approve_kbs($aid, $ro['is_default'], $windowsKnown, $report), 0, 100);
+        $restartPending = !empty($report['reboot_pending']);
         $apps = $ro['is_default'] ? [] : array_slice(winget_auto_upgrade_ids($aid, $appsKnown), 0, 100);
         // A held computer can finish without a job when every applicable scan confirms no work.
         if ($kbs || $apps || !$windowsKnown || !$appsKnown) {
@@ -306,11 +310,22 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
         if ($kbs && $restartPending) {
             $boot = patch_restart_boot_state($pdo, $aid, 0, $nowTs);
             if ($boot['state'] === 'booted') rollout_rescan_after_restart($pdo, $t, $boot['boot_ts'], $nowTs);
-            if (!$apps) {
-                $hold = patch_hold_make($boot['state'] === 'booted' ? 'restart_scan' : 'restart_person');
-                return;
+            // A stuck marker can outlive a boot. A retry must see a different boot before using this exception.
+            $since = patch_seen_time($report['reboot_pending_since'] ?? null, $nowTs);
+            $changed = patch_seen_time($t['updated_at'] ?? null, $nowTs);
+            $after = $since ?? $changed;
+            if ((int)$t['attempts'] > 0) $after = max($after, $changed ?? $nowTs);
+            $scanTs = patch_seen_time($report['last_scan_at'] ?? null, $nowTs);
+            $restarted = $windowsKnown && $after !== null && $boot['boot_ts'] > $after + PATCH_RESTART_BOOT_MARGIN
+                && $boot['sample_ts'] <= $nowTs && $scanTs > $boot['boot_ts'];
+            if (!$restarted) {
+                if (!$apps) {
+                    $restartWait = true;
+                    $hold = patch_hold_make($boot['state'] === 'booted' ? 'restart_scan' : 'restart_person');
+                    return;
+                }
+                $kbs = [];
             }
-            $kbs = [];
         }
         if (!$kbs && !$apps) {   // nothing auto-approvable pending → this device is already compliant
             tenant_query($pdo, "UPDATE patch_rollout_targets t JOIN patch_rollouts r ON r.id=t.rollout_id
@@ -415,6 +430,7 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
         $afterBoot = $bootTs !== null && $scanTs > $bootTs;
         if ($bootTs !== null && !$afterBoot) {
             rollout_rescan_after_restart($pdo, $t, $bootTs, $nowTs);
+            $restartWait = true;
             $hold = patch_hold_make('restart_scan');
             return;
         }
@@ -431,6 +447,7 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
             $wuVerdict = patch_post_install_verdict($pending, $rebootPending, $wu['output']);
             $failedVerification = patch_verification_failed($wu['output']) && (!$known || $scanTs <= $wu['done']);
             if ($afterBoot && !$known) {
+                $restartWait = true;
                 $hold = patch_hold_make('restart_scan');
                 return;
             }
@@ -438,6 +455,7 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
                 if (rollout_confirm_scan($pdo, $t, $bootTs, $scanTs, $nowTs, false) === 'done') {
                     rollout_restart_failed($pdo, $t, 'updates still pending after restart');
                 } else {
+                    $restartWait = true;
                     $hold = patch_hold_make('restart_scan');
                 }
                 return;
@@ -490,6 +508,7 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
                     WHERE t.id=? AND t.state='installed' AND t.agent_id=? AND r.tenant_id=?",
                     [$tid, $aid, tenant_require()]);
                 if ($rebootPending) {
+                    $restartWait = true;
                     $hold = patch_hold_make('restart_person');
                 }
                 return;
@@ -508,6 +527,7 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
         }
 
         if (!$noMatch && $rebootPending && !$afterBoot) {
+            $restartWait = true;
             $hold = patch_hold_make('restart_person');
             return;
         }
@@ -555,8 +575,9 @@ function rollout_restart_in_progress(PDO $pdo, int $agentId, int $nowTs): bool
 {
     $st = $pdo->prepare("SELECT 1 FROM jobs j JOIN agents a ON a.id=j.agent_id
         WHERE a.tenant_id=? AND a.id=? AND j.job_type='restart'
-          AND (j.status IN ('queued','running') OR (j.status='done' AND j.finished_at>=FROM_UNIXTIME(?))) LIMIT 1");
-    $st->execute([tenant_require(), $agentId, $nowTs - 900]);
+          AND ((j.status IN ('queued','running') AND COALESCE(j.picked_at,j.queued_at,j.created_at)>=FROM_UNIXTIME(?))
+            OR (j.status='done' AND j.finished_at>=FROM_UNIXTIME(?))) LIMIT 1");
+    $st->execute([tenant_require(), $agentId, $nowTs - 86400, $nowTs - 900]);
     return (bool)$st->fetchColumn();
 }
 

@@ -128,7 +128,12 @@ test('a rule cannot enable or promise automatic restarts', () => {
   assert.match(readN('portal/public/policy_preview.php'), /patch_settings\.reboot/);
   assert.doesNotMatch(readN('portal/lib/script_catalog.php'), /Schedules a restart in five minutes to finish updates/);
   assert.match(readN('portal/lib/audit_trail.php'), /because the maintenance window was closed/);
-  assert.match(readN('portal/lib/patch.php'), /function patch_allows_overdue_restart[^{]+\{\s*return false;/);
+  assert.doesNotMatch(PATCH_LIB, /patch_allows_overdue_restart/);
+  assert.match(readN('portal/lib/repair_recipes.php'), /if \(\$recipe\['catalog_key'\] === 'fix_restart_overdue'\) return false;/);
+  assert.match(readN('portal/lib/westy_capability_policy.php'), /'computer_restart'.*not used.*no effect/i);
+  assert.match(readN('portal/lib/westy_queue_policy.php'), /'custom_restart_overdue_days:Windows'.*A person must restart this computer\./);
+  assert.doesNotMatch(readN('portal/lib/westy_alert_guides.php'), /fix_restart_overdue/);
+  assert.doesNotMatch(readN('portal/lib/westy_adaptive.php'), /outside its restart window/);
 });
 
 test('the mobile rule labels follow the six visible columns', () => {
@@ -207,6 +212,11 @@ test('both delivery paths retire old plan restarts and only app installs consult
   const gate = readN('portal/lib/patch_restart_gate.php');
   assert.match(gate, /PATCH_RESTART_OFF/);
   assert.match(gate, /created_by[\s\S]*patch_rollout_target_id/);
+  assert.match(gate, /\(int\).*\['created_by'\] > 0/);
+  assert.match(gate, /fix_restart_deferred/);
+  for (const path of ['portal/lib/job_rt_claim.php', 'portal/public/api/jobs.php']) {
+    assert.match(readN(path), /(?:powershell|shutdown\.exe)[^{}]*\{\s*require_once [^;]*patch_restart_gate\.php';\s*if \(!patch_restart_claim_allowed/);
+  }
   assert.match(gate, /SET t\.reboot_job_id=NULL/);
   assert.match(readN('portal/lib/job_rt_claim.php'), /restart_refused/);
   assert.doesNotMatch(gate, /maintenance_active_for_agent|mw_is_active_now|mp_job_insert/);
@@ -230,11 +240,24 @@ test('installed target reads and changes use the target computer and tenant', ()
   assert.match(readN('portal/lib/winget.php').split('function winget_status(')[1], /a\.tenant_id=\? AND s\.agent_id=\?/);
 });
 
+test('the plan explains online installs and separates unknown restart dates from long waits', () => {
+  assert.match(UI, /Windows updates install when the computer is online and finish the next time it is restarted\./);
+  assert.match(UI, /already waiting for a restart, further Windows updates wait until then\./);
+  assert.match(UI, /App upgrades wait for a maintenance window\./);
+  assert.match(UI, /Start date unknown/);
+  assert.match(PATCH_LIB, /s\.reboot_pending_since IS NULL/);
+});
+
 test('a pending Windows restart defers Windows updates but preserves app upgrades', () => {
   const pending = CRON.slice(CRON.indexOf("if ($state === 'pending')"), CRON.indexOf("if ($state === 'installing')"));
-  assert.match(pending, /patch_auto_approve_kbs\([^)]*\$restartPending\)[\s\S]*?if \(\$kbs && \$restartPending\)[\s\S]*?\$kbs = \[\]/);
+  assert.match(pending, /patch_auto_approve_kbs\([^)]*\$report\)[\s\S]*?\$restartPending = !empty\(\$report\['reboot_pending'\]\)[\s\S]*?if \(\$kbs && \$restartPending\)[\s\S]*?\$kbs = \[\]/);
   assert.doesNotMatch(pending, /patch_status\(/, 'the Windows offers and restart flag must come from the same read');
   assert.match(pending, /rollout_restart_in_progress\(/);
+  const busy = CRON.split('function rollout_restart_in_progress(')[1].split('\n}')[0];
+  assert.match(busy, /'queued','running'[\s\S]*?\$nowTs - 86400/);
+  assert.match(busy, /'done'[\s\S]*?\$nowTs - 900/);
+  assert.match(pending, /reboot_pending_since[\s\S]*?updated_at[\s\S]*?PATCH_RESTART_BOOT_MARGIN/);
+  assert.match(pending, /\$scanTs > \$boot\['boot_ts'\]/);
   assert.match(CRON, /if \(!\$kbList && patch_auto_approve_kbs\([\s\S]*?SET t\.state='pending'[\s\S]*?if \(!\$kbList && !\$freshPatch\)/, 'a deferred Windows install returns to pending before app-only scan handling');
   assert.match(CRON, /rollout_release_restart\(\$pdo, \$t\)/);
   assert.match(CRON, /patch_hold_make\('restart_scan'\)/);

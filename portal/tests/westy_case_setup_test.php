@@ -487,6 +487,8 @@ $reset();
 $p->beforeTransaction = static fn() => $caseAge(WESTY_QUEUE_ITEM_SECONDS + 60);
 $before = $writes();
 wa_check(!$tick() && $writes() === $before && $p->beforeTransaction === null, 'expiry between discovery and the locked read stops an otherwise valid setting');
+wa_check(!westy_repair_recipe_config_allows(westy_repair_recipe('custom_restart_overdue_days:Windows'),$p),
+    'case setup cannot activate the overdue restart even when repairs are enabled');
 foreach (['agent_update_stalled','custom_print_jobs_stuck:Spooler','custom_restart_overdue_days:Windows','custom_component_cleanup_due:C:','svc_running:Themes'] as $rule) {
     $reset(); $setRule($rule);
     $p->beforeTransaction = static function () {};

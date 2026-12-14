@@ -122,12 +122,12 @@ function open({ admin = true, replies = [GOOD()] } = {}) {
 test('legacy forced rules have no restart controls or promises on any platform', async () => {
   const data = GOOD();
   data.scopes.agents = [
-    { id: 31, name: 'Server', windows: true, server_ring: true, restart_requires_person: true },
-    { id: 32, name: 'Workstation', windows: true, restart_requires_person: false },
-    { id: 33, name: 'Mac', windows: false, restart_requires_person: true },
-    { id: 34, name: 'Linux', windows: false, restart_requires_person: true },
-    { id: 35, name: 'Windows', windows: true, server_ring: true, restart_requires_person: true },
-    { id: 36, name: 'New edition', windows: true, server_ring: false, restart_requires_person: true },
+    { id: 31, name: 'Server', windows: true, server_ring: true },
+    { id: 32, name: 'Workstation', windows: true },
+    { id: 33, name: 'Mac', windows: false },
+    { id: 34, name: 'Linux', windows: false },
+    { id: 35, name: 'Windows', windows: true, server_ring: true },
+    { id: 36, name: 'New edition', windows: true, server_ring: false },
   ];
   data.rules = data.scopes.agents.map(a => ({ id: a.id, name: 'Synthetic rule', scope_type: 'device',
     scope_id: a.id, scope_label: a.name, is_enabled: true, patch_settings: { ring: 'broad', reboot: { policy: 'force' } } }));

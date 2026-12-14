@@ -371,7 +371,7 @@ test('script run gallery evidence requires the private copied portal', () => {
 });
 
 test('only the administrator button can request a restart', () => {
-  assert.match(LIB_CODE, /\$jobType === 'restart' && \$createdBy === null[\s\S]*?throw/);
+  assert.match(LIB_CODE, /\$jobType === 'restart' && \(\$createdBy \?\? 0\) < 1[\s\S]*?throw/);
   for (const rel of phpFilesUnder('portal')) {
     if (rel.includes('/tests/')) continue;
     const src = stripPhpComments(readN(rel));

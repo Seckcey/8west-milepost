@@ -58,7 +58,7 @@ test('target hold evidence cannot change a rollout decision', () => {
   assert.ok(stepCall >= 0 && stepCall < observe && observe < tally && tally < verdict);
   assert.equal((tick.match(/\bpatch_rollout_hold_observe\s*\(/g) || []).length, 1);
   const decisions = tick
-    .replace('patch_target_step($pdo, $ro, $t, $nowTs, $failedInstallAgents, $clientBlocked, $hold);', '')
+    .replace('patch_target_step($pdo, $ro, $t, $nowTs, $failedInstallAgents, $clientBlocked, $hold, $restartWait);', '')
     .replace("patch_rollout_hold_observe($pdo, $ro, $t, $latest[(int)$t['agent_id']] ?? null, $hold, $now);", '');
   assert.doesNotMatch(decisions, /\$hold\b/);
   assert.doesNotMatch(tick.slice(verdict), /\$(?:hold|latest)\b/);
@@ -72,6 +72,8 @@ test('restart waits use tenant-bound scan evidence, independent of old job paylo
   assert.doesNotMatch(count, /payload|FROM jobs|JOIN jobs/);
   assert.match(count, /reboot_pending=1/);
   assert.match(count, /'pending','installed'/);
+  assert.match(count, /patch_rollout_hold_latest\([\s\S]*?'held'[\s\S]*?'restart_person','restart_scan'/);
+  assert.match(count, /\['target'\][\s\S]*?\['id'\]/);
   assert.doesNotMatch(read('portal/public/patch_rollout_holds.php'), /reboot_job_id|restart_grace/);
 });
 

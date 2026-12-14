@@ -248,18 +248,25 @@ layout_header('Updates', $user);
   }
   ?>
   <?php if ($overdue === null): ?>
-    <p class="muted small">Could not load computers waiting more than 7 days for a restart.</p>
+    <p class="muted small">Could not load computers waiting for a restart.</p>
   <?php elseif ($overdue): ?>
     <details class="card" open>
-      <summary>Waiting more than 7 days for a restart (<?= count($overdue) ?>)</summary>
-      <ul>
-        <?php foreach ($overdue as $computer): ?>
-          <li><a href="agent.php?id=<?= (int)$computer['agent_id'] ?>"><?= e($computer['name']) ?></a>
-            &middot; <?= e($computer['client']) ?> &middot; since <?= e(substr($computer['since'], 0, 10)) ?> UTC</li>
-        <?php endforeach; ?>
-      </ul>
+      <summary>Waiting for a restart</summary>
+      <?php foreach (['Waiting more than 7 days for a restart', 'Start date unknown'] as $unknown => $heading):
+          $group = array_filter($overdue, static fn(array $row): bool => ($row['since'] === null) === (bool)$unknown);
+          if (!$group) continue;
+      ?>
+        <h4><?= e($heading) ?> (<?= count($group) ?>)</h4>
+        <ul>
+          <?php foreach ($group as $computer): ?>
+            <li><a href="agent.php?id=<?= (int)$computer['agent_id'] ?>"><?= e($computer['name']) ?></a>
+              &middot; <?= e($computer['client']) ?><?php if (!$unknown): ?> &middot; since <?= e(substr($computer['since'], 0, 10)) ?> UTC<?php endif; ?></li>
+          <?php endforeach; ?>
+        </ul>
+      <?php endforeach; ?>
     </details>
   <?php endif; ?>
+
 
   <div class="upd-toolbar" id="upd-toolbar">
     <div class="seg" role="group" aria-label="Show clients">
@@ -335,8 +342,9 @@ layout_header('Updates', $user);
 <section class="card" id="deploy-plans">
   <div class="card-head"><h3>Update plans</h3></div>
   <p class="muted small upd-plans-intro">A plan runs the stages you include, starting with Test computers if selected.
-     In each stage, Windows updates wait if the computer needs a restart. App upgrades wait for a maintenance window.
-     Milepost does not restart computers for updates. The update finishes the next time the computer is restarted.
+     Windows updates install when the computer is online and finish the next time it is restarted.
+     If the computer is already waiting for a restart, further Windows updates wait until then.
+     App upgrades wait for a maintenance window.
      The plan stops if too many computers fail. Each computer's stage is set in <a href="patches.php?tab=rules">Update rules</a>.</p>
   <div class="upd-callout is-caution" id="upd-load-error" role="alert" hidden>
     <div>

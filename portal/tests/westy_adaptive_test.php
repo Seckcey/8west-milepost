@@ -42,7 +42,7 @@ adaptive_check(str_contains($install['turn']['probe_script'],'RevisionNumber=')&
 $deferred=westy_adaptive_outside_window($install);
 adaptive_check(!isset($deferred['stage'],$deferred['turn']) && !array_key_exists('stage',$deferred) && !array_key_exists('turn',$deferred)
     && $deferred['context']===$install['context'] && $deferred['opportunities']===($install['opportunities']??[])
-    && str_contains($deferred['instructions'][0],'outside its restart window') && str_contains($deferred['instructions'][0],'original symptom'),
+    && str_contains($deferred['instructions'][0],'outside its maintenance window') && str_contains($deferred['instructions'][0],'original symptom'),
     'outside-window plan preserves the findings and resumes diagnosis');
 adaptive_check(westy_adaptive_outside_window($first)===$first,'other stages are unchanged');
 $finding='The reviewed fix checked the computer and changed nothing: the helper was below its threshold.';

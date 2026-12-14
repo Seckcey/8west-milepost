@@ -393,20 +393,14 @@ function patch_settings_for_agent(int $agentId): array
     return $cache[$ck] = $s;
 }
 
-function patch_allows_overdue_restart(PDO $pdo, int $agentId): bool
-{
-    return false;
-}
-
 /**
  * KBs from an agent's latest scan whose classification/severity matches its auto_approve list.
  * The rollout cron uses this to decide what to auto-install (Security/Critical by default).
  */
-function patch_auto_approve_kbs(int $agentId, bool $standard = false, ?bool &$known = null, ?bool &$restartPending = null): array
+function patch_auto_approve_kbs(int $agentId, bool $standard = false, ?bool &$known = null, ?array &$report = null): array
 {
     $known = false;
-    $st = patch_status($agentId);
-    $restartPending = !empty($st['reboot_pending']);
+    $report = $st = patch_status($agentId);
     if (!$st) return [];
     $raw = (string)($st['pending_json'] ?? '');
     $pending = json_decode($raw, true);
@@ -571,11 +565,24 @@ function patch_rollout_hold_latest(PDO $pdo, int $rolloutId): array
 
 function patch_rollout_restart_waiting(PDO $pdo, int $rolloutId): int
 {
-    return (int)tenant_query($pdo, "SELECT COUNT(*) FROM patch_rollout_targets t
+    $rows = tenant_query($pdo, "SELECT t.id,t.agent_id,t.state FROM patch_rollout_targets t
         JOIN patch_rollouts r ON r.id=t.rollout_id JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id
         JOIN agent_patch_status s ON s.agent_id=a.id
         WHERE r.tenant_id=? AND r.id=? AND t.state IN ('pending','installed') AND s.reboot_pending=1",
-        [tenant_require(), $rolloutId])->fetchColumn();
+        [tenant_require(), $rolloutId])->fetchAll(PDO::FETCH_ASSOC);
+    $count = 0;
+    foreach ($rows as $row) {
+        if ($row['state'] === 'installed') {
+            ++$count;
+            continue;
+        }
+        // A pending target can be offline, paused or in a stage that has not started.
+        $latest ??= patch_rollout_hold_latest($pdo, $rolloutId);
+        $event = $latest[(int)$row['agent_id']] ?? null;
+        if (($event['target'] ?? null) === (int)$row['id'] && $event['state'] === 'held'
+            && in_array($event['reason'], ['restart_person','restart_scan'], true)) ++$count;
+    }
+    return $count;
 }
 
 /** The Windows flag survives offline periods and changes of rollout. */
@@ -589,9 +596,10 @@ function patch_restart_overdue(PDO $pdo, int $nowTs, int $days = 7, ?int $client
             COALESCE(c.name, '(unassigned)') AS client, s.reboot_pending_since AS since
         FROM agent_patch_status s JOIN agents a ON a.id=s.agent_id
         LEFT JOIN clients c ON c.id=a.client_id AND c.tenant_id=?
-        WHERE a.tenant_id=? AND a.is_archived=0 AND s.reboot_pending=1 AND s.reboot_pending_since < ?
+        WHERE a.tenant_id=? AND a.is_archived=0 AND s.reboot_pending=1
+          AND (s.reboot_pending_since < ? OR s.reboot_pending_since IS NULL)
         " . ($clientId === null ? '' : 'AND a.client_id=?') . "
-        ORDER BY s.reboot_pending_since, a.id", $args)->fetchAll(PDO::FETCH_ASSOC);
+        ORDER BY s.reboot_pending_since IS NULL, s.reboot_pending_since, a.id", $args)->fetchAll(PDO::FETCH_ASSOC);
 }
 
 /** Audit outages must not change rollout decisions. Tenant refusals and lost transactions still propagate. */

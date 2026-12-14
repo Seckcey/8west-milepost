@@ -86,10 +86,12 @@ $finishInstall->execute([$now - 3900, $now - 3600, $appJob]);
 $p->prepare("UPDATE patch_rollout_targets SET kb_list='KB5000001', install_job_id=?, app_list='Example.App', winget_job_id=? WHERE id=1")
     ->execute([$wuJob, $appJob]);
 if (defined('MW_PURPOSE_TEST_FIXTURE')) return;
-$rejected = false;
-try { mp_job_insert($p, 1, null, 'restart', ''); }
-catch (InvalidArgumentException $e) { $rejected = true; }
-check($rejected && $count() === 0, 'a restart must have a creator');
+foreach ([null,0] as $creator) {
+    $rejected = false;
+    try { mp_job_insert($p, 1, $creator, 'restart', ''); }
+    catch (InvalidArgumentException $e) { $rejected = true; }
+    check($rejected && $count() === 0, 'a restart must have a positive creator');
+}
 $seed = static function (string $payload, bool $creator = false) use ($p): int {
     $id = mp_job_insert($p, 1, 1, 'restart', $payload);
     if (!$creator) $p->prepare(script_runs_legacy_sql($p, "UPDATE jobs SET created_by=NULL
@@ -115,7 +117,29 @@ $asRealtime = $p->prepare(script_runs_legacy_sql($p, "UPDATE jobs SET status='ru
     WHERE id=? AND agent_id=1/*script_run_legacy*/"));
 $p->exec("INSERT INTO patch_rollouts(id,tenant_id,name,ring_order,status) VALUES(2,1,'second','[\"broad\"]','halted')");
 $p->exec("INSERT INTO patch_rollout_targets(id,rollout_id,agent_id,state) VALUES(2,2,1,'installed')");
+require_once $root . '/lib/script_catalog.php';
+$deferred = array_column(mp_builtin_script_catalog(), 'body', 'key')['fix_restart_deferred'];
 foreach (['poll','rt'] as $route) {
+    $id = mp_job_insert($p,1,1,'powershell',$deferred);
+    if ($route === 'rt') $asRealtime->execute([$id]);
+    check($claim($route,$id)['id'] === $id, "$route still lets a person use the deferred tool");
+    $p->prepare("UPDATE jobs SET status='done',exit_code=0,finished_at=UTC_TIMESTAMP() WHERE id=?")->execute([$id]);
+    $id = $seed('',true);
+    $p->prepare("UPDATE jobs SET created_by=0 WHERE id=?")->execute([$id]);
+    if ($route === 'rt') $asRealtime->execute([$id]);
+    check($claim($route,$id) === null, "$route refuses a zero creator");
+    $held->execute([$id]);
+    check($held->fetch()['status'] === 'expired', "$route expires a restart with no real creator");
+    foreach (['powershell','cmd'] as $type) {
+        foreach ([null,0] as $creator) {
+            $id = $seed('',true);
+            $p->prepare("UPDATE jobs SET created_by=?, job_type=?, payload=? WHERE id=?")->execute([$creator,$type,$deferred,$id]);
+            if ($route === 'rt') $asRealtime->execute([$id]);
+            check($claim($route,$id) === null, "$route refuses a legacy unattended deferred restart via $type");
+            $held->execute([$id]);
+            check($held->fetch()['status'] === 'expired', "$route expires the deferred restart without an error");
+        }
+    }
     foreach ([
         ['{"patch_rollout_target_id":1}',false,false],
         ['{"patch_rollout_target_id":null}',true,false],

@@ -6,7 +6,7 @@
  *                                   returns { ok, job: {id, job_type, payload} } or { ok, job:null }
  *   GET  /api/jobs.php?job_id=N  -> the by-id claim after a realtime wake-up (lib/job_rt_claim.php):
  *                                   returns { ok, job: {id, job_type, payload, not_after}, reason:"ok" }
- *                                   or { ok, job:null, reason }. An out-of-window rollout restart is held. The realtime
+ *                                   or { ok, job:null, reason }. Old rollout restarts are expired. The realtime
  *                                   frame is only a wake-up; the agent runs what THIS returns.
  *   POST /api/jobs.php           -> report a result for a job
  *                                   body: { job_id, status:"done"|"error", exit_code, output }
@@ -160,7 +160,8 @@ if ($method === 'GET') {
             $pollHold = null;
             while ($next = $stmt->fetch()) {
                 if (native_update_claim_deferred($pdo, $claimAgent, $next)) continue;
-                if ($next['job_type'] === 'restart') {
+                if ($next['job_type'] === 'restart' || (in_array($next['job_type'], ['powershell','cmd'], true)
+                    && str_contains((string)$next['payload'], 'shutdown.exe'))) {
                     require_once __DIR__ . '/../../lib/patch_restart_gate.php';
                     if (!patch_restart_claim_allowed($pdo, (int)$claimAgent['id'], $next)) continue;
                 }

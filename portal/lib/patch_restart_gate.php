@@ -69,13 +69,13 @@ function patch_restart_install_boot(PDO $pdo, int $agentId, int $installDone, in
     return $boot;
 }
 
-function patch_restart_expire(PDO $pdo, int $agentId, int $jobId, string $reason): void
+function patch_restart_expire(PDO $pdo, int $agentId, int $jobId, string $reason, string $type = 'restart'): void
 {
     if (!$pdo->inTransaction()) throw new RuntimeException('Restart hold lost its transaction');
     $close = $pdo->prepare(script_runs_legacy_sql($pdo, "UPDATE jobs SET status='expired', finished_at=UTC_TIMESTAMP(), output=?
-        WHERE id=? AND agent_id=? AND job_type='restart' AND status IN ('queued','running')
+        WHERE id=? AND agent_id=? AND job_type=? AND status IN ('queued','running')
           AND EXISTS (SELECT 1 FROM agents a WHERE a.id=jobs.agent_id AND a.tenant_id=?)/*script_run_legacy*/"));
-    $close->execute([$reason, $jobId, $agentId, tenant_require()]);
+    $close->execute([$reason, $jobId, $agentId, $type, tenant_require()]);
     if ($close->rowCount() !== 1) throw new RuntimeException('Restart hold did not persist');
 }
 
@@ -85,19 +85,26 @@ function patch_restart_claim_allowed(PDO $pdo, int $agentId, array $job): bool
     if (!$pdo->inTransaction()) throw new LogicException('Restart claim requires the job transaction');
     $tenantId = tenant_require();
     $jobId = (int)$job['id'];
-    $lookup = tenant_prepare($pdo, "SELECT j.created_by, j.payload, t.id AS target_id
+    $type = $job['job_type'] ?? 'restart';
+    if (in_array($type, ['powershell','cmd'], true)) {
+        require_once __DIR__ . '/script_catalog.php';
+        $deferred = array_column(mp_builtin_script_catalog(), 'body', 'key')['fix_restart_deferred'];
+        if (!hash_equals($deferred, (string)$job['payload'])) return true;
+    }
+    $lookup = tenant_prepare($pdo, "SELECT j.*, t.id AS target_id
         FROM jobs j JOIN agents a ON a.id=j.agent_id
         LEFT JOIN patch_rollout_targets t ON t.agent_id=a.id AND t.reboot_job_id=j.id
         LEFT JOIN patch_rollouts r ON r.id=t.rollout_id AND r.tenant_id=a.tenant_id
-        WHERE a.tenant_id=? AND a.id=? AND j.id=? AND j.job_type='restart' AND j.status IN ('queued','running') FOR UPDATE", $tenantId);
-    $lookup->execute([$tenantId, $agentId, $jobId]);
+        WHERE a.tenant_id=? AND a.id=? AND j.id=? AND j.job_type=? AND j.status IN ('queued','running') FOR UPDATE", $tenantId);
+    $lookup->execute([$tenantId, $agentId, $jobId, $type]);
     $rows = $lookup->fetchAll(PDO::FETCH_ASSOC);
     if (!$rows) return false;
     $payload = json_decode((string)$rows[0]['payload'], true);
     $tagged = is_array($payload) && array_key_exists('patch_rollout_target_id', $payload);
-    if (count($rows) === 1 && $rows[0]['created_by'] !== null && $rows[0]['target_id'] === null && !$tagged) return true;
+    if (count($rows) === 1 && (int)$rows[0]['created_by'] > 0 && !isset($rows[0]['created_by_ai_staff_id'])
+        && $rows[0]['target_id'] === null && !$tagged) return true;
 
-    patch_restart_expire($pdo, $agentId, $jobId, PATCH_RESTART_OFF);
+    patch_restart_expire($pdo, $agentId, $jobId, PATCH_RESTART_OFF, $type);
     tenant_query($pdo, "UPDATE patch_rollout_targets t JOIN patch_rollouts r ON r.id=t.rollout_id
         SET t.reboot_job_id=NULL WHERE r.tenant_id=? AND t.agent_id=? AND t.reboot_job_id=?",
         [$tenantId, $agentId, $jobId]);

@@ -53,7 +53,10 @@ function patch_fleet(?int $clientId = null): array { $GLOBALS['fleet_calls'][] =
 function db(): object { return new stdClass(); }
 function patch_restart_overdue(object $pdo, int $at, int $days, ?int $client): array {
     if ($days !== 7) throw new LogicException('Expect a week');
+    $unknown = ['agent_id'=>102, 'name'=>'Field <PC>', 'client'=>'Lab & test', 'since'=>null];
+    if ($client === 7) return [$unknown];
     return $client !== null && $client !== 12 ? [] : [
+        $unknown,
         ['agent_id'=>101, 'name'=>'Lab <PC>', 'client'=>'Client & 12', 'since'=>'2026-11-01 00:00:00'],
     ];
 }
@@ -140,6 +143,11 @@ updates_check(preg_match('/data-upd-tile="restart">.*?<span class="mp-stat-val">
 updates_check(str_contains($h, 'Waiting more than 7 days') && str_contains($h, 'Lab &lt;PC&gt;')
     && str_contains($h,'Client &amp; 12') && str_contains($h,'2026-11-01') && str_contains($fh,'Lab &lt;PC&gt;')
     && !str_contains($none['html'],'Lab &lt;PC&gt;'), 'The Status list escapes the computer and client, shows the date and honors the client filter');
+updates_check(str_contains($h, 'Waiting more than 7 days for a restart (1)') && str_contains($h, 'Start date unknown (1)')
+    && str_contains($h, 'Field &lt;PC&gt;') && str_contains($h, 'Lab &amp; test'), 'Unknown starts have a separate count and escaped names');
+$unknownOnly = $run('admin',['client'=>'7'],[$client(7,'Sample',1,1,1,0,0,1,0,[])])['html'];
+updates_check(str_contains($unknownOnly, 'Start date unknown (1)') && str_contains($unknownOnly,'Field &lt;PC&gt;')
+    && !str_contains($unknownOnly, 'Waiting more than 7 days'), 'Unknown dates alone show the card without claiming the week has passed');
 updates_check(preg_match('/data-upd-tile="not-reporting">.*?<span class="mp-stat-val">2<\/span>/s', $h) === 1, 'Not reporting tile');
 updates_check(str_contains($h, '<strong>2 computers need critical security updates.</strong>') && str_contains($h, 'Start with Harbor Dental.'), 'One callout names where to start');
 updates_check(str_contains($h, 'data-upd-callout="critical"') && substr_count($h, 'data-upd-callout=') === 1, 'Exactly one callout');
@@ -310,7 +318,8 @@ foreach ($said as $value => [$name, $leftOut]) {
         "The choice \"$name\" names its stages and says which computers it leaves out");
 }
 updates_check(str_contains($ph, 'A plan runs the stages you include, starting with Test computers if selected.')
-    && str_contains($ph, 'In each stage, Windows updates wait if the computer needs a restart.')
+    && str_contains($ph, 'Windows updates install when the computer is online and finish the next time it is restarted.')
+    && str_contains($ph, 'If the computer is already waiting for a restart, further Windows updates wait until then.')
     && str_contains($ph, 'App upgrades wait for a maintenance window.'), 'The plan explains which stages run and when each kind of update starts');
 updates_check(!str_contains($form, 'Everyone at once') && !str_contains($form, 'Every computer in the plan is offered') && !str_contains($form, 'Everyone else follows') && !str_contains($form, 'all remaining computers')
     && str_contains($form, 'A plan updates only the computers whose stage is one of the stages ticked here. Workstations start in Everyone. Windows Server computers use Servers unless set to Skip.'),

@@ -134,7 +134,7 @@ $t = $target(11);
 check($t['state'] === 'installed' && $t['reboot_job_id'] === null && $t['last_error'] === '' && $jobs(11) === ['patch_install'],
     'the installed computer waits for a person even after a fresh scan and zero grace');
 $restartWait = patch_rollout_hold_latest($p, 1)[11];
-check($restartWait === $wait, 'changing a legacy grace period does not reset the wait');
+check($restartWait === $wait, 'the next tick preserves the original personal restart hold and its start time');
 
 $p->exec("INSERT INTO maintenance_windows(id,tenant_id,scope_type,scope_id,starts_at,ends_at,recurrence,is_enabled,purpose)
           VALUES(1,1,'client',3,UTC_TIMESTAMP() - INTERVAL 1 HOUR,UTC_TIMESTAMP() + INTERVAL 1 HOUR,'none',1,'restarts_only')");
@@ -598,7 +598,7 @@ foreach ($people as $id) {
 }
 $enrolled = patch_ring_agents(['scope_type'=>'group','scope_id'=>739,'schedule_id'=>1], 'broad');
 sort($enrolled);
-check($enrolled === $people, 'the automatic restart test does not remove workstations from recurring updates');
+check($enrolled === $people, 'workstations with unlisted editions remain enrolled in recurring updates');
 $tick();
 foreach ($people as $id) {
     $jobResult($id,'patch_install','done');
@@ -970,5 +970,49 @@ $tick();
 check($resultTarget(861)['state'] === 'verified' && !$jobs(861), 'a clean scan settles a later run without reinstalling');
 check($jobs(862) === ['patch_install'] && $jobs(863) === ['winget_install','patch_install']
     && $resultTarget(863)['kb_list'] === 'KB5000001,KB5000002', 'the held Windows track starts once after restart');
+
+$startPlan(879,'never',[871,872,873,874,875,876]);
+foreach ([871=>'queued',872=>'running',873=>'done',874=>'queued',875=>'running',876=>'done'] as $id=>$state) {
+    $buttonId = mp_job_insert($p,$id,1,'restart','');
+    $stamp = gmdate('Y-m-d H:i:s',time()-($id >= 874 ? 25*3600 : 60));
+    $p->prepare('UPDATE jobs SET status=?,created_at=?,queued_at=?,picked_at=?,finished_at=? WHERE id=? AND agent_id=?')
+        ->execute([$state,$stamp,$stamp,$state === 'queued' ? null : $stamp,$state === 'done' ? $stamp : null,$buttonId,$id]);
+}
+$tick();
+foreach ([871,872,873] as $id) check($jobs($id) === ['restart'] && $resultTarget($id)['state'] === 'pending'
+    && patch_rollout_hold_latest($p,879)[$id]['reason'] === 'restart_busy', 'a recent restart or its countdown holds the install');
+foreach ([874,875,876] as $id) check($jobs($id) === ['restart','patch_install'] && $resultTarget($id)['state'] === 'installing',
+    'a day-old restart no longer holds the install');
+
+mp_test_execute_sql_file($p, mp_test_migration('2026-11-21_patch_pending_since.sql'));
+$startPlan(889,'never',[881,882,883,884]);
+foreach ([881,882,883,884] as $id) patch_upsert_status($id,['pending'=>$kbs,'reboot_pending'=>true]);
+$p->exec('UPDATE agent_patch_status SET reboot_pending_since=UTC_TIMESTAMP()-INTERVAL 2 HOUR,
+    last_scan_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE agent_id BETWEEN 881 AND 884');
+$sample->execute([881,600,time()]);
+$sample->execute([883,10800,time()]);
+$sample->execute([884,null,time()]);
+$tick();
+check($jobs(881) === ['patch_scan'], 'the scan before the restart cannot release the Windows wait');
+$jobResult(881,'patch_scan','done','',1);
+foreach ([881,882,883,884] as $id) patch_upsert_status($id,['pending'=>$kbs,'reboot_pending'=>true]);
+$tick();
+check($jobs(881) === ['patch_scan','patch_install'] && $resultTarget(881)['state'] === 'installing',
+    'a scan after a proven restart releases an approved update even if the flag remains set');
+foreach ([882,883,884] as $id) check(!$jobs($id) && $resultTarget($id)['state'] === 'pending',
+    'missing, pre-wait or unreadable boot evidence cannot release a pending flag');
+$jobResult(881,'patch_install','error','Install timed out',1);
+$tick();
+patch_upsert_status(881,['pending'=>$kbs,'reboot_pending'=>true]);
+$tick();
+$tick();
+check($jobs(881) === ['patch_scan','patch_install'] && $resultTarget(881)['state'] === 'pending'
+    && (int)$resultTarget(881)['attempts'] === 1, 'one boot cannot release repeated attempts under a stuck flag');
+$p->exec('UPDATE patch_rollout_targets SET updated_at=UTC_TIMESTAMP()-INTERVAL 20 MINUTE WHERE agent_id=881');
+$p->exec('UPDATE agent_metrics_latest SET sampled_at=UTC_TIMESTAMP(),uptime_secs=300 WHERE agent_id=881');
+patch_upsert_status(881,['pending'=>$kbs,'reboot_pending'=>true]);
+$tick();
+check($jobs(881) === ['patch_scan','patch_install','patch_install'] && (int)$resultTarget(881)['attempts'] === 2,
+    'a different proven restart permits the single timeout retry');
 
 echo "Patch rollout install MySQL checks passed\n";

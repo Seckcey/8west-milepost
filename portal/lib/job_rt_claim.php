@@ -95,7 +95,7 @@ function mp_job_rt_claim(PDO $pdo, array $agent, int $tenantId, int $jobId, int 
             return $none('polling_required');
         }
         $allowed = in_array($type, mp_agent_allowed_job_types($claimAgent), true);
-        if ($type === 'restart') {
+        if ($type === 'restart' || (in_array($type, ['powershell','cmd'], true) && str_contains((string)$job['payload'], 'shutdown.exe'))) {
             require_once __DIR__ . '/patch_restart_gate.php';
             if (!patch_restart_claim_allowed($pdo, (int)$claimAgent['id'], $job)) {
                 if (!$pdo->commit()) throw new RuntimeException('Restart hold commit failed');

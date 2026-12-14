@@ -481,7 +481,9 @@ check($target($once,32)['state'] === 'installed' && patch_rollout_get($once)['cu
 $q('UPDATE maintenance_windows SET is_enabled=1 WHERE tenant_id=1 AND id=1');
 $q('UPDATE client_autonomy_policies SET stopped_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND client_id=3');
 $tick();
-check($target($once,32)['reboot_job_id'] === null, 'a stop prevents an ordinary restart inside its open window');
+check($target($once,32)['reboot_job_id'] === null && $target($once,32)['state'] === 'installed'
+    && patch_rollout_get($once)['current_ring'] === 'canary' && patch_rollout_hold_latest($p,$once)[32]['reason'] === 'restart_person',
+    'a client stop leaves the existing personal wait in the same one-time stage');
 $q('UPDATE client_autonomy_policies SET stopped_at=NULL WHERE tenant_id=1 AND client_id=3');
 $online(32, true);
 $tick();
@@ -520,6 +522,24 @@ check($aggregate !== null && get_class($aggregate) === RuntimeException::class
     'ensure reports the failed client after the later eligible client commits');
 $p->exec('DROP TRIGGER refuse_fixture_standard');
 check(patch_default_schedules_ensure($p, $now) === 1, 'retry creates just the missing schedule');
+
+// A recurring plan can promote immediately past a restart wait while continuing to check that computer.
+$q("INSERT INTO patch_rollouts(tenant_id,schedule_id,scheduled_for,scope_type,scope_id,ring_order,current_ring,ring_started_at,advance_after_min,status)
+    VALUES(1,?,'2027-01-06 18:00:00','client',3,'[\"canary\",\"broad\"]','canary',UTC_TIMESTAMP()-INTERVAL 1 HOUR,0,'running')", [$paused]);
+$immediate = (int)$p->lastInsertId();
+$q('UPDATE client_autonomy_policies SET stopped_at=NULL WHERE tenant_id=1 AND client_id=3');
+$online(30,true);
+$online(32,true);
+$offer(30,[]);
+$offer(32,$kbs,true);
+$tick();
+check($target($immediate,32)['state'] === 'pending' && patch_rollout_get($immediate)['current_ring'] === 'broad'
+    && patch_rollout_restart_waiting($p,$immediate) === 1, 'a personal wait does not delay the next recurring stage even at zero minutes');
+$tick();
+check(patch_rollout_get($immediate)['status'] === 'running','promotion does not complete a recurring plan with a restart wait');
+$offer(32,[]);
+$tick();
+check(patch_rollout_get($immediate)['status'] === 'completed','the earlier stage still finishes after the restart');
 
 // Exercise the disclosure independently of the cron writer, including a retained foreign device.
 $p->exec("ALTER TABLE users ADD full_name VARCHAR(128) DEFAULT '', ADD username VARCHAR(64) DEFAULT ''");
@@ -561,6 +581,15 @@ check($http === 200 && $detail['ok'] && $detail['more'] === 0 && count($rows) ==
     && $rows[201]['hold']['until'] === null && $rows[202]['hold']['code'] === 'updates_paused' && $rows[202]['hold']['until'] === $until
     && $rows[203]['hold']['code'] === 'stage_waiting' && $rows[203]['stage'] === 'broad', 'three owned computers include the later stage and actual deadlines');
 foreach ($rows as $row) check($row['hold']['reason'] !== '' && $row['hold']['release'] !== '', 'every waiting computer has a reason and a release');
+$p->beginTransaction();
+try {
+    foreach ([201,202,203] as $id) $offer($id, $kbs, true);
+    $q("INSERT INTO patch_rollout_targets(rollout_id,agent_id,ring,state) VALUES(?,203,'broad','pending')", [$holdPlan]);
+    check(patch_rollout_restart_waiting($p,$holdPlan) === 0,
+        'a later stage, an offline target and a paused target have no restart wait from this plan');
+    $seedEvent(1,201,['target'=>(int)$target($holdPlan,201)['id'],'reason'=>'restart_person','until'=>null] + $event);
+    check(patch_rollout_restart_waiting($p,$holdPlan) === 1, 'only the held target counts before a Windows install');
+} finally { $p->rollBack(); }
 $labTarget = (int)$q('SELECT id FROM patch_rollout_targets WHERE rollout_id=? AND agent_id=201', [$holdPlan])->fetchColumn();
 $holdLog = $root.'/hold-evidence.log';
 file_put_contents($holdLog, '');
@@ -681,6 +710,14 @@ $late = patch_restart_overdue($p,$at,7,16);
 check(count($late) === 1 && (int)$late[0]['agent_id'] === 201 && $late[0]['name'] === 'Lab PC'
     && $late[0]['client'] === 'Hold test client' && $late[0]['since'] === '2026-12-05 11:59:59',
     'strictly more than seven days, measured from the Windows flag');
+$q('UPDATE agent_patch_status SET reboot_pending_since=NULL WHERE agent_id=202');
+$both = patch_restart_overdue($p,$at,7,16);
+check(array_map('intval',array_column($both,'agent_id')) === [201,202] && $both[1]['since'] === null
+    && $both[1]['client'] === 'Hold test client', 'an unknown start is listed separately after known overdue dates');
+$q('UPDATE agent_patch_status SET reboot_pending=0 WHERE agent_id=201');
+check(patch_restart_overdue($p,$at,7,16) === [$both[1]], 'unknown dates alone are visible');
+$q('UPDATE agent_patch_status SET reboot_pending=1 WHERE agent_id=201');
+$q('UPDATE agent_patch_status SET reboot_pending_since=FROM_UNIXTIME(?) WHERE agent_id=202', [$at-7*86400]);
 $q("UPDATE agents SET client_id=NULL WHERE id=201");
 check(in_array(201,array_map('intval',array_column(patch_restart_overdue($p,$at),'agent_id')),true),
     'a computer without a client still appears in the fleet list');
