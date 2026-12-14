@@ -146,9 +146,9 @@ directory. If `linux_agent` is absent, the renderer creates the exact enabled bl
 its switch must be a literal boolean: `false` becomes enabled for the first release, while `true` stays
 enabled for a future source-bound package upgrade. Malformed present values refuse. The renderer updates
 `linux_agent.enabled`, `package_version`, `source_commit` and the two SHA-256 pins. For an already published
-native Linux platform at the same agent/package version, it also updates each architecture's native
-`sha256`, integer `size_bytes` and `source_commit` in that same config candidate. Versions, artifact paths,
-scope, keys, unknown fields and the opposite platform stay unchanged; an absent native platform stays absent.
+native Linux platform it also updates each architecture's native `sha256`, integer `size_bytes` and
+`source_commit` in that same config candidate. A newer agent version also moves both native version pins,
+provided the installer and native pins agree beforehand; an older version is refused. Artifact paths, scope, keys, unknown fields and the opposite platform stay unchanged; an absent native platform stays absent.
 Literal token edits preserve comments and included settings without freezing them. The renderer emits no
 secret values. `validate-stage.sh` rechecks the complete expected transition and packages before publication.
 

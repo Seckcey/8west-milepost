@@ -39,7 +39,7 @@ function fixture(t, { priorLinuxVersion, configOnly = false } = {}) {
   const bundles = {};
   const base = {
     db: { pass: 'fixture' }, agent_update: { fleet_wide: false },
-    linux_agent: { enabled: true, package_version: '0.2.4-1', source_commit: '1'.repeat(40) },
+    linux_agent: { enabled: true, package_version: '0.3.0-1', source_commit: '1'.repeat(40) },
     mac_agent: { enabled: true, companion_sha256: 'c'.repeat(64) },
     native_agent_management: {
       pilot_customers: [{ tenant_id: 73, client_id: 81 }], enabled: false, unknown_policy: 'retain',
@@ -71,13 +71,13 @@ function fixture(t, { priorLinuxVersion, configOnly = false } = {}) {
         write(target, crypto.randomBytes(4096));
       } else if (platform === 'linux') {
         const pkg = path.join(root, `pkg-${arch}`);
-        write(path.join(pkg, 'DEBIAN/control'), `Package: milepost-agent\nVersion: 0.2.4-1\nArchitecture: ${arch}\nMaintainer: Fixture <test@example.invalid>\nDescription: synthetic archive\n`);
+        write(path.join(pkg, 'DEBIAN/control'), `Package: milepost-agent\nVersion: 0.3.0-1\nArchitecture: ${arch}\nMaintainer: Fixture <test@example.invalid>\nDescription: synthetic archive\n`);
         write(path.join(pkg, 'DEBIAN/conffiles'), '/etc/milepost-agent/helper-policy.json\n');
         for (const name of ['preinst', 'postinst', 'prerm', 'postrm']) write(path.join(pkg, `DEBIAN/${name}`), '#!/bin/sh\nexit 0\n', 0o755);
         for (const name of ['milepost-agent', 'milepost-helper']) write(path.join(pkg, `usr/lib/milepost-agent/${name}`), crypto.randomBytes(4096), 0o755);
-        for (const name of ['milepost-agent', 'milepost-agent-helper', 'milepost-agent-update-supervisor']) write(path.join(pkg, `lib/systemd/system/${name}.service`), '[Service]\n');
+        for (const name of ['milepost-agent', 'milepost-agent-helper', 'milepost-agent-update-supervisor', 'milepost-agent-terminal@']) write(path.join(pkg, `lib/systemd/system/${name}.service`), '[Service]\n');
         write(path.join(pkg, 'etc/milepost-agent/helper-policy.json'), '{}\n', 0o600);
-        checked(run('dpkg-deb', ['--build', '--root-owner-group', pkg, target]));
+        checked(run('dpkg-deb', ['--build', '--root-owner-group', '-Zxz', pkg, target]));
       } else {
         // Only the archive validator's Mach-O header is represented; never executable code.
         write(target, Buffer.concat([Buffer.from(arch === 'amd64' ? 'cffaedfe07000001' : 'cffaedfe0c000001', 'hex'), crypto.randomBytes(4096)]));
@@ -86,21 +86,21 @@ function fixture(t, { priorLinuxVersion, configOnly = false } = {}) {
       const old = crypto.randomBytes(2057 + (arch === 'arm64' ? 1 : 0));
       const published = path.join(portal, 'installers', folder, filename);
       write(published, old);
-      const prior = { version: platform === 'linux' ? '0.2.4' : '0.6.0', sha256: sha(old),
+      const prior = { version: platform === 'linux' ? '0.3.0' : '0.6.0', sha256: sha(old),
         size_bytes: old.length, source_commit: (platform === 'linux' ? '1' : '2').repeat(40),
         artifact_file: published, unknown_release_field: 'keep' };
-      if (platform === 'linux') prior.package_version = '0.2.4-1';
+      if (platform === 'linux') prior.package_version = base.linux_agent.package_version;
       base.native_agent_management.releases[platform][arch] = prior;
       base[`${folder}_agent`][`sha256_${arch}`] = prior.sha256;
       expectedPins[platform][arch] = { sha256: sha(bytes), size_bytes: bytes.length, source_commit: COMMIT };
       const artifact = { architecture: arch, file: filename, sha256: sha(bytes), bytes: bytes.length };
-      if (platform === 'linux') Object.assign(artifact, { package: 'milepost-agent', version: '0.2.4-1' });
+      if (platform === 'linux') Object.assign(artifact, { package: 'milepost-agent', version: '0.3.0-1' });
       else Object.assign(artifact, { format: 'mach-o-64', cpu: arch === 'amd64' ? 'x86_64' : 'arm64' });
       artifacts.push(artifact);
     }
     const manifest = { kind: `milepost-${folder}-agent-release`, schemaVersion: '1.0.0', sourceCommit: COMMIT,
-      agentVersion: platform === 'linux' ? '0.2.4' : '0.6.0', artifacts };
-    if (platform === 'linux') manifest.packageVersion = '0.2.4-1';
+      agentVersion: platform === 'linux' ? '0.3.0' : '0.6.0', artifacts };
+    if (platform === 'linux') manifest.packageVersion = '0.3.0-1';
     write(path.join(bundle, `${folder}-agent-release.json`), JSON.stringify(manifest));
   }
   const linuxManifest = JSON.parse(fs.readFileSync(path.join(bundles.linux, 'linux-agent-release.json'), 'utf8'));
@@ -225,7 +225,7 @@ test('rebuild rendering preserves an absent native channel and refuses a differe
   const noMac = path.join(f.root, 'no-native-mac.php');
   checked(f.tool('macos', 'render-config', f.config, noMac));
   assert.equal(Object.hasOwn(f.load(noMac).native_agent_management.releases, 'macos'), false);
-  for (const [platform, field, value] of [['macos', 'version', '0.5.0'], ['linux', 'package_version', '0.2.4-2']]) {
+  for (const [platform, field, value] of [['macos', 'version', '0.5.0'], ['linux', 'package_version', '0.3.0-2']]) {
     const base = structuredClone(f.base); base.native_agent_management.releases[platform].amd64[field] = value;
     f.save(base);
     const rejected = path.join(f.root, `wrong-${platform}.php`);

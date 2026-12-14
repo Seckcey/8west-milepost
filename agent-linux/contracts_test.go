@@ -1,7 +1,13 @@
 package main
 
 import (
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -210,11 +216,11 @@ func TestProductionStorePinsLinuxOwnershipValidators(t *testing.T) {
 }
 
 func TestBuildAndDebPackagingContracts(t *testing.T) {
-	if agentVersion != "0.2.4" {
+	if agentVersion != "0.3.0" {
 		t.Fatalf("agent/capability version drifted: %s", agentVersion)
 	}
 	helperState := readContractFile(t, "cmd/milepost-helper/update_state.go")
-	if !strings.Contains(helperState, `helperVersion   = "0.2.4"`) {
+	if !strings.Contains(helperState, `helperVersion   = "0.3.0"`) {
 		t.Fatal("root helper reload identity must advance with the packaged agent version")
 	}
 	build := readContractFile(t, "scripts/build.sh")
@@ -225,8 +231,9 @@ func TestBuildAndDebPackagingContracts(t *testing.T) {
 	}
 	packageScript := readContractFile(t, "scripts/package-deb.sh")
 	for _, needle := range []string{
-		"VERSION=${2:-0.2.4-1}", `[ "$VERSION" = 0.2.4-1 ]`, "Depends: ca-certificates, systemd, passwd, dpkg, apt",
-		"dpkg-deb --build --root-owner-group", "usr/lib/milepost-agent", "amd64|arm64",
+		"VERSION=${2:-0.3.0-1}", `[ "$VERSION" = 0.3.0-1 ]`, "Depends: ca-certificates, systemd, passwd, dpkg, apt",
+		"dpkg-deb --build --root-owner-group -Zxz", "usr/lib/milepost-agent", "amd64|arm64",
+		`ar t "$OUTPUT"`, "debian-binary\ncontrol.tar.xz\ndata.tar.xz",
 		"install -d -m 0755", `chmod 0644 "$PKG/DEBIAN/control"`,
 		`require_mode 755 "$PKG/usr/lib/milepost-agent/milepost-agent"`,
 		`require_mode 644 "$PKG/lib/systemd/system/milepost-agent.service"`,
@@ -243,9 +250,12 @@ func TestBuildAndDebPackagingContracts(t *testing.T) {
 		}
 	}
 	readme := readContractFile(t, "README.md")
-	if strings.Count(readme, "scripts/package-deb.sh amd64 0.2.4-1") != 1 ||
-		strings.Count(readme, "scripts/package-deb.sh arm64 0.2.4-1") != 1 {
-		t.Fatal("Debian package examples must pin release 0.2.4-1")
+	if !strings.Contains(readme, "Linux "+agentVersion+" agent") || !strings.Contains(readme, `tools/linux-release/build-release.sh "$REVIEWED_COMMIT" `+agentVersion+"-1 ") {
+		t.Error("Linux release references must match the agent")
+	}
+	if strings.Count(readme, "scripts/package-deb.sh amd64 0.3.0-1") != 1 ||
+		strings.Count(readme, "scripts/package-deb.sh arm64 0.3.0-1") != 1 {
+		t.Fatal("Debian package examples must pin release 0.3.0-1")
 	}
 	for _, script := range []string{"preinst", "postinst", "prerm", "postrm"} {
 		body := readContractFile(t, "packaging/"+script)
@@ -362,11 +372,18 @@ func TestSourceHasNoExecutionRemoteOrInboundSurface(t *testing.T) {
 		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".go") || strings.HasSuffix(entry.Name(), "_test.go") {
 			continue
 		}
-		combined.WriteString(readContractFile(t, entry.Name()))
+		body := readContractFile(t, entry.Name())
+		if entry.Name() != "realtime_ws.go" && strings.Contains(strings.ToLower(body), "websocket") {
+			t.Fatal("upgrade outside the outbound dialer")
+		}
+		combined.WriteString(body)
 	}
 	source := combined.String()
+	if strings.Count(source, "func dialRealtime(") != 1 || strings.Count(source, `req.Header.Set("Upgrade", "websocket")`) != 1 {
+		t.Fatal("expected exactly one outbound upgrade")
+	}
 	for _, forbidden := range []string{
-		`/api/agent_update.php`, `net.Listen(`, `http.ListenAndServe`, `websocket`,
+		`/api/agent_update.php`, `net.Listen`, `tls.Listen`, `.Accept(`, `http.ListenAndServe`, `http.Serve(`, `http.Server`, `http.Hijacker`, `websocket.Upgrader`,
 		`rustdesk`, `golang.org/x/crypto/ssh`, `exec.Command("sh"`, `exec.Command("bash"`,
 	} {
 		if strings.Contains(strings.ToLower(source), strings.ToLower(forbidden)) {
@@ -414,5 +431,184 @@ func TestProcessLockIsExclusiveInHermeticRuntime(t *testing.T) {
 	defer first.Close()
 	if _, err := acquireProcessLock(path); err == nil {
 		t.Fatal("second process lock unexpectedly acquired")
+	}
+}
+
+func TestTerminalPackage(t *testing.T) {
+	unit := readContractFile(t, "systemd/milepost-agent-terminal@.service")
+	// The administrator shell must not inherit the broker sandbox.
+	const want = `[Unit]
+Description=Milepost administrator terminal session %i
+CollectMode=inactive-or-failed
+
+[Service]
+Type=exec
+User=root
+ExecStart=/usr/lib/milepost-agent/milepost-helper --terminal-runner %i
+WorkingDirectory=/
+KillMode=control-group
+SendSIGHUP=yes
+TimeoutStopSec=5s
+RuntimeMaxSec=7260
+Restart=no
+OOMPolicy=continue
+TasksMax=infinity
+StandardInput=null
+StandardOutput=null
+StandardError=journal
+`
+	if unit != want {
+		t.Error("terminal unit or hardening changed")
+	}
+	pkg := readContractFile(t, "scripts/package-deb.sh")
+	for _, part := range []string{
+		`install -m 0644 "$ROOT_DIR/systemd/milepost-agent-terminal@.service"`,
+		`require_mode 644 "$PKG/lib/systemd/system/milepost-agent-terminal@.service"`,
+		`"-rw-r--r-- root/root" ./lib/systemd/system/milepost-agent-terminal@.service`,
+		`/etc/milepost-agent/helper-policy.json > "$PKG/DEBIAN/conffiles"`,
+		`./etc/milepost-agent/terminal-policy.json`,
+	} {
+		if !strings.Contains(pkg, part) {
+			t.Errorf("package contract missing %q", part)
+		}
+	}
+	for _, line := range strings.Split(pkg, "\n") {
+		if strings.Contains(line, "terminal-policy.json") && !strings.Contains(line, "grep -F") {
+			t.Error("terminal switch must not ship in package")
+		}
+	}
+	post := readContractFile(t, "packaging/postinst")
+	position := -1
+	for _, part := range []string{`[ "${1:-}" = configure ]`, `[ -z "${2:-}" ]`, `! -e /var/lib/milepost-agent/state.json`, "terminal-binding.json", "terminal-bind-pending.json", "/usr/lib/milepost-agent/milepost-helper --terminal-policy-init || true", "systemctl daemon-reload", "! -e /var/lib/milepost-agent-updater/transaction.json", "systemctl try-restart milepost-agent-helper.service", "systemctl start milepost-agent.service"} {
+		n := strings.Index(post, part)
+		if n <= position {
+			t.Errorf("postinst missing or out of order %q", part)
+		}
+		position = n
+	}
+	for _, script := range []string{"prerm", "postrm"} {
+		if !strings.Contains(readContractFile(t, "packaging/"+script), `systemctl stop 'milepost-agent-terminal@*.service'`) {
+			t.Error("terminal stop missing", script)
+		}
+	}
+	purge := readContractFile(t, "packaging/postrm")
+	for _, name := range []string{"terminal-policy.json", ".terminal-policy.*", "terminal-policy-init.json", "terminal-binding.json", "terminal-bind-pending.json", "terminal-sessions.jsonl", "terminal-clock.json", ".update-*"} {
+		if !strings.Contains(purge, name) {
+			t.Error("purge missing", name)
+		}
+	}
+	if !strings.Contains(purge, `! -name supervisor -perm 0600`) {
+		t.Error("postrm safe-file check no longer covers 0600 updater state files")
+	}
+	build := readContractFile(t, "scripts/build.sh")
+	if !strings.Contains(build, "-tags") || strings.Count(build, "check_build_tags ") != 2 {
+		t.Error("release tag checks")
+	}
+}
+
+func TestHelperPolicyRollbackContract(t *testing.T) {
+	sum := sha256.Sum256([]byte(readContractFile(t, "packaging/helper-policy.json")))
+	if hex.EncodeToString(sum[:]) != "e7a5377ba2bfaf76bc172ef6a4ea2a94e47924a52ffe63148fb9cee8e4530560" {
+		t.Fatal("shipped helper policy changed")
+	}
+	const policy = "type policy struct {\n" +
+		"\tSchema           string   `json:\"schema\"`\n" +
+		"\tAllowedServices  []string `json:\"allowed_services\"`\n" +
+		"\tAllowedPackages  []string `json:\"allowed_packages\"`\n" +
+		"\tAllowReboot      bool     `json:\"allow_reboot\"`\n" +
+		"\tAllowAgentUpdate bool     `json:\"allow_agent_update\"`\n}"
+	if !strings.Contains(readContractFile(t, "cmd/milepost-helper/main.go"), policy) {
+		t.Fatal("helper policy schema changed")
+	}
+}
+
+func TestTerminalLogArguments(t *testing.T) {
+	for _, dir := range []string{".", "cmd/milepost-helper", "internal/termwire"} {
+		files, err := filepath.Glob(filepath.Join(sourceRoot(t), dir, "*.go"))
+		if err != nil || len(files) == 0 {
+			t.Fatal("terminal sources missing")
+		}
+		for _, path := range files {
+			name := filepath.Base(path)
+			if strings.HasSuffix(name, "_test.go") {
+				continue
+			}
+			src := readContractFile(t, filepath.Join(dir, name))
+			if dir == "cmd/milepost-helper" && strings.Contains(src, ".config.") {
+				t.Error("reserved config temporary name", name)
+			}
+			if dir != "internal/termwire" && !strings.HasPrefix(name, "terminal_") && !strings.HasPrefix(name, "helper_terminal") && !strings.HasPrefix(name, "realtime_") && name != "rotation.go" {
+				continue
+			}
+			set := token.NewFileSet()
+			f, err := parser.ParseFile(set, path, src, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ast.Inspect(f, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok {
+					return true
+				}
+				if s, ok := call.Fun.(*ast.SelectorExpr); ok {
+					id, ok := s.X.(*ast.Ident)
+					if ok && id.Name == "fmt" && len(call.Args) > 0 {
+						switch s.Sel.Name {
+						case "Fprint", "Fprintf", "Fprintln":
+							switch strings.Trim(types.ExprString(call.Args[0]), "()") {
+							case "os.Stdout", "os.Stderr":
+								t.Error("terminal console write", set.Position(call.Pos()))
+							}
+						}
+					}
+					if !ok || id.Name != "log" {
+						return true
+					}
+				} else if id, ok := call.Fun.(*ast.Ident); !ok || id.Name != "fatal" {
+					return true
+				}
+				for _, arg := range call.Args {
+					if lit, ok := arg.(*ast.BasicLit); !ok || lit.Kind != token.STRING {
+						t.Error("nonliteral terminal log", set.Position(arg.Pos()))
+					}
+				}
+				return true
+			})
+		}
+	}
+}
+
+func TestTerminalGrantTTLContract(t *testing.T) {
+	portal := readContractFile(t, "../portal/lib/terminal_grant.php")
+	ttlMatch := regexp.MustCompile(`(?m)^const\s+MP_TERM_GRANT_TTL\s*=\s*([0-9]+)\s*;`).FindStringSubmatch(portal)
+	maxMatch := regexp.MustCompile(`(?m)^const\s+MP_TERM_GRANT_MAX_FUTURE\s*=\s*([0-9]+)\s*;`).FindStringSubmatch(portal)
+	if len(ttlMatch) != 2 || ttlMatch[1] != "120" || len(maxMatch) != 2 || maxMatch[1] != "150" {
+		t.Fatalf("portal grant lifetime constants drifted: ttl=%v max=%v", ttlMatch, maxMatch)
+	}
+	clockSrc := readContractFile(t, "cmd/milepost-helper/terminal_clock.go")
+	for _, pat := range []string{
+		`(?m)\bterminalGrantTTL\s*=\s*120\b`,
+		`(?m)\bterminalGrantWindow\s*=\s*150\b`,
+		`(?m)\bterminalStartMargin\s*=\s*165\b`,
+		`(?m)\bterminalReadyLow\s*=\s*terminalGrantTTL\s*-\s*15\b`,
+		`(?m)\bterminalReadyHigh\s*=\s*terminalGrantTTL\s*\+\s*15\b`,
+		`(?m)\bclockBehindLimit\s*=\s*25\b`,
+	} {
+		if !regexp.MustCompile(pat).MatchString(clockSrc) {
+			t.Errorf("helper clock contract missing pattern %q", pat)
+		}
+	}
+}
+
+func TestInstalledTerminalCI(t *testing.T) {
+	script := readContractFile(t, "scripts/ci-root-terminal.sh")
+	for _, part := range []string{"go test -c -tags integration", "sudo dpkg -i", "sudo -u milepost-agent", "dpkg-reconfigure", "apt-get", "purge", "trap cleanup EXIT", "reset-failed", "--signal=KILL", "update-public-key", "terminal-clock.json", "clock-back", "date -s"} {
+		if !strings.Contains(script, part) {
+			t.Error("installed test missing", part)
+		}
+	}
+	src := readContractFile(t, "terminal_integration_linux_test.go")
+	if !strings.HasPrefix(src, "//go:build linux && integration") || !strings.Contains(src, "ed25519.GenerateKey") {
+		t.Error("test signer must stay in integration tests")
 	}
 }

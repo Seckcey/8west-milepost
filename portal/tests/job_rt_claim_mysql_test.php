@@ -99,4 +99,16 @@ $r = json_decode($out, true);
 au_check($err === '' && is_array($r) && $r['job'] === null && $r['reason'] === 'not_claimable',
     'a job that was requeued to polling while the claim waited is not handed out');
 require __DIR__ . '/script_runs_legacy_mysql_cases.php';
+
+// An ordinary poll between rotation and the next heartbeat expires queued Linux work.
+require_once $root . '/lib/rt_hello.php';
+$linuxJob = jrc_insert(17, 'linux_operation', '{"schema":"milepost.native_job.v1","operation":"diagnostics","args":{},"timeout_seconds":30}', 'queued', 'poll', 'NULL');
+$p->prepare("UPDATE agents SET agent_version='0.3.0', capabilities_json=? WHERE id=17")
+    ->execute([mp_enroll_capabilities_json('0.3.0', 'linux')]);
+$poll = au_page('api/jobs.php', ['method'=>'GET', 'auth'=>'synthetic-token-17']);
+$expired = jrc_job($linuxJob);
+au_check(json_decode(au_agent(17)['capabilities_json'], true) === [MP_TOKEN_ROTATED_MARKER]
+    && ($poll['ok'] ?? false) && $poll['job'] === null && $expired['status'] === 'expired'
+    && $expired['output'] === 'Refused by the agent platform and capability contract.',
+    'a marker-only Linux poll expires a queued linux_operation before delivery');
 echo "Job realtime claim and script-run compatibility MySQL: $checks checks passed\n";

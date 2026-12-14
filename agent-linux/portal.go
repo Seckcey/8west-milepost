@@ -38,10 +38,18 @@ type enrollResponse struct {
 }
 
 type heartbeatRequest struct {
-	LastUser     string   `json:"last_user"`
-	LocalIP      string   `json:"local_ip"`
-	AgentVersion string   `json:"agent_version"`
-	Capabilities []string `json:"capabilities"`
+	TerminalKeyID string   `json:"terminal_key_id,omitempty"`
+	LastUser      string   `json:"last_user"`
+	LocalIP       string   `json:"local_ip"`
+	AgentVersion  string   `json:"agent_version"`
+	Capabilities  []string `json:"capabilities"`
+}
+
+type heartbeatResponse struct {
+	AgentID     uint64 `json:"agent_id"`
+	RotateToken bool   `json:"rotate_token"`
+	TerminalKey string `json:"terminal_key"`
+	RealtimeURL string `json:"realtime_url"`
 }
 
 type jobEnvelope struct {
@@ -118,12 +126,20 @@ func (c *portalClient) enroll(ctx context.Context, req enrollRequest) (enrollRes
 	return response, nil
 }
 
-func (c *portalClient) heartbeat(ctx context.Context, token string, req heartbeatRequest) error {
+func (c *portalClient) heartbeat(ctx context.Context, token string, req heartbeatRequest) (heartbeatResponse, error) {
 	status, body, err := c.post(ctx, "/api/heartbeat.php", true, token, req)
 	if err != nil {
-		return err
+		return heartbeatResponse{}, err
 	}
-	return requireOKResponse(status, body)
+	if err := requireOKResponse(status, body); err != nil {
+		return heartbeatResponse{}, err
+	}
+	var response heartbeatResponse
+	// Optional transport metadata cannot invalidate a presence receipt.
+	if decodeJSONResponse(body, &response) != nil {
+		return heartbeatResponse{}, nil
+	}
+	return response, nil
 }
 
 func (c *portalClient) postInventory(ctx context.Context, token string, inventory map[string]any) error {
@@ -162,11 +178,11 @@ func (c *portalClient) pollJob(ctx context.Context, token string) (*jobEnvelope,
 
 func (c *portalClient) postJobResult(ctx context.Context, token string, result jobResultRequest) error {
 	status, body, err := c.post(ctx, "/api/jobs.php", true, token, result)
-	if err != nil {
-		return err
-	}
 	if status == http.StatusConflict {
 		return errJobResultConflict
+	}
+	if err != nil {
+		return err
 	}
 	return requireOKResponse(status, body)
 }
@@ -195,7 +211,7 @@ func (c *portalClient) getBounded(ctx context.Context, path, token string, maxim
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, nil, fmt.Errorf("portal request failed: %w", err)
+		return 0, nil, errors.New("portal request failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {
@@ -236,7 +252,7 @@ func (c *portalClient) post(ctx context.Context, path string, authenticated bool
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return 0, nil, fmt.Errorf("portal request failed: %w", err)
+		return 0, nil, errors.New("portal request failed")
 	}
 	defer resp.Body.Close()
 	// Authentication rejection is authoritative as soon as the response headers arrive. Do not

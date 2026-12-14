@@ -32,13 +32,13 @@ function nrc_manifest(string $platform, string $sha, string $bundle, array $arti
     foreach ($artifacts as [$arch, $file]) {
         $path = $bundle . '/' . $file;
         $row = ['architecture' => $arch, 'file' => $file, 'sha256' => hash_file('sha256', $path), 'bytes' => filesize($path)];
-        if ($platform === 'linux') { $row['package'] = 'milepost-agent'; $row['version'] = '0.2.4-1'; }
+        if ($platform === 'linux') { $row['package'] = 'milepost-agent'; $row['version'] = '0.3.0-1'; }
         else { $row['format'] = 'mach-o-64'; $row['cpu'] = $arch === 'amd64' ? 'x86_64' : 'arm64'; }
         $rows[] = $row;
     }
     $manifest = ['kind' => 'milepost-' . ($platform === 'linux' ? 'linux' : 'mac') . '-agent-release', 'schemaVersion' => '1.0.0', 'sourceCommit' => $sha,
-        'agentVersion' => $platform === 'linux' ? '0.2.4' : '0.5.0', 'artifacts' => $rows];
-    if ($platform === 'linux') $manifest['packageVersion'] = '0.2.4-1';
+        'agentVersion' => $platform === 'linux' ? '0.3.0' : '0.5.0', 'artifacts' => $rows];
+    if ($platform === 'linux') $manifest['packageVersion'] = '0.3.0-1';
     file_put_contents($bundle . '/' . ($platform === 'linux' ? 'linux-agent-release.json' : 'mac-agent-release.json'), json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 }
 

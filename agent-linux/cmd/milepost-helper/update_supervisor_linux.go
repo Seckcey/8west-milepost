@@ -92,8 +92,15 @@ func acquireOperationLockAt(path string) (*os.File, error) {
 }
 
 func stageAgentUpdate(ctx context.Context, p policy, agentUID uint32, raw json.RawMessage) response {
+	return stageAgentUpdateChecked(ctx, p, agentUID, raw, bindUnresolved())
+}
+
+func stageAgentUpdateChecked(ctx context.Context, p policy, agentUID uint32, raw json.RawMessage, unresolved bool) response {
 	if !p.AllowAgentUpdate {
 		return denied("agent update is disabled by the root-owned policy")
+	}
+	if unresolved {
+		return denied("terminal rotation is unresolved")
 	}
 	var args internalUpdateArgs
 	if err := decodeArgs(raw, &args); err != nil || !hexDigestRE.MatchString(args.JobKey) {

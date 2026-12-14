@@ -76,26 +76,26 @@ func (p *asyncTestPortal) enroll(_ context.Context, _ enrollRequest) (enrollResp
 	return enrollResponse{OK: true, Token: strings.Repeat("e", 64)}, nil
 }
 
-func (p *asyncTestPortal) heartbeat(ctx context.Context, token string, request heartbeatRequest) error {
+func (p *asyncTestPortal) heartbeat(ctx context.Context, token string, request heartbeatRequest) (heartbeatResponse, error) {
 	if !validBearerToken(token) {
-		return errors.New("invalid test bearer")
+		return heartbeatResponse{}, errors.New("invalid test bearer")
 	}
 	p.heartbeatCalls.Add(1)
 	if p.heartbeatSeen != nil {
 		select {
 		case p.heartbeatSeen <- request:
 		case <-ctx.Done():
-			return ctx.Err()
+			return heartbeatResponse{}, ctx.Err()
 		}
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if len(p.heartbeatErrs) == 0 {
-		return nil
+		return heartbeatResponse{}, nil
 	}
 	err := p.heartbeatErrs[0]
 	p.heartbeatErrs = p.heartbeatErrs[1:]
-	return err
+	return heartbeatResponse{}, err
 }
 
 func (p *asyncTestPortal) postInventory(ctx context.Context, token string, _ map[string]any) error {

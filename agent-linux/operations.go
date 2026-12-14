@@ -51,6 +51,8 @@ func newOperationExecutor(portal updatePortal) *operationExecutor {
 	return &operationExecutor{source: realHostSource{}, helper: newHelperClient(defaultHelperSocket), portal: portal}
 }
 
+func (e *operationExecutor) jobHelper() privilegedHelper { return e.helper }
+
 func (e *operationExecutor) Execute(ctx context.Context, payload nativeJobPayload, token string) operationResult {
 	switch payload.Operation {
 	case "diagnostics":

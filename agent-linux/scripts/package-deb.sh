@@ -6,14 +6,14 @@ export LC_ALL=C
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 ROOT_DIR=$(CDPATH='' cd -- "$SCRIPT_DIR/.." && pwd -P)
 ARCH=${1:-}
-VERSION=${2:-0.2.4-1}
+VERSION=${2:-0.3.0-1}
 
 case "$ARCH" in amd64|arm64) ;; *) echo "usage: $0 amd64|arm64 [version]" >&2; exit 2 ;; esac
 printf '%s\n' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([+~-][A-Za-z0-9.]+)?$' \
   || { echo "invalid Debian version" >&2; exit 2; }
-[ "$VERSION" = 0.2.4-1 ] \
-  || { echo "this reviewed agent source must be packaged as 0.2.4-1" >&2; exit 2; }
-for REQUIRED_COMMAND in awk cat chmod dirname dpkg-deb grep install mkdir mktemp rm stat tar; do
+[ "$VERSION" = 0.3.0-1 ] \
+  || { echo "this reviewed agent source must be packaged as 0.3.0-1" >&2; exit 2; }
+for REQUIRED_COMMAND in ar awk cat chmod dirname dpkg-deb grep install mkdir mktemp rm stat tar; do
   command -v "$REQUIRED_COMMAND" >/dev/null 2>&1 || { echo "$REQUIRED_COMMAND is required" >&2; exit 1; }
 done
 
@@ -41,6 +41,7 @@ install -m 0755 "$BINARY" "$PKG/usr/lib/milepost-agent/milepost-agent"
 install -m 0755 "$HELPER_BINARY" "$PKG/usr/lib/milepost-agent/milepost-helper"
 install -m 0644 "$ROOT_DIR/systemd/milepost-agent.service" "$PKG/lib/systemd/system/milepost-agent.service"
 install -m 0644 "$ROOT_DIR/systemd/milepost-agent-helper.service" "$PKG/lib/systemd/system/milepost-agent-helper.service"
+install -m 0644 "$ROOT_DIR/systemd/milepost-agent-terminal@.service" "$PKG/lib/systemd/system/milepost-agent-terminal@.service"
 install -m 0644 "$ROOT_DIR/systemd/milepost-agent-update-supervisor.service" "$PKG/lib/systemd/system/milepost-agent-update-supervisor.service"
 install -m 0600 "$ROOT_DIR/packaging/helper-policy.json" "$PKG/etc/milepost-agent/helper-policy.json"
 for SCRIPT in preinst postinst prerm postrm; do
@@ -81,6 +82,7 @@ require_mode 755 "$PKG/usr/lib/milepost-agent/milepost-agent"
 require_mode 755 "$PKG/usr/lib/milepost-agent/milepost-helper"
 require_mode 644 "$PKG/lib/systemd/system/milepost-agent.service"
 require_mode 644 "$PKG/lib/systemd/system/milepost-agent-helper.service"
+require_mode 644 "$PKG/lib/systemd/system/milepost-agent-terminal@.service"
 require_mode 644 "$PKG/lib/systemd/system/milepost-agent-update-supervisor.service"
 require_mode 600 "$PKG/etc/milepost-agent/helper-policy.json"
 for SCRIPT in preinst postinst prerm postrm; do
@@ -88,7 +90,12 @@ for SCRIPT in preinst postinst prerm postrm; do
 done
 
 OUTPUT="$ROOT_DIR/dist/milepost-agent_${VERSION}_${ARCH}.deb"
-dpkg-deb --build --root-owner-group "$PKG" "$OUTPUT"
+# Debian 11 cannot unpack the zstd default on newer build hosts.
+dpkg-deb --build --root-owner-group -Zxz "$PKG" "$OUTPUT"
+MEMBERS=$(ar t "$OUTPUT")
+[ "$MEMBERS" = 'debian-binary
+control.tar.xz
+data.tar.xz' ] || { echo "unexpected Debian archive members" >&2; exit 1; }
 
 # Verify the built archive, not only the staging tree. These checks are intentionally suitable for
 # the same unprivileged Debian/Ubuntu CI job that creates the artifact.
@@ -112,6 +119,11 @@ require_archive_entry "$DATA_ARCHIVE_LIST" "-rwxr-xr-x root/root" ./usr/lib/mile
 require_archive_entry "$DATA_ARCHIVE_LIST" "-rwxr-xr-x root/root" ./usr/lib/milepost-agent/milepost-helper
 require_archive_entry "$DATA_ARCHIVE_LIST" "-rw-r--r-- root/root" ./lib/systemd/system/milepost-agent.service
 require_archive_entry "$DATA_ARCHIVE_LIST" "-rw-r--r-- root/root" ./lib/systemd/system/milepost-agent-helper.service
+require_archive_entry "$DATA_ARCHIVE_LIST" "-rw-r--r-- root/root" ./lib/systemd/system/milepost-agent-terminal@.service
+if printf '%s\n' "$DATA_ARCHIVE_LIST" | grep -Fq './etc/milepost-agent/terminal-policy.json'; then
+  echo "package must not own the local terminal switch" >&2
+  exit 1
+fi
 require_archive_entry "$DATA_ARCHIVE_LIST" "-rw-r--r-- root/root" ./lib/systemd/system/milepost-agent-update-supervisor.service
 require_archive_entry "$DATA_ARCHIVE_LIST" "-rw------- root/root" ./etc/milepost-agent/helper-policy.json
 require_archive_entry "$CONTROL_ARCHIVE_LIST" "drwxr-xr-x root/root" ./

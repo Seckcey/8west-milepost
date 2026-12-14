@@ -76,14 +76,14 @@ func (p *fakePortal) enroll(_ context.Context, request enrollRequest) (enrollRes
 	p.seenEnroll = request
 	return p.enrollResponse, p.enrollErr
 }
-func (p *fakePortal) heartbeat(_ context.Context, token string, request heartbeatRequest) error {
+func (p *fakePortal) heartbeat(_ context.Context, token string, request heartbeatRequest) (heartbeatResponse, error) {
 	p.heartbeats++
 	p.token = token
 	p.lastHeartbeat = request
 	if !reflect.DeepEqual(request.Capabilities, advertisedCapabilities) {
-		return errors.New("wrong capabilities")
+		return heartbeatResponse{}, errors.New("wrong capabilities")
 	}
-	return p.heartbeatErr
+	return heartbeatResponse{}, p.heartbeatErr
 }
 func (p *fakePortal) postInventory(_ context.Context, token string, _ map[string]any) error {
 	p.inventories++

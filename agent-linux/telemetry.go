@@ -323,12 +323,12 @@ func appArmorState(value string) string {
 	return "unknown"
 }
 
-func nativeTelemetryLoop(ctx context.Context, token string, portal nativeTelemetryPortal, sampler telemetrySampler) error {
+func nativeTelemetryLoop(ctx context.Context, gate *credentialGate, portal nativeTelemetryPortal, sampler telemetrySampler) error {
 	ticker := time.NewTicker(60 * time.Second)
 	defer ticker.Stop()
 	for {
 		telemetry := sampler.Collect(ctx)
-		if err := portal.postNativeTelemetry(ctx, token, telemetry); errors.Is(err, errUnauthorized) {
+		if err := gate.Use(func(c credentialSnapshot) error { return portal.postNativeTelemetry(ctx, c.Token, telemetry) }); errors.Is(err, errUnauthorized) {
 			return errUnauthorized
 		}
 		select {

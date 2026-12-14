@@ -1,11 +1,11 @@
 # Milepost Linux native agent
 
-The Linux 0.2.4 agent adds outbound native telemetry and durable, policy-gated operations. The agent daemon
-opens no listening port. An optional package-installed root helper listens only on a protected local Unix
-socket and authenticates the `milepost-agent` peer with kernel credentials.
+The Linux 0.3.0 agent reports native telemetry, polls for jobs and runs one outbound WebSocket client for
+the administrator terminal. The agent daemon opens no listening port. The package's root helper listens on
+a protected local Unix socket and authenticates the `milepost-agent` peer with kernel credentials.
 
 - `POST /api/enroll.php` with a stable UUID and the installer-provided enrollment key;
-- `POST /api/heartbeat.php` every 60 seconds with presence facts and exactly
+- `POST /api/heartbeat.php` every 60 seconds with presence facts and the base capabilities
   `heartbeat_presence`, `inventory`, `linux_host_health`, `native_jobs_linux`, and
   `native_telemetry_linux` as capabilities;
 - `POST /api/inventory.php` at startup and every 30 minutes;
@@ -26,12 +26,11 @@ helper verifies the portal-signed manifest and fixed staged package, journals an
 and launches a retained trusted supervisor in an independent systemd cgroup with a persistent root-only lock.
 It keeps the portal job pending across daemon restarts, requires a successful authenticated
 heartbeat plus rollback-cache commit and helper reload before reporting `done`, and restores a separately
-retained prior package/cache if agent or candidate-helper readiness fails. There is no WebSocket client, SSH client/server, remote desktop, retained
-SSH credential, network listener, unrestricted sudo, or Docker socket access. Unknown
-heartbeat response fields are ignored. A portal `401` clears the rejected bearer credential, persists
-`enrollment_blocked`, and stops without reusing the retained enrollment key. This is a deliberate containment
-boundary: an explicit local identity/configuration replacement or purge/reinstall is required before the host
-can enroll again. The blocked process exits successfully so systemd does not enter a restart/start-limit loop.
+retained prior package/cache if agent or candidate-helper readiness fails. On a portal `401` for the current
+bearer, the agent checks with the helper for a pending replacement. It tests that replacement with a
+heartbeat. If there is no pending token or the replacement also gets `401`, the agent clears the bearer,
+persists `enrollment_blocked` and exits successfully. To enroll again, replace the local identity explicitly
+or purge and reinstall with current enrollment configuration.
 
 In resident mode, presence is coordinated independently from a single background inventory operation.
 Only one inventory collection/upload may be in flight, it carries a bounded task context, a failure stays
@@ -40,9 +39,16 @@ that ignores cancellation. Heartbeats read the last known user and local IPv4 fr
 enumeration is bounded, cached for five minutes, refreshed asynchronously, and single-flight, so it cannot
 hold the heartbeat path or accumulate overlapping probes.
 
-A claimed job is fsynced to `jobs.json` before execution. Results remain in the outbox until the portal
-confirms receipt. A crash after claim becomes an explicit uncertain terminal result on restart and is never
-automatically executed again. The journal retains a bounded receipt history to reconcile duplicate delivery.
+At startup and after a credential change, polling and update downloads wait for a successful heartbeat.
+If the helper does not answer its status probe, polling and updates pause until it answers or three
+successful heartbeats report the outage. This lets diagnostics continue during a longer outage. An
+update that fails because the helper was down for about 13 minutes is not offered again for that version.
+
+A claimed job is fsynced to `jobs.json` before execution. Finished results can post before the first
+heartbeat. The agent retries delivery until the portal confirms receipt or returns HTTP 409. On 409,
+the agent logs the conflict, keeps the result in the bounded journal history and continues with other jobs.
+A crash after claim becomes an explicit uncertain terminal result on restart and is never automatically
+executed again.
 
 ## Inventory contract
 
@@ -80,25 +86,128 @@ Root is refused at runtime (except `--version`, which performs no I/O).
 | `/var/lib/milepost-agent/state.json` | `milepost-agent:milepost-agent 0600` | stable UUID + bearer token |
 | `/var/lib/milepost-agent/jobs.json` | `milepost-agent:milepost-agent 0600` | claim journal and result outbox |
 | `/usr/lib/milepost-agent/milepost-helper` | `root:root 0755` | narrow local root broker |
-| `/etc/milepost-agent/helper-policy.json` | `root:root 0600` | service/package/reboot allowlist |
+| `/etc/milepost-agent/helper-policy.json` | `root:root 0600` | job permissions |
+| `/etc/milepost-agent/terminal-policy.json` | `root:root 0600` | owner switch for terminal sessions |
 | `/etc/milepost-agent/update-public-key` | `root:root 0600` | pinned Ed25519 release authority |
 | `/var/lib/milepost-agent-updater/` | `root:root 0700` | rollback package and finite update journal |
+| `/var/lib/milepost-agent-updater/terminal-policy-init.json` | `root:root 0600` | one-time switch initialization record |
+| `/var/lib/milepost-agent-updater/terminal-binding.json` | `root:root 0600` | portal-confirmed ID and enrolled UID |
+| `/var/lib/milepost-agent-updater/terminal-bind-pending.json` | `root:root 0600` | pending credential change |
+| `/var/lib/milepost-agent-updater/terminal-sessions.jsonl` | `root:root 0600` | replay protection and session records |
+| `/var/lib/milepost-agent-updater/terminal-clock.json` | `root:root 0600` | clock estimate and grant expiry guard |
+| `/lib/systemd/system/milepost-agent-terminal@.service` | `root:root 0644` | root terminal runner template |
+| `/run/milepost-agent-helper/term/` | `root:root 0700` | private runner sockets |
 | `/var/lib/milepost-jobs/` | `milepost-jobs:milepost-jobs 0700` | isolated script scratch directory |
 | `/run/milepost-agent/` | `milepost-agent:milepost-agent 0700` | systemd RuntimeDirectory |
 | `/run/milepost-agent/agent.lock` | `milepost-agent:milepost-agent 0600` | nonblocking process lock |
 
 The runtime rejects symlinked or incorrectly owned/mode config and state files. State updates use a bounded,
-same-directory, `0600`, fsynced temporary file followed by atomic rename. Secrets are never accepted as CLI
-arguments, placed in URLs, logged, or passed to child-process arguments/environments.
+same-directory, `0600`, fsynced temporary file followed by atomic rename. The agent keeps the bearer out
+of process arguments and URLs.
+
+## Administrator terminal
+
+The package initializes the owner's switch once. If you edited `helper-policy.json` before upgrading,
+the terminal starts off unless you already provided your own terminal policy. An absent or invalid
+terminal policy also turns it off.
+
+Run this to turn it on. To turn it off, run the same block with `false` in place of `true`.
+
+```sh
+sudo sh -eu <<'SH'
+umask 077
+policy=$(mktemp /etc/milepost-agent/.owner-terminal-policy.XXXXXX)
+trap 'rm -f -- "$policy"' EXIT
+printf '%s\n' '{"schema":"milepost.linux_terminal_policy.v1","allow_terminal":true}' > "$policy"
+chown root:root "$policy"
+chmod 0600 "$policy"
+mv -fT -- "$policy" /etc/milepost-agent/terminal-policy.json
+SH
+```
+
+The helper reads the switch at each open. Turning it off closes live sessions at the next policy check,
+within 15 seconds. Turning it on needs no restart. Allow a few minutes for the computer page to update.
+
+Use `systemd-run` to start long work that must keep running after the terminal closes. Processes that
+stay in the terminal's control group are stopped on close, even if detached from the shell. The shell
+starts with `HISTFILE=/dev/null` and `LESSHISTFILE=-`. Login profiles or commands can override these settings.
+The package leaves root's profile files alone.
+
+If the agent uses a proxy through a systemd drop-in, apply the same proxy environment to
+`milepost-agent-helper.service`. The helper uses that environment for its own HTTPS request to the portal
+during binding. Reload the systemd configuration and restart the affected services after changing drop-ins.
+
+### Terminal not available
+
+If the computer page says the terminal can't start, check the following on the computer.
+
+- Check `systemctl is-active milepost-agent-helper.service` and the helper journal. The Debian package
+  installs the helper. Deleting `/etc/milepost-agent/helper-policy.json` stops the helper service; restore
+  it from backup (`root:root`, mode `0600`) or reinstall with `sudo dpkg --force-confmiss -i <package.deb>`,
+  then start `milepost-agent-helper.service`.
+- Check `systemctl --version`. The terminal needs systemd 245 or later as PID 1. Check that
+  `systemctl cat milepost-agent-terminal@.service` finds the package template. The template must be a
+  root-owned, single-link regular file with mode 0644. The runner needs its root-owned mode-0700 directory
+  under `/run/milepost-agent-helper/term/`.
+- Check the pinned Ed25519 update public key at `/etc/milepost-agent/update-public-key`. It must be the
+  portal's matching public key and pass the helper's root ownership, mode and format checks.
+- Check the updater directory and the root-only binding, pending, clock state and session record files in the
+  path table. Wrong ownership, permissions or damaged records can prevent startup. A grant is refused once its
+  time has passed, even if the clock changes. After a fresh record or helper restart, readiness stays pending
+  for about 60 seconds while the initial window clears. If the clock jumps far ahead while a record already
+  exists, the computer page may still offer the terminal button while opens are refused until the clock is
+  corrected. The helper's clock estimate never decreases: a host whose clock stays wrong without steps for
+  more than 10 minutes, was wrong during a first install, or is corrected only by backward steps (reaching
+  `clock` once accumulated drift exceeds 25 seconds) remains in `clock` and reports `linux_terminal_blocked`
+  after 10 consecutive check-ins until repaired as root. A hardware clock set back during sleep, a clock kept
+  continuously slow, or restoring a disk snapshot are not covered locally.
+  To repair a lasting `clock` state:
+  1. Confirm the clock is synchronized (`timedatectl` shows `System clock synchronized: yes`). Repairing while
+     the clock is still wrong is unsafe: the record would be rebuilt around the wrong time.
+  2. Stop the agent and the helper (`sudo systemctl stop milepost-agent.service milepost-agent-helper.service`).
+     A running helper can put the old clock file back.
+  3. Delete `/var/lib/milepost-agent-updater/terminal-clock.json` and
+     `/var/lib/milepost-agent-updater/terminal-sessions.jsonl` as root. The local session record is lost with
+     the file.
+  4. Start the helper and the agent (`sudo systemctl start milepost-agent-helper.service milepost-agent.service`).
+  5. Expect about 60 seconds of not ready while the new initial window clears.
+- Check that root's executable shell is listed in `/etc/shells` or that `/bin/bash` or `/bin/sh` is
+  executable. The helper excludes `nologin` and `false` as login shells.
+
+See the [Linux terminal contract](../docs/LINUX_TERMINAL.md) for supported systems and the readiness reasons.
+
+### Clone and binding repair
+
+Build images before enrollment. An enrolled disk contains the computer's UID, bearer and root binding.
+Keep a clone offline. If it checks in, it can take over the original computer's credential. The original
+then needs to be reinstalled. Purge the clone's package with `sudo apt purge milepost-agent` while it is
+offline. Reinstall it with the current enrollment key for the intended client so it gets its own identity.
+Leave the original computer's portal record in place.
+
+If only the root binding is stale and this computer retains its own valid enrollment, first make sure an
+update or credential change is not in progress. Remove the binding file as root and let the next eligible
+heartbeat rebind using the current bearer.
+
+```sh
+sudo rm -- /var/lib/milepost-agent-updater/terminal-binding.json
+```
+
+Keep the pending file if a credential change is unresolved. It can be needed to recover the bearer.
 
 ## Build and test
 
-Go 1.21 or newer is required. The module uses only the Go standard library.
+Go 1.21 or newer is enough to run the Go tests. The module declares Go 1.21 in `go.mod` and uses only the
+Go standard library.
 
 ```sh
 cd agent-linux
 go test ./...
 go vet ./...
+```
+
+Release builds require exactly Go 1.26.10. Both build scripts check the local toolchain version before building.
+
+```sh
 ./scripts/build.sh all
 ```
 
@@ -106,19 +215,19 @@ The build produces untracked static Linux binaries for `amd64` and `arm64` under
 package after its binary exists:
 
 ```sh
-./scripts/package-deb.sh amd64 0.2.4-1
-./scripts/package-deb.sh arm64 0.2.4-1
+./scripts/package-deb.sh amd64 0.3.0-1
+./scripts/package-deb.sh arm64 0.3.0-1
 ```
 
 The packager verifies the completed archive's directory, control-file, maintainer-script, executable, and
 unit modes plus root ownership and exact package/version/architecture metadata before reporting success.
 
 For an actual combined Milepost release, do not publish the loose `dist/` outputs. From a clean checkout
-of the reviewed combined commit on the Coastline build host, create the source-bound two-architecture
+of the reviewed combined commit on the release build host, create the source-bound two-architecture
 bundle instead:
 
 ```sh
-tools/linux-release/build-release.sh "$REVIEWED_COMMIT" 0.2.4-1 /private/new-linux-bundle
+tools/linux-release/build-release.sh "$REVIEWED_COMMIT" 0.3.0-1 /private/new-linux-bundle
 ```
 
 That helper runs the Go checks, builds both architectures, packages both Debian archives, records their
@@ -144,7 +253,7 @@ appears in process arguments:
 binary=./dist/milepost-agent-linux-amd64
 binary_sha256=$(sha256sum "$binary" | awk '{print $1}')
 sudo ./scripts/install.sh \
-  --portal https://support.8westit.com \
+  --portal https://portal.example.com \
   --enrollment-key-file /root/milepost-enrollment-key \
   --binary "$binary" \
   --sha256 "$binary_sha256"
@@ -192,6 +301,9 @@ sudo ./scripts/uninstall.sh
 
 These manual commands intentionally refuse to run when a Debian package record exists. Use
 `sudo apt remove milepost-agent` or `sudo apt purge milepost-agent` for a package-owned installation.
+Package removal keeps the protected configuration, local identity and owner switch for a later install.
+Package purge clears the managed configuration, identity, updater state, owner switch and its marker,
+terminal binding, pending credential, clock state and session record. Reinstalling after purge needs enrollment configuration.
 
 For permanent removal, reset/archive the endpoint in Milepost, rotate or deactivate any enrollment key that
 may be compromised, and then explicitly remove the local enrollment key, bearer token, state, runtime lock,

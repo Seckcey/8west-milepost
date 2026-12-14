@@ -1,24 +1,12 @@
-# Linux native agent operations (0.2.2 pilot)
+# Linux native agent operations (0.3.0)
 
-This document defines the Linux 0.2.2/package 0.2.2-1 implementation and its honest pilot boundary.
-It supersedes the observation-only runtime section of `LINUX_AGENT_L1.md`; that older file remains the
-0.1.0 release record. The production host is not changed by this source work. Installing or upgrading the
-package and editing the root-owned helper policy require a separately controlled root acceptance session.
-
-The 0.2.1 correction fixed the 0.2.0 systemd runtime-directory ownership defect. The helper retains
-UID/GID root:root, validates and sets the socket directory's group inside its main process, and sends
-systemd readiness only after its socket is ready. Heartbeats refresh optional capabilities with a
-two-second bound, so helper recovery or failure is reflected without restarting the network agent.
-The 0.2.2 source additionally retains the already-bounded `CAP_SETUID` through systemd's sandbox
-setup, so the helper can switch to the isolated job UID. Job startup explicitly clears supplementary
-groups; UID switching clears permitted, effective and ambient capabilities. `NoNewPrivileges=yes`
-remains enabled. The root update supervisor retains the same bounded capability for package scripts
-that drop identity.
+This document covers Linux agent 0.3.0 and Debian package 0.3.0-1. See the [Linux terminal contract](LINUX_TERMINAL.md)
+for the terminal protocol and supported systems.
 
 ## Runtime and capability boundary
 
-The network-facing `milepost-agent` process remains the static, unprivileged `milepost-agent` identity. It
-retains no inbound network listener, SSH credential, sudo rule, supplementary group, or Docker socket access.
+The network-facing process runs as the static, unprivileged `milepost-agent` identity. It opens one outbound
+terminal connection when configured and eligible. It opens no inbound network listener.
 It advertises `native_jobs_linux` and `native_telemetry_linux` because the polling, journal, bounded read
 operations, and telemetry sampler are functional. It advertises `native_command_linux` only after the
 package helper authenticates and reports the isolated script runner. It advertises `native_privileged_linux`
@@ -26,12 +14,12 @@ only after the
 local helper reports at least one enabled service/package/reboot permission. It advertises
 `native_update_linux` only when the helper confirms all recovery prerequisites: the pinned Ed25519 public key,
 the root-owned cached package matching the installed version and architecture, protected identity files, and
-no active update transaction.
+no active update transaction or unresolved credential change.
 
-Any authenticated portal `401`, including heartbeat, inventory, telemetry, job poll, or result delivery,
-uses the existing permanent Linux revocation behavior: clear the bearer token, persist
-`enrollment_blocked`, cancel active local work, and stop successfully without using the retained enrollment
-key. Recovery requires explicit local configuration/identity replacement or purge and controlled enrollment.
+A portal `401` on the current bearer can trigger local recovery of a pending token. The agent checks the
+replacement with one heartbeat. With no pending token or a second `401`, it clears the bearer, persists
+`enrollment_blocked`, cancels active local work and exits successfully. Re-enrollment then requires
+explicit local configuration and identity replacement or a purge and controlled reinstall.
 
 ## Job wire contract
 
@@ -60,10 +48,14 @@ General timeouts are 1 through 900 seconds. `command` is further capped at 300 s
 {"job_id":123,"status":"done","exit_code":0,"output":"bounded UTF-8 output"}
 ```
 
-Output is capped at 64 KiB including its truncation marker. Exit 64 means invalid job/arguments, 69 means a local
-helper dependency is unavailable, 75 means the agent restarted after claim and the outcome is uncertain,
-77 means root policy denied the request, 124 means timeout/process-group termination, and 127 means a fixed
-operating-system executable is unavailable.
+Output is capped at 64 KiB including its truncation marker. Exit 64 means invalid job or arguments.
+Exit 69 means a local helper or dependency is unavailable.
+Exit 75 can mean the agent restarted after claim and the outcome is uncertain, another privileged operation
+is active, an update transaction was never accepted, or an update could not be staged within the ten-minute wait.
+Exit 77 covers helper refusals, including policy denial and unresolved rotation, as well as
+`update staging unavailable` and `portal authentication rejected`.
+Exit 124 means timeout or process-group termination. Exit 127 means a fixed operating-system executable
+is unavailable.
 
 ## Durable claim and result rules
 
@@ -132,8 +124,8 @@ delayed reboot; service control remains empty. Signed agent updates are allowed 
 cache are also required. The policy is a Debian conffile and unattended updates use `--force-confold`, so
 local root allowlists survive an agent upgrade.
 
-The helper never contacts the Milepost portal. `AF_INET`/`AF_INET6` remain available only because an approved
-`package_install` delegates repository access to fixed-path `apt-get`. Its systemd write set includes the
+The helper uses HTTPS to bind the terminal credential. An approved `package_install` delegates repository
+access to fixed-path `apt-get`. The helper's systemd write set includes the
 package database/cache plus package-manager logs and common Debian trigger state (`debconf`, `man-db`, `ucf`,
 `update-notifier`, and `ldconfig`). This is still subject to live Debian/Ubuntu package acceptance; unit tests
 do not prove that every repository package or maintainer script works inside the sandbox.
@@ -188,8 +180,8 @@ candidate size/hash, root key metadata, rollback package metadata, and file owne
 The controlled 0.2.0 package installation retains the exact already-hash-verified `.deb` as
 `/var/lib/milepost-agent-updater/installed.deb`, plus root-only `installed.json` binding its agent/package
 versions, architecture, SHA-256, and combined source commit. Both are mode 0600 beneath a root-only mode-0700 directory.
-The public trust key is installed atomically at `/etc/milepost-agent/update-public-key`; the signing private
-key and bearer token never enter the helper. A later update copies its verified candidate into that root-only
+The public trust key is installed atomically at `/etc/milepost-agent/update-public-key`. The update path
+uses the public key to verify releases. A later update copies its verified candidate into that root-only
 area, retains a trusted copy of the currently running helper, hashes config and state without logging their
 bytes, and fsyncs a finite root-owned transaction journal. systemd then runs that retained supervisor through
 `milepost-agent-update-supervisor.service`, in a cgroup independent from the helper being replaced. Its
@@ -219,10 +211,48 @@ The updater is functional and covered by pure signature/state-machine failure te
 still depends on root provisioning and real-host acceptance. An installed 0.1.0 agent cannot self-update; its
 first owner-run upgrade to 0.2.0 establishes the cache and key needed for future updates.
 
+### Credential rotation during updates
+
+Binding takes the same operation lock as update staging. An open update transaction blocks bind and
+recovery. The helper keeps the proposed credential in root-only storage before it contacts the portal.
+While the outcome is unresolved, the helper withdraws update availability and refuses staging. The
+agent waits and retries admission for up to ten minutes for a claimed update. If the wait expires,
+the update job reports an error. An active terminal session does not defer an update. Package upgrade
+stops the terminal units.
+
+### Turn off the terminal
+
+For the fleet, set `terminal.linux_enabled` to `false` in the portal configuration. This hides the Linux
+terminal action and refuses new Linux opens. HTTP polling continues. The fleet setting does not stop
+sessions already open.
+
+For one computer, set `allow_terminal` to `false` in `/etc/milepost-agent/terminal-policy.json` using the
+[agent guide](../agent-linux/README.md#administrator-terminal). The helper refuses new opens immediately
+and ends existing sessions at the next 15-second policy check.
+
+### Rollback and manual downgrade
+
+The supervisor restores the retained prior package and cache when a candidate fails its update checks.
+The portal does not automatically offer the same target version again to a computer after rollback.
+To retry a corrected release, issue a new update explicitly or publish a newer eligible version. Restore
+the prior release pins to stop offering a newer release to additional computers.
+
+The update channel accepts only forward versions. Before a manual downgrade, confirm the computer is
+checking in on 0.3.0. Do not downgrade while check-ins fail and
+`/var/lib/milepost-agent-updater/terminal-bind-pending.json` exists. Agent 0.2.4 cannot finish that credential
+change, and the computer would need a reinstall.
+
+For a local downgrade, install the verified prior
+package for the computer's architecture with `sudo dpkg -i ./milepost-agent_<version>_<arch>.deb`, then
+run `sudo systemctl restart milepost-agent-helper.service`. Verify the installed agent version and
+portal check-in. For future automatic updates, confirm the protected rollback cache matches the package
+now installed. A local downgrade preserves the owner switch and its initialization marker. Re-upgrading
+respects the saved choice, including an owner-deleted switch.
+
 ## Build and acceptance
 
 Local checks require Go format, unit/race tests, vet, and Linux amd64/arm64 cross-builds. The source-bound
-release tooling must build package 0.2.2-1 and verify both agent/helper binaries, all three units, the root policy,
+release tooling builds package 0.3.0-1 and verifies both agent/helper binaries, all four units, the root helper policy,
 maintainer scripts, metadata, modes, hashes, sizes, and exact source commit without installing a package.
 
 Native acceptance still requires real root-controlled Debian/Ubuntu hosts for both architectures:

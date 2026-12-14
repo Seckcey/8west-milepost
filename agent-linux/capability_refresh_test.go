@@ -51,12 +51,12 @@ func (*capabilityRefreshPortal) enroll(context.Context, enrollRequest) (enrollRe
 	return enrollResponse{}, errors.New("not used")
 }
 
-func (p *capabilityRefreshPortal) heartbeat(_ context.Context, _ string, request heartbeatRequest) error {
+func (p *capabilityRefreshPortal) heartbeat(_ context.Context, _ string, request heartbeatRequest) (heartbeatResponse, error) {
 	p.mu.Lock()
 	request.Capabilities = append([]string(nil), request.Capabilities...)
 	p.heartbeats = append(p.heartbeats, request)
 	p.mu.Unlock()
-	return nil
+	return heartbeatResponse{}, nil
 }
 
 func (*capabilityRefreshPortal) postInventory(context.Context, string, map[string]any) error {

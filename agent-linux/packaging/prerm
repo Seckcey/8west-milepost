@@ -8,6 +8,9 @@ if systemctl is-active --quiet milepost-agent.service; then
   systemctl stop milepost-agent.service
 fi
 systemctl is-active --quiet milepost-agent.service && { echo "milepost-agent did not stop" >&2; exit 1; }
+case "${1:-}" in
+  upgrade|remove) systemctl stop 'milepost-agent-terminal@*.service' >/dev/null 2>&1 || true ;;
+esac
 
 if [ "${1:-}" = upgrade ] && [ "$WAS_ACTIVE" -eq 1 ]; then
   [ -d /var/lib/dpkg ] && [ ! -L /var/lib/dpkg ] || { echo "unsafe dpkg state directory" >&2; exit 1; }

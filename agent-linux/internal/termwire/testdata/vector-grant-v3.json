@@ -1,0 +1,20 @@
+{
+    "note": "Made by the portal's own PHP code (mp_term_mint_grant_v3, mp_term_ack_proof, mp_rt_hello_cred) with a throwaway signing pair whose private half was deleted. The terminal key and the bearer digest are SHA-256 of the two seed sentences, so no key-like value is stored here. The Linux acknowledgment uses an empty user.",
+    "terminal_seed": "milepost synthetic terminal key",
+    "bearer_seed": "milepost synthetic bearer",
+    "grant": "v3.4242.17.3.system.admin.6nnjZJlrSjj6GT6IAsy2YQ.1800000120.1c2113b1de9d3aa107b5f4289ac0fefaecb87c5c5e672b516de6ccab73ffbf3b.d1d61dd8862bf99682e5d13094204431dddd12c27c9f6cb5f7139bbd11e7c9e389600e3b9ca9ebcbeca06c20416b00a1e589e720587fff5718a44ca407ba950b",
+    "verify_with_base64": "RCzFSqaZawu9YjBcvbBbdziFO3sHOG7kjLX92oMn2hg=",
+    "inputs": {
+        "agent_id": 4242,
+        "user_id": 17,
+        "tenant_id": 3,
+        "mode": "system",
+        "role": "admin",
+        "snonce": "6nnjZJlrSjj6GT6IAsy2YQ",
+        "now": 1800000000,
+        "exp": 1800000120
+    },
+    "ack_proof": "b09e68be46556213b94118a86a2c2e46697508ce84c25bd794f4ea7893b2bc6c",
+    "hello_agent_uid": "agent-uid-4242-test",
+    "hello_cred": "11e53213c0d6e4c33ef6a20355339123374e851794028445e651af3e9d9086c1"
+}

@@ -5,13 +5,18 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"flag"
 	"os"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/8westventures/milepost-agent-linux/internal/termwire"
 )
 
-// native_operations_test.php runs this alongside an unmodified copy of the helper's release verifier.
+var terminalVectors = flag.String("terminal-vectors", "", "path to synthetic portal signatures")
+
+// The PHP harness overlays this test into the helper package.
 func TestPortalSigningDomains(t *testing.T) {
 	var v struct {
 		PublicKey []byte
@@ -20,7 +25,7 @@ func TestPortalSigningDomains(t *testing.T) {
 		Grant     string
 		Now       int64
 	}
-	data, err := os.ReadFile("vectors.json")
+	data, err := os.ReadFile(*terminalVectors)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,5 +55,14 @@ func TestPortalSigningDomains(t *testing.T) {
 	releaseSig, err := base64.StdEncoding.DecodeString(v.Release)
 	if err != nil || ed25519.Verify(v.PublicKey, message, releaseSig) {
 		t.Fatal("release signature crossed into the terminal domain")
+	}
+	g, err := termwire.ParseGrant(v.Grant)
+	if err != nil || verifyTerminalGrant(g, v.PublicKey, 17, time.Unix(v.Now, 0)) != nil {
+		t.Fatal("helper rejected the portal terminal signature")
+	}
+	g.Sig = releaseSig
+	g.Payload = v.Manifest
+	if verifyTerminalGrant(g, v.PublicKey, 17, time.Unix(v.Now, 0)) == nil {
+		t.Fatal("helper accepted a signed release for a terminal")
 	}
 }
