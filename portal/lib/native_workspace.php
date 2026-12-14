@@ -83,6 +83,7 @@ function mp_native_workspace(array $ctx): void
           'system' => $os ?: ($platform === 'linux' ? 'Linux' : 'macOS'),
           'native' => ['url' => $url, 'check' => $menuCheck, 'softwareCheck' => ($newScan || $platform === 'macos') ? 'Check for updates' : 'Collect software details']]); ?>
       <?php if ($flash): ?><div class="ep-notice<?= $flash[0] === 'ok' ? ' ep-notice-ok' : '' ?>" role="status"><?= e($flash[1]) ?></div><?php endif; ?>
+      <?php require_once __DIR__.'/execution_review.php'; execution_review_bar(db(), $id, $isAdmin); ?>
       <?php if ($unavailable): ?><div class="ep-notice" role="status">Some records could not be loaded. Refresh the page to try again.</div><?php endif; ?>
       <?php // The suite's one row of tabs (mp_tabs(), render.php); each tab is a page load, so Back and a bookmark work. ?>
       <?= mp_tabs('Computer sections', array_map(static fn(string $key): array => [$tabs[$key], $url . '&tab=' . $key, null, $key], array_keys($tabs)), $tab, 'cp-tabs') ?>

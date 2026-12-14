@@ -31,6 +31,17 @@ function repair_settlement_decide(array $row,?array $metric,bool $readOnly,int $
     return $hold+['reason'=>'proof_missing'];
 }
 
+/** Human review accepts only the restart branch, even for very old commands. */
+function repair_settlement_restart_after(int $startUtc, ?array $metric, ?string $lastSeenAt, int $now): array
+{
+    $start = gmdate('Y-m-d H:i:s', $startUtc);
+    $proof = repair_settlement_decide([
+        'owner_kind'=>'operator', 'status'=>'expired', 'exit_code'=>null, 'refused_at'=>null,
+        'picked_at'=>$start, 'delivered_at'=>$start, 'expires_at'=>$start, 'last_seen_at'=>$lastSeenAt,
+    ], $metric, false, $now);
+    return ['proven'=>$proof['basis'] === 'reboot_proven', 'why'=>$proof['reason']];
+}
+
 function repair_settlement_detail(array $row): string
 {
     return 'job='.(int)$row['job_id'].' generation='.(int)$row['generation'].' sha='.$row['script_sha256'].' outcome=ended_unknown basis=';

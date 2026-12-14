@@ -72,10 +72,11 @@ foreach ([true,false] as $admin) {
     $contact=$admin?'contact 8 West':'ask an administrator to contact 8 West';
     $unknown="An earlier command on this computer has no known result, so this script was not sent. Nothing new was queued or run. ";
     foreach ([
-        [$active,"Another command is already queued or running on this computer, so this script was not sent. Nothing new was queued or run. Check its status, then try again."],
+        [$active,"Another command is already queued or running on this computer, so this script was not sent. Nothing new was queued or run. Check its status, then try again. If it has been waiting for days, an administrator can cancel it under Old commands."],
         [$unknownReceipt,$unknown."This can clear after the computer restarts and checks in. If it doesn't, $contact."],
-        [$unknownLegacy,$unknown."This can't be cleared from Milepost yet. ".ucfirst($contact).'.'],
-        [new DesktopRefused('execution_unresolved'),"Another command on this computer is still in progress or has no known result, so this script was not sent. Nothing new was queued or run. If this keeps happening, $contact."],
+        [$unknownLegacy,$unknown.($admin?'You can review it':'Ask an administrator to review it')." under Old commands on this computer's page."],
+        [new DesktopRefused('execution_unresolved'),"Another command on this computer is still in progress or has no known result, so this script was not sent. Nothing new was queued or run. "
+            .($admin?'If it is an old command, you can review it':'If this keeps happening, ask an administrator to review it')." under Old commands on this computer's page."],
     ] as [$error,$expected]) {
         check(repair_execution_refusal_text($error,'this script',$admin)===$expected,$expected);
     }
