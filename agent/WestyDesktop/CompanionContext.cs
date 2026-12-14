@@ -10,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using EightWest.Endpoint;
+using static EightWest.Desktop.SessionEnd;
 
 namespace EightWest.Desktop
 {
@@ -23,7 +24,10 @@ namespace EightWest.Desktop
         private Label status => chat.Status;
         private Button connect => chat.Connect;
         private readonly ControlBar bar;
+        private readonly SessionEndWatcher sessionWatcher;
+        private bool sessionEnding;
         private CuaMcpClient cua;
+        private CuaMcpClient endingCua;
         // Completes when the current driver has initialized. Always set together with cua.
         private Task cuaReady = Task.CompletedTask;
         private CancellationTokenSource desktopCancellation;
@@ -47,6 +51,9 @@ namespace EightWest.Desktop
         private bool connectionPolling;
         private readonly System.Windows.Forms.Timer inventoryTimer = new System.Windows.Forms.Timer { Interval = 60000 };
         private bool inventoryReporting;
+        private readonly ChatProfile chatProfile = new ChatProfile(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Process.GetCurrentProcess().SessionId);
+        private bool clearingProfile;
         private WebView2 web;
         private bool connected, polling, exiting, checkingLease, connecting, chatFailed;
         // This server accepted westy-cua-v2: it holds the idle poll of a running task until work
@@ -86,12 +93,13 @@ namespace EightWest.Desktop
             menu.Items.Add("Resume computer checks", null, (s,e)=> { checksPaused=false; UpdateIdleStatus(); });
             menu.Items.Add("Exit companion", null, (s, e) => ExitThread());
             tray.ContextMenuStrip = menu; tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowChat(); };
-            chat.FormClosing += (s, e) => { if (!exiting) { e.Cancel = true; chat.Hide(); } };
+            sessionWatcher = new SessionEndWatcher(chat, () => exiting, EndSession);
             connect.Click += async (s, e) => await Connect();
             chat.StopControl.Click += (s, e) => Stop("native_stop");
             SystemEvents.SessionSwitch += SessionSwitch;
             gate.Stopped += (previous, reason) =>
             {
+                if (sessionEnding) return;
                 desktopCancellation?.Cancel();
                 desktopCancellation?.Dispose(); desktopCancellation = null;
                 var owned = cua; cua = null;
@@ -227,7 +235,7 @@ namespace EightWest.Desktop
             if (connected && !gate.Active && terminal.ActiveCount == 0 && shellCommand == null)
                 status.Text = CompanionLaunch.IdleStatus(paired, connectionInterrupted, checksPaused, commands, afterLapse);
         }
-        private bool CanConnect => !connecting && !polling && !checkingLease && !connectionPolling
+        private bool CanConnect => !connecting && !clearingProfile && !polling && !checkingLease && !connectionPolling
             && !shellPolling && !shellCheckingLease && terminalRequests == 0 && !exiting;
         private void UpdateConnect()
         {
@@ -404,20 +412,31 @@ namespace EightWest.Desktop
             var portal = new Uri(transport.PortalUrl);
             chatPortal = portal.AbsoluteUri;
             var origin = DesktopContract.Origin(portal.AbsoluteUri);
-            var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "8WestIT", "Westy", "WebView", Process.GetCurrentProcess().SessionId.ToString());
-            Directory.CreateDirectory(profile);
             // A --background start connects before the chat window was ever shown, when it and
             // its panels have no window handles. WinForms would then create the WebView2 control
             // under its message-only parking window, a parent WebView2 documents as never
             // visible. Create the hidden window's own handles first; nothing is shown or focused.
             CreateHandles(chat.Content);
-            web = new WebView2 { Dock = DockStyle.Fill };
-            chat.Content.Controls.Add(web); web.BringToFront();
             chat.UseChatSize();
-            var environment = await CoreWebView2Environment.CreateAsync(null, profile);
-            if (exiting) return;
-            await web.EnsureCoreWebView2Async(environment);
+            if (!await chatProfile.OpenAsync(async path =>
+            {
+                web = new WebView2 { Dock = DockStyle.Fill };
+                try
+                {
+                    chat.Content.Controls.Add(web); web.BringToFront();
+                    var environment = await CoreWebView2Environment.CreateAsync(null, path);
+                    if (exiting) return;
+                    if (!string.Equals(environment.UserDataFolder.TrimEnd(Path.DirectorySeparatorChar), path, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("webview_unavailable");
+                    await web.EnsureCoreWebView2Async(environment);
+                }
+                catch
+                {
+                    var failed = web; web = null;
+                    failed.Dispose();
+                    throw;
+                }
+            })) { chatFailed = true; return; }
             if (exiting) return;
             var currentWeb = web;
             web.CoreWebView2.Settings.AreHostObjectsAllowed = false;
@@ -436,10 +455,14 @@ namespace EightWest.Desktop
                 if (e.IsUserInitiated && DesktopContract.Origin(e.Uri) != "")
                     Process.Start(new ProcessStartInfo(e.Uri) { UseShellExecute = true });
             };
+            ulong? signOutNavigation = null;
             web.CoreWebView2.NavigationStarting += (s, e) =>
             {
                 if (DesktopContract.Origin(e.Uri) != origin) { e.Cancel = true; return; }
-                if (exiting || !ReferenceEquals(web, currentWeb) || !CompanionLaunch.ShowsSignedOutPage(e.Uri, chatPortal)) return;
+                if (exiting || !ReferenceEquals(web, currentWeb)) return;
+                signOutNavigation = null;
+                if (!CompanionLaunch.ShowsSignedOutPage(e.Uri, chatPortal)) return;
+                signOutNavigation = e.NavigationId;
                 // Sign out wins even if the local expiry arrived first or the page loads slowly.
                 pendingResume = Resume.None; refreshRequested = false;
                 if (connected) Disconnect("revoked");
@@ -456,7 +479,7 @@ namespace EightWest.Desktop
                 else if (failure == "reopen" && !connected) web.Visible = false; // nothing reopens it until Reconnect
                 else if (failure == "reopen") { chatNavigationFailed = true; connectionInterrupted = true; UpdateIdleStatus(); }
             };
-            web.CoreWebView2.NavigationCompleted += (s, e) =>
+            web.CoreWebView2.NavigationCompleted += async (s, e) =>
             {
                 if (!exiting && ReferenceEquals(web, currentWeb) && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
                 {
@@ -469,6 +492,30 @@ namespace EightWest.Desktop
                         pendingResume = Resume.None; refreshRequested = false;
                         connect.Text = CompanionLaunch.ConnectButton(pendingResume);
                         web.Visible = true; status.Text = CompanionLaunch.SignedOutMessage;
+                    }
+                    if (e.IsSuccess && e.NavigationId == signOutNavigation && !clearingProfile)
+                    {
+                        var navigation = e.NavigationId;
+                        try
+                        {
+                            var page = currentWeb.CoreWebView2.Source;
+                            if (!CompanionLaunch.ShowsSignedOutPage(page, chatPortal)) return;
+                            var cookies = await currentWeb.CoreWebView2.CookieManager.GetCookiesAsync(page);
+                            var current = ReferenceEquals(web, currentWeb) && navigation == signOutNavigation;
+                            var source = current && !exiting ? currentWeb.CoreWebView2.Source : null;
+                            if (!CompanionLaunch.ClearSignedOutProfile(chatPortal, page, source, cookies?.Count, current, exiting)) return;
+                        }
+                        catch (Exception) { return; }
+                        signOutNavigation = null;
+                        clearingProfile = true;
+                        connect.Enabled = false;
+                        await chatProfile.ResetAsync(async () =>
+                        {
+                            try { currentWeb.CoreWebView2.CookieManager.DeleteAllCookies(); }
+                            finally { await currentWeb.CoreWebView2.Profile.ClearBrowsingDataAsync(); }
+                        });
+                        clearingProfile = false;
+                        if (!exiting) UpdateConnect();
                     }
                 }
             };
@@ -717,9 +764,14 @@ namespace EightWest.Desktop
 
         private async Task EndCua(CuaMcpClient owned, string task)
         {
+            endingCua = owned;
             var clean = false;
             try { clean = await owned.End().ConfigureAwait(false); }
-            finally { owned.Dispose(); }
+            finally
+            {
+                try { owned.Dispose(); }
+                finally { Interlocked.CompareExchange(ref endingCua, null, owned); }
+            }
             if (!clean)
             {
                 CompanionDiagnostics.Record("cua", "cleanup_unconfirmed", task);
@@ -733,6 +785,14 @@ namespace EightWest.Desktop
 
         private void Stop(string reason)
         {
+            if (sessionEnding)
+            {
+                Try(() => gate.Stop(reason));
+                Try(() => shellCancellation?.Cancel());
+                Try(terminal.Stop);
+                Try(() => desktopCancellation?.Cancel());
+                return;
+            }
             // Task completion, a lost receipt or a connection error is not a
             // user choice to pause every future computer request.
             if (CompanionLaunch.PausesNewWork(reason))
@@ -820,7 +880,8 @@ namespace EightWest.Desktop
             {
                 var state = await terminal.RunOnce((grant, effect) =>
                 {
-                    var accepted = TerminalApprovalDialog.Review(chat, grant, effect);
+                    var accepted = sessionWatcher.Review(() => TerminalApprovalDialog.Review(chat, grant, effect));
+                    shutdown.Token.ThrowIfCancellationRequested();
                     return Task.FromResult(accepted && !checksPaused && DesktopEnvironment.IsDefaultDesktop());
                 }, (grant, phase) =>
                 {
@@ -869,8 +930,9 @@ namespace EightWest.Desktop
                     if(command.approval_required)
                     {
                         if(gate.Active)gate.BeginHumanReview();
-                        try { approved=ShellApprovalDialog.Review(chat,command); }
+                        try { approved=sessionWatcher.Review(() => ShellApprovalDialog.Review(chat,command)); }
                         finally { if(gate.Active)gate.EndHumanReview(); }
+                        if(exiting)return;
                         if(!approved){await StopShell(command);return;}
                     }
                     cancellation.Token.ThrowIfCancellationRequested();
@@ -881,6 +943,7 @@ namespace EightWest.Desktop
                     var start=await SendForPairing("shell_start",new { action_id=command.action_id,fingerprint=command.fingerprint,approved },cancellation.Token);
                     if(start.state!="running")throw new InvalidOperationException("shell_start_refused");
                     var result=await new ShellExecutor(shellPolicy).Execute(command,cancellation.Token);
+                    if(exiting)return;
                     // Only the result is sent here. No retry can execute the script again.
                     await SendForPairing("shell_finish",new { action_id=command.action_id,fingerprint=command.fingerprint,result },shutdown.Token);
                     status.Text=result.state=="completed"?"Computer check returned. Westy is reviewing the result.":"The command stopped; its outcome needs review.";
@@ -891,6 +954,7 @@ namespace EightWest.Desktop
             { await RefuseShell(refusal); }
             catch(Exception error)
             {
+                if(exiting)return;
                 var refusal=!journalAttempted&&candidate!=null?NativeShellRefusalException.Correlate(candidate.action_id,candidate.fingerprint,
                     candidate.session_id,transport.PairingId,NativeShellRefusalException.SafeReason(error)):null;
                 if(refusal!=null)await RefuseShell(refusal);
@@ -914,6 +978,7 @@ namespace EightWest.Desktop
         }
         private void SessionSwitch(object sender, SessionSwitchEventArgs e)
         {
+            if (exiting) return;
             if (e.Reason == SessionSwitchReason.SessionLock || e.Reason == SessionSwitchReason.SessionLogoff
                 || e.Reason == SessionSwitchReason.ConsoleDisconnect || e.Reason == SessionSwitchReason.RemoteDisconnect)
             {
@@ -922,20 +987,61 @@ namespace EightWest.Desktop
                     catch (InvalidOperationException) { gate.Stop("desktop_locked"); }
             }
         }
+        private void EndSession()
+        {
+            if (exiting) return;
+            sessionEnding = true;
+            ExitThread();
+        }
+
+        private void StopTimers()
+        {
+            foreach (var item in new[] { inventoryTimer, timer, leaseTimer, shellTimer, launchTimer, connectionTimer })
+            {
+                Try(item.Stop);
+                Try(item.Dispose);
+            }
+        }
+
+        private void StopForExit()
+        {
+            Try(() => Stop("companion_closed"));
+            Try(shutdown.Cancel);
+        }
+
         protected override void ExitThreadCore()
         {
             if (exiting) return;
-            inventoryTimer.Stop(); inventoryTimer.Dispose();
             exiting = true; pendingResume = Resume.None; refreshRequested = false;
-            Stop("companion_closed"); shutdown.Cancel(); EndConnection("ended");
-            cuaCleanup.GetAwaiter().GetResult(); // bounded end_session/EOF before the UI thread exits
-            terminal.Dispose(); timer.Stop(); timer.Dispose();
-            leaseTimer.Stop(); leaseTimer.Dispose();
-            shellTimer.Stop(); shellTimer.Dispose();
-            launchTimer.Stop(); launchTimer.Dispose();
-            connectionTimer.Stop(); connectionTimer.Dispose();
-            SystemEvents.SessionSwitch -= SessionSwitch; tray.Visible = false; tray.Dispose();
-            bar.Dispose(); chat.Close(); web?.Dispose(); transport.Dispose(); shutdown.Dispose(); base.ExitThreadCore();
+            if (sessionEnding)
+            {
+                var grant = gate.Grant;
+                var shell = shellCommand;
+                Try(() => SessionEnd.Exit(() => { StopTimers(); bar.Hide(); }, web, () => (int?)web?.CoreWebView2?.BrowserProcessId,
+                    StopForExit, chatProfile, cua ?? endingCua, cua == null || cuaReady.Status == TaskStatus.RanToCompletion,
+                    cuaCleanup, token => Farewell(transport.Send, grant, shell?.action_id, shell?.fingerprint, token)));
+            }
+            else
+            {
+                StopTimers();
+                StopForExit();
+            }
+            Try(() => EndConnection("ended"));
+            if (!sessionEnding) Try(() => cuaCleanup.GetAwaiter().GetResult());
+            Try(terminal.Dispose);
+            Try(() => SystemEvents.SessionSwitch -= SessionSwitch);
+            Try(() => tray.Visible = false);
+            Try(tray.Dispose);
+            Try(bar.Dispose);
+            if (!sessionEnding)
+            {
+                Try(chat.Close);
+                Try(() => web?.Dispose());
+                Try(chatProfile.Dispose);
+            }
+            Try(transport.Dispose);
+            Try(sessionWatcher.Dispose);
+            Try(base.ExitThreadCore);
         }
     }
 

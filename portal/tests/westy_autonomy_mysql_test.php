@@ -3,6 +3,7 @@
 declare(strict_types=1);
 define('WESTY_S0_TEST_BOOTSTRAP',true);
 require __DIR__.'/endpoint_terminal_alert_mysql_test.php';
+mp_test_execute_sql_file($p,mp_test_migration('2026-12-14_tenant_update_stop.sql'));
 $ordinary=static fn()=>['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Synthetic independent review']];
 $seed=static function(string $script,bool $reviewed=true,?array $stage=null)use($p,$resetV2,$ordinary):array{
     $resetV2();$GLOBALS['CONFIG']['ai']['rate_limit']=1000000;

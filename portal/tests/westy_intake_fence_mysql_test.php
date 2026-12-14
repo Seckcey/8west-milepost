@@ -8,6 +8,9 @@ require_once $root.'/lib/westy_automatic_queue.php';
 require_once $root.'/lib/westy_adaptive.php';
 require_once $root.'/lib/endpoint_shell.php';
 require_once $root.'/lib/westy_intake_notice.php';
+mp_test_execute_sql_file($p,mp_test_migration('2026-07-02_phase3_patch_rollout.sql'));
+$p->exec('ALTER TABLE patch_rollouts ADD tenant_id INT UNSIGNED NOT NULL');
+mp_test_execute_sql_file($p,mp_test_migration('2026-07-02_phase3_winget_rollout.sql'));
 
 function intake_sql(PDO $p,string $sql,array $args=[]):PDOStatement
 {

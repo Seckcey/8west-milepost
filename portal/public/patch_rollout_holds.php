@@ -34,7 +34,7 @@ function patch_rollout_hold_details(PDO $pdo, int $tenantId, array $rollout, int
     $current = (string)$rollout['current_ring'];
     $override = in_array($status, ['paused','halted'], true);
     $latest = patch_rollout_hold_latest($pdo, $id);
-    $targets = tenant_query($pdo, 'SELECT t.id, t.agent_id, t.ring, t.state FROM patch_rollout_targets t
+    $targets = tenant_query($pdo, 'SELECT t.id, t.agent_id, t.ring, t.state, t.kb_list FROM patch_rollout_targets t
         JOIN patch_rollouts r ON r.id=t.rollout_id JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id
         WHERE r.tenant_id=? AND r.id=? ORDER BY t.id', [$tenantId, $id])->fetchAll(PDO::FETCH_ASSOC);
     $enrolled = [];
@@ -54,7 +54,7 @@ function patch_rollout_hold_details(PDO $pdo, int $tenantId, array $rollout, int
             || (!$resumed && in_array($state, ['pending','installed'], true));
         if (!$waiting && !$resumed) continue;
         ++$total;
-        $row = ['stage'=>$target['ring'], 'state'=>$state, 'event'=>$event];
+        $row = ['stage'=>$target['ring'], 'state'=>$state, 'event'=>$event, 'kb_list'=>$target['kb_list']];
         if ($waiting) {
             if (count($rows) < 200) $rows[$agentId] = $row;
         } else {
@@ -101,11 +101,21 @@ function patch_rollout_hold_details(PDO $pdo, int $tenantId, array $rollout, int
         $agents->execute([$tenantId, ...array_keys($rows)]);
         $byId = array_column($agents->fetchAll(PDO::FETCH_ASSOC), null, 'id');
         $windows = null;
+        $blocks = null;
         foreach ($rows as $agentId=>$row) {
             $agent = $byId[$agentId] ?? [];
             $ctx = $rollout;
             $event = $row['event'];
             $hold = null;
+            if (($event['reason'] ?? null) === 'kb_blocked') {
+                $blocks ??= patch_tenant_stop($pdo)['blocked_kbs'];
+                $numbers = patch_kb_sanitize($row['kb_list'] ?? '', PHP_INT_MAX);
+                if ($blocks && !array_intersect($blocks, $numbers)) {
+                    $offers = json_decode(patch_status((int)$agentId)['pending_json'] ?? '[]', true);
+                    if (is_array($offers)) $numbers = patch_kb_sanitize(array_column($offers, 'kb'), PHP_INT_MAX);
+                }
+                $ctx['blocked_kbs'] = array_values(array_intersect($blocks, $numbers));
+            }
             $resumed = null;
             if (($event['state'] ?? null) === 'resumed') {
                 $resumed = ['at'=>$event['observed_at'], 'reason'=>patch_hold_text($event, $ctx)['reason'], 'result'=>$event['result']];

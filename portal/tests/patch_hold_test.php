@@ -75,7 +75,7 @@ hold_check(str_contains($soakRelease, $end) && str_contains($soakRelease, 'rollo
     'the deadline makes a stage eligible for its next tick');
 hold_check(patch_hold_plan_reason($rollout, [], null, $deadline) === null, 'soak ends at its exact deadline');
 hold_check(patch_hold_plan_reason(['status'=>'completed'] + $rollout, ['held'=>true], null, $now) === null, 'finished plans have no active wait');
-foreach (['plan_paused','plan_stopped','stage_health','stage_soak','stage_waiting','client_stopped','updates_stopped',
+foreach (['updates_stopped_all','kb_blocked','plan_paused','plan_stopped','stage_health','stage_soak','stage_waiting','client_stopped','updates_stopped',
           'updates_paused','offline','install_open','earlier_command','apps_window','scan_wait','restart_grace',
           'restart_scan','restart_window','restart_boot_check','restart_queued','restart_person','restart_busy','restart_policy','app_restart_scan','restart_warning'] as $code) {
     foreach ([null, $deadline] as $until) {
@@ -83,6 +83,8 @@ foreach (['plan_paused','plan_stopped','stage_health','stage_soak','stage_waitin
         hold_check(trim($text['reason']) !== '' && trim($text['release']) !== '', "explain $code with and without an end");
     }
 }
+hold_check(str_contains(patch_hold_text(patch_hold_make('kb_blocked'), ['blocked_kbs'=>['KB123456']])['reason'],'KB123456'),
+    'the blocked computer identifies the number that staff can unblock');
 $person = patch_hold_make('restart_person');
 hold_check(patch_hold_text(patch_hold_make('restart_scan'), [])['reason'] ===
     'The computer was restarted. Waiting for its update scan.', 'a scan is still needed after boot');
@@ -90,7 +92,7 @@ foreach (['restart_grace','restart_window','restart_boot_check','restart_policy'
     hold_check(patch_hold_text(patch_hold_make($code), [])['reason'] ===
         'An earlier version of Milepost was waiting to restart this computer.', "historical $code is neutral");
 }
-foreach (['restart_busy','restart_scan','restart_policy','app_restart_scan','restart_warning','restart_queued'] as $code) {
+foreach (['updates_stopped_all','kb_blocked','restart_busy','restart_scan','restart_policy','app_restart_scan','restart_warning','restart_queued'] as $code) {
     $event = patch_hold_event_next(null, 7, patch_hold_make($code), $start, '');
     hold_check(patch_hold_event_decode(42, $detail($event)) === $event, "$code survives the audit round trip");
 }

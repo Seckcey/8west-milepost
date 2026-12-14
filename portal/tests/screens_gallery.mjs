@@ -148,6 +148,7 @@ const SKIP = {
   'patches_action.php': 'JSON action endpoint',
   'patches_data.php': 'JSON endpoint (updates table data)',
   'patch_rollout_holds.php': 'JSON endpoint (waiting computers for a rollout)',
+  'patch_stop_action.php': 'POST-only JSON action for the Updates controls',
   'patches_export.php': 'file download (CSV)',
   'snmp_interface_history_data.php': 'JSON endpoint (interface charts)',
   'status.php': 'JSON health endpoint',
@@ -177,6 +178,13 @@ const NEEDS = {
 
 /** Screens that are reached signed out. */
 const PUBLIC_SCREENS = ['login.php', 'setup.php', 'password_reset.php'];
+
+const blockSummary = '#upd-controls details:has(#upd-block-form) > summary';
+const blockForm = [
+  { click: blockSummary },
+  { fill: ['#upd-block-kb', 'KB7000001'] },
+  { fill: ['#upd-block-note', 'Wait for the next test results.'] },
+];
 
 /**
  * Per-screen query strings and extra states. `{agent.online}` style tokens are filled from the
@@ -333,6 +341,10 @@ const SCREEN_STATES = {
   // Updates: the plan form (its three steps, then with the safety settings open) and a plan row's More menu.
   // Updates: Status, Update plans and Update rules are three parts of the page, chosen by ?tab=.
   'patches.php': [{ state: 'default' }, { state: 'update-plans', query: 'tab=plans' }, { state: 'update-rules', query: 'tab=rules' },
+    { state: 'updates-stopped', own: true, updateAction: 'stop', steps: [{ click: '#upd-stop-toggle' }] },
+    { state: 'kb-blocked', own: true, updateAction: 'block',
+      steps: [...blockForm, { click: '#upd-block-submit' }, { click: blockSummary }] },
+    { state: 'block-form-open', own: true, roles: ['admin'], steps: blockForm },
     { state: 'new-plan', click: '#ro-add', roles: ['admin'] },
     { state: 'new-plan-safety-settings', steps: [{ click: '#ro-add' }, { click: '.upd-safety > summary' }], roles: ['admin'] },
     { state: 'plan-more-menu', query: 'tab=plans', waitFor: 'button.upd-more', click: 'button.upd-more', roles: ['admin'] }],
@@ -819,7 +831,7 @@ function gitHead() {
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
-async function capture(ctx, { screen, role, state, dataset, view, query, openDetails, connected, sso, open, type, keys, escape, click, waitFor, holdTimers, steps, prepare, prepareRuns, paused }) {
+async function capture(ctx, { screen, role, state, dataset, view, query, openDetails, connected, sso, open, type, keys, escape, click, waitFor, holdTimers, steps, prepare, prepareRuns, paused, updateAction }, agents) {
   const name = `${screen.replace(/\.php$/, '')}__${role || 'signed-out'}__${state}__${view.key}`;
   const file = `${name}.png`;
   const url = `/${screen}${query ? `?${query}` : ''}`;
@@ -889,6 +901,22 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
         };
       }, state);
     }
+    // Exercise the real form and result renderer without writing to the shared gallery database.
+    if (updateAction) {
+      await page.route(BASE + '/patch_stop_action.php', route => {
+        const fields = new URLSearchParams(route.request().postData());
+        if (fields.get('action') !== updateAction) return route.abort();
+        const at = '2026-12-14 14:30:00';
+        const by = ROLES[role], name = role === 'admin' ? SUITE_PEOPLE['house-admin'].name : 'Jordan Reyes';
+        const kb = fields.get('kb');
+        const running = [agents.online_windows, agents.remote_ready];
+        const settings = updateAction === 'stop'
+          ? { stopped_at: at, stopped_by: by, stopped_name: name, blocks: {}, live: { installs_running: running } }
+          : { stopped_at: null, stopped_by: null, blocks: { [kb]: { kb, at, by, by_name: name, note: fields.get('note') } } };
+        return route.fulfill({ json: { ok: true, state: settings, installs: 1, installs_running: running.length,
+          computer_ids: { installs: [agents.offline_windows], installs_running: running } } });
+      });
+    }
     const response = await page.goto(BASE + url, { waitUntil: 'load', timeout: 45000 });
     entry.status = response ? response.status() : null;
     if (waitFor) entry.waited_for = await page.waitForSelector(waitFor, { timeout: 8000 }).then(() => true).catch(() => false);
@@ -902,6 +930,10 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
         await Promise.all([page.waitForNavigation({ waitUntil: 'load', timeout: 20000 }), page.click(step.submit, { timeout: 5000 })]);
         await page.waitForLoadState('networkidle', { timeout: 2500 }).catch(() => {});
       } else throw new Error(`unknown gallery step ${JSON.stringify(step)}`);
+    }
+    if (updateAction) {
+      const work = updateAction === 'stop' ? '#upd-live-work' : '#upd-stop-result';
+      await page.locator(work + ' a[href="agent.php?id=' + agents.remote_ready + '"]').waitFor({ timeout: 5000 });
     }
     if (steps && steps.length) {
       await page.waitForTimeout(300);
@@ -1147,7 +1179,7 @@ async function main() {
       }
       if (!contexts.has(key)) contexts.set(key, await signedInContext(job.role, view, job.dataset, job));
       if (server.exitCode !== null) throw new Error(`the gallery's PHP server stopped (exit ${server.exitCode})`);
-      const entry = await capture(contexts.get(key), { ...job, view });
+      const entry = await capture(contexts.get(key), { ...job, view }, seed.agent);
       n++;
       if (job.role === 'tech' && view === VIEWS[0]) {
         const refused = entry.status === 403 || entry.status === 401 || entry.status === 409 || (entry.redirected && /login\.php|index\.php/.test(entry.final_path) && !entry.url.startsWith(entry.final_path));

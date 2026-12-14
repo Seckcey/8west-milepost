@@ -191,6 +191,7 @@ foreach ($results as $token=>$result) if (isset($refusals[$result])): ?>
         'no_reading'=>"Milepost has no restart time for this computer, so this command can't be closed here yet. Contact 8 West.",
         'stale_reading'=>'Milepost has no fresh reading from this computer right now. Try again in a minute.',
         'automatic'=>'Milepost closes this one by itself a few minutes after the computer restarts and checks in.',
+        'native_automatic'=>'Milepost closes this Companion command by itself a few minutes after the computer restarts and checks in.',
         'open_case'=>'This command belongs to an open Westy case. Finish or hand off the case first.',
         'progress'=>'This command is still in progress. Nothing to do here.',
         'saved'=>'This belongs to a saved run. Open the run and choose Cancel remaining work to stop it on every computer still waiting for it.',

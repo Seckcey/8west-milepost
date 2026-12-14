@@ -4,6 +4,7 @@ declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
 define('WESTY_QUEUE_TEST_BOOTSTRAP', true);
 require __DIR__ . '/repair_execution_mysql_test.php';
+mp_test_execute_sql_file($p, mp_test_migration('2026-08-10_phase7_t6_tenant_settings.sql'));
 
 $p->exec("UPDATE tenants SET slug='8west' WHERE id=1");
 mp_test_execute_sql_file($p, mp_test_migration('2026-07-02_phase3_patch_rollout.sql'));
@@ -1014,5 +1015,29 @@ patch_upsert_status(881,['pending'=>$kbs,'reboot_pending'=>true]);
 $tick();
 check($jobs(881) === ['patch_scan','patch_install','patch_install'] && (int)$resultTarget(881)['attempts'] === 2,
     'a different proven restart permits the single timeout retry');
+
+// A stop cannot consume the personal boot that releases the next install.
+mp_test_execute_sql_file($p, mp_test_migration('2026-12-14_tenant_update_stop.sql'));
+$startPlan(899,'never',[891]);
+patch_upsert_status(891,['pending'=>$kbs,'reboot_pending'=>true]);
+$p->exec('UPDATE agent_patch_status SET reboot_pending_since=UTC_TIMESTAMP()-INTERVAL 2 HOUR WHERE agent_id=891');
+$tick();
+check(patch_rollout_hold_latest($p,899)[891]['reason']==='restart_person', 'the computer is waiting for its user');
+$p->exec('UPDATE tenant_settings SET updates_stopped_at=UTC_TIMESTAMP() WHERE tenant_id=1');
+$tick();
+$sample->execute([891,600,time()]);
+patch_upsert_status(891,['pending'=>$kbs,'reboot_pending'=>true]);
+$tick();
+check($jobs(891)===[] && $resultTarget(891)['state']==='pending' && (int)$resultTarget(891)['attempts']===0
+    && patch_rollout_get(899)['status']==='running', 'a stop holds even a proven boot without failing or halting');
+$p->exec('UPDATE tenant_settings SET updates_stopped_at=NULL WHERE tenant_id=1');
+$tick();
+check($jobs(891)===['patch_install'] && $resultTarget(891)['state']==='installing', 'resume uses the proven boot once');
+$jobResult(891,'patch_install','error','Install timed out',1);
+$tick();
+patch_upsert_status(891,['pending'=>$kbs,'reboot_pending'=>true]);
+$tick();
+check($jobs(891)===['patch_install'] && $resultTarget(891)['state']==='pending' && (int)$resultTarget(891)['attempts']===1
+    && patch_rollout_get(899)['status']==='running', 'resume does not permit a second attempt on the same boot');
 
 echo "Patch rollout install MySQL checks passed\n";

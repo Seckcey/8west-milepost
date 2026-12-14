@@ -139,6 +139,8 @@ jobs:
           php portal/tests/sql_file_test.php
           php portal/tests/westy_autonomy_requires_test.php
           php portal/tests/cron_heartbeat_test.php
+          php portal/tests/queue_expiry_cron_test.php
+          php portal/tests/queue_expiry_wording_test.php
           php portal/tests/automation_alert_age_test.php
           php portal/tests/bitdefender_deploy_test.php
           php portal/tests/bitdefender_deploy_store_seam_test.php
@@ -331,6 +333,7 @@ jobs:
           php portal/tests/palette_data_test.php
           php portal/tests/vuln_test.php
           php portal/tests/isolation_test.php
+          php portal/tests/isolation_wait_notice_page_test.php
           php portal/tests/compliance_pack_test.php
           php portal/tests/updates_page_test.php
           php portal/tests/client_filter_test.php
@@ -459,6 +462,7 @@ jobs:
           php portal/tests/file_transfer_session_mysql_test.php
           php portal/tests/lan_install_page_mysql_test.php
           php portal/tests/script_dispatch_mysql_test.php
+          php portal/tests/queue_expiry_mysql_test.php
           php portal/tests/script_runs_mysql_test.php
           php portal/tests/script_run_lifecycle_mysql_test.php
           php portal/tests/android_management_mysql_test.php
@@ -468,6 +472,7 @@ jobs:
           php portal/tests/install_cleanup_report_test.php
           php portal/tests/rt_hello_mysql_test.php
           php portal/tests/job_rt_claim_mysql_test.php
+          php portal/tests/isolation_queue_order_mysql_test.php
           php portal/tests/tenant_branding_mysql_test.php
           MP_EIA_MYSQL=YES php portal/tests/employee_invitation_authority_test.php
           php portal/tests/android_operations_mysql_test.php
@@ -544,6 +549,7 @@ jobs:
           php portal/tests/repair_restart_overdue_mysql_test.php
           php portal/tests/patch_restart_gate_mysql_test.php
           php portal/tests/patch_rollout_install_mysql_test.php
+          php portal/tests/patch_stop_mysql_test.php
           php portal/tests/patch_planner_mysql_test.php
           php portal/tests/patch_default_schedule_mysql_test.php
           php portal/tests/client_update_time_zone_migration_mysql_test.php

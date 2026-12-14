@@ -10,6 +10,7 @@ $sql=file_get_contents(__DIR__.'/../db/migrations/2026-09-02_westy_diagnostics.s
 preg_match('/CREATE TABLE IF NOT EXISTS westy_diag_probes \([\s\S]*?\) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;/',$sql,$definition);
 $p->exec($definition[0]);
 require_once __DIR__.'/sql_file.php';
+mp_test_execute_sql_file($p,mp_test_migration('2026-08-10_phase7_t6_tenant_settings.sql'));
 check(!westy_queue_installed($p),'all three absent tables preserve legacy behavior with queue off');
 mp_test_execute_sql_file($p,mp_test_migration('2026-10-02_westy_alert_queue.sql'));
 check((int)$p->query('SELECT (SELECT COUNT(*) FROM westy_alert_queues)+(SELECT COUNT(*) FROM westy_alert_queue_items)+(SELECT COUNT(*) FROM westy_queue_approvals)')->fetchColumn()===0,'queue migration creates empty tables without application rows');

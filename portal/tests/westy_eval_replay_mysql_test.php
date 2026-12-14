@@ -102,6 +102,7 @@ foreach ([
     [['takeback_enabled'=>false],'takeback','stop:disabled'],
     [['capabilities'=>['automatic_updates'=>true]],'updates_gate','auto_notify'],
     [['capabilities'=>['automatic_updates'=>true],'updates_stop'=>true],'updates_gate','off'],
+    [['capabilities'=>['automatic_updates'=>true],'tenant_updates_stop'=>true],'updates_gate','off'],
 ] as [$override,$point,$expected]) {
     $variant=$control;
     $variant['world']=array_replace($control['world'],$override);

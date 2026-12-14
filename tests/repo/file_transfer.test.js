@@ -80,6 +80,7 @@ const displayOnly = {
   'public/file_transfer_api.php': ["mp_agent_job_decision($agent,'file_push')['ok']"],
   'public/job_status.php': ['FROM jobs WHERE agent_id=? AND ' + excludeTransfers],
   'public/agent.php': ['FROM jobs WHERE agent_id=? AND ' + excludeTransfers],
+  'lib/tenancy.php': ["AND j.job_type NOT IN ('file_push','file_pull')"],
   'public/agent_jobs.php': ['WHERE j.id=? AND j.agent_id=? AND j.' + excludeTransfers,
     'WHERE j.agent_id=? AND j.' + excludeTransfers],
   'lib/render.php': ["'file_push' => 'Send a file', 'file_pull' => 'Get a file'"],

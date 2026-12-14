@@ -131,8 +131,12 @@ foreach (patch_rollouts_list() as $ro) {
         $winActive     = $anyActive;
     }
     $restartWaiting = null;
+    $stageHolds = [];
     if ($ro['status'] === 'running' && ($by['installed'] > 0 || $by['pending'] > 0)) {
-        try { $restartWaiting = patch_rollout_restart_waiting($pdo, (int)$ro['id']); }
+        try {
+            if ($by['pending'] > 0) $stageHolds = patch_rollout_stage_holds($pdo, $roId);
+            $restartWaiting = patch_rollout_restart_waiting($pdo, $roId);
+        }
         catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
         catch (PDOException $e) { /* Older schemas can still show ordinary rollout progress. */ }
     }
@@ -146,6 +150,7 @@ foreach (patch_rollouts_list() as $ro) {
         'ai_drafted'        => isset($ro['created_by_ai_staff_id'], $ro['planned_for']),
         'review_classes'    => $reviewClasses,
         'restart_waiting'   => $restartWaiting,
+        'stage_holds'       => $stageHolds,
         'id'                => $roId,
         'name'              => (string)$ro['name'],
         'scope_label'       => $label((string)$ro['scope_type'], $ro['scope_id'] !== null ? (int)$ro['scope_id'] : null),
@@ -211,8 +216,14 @@ try {
 } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e;   // a refusal must never read as "no patch policies"
 } catch (Throwable $e) { $rules = []; }
 
+$controls = null;
+if (in_array(current_user()['role'] ?? '', ['admin','tech'], true)) {
+    try { $controls = patch_stop_display_state($pdo, patch_stop_settings($pdo)); }
+    catch (Throwable $e) { error_log('Update control status unavailable. ' . get_class($e)); }
+}
 json_out([
     'ok'       => true,
+    'update_controls' => $controls,
     'enabled'  => patch_enabled(),
     'rollouts' => $rollouts,
     'schedules'=> $schedules,

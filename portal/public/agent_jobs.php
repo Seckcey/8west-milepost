@@ -65,14 +65,17 @@ $rows = tenant_prepare(db(), 'SELECT j.id, j.job_type, j.status, j.exit_code, j.
         AND ' . $nativeVisibility . ' AND ' . $runHistory['sql'] . ' ORDER BY j.id DESC LIMIT 20'
 );
 $rows->execute(array_merge([tenant_require(), $id], $runHistory['params']));
+$jobRows = $rows->fetchAll();
+$priorClaims = tenant_recent_job_prior_claims(db(), $id, $jobRows);
 $out = [];
-foreach ($rows->fetchAll() as $row) {
+foreach ($jobRows as $row) {
     $preview = (string)($row['output'] ?? '');
     if (mb_strlen($preview) > 2000) $preview = mb_substr($preview, 0, 2000) . "\n…";
     $out[] = [
         'script_run_id'=> $row['script_run_id'] === null || (current_user()['role'] ?? '') !== 'admin' ? null : (int)$row['script_run_id'],
         'saved_run'    => $row['script_run_id'] !== null,
         'picked_at'    => $row['picked_at'],
+        'prior_claim'  => isset($priorClaims[$row['id']]),
         'id'           => (int)$row['id'],
         'job_type'     => (string)$row['job_type'],
         'status'       => (string)$row['status'],

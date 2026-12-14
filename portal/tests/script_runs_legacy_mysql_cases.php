@@ -66,6 +66,7 @@ function sr_writer_matrix(PDO $db, array $inventory, bool $column, bool $storage
         $type = str_contains($sql, 'interval 90 minute') ? 'patch_install' : 'powershell';
         if ($writer['context'] === 'patch_restart_expire') $type = $writer['test_type'] ?? 'restart';
         if (str_contains($where, 'job_type="lan_install"')) $type = 'lan_install';
+        if ($writer['context'] === 'patch_stop_refuse_realtime_install') $type = 'patch_install';
         if ($writer['context'] === 'ft_write_job') $type = 'file_pull';
         $reset = static function (?int $link) use ($db, $column, $status, $type, $writer): void {
             $db->prepare("UPDATE jobs SET job_type=?,status=?,exit_code=NULL,output=NULL,finished_at=NULL,
