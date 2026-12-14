@@ -994,47 +994,37 @@ namespace EightWest.Desktop
             ExitThread();
         }
 
-        protected override void ExitThreadCore()
+        private void StopTimers()
         {
-            if (exiting) return;
-            exiting = true; pendingResume = Resume.None; refreshRequested = false;
-            var elapsed = Stopwatch.StartNew();
-            if (sessionEnding) Try(() => new Thread(() =>
-            {
-                Thread.Sleep(WatchdogDelay(elapsed.ElapsedMilliseconds));
-                // The desktop driver, unlike terminal work, has no kill-on-close job.
-                Try(() => (cua ?? endingCua)?.KillRoot());
-                Try(() => Process.GetCurrentProcess().Kill());
-            }) { IsBackground = true }.Start());
             foreach (var item in new[] { inventoryTimer, timer, leaseTimer, shellTimer, launchTimer, connectionTimer })
             {
                 Try(item.Stop);
                 Try(item.Dispose);
             }
+        }
+
+        private void StopForExit()
+        {
+            Try(() => Stop("companion_closed"));
+            Try(shutdown.Cancel);
+        }
+
+        protected override void ExitThreadCore()
+        {
+            if (exiting) return;
+            exiting = true; pendingResume = Resume.None; refreshRequested = false;
             if (sessionEnding)
             {
-                Try(bar.Hide);
-                Process browser = null;
-                Try(() =>
-                {
-                    if (web?.CoreWebView2 == null) return;
-                    browser = Process.GetProcessById((int)web.CoreWebView2.BrowserProcessId);
-                    var handle = browser.Handle;
-                });
-                Try(() => web?.Dispose());
                 var grant = gate.Grant;
                 var shell = shellCommand;
-                var driver = cua ?? endingCua;
-                Try(() => Stop("companion_closed"));
-                Try(shutdown.Cancel);
-                Try(() => Drain(elapsed, browser, chatProfile, driver, cua == null || cuaReady.Status == TaskStatus.RanToCompletion,
+                Try(() => SessionEnd.Exit(() => { StopTimers(); bar.Hide(); }, web, () => (int?)web?.CoreWebView2?.BrowserProcessId,
+                    StopForExit, chatProfile, cua ?? endingCua, cua == null || cuaReady.Status == TaskStatus.RanToCompletion,
                     cuaCleanup, token => Farewell(transport.Send, grant, shell?.action_id, shell?.fingerprint, token)));
-                Try(() => browser?.Dispose());
             }
             else
             {
-                Try(() => Stop("companion_closed"));
-                Try(shutdown.Cancel);
+                StopTimers();
+                StopForExit();
             }
             Try(() => EndConnection("ended"));
             if (!sessionEnding) Try(() => cuaCleanup.GetAwaiter().GetResult());

@@ -38,13 +38,9 @@ internal static partial class Program
         if (args.Length == 1 && args[0] == "--fake-cua") return CuaMcpCases.Fake();
         if (args.Length == 1 && args[0] == "--session") { SessionEndCases.Run(); return 0; }
         if (args.Length == 1 && args[0] == "--restart-manager") { SessionEndCases.RunChild("restart-manager"); return 0; }
-        if (args.Length == 1 && args[0] == "--session-child") return SessionEndCases.Child();
-        if (args.Length == 1 && args[0] == "--session-wait")
-        {
-            var lease = Console.ReadLine();
-            Thread.Sleep(250);
-            return lease == null || File.Exists(lease) ? 0 : 1;
-        }
+        if (args.Length == 2 && args[0] == "--session-child") return SessionEndCases.Child(args[1]);
+        if (args.Length == 1 && args[0] == "--session-wait") { Console.ReadLine(); return 0; }
+        if (args.Length == 2 && args[0] == "--session-browser") return SessionEndCases.Browser(args[1]);
         if (args.Length == 1 && args[0] == "--cua") return CuaMcpCases.Run().GetAwaiter().GetResult();
         if (args.Length == 2 && args[0] == "--module-image")
             return CuaMcpCases.CheckInstalledImage(args[1]).GetAwaiter().GetResult();

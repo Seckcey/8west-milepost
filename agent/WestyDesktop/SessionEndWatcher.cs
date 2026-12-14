@@ -15,6 +15,7 @@ namespace EightWest.Desktop
     {
         private readonly Action end;
         private readonly Form chat;
+        private readonly SessionWindow chatWindow;
 
         internal SessionEndWatcher(Form chat, Func<bool> exiting, Action end)
         {
@@ -22,21 +23,24 @@ namespace EightWest.Desktop
             this.chat = chat;
             // A background launch can have no chat handle yet.
             CreateHandle(new CreateParams());
+            chatWindow = new SessionWindow(end);
+            chat.HandleCreated += AttachChat;
+            if (chat.IsHandleCreated) AttachChat(chat, EventArgs.Empty);
             chat.FormClosing += (s, e) =>
             {
-                if (!SessionEnd.HideOnClose((int)e.CloseReason, exiting())) return;
+                if (!SessionEnd.HideOnClose((int)e.CloseReason, exiting(), chatWindow.Handle != IntPtr.Zero)) return;
                 e.Cancel = true;
                 chat.Hide();
             };
-            // The chat can receive the final message first, before it disposes its controls.
-            chat.FormClosed += (s, e) => { if (e.CloseReason == CloseReason.WindowsShutDown) end(); };
         }
+
+        private void AttachChat(object sender, EventArgs e) => chatWindow.AssignHandle(chat.Handle);
 
         // WinForms gives a modal form a Cancel result even on a query. Attach
         // only to this review, once ShowDialog has entered its message loop.
         internal bool Review(Func<bool> show)
         {
-            var guard = new ReviewWindow();
+            var guard = new SessionWindow(null);
             var reviewing = true;
             var handle = chat.Handle;
             chat.BeginInvoke(new Action(() =>
@@ -53,27 +57,40 @@ namespace EightWest.Desktop
             }
         }
 
-        private sealed class ReviewWindow : NativeWindow
+        private sealed class SessionWindow : NativeWindow
         {
+            private readonly Action end;
+            internal SessionWindow(Action end) { this.end = end; }
+
             protected override void WndProc(ref Message message)
             {
-                if (message.Msg == 0x11) { message.Result = new IntPtr(1); return; }
-                if (message.Msg != 0x16) base.WndProc(ref message);
+                if (!HandleSessionMessage(ref message, end)) base.WndProc(ref message);
             }
         }
 
         protected override void WndProc(ref Message message)
         {
+            if (!HandleSessionMessage(ref message, end)) base.WndProc(ref message);
+        }
+
+        // WinForms can retain WindowsShutDown for a later WM_CLOSE after cancellation.
+        internal static bool HandleSessionMessage(ref Message message, Action end)
+        {
             switch (SessionEnd.Classify(message.Msg, message.WParam))
             {
-                case SessionMessage.Query: message.Result = new IntPtr(1); return;
-                case SessionMessage.Cancelled: return;
-                case SessionMessage.End: end(); return;
-                default: base.WndProc(ref message); return;
+                case SessionMessage.Query: message.Result = new IntPtr(1); return true;
+                case SessionMessage.Cancelled: return true;
+                case SessionMessage.End: end?.Invoke(); return true;
+                default: return false;
             }
         }
 
-        public void Dispose() => DestroyHandle();
+        public void Dispose()
+        {
+            chat.HandleCreated -= AttachChat;
+            if (chatWindow.Handle != IntPtr.Zero) chatWindow.ReleaseHandle();
+            DestroyHandle();
+        }
     }
 #endif
 
@@ -88,9 +105,31 @@ namespace EightWest.Desktop
             try { cleanup(); } catch { /* Continue releasing independent resources. */ }
         }
 
-        internal static void Drain(Stopwatch clock, Process browser, ChatProfile profile, CuaMcpClient driver,
-            bool ready, Task cleanup, Func<CancellationToken, Task> notify)
+        internal static void Exit(Action prepare, IDisposable view, Func<int?> browserId, Action stop,
+            ChatProfile profile, CuaMcpClient driver, bool ready, Task cleanup, Func<CancellationToken, Task> notify)
         {
+            var clock = Stopwatch.StartNew();
+            // The three-second budget limits waits. Only the watchdog bounds synchronous
+            // UI work, including view, connection, terminal and tray disposal.
+            Try(() => new Thread(() =>
+            {
+                Thread.Sleep(WatchdogDelay(clock.ElapsedMilliseconds));
+                // The desktop driver, unlike terminal work, has no kill-on-close job.
+                Try(() => driver?.KillRoot());
+                Try(() => Process.GetCurrentProcess().Kill());
+            }) { IsBackground = true }.Start());
+            Try(prepare);
+            Process browser = null;
+            Try(() =>
+            {
+                if (browserId() is int id)
+                {
+                    browser = Process.GetProcessById(id);
+                    var handle = browser.Handle;
+                }
+            });
+            Try(() => view?.Dispose());
+            Try(stop);
             var budget = Remaining(clock.ElapsedMilliseconds);
             try
             {
@@ -99,7 +138,9 @@ namespace EightWest.Desktop
                     var token = deadline.Token;
                     var farewell = Task.Run(() => notify(token), token);
                     var end = driver == null ? cleanup : Task.Run(() => driver.EndForExit(ready, token));
-                    var flush = browser == null ? Task.CompletedTask : Task.Run(() => browser.WaitForExit(budget));
+                    // A starting view may not have published its browser PID yet.
+                    var flush = browser != null ? Task.Run(() => browser.WaitForExit(budget))
+                        : view != null ? Task.Delay(budget) : Task.CompletedTask;
                     Try(() => Task.WaitAll(new[] { farewell, end, flush }, Remaining(clock.ElapsedMilliseconds)));
                     Try(deadline.Cancel);
                 }
@@ -107,12 +148,14 @@ namespace EightWest.Desktop
             finally
             {
                 Try(() => driver?.Abort());
-                Try(profile.Dispose);
+                Try(() => profile?.Dispose());
+                Try(() => browser?.Dispose());
             }
         }
 #endif
 
-        internal static bool HideOnClose(int reason, bool exiting) => !exiting && reason == 3; // CloseReason.UserClosing
+        internal static bool HideOnClose(int reason, bool exiting, bool sessionMessagesHandled = false)
+            => !exiting && (sessionMessagesHandled || reason == 3); // CloseReason.UserClosing
 
         internal static SessionMessage Classify(int message, IntPtr wParam)
         {
