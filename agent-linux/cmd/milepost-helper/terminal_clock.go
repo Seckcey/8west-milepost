@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"regexp"
 	"sort"
 	"strconv"
 	"time"
@@ -17,12 +18,36 @@ const (
 	clockMaxSpans        = 4
 	terminalGrantTTL     = 120
 	terminalGrantWindow  = 150
+	terminalStartMargin  = 160
 	terminalReadyLow     = terminalGrantTTL - 15
 	terminalReadyHigh    = terminalGrantTTL + 15
+	clockBehindLimit     = 25
 	clockStepTolerance   = 5 * time.Second
 	clockConfirmDuration = 10 * time.Minute
 	clockWriteInterval   = 30 * time.Second
 )
+
+var bootIDRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+
+// monoClock pins one elapsed-time source for the life of the process.
+type monoClock struct {
+	read       func() (time.Duration, error)
+	isBootTime bool
+}
+
+func newMonoClock(probe func() (time.Duration, error)) monoClock {
+	if probe != nil {
+		if _, err := probe(); err == nil {
+			return monoClock{read: probe, isBootTime: true}
+		}
+	}
+	start := time.Now()
+	return monoClock{
+		read: func() (time.Duration, error) {
+			return time.Since(start), nil
+		},
+	}
+}
 
 // A grant is refused once its time has passed, even if the clock changes.
 type clockSpan struct {
@@ -33,8 +58,26 @@ type clockSpan struct {
 type clockState struct {
 	V      int         `json:"v"`
 	Est    int64       `json:"est"`
+	BootID string      `json:"boot_id,omitempty"`
+	BootMS *int64      `json:"boot_ms,omitempty"`
 	Open   *clockSpan  `json:"open,omitempty"`
 	Closed []clockSpan `json:"closed,omitempty"`
+}
+
+func stampBoot(st *clockState, bootID string, mono time.Duration, hasBoot bool) {
+	if !hasBoot || !bootIDRE.MatchString(bootID) || mono < 0 {
+		st.BootID = ""
+		st.BootMS = nil
+		return
+	}
+	ms := int64(mono / time.Millisecond)
+	if ms < 0 || ms > termwire.MaxID {
+		st.BootID = ""
+		st.BootMS = nil
+		return
+	}
+	st.BootID = bootID
+	st.BootMS = &ms
 }
 
 func clampUnixAdd(base, delta int64) int64 {
@@ -48,7 +91,11 @@ func clampUnixAdd(base, delta int64) int64 {
 }
 
 func (s clockState) clone() clockState {
-	out := clockState{V: s.V, Est: s.Est}
+	out := clockState{V: s.V, Est: s.Est, BootID: s.BootID}
+	if s.BootMS != nil {
+		ms := *s.BootMS
+		out.BootMS = &ms
+	}
 	if s.Open != nil {
 		open := *s.Open
 		out.Open = &open
@@ -59,8 +106,8 @@ func (s clockState) clone() clockState {
 	return out
 }
 
-func (s clockState) equal(other clockState) bool {
-	if s.V != other.V || s.Est != other.Est {
+func (s clockState) sameContent(other clockState) bool {
+	if s.V != other.V || s.Est != other.Est || s.BootID != other.BootID || (s.BootMS == nil) != (other.BootMS == nil) {
 		return false
 	}
 	if (s.Open == nil) != (other.Open == nil) {
@@ -121,6 +168,24 @@ func parseClockState(data []byte) (clockState, error) {
 	}
 	expected := 2
 	s := clockState{V: 1, Est: est}
+	_, hasBootID := fields["boot_id"]
+	_, hasBootMS := fields["boot_ms"]
+	if hasBootID != hasBootMS {
+		return clockState{}, errTerminalData
+	}
+	if hasBootID {
+		expected += 2
+		var bootID string
+		if !terminalField(fields, "boot_id", &bootID) || !bootIDRE.MatchString(bootID) {
+			return clockState{}, errTerminalData
+		}
+		bootMS, okMS := parseClockInt(fields, "boot_ms")
+		if !okMS || bootMS < 0 || bootMS > termwire.MaxID {
+			return clockState{}, errTerminalData
+		}
+		s.BootID = bootID
+		s.BootMS = &bootMS
+	}
 	if rawOpen, ok := fields["open"]; ok {
 		expected++
 		span, valid := parseClockSpan(rawOpen)
@@ -156,6 +221,12 @@ func encodeClockState(s clockState) ([]byte, error) {
 	s.V = 1
 	if len(s.Closed) == 0 {
 		s.Closed = nil
+	}
+	if s.BootID == "" || s.BootMS == nil {
+		s.BootID = ""
+		s.BootMS = nil
+	} else if !bootIDRE.MatchString(s.BootID) || *s.BootMS < 0 || *s.BootMS > termwire.MaxID {
+		return nil, errTerminalData
 	}
 	b, err := json.Marshal(s)
 	if err != nil {
@@ -257,6 +328,9 @@ func (s clockState) refuses(floor, exp int64) bool {
 }
 
 func (s clockState) blocksWindow(floor, nowSec int64) bool {
+	if s.Est-nowSec > clockBehindLimit {
+		return true
+	}
 	lo := clampUnixAdd(nowSec, terminalReadyLow)
 	hi := clampUnixAdd(nowSec, terminalReadyHigh)
 	if lo <= floor || lo <= s.Est {
@@ -273,6 +347,11 @@ func (s clockState) blocksWindow(floor, nowSec int64) bool {
 	return false
 }
 
+type clockStepResult struct {
+	spanChanged bool
+	minFloor    int64
+}
+
 type clockTracker struct {
 	state       clockState
 	saved       clockState
@@ -281,6 +360,7 @@ type clockTracker struct {
 	lastWall    time.Time
 	lastMono    time.Duration
 	monoCarry   time.Duration
+	openCarry   time.Duration
 	stableWall  time.Time
 	stableMono  time.Duration
 	lastWrite   time.Duration
@@ -311,35 +391,54 @@ func (c *clockTracker) reset(state clockState, saved *clockState, now time.Time,
 	c.lastWall = w
 	c.lastMono = mono
 	c.monoCarry = 0
+	c.openCarry = 0
 	c.stableWall = w
 	c.stableMono = mono
 	c.lastWrite = mono
 }
 
-func (c *clockTracker) start(loaded *clockState, now time.Time, mono time.Duration) (int64, bool) {
+func (c *clockTracker) start(loaded *clockState, now time.Time, mono time.Duration, bootID string, hasBoot bool) (int64, bool) {
 	nowSec := now.Unix()
 	if loaded == nil {
 		st := clockState{V: 1, Est: nowSec}
+		stampBoot(&st, bootID, mono, hasBoot)
 		c.reset(st, nil, now, mono)
-		return clampUnixAdd(nowSec, terminalGrantWindow), true
+		return clampUnixAdd(nowSec, terminalStartMargin), true
 	}
 	st := loaded.clone()
 	st.V = 1
+	var stopDeltaSec int64
+	var stopCarry time.Duration
+	if hasBoot && bootID != "" && st.BootID == bootID && st.BootMS != nil {
+		curMS := int64(mono / time.Millisecond)
+		if curMS > *st.BootMS {
+			delta := time.Duration(curMS-*st.BootMS) * time.Millisecond
+			stopDeltaSec = int64(delta / time.Second)
+			stopCarry = delta % time.Second
+		}
+	}
+	if stopDeltaSec > 0 {
+		st.Est = clampUnixAdd(st.Est, stopDeltaSec)
+	}
 	st.pruneClosed()
 	st.normalizeClosed()
 	if st.Open != nil {
-		st.addClosed(st.Open.From, clampUnixAdd(st.Open.To, terminalGrantWindow))
+		closeTo := clampUnixAdd(st.Open.To, stopDeltaSec)
+		closeTo = clampUnixAdd(closeTo, terminalStartMargin)
+		st.addClosed(st.Open.From, closeTo)
 		st.Open = nil
 	}
-	minFloor := clampUnixAdd(st.Est, terminalGrantWindow)
+	minFloor := clampUnixAdd(st.Est, terminalStartMargin)
 	if nowSec > st.Est {
 		st.Open = &clockSpan{From: nowSec, To: nowSec}
 	}
+	stampBoot(&st, bootID, mono, hasBoot)
 	c.reset(st, loaded, now, mono)
+	c.monoCarry = stopCarry
 	return minFloor, false
 }
 
-func (c *clockTracker) step(now time.Time, mono time.Duration) bool {
+func (c *clockTracker) step(now time.Time, mono time.Duration) clockStepResult {
 	wall := wallOnly(now)
 	wallSec := now.Unix()
 	dMono := mono - c.lastMono
@@ -351,12 +450,21 @@ func (c *clockTracker) step(now time.Time, mono time.Duration) bool {
 		c.state.Est = clampUnixAdd(c.state.Est, adv)
 		c.monoCarry -= time.Duration(adv) * time.Second
 	}
+	if c.state.Open != nil {
+		c.openCarry += dMono
+		if adv := int64(c.openCarry / time.Second); adv > 0 {
+			c.state.Open.To = clampUnixAdd(c.state.Open.To, adv)
+			c.openCarry -= time.Duration(adv) * time.Second
+		}
+	} else {
+		c.openCarry = 0
+	}
 	projected := c.lastWall.Add(dMono)
 	stepDiff := wall.Sub(projected)
 	stableProjected := c.stableWall.Add(mono - c.stableMono)
 	cumDiff := wall.Sub(stableProjected)
 
-	spanChanged := false
+	var res clockStepResult
 	toleranceSec := int64(clockStepTolerance / time.Second)
 	switch {
 	case stepDiff < -clockStepTolerance || cumDiff < -clockStepTolerance:
@@ -372,19 +480,23 @@ func (c *clockTracker) step(now time.Time, mono time.Duration) bool {
 			}
 			c.state.addClosed(c.state.Open.From, clampUnixAdd(end, terminalGrantWindow))
 			c.state.Open = nil
-			spanChanged = true
+			c.openCarry = 0
+			res.spanChanged = true
 		}
 		if wallSec > clampUnixAdd(c.state.Est, toleranceSec) {
 			c.state.Open = &clockSpan{From: wallSec, To: wallSec}
-			spanChanged = true
+			c.openCarry = 0
+			res.spanChanged = true
 		}
 	case stepDiff > clockStepTolerance || cumDiff > clockStepTolerance:
 		c.stableWall = wall
 		c.stableMono = mono
-		if wallSec > c.state.Est {
+		res.minFloor = clampUnixAdd(c.state.Est, terminalGrantWindow)
+		if wallSec > clampUnixAdd(c.state.Est, toleranceSec) {
 			if c.state.Open == nil {
 				c.state.Open = &clockSpan{From: wallSec, To: wallSec}
-				spanChanged = true
+				c.openCarry = 0
+				res.spanChanged = true
 			} else {
 				projEnd := c.state.Open.To
 				if p := projected.Unix(); p > projEnd {
@@ -393,10 +505,12 @@ func (c *clockTracker) step(now time.Time, mono time.Duration) bool {
 				if wallSec > clampUnixAdd(projEnd, terminalGrantWindow) {
 					c.state.addClosed(c.state.Open.From, clampUnixAdd(projEnd, terminalGrantWindow))
 					c.state.Open = &clockSpan{From: wallSec, To: wallSec}
-					spanChanged = true
+					c.openCarry = 0
+					res.spanChanged = true
 				} else if wallSec > c.state.Open.To {
 					c.state.Open.To = wallSec
-					spanChanged = true
+					c.openCarry = 0
+					res.spanChanged = true
 				}
 			}
 		}
@@ -410,29 +524,36 @@ func (c *clockTracker) step(now time.Time, mono time.Duration) bool {
 		if c.state.Open != nil {
 			if c.state.Open.To <= c.state.Est && wallSec <= c.state.Est {
 				c.state.Open = nil
-				spanChanged = true
+				c.openCarry = 0
+				res.spanChanged = true
 			} else {
 				end := wallSec
 				if p := projected.Unix(); p > end {
 					end = p
 				}
+				if sp := stableProjected.Unix(); sp > end {
+					end = sp
+				}
 				if end > c.state.Open.To {
 					c.state.Open.To = end
+					c.openCarry = 0
 				}
 			}
 		} else if wallSec > clampUnixAdd(c.state.Est, toleranceSec) {
 			c.state.Open = &clockSpan{From: wallSec, To: wallSec}
-			spanChanged = true
+			c.openCarry = 0
+			res.spanChanged = true
 		}
 	}
 	if c.state.pruneClosed() {
-		spanChanged = true
+		res.spanChanged = true
 	}
 	if c.state.Open != nil && c.state.Open.To <= c.state.Est && wallSec <= c.state.Est {
 		c.state.Open = nil
-		spanChanged = true
+		c.openCarry = 0
+		res.spanChanged = true
 	}
 	c.lastWall = wall
 	c.lastMono = mono
-	return spanChanged
+	return res
 }

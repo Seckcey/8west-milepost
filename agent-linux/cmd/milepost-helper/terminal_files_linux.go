@@ -5,26 +5,53 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
 )
 
-const clockBoottime = 7
+const (
+	clockBoottime = 7
+	bootIDPath    = "/proc/sys/kernel/random/boot_id"
+)
 
-var processMonoStart = time.Now()
+var (
+	defaultMonoOnce sync.Once
+	defaultMono     monoClock
+)
 
-func defaultMonotonicNow() time.Duration {
+func readClockBoottime() (time.Duration, error) {
 	var ts syscall.Timespec
 	_, _, errno := syscall.Syscall(syscall.SYS_CLOCK_GETTIME, clockBoottime, uintptr(unsafe.Pointer(&ts)), 0)
-	if errno == 0 && int64(ts.Sec) >= 0 && int64(ts.Sec) < 1<<32 {
-		return time.Duration(int64(ts.Sec))*time.Second + time.Duration(int64(ts.Nsec))
+	if errno != 0 || int64(ts.Sec) < 0 || int64(ts.Sec) >= 1<<32 || int64(ts.Nsec) < 0 || int64(ts.Nsec) >= int64(time.Second) {
+		return 0, errTerminalData
 	}
-	return time.Since(processMonoStart)
+	return time.Duration(int64(ts.Sec))*time.Second + time.Duration(int64(ts.Nsec)), nil
 }
 
-func openTerminalLedger(path string, now time.Time) (*terminalLedger, error) {
-	l := &terminalLedger{
+func defaultMonoClock() monoClock {
+	defaultMonoOnce.Do(func() {
+		defaultMono = newMonoClock(readClockBoottime)
+	})
+	return defaultMono
+}
+
+func defaultBootID() (string, error) {
+	data, err := os.ReadFile(bootIDPath)
+	if err != nil {
+		return "", errTerminalData
+	}
+	id := strings.ToLower(strings.TrimSpace(string(data)))
+	if !bootIDRE.MatchString(id) {
+		return "", errTerminalData
+	}
+	return id, nil
+}
+
+func newProductionLedger(path string) *terminalLedger {
+	return &terminalLedger{
 		path:      path,
 		clockPath: filepath.Join(filepath.Dir(path), clockFileName),
 		open: func(p string) (*os.File, error) {
@@ -45,7 +72,12 @@ func openTerminalLedger(path string, now time.Time) (*terminalLedger, error) {
 		replaceClock: func(p string, data []byte) error {
 			return copyRootFileAtomic(p, bytes.NewReader(data), 0600)
 		},
+		now: time.Now,
 	}
+}
+
+func openTerminalLedger(path string, now time.Time) (*terminalLedger, error) {
+	l := newProductionLedger(path)
 	if err := l.recover(now); err != nil {
 		return nil, err
 	}

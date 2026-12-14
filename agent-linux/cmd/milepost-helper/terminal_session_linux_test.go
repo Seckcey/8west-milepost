@@ -158,14 +158,78 @@ func TestTerminalClockStatus(t *testing.T) {
 	m.ledger = fixtureLedger(t, filepath.Join(t.TempDir(), "sessions"), now.Add(time.Hour))
 	c := terminalChecks{policy: true, unit: true, swept: true, trust: true, shell: true}
 	b := terminalBinding{AgentUID: bindUID, AgentID: 17}
-	for _, at := range []time.Time{now, now.Add(time.Hour), now.Add(time.Hour + time.Second), now.Add(time.Hour + 45*time.Second)} {
+	for _, at := range []time.Time{now, now.Add(time.Hour), now.Add(time.Hour + time.Second), now.Add(time.Hour + 55*time.Second)} {
 		m.checkLedger(&c, at)
 		if s := c.status(b); s.Ready || s.Reason != "clock" {
 			t.Fatal("future floor advertised ready", at)
 		}
 	}
-	m.checkLedger(&c, now.Add(time.Hour+46*time.Second))
+	m.checkLedger(&c, now.Add(time.Hour+56*time.Second))
 	if s := c.status(b); !s.Ready {
 		t.Fatal("clock did not recover")
+	}
+}
+
+func TestTerminalManagerClockContinuesWithoutLedger(t *testing.T) {
+	dir := t.TempDir()
+	clk := newFakeClock(time.Unix(1800000000, 0))
+	l := newClockLedger(t, dir, clk)
+	advanceTicks(t, l, clk, 2*time.Minute)
+
+	m := newTerminalManager()
+	m.swept = true
+	m.ledger = l
+	m.clock = l
+
+	// Reserve two live sessions.
+	g1 := ledgerGrant(1, clk.now().Unix()+terminalGrantTTL)
+	g2 := ledgerGrant(2, clk.now().Unix()+terminalGrantTTL)
+	s1, reason := m.reserve(g1, clk.now())
+	if s1 == nil || reason != "" {
+		t.Fatalf("first reserve failed: %s", reason)
+	}
+	s2, reason := m.reserve(g2, clk.now())
+	if s2 == nil || reason != "" {
+		t.Fatalf("second reserve failed: %s", reason)
+	}
+
+	// Break the ledger file so closing s1 fails and drops m.ledger while s2 stays live.
+	origOpen := l.open
+	l.open = func(string) (*os.File, error) { return nil, os.ErrPermission }
+	if !m.stopped(s1, "user_close", nil, true) {
+		t.Fatal("confirmed stop did not release s1")
+	}
+	if m.ledger != nil || m.slots != 1 {
+		t.Fatalf("expected ledger nil and 1 live slot, got ledger=%v slots=%d", m.ledger, m.slots)
+	}
+
+	// Clock must keep advancing and writing every 30 s even while m.ledger is nil.
+	before := readClockStateFile(t, dir).Est
+	clk.advance(clockWriteInterval)
+	m.Tick()
+	afterTick := readClockStateFile(t, dir).Est
+	if afterTick != before+30 {
+		t.Fatalf("clock did not advance on Tick while ledger nil: before=%d after=%d", before, afterTick)
+	}
+
+	// Shutdown must also flush the clock file while m.ledger is nil.
+	clk.advance(15 * time.Second)
+	m.Shutdown()
+	afterStop := readClockStateFile(t, dir).Est
+	if afterStop != afterTick+15 {
+		t.Fatalf("clock did not flush on Shutdown while ledger nil: before=%d after=%d", afterTick, afterStop)
+	}
+
+	// Restore ledger access, end the remaining session, and verify recovery re-enables opens.
+	l.open = origOpen
+	if !m.stopped(s2, "user_close", nil, true) {
+		t.Fatal("confirmed stop did not release s2")
+	}
+	if m.slots != 0 {
+		t.Fatalf("expected 0 live slots, got %d", m.slots)
+	}
+	m.Tick()
+	if m.ledger == nil {
+		t.Fatal("ledger did not recover after all sessions ended")
 	}
 }

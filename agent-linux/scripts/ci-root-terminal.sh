@@ -29,12 +29,12 @@ done
 
 work=$(mktemp -d /tmp/milepost-terminal.XXXXXXXX)
 child=${work##*/}.service
-clock_stepped=0
+clock_stepped_sec=0
 ntp_was_active=0
 restore_clock() {
-  if ((clock_stepped)); then
-    sudo date -s "@$(( $(date +%s) + 68 ))" >/dev/null 2>&1 || true
-    clock_stepped=0
+  if ((clock_stepped_sec > 0)); then
+    sudo date -s "@$(( $(date +%s) + clock_stepped_sec ))" >/dev/null 2>&1 || true
+    clock_stepped_sec=0
   fi
   if ((ntp_was_active)); then
     sudo timedatectl set-ntp true >/dev/null 2>&1 || true
@@ -42,12 +42,13 @@ restore_clock() {
   fi
 }
 step_clock_back() {
-  if command -v timedatectl >/dev/null 2>&1 && [[ $(timedatectl show -p NTP --value 2>/dev/null || true) == yes ]]; then
+  local secs=$1
+  if ((ntp_was_active == 0)) && command -v timedatectl >/dev/null 2>&1 && [[ $(timedatectl show -p NTP --value 2>/dev/null || true) == yes ]]; then
     ntp_was_active=1
     sudo timedatectl set-ntp false >/dev/null 2>&1 || true
   fi
-  sudo date -s "@$(( $(date +%s) - 68 ))" >/dev/null
-  clock_stepped=1
+  sudo date -s "@$(( $(date +%s) - secs ))" >/dev/null
+  clock_stepped_sec=$((clock_stepped_sec + secs))
 }
 cleanup() {
   set +e
@@ -134,7 +135,7 @@ wait_state() {
 }
 
 # Only the controller can install a public key at the fixed production path.
-coproc PEER { sudo -u milepost-agent "$work/test" -test.timeout 6m -test.run '^TestInstalledTerminal$'; }
+coproc PEER { sudo -u milepost-agent "$work/test" -test.timeout 8m -test.run '^TestInstalledTerminal$'; }
 client_pid=$PEER_PID
 exec 3<&"${PEER[0]}" 4>&"${PEER[1]}"
 IFS= read -r -t 15 public <&3
@@ -149,7 +150,7 @@ sudo systemctl start "$helper"
 sudo test -f "$state/terminal-sessions.jsonl"
 sudo test -f "$state/terminal-clock.json"
 advance() {
-  local timeout=${2:-75}
+  local timeout=${2:-85}
   printf 'continue\n' >&4
   IFS= read -r -t "$timeout" phase <&3 && [[ $phase == "$1" ]] || { echo "failed before $1" >&2; exit 1; }
 }
@@ -181,8 +182,10 @@ advance off
 printf '%s\n' '{"schema":"milepost.linux_terminal_policy.v1","allow_terminal":false}' | sudo tee "$policy" >/dev/null
 advance on
 printf '%s\n' '{"schema":"milepost.linux_terminal_policy.v1","allow_terminal":true}' | sudo tee "$policy" >/dev/null
-advance clock-back 140
-step_clock_back
+advance clock-back-20 140
+step_clock_back 20
+advance clock-back
+step_clock_back 48
 advance clock-restore
 restore_clock
 advance kill

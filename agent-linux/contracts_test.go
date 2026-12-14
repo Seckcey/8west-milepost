@@ -589,8 +589,10 @@ func TestTerminalGrantTTLContract(t *testing.T) {
 	for _, pat := range []string{
 		`(?m)\bterminalGrantTTL\s*=\s*120\b`,
 		`(?m)\bterminalGrantWindow\s*=\s*150\b`,
+		`(?m)\bterminalStartMargin\s*=\s*160\b`,
 		`(?m)\bterminalReadyLow\s*=\s*terminalGrantTTL\s*-\s*15\b`,
 		`(?m)\bterminalReadyHigh\s*=\s*terminalGrantTTL\s*\+\s*15\b`,
+		`(?m)\bclockBehindLimit\s*=\s*25\b`,
 	} {
 		if !regexp.MustCompile(pat).MatchString(clockSrc) {
 			t.Errorf("helper clock contract missing pattern %q", pat)

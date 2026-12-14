@@ -32,7 +32,8 @@ type terminalLedger struct {
 	readClock     func(string) ([]byte, error)
 	replaceClock  func(string, []byte) error
 	now           func() time.Time
-	mono          func() time.Duration
+	mono          *monoClock
+	readBootID    func() (string, error)
 	clock         clockTracker
 	clockWriteErr bool
 }
@@ -44,18 +45,41 @@ func (l *terminalLedger) clockFile() string {
 	return filepath.Join(filepath.Dir(l.path), clockFileName)
 }
 
-func (l *terminalLedger) wallNow() time.Time {
-	if l.now != nil {
-		return l.now()
+func (l *terminalLedger) monoClock() monoClock {
+	if l.mono != nil {
+		return *l.mono
 	}
-	return time.Now()
+	return defaultMonoClock()
 }
 
-func (l *terminalLedger) monoNow() time.Duration {
-	if l.mono != nil {
-		return l.mono()
+// Read wall and elapsed clocks together while l.mu is held.
+func (l *terminalLedger) readClocks(callerNow time.Time) (time.Time, time.Duration, string, bool, error) {
+	var wall time.Time
+	switch {
+	case l.now != nil:
+		wall = l.now()
+	case !callerNow.IsZero():
+		wall = callerNow
+	default:
+		wall = time.Now()
 	}
-	return defaultMonotonicNow()
+	mc := l.monoClock()
+	mono, err := mc.read()
+	if err != nil {
+		return time.Time{}, 0, "", false, errTerminalData
+	}
+	if !mc.isBootTime {
+		return wall, mono, "", false, nil
+	}
+	readID := l.readBootID
+	if readID == nil {
+		readID = defaultBootID
+	}
+	bootID, err := readID()
+	if err != nil || !bootIDRE.MatchString(bootID) {
+		return time.Time{}, 0, "", false, errTerminalData
+	}
+	return wall, mono, bootID, true, nil
 }
 
 func (l *terminalLedger) loadClockFile() (*clockState, error) {
@@ -195,17 +219,21 @@ func (s ledgerState) compact() []byte {
 }
 
 // Revalidate the ledger and clock files on each operation.
-func (l *terminalLedger) update(now time.Time, fn func(ledgerState) ([]ledgerRecord, error)) error {
+func (l *terminalLedger) update(callerNow time.Time, fn func(ledgerState, time.Time) ([]ledgerRecord, error)) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.updateLocked(now, false, false, fn)
+	return l.updateLocked(callerNow, false, false, fn)
 }
 
-func (l *terminalLedger) Tick(now time.Time) error {
+func (l *terminalLedger) Tick() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	nowSec := now.Unix()
-	if nowSec <= 0 || nowSec > termwire.MaxID-terminalGrantWindow {
+	stepWall, mono, bootID, hasBoot, err := l.readClocks(time.Time{})
+	if err != nil {
+		return err
+	}
+	nowSec := stepWall.Unix()
+	if nowSec <= 0 || nowSec > termwire.MaxID-terminalStartMargin {
 		return errTerminalData
 	}
 	loaded, err := l.loadClockFile()
@@ -213,12 +241,15 @@ func (l *terminalLedger) Tick(now time.Time) error {
 		return err
 	}
 	if loaded == nil || !l.clock.initialized {
-		return l.updateLocked(now, !l.clock.initialized, true, nil)
+		return l.updateLockedWithClocks(stepWall, mono, bootID, hasBoot, !l.clock.initialized, true, nil)
 	}
-	mono := l.monoNow()
 	next := l.clock.clone()
-	next.step(now, mono)
-	if l.clockWriteErr || !next.hasSaved || !next.state.equal(next.saved) {
+	res := next.step(stepWall, mono)
+	if res.minFloor > 0 {
+		return l.updateLockedWithClocks(stepWall, mono, bootID, hasBoot, false, true, nil)
+	}
+	stampBoot(&next.state, bootID, mono, hasBoot)
+	if l.clockWriteErr || !next.hasSaved || !next.state.sameContent(next.saved) {
 		if err := l.saveClockFile(next.state); err != nil {
 			return err
 		}
@@ -230,12 +261,59 @@ func (l *terminalLedger) Tick(now time.Time) error {
 	return nil
 }
 
-func (l *terminalLedger) updateLocked(now time.Time, startup, forceClockWrite bool, fn func(ledgerState) ([]ledgerRecord, error)) error {
-	nowSec := now.Unix()
-	if nowSec <= 0 || nowSec > termwire.MaxID-terminalGrantWindow {
+// Advance and save the clock file without touching the session ledger.
+// Never creates a missing clock file so the ledger floor is always raised first.
+func (l *terminalLedger) TickClock() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	stepWall, mono, bootID, hasBoot, err := l.readClocks(time.Time{})
+	if err != nil {
+		return err
+	}
+	nowSec := stepWall.Unix()
+	if nowSec <= 0 || nowSec > termwire.MaxID-terminalStartMargin {
 		return errTerminalData
 	}
-	mono := l.monoNow()
+	loaded, err := l.loadClockFile()
+	if err != nil {
+		return err
+	}
+	if loaded == nil {
+		return errTerminalData
+	}
+	var next clockTracker
+	if !l.clock.initialized {
+		next.start(loaded, stepWall, mono, bootID, hasBoot)
+	} else {
+		next = l.clock.clone()
+		next.step(stepWall, mono)
+	}
+	stampBoot(&next.state, bootID, mono, hasBoot)
+	if l.clockWriteErr || !next.hasSaved || !next.state.sameContent(next.saved) {
+		if err := l.saveClockFile(next.state); err != nil {
+			return err
+		}
+		next.saved = next.state.clone()
+		next.hasSaved = true
+		next.lastWrite = mono
+	}
+	l.clock = next
+	return nil
+}
+
+func (l *terminalLedger) updateLocked(callerNow time.Time, startup, forceClockWrite bool, fn func(ledgerState, time.Time) ([]ledgerRecord, error)) error {
+	stepWall, mono, bootID, hasBoot, err := l.readClocks(callerNow)
+	if err != nil {
+		return err
+	}
+	return l.updateLockedWithClocks(stepWall, mono, bootID, hasBoot, startup, forceClockWrite, fn)
+}
+
+func (l *terminalLedger) updateLockedWithClocks(stepWall time.Time, mono time.Duration, bootID string, hasBoot, startup, forceClockWrite bool, fn func(ledgerState, time.Time) ([]ledgerRecord, error)) error {
+	nowSec := stepWall.Unix()
+	if nowSec <= 0 || nowSec > termwire.MaxID-terminalStartMargin {
+		return errTerminalData
+	}
 	loaded, err := l.loadClockFile()
 	if err != nil {
 		return err
@@ -245,11 +323,13 @@ func (l *terminalLedger) updateLocked(now time.Time, startup, forceClockWrite bo
 	clockMissing := loaded == nil
 	spanChanged := false
 	if startup || !l.clock.initialized || clockMissing {
-		minFloor, clockMissing = next.start(loaded, now, mono)
+		minFloor, clockMissing = next.start(loaded, stepWall, mono, bootID, hasBoot)
 		spanChanged = true
 	} else {
 		next = l.clock.clone()
-		spanChanged = next.step(now, mono)
+		res := next.step(stepWall, mono)
+		spanChanged = res.spanChanged
+		minFloor = res.minFloor
 	}
 
 	var f *os.File
@@ -264,12 +344,12 @@ func (l *terminalLedger) updateLocked(now time.Time, startup, forceClockWrite bo
 
 	f, err = l.open(l.path)
 	if os.IsNotExist(err) {
-		floor := clampUnixAdd(next.state.Est, terminalGrantWindow)
+		floor := clampUnixAdd(next.state.Est, terminalStartMargin)
 		if minFloor > floor {
 			floor = minFloor
 		}
 		if !clockMissing {
-			next.state.addClosed(nowSec, clampUnixAdd(nowSec, terminalGrantWindow))
+			next.state.addClosed(nowSec, clampUnixAdd(nowSec, terminalStartMargin))
 			spanChanged = true
 		}
 		s = ledgerState{
@@ -295,10 +375,10 @@ func (l *terminalLedger) updateLocked(now time.Time, startup, forceClockWrite bo
 		if end != len(data) {
 			// A torn final append may have contained a spent nonce.
 			if clockMissing {
-				s.rows[0].Exp = max(s.rows[0].Exp, clampUnixAdd(nowSec, terminalGrantWindow))
+				s.rows[0].Exp = max(s.rows[0].Exp, clampUnixAdd(nowSec, terminalStartMargin))
 			} else {
-				s.rows[0].Exp = max(s.rows[0].Exp, clampUnixAdd(next.state.Est, terminalGrantWindow))
-				next.state.addClosed(nowSec, clampUnixAdd(nowSec, terminalGrantWindow))
+				s.rows[0].Exp = max(s.rows[0].Exp, clampUnixAdd(next.state.Est, terminalStartMargin))
+				next.state.addClosed(nowSec, clampUnixAdd(nowSec, terminalStartMargin))
 				spanChanged = true
 			}
 			needLedgerRewrite = true
@@ -308,6 +388,8 @@ func (l *terminalLedger) updateLocked(now time.Time, startup, forceClockWrite bo
 			needLedgerRewrite = true
 		}
 	}
+
+	stampBoot(&next.state, bootID, mono, hasBoot)
 
 	rewriteLedger := func() error {
 		var repaired bytes.Buffer
@@ -332,7 +414,7 @@ func (l *terminalLedger) updateLocked(now time.Time, startup, forceClockWrite bo
 
 	persistClock := func() error {
 		wantClockWrite := l.clockWriteErr || clockMissing || forceClockWrite || spanChanged || mono-next.lastWrite >= clockWriteInterval
-		if wantClockWrite && (l.clockWriteErr || !next.hasSaved || !next.state.equal(next.saved)) {
+		if wantClockWrite && (l.clockWriteErr || !next.hasSaved || !next.state.sameContent(next.saved)) {
 			if err := l.saveClockFile(next.state); err != nil {
 				return err
 			}
@@ -359,18 +441,18 @@ func (l *terminalLedger) updateLocked(now time.Time, startup, forceClockWrite bo
 		if err := persistClock(); err != nil {
 			return err
 		}
-		l.clock = next
 		if needLedgerRewrite {
 			if err := rewriteLedger(); err != nil {
 				return err
 			}
 		}
+		l.clock = next
 	}
 
 	if fn == nil {
 		return nil
 	}
-	rows, err := fn(s)
+	rows, err := fn(s, stepWall)
 	if err != nil || len(rows) == 0 {
 		return err
 	}
@@ -424,17 +506,20 @@ func (l *terminalLedger) updateLocked(now time.Time, startup, forceClockWrite bo
 }
 
 // Check readiness without mutating clock state or writing files.
-func (l *terminalLedger) clockAhead(now time.Time) (bool, error) {
+func (l *terminalLedger) clockAhead(callerNow time.Time) (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	nowSec := now.Unix()
-	if nowSec <= 0 || nowSec > termwire.MaxID-terminalGrantWindow {
-		return false, errTerminalData
-	}
 	if l.clockWriteErr {
 		return false, errTerminalData
 	}
-	mono := l.monoNow()
+	stepWall, mono, bootID, hasBoot, err := l.readClocks(callerNow)
+	if err != nil {
+		return false, err
+	}
+	nowSec := stepWall.Unix()
+	if nowSec <= 0 || nowSec > termwire.MaxID-terminalStartMargin {
+		return false, errTerminalData
+	}
 	loaded, err := l.loadClockFile()
 	if err != nil {
 		return false, err
@@ -443,19 +528,20 @@ func (l *terminalLedger) clockAhead(now time.Time) (bool, error) {
 	var minFloor int64
 	clockMissing := loaded == nil
 	if !l.clock.initialized || clockMissing {
-		minFloor, clockMissing = preview.start(loaded, now, mono)
+		minFloor, clockMissing = preview.start(loaded, stepWall, mono, bootID, hasBoot)
 	} else {
 		preview = l.clock.clone()
-		preview.step(now, mono)
+		res := preview.step(stepWall, mono)
+		minFloor = res.minFloor
 	}
 	f, err := l.open(l.path)
 	if os.IsNotExist(err) {
-		floor := clampUnixAdd(preview.state.Est, terminalGrantWindow)
+		floor := clampUnixAdd(preview.state.Est, terminalStartMargin)
 		if minFloor > floor {
 			floor = minFloor
 		}
 		if !clockMissing {
-			preview.state.addClosed(nowSec, clampUnixAdd(nowSec, terminalGrantWindow))
+			preview.state.addClosed(nowSec, clampUnixAdd(nowSec, terminalStartMargin))
 		}
 		return preview.state.blocksWindow(floor, nowSec), nil
 	}
@@ -478,10 +564,10 @@ func (l *terminalLedger) clockAhead(now time.Time) (bool, error) {
 	floor := s.rows[0].Exp
 	if end != len(data) {
 		if clockMissing {
-			floor = max(floor, clampUnixAdd(nowSec, terminalGrantWindow))
+			floor = max(floor, clampUnixAdd(nowSec, terminalStartMargin))
 		} else {
-			floor = max(floor, clampUnixAdd(preview.state.Est, terminalGrantWindow))
-			preview.state.addClosed(nowSec, clampUnixAdd(nowSec, terminalGrantWindow))
+			floor = max(floor, clampUnixAdd(preview.state.Est, terminalStartMargin))
+			preview.state.addClosed(nowSec, clampUnixAdd(nowSec, terminalStartMargin))
 		}
 	}
 	if minFloor > floor {
@@ -490,10 +576,10 @@ func (l *terminalLedger) clockAhead(now time.Time) (bool, error) {
 	return preview.state.blocksWindow(floor, nowSec), nil
 }
 
-func (l *terminalLedger) recover(now time.Time) error {
+func (l *terminalLedger) recover(callerNow time.Time) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return l.updateLocked(now, true, true, func(s ledgerState) ([]ledgerRecord, error) {
+	return l.updateLocked(callerNow, true, true, func(s ledgerState, now time.Time) ([]ledgerRecord, error) {
 		var rows []ledgerRecord
 		for ref, at := range s.live {
 			secs := max(int64(0), now.Unix()-at)
@@ -504,7 +590,7 @@ func (l *terminalLedger) recover(now time.Time) error {
 }
 
 func (l *terminalLedger) Spend(g termwire.Grant, now time.Time) error {
-	return l.update(now, func(s ledgerState) ([]ledgerRecord, error) {
+	return l.update(now, func(s ledgerState, _ time.Time) ([]ledgerRecord, error) {
 		if !validTerminalWindow(g.Exp, now) || l.clock.state.refuses(s.rows[0].Exp, g.Exp) {
 			return nil, errInvalidGrant
 		}
@@ -519,7 +605,7 @@ func (l *terminalLedger) Spend(g termwire.Grant, now time.Time) error {
 }
 
 func (l *terminalLedger) reserved(g termwire.Grant, now time.Time) bool {
-	return l.update(now, func(s ledgerState) ([]ledgerRecord, error) {
+	return l.update(now, func(s ledgerState, _ time.Time) ([]ledgerRecord, error) {
 		want := terminalOpenRecord(g, now)
 		want.At = s.live[want.Ref]
 		if want.At != 0 && !l.clock.state.refuses(s.rows[0].Exp, g.Exp) {
@@ -534,8 +620,7 @@ func (l *terminalLedger) reserved(g termwire.Grant, now time.Time) bool {
 }
 
 func (l *terminalLedger) Close(ref, reason string, secs int64, exit *int) error {
-	now := l.wallNow()
-	return l.update(now, func(s ledgerState) ([]ledgerRecord, error) {
+	return l.update(time.Time{}, func(s ledgerState, now time.Time) ([]ledgerRecord, error) {
 		if s.live[ref] == 0 {
 			return nil, errTerminalData
 		}

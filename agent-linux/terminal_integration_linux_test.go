@@ -175,7 +175,7 @@ func TestInstalledTerminal(t *testing.T) {
 		if expectClockFirst && (first.Ready || first.Reason != "clock") {
 			t.Fatal("expected initial clock readiness wait", first.Ready, first.Reason)
 		}
-		deadline := time.Now().Add(65 * time.Second)
+		deadline := time.Now().Add(75 * time.Second)
 		for {
 			s := h.TerminalStatus(context.Background())
 			if s.Ready && s.AgentID == 17 {
@@ -249,9 +249,14 @@ func TestInstalledTerminal(t *testing.T) {
 	if wait := time.Until(time.Unix(unusedExp+2, 0)); wait > 0 {
 		time.Sleep(wait)
 	}
-	step("clock-back")
+	step("clock-back-20")
 	waitReady(false)
 	refuse(unusedGrant, "grant_invalid")
+	step("clock-back")
+	if s := h.TerminalStatus(context.Background()); !s.Available || s.Ready || s.Reason != "clock" {
+		t.Fatal("68s clock back-step did not report clock", s.Available, s.Ready, s.Reason)
+	}
+	refuse(unusedGrant, "unsupported")
 	step("clock-restore")
 	waitReady(false)
 	lastGrant := grant()

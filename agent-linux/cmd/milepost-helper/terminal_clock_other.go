@@ -2,10 +2,20 @@
 
 package main
 
-import "time"
+import "sync"
 
-var processMonoStart = time.Now()
+var (
+	defaultMonoOnce sync.Once
+	defaultMono     monoClock
+)
 
-func defaultMonotonicNow() time.Duration {
-	return time.Since(processMonoStart)
+func defaultMonoClock() monoClock {
+	defaultMonoOnce.Do(func() {
+		defaultMono = newMonoClock(nil)
+	})
+	return defaultMono
+}
+
+func defaultBootID() (string, error) {
+	return "", errTerminalData
 }

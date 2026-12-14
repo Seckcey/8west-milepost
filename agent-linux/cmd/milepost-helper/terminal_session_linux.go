@@ -86,9 +86,22 @@ func (m *terminalManager) Sweep(timeout time.Duration) bool {
 	m.supported = supported
 	m.swept = clean && dirOK && supported
 	if m.swept {
-		m.ledger, _ = openTerminalLedger(ledgerPath, time.Now())
+		clk := m.ensureClock()
+		if clk.recover(time.Time{}) == nil {
+			m.ledger = clk
+		}
 	}
 	return m.swept
+}
+
+func (m *terminalManager) ensureClock() *terminalLedger {
+	if m.ledger != nil {
+		m.clock = m.ledger
+	}
+	if m.clock == nil {
+		m.clock = newProductionLedger(ledgerPath)
+	}
+	return m.clock
 }
 
 func updateActive() bool {
@@ -137,9 +150,13 @@ func (m *terminalManager) inspect(host terminalRuntime, ready bool) (terminalSta
 
 func (m *terminalManager) checkLedger(c *terminalChecks, now time.Time) {
 	if m.swept && m.ledger == nil && m.slots == 0 {
-		m.ledger, _ = openTerminalLedger(ledgerPath, now)
+		clk := m.ensureClock()
+		if clk.recover(now) == nil {
+			m.ledger = clk
+		}
 	}
 	if m.ledger != nil {
+		m.clock = m.ledger
 		ahead, err := m.ledger.clockAhead(now)
 		c.storage, c.clock = err == nil, ahead
 	}
@@ -157,22 +174,31 @@ func (m *terminalManager) Status() terminalStatus {
 func (m *terminalManager) Tick() {
 	m.mu.Lock()
 	if m.swept && m.ledger == nil && m.slots == 0 {
-		m.ledger, _ = openTerminalLedger(ledgerPath, time.Now())
+		clk := m.ensureClock()
+		if clk.recover(time.Time{}) == nil {
+			m.ledger = clk
+		}
 	}
 	l := m.ledger
+	clk := m.ensureClock()
 	m.mu.Unlock()
 	if l != nil {
-		_ = l.Tick(l.wallNow())
+		_ = l.Tick()
+		return
 	}
+	_ = clk.TickClock()
 }
 
 func (m *terminalManager) Shutdown() {
 	m.mu.Lock()
 	l := m.ledger
+	clk := m.ensureClock()
 	m.mu.Unlock()
 	if l != nil {
-		_ = l.Tick(l.wallNow())
+		_ = l.Tick()
+		return
 	}
+	_ = clk.TickClock()
 }
 
 func (m *terminalManager) admit(g termwire.Grant, host terminalRuntime) (*terminalSlot, string) {

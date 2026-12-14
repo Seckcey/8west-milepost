@@ -45,6 +45,7 @@ type terminalManager struct {
 	supported, swept bool
 	slots, cleaning  int
 	ledger           *terminalLedger
+	clock            *terminalLedger
 }
 
 type terminalSlot struct {
@@ -99,8 +100,11 @@ func (m *terminalManager) stopped(s *terminalSlot, reason string, exit *int, con
 		}
 		return false
 	}
-	if err := s.ledger.Close(s.ref, reason, int64(time.Since(s.started)/time.Second), exit); err != nil {
-		// Force recovery before accepting any further opens.
+	if err := s.ledger.Close(s.ref, reason, max(int64(0), int64(time.Since(s.started)/time.Second)), exit); err != nil {
+		// Force recovery before accepting any further opens while keeping the clock handle.
+		if m.clock == nil {
+			m.clock = s.ledger
+		}
 		m.ledger = nil
 	}
 	if s.cleaning {

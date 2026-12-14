@@ -27,6 +27,7 @@ const (
 	// Optional capabilities reflect the root helper's current policy and update
 	// readiness. Keep this probe well below the independent heartbeat cadence.
 	helperCapabilityProbeTimeout = 2 * time.Second
+	terminalClockBlockedStreak   = 10
 	// A local inventory pass is bounded below the heartbeat cadence. Even if every optional
 	// package/service probe is slow, the next presence heartbeat is not held indefinitely.
 	inventoryCollectionTimeout = 20 * time.Second
@@ -143,6 +144,7 @@ type agentRunner struct {
 	terminal                       terminalHelper
 	realtime                       *realtimeClient
 	lastTerminal                   terminalStatus
+	terminalClockStreak            int
 	terminalKey                    string
 	terminalAgentID                uint64
 	gate                           *credentialGate
@@ -591,11 +593,20 @@ func (r *agentRunner) probeCapabilities(ctx context.Context) ([]string, bool) {
 			if bound {
 				capabilities = append(capabilities, "linux_terminal_key")
 			}
+			if s.Reason == "clock" {
+				r.terminalClockStreak++
+			} else {
+				r.terminalClockStreak = 0
+			}
 			switch s.Reason {
 			case "policy_off", "policy_invalid":
 				capabilities = append(capabilities, "linux_terminal_off")
 			case "no_trust_key", "storage", "no_shell", "no_unit":
 				capabilities = append(capabilities, "linux_terminal_blocked")
+			case "clock":
+				if r.terminalClockStreak >= terminalClockBlockedStreak {
+					capabilities = append(capabilities, "linux_terminal_blocked")
+				}
 			case "":
 				if bound && s.Ready && r.terminalAgentID == s.AgentID && validBearerToken(r.terminalKey) {
 					capabilities = append(capabilities, "linux_terminal")
