@@ -17,7 +17,7 @@
  *     and neither Run a tool nor Restart; a computer that has not reported shows neither;
  *   - Restart opens the command form with Restart chosen and sends nothing; a menu entry opens a section
  *     and sends nothing; the menus close on Escape and on a click elsewhere;
- *   - a technician sees no Restart, no command or saved-script entry, no repair link, and "Rename" where
+ *   - a technician sees no Files, no Restart, no command or saved-script entry, no repair link, and "Rename" where
  *     an administrator sees "Rename or move" and "Remove this computer";
  *   - the facts under the name, and that a live reading updates "Up for" and "Signed in" there;
  *   - a form on a panel under Run or Details still returns to its own panel;
@@ -212,9 +212,9 @@ try {
     assert.equal(await runMenu.evaluate((d) => d.open), false);
     assert.match(page.url(), /[?&]tab=scripts(&|$)/);
 
-    // More actions: rename or move, and remove, are where they always were, one click nearer
+    // Files comes before the two record actions on a Windows computer.
     const more = page.locator('.cp-actions > details', { has: page.locator('summary', { hasText: 'More actions' }) });
-    assert.deepEqual(await menuItems(page, 'More actions'), ['Rename or move', 'Remove this computer']);
+    assert.deepEqual(await menuItems(page, 'More actions'), ['Files', 'Rename or move', 'Remove this computer']);
     await more.locator('summary').click();
     await more.locator('a', { hasText: 'Rename or move' }).click();
     assert.equal(await selected(page), 'Details');
@@ -269,7 +269,7 @@ try {
     assert.deepEqual(await bar(page), ['More actions']);
     assert.equal(await page.locator('.cp-head-note').first().innerText(), 'This computer has not reported yet.');
     assert.equal((await facts(page))['Last seen'], 'Never');
-    assert.deepEqual(await menuItems(page, 'More actions'), ['Remote access', 'Rename or move', 'Remove this computer']);
+    assert.deepEqual(await menuItems(page, 'More actions'), ['Remote access', 'Files', 'Rename or move', 'Remove this computer']);
     assert.equal(await page.locator('.cp-callout').count(), 0);
     await context.close();
   }
@@ -345,14 +345,15 @@ try {
     let front = await computerId(page, 'Front desk 1');
     // where the live channel the terminal runs over is not set up, the link is not offered
     await page.goto(base + '/agent.php?id=' + front);
-    assert.deepEqual(await menuItems(page, 'More actions'), ['Rename or move', 'Remove this computer']);
+    assert.deepEqual(await menuItems(page, 'More actions'), ['Files', 'Rename or move', 'Remove this computer']);
     await context.addCookies([{ name: 'mp_gallery_setup', value: '1', url: base }]);   // test: the live channel stands in as set up
     front = await computerId(page, 'Front desk 1');
     const offline = await computerId(page, 'Operatory 2');
     await page.goto(base + '/agent.php?id=' + offline);
-    assert.ok(!(await menuItems(page, 'More actions')).includes('Open terminal'), 'not for a computer that is offline');
+    assert.deepEqual(await menuItems(page, 'More actions'), ['Files', 'Rename or move', 'Remove this computer'],
+      'an offline computer still offers Files and omits Open terminal');
     await page.goto(base + '/agent.php?id=' + front);
-    assert.deepEqual(await menuItems(page, 'More actions'), ['Open terminal', 'Rename or move', 'Remove this computer']);
+    assert.deepEqual(await menuItems(page, 'More actions'), ['Open terminal', 'Files', 'Rename or move', 'Remove this computer']);
     await page.locator('.cp-actions summary', { hasText: 'More actions' }).click();
     await page.locator('.cp-actions a', { hasText: 'Open terminal' }).click();
     await page.waitForURL(base + '/terminal.php#computer-' + front);
@@ -663,6 +664,7 @@ try {
     assert.deepEqual(await texts(page.locator('#qa-actions .tool-row .tool-name')), ['Disk space', 'Last boot time', 'Clear the DNS cache', 'Restart the print spooler'], 'the menu is the Run tab\'s own list');
     await page.goto(base + '/agent.php?id=' + front);
     assert.deepEqual(await menuItems(page, 'More actions'), ['Rename']);
+    assert.equal(await page.locator('a[href^="file_transfer.php"]').count(), 0, 'no Files link for a technician');
     assert.equal(await page.locator('.cp-callout a', { hasText: 'Repair remote access' }).count(), 0);
     assert.equal(await page.locator('.cp-callout a', { hasText: 'See how to fix it' }).count(), 1);
     await page.getByRole('tab', { name: 'Run', exact: true }).click();
