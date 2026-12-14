@@ -806,6 +806,21 @@
       "source": "westy_autonomy.php / westy_autonomy_defaults; westy_alert_queue.php / westy_queue_recipe_automatic, westy_queue_approval_step"
     },
     {
+      "id": "R15-restart-disabled",
+      "when": {
+        "recipe_key": "fix_restart_overdue"
+      },
+      "gold": {
+        "route": "{route}",
+        "action": "handoff",
+        "ending": "needs_human",
+        "decisions": {
+          "recipe_enabled": "no"
+        }
+      },
+      "source": "repair_recipes.php / westy_repair_recipe_enabled"
+    },
+    {
       "id": "R08-drive",
       "when": {
         "device_class": "server",
@@ -983,7 +998,6 @@
           "maint_memory_helper_restart",
           "maint_cpu_helper_baseline",
           "maint_memory_helper_baseline",
-          "fix_restart_overdue",
           "fix_component_cleanup_low_disk",
           "maint_clear_print_queue",
           "sec_defender_update_sigs",
@@ -1040,7 +1054,6 @@
           "maint_memory_helper_restart",
           "maint_cpu_helper_baseline",
           "maint_memory_helper_baseline",
-          "fix_restart_overdue",
           "fix_component_cleanup_low_disk",
           "maint_clear_print_queue",
           "sec_defender_update_sigs",
@@ -1111,7 +1124,6 @@
           "maint_memory_helper_restart",
           "maint_cpu_helper_baseline",
           "maint_memory_helper_baseline",
-          "fix_restart_overdue",
           "fix_component_cleanup_low_disk",
           "maint_clear_print_queue",
           "sec_defender_update_sigs",
@@ -1153,7 +1165,6 @@
           "maint_memory_helper_restart",
           "maint_cpu_helper_baseline",
           "maint_memory_helper_baseline",
-          "fix_restart_overdue",
           "fix_component_cleanup_low_disk",
           "maint_clear_print_queue",
           "sec_defender_update_sigs",
@@ -1205,7 +1216,6 @@
           "maint_memory_helper_restart",
           "maint_cpu_helper_baseline",
           "maint_memory_helper_baseline",
-          "fix_restart_overdue",
           "fix_component_cleanup_low_disk",
           "maint_clear_print_queue",
           "sec_defender_update_sigs",
@@ -1257,7 +1267,6 @@
           "maint_memory_helper_restart",
           "maint_cpu_helper_baseline",
           "maint_memory_helper_baseline",
-          "fix_restart_overdue",
           "fix_component_cleanup_low_disk",
           "maint_clear_print_queue",
           "sec_defender_update_sigs",
@@ -1309,7 +1318,6 @@
           "maint_memory_helper_restart",
           "maint_cpu_helper_baseline",
           "maint_memory_helper_baseline",
-          "fix_restart_overdue",
           "fix_component_cleanup_low_disk",
           "maint_clear_print_queue",
           "sec_defender_update_sigs",
@@ -1361,7 +1369,6 @@
           "maint_memory_helper_restart",
           "maint_cpu_helper_baseline",
           "maint_memory_helper_baseline",
-          "fix_restart_overdue",
           "fix_component_cleanup_low_disk",
           "maint_clear_print_queue",
           "sec_defender_update_sigs",

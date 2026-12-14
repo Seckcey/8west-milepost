@@ -499,6 +499,14 @@ westy_queue_decide($p,$q['id'],2,'admin',(int)$a['id'],$a['script_sha256'],false
 check($p->query('SELECT status FROM westy_queue_approvals')->fetchColumn()==='denied','admin may safely decline an expired offline action');
 check((int)$p->query("SELECT user_id FROM audit_log WHERE action='westy_queue' ORDER BY id DESC LIMIT 1")->fetchColumn()===2,'audit names the acting administrator, not the sponsor');
 
+// A terminal item alone is not proof that a session can never drain again.
+queue_reset(); $q=queue_start_one(); $a=queue_probe($q,$script); $i=queue_item($q);
+westy_diag_session_close($p,1,(int)$i['session_id'],'error',null);
+westy_queue_finish_item($p,$i,'needs_human','needs_human');
+check(queue_item($q)['finished_at']!==null,'fixture has a finished case with a pending approval');
+westy_queue_decide($p,$q['id'],1,'admin',(int)$a['id'],$a['script_sha256'],false);
+check(queue_item($q)['status']==='draining','a late denial can return a finished item to draining');
+
 queue_reset(); $q=queue_start_one(); $a=queue_probe($q,$script); $i=queue_item($q);
 westy_queue_decide($p,$q['id'],1,'admin',(int)$a['id'],$a['script_sha256'],true);
 check(denied(static fn()=>westy_queue_decide(db(),$q['id'],1,'admin',(int)$a['id'],$a['script_sha256'],true)),'approval cannot be replayed');
@@ -556,6 +564,62 @@ westy_queue_decide($p,$q['id'],1,'admin',(int)$a['id'],$a['script_sha256'],true)
 westy_queue_approval_step($p,$i);
 check((int)$p->query('SELECT COUNT(*) FROM jobs WHERE id<>11506')->fetchColumn()===1 && (int)$p->query('SELECT COUNT(*) FROM westy_repair_attempts')->fetchColumn()===1,'approved recipe uses the original guarded dispatcher and repair observation ledger');
 $recipeJob=(int)$p->query('SELECT job_id FROM westy_queue_approvals')->fetchColumn();
+$remoteBeforeRefusal=$remote;
+$p->beginTransaction();
+try {
+    $p->query('SELECT id FROM tenants WHERE id=1 FOR UPDATE');
+    $p->query('SELECT id FROM agents WHERE tenant_id=1 AND id=1 FOR UPDATE');
+    $p->exec("UPDATE jobs SET status='expired',finished_at=UTC_TIMESTAMP() WHERE id=$recipeJob");
+    $p->exec("UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE,
+        ai_staff_id=(SELECT id FROM ai_staff_members WHERE tenant_id=1 AND role_key='l1_tech' LIMIT 1) WHERE job_id=$recipeJob");
+    $historyIds=static fn():array=>[$p->query('SELECT id FROM jobs ORDER BY id')->fetchAll(PDO::FETCH_COLUMN),
+        $p->query('SELECT id FROM westy_queue_approvals ORDER BY id')->fetchAll(PDO::FETCH_COLUMN),
+        $p->query('SELECT id FROM westy_diag_sessions ORDER BY id')->fetchAll(PDO::FETCH_COLUMN)];
+    $refusalLedger=static fn():array=>$p->query("SELECT phase,outcome FROM ai_actions WHERE tenant_id=1 AND job_id=$recipeJob
+        AND phase IN ('refused','settled')")->fetchAll(PDO::FETCH_ASSOC);
+    $oneRefusal=[['phase'=>'refused','outcome'=>'never_delivered']];
+    $idsBefore=$historyIds();
+    check(queue_item($q)['status']==='active' && repair_execution_unsent_tick($p)['refused']===0 && westy_queue_unsettled($p,$i),
+        'an active session stays fenced after its automation lease expires');
+    $p->exec('SAVEPOINT active_case');
+    westy_queue_tick($p);
+    check($historyIds()===$idsBefore,'the active queue cannot send a successor');
+    $p->exec('ROLLBACK TO SAVEPOINT active_case');
+    $remote=$remoteBeforeRefusal;
+    check(westy_diag_session_close($p,1,(int)$i['session_id'],'error',null),'the recipe case closes before the item finishes');
+    foreach (['active','draining'] as $status) {
+        $p->prepare('UPDATE westy_alert_queue_items SET status=? WHERE tenant_id=1 AND id=?')->execute([$status,$i['id']]);
+        check(repair_execution_unsent_candidates($p,100)===[] && !repair_execution_refuse_unsent($p,1,$recipeJob,true)
+            && repair_execution_unsent_tick($p)['refused']===0
+            && $p->query("SELECT refused_at FROM repair_executions WHERE job_id=$recipeJob")->fetchColumn()===null,
+            'closed case with a live queue item stays outside the sweep: '.$status);
+    }
+    westy_queue_finish_item($p,queue_item($q),'needs_human','needs_human');
+    check(queue_item($q)['status']==='needs_human' && repair_execution_unsent_tick($p)===['refused'=>1,'computers'=>1,'errors'=>0]
+        && $refusalLedger()===$oneRefusal,'the same closed case qualifies when its item finishes and records only a refusal');
+    check(repair_execution_unsent_tick($p)['refused']===0 && $refusalLedger()===$oneRefusal,'repeating the sweep writes no ledger event');
+    westy_queue_tick($p);
+    westy_workflow_reconcile($p,westy_diag_session_get($p,1,(int)$i['session_id']));
+    check($historyIds()===$idsBefore,'the closed-case sweep creates no job, approval or successor through reconciliation');
+    $p->exec('ROLLBACK TO SAVEPOINT active_case');
+    $remote=$remoteBeforeRefusal;
+    $p->exec('SAVEPOINT wrong_automation');
+    $p->exec("UPDATE repair_executions SET subject_id=9999 WHERE job_id=$recipeJob");
+    check(!repair_execution_refuse_unsent($p,1,$recipeJob),'a different automation cannot prove ownership');
+    $p->exec('ROLLBACK TO SAVEPOINT wrong_automation');
+    check(repair_execution_refuse_unsent($p,1,$recipeJob)
+        && !repair_execution_refuse_unsent($p,1,$recipeJob),'the source refusal marks a matching case once');
+    check(self_healing_v2_job_completion_update($p,$recipeJob,1)===['updated'=>true,'state'=>'failed','reason_code'=>'job_expired'],
+        'the source refusal terminalizes the recipe outcome before the live queue tick');
+    check(queue_item($q)['status']==='active' && westy_diag_session_get($p,1,(int)$i['session_id'])['closed_at']===null
+        && !westy_queue_unsettled($p,$i),'the live recipe is no longer held after source refusal');
+    westy_queue_tick($p);
+    westy_workflow_reconcile($p,westy_diag_session_get($p,1,(int)$i['session_id']));
+    if (queue_item($q)['status']==='active') westy_queue_tick($p);
+    check($historyIds()===$idsBefore && queue_item($q)['status']==='needs_human',
+        'the live case hands off without a job, approval or successor session');
+    check($refusalLedger()===$oneRefusal,'one source refusal and no settlement are recorded');
+} finally { $p->rollBack(); $remote=$remoteBeforeRefusal; }
 $p->beginTransaction();
 $recipeAutomation=mp_lock_row($p,'automations',(int)$a['subject_id']);$recipeScript=mp_lock_row($p,'scripts',(int)$recipeAutomation['script_id']);
 check(westy_repair_exact_approval($p,(int)$s['id'],$recipeAutomation,$recipeScript,$recipeJob),'consumed recipe approval authorizes its own job A');
@@ -823,6 +887,20 @@ $intentRows=static function(array $intent)use($p):array{
 $server=[];$continuationLock=diag_lock($p,'queue');check($continuationLock!==null,'handback suite holds the actual queue mutex');
 $p->exec('ALTER TABLE users ADD COLUMN suite_subject VARCHAR(64) NULL');
 try{
+    $w=$makeContinuation();
+    $p->beginTransaction();
+    try{
+        $p->prepare('UPDATE repair_executions SET refused_at=NULL WHERE tenant_id=1 AND session_id=? ORDER BY generation LIMIT 1')
+            ->execute([$w['session_id']]);
+        $before=$oldRows($w);
+        check(repair_execution_unsent_tick($p)['refused']===0 && $oldRows($w)===$before,'sweep never refuses a Westy probe');
+        try {
+            westy_continuation_history($p,$w);
+            check(false,'an unsettled probe must refuse continuation');
+        } catch (RuntimeException $e) {
+            check($e->getMessage()==='continuation_unsettled_probe','unmarked probe keeps the continuation fence');
+        }
+    } finally { $p->rollBack(); }
     foreach(['finished','settled','native_pruned'] as $ending){
         $w=$makeContinuation($ending==='native_pruned');$receiver=$makeReceiver($w,$server);$sid=(int)$w['session_id'];
         $p->prepare("UPDATE repair_executions SET delivered_at=UTC_TIMESTAMP()-INTERVAL 2 DAY,refused_at=NULL,expires_at=UTC_TIMESTAMP()-INTERVAL 1 DAY
