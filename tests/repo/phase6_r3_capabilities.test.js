@@ -207,7 +207,7 @@ test('the Windows agent advertises a compile-time constant set and the harness p
   ].sort(), 'the baseline array must contain exactly the 29 shipped Windows capability keys');
   assert.ok(!WORKER.includes('"sensor_script_signals"'),
     'the Windows agent must NOT advertise the planned 6.1 sensor before it exists');
-  assert.match(CSPROJ, /<Version>1\.32\.0<\/Version>/, 'the capability-advertising build is release candidate agent 1.32.0');
+  assert.match(CSPROJ, /<Version>1\.33\.0<\/Version>/, 'the capability-advertising build is release candidate agent 1.33.0');
   assert.match(HARNESS, /var caps = Worker\.AdvertisedCapabilities;\s*AssertBaselineCapabilities\(caps\);/,
     'the full harness must pass the actual advertised array to its baseline assertions');
   assert.match(HARNESS, /caps\.Length == 29 && caps\.Contains\("rustdesk_inbound_watch_v1"\)/,
