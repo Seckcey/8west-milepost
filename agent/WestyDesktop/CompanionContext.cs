@@ -495,6 +495,17 @@ namespace EightWest.Desktop
                     }
                     if (e.IsSuccess && e.NavigationId == signOutNavigation && !clearingProfile)
                     {
+                        var navigation = e.NavigationId;
+                        try
+                        {
+                            var page = currentWeb.CoreWebView2.Source;
+                            if (!CompanionLaunch.ShowsSignedOutPage(page, chatPortal)) return;
+                            var cookies = await currentWeb.CoreWebView2.CookieManager.GetCookiesAsync(page);
+                            var current = ReferenceEquals(web, currentWeb) && navigation == signOutNavigation;
+                            var source = current && !exiting ? currentWeb.CoreWebView2.Source : null;
+                            if (!CompanionLaunch.ClearSignedOutProfile(chatPortal, page, source, cookies?.Count, current, exiting)) return;
+                        }
+                        catch (Exception) { return; }
                         signOutNavigation = null;
                         clearingProfile = true;
                         connect.Enabled = false;

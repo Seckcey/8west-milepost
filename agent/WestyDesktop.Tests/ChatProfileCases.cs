@@ -10,13 +10,23 @@ internal static partial class Program
 {
     private static void ChatProfileCases()
     {
+        const string portal = "https://portal.example/portal/desktop.php";
+        const string page = "https://portal.example/portal/signed-out.php";
+        bool Clear(int? count, string start = page, string end = page, bool current = true, bool exiting = false)
+            => CompanionLaunch.ClearSignedOutProfile(portal, start, end, count, current, exiting);
+        Check(Clear(0), "empty cookie list on the signed-out page");
+        foreach (var cookie in new[] { "safeharbor_portal", "safeharbor_westy_pc", "other" })
+            Check(!Clear(new[] { cookie }.Length), "a cookie keeps the profile: " + cookie);
+        Check(!Clear(null) && !Clear(0, portal, portal) && !Clear(0, page, portal)
+            && !Clear(0, page, page + "?next") && !Clear(0, current: false) && !Clear(0, exiting: true),
+            "clearing needs a completed read on the same signed-out page in the current browser");
         var local = Path.Combine(AppContext.BaseDirectory, Guid.NewGuid().ToString("N"));
         var root = Path.Combine(local, "8WestIT", "Westy", "WebView");
         var opened = new List<string>();
         Task Open(string path) { opened.Add(path); return Task.CompletedTask; }
         void MoveWithOpenFile(string source, string destination)
         {
-            if (!OperatingSystem.IsWindows() && Path.GetFileName(source) == "9") throw new IOException();
+            if (Environment.OSVersion.Platform != PlatformID.Win32NT && Path.GetFileName(source) == "9") throw new IOException();
             Directory.Move(source, destination);
         }
         string Cookies(string name, int minutes, string suffix = "")
@@ -24,11 +34,14 @@ internal static partial class Program
             var folder = Directory.CreateDirectory(Path.Combine(root, name, "EBWebView", "Default", "Network"));
             var file = Path.Combine(folder.FullName, "Cookies" + suffix);
             File.WriteAllText(file, name);
-            File.SetLastWriteTimeUtc(file, DateTime.UnixEpoch.AddMinutes(minutes));
+            File.SetLastWriteTimeUtc(file, new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddMinutes(minutes));
             return file;
         }
         try
         {
+            ProfilePathCases(local, root);
+            ProfileResetCases(local);
+            ProfileSwapCases(local);
             using (var first = new ChatProfile(local, 2))
             using (var second = new ChatProfile(local, 7))
             {
@@ -122,13 +135,7 @@ internal static partial class Program
             var outside = Directory.CreateDirectory(Path.Combine(local, "outside"));
             var sentinel = Path.Combine(outside.FullName, "keep");
             File.WriteAllText(sentinel, "keep");
-            if (OperatingSystem.IsWindows())
-            {
-                using var create = Process.Start(new ProcessStartInfo("cmd.exe", @"/d /c mklink /J 8WestIT\Westy\WebView\7\link outside")
-                    { WorkingDirectory = local, UseShellExecute = false, CreateNoWindow = true });
-                Check(create.WaitForExit(10000) && create.ExitCode == 0, "create test junction");
-            }
-            else Directory.CreateSymbolicLink(Path.Combine(root, "7", "link"), outside.FullName);
+            Junction(local, Path.Combine("8WestIT", "Westy", "WebView", "7", "link"), "outside");
             try
             {
                 using var account = new ChatProfile(local, 8);
@@ -141,7 +148,11 @@ internal static partial class Program
             Directory.CreateDirectory(marker);
             using (var account = new ChatProfile(local, 8))
                 Check(account.OpenAsync(Open).GetAwaiter().GetResult() && !File.Exists(held)
-                    && Directory.Exists(marker), "an occupied marker path still allows an empty start");
+                    && Directory.Exists(marker) && !File.Exists(shared), "an occupied marker path still allows an empty start");
+            Cookies("profile", 12);
+            using (var account = new ChatProfile(local, 8))
+                Check(account.OpenAsync(Open).GetAwaiter().GetResult() && File.Exists(shared),
+                    "a later sign-in survives an occupied marker path");
             Directory.Delete(marker);
             using (var account = new ChatProfile(local, 8))
             {
@@ -170,6 +181,207 @@ internal static partial class Program
                 Check(account.OpenAsync(Open).GetAwaiter().GetResult() && !File.Exists(retired)
                     && !File.Exists(shared), "a retired folder is cleaned without becoming the account folder");
         }
-        finally { if (Directory.Exists(local)) Directory.Delete(local, true); }
+        finally { if (Directory.Exists(local)) Directory.Delete(Extended(local), true); }
+    }
+
+    private static string Extended(string path) => Environment.OSVersion.Platform == PlatformID.Win32NT ? @"\\?\" + path : path;
+
+    private static void ProfileSwapCases(string local)
+    {
+        Task Open(string path) => Task.CompletedTask;
+        for (int step = -1; step <= 5; step++)
+        {
+            var home = Path.Combine(local, "swap" + step);
+            var root = Path.Combine(home, "8WestIT", "Westy", "WebView");
+            var account = Directory.CreateDirectory(Path.Combine(root, "profile")).FullName;
+            var source = Directory.CreateDirectory(Path.Combine(root, "2")).FullName;
+            var next = Path.Combine(root, ".incoming-2");
+            var previous = Path.Combine(root, ".previous");
+            var retired = Path.Combine(root, ".removing-" + Guid.NewGuid().ToString("N"));
+            File.WriteAllText(Path.Combine(account, "saved"), "account");
+            File.WriteAllText(Path.Combine(source, "saved"), "numbered");
+            var network = Directory.CreateDirectory(Path.Combine(source, "EBWebView", "Default", "Network"));
+            File.WriteAllText(Path.Combine(network.FullName, "Cookies"), "numbered");
+            if (step == -1)
+            {
+                using (var interrupted = new ChatProfile(home, 1, (from, to) =>
+                {
+                    if (to == account) throw new IOException();
+                    Directory.Move(from, to);
+                }))
+                    Check(interrupted.OpenAsync(Open).GetAwaiter().GetResult() && Directory.Exists(previous)
+                        && !Directory.Exists(account), "a deferred restore keeps the saved account folder");
+                using var recovered = new ChatProfile(home, 1);
+                Check(recovered.OpenAsync(Open).GetAwaiter().GetResult() && File.ReadAllText(Path.Combine(account, "saved")) == "account"
+                    && File.Exists(Path.Combine(source, "saved")), "a later start restores both folders");
+                continue;
+            }
+            if (step == 0)
+            {
+                var movedAccount = false;
+                using var busy = new ChatProfile(home, 1, (from, to) =>
+                {
+                    if (from == source) throw new IOException();
+                    if (from == account) movedAccount = true;
+                    Directory.Move(from, to);
+                });
+                Check(busy.OpenAsync(Open).GetAwaiter().GetResult() && !movedAccount && File.Exists(Path.Combine(account, "saved")),
+                    "the account stays in place when the numbered folder is busy");
+                continue;
+            }
+            Directory.Move(source, next);
+            if (step >= 2) Directory.Move(account, previous);
+            if (step >= 3) Directory.Move(next, account);
+            if (step >= 4) Directory.Move(previous, retired);
+            if (step >= 5) Directory.Delete(retired, true);
+            using var profile = new ChatProfile(home, 1);
+            Check(profile.OpenAsync(Open).GetAwaiter().GetResult()
+                && File.ReadAllText(Path.Combine(account, "saved")) == (step < 3 ? "account" : "numbered")
+                && (step >= 3 || File.Exists(Path.Combine(source, "saved")))
+                && !Directory.Exists(next) && !Directory.Exists(previous) && !Directory.Exists(retired),
+                "swap recovery after step " + step);
+        }
+    }
+
+    private static void ProfileResetCases(string local)
+    {
+        Task Open(string path) => Task.CompletedTask;
+        var home = Path.Combine(local, "reset");
+        var root = Path.Combine(home, "8WestIT", "Westy", "WebView");
+        var marker = Path.Combine(root, "reset-pending");
+        var account = Path.Combine(root, "profile");
+        var saved = Path.Combine(account, "saved");
+        using (var profile = new ChatProfile(home, 1))
+        {
+            Check(profile.OpenAsync(Open).GetAwaiter().GetResult(), "open before reconnect");
+            File.WriteAllText(saved, "before");
+            profile.ResetAsync(() => Task.FromException(new IOException())).GetAwaiter().GetResult();
+            Check(profile.OpenAsync(Open).GetAwaiter().GetResult() && !File.Exists(saved),
+                "reconnect after an incomplete clear opens empty");
+        }
+
+        var busy = Directory.CreateDirectory(Path.Combine(root, "3")).FullName;
+        using (File.Open(busy + ".lock", FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+        {
+            using (var profile = new ChatProfile(home, 1))
+            {
+                Check(profile.OpenAsync(Open).GetAwaiter().GetResult(), "open before shared cleanup");
+                profile.ResetAsync(() => Task.CompletedTask).GetAwaiter().GetResult();
+                File.WriteAllText(saved, "after");
+            }
+            for (int start = 0; start < 2; start++)
+                using (var profile = new ChatProfile(home, 1))
+                    Check(profile.OpenAsync(Open).GetAwaiter().GetResult() && File.Exists(marker)
+                        && File.Exists(saved) && Directory.Exists(busy), "later sign-in survives a deferred folder");
+        }
+        using (var profile = new ChatProfile(home, 1))
+            Check(profile.OpenAsync(Open).GetAwaiter().GetResult() && !File.Exists(marker)
+                && !Directory.Exists(busy) && File.Exists(saved), "only the deferred folder is cleared");
+
+        File.WriteAllBytes(marker, Guid.NewGuid().ToByteArray());
+        Directory.CreateDirectory(busy);
+        using (File.Open(busy + ".lock", FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+        {
+            using (var profile = new ChatProfile(home, 1))
+            {
+                Check(profile.OpenAsync(Open).GetAwaiter().GetResult() && !File.Exists(saved), "another reset starts empty");
+                File.WriteAllText(saved, "after");
+            }
+            using var reopen = new ChatProfile(home, 1);
+            Check(reopen.OpenAsync(Open).GetAwaiter().GetResult() && File.Exists(marker) && File.Exists(saved),
+                "a fresh folder is recorded before accepting a sign-in");
+        }
+
+        // Reopen the layout after publishing the reset, clearing the browser, recording
+        // the clear, retiring the peer, deleting the peer, and finishing the reset.
+        for (int step = 0; step <= 5; step++)
+        {
+            var id = Guid.NewGuid().ToByteArray();
+            File.WriteAllBytes(marker, id);
+            Directory.CreateDirectory(busy);
+            if (step == 1) File.Delete(saved);
+            else File.WriteAllText(saved, step == 0 ? "before" : "after");
+            if (step >= 2) File.WriteAllBytes(Path.Combine(account, ".reset"), id);
+            var retired = Path.Combine(root, ".removing-" + Guid.NewGuid().ToString("N"));
+            if (step >= 3) Directory.Move(busy, retired);
+            if (step >= 4) Directory.Delete(retired);
+            if (step >= 5) File.Delete(marker);
+            using var profile = new ChatProfile(home, 1);
+            Check(profile.OpenAsync(Open).GetAwaiter().GetResult() && File.Exists(saved) == (step >= 2)
+                && !Directory.Exists(busy) && !Directory.Exists(retired) && !File.Exists(marker),
+                "reset recovery after step " + step);
+        }
+    }
+
+    private static void Junction(string local, string relative, string target)
+    {
+        if (Environment.OSVersion.Platform == PlatformID.Win32NT)
+        {
+            using var create = Process.Start(new ProcessStartInfo("cmd.exe", "/d /c mklink /J " + relative + " " + target)
+                { WorkingDirectory = local, UseShellExecute = false, CreateNoWindow = true });
+            Check(create.WaitForExit(10000) && create.ExitCode == 0, "create test junction");
+        }
+#if !NETFRAMEWORK
+        else Directory.CreateSymbolicLink(Path.Combine(local, relative), Path.Combine(local, target));
+#endif
+    }
+
+    private static void ProfilePathCases(string local, string root)
+    {
+        Directory.CreateDirectory(root);
+        var path = Path.Combine(root, "profile");
+        string opened = null;
+        Task Open(string folder) { opened = folder; return Task.CompletedTask; }
+        Directory.CreateDirectory(Path.Combine(local, "data"));
+        Junction(local, "redirected", "data");
+        try
+        {
+            var redirected = Path.Combine(local, "redirected");
+            using var profile = new ChatProfile(redirected, 6);
+            Check(profile.OpenAsync(Open).GetAwaiter().GetResult() && opened == Path.Combine(redirected, "8WestIT", "Westy", "WebView", "profile"),
+                "the application folders can live below redirected local data");
+        }
+        finally { Directory.Delete(Path.Combine(local, "redirected")); }
+        Junction(local, Path.Combine("8WestIT", "Westy", "WebView", "profile"), "data");
+        try
+        {
+            using var profile = new ChatProfile(local, 6);
+            Check(profile.OpenAsync(Open).GetAwaiter().GetResult() && opened == Path.Combine(root, "6"),
+                "a junction at the account folder uses the numbered folder");
+            profile.ResetAsync(() => Task.CompletedTask).GetAwaiter().GetResult();
+            Check(Directory.Exists(Path.Combine(local, "data", "8WestIT")), "the junction target stays intact");
+        }
+        finally { Directory.Delete(path); }
+        using (var profile = new ChatProfile(local, 6))
+            Check(profile.OpenAsync(Open).GetAwaiter().GetResult() && opened == path, "account folder after junction removal");
+
+        var nested = Path.Combine(path, "cache", new string('x', 120), new string('y', 100));
+        nested = Extended(nested);
+        Directory.CreateDirectory(nested);
+        File.WriteAllText(Path.Combine(nested, "item"), "cache");
+        var transient = Path.Combine(path, "transient");
+        Directory.CreateDirectory(transient);
+        bool removed = false;
+        IEnumerable<FileSystemInfo> Entries(DirectoryInfo folder)
+        {
+            foreach (var entry in folder.EnumerateFileSystemInfos())
+            {
+                if (entry.Name == "transient") { Directory.Delete(transient); removed = true; }
+                yield return entry;
+            }
+        }
+        using (var profile = new ChatProfile(local, 6, entries: Entries))
+        {
+            Check(profile.OpenAsync(Open).GetAwaiter().GetResult() && opened == path, "open with long cache paths");
+            Check(removed, "a cache folder can disappear during start");
+            Directory.CreateDirectory(transient);
+            removed = false;
+            Check(profile.OpenAsync(Open).GetAwaiter().GetResult() && opened == path && removed,
+                "reconnect with long paths and a changing cache");
+            profile.ResetAsync(() => Task.FromException(new IOException())).GetAwaiter().GetResult();
+        }
+        using (var profile = new ChatProfile(local, 6))
+            Check(profile.OpenAsync(Open).GetAwaiter().GetResult() && opened == path && !Directory.Exists(nested)
+                && !File.Exists(Path.Combine(root, "reset-pending")), "long paths can be retired");
     }
 }
