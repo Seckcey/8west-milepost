@@ -244,8 +244,18 @@ namespace EightWest.Desktop
             // Stop only this owned driver, never a shared service, browser or
             // launched application. Kill before closing stdin so a blocked pipe
             // write cannot hold Stop. Interrupted OS effects remain unknown.
-            try { if (!process.HasExited) process.Kill(); } catch { }
+            KillRoot();
             try { input.Close(); } catch { }
+        }
+
+        internal void KillRoot()
+        { try { if (!process.HasExited) process.Kill(); } catch { } }
+
+        internal async Task EndForExit(bool ready, CancellationToken deadline)
+        {
+            using (deadline.Register(Abort))
+                try { if (ready && !deadline.IsCancellationRequested) await End().ConfigureAwait(false); }
+                finally { Dispose(); }
         }
 
         internal Task<bool> End()

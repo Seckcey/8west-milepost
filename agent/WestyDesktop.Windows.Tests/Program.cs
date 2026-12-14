@@ -14,7 +14,7 @@ using System.Threading.Tasks;
 using System.Windows.Forms;
 using EightWest.Desktop;
 
-internal static class Program
+internal static partial class Program
 {
     private static int assertions;
     private static void Check(bool value, string name)
@@ -23,7 +23,24 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        try { return RunTests(args); }
+        catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+    }
+
+    private static int RunTests(string[] args)
+    {
+        if (args.Length == 1 && args[0] == "--profile")
+        {
+            ChatProfileCases();
+            Console.WriteLine("PASS " + assertions + " Windows profile assertions");
+            return 0;
+        }
         if (args.Length == 1 && args[0] == "--fake-cua") return CuaMcpCases.Fake();
+        if (args.Length == 1 && args[0] == "--session") { SessionEndCases.Run(); return 0; }
+        if (args.Length == 1 && args[0] == "--restart-manager") { SessionEndCases.RunChild("restart-manager"); return 0; }
+        if (args.Length == 2 && args[0] == "--session-child") return SessionEndCases.Child(args[1]);
+        if (args.Length == 1 && args[0] == "--session-wait") { Console.ReadLine(); return 0; }
+        if (args.Length == 2 && args[0] == "--session-browser") return SessionEndCases.Browser(args[1]);
         if (args.Length == 1 && args[0] == "--cua") return CuaMcpCases.Run().GetAwaiter().GetResult();
         if (args.Length == 2 && args[0] == "--module-image")
             return CuaMcpCases.CheckInstalledImage(args[1]).GetAwaiter().GetResult();
@@ -41,6 +58,7 @@ internal static class Program
             }
         }
         var name = "fixture-" + Guid.NewGuid().ToString("N");
+        ChatProfileCases();
         using (var first = new CompanionInstance(name))
         {
             Check(first.IsPrimary, "first process owns the instance");
@@ -68,6 +86,7 @@ internal static class Program
         using (var reopened = new CompanionInstance(name)) Check(reopened.IsPrimary, "exit releases ownership");
         CompanionUpdateCases.Run();
         Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
+        SessionEndCases.Run();
         using (var window = new CompanionWindow())
         {
             window.Show(); Application.DoEvents();

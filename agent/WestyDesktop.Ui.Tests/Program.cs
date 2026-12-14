@@ -26,6 +26,12 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        try { return RunTests(args); }
+        catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+    }
+
+    private static int RunTests(string[] args)
+    {
         // No SwitchDesktop, input injection, hooks, broker, installed companion,
         // network, or user's windows. All HWND tests live on a private desktop.
         if (args.Length > 0 && args[0] == "--isolated")
