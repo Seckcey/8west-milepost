@@ -134,13 +134,21 @@ function execution_closed_by_admin(PDO $pdo, int $agentId, int $jobId): bool
 
 function execution_review_bar(PDO $pdo, int $agentId, bool $admin): void
 {
-    try { $count=execution_review_notice($pdo,$agentId); }
-    catch (RuntimeException|JsonException $e) { return; }
-    if ($count<1) return;
+    try {
+        if (execution_review_notice($pdo,$agentId)<1) return;
+        if ($admin) $href=e('execution_review.php?id='.$agentId);
+    } catch (TenantScopeMissing|TenantNotScoped $e) {
+        throw $e;
+    } catch (RuntimeException|JsonException) {
+        return;
+    } catch (Throwable $e) {
+        error_log('Execution review notice failed: '.$e::class.' at '.basename($e->getFile()).':'.$e->getLine());
+        return;
+    }
     ?>
     <div class="alert alert-warning" role="status">
       This computer has old commands that stop new scripts.
-      <?php if ($admin): ?><a href="<?= e('execution_review.php?id='.$agentId) ?>"><strong>Review old commands</strong></a>
+      <?php if ($admin): ?><a href="<?= $href ?>"><strong>Review old commands</strong></a>
       <?php else: ?>Ask an administrator to review them.<?php endif; ?>
     </div>
     <?php

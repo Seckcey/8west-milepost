@@ -162,6 +162,12 @@ function repair_reconciliation_released(PDO $pdo, int $jobId, bool $snapshot = f
     if (!repair_reconciliation_installed($pdo)) return false;
     $q=tenant_query($pdo,'SELECT * FROM repair_reconciliations WHERE tenant_id=? AND job_id=?' . $lock,[tenant_require(),$jobId]);
     $r=$q->fetch(PDO::FETCH_ASSOC); if (!$r) return false;
+    // Only a receipt needs a transaction. Re-read it with its evidence in one snapshot.
+    if ($snapshot && !$pdo->inTransaction()) {
+        $pdo->beginTransaction();
+        try { return repair_reconciliation_released($pdo,$jobId,true); }
+        finally { if ($pdo->inTransaction()) $pdo->rollBack(); }
+    }
     try { $c=repair_reconciliation_context($pdo,$jobId,false,true,$snapshot); }
     catch (RuntimeException $e) { if ($e instanceof PDOException) throw $e; return false; }
     $m=$c['manifest'];
