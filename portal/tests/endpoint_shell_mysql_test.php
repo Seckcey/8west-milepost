@@ -20,6 +20,26 @@ $newInput=static fn(string $mode='inspect'):array=>['run_id'=>bin2hex(random_byt
     'mode'=>$mode,'plan'=>$mode==='inspect'?[['command'=>'Get-Process','parameters'=>[]]]:null,
     'script'=>$mode==='script'?"'synthetic approved script'":null,'effect'=>'Inspect synthetic processes','session_id'=>null];
 $common=static fn(array $input):array=>array_intersect_key($input,array_flip(['run_id','request_key','conversation_id','origin_channel']));
+$inspect=$newInput();
+$inspect['plan'][0]['parameters']=[['name'=>'Name','values'=>['Sample']]];
+$plain=endpoint_shell_compile($inspect['plan']);
+$value='Sample'.mb_chr(0x100);
+$invalid=$inspect;
+$invalid['plan'][0]['parameters'][0]['values'][0]=$value;
+$before=(int)$p->query('SELECT COUNT(*) FROM endpoint_shell_actions')->fetchColumn();
+$refusal=null;
+try{$shellSvc('shell_queue',$invalid);}catch(DesktopRefused $e){$refusal=[$e->reason,$e->status];}
+dx_check($refusal===['invalid_pipeline',400]&&(int)$p->query('SELECT COUNT(*) FROM endpoint_shell_actions')->fetchColumn()===$before,
+    'values outside plain printable text are refused without queuing an action');
+$ordinary=$newInput('script');
+$ordinary['script']=str_replace('Sample',$value,$plain);
+foreach([[$ordinary,true],[$inspect,false]] as [$request,$approval]){
+    $receipt=$shellSvc('shell_queue',$request);
+    $payload=$shellNative('shell_poll',['policy_version'=>1])['shell'];
+    dx_check($payload['action_id']===$receipt['action_id']&&$payload['mode']===$request['mode']
+        &&$payload['script']===($request['script']??$plain)&&$payload['approval_required']===$approval,'approval for '.$request['mode']);
+    $shellSvc('shell_cancel',$common($request));
+}
 $intent=$newInput();$queued=$shellSvc('shell_queue',$intent);
 dx_check($shellSvc('shell_queue',$intent)['action_id']===$queued['action_id'],'same request returns one immutable command');
 dx_check(dx_denied(fn()=>$shellSvc('shell_queue',array_replace($intent,['effect'=>'Changed effect']))),'same request cannot change approved effect');
