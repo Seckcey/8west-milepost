@@ -76,9 +76,11 @@ function endpoint_shell_assert_idle(PDO $pdo,int $agentId,?string $except=null,?
     foreach($q->fetchAll(PDO::FETCH_ASSOC) as $row){
         if($row['action_id']===$except)continue;
         $row=endpoint_shell_expire($pdo,$row);
-        if ($row['state']==='unknown' && $row['mode']==='script' && ($row['origin_channel']??null)==='alert') {
+        if ($row['state']==='unknown' && $row['mode']==='script') {
             require_once __DIR__.'/repair_execution.php';
-            if (repair_execution_native_ended($pdo,$agentId,$row['action_id'])) continue;
+            require_once __DIR__.'/execution_review.php';
+            if (endpoint_shell_closed_by_admin($pdo,$agentId,$row['action_id'])) continue;
+            if (($row['origin_channel']??null)==='alert' && repair_execution_native_ended($pdo,$agentId,$row['action_id'])) continue;
         }
         if(in_array($row['state'],['queued','claimed','running'],true)||($row['state']==='unknown'&&$row['mode']==='script'))
             throw new DesktopRefused('execution_unresolved');

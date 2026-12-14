@@ -2,7 +2,7 @@
 /** Exercise device admission and release against the historical session-94 fixture. */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
-$groups = ['admission','sessions','schedules','legacy','poll','legacy_poll','rollouts','window','window_schedules','window_rollouts','lapse'];
+$groups = ['admission','sessions','schedules','legacy','poll','legacy_poll','review_poll','rollouts','window','window_schedules','window_rollouts','lapse'];
 // The production preflight travels separately from the repository. Exercise it whenever the lab kit includes it.
 $probeFile=dirname(__DIR__,2).'/ops-staging/fence_count_probe.php';
 if (is_file($probeFile)) $groups[]='probe';
@@ -70,7 +70,7 @@ if ($group === 'admission') {
         'closed Westy case shows restart and read-only deadline');
     $legacy=repair_execution_hold_notice($p,3);
     check($legacy['releases_at']===gmdate('Y-m-d H:i:s',strtotime($legacy['since'].' UTC')+7*86400)
-        && $legacy['path'] === 'Automatic and scheduled work is paused on this computer. This older command has no early release. The hold ends by itself on '
+        && $legacy['path'] === 'Automatic and scheduled work is paused on this computer. An administrator can review this older command under Old commands. Otherwise the hold ends by itself on '
             .$legacy['releases_at'].'. You can still run a command yourself.', 'the older delivery displays its actual seven-day deadline');
     fence_transaction($p,static function () use ($p,$deadline): void {
         $p->exec("UPDATE westy_diag_sessions SET closed_at=NULL,status='active' WHERE id=94");
@@ -295,6 +295,58 @@ if ($group === 'sessions') {
         }
         intake_sql($p,"UPDATE westy_alert_queues SET status='completed',active_item_id=NULL,active_tenant=NULL WHERE id=?",[$qid]);
     });
+}
+
+if ($group==='review_poll') {
+    // An unreceipted command is claimable only outside coordination. The
+    // authenticated child needs the same synthetic pilot scope as its parent.
+    require_once $root.'/lib/execution_review.php';
+    mp_test_execute_sql_file($p,mp_test_migration('2026-07-29_phase6a_script_signal.sql'));
+    $p->exec("UPDATE tenants SET slug='8west' WHERE id=1");
+    $p->exec('ALTER TABLE agents ADD auth_token_hash CHAR(64) NULL');
+    $p->exec('ALTER TABLE jobs ADD script_run_id INT UNSIGNED NULL');
+    $p->exec("CREATE TABLE script_runs(id INT PRIMARY KEY,tenant_id INT,script_name VARCHAR(160),creator_snapshot_json JSON,
+        created_at DATETIME,closed_at DATETIME,cancel_requested_at DATETIME,expires_at DATETIME,paused_at DATETIME,
+        phase VARCHAR(24) DEFAULT 'all',pilot_agent_id INT)");
+    $p->exec('CREATE TABLE script_run_targets(run_id INT,tenant_id INT,agent_id INT,client_id_snapshot INT,state VARCHAR(24),
+        reason_code VARCHAR(64),job_id INT,sent_at DATETIME,PRIMARY KEY(run_id,agent_id))');
+    $GLOBALS['CONFIG']['repair_execution']['scope']='internal_pilot';
+    file_put_contents($root.'/config/config.php','<?php return '.var_export($GLOBALS['CONFIG'],true).';');
+    $token=bin2hex(random_bytes(32));
+    intake_sql($p,"UPDATE agents SET auth_token_hash=?,capabilities_json=JSON_ARRAY('powershell_jobs'),last_seen_at=UTC_TIMESTAMP()
+        WHERE tenant_id=1 AND id=1",[hash('sha256',$token)]);
+    check(!repair_execution_required($p,1),'legacy polling device outside pilot');
+    $review=static function()use($p):array{
+        $view=execution_review_snapshot($p,1);
+        return execution_review_selection($view,array_column($view['items'],'token'));
+    };
+    foreach ([52001,52002] as $id) {
+        repair_test_seed_unknown_job($p,$id,1,'Synthetic polling command');
+        intake_sql($p,"UPDATE jobs SET status='queued',picked_at=NULL,finished_at=NULL,created_at=UTC_TIMESTAMP()-INTERVAL 2 DAY WHERE id=?",[$id]);
+        $selection=$review();
+        if ($id===52001) {
+            check((int)(fence_agent_poll($root,$token)['id']??0)===$id,'poll claims first');
+            check(array_values(execution_review_apply($p,1,1,$selection))===['picked']
+                && $p->query("SELECT status FROM jobs WHERE id=52001")->fetchColumn()==='running','cancel cannot take back a claim');
+            queue_finish_job($id);
+        } else {
+            check(array_values(execution_review_apply($p,1,1,$selection))===['cancelled']
+                && fence_agent_poll($root,$token)===null,'cancel first leaves no polling delivery');
+        }
+    }
+    repair_test_seed_unknown_job($p,52003,1,'Synthetic late delivery');
+    $p->exec('INSERT INTO agent_metrics_latest VALUES(1,30,UTC_TIMESTAMP())');
+    check(array_values(execution_review_apply($p,1,1,$review()))===['closed'] && execution_closed_by_admin($p,1,52003),
+        'restart closes only the unknown delivery');
+    $env=base64_encode(json_encode(['method'=>'POST','auth'=>$token],JSON_THROW_ON_ERROR));
+    $child=proc_open([PHP_BINARY,'-d','auto_prepend_file='.__DIR__.'/westy_s1_fixture.php',
+        __DIR__.'/run_page.php',$root.'/public/api/jobs.php',$env],
+        [0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
+    fwrite($pipes[0],json_encode(['job_id'=>52003,'status'=>'done','exit_code'=>0,'output'=>'Synthetic late result']));
+    fclose($pipes[0]);
+    $late=json_decode(fence_cron_result([$child,$pipes]),true,flags:JSON_THROW_ON_ERROR);
+    check(($late['ok']??false) && $p->query("SELECT 1 FROM jobs WHERE id=52003 AND status='done' AND exit_code=0")->fetchColumn()
+        && !execution_closed_by_admin($p,1,52003),'only the actual late result supplies completion and exit code');
 }
 
 if (in_array($group,['schedules','legacy','poll','legacy_poll','window_schedules'],true)) {
