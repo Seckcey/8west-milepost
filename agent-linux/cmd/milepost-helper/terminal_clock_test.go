@@ -283,7 +283,7 @@ func TestTerminalClockStartAndPowerCut(t *testing.T) {
 		l := newClockLedger(t, dir, clk)
 		advanceTicks(t, l, clk, 5*time.Minute)
 		storedEst := readClockStateFile(t, dir).Est
-		// Restart with clock stepped back; exp inside local window and <= storedEst+160 must be refused.
+		// Restart with clock stepped back; exp inside local window and <= storedEst+165 must be refused.
 		clk.reboot()
 		clk.stepWall(-60 * time.Second)
 		l = newClockLedger(t, dir, clk)
@@ -322,26 +322,28 @@ func TestTerminalClockStartAndPowerCut(t *testing.T) {
 		}
 	})
 
-	t.Run("power cut 29s stale with portal 10s ahead", func(t *testing.T) {
-		dir := t.TempDir()
-		clk := newFakeClock(time.Unix(1800000000, 0))
-		l := newClockLedger(t, dir, clk)
-		advanceTicks(t, l, clk, 5*time.Minute)
-		// 29 s pass with no tick, portal is 10 s ahead when minting grant 1 s before power cut.
-		clk.advance(29 * time.Second)
-		withheld := ledgerGrant(1, clk.now().Unix()+terminalGrantTTL+10)
-		clk.advance(time.Second)
-		// Power cut and reboot with clock set back into the grant's local window.
-		clk.reboot()
-		clk.setWall(time.Unix(withheld.Exp-140, 0))
-		l = newClockLedger(t, dir, clk)
-		if !validTerminalWindow(withheld.Exp, clk.now()) {
-			t.Fatal("expected grant inside local window")
-		}
-		if l.Spend(withheld, clk.now()) != errInvalidGrant {
-			t.Fatal("accepted grant minted 1s before power cut with 29s stale file and +10s portal skew")
-		}
-	})
+	for _, skew := range []int64{10, 15} {
+		t.Run(fmt.Sprintf("power cut 29s stale with portal %ds ahead", skew), func(t *testing.T) {
+			dir := t.TempDir()
+			clk := newFakeClock(time.Unix(1800000000, 0))
+			l := newClockLedger(t, dir, clk)
+			advanceTicks(t, l, clk, 5*time.Minute)
+			// 29 s pass with no tick, portal is ahead when minting grant 1 s before power cut.
+			clk.advance(29 * time.Second)
+			withheld := ledgerGrant(1, clk.now().Unix()+terminalGrantTTL+skew)
+			clk.advance(time.Second)
+			// Power cut and reboot with clock set back into the grant's local window.
+			clk.reboot()
+			clk.setWall(time.Unix(withheld.Exp-140, 0))
+			l = newClockLedger(t, dir, clk)
+			if !validTerminalWindow(withheld.Exp, clk.now()) {
+				t.Fatal("expected grant inside local window")
+			}
+			if l.Spend(withheld, clk.now()) != errInvalidGrant {
+				t.Fatalf("accepted grant minted 1s before power cut with 29s stale file and +%ds portal skew", skew)
+			}
+		})
+	}
 
 	for _, mode := range []string{"clean-restart", "power-cut-30s-stale", "suspend-resume-restart", "suspend-resume-backstep"} {
 		t.Run("off-one-day/"+mode, func(t *testing.T) {
@@ -811,34 +813,44 @@ func TestTerminalClockBackStepAndRepeatedSteps(t *testing.T) {
 				}
 				var grants []held
 				nextID := 1
-				// Mint initial grant at true time, plus periodic grants throughout the hour.
+				// Mint initial grant at true time, plus grants from true time while wall is still within 15 s.
 				grants = append(grants, held{
 					g:   ledgerGrant(nextID, trueTime.Unix()+terminalGrantTTL),
 					exp: trueTime.Unix() + terminalGrantTTL,
 				})
 				nextID++
-
-				for tick := 0; tick < 120; tick++ {
-					back := tc.backs[tick%len(tc.backs)]
-					clk.advance(clockWriteInterval)
-					trueTime = trueTime.Add(clockWriteInterval)
-					clk.stepWall(-back)
-					if err := l.Tick(); err != nil {
-						t.Fatal(err)
-					}
-					if tick%4 == 0 {
-						g := ledgerGrant(nextID, clk.now().Unix()+terminalGrantTTL)
-						nextID++
-						grants = append(grants, held{g: g, exp: g.Exp})
-					}
-					// Every already-expired grant that falls in the local window must be refused.
+				checked := 0
+				checkExpired := func(tick int) {
 					for _, h := range grants {
 						if trueTime.Unix() > h.exp && validTerminalWindow(h.exp, clk.now()) {
+							checked++
 							if l.Spend(h.g, clk.now()) != errInvalidGrant {
 								t.Fatalf("tick %d accepted expired grant exp=%d at wall=%d", tick, h.exp, clk.now().Unix())
 							}
 						}
 					}
+				}
+
+				for tick := 0; tick < 120; tick++ {
+					back := tc.backs[tick%len(tc.backs)]
+					clk.advance(time.Second)
+					trueTime = trueTime.Add(time.Second)
+					checkExpired(tick)
+					clk.advance(clockWriteInterval - time.Second)
+					trueTime = trueTime.Add(clockWriteInterval - time.Second)
+					clk.stepWall(-back)
+					if err := l.Tick(); err != nil {
+						t.Fatal(err)
+					}
+					if trueTime.Sub(clk.now()) <= 15*time.Second {
+						g := ledgerGrant(nextID, trueTime.Unix()+terminalGrantTTL)
+						nextID++
+						grants = append(grants, held{g: g, exp: g.Exp})
+					}
+					checkExpired(tick)
+				}
+				if checked == 0 {
+					t.Fatal("no expired grants checked in local window during loop")
 				}
 
 				// Stop stepping back; once the helper reports ready, a fresh grant must open.
@@ -998,7 +1010,7 @@ func TestTerminalClockSpanMergeAndTornRepair(t *testing.T) {
 		}
 	})
 
-	t.Run("torn repair while year ahead leaves floor at est+160", func(t *testing.T) {
+	t.Run("torn repair while year ahead leaves floor at est+165", func(t *testing.T) {
 		dir := t.TempDir()
 		clk := newFakeClock(time.Unix(1800000000, 0))
 		l := newClockLedger(t, dir, clk)
@@ -1030,9 +1042,9 @@ func TestTerminalClockSpanMergeAndTornRepair(t *testing.T) {
 		if l.Spend(ledgerGrant(1, futureNow.Unix()+terminalGrantWindow), futureNow) != errInvalidGrant {
 			t.Fatal("torn repair did not quarantine future window")
 		}
-		// Correcting the clock back and advancing 56 s makes the helper ready (not locked out for a year).
+		// Correcting the clock back and advancing 61 s makes the helper ready (not locked out for a year).
 		clk.stepWall(-year)
-		advanceTicks(t, l, clk, 56*time.Second)
+		advanceTicks(t, l, clk, 61*time.Second)
 		ahead, err := l.clockAhead(clk.now())
 		if err != nil || ahead {
 			t.Fatalf("torn repair while ahead poisoned readiness: ahead=%v err=%v", ahead, err)
@@ -1196,7 +1208,7 @@ func TestTerminalClockStorageAndWrites(t *testing.T) {
 		if _, statErr := os.Stat(l.clockPath); !os.IsNotExist(statErr) {
 			t.Fatal("clockAhead wrote missing clock file")
 		}
-		// Restart or ledger op recreates clock file and raises floor to max(floor, now+160).
+		// Restart or ledger op recreates clock file and raises floor to max(floor, now+165).
 		l = newClockLedger(t, dir, clk)
 		if got := readLedgerFloor(t, dir); got != clk.now().Unix()+terminalStartMargin {
 			t.Fatalf("missing clock file floor=%d want %d", got, clk.now().Unix()+terminalStartMargin)
@@ -1360,7 +1372,7 @@ func TestTerminalClockReadiness(t *testing.T) {
 		clk := newFakeClock(start)
 		l := newClockLedger(t, dir, clk)
 
-		for sec := 0; sec <= 55; sec++ {
+		for sec := 0; sec <= 60; sec++ {
 			clk.wall = start.Add(time.Duration(sec) * time.Second)
 			clk.mono = time.Duration(sec) * time.Second
 			ahead, err := l.clockAhead(clk.now())
@@ -1368,12 +1380,12 @@ func TestTerminalClockReadiness(t *testing.T) {
 				t.Fatalf("expected clock not-ready at +%ds, ahead=%v err=%v", sec, ahead, err)
 			}
 		}
-		// First ready instant: +56s (now+105 = start+161 > floor start+160).
-		clk.wall = start.Add(56 * time.Second)
-		clk.mono = 56 * time.Second
+		// First ready instant: +61s (now+105 = start+166 > floor start+165).
+		clk.wall = start.Add(61 * time.Second)
+		clk.mono = 61 * time.Second
 		ahead, err := l.clockAhead(clk.now())
 		if err != nil || ahead {
-			t.Fatalf("expected ready at +56s, ahead=%v err=%v", ahead, err)
+			t.Fatalf("expected ready at +61s, ahead=%v err=%v", ahead, err)
 		}
 		// A grant minted at the first ready instant (and even -15s skewed) is accepted.
 		if err := l.Spend(ledgerGrant(1, clk.now().Unix()+terminalGrantTTL), clk.now()); err != nil {
@@ -1397,15 +1409,15 @@ func TestTerminalClockReadiness(t *testing.T) {
 		if err != nil || !ahead {
 			t.Fatalf("expected clock not-ready right after quick restart, ahead=%v err=%v", ahead, err)
 		}
-		clk.advance(55 * time.Second)
+		clk.advance(60 * time.Second)
 		ahead, err = l.clockAhead(clk.now())
 		if err != nil || !ahead {
-			t.Fatalf("expected clock not-ready at +55s after restart, ahead=%v err=%v", ahead, err)
+			t.Fatalf("expected clock not-ready at +60s after restart, ahead=%v err=%v", ahead, err)
 		}
 		clk.advance(time.Second)
 		ahead, err = l.clockAhead(clk.now())
 		if err != nil || ahead {
-			t.Fatalf("expected ready at +56s after restart (from %d), ahead=%v err=%v", restartAt.Unix(), ahead, err)
+			t.Fatalf("expected ready at +61s after restart (from %d), ahead=%v err=%v", restartAt.Unix(), ahead, err)
 		}
 		if err := l.Spend(ledgerGrant(1, clk.now().Unix()+terminalGrantTTL), clk.now()); err != nil {
 			t.Fatalf("grant refused at first ready instant after restart: %v", err)
@@ -1440,6 +1452,9 @@ func TestTerminalClockReadiness(t *testing.T) {
 			t2 := clk2.now()
 			clk2.setWall(t2.Add(off))
 			if off > 5*time.Second {
+				if err := l2.Tick(); err != nil {
+					t.Fatal(err)
+				}
 				// Wait past the 45 s forward-gap wait after stepping forward > 5 s.
 				advanceTicks(t, l2, clk2, time.Minute)
 				t2 = t2.Add(time.Minute)
@@ -1485,14 +1500,14 @@ func TestTerminalClockLastingRepair(t *testing.T) {
 			t.Fatal("accepted expired unused grant after repair with right clock")
 		}
 
-		// Ready after ~55 s (+56 s), and a fresh grant opens.
-		clk.advance(55 * time.Second)
+		// Ready after ~60 s (+61 s), and a fresh grant opens.
+		clk.advance(60 * time.Second)
 		if ahead, err := l.clockAhead(clk.now()); err != nil || !ahead {
-			t.Fatalf("expected clock at +55s after repair, ahead=%v err=%v", ahead, err)
+			t.Fatalf("expected clock at +60s after repair, ahead=%v err=%v", ahead, err)
 		}
 		clk.advance(time.Second)
 		if ahead, err := l.clockAhead(clk.now()); err != nil || ahead {
-			t.Fatalf("expected ready at +56s after repair, ahead=%v err=%v", ahead, err)
+			t.Fatalf("expected ready at +61s after repair, ahead=%v err=%v", ahead, err)
 		}
 		if err := l.Spend(ledgerGrant(3, clk.now().Unix()+terminalGrantTTL), clk.now()); err != nil {
 			t.Fatalf("fresh grant refused once ready after repair: %v", err)
@@ -1568,7 +1583,7 @@ func TestTerminalClockLastingRepair(t *testing.T) {
 			t.Fatal(err)
 		}
 		l = newClockLedger(t, dir, clk)
-		clk.advance(56 * time.Second)
+		clk.advance(61 * time.Second)
 		if ahead, err := l.clockAhead(clk.now()); err != nil || ahead {
 			t.Fatalf("expected ready after repair, ahead=%v err=%v", ahead, err)
 		}
@@ -1581,11 +1596,9 @@ func TestTerminalClockLastingRepair(t *testing.T) {
 // Model true time separately from wall offset and monotonic time across random steps, sleeps and restarts.
 func TestTerminalClockProperty(t *testing.T) {
 	type withheldGrant struct {
-		g        termwire.Grant
-		exp      int64
-		mintTrue int64
-		skew     int64
-		exempt   bool
+		g      termwire.Grant
+		exp    int64
+		exempt bool
 	}
 
 	for _, countsSleep := range []bool{true, false} {
@@ -1631,16 +1644,6 @@ func TestTerminalClockProperty(t *testing.T) {
 					wallSec := clk.now().Unix()
 					for i := range held {
 						if trueSec <= held[i].exp && effEst < trueSec && wallSec <= effEst+5 {
-							held[i].exempt = true
-						}
-					}
-				}
-
-				markDirtyRebootGap := func() {
-					for i := range held {
-						// Start margin 160 covers up to 30 s file staleness + 10 s skew on a dirty reboot;
-						// portal skew +11..+15 s with 26..29 s staleness can exceed 160 by up to 5 s.
-						if trueSec <= held[i].exp && (held[i].mintTrue-lastWriteTrue)+held[i].skew > terminalStartMargin-terminalGrantTTL {
 							held[i].exempt = true
 						}
 					}
@@ -1718,7 +1721,7 @@ func TestTerminalClockProperty(t *testing.T) {
 						skew := int64(rng.Intn(31) - 15)
 						g := ledgerGrant(nextID, trueSec+terminalGrantTTL+skew)
 						nextID++
-						held = append(held, withheldGrant{g: g, exp: g.Exp, mintTrue: trueSec, skew: skew})
+						held = append(held, withheldGrant{g: g, exp: g.Exp})
 						markExempt()
 					case action == 4:
 						// Sleep or VM pause; countsSleep controls whether elapsed time advances.
@@ -1767,14 +1770,11 @@ func TestTerminalClockProperty(t *testing.T) {
 								saved := readClockStateFile(t, dir)
 								estAtMid := saved.Est + (mid - lastWriteTrue)
 								exempt := saved.Open == nil && estAtMid < mid && mid <= estAtMid+5
-								held = append(held, withheldGrant{g: g, exp: g.Exp, mintTrue: mid, skew: skew, exempt: exempt})
+								held = append(held, withheldGrant{g: g, exp: g.Exp, exempt: exempt})
 							}
 							trueSec += off
 							clk.mono += time.Duration(off) * time.Second
 						} else {
-							if !clean {
-								markDirtyRebootGap()
-							}
 							trueSec += off
 							clk.reboot()
 						}
@@ -1813,9 +1813,6 @@ func TestTerminalClockProperty(t *testing.T) {
 									trueSec += 5
 									clk.mono += 5 * time.Second
 								} else {
-									if !clean {
-										markDirtyRebootGap()
-									}
 									trueSec += 5
 									clk.reboot()
 								}

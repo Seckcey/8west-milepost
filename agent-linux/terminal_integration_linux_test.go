@@ -175,7 +175,7 @@ func TestInstalledTerminal(t *testing.T) {
 		if expectClockFirst && (first.Ready || first.Reason != "clock") {
 			t.Fatal("expected initial clock readiness wait", first.Ready, first.Reason)
 		}
-		deadline := time.Now().Add(75 * time.Second)
+		deadline := time.Now().Add(80 * time.Second)
 		for {
 			s := h.TerminalStatus(context.Background())
 			if s.Ready && s.AgentID == 17 {

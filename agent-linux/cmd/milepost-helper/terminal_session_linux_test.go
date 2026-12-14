@@ -158,13 +158,13 @@ func TestTerminalClockStatus(t *testing.T) {
 	m.ledger = fixtureLedger(t, filepath.Join(t.TempDir(), "sessions"), now.Add(time.Hour))
 	c := terminalChecks{policy: true, unit: true, swept: true, trust: true, shell: true}
 	b := terminalBinding{AgentUID: bindUID, AgentID: 17}
-	for _, at := range []time.Time{now, now.Add(time.Hour), now.Add(time.Hour + time.Second), now.Add(time.Hour + 55*time.Second)} {
+	for _, at := range []time.Time{now, now.Add(time.Hour), now.Add(time.Hour + time.Second), now.Add(time.Hour + 60*time.Second)} {
 		m.checkLedger(&c, at)
 		if s := c.status(b); s.Ready || s.Reason != "clock" {
 			t.Fatal("future floor advertised ready", at)
 		}
 	}
-	m.checkLedger(&c, now.Add(time.Hour+56*time.Second))
+	m.checkLedger(&c, now.Add(time.Hour+61*time.Second))
 	if s := c.status(b); !s.Ready {
 		t.Fatal("clock did not recover")
 	}

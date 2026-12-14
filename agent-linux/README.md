@@ -154,7 +154,7 @@ If the computer page says the terminal can't start, check the following on the c
 - Check the updater directory and the root-only binding, pending, clock state and session record files in the
   path table. Wrong ownership, permissions or damaged records can prevent startup. A grant is refused once its
   time has passed, even if the clock changes. After a fresh record or helper restart, readiness stays pending
-  for about 55 seconds while the initial window clears. If the clock jumps far ahead while a record already
+  for about 60 seconds while the initial window clears. If the clock jumps far ahead while a record already
   exists, the computer page may still offer the terminal button while opens are refused until the clock is
   corrected. The helper's clock estimate never decreases: a host whose clock stays wrong without steps for
   more than 10 minutes, was wrong during a first install, or is corrected only by backward steps (reaching
@@ -170,7 +170,7 @@ If the computer page says the terminal can't start, check the following on the c
      `/var/lib/milepost-agent-updater/terminal-sessions.jsonl` as root. The local session record is lost with
      the file.
   4. Start the helper and the agent (`sudo systemctl start milepost-agent-helper.service milepost-agent.service`).
-  5. Expect about 55 seconds of not ready while the new initial window clears.
+  5. Expect about 60 seconds of not ready while the new initial window clears.
 - Check that root's executable shell is listed in `/etc/shells` or that `/bin/bash` or `/bin/sh` is
   executable. The helper excludes `nologin` and `false` as login shells.
 

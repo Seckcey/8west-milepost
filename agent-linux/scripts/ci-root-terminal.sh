@@ -150,7 +150,7 @@ sudo systemctl start "$helper"
 sudo test -f "$state/terminal-sessions.jsonl"
 sudo test -f "$state/terminal-clock.json"
 advance() {
-  local timeout=${2:-85}
+  local timeout=${2:-90}
   printf 'continue\n' >&4
   IFS= read -r -t "$timeout" phase <&3 && [[ $phase == "$1" ]] || { echo "failed before $1" >&2; exit 1; }
 }

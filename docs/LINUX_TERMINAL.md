@@ -88,7 +88,7 @@ Failure replies have `ok: false` and a fixed `reason`. Malformed terminal reques
 | `no_unit` | The systemd version, template or runner directory is unavailable or unsuitable. |
 | `cleanup_pending` | Startup cleanup or a session stop awaits confirmation. |
 | `storage` | Binding, pending state or the session record cannot be read or validated. |
-| `clock` | The clock estimate or replay floor reaches the start of the grant readiness window, a recorded clock span overlaps it, or the computer's clock is more than 25 seconds behind the estimate. This usually clears on its own about 55 seconds after the helper starts. |
+| `clock` | The clock estimate or replay floor reaches the start of the grant readiness window, a recorded clock span overlaps it, or the computer's clock is more than 25 seconds behind the estimate. This usually clears on its own about 60 seconds after the helper starts. |
 | `unbound` | The helper has no validated binding. |
 | `no_trust_key` | The pinned update public key is unavailable or invalid. |
 | `no_shell` | The runner finds no usable shell. |
@@ -147,7 +147,7 @@ The helper's replay guard and session record share `/var/lib/milepost-agent-upda
 
 `ref` matches the portal audit reference. It is the first 16 hex characters of SHA-256 of `milepost-term-ref|` followed by the encoded nonce. `nh` is the full lowercase hex SHA-256 of the encoded nonce. The records contain metadata only.
 
-The helper writes and syncs the open row before spawn. Admission requires an expiration above the replay floor and clock estimate, outside recorded clock spans, and a nonce hash and reference absent from the retained rows. At 2,000 lines or 512 KiB, the helper rewrites the newest 1,000 records and any older open records still live. The floor advances to cover the largest dropped expiration. On startup, the helper writes an `error` close for any unmatched open. A missing session or clock record, repair of a torn final line and helper startup apply a 160-second floor margin (`terminalStartMargin`). The grant window remains 150 seconds. Invalid complete rows or unsafe file metadata report `storage`.
+The helper writes and syncs the open row before spawn. Admission requires an expiration above the replay floor and clock estimate, outside recorded clock spans, and a nonce hash and reference absent from the retained rows. At 2,000 lines or 512 KiB, the helper rewrites the newest 1,000 records and any older open records still live. The floor advances to cover the largest dropped expiration. On startup, the helper writes an `error` close for any unmatched open. A missing session or clock record, repair of a torn final line and helper startup apply a 165-second floor margin (`terminalStartMargin`). The grant window remains 150 seconds. Invalid complete rows or unsafe file metadata report `storage`.
 
 A compromised relay can forward a genuine grant while reporting `accepted:false`. The portal records the failed open. The local record tracks the shell, and the helper enforces its session limits.
 

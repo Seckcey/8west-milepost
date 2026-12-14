@@ -34,10 +34,10 @@ func TestTerminalLedger(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions")
 	now := time.Unix(1000, 0)
 	l := fixtureLedger(t, path, now)
-	if l.Spend(ledgerGrant(1, 1160), now) == nil {
+	if l.Spend(ledgerGrant(1, 1165), now) == nil {
 		t.Fatal("new ledger did not quarantine existing grants")
 	}
-	g := ledgerGrant(1, 1161)
+	g := ledgerGrant(1, 1166)
 	if l.Spend(g, now) == nil || l.Spend(g, now.Add(time.Hour)) == nil {
 		t.Fatal("outside grant window")
 	}
@@ -65,10 +65,10 @@ func TestTerminalLedger(t *testing.T) {
 	if err != nil || bytes.Contains(data, []byte(g.Nonce)) || !bytes.Contains(data, []byte(`"reason":"error","secs":2`)) || !bytes.Contains(data, []byte(`"admin":7,"tenant":3,"agent":17`)) {
 		t.Fatal("recovery audit")
 	}
-	if l.Spend(ledgerGrant(2, 1160), now) == nil {
+	if l.Spend(ledgerGrant(2, 1165), now) == nil {
 		t.Fatal("restart did not quarantine grants expiring within start margin")
 	}
-	now = now.Add(56 * time.Second)
+	now = now.Add(61 * time.Second)
 	g = ledgerGrant(2, now.Unix()+terminalGrantTTL)
 	if err := l.Spend(g, now); err != nil {
 		t.Fatal(err)
@@ -181,12 +181,12 @@ func TestTerminalLedgerInterruptedAppend(t *testing.T) {
 			t.Fatal(err)
 		}
 		state, err := parseLedger(data)
-		if err != nil || len(state.rows) != 1 || state.rows[0].Exp != 1160 {
+		if err != nil || len(state.rows) != 1 || state.rows[0].Exp != 1165 {
 			t.Fatal("repair lost quarantine")
 		}
 	}
 	clk.setWall(now)
-	if l.Spend(ledgerGrant(1, 1160), now) == nil {
+	if l.Spend(ledgerGrant(1, 1165), now) == nil {
 		t.Fatal("repair allowed replay")
 	}
 	if err = os.WriteFile(path, append(before, []byte("{}\npartial")...), 0600); err != nil {
@@ -208,8 +208,8 @@ func TestTerminalLedgerClock(t *testing.T) {
 		{now, true},
 		{future, true},
 		{future.Add(time.Second), true},
-		{future.Add(55 * time.Second), true},
-		{future.Add(56 * time.Second), false},
+		{future.Add(60 * time.Second), true},
+		{future.Add(61 * time.Second), false},
 		{now, true},
 	} {
 		ahead, err := l.clockAhead(tc.at)

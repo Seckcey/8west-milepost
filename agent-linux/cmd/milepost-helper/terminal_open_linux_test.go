@@ -24,7 +24,7 @@ func TestTerminalOpenRecheck(t *testing.T) {
 			m := newTerminalManager()
 			m.supported, m.swept = true, true
 			path := filepath.Join(t.TempDir(), "sessions")
-			m.ledger = fixtureLedger(t, path, now.Add(-time.Minute))
+			m.ledger = fixtureLedger(t, path, now.Add(-2*time.Minute))
 			agent, helper := unixPair(t)
 			control, runner := unixPair(t)
 			master, slave, err := openTerminalPTY(terminalSize{80, 24})

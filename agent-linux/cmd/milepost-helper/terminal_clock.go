@@ -18,7 +18,7 @@ const (
 	clockMaxSpans        = 4
 	terminalGrantTTL     = 120
 	terminalGrantWindow  = 150
-	terminalStartMargin  = 160
+	terminalStartMargin  = 165 // 120 grant life + 30 save interval + 15 portal difference
 	terminalReadyLow     = terminalGrantTTL - 15
 	terminalReadyHigh    = terminalGrantTTL + 15
 	clockBehindLimit     = 25
