@@ -30,8 +30,8 @@ function write(file, bytes, mode = 0o644) {
   fs.writeFileSync(file, bytes, { mode });
 }
 
-function fixture(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'native-channel-'));
+function fixture(t, { priorLinuxVersion, configOnly = false } = {}) {
+  const root = fs.mkdtempSync(path.join(process.platform === 'win32' ? REPO_ROOT : os.tmpdir(), 'native-channel-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const portal = path.join(root, 'portal');
   const config = path.join(portal, 'config/config.php');
@@ -47,14 +47,16 @@ function fixture(t) {
     },
   };
   const expectedPins = { linux: {}, macos: {} };
-  const key = path.join(root, 'private/fixture.key');
-  fs.mkdirSync(path.dirname(key));
-  base.native_agent_management.update_public_key = checked(php(`
-    $p=sodium_crypto_sign_keypair();
-    file_put_contents(${literal(key)},base64_encode(sodium_crypto_sign_secretkey($p)));
-    chmod(${literal(key)},0600); echo base64_encode(sodium_crypto_sign_publickey($p));
-  `));
-  base.native_agent_management.update_signing_key_file = key;
+  if (!configOnly) {
+    const key = path.join(root, 'private/fixture.key');
+    fs.mkdirSync(path.dirname(key));
+    base.native_agent_management.update_public_key = checked(php(`
+      $p=sodium_crypto_sign_keypair();
+      file_put_contents(${literal(key)},base64_encode(sodium_crypto_sign_secretkey($p)));
+      chmod(${literal(key)},0600); echo base64_encode(sodium_crypto_sign_publickey($p));
+    `));
+    base.native_agent_management.update_signing_key_file = key;
+  }
   for (const platform of ['linux', 'macos']) {
     const folder = platform === 'linux' ? 'linux' : 'mac';
     const bundle = path.join(root, 'bundles', folder);
@@ -64,7 +66,10 @@ function fixture(t) {
     for (const arch of ['amd64', 'arm64']) {
       const filename = `milepost-agent-${arch}${platform === 'linux' ? '.deb' : ''}`;
       const target = path.join(bundle, filename);
-      if (platform === 'linux') {
+      if (configOnly) {
+        // render-config and check-config read only the manifest and config, never the archive.
+        write(target, crypto.randomBytes(4096));
+      } else if (platform === 'linux') {
         const pkg = path.join(root, `pkg-${arch}`);
         write(path.join(pkg, 'DEBIAN/control'), `Package: milepost-agent\nVersion: 0.2.4-1\nArchitecture: ${arch}\nMaintainer: Fixture <test@example.invalid>\nDescription: synthetic archive\n`);
         write(path.join(pkg, 'DEBIAN/conffiles'), '/etc/milepost-agent/helper-policy.json\n');
@@ -98,6 +103,14 @@ function fixture(t) {
     if (platform === 'linux') manifest.packageVersion = '0.2.4-1';
     write(path.join(bundle, `${folder}-agent-release.json`), JSON.stringify(manifest));
   }
+  const linuxManifest = JSON.parse(fs.readFileSync(path.join(bundles.linux, 'linux-agent-release.json'), 'utf8'));
+  if (priorLinuxVersion !== undefined) {
+    base.linux_agent.package_version = `${priorLinuxVersion}-1`;
+    for (const prior of Object.values(base.native_agent_management.releases.linux)) {
+      prior.version = priorLinuxVersion;
+      prior.package_version = base.linux_agent.package_version;
+    }
+  }
   write(include, "<?php return ['revision' => 'before'];\n");
   function save(value = base) {
     const ordinary = { ...value }; delete ordinary.native_agent_management;
@@ -123,7 +136,7 @@ function fixture(t) {
     return dir;
   };
   const publish = (platform, dir) => run('bash', [path.join(tools(platform), 'publish-stage.sh'), dir, portal, backup, marker, COMMIT, path.join(root, 'operation.lock')]);
-  return { root, portal, config, include, base, expectedPins, bundles, save, tool, load, stage, publish };
+  return { root, portal, config, include, base, expectedPins, bundles, linuxManifest, save, tool, load, stage, publish };
 }
 
 test('serialized Linux then fresh Mac publication keeps all four ordinary/native targets coherent', { skip: !supported }, t => {
@@ -234,4 +247,174 @@ test('nested token updates preserve every other byte and refuse ambiguous or com
     source.replace("'size_bytes'=>12", "'size_bytes'=>'12'"),
     source.replace("'amd64'=>[", "'amd64'=>array_merge([], [").replace("'source_commit'=>'source']", "'source_commit'=>'source'])"),
   ]) assert.notEqual(patch(malformed).status, 0);
+});
+
+function assertForwardConfig(f, before, file) {
+  const expected = structuredClone(before);
+  const { agentVersion, packageVersion, sourceCommit, artifacts } = f.linuxManifest;
+  Object.assign(expected.linux_agent, { enabled: true, package_version: packageVersion, source_commit: sourceCommit });
+  for (const { architecture: arch, sha256, bytes } of artifacts) {
+    Object.assign(expected.native_agent_management.releases.linux[arch], {
+      version: agentVersion, package_version: packageVersion, sha256, size_bytes: bytes, source_commit: sourceCommit,
+    });
+    expected.linux_agent[`sha256_${arch}`] = sha256;
+  }
+  assert.deepEqual(f.load(file), expected);
+  const text = fs.readFileSync(file, 'utf8');
+  assert.ok(text.includes(`$dynamic = require ${literal(f.include)};`));
+  assert.ok(text.includes('// Preserve this include and comment exactly.'));
+  assert.ok(text.includes('array /* preserve token comment */ ('));
+  assert.ok(text.includes("'native_agent_management' => array("));
+  write(f.include, "<?php return ['revision' => 'after'];\n");
+  assert.equal(f.load(file).dynamic.revision, 'after');
+}
+
+test('forward Linux publication moves exactly the installer and native pins and preserves live config text', { skip: !supported }, t => {
+  const f = fixture(t, { priorLinuxVersion: '0.2.3' });
+  f.base.linux_agent.enabled = false;
+  f.save();
+  const before = f.load(f.config);
+  checked(f.publish('linux', f.stage('linux')));
+  assertForwardConfig(f, before, f.config);
+});
+
+// These config-only cases also run on hosts without the Linux packaging tools.
+const configOnly = { skip: !available('php') };
+test('both forward Linux pins agree with the installer and produce portal manifests', configOnly, t => {
+  const f = fixture(t, { priorLinuxVersion: '0.2.3', configOnly: true });
+  f.base.linux_agent.enabled = false;
+  f.save();
+  const before = f.load(f.config);
+  const out = path.join(f.root, 'forward.php');
+  checked(f.tool('linux', 'render-config', f.config, out));
+  assertForwardConfig(f, before, out);
+  const config = f.load(out);
+  for (const arch of ['amd64', 'arm64']) {
+    const pin = config.native_agent_management.releases.linux[arch];
+    assert.equal(pin.package_version, config.linux_agent.package_version);
+    assert.equal(pin.sha256, config.linux_agent[`sha256_${arch}`]);
+    const manifest = JSON.parse(checked(php(`require ${literal(path.join(REPO_ROOT, 'portal/lib/native_update.php'))};
+      $c=include ${literal(out)};
+      echo json_encode(mp_native_release_manifest($c['native_agent_management']['releases']['linux']['${arch}'],'linux','${arch}',time()));`)));
+    assert.equal(manifest.version, f.linuxManifest.agentVersion);
+    assert.equal(manifest.package_version, f.linuxManifest.packageVersion);
+    assert.equal(manifest.sha256, f.expectedPins.linux[arch].sha256);
+  }
+});
+
+test('check-config refuses partial forward Linux moves', configOnly, t => {
+  const f = fixture(t, { priorLinuxVersion: '0.2.3', configOnly: true });
+  const staged = path.join(f.root, 'staged.php');
+  checked(f.tool('linux', 'render-config', f.config, staged));
+  const correct = f.load(staged);
+  const next = correct.native_agent_management.releases.linux;
+  const check = config => {
+    write(staged, `<?php return ${literal(config)};\n`);
+    return f.tool('linux', 'check-config', f.config, staged, '-');
+  };
+  checked(check(correct));
+  const before = f.load(f.config);
+  for (const move of ['version', 'package_version', 'amd64', 'ordinary']) {
+    const partial = structuredClone(before);
+    const pins = partial.native_agent_management.releases.linux;
+    if (move === 'ordinary') partial.linux_agent = correct.linux_agent;
+    else if (move === 'amd64') pins.amd64 = next.amd64;
+    else for (const arch of ['amd64', 'arm64']) pins[arch][move] = next[arch][move];
+    const rejected = check(partial);
+    assert.equal(rejected.status, 1, move);
+    assert.match(rejected.stderr, /outside the reviewed/, move);
+  }
+});
+
+test('a same-version Linux rebuild leaves native version literals byte-identical despite stale installer pins', configOnly, t => {
+  const f = fixture(t, { configOnly: true });
+  f.base.linux_agent.package_version = `${f.linuxManifest.agentVersion}-2`;
+  f.base.linux_agent.sha256_arm64 = 'e'.repeat(64);
+  f.save();
+  const source = fs.readFileSync(f.config, 'utf8');
+  const start = source.indexOf("'native_agent_management' =>");
+  const native = source.slice(start).replace(/('(package_)?version' => )'([^']+)'/g, '$1"$3"');
+  write(f.config, source.slice(0, start) + native);
+  const out = path.join(f.root, 'rebuild.php');
+  checked(f.tool('linux', 'render-config', f.config, out));
+  checked(f.tool('linux', 'check-config', f.config, out, '-'));
+  const literals = text => text.match(/'(?:package_)?version' => "[^"]+"/g);
+  assert.equal(literals(native).length, 6); // Both Linux pairs and the two Mac versions.
+  assert.deepEqual(literals(fs.readFileSync(out, 'utf8')), literals(native));
+});
+
+test('Linux first publication does not create native pins', configOnly, t => {
+  const f = fixture(t, { configOnly: true });
+  for (const key of ['linux', 'releases', 'native_agent_management']) {
+    const base = structuredClone(f.base);
+    const native = base.native_agent_management;
+    if (key === 'linux') delete native.releases.linux;
+    else if (key === 'releases') delete native.releases;
+    else delete base.native_agent_management;
+    f.save(base);
+    const out = path.join(f.root, `without-${key}.php`);
+    checked(f.tool('linux', 'render-config', f.config, out));
+    assert.deepEqual(f.load(out).native_agent_management, base.native_agent_management);
+  }
+});
+
+test('invalid Linux transitions and forward Mac moves leave no rendered output', configOnly, t => {
+  const f = fixture(t, { priorLinuxVersion: '0.2.3', configOnly: true });
+  const out = path.join(f.root, 'refused.php');
+  function refused(change, reason, platform = 'linux') {
+    const base = structuredClone(f.base);
+    change(base.native_agent_management.releases[platform], base.linux_agent);
+    f.save(base);
+    const result = f.tool(platform, 'render-config', f.config, out);
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(result.stderr, reason);
+    assert.equal(fs.existsSync(out), false);
+  }
+  function pinned(version, pkg, reason) {
+    refused((pins, installer) => {
+      installer.package_version = pkg;
+      for (const pin of Object.values(pins)) Object.assign(pin, { version, package_version: pkg });
+    }, reason);
+  }
+  pinned('9.9.9', '9.9.9-1', /older/);
+  pinned(f.linuxManifest.agentVersion, `${f.linuxManifest.packageVersion}0`, /match the rebuild/);
+  for (const bad of ['0.2', '0.2.3-rc1', '00.2.3', 23]) pinned(bad, `${bad}-1`, /malformed/);
+  refused(pins => { pins.arm64.version = f.linuxManifest.agentVersion; }, /architectures/);
+  refused(pins => { pins.amd64.package_version = f.linuxManifest.packageVersion; }, /architectures/);
+  refused(pins => { delete pins.arm64; }, /architectures/);
+  refused(pins => { delete pins.arm64; delete pins.amd64; }, /architectures/);
+  for (const field of ['package_version', 'sha256_amd64', 'sha256_arm64']) {
+    refused((pins, installer) => { installer[field] = field === 'package_version' ? f.linuxManifest.packageVersion : 'f'.repeat(64); }, /edit by hand/);
+  }
+  refused(pins => { for (const pin of Object.values(pins)) pin.version = '0.5.0'; }, /match the rebuild/, 'macos');
+
+  for (const pkg of [f.linuxManifest.agentVersion, `${f.linuxManifest.agentVersion}-0`, `${f.linuxManifest.agentVersion}-01`, '9.9.9-1']) {
+    const manifest = structuredClone(f.linuxManifest);
+    manifest.packageVersion = pkg;
+    for (const artifact of manifest.artifacts) artifact.version = pkg;
+    write(path.join(f.bundles.linux, 'linux-agent-release.json'), JSON.stringify(manifest));
+    refused(() => {}, /malformed.*package/);
+  }
+});
+
+test('Linux helper compares numeric components and checks manifest versions independently of the CLI pin', configOnly, t => {
+  const f = fixture(t, { priorLinuxVersion: '0.2.3', configOnly: true });
+  delete f.base.linux_agent;
+  const updates = (agentVersion, packageVersion) => {
+    const manifest = { ...f.linuxManifest, agentVersion, packageVersion };
+    manifest.artifacts = manifest.artifacts.map(artifact => ({ ...artifact, version: packageVersion }));
+    const result = php(`require ${literal(path.join(REPO_ROOT, 'tools/native-release/config_pins.php'))};
+      try {echo json_encode(mp_config_native_release_updates(${literal(f.base)},${literal(manifest)},'linux'));}
+      catch (RuntimeException $e) {echo json_encode($e->getMessage());}`);
+    return JSON.parse(checked(result));
+  };
+  const next = '0.2.10';
+  const pkg = `${next}-12`;
+  const pins = updates(next, pkg);
+  for (const arch of ['amd64', 'arm64']) {
+    assert.deepEqual(pins[arch], { ...f.expectedPins.linux[arch], version: next, package_version: pkg });
+  }
+  for (const bad of ['0.3', '0.3.0-rc1', '0.03.0', 30]) assert.match(updates(bad, `${bad}-1`), /malformed/);
+  f.linuxManifest.artifacts.pop();
+  assert.match(updates(next, pkg), /architectures/);
 });
