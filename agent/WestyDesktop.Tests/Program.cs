@@ -5,7 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using EightWest.Desktop;
 
-internal static class Program
+internal static partial class Program
 {
     private static int assertions;
     private const long Now = 1800000000;
@@ -19,8 +19,15 @@ internal static class Program
         task_id = Id('b'), epoch = Id('d'), action_id = Id('e'), expires_at = Now + 60,
         permissions = new CuaPermissions { browser = true, desktop = true, launch = true },
         method = "tools/call", params_json = "{}" };
-    private static void Main()
+    private static int Main()
     {
+        try { RunTests(); return 0; }
+        catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+    }
+
+    private static void RunTests()
+    {
+        ChatProfileCases();
         ChatWindowSizeCases();
         PairingLifetimeCases();
         ResumeCases();

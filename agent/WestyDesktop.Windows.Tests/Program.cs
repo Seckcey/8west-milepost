@@ -23,6 +23,12 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        try { return RunTests(args); }
+        catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+    }
+
+    private static int RunTests(string[] args)
+    {
         if (args.Length == 1 && args[0] == "--fake-cua") return CuaMcpCases.Fake();
         if (args.Length == 1 && args[0] == "--cua") return CuaMcpCases.Run().GetAwaiter().GetResult();
         if (args.Length == 2 && args[0] == "--module-image")

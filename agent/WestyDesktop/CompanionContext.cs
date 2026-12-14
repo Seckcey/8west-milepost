@@ -47,6 +47,9 @@ namespace EightWest.Desktop
         private bool connectionPolling;
         private readonly System.Windows.Forms.Timer inventoryTimer = new System.Windows.Forms.Timer { Interval = 60000 };
         private bool inventoryReporting;
+        private readonly ChatProfile chatProfile = new ChatProfile(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), Process.GetCurrentProcess().SessionId);
+        private bool clearingProfile;
         private WebView2 web;
         private bool connected, polling, exiting, checkingLease, connecting, chatFailed;
         // This server accepted westy-cua-v2: it holds the idle poll of a running task until work
@@ -227,7 +230,7 @@ namespace EightWest.Desktop
             if (connected && !gate.Active && terminal.ActiveCount == 0 && shellCommand == null)
                 status.Text = CompanionLaunch.IdleStatus(paired, connectionInterrupted, checksPaused, commands, afterLapse);
         }
-        private bool CanConnect => !connecting && !polling && !checkingLease && !connectionPolling
+        private bool CanConnect => !connecting && !clearingProfile && !polling && !checkingLease && !connectionPolling
             && !shellPolling && !shellCheckingLease && terminalRequests == 0 && !exiting;
         private void UpdateConnect()
         {
@@ -404,20 +407,31 @@ namespace EightWest.Desktop
             var portal = new Uri(transport.PortalUrl);
             chatPortal = portal.AbsoluteUri;
             var origin = DesktopContract.Origin(portal.AbsoluteUri);
-            var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "8WestIT", "Westy", "WebView", Process.GetCurrentProcess().SessionId.ToString());
-            Directory.CreateDirectory(profile);
             // A --background start connects before the chat window was ever shown, when it and
             // its panels have no window handles. WinForms would then create the WebView2 control
             // under its message-only parking window, a parent WebView2 documents as never
             // visible. Create the hidden window's own handles first; nothing is shown or focused.
             CreateHandles(chat.Content);
-            web = new WebView2 { Dock = DockStyle.Fill };
-            chat.Content.Controls.Add(web); web.BringToFront();
             chat.UseChatSize();
-            var environment = await CoreWebView2Environment.CreateAsync(null, profile);
-            if (exiting) return;
-            await web.EnsureCoreWebView2Async(environment);
+            if (!await chatProfile.OpenAsync(async path =>
+            {
+                web = new WebView2 { Dock = DockStyle.Fill };
+                try
+                {
+                    chat.Content.Controls.Add(web); web.BringToFront();
+                    var environment = await CoreWebView2Environment.CreateAsync(null, path);
+                    if (exiting) return;
+                    if (!string.Equals(environment.UserDataFolder.TrimEnd(Path.DirectorySeparatorChar), path, StringComparison.OrdinalIgnoreCase))
+                        throw new InvalidOperationException("webview_unavailable");
+                    await web.EnsureCoreWebView2Async(environment);
+                }
+                catch
+                {
+                    var failed = web; web = null;
+                    failed.Dispose();
+                    throw;
+                }
+            })) { chatFailed = true; return; }
             if (exiting) return;
             var currentWeb = web;
             web.CoreWebView2.Settings.AreHostObjectsAllowed = false;
@@ -436,10 +450,14 @@ namespace EightWest.Desktop
                 if (e.IsUserInitiated && DesktopContract.Origin(e.Uri) != "")
                     Process.Start(new ProcessStartInfo(e.Uri) { UseShellExecute = true });
             };
+            ulong? signOutNavigation = null;
             web.CoreWebView2.NavigationStarting += (s, e) =>
             {
                 if (DesktopContract.Origin(e.Uri) != origin) { e.Cancel = true; return; }
-                if (exiting || !ReferenceEquals(web, currentWeb) || !CompanionLaunch.ShowsSignedOutPage(e.Uri, chatPortal)) return;
+                if (exiting || !ReferenceEquals(web, currentWeb)) return;
+                signOutNavigation = null;
+                if (!CompanionLaunch.ShowsSignedOutPage(e.Uri, chatPortal)) return;
+                signOutNavigation = e.NavigationId;
                 // Sign out wins even if the local expiry arrived first or the page loads slowly.
                 pendingResume = Resume.None; refreshRequested = false;
                 if (connected) Disconnect("revoked");
@@ -456,7 +474,7 @@ namespace EightWest.Desktop
                 else if (failure == "reopen" && !connected) web.Visible = false; // nothing reopens it until Reconnect
                 else if (failure == "reopen") { chatNavigationFailed = true; connectionInterrupted = true; UpdateIdleStatus(); }
             };
-            web.CoreWebView2.NavigationCompleted += (s, e) =>
+            web.CoreWebView2.NavigationCompleted += async (s, e) =>
             {
                 if (!exiting && ReferenceEquals(web, currentWeb) && e.WebErrorStatus != CoreWebView2WebErrorStatus.OperationCanceled)
                 {
@@ -469,6 +487,19 @@ namespace EightWest.Desktop
                         pendingResume = Resume.None; refreshRequested = false;
                         connect.Text = CompanionLaunch.ConnectButton(pendingResume);
                         web.Visible = true; status.Text = CompanionLaunch.SignedOutMessage;
+                    }
+                    if (e.IsSuccess && e.NavigationId == signOutNavigation && !clearingProfile)
+                    {
+                        signOutNavigation = null;
+                        clearingProfile = true;
+                        connect.Enabled = false;
+                        await chatProfile.ResetAsync(async () =>
+                        {
+                            try { currentWeb.CoreWebView2.CookieManager.DeleteAllCookies(); }
+                            finally { await currentWeb.CoreWebView2.Profile.ClearBrowsingDataAsync(); }
+                        });
+                        clearingProfile = false;
+                        if (!exiting) UpdateConnect();
                     }
                 }
             };
@@ -935,7 +966,7 @@ namespace EightWest.Desktop
             launchTimer.Stop(); launchTimer.Dispose();
             connectionTimer.Stop(); connectionTimer.Dispose();
             SystemEvents.SessionSwitch -= SessionSwitch; tray.Visible = false; tray.Dispose();
-            bar.Dispose(); chat.Close(); web?.Dispose(); transport.Dispose(); shutdown.Dispose(); base.ExitThreadCore();
+            bar.Dispose(); chat.Close(); web?.Dispose(); chatProfile.Dispose(); transport.Dispose(); shutdown.Dispose(); base.ExitThreadCore();
         }
     }
 
