@@ -183,7 +183,8 @@ function westy_workflow_hold(PDO $pdo, int $sid): void
 {
     $tid = tenant_require();
     mp_active_tenant_write($pdo, $tid, static function (PDO $pdo) use ($tid,$sid): void {
-        $held=tenant_query($pdo, "UPDATE westy_alert_workflows SET attempts=10,last_error=?,updated_at=? WHERE tenant_id=? AND session_id=? AND (last_error IS NULL OR last_error NOT LIKE 'operator_retired:%')",
+        $held=tenant_query($pdo, "UPDATE westy_alert_workflows SET attempts=10,last_error=?,updated_at=? WHERE tenant_id=? AND session_id=?
+            AND (last_error IS NULL OR (last_error NOT LIKE 'operator_retired:%' AND last_error NOT LIKE 'claim_refused:%'))",
             ['workflow_needs_operator',gmdate('Y-m-d H:i:s'),$tid,$sid]);
         if ($held->rowCount()===1) westy_workflow_log($pdo,'clear_lost_retries',$sid);
     });
@@ -380,6 +381,18 @@ function westy_workflow_headers(string $body, ?int $now = null): array
         'X-8W-Timestamp: ' . $ts, 'X-8W-Signature: ' . $signature];
 }
 
+const WESTY_CLAIM_REFUSALS = ['human_owns_ticket','ticket_customer_conflict','workflow_scope_conflict',
+    'workflow_already_claimed','event_key_conflict'];
+
+function westy_workflow_claim_refusal(int $code, array $request, mixed $raw): ?string
+{
+    if ($code!==409 || ($request['schema_version']??null)!==1 || ($request['action']??null)!=='claim'
+        || ($request['expected_version']??null)!==0 || !is_string($raw)) return null;
+    $data=westy_continuation_json($raw);
+    return $data!==null && westy_continuation_keys($data,['ok','error']) && $data['ok']===false
+        && in_array($data['error'],WESTY_CLAIM_REFUSALS,true) ? $data['error'] : null;
+}
+
 /** Only this fixed suite destination may receive workflow metadata. No redirects or raw output. */
 function westy_workflow_send(string $body): array
 {
@@ -396,6 +409,10 @@ function westy_workflow_send(string $body): array
     $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
     $request=json_decode($body,true);
+    if (($request['action']??null)==='claim') {
+        $refusal=westy_workflow_claim_refusal($code,$request,$response);
+        if ($refusal!==null) return ['ok'=>false,'error'=>'claim_refused','code'=>$refusal];
+    }
     $v2=($request['schema_version']??null)>=2;
     $closeValidationError=($request['action']??'')==='close_no_action' && $code===422;
     if (($request['action']??null)==='close_self_recovered') {
@@ -431,7 +448,9 @@ function westy_workflow_send(string $body): array
     }
     if($code===409&&($request['schema_version']??null)===3&&is_array($data)&&count($data)===2&&($data['ok']??null)===false
         &&in_array($data['error']??null,['version_conflict','hardware_finding_not_found'],true))return ['ok'=>false,'error'=>$data['error']];
-    return $code >= 200 && $code < 300 && is_array($data) && ($data['error']??null)!=='close_no_action_refused' ? $data : ['ok' => false, 'error' => 'handoff_http_' . $code];
+    return $code >= 200 && $code < 300 && is_array($data) && ($data['error']??null)!=='close_no_action_refused'
+        && !(($request['action']??null)==='claim' && ($data['error']??null)==='claim_refused')
+        ? $data : ['ok' => false, 'error' => 'handoff_http_' . $code];
 }
 
 function westy_workflow_receipt_valid(array $request, array $r): bool
@@ -602,6 +621,26 @@ function westy_workflow_deliver(PDO $pdo, int $sid, ?callable $sender = null, ?b
                     throw new RuntimeException('Self-recovery handoff changed');
                 westy_self_recovery_audit($pdo,$w,'refused');
             }
+        } elseif (!$afterHandoff && $request['action']==='claim' && ($request['schema_version']??null)===1
+            && ($request['expected_version']??null)===0 && $w['remote_state']==='unclaimed'
+            && (int)$w['remote_version']===0 && $w['ticket_id']===null
+            && ($r['ok']??null)===false && ($r['error']??null)==='claim_refused'
+            && in_array($r['code']??null,WESTY_CLAIM_REFUSALS,true)) {
+            // Ten closes the outbox. Record the actual send count in the audit.
+            $closed=tenant_query($pdo,'UPDATE westy_alert_workflows SET attempts=10,last_error=?,updated_at=?
+                WHERE tenant_id=? AND id=? AND pending_payload=?',
+                ['claim_refused:'.$r['code'],gmdate('Y-m-d H:i:s'),$tid,$w['id'],$w['pending_payload']]);
+            if ($closed->rowCount()!==1) throw new RuntimeException('Claim outbox changed');
+            // The queue closes its own sessions. Staff starts have no queue tick.
+            require_once __DIR__.'/westy_alert_queue.php';
+            if (!westy_queue_installed($pdo) || tenant_session_without_queue_item($pdo,$sid)) {
+                require_once __DIR__.'/westy_diag.php';
+                westy_diag_session_close($pdo,$tid,$sid,'error',null);
+            }
+            require_once __DIR__.'/ai_staff.php';
+            ai_staff_record_after($pdo,static fn()=>mp_audit_write($pdo,$tid,null,(int)$w['agent_id'],'westy_claim_refused',
+                'session='.$sid.' workflow='.$w['id'].' code='.$r['code'].' sent='.((int)$w['attempts']+1)
+                .' alert='.($alert['status']==='resolved'?'resolved':'open'),'',true),'Westy claim refusal audit unavailable');
         } else {
             $attempt = (int)$w['attempts'] + 1;
             $s = tenant_prepare($pdo, 'UPDATE westy_alert_workflows SET attempts=?,next_attempt_at=?,last_error=?,updated_at=? WHERE id=? AND tenant_id=?');
@@ -926,9 +965,15 @@ function westy_workflow_public(?array $w): ?array
 {
     if (!$w) return null;
     $retired=westy_workflow_operator_retired($w);
+    $error=$w['last_error']??'';
+    $refused=(int)$w['attempts']>=10 && str_starts_with($error,'claim_refused:')
+        && in_array(substr($error,strlen('claim_refused:')),WESTY_CLAIM_REFUSALS,true);
+    $state=$retired?'retired':$w['remote_state'];
+    if ($refused) $state=$error==='claim_refused:human_owns_ticket'?'ticket_handled':'claim_conflict';
     return ['id' => $w['id'], 'ticket_id' => $w['ticket_id'], 'ticket_url' => $w['ticket_url'],
-        'state' => $retired?'retired':$w['remote_state'], 'handoff_pending' => !$retired && $w['pending_payload'] !== null,
-        'needs_operator' => !$retired && (int)$w['attempts'] >= 10, 'approval_policy' => 'Ordinary authorized work may proceed after review. Dangerous or disruptive actions require exact approval.'];
+        'state' => $state, 'handoff_pending' => !$retired && !$refused && $w['pending_payload'] !== null,
+        'needs_operator' => !$retired && $state!=='ticket_handled' && (int)$w['attempts'] >= 10,
+        'approval_policy' => 'Ordinary authorized work may proceed after review. Dangerous or disruptive actions require exact approval.'];
 }
 
 /** Read-only history projection. Execution callers keep the strict missing-ledger guard. */

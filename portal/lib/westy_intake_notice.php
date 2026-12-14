@@ -48,6 +48,18 @@ function westy_intake_notices(PDO $pdo,?int $now=null):array
     }catch(TenantScopeMissing|TenantNotScoped $e){throw $e;}
     catch(Throwable){/* Client pauses can still be shown if case history is unavailable. */}
     try{
+        $claims=westy_claim_alarm($pdo,$now);
+        if($claims['alarm']){
+            $total=$claims['refused']+$claims['unanswered'];
+            $notices[]=['level'=>'warn','text'=>"Safeharbor did not accept Westy's ticket claim for ".$total.($total===1?' alert':' alerts')
+                .' in the last 24 hours ('.$claims['refused'].' refused, '.$claims['unanswered'].' never answered). '
+                .'Westy did not work on those alerts. Latest: session '.$claims['latest_session'].' at '.$claims['latest_at']
+                .' UTC. Check those tickets and the Safeharbor ticket link.',
+                'links'=>[['Open latest case','westy_diag.php?session='.$claims['latest_session']]]];
+        }
+    }catch(TenantScopeMissing|TenantNotScoped $e){throw $e;}
+    catch(Throwable){/* Other notices remain available. */}
+    try{
         $clients=westy_intake_paused_clients($pdo,true);
         if($clients){
             $total=(int)$clients[0]['total'];

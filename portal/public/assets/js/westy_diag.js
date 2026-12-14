@@ -238,12 +238,15 @@
     }
     if (j.pending) renderApproval(j.pending); else approvalSlot.innerHTML = '';
     if (j.report) renderReport(j.report, inconclusive); else reportSlot.innerHTML = '';
+    var claimRefused = j.workflow && (j.workflow.state === 'ticket_handled' || j.workflow.state === 'claim_conflict');
     if (workflowStatus) {
       workflowStatus.textContent = '';
       if (j.workflow) {
         var w = j.workflow;
         var labels = {
           unclaimed: 'Waiting for Safeharbor to confirm the ticket.',
+          ticket_handled: 'Safeharbor did not give this ticket to Westy. The ticket is already closed, or a person or another Westy case has it. Westy did not start work on this alert.',
+          claim_conflict: "Safeharbor refused Westy's ticket claim because its records for this alert do not match Milepost's. An administrator needs to check the ticket and the client link in Safeharbor. Westy did not start work on this alert.",
           retired: 'This is a historical handoff retired by an administrator. It is not a new diagnosis. No repair or recovery is claimed.',
           reset: 'This is saved history from a ticket handoff reset. Original session evidence is retained. No repair or recovery is claimed.',
           continued: 'This is saved history. The same ticket continued in a new session after an assignee grant. These old commands were never dispatched. No repair or recovery is claimed.',
@@ -258,7 +261,7 @@
           closed_self_recovered: 'The alert cleared on its own. Westy changed nothing and Safeharbor closed the ticket without a repair charge.',
           resolved: 'Monitoring verified recovery and Safeharbor closed the ticket. Review approved time and billing in Coastmark.'
         };
-        workflowStatus.appendChild(el('p', 'alert alert-info', w.needs_operator
+        workflowStatus.appendChild(el('p', 'alert alert-info', !claimRefused && w.needs_operator
           ? 'The ticket handoff needs an administrator. No new command will run until it is reconciled.'
           : (labels[w.state] || 'Ticket status unavailable.')));
         workflowStatus.appendChild(el('p', 'muted small', w.approval_policy));
@@ -295,7 +298,8 @@
       feed.appendChild(el('p', 'muted small',
         'Session stopped. A command already sent may finish; Westy will send no new commands.'));
     }
-    if (j.status === 'error' && j.error) showError(j.error);
+    if (claimRefused) approvalSlot.textContent = '';
+    else if (j.status === 'error' && j.error) showError(j.error);
     if (terminal) stopped = !(j.workflow && !j.workflow.needs_operator
       && (j.workflow.handoff_pending || j.workflow.state === 'working' || j.workflow.state === 'unclaimed'));
   }

@@ -862,6 +862,16 @@ function tenant_device_has_customer_installation(PDO $pdo,int $agentId,int $jobI
     return $q->fetchColumn()!==false;
 }
 
+/** Session IDs are unique across tenants. A mismatched queue item still counts as an item. */
+function tenant_session_without_queue_item(PDO $pdo, int $sid): bool
+{
+    $q=$pdo->prepare('SELECT 1 FROM westy_diag_sessions s LEFT JOIN westy_alert_queue_items i ON i.session_id=s.id
+        WHERE s.tenant_id=? AND s.id=? AND i.session_id IS NULL'
+        . ($pdo->inTransaction() && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME)==='mysql'?' FOR UPDATE':''));
+    $q->execute([tenant_require(),$sid]);
+    return $q->fetchColumn()!==false;
+}
+
 /** Same current-owner boolean exception as execution fences; exposes no former tenant evidence. */
 function tenant_device_has_queue_fence(PDO $pdo, int $agentId): bool
 {
