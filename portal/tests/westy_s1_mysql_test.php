@@ -6,6 +6,10 @@ require __DIR__.'/endpoint_terminal_alert_mysql_test.php';
 // The bootstrap loads the driver, not automatic intake; only the cron loads that in production.
 // Load it from the fixture's own lib copy, as westy_adaptive_cases_test.php does.
 require_once $root.'/lib/westy_automatic_queue.php';
+$answerFor=static fn(string $decision,string $reason,string $power='no'):Closure=>
+    static fn(string $prompt=ENDPOINT_TERMINAL_AUTO_REVIEW_PROMPT)=>['ok'=>true,'data'=>['decision'=>$decision,'reason'=>$reason]
+        +($prompt===ENDPOINT_TERMINAL_AUTO_REVIEW_PROMPT?['what_it_does'=>'Synthetic action','can_restart_or_sign_out'=>$power,
+            'power_reason'=>$power==='no'?'none':'Synthetic power reason']:[])];
 $ordinary=static fn()=>['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Synthetic independent review']];
 $resetS1=static function(bool $sponsored=true)use($p,$resetV2):void{
     $p->exec('DELETE FROM westy_automatic_queue_origins');$p->exec('DELETE FROM westy_automatic_intake');

@@ -34,7 +34,8 @@ $request=static function(?array $result=null)use($root,$endpoint,$token):array{
     check(($reply['ok']??false)===true,'ordinary job response: '.($reply['error']??'missing'));
     return $reply;
 };
-$begin=static function(bool $automatic=true,string $level='auto',bool $retryAssess=false,bool $matching=true)use($p,$resetS1,$startS1,$system,$finish,$ordinary):array{
+$automaticRead=$answerFor('ordinary','Reads device state');
+$begin=static function(bool $automatic=true,string $level='auto',bool $retryAssess=false,bool $matching=true)use($p,$resetS1,$startS1,$system,$finish,$ordinary,$automaticRead):array{
     $resetS1();$GLOBALS['CONFIG']['westy_repairs']['enabled']=true;
     $p->exec("UPDATE ai_staff_members SET status='active',stopped_by=NULL,stopped_at=NULL WHERE tenant_id=1");
     $p->prepare('UPDATE client_autonomy_policies SET level_c1=?,stopped_at=NULL WHERE tenant_id=1 AND client_id=1')->execute([$level]);
@@ -49,7 +50,7 @@ $begin=static function(bool $automatic=true,string $level='auto',bool $retryAsse
     if($automatic)$q=$startS1();
     else{$q=westy_queue_start($p,1,[1],westy_workflow_uuid());westy_queue_tick($p);}
     $item=queue_item($q);$sid=(int)$item['session_id'];check($sid>0,'case admitted and attached');
-    $GLOBALS['queue_provider_reply']=$ordinary();westy_queue_tick($p);
+    $GLOBALS['queue_provider_reply']=$automatic?$automaticRead():$ordinary();westy_queue_tick($p);
     $claim=$system(1,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];
     if($retryAssess){
         $p->prepare("UPDATE endpoint_shell_actions SET claimed_at=UTC_TIMESTAMP()-INTERVAL 21 SECOND WHERE tenant_id=1 AND action_id=?")
@@ -202,12 +203,12 @@ check($rows===[$marker.'intent',$marker.'outcome outcome=refused:skipped'] && !w
     && !$GLOBALS['queue_provider_requests'],'dispatch refusal after successful previews rolls back the job and records its reason');
 $GLOBALS['queue_provider_reply']=$report;westy_queue_tick($p);
 check($audits($s,'westy_recipe_first')===$rows && count($GLOBALS['queue_provider_requests'])===1,'a refused reservation resumes diagnosis on the next tick');
-[$q,$s,$w]=$begin(level:'propose');$propose(westy_workflow_checks()['storage']);westy_queue_tick($p);
+[$q,$s,$w]=$begin(level:'propose');$propose(westy_workflow_checks()['storage'],power:'no');westy_queue_tick($p);
 $second=$system(1,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal'];$finish(1,$second);
 $stages=westy_adaptive_history($p,$s);
 check(westy_adaptive_saved_stage(end($stages))['name']==='diagnose','case has already dispatched a genuine later adaptive stage');
 $p->exec("UPDATE client_autonomy_policies SET level_c1='auto' WHERE tenant_id=1 AND client_id=1");
-$GLOBALS['queue_provider_reply']=$ordinary();westy_queue_tick($p);
+$GLOBALS['queue_provider_reply']=$automaticRead();westy_queue_tick($p);
 check(!$audits($s,'westy_recipe_first') && !westy_repair_current_attempt($p,$w),'a newly eligible recipe cannot interrupt a later stage');
 
 $stop=static function(string $kind,array $q)use($p):void{
@@ -226,7 +227,7 @@ foreach(['intake','queue','role','client','takeover'] as $kind){
     check(!$audits($s,'westy_recipe_first') && !$cards($q) && !westy_repair_current_attempt($p,$w),'no recipe after '.$kind);
 }
 foreach([[true,false],[true,true],[false,true]] as [$automatic,$matching]){
-    [$q,$s,$w]=$begin($automatic,matching:$matching);$propose(westy_workflow_checks()['storage']);
+    [$q,$s,$w]=$begin($automatic,matching:$matching);$propose(westy_workflow_checks()['storage'],power:$automatic?'no':null);
     if(!$matching){$stop('client',$q);westy_queue_tick($p);}
     else{
         // The candidate passed preview. The client stops before the recipe's locked decision.
@@ -261,7 +262,7 @@ $failed=static function(string $kind='provider')use($p,$begin,$audits):array{
 };
 [$q,$s,$w]=$failed();$held=queue_item($q);westy_queue_tick($p);
 check(count($GLOBALS['queue_provider_requests'])===1 && queue_item($q)===$held && westy_diag_probe_count($p,(int)$s['id'])===1,'60 second backoff leaves item, command and provider count untouched');
-$ageRetry($s);$propose(westy_workflow_checks()['storage']);westy_queue_tick($p);
+$ageRetry($s);$propose(westy_workflow_checks()['storage'],power:'no');westy_queue_tick($p);
 $grant=$system(1,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false])['terminal']??null;
 check($grant && count($GLOBALS['queue_provider_requests'])===3 && westy_diag_probe_count($p,(int)$s['id'])===2,'ordinary retry runs both planner and independent reviewer and reserves a fresh command');
 [$q,$s,$w]=$failed('malformed');$ageRetry($s);
@@ -295,7 +296,7 @@ check($snapshot()===$held && !$handoffs && count($GLOBALS['queue_provider_reques
     'L1 role Stop holds the entire waiting case across ticks without a provider call or ticket handoff');
 s3_fixture_post($p,1,['action'=>'ai_staff_resume','ai_staff_id'=>ai_staff_member($p,'l1_tech')['id']]);
 $system(1,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);
-$propose(westy_workflow_checks()['storage']);westy_queue_tick($p);
+$propose(westy_workflow_checks()['storage'],power:'no');westy_queue_tick($p);
 check(count($GLOBALS['queue_provider_requests'])===3 && westy_diag_probe_count($p,(int)$s['id'])===2
     && count($audits($s,'westy_infra_retry'))===1 && !$audits($s,'westy_session_closed'),'Resume runs the due retry with its independent review');
 
@@ -326,7 +327,7 @@ check(queue_item($q)['reason']==='terminal_offline' && westy_queue_get($p,$q['id
 $system(1,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);westy_queue_tick($p);
 check($audits($s,'westy_session_closed')===['session='.$s['id'].' cause=escalation:stopped'] && count($GLOBALS['queue_provider_requests'])===1
     && westy_diag_probe_count($p,(int)$s['id'])===1,'reconnection reaches the client Stop before any retry call or command');
-[$q,$s,$w]=$failed();$ageRetry($s);$propose(westy_workflow_checks()['storage']);
+[$q,$s,$w]=$failed();$ageRetry($s);$propose(westy_workflow_checks()['storage'],power:'no');
 $GLOBALS['queue_provider_hook']=static fn()=>$stop('client',$q);
 westy_queue_tick($p);westy_queue_tick($p);
 check(count($GLOBALS['queue_provider_requests'])===2 && westy_diag_probe_count($p,(int)$s['id'])===1

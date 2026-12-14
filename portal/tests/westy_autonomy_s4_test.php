@@ -505,6 +505,14 @@ foreach($scripts as [$script,$st]){
         &&$schemaWire['properties']['decision']['enum']===$oldDecisions&&!array_key_exists('rules',$old['review'])
         &&$old['review']['review_available']===true,'R4 attended scope and schema '.$class);
 }
+$shortReply=static fn()=>['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Reads state']];
+foreach([[$read,null],[westy_adaptive_assessment_script(),westy_adaptive_stage('assess',300,'Synthetic assessment')]] as [$body,$st]){
+    $saved=endpoint_terminal_alert_review($pdo,$session,$body,'Read current state',[],$shortReply,$st);
+    $review=$saved['review'];
+    s4_check($review['rules']==='auto'&&$review['review_available']===false&&$review['power']['answer']==='unavailable'
+        &&westy_autonomy_gate($pdo,$session,$body,$saved,true)==='prompt',
+        'A two-field automatic reply is unavailable for '.westy_autonomy_class($body,$st));
+}
 foreach(['offline'=>'offline','unknown verdict'=>'bad verdict','non-string verdict'=>true] as $label=>$fault){
     foreach($scripts as $index=>[$script,$st]){
         [$saved]=$capture($session,$script,$st,$fault);

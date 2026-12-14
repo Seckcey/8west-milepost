@@ -98,10 +98,6 @@ $resetS4=static function(bool $sponsor=true)use($p,$resetS1):void{
     $p->exec('UPDATE ai_staff_caps SET case_micro_usd=1000000000,client_month_micro_usd=1000000000,tenant_day_micro_usd=1000000000,device_day_actions=1000,client_day_actions=1000,tenant_day_actions=1000');
 };
 $enableUpdates=static function()use($p):void{s1_fixture_install_window($p);$current=westy_policy_read($p);$caps=$current['capabilities'];$caps['automatic_updates']=true;westy_policy_save($p,1,$current['revision'],$caps);};
-$answerFor=static fn(string $decision,string $reason,string $power='no'):Closure=>
-    static fn(string $prompt=ENDPOINT_TERMINAL_AUTO_REVIEW_PROMPT)=>['ok'=>true,'data'=>['decision'=>$decision,'reason'=>$reason]
-        +($prompt===ENDPOINT_TERMINAL_AUTO_REVIEW_PROMPT?['what_it_does'=>'Synthetic action','can_restart_or_sign_out'=>$power,
-            'power_reason'=>$power==='no'?'none':'Synthetic power reason']:[])];
 $ordinary=$answerFor('ordinary','Synthetic independent review');
 $script='Get-Date > C:\Windows\Temp\synthetic-s4.txt';
 $updates=[['id'=>'12345678-1234-1234-1234-123456789abc','revision'=>1,'type'=>'Driver']];
