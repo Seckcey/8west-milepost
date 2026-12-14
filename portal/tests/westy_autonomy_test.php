@@ -8,6 +8,31 @@ $checks=0;
 function s0_check(bool $ok,string $label):void{global $checks;if(!$ok)throw new RuntimeException($label);$checks++;}
 $ordinary=['decision'=>'ordinary','review_available'=>true];
 $policy=['capabilities'=>['automatic_updates'=>false],'dangerous_actions_require_approval'=>true];
+$read='Get-Service -Name Spooler';
+foreach([$read,'Restart-Computer'] as $text){
+    s0_check((westy_autonomy_hold_reason(null,$text)??'Original explanation')==='Original explanation',
+        'Older route keeps the proposed explanation');
+    s0_check((westy_autonomy_hold_reason($ordinary,$text)??'Service status')==='Service status',
+        'Non-automatic rules preserve the existing reason');
+}
+foreach(['ordinary','approval'] as $answer){
+    $review=['rules'=>'auto','decision'=>$answer,'review_available'=>true];
+    s0_check(westy_autonomy_decision('auto',$read,$policy,true,$review)==='prompt','Missing power answer requires a card');
+    $review['power']=['answer'=>'no','what'=>'Reads services','reason'=>'none','script_sha256'=>hash('sha256','Restart-Computer')];
+    foreach(['auto','auto_notify'] as $level){
+        s0_check(westy_autonomy_decision($level,'Restart-Computer',$policy,true,$review)==='prompt',
+            "A review alone cannot authorize a restart at $level with $answer");
+    }
+    s0_check(westy_autonomy_hold_reason($review,$read)==='The reviewer did not give a usable answer, so this was not run automatically.',
+        'Mismatched answer gets the unavailable message');
+    s0_check(westy_autonomy_hold_reason($review,'')==='This command contains text that cannot be checked safely. A person must read it.',
+        'Unreadable text has its own message');
+    s0_check(!westy_autonomy_power_clear($review,$read),'Another command cannot grant power clearance');
+    $review['power']['script_sha256']=hash('sha256',$read);
+    s0_check(westy_autonomy_hold_reason($review,$read)===null,'A clear answer keeps the existing reason');
+    s0_check(westy_autonomy_decision('auto',$read,$policy,true,$review)==='run',
+        'An ordinary service query remains automatic');
+}
 // T8: preserve every S0 expectation through the no-client-row defaults. The old parameter named
 // the person's mode; S4's pure function takes the resolved class level instead.
 function s0_decision(string $base,string $script,?array $policy,bool $diagnostics,?array $review=null,?array $stage=null,bool $legacy=false):string

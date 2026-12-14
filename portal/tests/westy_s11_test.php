@@ -123,6 +123,7 @@ $setRule=static function(string $rule)use($p):void {
 $sessions=$p->query('SELECT * FROM westy_diag_sessions ORDER BY id')->fetchAll();
 $review=['review'=>['rules'=>'auto','decision'=>'ordinary','review_available'=>true]];
 $plant='Set-Variable -Name S11SyntheticFlag -Value 1';
+$review['review']['power']=['answer'=>'no','reason'=>'none','what'=>'Sets a flag','script_sha256'=>hash('sha256',$plant)];
 $check=westy_workflow_checks()['event_log_errors'];
 $plan=endpoint_shell_compile([['command'=>'Get-Service','parameters'=>[]]]);
 $update=['id'=>'12345678-1234-4234-8234-123456789abc','revision'=>1,'type'=>'Software'];
