@@ -100,6 +100,12 @@ $pdo->exec("CREATE TABLE users(id INTEGER PRIMARY KEY,tenant_id INTEGER,role TEX
  INSERT INTO users VALUES(1,1,'admin',1,'<b>Sponsor</b>','admin','auto'),(2,1,'tech',1,'Tech','tech','auto'),(3,2,'admin',1,'Other','other','ask');
  CREATE TABLE clients(id INTEGER PRIMARY KEY,tenant_id INTEGER,name TEXT);INSERT INTO clients VALUES(1,1,'<script>Client</script>'),(2,2,'Other client');
  CREATE TABLE agents(id INTEGER PRIMARY KEY,tenant_id INTEGER,client_id INTEGER);INSERT INTO agents VALUES(1,1,1);
+ CREATE TABLE patch_rollouts(id INTEGER PRIMARY KEY,tenant_id INTEGER);
+ CREATE TABLE patch_rollout_targets(id INTEGER PRIMARY KEY,rollout_id INTEGER,agent_id INTEGER,state TEXT,
+     kb_list TEXT,install_job_id INTEGER,winget_job_id INTEGER);
+ CREATE TABLE jobs(id INTEGER PRIMARY KEY,agent_id INTEGER,job_type TEXT,status TEXT,picked_at TEXT,finished_at TEXT,payload TEXT,created_by INTEGER);
+ CREATE TABLE tenant_settings(tenant_id INTEGER PRIMARY KEY,updates_stopped_at TEXT,updates_stopped_by INTEGER,patch_blocked_kbs TEXT);
+ CREATE TABLE repair_executions(tenant_id INTEGER,agent_id INTEGER,job_id INTEGER,owner_kind TEXT,delivered_at TEXT,subject_id INTEGER,session_id INTEGER);
  CREATE TABLE westy_tenant_sponsors(tenant_id INTEGER PRIMARY KEY,user_id INTEGER,accepted_at TEXT,revoked_at TEXT);
  INSERT INTO westy_tenant_sponsors VALUES(1,1,'2026-01-01 00:00:00',NULL);
  CREATE TABLE westy_diag_sessions(id INTEGER PRIMARY KEY,tenant_id INTEGER,agent_id INTEGER,user_id INTEGER,workflow_key TEXT);
@@ -170,7 +176,13 @@ s4_check(westy_autonomy_effective($pdo,$session,'C4')['level']==='off','T6 Stop 
 client_autonomy_resume($pdo,1,2);
 $updates=[['id'=>'12345678-1234-1234-1234-123456789abc','revision'=>1,'type'=>'Driver']];
 $stage=westy_adaptive_stage('install_updates',3600,'Synthetic scan',$updates);$install=westy_adaptive_install_script($updates);
-$approved=['script'=>$install,'decision'=>'approved','terminal_review_json'=>json_encode(['stage'=>$stage])];
+$approved=['id'=>1,'script'=>$install,'decision'=>'approved','terminal_review_json'=>json_encode(['stage'=>$stage])];
+$control('C2-updates');
+$pdo->exec("INSERT INTO tenant_settings(tenant_id,updates_stopped_at) VALUES(1,'2026-01-01 00:00:00')");
+s4_check(westy_autonomy_gate($pdo,$session,$install,['stage'=>$stage],true,$refusal)==='refuse' && $refusal['reason']==='stopped'
+    && !westy_autonomy_probe_enabled($pdo,$session,$approved),'an MSP stop has the same effect as the client update stop');
+s4_check(westy_autonomy_effective($pdo,$session,'C0')['level']==='auto','the MSP update stop leaves read-only work alone');
+$pdo->exec('DELETE FROM tenant_settings WHERE tenant_id=1');
 foreach(['pause','stop'] as $hold){
     $control('C2-updates');s4_check(westy_autonomy_probe_enabled($pdo,$session,$approved),'T6 approved update positive control');
     if($hold==='pause')client_updates_pause($pdo,1,null);else client_updates_stop($pdo,1);

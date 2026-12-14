@@ -37,6 +37,24 @@ adaptive_check($first['stage']['timeout_seconds']===300,'scan receives a real sc
 adaptive_check(!isset(westy_adaptive_reduce([$row(1,'assess',$facts)])['turn']),'fresh empty scan proceeds to original-symptom diagnosis');
 $pending=$facts;$pending['update_scan']['total']=1;$pending['update_scan']['updates']=[$driver+['title'=>'Synthetic network driver','kb'=>'']];
 $install=westy_adaptive_reduce([$row(1,'assess',$pending)]);
+$mixed=$pending;
+$mixed['update_scan']['updates'][]=['revision'=>3,'kb'=>'123456,789012']+$driver;
+$mixed['update_scan']['updates'][]=['revision'=>4,'kb'=>'KB234567']+$driver;
+$mixed['update_scan']['total']=3;
+$assessment=$row(1,'assess',$mixed);
+$filtered=westy_adaptive_reduce([$assessment],['KB789012']);
+adaptive_check($filtered['stage']['updates']===[array_replace($driver,['revision'=>4])]
+    && $filtered['turn']['probe_script']===westy_adaptive_install_script([['id'=>$driver['id'],'revision'=>4,'type'=>'Driver']]),
+    'only the exact readable and unblocked revision reaches the install script');
+$queuedHistory=[$assessment,['id'=>2]];
+adaptive_check(westy_adaptive_stage_unblocked($queuedHistory,2,$filtered['stage'],['KB789012']),
+    'an unrelated block still permits the exact approved batch');
+adaptive_check(!westy_adaptive_stage_unblocked($queuedHistory,2,$filtered['stage'],['KB234567'])
+    && !westy_adaptive_stage_unblocked($queuedHistory,2,$install['stage'],['KB789012'])
+    && !westy_adaptive_stage_unblocked($queuedHistory,3,$filtered['stage'],['KB789012']),
+    'a new block, different evidence or another probe refuses the reserved command');
+adaptive_check(!isset(westy_adaptive_reduce([$row(1,'assess',$pending)],['KB789012'])['turn']),
+    'an update without a readable KB is left out while any number is blocked');
 adaptive_check($install['stage']['updates']===[$driver]&&$install['stage']['timeout_seconds']===3600,'no-KB driver selected by exact update identity and revision');
 adaptive_check(str_contains($install['turn']['probe_script'],'RevisionNumber=')&&!str_contains($install['turn']['probe_script'],'KBArticleIDs'),'installation never substitutes a KB match for driver identity');
 $deferred=westy_adaptive_outside_window($install);

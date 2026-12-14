@@ -5,6 +5,7 @@ require_once __DIR__.'/westy_autonomy.php';
 
 const CLIENT_AUTONOMY_UPLOAD_MAX=20*1024*1024;
 const CLIENT_AUTONOMY_LIMIT_LABELS = ['sponsor'=>'No active sponsor','capability'=>'The MSP setting is off',
+    'update_stop'=>'Automatic updates are stopped for all computers',
     'client'=>'The saved client level','recipe'=>'The supported recipe limit','stop'=>'Work is stopped or paused',
     'allow'=>'An administrator has not allowed this fix yet','storage'=>'The saved settings need review','unavailable'=>'Settings could not be read'];
 
@@ -417,8 +418,10 @@ function client_updates_stop(PDO $pdo,int $client):array
     return client_autonomy_write($pdo,$client,false,static function(array $actor,array $old)use($pdo):array{
         $next=$old;$next['updates_stopped_at']=gmdate('Y-m-d H:i:s');$next['updates_stopped_by']=(int)$actor['id'];
         $next=client_autonomy_store($pdo,$old,$next,$actor,'Updates stopped by signed-in staff');
-        mp_audit_write($pdo,tenant_require(),(int)$actor['id'],null,'client_updates_stop',client_autonomy_audit_detail($old,$next),'',true);
-        return $next;
+        require_once __DIR__.'/patch_stop.php';
+        $result=patch_stop_cancel_queued($pdo, (int)$old['client_id'], [], 'client updates were stopped.');
+        mp_audit_write($pdo,tenant_require(),(int)$actor['id'],null,'client_updates_stop',patch_stop_client_audit($old,$next,$result),'',true);
+        return $next+['cancellations'=>$result];
     });
 }
 /** Date controls explicitly use UTC. Reject normalized invalid dates and past pause deadlines. */
@@ -440,8 +443,10 @@ function client_updates_pause(PDO $pdo,int $client,?string $until):array
             throw new DomainException('Only a current MSP administrator can shorten a pause.');
         $next=$old;$next['updates_paused_at']=gmdate('Y-m-d H:i:s');$next['updates_paused_until']=$until;$next['updates_paused_by']=(int)$actor['id'];
         $next=client_autonomy_store($pdo,$old,$next,$actor,'Updates paused by signed-in staff');
-        mp_audit_write($pdo,tenant_require(),(int)$actor['id'],null,'client_updates_pause',client_autonomy_audit_detail($old,$next),'',true);
-        return $next;
+        require_once __DIR__.'/patch_stop.php';
+        $result=patch_stop_cancel_queued($pdo, (int)$old['client_id'], [], 'client updates were paused.');
+        mp_audit_write($pdo,tenant_require(),(int)$actor['id'],null,'client_updates_pause',patch_stop_client_audit($old,$next,$result),'',true);
+        return $next+['cancellations'=>$result];
     });
 }
 function client_updates_resume(PDO $pdo,int $client,int $revision):array

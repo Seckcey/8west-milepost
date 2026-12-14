@@ -14,7 +14,7 @@ register_shutdown_function(static function () use ($dir): void {
 foreach (['bootstrap','tenancy','winget','patch_schedule','patch_health_gate','ai_staff','westy_autonomy'] as $dependency) {
     file_put_contents($dir.'/'.$dependency.'.php', '<?php');
 }
-foreach (['capabilities','policy','client_autonomy','patch_hold','patch_restart_gate','patch_outcome','patch','patch_planner'] as $name) {
+foreach (['capabilities','policy','client_autonomy','patch_hold','patch_stop','patch_restart_gate','patch_outcome','patch','patch_planner'] as $name) {
     copy(__DIR__.'/../lib/'.$name.'.php', $dir.'/'.$name.'.php');
     require_once $dir.'/'.$name.'.php';
 }

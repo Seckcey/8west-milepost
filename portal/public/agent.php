@@ -234,9 +234,20 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             if (!$kbs) {
                 $_SESSION['mp_flash'] = ['err', 'No updates selected.'];
             } else {
-                mp_job_insert(db(), $id, (int)$user['id'], 'patch_install', implode(',', $kbs));
-                audit((int)$user['id'], $id, 'patch_install', count($kbs) . ' KBs: ' . implode(',', $kbs));
-                $_SESSION['mp_flash'] = ['ok', count($kbs) . ' update(s) queued to install — this can take several minutes. Use "Scan now" afterward to refresh.'];
+                try {
+                    $_SESSION['mp_flash'] = mp_active_tenant_write(db(), tenant_require(), static function (PDO $pdo) use ($id,$user,$kbs): array {
+                        $blocked = array_intersect($kbs, patch_tenant_stop($pdo)['blocked_kbs']);
+                        if ($blocked) return ['err', 'These updates are blocked: ' . implode(', ', $blocked) . '. No updates were queued.'];
+                        mp_job_insert($pdo, $id, (int)$user['id'], 'patch_install', implode(',', $kbs));
+                        audit((int)$user['id'], $id, 'patch_install', count($kbs) . ' KBs: ' . implode(',', $kbs));
+                        return ['ok', count($kbs) . ' update(s) queued to install — this can take several minutes. Use "Scan now" afterward to refresh.'];
+                    });
+                } catch (WestyAdaptiveUpdateBusy $e) {
+                    $_SESSION['mp_flash'] = ['err', 'A Windows update is already queued or running on this computer.'];
+                } catch (Throwable $e) {
+                    error_log('Manual Windows install could not be confirmed. ' . get_class($e));
+                    $_SESSION['mp_flash'] = ['err', 'Could not confirm this install. Check the computer before trying again.'];
+                }
             }
         }
     } elseif ($action === 'patch_rollback') {
