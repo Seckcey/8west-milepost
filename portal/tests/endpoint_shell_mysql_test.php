@@ -40,6 +40,26 @@ foreach([[$ordinary,true],[$inspect,false]] as [$request,$approval]){
         &&$payload['script']===($request['script']??$plain)&&$payload['approval_required']===$approval,'approval for '.$request['mode']);
     $shellSvc('shell_cancel',$common($request));
 }
+foreach(['unsupported command','different script','different digest'] as $case){
+    $request=$newInput();$receipt=$shellSvc('shell_queue',$request);
+    $query=$p->prepare('SELECT payload_id FROM endpoint_shell_actions WHERE tenant_id=1 AND action_id=?');
+    $query->execute([$receipt['action_id']]);
+    $payload=desktop_transient_take($query->fetchColumn());
+    if($case==='unsupported command')$payload['plan'][0]['command']='Get-SyntheticSample';
+    else{
+        $payload['script']=$plain;
+        if($case==='different digest')$payload['plan']=$inspect['plan'];
+    }
+    $id=desktop_transient_put($payload);
+    $p->prepare('UPDATE endpoint_shell_actions SET payload_id=? WHERE tenant_id=1 AND action_id=?')->execute([$id,$receipt['action_id']]);
+    $reply=$shellNative('shell_poll',['policy_version'=>1]);
+    $result=$shellSvc('shell_result',$common($request));
+    dx_check($reply===['ok'=>true,'state'=>'idle']&&$result['state']==='refused'&&$result['retry_allowed']===false
+        &&$result['result']===null&&!is_file(desktop_transient_directory().'/'.$id),'inspect collection refuses '.$case);
+    $events=$p->prepare('SELECT event FROM desktop_interactive_events WHERE tenant_id=1 AND action_id=?');
+    $events->execute([$receipt['action_id']]);
+    dx_check(in_array('shell_policy_changed',$events->fetchAll(PDO::FETCH_COLUMN),true),'inspect policy event for '.$case);
+}
 $intent=$newInput();$queued=$shellSvc('shell_queue',$intent);
 dx_check($shellSvc('shell_queue',$intent)['action_id']===$queued['action_id'],'same request returns one immutable command');
 dx_check(dx_denied(fn()=>$shellSvc('shell_queue',array_replace($intent,['effect'=>'Changed effect']))),'same request cannot change approved effect');
@@ -52,6 +72,7 @@ dx_check($freshAction['state']==='queued','default Allow accepts a new independe
 $shellSvc('shell_cancel',$common($freshRequest));
 dx_check(dx_denied(fn()=>desktop_transaction($p,static function()use($p):void{desktop_agent($p,1,1);repair_execution_assert_idle($p,1,false);})),'background execution shares companion fence');
 $legacyReply=$shellNative('shell_poll',['policy_version'=>1]);$claimed=$legacyReply['shell'];
+dx_check($legacyReply['state']==='claimed'&&$claimed['action_id']===$queued['action_id'],'matching inspect plan is claimed');
 dx_check(array_keys($legacyReply)===['ok','state','shell'],'old companion receives unchanged response shape without timing fields');
 dx_check(!$claimed['approval_required']&&$claimed['mode']==='inspect','validated routine check is automatic by default');
 dx_check(!isset($shellNative('shell_poll',['policy_version'=>1])['shell']),'lost delivery cannot redeliver script');
