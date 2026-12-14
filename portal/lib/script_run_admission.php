@@ -442,6 +442,12 @@ function saved_script_command_authorized(PDO $pdo, array $repair, array $hint, a
 function script_run_guard_waiting(PDO $pdo, int $agentId, bool $allow, array $shells, array $priorJobs, bool $lock): bool
 {
     if ($allow) return false;
+    // Cron's advisory recheck has no owning transaction for historical closeouts.
+    if (!$lock && !$pdo->inTransaction()) {
+        $pdo->beginTransaction();
+        try { return script_run_guard_waiting($pdo, $agentId, false, $shells, $priorJobs, false); }
+        finally { $pdo->rollBack(); }
+    }
     require_once __DIR__ . '/repair_reconciliation.php';
     require_once __DIR__ . '/repair_execution.php';
     require_once __DIR__ . '/execution_review.php';

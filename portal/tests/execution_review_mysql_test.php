@@ -50,10 +50,10 @@ function review_audits(PDO $p): int
 {
     return (int)$p->query("SELECT COUNT(*) FROM audit_log WHERE action IN ('execution_closed_unknown','execution_cancelled_unsent')")->fetchColumn();
 }
-function review_bar(PDO $p, bool $admin): string
+function review_bar(PDO $p, bool $admin, int $aid=501): string
 {
     ob_start();
-    try { execution_review_bar($p,501,$admin); return trim((string)ob_get_contents()); }
+    try { execution_review_bar($p,$aid,$admin); return (string)ob_get_contents(); }
     finally { ob_end_clean(); }
 }
 function review_wait(PDO $p, int $run, int $tenant=1, int $aid=501, string $reason='execution_guard_deny'): void
@@ -372,3 +372,53 @@ check(repair_execution_expire_stale_queue_tick($p)['expired']===1 && execution_r
 $next=mp_job_insert($p,501,1,'powershell','Synthetic new script');
 check($next>51103 && intake_sql($p,'SELECT status FROM jobs WHERE id=?',[$next])->fetchColumn()==='queued',
     'The computer admits a new script');
+
+// Use the real historical validator and its synthetic evidence in the disposable fixture.
+function fence_transaction(PDO $pdo, callable $test): mixed
+{
+    $pdo->beginTransaction();
+    try { return $test(); }
+    finally { $pdo->rollBack(); }
+}
+fence_seed_closeout($p,$root,$customer);
+$device=execution_review_agent($p,3,false);
+check(array_column(execution_review_list($p,3),'ref')===[41001] && !$p->inTransaction(),
+    'An expired delivery without closeout remains visible');
+fence_reconcile($p);
+foreach ([false,true] as $snapshot) {
+    try {
+        repair_reconciliation_context($p,41001,false,true,$snapshot);
+        check(false,'Unowned reconciliation must throw');
+    } catch (LogicException $e) {
+        check($e->getMessage()==='Reconciliation requires an ownership transaction','Ownership required even for snapshots');
+    }
+}
+check(execution_review_collect($p,$device,false)['items']===[] && !$p->inTransaction(),'Page excludes recorded closeout');
+check(execution_review_list($p,3)===[] && !$p->inTransaction(),'List excludes recorded closeout');
+check(execution_review_notice($p,3)===0 && review_bar($p,true,3)==='' && !$p->inTransaction(),'Closed delivery has no notice');
+$history=execution_review_jobs($p,3,null,false);
+check(!script_run_guard_waiting($p,3,false,[],$history,false) && !$p->inTransaction(),'Advisory recheck recognizes closeout');
+$p->beginTransaction();
+try {
+    $p->exec('SAVEPOINT review_caller');
+    check(execution_review_list($p,3)===[] && review_bar($p,true,3)===''
+        && !script_run_guard_waiting($p,3,false,[],$history,false) && $p->inTransaction(),'Caller retains transaction');
+    $p->exec('ROLLBACK TO SAVEPOINT review_caller');
+} finally { $p->rollBack(); }
+
+// A wrong-shaped manifest raises TypeError inside the notice snapshot.
+$manifestPath=$root.'/resources/repair_reconciliation_20260917.json';
+$manifestBody=file_get_contents($manifestPath);
+$noticeLog=$root.'/review-notice.log';
+$previousLog=ini_set('error_log',$noticeLog);
+try {
+    file_put_contents($manifestPath,'null');
+    check(review_bar($p,true,3)==='' && !$p->inTransaction(),'A failed notice leaves the page running with no output');
+    $lines=file($noticeLog,FILE_IGNORE_NEW_LINES);
+    check(count($lines)===1 && preg_match('/^(?:\\[[^\\]]+\\] )?Execution review notice failed: TypeError$/D',$lines[0])===1,
+        'One fixed notice log line contains only the exception class');
+} finally {
+    ini_set('error_log',$previousLog);
+    file_put_contents($manifestPath,$manifestBody);
+    if (is_file($noticeLog)) unlink($noticeLog);
+}
