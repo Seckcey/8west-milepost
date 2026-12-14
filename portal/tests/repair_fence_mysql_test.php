@@ -451,6 +451,61 @@ if ($group === 'poll' || $group === 'legacy_poll') {
         queue_finish_job($id);
         queue_finish_job($old);
     }
+    if ($coordinated) {
+        $seedQueued = static function (int $id, string $kind, string $body, ?int $session = null) use ($p): void {
+            repair_test_seed_unknown_job($p,$id,1,$body);
+            intake_sql($p,"UPDATE jobs SET status='queued',picked_at=NULL,finished_at=NULL WHERE id=?",[$id]);
+            intake_sql($p,"INSERT INTO repair_executions(tenant_id,agent_id,job_id,owner_kind,owner_token,subject_id,session_id,script_sha256,expires_at)
+                VALUES(1,1,?,?,?,1,?,?,UTC_TIMESTAMP()+INTERVAL 5 MINUTE)",
+                [$id,$kind,hash('sha256','fixture-'.$id),$session,hash('sha256',$body)]);
+        };
+        $seedQueued(71001,'schedule','Synthetic scheduled command');
+        $seedQueued(71002,'automation','Synthetic automation');
+        $p->exec("UPDATE agents SET capabilities_json=JSON_ARRAY() WHERE tenant_id=1 AND id=1");
+        check(fence_agent_poll($root,$token) === null,'empty capability poll returns no job');
+        foreach ([71001,71002] as $id) {
+            check($job($id)['status']==='expired' && $job($id)['picked_at']===null
+                && $receipt($id)['refused_at']!==null && $receipt($id)['delivered_at']===null,
+                'capability refusal expires each queued background job and marks its receipt');
+        }
+        fence_transaction($p,static fn()=>repair_execution_assert_idle($p,1));
+        $p->exec("UPDATE agents SET capabilities_json=JSON_ARRAY('powershell_jobs') WHERE tenant_id=1 AND id=1");
+        $env=base64_encode(json_encode(['method'=>'POST','auth'=>$token],JSON_THROW_ON_ERROR));
+        $child=proc_open([PHP_BINARY,'-d','auto_prepend_file='.__DIR__.'/westy_s1_fixture.php',
+            __DIR__.'/run_page.php',$root.'/public/api/jobs.php',$env],
+            [0=>['pipe','r'],1=>['pipe','w'],2=>['pipe','w']],$pipes);
+        fwrite($pipes[0],json_encode(['job_id'=>71001,'status'=>'done','exit_code'=>0,'output'=>'Synthetic late result']));
+        fclose($pipes[0]);
+        $late=json_decode(fence_cron_result([$child,$pipes]),true,flags:JSON_THROW_ON_ERROR);
+        check(($late['ok']??false) && $job(71001)['status']==='done' && $job(71001)['exit_code']===0
+            && $receipt(71001)['refused_at']!==null,'late result still records completion after a refusal');
+        fence_transaction($p,static fn()=>repair_execution_assert_idle($p,1));
+
+        $p->exec("ALTER TABLE agents ADD agent_uid VARCHAR(64) DEFAULT 'fixture-device'");
+        $p->exec('CREATE TABLE westy_device_cleanup_stops(tenant_id INT,agent_id INT,client_id INT,customer_id CHAR(36),
+            agent_identity_sha256 CHAR(64),stopped INT,revision INT)');
+        $p->exec("INSERT INTO westy_device_cleanup_stops SELECT 1,1,1,suite_customer_id,SHA2('fixture-device',256),1,1 FROM clients WHERE id=1");
+        foreach (mp_builtin_script_catalog() as $entry) if ($entry['key']==='maint_clear_temp') $cleanupBody=$entry['body'];
+        $seedQueued(71003,'schedule',$cleanupBody);
+        check(fence_agent_poll($root,$token)===null && $job(71003)['status']==='expired'
+            && str_contains($job(71003)['output'],'owner stopped') && $receipt(71003)['refused_at']!==null,
+            'cleanup Stop refuses the still-queued receipt');
+
+        $seedQueued(71004,'schedule','Synthetic native command');
+        $p->exec("UPDATE repair_executions SET owner_token='native:1' WHERE job_id=71004");
+        $seedQueued(71005,'automation','Synthetic session without a matching run',700);
+        $seedQueued(71007,'westy','Synthetic session probe',701);
+        $p->exec("UPDATE agents SET capabilities_json=JSON_ARRAY() WHERE tenant_id=1 AND id=1");
+        check(fence_agent_poll($root,$token)===null,'no capability poll leaves native and unproven ownership alone');
+        foreach ([71004,71005,71007] as $id) {
+            check($job($id)['status']==='expired' && $receipt($id)['refused_at']===null
+                && repair_execution_unsettled($receipt($id)+$job($id),$p),'native, unproven session or Westy ownership stays blocking');
+        }
+        $p->exec("UPDATE agents SET capabilities_json=JSON_ARRAY('winget_scan') WHERE tenant_id=1 AND id=1");
+        $seedQueued(71006,'schedule','Synthetic partial capability');
+        check(fence_agent_poll($root,$token)===null && $receipt(71006)['refused_at']!==null,
+            'partial capability refusal marks eligible receipts');
+    }
     if (!$coordinated) {
         $refusedAudit = static fn(int $jobId, string $reason): int => (int)intake_sql($p,
             "SELECT COUNT(*) FROM audit_log WHERE tenant_id=1 AND agent_id=1 AND action='repair_refused' AND detail=?",

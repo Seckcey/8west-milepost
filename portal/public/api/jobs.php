@@ -132,7 +132,10 @@ if ($method === 'GET') {
         }
         // A platform/capability refusal is also terminal evidence for a linked v2 run. Converge it in
         // this same tenant-first transaction; legacy/manual jobs simply return no_outcome.
+        $unsentStorage = null;
         foreach ($refusedJobIds as $refusedJobId) {
+            require_once __DIR__ . '/../../lib/repair_execution.php';
+            repair_execution_refuse_unsent($pdo, (int)$claimAgent['id'], $refusedJobId, storage: $unsentStorage);
             require_once __DIR__ . '/../../lib/file_transfer.php';
             if (ft_refuse_unsupported($pdo,(int)$claimAgent['id'],$refusedJobId)) {
                 // A typed refusal is this poll's outcome. Return it without another claim so a retry
@@ -182,6 +185,10 @@ if ($method === 'GET') {
                     if(mp_cleanup_payload_stopped($pdo,(int)$claimAgent['id'],$candidate['payload'])){
                         $refuse=$pdo->prepare(script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="expired",finished_at=NOW(),output=? WHERE id=? AND agent_id=? AND status="queued"/*script_run_legacy*/'));
                         $refuse->execute(['Refused: the owner stopped known cleanup for this computer.',(int)$candidate['id'],(int)$claimAgent['id']]);
+                        if ($refuse->rowCount() === 1) {
+                            require_once __DIR__ . '/../../lib/repair_execution.php';
+                            repair_execution_refuse_unsent($pdo, (int)$claimAgent['id'], (int)$candidate['id'], storage: $unsentStorage);
+                        }
                         $claimAllowed=false;
                     }
                 }

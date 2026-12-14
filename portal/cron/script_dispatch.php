@@ -56,7 +56,7 @@ if (!scheduled_scripts_enabled()) {
 // fingerprint, note, payload, SQL/PDO error, or stack trace.
 $counts = ['fired' => 0, 'approval_blocked' => 0, 'stale' => 0, 'missing_reference' => 0,
            'storage_unavailable' => 0, 'malformed' => 0, 'skipped' => 0, 'recipe_not_allowed' => 0, 'internal_error' => 0, 'held_devices' => 0,
-           'offline_devices' => 0, 'expired_unpicked' => 0];
+           'offline_devices' => 0, 'expired_unpicked' => 0, 'unsent_refused' => 0];
 $bump = static function (string $r) use (&$counts): void { if (!array_key_exists($r, $counts)) $r = 'internal_error'; $counts[$r]++; };
 $hadError = false;
 
@@ -75,6 +75,15 @@ try {
         });
     } catch (Throwable $e) {
         // Each earlier device committed independently. Report the failure and continue with due schedules.
+        $bump('internal_error');
+        $hadError = true;
+    }
+    try {
+        $unsent = repair_execution_unsent_tick($pdo);
+        $counts['unsent_refused'] += $unsent['refused'];
+        $counts['internal_error'] += $unsent['errors'];
+        if ($unsent['errors']) $hadError = true;
+    } catch (Throwable $e) {
         $bump('internal_error');
         $hadError = true;
     }

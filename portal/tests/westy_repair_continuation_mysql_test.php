@@ -113,6 +113,25 @@ foreach($statements as $sql)$p->exec($sql);
 check(westy_repair_continuation_installed($p)&&$stripColumns($repairHistory())===$beforeMigration,
     'reapplying the exact migration after its tested inverse still preserves originals');
 
+$p->beginTransaction();
+try {
+    $p->query('SELECT id FROM tenants WHERE id=1 FOR UPDATE');
+    $p->query('SELECT id FROM agents WHERE tenant_id=1 AND id=3 FOR UPDATE');
+    $beforeProof=westy_repair_predecessor_proof($p,$w,$oldItem);
+    $beforeSweep=$repairHistory();
+    check(repair_execution_unsent_tick($p)===['refused'=>1,'computers'=>1,'errors'=>0],
+        'a finished repair with consumed approval qualifies for the sweep');
+    $afterProof=westy_repair_predecessor_proof($p,$w,$oldItem);
+    check($beforeProof['execution']['refused_at']===null && $afterProof['execution']['refused_at']!==null,
+        'the proof returns the new receipt timestamp');
+    foreach ($beforeSweep['repair_executions'] as $index=>$priorReceipt) {
+        if ((int)$priorReceipt['job_id']===$oldJob) $beforeSweep['repair_executions'][$index]['refused_at']=$afterProof['execution']['refused_at'];
+    }
+    check($repairHistory()===$beforeSweep,'the sweep preserves all other predecessor history');
+    unset($beforeProof['execution']['refused_at'],$afterProof['execution']['refused_at']);
+    check($beforeProof===$afterProof,'the unsent repair predecessor proof otherwise stays identical');
+} finally { $p->rollBack(); }
+
 $p->exec('UPDATE automations SET is_enabled=1 WHERE id=3');
 $server=['state'=>'needs_human','version'=>(int)$w['remote_version'],'grant'=>westy_workflow_uuid(),'grant_created_at'=>gmdate('Y-m-d\TH:i:s\Z'),'accepted'=>null,'resume_calls'=>0,'bodies'=>[]];
 $receiver=static function(string $body)use(&$server,$w):array{
