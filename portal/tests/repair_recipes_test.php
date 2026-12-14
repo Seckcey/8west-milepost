@@ -136,6 +136,15 @@ rr_check(westy_repair_sample_healthy($restart,'none',0) && westy_repair_sample_h
     && !westy_repair_sample_healthy($restart,'none','1e-600'),'only a clear exact zero can sustain restart recovery');
 $settings['westy_repairs']['recipes']['fix_restart_overdue']=true;
 rr_check(!westy_repair_recipe_enabled($restart),'legacy config alone cannot grant computer restart');
+foreach (['fix_restart_deferred', 'fix_restart_overdue'] as $key) {
+    $body = str_replace("\r\n", "\n", array_column(mp_builtin_script_catalog(), 'body', 'key')[$key]);
+    foreach ([$body, str_replace("\n", "\r\n", $body), str_replace("\n", " \t\r", $body)."\n \t"] as $copy) {
+        rr_check(mp_catalog_restart_restriction($copy) === $key, 'saved copies keep the restart restriction');
+    }
+    foreach ([" ".$body, $body."\n# changed", str_replace(' /r ', '  /r ', $body)] as $other) {
+        rr_check(mp_catalog_restart_restriction($other) === null, 'no match for other script content or internal spacing');
+    }
+}
 $queue = westy_repair_recipe('custom_print_jobs_stuck:Spooler');
 rr_check($queue['catalog_key']==='maint_clear_print_queue' && $queue['title']==='Print queue clear' && $queue['action_class']==='C2'
     && $queue['max_level']==='auto' && $queue['service_code']==='print_queue_clear' && $queue['value_kind']==='stuck_jobs'

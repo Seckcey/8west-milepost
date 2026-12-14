@@ -119,11 +119,34 @@ $p->exec("INSERT INTO patch_rollouts(id,tenant_id,name,ring_order,status) VALUES
 $p->exec("INSERT INTO patch_rollout_targets(id,rollout_id,agent_id,state) VALUES(2,2,1,'installed')");
 require_once $root . '/lib/script_catalog.php';
 $deferred = array_column(mp_builtin_script_catalog(), 'body', 'key')['fix_restart_deferred'];
+$overdue = array_column(mp_builtin_script_catalog(), 'body', 'key')['fix_restart_overdue'];
+$saved = static fn(string $body): string => str_replace("\n", " \t\r\n", str_replace("\r\n", "\n", $body))."\r\n ";
+mp_test_execute_sql_file($p, mp_test_migration('2026-07-29_phase6a_script_signal.sql'));
 foreach (['poll','rt'] as $route) {
     $id = mp_job_insert($p,1,1,'powershell',$deferred);
     if ($route === 'rt') $asRealtime->execute([$id]);
     check($claim($route,$id)['id'] === $id, "$route still lets a person use the deferred tool");
     $p->prepare("UPDATE jobs SET status='done',exit_code=0,finished_at=UTC_TIMESTAMP() WHERE id=?")->execute([$id]);
+    $id = mp_job_insert($p,1,1,'powershell',$saved($deferred));
+    if ($route === 'rt') $asRealtime->execute([$id]);
+    check($claim($route,$id)['id'] === $id, "$route preserves a person's saved deferred restart");
+    $p->prepare("UPDATE jobs SET status='done',exit_code=0,finished_at=UTC_TIMESTAMP() WHERE id=?")->execute([$id]);
+    $id = mp_job_insert($p,1,1,'powershell',$deferred);
+    $p->prepare('UPDATE jobs SET payload=? WHERE id=?')->execute([$overdue,$id]);
+    if ($route === 'rt') $asRealtime->execute([$id]);
+    check($claim($route,$id) === null && (int)$p->query("SELECT COUNT(*) FROM repair_executions
+        WHERE job_id=$id AND refused_at IS NOT NULL AND delivered_at IS NULL")->fetchColumn() === 1
+        && (int)$p->query("SELECT COUNT(*) FROM audit_log WHERE action='repair_refused' AND detail LIKE 'job=$id %'")->fetchColumn() === 1,
+        "$route preserves the repair refusal and its audit");
+    foreach ([[null,$saved($deferred)], [null,$overdue], [1,$overdue], [1,$saved($overdue)]] as [$creator,$body]) {
+        $id = $seed('',true);
+        $p->prepare("UPDATE jobs SET created_by=?,job_type='powershell',payload=? WHERE id=?")->execute([$creator,$body,$id]);
+        if ($route === 'rt') $asRealtime->execute([$id]);
+        check($claim($route,$id) === null, "$route refuses restricted scripts without a repair receipt");
+        $held->execute([$id]);
+        $closed = $held->fetch();
+        check($closed['status'] === 'expired' && $closed['output'] === PATCH_RESTART_OFF, "$route restart gate expires the script itself");
+    }
     $id = $seed('',true);
     $p->prepare("UPDATE jobs SET created_by=0 WHERE id=?")->execute([$id]);
     if ($route === 'rt') $asRealtime->execute([$id]);
@@ -134,10 +157,30 @@ foreach (['poll','rt'] as $route) {
         foreach ([null,0] as $creator) {
             $id = $seed('',true);
             $p->prepare("UPDATE jobs SET created_by=?, job_type=?, payload=? WHERE id=?")->execute([$creator,$type,$deferred,$id]);
+            if ($type === 'powershell' && $creator === null) {
+                $p->beginTransaction();
+                $p->prepare('INSERT INTO automation_runs(automation_id,alert_id,agent_id,job_id) VALUES(1,1,1,?)')->execute([$id]);
+                $run = (int)$p->lastInsertId();
+                check(self_healing_v2_outcome_reserve($p,$run,['approval_fingerprint'=>hash('sha256',$deferred)]), 'reserve historical outcome');
+                $p->commit();
+            } elseif ($type === 'cmd' && $creator === null) {
+                $p->prepare('INSERT INTO script_dispatch_links(job_id,schedule_id,script_id,agent_id) VALUES(?,1,1,1)')->execute([$id]);
+            }
             if ($route === 'rt') $asRealtime->execute([$id]);
             check($claim($route,$id) === null, "$route refuses a legacy unattended deferred restart via $type");
             $held->execute([$id]);
             check($held->fetch()['status'] === 'expired', "$route expires the deferred restart without an error");
+            if ($type === 'powershell' && $creator === null) {
+                check((int)$p->query("SELECT COUNT(*) FROM automation_run_outcomes WHERE automation_run_id=$run
+                    AND outcome_state='failed' AND reason_code='job_expired' AND terminal_at IS NOT NULL")->fetchColumn() === 1,
+                    "$route settles the automation at pickup");
+                $p->exec("DELETE FROM automation_run_outcomes WHERE automation_run_id=$run");
+                $p->exec("DELETE FROM automation_runs WHERE id=$run");
+            } elseif ($type === 'cmd' && $creator === null) {
+                check($p->query("SELECT j.status FROM script_dispatch_links l JOIN jobs j ON j.id=l.job_id AND j.agent_id=l.agent_id
+                    WHERE l.schedule_id=1 AND j.id=$id AND j.finished_at IS NOT NULL")->fetchColumn() === 'expired',
+                    "$route leaves the schedule linked to a finished job");
+            }
         }
     }
     foreach ([

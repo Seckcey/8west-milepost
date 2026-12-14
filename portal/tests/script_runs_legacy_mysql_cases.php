@@ -54,13 +54,17 @@ function sr_writer_matrix(PDO $db, array $inventory, bool $column, bool $storage
         return $rows;
     };
     foreach ($inventory as $writer) {
+        if ($writer['context'] !== 'patch_restart_expire') continue;
+        foreach (['powershell', 'cmd'] as $shell) $inventory[] = $writer + ['test_type' => $shell];
+    }
+    foreach ($inventory as $writer) {
         $sql = str_replace(['{{mp_short_job_running_timeout_minutes}}', '{{$marks}}'], ['15', '?'], $writer['sql']);
         if (str_contains($sql, '{{')) throw new RuntimeException('Unreviewed dynamic SQL in fixture');
         $where = preg_split('/\bwhere\b/', $sql, 2)[1];
         preg_match('/(?:j\.)?status\s*(?:=|in\s*\()\s*[\'"]([a-z]+)[\'"]/', $where, $statusMatch);
         $status = $statusMatch[1] ?? 'queued';
         $type = str_contains($sql, 'interval 90 minute') ? 'patch_install' : 'powershell';
-        if ($writer['context'] === 'patch_restart_expire') $type = 'restart';
+        if ($writer['context'] === 'patch_restart_expire') $type = $writer['test_type'] ?? 'restart';
         if (str_contains($where, 'job_type="lan_install"')) $type = 'lan_install';
         if ($writer['context'] === 'ft_write_job') $type = 'file_pull';
         $reset = static function (?int $link) use ($db, $column, $status, $type): void {
@@ -77,6 +81,7 @@ function sr_writer_matrix(PDO $db, array $inventory, bool $column, bool $storage
                 $params[] = match ($columnName) {
                     'id' => match ($field) { 'ar.id' => 9001, 'a.id' => 1, default => 9000 },
                     'agent_id', 'tenant_id' => 1,
+                    'job_type' => $type,
                     'client_id' => 10, // Agent 1 belongs to this client in the writer matrix.
                     'status' => str_contains($prefix, 'where') ? $status : 'done',
                     'exit_code' => 0,

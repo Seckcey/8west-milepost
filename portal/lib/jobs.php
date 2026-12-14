@@ -296,16 +296,16 @@ function mp_job_insert_scoped(PDO $pdo, int $agentId, ?int $createdBy, string $j
             if (!mp_catalog_update_service_owner_allowed(hash('sha256',$payload),$owner,(int)($execution['session_id']??0)))
                 throw new RuntimeException('This service change requires its approved case and polling receipt.');
         }
-        // Library selection can bypass recipe discovery. Check the exact catalog bytes here too.
+        // Library copies can bypass recipe discovery.
         if (in_array($jobType, ['powershell','cmd'], true) && str_contains($payload, 'shutdown.exe')) {
             require_once __DIR__.'/script_catalog.php';
-            if (mp_catalog_window_restart('custom_restart_overdue_days:Windows', $payload))
+            $restart = mp_catalog_restart_restriction($payload);
+            if ($restart === 'fix_restart_overdue') {
+                if ($linkedRun) throw new ScriptRunRefused('Retired restart script');
                 throw new RuntimeException('This built-in fix is unavailable for this case.');
-            if (($createdBy ?? 0) < 1 || $staffId !== null) {
-                $deferred = array_column(mp_builtin_script_catalog(), 'body', 'key')['fix_restart_deferred'];
-                if (hash_equals($deferred, $payload))
-                    throw new RuntimeException('A person must create this restart job.');
             }
+            if ($restart === 'fix_restart_deferred' && (($createdBy ?? 0) < 1 || $staffId !== null))
+                throw new RuntimeException('A person must create this restart job.');
         }
         if (($execution['kind']??null)==='rollback' && (!$coordinateExecution || $linkedRun || $customerExecution
             || $createdBy!==null || $jobType!=='powershell' || empty($execution['session_id'])

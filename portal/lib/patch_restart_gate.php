@@ -77,6 +77,17 @@ function patch_restart_expire(PDO $pdo, int $agentId, int $jobId, string $reason
           AND EXISTS (SELECT 1 FROM agents a WHERE a.id=jobs.agent_id AND a.tenant_id=?)/*script_run_legacy*/"));
     $close->execute([$reason, $jobId, $agentId, $type, tenant_require()]);
     if ($close->rowCount() !== 1) throw new RuntimeException('Restart hold did not persist');
+    if (in_array($type, ['powershell','cmd'], true)) {
+        require_once __DIR__ . '/repair_execution.php';
+        require_once __DIR__ . '/self_healing.php';
+        // An expired job cannot be delivered. Let the receipt owner record its usual refusal and audit.
+        if (repair_execution_required($pdo) && tenant_query($pdo, 'SELECT 1 FROM repair_executions
+            WHERE tenant_id=? AND agent_id=? AND job_id=? AND delivered_at IS NULL AND refused_at IS NULL',
+            [tenant_require(), $agentId, $jobId])->fetchColumn()) {
+            repair_execution_claim($pdo, $jobId, $agentId);
+        }
+        self_healing_v2_job_completion_update($pdo, $jobId, $agentId);
+    }
 }
 
 /** Only a person's standalone restart may leave the portal, including on older queues. */
@@ -86,10 +97,12 @@ function patch_restart_claim_allowed(PDO $pdo, int $agentId, array $job): bool
     $tenantId = tenant_require();
     $jobId = (int)$job['id'];
     $type = $job['job_type'] ?? 'restart';
+    $allowPersonal = $type === 'restart';
     if (in_array($type, ['powershell','cmd'], true)) {
         require_once __DIR__ . '/script_catalog.php';
-        $deferred = array_column(mp_builtin_script_catalog(), 'body', 'key')['fix_restart_deferred'];
-        if (!hash_equals($deferred, (string)$job['payload'])) return true;
+        $script = mp_catalog_restart_restriction((string)$job['payload']);
+        if ($script === null) return true;
+        $allowPersonal = $script === 'fix_restart_deferred';
     }
     $lookup = tenant_prepare($pdo, "SELECT j.*, t.id AS target_id
         FROM jobs j JOIN agents a ON a.id=j.agent_id
@@ -101,7 +114,7 @@ function patch_restart_claim_allowed(PDO $pdo, int $agentId, array $job): bool
     if (!$rows) return false;
     $payload = json_decode((string)$rows[0]['payload'], true);
     $tagged = is_array($payload) && array_key_exists('patch_rollout_target_id', $payload);
-    if (count($rows) === 1 && (int)$rows[0]['created_by'] > 0 && !isset($rows[0]['created_by_ai_staff_id'])
+    if ($allowPersonal && count($rows) === 1 && (int)$rows[0]['created_by'] > 0 && !isset($rows[0]['created_by_ai_staff_id'])
         && $rows[0]['target_id'] === null && !$tagged) return true;
 
     patch_restart_expire($pdo, $agentId, $jobId, PATCH_RESTART_OFF, $type);

@@ -274,6 +274,10 @@ if ($restart) {
         }
         check(denied(fn()=>mp_job_insert($p,1,null,'cmd',$deferred)) && denied(fn()=>mp_job_insert($p,1,1,'cmd',$fix['body'])),
             'a different shell cannot bypass either catalog restriction');
+        $saved = static fn(string $body): string => str_replace("\n", " \t\r\n", str_replace("\r\n", "\n", $body))."\r\n ";
+        check(denied(fn()=>mp_job_insert($p,1,null,'powershell',$saved($deferred)))
+            && denied(fn()=>mp_job_insert($p,1,1,'powershell',$saved($fix['body']))),
+            'saving a copy cannot bypass either catalog restriction');
         check(mp_job_insert($p,1,1,'powershell',$deferred)>0,'a person can still use the deferred restart tool');
     });
     $window(false); $refused('auto outside the maintenance window mints no job');

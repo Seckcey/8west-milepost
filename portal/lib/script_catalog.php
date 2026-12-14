@@ -33,6 +33,23 @@
  */
 declare(strict_types=1);
 
+/** For refusal only. Editor whitespace must never broaden an approval. */
+function mp_catalog_restart_restriction(string $body): ?string
+{
+    $normalize = static function (string $text): string {
+        $lines = explode("\n", str_replace(["\r\n", "\r"], "\n", $text));
+        return rtrim(implode("\n", array_map(static fn(string $line): string => rtrim($line, " \t"), $lines)), "\n");
+    };
+    static $restricted = [];
+    if (!$restricted) {
+        $catalog = array_column(mp_builtin_script_catalog(), 'body', 'key');
+        foreach (['fix_restart_deferred', 'fix_restart_overdue'] as $key) $restricted[$key] = $normalize($catalog[$key]);
+    }
+    $copy = $normalize($body);
+    foreach ($restricted as $key => $script) if (hash_equals($script, $copy)) return $key;
+    return null;
+}
+
 /** Only this exact server-owned rule and catalog payload use a maintenance window for a restart. */
 function mp_catalog_window_restart(string $rule, string $body): bool
 {

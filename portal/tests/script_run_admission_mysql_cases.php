@@ -351,5 +351,15 @@ srm_check($job!==null && srm_targets($run)[0]['state']==='sent' && (int)srm_row(
     && !westy_recipe_allowed($p,10,'maint_clear_temp') && sra_claim()===null,
     'an active admin frozen saved run mints one matching job and leaves client allow false');
 
+// A saved run mints its child only at pickup. A retired script must settle without a child.
+sra_reset();
+$retired=array_column(mp_builtin_script_catalog(),'body','key')['fix_restart_overdue']."\r\n ";
+$p->prepare('UPDATE scripts SET body=? WHERE id=3 AND tenant_id=1')->execute([$retired]);
+sra_approve();
+$run=sra_seed(1,['script_body'=>$retired,'script_sha256'=>hash('sha256',$retired)]);
+srm_check(sra_claim()===null && srm_targets($run)[0]['state']==='unavailable'
+    && srm_row('script_runs',$run)['settled_at']!==null && (int)$p->query('SELECT COUNT(*) FROM jobs')->fetchColumn()===0,
+    'retired restart settles the saved run at admission without a delivery');
+
 // Restore the parent suite's admission-off contract; later partial-schema assertions use a fresh PDO.
 sra_reset();sra_switch(false);
