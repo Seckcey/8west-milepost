@@ -60,6 +60,8 @@ test('the hold and review screens describe the available controls and use short 
   const page = read('public/execution_review.php');
   assert.match(read('lib/repair_execution.php'), /An administrator can review this older command under Old commands\. Otherwise the hold ends by itself on /);
   assert.match(page, /<h2>Saved runs waiting<\/h2>\s*<p>These saved runs are waiting/);
-  assert.doesNotMatch(page, /<h2>.*\$line|Stop the run to cancel it/);
-  assert.match(page, /'saved'=>.*Cancel remaining work/);
+  assert.match(page, /<h2><\?= e\(\$heading\(\$item\)\) \?><\/h2>\s*<p><\?= e\(\$line\) \?><\/p>/);
+  assert.match(page, /\$item\['type'\]\.\(\$item\['kind'\]==='native'\?'':' #'\.\$item\['ref'\]\)/);
+  assert.doesNotMatch(page, /<h2>.*\$line|substr\(\$item\['ref'\]|Stop the run to cancel it/);
+  assert.match(page, /'saved'=>.*Open the run and choose Cancel remaining work/);
 });

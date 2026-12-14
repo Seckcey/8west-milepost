@@ -16,8 +16,7 @@ $flashKey = implode('-',$owner);
 $results = $_SESSION['execution_results'][$flashKey]['results'] ?? [];
 $labels = $_SESSION['execution_results'][$flashKey]['labels'] ?? [];
 unset($_SESSION['execution_results'][$flashKey]);
-$reference=static fn(array $item):string=>$item['kind']==='native'
-    ? 'Companion command '.substr($item['ref'],0,12) : 'Command #'.$item['ref'];
+$heading=static fn(array $item):string=>$item['type'].($item['kind']==='native'?'':' #'.$item['ref']);
 
 if ($_SERVER['REQUEST_METHOD']==='POST') {
     $key = is_string($_POST['review_token'] ?? null) ? $_POST['review_token'] : '';
@@ -41,7 +40,7 @@ if ($_SERVER['REQUEST_METHOD']==='POST') {
         if ($step==='confirm' && ($_POST['confirm'] ?? null)==='1' && array_keys($selection['items'])===$tokens) {
             try {
                 $results=execution_review_apply($pdo,$id,(int)$user['id'],$selection);
-                foreach ($selection['items'] as $token=>$row) $labels[$token]=$reference($row);
+                $labels=$form['labels'] ?? [];
             } catch (Throwable $e) {
                 // A failed commit acknowledgement cannot establish the outcome. Read the list again.
                 $results=['changed'];
@@ -95,6 +94,10 @@ $key=bin2hex(random_bytes(24));
 if ($all) {
     $forms[$key]=['owner'=>$owner,'expires'=>time()+900,'step'=>$confirming?'confirm':'review',
         'selection'=>execution_review_selection($view,$all)];
+    // Keep display labels separate from the selection used to authorize the action.
+    if ($confirming) {
+        foreach ($items as $item) $forms[$key]['labels'][$item['token']]=$heading($item);
+    }
 }
 $_SESSION['execution_forms']=array_slice($forms,-12,null,true);
 $renderForm=static function(array $tokens,string $label)use($key,$csrf,$url,$confirming):void {
@@ -105,7 +108,7 @@ $renderForm=static function(array $tokens,string $label)use($key,$csrf,$url,$con
       <input type="hidden" name="step" value="<?= e($confirming?'confirm':'review') ?>">
       <input type="hidden" name="tokens" value="<?= e(implode(',',$tokens)) ?>">
       <?php if ($confirming): ?>
-        <p><label><input type="checkbox" name="confirm" value="1" required> I understand.</label></p>
+        <label class="check"><input type="checkbox" name="confirm" value="1" required><span>I understand.</span></label>
       <?php endif; ?>
       <button type="submit" class="btn-primary"><?= e($label) ?></button>
       <?php if ($confirming): ?><a class="btn-ghost" href="<?= e($url) ?>">Go back</a><?php endif; ?>
@@ -121,7 +124,7 @@ $title='Old commands on '.$name;
 layout_header($title, $user, false, true);
 mp_page_head($title,[
     'crumbs'=>[['Clients & computers','clients.php'],[$name,'agent.php?id='.$id]],
-    'summary'=>'These commands were sent to this computer, or were waiting to be sent. Milepost never got a result. New scripts are stopped until each one is dealt with.',
+    'summary'=>$confirming?'':'These commands were sent to this computer, or were waiting to be sent. Milepost never got a result. New scripts are stopped until each one is dealt with.',
 ]);
 $counts=array_count_values($results);
 $closed=$counts['closed'] ?? 0;
@@ -149,7 +152,7 @@ foreach ($results as $token=>$result) if (isset($refusals[$result])): ?>
   </div>
 <?php if (in_array($result,['access','waiting'],true)) break; endif; ?>
 <?php if ($confirming): ?><h2>Please confirm</h2><?php endif; ?>
-<?php if ($view['waiting']): ?>
+<?php if ($items && $view['waiting']): ?>
   <section class="card">
     <h2>Saved runs waiting</h2>
     <p>These saved runs are waiting for this computer. They will start once nothing is blocking it.</p>
@@ -166,20 +169,20 @@ foreach ($results as $token=>$result) if (isset($refusals[$result])): ?>
   <p class="card">Nothing here needs review. No old command is stopping new work on this computer.</p>
 <?php endif; ?>
 <?php if ($items): ?><p class="muted">All times are UTC.</p><?php endif; ?>
-<?php if (!$confirming): ?>
-  <?php foreach (['close'=>'Close all that can be closed','cancel'=>'Cancel all that were never sent'] as $action=>$label): ?>
-    <?php if (count($groups[$action])>1): ?>
-      <div class="card"><?php $renderForm($groups[$action],$label.' ('.count($groups[$action]).')'); ?></div>
-    <?php endif; ?>
-  <?php endforeach; ?>
+<?php if (!$confirming && (count($groups['close'])>1 || count($groups['cancel'])>1)): ?>
+  <div class="card row-actions">
+    <?php foreach (['close'=>'Close all that can be closed','cancel'=>'Cancel all that were never sent'] as $action=>$label): ?>
+      <?php if (count($groups[$action])>1) $renderForm($groups[$action],$label.' ('.count($groups[$action]).')'); ?>
+    <?php endforeach; ?>
+  </div>
 <?php endif; ?>
 <?php foreach ($items as $item):
-    $line=$item['type'].match ($item['kind']) {
-        'queued'=>', waiting since '.$date($item['since'],true).'. It was never sent to this computer.',
-        'native'=>($item['started']?', started ':', waiting since ').$date($item['since']).'.'
+    $line=match ($item['kind']) {
+        'queued'=>'Waiting since '.$date($item['since'],true).'. It was never sent to this computer.',
+        'native'=>($item['started']?'Started ':'Waiting since ').$date($item['since']).'.'
             .($item['why']==='progress'?'':' No result came back.'),
-        'delivered'=>', sent '.$date($item['since']).'. No result came back.',
-        default=>($item['sent']?', sent ':', waiting since ').$date($item['since']).'.',
+        'delivered'=>'Sent '.$date($item['since']).'. No result came back.',
+        default=>($item['sent']?'Sent ':'Waiting since ').$date($item['since']).'.',
     };
     $reason=match ($item['why']) {
         'ready'=>'This computer restarted on '.$date($item['boot']).', after this command was sent. A restart ends any command that was still running.',
@@ -190,13 +193,13 @@ foreach ($results as $token=>$result) if (isset($refusals[$result])): ?>
         'automatic'=>'Milepost closes this one by itself a few minutes after the computer restarts and checks in.',
         'open_case'=>'This command belongs to an open Westy case. Finish or hand off the case first.',
         'progress'=>'This command is still in progress. Nothing to do here.',
-        'saved'=>'This belongs to a saved run. Open a run and choose Cancel remaining work to stop it on every computer still waiting for it.',
+        'saved'=>'This belongs to a saved run. Open the run and choose Cancel remaining work to stop it on every computer still waiting for it.',
         'unsent'=>'',
         default=>'Contact 8 West.',
     };
 ?>
   <section class="card">
-    <h2><?= e($reference($item)) ?></h2>
+    <h2><?= e($heading($item)) ?></h2>
     <p><?= e($line) ?></p>
     <?php if ($reason!==''): ?><p><?= e($reason) ?></p><?php endif; ?>
     <?php if (!$confirming && $item['can']!==null) $renderForm([$item['token']],$item['can']==='close'?'Close this command':'Cancel'); ?>
@@ -205,9 +208,9 @@ foreach ($results as $token=>$result) if (isset($refusals[$result])): ?>
 <?php if ($confirming): ?>
   <section class="card">
     <?php if ($groups['close']): ?>
-      <p>You are recording that these commands ended and that the result is unknown. Milepost does not know if they worked. Nothing is sent to the computer.</p>
+      <div>You are recording that these commands ended and that the result is unknown. Milepost does not know if they worked. Nothing is sent to the computer.</div>
     <?php else: ?>
-      <p>These commands will never be sent. Nothing is sent to the computer.</p>
+      <div>These commands will never be sent. Nothing is sent to the computer.</div>
     <?php endif; ?>
     <p>After this, new work can start on this computer: scheduled scripts, automations that are switched on, Westy, and the client's own Westy requests. Old commands are not sent again.</p>
     <?php $renderForm($all,($groups['close']?'Close ':'Cancel ').count($all).(count($all)===1?' command':' commands')); ?>

@@ -58,15 +58,24 @@ $review=static function()use($request,$field):array{
     $post=['step'=>'review','csrf'=>'sample-csrf','review_token'=>$field($html,'review_token'),'tokens'=>$field($html,'tokens')];
     check($request($post)[0]===303,'review redirects to a read-only confirmation');
     [$status,$confirm]=$request(null,501,'admin',true);
+    check(str_contains($html,'These commands were sent to this computer') && !str_contains($confirm,'These commands were sent to this computer'),
+        'only the list shows the introduction');
+    check(substr_count($html,'class="card row-actions"')===1 && !str_contains($html,'Cancel all that were never sent')
+        && !str_contains($confirm,'class="card row-actions"'),'one bulk card for the available action on the list');
     foreach ([$html,$confirm] as $screen) {
         check(!str_contains($screen,'Started by Administrator'),'missing creator name never implies an administrator');
+        check(preg_match('~<h2>PowerShell command #51001</h2>\s*<p>Sent [^<]+\. No result came back\.</p>~',$screen)
+            && preg_match('~<h2>Westy Companion command</h2>\s*<p>Started [^<]+\. No result came back\.</p>~',$screen),
+            'descriptive headings and separate delivery sentences');
         foreach (['<h2>Saved runs waiting</h2>','These saved runs are waiting for this computer. They will start once nothing is blocking it.',
             'Sample run 655','Started on 3 Jan 2026 11:30 UTC',
             'Sample run 651','Sample operator','3 Jan 2026 11:30','script_run.php?id=651','every computer',
-            'Westy Companion command','PowerShell command'] as $text) check(str_contains($screen,$text),'both screens show '.$text);
+            'Westy Companion command','PowerShell command','Open a run and choose Cancel remaining work'] as $text) check(str_contains($screen,$text),'both screens show '.$text);
     }
     check($status===200 && str_contains($confirm,'Please confirm') && str_contains($confirm,'Close 2 commands')
         && str_contains($confirm,'I understand.') && str_contains($confirm,'Nothing is sent to the computer.'),'exact confirmation');
+    check(str_contains($confirm,'<label class="check"><input type="checkbox" name="confirm" value="1" required><span>I understand.</span></label>'),
+        'one clickable checkbox and label');
     return ['step'=>'confirm','csrf'=>'sample-csrf','review_token'=>$field($confirm,'review_token'),'tokens'=>$field($confirm,'tokens')];
 };
 [, $initial]=$request();
@@ -92,22 +101,26 @@ $request($post);
 check(review_audits($p)===0 && str_contains($request()[1],'A saved run started waiting since you opened this page. Check the list, then confirm again.'),'new wait refuses confirmation');
 $post=$review()+['confirm'=>'1'];
 check($request($post)[0]===303 && review_audits($p)===2 && str_contains($request()[1],'2 commands closed as ended, result unknown.'),'personal confirmation records exact items');
+[, $empty]=$request();
+check(str_contains($empty,'Nothing here needs review.') && !str_contains($empty,'Saved runs waiting')
+    && !str_contains($empty,'Sample run 651') && !str_contains($empty,'class="card row-actions"'),'empty list hides waiting runs and bulk controls');
 $request($post);
 check(review_audits($p)===2,'one-use review cannot be replayed');
 repair_test_seed_unknown_job($p,51010,501,'private payload');
 $p->exec("UPDATE jobs SET status='running',finished_at=NULL WHERE id=51010");
-check(str_contains($request()[1],'PowerShell command, sent '),'in-progress row says when it was sent');
+check(preg_match('~<h2>PowerShell command #51010</h2>\s*<p>Sent ~',$request()[1])===1,'in-progress row says when it was sent');
 $p->exec("UPDATE jobs SET status='queued',picked_at=NULL,finished_at=NULL WHERE id=51010");
 [, $young]=$request();
 check(str_contains($young,'This command is still in progress. Nothing to do here.') && !str_contains($young,'name="review_token"'),
     'no review button for a newly queued command');
 $p->exec("UPDATE jobs SET created_at=UTC_TIMESTAMP()-INTERVAL 2 DAY WHERE id=51010");
 $p->exec('UPDATE jobs SET script_run_id=651 WHERE id=51010');
-check(str_contains($request()[1],'This belongs to a saved run. Open a run and choose Cancel remaining work'),
+check(str_contains($request()[1],'This belongs to a saved run. Open the run and choose Cancel remaining work to stop it on every computer still waiting for it.'),
     'saved work points at the actual run control');
 $p->exec('UPDATE jobs SET script_run_id=NULL WHERE id=51010');
 [, $list]=$request();
-check(str_contains($list,'It was never sent to this computer.'),'distinguishes the unsent row');
+check(preg_match('~<h2>PowerShell command #51010</h2>\s*<p>Waiting since [^<]+\. It was never sent to this computer\.</p>~',$list)===1,
+    'distinguishes the unsent row');
 $request(['step'=>'review','csrf'=>'sample-csrf','review_token'=>$field($list,'review_token'),'tokens'=>$field($list,'tokens')]);
 [, $confirm]=$request(null,501,'admin',true);
 check(str_contains($confirm,'These commands will never be sent. Nothing is sent to the computer.')
