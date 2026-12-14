@@ -424,27 +424,35 @@ $manifestBody=file_get_contents($manifestPath);
 $noticeLog=$root.'/review-notice.log';
 $previousLog=ini_set('error_log',$noticeLog);
 try {
-    $savedFixtureUser=$GLOBALS['s1_fixture_user']??null;
-    $savedBinding=tenant_bound();
-    tenant_unbind();
-    $GLOBALS['s1_fixture_user']=null;
-    try {
-        $unscoped=false;
-        try { tenant_require(); }
-        catch (TenantScopeMissing $e) { $unscoped=true; }
-        check($unscoped,'With no binding or fixture user, tenant_require throws TenantScopeMissing');
-
-        $missingScope=false;
+    // execution_review_notice calls execution_review_agent, whose first operation is prepare().
+    foreach ([new TenantScopeMissing(),new TenantNotScoped(),new LogicException('Synthetic private detail')] as $failure) {
+        $reader=new class($failure) extends PDO {
+            public bool $attempted=false;
+            public function __construct(private Throwable $failure) {}
+            public function prepare(string $query, array $options=[]): PDOStatement|false
+            {
+                $this->attempted=true;
+                throw $this->failure;
+            }
+        };
+        file_put_contents($noticeLog,'');
+        $caught=null;
         ob_start();
-        try { execution_review_bar($p,3,true); }
-        catch (TenantScopeMissing $e) { $missingScope=true; }
+        try { execution_review_bar($reader,3,true); }
+        catch (Throwable $e) { $caught=$e; }
         finally { $output=ob_get_clean(); }
-    } finally {
-        $GLOBALS['s1_fixture_user']=$savedFixtureUser;
-        if ($savedBinding!==null) tenant_bind($savedBinding);
+        $lines=file($noticeLog,FILE_IGNORE_NEW_LINES);
+        check($reader->attempted && $output==='', $failure::class.' occurs during notice read with no output');
+        if ($failure::class===LogicException::class) {
+            $expected='Execution review notice failed: LogicException at '.basename(__FILE__).':'.$failure->getLine();
+            check($caught===null && count($lines)===1 && preg_replace('/^\[[^\]]+\] /','',$lines[0])===$expected,
+                'Plain LogicException is suppressed and logged once without its message');
+        } else {
+            check($caught===$failure && $lines===[], $failure::class.' propagates unchanged without logging');
+        }
     }
-    check($missingScope && $output==='' && !$p->inTransaction(),'Missing tenant scope propagates without output or an open transaction');
 
+    file_put_contents($noticeLog,'');
     file_put_contents($manifestPath,'null');
     check(review_bar($p,true,3)==='' && !$p->inTransaction(),'A failed notice leaves the page running with no output');
     $lines=file($noticeLog,FILE_IGNORE_NEW_LINES);
