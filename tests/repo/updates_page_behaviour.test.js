@@ -37,6 +37,7 @@ class El {
   set textContent(v) { this._text = String(v); this.children = []; this.options = []; }
   replaceChildren() { this.textContent = ''; }
   get length() { return this.options.length; }
+  append(text) { this.children.push({ textContent: text }); }
   set length(n) { this.options.length = n; }
   appendChild(c) { this.children.push(c); if (c.tag === 'option') this.options.push(c); return c; }
   addEventListener(type, fn) { (this.handlers[type] = this.handlers[type] || []).push(fn); }
@@ -436,6 +437,24 @@ test('a technician page wires no plan controls', async () => {
   assert.match(p.$('ro-list').textContent, /Synthetic plan/, 'the plan list still shows');
 });
 
+test('Stop follows the introduction before the expandable help and block form', () => {
+  const panel = PAGE.slice(PAGE.indexOf('id="upd-controls"'), PAGE.indexOf('</section>', PAGE.indexOf('id="upd-controls"')));
+  assert.match(panel, /id="upd-stop-help"[\s\S]*?<\/p>\s*<button id="upd-stop-toggle"[^>]*aria-describedby="upd-stop-help"[^>]*>[\s\S]*?<\/button>\s*<div>\s*<details/);
+  assert.ok(panel.indexOf('id="upd-stop-toggle"') < panel.indexOf('id="upd-block-form"'));
+});
+
+test('the Updates panel separates computer links and labels only nonempty notes', async () => {
+  const controls = { stopped_at: '2026-12-01 12:30:00', stopped_name: 'Operator A',
+    blocks: { KB7000001: { kb: 'KB7000001', by_name: 'Operator A', at: '2026-12-01 12:00:00', note: 'Check again tomorrow.' },
+      KB7000002: { kb: 'KB7000002', by_name: 'Operator A', at: '2026-12-01 12:05:00', note: '' } },
+    live: { installs_running: [7,8,9] } };
+  const p = open({ controls });
+  await p.settle();
+  assert.match(p.$('upd-live-work').textContent, /Computer #7, Computer #8, Computer #9$/);
+  assert.match(p.$('upd-block-list').textContent, /UTC\. Note: Check again tomorrow\./);
+  assert.equal(p.$('upd-block-list').textContent.match(/Note: /g).length, 1);
+});
+
 test('a technician can stop from Updates and see cancellations separately from work already handed out', async () => {
   const controls = { stopped_at: null, blocks: {} };
   const state = { stopped_at: '2026-12-01 12:30:00', blocks: { KB7000001: { kb: 'KB7000001', note: '<review>' } } };
@@ -452,6 +471,7 @@ test('a technician can stop from Updates and see cancellations separately from w
   assert.equal(sent.body.get('csrf'), 'synthetic-csrf');
   assert.equal(sent.body.get('action'), 'stop');
   const result = p.$('upd-stop-result').textContent;
+  assert.match(result, /Computer #7, Computer #8, Computer #9/);
   for (const text of ['3 installs cancelled', '1 computer had already started installing', '#12']) assert.ok(result.includes(text), text);
   assert.doesNotMatch(result, /restart|reboot/i);
   assert.equal(p.$('upd-stop-toggle').hidden, true);

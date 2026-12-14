@@ -158,6 +158,7 @@ test('reloading the Updates panel shows actors and unfinished computers, then cl
   const nodes = {};
   const el = (tag, cls, text='') => ({
     textContent: text, children: [], classList: { toggle() {} },
+    append(text) { this.children.push({ textContent: text, children: [] }); },
     appendChild(n) { this.children.push(n); return n; }, addEventListener() {},
     replaceChildren() { this.children = []; }
   });

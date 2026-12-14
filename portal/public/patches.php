@@ -149,10 +149,11 @@ layout_header('Updates', $user);
 <?php elseif ($stopState !== null): ?>
   <section class="upd-callout" id="upd-controls" aria-labelledby="upd-stop-title"
            data-state="<?= e(json_encode($stopState, JSON_THROW_ON_ERROR)) ?>">
+    <strong id="upd-stop-title">Automatic updates for all computers</strong>
+    <p id="upd-stop-help">Stop covers Milepost update plans and Westy’s Windows update installs.
+      Nothing new starts until an administrator resumes updates.</p>
+    <button id="upd-stop-toggle" class="btn-sm btn-danger" type="button" aria-describedby="upd-stop-help" hidden>Stop all updates</button>
     <div>
-      <strong id="upd-stop-title">Automatic updates for all computers</strong>
-      <p id="upd-stop-help">Stop covers Milepost update plans and Westy’s Windows update installs.
-        Nothing new starts until an administrator resumes updates.</p>
       <details class="mp-adv">
         <summary>What can still run?</summary>
         <p>Stop cancels queued installs for all clients and computers without a client. Installs already started can finish.
@@ -177,7 +178,6 @@ layout_header('Updates', $user);
       <div id="upd-live-work"></div>
       <div id="upd-stop-result" role="status" aria-live="polite"></div>
     </div>
-    <button id="upd-stop-toggle" class="btn-sm btn-danger" type="button" aria-describedby="upd-stop-help" hidden>Stop all updates</button>
   </section>
 <?php endif; ?>
 
@@ -535,8 +535,9 @@ layout_header('Updates', $user);
     let stopped, lastSettings, saving = false, revision = 0;
     function line(container, message, computers) {
       const row = container.appendChild(el('p', '', message));
-      for (const id of computers) {
-        const link = row.appendChild(el('a', '', ' Computer #' + id));
+      for (const [index, id] of computers.entries()) {
+        row.append(index ? ', ' : ' ');
+        const link = row.appendChild(el('a', '', 'Computer #' + id));
         link.href = 'agent.php?id=' + id;
       }
     }
@@ -557,7 +558,7 @@ layout_header('Updates', $user);
       list.appendChild(el('p', 'small', blocks.length ? 'Blocked updates (' + blocks.length + ')' : 'No blocked updates.'));
       for (const entry of blocks) {
         const row = list.appendChild(el('div', 'upd-head-actions'));
-        row.appendChild(el('span', '', entry.kb + ' blocked by ' + entry.by_name + ' on ' + entry.at + ' UTC.' + (entry.note ? ' ' + entry.note : '')));
+        row.appendChild(el('span', '', entry.kb + ' blocked by ' + entry.by_name + ' on ' + entry.at + ' UTC.' + (entry.note ? ' Note: ' + entry.note : '')));
         if (ADMIN) row.appendChild(btn('Unblock ' + entry.kb, 'btn-sm btn-ghost', () => send({ action: 'unblock', kb: entry.kb })));
       }
       const live = $('upd-live-work');
