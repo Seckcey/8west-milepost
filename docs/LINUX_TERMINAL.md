@@ -88,7 +88,7 @@ Failure replies have `ok: false` and a fixed `reason`. Malformed terminal reques
 | `no_unit` | The systemd version, template or runner directory is unavailable or unsuitable. |
 | `cleanup_pending` | Startup cleanup or a session stop awaits confirmation. |
 | `storage` | Binding, pending state or the session record cannot be read or validated. |
-| `clock` | The record's replay floor covers the entire grant window. Check the clock and allow the floor to clear. |
+| `clock` | The clock estimate or replay floor reaches the start of the grant readiness window, a recorded clock span overlaps it, or the computer's clock is more than 25 seconds behind the estimate. This usually clears on its own about 55 seconds after the helper starts. |
 | `unbound` | The helper has no validated binding. |
 | `no_trust_key` | The pinned update public key is unavailable or invalid. |
 | `no_shell` | The runner finds no usable shell. |
@@ -115,7 +115,7 @@ The request read has a five-second deadline and open has an eight-second deadlin
 | Agent → backend | `term_open_ack {sid,accepted:true,mode:"system",session:0,user:"",proof}` | Set `ref` to the exact `term_open.id`. The backend accepts the ack only on the owning socket and for the pending `sid`. `session` is an integer. |
 | Agent → backend | `term_open_ack {sid,accepted:false,reason}` | Use `unsupported` for disabled/unavailable capability, `grant_invalid` for invalid or replayed authorization, `busy` for capacity, `conpty_failed` for shell startup failure, or `error`. Send only the fixed reason. |
 | Browser → backend | `term_hello {ticket}` on `/term` | The portal issues a browser ticket only after verifying the ack. The backend authenticates that ticket and pairs its agent, tenant and nonce to one session and one browser. Ticket lifetime is 60 seconds. |
-| Backend → browser | `term_ready {sid,cols,rows}` | Begin input after this frame. A missing attachment closes the shell after 65 seconds by default. |
+| Backend → browser | `term_ready {sid,cols,rows}` | Begin input after this frame. The backend holds output until the browser attaches, up to 65 seconds by default, then closes the shell if the browser is still absent. The buffer holds about 64 KB of output and at most 256 frames per session, with a total limit of 4 MiB of base64 data across sessions. |
 | Browser → backend → agent | `term_in {sid,data}` | Standard base64 terminal bytes, up to 32,768 decoded bytes per frame. Feed the session's PTY. Only input counts as activity. |
 | Agent → backend → browser | `term_out {sid,data}` | Split raw PTY output into chunks of at most 32,768 bytes and standard-base64 encode each chunk. Keep terminal bytes out of diagnostics. |
 | Browser → backend → agent | `term_resize {sid,cols,rows}` | Positive integer dimensions. Browser transport accepts up to 1,000 per axis. The endpoint uses 80×24 if either axis is outside 1–512. |
@@ -137,7 +137,7 @@ Normal close reasons are `user_close`, `shell_exited`, `socket_lost`, `idle`, `m
 
 The portal records `terminal_open`, `terminal_opened` after proof verification, and `terminal_close` with bounded metadata. A rejected pre-dispatch signing attempt closes its open audit pair. The agent and portal relay terminal content in memory. The runner sets `HISTFILE=/dev/null` and `LESSHISTFILE=-`. Root's login profiles can override those settings.
 
-The helper's replay guard and session record share `/var/lib/milepost-agent-updater/terminal-sessions.jsonl`. It is a single-link root:root file with mode 0600 in the mode-0700 updater directory. Each line is canonical JSON. The first line is a replay floor.
+The helper's replay guard and session record share `/var/lib/milepost-agent-updater/terminal-sessions.jsonl`. It is a single-link root:root file with mode 0600 in the mode-0700 updater directory. Each line is canonical JSON. The first line is a replay floor. The helper keeps `/var/lib/milepost-agent-updater/terminal-clock.json` in the same directory as a root:root file with mode 0600. It stores the clock estimate, boot ID and elapsed boot time when available, and clock spans used to check grant expirations. The helper saves it about every 30 seconds and on a clean stop.
 
 | Record | Fields |
 | --- | --- |
@@ -147,13 +147,13 @@ The helper's replay guard and session record share `/var/lib/milepost-agent-upda
 
 `ref` matches the portal audit reference. It is the first 16 hex characters of SHA-256 of `milepost-term-ref|` followed by the encoded nonce. `nh` is the full lowercase hex SHA-256 of the encoded nonce. The records contain metadata only.
 
-The helper writes and syncs the open row before spawn. Admission requires an expiration above the replay floor and a nonce hash and reference absent from the retained rows. At 2,000 lines or 512 KiB, the helper rewrites the newest 1,000 records and any older open records still live. The floor advances to cover the largest dropped expiration. On startup, the helper writes an `error` close for any unmatched open. A missing file starts with a floor 150 seconds ahead. Repair of a torn final line also raises the floor to at least that value. Invalid complete rows or unsafe file metadata report `storage`. A floor at or above the current time plus 150 seconds reports `clock`.
+The helper writes and syncs the open row before spawn. Admission requires an expiration above the replay floor and clock estimate, outside recorded clock spans, and a nonce hash and reference absent from the retained rows. At 2,000 lines or 512 KiB, the helper rewrites the newest 1,000 records and any older open records still live. The floor advances to cover the largest dropped expiration. On startup, the helper writes an `error` close for any unmatched open. A missing session or clock record, repair of a torn final line and helper startup apply a 160-second floor margin (`terminalStartMargin`). The grant window remains 150 seconds. Invalid complete rows or unsafe file metadata report `storage`.
 
 A compromised relay can forward a genuine grant while reporting `accepted:false`. The portal records the failed open. The local record tracks the shell, and the helper enforces its session limits.
 
 ## Status on the computer page
 
-The agent sends `linux_terminal_off` for `policy_off` or `policy_invalid`. It sends `linux_terminal_blocked` for `no_trust_key`, `storage`, `no_shell` or `no_unit`. It sends at most one of these and never with `linux_terminal`. An unavailable helper, `update_active`, `cleanup_pending`, `clock` and `unbound` send neither status name. The names describe readiness for display only.
+The agent sends `linux_terminal_off` for `policy_off` or `policy_invalid`. It sends `linux_terminal_blocked` for `no_trust_key`, `storage`, `no_shell` or `no_unit`, and from the tenth consecutive check-in with reason `clock`. Before the tenth, `clock` sends neither status name. An unanswered helper probe neither counts toward nor resets the streak. The agent sends at most one of these status names and never with `linux_terminal`. An unavailable helper, `update_active`, `cleanup_pending` and `unbound` send neither status name. The names describe readiness for display only.
 
 With the portal's Linux terminal status support installed, administrators see **Open terminal** when the computer is ready. Otherwise the computer page checks these states in order.
 
@@ -165,8 +165,8 @@ With the portal's Linux terminal status support installed, administrators see **
 | `linux_terminal_off` | Terminal is turned off on this computer. Root can enable the local policy. |
 | Recent rotation refusal | The computer needs to be reinstalled with a current enrollment key. The page gives the refusal reason. |
 | Update queued or running | The agent is updating. Check again in a few minutes. |
-| `linux_terminal_blocked` | “Terminal: it can't start on this computer.” Check the helper and see [Terminal not available](../agent-linux/README.md#terminal-not-available). |
+| `linux_terminal_blocked` | “Terminal: it can't start on this computer.” Check the helper and see [Terminal not available](../agent-linux/README.md#terminal-not-available). For a lasting `clock` state, follow the repair steps there. |
 | Live service unavailable | The portal's live connection service is not set up. |
-| Otherwise | Terminal is not ready yet. If it still shows this after 15 minutes, restart the agent and helper services. |
+| Otherwise | Terminal is not ready yet. A brief `clock` state can appear here while the helper becomes ready. If this message is still here after 15 minutes, restart the agent and helper services. |
 
 The reinstall notice uses a refusal from the last 48 hours. It skips rotation races and clears after a newer successful enrollment or reattachment. The open endpoint shares the status wording when the fleet switch or advertised readiness prevents an open. It checks the key receipt and live connection separately.
