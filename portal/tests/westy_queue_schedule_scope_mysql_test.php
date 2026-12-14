@@ -72,7 +72,7 @@ try { westy_queue_schedule_reserved($p,null,1); throw new RuntimeException('Expe
 catch (LogicException) { check(true,'classification needs a transaction'); }
 check(!$reserved(3),'no queue reserves no computer');
 $snapshot=static fn(array $q):array=>westy_queue_snapshot($p,westy_queue_get($p,$q['id']));
-$waitText='Waiting for a scheduled script to finish on this computer.';
+$waitText='Waiting for a scheduled script to finish.';
 $q=westy_queue_start($p,1,[100,1],westy_workflow_uuid());
 $busy=$mint($p,3);
 $claim($p,$busy,3);
@@ -82,7 +82,7 @@ check($firstItem['status']==='pending' && (int)$firstItem['position']===1 && $fi
     && $later['status']==='active' && (int)$later['agent_id']===1 && $snapshot($q)['queue']['reason']==='none',
     'a later computer starts while the first keeps its place');
 westy_diag_session_close($p,1,(int)$later['session_id'],'done','Synthetic check complete');
-westy_queue_finish_item($p,$later,'seen','seen');
+westy_queue_finish_item($p,$later+['queue_id'=>$q['id']],'seen','seen');
 queue_finish_job($busy);
 westy_queue_tick($p);
 check(queue_item($q)['status']==='active' && (int)$snapshot($q)['queue']['active_item_id']===(int)$firstItem['id'],
@@ -110,6 +110,64 @@ foreach ([0,120,300] as $elapsed) {
 queue_finish_job($secondBusy);
 westy_queue_tick($p);
 check($snapshot($q)['items'][1]['status']==='active','the remaining item starts after the bounded wait');
+
+queue_reset();
+$q=westy_queue_start($p,1,[100,1],westy_workflow_uuid());
+westy_queue_tick($p);
+$card=queue_probe($q,'Write-Output "Synthetic review"');
+westy_queue_park($p,queue_item($q),'awaiting_approval');
+$busy=$mint($p,1);
+$p->exec("UPDATE westy_alert_queues SET updated_at=UTC_TIMESTAMP()-INTERVAL 6 MINUTE");
+$parked=$snapshot($q)['queue'];
+westy_queue_tick($p);
+$view=$snapshot($q);
+check($view['queue']===$parked && $parked['reason']==='awaiting_approval'
+    && $parked['message']===westy_queue_reason('awaiting_approval') && $view['items'][1]['status']==='pending',
+    'a parked card keeps its message and timestamp while every pending computer has scheduled work');
+$p->exec("UPDATE westy_alert_queues SET reason='none'");
+$afterSibling=$snapshot($q)['queue'];
+westy_queue_tick($p);
+check($snapshot($q)['queue']===$afterSibling,'a parked card still owns its wait after another case clears the queue message');
+westy_queue_decide($p,$q['id'],1,'admin',(int)$card['id'],$card['script_sha256'],true);
+westy_queue_tick($p);
+check($snapshot($q)['queue']['reason']==='working' && $live(3)===['westy'] && $live(1)===['schedule'],
+    'the approved case continues alongside scheduled work on another computer');
+
+queue_reset();
+$q=westy_queue_start($p,1,[100],westy_workflow_uuid());
+$busy=$mint($p,3);
+westy_queue_tick($p);
+$p->exec("UPDATE westy_alert_queues SET updated_at=UTC_TIMESTAMP()-INTERVAL 6 MINUTE");
+$old=$snapshot($q)['queue'];
+$lock=diag_lock($other,'start-agent:3');
+check($lock!==null && $old['reason']==='schedule_wait','second connection holds the start lock during an old wait');
+try { westy_queue_tick($p); } finally { diag_unlock($other,$lock); }
+$cleared=$snapshot($q)['queue'];
+check($cleared['reason']==='none' && $cleared['updated_at']>$old['updated_at'],'a busy start lock clears the previous timer');
+westy_queue_tick($p);
+check($snapshot($q)['queue']['message']===$waitText && queue_item($q)['status']==='pending','the next busy tick starts a fresh wait');
+$p->exec("UPDATE westy_alert_queues SET updated_at=UTC_TIMESTAMP()-INTERVAL 290 SECOND");
+westy_queue_tick($p);
+check(queue_item($q)['status']==='pending','the re-entered wait gets five full minutes');
+$p->exec("UPDATE westy_alert_queues SET updated_at=UTC_TIMESTAMP()-INTERVAL 300 SECOND");
+westy_queue_tick($p);
+check(queue_item($q)['reason']==='device_busy' && queue_item($q)['status']==='deferred','the new wait ends at five minutes');
+
+queue_reset();
+$q=westy_queue_start($p,1,[100],westy_workflow_uuid());
+$busy=$mint($p,3);
+westy_queue_tick($p);
+$ai=$GLOBALS['CONFIG']['ai'];
+$GLOBALS['CONFIG']['ai']['rate_limit']=1;
+mp_audit_write($p,1,1,3,'assistant_diag','Synthetic diagnostic budget sample.','',true);
+try { westy_queue_tick($p); } finally { $GLOBALS['CONFIG']['ai']=$ai; }
+check($snapshot($q)['queue']['reason']==='none' && queue_item($q)['status']==='pending','the rate limit clears a start wait');
+westy_queue_tick($p);
+check($snapshot($q)['queue']['reason']==='schedule_wait','the pending computer waits again when the budget returns');
+$GLOBALS['queue_online']=false;
+westy_queue_tick($p);
+check($snapshot($q)['queue']['reason']==='none' && queue_item($q)['reason']==='device_offline','a refused start clears the wait');
+
 queue_reset();
 $GLOBALS['CONFIG']['repair_execution']['scope']='all';
 $early=$mint($p,1);
@@ -232,7 +290,9 @@ westy_queue_park($p,queue_item($q),'awaiting_approval');
 $running=$mint($p,3);
 $claim($p,$running,3);
 westy_queue_decide($p,$q['id'],1,'admin',(int)$card['id'],$card['script_sha256'],true);
+$p->exec("UPDATE westy_alert_queues SET reason='schedule_wait',updated_at=UTC_TIMESTAMP()-INTERVAL 6 MINUTE");
 $selected=westy_queue_select_parked($p,$q);
+check($snapshot($q)['queue']['reason']==='none','selecting a parked item clears a previous start wait');
 check($selected!==null && westy_queue_approval_step($p,$selected) && $live(3)===['schedule']
     && $p->query("SELECT status FROM westy_queue_approvals")->fetchColumn()==='approved'
     && $p->query("SELECT decision FROM westy_diag_probes")->fetchColumn()==='pending',

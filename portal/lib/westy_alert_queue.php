@@ -1248,7 +1248,8 @@ function westy_queue_select_parked(PDO $pdo,array $queue):?array
                 if(time()-strtotime($item['started_at'].' UTC')>WESTY_QUEUE_ITEM_SECONDS)$ready=true;
             }
             if(!$ready)continue;
-            tenant_query($pdo,'UPDATE westy_alert_queues SET active_item_id=?,updated_at=UTC_TIMESTAMP() WHERE tenant_id=? AND id=? AND active_item_id IS NULL',[$item['id'],tenant_require(),$q['id']]);
+            tenant_query($pdo,"UPDATE westy_alert_queues SET active_item_id=?,reason=IF(reason='schedule_wait','none',reason),updated_at=UTC_TIMESTAMP()
+                WHERE tenant_id=? AND id=? AND active_item_id IS NULL",[$item['id'],tenant_require(),$q['id']]);
             return $item;
         }
         return null;
@@ -1584,21 +1585,38 @@ function westy_queue_tick_scoped(PDO $pdo): void
         ORDER BY i.position",[tenant_require(),$q['id'],tenant_require()])->fetchAll(PDO::FETCH_ASSOC);
     if (!$items) {
         $held=tenant_query($pdo,"SELECT id FROM westy_alert_queue_items WHERE tenant_id=? AND queue_id=? AND status IN ('pending','active','draining') LIMIT 1",[tenant_require(),$q['id']])->fetchColumn();
-        if($held!==false)return;
-        tenant_query($pdo,"UPDATE westy_alert_queues SET status='completed',reason='complete',active_tenant=NULL,updated_at=UTC_TIMESTAMP() WHERE tenant_id=? AND id=? AND status='running'",[tenant_require(),$q['id']]); return;
+        if ($held===false) {
+            tenant_query($pdo,"UPDATE westy_alert_queues SET status='completed',reason='complete',active_tenant=NULL,updated_at=UTC_TIMESTAMP() WHERE tenant_id=? AND id=? AND status='running'",[tenant_require(),$q['id']]);
+            return;
+        }
     }
+    $blocked=$items[0]??null;
     foreach ($items as $item) {
-        if (westy_queue_try_pending($pdo,$q,$item)) return;
+        if (westy_queue_try_pending($pdo,$q,$item)) {
+            $blocked=null;
+            break;
+        }
     }
-    // All candidates had scheduled work. Time this wait once, independently of job turnover.
-    $item=$items[0];
-    mp_active_tenant_write($pdo,tenant_require(),static function() use($pdo,$q,$item): void {
-        $current=westy_queue_lock_pending($pdo,$q,$item);
-        if (!$current || !repair_execution_schedule_live($pdo,(int)$item['agent_id'])) return;
+    if (!$blocked && $q['reason']!=='schedule_wait') return;
+    // Only consecutive ticks with every candidate busy count toward the start wait.
+    mp_active_tenant_write($pdo,tenant_require(),static function() use($pdo,$q,$blocked): void {
+        $current=$blocked ? westy_queue_lock_pending($pdo,$q,$blocked) : null;
+        // A sibling may have finished since the card was parked and cleared the queue message.
+        if ($current && ($current['reason']==='awaiting_approval' || tenant_query($pdo,
+            "SELECT id FROM westy_alert_queue_items WHERE tenant_id=? AND queue_id=? AND status='active' AND reason='awaiting_approval' LIMIT 1".westy_queue_lock_suffix($pdo),
+            [tenant_require(),$q['id']])->fetchColumn()!==false)) return;
+        if (!$current || !repair_execution_schedule_live($pdo,(int)$blocked['agent_id'])) {
+            if ($q['reason']==='schedule_wait') {
+                tenant_query($pdo,"UPDATE westy_alert_queues SET reason='none',updated_at=UTC_TIMESTAMP()
+                    WHERE tenant_id=? AND id=? AND generation=? AND status='running' AND active_item_id IS NULL AND reason='schedule_wait'",
+                    [tenant_require(),$q['id'],$q['generation']]);
+            }
+            return;
+        }
         if ($current['reason']!=='schedule_wait') {
             tenant_query($pdo,"UPDATE westy_alert_queues SET reason='schedule_wait',updated_at=UTC_TIMESTAMP() WHERE tenant_id=? AND id=?",[tenant_require(),$q['id']]);
         } elseif (time()-strtotime($current['updated_at'].' UTC')>=WESTY_QUEUE_SCHEDULE_WAIT_SECONDS) {
-            westy_queue_finish_item($pdo,$item,'deferred','device_busy');
+            westy_queue_finish_item($pdo,$blocked,'deferred','device_busy');
             tenant_query($pdo,"UPDATE westy_alert_queues SET reason='none',updated_at=UTC_TIMESTAMP() WHERE tenant_id=? AND id=?",[tenant_require(),$q['id']]);
         }
     });
