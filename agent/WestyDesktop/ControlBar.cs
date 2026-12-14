@@ -66,8 +66,7 @@ namespace EightWest.Desktop
                 if (IsHandleCreated && !IsDisposed && Visible) SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0200);
             });
             FormClosing += (s, e) => {
-                stop();
-                if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); }
+                e.Cancel = true; stop(); Hide();
             };
         }
 
@@ -148,6 +147,7 @@ namespace EightWest.Desktop
         }
         protected override void WndProc(ref Message message)
         {
+            if (SessionEndWatcher.HandleSessionMessage(ref message, null)) return;
             if (message.Msg == 0x0021) { message.Result = new IntPtr(3); return; } // MA_NOACTIVATE, still deliver the click.
             if (message.Msg == 0x0312 && message.WParam == new IntPtr(1)) stop();
             base.WndProc(ref message);

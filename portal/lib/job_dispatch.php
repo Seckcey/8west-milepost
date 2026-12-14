@@ -41,7 +41,7 @@ require_once __DIR__ . '/jobs.php';
  * @param callable|null $rtAcceptsPush fn(int $agentId): bool  may this agent be PUSHED to at all? An
  *        agent older than the wake-up version is online for presence but is never pushed to: its
  *        job is minted straight onto the polling queue. Defaults to rt_agent_accepts_push().
- * @return array{job_id:int, via:'realtime'|'poll', path:'realtime'|'rt_fallback'|'poll'}
+ * @return array{job_id:int, via:'realtime'|'poll', path:'realtime'|'rt_fallback'|'poll'|'queued_behind'}
  */
 function mp_job_dispatch_rt(
     PDO $pdo,
@@ -83,11 +83,18 @@ function mp_job_dispatch_rt(
             : (function_exists('rt_agent_accepts_push') ? rt_agent_accepts_push($agentId, $rtTenant) : true);
     }
 
+    $pollPath = 'poll';
     if ($online) {
         $mintOpts = $authority + ['status' => 'running', 'delivered_via' => 'realtime'];
         if ($tool !== null) $mintOpts['tool_action_id'] = $tool;
-        $jobId = mp_job_insert($pdo, $agentId, $createdBy, $type, $payload, $mintOpts);
+        try {
+            $jobId = mp_job_insert($pdo, $agentId, $createdBy, $type, $payload, $mintOpts);
+        } catch (MpJobQueueBehind $e) {
+            $pollPath = 'queued_behind';
+        }
+    }
 
+    if (isset($jobId)) {
         $res = mp_job_active_tenant_effect(
             $pdo,
             $agentId,
@@ -123,10 +130,10 @@ function mp_job_dispatch_rt(
     }
 
     $mintOpts = $authority;
-    if (!empty($opts['offline_explicit_poll'])) {
+    if ($pollPath === 'queued_behind' || !empty($opts['offline_explicit_poll'])) {
         $mintOpts['delivered_via'] = 'poll';
         if ($tool !== null) $mintOpts['tool_action_id'] = $tool;
     }
     $jobId = mp_job_insert($pdo, $agentId, $createdBy, $type, $payload, $mintOpts);
-    return ['job_id' => $jobId, 'via' => 'poll', 'path' => 'poll'];
+    return ['job_id' => $jobId, 'via' => 'poll', 'path' => $pollPath];
 }

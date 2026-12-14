@@ -39,7 +39,7 @@ if ($action === 'run') {
         $params = $decoded;
     }
     $r = tool_invoke($actionId, $agentId, $params, $user, $confirmed);
-    if (!empty($r['ok'])) json_out(['ok' => true, 'job_id' => $r['job_id'], 'via' => $r['via'], 'tier' => $r['tier']]);
+    if (!empty($r['ok'])) json_out(['ok' => true, 'job_id' => $r['job_id'], 'via' => $r['via'], 'tier' => $r['tier'], 'notice' => $r['notice']]);
     json_err((string)($r['error'] ?? 'Action failed.'), (int)($r['code'] ?? 400));
 }
 
