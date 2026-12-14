@@ -223,7 +223,7 @@ func TestUpdateRefusalRetry(t *testing.T) {
 	} {
 		exec := &retryExecutor{results: []operationResult{tc.result}}
 		m := newJobManager(nil, exec, "")
-		m.executeJob(context.Background(), newCredentialGate(credentialSnapshot{testToken, 1}), nativeJobPayload{Operation: tc.operation, TimeoutSeconds: 1})
+		m.executeJob(context.Background(), confirmedJobGate(testToken), nativeJobPayload{Operation: tc.operation, TimeoutSeconds: 1})
 		if exec.calls != 1 {
 			t.Fatal("unsafe retry")
 		}
@@ -231,7 +231,7 @@ func TestUpdateRefusalRetry(t *testing.T) {
 }
 
 func TestBoundedUpdateWait(t *testing.T) {
-	g := newCredentialGate(credentialSnapshot{testToken, 1})
+	g := confirmedJobGate(testToken)
 	g.pending.Store(true)
 	e := &retryExecutor{results: []operationResult{{Status: "error", ExitCode: 77, Output: "terminal rotation is unresolved"}}}
 	m := newJobManager(nil, e, "")
@@ -284,7 +284,7 @@ func (e *runningJob) Execute(ctx context.Context, _ nativeJobPayload, _ string) 
 func TestRotateWhileJobRuns(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	g := newCredentialGate(credentialSnapshot{testToken, 1})
+	g := confirmedJobGate(testToken)
 	exec := &runningJob{entered: make(chan struct{}), release: make(chan struct{})}
 	p := &rotationJobPortal{jobPortalFake: jobPortalFake{jobs: []*jobEnvelope{testEnvelope("81", "diagnostics")}, cancel: cancel}}
 	m := newJobManager(p, exec, filepath.Join(t.TempDir(), "journal"))
@@ -486,7 +486,7 @@ func (e *lateUpdate) Execute(ctx context.Context, _ nativeJobPayload, _ string) 
 	return operationResult{Status: "done"}
 }
 func TestLateUpdateKeepsTimeout(t *testing.T) {
-	g := newCredentialGate(credentialSnapshot{testToken, 1})
+	g := confirmedJobGate(testToken)
 	g.pending.Store(true)
 	e := &lateUpdate{}
 	m := newJobManager(nil, e, "")
@@ -545,7 +545,7 @@ func TestUpdateRetryChecksStaging(t *testing.T) {
 		m := newJobManager(nil, e, "")
 		m.retryDelay = time.Millisecond
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		got := m.executeJob(ctx, newCredentialGate(credentialSnapshot{testToken, 1}), opPayload("agent_update", "{}"))
+		got := m.executeJob(ctx, confirmedJobGate(testToken), opPayload("agent_update", "{}"))
 		cancel()
 		if got.Status != "done" || e.helper.probes != 3 || e.calls != 2 || e.accepted != 1 {
 			t.Fatal("download repeated before staging was ready")
@@ -561,7 +561,7 @@ func TestUpdateWaitReportsLastProbe(t *testing.T) {
 		m.now = func() time.Time { return now }
 		m.retryDelay = 5 * time.Minute
 		m.wait = func(_ context.Context, d time.Duration) error { now = now.Add(d); return nil }
-		got := m.executeJob(context.Background(), newCredentialGate(credentialSnapshot{testToken, 1}), opPayload("agent_update", "{}"))
+		got := m.executeJob(context.Background(), confirmedJobGate(testToken), opPayload("agent_update", "{}"))
 		if e.calls != 1 || e.helper.probes != 1 || got.Status != "error" || got.ExitCode != 77 || got.Output != "update staging unavailable (check helper policy and prerequisites)" {
 			t.Error("stale admission failure after staging probe", got.Output)
 		}

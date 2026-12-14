@@ -39,9 +39,15 @@ that ignores cancellation. Heartbeats read the last known user and local IPv4 fr
 enumeration is bounded, cached for five minutes, refreshed asynchronously, and single-flight, so it cannot
 hold the heartbeat path or accumulate overlapping probes.
 
-A claimed job is fsynced to `jobs.json` before execution. Results remain in the outbox until the portal
-confirms receipt. A crash after claim becomes an explicit uncertain terminal result on restart and is never
-automatically executed again. The journal retains a bounded receipt history to reconcile duplicate delivery.
+At startup and after a credential change, polling and update downloads wait for a successful heartbeat.
+If the helper does not answer its status probe, polling and updates pause until it answers or three
+successful heartbeats report the outage. This lets diagnostics continue during a longer outage.
+
+A claimed job is fsynced to `jobs.json` before execution. Finished results can post before the first
+heartbeat. The agent retries delivery until the portal confirms receipt or returns HTTP 409. On 409,
+the agent logs the conflict, keeps the result in the bounded journal history and continues with other jobs.
+A crash after claim becomes an explicit uncertain terminal result on restart and is never automatically
+executed again.
 
 ## Inventory contract
 

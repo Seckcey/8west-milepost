@@ -391,11 +391,12 @@ func (r *agentRunner) runHeartbeat(ctx context.Context) error {
 	if r.localIP != nil {
 		r.localIP.RequestRefresh()
 	}
+	caps, helperOK := r.probeCapabilities(ctx)
 	hb := heartbeatRequest{
 		LastUser:     r.lastUser,
 		LocalIP:      r.currentLocalIP(),
 		AgentVersion: agentVersion,
-		Capabilities: r.capabilitiesForHeartbeat(ctx),
+		Capabilities: caps,
 	}
 	keyCap := slices.Contains(hb.Capabilities, "linux_terminal_key")
 	if !keyCap {
@@ -406,6 +407,10 @@ func (r *agentRunner) runHeartbeat(ctx context.Context) error {
 		hb.TerminalKeyID = hex.EncodeToString(digest[:8])
 	}
 	sent := r.currentCredential()
+	if !helperOK && r.gate != nil {
+		// The portal can store the reduced set before its response arrives.
+		r.gate.holdForProbeFailure(sent)
+	}
 	response, err := r.portal.heartbeat(ctx, sent.Token, hb)
 	if r.rotating && r.gate.Current() != sent {
 		// The bind installed a newer credential during this request.
@@ -418,7 +423,7 @@ func (r *agentRunner) runHeartbeat(ctx context.Context) error {
 		return fmt.Errorf("heartbeat: %w", err)
 	}
 	if r.gate != nil {
-		r.gate.confirmHeartbeat(sent)
+		r.gate.confirmHeartbeat(sent, helperOK)
 	}
 	if keyCap {
 		r.updateTerminal(response)
@@ -563,8 +568,13 @@ func (r *agentRunner) updateTerminal(h heartbeatResponse) {
 	}
 }
 
-// Keep the status used for this heartbeat so the response uses the same binding.
 func (r *agentRunner) capabilitiesForHeartbeat(ctx context.Context) []string {
+	caps, _ := r.probeCapabilities(ctx)
+	return caps
+}
+
+// Return probe success separately. A helper can answer with no optional capabilities.
+func (r *agentRunner) probeCapabilities(ctx context.Context) ([]string, bool) {
 	capabilities := append([]string(nil), advertisedCapabilities...)
 	if r.terminal != nil {
 		r.initGate()
@@ -595,13 +605,13 @@ func (r *agentRunner) capabilitiesForHeartbeat(ctx context.Context) []string {
 	}
 	executor := r.operations
 	if executor == nil || executor.helper == nil {
-		return capabilities
+		return capabilities, true
 	}
 	statusCtx, cancel := context.WithTimeout(ctx, helperCapabilityProbeTimeout)
 	status := executor.helper.Status(statusCtx)
 	cancel()
 	if !status.Available {
-		return capabilities
+		return capabilities, false
 	}
 	if status.Command {
 		capabilities = append(capabilities, "native_command_linux")
@@ -612,7 +622,7 @@ func (r *agentRunner) capabilitiesForHeartbeat(ctx context.Context) []string {
 	if status.AgentUpdate {
 		capabilities = append(capabilities, "native_update_linux")
 	}
-	return capabilities
+	return capabilities, true
 }
 
 func (r *agentRunner) runResident(ctx context.Context, heartbeatTicks, inventoryTicks <-chan time.Time) error {

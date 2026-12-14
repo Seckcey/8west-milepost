@@ -178,11 +178,11 @@ func (c *portalClient) pollJob(ctx context.Context, token string) (*jobEnvelope,
 
 func (c *portalClient) postJobResult(ctx context.Context, token string, result jobResultRequest) error {
 	status, body, err := c.post(ctx, "/api/jobs.php", true, token, result)
-	if err != nil {
-		return err
-	}
 	if status == http.StatusConflict {
 		return errJobResultConflict
+	}
+	if err != nil {
+		return err
 	}
 	return requireOKResponse(status, body)
 }

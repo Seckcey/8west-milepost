@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -18,6 +19,18 @@ type jobPortalFake struct {
 	jobs    []*jobEnvelope
 	results []jobResultRequest
 	cancel  context.CancelFunc
+}
+
+// Standalone job tests start after a successful heartbeat. The resident worker
+// uses the runner's gate so it also sees startup and subsequent rotations.
+func confirmedJobGate(token string) *credentialGate {
+	g := newCredentialGate(credentialSnapshot{token, 1})
+	g.confirmHeartbeat(g.Current(), true)
+	return g
+}
+
+func (m *jobManager) Run(ctx context.Context, token string) error {
+	return m.run(ctx, confirmedJobGate(token))
 }
 
 func (p *jobPortalFake) pollJob(ctx context.Context, _ string) (*jobEnvelope, error) {
@@ -271,5 +284,83 @@ func TestMalformedHTTP200DoesNotDeleteResultOutbox(t *testing.T) {
 	}
 	if len(got.Records) != 1 || got.Records[0].State != "finished" || got.Records[0].ReceivedAt != nil {
 		t.Fatalf("malformed HTTP 200 deleted outbox: %+v", got)
+	}
+}
+
+func TestStartupPostsFinishedResult(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	p := &jobPortalFake{cancel: cancel}
+	m := newJobManager(p, &executorFake{}, filepath.Join(t.TempDir(), "jobs.json"))
+	if err := saveJobJournal(m.path, jobJournal{Records: []jobRecord{{
+		ID: json.RawMessage("91"), State: "finished", Status: "done", Output: "complete",
+	}}}); err != nil {
+		t.Fatal(err)
+	}
+	g := newCredentialGate(credentialSnapshot{testToken, 1})
+	err := m.run(ctx, g)
+	if !errors.Is(err, context.Canceled) || g.jobsReady(g.Current()) || len(p.results) != 1 || p.results[0].Output != "complete" {
+		t.Fatalf("startup receipt: ready=%v results=%v err=%v", g.jobsReady(g.Current()), p.results, err)
+	}
+}
+
+type conflictPortal struct {
+	jobPortalFake
+	client   *portalClient
+	attempts int
+}
+
+func (p *conflictPortal) postJobResult(ctx context.Context, token string, result jobResultRequest) error {
+	if string(result.JobID) == "92" {
+		p.attempts++
+		return p.client.postJobResult(ctx, token, result)
+	}
+	return p.jobPortalFake.postJobResult(ctx, token, result)
+}
+
+func TestResultConflictContinuesAfterRestart(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+	}))
+	defer server.Close()
+	p := &conflictPortal{client: &portalClient{baseURL: server.URL, http: server.Client()}}
+	e := &executorFake{result: operationResult{Status: "done", Output: "complete"}}
+	path := filepath.Join(t.TempDir(), "jobs.json")
+	for i, id := range []string{"93", "94"} {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		p.jobs, p.cancel = []*jobEnvelope{testEnvelope("92", "command"), testEnvelope(id, "diagnostics")}, cancel
+		err := newJobManager(p, e, path).Run(ctx, testToken)
+		cancel()
+		if !errors.Is(err, context.Canceled) || p.attempts != 1 || e.calls != i+2 || len(p.results) != i+1 || string(p.results[i].JobID) != id {
+			t.Fatalf("run %d: conflicts=%d calls=%d results=%v err=%v", i, p.attempts, e.calls, p.results, err)
+		}
+		j, err := loadJobJournal(path)
+		if err != nil || len(j.Records) != i+2 || j.Records[0].State != "conflict" || j.Records[0].ReceivedAt != nil ||
+			j.Records[0].Output != "complete" || j.Records[i+1].State != "received" {
+			t.Fatalf("conflict journal=%+v err=%v", j, err)
+		}
+	}
+}
+
+func TestResultConflictLargeResponse(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusConflict)
+		_, _ = io.WriteString(w, strings.Repeat("x", maxResponseBytes+1))
+	}))
+	defer server.Close()
+	c := &portalClient{baseURL: server.URL, http: server.Client()}
+	if err := c.postJobResult(context.Background(), testToken, jobResultRequest{JobID: json.RawMessage("92")}); !errors.Is(err, errJobResultConflict) {
+		t.Fatalf("409 lost on large response: %v", err)
+	}
+}
+
+func TestResultConflictTrims(t *testing.T) {
+	j := jobJournal{Records: make([]jobRecord, maxJobHistory+1)}
+	for i := range j.Records {
+		j.Records[i].State = "conflict"
+	}
+	j.Records[1].State = "finished"
+	if got := trimJobJournal(j); len(got.Records) != maxJobHistory || got.Records[0].State != "finished" {
+		t.Fatal("conflict blocked trimming or displaced an unsent result")
 	}
 }

@@ -10,19 +10,24 @@ import (
 
 var errAuthPending = errors.New("credential recovery pending")
 
+const helperProbeMissLimit = 3
+
 type credentialGate struct {
 	mu          sync.RWMutex
 	snapshot    credentialSnapshot
-	unconfirmed bool // The portal has not received capabilities for this epoch.
+	unconfirmed bool
+	probeMisses int
 	exchanges   *sync.WaitGroup
 	rotate      sync.Mutex
 	helperMu    sync.Mutex
+	pollMu      sync.Mutex
 	pending     atomic.Bool
 	rejected    chan credentialSnapshot
 }
 
 func newCredentialGate(c credentialSnapshot) *credentialGate {
-	return &credentialGate{snapshot: c, exchanges: new(sync.WaitGroup)}
+	// A previous process may have saved the token before reporting capabilities.
+	return &credentialGate{snapshot: c, unconfirmed: true, exchanges: new(sync.WaitGroup)}
 }
 
 func (g *credentialGate) Current() credentialSnapshot {
@@ -37,12 +42,31 @@ func (g *credentialGate) jobsReady(c credentialSnapshot) bool {
 	return g.snapshot == c && !g.unconfirmed
 }
 
-func (g *credentialGate) confirmHeartbeat(c credentialSnapshot) {
+func (g *credentialGate) holdForProbeFailure(c credentialSnapshot) {
+	// Let a bounded poll finish against the previous capabilities. Do not
+	// wait for job execution, result delivery or an update download.
+	g.pollMu.Lock()
+	defer g.pollMu.Unlock()
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if g.snapshot == c {
-		g.unconfirmed = false
+	if g.snapshot == c && g.probeMisses < helperProbeMissLimit {
+		g.unconfirmed = true
 	}
+}
+
+func (g *credentialGate) confirmHeartbeat(c credentialSnapshot, helperOK bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.snapshot != c {
+		return
+	}
+	if helperOK {
+		g.probeMisses = 0
+	} else {
+		// Keep diagnostics available during a prolonged helper outage.
+		g.probeMisses = min(g.probeMisses+1, helperProbeMissLimit)
+	}
+	g.unconfirmed = !helperOK && g.probeMisses < helperProbeMissLimit
 }
 
 func (g *credentialGate) Use(fn func(credentialSnapshot) error) error {
@@ -84,6 +108,7 @@ func (g *credentialGate) Rotate(fn func() (string, error)) error {
 	g.mu.Lock()
 	g.snapshot = credentialSnapshot{token, g.snapshot.Epoch + 1}
 	g.unconfirmed = true
+	g.probeMisses = 0
 	g.mu.Unlock()
 	return nil
 }

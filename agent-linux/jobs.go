@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -87,10 +88,6 @@ func newJobManager(portal jobPortal, executor nativeOperationExecutor, path stri
 	return &jobManager{portal: portal, executor: executor, path: path, now: time.Now, retryDelay: jobPollInterval, wait: waitJobLoop}
 }
 
-func (m *jobManager) Run(ctx context.Context, token string) error {
-	return m.run(ctx, newCredentialGate(credentialSnapshot{token, 1}))
-}
-
 func (m *jobManager) run(ctx context.Context, gate *credentialGate) error {
 	journal, err := loadJobJournal(m.path)
 	if err != nil {
@@ -137,20 +134,21 @@ func (m *jobManager) run(ctx context.Context, gate *credentialGate) error {
 				return err
 			}
 			if errors.Is(err, errJobResultConflict) {
-				return errors.New("job result conflict requires operator reconciliation")
-			}
-			if err != nil {
+				journal.Records[index].State = "conflict"
+				log.Printf("job %s result conflict (HTTP 409)", record.ID)
+			} else if err != nil {
 				if err := waitJobLoop(ctx, m.retryDelay); err != nil {
 					return err
 				}
 				continue
+			} else {
+				now := m.now().UTC()
+				journal.Records[index].State = "received"
+				journal.Records[index].ReceivedAt = &now
 			}
-			now := m.now().UTC()
-			journal.Records[index].State = "received"
-			journal.Records[index].ReceivedAt = &now
 			journal = trimJobJournal(journal)
 			if err := saveJobJournal(m.path, journal); err != nil {
-				return fmt.Errorf("persist job receipt: %w", err)
+				return fmt.Errorf("persist job result state: %w", err)
 			}
 			continue
 		}
@@ -180,6 +178,8 @@ func (m *jobManager) run(ctx context.Context, gate *credentialGate) error {
 		}
 		var envelope *jobEnvelope
 		err := gate.Use(func(c credentialSnapshot) error {
+			gate.pollMu.Lock()
+			defer gate.pollMu.Unlock()
 			if !gate.jobsReady(c) {
 				return nil
 			}
@@ -425,9 +425,13 @@ func trimJobJournal(j jobJournal) jobJournal {
 	if len(j.Records) <= maxJobHistory {
 		return j
 	}
-	firstKeep := len(j.Records) - maxJobHistory
-	for firstKeep > 0 && j.Records[firstKeep-1].State != "received" {
-		firstKeep--
+	firstKeep := 0
+	for len(j.Records)-firstKeep > maxJobHistory {
+		state := j.Records[firstKeep].State
+		if state != "received" && state != "conflict" {
+			break
+		}
+		firstKeep++
 	}
 	j.Records = append([]jobRecord(nil), j.Records[firstKeep:]...)
 	return j
