@@ -346,6 +346,7 @@ function westy_autonomy_gate(PDO $pdo,array $session,string $script,?array $save
             $policy,westy_policy_allows($pdo,'automatic_diagnostics'),
             $saved['review']??($terminal?['decision'=>'approval','review_available'=>false]:null),$saved['stage']??null,
             !$terminal&&$policy===null&&westy_workflow_for_session($pdo,(int)$session['id'])===null);
+        if($decision==='run'&&$class==='C4'&&!westy_probe_plain_text($script))$decision='prompt';
         if($decision==='refuse')$refusal=['class'=>$class,'level'=>$effective['level'],'reason'=>'gate_refused'];
         return $decision;
     }catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;return 'prompt';}

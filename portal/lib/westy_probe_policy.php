@@ -258,6 +258,11 @@ function westy_probe_new_object_type(string $after): string
     return $t;
 }
 
+function westy_probe_plain_text(string $script): bool
+{
+    return preg_match('/[^\x20-\x7E\t\r\n]/', $script) === 0;
+}
+
 /**
  * PURE: classify a PowerShell probe body for the Phase 6.3 diagnostics permission model.
  *
@@ -268,6 +273,7 @@ function westy_probe_new_object_type(string $after): string
  */
 function westy_probe_classify(string $script): array
 {
+    if (!westy_probe_plain_text($script)) return ['class' => 'unknown', 'hits' => ['non-plain-text']];
     $clean = westy_probe_scrub($script);
     if (trim($clean) === '') {
         return ['class' => 'unknown', 'hits' => ['empty-input']];

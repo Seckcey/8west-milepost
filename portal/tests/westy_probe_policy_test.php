@@ -138,6 +138,15 @@ foreach ([
     t("A: $name => read_only", $r['class'] === 'read_only');
     t("A: $name => no hits", $r['hits'] === []);
 }
+foreach (range(0, 255) as $byte) {
+    $plain = ($byte >= 0x20 && $byte <= 0x7E) || in_array($byte, [9, 10, 13], true);
+    $result = westy_probe_classify('Get-Date #' . chr($byte));
+    t('plain script text ' . $byte, $result === ($plain
+        ? ['class' => 'read_only', 'hits' => []]
+        : ['class' => 'unknown', 'hits' => ['non-plain-text']]));
+}
+$ready = json_decode(file_get_contents(__DIR__.'/fixtures/endpoint_shell_policy.json'), true, 16, JSON_THROW_ON_ERROR)[1]['script'];
+t('built-in checks accept plain values only', cls(str_replace('-Value '.chr(39), '-Value '.chr(39).chr(0xC4).chr(0x80), $ready)) === 'unknown');
 
 /* ── B. Mutating constructs (spec §2 list) classify mutating ───────────────────────────────── */
 foreach ([

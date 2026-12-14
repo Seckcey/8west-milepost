@@ -22,6 +22,36 @@ $invalid=[[],[$stage('Remove-Item',['Path'=>['C:\\']])],[$stage('Get-Process',['
  [$stage('Get-Process',['Name'=>["line\nnext"]])],[$stage('Get-Process',['Id'=>['1; exit']])],
  [$stage('Get-Service',['Name'=>["literal’; Stop-Process -Name *; ‘"]])]];
 foreach($invalid as $plan){$denied=false;try{endpoint_shell_compile($plan);}catch(InvalidArgumentException){$denied=true;}shell_check($denied,'unsafe/invalid plan refused');}
+$prefix='$ErrorActionPreference = '.chr(39).'Stop'.chr(39).'; $ProgressPreference = '.chr(39).'SilentlyContinue'.chr(39).'; ';
+$suffix=' | Microsoft.PowerShell.Utility\\Select-Object -First 100 | Microsoft.PowerShell.Utility\\ConvertTo-Json -Depth 4 -Compress';
+$cases=static fn(string $v):array=>[
+    [[$stage('Get-Service',['Name'=>[$v]])],'Microsoft.PowerShell.Management\\Get-Service -Name '],
+    [[$stage('Get-CimInstance',['ClassName'=>['Win32_OperatingSystem'],'Filter'=>[$v]])],
+        'CimCmdlets\\Get-CimInstance -ClassName '.endpoint_shell_literal('Win32_OperatingSystem').' -Filter '],
+    [[$stage('Get-WinEvent',['LogName'=>['System'],'MaxEvents'=>['1'],'FilterXPath'=>[$v]])],
+        'Microsoft.PowerShell.Diagnostics\\Get-WinEvent -LogName '.endpoint_shell_literal('System').' -MaxEvents '.endpoint_shell_literal('1').' -FilterXPath '],
+    [[$stage('Get-Process'),$stage('Where-Object',['Property'=>['Id'],'EQ'=>[],'Value'=>[$v]])],
+        'Microsoft.PowerShell.Management\\Get-Process | Microsoft.PowerShell.Core\\Where-Object -Property '.endpoint_shell_literal('Id').' -EQ -Value '],
+];
+foreach(range(0x20,0x7E) as $point){
+    $value='a'.chr($point).'b';
+    foreach($cases($value) as [$plan,$body]){
+        $script=$prefix.$body.endpoint_shell_literal($value).$suffix;
+        shell_check(endpoint_shell_compile($plan)===$script&&endpoint_shell_script_plan($script)===$plan,'plain printable values round-trip');
+    }
+}
+$outside=[chr(0xC0).chr(0xA7),chr(0xE2).chr(0x80),chr(0xFF)];
+foreach([[0,0x1F],[0x7F,0x24F],[0x2B0,0x2FF],[0x2000,0x206F],[0x2212,0x2212],[0x3000,0x301F],
+    [0xFEFF,0xFEFF],[0xFF00,0xFF5E],[0x4E00,0x4E00],[0x1F600,0x1F600]] as [$first,$last])
+    foreach(range($first,$last) as $point)$outside[]=mb_chr($point,'UTF-8');
+foreach($outside as $part)foreach([$part.'ab','a'.$part.'b','ab'.$part] as $value){
+    foreach($cases($value) as [$plan,$body]){
+        $reason=null;
+        try{endpoint_shell_compile($plan);}catch(InvalidArgumentException $e){$reason=$e->getMessage();}
+        shell_check($reason==='invalid_value','values outside plain printable text are refused');
+        shell_check(endpoint_shell_script_plan($prefix.$body.endpoint_shell_literal($value).$suffix)===null,'built-in checks accept plain values only');
+    }
+}
 $dup=$stage('Get-Process',['Id'=>['1']]);$dup['parameters'][]=$dup['parameters'][0];
 try{endpoint_shell_compile([$dup]);shell_check(false,'duplicate parameters');}catch(InvalidArgumentException){shell_check(true,'duplicate parameters refused');}
 $text="password=synthetic-secret\nordinary observation\n".str_repeat('é',10000);
