@@ -152,6 +152,7 @@ namespace EightWest.Agent.Tests
                 EnrollmentTests(check);
                 SaveFailureHeartbeatTests(check);
                 PendingTokenSaveTests(check);
+                TerminalClockTests.Run(check);
                 if (TerminalManager.IsSupported)
                 {
                     OpenTests(check, invalid);
@@ -620,9 +621,20 @@ namespace EightWest.Agent.Tests
                     && ack["session"] is int && (int)ack["session"] == 0 && (string)ack["user"] == ""
                     && (string)ack["proof"] == VProof && ack.Count == 6,
                     "wire ack retains the verified key snapshot and exact PHP SYSTEM proof fields");
-                manager.CloseAll(TerminalManager.CloseSocketLost);
-                held = new TerminalGrantCredentials("", 0);
+                held = new TerminalGrantCredentials(VKey, 42);
                 spawner.OnSpawn = null;
+                var duplicate = Mint(VGrant.Substring(0, VGrant.LastIndexOf('.')).Replace(VNonce, new string('D', 22)));
+                var atCapacity = Mint(VGrant.Substring(0, VGrant.LastIndexOf('.')).Replace(VNonce, new string('E', 22)));
+                check(manager.Open("v2-open", 80, 24, duplicate).Reason == TerminalManager.ReasonBusy
+                    && manager.Open("v2-second", 80, 24, Mint(VGrant.Substring(0, VGrant.LastIndexOf('.'))
+                        .Replace(VNonce, new string('F', 22)))).Accepted
+                    && manager.Open("v2-third", 80, 24, atCapacity).Reason == TerminalManager.ReasonBusy,
+                    "a duplicate session id and the session limit both report busy");
+                manager.CloseAll(TerminalManager.CloseSocketLost);
+                check(manager.Open("after-duplicate", 80, 24, duplicate).Reason == TerminalManager.ReasonGrantInvalid
+                    && manager.Open("after-busy", 80, 24, atCapacity).Reason == TerminalManager.ReasonGrantInvalid
+                    && spawner.Calls == 2, "both busy decisions consume their verified grants");
+                held = new TerminalGrantCredentials("", 0);
                 var legacy = manager.Open("v1-open", 80, 24, TerminalManager.SignGrant(
                     TerminalManager.DeriveTokenHash(VBearer), 42, 7, 3, new string('B', 22), 1767225600));
                 check(legacy.Accepted && legacy.ToAck("v1-open").Count == 2,
@@ -713,6 +725,21 @@ namespace EightWest.Agent.Tests
                 var again = second.Open("after-rebuild", 80, 24, VGrant);
                 check(!again.Accepted && again.Reason == TerminalManager.ReasonGrantInvalid && secondSpawner.Calls == 0,
                     "a grant used before the realtime client was rebuilt is refused by the rebuilt one");
+                var simultaneous = Mint(VGrant.Substring(0, VGrant.LastIndexOf('.')).Replace(VNonce, b));
+                using (var start = new ManualResetEventSlim(false))
+                {
+                    var attempts = new[] { first, second }.Select(manager => Task.Run(() =>
+                    {
+                        start.Wait();
+                        return manager.Open("simultaneous", 80, 24, simultaneous);
+                    })).ToArray();
+                    start.Set();
+                    check(Task.WaitAll(attempts, TimeSpan.FromSeconds(5))
+                        && attempts.Count(t => t.Result.Accepted) == 1
+                        && attempts.Count(t => t.Result.Reason == TerminalManager.ReasonGrantInvalid) == 1
+                        && firstSpawner.Calls + secondSpawner.Calls == 2,
+                        "simultaneous managers sharing the guard spend a grant once");
+                }
                 check(ReferenceEquals(typeof(TerminalManager)
                         .GetField("_replayGuard", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(byDefault),
                         TerminalGrantReplayGuard.ProcessWide),
@@ -822,11 +849,11 @@ namespace EightWest.Agent.Tests
             }
         }
 
-        private sealed class NullSink : ITerminalFrameSink
+        internal sealed class NullSink : ITerminalFrameSink
         {
             public void Send(string type, Dictionary<string, object> body, string refId) { }
         }
-        private sealed class FakeSpawner : ITerminalShellSpawner
+        internal sealed class FakeSpawner : ITerminalShellSpawner
         {
             public int Calls;
             public string Command;

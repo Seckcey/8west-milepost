@@ -102,8 +102,8 @@ namespace EightWest.Agent
             _rustDeskIdProvider = rustDeskIdProvider;
             _connector = connector ?? new NoRedirectRealtimeWebSocketConnector();
             _terminalSink = new RealtimeTerminalSink(this);
-            // The used-grant memory is the process-wide one: this client is rebuilt after every
-            // dropped socket, and a grant seen on the old socket must stay used on the new one.
+            // Rebuilt clients share the running clock and the used nonces.
+            TerminalGrantReplayGuard.ProcessWide.Start();
             _terminal = new TerminalManager(tokenProvider, _terminalSink,
                 terminalCredentialsProvider: () => _state.GetTerminalCredentials(),
                 replayGuard: TerminalGrantReplayGuard.ProcessWide);
