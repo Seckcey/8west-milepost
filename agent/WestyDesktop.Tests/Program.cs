@@ -27,6 +27,7 @@ internal static partial class Program
 
     private static void RunTests()
     {
+        SessionEndCases();
         ChatProfileCases();
         ChatWindowSizeCases();
         PairingLifetimeCases();
@@ -281,6 +282,42 @@ internal static partial class Program
         Check(gate.ClaimCua(Command(), Now) == "step_limit", "finite task budget remains enforced");
         Check(!gate.CanObserve(Now + 300), "task expires without trusting local wall time");
         Console.WriteLine("PASS " + assertions + " task authority, connection and Cua contract assertions");
+    }
+
+    private static void SessionEndCases()
+    {
+        foreach (var reason in Enumerable.Range(0, 7))
+            Check(SessionEnd.HideOnClose(reason, false) == (reason == 3) && !SessionEnd.HideOnClose(reason, true),
+                "only user close hides a running window");
+        Check(SessionEnd.Classify(0x11, IntPtr.Zero) == SessionMessage.Query, "session query");
+        Check(SessionEnd.Classify(0x16, IntPtr.Zero) == SessionMessage.Cancelled, "session continues");
+        Check(SessionEnd.Classify(0x16, new IntPtr(1)) == SessionMessage.End, "session ends");
+        Check(SessionEnd.Classify(0x10, new IntPtr(1)) == SessionMessage.Other, "ordinary close");
+        Check(SessionEnd.Remaining(0) == 1500 && SessionEnd.Remaining(1501) == 1499
+            && SessionEnd.Remaining(3000) == 0 && SessionEnd.Remaining(long.MaxValue) == 0,
+            "parallel wait fits the total budget");
+        Check(SessionEnd.WatchdogDelay(0) == 4000 && SessionEnd.WatchdogDelay(3000) == 1000
+            && SessionEnd.WatchdogDelay(4001) == 0, "watchdog allows final disposal");
+
+        var grant = Grant();
+        var sent = new Dictionary<string, object>();
+        var validDeadline = true;
+        using var deadline = new System.Threading.CancellationTokenSource();
+        SessionEnd.Farewell((operation, data, token) =>
+        {
+            sent.Add(operation, data);
+            validDeadline &= token == deadline.Token;
+            if (operation == "stop") throw new InvalidOperationException();
+            return Task.CompletedTask;
+        }, grant, Id('e'), Id('f'), deadline.Token).GetAwaiter().GetResult();
+        Check(validDeadline, "farewell uses its own deadline");
+        Check(sent.Count == 2 && sent["stop"].Equals(new { grant.task_id, grant.epoch, reason = "companion_closed" })
+            && sent["shell_stop"].Equals(new { action_id = Id('e'), fingerprint = Id('f') }),
+            "independent stop notices without a completion or pause");
+        sent.Clear();
+        SessionEnd.Farewell((operation, data, token) => { sent.Add(operation, data); return Task.CompletedTask; },
+            null, null, null, deadline.Token).GetAwaiter().GetResult();
+        Check(sent.Count == 0, "idle exit needs no notices");
     }
 
     private static void PairingLifetimeCases()

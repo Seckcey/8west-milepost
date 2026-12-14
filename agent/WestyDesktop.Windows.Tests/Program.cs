@@ -30,6 +30,15 @@ internal static class Program
     private static int RunTests(string[] args)
     {
         if (args.Length == 1 && args[0] == "--fake-cua") return CuaMcpCases.Fake();
+        if (args.Length == 1 && args[0] == "--session") { SessionEndCases.Run(); return 0; }
+        if (args.Length == 1 && args[0] == "--restart-manager") { SessionEndCases.RunChild("restart-manager"); return 0; }
+        if (args.Length == 1 && args[0] == "--session-child") return SessionEndCases.Child();
+        if (args.Length == 1 && args[0] == "--session-wait")
+        {
+            var lease = Console.ReadLine();
+            Thread.Sleep(250);
+            return lease == null || File.Exists(lease) ? 0 : 1;
+        }
         if (args.Length == 1 && args[0] == "--cua") return CuaMcpCases.Run().GetAwaiter().GetResult();
         if (args.Length == 2 && args[0] == "--module-image")
             return CuaMcpCases.CheckInstalledImage(args[1]).GetAwaiter().GetResult();
@@ -74,6 +83,7 @@ internal static class Program
         using (var reopened = new CompanionInstance(name)) Check(reopened.IsPrimary, "exit releases ownership");
         CompanionUpdateCases.Run();
         Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
+        SessionEndCases.Run();
         using (var window = new CompanionWindow())
         {
             window.Show(); Application.DoEvents();

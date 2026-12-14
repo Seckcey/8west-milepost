@@ -66,8 +66,8 @@ namespace EightWest.Desktop
                 if (IsHandleCreated && !IsDisposed && Visible) SetWindowPos(Handle, new IntPtr(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010 | 0x0200);
             });
             FormClosing += (s, e) => {
-                stop();
-                if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; Hide(); }
+                if (e.CloseReason != CloseReason.UserClosing) return;
+                e.Cancel = true; stop(); Hide();
             };
         }
 
