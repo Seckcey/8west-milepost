@@ -31,7 +31,7 @@ function write(file, bytes, mode = 0o644) {
 }
 
 function fixture(t, { priorLinuxVersion, configOnly = false } = {}) {
-  const root = fs.mkdtempSync(path.join(process.platform === 'win32' ? REPO_ROOT : os.tmpdir(), 'native-channel-'));
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'native-channel-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const portal = path.join(root, 'portal');
   const config = path.join(portal, 'config/config.php');
@@ -400,11 +400,18 @@ test('invalid Linux transitions and forward Mac moves leave no rendered output',
 test('Linux helper compares numeric components and checks manifest versions independently of the CLI pin', configOnly, t => {
   const f = fixture(t, { priorLinuxVersion: '0.2.3', configOnly: true });
   delete f.base.linux_agent;
-  const updates = (agentVersion, packageVersion) => {
+  const updates = (agentVersion, packageVersion, priorVersion) => {
+    const base = structuredClone(f.base);
+    if (priorVersion !== undefined) {
+      for (const pin of Object.values(base.native_agent_management.releases.linux)) {
+        pin.version = priorVersion;
+        pin.package_version = `${priorVersion}-1`;
+      }
+    }
     const manifest = { ...f.linuxManifest, agentVersion, packageVersion };
     manifest.artifacts = manifest.artifacts.map(artifact => ({ ...artifact, version: packageVersion }));
     const result = php(`require ${literal(path.join(REPO_ROOT, 'tools/native-release/config_pins.php'))};
-      try {echo json_encode(mp_config_native_release_updates(${literal(f.base)},${literal(manifest)},'linux'));}
+      try {echo json_encode(mp_config_native_release_updates(${literal(base)},${literal(manifest)},'linux'));}
       catch (RuntimeException $e) {echo json_encode($e->getMessage());}`);
     return JSON.parse(checked(result));
   };
@@ -413,6 +420,16 @@ test('Linux helper compares numeric components and checks manifest versions inde
   const pins = updates(next, pkg);
   for (const arch of ['amd64', 'arm64']) {
     assert.deepEqual(pins[arch], { ...f.expectedPins.linux[arch], version: next, package_version: pkg });
+  }
+  // The first differing component decides, even when later components decrease.
+  for (const [from, to] of [['0.2.4', '0.3.0'], ['0.9.9', '1.0.0']]) {
+    const result = updates(to, `${to}-1`, from);
+    for (const arch of ['amd64', 'arm64']) {
+      assert.equal(result[arch]?.version, to, `${from} -> ${to} (${arch})`);
+    }
+  }
+  for (const [from, to] of [['0.2.10', '0.2.4'], ['1.0.0', '0.9.9']]) {
+    assert.match(updates(to, `${to}-1`, from), /older/, `${from} -> ${to}`);
   }
   for (const bad of ['0.3', '0.3.0-rc1', '0.03.0', 30]) assert.match(updates(bad, `${bad}-1`), /malformed/);
   f.linuxManifest.artifacts.pop();
