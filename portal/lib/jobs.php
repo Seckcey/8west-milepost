@@ -25,7 +25,6 @@
 declare(strict_types=1);
 require_once __DIR__ . '/script_runs.php';
 require_once __DIR__ . '/capabilities.php';
-require_once __DIR__ . '/rt_hello.php';
 require_once __DIR__ . '/rustdesk.php';
 require_once __DIR__ . '/repair_execution.php';
 require_once __DIR__ . '/westy_recipe_allow.php';
@@ -435,8 +434,8 @@ function mp_job_active_tenant_effect(
         }
         $held = mp_key_changed_has($agentRow['capabilities_json'] ?? null);
         $job = $pdo->prepare(
-            script_runs_legacy_sql($pdo, "SELECT id, job_type, payload FROM jobs WHERE id = ? AND agent_id = ? AND status = 'running'"
-                . ($held ? " AND delivered_via='realtime'" : '') . "/*script_run_legacy*/ FOR UPDATE")
+            script_runs_legacy_sql($pdo, "SELECT id, job_type, payload FROM jobs WHERE id = ? AND agent_id = ?"
+                . ($held ? " AND delivered_via='realtime'" : '') . " AND status = 'running'/*script_run_legacy*/ FOR UPDATE")
         );
         if (!$job instanceof PDOStatement || $job->execute([$jobId, $agentId]) !== true) {
             throw new RuntimeException('mp_job_active_tenant_effect: job is no longer deliverable');

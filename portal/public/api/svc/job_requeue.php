@@ -19,7 +19,6 @@ require_once __DIR__ . '/../../../lib/script_runs.php';
 require_once __DIR__ . '/../../../lib/svc_auth.php';
 require_once __DIR__ . '/../../../lib/tenancy.php';
 require_once __DIR__ . '/../../../lib/capabilities.php';
-require_once __DIR__ . '/../../../lib/rt_hello.php';
 require_once __DIR__ . '/../../../lib/tools.php';
 enforce_https();
 
