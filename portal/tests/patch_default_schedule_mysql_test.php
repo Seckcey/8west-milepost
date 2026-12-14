@@ -928,6 +928,51 @@ $data = json_decode($run('data-1'),true,512,JSON_THROW_ON_ERROR);
 check(in_array((int)$rule, array_column($data['rules'],'policy_id'), true)
     && !str_contains(json_encode($data['rules'],JSON_THROW_ON_ERROR),'"reboot"'), 'rules hide even stored restart sections');
 
+// Windows may install some or all of a batch before the job reports an error.
+$q("INSERT INTO patch_rollouts(tenant_id,ring_order,current_ring,status) VALUES(1,JSON_ARRAY('early'),'early','paused')");
+$undoPlan = (int)$p->lastInsertId();
+$undoCases = [
+    // Target state, job result, pickup, output, eligible.
+    901 => ['failed','error',true,'Install succeeded with errors for 2 update(s).',true],
+    902 => ['verified','error',true,'Install verification failed',true],
+    903 => ['installing','error',true,'Install timed out',true],
+    904 => ['failed','expired',true,null,true],
+    905 => ['failed','expired',false,PATCH_STOP_CANCELLED.'updates were stopped.',false],
+    906 => ['failed','expired',true,PATCH_STOP_REFUSED.'An update is blocked.',false],
+    907 => ['failed','expired',true,'Refused by the agent platform and capability contract.',false],
+    908 => ['failed','error',false,'Not delivered',false],
+    909 => ['installing','running',true,null,false],
+    910 => ['installing','queued',false,null,false],
+    911 => ['installed','removed',true,null,true],
+    912 => ['verified','removed',true,null,true],
+    913 => ['failed','removed',true,null,true],
+    914 => ['pending','removed',false,null,false],
+    915 => ['failed','missing',false,null,false],
+];
+foreach ($undoCases as $agentId=>[$state,$status,$picked,$output]) {
+    $addAgent($agentId,1,'Windows 11 Pro');
+    $job = null;
+    if ($status !== 'missing') {
+        $job = mp_job_insert($p,$agentId,null,'patch_install','KB5001001,KB5001002');
+        $result = $status === 'removed' ? 'expired' : $status;
+        $q("UPDATE jobs j JOIN agents a ON a.id=j.agent_id SET j.status=?,j.output=?,
+            j.picked_at=IF(?,UTC_TIMESTAMP(),NULL),j.finished_at=IF(?,UTC_TIMESTAMP(),NULL)
+            WHERE a.tenant_id=1 AND j.id=?",[$result,$output,(int)$picked,(int)in_array($result,['error','expired'],true),$job]);
+    }
+    $q("INSERT INTO patch_rollout_targets(rollout_id,agent_id,ring,state,kb_list,install_job_id)
+        VALUES(?,?,'early',?,'KB5001001,KB5001002',?)",[$undoPlan,$agentId,$state,$job]);
+    if ($status === 'removed') {
+        $q('DELETE j FROM jobs j JOIN agents a ON a.id=j.agent_id WHERE a.tenant_id=1 AND j.id=?',[$job]);
+    }
+}
+[$code,$undo] = $post(['action'=>'rollout_rollback','id'=>$undoPlan]);
+check($code===200 && $undo['targets']===7, 'rollback includes partial installs and ended jobs with a pickup');
+foreach ($undoCases as $agentId=>[$state,$status,$picked,$output,$eligible]) {
+    $payloads = $q("SELECT j.payload FROM jobs j JOIN agents a ON a.id=j.agent_id
+        WHERE a.tenant_id=1 AND j.agent_id=? AND j.job_type='patch_rollback'",[$agentId])->fetchAll(PDO::FETCH_COLUMN);
+    check($payloads===($eligible ? ['KB5001001,KB5001002'] : []), "rollback eligibility for $state target $agentId with $status job");
+}
+
 $q("UPDATE tenants SET status='suspended' WHERE id=1");
 try { patch_default_schedules_ensure($p, $now); throw new RuntimeException('Inactive tenant unexpectedly accepted'); }
 catch (TenantLifecycleInvalid $e) { check(true, 'a lifecycle refusal propagates unchanged'); }
