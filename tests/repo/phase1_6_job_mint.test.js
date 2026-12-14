@@ -48,6 +48,11 @@ test('the hermetic dispatch-orchestration suite passes', (t) => {
   runPhpSuite(t, 'portal/tests/job_dispatch_test.php', /PHASE 1\.6\.3 DISPATCH TESTS PASSED/);
 });
 
+test('isolation wait notices and the queued job watcher pass', (t) => {
+  runPhpSuite(t, 'portal/tests/isolation_test.php', /\d+ passed, 0 failed/);
+  runPhpSuite(t, 'portal/tests/isolation_wait_notice_page_test.php', /Isolation wait notice page checks passed/);
+});
+
 test('jobs.php locks active tenant then current agent before minting', () => {
   const mintCode = LIB_CODE.slice(
     LIB_CODE.indexOf('function mp_job_insert'),
@@ -76,8 +81,10 @@ test('jobs.php locks active tenant then current agent before minting', () => {
     'required order is tenant lock, then owned-agent lock, then INSERT');
   assert.ok(repairContract > agentLock && repairBranch > repairContract && repairDedupe > repairBranch && insert > repairDedupe,
     'RustDesk repair must apply the locked shared contract then dedupe active rotations before INSERT');
-  assert.equal((mintCode.match(/\bSELECT\b/gi) || []).length, 4,
-    'only tenant, agent, RustDesk, and canonical Westy probe locking SELECTs may exist in this helper');
+  const isolation = LIB_FLAT.indexOf("SELECT id FROM jobs WHERE agent_id = ? AND job_type IN (?,?) AND status IN ('queued','running') LIMIT 1 FOR UPDATE");
+  assert.ok(isolation > repairContract && isolation < insert, 'check unfinished isolation under the owned agent lock');
+  assert.equal((mintCode.match(/\bSELECT\b/gi) || []).length, 5,
+    'only tenant, agent, isolation, RustDesk, and canonical Westy probe locking SELECTs may exist in this helper');
   assert.match(LIB_CODE, /WHERE id=\? AND status='running'/,
     "demotion must keep its no-double-run AND status='running' guard");
   assert.match(LIB_CODE, /throw new InvalidArgumentException/,
@@ -183,6 +190,7 @@ const RAW_INSERT_ALLOWLIST = new Set([
   'portal/tests/script_run_gallery_seed.php',
   // Included only by the CI-only disposable realtime claim fixture; no computer executes it.
   'portal/tests/script_runs_legacy_mysql_cases.php',
+  'portal/tests/job_delivery_mysql_fixture.php',
   // The case-recall fixture has only an in-memory SQLite connection and no portal bootstrap.
   // Its synthetic completed jobs are historical evidence, not production job creation.
   'portal/tests/westy_workflow_learning_test.php',
@@ -266,9 +274,16 @@ test('script-run writer fixtures stay inside the guarded CI controller schema', 
   assert.match(source, /getenv\('MILEPOST_TEST_DB_ALLOW_DROP'\) !== 'YES'/);
   assert.match(source, /!isset\(\$root, \$schema, \$p\)/);
   const host = readN('portal/tests/job_rt_claim_mysql_test.php');
-  assert.match(host, /getenv\('CI'\)!=='true'/);
-  assert.match(host, /CREATE DATABASE/);
-  assert.match(host, /DROP DATABASE IF EXISTS/);
+  const fixture = readN('portal/tests/job_delivery_mysql_fixture.php');
+  for (const suite of [host, readN('portal/tests/isolation_queue_order_mysql_test.php')]) {
+    assert.match(suite, /require __DIR__ \. '\/job_delivery_mysql_fixture\.php'/);
+  }
+  assert.match(fixture, /getenv\('CI'\)!=='true'/);
+  assert.match(fixture, /\['127\.0\.0\.1','localhost'\]/);
+  assert.match(fixture, /getenv\('MILEPOST_TEST_DB_ALLOW_DROP'\)!=='YES'/);
+  assert.match(fixture, /CREATE DATABASE/);
+  assert.match(fixture, /DROP DATABASE IF EXISTS/);
+  assert.equal((stripPhpComments(fixture).match(/INSERT INTO jobs/gi) || []).length, 1);
   assert.match(host, /require __DIR__ \. '\/script_runs_legacy_mysql_cases\.php'/);
 });
 

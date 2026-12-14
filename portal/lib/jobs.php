@@ -25,12 +25,16 @@
 declare(strict_types=1);
 require_once __DIR__ . '/script_runs.php';
 require_once __DIR__ . '/capabilities.php';
+require_once __DIR__ . '/isolation.php';
 require_once __DIR__ . '/rustdesk.php';
 require_once __DIR__ . '/repair_execution.php';
 require_once __DIR__ . '/westy_recipe_allow.php';
 
 /** Typed platform/capability refusal at mint or immediately before a real-time push. */
 final class MpJobContractRefused extends RuntimeException {}
+
+/** A prior isolation action must keep its place ahead of this realtime mint. */
+final class MpJobQueueBehind extends RuntimeException {}
 
 /** Typed refusal when the locked endpoint cannot run the verified RustDesk repair contract. */
 final class MpRustDeskRepairRefused extends RuntimeException {}
@@ -239,6 +243,18 @@ function mp_job_insert_scoped(PDO $pdo, int $agentId, ?int $createdBy, string $j
                 throw new RuntimeException('Native operations require durable polling delivery.');
             }
             mp_native_mint_guard($pdo, $agentRow, $createdBy, $jobType, $payload, $opts['execution'] ?? []);
+        }
+
+        if ($status === 'running' && isset(mp_isolation_actions()[$jobType])) {
+            // The locked agent belongs to this tenant. Even an old running job can be requeued.
+            $prior = $pdo->prepare(
+                "SELECT id FROM jobs WHERE agent_id = ? AND job_type IN (?,?)
+                    AND status IN ('queued','running') LIMIT 1 FOR UPDATE"
+            );
+            if (!$prior instanceof PDOStatement || !$prior->execute([$agentId, ...array_keys(mp_isolation_actions())])) {
+                throw new RuntimeException('mp_job_insert: isolation queue check failed');
+            }
+            if ($prior->fetchColumn() !== false) throw new MpJobQueueBehind();
         }
 
         if ($jobType === 'rustdesk_refresh') {

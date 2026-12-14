@@ -1439,23 +1439,30 @@ $render_qascript = function () use ($id, $csrf): void {
       d = await r.json();
     } catch (e) { d = { ok: false, error: 'Network error.' }; }
     btn.disabled = false;
-    if (d && d.ok) { watch(d.job_id, a.display_name); }
+    if (d && d.ok) { watch(d.job_id, a.display_name, d.notice); }
     else { showOutput(a.display_name, (d && d.error) ? d.error : 'Action failed.', true); }
   }
 
-  function watch(jobId, title) { activeJob = jobId; if (timer) clearTimeout(timer); showOutput(title, 'Running…', false); pollJob(title); }
+  function watch(jobId, title, notice = '') {
+    activeJob = jobId;
+    if (timer) clearTimeout(timer);
+    showOutput(title, notice || 'Running…', false);
+    pollJob(jobId, title, notice);
+  }
 
-  async function pollJob(title) {
-    if (!activeJob) return;
+  async function pollJob(jobId, title, notice) {
+    if (!activeJob || activeJob !== jobId) return;
     try {
       const r = await fetch('agent_jobs.php?id=' + AGENT + '&job=' + activeJob, { headers: { 'Accept': 'application/json' } });
       const d = await r.json();
+      if (activeJob !== jobId) return;
       if (d.ok && d.job) {
         const j = d.job;
-        showOutput(title || (j.action_name || j.job_type), j.output || (j.running ? 'Running…' : '(no output)'), j.status === 'error');
-        if (j.running) { timer = setTimeout(() => pollJob(title), 1500); return; }
+        const waiting = j.status === 'queued' && notice;
+        showOutput(title || (j.action_name || j.job_type), waiting || j.output || (j.running ? 'Running…' : '(no output)'), j.status === 'error');
+        if (j.running) { timer = setTimeout(() => pollJob(jobId, title, notice), 1500); return; }
       }
-    } catch (e) { timer = setTimeout(() => pollJob(title), 2500); return; }
+    } catch (e) { if (activeJob === jobId) timer = setTimeout(() => pollJob(jobId, title, notice), 2500); return; }
     activeJob = null;
   }
 

@@ -84,6 +84,16 @@ final class IsoPdo extends PDO
 
 /* ── 1. The capability map: exactly the two governed actions, one capability, keyed by job type. ── */
 $map = mp_isolation_actions();
+foreach (['host_isolate' => ['isolate', 'This computer is not isolated yet.'],
+          'host_isolate_lift' => ['lift', 'Network access is not restored yet.']] as $id => [$verb, $ending]) {
+    t("$verb queued behind", mp_isolation_wait_notice($id, 'queued_behind') ===
+        "Waiting. Another isolation action for this computer is not finished yet, so this one will run after it, at the computer's next check-in. This $verb has not run yet.");
+    foreach (['poll', 'rt_fallback'] as $path) {
+        t("$verb $path", mp_isolation_wait_notice($id, $path) === "Waiting for this computer's next check-in. $ending");
+    }
+    t("$verb pushed", mp_isolation_wait_notice($id, 'realtime') === '');
+}
+t('no notice for other actions', mp_isolation_wait_notice('restart', 'poll') === '');
 t('A: exactly the two governed actions are mapped', array_keys($map) === ['host_isolate', 'host_isolate_lift']);
 t('B: both require action_host_isolate', $map['host_isolate'] === 'action_host_isolate' && $map['host_isolate_lift'] === 'action_host_isolate');
 t('C: job types map to the capability', mp_isolation_required_capability('host_isolate') === 'action_host_isolate'
