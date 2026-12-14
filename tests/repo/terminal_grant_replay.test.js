@@ -79,8 +79,8 @@ test('the elapsed estimate retires nonces and refuses grants through their expir
   assert.equal((code.match(/_expiryByNonce\.(Remove|Clear)\(/g) || []).length, 1, 'one retirement path');
   assert.match(code, /if \(_clock != null && _clock\.Refuses\(expiryUnix\)\)\s*\{[^{}]*return true;\s*\}/);
   assert.match(code, /if \(expiry <= Math\.Max\(_floor, est\)\) return true;/);
-  assert.match(code, /foreach \(var span in group\.Intervals\(\)\)\s*if \(expiry >= span\.from && expiry <= span\.to \+ Window\) return true;/,
-    'each closed interval in a group covers both endpoints and one grant window');
+  assert.match(code, /foreach \(var span in closed\)\s*if \(expiry >= span\.from && expiry <= span\.to \+ Window\) return true;/,
+    'each closed span covers both endpoints and one grant window');
   assert.match(code, /var elapsed = mono - tick;[\s\S]*?est \+= elapsed;/);
   assert.match(code, /Tolerance = 5, AgreementSeconds = 600;/);
   assert.match(code, /var high = open\.to \+ elapsed;\s*if \(now < high - Tolerance \|\| now > high \+ Window\) Close\(high\);\s*else open\.to = Math\.Max\(high, now\);/,
@@ -89,8 +89,11 @@ test('the elapsed estimate retires nonces and refuses grants through their expir
     'wall agreement can only raise the estimate');
   assert.match(code, /if \(gap > Tolerance\) _floor = Math\.Max\(_floor, est \+ Window\);/);
   assert.match(code, /const int Window = TerminalManager\.MaxGrantFutureSecs;/);
-  assert.match(code, /var elapsed = identity != null && boot == identity && mono >= tick \? mono - tick : 0;\s*est \+= elapsed;[\s\S]*?if \(persisted\) _floor = est \+ Window \+ SaveSeconds \+ 1;\s*if \(open != null\) Close\(open\.to \+ elapsed\);/,
-    'startup advances the estimate and span together and includes the save interval and rounding');
+  assert.match(code, /var elapsed = identity != null && boot == identity && mono >= tick \? mono - tick : 0;\s*est \+= elapsed;[\s\S]*?if \(persisted\) _floor = est \+ Window \+ SaveSeconds \+ SaveMargin \+ 1;\s*if \(open != null\) Close\(open\.to \+ elapsed\);/,
+    'startup advances the estimate and span together and includes the save interval, retry margin and rounding');
+  assert.match(code, /const int SaveMargin = 5;/);
+  assert.match(code, /_clock\.tick - _savedTick > SaveSeconds \+ TerminalClockState\.SaveMargin;/,
+    'saves use the same retry margin as startup');
   assert.match(code, /if \(_storageFailed \|\| string\.IsNullOrEmpty\(snonce\)\) return true;/);
   assert.match(code, /const int SaveSeconds = 30;/);
   assert.match(code, /new Timer\(_ => Tick\(\), null, SaveSeconds \* 1000, SaveSeconds \* 1000\);[\s\S]*?AppDomain\.CurrentDomain\.ProcessExit \+=[\s\S]*?Tick\(\);/,
