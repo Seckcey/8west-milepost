@@ -572,6 +572,7 @@ jobs:
           php portal/tests/repair_rollback_mysql_test.php --policy-queue
           php portal/tests/repair_rollback_mysql_test.php --policy-queue --card-approved
           php portal/tests/westy_alert_queue_mysql_test.php
+          php portal/tests/westy_queue_schedule_scope_mysql_test.php
           php portal/tests/westy_intake_fence_mysql_test.php
           php portal/tests/repair_settlement_mysql_test.php
           php portal/tests/repair_fence_mysql_test.php

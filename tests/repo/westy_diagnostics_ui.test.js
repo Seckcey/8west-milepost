@@ -114,6 +114,7 @@ test('one approval card: both pages use it, and nothing about what is approved c
   assert.ok(queueJs.includes("if (approval.expired) return 'Expired. Westy will ask again.';"));
   assert.strictEqual(queueJs.split("'Expired").length - 1, 2, 'the two places that say Expired');
   assert.match(queueJs, /state\.textContent = a\.status === 'approved' \? 'Approved' : a\.expired \? 'Expired'/);
+  assert.match(queueJs, /a\.status === 'approved' && q\.status === 'running' && q\.reason !== 'schedule_wait' \? .* : q\.message;/);
   assert.ok(queueJs.includes("if (!(minutes >= 1)) return 'Expires in less than a minute';"));
   // the time left is worked out on the server's clock (the Date of its last answer)
   assert.ok(queueJs.includes("- (Date.now() + serverAhead);"));

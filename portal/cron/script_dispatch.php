@@ -120,7 +120,15 @@ try {
             $agents = array_filter($agents, static fn(int $id): bool => !westy_recipe_allow_skip($pdo, $id, $ctx['script']['body']));
             if (!$agents) return ['ok'=>false, 'reason'=>'recipe_not_allowed'];
             require_once __DIR__ . '/../lib/alerts.php';
-            foreach ($agents as $key => $id) {
+            // Read the queue before locking job history. Count expired holds on every original target.
+            $targets = $agents;
+            $queue = westy_queue_active($pdo);
+            if ($queue !== null) {
+                $checkBody = $ctx['script']['language'] === 'powershell' ? (string)$ctx['script']['body'] : null;
+                $agents = array_filter($agents, static fn(int $id): bool =>
+                    !westy_queue_schedule_reserved($pdo, $queue, $id, $checkBody));
+            }
+            foreach ($targets as $key => $id) {
                 $hold = repair_execution_expired_hold($pdo, (int)$id);
                 if ($hold !== null) {
                     $held[$id] = $hold['job_id'];
@@ -128,15 +136,6 @@ try {
                 }
             }
             if (!$agents) return ['ok' => false, 'reason' => 'skipped'];
-            $queue = westy_queue_active($pdo);
-            if ($queue !== null) {
-                $caseAgent = westy_queue_print_verify_agent($pdo, $queue, null);
-                if ($caseAgent === null) return ['ok' => false, 'reason' => 'skipped'];
-                if (in_array($caseAgent, $agents, true) && ($ctx['script']['language'] !== 'powershell'
-                    || westy_queue_print_verify_agent($pdo, $queue, (string)$ctx['script']['body']) !== $caseAgent)) {
-                    $agents = array_diff($agents, [$caseAgent]);
-                }
-            }
             $agents = array_filter($agents, static fn(int $id): bool =>
                 ($queue === null && !repair_execution_required($pdo, $id)) || !repair_execution_schedule_busy($pdo, $id));
             if (!$agents) return ['ok' => false, 'reason' => 'skipped'];

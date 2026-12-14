@@ -48,7 +48,7 @@
     current = data;
     var q = data.queue, a = data.approval;
     document.getElementById('westy-queue-state').textContent = 'Queue ' + q.status;
-    document.getElementById('westy-queue-message').textContent = a && a.status === 'approved' && q.status === 'running' ? 'Approved. Westy will recheck the current conditions before sending this action.' : q.message;
+    document.getElementById('westy-queue-message').textContent = a && a.status === 'approved' && q.status === 'running' && q.reason !== 'schedule_wait' ? 'Approved. Westy will recheck the current conditions before sending this action.' : q.message;
     root.querySelector('[data-command="pause"]').hidden = q.status !== 'running';
     root.querySelector('[data-command="resume"]').hidden = q.status !== 'paused';
     root.querySelector('[data-command="stop"]').hidden = ['running', 'paused'].indexOf(q.status) < 0;

@@ -5,6 +5,7 @@ declare(strict_types=1);
 const WESTY_QUEUE_LIMIT = 50;
 const WESTY_QUEUE_APPROVAL_SECONDS = 900;
 const WESTY_QUEUE_ITEM_SECONDS = 7200;
+const WESTY_QUEUE_SCHEDULE_WAIT_SECONDS = 5 * 60;
 const WESTY_MAC_SERVICES_FAILED_PREFIX='macOS reports ';
 const WESTY_MAC_SERVICES_CLEAR_PREFIX='The check found no failed service at this moment.';
 const WESTY_QUEUE_STUCK_ALARM_SECONDS = 15 * 60;
@@ -34,6 +35,7 @@ function westy_queue_reason(string $code): string
         'alert_resolved' => 'This alert was already resolved before Westy started. No repair is claimed.',
         'existing_session' => 'An earlier Westy session still needs attention. Finish or stop it before starting a queue.',
         'device_busy' => 'An earlier command needs a confirmed result or technician reconciliation.',
+        'schedule_wait' => 'Waiting for a scheduled script to finish.',
         'queue_reserved' => 'A Westy queue already reserves this team. Open it to resume or stop it.',
         'permission_changed' => 'The staff account, automatic-check permission, or assistant approval needs review.',
         'approved' => 'Approved. Westy will recheck the current conditions before sending this action.',

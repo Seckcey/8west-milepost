@@ -543,6 +543,60 @@ function westy_queue_item_ready(PDO $pdo,array $q,array $i,bool $undo): bool
     } catch (WestyQueueRefused) { return false; }
 }
 
+/** The caller holds the tenant and queue. Only a proved evidence check gets an item-bound receipt. */
+function westy_queue_schedule_reserved(PDO $pdo, ?array $queue, int $agentId, ?string $checkBody = null, ?int &$printItemId = null): bool
+{
+    if (!$pdo->inTransaction()) throw new LogicException('Schedule reservation requires a transaction');
+    $printItemId = null;
+    if ($queue === null) return false;
+    $tid = tenant_require();
+    if ($agentId < 1 || empty($queue['id']) || (int)($queue['tenant_id'] ?? 0) !== $tid
+        || (int)($queue['active_tenant'] ?? 0) !== $tid || !array_key_exists('active_item_id', $queue)) return true;
+    $lock = westy_queue_lock_suffix($pdo);
+    try {
+        $items = tenant_query($pdo, 'SELECT id,status,reason,session_id FROM westy_alert_queue_items
+            WHERE tenant_id=? AND queue_id=? AND agent_id=? ORDER BY id'.$lock,
+            [$tid, $queue['id'], $agentId])->fetchAll(PDO::FETCH_ASSOC);
+        $waiting = [];
+        $selected = null;
+        foreach ($items as $item) {
+            $current = (int)$item['id'] === (int)$queue['active_item_id'];
+            if (!$current && in_array($item['status'], ['pending','deferred','skipped','seen','verified','needs_human'], true)) continue;
+            if (empty($item['session_id']) || !in_array($item['status'], ['active','draining'], true)) return true;
+            if (!$current && in_array($item['reason'], ['observing_baseline','skipping_baseline'], true)) continue;
+            if (($queue['status'] ?? null) !== 'running' || $item['status'] !== 'active') return true;
+            if ($current) {
+                if ($checkBody === null) return true;
+                $selected = (int)$item['id'];
+                continue;
+            }
+            if ($item['reason'] !== 'awaiting_approval') return true;
+            $waiting[] = $item;
+        }
+        // Lock all matching sessions before any cards, including when a computer has several items.
+        foreach ($waiting as $item) {
+            $status = tenant_query($pdo, 'SELECT status FROM westy_diag_sessions WHERE tenant_id=? AND id=? AND agent_id=?'.$lock,
+                [$tid, $item['session_id'], $agentId])->fetchColumn();
+            if ($status !== 'awaiting_approval') return true;
+        }
+        foreach ($waiting as $item) {
+            $card = tenant_query($pdo, 'SELECT status,session_id FROM westy_queue_approvals
+                WHERE tenant_id=? AND item_id=? ORDER BY id DESC LIMIT 1'.$lock, [$tid, $item['id']])->fetch(PDO::FETCH_ASSOC);
+            if (!$card || $card['status'] !== 'pending' || (int)$card['session_id'] !== (int)$item['session_id']) return true;
+        }
+        if ($selected !== null) {
+            if (westy_queue_print_verify_agent($pdo, $queue, $checkBody) !== $agentId) return true;
+            $printItemId = $selected;
+        }
+        return false;
+    } catch (PDOException $e) {
+        if (in_array($e->getCode(), ['42S02','42S22'], true)
+            || ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
+                && (str_contains($e->getMessage(), 'no such table') || str_contains($e->getMessage(), 'no such column')))) return true;
+        throw $e;
+    }
+}
+
 /** The selected computer waiting for scheduled evidence. A supplied body must be its exact check.
  * A named fix job is for reconciliation of an already delivered repair. */
 function westy_queue_print_verify_agent(PDO $pdo, ?array $queue, ?string $scheduleBody, ?int $fixJobId = null): ?int
@@ -663,13 +717,11 @@ function westy_queue_execution_approval(PDO $pdo, array $r, array $job, ?int $pr
         // Only the case's own check expires with its item. Other computers resume ordinary scheduling.
         if ($queue === null) return $owner[0] !== 'print';
         if ((int)$job['agent_id'] !== (int)$r['agent_id']) return false;
-        if (in_array($owner[0], ['print','wait'], true) && ($owner[1] ?? '') !== (string)($queue['active_item_id'] ?? '')) return false;
-        if ($owner[0] === 'wait') {
-            $caseAgent = westy_queue_print_verify_agent($pdo, $queue, null);
-            return $caseAgent !== null && $caseAgent !== (int)$r['agent_id'];
-        }
+        if ($owner[0] !== 'print') return !westy_queue_schedule_reserved($pdo, $queue, (int)$r['agent_id']);
         return ($job['job_type'] ?? '') === 'powershell'
-            && westy_queue_print_verify_agent($pdo, $queue, (string)$job['payload']) === (int)$r['agent_id'];
+            && ($owner[1] ?? '') === (string)($queue['active_item_id'] ?? '')
+            && !westy_queue_schedule_reserved($pdo, $queue, (int)$r['agent_id'], (string)$job['payload'], $printItemId)
+            && $printItemId !== null;
     }
     $i=westy_queue_item_for_session($pdo,$sid);
     if (!$i) return westy_queue_active($pdo)===null;
@@ -798,8 +850,9 @@ function westy_queue_decide(PDO $pdo, string $id, int $uid, string $role, int $a
 }
 
 /** Never call the ordinary probe approval API for a queue session. The worker resumes it here. */
-function westy_queue_approval_step(PDO $pdo, array $item): bool
+function westy_queue_approval_step(PDO $pdo, array $item, ?bool &$scheduleWait=null): bool
 {
+    $scheduleWait=false;
     $sid=(int)$item['session_id'];
     $a=tenant_query($pdo,'SELECT * FROM westy_queue_approvals WHERE tenant_id=? AND item_id=? ORDER BY id DESC LIMIT 1',[tenant_require(),$item['id']])->fetch(PDO::FETCH_ASSOC);
     if (!$a) {
@@ -816,6 +869,18 @@ function westy_queue_approval_step(PDO $pdo, array $item): bool
     }
     $fresh=westy_queue_propose($pdo,$item,$a['kind'],(int)$a['subject_id'],$a['script'],$a['reason'],$a['approval_fingerprint']);
     if ($fresh['status']!=='approved') return true;
+    $scheduleWait=mp_active_tenant_write($pdo,tenant_require(),static function() use($pdo,$item): bool {
+        $q=westy_queue_get($pdo,$item['queue_id']);
+        $live=repair_execution_schedule_live($pdo,(int)$item['agent_id']);
+        // The item and its card stay approved. Only the queue displays the wait.
+        if ($q && $q['status']==='running' && (int)$q['active_item_id']===(int)$item['id']
+            && ($q['reason']==='schedule_wait')!==$live) {
+            tenant_query($pdo,'UPDATE westy_alert_queues SET reason=?,updated_at=UTC_TIMESTAMP() WHERE tenant_id=? AND id=?',
+                [$live?'schedule_wait':'approved',tenant_require(),$item['queue_id']]);
+        }
+        return $live;
+    });
+    if ($scheduleWait) return true;
     if (!westy_queue_session_can_dispatch($pdo,$sid) || !westy_workflow_can_work($pdo,$sid) || !rt_agent_online((int)$item['agent_id'],tenant_require())) return true;
     if ($a['kind']==='recipe') {
         westy_diag_session_set_open($pdo,tenant_require(),$sid,'active');
@@ -1183,7 +1248,8 @@ function westy_queue_select_parked(PDO $pdo,array $queue):?array
                 if(time()-strtotime($item['started_at'].' UTC')>WESTY_QUEUE_ITEM_SECONDS)$ready=true;
             }
             if(!$ready)continue;
-            tenant_query($pdo,'UPDATE westy_alert_queues SET active_item_id=?,updated_at=UTC_TIMESTAMP() WHERE tenant_id=? AND id=? AND active_item_id IS NULL',[$item['id'],tenant_require(),$q['id']]);
+            tenant_query($pdo,"UPDATE westy_alert_queues SET active_item_id=?,reason=IF(reason='schedule_wait','none',reason),updated_at=UTC_TIMESTAMP()
+                WHERE tenant_id=? AND id=? AND active_item_id IS NULL",[$item['id'],tenant_require(),$q['id']]);
             return $item;
         }
         return null;
@@ -1466,7 +1532,8 @@ function westy_queue_tick_scoped(PDO $pdo): void
                 tenant_query($pdo,"UPDATE westy_alert_queue_items SET status='draining',reason='time_limit' WHERE tenant_id=? AND id=? AND status='active'",[tenant_require(),$item['id']]); return;
             }
             if ($q['status']!=='running') return;
-            if (westy_queue_approval_step($pdo,$item)) {
+            if (westy_queue_approval_step($pdo,$item,$scheduleWait)) {
+                if ($scheduleWait) return;
                 $pending=westy_diag_probe_pending($pdo,$sid);
                 $approval=tenant_query($pdo,"SELECT id FROM westy_queue_approvals WHERE tenant_id=? AND item_id=? AND status='pending' LIMIT 1",[tenant_require(),$item['id']])->fetchColumn();
                 if($pending||$approval!==false)westy_queue_park($pdo,$item,'awaiting_approval');
@@ -1513,16 +1580,64 @@ function westy_queue_tick_scoped(PDO $pdo): void
     catch (WestyQueueRefused $e) {
         tenant_query($pdo,"UPDATE westy_alert_queues SET status='paused',reason=?,generation=generation+1 WHERE tenant_id=? AND id=? AND status='running'",[$e->reason,tenant_require(),$q['id']]); return;
     }
-    $item=tenant_query($pdo,"SELECT i.* FROM westy_alert_queue_items i WHERE i.tenant_id=? AND i.queue_id=? AND i.status='pending'
+    $items=tenant_query($pdo,"SELECT i.* FROM westy_alert_queue_items i WHERE i.tenant_id=? AND i.queue_id=? AND i.status='pending'
         AND NOT EXISTS (SELECT 1 FROM westy_alert_queue_items held WHERE held.tenant_id=? AND held.agent_id=i.agent_id AND held.status IN ('active','draining'))
-        ORDER BY i.position LIMIT 1",[tenant_require(),$q['id'],tenant_require()])->fetch(PDO::FETCH_ASSOC);
-    if (!$item) {
+        ORDER BY i.position",[tenant_require(),$q['id'],tenant_require()])->fetchAll(PDO::FETCH_ASSOC);
+    if (!$items) {
         $held=tenant_query($pdo,"SELECT id FROM westy_alert_queue_items WHERE tenant_id=? AND queue_id=? AND status IN ('pending','active','draining') LIMIT 1",[tenant_require(),$q['id']])->fetchColumn();
-        if($held!==false)return;
-        tenant_query($pdo,"UPDATE westy_alert_queues SET status='completed',reason='complete',active_tenant=NULL,updated_at=UTC_TIMESTAMP() WHERE tenant_id=? AND id=? AND status='running'",[tenant_require(),$q['id']]); return;
+        if ($held===false) {
+            tenant_query($pdo,"UPDATE westy_alert_queues SET status='completed',reason='complete',active_tenant=NULL,updated_at=UTC_TIMESTAMP() WHERE tenant_id=? AND id=? AND status='running'",[tenant_require(),$q['id']]);
+            return;
+        }
     }
+    $blocked=$items[0]??null;
+    foreach ($items as $item) {
+        if (westy_queue_try_pending($pdo,$q,$item)) {
+            $blocked=null;
+            break;
+        }
+    }
+    if (!$blocked && $q['reason']!=='schedule_wait') return;
+    // Only consecutive ticks with every candidate busy count toward the start wait.
+    mp_active_tenant_write($pdo,tenant_require(),static function() use($pdo,$q,$blocked): void {
+        $current=$blocked ? westy_queue_lock_pending($pdo,$q,$blocked) : null;
+        // A sibling may have finished since the card was parked and cleared the queue message.
+        if ($current && ($current['reason']==='awaiting_approval' || tenant_query($pdo,
+            "SELECT id FROM westy_alert_queue_items WHERE tenant_id=? AND queue_id=? AND status='active' AND reason='awaiting_approval' LIMIT 1".westy_queue_lock_suffix($pdo),
+            [tenant_require(),$q['id']])->fetchColumn()!==false)) return;
+        if (!$current || !repair_execution_schedule_live($pdo,(int)$blocked['agent_id'])) {
+            if ($q['reason']==='schedule_wait') {
+                tenant_query($pdo,"UPDATE westy_alert_queues SET reason='none',updated_at=UTC_TIMESTAMP()
+                    WHERE tenant_id=? AND id=? AND generation=? AND status='running' AND active_item_id IS NULL AND reason='schedule_wait'",
+                    [tenant_require(),$q['id'],$q['generation']]);
+            }
+            return;
+        }
+        if ($current['reason']!=='schedule_wait') {
+            tenant_query($pdo,"UPDATE westy_alert_queues SET reason='schedule_wait',updated_at=UTC_TIMESTAMP() WHERE tenant_id=? AND id=?",[tenant_require(),$q['id']]);
+        } elseif (time()-strtotime($current['updated_at'].' UTC')>=WESTY_QUEUE_SCHEDULE_WAIT_SECONDS) {
+            westy_queue_finish_item($pdo,$blocked,'deferred','device_busy');
+            tenant_query($pdo,"UPDATE westy_alert_queues SET reason='none',updated_at=UTC_TIMESTAMP() WHERE tenant_id=? AND id=?",[tenant_require(),$q['id']]);
+        }
+    });
+}
+
+/** Under the tenant lock, recheck the same turn before starting or deferring an item. */
+function westy_queue_lock_pending(PDO $pdo,array $q,array $item): ?array
+{
+    $current=westy_queue_get($pdo,$q['id']);
+    if (!$current || $current['status']!=='running' || $current['active_item_id']!==null
+        || (int)$current['active_tenant']!==tenant_require() || (int)$current['generation']!==(int)$q['generation']) return null;
+    $status=tenant_query($pdo,'SELECT status FROM westy_alert_queue_items WHERE tenant_id=? AND queue_id=? AND id=?'.westy_queue_lock_suffix($pdo),
+        [tenant_require(),$q['id'],$item['id']])->fetchColumn();
+    return $status==='pending' ? $current : null;
+}
+
+/** Return false only when a scheduled job lets the next computer take this turn. */
+function westy_queue_try_pending(PDO $pdo,array $q,array $item): bool
+{
     $lock=diag_lock($pdo,'start-agent:'.$item['agent_id']);
-    if ($lock===null) return;
+    if ($lock===null) return true;
     try {
         $ctx=westy_queue_context($pdo,$item);
         if(westy_queue_client_paused($pdo,(int)$item['client_id']))throw new WestyQueueRefused('client_stopped');
@@ -1531,27 +1646,29 @@ function westy_queue_tick_scoped(PDO $pdo): void
         if ($reasons) throw new WestyQueueRefused($reasons[0]);
         $existing=tenant_query($pdo,'SELECT session_id FROM westy_alert_workflows WHERE tenant_id=? AND alert_id=?',[tenant_require(),$item['alert_id']])->fetchColumn();
         if ($existing!==false) throw new WestyQueueRefused('existing_session');
-        if (!diag_rate_ok((int)$q['user_id'])) return;
-        ai_tenant_context_memo_scope(static fn()=>mp_active_tenant_write($pdo,tenant_require(),static function () use($pdo,$q,$item,$ctx): void {
-            $current=westy_queue_get($pdo,$q['id']);
-            if (!$current || $current['status']!=='running' || $current['active_item_id']!==null
-                || (int)$current['active_tenant']!==tenant_require() || (int)$current['generation']!==(int)$q['generation']) return;
-            $pending=tenant_query($pdo,'SELECT status FROM westy_alert_queue_items WHERE tenant_id=? AND id=?'.westy_queue_lock_suffix($pdo),[tenant_require(),$item['id']])->fetchColumn();
-            if ($pending!=='pending') return;
+        if (!diag_rate_ok((int)$q['user_id'])) return true;
+        return ai_tenant_context_memo_scope(static fn()=>mp_active_tenant_write($pdo,tenant_require(),static function () use($pdo,$q,$item): bool {
+            $current=westy_queue_lock_pending($pdo,$q,$item);
+            if (!$current) return true;
             westy_queue_assert_sponsor($pdo,(int)$current['user_id'],$current);
             $ctx=westy_queue_context($pdo,$item);
             if(westy_queue_client_paused($pdo,(int)$item['client_id'],true))throw new WestyQueueRefused('client_stopped');
             $macOwner=westy_queue_mac_services($pdo,$item)?(int)$current['user_id']:null;
             $currentReasons=westy_queue_readiness($pdo,$ctx,false,null,$macOwner);
             if ($currentReasons) throw new WestyQueueRefused($currentReasons[0]);
+            if (repair_execution_schedule_live($pdo,(int)$item['agent_id'])) return false;
             try { repair_execution_staff_assert_idle($pdo,(int)$item['agent_id'],(int)$current['user_id']); }
             catch (Throwable) { throw new WestyQueueRefused('device_busy'); }
             $sid=westy_diag_session_create($pdo,tenant_require(),(int)$q['user_id'],(int)$item['agent_id'],mb_substr('Troubleshoot this alert: '.$ctx['alert']['message'],0,2000),westy_autonomy_level($pdo,['user_id'=>$q['user_id']],$current));
             westy_workflow_attach($pdo,$sid,$ctx['alert']);
             tenant_query($pdo,"UPDATE westy_alert_queue_items SET status='active',session_id=?,rule_sha256=?,started_at=UTC_TIMESTAMP(),reason='none' WHERE tenant_id=? AND id=?",[$sid,westy_queue_rule_hash($ctx),tenant_require(),$item['id']]);
             tenant_query($pdo,"UPDATE westy_alert_queues SET active_item_id=?,reason='none',updated_at=UTC_TIMESTAMP() WHERE tenant_id=? AND id=?",[$item['id'],tenant_require(),$q['id']]);
+            return true;
         }));
-    } catch (WestyQueueRefused $e) { westy_queue_finish_item($pdo,$item,'deferred',$e->reason); }
+    } catch (WestyQueueRefused $e) {
+        westy_queue_finish_item($pdo,$item,'deferred',$e->reason);
+        return true;
+    }
     finally { diag_unlock($pdo,$lock); }
 }
 

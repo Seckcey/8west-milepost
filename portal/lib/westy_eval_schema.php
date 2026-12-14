@@ -23,7 +23,7 @@ function westy_eval_schema(): array
         'item_status'=>['pending','active','draining','deferred','needs_human','skipped','seen','verified','other',null],
         'item_reason'=>['none','policy_restricted','queue_disabled','storage_unavailable','workflow_disabled','managed_access_unavailable',
             'tenant_not_enabled','identity_missing','client_not_enabled','client_stopped','device_not_enabled','device_unavailable',
-            'device_offline','terminal_offline','unsupported_device','alert_changed','alert_resolved','existing_session','device_busy',
+            'device_offline','terminal_offline','unsupported_device','alert_changed','alert_resolved','existing_session','device_busy','schedule_wait',
             'queue_reserved','permission_changed','approved','working','awaiting_approval','approval_expired','approval_denied','paused',
             'observing_baseline','skipping_baseline','stopping','skipping','stopped','skipped','seen','self_recovered','self_recovered_handoff','verified','needs_human','mac_services','mac_no_answer','mac_services_error','execution_unknown','time_limit','handoff_pending','complete','other',null],
         'queue_origin'=>['automatic','staff',null], 'item_minutes'=>['int',0,4294967295,null],
