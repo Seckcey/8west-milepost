@@ -412,11 +412,24 @@ $manifestBody=file_get_contents($manifestPath);
 $noticeLog=$root.'/review-notice.log';
 $previousLog=ini_set('error_log',$noticeLog);
 try {
+    tenant_unbind();
+    $missingScope=false;
+    ob_start();
+    try {
+        execution_review_bar($p,3,true);
+    } catch (TenantScopeMissing $e) {
+        $missingScope=true;
+    } finally {
+        $output=ob_get_clean();
+        tenant_bind(1);
+    }
+    check($missingScope && $output==='' && !$p->inTransaction(),'Missing tenant scope propagates without output or an open transaction');
+
     file_put_contents($manifestPath,'null');
     check(review_bar($p,true,3)==='' && !$p->inTransaction(),'A failed notice leaves the page running with no output');
     $lines=file($noticeLog,FILE_IGNORE_NEW_LINES);
-    check(count($lines)===1 && preg_match('/^(?:\\[[^\\]]+\\] )?Execution review notice failed: TypeError$/D',$lines[0])===1,
-        'One fixed notice log line contains only the exception class');
+    check(count($lines)===1 && preg_match('/^(?:\\[[^\\]]+\\] )?Execution review notice failed: TypeError at repair_reconciliation[.]php:[1-9][0-9]*$/D',$lines[0])===1,
+        'One notice log line contains only the exception class, file basename and line number');
 } finally {
     ini_set('error_log',$previousLog);
     file_put_contents($manifestPath,$manifestBody);

@@ -138,7 +138,8 @@ function execution_review_bar(PDO $pdo, int $agentId, bool $admin): void
         if (execution_review_notice($pdo,$agentId)<1) return;
         if ($admin) $href=e('execution_review.php?id='.$agentId);
     } catch (Throwable $e) {
-        error_log('Execution review notice failed: '.$e::class);
+        if ($e instanceof TenantScopeMissing || $e instanceof TenantNotScoped) throw $e;
+        error_log('Execution review notice failed: '.$e::class.' at '.basename($e->getFile()).':'.$e->getLine());
         return;
     }
     ?>
