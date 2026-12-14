@@ -312,25 +312,17 @@ if ($action === 'rollout_rollback') {
         if (!is_array($row)) return null;
         $ring = (string)($row['current_ring'] ?? '');
 
-        if ($ring !== '') {
-            $targets = $transactionPdo->prepare(
-                "SELECT t.agent_id, t.kb_list
-                   FROM patch_rollout_targets t
-                   JOIN agents a ON a.id=t.agent_id AND a.tenant_id=? AND a.is_archived=0
-                  WHERE t.rollout_id=? AND t.ring=? AND t.kb_list IS NOT NULL AND t.kb_list<>''
-                  FOR UPDATE"
-            );
-            $targets->execute([$tenantId, $rid, $ring]);
-        } else {
-            $targets = $transactionPdo->prepare(
-                "SELECT t.agent_id, t.kb_list
-                   FROM patch_rollout_targets t
-                   JOIN agents a ON a.id=t.agent_id AND a.tenant_id=? AND a.is_archived=0
-                  WHERE t.rollout_id=? AND t.kb_list IS NOT NULL AND t.kb_list<>''
-                  FOR UPDATE"
-            );
-            $targets->execute([$tenantId, $rid]);
-        }
+        // A refused install can retain its KBs to explain the hold. Require a successful Windows job.
+        $targets = $transactionPdo->prepare(
+            "SELECT t.agent_id, t.kb_list
+               FROM patch_rollout_targets t
+               JOIN agents a ON a.id=t.agent_id AND a.tenant_id=? AND a.is_archived=0
+               JOIN jobs j ON j.id=t.install_job_id AND j.agent_id=a.id AND j.job_type='patch_install' AND j.status='done'
+              WHERE t.rollout_id=? AND (?='' OR t.ring=?) AND t.state IN ('installed','verified','failed')
+                AND t.kb_list<>''
+              FOR UPDATE"
+        );
+        $targets->execute([$tenantId, $rid, $ring, $ring]);
 
         $count = 0;
         $skipped = 0;

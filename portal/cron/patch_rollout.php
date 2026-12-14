@@ -111,7 +111,7 @@ $tenantRun = mp_run_active_tenants($pdo, function () use ($pdo, $now, $nowTs, $l
                         $rollout = $lock->fetch();
                         if (!is_array($rollout)) return;
                         // Fail the whole run before enrollment if the block list cannot be read.
-                        $rollout['blocked_kbs'] = patch_tenant_stop($transactionPdo)['blocked_kbs'];
+                        $rollout['update_stop'] = patch_tenant_stop($transactionPdo);
                         patch_rollout_tick(
                             $transactionPdo,
                             $rollout,
@@ -187,6 +187,8 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
         JOIN patch_rollouts r ON r.id=t.rollout_id JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id
         WHERE r.tenant_id=? AND r.id=? AND (t.ring=? OR (? AND t.state IN ('pending','installing','installed')))
         FOR UPDATE OF t", [tenant_require(), $roId, $ring, (int)$recurring]);
+    $stageStopped = isset($ro['update_stop']['stopped_at']);
+    $policyUnreadable = false;
     $blocks = [];
     $clientBlocked = static function (int $clientId) use ($pdo, $nowTs, &$blocks): ?array {
         if (!array_key_exists($clientId, $blocks)) $blocks[$clientId] = patch_client_block($pdo, $clientId, $nowTs);
@@ -198,27 +200,18 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
         $latest = null; // Unknown history cannot establish a new episode or a release.
     }
     $restartWaits = 0;
-    $stageStopped = false;
     foreach ($ts->fetchAll() as $t) {
+        $needsPolicy = $t['ring'] === $ring && $t['state'] === 'pending';
         try {
-            // A stopped stage is different from a baked stage with an offline computer.
-            if ($recurring && !$stageStopped && $t['ring'] === $ring && !in_array($t['state'], ['verified','failed'], true)) {
-                $stageStopped = $clientBlocked((int)$t['client_id']) !== null;
-                if (!$stageStopped && !empty($ro['blocked_kbs'])) {
-                    $numbers = match ($t['state']) {
-                        'pending' => patch_auto_approve_kbs((int)$t['agent_id'], $ro['is_default']),
-                        'installing' => patch_kb_sanitize($t['kb_list']),
-                        default => [],
-                    };
-                    $stageStopped = (bool)array_intersect($numbers, $ro['blocked_kbs']);
-                }
-            }
             $restartWait = false;
             patch_target_step($pdo, $ro, $t, $nowTs, $failedInstallAgents, $clientBlocked, $hold, $restartWait);
             if ($restartWait && $t['ring'] === $ring) ++$restartWaits;
         } catch (Throwable $e) {
             if (!$pdo->inTransaction() || ($e instanceof PDOException && patch_restart_serialization_failure($e))) throw $e;
-            if ($recurring && $t['ring'] === $ring) $stageStopped = true;
+            // The first pending step caches even a clear policy. A missing entry means that read failed.
+            if ($needsPolicy && !array_key_exists((int)$t['client_id'], $blocks)) {
+                $policyUnreadable = true;
+            }
             if ($tenantFailures < 9999) $tenantFailures++;
             continue;
         }
@@ -248,7 +241,8 @@ function patch_rollout_tick(PDO $pdo, array $ro, string $now, int $nowTs, callab
         if ($ro['ring_started_at'] !== null) $setRing($ring, null);
         return;
     }
-    if ($recurring && empty($ro['ring_started_at']) && $total > 0) {
+    if ($policyUnreadable) return;
+    if (empty($ro['ring_started_at']) && $total > 0) {
         $setRing($ring, $now);
         $ro['ring_started_at'] = $now;
     }
@@ -324,7 +318,7 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
         // Standard schedules install only the approved security and critical Windows updates.
         $appsKnown = true;
         $approved = patch_auto_approve_kbs($aid, $ro['is_default'], $windowsKnown, $report);
-        $kbs = array_slice(array_diff($approved, $ro['blocked_kbs']), 0, 100);
+        $kbs = array_slice(array_diff($approved, $ro['update_stop']['blocked_kbs']), 0, 100);
         $restartPending = !empty($report['reboot_pending']);
         $apps = $ro['is_default'] ? [] : array_slice(winget_auto_upgrade_ids($aid, $appsKnown), 0, 100);
         if ($approved && !$kbs && !$apps) {
@@ -437,8 +431,9 @@ function patch_target_step(PDO $pdo, array $ro, array $t, int $nowTs, array &$fa
         }
         if ($waiting) return;
         if ($cancelledWindows) {
-            // Finishing the app must not clear the block on its Windows sibling.
-            if (array_intersect(patch_kb_sanitize($t['kb_list']), $ro['blocked_kbs'])) {
+            // Both jobs have settled. A blocked update waits like any other pending target.
+            if (array_intersect(patch_kb_sanitize($t['kb_list']), $ro['update_stop']['blocked_kbs'])) {
+                patch_stop_release_installs($pdo, $t, [$t['install_job_id']=>true, $t['winget_job_id']=>true], true);
                 $hold = patch_hold_make('kb_blocked');
                 return;
             }

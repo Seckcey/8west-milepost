@@ -125,6 +125,7 @@ test('a stage cannot use time spent stopped as its soak and a cancelled sibling 
   const cron = read('portal/cron/patch_rollout.php');
   const tick = cron.slice(cron.indexOf('function patch_rollout_tick('), cron.indexOf('function patch_target_step('));
   assert.match(tick, /if \(\$stageStopped\)[\s\S]*\$setRing\(\$ring, null\)[\s\S]*return;[\s\S]*\$setRing\(\$ring, \$now\)[\s\S]*patch_ring_may_advance\(/);
+  assert.doesNotMatch(tick, /\$stageStopped = (?:\$clientBlocked|true|\(bool\)array_intersect)/);
   assert.match(cron, /rollout_install_retry\(\$pdo, \$t, \$retry, \$cancelledWindows\)/);
   assert.match(cron.slice(cron.indexOf('function rollout_install_retry(')), /attempts=t\.attempts-IF/);
 });
@@ -135,6 +136,8 @@ test('staff see the scope, exceptions and replacement KB limitation without a mi
   for (const term of ['Westy', 'update plans', 'administrator resumes', 'manual install',
     'scripts', 'other software', 'Windows can still', 'replacement']) assert.ok(help.includes(term), term);
   assert.doesNotMatch(help, /restart|reboot/i);
+  assert.match(help, /A computer waits if its only update is blocked\./);
+  assert.match(help, /While any block is in place, Westy skips updates without a readable KB number, such as drivers\./);
   assert.doesNotMatch(source.slice(source.indexOf('function updateControls('), source.indexOf('const refreshControls')), /restart|reboot/i);
   assert.doesNotMatch(source, /\$stopError\s*=\s*PATCH_STOP_NOT_READY/);
   assert.match(source, /reply\.cancellation_failed[\s\S]*Retry cancellation/);

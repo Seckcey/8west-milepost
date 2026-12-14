@@ -216,6 +216,25 @@ test('planner attribution, stage order and policy warnings explain a draft witho
   assert.equal(p.posts().length, 0);
 });
 
+test('a running plan groups waiting computers by stage and reason and clears the counts on refresh', async () => {
+  const data = GOOD();
+  Object.assign(data.rollouts[0], { status: 'running', current_ring: 'early', stage_holds: [
+    { ring: 'canary', reason: 'updates_stopped', count: 2 },
+    { ring: 'early', reason: 'kb_blocked', count: 1 },
+    { ring: 'early', reason: 'updates_paused', count: 3 },
+    { ring: 'early', reason: 'client_stopped', count: 4 },
+  ] });
+  const p = open({ replies: [data, GOOD()] });
+  await p.settle();
+  const text = p.$('ro-list').textContent;
+  assert.match(text, /Test computers.*2 computers.*updates are stopped for their client/i);
+  assert.match(text, /Early group.*1 computer is waiting.*update is blocked/i);
+  assert.match(text, /3 computers.*updates are paused/i);
+  assert.match(text, /4 computers.*Westy is stopped/i);
+  await p.tick();
+  assert.doesNotMatch(p.$('ro-list').textContent, /update is blocked|updates are paused|Westy is stopped/i);
+});
+
 test('running plans show the personal restart wait and clear it on refresh', async () => {
   const data = GOOD();
   Object.assign(data.rollouts[0], { status: 'running', total: 1, progress: { installed: 1 },

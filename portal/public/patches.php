@@ -163,6 +163,8 @@ layout_header('Updates', $user);
         <summary>Block a Windows update</summary>
         <p>Blocking a KB prevents Milepost from installing that number. A replacement with a new number is not blocked.
           Windows can still install the update itself.</p>
+        <p>A computer waits if its only update is blocked.
+          While any block is in place, Westy skips updates without a readable KB number, such as drivers.</p>
         <form id="upd-block-form" class="rule-editor-row" method="post" action="patch_stop_action.php">
           <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
           <input type="hidden" name="action" value="block">
@@ -658,6 +660,13 @@ layout_header('Updates', $user);
   const RO_STATUS_TAG = { running: 'tag-sev-info', paused: 'tag-st-acked', halted: 'tag-sev-critical', completed: 'tag-st-resolved', draft: 'tag-st-acked' };
   // Display-only labels — the underlying stage/classification values sent to the server are unchanged.
   const STAGE = { canary: 'Test computers', early: 'Early group', broad: 'Everyone', server: 'Servers', exclude: 'Skip' };
+  const STAGE_HOLD = {
+    updates_stopped_all: 'automatic updates are stopped for everyone',
+    client_stopped: 'Westy is stopped for their client',
+    updates_stopped: 'updates are stopped for their client',
+    updates_paused: 'updates are paused for their client',
+    kb_blocked: 'an update is blocked',
+  };
   // a stage Milepost has no name for is shown by its own name and marked, so it never reads as a built-in one
   const stageLbl = (s) => STAGE[s] || (s ? String(s).charAt(0).toUpperCase() + String(s).slice(1).replace(/_/g, ' ') + ' (custom stage)' : '—');
   const DOW = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -715,6 +724,12 @@ layout_header('Updates', $user);
       }
       const progress = ro.status === 'completed' && inprog ? 'not finished when the next run started' : 'in progress';
       progTd.appendChild(el('div', null, `${p.verified || 0} of ${ro.total} done, ${p.failed || 0} failed, ${inprog} ${progress}`));
+      for (const group of ro.stage_holds || []) {
+        const why = STAGE_HOLD[group.reason];
+        if (!why || group.count < 1) continue;
+        const who = group.count === 1 ? '1 computer is' : group.count + ' computers are';
+        progTd.appendChild(el('div', null, `${stageLbl(group.ring)} · ${who} waiting because ${why}.`));
+      }
       if (p.held > 0) progTd.appendChild(el('div', null, `${p.held} held: an earlier command expired with no result. Open the computer to see how to release it.`));
       const listedFailures = ro.failures || [];
       if (listedFailures.length) {

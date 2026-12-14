@@ -566,6 +566,27 @@ function patch_rollout_hold_latest(PDO $pdo, int $rolloutId): array
     return $latest;
 }
 
+/** Recurring plans keep checking computers left behind in earlier stages. */
+function patch_rollout_stage_holds(PDO $pdo, int $rolloutId): array
+{
+    $latest = patch_rollout_hold_latest($pdo, $rolloutId);
+    if (!$latest) return [];
+    $rows = tenant_query($pdo, "SELECT t.id,t.agent_id,t.ring FROM patch_rollout_targets t
+        JOIN patch_rollouts r ON r.id=t.rollout_id JOIN agents a ON a.id=t.agent_id AND a.tenant_id=r.tenant_id
+        WHERE r.tenant_id=? AND r.id=? AND t.state='pending' ORDER BY t.id", [tenant_require(), $rolloutId]);
+    $groups = [];
+    foreach ($rows as $row) {
+        $event = $latest[(int)$row['agent_id']] ?? null;
+        if (($event['target'] ?? null) !== (int)$row['id'] || $event['state'] !== 'held') continue;
+        $reason = $event['reason'];
+        if (!in_array($reason, ['updates_stopped_all','client_stopped','updates_stopped','updates_paused','kb_blocked'], true)) continue;
+        $key = $row['ring'] . ':' . $reason;
+        $groups[$key] ??= ['ring'=>$row['ring'], 'reason'=>$reason, 'count'=>0];
+        ++$groups[$key]['count'];
+    }
+    return array_values($groups);
+}
+
 function patch_rollout_restart_waiting(PDO $pdo, int $rolloutId): int
 {
     $rows = tenant_query($pdo, "SELECT t.id,t.agent_id,t.state FROM patch_rollout_targets t

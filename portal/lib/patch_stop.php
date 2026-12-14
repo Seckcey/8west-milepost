@@ -295,9 +295,11 @@ function patch_tenant_stop_set(PDO $pdo, array $actor): array
     if ($pdo->inTransaction()) throw new LogicException('Stop must commit before cancellation');
     $saved = mp_active_tenant_write($pdo, tenant_require(), static function (PDO $pdo) use ($actor): array {
         patch_stop_lock_settings($pdo, $actor, false);
-        tenant_query($pdo, 'UPDATE tenant_settings SET updates_stopped_at=UTC_TIMESTAMP(), updates_stopped_by=?
+        $changed = tenant_query($pdo, 'UPDATE tenant_settings SET updates_stopped_at=UTC_TIMESTAMP(), updates_stopped_by=?
             WHERE tenant_id=? AND updates_stopped_at IS NULL', [$actor['id'],tenant_require()]);
-        mp_audit_write($pdo, tenant_require(), (int)$actor['id'], null, 'patch_stop_all', 'Automatic updates stopped', '', true);
+        if ($changed->rowCount() === 1) {
+            mp_audit_write($pdo, tenant_require(), (int)$actor['id'], null, 'patch_stop_all', 'Automatic updates stopped', '', true);
+        }
         return patch_stop_settings($pdo);
     });
     try {
@@ -305,7 +307,9 @@ function patch_tenant_stop_set(PDO $pdo, array $actor): array
             $state = patch_stop_settings($pdo);
             if ($state['stopped_at'] === null) return ['state'=>$state, 'warning'=>'Another administrator has already resumed updates.'];
             $result = patch_stop_cancel_queued($pdo, null, [], 'automatic updates were stopped.');
-            mp_audit_write($pdo, tenant_require(), (int)$actor['id'], null, 'patch_stop_cancellations', patch_stop_detail($result), '', true);
+            if ($result['installs'] > 0) {
+                mp_audit_write($pdo, tenant_require(), (int)$actor['id'], null, 'patch_stop_cancellations', patch_stop_detail($result), '', true);
+            }
             return $result + ['state'=>$state];
         });
     } catch (Throwable $e) {

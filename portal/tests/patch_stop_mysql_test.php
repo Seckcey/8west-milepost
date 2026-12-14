@@ -148,6 +148,9 @@ $running = mp_job_insert($p, 1, null, 'patch_install', 'KB7000001');
 $q("UPDATE patch_rollout_targets SET state='installing',install_job_id=?,attempts=1 WHERE id=1", [$running]);
 check($claim()['id'] === $running, 'the real polling claim wins before Stop');
 $p->exec("ALTER TABLE patch_rollout_targets ADD CONSTRAINT stop_fixture_reject_clear CHECK (state<>'pending')");
+$stopAudit = static fn() => $q("SELECT user_id,action,detail FROM audit_log WHERE tenant_id=1
+    AND action IN ('patch_stop_all','patch_stop_cancellations') ORDER BY id")->fetchAll(PDO::FETCH_ASSOC);
+$priorStops = count($stopAudit());
 [$code,$failedStop] = $post(3,'stop');
 check($code === 200 && $failedStop['ok'] && $failedStop['cancellation_failed'] && !isset($failedStop['installs'])
     && patch_tenant_stop($p)['stopped_by'] === 3 && str_contains($failedStop['warning'],'refused at pickup')
@@ -185,6 +188,11 @@ check($lost['installs']===1 && $lost['computer_ids']['installs']===[73] && $stat
 $again = patch_tenant_stop_set($p,$actor);
 check($again['installs'] === 0 && $again['computer_ids']['installs_running'] === [1],
     'a second stop never reports the first cancellations again');
+$history = array_slice($stopAudit(),$priorStops);
+check(array_column($history,'action')===['patch_stop_all','patch_stop_cancellations','patch_stop_cancellations']
+    && array_map('intval',array_column($history,'user_id'))===[3,3,1]
+    && str_contains($history[1]['detail'],'installs=2 ') && str_contains($history[2]['detail'],'installs=1 '),
+    'one stop and two successful cancellation retries are attributed once, with no entry for the empty retry');
 check(patch_client_block_reason($p,0,time()) === 'updates_stopped_all', 'a clientless computer sees the stop');
 
 mkdir($root . '/cron', 0700);
@@ -280,10 +288,15 @@ $p->exec('UPDATE patch_rollouts SET ring_started_at=UTC_TIMESTAMP()-INTERVAL 5 D
 $tick();
 check($target(1)['state'] === 'installed' && (int)$target(64)['install_job_id'] > 0,
     'unblocking allows the pending install while the other computer waits for its user');
+check($target(70)['kb_list']==='KB7000005' && patch_rollout_hold_latest($p,3)[70]['reason']==='kb_blocked',
+    'the cancelled Windows job identifies the block even before the next scan');
+$p->exec("UPDATE agent_patch_status SET pending_json=JSON_ARRAY(JSON_OBJECT('kb','KB7000005','classification','SecurityUpdates')),
+    last_scan_at=UTC_TIMESTAMP() WHERE agent_id=70");
 $tick();
 check(patch_rollout_hold_latest($p,3)[70]['reason'] === 'kb_blocked',
     'finishing the app preserves the block on its cancelled Windows sibling');
-check(patch_rollout_get(3)['ring_started_at']===null, 'a mixed target still held by its Windows block cannot accrue soak time');
+check(patch_rollout_get(3)['ring_started_at']!==null && $target(70)['state']==='pending'
+    && (int)$target(70)['attempts']===0, 'a finished app leaves its blocked Windows sibling pending without resetting the soak');
 $post(1,'unblock',['kb'=>'7000005']);
 $tick();
 check($target(70)['state']==='pending' && (int)$target(70)['attempts']===0,
@@ -412,11 +425,10 @@ check($target(74)['state']==='installing' && patch_rollout_get(90)['current_ring
     && (int)$q('SELECT COUNT(*) FROM jobs WHERE agent_id IN (75,76)')->fetchColumn()===0,
     'only the test stage installs after resume');
 $post(3,'block',['kb'=>'7000002']);
-$p->exec('UPDATE patch_rollouts SET ring_started_at=UTC_TIMESTAMP()-INTERVAL 5 DAY WHERE id=90 AND tenant_id=1');
-$tick(); $tick();
+$tick();
 check($target(74)['state']==='pending' && patch_rollout_get(90)['current_ring']==='canary'
-    && (int)$q('SELECT COUNT(*) FROM jobs WHERE agent_id IN (75,76)')->fetchColumn()===0,
-    'a blocked canary update cannot promote a later stage');
+    && patch_rollout_get(90)['ring_started_at']!==null && patch_rollout_hold_latest($p,90)[74]['reason']==='kb_blocked',
+    'the canary block is visible while the fresh soak runs');
 $post(1,'unblock',['kb'=>'7000002']);
 $p->exec('UPDATE agent_patch_status SET reboot_pending=1 WHERE agent_id=74');
 $post(3,'stop');
@@ -433,6 +445,21 @@ $tick();
 check(patch_rollout_get(90)['current_ring']==='early' && $target(74)['state']==='pending',
     'the personal wait alone never holds the next recurring stage after its soak');
 $p->exec("UPDATE patch_rollouts SET status='paused' WHERE tenant_id=1 AND id=90");
+$p->exec('UPDATE agent_patch_status SET reboot_pending=0 WHERE agent_id=74');
+$p->exec("UPDATE agent_patch_status SET pending_json=JSON_ARRAY_APPEND(pending_json,'$',JSON_OBJECT('kb','KB7000008','classification','SecurityUpdates'))
+    WHERE agent_id=76");
+$post(3,'block',['kb'=>'7000002']);
+$p->exec("INSERT INTO patch_rollouts(id,tenant_id,scope_type,scope_id,schedule_id,ring_order,status,current_ring,ring_started_at)
+    VALUES(91,1,'site',1,90,JSON_ARRAY('canary','early','broad'),'running','canary',UTC_TIMESTAMP()-INTERVAL 5 DAY)");
+$tick();
+check(patch_rollout_get(91)['current_ring']==='early' && patch_rollout_hold_latest($p,91)[74]['reason']==='kb_blocked',
+    'a blocked update on the test computer does not freeze later stages');
+$p->exec('UPDATE patch_rollouts SET ring_started_at=UTC_TIMESTAMP()-INTERVAL 5 DAY WHERE id=91 AND tenant_id=1');
+$tick(); $tick();
+check(patch_rollout_get(91)['current_ring']==='broad' && patch_rollout_hold_latest($p,91)[75]['reason']==='kb_blocked'
+    && $q("SELECT payload FROM jobs WHERE agent_id IN (75,76) AND job_type='patch_install'")->fetchAll(PDO::FETCH_COLUMN)===['KB7000008'],
+    'later stages skip the same blocked KB and install only the other update');
+$p->exec("UPDATE patch_rollouts SET status='paused' WHERE tenant_id=1 AND id=91");
 $p->exec("UPDATE patch_rollouts SET status='running' WHERE tenant_id=1 AND id=1");
 
 $p->exec("UPDATE tenant_settings SET patch_blocked_kbs='{}' WHERE tenant_id=1");

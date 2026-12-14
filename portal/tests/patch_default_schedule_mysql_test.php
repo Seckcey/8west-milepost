@@ -282,6 +282,17 @@ foreach ([['stopped_at','client_stopped','2026-12-02'], ['updates_stopped_at','u
         "$reason claims the slot exactly once and creates no rollout");
     $q("UPDATE client_autonomy_policies SET $column=NULL WHERE tenant_id=1 AND client_id=1");
 }
+foreach (['site'=>[211,11], 'group'=>[212,12], 'device'=>[130,13]] as $scope=>[$id,$client]) {
+    $sid = (int)$q('SELECT id FROM patch_rollout_schedules WHERE tenant_id=1 AND scope_type=? AND scope_id=?',[$scope,$id])->fetchColumn();
+    $q("UPDATE patch_rollout_schedules SET is_enabled=1,recurrence='daily',at_time='18:00:00',enabled_at='2026-12-01 00:00:00'
+        WHERE tenant_id=1 AND id=?",[$sid]);
+    $q('UPDATE client_autonomy_policies SET updates_stopped_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND client_id=?',[$client]);
+    check($expand($sid,'2026-12-02 18:00:00') === null && $schedule($sid)['last_run_at']==='2026-12-02 18:00:00'
+        && in_array("schedule#$sid reason=updates_stopped",$audit('patch_schedule_skip'),true), "$scope consumes the stopped client's slot");
+    $q('UPDATE client_autonomy_policies SET updates_stopped_at=NULL WHERE tenant_id=1 AND client_id=?',[$client]);
+    check($expand($sid,'2026-12-02 19:00:00') === null && $runs($sid)===0, "$scope does not catch up after resume");
+    $q('UPDATE patch_rollout_schedules SET is_enabled=0 WHERE tenant_id=1 AND id=?',[$sid]);
+}
 $q('UPDATE patch_rollout_schedules SET ring_order=? WHERE tenant_id=1 AND id=?', ['["server","exclude"]', $first]);
 check($expand($first, '2026-12-16 19:00:00') === null && $runs($first) === 0 && $schedule($first)['last_run_at'] === '2026-12-16 18:00:00'
     && in_array("schedule#$first reason=no_ring", $audit('patch_schedule_skip'), true), 'a legacy template with no workstation rings consumes its slot');
@@ -386,12 +397,8 @@ check($jobs(1) === ['patch_install'] && $target($workstations,1)['state'] === 'p
     && patch_rollout_hold_latest($p,$workstations)[1]['reason'] === 'restart_person',
     'the next weekly run defers both the earlier KB and a newer approved KB until a personal restart');
 $q('UPDATE agent_patch_status SET reboot_pending=0,last_scan_at=UTC_TIMESTAMP() WHERE agent_id=1');
-$bake($weekly);
-$tick();
-$tick();
-check(patch_rollout_get($weekly)['current_ring']==='canary' && $enrolled($weekly)===[30,32]
-    && $jobs(30)===[], 'a pause longer than the soak does not promote a stage');
 $q('UPDATE client_autonomy_policies SET updates_paused_at=NULL WHERE tenant_id=1 AND client_id=3');
+$bake($weekly);
 $tick();
 check($jobs(1) === ['patch_install','patch_install'] && $target($workstations,1)['state'] === 'installing', 'replacement proceeds after the earlier install finishes');
 $standardTarget = $target($workstations,1);
@@ -401,7 +408,7 @@ $install = (int)$target($weekly,30)['install_job_id'];
 check($install > 0 && $jobs(30) === ['patch_install'] && patch_rollout_get($weekly)['current_ring'] === 'canary',
     'resume permits the install but an installing computer still holds a baked recurring ring');
 
-// An installed update can finish while new installs are stopped.
+// A client stop leaves the other stages on schedule.
 $q("INSERT INTO maintenance_windows(id,tenant_id,scope_type,scope_id,is_enabled,starts_at,ends_at,recurrence,purpose)
     VALUES(1,1,'client',3,1,UTC_TIMESTAMP()-INTERVAL 1 HOUR,UTC_TIMESTAMP()+INTERVAL 1 HOUR,'none','restarts_only')");
 $q('UPDATE client_autonomy_policies SET updates_stopped_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND client_id=3');
@@ -409,13 +416,13 @@ $finish($install);
 $offer(30, [], true);
 $tick();
 check($target($weekly,30)['state'] === 'installed' && $target($weekly,32)['state'] === 'pending'
-    && patch_rollout_get($weekly)['current_ring'] === 'canary', 'a stopped stage stays put with one restart-waiting and one offline computer');
+    && patch_rollout_get($weekly)['current_ring'] === 'early', 'the baked ring advances with one restart-waiting and one offline computer');
 $online(32, true);
 $tick();
 $tick();
 check($target($weekly,30)['reboot_job_id'] === null && $jobs(30) === ['patch_install'] && $jobs(32) === []
-    && patch_rollout_get($weekly)['current_ring'] === 'canary' && patch_rollout_get($weekly)['status'] === 'running',
-    'the client stop holds both new jobs and the later stages');
+    && patch_rollout_get($weekly)['current_ring'] === 'broad' && patch_rollout_get($weekly)['status'] === 'running',
+    'the client stop holds both new jobs while open earlier-ring targets keep the empty last ring running');
 $q('UPDATE maintenance_windows SET is_enabled=0 WHERE tenant_id=1 AND id=1');
 check(patch_rollout_restart_waiting($p, $weekly) === 1, 'the display includes an earlier ring waiting for a restart');
 $offer(30, [], false);
@@ -423,15 +430,6 @@ $tick();
 check($target($weekly,30)['state'] === 'verified' && $jobs(30) === ['patch_install'] && patch_rollout_get($weekly)['status'] === 'running',
     'a scan after a personal restart verifies the earlier ring even while stopped');
 $q('UPDATE client_autonomy_policies SET updates_stopped_at=NULL WHERE tenant_id=1 AND client_id=3');
-$online(32, false);
-$tick();
-check(patch_rollout_get($weekly)['current_ring'] === 'canary','resume starts a new soak before promotion');
-$bake($weekly);
-$tick();
-check(patch_rollout_get($weekly)['current_ring'] === 'early','a baked stage can again advance past an offline computer');
-$tick();
-check(patch_rollout_get($weekly)['current_ring'] === 'broad','the empty early stage may now advance');
-$online(32, true);
 foreach (['patch_install'=>'KB5001001','winget_install'=>'Example.App'] as $kind=>$payload) {
     $open = mp_job_insert($p, 32, null, $kind, $payload);
     foreach (['queued','running'] as $status) {
@@ -480,6 +478,13 @@ check($target($once,30)['state'] === 'verified' && $target($once,32)['state'] ==
     && patch_rollout_get($once)['current_ring'] === 'canary', 'an offline computer holds the ordinary baked ring');
 $online(32, true);
 $offer(32, $kbs);
+$q('UPDATE client_autonomy_policies SET updates_paused_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND client_id=3');
+$soak = patch_rollout_get($once)['ring_started_at'];
+$tick();
+check(patch_rollout_get($once)['current_ring']==='canary' && patch_rollout_get($once)['ring_started_at']===$soak
+    && patch_rollout_hold_latest($p,$once)[32]['reason']==='updates_paused',
+    'a one-time plan waits for a paused computer exactly as it waits for an offline one');
+$q('UPDATE client_autonomy_policies SET updates_paused_at=NULL WHERE tenant_id=1 AND client_id=3');
 $openApp = mp_job_insert($p, 32, null, 'winget_install', 'Example.App');
 $before = $jobs(32);
 $tick();
@@ -520,6 +525,52 @@ try {
     });
 } finally { tenant_bind(1); }
 check(patch_client_block_reason($p, 3, $now) === 'client_stopped', 'the same client id still reads its stop in the owning tenant');
+
+// A global run can serve the next client while keeping the stopped computers visible.
+$setRing(41,'device',130,'early');
+$online(130,true);
+$offer(130,$kbs);
+$q("INSERT INTO patch_rollouts(tenant_id,schedule_id,scope_type,ring_order,current_ring,ring_started_at,advance_after_min,status)
+    VALUES(1,?,'global',JSON_ARRAY('canary','early'),'canary',UTC_TIMESTAMP()-INTERVAL 2 DAY,1440,'running')",[$global]);
+$shared = (int)$p->lastInsertId();
+$tick();
+$tick();
+check(patch_rollout_get($shared)['current_ring']==='early' && $target($shared,130)['state']==='installing'
+    && $target($shared,30)['state']==='pending' && $target($shared,32)['state']==='pending',
+    'a stopped client cannot freeze a global plan for another client');
+$plans = array_column(json_decode($run('data-1'),true,512,JSON_THROW_ON_ERROR)['rollouts'],null,'id');
+check($plans[$shared]['stage_holds']===[['ring'=>'canary','reason'=>'client_stopped','count'=>2]],
+    'the plan row keeps the earlier stage and its two Westy holds visible');
+$q("UPDATE patch_rollouts SET status='paused' WHERE id=? AND tenant_id=1",[$shared]);
+$finish((int)$target($shared,130)['install_job_id']);
+$q("UPDATE patch_rollout_targets SET state='installed' WHERE rollout_id=? AND agent_id=130",[$shared]);
+$q("UPDATE patch_rollout_targets SET kb_list='KB5001002' WHERE rollout_id=? AND agent_id IN (30,32)",[$shared]);
+$q("UPDATE patch_rollout_targets SET state='verified' WHERE rollout_id=? AND agent_id=32",[$shared]);
+foreach (['canary',''] as $stage) {
+    $q('UPDATE patch_rollouts SET current_ring=? WHERE tenant_id=1 AND id=?',[$stage,$shared]);
+    [$code,$undo] = $post(['action'=>'rollout_rollback','id'=>$shared]);
+    check($code===200 && $undo['targets']===($stage==='' ? 1 : 0)
+        && !in_array('patch_rollback',$jobs(30),true) && !in_array('patch_rollback',$jobs(32),true),
+        'rollback ignores a retained KB on a refused or already compliant target');
+}
+check($jobs(130)===['patch_install','patch_rollback'], 'rollback includes the completed install');
+
+$q("INSERT INTO patch_rollouts(tenant_id,schedule_id,scope_type,scope_id,ring_order,current_ring,ring_started_at,advance_after_min,status)
+    VALUES(1,?,'client',3,JSON_ARRAY('canary','early','broad'),'canary',UTC_TIMESTAMP()-INTERVAL 2 DAY,1440,'running')",[$paused]);
+$pausedRun = (int)$p->lastInsertId();
+$q('UPDATE client_autonomy_policies SET stopped_at=NULL,updates_paused_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND client_id=3');
+$beforePause = $jobs(30);
+$tick();
+check(patch_rollout_get($pausedRun)['current_ring']==='early' && $enrolled($pausedRun)===[30,32]
+    && $jobs(30)===$beforePause && patch_rollout_hold_latest($p,$pausedRun)[30]['reason']==='updates_paused',
+    'a pause longer than the soak leaves the computer waiting and promotes the recurring stage');
+$online(32,false);
+$q('UPDATE client_autonomy_policies SET updates_paused_at=NULL WHERE tenant_id=1 AND client_id=3');
+$tick();
+check(patch_rollout_get($pausedRun)['current_ring']==='broad' && patch_rollout_hold_latest($p,$pausedRun)[32]['reason']==='offline',
+    'the empty early stage advances while an earlier computer is offline');
+$q("UPDATE patch_rollouts SET status='paused' WHERE id=? AND tenant_id=1",[$pausedRun]);
+$q('UPDATE client_autonomy_policies SET stopped_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND client_id=3');
 
 // One client's failure rolls back only that schedule. Other clients are still attempted.
 foreach ([14,15] as $client) {
