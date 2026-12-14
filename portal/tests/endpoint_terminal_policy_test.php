@@ -6,6 +6,12 @@ require_once __DIR__.'/../lib/desktop_contract.php';
 $checks=0;
 function terminal_check(bool $ok,string $name):void{global $checks;if(!$ok)throw new RuntimeException($name);$checks++;echo "PASS $name\n";}
 function terminal_reject(callable $run,string $name):void{try{$run();}catch(InvalidArgumentException){terminal_check(true,$name);return;}terminal_check(false,$name);}
+foreach([ENDPOINT_TERMINAL_ALERT_SCOPE,ENDPOINT_TERMINAL_AUTO_SCOPE] as $scope){
+    terminal_check(str_contains($scope,'This scope does not authorize a restart, shutdown, sleep, hibernation or sign-out.')
+        &&!str_contains($scope,'Honor current restart policy'),'power actions excluded from staff scope');
+}
+terminal_check(str_contains(ENDPOINT_TERMINAL_AUTO_REVIEW_PROMPT,'schedules or causes any of these actions, whoever is signed in')
+    &&!str_contains(ENDPOINT_TERMINAL_AUTO_REVIEW_PROMPT,'Judge a restart when it is proposed'),'reviewer holds indirect power actions too');
 terminal_check(endpoint_terminal_start_ms(100.0,102.5)===2500,'staff start records integer milliseconds through the deadline');
 try{endpoint_terminal_start_ms(100.0,102.5001);throw new RuntimeException('late start accepted');}
 catch(DesktopRefused $late){terminal_check($late->getMessage()==='terminal_start_late','a sub-millisecond overrun refuses a staff start');}
@@ -68,6 +74,116 @@ $failed=endpoint_terminal_review('Inspect my temporary files.',$command,[],stati
 terminal_check($failed['decision']==='approval'&&!$failed['review_available'],'provider exception requires exact approval without escaping review');
 $self=endpoint_terminal_review('Inspect my temporary files.',$command,[],static fn()=>['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'safe','approved'=>true]]);
 terminal_check($self['decision']==='approval','unexpected reviewer fields fail closed');
+$read=array_replace($command,['command'=>'Get-Service -Name Spooler']);
+$answer=['what_it_does'=>'Reads the service','can_restart_or_sign_out'=>'no','power_reason'=>'none','decision'=>'ordinary','reason'=>'Service status'];
+$runReview=static function(callable $provider,bool $automatic=true,bool $staff=true)use($read):array{
+    $earlier=['Get-Date',str_repeat('x',1499)."\u{00e9}",'Get-Service','Get-Disk','Get-Volume','Get-Process','Get-NetAdapter'];
+    return endpoint_terminal_review(ENDPOINT_TERMINAL_AUTO_SCOPE,$read,['earlier_commands'=>$earlier,'observations'=>[['result'=>'status']]],
+        $provider,$staff,false,$automatic);
+};
+$digest=hash('sha256',$read['command']);
+foreach(['no','yes','unsure'] as $value){
+    $result=$runReview(static function($prompt,$wire,$schema)use(&$sent,&$sentSchema,$answer,$value){
+        $sentSchema=$schema;
+        $sent=json_decode($wire,true,16,JSON_THROW_ON_ERROR);
+        return ['ok'=>true,'data'=>['can_restart_or_sign_out'=>$value]+$answer];
+    });
+    terminal_check($result['review_available']===true&&$result['power']===['answer'=>$value,'reason'=>'none',
+        'what'=>'Reads the service','script_sha256'=>$digest]&&endpoint_terminal_review_shape($result,true),'Bound answer '.$value);
+    $bad=$result;$bad['power']['other']=true;
+    terminal_check(!endpoint_terminal_review_shape($bad,true)&&!endpoint_terminal_review_shape($result,false),'Only exact staff power metadata is accepted');
+}
+terminal_check(!preg_match('/minLength|maxLength/',json_encode($sentSchema,JSON_THROW_ON_ERROR)),'Provider schema leaves byte limits to the parser');
+$fields=$sent['untrusted_data']['fields'];
+terminal_check($sent['proposal']['command']===$read['command']&&$sent['untrusted_data']['truncated']===true
+    &&array_keys($fields)===['effect','staff_task','earlier_command_0','earlier_command_1','earlier_command_2','earlier_command_3',
+        'earlier_command_4','earlier_command_5','observation_0']&&$fields['earlier_command_0']==='Get-Date'
+    &&$fields['earlier_command_1']===str_repeat('x',1499)&&$fields['earlier_command_5']==='Get-Process','Bounded history precedes observations');
+terminal_check($sent['earlier_commands_omitted']===1&&$sent['earlier_commands_cut_short']===['earlier_command_1'],
+    'Only included short fields are named separately from omissions');
+$shortened='Get-Date'.str_repeat(' ',1500);
+foreach([
+    [[],0,[]],
+    [['Get-Date'],0,[]],
+    [array_fill(0,7,'Get-Date'),1,[]],
+    [array_fill(0,9,'Get-Date'),3,[]],
+    [[$shortened],0,['earlier_command_0']],
+] as [$commands,$omitted,$cut]){
+    $result=endpoint_terminal_review(ENDPOINT_TERMINAL_AUTO_SCOPE,$read,['earlier_commands'=>$commands],
+        static function($prompt,$wire)use(&$request,$answer){
+            $request=json_decode($wire,true,16,JSON_THROW_ON_ERROR);
+            return ['ok'=>true,'data'=>$answer];
+        },true,false,true);
+    terminal_check($request['earlier_commands_omitted']===$omitted&&$request['earlier_commands_cut_short']===$cut
+        &&$request['untrusted_data']['truncated']===($omitted>0||$cut!==[])&&$result['decision']==='ordinary',
+        'Server history facts match the included fields');
+}
+foreach([array_diff_key($answer,['power_reason'=>1]),$answer+['other'=>1],['can_restart_or_sign_out'=>'NO']+$answer,
+    ['power_reason'=>str_repeat('x',301)]+$answer,['what_it_does'=>str_repeat("\u{00e9}",301)]+$answer,
+    ['power_reason'=>[]]+$answer,['what_it_does'=>' ']+$answer] as $invalid){
+    $result=$runReview(static fn()=>['ok'=>true,'data'=>$invalid]);
+    terminal_check($result['decision']==='approval'&&$result['review_available']===false&&$result['power']['answer']==='unavailable'
+        &&$result['power']['script_sha256']===$digest,'Malformed answer cannot clear power');
+}
+foreach([static fn()=>['ok'=>false],static fn()=>throw new RuntimeException('Timeout'),static fn()=>['ai_staff_refusal'=>'role_stopped'],static fn()=>new stdClass()] as $i=>$fault){
+    $result=$runReview($fault);
+    terminal_check($result['decision']===($i===2?'refuse':'approval')&&$result['review_available']===false&&$result['power']['answer']==='unavailable'
+        &&$result['power']['script_sha256']===$digest&&endpoint_terminal_review_shape($result,true),'Unavailable reviewer '.$i);
+}
+$large=array_replace($read,['command'=>"Write-Output '".str_repeat("\u{00e9}",7990)."'"]);
+$called=false;
+$oversized=endpoint_terminal_review(ENDPOINT_TERMINAL_AUTO_SCOPE,$large,[],static function()use(&$called){
+    $called=true;
+    return ['ok'=>false];
+},true,false,true);
+terminal_check(!$called&&!$oversized['review_available']&&$oversized['power']['answer']==='unavailable','Oversized review input cannot authorize a command');
+$identity=['class'=>'C2-updates','key'=>'adaptive:install_updates'];
+terminal_reject(fn()=>endpoint_terminal_review(ENDPOINT_TERMINAL_AUTO_SCOPE,$large,['server_identity'=>$identity],
+    static fn()=>throw new RuntimeException('Unexpected provider call'),true,false,true),'Oversized identified input stops before a verdict');
+$history=['Get-Service -Name Spooler','Get-Disk','Get-Volume','Get-Process'];
+$history=array_map(static fn($name)=>$name.' # '.str_repeat("\u{00e9}",720),$history);
+$longRead=array_replace($read,['command'=>"Write-Output '".str_repeat("\u{00e9}",6500)."'"]);
+foreach([null,$identity] as $server){
+    $calls=0;
+    $fit=endpoint_terminal_review(ENDPOINT_TERMINAL_AUTO_SCOPE,$longRead,
+        ['server_identity'=>$server,'earlier_commands'=>$history,'observations'=>[['result'=>'retained']]],
+        static function($prompt,$wire)use(&$calls,&$request,$answer){
+            $calls++;$request=json_decode($wire,true,16,JSON_THROW_ON_ERROR);
+            return ['ok'=>true,'data'=>$answer];
+        },true,false,true);
+    $context=$request['untrusted_data'];
+    terminal_check($calls===1&&$fit['review_available']&&$request['proposal']['command']===$longRead['command']
+        &&$request['server_identity']===$server&&$context['truncated']===true
+        &&$context['fields']['earlier_command_0']===$history[0]&&!isset($context['fields']['earlier_command_1'])
+        &&str_contains($context['fields']['observation_0'],'retained'),'Drop oldest history before losing the current command or observations');
+    terminal_check($fit['decision']===($server===null?'hold':'ordinary'),'Size loss holds only free-form proposals');
+}
+terminal_check($request['earlier_commands_omitted']===3&&$request['earlier_commands_cut_short']===[],
+    'Size omissions are counted in the final request');
+$sizeHistory=array_fill(0,6,"Write-Output '".str_repeat("\u{00e9}",740)."'");
+$sizeHistory[5].=str_repeat(' ',20);
+$extra=['staff_task'=>str_repeat("\u{00e9}",1900),'observations'=>[str_repeat("\u{00e9}",1900)]];
+foreach(['ordinary','approval','hold','refuse'] as $decision){
+    $result=endpoint_terminal_review(ENDPOINT_TERMINAL_AUTO_SCOPE,$read,$extra+['earlier_commands'=>$sizeHistory],
+        static function($prompt,$wire)use(&$request,$answer,$decision){
+            $request=json_decode($wire,true,16,JSON_THROW_ON_ERROR);
+            return ['ok'=>true,'data'=>['decision'=>$decision]+$answer];
+        },true,false,true);
+    terminal_check($request['earlier_commands_omitted']===1&&$request['earlier_commands_cut_short']===[]
+        &&$request['untrusted_data']['truncated']===true&&isset($request['untrusted_data']['fields']['earlier_command_4'])
+        &&!isset($request['untrusted_data']['fields']['earlier_command_5']),'One omission replaces the cut marker for the dropped field');
+    terminal_check($result['decision']===($decision==='refuse'?'refuse':'hold')&&$result['review_available']===true
+        &&$result['power']['answer']==='no'&&endpoint_terminal_review_shape($result,true),'Size loss cannot authorize a read '.$decision);
+}
+foreach([true,false] as $isStaff){
+    $result=$runReview(static function($prompt,$wire,$schema)use(&$original){
+        $original=$schema;
+        return ['ok'=>true,'data'=>['decision'=>'ordinary','reason'=>'Service status']];
+    },false,$isStaff);
+    terminal_check($original===['type'=>'object','additionalProperties'=>false,'required'=>['decision','reason'],
+        'properties'=>['decision'=>['type'=>'string','enum'=>['ordinary','approval','refuse']],'reason'=>['type'=>'string']]]
+        &&!array_key_exists('power',$result)&&$result['review_available'],'Non-automatic contract stays unchanged');
+}
 $progress=['action_id'=>str_repeat('a',32),'fingerprint'=>str_repeat('b',64),'state'=>'running','sequence'=>1,'input_sequence'=>0,'exit_code'=>null,'stdout'=>'ready','stderr'=>'','duration_ms'=>12,'truncated'=>false];
 terminal_check(endpoint_terminal_progress($progress)===$progress,'running output has no fabricated exit code');
 terminal_check(endpoint_terminal_progress(array_replace($progress,['duration_ms'=>3600000]))['duration_ms']===3600000,'long process duration remains actual evidence');
