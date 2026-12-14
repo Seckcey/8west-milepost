@@ -123,13 +123,14 @@ function patch_schedule_preview(array $schedule, int $nowTs, ?string $zone, bool
 }
 
 /** A baked recurring ring may leave offline and restart-waiting computers for later ticks. */
-function patch_ring_may_advance(bool $recurring, int $advanceAfterMin, bool $baked, array $byState): bool
+function patch_ring_may_advance(bool $recurring, int $advanceAfterMin, bool $baked, array $byState, int $restartWaits = 0): bool
 {
     $total = array_sum($byState);
     if ($total === 0) return true;
     if (!$baked) return false;
     if ($recurring && $advanceAfterMin > 0) return (int)($byState['installing'] ?? 0) === 0;
-    return ($byState['verified'] ?? 0) + ($byState['failed'] ?? 0) === $total;
+    $settled = ($byState['verified'] ?? 0) + ($byState['failed'] ?? 0);
+    return $settled + ($recurring ? $restartWaits : 0) === $total;
 }
 
 /** Check each ring first, then the whole run. Every enrolled target counts toward its denominator. */

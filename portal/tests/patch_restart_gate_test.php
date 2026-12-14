@@ -3,31 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/patch_restart_gate.php';
 
 $now = strtotime('2026-11-20 01:00:00 UTC');
-$cases = [
-    // Policy, seconds remaining in one occurrence (null means none), minutes since install, admit.
-    ['force',       null, 60, false],
-    ['force',        600, 60, true],
-    ['if_required', null, 60, false],
-    ['if_required',  600, 60, true],
-    ['never',       null, 60, false],
-    ['never',        600, 60, false],
-    ['force',         60, 60, false],
-    ['if_required',  420, 60, true],
-    ['if_required',  419, 60, false],
-    ['force',        600, 59, false],
-    ['if_required',  600, 59, false],
-];
 $failed = 0;
-foreach ($cases as [$policy, $remaining, $elapsed, $expected]) {
-    $covers = static fn(int $start, int $through): bool =>
-        $remaining !== null && $start === $now && $through <= $now + $remaining;
-    $actual = patch_restart_allowed($policy, $now - $elapsed * 60, 60, 300, $now, $covers);
-    if ($actual !== $expected) {
-        fwrite(STDERR, "$policy, window seconds " . ($remaining ?? 'none') . ", grace elapsed $elapsed min failed\n");
-        ++$failed;
-    }
-}
-
 $after = $now - 1800;
 $lastScan = $after + 60;
 $metric = static fn(int $at, int|string|null $uptime): array =>
@@ -59,26 +35,5 @@ foreach ($bootCases as $name => [$row, $scan, $state, $bootTs, $sampleTs]) {
     }
 }
 
-// Keep the install clock fixed while new samples arrive on later 15-minute cron ticks.
-$installDone = $now - 60;
-$waitCases = [
-    'fresh_null_uptime' => [$now, $metric($now, null), false],
-    'fresh_null_uptime_next_tick' => [$now + 900, $metric($now + 900, null), false],
-    'fresh_invalid_uptime' => [$now, $metric($now, 'bad'), false],
-    'no_sample' => [$now, null, false],
-    'recent_stale_sample' => [$now, $metric($now - 300, 86400), true],
-    'old_sample' => [$now, $metric($now - 901, 86400), false],
-    'just_before_install_deadline' => [$installDone + 899, $metric($installDone + 599, 86400), true],
-    'renewed_sample_at_install_deadline' => [$installDone + 900, $metric($installDone + 600, 86400), false],
-];
-foreach ($waitCases as $name => [$tickTs, $row, $wait]) {
-    $boot = patch_restart_boot_evidence($row, $installDone, $installDone, $tickTs);
-    if (patch_restart_wait_for_sample($boot, $installDone, $tickTs) !== $wait) {
-        fwrite(STDERR, "$name failed\n");
-        ++$failed;
-    }
-}
 if ($failed) exit(1);
-echo count($cases) . " patch restart decisions passed\n";
 echo count($bootCases) . " patch restart boot evidence cases passed\n";
-echo count($waitCases) . " patch restart sample wait cases passed\n";

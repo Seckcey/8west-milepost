@@ -2,9 +2,7 @@
 /**
  * Updates: which computers are behind on Windows updates, at which client, and the plans that install them.
  *
- * Read side only. Every figure comes from one query, patch_compliance_report_or_null() (one row per
- * client, with its sites, including how many computers need a critical update). null means the read
- * failed, which is shown as a failure with a retry and never as an empty workspace.
+ * The summary uses one grouped read. The list of long waits uses the Windows restart flag's own date.
  * Plans and rules load from patches_data.php and post to patches_action.php.
  */
 declare(strict_types=1);
@@ -241,6 +239,35 @@ layout_header('Updates', $user);
     </div>
   <?php endif; ?>
 
+  <?php
+  $overdue = [];
+  if ($fReboots > 0) {
+      try { $overdue = patch_restart_overdue(db(), time(), 7, $filterId ?? null); }
+      catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
+      catch (PDOException $e) { $overdue = null; }
+  }
+  ?>
+  <?php if ($overdue === null): ?>
+    <p class="muted small">Could not load computers waiting for a restart.</p>
+  <?php elseif ($overdue): ?>
+    <details class="card" open>
+      <summary>Waiting for a restart</summary>
+      <?php foreach (['Waiting more than 7 days for a restart', 'Start date unknown'] as $unknown => $heading):
+          $group = array_filter($overdue, static fn(array $row): bool => ($row['since'] === null) === (bool)$unknown);
+          if (!$group) continue;
+      ?>
+        <h4><?= e($heading) ?> (<?= count($group) ?>)</h4>
+        <ul>
+          <?php foreach ($group as $computer): ?>
+            <li><a href="agent.php?id=<?= (int)$computer['agent_id'] ?>"><?= e($computer['name']) ?></a>
+              &middot; <?= e($computer['client']) ?><?php if (!$unknown): ?> &middot; since <?= e(substr($computer['since'], 0, 10)) ?> UTC<?php endif; ?></li>
+          <?php endforeach; ?>
+        </ul>
+      <?php endforeach; ?>
+    </details>
+  <?php endif; ?>
+
+
   <div class="upd-toolbar" id="upd-toolbar">
     <div class="seg" role="group" aria-label="Show clients">
       <?php foreach (['all' => 'All clients', 'needs' => 'Needs updates', 'ok' => 'Up to date'] as $key => $label): ?>
@@ -315,8 +342,10 @@ layout_header('Updates', $user);
 <section class="card" id="deploy-plans">
   <div class="card-head"><h3>Update plans</h3></div>
   <p class="muted small upd-plans-intro">A plan runs the stages you include, starting with Test computers if selected.
-     In each stage, Windows updates install as soon as each computer is online. App upgrades and restarts wait for a maintenance window.
-     It moves on by itself when things look healthy and stops if too many computers fail. Each computer's stage is set in <a href="patches.php?tab=rules">Update rules</a>.</p>
+     Windows updates install when the computer is online and finish the next time it is restarted.
+     If the computer is already waiting for a restart, further Windows updates wait until then.
+     App upgrades wait for a maintenance window.
+     The plan stops if too many computers fail. Each computer's stage is set in <a href="patches.php?tab=rules">Update rules</a>.</p>
   <div class="upd-callout is-caution" id="upd-load-error" role="alert" hidden>
     <div>
       <strong id="upd-load-error-title">Update plans could not be loaded.</strong>
@@ -348,10 +377,10 @@ layout_header('Updates', $user);
         <label id="ro-at-wrap" hidden>Time in the client's update time zone<input type="time" id="ro-at" value="03:00"><span class="upd-local-hint" id="ro-at-local">Use UTC for clients without a time zone and for all-computer plans.</span></label>
         <label id="ro-dow-wrap" hidden>Day<select id="ro-dow"><option value="0">Sunday</option><option value="1">Monday</option><option value="2">Tuesday</option><option value="3">Wednesday</option><option value="4">Thursday</option><option value="5">Friday</option><option value="6">Saturday</option></select></label>
         <label id="ro-dom-wrap" hidden>Day of month<input type="number" id="ro-dom" value="1" min="1" max="28"></label>
-        <label>Restart during<select id="ro-window"><option value="">Any maintenance window for the computer</option></select></label>
+        <label>App upgrades during<select id="ro-window"><option value="">Any maintenance window for the computer</option></select></label>
         <a class="upd-form-link" href="alerts.php">Set maintenance windows</a>
       </div>
-      <div id="ro-window-warn" class="alert alert-info" hidden>Windows updates will install, but app upgrades and restarts wait until a maintenance window is set.</div>
+      <div id="ro-window-warn" class="alert alert-info" hidden>App upgrades wait until a maintenance window is set.</div>
     </div>
     <div class="upd-step" role="group" aria-labelledby="ro-step-3">
       <h5 class="upd-step-title" id="ro-step-3"><span class="upd-step-n" aria-hidden="true">3</span> How carefully</h5>
@@ -390,8 +419,9 @@ layout_header('Updates', $user);
     <h3>Update rules</h3>
     <?php if ($isAdmin): ?><button type="button" class="btn-sm btn-ghost" id="pr-add">Add rule</button><?php endif; ?>
   </div>
-  <p class="muted small">Set which stage each computer is in, which kinds of updates install automatically, and how restarts are handled.
-     A rule for one computer beats a rule for its group, site or client. Without a rule, workstations use <b>Everyone</b>. Windows Server computers use <b>Servers</b> and wait for an admin to start their plan. Computers in a plan install <b>Security and Critical</b> updates and restart <b>only if needed, during a maintenance window</b>.</p>
+  <p class="muted small">Choose each computer's stage and which updates install automatically.
+     A rule for one computer beats a rule for its group, site or client. Without a rule, workstations use <b>Everyone</b>. Windows Server computers use <b>Servers</b> and wait for an admin to start their plan.
+     By default, workstations install <b>Security and Critical</b> updates. The update finishes the next time the computer is restarted.</p>
   <div id="pr-list"><div class="upd-skel-rows" aria-hidden="true"><span class="mp-skel"></span><span class="mp-skel"></span><span class="mp-skel"></span></div></div>
 
   <?php if ($isAdmin): ?>
@@ -415,14 +445,6 @@ layout_header('Updates', $user);
         </span>
       </label>
     </div>
-    <div class="rule-editor-row">
-      <label>Restart<select id="pr-reboot"><option value="if_required">Restart only if needed</option><option value="never">Never restart (just report)</option><option value="force">Restart in a maintenance window</option></select></label>
-      <p class="muted small">Restarts happen only inside a maintenance window, and computers wait if none is set.</p>
-      <label>Wait before restart (min)<input type="number" id="pr-grace" class="upd-narrow" value="60" step="1"></label>
-      <label class="chk"><input type="checkbox" id="pr-prompt" checked> Give signed-in users a 5-minute warning</label>
-    </div>
-    <p class="muted small">Restarts happen during a maintenance window, after the wait period. Users get a
-       5-minute Windows warning with the box checked and a 30-second warning with it unchecked.</p>
     <div class="rule-editor-row">
       <label class="chk"><input type="checkbox" id="pr-winget"> Also update non-Microsoft apps (Chrome, Zoom, etc.) during plans</label>
     </div>
@@ -494,11 +516,10 @@ layout_header('Updates', $user);
   $('upd-retry').addEventListener('click', retry);
 
   const RO_STATUS_TAG = { running: 'tag-sev-info', paused: 'tag-st-acked', halted: 'tag-sev-critical', completed: 'tag-st-resolved', draft: 'tag-st-acked' };
-  // Display-only labels — the underlying stage/reboot/classification values sent to the server are unchanged.
+  // Display-only labels — the underlying stage/classification values sent to the server are unchanged.
   const STAGE = { canary: 'Test computers', early: 'Early group', broad: 'Everyone', server: 'Servers', exclude: 'Skip' };
   // a stage Milepost has no name for is shown by its own name and marked, so it never reads as a built-in one
   const stageLbl = (s) => STAGE[s] || (s ? String(s).charAt(0).toUpperCase() + String(s).slice(1).replace(/_/g, ' ') + ' (custom stage)' : '—');
-  const REBOOT = { if_required: 'Restart only if needed', never: 'Never restart', force: 'Restart in a maintenance window' };
   const DOW = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
   const CLS = { SecurityUpdates: 'Security', CriticalUpdates: 'Critical', UpdateRollups: 'Rollups', Updates: 'Updates', Drivers: 'Drivers', FeaturePacks: 'Feature' };
   // Run history and verified occurrences arrive as UTC timestamps.
@@ -552,7 +573,8 @@ layout_header('Updates', $user);
         const meter = el('progress', 'upd-meter'); meter.max = ro.total; meter.value = Math.min(ro.total, p.verified || 0);
         meter.ariaHidden = 'true'; progTd.appendChild(meter);
       }
-      progTd.appendChild(el('div', null, `${p.verified || 0} of ${ro.total} done, ${p.failed || 0} failed, ${inprog} in progress`));
+      const progress = ro.status === 'completed' && inprog ? 'not finished when the next run started' : 'in progress';
+      progTd.appendChild(el('div', null, `${p.verified || 0} of ${ro.total} done, ${p.failed || 0} failed, ${inprog} ${progress}`));
       if (p.held > 0) progTd.appendChild(el('div', null, `${p.held} held: an earlier command expired with no result. Open the computer to see how to release it.`));
       const listedFailures = ro.failures || [];
       if (listedFailures.length) {
@@ -585,7 +607,7 @@ layout_header('Updates', $user);
         progTd.appendChild(history);
       }
       if (ro.status === 'running' && !gate.held && ro.restart_waiting > 0) {
-        const note = ro.restart_waiting + (ro.restart_waiting === 1 ? ' computer is' : ' computers are') + ' waiting for a maintenance window to restart.';
+        const note = ro.restart_waiting + (ro.restart_waiting === 1 ? ' computer is' : ' computers are') + ' waiting for a restart. The update finishes the next time each is restarted.';
         progTd.appendChild(el('div', 'muted small', note));
       }
       const rings = ro.ring_order || [];
@@ -754,7 +776,7 @@ layout_header('Updates', $user);
       w.appendChild(em); return;
     }
     const tb = el('table', 'grid mini upd-stack upd-t-rules'), th = el('thead'), htr = el('tr');
-    ['Rule', 'Applies to', 'Stage', 'Installs automatically', 'Restart', 'On', ''].forEach(h => htr.appendChild(el('th', null, h)));
+    ['Rule', 'Applies to', 'Stage', 'Installs automatically', 'On', ''].forEach(h => htr.appendChild(el('th', null, h)));
     th.appendChild(htr); tb.appendChild(th);
     const body = el('tbody');
     for (const r of data.rules) {
@@ -767,9 +789,11 @@ layout_header('Updates', $user);
         const all = el('a', 'upd-rule-link', 'See all rules for this computer'); all.href = 'policy_preview.php?agent_id=' + encodeURIComponent(r.scope_id); scope.appendChild(all);
       }
       tr.appendChild(scope);
-      tr.appendChild(el('td', null, stageLbl(ps.ring || 'broad')));
-      tr.appendChild(el('td', 'muted small', (((ps.auto_approve || []).map(a => CLS[a] || a).join(', ')) || '—') + (ps.winget && ps.winget.auto_upgrade ? ' + non-Microsoft apps' : '')));
-      tr.appendChild(el('td', 'muted small', REBOOT[(ps.reboot && ps.reboot.policy) || 'if_required'] || 'Restart only if needed'));
+      const device = r.scope_type === 'device' && optionsFor('device').find(a => String(a.id) === String(r.scope_id));
+      const applies = r.scope_type !== 'device' || (device && device.windows === true);
+      const stage = device && device.server_ring && ps.ring !== 'exclude' ? 'server' : ps.ring || 'broad';
+      tr.appendChild(el('td', null, applies ? stageLbl(stage) : '—'));
+      tr.appendChild(el('td', 'muted small', applies ? (((ps.auto_approve || []).map(a => CLS[a] || a).join(', ')) || '—') + (ps.winget && ps.winget.auto_upgrade ? ' + non-Microsoft apps' : '') : 'Windows only'));
       const on = el('td'); on.appendChild(onOff(!!r.is_enabled)); tr.appendChild(on);
       const actTd = el('td'), act = el('div', 'row-actions upd-row-actions'); actTd.appendChild(act);
       if (ADMIN) {
@@ -790,7 +814,7 @@ layout_header('Updates', $user);
       const keep = ws.value;
       ws.length = 1;
       for (const w of (data.windows || [])) {
-        const kind = w.purpose === 'restarts_only' ? 'restarts only' : 'quiet hours';
+        const kind = w.purpose === 'restarts_only' ? 'app updates only' : 'quiet hours';
         const option = el('option', null, w.name + ' (' + kind + ')');
         option.value = w.id;
         ws.appendChild(option);
@@ -859,9 +883,6 @@ layout_header('Updates', $user);
     $('pr-ring').value = ps.ring || 'broad';
     const auto = ps.auto_approve || (r ? [] : ['SecurityUpdates', 'CriticalUpdates']);
     document.querySelectorAll('.pr-auto').forEach(c => { c.checked = auto.indexOf(c.value) !== -1; });
-    $('pr-reboot').value = (ps.reboot && ps.reboot.policy) || 'if_required';
-    $('pr-grace').value = (ps.reboot && ps.reboot.grace_min != null) ? ps.reboot.grace_min : 60;
-    $('pr-prompt').checked = ps.reboot ? !!ps.reboot.prompt_user : true;
     $('pr-winget').checked = !!(ps.winget && ps.winget.auto_upgrade);
     fillTarget('pr-scope-type', 'pr-target-wrap', 'pr-scope-id');
     if (r && r.scope_id) $('pr-scope-id').value = r.scope_id;
@@ -970,10 +991,12 @@ layout_header('Updates', $user);
     });
     $('pr-add').addEventListener('click', () => openRule(null));
     $('pr-cancel').addEventListener('click', () => { $('pr-editor').hidden = true; });
-    $('pr-scope-type').addEventListener('change', () => fillTarget('pr-scope-type', 'pr-target-wrap', 'pr-scope-id'));
+    $('pr-scope-type').addEventListener('change', () => {
+      fillTarget('pr-scope-type', 'pr-target-wrap', 'pr-scope-id');
+    });
     $('pr-editor').addEventListener('submit', async (e) => {
       e.preventDefault();
-      const p = { action: 'prule_save', policy_id: $('pr-policy-id').value || '', name: $('pr-name').value, scope_type: $('pr-scope-type').value, ring: $('pr-ring').value, reboot_policy: $('pr-reboot').value, grace_min: $('pr-grace').value, is_enabled: $('pr-enabled').checked ? 1 : 0, prompt_user: $('pr-prompt').checked ? 1 : 0, winget_auto_upgrade: $('pr-winget').checked ? 1 : 0 };
+      const p = { action: 'prule_save', policy_id: $('pr-policy-id').value || '', name: $('pr-name').value, scope_type: $('pr-scope-type').value, ring: $('pr-ring').value, is_enabled: $('pr-enabled').checked ? 1 : 0, winget_auto_upgrade: $('pr-winget').checked ? 1 : 0 };
       if (p.scope_type !== 'global') p.scope_id = $('pr-scope-id').value || '';
       const auto = Array.from(document.querySelectorAll('.pr-auto')).filter(c => c.checked).map(c => c.value);
       const body = new URLSearchParams(p); auto.forEach(a => body.append('auto_approve[]', a)); body.append('csrf', CSRF);

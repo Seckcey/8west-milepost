@@ -31,6 +31,8 @@ $base=$helperRule==='cpu'
 $reason=$helperRule==='cpu'?'not_main_cause':'below_threshold';
 $sentence=$helperRule==='cpu'?'The reviewed fix checked the computer and changed nothing: the helper was not the main cause.'
     :'The reviewed fix checked the computer and changed nothing: the helper was below its threshold.';
+$automaticRead=$answerFor('ordinary','Reads device state');
+$automaticInstall=$answerFor('ordinary','Installs the selected updates','yes');
 $poll=static fn()=>$system(1,'terminal_poll',['runtime'=>ENDPOINT_TERMINAL_RUNTIME,'tty_supported'=>false]);
 final class HelperReconcileStatement extends PDOStatement {
     public static array $writes=[];
@@ -63,12 +65,25 @@ foreach (['automatic','card','stop','done_one','timeout','launcher','expired','a
     check($sid>0 && (int)$item['alert_id']===1 && $item['rule_key']===$helperRule && (int)$session()['agent_id']===1
         && westy_autonomy_effective($p,$session(),'C1',westy_repair_recipe($helperRule))['level']===($case==='card'?'propose':'auto'),
         'case owns the intended helper alert and client permission: '.$case);
-    $GLOBALS['queue_provider_reply']=$ordinary(); westy_queue_tick($p);
+    $GLOBALS['queue_provider_reply']=$case==='card'?$ordinary():$automaticRead();
+    westy_queue_tick($p);
     $driver=['id'=>'12345678-1234-1234-1234-123456789abc','revision'=>2,'type'=>'Driver'];
     $updates=$case==='card'?[]:[$driver];
     $facts=['schema'=>1,'stage'=>'assess','observed_at'=>gmdate('c'),'os'=>['name'=>'Windows 11 Pro','build'=>26200,'product_type'=>1],
         'hardware'=>['memory_bytes'=>17179869184,'system_disk_bytes'=>512000000000,'disks'=>[]],'reboot_pending'=>false,
         'update_scan'=>['state'=>'complete','installer_busy'=>false,'total'=>count($updates),'remaining'=>0,'updates'=>$updates]];
+    $first=westy_adaptive_history($p,$session(),true);
+    check(count($first)===1 && $first[0]['decision']==='auto' && (int)$first[0]['job_id']>0
+        && (westy_adaptive_saved_stage($first[0])['name']??null)==='assess'
+        && hash_equals(hash('sha256',westy_adaptive_assessment_script()),$first[0]['script_sha256']),
+        'Server assessment reserved before helper pickup: '.$case);
+    $verdict=json_decode($first[0]['terminal_review_json'],true,16,JSON_THROW_ON_ERROR)['review'];
+    $power=westy_autonomy_bound_power($verdict,westy_adaptive_assessment_script());
+    $expectedPower=$case==='card'
+        ? !isset($verdict['rules']) && !isset($verdict['power'])
+        : ($power['answer']??null)==='no';
+    check($verdict['review_available']===true && $verdict['decision']==='ordinary' && $expectedPower,
+        'Saved assessment keeps the supplied verdict and power answer: '.$case);
     $id=$identity($poll()['terminal']);
     $system(1,'terminal_start',$id+['approved'=>false]);
     $system(1,'terminal_progress',$id+['progress'=>$id+['state'=>'completed','sequence'=>1,'input_sequence'=>0,'exit_code'=>0,
@@ -194,7 +209,7 @@ foreach (['automatic','card','stop','done_one','timeout','launcher','expired','a
         $ordinaryPlan=westy_adaptive_plan($p,$caseSession,$agent);
         check($ordinaryPlan['stage']['name']==='install_updates' && $ordinaryPlan['stage']['updates']===[$driver],
             'ordinary plan selects the exact pending driver');
-        $poll(); $GLOBALS['queue_provider_reply']=$ordinary(); westy_queue_tick($p);
+        $poll(); $GLOBALS['queue_provider_reply']=$automaticInstall(); westy_queue_tick($p);
         $history=westy_adaptive_history($p,$session());
         $nextStage=westy_adaptive_saved_stage(end($history));
         check($nextStage!==null && endpoint_terminal_staff_stage_hash($nextStage)===endpoint_terminal_staff_stage_hash($ordinaryPlan['stage'])
@@ -208,7 +223,7 @@ foreach (['automatic','card','stop','done_one','timeout','launcher','expired','a
         check(!$GLOBALS['queue_provider_requests'] && westy_diag_probe_count($p,$sid)===1 && $runs()===1,'Stop holds the hand-back');
         continue;
     }
-    $poll(); $propose(westy_workflow_checks()['storage']); westy_queue_tick($p);
+    $poll(); $propose(westy_workflow_checks()['storage'],power:$case==='card'?null:'no'); westy_queue_tick($p);
     $history=westy_adaptive_history($p,$session());
     check(in_array($sentence,json_decode($GLOBALS['queue_provider_requests'][0]['user']??'{}',true,32,JSON_THROW_ON_ERROR)['instructions']??[],true)
         && westy_adaptive_saved_stage(end($history))['name']==='diagnose' && $intentCount()===1 && $runs()===1,

@@ -2,7 +2,7 @@
 
 Milepost keeps one index and one `help-manifest.json` in each of
 `portal/resources/help/customer/` and `portal/resources/help/staff/`. The
-`v0.5.2` release contains 63 customer articles, 49 Milepost guides and 5 Safeharbor desk guides.
+`v0.5.3` release contains 63 customer articles, 49 Milepost guides and 5 Safeharbor desk guides.
 Both directories sit outside the web root and ship with the portal. The staff Help page filters Milepost and
 Safeharbor desk guides by the signed-in person's role. It also includes every non-legacy
 customer guide so staff can help clients. Search uses the same set. A page’s “?” link opens
@@ -16,14 +16,14 @@ From the Milepost repository root, use Bash, Python 3 and PHP CLI. This command
 downloads the release with an authenticated GitHub CLI.
 
 ```sh
-bash tools/help/sync-help-catalog.sh --tag v0.5.2
+bash tools/help/sync-help-catalog.sh --tag v0.5.3
 ```
 
 For an offline sync, point `--from` at the directory containing
-`help-customer-v0.5.2.zip` and `help-staff-v0.5.2.zip`.
+`help-customer-v0.5.3.zip` and `help-staff-v0.5.3.zip`.
 
 ```sh
-bash tools/help/sync-help-catalog.sh --tag v0.5.2 --from /path/to/release-zips
+bash tools/help/sync-help-catalog.sh --tag v0.5.3 --from /path/to/release-zips
 ```
 
 The sync verifies both manifests, exact LF bytes, versions, approvals and audiences
@@ -42,12 +42,14 @@ then run `php portal/tests/help_catalog_test.php` with the PHP mbstring extensio
 | Memory or CPU use (threshold and baseline alerts) | `mp-alert-memory-cpu` |
 | Stopped service or process | `mp-alert-service-stopped` |
 | Printing | `mp-alert-printing` |
-| Restart pending | `mp-alert-restart-pending` |
+| Restart pending (no built-in fix) | `mp-alert-restart-pending` |
 | Event log | `mp-alert-event-log` |
 | Antivirus and protection | `mp-alert-antivirus` |
 | Windows or agent update | `mp-alert-windows-update` |
 | Offline computer | `mp-alert-offline` |
 | Linux | `mp-alert-linux` |
+
+The restart guide explains how to check the alert. A person must restart the computer. The alert has no built-in fix or approval card.
 
 The help-catalog repository owns the articles and their approval. Use the listed ID for both `id` and `anchor`, set `app` to `milepost`, `audience` to `["technician","msp_admin"]` and `legacy_guide` to `false`. Use ordinary search keywords and actual UI labels. In up to 1,100 bytes of plain text, the blocks should explain the alert, Westy's read-only checks, the reviewed fixes and when a technician takes over. Name fixes by their bound labels. For families with no fix, describe the diagnosis and handoff. Keep commands, script keys, identifying details and timing promises out of the article. Use the catalog's normal approval and verification fields.
 

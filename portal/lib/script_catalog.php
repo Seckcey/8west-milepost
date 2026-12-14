@@ -33,6 +33,23 @@
  */
 declare(strict_types=1);
 
+/** For refusal only. Editor whitespace must never broaden an approval. */
+function mp_catalog_restart_restriction(string $body): ?string
+{
+    $normalize = static function (string $text): string {
+        $lines = explode("\n", str_replace(["\r\n", "\r"], "\n", $text));
+        return rtrim(implode("\n", array_map(static fn(string $line): string => rtrim($line, " \t"), $lines)), "\n");
+    };
+    static $restricted = [];
+    if (!$restricted) {
+        $catalog = array_column(mp_builtin_script_catalog(), 'body', 'key');
+        foreach (['fix_restart_deferred', 'fix_restart_overdue'] as $key) $restricted[$key] = $normalize($catalog[$key]);
+    }
+    $copy = $normalize($body);
+    foreach ($restricted as $key => $script) if (hash_equals($script, $copy)) return $key;
+    return null;
+}
+
 /** Only this exact server-owned rule and catalog payload use a maintenance window for a restart. */
 function mp_catalog_window_restart(string $rule, string $body): bool
 {
@@ -2579,7 +2596,7 @@ PS,
         [
             'key' => 'fix_restart_overdue', 'category' => 'remediation',
             'name' => 'Repair — Restart computer (restart overdue)', 'language' => 'powershell', 'risk_level' => 'high',
-            'description' => 'Schedules a restart in five minutes to finish updates when nobody is using the computer and Windows is not installing software. Open programs close and unsaved work is lost.',
+            'description' => 'This repair is unavailable. The update finishes the next time the computer is restarted.',
             'self_heal' => [
                 'triggers' => [['rule_key' => 'custom_restart_overdue_days:Windows', 'metric_key' => 'custom_restart_overdue_days', 'instance' => 'Windows']],
                 'cooldown_min' => 1440, 'max_per_day' => 1, 'verification_timeout_min' => 720,

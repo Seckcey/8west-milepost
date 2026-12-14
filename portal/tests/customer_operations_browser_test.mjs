@@ -114,7 +114,7 @@ echo 'ok';`);
     if(width===1440){
       const groups=[
         ['Look',['diagnostics','automatic_diagnostics','alert_automation','network_topology']],
-        ['Updates',['automatic_updates','computer_restart']],
+        ['Updates',['automatic_updates']],
         ['Fix',['low_risk_actions','temporary_cleanup','component_cleanup','print_repair','shell_commands','file_access','system_tools']],
         ['Use the screen',['screen_read','computer_use']],
       ];
@@ -123,10 +123,10 @@ echo 'ok';`);
       ])),groups,'each capability appears once in its intended group');
       const keys=groups.flatMap(([,values])=>values);
       const renderedKeys=await page.locator('input[name="capabilities[]"]').evaluateAll(items=>items.map(item=>item.value));
-      assert.equal(renderedKeys.length,15,'all fifteen catalog keys are shown');
-      assert.equal(new Set(renderedKeys).size,15,'each rendered capability occurs exactly once');
+      assert.equal(renderedKeys.length,14,'all fourteen settings are shown');
+      assert.equal(new Set(renderedKeys).size,14,'each rendered capability occurs exactly once');
       assert.deepEqual(await page.locator('input[name="capabilities[]"]:checked').evaluateAll(items=>items.map(item=>item.value)),
-        keys.filter(key=>!['network_topology','automatic_updates','computer_restart','component_cleanup'].includes(key)),'Network map, automatic updates, overdue restarts and component cleanup start off');
+        keys.filter(key=>!['network_topology','automatic_updates','component_cleanup'].includes(key)),'Network map, automatic updates and component cleanup start off');
       assert.equal(await page.locator('input[name="capabilities[]"][value="network_topology"]').isChecked(),false,'Network map is off by default');
       assert.equal(await page.locator('input[name="capabilities[]"][value="automatic_updates"]').isChecked(),false,'Automatic Windows and driver updates are off by default');
       const saveForm=page.locator('form').filter({has:page.getByRole('button',{name:'Save Westy settings',exact:true})});

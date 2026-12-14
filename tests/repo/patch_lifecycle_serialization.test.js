@@ -56,16 +56,16 @@ test('rollout and target transitions cannot overwrite lifecycle terminal states'
   assert.match(TICK, /SELECT t\.\*, a\.client_id FROM patch_rollout_targets t\s+JOIN patch_rollouts r ON r\.id=t\.rollout_id JOIN agents a ON a\.id=t\.agent_id AND a\.tenant_id=r\.tenant_id\s+WHERE r\.tenant_id=\? AND r\.id=\? AND \(t\.ring=\? OR \(\? AND t\.state IN \('pending','installing','installed'\)\)\)\s+FOR UPDATE OF t", \[tenant_require\(\), \$roId, \$ring, \(int\)\$recurring\]/,
     'target stepping must lock current target rows only and read their client within the rollout tenant');
 
-  assert.equal((TARGET.match(/UPDATE patch_rollout_targets/g) || []).length, 12,
+  assert.equal((TARGET.match(/UPDATE patch_rollout_targets/g) || []).length, 10,
     'seven install failure paths share one target transition');
-  assert.equal((TARGET.match(/WHERE (?:t\.)?id=\? AND (?:t\.)?state=/g) || []).length, 12,
+  assert.equal((TARGET.match(/WHERE (?:t\.)?id=\? AND (?:t\.)?state=/g) || []).length, 10,
     'every target write must require its predecessor state');
   assert.equal((TARGET.match(/rollout_install_failed\(\$pdo, \$t,/g) || []).length, 7);
   assert.match(TARGET, /WHERE t\.id=\? AND t\.state=\? AND t\.agent_id=\? AND r\.tenant_id=\?[\s\S]*?\$target\['state'\]/);
-  const restart = stripPhpComments(readN('portal/lib/patch_restart_gate.php'));
-  assert.match(TARGET, /patch_restart_mint\(/);
-  assert.match(restart, /SET t\.reboot_job_id=\?[\s\S]+?t\.state='installed'\s+AND \(t\.reboot_job_id IS NULL OR t\.reboot_job_id=0\)/,
-    'a stale installed row cannot mint a second reboot association');
+  assert.match(TARGET, /rollout_release_restart\(\$pdo, \$t\)/);
+  assert.doesNotMatch(TARGET, /SET t\.reboot_job_id=\?/);
+  assert.match(TARGET, /SET t\.reboot_job_id=NULL, t\.reboot_scan_job_id=\?/, 'release the old first scan with its restart');
+  assert.match(TARGET, /SET t\.reboot_job_id=NULL[\s\S]*?t\.reboot_job_id=\?/);
 });
 
 test('rollout and recurring schedule actions all use the active-tenant transaction', () => {

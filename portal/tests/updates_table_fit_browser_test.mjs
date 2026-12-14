@@ -65,6 +65,10 @@ function patch_enabled(): bool { return true; }
 function patch_compliance_report_or_null(): ?array { return $GLOBALS['test_report']; }
 function patch_compliance_report(): array { throw new LogicException('The page must use the read that can report a failure'); }
 function patch_fleet(?int $clientId = null): array { return []; }
+function db(): object { return new stdClass(); }
+function patch_restart_overdue(object $pdo, int $at, int $days, ?int $client): array {
+    return [['agent_id'=>101, 'name'=>'Sample computer', 'client'=>'Test group', 'since'=>'2026-01-02 00:00:00']];
+}
 `;
 const runner = `<?php
 $site = static fn (string $name, int $devices, int $reporting, int $compliant, int $pending, int $critical, int $reboots, int $critDevices = 0): array =>
@@ -95,6 +99,7 @@ function renderPage(role, variant) {
   assert.equal(r.stderr, '', `patches.php renders for ${role} without warnings`);
   assert.match(r.stdout, /<div class="upd-fit">\s*<div class="upd-table-wrap" id="upd-table-wrap">\s*<table class="grid upd-table"/,
     `the ${role} page has the clients table inside the box its width is measured on`);
+  assert.match(r.stdout, /Waiting more than 7 days for a restart \(1\)[\s\S]*Sample computer[\s\S]*Test group[\s\S]*2026-01-02/);
   return r.stdout;
 }
 
@@ -178,6 +183,9 @@ try {
         await writeFile(file, documentFor(pages[`${role}-${c.variant}`], cardWidth(width), c.wider));
         await page.goto(pathToFileURL(file).href, { waitUntil: 'load' });
         const m = await measure(page);
+        const wait = page.locator('details.card').filter({ hasText: 'Sample computer' });
+        assert.ok(await wait.evaluate(el => el.open && el.clientWidth > 0 && el.scrollWidth <= el.clientWidth + 1),
+          'the long-wait list is visible and fits its card');
         const where = `${role}, ${width}px window (card ${cardWidth(width)}px), ${c.label}`;
         console.log(`  ${where}: ${m.mode}, needs ${m.need}px of ${m.have}px, widest thing ends at ${m.widestRight}px of ${m.edge}px, 1ch = ${m.ch}px`);
 
