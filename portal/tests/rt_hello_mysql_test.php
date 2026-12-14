@@ -102,6 +102,8 @@ function rth_audits(int $agentId, string $action): array {
     global $p; $q = $p->prepare('SELECT detail FROM audit_log WHERE agent_id=? AND action=? ORDER BY id'); $q->execute([$agentId, $action]);
     return $q->fetchAll(PDO::FETCH_COLUMN);
 }
+// Reuse only the disposable schema and real endpoint runners in the job hold suite.
+if (defined('MP_KEY_CHANGE_JOB_HOLD_FIXTURE')) return;
 $uidNew = '00000000-0000-4000-8000-000000000301'; $uidOld = '00000000-0000-4000-8000-000000000302';
 
 /* ── enroll.php: the marker is written server-side, from the enrolling version only ── */
@@ -115,13 +117,13 @@ $hashBefore = au_agent(16)['auth_token_hash'];
 $re = rth_enroll(au_agent(16)['agent_uid'], '1.27.0');
 au_check(au_agent(16)['auth_token_hash'] === hash('sha256', $re['token']) && au_agent(16)['auth_token_hash'] !== $hashBefore,
     're-enrollment of an existing agent_uid replaces its token');
-au_check(rth_caps(16) === ['token_rotated_v2'], 'and records the marker for 1.27.0');
+au_check(rth_caps(16) === ['token_rotated_v2', 'key_changed'], 'and records the rotation marker and hold for 1.27.0');
 au_check(rth_audits(16, 'enroll_reattach') === ['host=Synthetic 1.27.0 version=1.27.0 rotated=yes'], 'and is audited with the version and the marker');
 $stale = au_page('api/heartbeat.php', ['method'=>'POST','auth'=>'synthetic-token-16'], ['agent_version'=>'1.27.0']);
 au_check(is_array($stale) && empty($stale['ok']) && !isset($stale['pending_jobs']), 'the token it had before the rotation no longer works');
 $re4 = rth_enroll(au_agent(4)['agent_uid'], '1.26.24');
-au_check(au_agent(4)['capabilities_json'] === null && rth_audits(4, 'enroll_reattach') === ['host=Synthetic 1.26.24 version=1.26.24 rotated=no'],
-    're-enrollment on an older version records no marker, and says so');
+au_check(rth_caps(4) === ['key_changed'] && rth_audits(4, 'enroll_reattach') === ['host=Synthetic 1.26.24 version=1.26.24 rotated=no'],
+    're-enrollment on an older version records only the hold and audits no rotation marker');
 
 /* ── heartbeat.php: key delivery, the stored capability, agent_id, the rotate directive ── */
 $key = mp_term_key_hex($termSeed, $idNew, hash('sha256', $new['token']));
@@ -153,6 +155,7 @@ au_check(!isset($r['rotate_token']) && !isset($r['terminal_key']) && ($r['agent_
 /* ── heartbeat.php: an older version revokes the marker ── */
 $r = rth_beat($re['token'], ['agent_version'=>'1.26.24']);
 au_check(!in_array('token_rotated_v2', rth_caps(16), true), 'a heartbeat from a version below 1.27.0 revokes the stored marker, even with no capability list');
+au_check(au_agent(16)['capabilities_json'] === null, 'the same downgrade releases the hold after removing the rotation marker');
 au_check(rth_audits(16, 'token_rotation_revoked') === ['reason=older_version'], 'and the revocation is audited once');
 au_check(!isset($r['terminal_key']) && !isset($r['rotate_token']), 'the older build is sent no key and no rotate directive');
 rth_beat($re['token'], ['agent_version'=>'1.26.24']);
@@ -232,6 +235,26 @@ au_check(!in_array('token_rotated_v2', rth_caps($idRace), true) && !in_array('te
     'a heartbeat racing a revocation cannot put the marker (or a v2 capability) back');
 au_check(!isset($r['terminal_key']) && ($r['rotate_token'] ?? null) === true, 'and it is sent no key and is told to rotate');
 
+// The old heartbeat has already authenticated when the replacement key wins the agent lock.
+$holder->beginTransaction();
+$holder->prepare('SELECT id FROM agents WHERE id=? FOR UPDATE')->execute([$idRace]);
+$child = proc_open([PHP_BINARY, __DIR__.'/run_page.php', $root.'/public/api/heartbeat.php',
+    base64_encode(json_encode(['method'=>'POST', 'auth'=>$race['token']]))],
+    [0=>['pipe','r'], 1=>['pipe','w'], 2=>['pipe','w']], $pipes);
+fwrite($pipes[0], json_encode(['agent_version'=>'1.27.0', 'capabilities'=>['powershell_jobs']]));
+fclose($pipes[0]);
+for ($deadline = microtime(true) + 40; microtime(true) < $deadline; usleep(100000)) {
+    if ($rthWaiting() || !proc_get_status($child)['running']) break;
+}
+au_check($rthWaiting(), 'old heartbeat is waiting for the locked ownership check');
+$holder->prepare('UPDATE agents SET auth_token_hash=?, capabilities_json=? WHERE id=?')
+    ->execute([hash('sha256', 'synthetic-replacement'), '["token_rotated_v2","key_changed"]', $idRace]);
+$holder->commit();
+$out = stream_get_contents($pipes[1]); fclose($pipes[1]);
+$err = stream_get_contents($pipes[2]); fclose($pipes[2]); proc_close($child);
+au_check($err === '' && json_decode($out, true, 16, JSON_THROW_ON_ERROR) === ['ok'=>false, 'error'=>'Not accepted']
+    && rth_caps($idRace) === ['token_rotated_v2', 'key_changed'], 'a stale heartbeat cannot clear the replacement key hold');
+
 /* ── a rotation the portal refuses: recorded on the computer, not counted against the address ── */
 $goodKey = str_repeat('a', 64); $deadKey = str_repeat('b', 64);
 $rthEnrollAs = static function (?string $token, string $uid, string $key): array {
@@ -302,7 +325,7 @@ $linux = rth_enroll($linuxUid, '0.3.0', 'Linux');
 $linuxToken = $linux['token'];
 $linuxKey = mp_term_key_hex($termSeed, $linuxId, hash('sha256', $linuxToken));
 $linuxKid = mp_term_key_id($linuxKey);
-au_check($linuxToken !== $oldLinux['token'] && rth_caps($linuxId) === ['token_rotated_v2'], 'Linux re-enrollment retires the old bearer and records the marker');
+au_check($linuxToken !== $oldLinux['token'] && rth_caps($linuxId) === ['token_rotated_v2', 'key_changed'], 'Linux re-enrollment retires the old bearer and records the marker and hold');
 $r = rth_beat($linuxToken, ['capabilities'=>['terminal_v2_capable','terminal_v2']] + $linuxBeat);
 au_check(!isset($r['terminal_key']), 'Windows capability names cannot obtain a Linux terminal key');
 $r = rth_beat($linuxToken, $linuxBeat);
