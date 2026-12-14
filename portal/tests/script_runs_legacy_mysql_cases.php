@@ -67,10 +67,11 @@ function sr_writer_matrix(PDO $db, array $inventory, bool $column, bool $storage
         if ($writer['context'] === 'patch_restart_expire') $type = $writer['test_type'] ?? 'restart';
         if (str_contains($where, 'job_type="lan_install"')) $type = 'lan_install';
         if ($writer['context'] === 'ft_write_job') $type = 'file_pull';
-        $reset = static function (?int $link) use ($db, $column, $status, $type): void {
+        $reset = static function (?int $link) use ($db, $column, $status, $type, $writer): void {
             $db->prepare("UPDATE jobs SET job_type=?,status=?,exit_code=NULL,output=NULL,finished_at=NULL,
                 picked_at=" . ($status === 'queued' ? 'NULL' : "'2001-01-01'") . ",delivered_via='realtime'"
                 . ($column ? ',script_run_id=?' : '') . ' WHERE id=9000')->execute($column ? [$type, $status, $link] : [$type, $status]);
+            if ($writer['context']==='execution_review_apply') $db->exec("UPDATE jobs SET delivered_via='poll' WHERE id=9000");
             $db->exec('UPDATE repair_executions SET refused_at=NULL');
         };
         $params = [];

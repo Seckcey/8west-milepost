@@ -101,3 +101,20 @@ $p->exec('UPDATE agents SET is_archived=0 WHERE id=41');$finish($new['job_id']);
 check(denied(static fn()=>mp_job_dispatch_rt($p,41,null,'powershell','synthetic background command')),
     'background dispatch retains its existing unresolved-history policy');
 check($history()===$beforeHistory,'all manual admission/claim cases preserve prior unknown evidence exactly');
+
+// Isolate the native check from the receipt above. Roll back the entire synthetic case.
+$p->beginTransaction();
+try {
+    $setGuard('deny');
+    $p->exec("INSERT INTO agents(id,tenant_id,client_id,os_name) VALUES(504,1,1,'Windows 11')");
+    $p->exec("UPDATE endpoint_shell_actions SET agent_id=504,started_at=created_at WHERE agent_id=41");
+    $canAdmit=static function()use($p):bool{
+        try { manual_admin_command_assert_idle($p,504,41); return true; }
+        catch (MpManualCommandRefused $e) { if ($e->reason!=='execution_unresolved') throw $e; return false; }
+    };
+    $evidence='shell='.$shellId.' started='.$beforeHistory[2]['expires_at'].' sha='.str_repeat('b',64).' client=1 outcome=ended_unknown basis=reboot_proven_admin';
+    mp_audit_write($p,1,41,504,'execution_closed_unknown',$evidence.'x','',true);
+    check(!$canAdmit(),'manual Deny rejects an inexact native record');
+    mp_audit_write($p,1,41,504,'execution_closed_unknown',$evidence,'',true);
+    check($canAdmit(),'manual Deny honours the exact human record');
+} finally { $p->rollBack(); }

@@ -692,11 +692,13 @@ $render_pagehead = function () use ($online, $agent, $wolMac, $wolSender, $wolVe
         'canTerminal' => $canTerminal]);
 };
 
-$render_flash = function (?array $rotationNotice = null) use ($flash, $id): void {
+$render_flash = function (?array $rotationNotice = null) use ($flash, $id, $isAdmin): void {
+    require_once __DIR__.'/../lib/execution_review.php';
     try { $holdNotice = repair_execution_hold_notice(db(), $id); }
     catch (PDOException|WestyQueueRefused|JsonException $e) { $holdNotice = null; }
 ?>
 <?php if ($flash): ?><div class="alert<?= $flash[0] === 'ok' ? ' alert-ok' : '' ?>"><?= e($flash[1]) ?></div><?php endif; ?>
+<?php execution_review_bar(db(), $id, $isAdmin); ?>
 <?php if ($holdNotice !== null): ?>
 <?php $pathParts = explode($holdNotice['releases_at'], $holdNotice['path'], 2); ?>
 <div class="alert alert-warning"><strong><?= e($holdNotice['text']) ?></strong>

@@ -35,6 +35,23 @@ co_result($unknown,(int)$operation['job_id'],'running');tenant_bind(1);
 $resolved=mp_co_list($p,$s,time(),$unknown['reference']);
 check($resolved['items'][0]['state']==='needs_help'&&$resolved['eligibility']['can_check'],'genuine late agent completion releases current hold without rewriting historical needs-help outcome');
 
+// The customer sees the eligibility change only. No staff review data crosses the portal boundary.
+$p->beginTransaction();
+try {
+    $key=bin2hex(random_bytes(16));
+    $expires=gmdate('Y-m-d H:i:s',time()-3600);
+    $p->prepare("INSERT INTO endpoint_shell_actions(action_id,tenant_id,client_id,agent_id,session_id,subject,actor_scope_json,
+        conversation_id,run_id,origin_channel,request_key,request_hash,script_sha256,mode,effect,state,created_at,started_at,expires_at)
+        VALUES(?,1,1,?,?,'fixture','{}',?,?,'companion',?,SHA2('request',256),SHA2('synthetic',256),'script',
+        'Sample effect','unknown',UTC_TIMESTAMP()-INTERVAL 3 HOUR,UTC_TIMESTAMP()-INTERVAL 2 HOUR,?)")
+        ->execute([$key,$unknown['id'],$key,$key,$key,$key,$expires]);
+    check(mp_co_list($p,$s,time(),$unknown['reference'])['eligibility']['reason']==='execution_unresolved','native unknown blocks the customer');
+    mp_audit_write($p,1,1,$unknown['id'],'execution_closed_unknown','shell='.$key.' started='.$expires.' sha='.hash('sha256','synthetic')
+        .' client=1 outcome=ended_unknown basis=reboot_proven_admin','',true);
+    $after=mp_co_list($p,$s,time(),$unknown['reference']);
+    check($after['eligibility']['can_check'] && !str_contains(json_encode($after,JSON_THROW_ON_ERROR),$key),'manual evidence clears customer eligibility privately');
+} finally { $p->rollBack(); }
+
 // Read-only eligibility predicts ordinary safe retirement without doing it itself.
 $neverDelivered=co_device();$waiting=co_start_health($neverDelivered);
 $p->prepare('UPDATE repair_executions SET expires_at=UTC_TIMESTAMP()-INTERVAL 1 SECOND WHERE job_id=?')->execute([$waiting['job_id']]);
