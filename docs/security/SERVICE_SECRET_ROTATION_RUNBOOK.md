@@ -1,11 +1,11 @@
 # `service_secret` Rotation — Operator Runbook (PROCEDURE ONLY)
 
-**Status: EXECUTED 2026-07-20 (founder-authorized, Frankie) — this procedure was followed and the
-rotation is complete and verified.** Outcome appended at the end (§6-outcome). The prerequisite (§0)
-cleared when the founder identified the RT host from hosting records (Linode `173.255.206.232`,
-separate from Mission Control's `45.33.125.99`). This document remains the standing procedure for any
-future rotation. It de-risks prerequisite **P3**
-of `../V1_0_RELEASE_BOUNDARY_PROPOSAL.md`.
+> **Production RT moved to AWS.** Use the authorized SSH alias `app-relay` for
+> `milepost-rt`. The old Linode address no longer belongs to us. Do not connect to it.
+> The July 2026 execution record is historical.
+
+The 2026-07-20 rotation was completed and verified (§6-outcome). This runbook de-risks
+prerequisite **P3** of `../V1_0_RELEASE_BOUNDARY_PROPOSAL.md`.
 
 Westy's saved sign-ins do not depend on any secret. `desktop_companion.service_secret` is a different secret, shared with Safeharbor. Changing it (both servers together) ends no saved sign-in: Westy windows opened in the previous 30 minutes need one Reconnect, and nothing is logged as theft.
 
@@ -13,16 +13,16 @@ Context: the 2026-07 public-backup exposure
 (`INCIDENT_2026_07_PUBLIC_BACKUP_EXPOSURE.md`)
 compromised `service_secret` — the symmetric HMAC secret guarding the portal's `/api/svc/*`
 endpoints, including job creation (remote command execution). It is the only remotely exploitable
-compromised secret and remains **NOT ROTATED**.
+compromised secret. The exposed value was rotated on 2026-07-20.
 
-## 0. The prerequisite (unchanged, still open)
+## 0. The prerequisite
 
-**The realtime host must be identified and its access authorized first.** Per
-[`../deployment/MILEPOST_RT_DEPLOYMENT_RECORD.md`](../deployment/MILEPOST_RT_DEPLOYMENT_RECORD.md)
-§0: no authorized credential/alias exists for the RT host, no host-key trust exists, and it cannot
-currently be proven from the Milepost side that the host is not Mission Control infrastructure
-(which would make touching it forbidden without separate authorization). **Do not improvise access.**
-The founders authorize the host + access path; only then does the rest of this runbook apply.
+**The realtime host must be identified and its access authorized first.** Verify the
+existing known-host entry for `app-relay` and confirm the AWS host identifies as
+`app-relay-aws`. Use the documented Compose project `realtime` and file
+`/opt/milepost/realtime/docker-compose.aws.json`. See the
+[backend README](../../realtime/backend/README.md#current-production-release-aws-image-only)
+and the [AWS security release record](../deployment/MILEPOST_RT_NODE_SECURITY_20261023.md).
 
 ## 1. Why this rotation is a hard cutover
 
@@ -48,44 +48,52 @@ part of this runbook.
 - [ ] Founder authorization for this execution, recorded (date + who).
 - [ ] RT host identified + access authorized per §0 (record how).
 - [ ] Confirmed maintenance moment (low activity; the RT gap is minutes, but pick a quiet window).
-- [ ] Operator has: EC2 access (existing authorized path) AND the authorized RT host access.
-- [ ] Confirm current portal value location: the live `config.php` (outside the DocumentRoot on the
-      EC2 application root) key `service_secret`; RT backend value: environment
-      `MILEPOST_SERVICE_SECRET` (per `realtime/backend` docs).
+- [ ] Confirm authorized access to both the live portal and `app-relay`.
+- [ ] Before changing either side, verify the live portal's `config.php` path and how its
+      `service_secret` change takes effect on the portal server. On `app-relay`, verify where
+      the AWS Compose service gets `MILEPOST_SERVICE_SECRET` and edit only that verified source
+      during cutover. The references do not establish these locations or the portal reload method.
+- [ ] Verify the current RT image and hold the existing `/run/lock/milepost-rt-release.lock`
+      through the cutover and verification, following the linked backend README.
 - [ ] **No Mission Control involvement exists in this procedure** — `service_secret` is not a
       database credential; if anything unexpected suggests MC infrastructure, STOP (per §0).
 
 ## 3. Procedure (hard cutover, portal first)
 
-Portal-first ordering is deliberate: the moment the portal changes, the OLD (compromised) secret is
-dead everywhere — the remaining gap only delays the NEW secret becoming live, which is the safe
-direction of failure.
+Portal-first ordering retires the old value on the portal as soon as its config change takes
+effect. The RT backend adopts the new value when its container is recreated.
 
 1. **Generate** a new 64-hex secret on the operator machine (e.g. `openssl rand -hex 32`). Never
    paste it into chat logs, tickets, commits, or this repo. It exists only in the two runtime
    locations below.
-2. **Portal:** edit the live `config.php` → set `service_secret` to `<new-64-hex-secret>`. From this
-   instant the compromised value is rejected portal-side. (No deploy pipeline involvement:
-   `config.php` is never touched by the protected workflow.)
+2. **Portal:** set `service_secret` to `<new-64-hex-secret>` in the live `config.php` verified in
+   §2. Apply the change using the method verified on the portal server.
 3. **Verify old-secret death** (optional but recommended): a single svc call signed with the old
    secret must return 401. Absence of proof here is acceptable; step 5 is the load-bearing check.
-4. **RT backend:** set `MILEPOST_SERVICE_SECRET` to the same new value and restart the backend
-   service (per the RT deployment record's authorized procedure).
+4. **RT backend:** on `app-relay`, set `MILEPOST_SERVICE_SECRET` to the same new value at the source
+   verified in §2. Recreate only `milepost-rt` so it reads the updated setting.
+
+   ```bash
+   sudo -n docker compose -p realtime \
+     -f /opt/milepost/realtime/docker-compose.aws.json \
+     up -d --no-build --pull never --no-deps --force-recreate milepost-rt
+   ```
+
 5. **Verify recovery, from evidence:**
+   - [ ] Local and public `/healthz` respond successfully with `portal_reachable:true`.
+   - [ ] Both `realtime_default` and `8westbio-lots_default` are attached to `milepost-rt`.
    - [ ] RT backend log shows successful portal calls (no 401s) after restart.
    - [ ] A device page shows live metrics updating (metrics_snapshot flowing).
    - [ ] Queue a harmless job (e.g. an admin `powershell` echo via the terminal) on an online
          dogfood device → delivered `realtime`, result persists.
    - [ ] `alert_deliveries` / alerts behavior normal on the next cron minute.
-6. **Record completion:** only after steps 1–5 are done with evidence may the incident doc's
-   `service_secret` row move off NOT ROTATED (date, run evidence, who executed), and the roadmap's
-   unresolved-secrets paragraph with it. Until that evidence exists it remains unresolved. Do NOT
-   edit history — append the outcome.
+6. **Record completion:** after steps 1–5 are verified, append the date, evidence, and operator
+   for this rotation.
 
 ## 4. Rollback
 
-If the RT backend cannot be updated after step 2: the system is safe (polling floor active, old
-secret dead). Either complete step 4 when access is restored, or — only if real-time must be
+If the RT backend cannot be updated after step 2, polling continues and the portal rejects the old
+value. Either complete step 4 when access is restored, or — only if real-time must be
 restored urgently and the new secret is suspected mis-set — repeat steps 1–5 with a **fresh**
 secret. **Never** roll back to the compromised value.
 
@@ -97,7 +105,7 @@ and founder authorization is out of bounds.
 
 ---
 
-## 6-outcome. Execution record — 2026-07-20 (append-only; do not edit above)
+## 6-outcome. Historical execution record — 2026-07-20 (append-only)
 
 **Executed and verified 2026-07-20, founder-authorized (Frankie).** The §0 prerequisite cleared: the
 RT host was identified from the founder's hosting records as the Linode at `173.255.206.232` (serving
