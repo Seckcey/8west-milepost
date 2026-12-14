@@ -1,11 +1,11 @@
 {
   "format": "8west-help-manifest-v1",
   "index": "staff",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "files": {
     "staff-index.json": {
-      "sha256": "855b74a1b781b2f6393dca0e436e504c081acac44362716a8f508fcb0084e197",
-      "bytes": 179993
+      "sha256": "c40fead995db40ff6445b26d3a854fa00a27b9c0d226718fe4234099ed1cf33f",
+      "bytes": 180181
     }
   },
   "hash_format": "SHA-256 of the exact LF file bytes"

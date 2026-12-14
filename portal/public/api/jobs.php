@@ -6,7 +6,7 @@
  *                                   returns { ok, job: {id, job_type, payload} } or { ok, job:null }
  *   GET  /api/jobs.php?job_id=N  -> the by-id claim after a realtime wake-up (lib/job_rt_claim.php):
  *                                   returns { ok, job: {id, job_type, payload, not_after}, reason:"ok" }
- *                                   or { ok, job:null, reason }. An out-of-window rollout restart is held. The realtime
+ *                                   or { ok, job:null, reason }. Old rollout restarts are expired. The realtime
  *                                   frame is only a wake-up; the agent runs what THIS returns.
  *   POST /api/jobs.php           -> report a result for a job
  *                                   body: { job_id, status:"done"|"error", exit_code, output }
@@ -169,6 +169,11 @@ if ($method === 'GET') {
             $pollHold = null;
             while ($next = $stmt->fetch()) {
                 if (native_update_claim_deferred($pdo, $claimAgent, $next)) continue;
+                if ($next['job_type'] === 'restart' || (in_array($next['job_type'], ['powershell','cmd'], true)
+                    && str_contains((string)$next['payload'], 'shutdown.exe'))) {
+                    require_once __DIR__ . '/../../lib/patch_restart_gate.php';
+                    if (!patch_restart_claim_allowed($pdo, (int)$claimAgent['id'], $next)) continue;
+                }
                 if (in_array($next['job_type'], ['powershell','cmd'], true)) {
                     require_once __DIR__ . '/../../lib/endpoint_shell_alert.php';
                     // Native work has its own authenticated claimant. Preserve its
@@ -267,10 +272,6 @@ if ($method === 'GET') {
                 if ($claimAllowed && !mp_native_is_job((string)$candidate['job_type'])
                     && ($coordinateShell ?? repair_execution_required($pdo,(int)$claimAgent['id']))) {
                     $claimAllowed=repair_execution_claim($pdo,(int)$candidate['id'],(int)$claimAgent['id']);
-                }
-                if ($claimAllowed && $candidate['job_type'] === 'restart') {
-                    require_once __DIR__ . '/../../lib/patch_restart_gate.php';
-                    $claimAllowed = patch_restart_claim_allowed($pdo, (int)$claimAgent['id'], $candidate);
                 }
                 if ($claimAllowed && in_array($candidate['job_type'],['file_push','file_pull'],true)) {
                     require_once __DIR__ . '/../../lib/file_transfer.php';

@@ -115,8 +115,8 @@ test('S4 G7 the owner approval binds both pinned unattended reviewer texts', () 
   const scope = /^const ENDPOINT_TERMINAL_AUTO_SCOPE=<<<'SCOPE'\n([^\n]+)\nSCOPE;$/m.exec(policy);
   assert.ok(prompt && scope, 'both complete literal values exist');
   const sha = value => crypto.createHash('sha256').update(value, 'utf8').digest('hex');
-  assert.equal(sha(prompt[1]), 'fabc71cd36d6f01d671e99e80988652e38acf7deb1f4363c5e3f9ca732b9c641');
-  assert.equal(sha(scope[1]), '046ffc9687735715ee15880701c5949b27e9debe341b43f2cb58e21e70988901');
+  assert.equal(sha(prompt[1]), '6208729e799139680e657e555c96db9558ca4c889d10b34443fc126ca2ab1f79');
+  assert.equal(sha(scope[1]), 'eaccfc07da9dddd5d289ec586cf002fc73c0b7fdee388108ecfdbe34ab0e0cfe');
 });
 
 test('S4 G8 only automatic staff rules accept hold, and only the exact install can run on hold', () => {
@@ -137,7 +137,7 @@ test('S4 G8 only automatic staff rules accept hold, and only the exact install c
   assert.match(decision, /if\(\$verdict==='refuse'\|\|\$level==='off'\)return 'refuse';[\s\S]*?elseif\(\$review===null\|\|\$identity\['class'\]==='C2-updates'\)\{\s*(?:\/\/[^\n]*\n\s*)?\$allowed=true;/);
   assert.match(decision, /elseif\(\$available===true\)\{\s*\$allowed=\$autoRules\?in_array\(\$verdict,\['ordinary','approval'\],true\)\s*:!array_key_exists\('rules',\$review\)&&\$verdict==='ordinary';/);
   assert.match(decision, /\$base='prompt';[\s\S]*?if\(\$allowed&&\$automaticDiagnostics[\s\S]*?\$base='run';/);
-  assert.match(decision, /return \$level==='auto_notify'\?westy_autonomy_review_gate\(\$base,\$review\):\$base/);
+  assert.match(decision, /if\(\$level==='auto_notify'\)\$base=westy_autonomy_review_gate\(\$base,\$review\);/);
   assert.match(body(autonomy, 'westy_autonomy_review_gate'), /==='ordinary'&&[\s\S]*?\?'run':'prompt'/);
 });
 

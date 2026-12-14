@@ -9,7 +9,7 @@ foreach (['westy_case_setup','westy_case_verdict','westy_case_log','westy_workfl
     'repair_observation','automation_dispatch','endpoint_terminal_policy','alerts','alert_rule_keys','capabilities',
     'westy_diag_driver','westy_alert_guides','westy_diag','westy_diag_lock','westy_untrusted','westy_perm','computer_clock','job_dispatch',
     'jobs','westy_recipe_allow','script_catalog_pins','automation_approval','rustdesk','realtime','rt_wakeup','endpoint_terminal_alert','patch','winget','patch_schedule','patch_health_gate',
-    'patch_hold','patch_restart_gate'] as $lib) {
+    'patch_hold','patch_restart_gate','patch_outcome'] as $lib) {
     if (!copy(__DIR__."/../lib/$lib.php", "$root/lib/$lib.php")) throw new RuntimeException('Missing fixture dependency '.$lib);
 }
 // SQLite has no native SYSTEM runtime or external ticket receiver. Keep the poll, ownership
@@ -487,6 +487,8 @@ $reset();
 $p->beforeTransaction = static fn() => $caseAge(WESTY_QUEUE_ITEM_SECONDS + 60);
 $before = $writes();
 wa_check(!$tick() && $writes() === $before && $p->beforeTransaction === null, 'expiry between discovery and the locked read stops an otherwise valid setting');
+wa_check(!westy_repair_recipe_config_allows(westy_repair_recipe('custom_restart_overdue_days:Windows'),$p),
+    'case setup cannot activate the overdue restart even when repairs are enabled');
 foreach (['agent_update_stalled','custom_print_jobs_stuck:Spooler','custom_restart_overdue_days:Windows','custom_component_cleanup_due:C:','svc_running:Themes'] as $rule) {
     $reset(); $setRule($rule);
     $p->beforeTransaction = static function () {};

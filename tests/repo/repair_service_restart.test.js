@@ -64,8 +64,10 @@ test('only the three service restarts and exact update-service, overdue, whole-c
   assert.ok(helperRule.includes('if (!isset(MP_DEVICE_WIDE_HELPERS[$rule])) return false;')
     && helperRule.includes("$reviewed[$rule] ??= array_column(mp_builtin_script_catalog(), 'body', 'key')[MP_DEVICE_WIDE_HELPERS[$rule]];")
     && helperRule.includes('return hash_equals($reviewed[$rule], $body);'));
-  assert.ok(read('portal/lib/repair_recipes.php').includes("'fix_restart_overdue'=>westy_policy_allows($pdo,'computer_restart')"));
-  assert.ok(repair.includes("!westy_policy_allows($pdo, 'computer_restart')"));
+  const disabledRestart = "if ($recipe['catalog_key'] === 'fix_restart_overdue') return false;";
+  assert.ok(read('portal/lib/repair_recipes.php').includes(disabledRestart));
+  assert.ok(repair.includes(disabledRestart));
+  assert.ok(read('portal/lib/automation_dispatch.php').includes("if ($restart) return ['ok'=>false,'reason'=>'safety_blocked'];"));
   // Removing either independent capability check has to fail even though the other still refuses.
   assert.match(read('portal/lib/repair_recipes.php').split('function westy_repair_recipe_enabled(')[1],
     /if\(mp_catalog_restart_service_name\(\$recipe\['catalog_key'\]\)!==null\)return westy_policy_allows\(\$pdo,'low_risk_actions'\)/);

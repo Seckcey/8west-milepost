@@ -5,6 +5,7 @@ if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
 require_once dirname(__DIR__) . '/lib/patch_schedule.php';
 require_once dirname(__DIR__) . '/lib/patch_health_gate.php';
+require_once dirname(__DIR__) . '/lib/patch_outcome.php';
 if (!extension_loaded('pdo_sqlite')) { fwrite(STDERR, "pdo_sqlite required for rollout tick tests\n"); exit(2); }
 
 // Load only the tick, without starting the cron driver or loading site configuration.
@@ -37,13 +38,20 @@ function patch_ring_agents(array $ro, string $ring): array { return $GLOBALS['ri
 function patch_target_step(PDO $pdo, array $ro, array $target, int $now, array &$failedInstallAgents, callable $clientBlocked, ?array &$hold): void
 {
     $hold = null;
+    if ($target['state'] === 'installing') {
+        $verdict = patch_install_job_verdict('patch_install', 'error', 'Install timed out', (int)$target['attempts']);
+        $next = $verdict === 'retry' ? 'pending' : 'failed';
+        $pdo->prepare('UPDATE patch_rollout_targets SET state=? WHERE id=?')->execute([$next, $target['id']]);
+        return;
+    }
     if ($target['state'] !== 'pending') return;
     $agent = (int)$target['agent_id'];
     $GLOBALS['stepped'][] = $agent;
     $state = $GLOBALS['agentOutcomes'][$agent] ?? 'verified';
     if ($state === 'refuse_step') throw new TenantNotScoped('fixture step refusal');
     if ($state !== 'pending') {
-        $pdo->prepare('UPDATE patch_rollout_targets SET state=? WHERE id=?')->execute([$state, $target['id']]);
+        $pdo->prepare('UPDATE patch_rollout_targets SET state=?, attempts=attempts+? WHERE id=?')
+            ->execute([$state, (int)($state === 'installing'), $target['id']]);
     }
 }
 
@@ -58,7 +66,7 @@ function fleet(array $ringAgents, array $agentOutcomes, int $threshold = 20, boo
     $pdo->exec('CREATE TABLE patch_rollouts (id INTEGER PRIMARY KEY, tenant_id INTEGER, schedule_id INTEGER,
         status TEXT, ring_order TEXT, current_ring TEXT, ring_started_at TEXT, advance_after_min INTEGER, max_failure_pct INTEGER)');
     $pdo->exec('CREATE TABLE patch_rollout_targets (id INTEGER PRIMARY KEY, rollout_id INTEGER, agent_id INTEGER,
-        ring TEXT, state TEXT, UNIQUE (rollout_id, agent_id))');
+        ring TEXT, state TEXT, attempts INTEGER DEFAULT 0, UNIQUE (rollout_id, agent_id))');
     $pdo->exec('INSERT INTO patch_rollout_schedules VALUES (7,1,1)');
     $pdo->prepare("INSERT INTO patch_rollouts VALUES (1,1,?,'running',?,'',NULL,1440,?)")
         ->execute([$recurring ? 7 : null, json_encode(array_keys($ringAgents), JSON_THROW_ON_ERROR), $threshold]);
@@ -101,6 +109,15 @@ fleet_check($pdo->query('SELECT state FROM patch_rollout_targets ORDER BY agent_
 $tried = array_values(array_unique($stepped));
 sort($tried);
 fleet_check($tried === [1, 2, 3], 'all three devices stepped');
+
+// A second failure would halt this ring. A first timeout still has an attempt left.
+$pdo = fleet(['broad'=>[1, 2]], [1=>'failed', 2=>'installing']);
+fleet_tick($pdo);
+fleet_check(fleet_tick($pdo, 15)['status'] === 'running'
+    && $pdo->query('SELECT state FROM patch_rollout_targets WHERE agent_id=2')->fetchColumn() === 'pending',
+    'the retry remains pending without adding a failure to the ring or run');
+fleet_tick($pdo, 30);
+fleet_check(fleet_tick($pdo, 45)['status'] === 'halted', 'only the exhausted retry becomes the second failure');
 
 // Both paths use the same exception. Its origin determines whether the tick can commit.
 foreach (['step','observation'] as $origin) {

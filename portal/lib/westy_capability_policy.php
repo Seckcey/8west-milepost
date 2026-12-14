@@ -10,7 +10,7 @@ function westy_capability_catalog(): array
         'diagnostics'=>['label'=>'Computer checks','help'=>'Read recorded hardware and run supported fixed diagnostics.'],
         'automatic_diagnostics'=>['label'=>'Automatic diagnostics','help'=>'Run reviewed checks without an extra prompt.'],
         'automatic_updates'=>['label'=>'Automatic Windows and driver updates','help'=>'Off by default. Allow the server-planned update stage to install exact updates from the current scan. Other commands still need their own authority.'],
-        'computer_restart'=>['label'=>'Restart a computer whose restart is overdue','help'=>'Restarts the computer to finish updates only when nobody is using it. Open programs close.'],
+        'computer_restart'=>['label'=>'Computer restart (not used)','help'=>'This setting has no effect. A person must restart the computer.'],
         'component_cleanup'=>['label'=>'Component store cleanup on a low system drive','help'=>'Runs Windows component store cleanup (DISM) when drive C: is critically low and clearing temporary files would not be enough. Older versions of updated Windows components are removed and cannot be restored.'],
         'alert_automation'=>['label'=>'Alert investigation','help'=>'Investigate supported alerts automatically, with bounded work and an audit trail.'],
         'low_risk_actions'=>['label'=>'Reviewed low-risk actions','help'=>'Allow only explicitly reviewed automatic actions. This never approves a destructive or disruptive action.'],

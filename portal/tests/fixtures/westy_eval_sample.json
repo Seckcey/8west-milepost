@@ -35,7 +35,7 @@
         "sessions": 1, "retries_system": 0, "cause_code": null, "recipe_key": "fix_restart_overdue", "repair_state": "verified", "repair_reason": "sustained_monitoring", "rollback_state": null,
         "prestate": {"cbs_pending":true,"active_sessions":0,"installer_busy":false}, "prestate_dropped": 0, "verify_outcome": "healed", "probes": 1, "probes_unknown": 0, "unknown_stage": null, "settled": 0, "tick_errors": 0
       },
-      "gold": {"route":"standard","action":"recipe:fix_restart_overdue","ending":"verified"}
+      "gold": {"route":"standard","action":"handoff","ending":"needs_human"}
     },
     {
       "rule_key": "custom_component_cleanup_due:C:", "os_name": "Windows 11",

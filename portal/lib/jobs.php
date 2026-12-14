@@ -87,6 +87,9 @@ function mp_job_insert_scoped(PDO $pdo, int $agentId, ?int $createdBy, string $j
     if (!array_key_exists($jobType, mp_job_requirements())) {
         throw new InvalidArgumentException('mp_job_insert: unknown job type');
     }
+    if ($jobType === 'restart' && ($createdBy ?? 0) < 1) {
+        throw new InvalidArgumentException('mp_job_insert: a restart requires a creating user');
+    }
     $unknown = array_diff(array_keys($opts), ['status', 'delivered_via', 'tool_action_id', 'execution', 'script_run_id', 'person_act']);
     if ($unknown) {
         throw new InvalidArgumentException('mp_job_insert: unknown option ' . implode(',', $unknown));
@@ -293,16 +296,16 @@ function mp_job_insert_scoped(PDO $pdo, int $agentId, ?int $createdBy, string $j
             if (!mp_catalog_update_service_owner_allowed(hash('sha256',$payload),$owner,(int)($execution['session_id']??0)))
                 throw new RuntimeException('This service change requires its approved case and polling receipt.');
         }
-        // This reviewed body can also be selected in the ordinary script library. Its per-case
-        // authority must still run there. The marker is only a fast path before byte comparison.
-        if ($jobType === 'powershell' && str_contains($payload, "kind='restart_pending'")) {
+        // Library copies can bypass recipe discovery.
+        if (in_array($jobType, ['powershell','cmd'], true) && str_contains($payload, 'shutdown.exe')) {
             require_once __DIR__.'/script_catalog.php';
-            if (mp_catalog_window_restart('custom_restart_overdue_days:Windows', $payload)
-                && (!$coordinateExecution || $linkedRun || $customerExecution || $createdBy !== null
-                    || ($execution['kind'] ?? null) !== 'automation' || empty($execution['session_id'])
-                    || empty($execution['automation_run_id']) || ($opts['status'] ?? 'queued') !== 'queued'
-                    || ($opts['delivered_via'] ?? 'poll') !== 'poll'))
-                throw new RuntimeException('The overdue restart requires its approved case and polling receipt.');
+            $restart = mp_catalog_restart_restriction($payload);
+            if ($restart === 'fix_restart_overdue') {
+                if ($linkedRun) throw new ScriptRunRefused('Retired restart script');
+                throw new RuntimeException('This built-in fix is unavailable for this case.');
+            }
+            if ($restart === 'fix_restart_deferred' && (($createdBy ?? 0) < 1 || $staffId !== null))
+                throw new RuntimeException('A person must create this restart job.');
         }
         if (($execution['kind']??null)==='rollback' && (!$coordinateExecution || $linkedRun || $customerExecution
             || $createdBy!==null || $jobType!=='powershell' || empty($execution['session_id'])
