@@ -23,6 +23,10 @@ class SmallFleetPDO extends PDO
 }
 class TenantNotScoped extends RuntimeException {}
 function tenant_require(): int { return 1; }
+function patch_client_block(PDO $pdo, int $clientId, int $now): ?array {
+    if ($GLOBALS['unreadableClient'] ?? false) throw new RuntimeException('Cannot read client stops');
+    return null;
+}
 function tenant_query(PDO $pdo, string $sql, array $params): PDOStatement {
     $st = $pdo->prepare($sql);
     $st->execute($params);
@@ -45,6 +49,7 @@ function patch_target_step(PDO $pdo, array $ro, array $target, int $now, array &
         return;
     }
     if ($target['state'] !== 'pending') return;
+    if (($hold = $clientBlocked((int)$target['client_id'])) !== null) return;
     $agent = (int)$target['agent_id'];
     $GLOBALS['stepped'][] = $agent;
     $state = $GLOBALS['agentOutcomes'][$agent] ?? 'verified';
@@ -146,6 +151,22 @@ foreach (['step','observation'] as $origin) {
     }
 }
 unset($refuseObservation);
+
+foreach (['refuse_step'=>'early','check_client'=>'canary'] as $failure=>$expected) {
+    $pdo = fleet(['canary'=>[1,2],'early'=>[3]], [1=>'pending',2=>'verified']);
+    $before = fleet_tick($pdo);
+    $agentOutcomes[1] = $failure;
+    $unreadableClient = $failure === 'check_client';
+    $errors = 0;
+    $pdo->beginTransaction();
+    patch_rollout_tick($pdo,$before,'2026-12-05 18:00:00',strtotime('2026-12-05 18:00:00 UTC'),static function () {},$errors);
+    $pdo->commit();
+    $after = $pdo->query('SELECT * FROM patch_rollouts WHERE id=1')->fetch(PDO::FETCH_ASSOC);
+    fleet_check($errors===1 && $after['current_ring']===$expected
+        && (!$unreadableClient || $after['ring_started_at']===$before['ring_started_at']),
+        'only an unreadable stop prevents promotion without resetting the soak: '.$failure);
+}
+unset($unreadableClient);
 
 foreach ([[2,3,20,'halted'], [3,4,20,'halted'], [1,10,20,'running'], [2,10,20,'halted'],
           [3,10,20,'halted'], [5,20,20,'halted'], [2,11,20,'running'], [0,3,0,'running'],

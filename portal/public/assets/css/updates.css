@@ -38,6 +38,11 @@
 .upd-callout .mp-adv p{color:var(--slate);font-size:12.5px}
 .card .upd-callout{margin:12px 0}
 
+#upd-controls{display:grid;grid-template-columns:20px minmax(0,1fr) auto;row-gap:0}
+#upd-controls>p{grid-column:2}
+#upd-controls>button{grid-column:3;grid-row:1/3;align-self:start}
+#upd-controls>div{grid-column:2/-1}
+
 /* toolbar: segmented filter at the left, search at the right */
 .upd-toolbar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:0 0 12px}
 .upd-toolbar .seg-btn small{margin-left:6px;font:600 12px/1 var(--font-ui);color:var(--ink-3);font-variant-numeric:tabular-nums}
@@ -130,6 +135,9 @@
 @media(max-width:780px){
   .upd-callout{flex-wrap:wrap}
   .upd-callout>.btn-sm{margin-left:32px}
+  #upd-controls{grid-template-columns:20px minmax(0,1fr)}
+  #upd-controls>p,#upd-controls>div{grid-column:1/-1}
+  #upd-controls>button{grid-column:1/-1;grid-row:auto;justify-self:start;margin:10px 0 0}
   .upd-toolbar{align-items:stretch}
   /* the three filter choices share one row on a phone, whatever the font */
   .upd-toolbar .seg{display:flex;flex-wrap:nowrap;width:100%}

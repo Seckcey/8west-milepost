@@ -117,6 +117,15 @@
     "next_slice": "exclude"
   },
   {
+    "file": "portal/lib/patch_stop.php",
+    "context": "patch_stop_refuse_realtime_install",
+    "signature": "6604e87dd7e64fa3554cf928b53c4ffc596c01c37a664fc5ad1ea37fb8375a38",
+    "sql": "update jobs j join agents a on a.id=j.agent_id set j.status='expired', j.finished_at=utc_timestamp(), j.output=? where a.tenant_id=? and a.id=? and j.id=? and j.status='running' and j.delivered_via='realtime' and j.created_by is null and j.job_type in ('patch_install','winget_install')/*script_run_legacy*/",
+    "alias": "j",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
     "file": "portal/lib/repair_execution.php",
     "context": "repair_execution_assert_idle",
     "signature": "b5bab15540c8f15e6a1350579168749786f1ad3db3ea5ae36ed1f219498b0281",

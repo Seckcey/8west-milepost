@@ -62,6 +62,8 @@ function westy_eval_db_schema(PDO $p): void
     westy_eval_fixture_table($p,'2026-09-02_westy_diagnostics.sql','westy_diag_sessions');
     mp_test_execute_sql_file($p,mp_test_migration('2026-09-07_westy_alert_workflows.sql'));
     foreach ([
+        // Skip the migration's seed because the replay starts with no tenants.
+        '2026-08-10_phase7_t6_tenant_settings.sql'=>['tenant_settings'],
         '2026-10-02_westy_alert_queue.sql'=>['westy_alert_queues','westy_alert_queue_items','westy_queue_approvals'],
         '2026-10-04_westy_tenant_policies.sql'=>['westy_tenant_policies','westy_automatic_intake','westy_automatic_queue_origins'],
         '2026-11-17_westy_tenant_sponsors.sql'=>['westy_tenant_sponsors'],
@@ -74,6 +76,7 @@ function westy_eval_db_schema(PDO $p): void
     ] as $file=>$tables) foreach ($tables as $table) westy_eval_fixture_table($p,$file,$table);
     mp_test_execute_sql_file($p,mp_test_migration('2026-11-29_self_heal_device_wide_trigger.sql'));
     mp_test_execute_sql_file($p,mp_test_migration('2026-12-07_self_heal_baseline_trigger.sql'));
+    mp_test_execute_sql_file($p,mp_test_migration('2026-12-14_tenant_update_stop.sql'));
     $p->exec('CREATE TRIGGER eval_job_insert BEFORE INSERT ON jobs FOR EACH ROW SET @eval_job_insertions=COALESCE(@eval_job_insertions,0)+1');
     // MySQL cannot reference a view as an FK parent. Queue approval and reconciliation
     // FKs and the insertion detector stay on the empty physical table. Every historical job
@@ -181,6 +184,10 @@ function westy_eval_db_world(array $handle,array $world,string $rule,string $os,
     if ($allowedCustomer===null) {
         westy_eval_db_parents($p,$tid,$customer);
         westy_eval_db_client_policy($p,$world,$tid,$client);
+    }
+    if ($world['tenant_updates_stop']) {
+        $write('INSERT INTO tenant_settings(tenant_id,updates_stopped_at,updates_stopped_by) VALUES(?,?,?)',
+            [$tid,westy_eval_stamp(),$user]);
     }
     $write('INSERT INTO agents(id,tenant_id,client_id,os_name,agent_version,is_archived) VALUES(?,?,?,?,?,?)',[$agent,$tid,$client,$os,$agentVersion,(int)$world['agent_archived']]);
     $helperMetric=mp_catalog_device_wide_metric($rule);

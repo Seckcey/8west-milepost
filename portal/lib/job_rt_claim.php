@@ -47,7 +47,7 @@ function mp_job_rt_claim_id($raw): int
  * @param array $agent the row require_agent() returned (id, auth_token_hash)
  * @return array{job: ?array{id:int,job_type:string,payload:string,not_after:int}, reason: string}
  *         reason: ok | bad_id | tenant_inactive | unauthorized | not_claimable | job_type_refused
- *                 | cleanup_stopped | expired | polling_required | restart_refused
+ *                 | cleanup_stopped | expired | polling_required | restart_refused | updates_held
  */
 function mp_job_rt_claim(PDO $pdo, array $agent, int $tenantId, int $jobId, int $now): array
 {
@@ -105,6 +105,13 @@ function mp_job_rt_claim(PDO $pdo, array $agent, int $tenantId, int $jobId, int 
         if (!$allowed) {
             $pdo->rollBack();
             return $none('job_type_refused');
+        }
+        if (in_array($type, ['patch_install','winget_install'], true)) {
+            require_once __DIR__ . '/patch_stop.php';
+            if (!patch_install_claim_allowed($pdo, (int)$claimAgent['id'], $job)) {
+                if (!$pdo->commit()) throw new RuntimeException('Install hold commit failed');
+                return $none('updates_held');
+            }
         }
         if (in_array($type, ['powershell', 'cmd'], true) && function_exists('mp_cleanup_payload_stopped')
             && mp_cleanup_payload_stopped($pdo, (int)$claimAgent['id'], (string)$job['payload'])) {

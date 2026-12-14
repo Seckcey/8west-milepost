@@ -821,9 +821,9 @@ if ($group === 'legacy') {
 if ($group === 'rollouts' || $group === 'window_rollouts') {
     $GLOBALS['CONFIG']['patch']=['enabled'=>true];
     $p->exec("UPDATE tenants SET slug='8west' WHERE id=1");
-    mp_test_execute_sql_file($p,mp_test_migration('2026-07-02_phase3_patch_rollout.sql'));
-    $p->exec('ALTER TABLE patch_rollouts ADD tenant_id INT UNSIGNED NOT NULL DEFAULT 1');
-    foreach (['2026-07-02_phase3_patch.sql','2026-07-02_phase3_winget.sql','2026-07-02_phase3_winget_rollout.sql',
+    // The intake fixture already created both rollout tracks. Only these scenarios need the tenant default.
+    $p->exec('ALTER TABLE patch_rollouts ALTER COLUMN tenant_id SET DEFAULT 1');
+    foreach (['2026-07-02_phase3_patch.sql','2026-07-02_phase3_winget.sql',
         '2026-08-12_phase3_recurring_patch_plans.sql','2026-12-01_patch_schedule_is_default.sql'] as $migration) {
         mp_test_execute_sql_file($p,mp_test_migration($migration));
     }
