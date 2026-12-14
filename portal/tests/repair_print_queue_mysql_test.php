@@ -401,6 +401,10 @@ for ($i=1;$i<=$sampleTicks;$i++) {
     if ($i===1) {
         $otherJob=(int)$rows[1]['job_id']; // Schedule 2 is scoped to computer 3.
         $p->beginTransaction();
+        $cmdTargets=$p->prepare("SELECT agent_id FROM jobs WHERE id>? AND job_type='cmd' AND BINARY payload=?");
+        $cmdTargets->execute([$lastJob,$diagnostic['body']]);
+        check($waiting()===1 && array_map('intval',$cmdTargets->fetchAll(PDO::FETCH_COLUMN))===[4],
+            'the CMD schedule with the exact evidence body is held on selected computer 1 and runs on 4');
         $r=tenant_query($p,'SELECT * FROM repair_executions WHERE tenant_id=? AND job_id=?',[1,$id])->fetch();
         $j=$p->query('SELECT * FROM jobs WHERE id='.$id)->fetch();
         check(westy_queue_execution_approval($p,$r,$j)

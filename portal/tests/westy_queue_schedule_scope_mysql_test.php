@@ -71,6 +71,46 @@ $contended = static function(callable $attempt) use ($other): void {
 try { westy_queue_schedule_reserved($p,null,1); throw new RuntimeException('Expected a transaction check'); }
 catch (LogicException) { check(true,'classification needs a transaction'); }
 check(!$reserved(3),'no queue reserves no computer');
+$snapshot=static fn(array $q):array=>westy_queue_snapshot($p,westy_queue_get($p,$q['id']));
+$waitText='Waiting for a scheduled script to finish on this computer.';
+$q=westy_queue_start($p,1,[100,1],westy_workflow_uuid());
+$busy=$mint($p,3);
+$claim($p,$busy,3);
+westy_queue_tick($p);
+[$firstItem,$later]=$snapshot($q)['items'];
+check($firstItem['status']==='pending' && (int)$firstItem['position']===1 && $firstItem['session_id']===null
+    && $later['status']==='active' && (int)$later['agent_id']===1 && $snapshot($q)['queue']['reason']==='none',
+    'a later computer starts while the first keeps its place');
+westy_diag_session_close($p,1,(int)$later['session_id'],'done','Synthetic check complete');
+westy_queue_finish_item($p,$later,'seen','seen');
+queue_finish_job($busy);
+westy_queue_tick($p);
+check(queue_item($q)['status']==='active' && (int)$snapshot($q)['queue']['active_item_id']===(int)$firstItem['id'],
+    'the first computer starts on its next free turn');
+
+queue_reset();
+$q=westy_queue_start($p,1,[100,1],westy_workflow_uuid());
+$secondBusy=$mint($p,1);
+foreach ([0,120,300] as $elapsed) {
+    $busy=$mint($p,3);
+    if ($elapsed) $p->exec("UPDATE westy_alert_queues SET updated_at=UTC_TIMESTAMP()-INTERVAL $elapsed SECOND");
+    $since=$snapshot($q)['queue']['updated_at'];
+    westy_queue_tick($p);
+    $view=$snapshot($q);
+    if ($elapsed<300) {
+        check($view['queue']['message']===$waitText && array_column($view['items'],'status')===['pending','pending']
+            && ($elapsed===0 || $view['queue']['updated_at']===$since),'replacement jobs keep the original wait start');
+    } else {
+        check($view['items'][0]['status']==='deferred' && $view['items'][0]['reason']==='device_busy'
+            && $view['items'][1]['status']==='pending' && $view['queue']['reason']==='none',
+            'five minutes of continuous scheduled work defers only the first item and clears the wait');
+    }
+    queue_finish_job($busy);
+}
+queue_finish_job($secondBusy);
+westy_queue_tick($p);
+check($snapshot($q)['items'][1]['status']==='active','the remaining item starts after the bounded wait');
+queue_reset();
 $GLOBALS['CONFIG']['repair_execution']['scope']='all';
 $early=$mint($p,1);
 $GLOBALS['CONFIG']['repair_execution']['scope']='internal_pilot';
@@ -85,10 +125,12 @@ check(queue_item($q)['status']==='pending' && queue_item($q)['session_id']===nul
 $claim($p,$first,3);
 westy_queue_tick($p);
 check(queue_item($q)['status']==='pending' && $live(3)===['schedule'],'running schedule still owns the computer');
+check($snapshot($q)['queue']['message']===$waitText && !$reserved(3),'pending wait is visible and leaves scheduling open');
 queue_finish_job($first);
 westy_queue_tick($p);
 $item=queue_item($q);
 check($item['status']==='active' && $reserved(3) && !$reserved(1),'item starts after completion and holds only its own computer');
+check($snapshot($q)['queue']['reason']==='none','starting the item clears the scheduled wait');
 $refused(3);
 $refused(1,'automation');
 $refused(1,'westy');
@@ -195,9 +237,15 @@ check($selected!==null && westy_queue_approval_step($p,$selected) && $live(3)===
     && $p->query("SELECT status FROM westy_queue_approvals")->fetchColumn()==='approved'
     && $p->query("SELECT decision FROM westy_diag_probes")->fetchColumn()==='pending',
     'Westy waits behind a running schedule without consuming the card or deciding the probe');
+westy_queue_tick($p);
+$view=$snapshot($q);
+check($view['queue']['message']===$waitText && $view['items'][0]['reason']==='approved' && $reserved(3)
+    && $view['approval']['status']==='approved' && (int)$view['approval']['id']===(int)$card['id'],
+    'the queue displays the wait while the same approved card holds its computer');
 queue_finish_job($running);
 $p->beginTransaction();
 check(westy_queue_approval_step($p,$selected) && $live(3)===['westy'],'Westy runs alone after schedule completion');
+check($snapshot($q)['queue']['reason']==='working','approved dispatch clears the scheduled wait');
 $westy=(int)$p->query("SELECT job_id FROM westy_queue_approvals WHERE status='consumed'")->fetchColumn();
 check($westy>0,'the same card binds the Westy job');
 $contended(static fn()=>$mint($other,3));
