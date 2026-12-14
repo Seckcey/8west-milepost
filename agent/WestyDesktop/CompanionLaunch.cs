@@ -181,6 +181,10 @@ namespace EightWest.Desktop
                 && Uri.TryCreate(pageUrl, UriKind.Absolute, out var page) && page.AbsolutePath == SignedOutPath;
         }
 
+        internal static bool ClearSignedOutProfile(string portalUrl, string page, string currentPage,
+            int? cookieCount, bool current, bool exiting)
+            => current && !exiting && cookieCount == 0 && page == currentPage && ShowsSignedOutPage(page, portalUrl);
+
         public static bool KeepsSignedOutPage(string reason, string pageUrl, string portalUrl)
         {
             switch (reason)

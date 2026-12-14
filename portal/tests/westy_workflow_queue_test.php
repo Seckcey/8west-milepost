@@ -26,7 +26,14 @@ try {
     copy(__DIR__.'/../cron/westy_workflow.php',$temp.'/cron/westy_workflow.php');
     copy(__DIR__.'/../lib/repair_settlement.php',$temp.'/lib/repair_settlement.php');
     copy(__DIR__.'/../lib/execution_review.php',$temp.'/lib/execution_review.php');
-    copy(__DIR__.'/../lib/repair_execution.php',$temp.'/lib/repair_execution.php');
+    $repair = str_replace('function repair_execution_expire_stale_queue_tick(',
+        'function fixture_unused_queue_tick(',file_get_contents(__DIR__.'/../lib/repair_execution.php'),$replaced);
+    queue_check($replaced===1,'The SQLite workflow fixture substitutes only the MySQL queue pass');
+    file_put_contents($temp.'/lib/repair_execution.php',$repair."\n".<<<'PHP'
+function repair_execution_expire_stale_queue_tick(PDO $pdo, int $limit=100): array {
+    return ['expired'=>0,'computers'=>0,'skipped'=>0,'errors'=>0];
+}
+PHP);
     copy(__DIR__.'/../lib/westy_automatic_retry.php',$temp.'/lib/westy_automatic_retry.php');
     copy(__DIR__.'/../lib/westy_self_recovery.php',$temp.'/lib/westy_self_recovery.php');
     copy(__DIR__.'/../lib/terminal_grant.php',$temp.'/lib/terminal_grant.php');

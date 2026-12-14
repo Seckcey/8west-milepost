@@ -70,6 +70,9 @@ $native=review_seed_native($p);
 if (defined('EXECUTION_REVIEW_PAGE_FIXTURE')) return;
 // An automatically settled native delivery is history, even in script mode.
 intake_sql($p,"UPDATE endpoint_shell_actions SET mode='script',terminal_json=JSON_OBJECT('version',2) WHERE job_id=?",[$prior['job_id']]);
+$linkedItems=execution_review_list($p,$prior['agent_id']);
+check(array_column($linkedItems,'why','kind')===['delivered'=>'automatic','native'=>'native_automatic']
+    && array_column($linkedItems,'can')===[null,null],'Both linked commands describe automatic close after restart');
 $receipt=intake_sql($p,'SELECT job_id,generation,script_sha256 FROM repair_executions WHERE job_id=?',[$prior['job_id']])->fetch();
 mp_audit_write($p,1,null,$prior['agent_id'],'repair_auto_settled',repair_settlement_detail($receipt).'reboot_proven','',true);
 check(execution_review_list($p,$prior['agent_id'])===[],'automatically settled linked native work stays off the page');
@@ -166,6 +169,7 @@ $refuse('previous client action',1,501,$justNative);
 $p->exec("UPDATE endpoint_shell_actions SET client_id=1,origin_channel='alert',job_id=51001,execution_generation=123,
     staff_session_id=551,staff_user_id=1,terminal_json=JSON_OBJECT('version',2) WHERE agent_id=501");
 $refuse('native action with a job is excluded',1,501,$justNative);
+check(array_column(execution_review_list($p,501),'why','kind')['native']==='contact','Other linked actions keep contact advice');
 $refuse('the same native job cannot be closed as a legacy delivery',1,501,$one);
 $p->exec("UPDATE endpoint_shell_actions SET origin_channel='companion',job_id=NULL,execution_generation=NULL,
     staff_session_id=NULL,staff_user_id=NULL,terminal_json=NULL WHERE agent_id=501");
@@ -358,3 +362,13 @@ foreach ([51101=>'macOS',51102=>'Linux'] as $id=>$os) {
     check(array_values(execution_review_apply($p,501,1,review_selection($p)))===['cancelled'] && !review_blocked($p),
         $os.' can still cancel an old poll-only job');
 }
+
+$p->exec("UPDATE agents SET os_name='Windows 11',capabilities_json='[\"powershell_jobs\"]',agent_version='1.24.0' WHERE id=501");
+repair_test_seed_unknown_job($p,51103,501,'Synthetic waiting script');
+$p->exec("UPDATE jobs SET status='queued',picked_at=NULL,finished_at=NULL,created_at=UTC_TIMESTAMP()-INTERVAL 7 DAY WHERE id=51103");
+check(execution_review_notice($p,501)===1 && review_blocked($p),'A waiting script appears before expiry');
+check(repair_execution_expire_stale_queue_tick($p)['expired']===1 && execution_review_list($p,501)===[]
+    && review_bar($p,true)==='' && !review_blocked($p),'Expiry clears the old command and the warning');
+$next=mp_job_insert($p,501,1,'powershell','Synthetic new script');
+check($next>51103 && intake_sql($p,'SELECT status FROM jobs WHERE id=?',[$next])->fetchColumn()==='queued',
+    'The computer admits a new script');

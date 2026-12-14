@@ -227,7 +227,7 @@ namespace EightWest.Agent
         // Assertion-harness seam. Null in production; tests point it at an isolated temp folder.
         public static string StorageDirectoryOverrideForTests;
 
-        private static string Dir => StorageDirectoryOverrideForTests ??
+        internal static string Dir => StorageDirectoryOverrideForTests ??
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
                          "8WestIT", "Agent");
 

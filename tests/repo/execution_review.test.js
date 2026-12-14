@@ -50,7 +50,8 @@ test('old commands has a private shell, a screen entry, both review steps and CI
   const gallery = read('tests/screens_gallery.mjs');
   for (const name of ['confirm-close','confirm-cancel','mixed-and-waiting','new-wait']) assert.ok(gallery.includes(name));
   const ci = fs.readFileSync(path.join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8');
-  for (const file of ['execution_review_mysql_test.php','execution_review_page_test.php']) {
+  for (const file of ['execution_review_mysql_test.php','execution_review_page_test.php',
+    'queue_expiry_mysql_test.php','queue_expiry_cron_test.php','queue_expiry_wording_test.php']) {
     assert.ok(ci.includes('php portal/tests/' + file));
     assert.ok(read('tests/' + file).includes('PHP_SAPI'));
   }
@@ -64,4 +65,19 @@ test('the hold and review screens describe the available controls and use short 
   assert.match(page, /\$item\['type'\]\.\(\$item\['kind'\]==='native'\?'':' #'\.\$item\['ref'\]\)/);
   assert.doesNotMatch(page, /<h2>.*\$line|substr\(\$item\['ref'\]|Stop the run to cancel it/);
   assert.match(page, /'saved'=>.*Open the run and choose Cancel remaining work/);
+});
+
+test('Recent commands distinguishes expiry before and after pickup on refresh', () => {
+  const js = read('public/assets/js/app.js');
+  const labels = js.slice(js.indexOf('var STATUS_LABELS ='), js.indexOf('// What ran: the tool'));
+  const render = new Function('j', labels + '\nreturn [statusLabel(j.status, j), resultWords(j)];');
+  const expired = { status: 'expired', exit_code: null, picked_at: null };
+  assert.deepEqual(render(expired), ['Not sent', 'Nothing was run']);
+  assert.deepEqual(render({ ...expired, prior_claim: true }), ['Expired', "Can't confirm whether it ran"]);
+  assert.deepEqual(render({ ...expired, prior_claim: true, picked_at: '2026-01-02 10:00:00' }),
+    ['Did not finish in time', 'No result came back']);
+  assert.deepEqual(render({ ...expired, prior_claim: true, status: 'queued' }), ['Waiting', 'Not finished yet']);
+  assert.deepEqual(render({ ...expired, picked_at: '2026-01-02 10:00:00' }),
+    ['Did not finish in time', 'No result came back']);
+  assert.deepEqual(render({ ...expired, status: 'queued' }), ['Waiting', 'Not finished yet']);
 });

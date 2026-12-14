@@ -22,6 +22,11 @@
     <Compile Include="../EightWestAgent/CompanionUpdateResult.cs" Link="CompanionUpdateResult.cs" />
     <Compile Include="../EightWestAgent/CompanionUpdatePreflight.cs" Link="CompanionUpdatePreflight.cs" />
     <Compile Include="../WestyDesktop/CompanionWindow.cs" Link="CompanionWindow.cs" />
+    <Compile Include="../WestyDesktop/ControlBar.cs" Link="ControlBar.cs" />
+    <Compile Include="../WestyDesktop/ControlGlow.cs" Link="ControlGlow.cs" />
+    <Compile Include="../WestyDesktop/SessionEndWatcher.cs" Link="SessionEndWatcher.cs" />
+    <Compile Include="../WestyDesktop/ChatProfile.cs" Link="ChatProfile.cs" />
+    <Compile Include="../WestyDesktop.Tests/ChatProfileCases.cs" Link="ChatProfileCases.cs" />
     <Compile Include="../WestyDesktop/ChatWindowSize.cs" Link="ChatWindowSize.cs" />
     <Compile Include="../WestyDesktop/CompanionLaunch.cs" Link="CompanionLaunch.cs" />
     <Compile Include="../WestyDesktop/NativeMethods.cs" Link="NativeMethods.cs" />

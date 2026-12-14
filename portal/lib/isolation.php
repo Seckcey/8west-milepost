@@ -33,6 +33,17 @@ function mp_isolation_actions(): array
     ];
 }
 
+function mp_isolation_wait_notice(string $actionId, string $path): string
+{
+    if (!isset(mp_isolation_actions()[$actionId])) return '';
+    $ending = $actionId === 'host_isolate_lift' ? 'This lift has not run yet.' : 'This isolate has not run yet.';
+    return match ($path) {
+        'queued_behind' => "Waiting. Another isolation action for this computer is not finished yet, so this one will run after it, at the computer's next check-in. $ending",
+        'poll', 'rt_fallback' => "Waiting for this computer's next check-in. $ending",
+        default => '',
+    };
+}
+
 /**
  * The agent capability a job type requires on the target device, or null for ordinary job types.
  * Keyed by JOB TYPE (what the agent must implement), not action id.

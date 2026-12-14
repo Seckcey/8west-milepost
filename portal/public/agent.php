@@ -1265,8 +1265,11 @@ $render_recent = function () use ($id, $jobRows, $isAdmin): void {
     // A job's state and what came back, in words (display only: the tag's class keeps the raw status).
     // app.js builds and updates rows with the same words: change both together.
     $statusWords = ['queued' => 'Waiting', 'running' => 'Running', 'done' => 'Finished', 'error' => 'Failed', 'expired' => 'Did not finish in time'];
-    $resultWords = static function (array $j): string {
+    $priorClaims = tenant_recent_job_prior_claims(db(), $id, $jobRows);
+    $resultWords = static function (array $j) use ($priorClaims): string {
         $status = (string)$j['status'];
+        if (isset($priorClaims[$j['id']])) return "Can't confirm whether it ran";
+        if ($status === 'expired' && $j['picked_at'] === null) return 'Nothing was run';
         if ($j['exit_code'] === null) {
             if (!empty($j['script_run_id']) && in_array($status, ['done','error'], true)) return 'Outcome unknown: no exit code';
             if ($status === 'queued' || $status === 'running') return 'Not finished yet';
@@ -1285,9 +1288,11 @@ $render_recent = function () use ($id, $jobRows, $isAdmin): void {
     <tbody>
     <?php foreach ($jobRows as $j): $startedAt = strtotime((string)$j['created_at'] . ' UTC');
         $statusText = $statusWords[(string)$j['status']] ?? (string)$j['status'];
-        if (!empty($j['script_run_id'])) {
+        if (isset($priorClaims[$j['id']])) $statusText = 'Expired';
+        elseif ($j['status'] === 'expired' && $j['picked_at'] === null) $statusText = 'Not sent';
+        elseif (!empty($j['script_run_id'])) {
             if ($j['status'] === 'running') $statusText = 'Sent, waiting for result';
-            elseif ($j['status'] === 'expired') $statusText = empty($j['picked_at']) ? 'Not started' : 'Result unknown';
+            elseif ($j['status'] === 'expired') $statusText = 'Result unknown';
             elseif (in_array($j['status'], ['done','error'], true) && $j['exit_code'] === null) $statusText = 'Finished; outcome unknown';
         }
     ?>
@@ -1441,23 +1446,31 @@ $render_qascript = function () use ($id, $csrf): void {
       d = await r.json();
     } catch (e) { d = { ok: false, error: 'Network error.' }; }
     btn.disabled = false;
-    if (d && d.ok) { watch(d.job_id, a.display_name); }
+    if (d && d.ok) { watch(d.job_id, a.display_name, d.notice); }
     else { showOutput(a.display_name, (d && d.error) ? d.error : 'Action failed.', true); }
   }
 
-  function watch(jobId, title) { activeJob = jobId; if (timer) clearTimeout(timer); showOutput(title, 'Running…', false); pollJob(title); }
+  const queuedText = "Waiting for this computer's next check-in.";
+  function watch(jobId, title, notice = '') {
+    activeJob = jobId;
+    if (timer) clearTimeout(timer);
+    showOutput(title, notice || 'Running…', false);
+    pollJob(jobId, title, notice);
+  }
 
-  async function pollJob(title) {
-    if (!activeJob) return;
+  async function pollJob(jobId, title, notice) {
+    if (!activeJob || activeJob !== jobId) return;
     try {
       const r = await fetch('agent_jobs.php?id=' + AGENT + '&job=' + activeJob, { headers: { 'Accept': 'application/json' } });
       const d = await r.json();
+      if (activeJob !== jobId) return;
       if (d.ok && d.job) {
         const j = d.job;
-        showOutput(title || (j.action_name || j.job_type), j.output || (j.running ? 'Running…' : '(no output)'), j.status === 'error');
-        if (j.running) { timer = setTimeout(() => pollJob(title), 1500); return; }
+        const waiting = j.status === 'queued' && (notice || queuedText);
+        showOutput(title || (j.action_name || j.job_type), waiting || j.output || (j.running ? 'Running…' : '(no output)'), j.status === 'error');
+        if (j.running) { timer = setTimeout(() => pollJob(jobId, title, notice), 1500); return; }
       }
-    } catch (e) { timer = setTimeout(() => pollJob(title), 2500); return; }
+    } catch (e) { if (activeJob === jobId) timer = setTimeout(() => pollJob(jobId, title, notice), 2500); return; }
     activeJob = null;
   }
 
@@ -1466,7 +1479,7 @@ $render_qascript = function () use ($id, $csrf): void {
     try {
       const r = await fetch('agent_jobs.php?id=' + AGENT, { headers: { 'Accept': 'application/json' } });
       const d = await r.json();
-      if (d.ok && (d.jobs || []).length) { const j = d.jobs[0]; if (j.running) watch(j.id, j.action_name || j.job_type); }
+      if (d.ok && (d.jobs || []).length) { const j = d.jobs[0]; if (j.running) watch(j.id, j.action_name || j.job_type, j.status === 'queued' ? queuedText : ''); }
     } catch (e) { /* transient */ }
   }
 
