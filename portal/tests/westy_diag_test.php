@@ -60,8 +60,11 @@ if (!@mkdir($root, 0700, true) || !@mkdir($root . '/portal/lib', 0700, true) || 
 echo "MP_TEMP_ROOT=$root\n";
 
 $portalDir = dirname(__DIR__);
+if (!mkdir($root.'/portal/resources', 0700) ||
+    !copy($portalDir.'/resources/endpoint-shell-policy.json', $root.'/portal/resources/endpoint-shell-policy.json')) exit(2);
 foreach (['bootstrap.php', 'tenancy.php', 'capabilities.php', 'westy_probe_policy.php', 'westy_diag.php','westy_capability_policy.php','computer_clock.php','ai_staff.php','westy_stop.php',
-    'repair_execution.php','repair_settlement.php','execution_review.php','script_runs.php','westy_alert_queue.php','westy_queue_policy.php','westy_workflow_policy.php','endpoint_shell_policy.php',
+    'execution_review.php','westy_autonomy.php','westy_adaptive.php','endpoint_terminal_policy.php','westy_sponsor.php','westy_recipe_allow.php',
+    'repair_execution.php','repair_settlement.php','script_runs.php','westy_alert_queue.php','westy_queue_policy.php','westy_workflow_policy.php','endpoint_shell_policy.php',
     'baseline_repair.php','baseline_alerts.php','alert_rule_keys.php','self_healing.php','repair_observation.php','repair_recipes.php','westy_case_check_parser.php','script_catalog.php','script_catalog_pins.php'] as $f) {
     if (!@copy($portalDir . '/lib/' . $f, $root . '/portal/lib/' . $f)) { fwrite(STDERR, "copy failed: $f\n"); exit(2); }
 }
@@ -213,6 +216,21 @@ t('multibyte cut stays valid UTF-8 within the budget',
 /* ── Provider-turn normalization: prose truncates, CODE refuses ──────────────────────────────── */
 $n = westy_diag_turn_normalize(['hypothesis' => 'disk is slow', 'probe_script' => 'Get-Date', 'explanation' => 'check clock', 'done' => false, 'report' => null]);
 t('a valid probe turn normalizes', !empty($n['ok']) && $n['turn']['probe_script'] === 'Get-Date' && $n['turn']['done'] === false && $n['turn']['report'] === null);
+require_once $root.'/portal/lib/westy_autonomy.php';
+$pipeline = [['command'=>'Get-Service','parameters'=>[['name'=>'Name','values'=>['Sample']]]]];
+$normalize = static fn(string $script): array => westy_diag_turn_normalize(['probe_script'=>$script] + $n['turn']);
+$plain = endpoint_shell_compile($pipeline);
+t('plain plan compiles', $normalize(json_encode($pipeline, JSON_THROW_ON_ERROR))['turn']['probe_script'] === $plain);
+$value = 'Sample'.chr(0xC4).chr(0x80);
+$pipeline[0]['parameters'][0]['values'][0] = $value;
+foreach ([0, JSON_UNESCAPED_UNICODE] as $flags) {
+    $result = $normalize(json_encode($pipeline, JSON_THROW_ON_ERROR | $flags));
+    t('values outside plain printable text are refused', !$result['ok'] && $result['error'] === 'invalid diagnostic command pipeline' && $result['turn'] === null);
+}
+$ready = str_replace('Sample', $value, $plain);
+$result = $normalize($ready);
+t('ordinary script keeps its bytes without a built-in identity', $result['ok'] && $result['turn']['probe_script'] === $ready
+    && westy_autonomy_identity($result['turn']['probe_script']) === null);
 $spaced = westy_diag_turn_normalize(['hypothesis'=>'exact bytes','probe_script'=>" Get-Date \r\n",'explanation'=>'inspect','done'=>false,'report'=>null]);
 t('S0 normalization trims outer whitespace once, so the stored, hashed and sent script are the same bytes', !empty($spaced['ok']) && $spaced['turn']['probe_script'] === 'Get-Date');
 $catalogCopy = westy_diag_turn_normalize(['hypothesis'=>'catalog','probe_script'=>'Get-Service | Select-Object -First 100 Name,Status,StartType | ConvertTo-Json -Compress'."\n",'explanation'=>'inspect','done'=>false,'report'=>null]);

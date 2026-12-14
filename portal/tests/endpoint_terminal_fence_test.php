@@ -26,6 +26,12 @@ $decide=static fn(string $script,string $context,?array $review,bool $tenant=tru
 // Identity is rebuilt from exact bytes; anything else has none.
 s0b_check(endpoint_terminal_fence_identity($catalog)==='check:storage','identity: catalog check');
 s0b_check(endpoint_terminal_fence_identity($compiled)==='plan:'.hash('sha256',$compiled),'identity: compiled plan');
+$ready=str_replace('Get-Service','Get-Service -Name '.endpoint_shell_literal('Sample'.mb_chr(0x100)),$compiled);
+s0b_check(endpoint_terminal_fence_identity($ready)===null,'built-in checks accept plain values only');
+s0b_check($decide($ready,'user',$ordinary,true,true)==='prompt','ordinary user script prompts');
+s0b_check($decide($ready,'system',$ordinary,true,true)==='refuse','ordinary SYSTEM script refused');
+$stale=['server_identity'=>'plan:'.hash('sha256',$ready)]+$meta($ready);
+s0b_check(!endpoint_terminal_fence_bytes_hold($stale,$ready),'stale plan refused at delivery');
 foreach([$general,$catalog.' ',$catalog.';calc',"# x\n".$catalog,substr($compiled,0,-1),$compiled.' ',$compiled."\r\n"] as $bad)
     s0b_check(endpoint_terminal_fence_identity($bad)===null,'identity: not exact '.substr($bad,0,30));
 
