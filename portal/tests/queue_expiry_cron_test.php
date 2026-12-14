@@ -26,6 +26,8 @@ function repair_execution_hold_lapse_tick($pdo) { return 0; }
 function repair_execution_expire_stale_queue_tick($pdo) {
     echo "expiry\n";
     if ($GLOBALS['argv'][1]==='throw') throw new RuntimeException('Sample tick');
+    if ($GLOBALS['argv'][1]==='skipped') return ['expired'=>2,'computers'=>1,'skipped'=>101,'errors'=>0];
+    if ($GLOBALS['argv'][1]==='error') return ['expired'=>0,'computers'=>0,'skipped'=>0,'errors'=>1];
     return ['expired'=>0,'computers'=>0,'skipped'=>0,'errors'=>0];
 }
 function mp_hw_tick($pdo) {}
@@ -33,7 +35,7 @@ function diag_lock($pdo,$name) { echo "lock $name\n"; return null; }
 function westy_workflow_log($pdo,$mode,$limit) { return 0; }
 function westy_takeback_counts() { return array_fill_keys(['sent','granted','final','waiting','held','unbound','expired'],0); }
 PHP);
-    foreach (['normal','throw'] as $mode) {
+    foreach (['normal','throw','skipped','error'] as $mode) {
         $process = proc_open([PHP_BINARY,$entry,$mode],[1=>['pipe','w'],2=>['pipe','w']],$pipes);
         if (!is_resource($process)) throw new RuntimeException('Workflow fixture could not start');
         $stdout = stream_get_contents($pipes[1]);
@@ -43,6 +45,16 @@ PHP);
         if (proc_close($process)!==0 || !str_starts_with(str_replace("\r\n","\n",$stdout),"expiry\nlock queue\n")
             || substr_count($stdout,"expiry\n")!==1 || ($mode==='throw')!==str_contains($stderr,'Queue expiry unavailable')) {
             throw new RuntimeException('Expected one independent expiry pass before the queue lock');
+        }
+        if ($mode!=='throw') {
+            $expected = match ($mode) {
+                'skipped'=>'[milepost] Queue expiry: expired=2 skipped=101 errors=0',
+                'error'=>'[milepost] Queue expiry: expired=0 skipped=0 errors=1',
+                default=>'',
+            };
+            if (trim($stderr)!==$expected || ($mode==='skipped')!==str_contains($stdout,' queue_expired=2 ')) {
+                throw new RuntimeException('Expected fixed queue counts and a summary for completed work');
+            }
         }
     }
 } finally {

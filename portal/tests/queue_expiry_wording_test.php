@@ -5,12 +5,19 @@ require_once __DIR__.'/../lib/activity_events.php';
 require_once __DIR__.'/../lib/audit_trail.php';
 
 $action = 'queue_jobs_expired';
-$event = mp_event_from_audit(['created_at'=>'2026-01-02 12:00:00','id'=>12,'action'=>$action,'detail'=>'count=2 first_job=4 last_job=5 days=7']);
+$sample = ['created_at'=>'2026-01-02 12:00:00','id'=>12,'action'=>$action];
+$event = mp_event_from_audit($sample+['detail'=>'count=2 first_job=4 last_job=5 days=7 unconfirmed=0']);
 if (!in_array($action,MP_EVENT_AUDIT_KEEP,true)
-    || mp_audit_action_label($action)!=='Commands that waited 7 days without being picked up were expired (nothing was run)'
+    || mp_audit_action_label($action)!=='Commands that waited 7 days without being picked up were expired'
     || $event['title']!=='Commands expired after waiting 7 days'
     || $event['detail']!=='This computer never picked them up. Nothing was run. You can send them again.'
     || $event['actor']!=='System') throw new RuntimeException('Expected the seven-day activity and audit descriptions');
+foreach ([' unconfirmed=1',' unconfirmed=2',''] as $suffix) {
+    $event = mp_event_from_audit($sample+['detail'=>'count=2 first_job=4 last_job=5 days=7'.$suffix]);
+    if ($event['detail']!=='Some may have reached this computer. Check it before sending them again.') {
+        throw new RuntimeException('Expected the unconfirmed activity description');
+    }
+}
 
 $page = file_get_contents(__DIR__.'/../public/agent.php');
 $feed = file_get_contents(__DIR__.'/../public/agent_jobs.php');

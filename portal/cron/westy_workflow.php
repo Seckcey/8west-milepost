@@ -28,7 +28,8 @@ try {
     $intakeRefused = $intakeBlocked = $intakeReadFailures = 0;
     $settlement=['settled'=>0,'held'=>0,'unattributed'=>0,'errors'=>0];
     $holdLapsed = 0;
-    $result = mp_run_active_tenants($pdo, static function () use ($pdo, &$startFailures, &$heldSessions, &$intakeRefused, &$intakeBlocked, &$intakeReadFailures, &$settlement, &$holdLapsed): void {
+    $expiry = ['expired'=>0, 'skipped'=>0, 'errors'=>0];
+    $result = mp_run_active_tenants($pdo, static function () use ($pdo, &$startFailures, &$heldSessions, &$intakeRefused, &$intakeBlocked, &$intakeReadFailures, &$settlement, &$holdLapsed, &$expiry): void {
         $tid = tenant_require();
         try {
             foreach(repair_settlement_tick($pdo) as $key=>$count)$settlement[$key]+=$count;
@@ -38,7 +39,10 @@ try {
         }
         try { $holdLapsed += repair_execution_hold_lapse_tick($pdo); }
         catch (Throwable $e) { error_log('[milepost] Hold lapse audit unavailable for tenant '.$tid.' ('.get_class($e).')'); }
-        try { repair_execution_expire_stale_queue_tick($pdo); }
+        try {
+            $batch = repair_execution_expire_stale_queue_tick($pdo);
+            foreach ($expiry as $key=>$count) $expiry[$key] += $batch[$key];
+        }
         catch (Throwable $e) { error_log('[milepost] Queue expiry unavailable for tenant '.$tid.' ('.get_class($e).')'); }
         mp_hw_tick($pdo);
         $queueLock = diag_lock($pdo, 'queue');
@@ -158,6 +162,9 @@ try {
         catch (Throwable $e) { error_log('[milepost] assistant approval notice unavailable: ' . get_class($e)); }
         } finally { diag_unlock($pdo, $queueLock); }
     });
+    if ($expiry['skipped'] || $expiry['errors']) {
+        error_log('[milepost] Queue expiry: expired='.$expiry['expired'].' skipped='.$expiry['skipped'].' errors='.$expiry['errors']);
+    }
     // Recording delivery has its own pass, after real work, including terminal/held cases.
     // The five-batch budget is global to this cron invocation, not multiplied by tenant count.
     $logBatches=0;
@@ -171,6 +178,7 @@ try {
     fwrite(STDOUT, 'Westy workflow: settled='.$settlement['settled'].' settle_held='.$settlement['held']
         .' settle_unattributed='.$settlement['unattributed'].' settle_errors='.$settlement['errors']
         .($holdLapsed > 0 ? ' hold_lapsed='.$holdLapsed : '')
+        .($expiry['expired'] > 0 ? ' queue_expired='.$expiry['expired'] : '')
         .' takeback_sent='.$takeback['sent'].' takeback_granted='.$takeback['granted'].' takeback_final='.$takeback['final']
         .' takeback_waiting='.$takeback['waiting'].' takeback_held='.$takeback['held']
         .' takeback_unbound='.$takeback['unbound'].' resume_expired='.$takeback['expired']

@@ -73,6 +73,10 @@ test('Recent commands distinguishes expiry before and after pickup on refresh', 
   const render = new Function('j', labels + '\nreturn [statusLabel(j.status, j), resultWords(j)];');
   const expired = { status: 'expired', exit_code: null, picked_at: null };
   assert.deepEqual(render(expired), ['Not sent', 'Nothing was run']);
+  assert.deepEqual(render({ ...expired, prior_claim: true }), ['Expired', "Can't confirm whether it ran"]);
+  assert.deepEqual(render({ ...expired, prior_claim: true, picked_at: '2026-01-02 10:00:00' }),
+    ['Did not finish in time', 'No result came back']);
+  assert.deepEqual(render({ ...expired, prior_claim: true, status: 'queued' }), ['Waiting', 'Not finished yet']);
   assert.deepEqual(render({ ...expired, picked_at: '2026-01-02 10:00:00' }),
     ['Did not finish in time', 'No result came back']);
   assert.deepEqual(render({ ...expired, status: 'queued' }), ['Waiting', 'Not finished yet']);

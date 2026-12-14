@@ -221,7 +221,9 @@ function mp_event_from_audit(array $r): array
             break;
         case 'queue_jobs_expired':
             $title = 'Commands expired after waiting 7 days';
-            $detail = 'This computer never picked them up. Nothing was run. You can send them again.';
+            $detail = preg_match('/(?:^| )unconfirmed=0(?: |$)/', $raw)
+                ? 'This computer never picked them up. Nothing was run. You can send them again.'
+                : 'Some may have reached this computer. Check it before sending them again.';
             break;
         case 'tool_action_denied':
             $title = 'Quick action blocked'; $icon = 'denied'; $sev = 'warning';

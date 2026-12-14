@@ -450,6 +450,7 @@
       return String(t || '').replace(/_/g, ' ');
     };
     var statusLabel = function (s, j) {
+      if (s === 'expired' && j && j.picked_at === null && j.prior_claim) return 'Expired';
       if (s === 'expired' && j && j.picked_at === null) return 'Not sent';
       if (j && j.saved_run) {
         if (s === 'running') return 'Sent, waiting for result';
@@ -460,6 +461,7 @@
     };
     // What came back, in words. Mirrors agent.php's server render.
     var resultWords = function (j) {
+      if (j.status === 'expired' && j.picked_at === null && j.prior_claim) return "Can't confirm whether it ran";
       if (j.status === 'expired' && j.picked_at === null) return 'Nothing was run';
       var code = j.exit_code;
       if (code === null || code === undefined) {
