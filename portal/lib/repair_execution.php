@@ -255,6 +255,26 @@ function repair_execution_hold_lapse_tick(PDO $pdo): int
     return $written;
 }
 
+/** Under the tenant lock, give an existing scheduled command time to finish before starting case work. */
+function repair_execution_schedule_live(PDO $pdo, int $agentId): bool
+{
+    if (!$pdo->inTransaction()) throw new LogicException('Schedule check requires a transaction');
+    $tid = tenant_require();
+    $agent = $pdo->prepare('SELECT id FROM agents WHERE tenant_id=? AND id=? FOR UPDATE');
+    $agent->execute([$tid, $agentId]);
+    if ($agent->fetchColumn() === false) return false;
+    $jobs = $pdo->prepare("SELECT id FROM jobs WHERE agent_id=? AND job_type IN ('powershell','cmd')
+        AND status IN ('queued','running') ORDER BY id FOR UPDATE");
+    $jobs->execute([$agentId]);
+    foreach ($jobs->fetchAll(PDO::FETCH_COLUMN) as $id) {
+        $kind = tenant_query($pdo, 'SELECT owner_kind FROM repair_executions WHERE tenant_id=? AND agent_id=? AND job_id=? FOR UPDATE',
+            [$tid, $agentId, $id])->fetchColumn();
+        if ($kind === 'schedule' || ($kind === false && repair_execution_legacy_background_job($pdo, $agentId, (int)$id, $origin)
+            && $origin['kind'] === 'schedule')) return true;
+    }
+    return false;
+}
+
 /** Scheduled jobs have no personal guard actor. Fence live work and unsettled expired deliveries. */
 function repair_execution_schedule_busy(PDO $pdo, int $agentId): bool
 {
@@ -465,7 +485,7 @@ function repair_execution_staff_session_idle(PDO $pdo,int $agentId,int $sessionI
     repair_execution_staff_assert_idle($pdo,$agentId,(int)$s['user_id'],$sessionId,$ownJob,$ownAction);
 }
 
-function repair_execution_reserve(PDO $pdo, int $agentId, int $jobId, string $payload, array $context, ?string $jobType = null, ?int $caseAgent = null): void
+function repair_execution_reserve(PDO $pdo, int $agentId, int $jobId, string $payload, array $context, ?string $jobType = null, ?int $printItemId = null): void
 {
     require_once __DIR__.'/ai_staff.php';
     if (script_runs_job_is_linked($pdo, $jobId, $agentId)) {
@@ -489,15 +509,10 @@ function repair_execution_reserve(PDO $pdo, int $agentId, int $jobId, string $pa
     $customer=$customerQuery->fetchColumn()?:null;
     $kind=$context['kind']??'operator';
     if (!in_array($kind,['automation','schedule','westy','operator','rollback'],true)) throw new InvalidArgumentException('Invalid execution owner');
-    // The mint selected the case computer under this transaction's queue lock. Authorization
-    // below and at delivery checks the binding against the current item and computer.
-    $queue = $kind === 'schedule' ? westy_queue_active($pdo) : null;
-    if ($queue === null) {
-        $ownerToken = bin2hex(random_bytes(32));
-    } else {
-        $prefix = $caseAgent !== null && $agentId !== $caseAgent ? 'wait:' : 'print:';
-        $ownerToken = $prefix.(int)($queue['active_item_id'] ?? 0).':'.bin2hex(random_bytes(20));
-    }
+    // Only the exact scheduled evidence check belongs to the selected item.
+    $ownerToken = $kind === 'schedule' && $printItemId !== null
+        ? 'print:'.$printItemId.':'.bin2hex(random_bytes(20))
+        : bin2hex(random_bytes(32));
     $snapshot=['job_id'=>$jobId,'agent_id'=>$agentId,'owner_token'=>$ownerToken,'client_id'=>$client?:null,'customer_id'=>$customer,'script_sha256'=>hash('sha256',$payload),'owner_kind'=>$kind,'subject_id'=>$context['subject_id']??null,'session_id'=>$context['session_id']??null,'approval_fingerprint'=>$context['fingerprint']??null];
     // The run already exists in this transaction, but receives its job link only
     // after enqueue succeeds. This server-only hint is never stored or used at claim.

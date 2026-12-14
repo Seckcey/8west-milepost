@@ -20,9 +20,10 @@ const between = (source, first, next) => {
 const fn = between(queue, 'function westy_queue_print_verify_agent(', 'function westy_queue_policy_hash(');
 const tick = between(queue, '// This item is already observing.', 'if (time()-strtotime');
 const gate = between(cron, '$queue = westy_queue_active($pdo);', '// Claim last_run_at');
-const mint = between(jobs, '$sessionless = empty(', '$decision = mp_agent_job_decision');
+const mint = between(jobs, '$sessionless = empty(', '$agent = $pdo->prepare(');
+const reservation = between(queue, 'function westy_queue_schedule_reserved(', 'function westy_queue_print_verify_agent(');
 const approval = between(queue, 'function westy_queue_execution_approval(', '$i=westy_queue_item_for_session');
-const tokenMint = between(receipt, '// The mint selected the case computer', '$snapshot=');
+const tokenMint = between(receipt, '// Only the exact scheduled evidence check', '$snapshot=');
 
 function assertLiterals(site, source, expected) {
   // Consume comments and quoted strings as whole tokens, including multiline SQL and escaped quotes.
@@ -56,16 +57,16 @@ test('the print wait predicate, tick, gates and token mint use only their listed
     'session_id', 'sha256', 'sqlite', 'state', 'status', 'verification_timeout_min',
   ]);
   assertLiterals('queue tick', tick, ['', '/repair_recipes.php', 'agent_id', 'rule_key']);
-  assertLiterals('scheduler', gate, ['body', 'language', 'ok', 'powershell', 'reason', 'script', 'skipped']);
+  assertLiterals('scheduler', gate, ['body', 'job_id', 'language', 'ok', 'powershell', 'reason', 'script', 'skipped']);
   assertLiterals('job mint', mint, [
     '', 'A staff-selected Westy queue reserves automatic execution for this tenant.',
     'automation', 'cmd', 'kind', 'powershell', 'schedule', 'session_id', 'westy',
   ]);
   assertLiterals('execution approval', approval, [
     '', ':', 'active_item_id', 'agent_id', 'automation', 'job_type', 'owner_kind', 'owner_token', 'payload',
-    'powershell', 'print', 'schedule', 'session_id', 'subject_id', 'wait', 'westy',
+    'powershell', 'print', 'schedule', 'session_id', 'subject_id', 'westy',
   ]);
-  assertLiterals('receipt token mint', tokenMint, [':', 'active_item_id', 'print:', 'schedule', 'wait:']);
+  assertLiterals('receipt token mint', tokenMint, [':', 'print:', 'schedule']);
 });
 
 test('the wait and tick select only an exact rule and its two catalog bodies from the closed map', () => {
@@ -92,34 +93,27 @@ test('the wait and tick select only an exact rule and its two catalog bodies fro
   assert.match(tick, /if \(isset\(westy_repair_evidence_checks\(\)\[\$item\['rule_key'\] \?\? ''\]\) && mp_active_tenant_write\([\s\S]+?westy_queue_print_verify_agent\(\$pdo,westy_queue_active\(\$pdo\),null\) === \(int\)\$item\['agent_id'\]\)\) return;/);
 });
 
-test('only the waiting case computer is removed from a non-check schedule before the busy filter and claim', () => {
-  const selected = [
-    'if ($queue !== null) {',
-    '$caseAgent = westy_queue_print_verify_agent($pdo, $queue, null);',
-    "if ($caseAgent === null) return ['ok' => false, 'reason' => 'skipped'];",
-    "if (in_array($caseAgent, $agents, true) && ($ctx['script']['language'] !== 'powershell'",
-    "|| westy_queue_print_verify_agent($pdo, $queue, (string)$ctx['script']['body']) !== $caseAgent)) {",
-    '$agents = array_diff($agents, [$caseAgent]);',
-    '} }',
-  ].join(' ');
-  assert.ok(gate.replace(/\s+/g, ' ').includes(selected));
+test('the scheduler checks each computer before the busy filter and claim', () => {
+  assert.match(gate, /if \(\$queue !== null\) \{\s*\$checkBody = \$ctx\['script'\]\['language'\] === 'powershell' \? \(string\)\$ctx\['script'\]\['body'\] : null;\s*\$agents = array_filter\(\$agents, static fn\(int \$id\): bool =>\s*!westy_queue_schedule_reserved\(\$pdo, \$queue, \$id, \$checkBody\)\);/);
   assert.ok(cron.indexOf('schedule_runnable_agents($pdo, $agents') < cron.indexOf(gate));
+  assert.ok(gate.indexOf('westy_queue_schedule_reserved(') < gate.indexOf('repair_execution_expired_hold('));
   assert.match(gate, /\$agents = array_filter\(\$agents,[\s\S]+!repair_execution_schedule_busy\(\$pdo, \$id\)\);\s*if \(!\$agents\) return \['ok' => false, 'reason' => 'skipped'\]/);
 });
 
-test('mint and delivery keep a schedule on its permitted computer and original active item', () => {
-  assert.match(mint, /\$queue = westy_queue_active\(\$pdo\)/);
-  assert.match(mint, /if \(\$sessionless && \$execution\['kind'\] === 'schedule' && in_array\(\$jobType, \['powershell','cmd'\], true\)\) \{\s*\$caseAgent = westy_queue_print_verify_agent\(\$pdo, \$queue, null\)/);
-  assert.match(mint, /if \(\$caseAgent === null \|\| \(\$agentId === \$caseAgent && \(\$jobType !== 'powershell'\s*\|\| westy_queue_print_verify_agent\(\$pdo, \$queue, \$payload\) !== \$agentId\)\)\)/);
-  assert.match(mint, /throw new RuntimeException\('A staff-selected Westy queue reserves automatic execution for this tenant\.'/);
-  assert.match(jobs, /\$caseAgent !== null \|\| repair_execution_required\(\$pdo,\$agentId\)/);
-  assert.match(tokenMint, /\$prefix = \$caseAgent !== null && \$agentId !== \$caseAgent \? 'wait:' : 'print:';\s*\$ownerToken = \$prefix\.\(int\)\(\$queue\['active_item_id'\] \?\? 0\)\.':'\.bin2hex\(random_bytes\(20\)\)/);
+test('mint and delivery share the reservation and only exact evidence binds the selected item', () => {
+  assert.match(mint, /in_array\(\$execution\['kind'\] \?\? '', \['automation','schedule','westy'\], true\)\s*&& \(\$sessionless \|\| \$execution\['kind'\] === 'schedule'\) && \(\$queue = westy_queue_active\(\$pdo\)\) !== null/);
+  assert.match(mint, /if \(!\$sessionless \|\| \$execution\['kind'\] !== 'schedule' \|\| !in_array\(\$jobType, \['powershell','cmd'\], true\)\s*\|\| westy_queue_schedule_reserved\(\$pdo, \$queue, \$agentId, \$jobType === 'powershell' \? \$payload : null, \$printItemId\)\) \{\s*throw new RuntimeException\('A staff-selected Westy queue reserves automatic execution for this tenant\.'/);
+  assert.match(jobs, /\$queue !== null \|\| repair_execution_required\(\$pdo,\$agentId\)/);
+  assert.match(jobs, /repair_execution_reserve\(\$pdo,\$agentId,\$jobId,\$payload,\$execution,\$jobType,\$printItemId\)/);
+  assert.match(tokenMint, /\$ownerToken = \$kind === 'schedule' && \$printItemId !== null\s*\? 'print:'\.\$printItemId\.':'\.bin2hex\(random_bytes\(20\)\)\s*: bin2hex\(random_bytes\(32\)\)/);
+  assert.match(reservation, /if \(\$selected !== null\) \{\s*if \(westy_queue_print_verify_agent\(\$pdo, \$queue, \$checkBody\) !== \$agentId\) return true;\s*\$printItemId = \$selected;/);
+  assert.match(reservation, /WHERE tenant_id=\? AND queue_id=\? AND agent_id=\? ORDER BY id'\.\$lock/);
+  assert.match(reservation, /FROM westy_diag_sessions WHERE tenant_id=\? AND id=\? AND agent_id=\?'\.\$lock[\s\S]*?FROM westy_queue_approvals\s*WHERE tenant_id=\? AND item_id=\? ORDER BY id DESC LIMIT 1'\.\$lock/);
   assert.match(approval, /if \(\$sid && \(\$r\['owner_kind'\] \?\? ''\) === 'schedule' && westy_queue_active\(\$pdo\) !== null\) return false/);
   assert.match(approval, /if \(\$kind !== 'schedule'\) return \$queue === null/);
-  assert.match(approval, /westy_queue_print_verify_agent\(\$pdo, \$queue, \(string\)\$job\['payload'\]\) === \(int\)\$r\['agent_id'\]/);
   assert.match(approval, /if \(\$queue === null\) return \$owner\[0\] !== 'print';/);
-  assert.match(approval, /if \(in_array\(\$owner\[0\], \['print','wait'\], true\) && \(\$owner\[1\] \?\? ''\) !== \(string\)\(\$queue\['active_item_id'\] \?\? ''\)\) return false;/);
-  assert.match(approval, /if \(\$owner\[0\] === 'wait'\) \{\s*\$caseAgent = westy_queue_print_verify_agent\(\$pdo, \$queue, null\);\s*return \$caseAgent !== null && \$caseAgent !== \(int\)\$r\['agent_id'\];/);
+  assert.match(approval, /if \(\(int\)\$job\['agent_id'\] !== \(int\)\$r\['agent_id'\]\) return false;\s*if \(\$owner\[0\] !== 'print'\) return !westy_queue_schedule_reserved\(\$pdo, \$queue, \(int\)\$r\['agent_id'\]\);/);
+  assert.match(approval, /return \(\$job\['job_type'\] \?\? ''\) === 'powershell'\s*&& \(\$owner\[1\] \?\? ''\) === \(string\)\(\$queue\['active_item_id'\] \?\? ''\)\s*&& !westy_queue_schedule_reserved\(\$pdo, \$queue, \(int\)\$r\['agent_id'\], \(string\)\$job\['payload'\], \$printItemId\)\s*&& \$printItemId !== null;/);
   assert.match(receipt, /!westy_queue_execution_approval\(\$pdo,\$r,\$job,\$printDeliveryAt\)\) return false/);
   assert.match(receipt, /\$ok=repair_execution_authorized\(\$pdo,\$r,\$job,\$agent\);/);
   assert.match(repair, /westy_queue_print_verify_agent\(\$pdo, westy_queue_active\(\$pdo\), null, \(int\)\$job\['id'\]\) === \(int\)\$w\['agent_id'\]/);

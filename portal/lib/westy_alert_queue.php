@@ -543,6 +543,60 @@ function westy_queue_item_ready(PDO $pdo,array $q,array $i,bool $undo): bool
     } catch (WestyQueueRefused) { return false; }
 }
 
+/** The caller holds the tenant and queue. Only a proved evidence check gets an item-bound receipt. */
+function westy_queue_schedule_reserved(PDO $pdo, ?array $queue, int $agentId, ?string $checkBody = null, ?int &$printItemId = null): bool
+{
+    if (!$pdo->inTransaction()) throw new LogicException('Schedule reservation requires a transaction');
+    $printItemId = null;
+    if ($queue === null) return false;
+    $tid = tenant_require();
+    if ($agentId < 1 || empty($queue['id']) || (int)($queue['tenant_id'] ?? 0) !== $tid
+        || (int)($queue['active_tenant'] ?? 0) !== $tid || !array_key_exists('active_item_id', $queue)) return true;
+    $lock = westy_queue_lock_suffix($pdo);
+    try {
+        $items = tenant_query($pdo, 'SELECT id,status,reason,session_id FROM westy_alert_queue_items
+            WHERE tenant_id=? AND queue_id=? AND agent_id=? ORDER BY id'.$lock,
+            [$tid, $queue['id'], $agentId])->fetchAll(PDO::FETCH_ASSOC);
+        $waiting = [];
+        $selected = null;
+        foreach ($items as $item) {
+            $current = (int)$item['id'] === (int)$queue['active_item_id'];
+            if (!$current && in_array($item['status'], ['pending','deferred','skipped','seen','verified','needs_human'], true)) continue;
+            if (empty($item['session_id']) || !in_array($item['status'], ['active','draining'], true)) return true;
+            if (!$current && in_array($item['reason'], ['observing_baseline','skipping_baseline'], true)) continue;
+            if (($queue['status'] ?? null) !== 'running' || $item['status'] !== 'active') return true;
+            if ($current) {
+                if ($checkBody === null) return true;
+                $selected = (int)$item['id'];
+                continue;
+            }
+            if ($item['reason'] !== 'awaiting_approval') return true;
+            $waiting[] = $item;
+        }
+        // Lock all matching sessions before any cards, including when a computer has several items.
+        foreach ($waiting as $item) {
+            $status = tenant_query($pdo, 'SELECT status FROM westy_diag_sessions WHERE tenant_id=? AND id=? AND agent_id=?'.$lock,
+                [$tid, $item['session_id'], $agentId])->fetchColumn();
+            if ($status !== 'awaiting_approval') return true;
+        }
+        foreach ($waiting as $item) {
+            $card = tenant_query($pdo, 'SELECT status,session_id FROM westy_queue_approvals
+                WHERE tenant_id=? AND item_id=? ORDER BY id DESC LIMIT 1'.$lock, [$tid, $item['id']])->fetch(PDO::FETCH_ASSOC);
+            if (!$card || $card['status'] !== 'pending' || (int)$card['session_id'] !== (int)$item['session_id']) return true;
+        }
+        if ($selected !== null) {
+            if (westy_queue_print_verify_agent($pdo, $queue, $checkBody) !== $agentId) return true;
+            $printItemId = $selected;
+        }
+        return false;
+    } catch (PDOException $e) {
+        if (in_array($e->getCode(), ['42S02','42S22'], true)
+            || ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'sqlite'
+                && (str_contains($e->getMessage(), 'no such table') || str_contains($e->getMessage(), 'no such column')))) return true;
+        throw $e;
+    }
+}
+
 /** The selected computer waiting for scheduled evidence. A supplied body must be its exact check.
  * A named fix job is for reconciliation of an already delivered repair. */
 function westy_queue_print_verify_agent(PDO $pdo, ?array $queue, ?string $scheduleBody, ?int $fixJobId = null): ?int
@@ -663,13 +717,11 @@ function westy_queue_execution_approval(PDO $pdo, array $r, array $job, ?int $pr
         // Only the case's own check expires with its item. Other computers resume ordinary scheduling.
         if ($queue === null) return $owner[0] !== 'print';
         if ((int)$job['agent_id'] !== (int)$r['agent_id']) return false;
-        if (in_array($owner[0], ['print','wait'], true) && ($owner[1] ?? '') !== (string)($queue['active_item_id'] ?? '')) return false;
-        if ($owner[0] === 'wait') {
-            $caseAgent = westy_queue_print_verify_agent($pdo, $queue, null);
-            return $caseAgent !== null && $caseAgent !== (int)$r['agent_id'];
-        }
+        if ($owner[0] !== 'print') return !westy_queue_schedule_reserved($pdo, $queue, (int)$r['agent_id']);
         return ($job['job_type'] ?? '') === 'powershell'
-            && westy_queue_print_verify_agent($pdo, $queue, (string)$job['payload']) === (int)$r['agent_id'];
+            && ($owner[1] ?? '') === (string)($queue['active_item_id'] ?? '')
+            && !westy_queue_schedule_reserved($pdo, $queue, (int)$r['agent_id'], (string)$job['payload'], $printItemId)
+            && $printItemId !== null;
     }
     $i=westy_queue_item_for_session($pdo,$sid);
     if (!$i) return westy_queue_active($pdo)===null;
@@ -816,6 +868,7 @@ function westy_queue_approval_step(PDO $pdo, array $item): bool
     }
     $fresh=westy_queue_propose($pdo,$item,$a['kind'],(int)$a['subject_id'],$a['script'],$a['reason'],$a['approval_fingerprint']);
     if ($fresh['status']!=='approved') return true;
+    if (mp_active_tenant_write($pdo,tenant_require(),static fn()=>repair_execution_schedule_live($pdo,(int)$item['agent_id']))) return true;
     if (!westy_queue_session_can_dispatch($pdo,$sid) || !westy_workflow_can_work($pdo,$sid) || !rt_agent_online((int)$item['agent_id'],tenant_require())) return true;
     if ($a['kind']==='recipe') {
         westy_diag_session_set_open($pdo,tenant_require(),$sid,'active');
@@ -1544,6 +1597,7 @@ function westy_queue_tick_scoped(PDO $pdo): void
             $macOwner=westy_queue_mac_services($pdo,$item)?(int)$current['user_id']:null;
             $currentReasons=westy_queue_readiness($pdo,$ctx,false,null,$macOwner);
             if ($currentReasons) throw new WestyQueueRefused($currentReasons[0]);
+            if (repair_execution_schedule_live($pdo,(int)$item['agent_id'])) return;
             try { repair_execution_staff_assert_idle($pdo,(int)$item['agent_id'],(int)$current['user_id']); }
             catch (Throwable) { throw new WestyQueueRefused('device_busy'); }
             $sid=westy_diag_session_create($pdo,tenant_require(),(int)$q['user_id'],(int)$item['agent_id'],mb_substr('Troubleshoot this alert: '.$ctx['alert']['message'],0,2000),westy_autonomy_level($pdo,['user_id'=>$q['user_id']],$current));
