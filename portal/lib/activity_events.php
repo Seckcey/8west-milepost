@@ -42,7 +42,7 @@ const MP_EVENT_AUDIT_KEEP = [
     'remote_credential_recorded', 'remote_credential_replaced', 'remote_credential_rotated',
     'remote_credential_reset', 'remote_verification_receipt',
     'enroll', 'agent_update', 'tool_action_denied',
-    'execution_closed_unknown', 'execution_cancelled_unsent',
+    'execution_closed_unknown', 'execution_cancelled_unsent', 'queue_jobs_expired',
 ];
 
 /* ── Shared source vocabulary (R2) — the ONE whitelist per source semantic ─────────────────────── */
@@ -218,6 +218,10 @@ function mp_event_from_audit(array $r): array
         case 'execution_cancelled_unsent':
             $title = 'Command cancelled before delivery';
             $detail = 'An administrator cancelled it. It was never sent.';
+            break;
+        case 'queue_jobs_expired':
+            $title = 'Commands expired after waiting 7 days';
+            $detail = 'This computer never picked them up. Nothing was run. You can send them again.';
             break;
         case 'tool_action_denied':
             $title = 'Quick action blocked'; $icon = 'denied'; $sev = 'warning';

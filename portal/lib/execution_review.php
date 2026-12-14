@@ -333,10 +333,12 @@ function execution_review_collect(PDO $pdo, array $agent, bool $lock, bool $noti
     foreach ($shells as $row) {
         if ($noticeOnly && $row['state']!=='unknown') continue;
         $id=$row['action_id'];
-        if ($row['state']==='unknown' && (($row['job_id']!==null && repair_execution_native_ended($pdo,$aid,$id))
+        $linked=$row['state']==='unknown' && $row['job_id']!==null ? repair_execution_native_job($pdo,$aid,$id) : null;
+        if ($row['state']==='unknown' && (($linked!==null && repair_execution_ended($pdo,$aid,$linked))
             || endpoint_shell_closed_by_admin($pdo,$aid,$id))) continue;
         $detail=execution_review_shell_detail($row);
         $why=$row['state']!=='unknown'?'progress':($detail===null?'contact':null);
+        if ($linked!==null && ($owners[$linked]??null)==='automatic' && repair_settlement_enabled()) $why='native_automatic';
         $items[]=execution_review_item($agent,$proof,'native',$id,'Westy Companion command',
             $row['started_at'] ?? $row['created_at'],$detail,$row['script_sha256'],$why,$lock,
             max($row['started_at'],$row['expires_at'])) + ['started'=>$row['started_at']!==null];

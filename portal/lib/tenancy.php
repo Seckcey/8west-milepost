@@ -746,13 +746,42 @@ function tenant_device_has_foreign_active_native(PDO $pdo,int $agentId,bool $loc
 
 /** A job belongs to its current device. A previous tenant's receipt still excludes
  * it from manual review. Return only existence, never the earlier owner's data. */
-function tenant_device_job_has_receipt(PDO $pdo, int $agentId, int $jobId, bool $lock): bool
+function tenant_device_job_has_receipt(PDO $pdo, int $agentId, int $jobId, bool $lock, bool $includeArchived = false): bool
 {
     $q=$pdo->prepare('SELECT 1 FROM agents a JOIN jobs j ON j.agent_id=a.id
         JOIN repair_executions r ON r.job_id=j.id
-        WHERE a.tenant_id=? AND a.id=? AND a.is_archived=0 AND j.id=? LIMIT 1'.($lock?' FOR UPDATE':''));
+        WHERE a.tenant_id=? AND a.id=? AND j.id=?'.($includeArchived?'':' AND a.is_archived=0').' LIMIT 1'.($lock?' FOR UPDATE':''));
     $q->execute([tenant_require(),$agentId,$jobId]);
     return $q->fetchColumn()!==false;
+}
+
+/** Only return current tenant jobs. A link from any owner excludes its globally unique job,
+ * including after a computer changes tenants. No linked record is projected or locked. */
+function tenant_stale_queue_jobs(PDO $pdo, array $tables, int $limit, ?int $agentId = null, array $ids = []): array
+{
+    $params = [tenant_require()];
+    $filter = $lock = '';
+    if ($agentId !== null) {
+        if (!$ids) return [];
+        $marks = implode(',', array_fill(0, count($ids), '?'));
+        $filter = " AND j.agent_id=? AND j.id IN ($marks)";
+        $params = [...$params, $agentId, ...$ids];
+        $lock = ' FOR UPDATE OF j';
+    }
+    foreach (['agent_auto_updates', 'customer_security_installations', 'endpoint_shell_actions',
+              'customer_benefit_protection_intents'] as $table) {
+        if (isset($tables[$table])) $filter .= " AND NOT EXISTS (SELECT 1 FROM $table link WHERE link.job_id=j.id)";
+    }
+    $days = REPAIR_EXECUTION_QUEUE_MAX_DAYS;
+    $q = $pdo->prepare(script_runs_legacy_sql($pdo, "SELECT j.id,j.agent_id,j.job_type FROM jobs j
+        JOIN agents a ON a.id=j.agent_id WHERE a.tenant_id=? AND j.status='queued' AND j.picked_at IS NULL
+        AND j.created_at<=UTC_TIMESTAMP()-INTERVAL $days DAY
+        AND j.job_type NOT IN ('file_push','file_pull')
+        AND j.job_type NOT IN ('host_isolate','host_isolate_lift')
+        $filter/*script_run_legacy*/ ORDER BY j.id LIMIT ? $lock", 'j'));
+    foreach ([...$params, $limit] as $i => $value) $q->bindValue($i + 1, $value, PDO::PARAM_INT);
+    $q->execute();
+    return $q->fetchAll(PDO::FETCH_ASSOC);
 }
 
 /** A real-time claim can return to poll with no pickup timestamp. Only disclose

@@ -38,6 +38,8 @@ try {
         }
         try { $holdLapsed += repair_execution_hold_lapse_tick($pdo); }
         catch (Throwable $e) { error_log('[milepost] Hold lapse audit unavailable for tenant '.$tid.' ('.get_class($e).')'); }
+        try { repair_execution_expire_stale_queue_tick($pdo); }
+        catch (Throwable $e) { error_log('[milepost] Queue expiry unavailable for tenant '.$tid.' ('.get_class($e).')'); }
         mp_hw_tick($pdo);
         $queueLock = diag_lock($pdo, 'queue');
         if ($queueLock === null) return;

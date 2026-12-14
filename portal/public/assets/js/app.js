@@ -450,15 +450,17 @@
       return String(t || '').replace(/_/g, ' ');
     };
     var statusLabel = function (s, j) {
+      if (s === 'expired' && j && j.picked_at === null) return 'Not sent';
       if (j && j.saved_run) {
         if (s === 'running') return 'Sent, waiting for result';
-        if (s === 'expired') return j.picked_at ? 'Result unknown' : 'Not started';
+        if (s === 'expired') return 'Result unknown';
         if ((s === 'done' || s === 'error') && j.exit_code === null) return 'Finished; outcome unknown';
       }
       return STATUS_LABELS[s] || String(s || '');
     };
     // What came back, in words. Mirrors agent.php's server render.
     var resultWords = function (j) {
+      if (j.status === 'expired' && j.picked_at === null) return 'Nothing was run';
       var code = j.exit_code;
       if (code === null || code === undefined) {
         if (j.saved_run && (j.status === 'done' || j.status === 'error')) return 'Outcome unknown: no exit code';

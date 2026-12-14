@@ -1267,6 +1267,7 @@ $render_recent = function () use ($id, $jobRows, $isAdmin): void {
     $statusWords = ['queued' => 'Waiting', 'running' => 'Running', 'done' => 'Finished', 'error' => 'Failed', 'expired' => 'Did not finish in time'];
     $resultWords = static function (array $j): string {
         $status = (string)$j['status'];
+        if ($status === 'expired' && $j['picked_at'] === null) return 'Nothing was run';
         if ($j['exit_code'] === null) {
             if (!empty($j['script_run_id']) && in_array($status, ['done','error'], true)) return 'Outcome unknown: no exit code';
             if ($status === 'queued' || $status === 'running') return 'Not finished yet';
@@ -1285,9 +1286,10 @@ $render_recent = function () use ($id, $jobRows, $isAdmin): void {
     <tbody>
     <?php foreach ($jobRows as $j): $startedAt = strtotime((string)$j['created_at'] . ' UTC');
         $statusText = $statusWords[(string)$j['status']] ?? (string)$j['status'];
-        if (!empty($j['script_run_id'])) {
+        if ($j['status'] === 'expired' && $j['picked_at'] === null) $statusText = 'Not sent';
+        elseif (!empty($j['script_run_id'])) {
             if ($j['status'] === 'running') $statusText = 'Sent, waiting for result';
-            elseif ($j['status'] === 'expired') $statusText = empty($j['picked_at']) ? 'Not started' : 'Result unknown';
+            elseif ($j['status'] === 'expired') $statusText = 'Result unknown';
             elseif (in_array($j['status'], ['done','error'], true) && $j['exit_code'] === null) $statusText = 'Finished; outcome unknown';
         }
     ?>
