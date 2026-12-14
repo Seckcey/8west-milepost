@@ -405,8 +405,9 @@ func (r *agentRunner) runHeartbeat(ctx context.Context) error {
 		digest := sha256.Sum256([]byte("milepost-term-key-id|" + r.terminalKey))
 		hb.TerminalKeyID = hex.EncodeToString(digest[:8])
 	}
-	response, err := r.portal.heartbeat(ctx, r.state.Token, hb)
-	if r.rotating && r.gate.Current() != r.currentCredential() {
+	sent := r.currentCredential()
+	response, err := r.portal.heartbeat(ctx, sent.Token, hb)
+	if r.rotating && r.gate.Current() != sent {
 		// The bind installed a newer credential during this request.
 		return errAuthPending
 	}
@@ -415,6 +416,9 @@ func (r *agentRunner) runHeartbeat(ctx context.Context) error {
 			return r.recoverUnauthorized(ctx)
 		}
 		return fmt.Errorf("heartbeat: %w", err)
+	}
+	if r.gate != nil {
+		r.gate.confirmHeartbeat(sent)
 	}
 	if keyCap {
 		r.updateTerminal(response)

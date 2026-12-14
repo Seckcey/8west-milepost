@@ -11,13 +11,14 @@ import (
 var errAuthPending = errors.New("credential recovery pending")
 
 type credentialGate struct {
-	mu        sync.RWMutex
-	snapshot  credentialSnapshot
-	exchanges *sync.WaitGroup
-	rotate    sync.Mutex
-	helperMu  sync.Mutex
-	pending   atomic.Bool
-	rejected  chan credentialSnapshot
+	mu          sync.RWMutex
+	snapshot    credentialSnapshot
+	unconfirmed bool // The portal has not received capabilities for this epoch.
+	exchanges   *sync.WaitGroup
+	rotate      sync.Mutex
+	helperMu    sync.Mutex
+	pending     atomic.Bool
+	rejected    chan credentialSnapshot
 }
 
 func newCredentialGate(c credentialSnapshot) *credentialGate {
@@ -28,6 +29,20 @@ func (g *credentialGate) Current() credentialSnapshot {
 	g.mu.RLock()
 	defer g.mu.RUnlock()
 	return g.snapshot
+}
+
+func (g *credentialGate) jobsReady(c credentialSnapshot) bool {
+	g.mu.RLock()
+	defer g.mu.RUnlock()
+	return g.snapshot == c && !g.unconfirmed
+}
+
+func (g *credentialGate) confirmHeartbeat(c credentialSnapshot) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.snapshot == c {
+		g.unconfirmed = false
+	}
 }
 
 func (g *credentialGate) Use(fn func(credentialSnapshot) error) error {
@@ -68,6 +83,7 @@ func (g *credentialGate) Rotate(fn func() (string, error)) error {
 	}
 	g.mu.Lock()
 	g.snapshot = credentialSnapshot{token, g.snapshot.Epoch + 1}
+	g.unconfirmed = true
 	g.mu.Unlock()
 	return nil
 }
@@ -181,7 +197,7 @@ func (r *agentRunner) finishRotation(ctx context.Context, result rotationResult)
 		r.bindDelay = 0
 		r.nextBind = time.Time{}
 		r.nextRecovery = time.Time{}
-		r.follow = time.After(5 * time.Second)
+		r.follow = time.After(0)
 		return nil
 	}
 	if retryRecovery {

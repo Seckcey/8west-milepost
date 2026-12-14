@@ -180,6 +180,9 @@ func (m *jobManager) run(ctx context.Context, gate *credentialGate) error {
 		}
 		var envelope *jobEnvelope
 		err := gate.Use(func(c credentialSnapshot) error {
+			if !gate.jobsReady(c) {
+				return nil
+			}
 			var pollErr error
 			envelope, pollErr = m.portal.pollJob(ctx, c.Token)
 			return pollErr
@@ -188,7 +191,7 @@ func (m *jobManager) run(ctx context.Context, gate *credentialGate) error {
 			return err
 		}
 		if err != nil || envelope == nil {
-			if err := waitJobLoop(ctx, m.retryDelay); err != nil {
+			if err := m.wait(ctx, m.retryDelay); err != nil {
 				return err
 			}
 			continue
@@ -292,7 +295,7 @@ func (m *jobManager) executeJob(ctx context.Context, g *credentialGate, p native
 		// Check inside Use so a concurrent bind either waits for us or goes first.
 		waiting := false
 		err := g.Use(func(c credentialSnapshot) error {
-			waiting = g.pending.Load()
+			waiting = g.pending.Load() || !g.jobsReady(c)
 			if !waiting && helper != nil && updateAdmissionRefused(result) {
 				probe, cancel := context.WithTimeout(ctx, min(helperCapabilityProbeTimeout, until.Sub(m.now())))
 				status := helper.Status(probe)
