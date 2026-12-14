@@ -202,7 +202,10 @@ function mp_config_set_path_values(string $source, array $path, array $values): 
     return implode('', array_map('mp_config_text', $tokens));
 }
 
-/** Metadata-only rebuild updates for an already published native platform; no key or file access. */
+/**
+ * Rebuilds refresh metadata only. A newer Linux release also moves both version pins together
+ * after checking the existing installer and update channels agree. No key or file access.
+ */
 function mp_config_native_release_updates(array $base, array $manifest, string $platform): array
 {
     if (!array_key_exists('native_agent_management', $base)) return [];
@@ -213,19 +216,61 @@ function mp_config_native_release_updates(array $base, array $manifest, string $
     if (!array_key_exists($platform, $native['releases'])) return [];
     $prior = $native['releases'][$platform];
     if (!is_array($prior)) throw new RuntimeException('existing native platform pins must be an array');
+    $versionPins = [];
+    $versionChange = $platform === 'linux' && (
+        ($prior['amd64']['version'] ?? null) !== $manifest['agentVersion']
+        || ($prior['arm64']['version'] ?? null) !== $manifest['agentVersion']
+    );
+    if ($versionChange) {
+        $pinned = $prior['amd64']['version'] ?? null;
+        $package = $prior['amd64']['package_version'] ?? null;
+        $arches = array_column($manifest['artifacts'], 'architecture');
+        sort($arches);
+        if ($arches !== ['amd64', 'arm64'] || !is_array($prior['amd64'] ?? null) || !is_array($prior['arm64'] ?? null)
+            || $pinned !== ($prior['arm64']['version'] ?? null) || $package !== ($prior['arm64']['package_version'] ?? null)) {
+            throw new RuntimeException('Linux architectures must both be present and agree on existing version and package_version');
+        }
+        $next = $manifest['agentVersion'];
+        $pattern = '/^(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}$/D';
+        if (!is_string($pinned) || !is_string($next) || !preg_match($pattern, $pinned) || !preg_match($pattern, $next)) {
+            throw new RuntimeException('malformed Linux agent version; expected x.y.z without leading zeros');
+        }
+        // Compare decimal components without overflowing PHP integers.
+        $oldParts = explode('.', $pinned);
+        foreach (explode('.', $next) as $i => $part) {
+            if ($part === $oldParts[$i]) continue;
+            $order = (strlen($part) <=> strlen($oldParts[$i])) ?: strcmp($part, $oldParts[$i]);
+            if ($order < 0) throw new RuntimeException('Linux manifest version is older than the pinned release');
+            break;
+        }
+        if (!is_string($package)) throw new RuntimeException('malformed pinned Linux package_version');
+        if (!is_string($manifest['packageVersion'] ?? null)
+            || !preg_match('/^' . preg_quote($next, '/') . '-[1-9][0-9]*$/D', $manifest['packageVersion'])) {
+            throw new RuntimeException('malformed Linux package version; expected agentVersion-N with a positive revision');
+        }
+        $installer = $base['linux_agent'] ?? [];
+        $expected = ['package_version' => $package, 'sha256_amd64' => $prior['amd64']['sha256'] ?? null,
+            'sha256_arm64' => $prior['arm64']['sha256'] ?? null];
+        foreach ($expected as $key => $value) {
+            if (array_key_exists($key, $installer) && $installer[$key] !== $value) {
+                throw new RuntimeException("linux_agent.$key disagrees with existing Linux release pins; edit by hand");
+            }
+        }
+        $versionPins = ['version' => $next, 'package_version' => $manifest['packageVersion']];
+    }
     $updates = [];
     foreach ($manifest['artifacts'] as $artifact) {
         $arch = $artifact['architecture'];
         $release = $prior[$arch] ?? null;
-        if (!is_array($release) || ($release['version'] ?? null) !== $manifest['agentVersion']
-            || ($platform === 'linux' && ($release['package_version'] ?? null) !== $manifest['packageVersion'])) {
+        if (!$versionChange && (!is_array($release) || ($release['version'] ?? null) !== $manifest['agentVersion']
+            || ($platform === 'linux' && ($release['package_version'] ?? null) !== $manifest['packageVersion']))) {
             throw new RuntimeException('existing native release version must match the rebuild');
         }
         if (!is_string($release['sha256'] ?? null) || !is_int($release['size_bytes'] ?? null)
             || !is_string($release['source_commit'] ?? null)) {
             throw new RuntimeException('existing native release pin types are invalid');
         }
-        $updates[$arch] = ['sha256' => $artifact['sha256'], 'size_bytes' => $artifact['bytes'],
+        $updates[$arch] = $versionPins + ['sha256' => $artifact['sha256'], 'size_bytes' => $artifact['bytes'],
             'source_commit' => $manifest['sourceCommit']];
     }
     return $updates;
