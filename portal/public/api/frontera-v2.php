@@ -24,6 +24,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
 if (!mp_frontera_is_https() || ($_SERVER['QUERY_STRING'] ?? '') !== '') {
     mp_frontera_tunnel_device_reply($unavailable, 400);
 }
+enforce_https();
 if (($_SERVER['CONTENT_TYPE'] ?? '') !== 'application/json' || isset($_SERVER['HTTP_CONTENT_ENCODING'])) {
     mp_frontera_tunnel_device_reply($unavailable, 415);
 }

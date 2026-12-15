@@ -717,9 +717,27 @@ function mp_frontera_tunnel_staff_status(
 /** Minimal outcome audit wrapper that never records keys, bootstrap, transcripts, or credentials. */
 function mp_frontera_tunnel_audit(PDO $pdo, int $tenantId, ?int $userId, int $agentId, string $action): void
 {
-    if ($tenantId < 1 || $agentId < 1 || ($userId !== null && $userId < 1)
-        || preg_match('/\A[a-z0-9_.:-]{1,64}\z/', $action) !== 1) {
+    if ($tenantId < 1 || $agentId < 1 || ($userId !== null && $userId < 1)) {
         return;
     }
-    mp_frontera_audit_outcome($pdo, $tenantId, $userId, $agentId, $action);
+    switch ($action) {
+        case 'frontera_tunnel_host_registered':
+            mp_frontera_audit_outcome($pdo, $tenantId, $userId, $agentId, 'frontera_tunnel_host_registered');
+            break;
+        case 'frontera_tunnel_connect_pending':
+            mp_frontera_audit_outcome($pdo, $tenantId, $userId, $agentId, 'frontera_tunnel_connect_pending');
+            break;
+        case 'frontera_tunnel_viewer_issued':
+            mp_frontera_audit_outcome($pdo, $tenantId, $userId, $agentId, 'frontera_tunnel_viewer_issued');
+            break;
+        case 'frontera_tunnel_stopped':
+            mp_frontera_audit_outcome($pdo, $tenantId, $userId, $agentId, 'frontera_tunnel_stopped');
+            break;
+        case 'frontera_tunnel_stop_confirmed':
+            mp_frontera_audit_outcome($pdo, $tenantId, $userId, $agentId, 'frontera_tunnel_stop_confirmed');
+            break;
+        case 'frontera_tunnel_stop_unconfirmed':
+            mp_frontera_audit_outcome($pdo, $tenantId, $userId, $agentId, 'frontera_tunnel_stop_unconfirmed');
+            break;
+    }
 }

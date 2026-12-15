@@ -49,9 +49,8 @@ function mp_frontera_tunnel_assets(array $config, string $portalRoot = APP_ROOT)
     return ['js' => $js, 'css' => $css];
 }
 
-function mp_frontera_tunnel_asset_serve(string $kind): never
+function mp_frontera_tunnel_asset_serve(string $kind, array $user): never
 {
-    mp_frontera_tunnel_staff_headers();
     $method = $_SERVER['REQUEST_METHOD'] ?? '';
     if (!in_array($method, ['GET', 'HEAD'], true)) {
         header('Allow: GET, HEAD');
@@ -66,7 +65,7 @@ function mp_frontera_tunnel_asset_serve(string $kind): never
         exit;
     }
     try {
-        $actor = mp_frontera_tunnel_staff_actor(current_user());
+        $actor = mp_frontera_tunnel_staff_actor($user);
         $config = mp_frontera_tunnel_config();
         if ($actor === null || $config === null) {
             http_response_code(403);

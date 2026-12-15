@@ -277,7 +277,7 @@ function mp_frontera_tunnel_test_run(): void
             === ['selected' => false, 'blocked' => true, 'config' => null],
         'Non-nominated staff user must be blocked on v2 installation'
     );
-    $tokenHash = 'f4e3d2c1b0a9f8e7d6c5b4a39281706f5e4d3c2b1a09f8e7d6c5b4a39281706f';
+    $tokenHash = hash('sha256', 'synthetic enrolled device');
     mp_frontera_tunnel_test_assert(
         mp_frontera_tunnel_select_device([
             'id' => 42,

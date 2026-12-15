@@ -325,6 +325,7 @@ try {
         || !mp_frontera_tunnel_staff_request_matches($_SERVER, $origin, MP_FRONTERA_TUNNEL_STAFF_PATH)) {
         mp_frontera_tunnel_staff_reply(400, $unavailable, $json);
     }
+    enforce_https();
     if (!mp_frontera_tunnel_staff_post_origin($_SERVER, $origin, $json)) {
         mp_frontera_tunnel_staff_reply(403, $unavailable, $json);
     }
@@ -339,11 +340,15 @@ try {
         mp_frontera_tunnel_staff_reply(400, $unavailable, $json);
     }
 
-    $actor = mp_frontera_tunnel_staff_actor(current_user());
+    if (current_user() === null) {
+        mp_frontera_tunnel_staff_reply(403, $unavailable, $json);
+    }
+    $actor = mp_frontera_tunnel_staff_actor(require_login('clients.php'));
     $sessionId = session_id();
     if ($actor === null || !mp_frontera_tunnel_staff_session_matches($actor, $input['csrf'], $sessionId)) {
         mp_frontera_tunnel_staff_reply(403, $unavailable, $json);
     }
+    csrf_check();
     tenant_bind($actor['tenant_id']);
     $reopen = static fn(): bool => mp_frontera_tunnel_staff_actor(current_user()) === $actor
         && mp_frontera_tunnel_staff_session_matches($actor, $input['csrf'], $sessionId);
