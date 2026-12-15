@@ -1,0 +1,741 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using static EightWest.Agent.FronteraTunnelRunClock;
+using Foreground = EightWest.Agent.FronteraTunnelForeground;
+using Proof = EightWest.Agent.FronteraTunnelProof;
+
+namespace EightWest.Agent
+{
+    // Owns one authenticated offer epoch. An injected scheduler can start another step while an earlier
+    // step is awaiting its synthetic transport. All state changes and result acceptance are serialized.
+    internal sealed class FronteraTunnelRun
+    {
+        private const long PollInterval = 10_000, PollLifetime = 45_000, RenewInterval = 20_000;
+        private const long NativeLifetime = 30_000, JoinLifetime = 12_000, MaxTransportLifetime = 3_000;
+        private const int AttemptLimit = 4096;
+
+        private enum Stage { Present, Prepare, Repoll, SignLaunch, Prove, SignRegistration, Register, Begin, Active, Stopped }
+        private enum Kind { Present, Foreground, Broker, SignLaunch, SignRegistration, SignRenewal, AckStop, Drain }
+
+        private sealed class Attempt
+        {
+            internal readonly Proof.Launch Launch;
+            internal readonly CancellationTokenSource Cancellation = new CancellationTokenSource();
+            internal Stage Stage;
+            internal Foreground Link;
+            internal string PrepareNonce, PeerConnection, Signature;
+            internal Proof.Registration Registration;
+            internal Proof.HostBootstrap Bootstrap;
+            internal Dictionary<string, object> Renewal;
+            internal bool Signed, Finished, BrokerUncertain, BrokerExpired, DrainStarted, Drained;
+            internal byte[] StopAck;
+            internal long PresentUntil, LaunchUntil, ProveUntil, CheckAt, VisibleUntil, PrepareAt, RepollAt, JoinUntil, RegisterUntil;
+            internal long NativeUntil, RenewAt, HardUntil, HardUnix, BootstrapAt, BootstrapUnix;
+            internal long TransportUntil, TransportUnix, TransportSequence, TransportElapsed, DrainUntil, SnapshotSequence;
+
+            internal Attempt(Proof.Launch launch) { Launch = launch; }
+        }
+
+        private sealed class Work
+        {
+            internal readonly Kind Kind;
+            internal readonly Attempt Attempt;
+            internal readonly CancellationTokenSource OwnedCancellation;
+            internal readonly CancellationToken Cancellation;
+            internal readonly long Started;
+            internal FronteraTunnelOperation Operation;
+            internal Foreground.Kind Command;
+            internal byte[] Bytes;
+            internal long Until, PollBound;
+            internal bool Repoll, Invalidated, Dispatched, CancellationRequested;
+            internal string Kx, Sign, Nonce;
+            internal Dictionary<string, object> Renewal;
+
+            internal Work(Kind kind, Attempt attempt, long started)
+            {
+                Kind = kind;
+                Attempt = attempt;
+                if (kind == Kind.AckStop || kind == Kind.Drain || attempt == null)
+                    OwnedCancellation = new CancellationTokenSource();
+                Cancellation = (OwnedCancellation ?? attempt.Cancellation).Token;
+                Started = started;
+            }
+        }
+
+        private readonly object _gate = new object();
+        private readonly FronteraTunnelRunClock _clock = new FronteraTunnelRunClock();
+        private readonly Func<FronteraTunnelRunTime> _readTime;
+        private readonly Func<Foreground.Peer> _readPeer;
+        private readonly Func<string> _nonce;
+        private readonly IFronteraTunnelRunIo _io;
+        private readonly IFronteraTunnelRunSigner _signer;
+        private readonly FronteraTunnelWire _wire;
+        private readonly HashSet<string> _attempts = new HashSet<string>(StringComparer.Ordinal);
+        private List<CancellationTokenSource> _cancelPending;
+        private FronteraTunnelOffer _offer;
+        private Attempt _attempt;
+        private Work _poll, _control, _foreground, _drain, _ack;
+        private long _pollAt, _onlineUntil, _stopUntil, _drainedAt, _signedStopUntil;
+        private string _stoppedNonce;
+        private bool _retired, _clockFaulted, _stopReceipt, _stopDrained, _signedStopObserved, _discoveryNeedsIdle;
+
+        internal FronteraTunnelRun(FronteraTunnelOffer offer, Func<FronteraTunnelRunTime> readTime,
+            Func<Foreground.Peer> readPeer, Func<string> nonce, IFronteraTunnelRunIo io,
+            Func<FronteraTunnelWire, Func<long>, IFronteraTunnelRunSigner> createSigner)
+        {
+            _offer = offer ?? throw new ArgumentNullException(nameof(offer));
+            _readTime = readTime ?? throw new ArgumentNullException(nameof(readTime));
+            _readPeer = readPeer ?? throw new ArgumentNullException(nameof(readPeer));
+            _nonce = nonce ?? throw new ArgumentNullException(nameof(nonce));
+            _io = io ?? throw new ArgumentNullException(nameof(io));
+            if (createSigner == null) throw new ArgumentNullException(nameof(createSigner));
+            _wire = new FronteraTunnelWire(offer, () => Volatile.Read(ref _offer), () => _readTime().Elapsed);
+            _signer = createSigner(_wire, () => _readTime().Unix) ?? throw new ArgumentException(nameof(createSigner));
+        }
+
+        internal bool ObserveOffer(FronteraTunnelOffer latest) => Change(() =>
+        {
+            if (!Refresh() || latest == null || !_offer.IsCurrent(latest, _clock.Now))
+            {
+                Retire();
+                return false;
+            }
+            Volatile.Write(ref _offer, latest);
+            return true;
+        });
+
+        internal void Stop() => Change(() =>
+        {
+            Refresh();
+            if (_attempt == null && _poll != null) InvalidateDiscovery();
+            StopAttempt();
+            return true;
+        });
+
+        // The receipt and the positive cleanup result answer separate questions.
+        internal bool StopReceipt => Change(() => _stopReceipt);
+        internal bool StopDrained => Change(() => _stopDrained);
+        internal bool Retired => Change(() => _retired);
+
+        internal bool ReceiveStop(byte[] frame) => Change(() =>
+        {
+            Refresh(checkVisibility: false);
+            if (_attempt?.Link == null
+                || !Foreground.TryDecode(frame, out var info) || info.Type != Foreground.Kind.Stop) return false;
+            var accepted = _attempt.Link.TryReceive(frame, _readPeer(), _clock.Now, out var response);
+            StopAttempt();
+            if (response != null) _attempt.StopAck = response;
+            return accepted;
+        });
+
+        // The caller supplies an independently verified signed Stop window for this prepared run.
+        // until is already projected onto this owner's monotonic clock with transport delay deducted.
+        internal bool RecordSignedStop(string nonce, long until) => Change(() =>
+        {
+            Refresh(checkVisibility: false);
+            if (nonce == null || nonce != (_attempt?.PrepareNonce ?? _stoppedNonce)) return false;
+            StopAttempt();
+            if (_signedStopObserved) return false;
+            _signedStopObserved = true;
+            if (_clockFaulted || _clock.Now >= _stopUntil || until <= _clock.Now || until - _clock.Now > MaxTransportLifetime)
+                return false;
+            _stopReceipt = true;
+            _signedStopUntil = Math.Min(until, _stopUntil);
+            _stopDrained = _drainedAt != 0 && _drainedAt < _signedStopUntil;
+            return true;
+        });
+
+        // Called only with independent positive expiry evidence, after old broker requests have settled.
+        internal bool ConfirmBrokerExpiry(string attempt) => Change(() =>
+        {
+            if (_attempt?.Stage != Stage.Stopped || _attempt.Launch.Attempt != attempt || _control != null || _poll != null)
+                return false;
+            _attempt.BrokerExpired = true;
+            FinishStoppedAttempt();
+            return true;
+        });
+
+        internal bool CanReleaseEpoch(bool brokerRegistrationExpired) => Change(() =>
+            _retired && _attempt == null && _poll == null && brokerRegistrationExpired);
+
+        internal FronteraTunnelRunDeadlines? ReadNativeDeadlines() => Change<FronteraTunnelRunDeadlines?>(() =>
+        {
+            if (!Refresh() || _attempt?.Stage != Stage.Active) return null;
+            return ReadBounds(_attempt);
+        });
+
+        // The synthetic BEGIN adapter calls immediately before handing the bound attempt to the host.
+        internal FronteraTunnelRunStagingDeadlines? ReadStagingDeadlines(string attempt, string prepareNonce, string beginNonce)
+            => Change<FronteraTunnelRunStagingDeadlines?>(() =>
+            {
+                if (!Refresh() || _attempt?.Stage != Stage.Begin || _foreground?.Command != Foreground.Kind.Begin
+                    || !_foreground.Dispatched || _foreground.Attempt != _attempt || attempt != _attempt.Launch.Attempt
+                    || prepareNonce != _attempt.PrepareNonce || beginNonce != _foreground.Nonce) return null;
+                var until = BeginUntil(_attempt);
+                if (_clock.Now >= until) return null;
+                return new FronteraTunnelRunStagingDeadlines(attempt, beginNonce, until, ReadBounds(_attempt));
+            });
+
+        private FronteraTunnelRunDeadlines ReadBounds(Attempt run) =>
+            new FronteraTunnelRunDeadlines(run.PrepareNonce, ++run.SnapshotSequence, _clock.Now, _clock.Unix,
+                run.NativeUntil, _onlineUntil, Add(_offer.ReceivedAt, FronteraTunnelOffer.LifetimeMilliseconds),
+                Math.Min(run.HardUntil, _clock.Project(run.HardUnix)), run.VisibleUntil, PendingJoinUntil(run));
+
+        private static long? PendingJoinUntil(Attempt run) =>
+            run.JoinUntil != 0 && run.TransportSequence == 0 ? run.JoinUntil : (long?)null;
+
+        internal bool ReceiveTransportGrant(string nonce, long sequence, long elapsed, long untilUnix, long ttl) => Change(() =>
+        {
+            if (!Refresh() || _attempt?.Stage != Stage.Active) return false;
+            var run = _attempt;
+            if (nonce != run.PrepareNonce || run.TransportSequence == long.MaxValue || sequence != run.TransportSequence + 1)
+                return false;
+            if (elapsed < run.TransportElapsed || elapsed > _clock.Now - run.PrepareAt || ttl <= 0
+                || ttl > MaxTransportLifetime || untilUnix <= _clock.Unix)
+            {
+                StopAttempt();
+                return false;
+            }
+            var until = Math.Min(Add(Add(run.PrepareAt, elapsed), ttl),
+                Math.Min(_clock.Project(untilUnix), Add(_clock.Now, ttl)));
+            if (until <= _clock.Now)
+            {
+                StopAttempt();
+                return false;
+            }
+            run.TransportElapsed = elapsed;
+            run.TransportSequence = sequence;
+            run.TransportUntil = until;
+            run.TransportUnix = untilUnix;
+            return true;
+        });
+
+        internal bool CanUseMedia(string nonce, long sequence) => Change(() =>
+            Refresh() && _attempt?.Stage == Stage.Active && nonce == _attempt.PrepareNonce
+                && sequence == _attempt.TransportSequence && _attempt.TransportUntil > _clock.Now);
+
+        internal Task<bool> StepAsync()
+        {
+            var work = Change(Next);
+            return work == null ? Task.FromResult(false) : ExecuteAsync(work);
+        }
+
+        private T Change<T>(Func<T> change)
+        {
+            List<CancellationTokenSource> cancel = null;
+            try
+            {
+                lock (_gate)
+                {
+                    try { return change(); }
+                    finally { cancel = _cancelPending; _cancelPending = null; }
+                }
+            }
+            finally
+            {
+                if (cancel != null)
+                {
+                    foreach (var source in cancel)
+                    {
+                        try { source.Cancel(); }
+                        catch (AggregateException) { /* Revocation precedes cancellation callbacks. */ }
+                    }
+                }
+            }
+        }
+
+        private bool Refresh(bool checkVisibility = true)
+        {
+            var sample = _readTime();
+            ExpireCleanup(Math.Max(_clock.Now, sample.Elapsed));
+            if (!_clock.Read(sample))
+            {
+                _clockFaulted = true;
+                Retire();
+                return false;
+            }
+            if (_retired) return false;
+            if (!_wire.IsCurrent())
+            {
+                Retire();
+                return false;
+            }
+            var run = _attempt;
+            if (run == null || run.Stage == Stage.Stopped) return true;
+            if (_clock.Now >= _onlineUntil || (checkVisibility && run.Link != null && !run.Link.Observe(_readPeer(), _clock.Now))
+                || (run.Stage == Stage.Present && _clock.Now >= run.PresentUntil)
+                || (run.JoinUntil == 0 && _clock.Now >= run.ProveUntil)
+                || (PendingJoinUntil(run) is long joinUntil && _clock.Now >= joinUntil)
+                || (run.RegisterUntil != 0 && run.Stage != Stage.Active
+                    && (_clock.Now >= run.RegisterUntil || _clock.Unix >= run.Registration.RegisterBy))
+                || (run.NativeUntil != 0 && _clock.Now >= run.NativeUntil)
+                || (run.HardUnix != 0 && (_clock.Now >= run.HardUntil || _clock.Unix >= run.HardUnix))
+                || (run.TransportUntil != 0 && (_clock.Now >= run.TransportUntil || _clock.Unix >= run.TransportUnix)))
+                StopAttempt();
+            return true;
+        }
+
+        private void Retire()
+        {
+            if (_retired) return;
+            _retired = true;
+            _wire.Retire(FronteraTunnelRetirement.OfferLost);
+            if (_attempt == null && _poll != null) InvalidateDiscovery();
+            StopAttempt();
+        }
+
+        private void InvalidateDiscovery()
+        {
+            if (_poll.Invalidated) return;
+            _poll.Invalidated = true;
+            _discoveryNeedsIdle |= _poll.Dispatched;
+            QueueCancellation(_poll.OwnedCancellation);
+        }
+
+        private void QueueCancellation(CancellationTokenSource source)
+        {
+            if (_cancelPending == null) _cancelPending = new List<CancellationTokenSource>();
+            _cancelPending.Add(source);
+        }
+
+        private void ExpireCleanup(long now)
+        {
+            if (_ack != null && now >= _ack.Until)
+            {
+                QueueCancellation(_ack.OwnedCancellation);
+                _ack = null;
+            }
+            if (_drain != null && !_drain.CancellationRequested && now >= _drain.Until)
+            {
+                _drain.CancellationRequested = true;
+                QueueCancellation(_drain.OwnedCancellation);
+            }
+        }
+
+        private void StopAttempt(byte[] ack = null)
+        {
+            var run = _attempt;
+            if (run == null || run.Stage == Stage.Stopped) return;
+            run.Stage = Stage.Stopped;
+            run.Link?.Close();
+            run.Signature = null;
+            run.Renewal = null;
+            run.StopAck = ack;
+            run.DrainUntil = Add(_clock.Now, MaxTransportLifetime);
+            _stoppedNonce = run.PrepareNonce;
+            _stopUntil = run.DrainUntil;
+            QueueCancellation(run.Cancellation);
+        }
+
+        private void FinishStoppedAttempt()
+        {
+            var run = _attempt;
+            if (run?.Stage != Stage.Stopped) return;
+            if (run.Signed && !run.Finished && (_control == null || _control.Kind == Kind.SignLaunch))
+            {
+                run.Finished = true;
+                try { if (!_signer.FinishRun(run.Launch)) Retire(); }
+                catch (Exception) { Retire(); }
+            }
+            if (_foreground != null || _control != null || _poll != null || !run.Drained
+                || _drain != null || _ack != null || (run.StopAck != null && _clock.Now < run.DrainUntil)
+                || (run.BrokerUncertain && !run.BrokerExpired)) return;
+            _attempt = null;
+        }
+
+        private Work Next()
+        {
+            Refresh();
+            if (_attempt?.Stage == Stage.Stopped)
+            {
+                FinishStoppedAttempt();
+                if (_attempt != null) return NextCleanup(_attempt);
+            }
+            if (_retired) return null;
+            var run = _attempt;
+            if (_foreground == null && run?.Link != null)
+            {
+                var send = NextForeground(run);
+                if (send != null) return send;
+                if (run.Stage == Stage.Stopped) return NextCleanup(run);
+            }
+            if (_poll == null && (_clock.Now >= _pollAt || run?.Stage == Stage.Repoll))
+            {
+                var poll = Broker(run, FronteraTunnelOperation.Poll);
+                poll.Repoll = run?.Stage == Stage.Repoll;
+                _pollAt = Add(_clock.Now, PollInterval);
+                return _poll = poll;
+            }
+            if (_control != null || run == null) return null;
+            switch (run.Stage)
+            {
+                case Stage.Present:
+                    _control = NewWork(Kind.Present, run);
+                    _control.Until = run.PresentUntil;
+                    return _control;
+                case Stage.SignLaunch: return _control = NewWork(Kind.SignLaunch, run);
+                case Stage.Prove: return _control = Broker(run, FronteraTunnelOperation.Prove);
+                case Stage.SignRegistration:
+                    _control = NewWork(Kind.SignRegistration, run);
+                    _control.Kx = run.Link.Kx;
+                    _control.Sign = run.Link.Sign;
+                    return _control;
+                case Stage.Register: return _control = Broker(run, FronteraTunnelOperation.RegisterHost);
+                case Stage.Active:
+                    if (run.Signature != null) return _control = Broker(run, FronteraTunnelOperation.RenewMedia);
+                    if (run.Renewal != null)
+                    {
+                        _control = NewWork(Kind.SignRenewal, run);
+                        _control.Renewal = run.Renewal;
+                        return _control;
+                    }
+                    if (_clock.Now >= run.RenewAt) return _control = Broker(run, FronteraTunnelOperation.ChallengeMedia);
+                    break;
+            }
+            return null;
+        }
+
+        private Work NextCleanup(Attempt run)
+        {
+            if (_clock.Now < run.DrainUntil && _ack == null && run.StopAck != null)
+            {
+                _ack = NewWork(Kind.AckStop, run);
+                _ack.Bytes = run.StopAck;
+                _ack.Until = run.DrainUntil;
+                run.StopAck = null;
+                return _ack;
+            }
+            if (!run.DrainStarted)
+            {
+                run.DrainStarted = true;
+                _drain = NewWork(Kind.Drain, run);
+                _drain.Until = _clock.Now < run.DrainUntil ? run.DrainUntil : Add(_clock.Now, MaxTransportLifetime);
+                return _drain;
+            }
+            return null;
+        }
+
+        private Work NewWork(Kind kind, Attempt run) => new Work(kind, run, _clock.Now);
+
+        private Work Broker(Attempt run, FronteraTunnelOperation op)
+        {
+            var work = NewWork(Kind.Broker, run);
+            work.Operation = op;
+            work.PollBound = _onlineUntil;
+            var polling = op == FronteraTunnelOperation.Poll;
+            var proving = op == FronteraTunnelOperation.Prove;
+            var registering = op == FronteraTunnelOperation.RegisterHost;
+            if (proving) run.JoinUntil = Add(work.Started, JoinLifetime);
+            FronteraTunnelWire.TryEncode(op, _offer.Generation, _signer.PublicKey, out work.Bytes,
+                polling ? null : run.Launch.Attempt, polling || proving ? null : run.Registration.Session,
+                proving || registering || op == FronteraTunnelOperation.RenewMedia ? run.Signature : null,
+                registering ? run.Link.Kx : null, registering ? run.Link.Sign : null);
+            return work;
+        }
+
+        private Work NextForeground(Attempt run)
+        {
+            Foreground.Kind kind;
+            Foreground.BeginAuthorization authorization = null;
+            if (run.Link.State == Foreground.Phase.New) kind = Foreground.Kind.Hello;
+            else if (_clock.Now >= run.CheckAt) kind = Foreground.Kind.Check;
+            else if (run.Link.State == Foreground.Phase.Ready && run.Stage == Stage.Prepare) kind = Foreground.Kind.Prepare;
+            else if (run.Stage == Stage.Begin)
+            {
+                kind = Foreground.Kind.Begin;
+                var b = run.Bootstrap;
+                var r = run.Registration;
+                var data = new Foreground.BeginData(run.Launch.Attempt, r.Session, r.Binding, r.AuthorityPublicKey, r.HardExpiry,
+                    _offer.Origin, r.SocketTarget, b.ControlTicket, b.MediaTicket);
+                authorization = new Foreground.BeginAuthorization(data, run.PeerConnection, run.Link.Kx, run.Link.Sign,
+                    run.BootstrapAt, run.BootstrapUnix, BeginUntil(run));
+            }
+            else return null;
+
+            var nonce = _nonce();
+            var work = NewWork(Kind.Foreground, run);
+            work.Command = kind;
+            work.Nonce = nonce;
+            if (!run.Link.TryRequest(kind, nonce, _readPeer(), _clock.Now, out work.Bytes, authorization))
+            {
+                StopAttempt();
+                return null;
+            }
+            if (kind == Foreground.Kind.Check) run.CheckAt = Add(_clock.Now, Foreground.PulseMilliseconds);
+            if (kind == Foreground.Kind.Prepare) { run.PrepareNonce = nonce; run.PrepareAt = _clock.Now; }
+            return _foreground = work;
+        }
+
+        private long RegistrationUntil(Attempt run) => Math.Min(Math.Min(run.RegisterUntil, _clock.Project(run.Registration.RegisterBy)),
+            Math.Min(Math.Min(run.NativeUntil, run.HardUntil), Math.Min(run.LaunchUntil, _onlineUntil)));
+
+        private long BeginUntil(Attempt run)
+            => Math.Min(RegistrationUntil(run), Add(run.BootstrapAt, Foreground.VisibilityMilliseconds));
+
+        private void OnLaunchSigned(Work work) => Change(() =>
+        {
+            if (_control == work && work.Attempt == _attempt)
+            {
+                work.Attempt.Signed = true;
+                FinishStoppedAttempt();
+            }
+            return true;
+        });
+
+        private async Task<bool> ExecuteAsync(Work work)
+        {
+            object result = null;
+            try
+            {
+                if (!Change(() => CanStart(work))) return true;
+                var run = work.Attempt;
+                var token = work.Cancellation;
+                switch (work.Kind)
+                {
+                    case Kind.Present:
+                        result = await _io.PresentAsync(run.Launch.Attempt, work.Until, run.LaunchUntil, token).ConfigureAwait(false);
+                        break;
+                    case Kind.Foreground: result = await _io.ForegroundAsync(work.Bytes, token).ConfigureAwait(false); break;
+                    case Kind.Broker:
+                        if (work.Bytes != null) result = await _io.BrokerAsync(work.Operation, work.Bytes, token).ConfigureAwait(false);
+                        break;
+                    case Kind.SignLaunch:
+                        result = await _signer.SignLaunchAsync(run.Launch, () => OnLaunchSigned(work), token).ConfigureAwait(false);
+                        break;
+                    case Kind.SignRegistration:
+                        result = await _signer.SignRegistrationAsync(run.Registration, work.Kx, work.Sign, token).ConfigureAwait(false);
+                        break;
+                    case Kind.SignRenewal:
+                        result = await _signer.SignRenewalAsync(work.Renewal, run.Bootstrap, token).ConfigureAwait(false);
+                        break;
+                    case Kind.AckStop: await _io.WriteStopAckAsync(work.Bytes, work.Until, token).ConfigureAwait(false); break;
+                    case Kind.Drain: result = await _io.DrainAsync(run.Launch.Attempt, work.Until, token).ConfigureAwait(false); break;
+                }
+                return true;
+            }
+            catch (Exception)
+            {
+                return true; // A failed or uncertain send is completed exactly once below.
+            }
+            finally { Change(() => { Complete(work, result); return true; }); }
+        }
+
+        private bool CanStart(Work work)
+        {
+            Refresh();
+            if (work.Kind == Kind.Drain) return work == _drain && !work.CancellationRequested;
+            if (work.Kind == Kind.AckStop) return work == _ack;
+            if (_retired || work.Cancellation.IsCancellationRequested || work.Attempt != _attempt || _attempt?.Stage == Stage.Stopped)
+                return false;
+            if (work.Invalidated) return false;
+            work.Dispatched = true;
+            if (work.Kind == Kind.Broker && work.Bytes != null
+                && (work.Operation == FronteraTunnelOperation.Prove || work.Operation == FronteraTunnelOperation.RegisterHost
+                    || work.Operation == FronteraTunnelOperation.RenewMedia))
+                work.Attempt.BrokerUncertain = true;
+            return true;
+        }
+
+        private void Complete(Work work, object result)
+        {
+            Refresh();
+            var run = work.Attempt;
+            if (work == _ack)
+            {
+                _ack = null;
+            }
+            else if (work == _drain)
+            {
+                _drain = null;
+                run.Drained = result is FronteraTunnelRunDrain drain && drain.Confirmed;
+                if (!_clockFaulted && run.Drained)
+                {
+                    _drainedAt = _clock.Now;
+                    _stopDrained = _drainedAt < _signedStopUntil;
+                }
+            }
+            else if (work == _poll)
+            {
+                _poll = null;
+                if (!_retired && run == _attempt && run?.Stage != Stage.Stopped)
+                {
+                    try
+                    {
+                        if (!work.Invalidated) OnPoll(work, result as byte[]);
+                        else RecordAbandonedDiscovery(result as byte[]);
+                    }
+                    catch (Exception) { Retire(); }
+                }
+            }
+            else
+            {
+                if (work == _foreground) _foreground = null;
+                else if (work == _control) _control = null;
+                else return;
+                if (!_retired && run == _attempt && run.Stage != Stage.Stopped)
+                {
+                    try { if (!Accept(work, result)) StopAttempt(); }
+                    catch (Exception) { Retire(); }
+                }
+            }
+            FinishStoppedAttempt();
+        }
+
+        private void OnPoll(Work work, byte[] bytes)
+        {
+            var run = work.Attempt;
+            if (_clock.Now >= Add(work.Started, PollLifetime)
+                || !FronteraTunnelWire.TryReadResponse(FronteraTunnelOperation.Poll, bytes, out var reply))
+            {
+                if (run != null && work.Repoll) StopAttempt();
+                return;
+            }
+            _onlineUntil = Add(work.Started, PollLifetime);
+            if (Equals(reply["state"], "registered"))
+            {
+                _discoveryNeedsIdle = false;
+                if (run != null && run.JoinUntil == 0) StopAttempt();
+                return;
+            }
+            if (run == null)
+            {
+                if (_discoveryNeedsIdle || !_signer.TryReadLaunch(reply, out var launch) || !RememberAttempt(launch.Attempt)) return;
+                _stopReceipt = _stopDrained = _signedStopObserved = false;
+                _stopUntil = _drainedAt = _signedStopUntil = 0;
+                _stoppedNonce = null;
+                var launchUntil = Math.Min(_onlineUntil, Add(_offer.ReceivedAt, FronteraTunnelOffer.LifetimeMilliseconds));
+                _attempt = new Attempt(launch)
+                {
+                    PresentUntil = Math.Min(launchUntil, Add(_clock.Now, Foreground.StartupMilliseconds)),
+                    LaunchUntil = launchUntil,
+                    ProveUntil = launchUntil,
+                };
+                return;
+            }
+            var original = run.Launch;
+            if (!Equals(reply["attempt"], original.Attempt) || !Equals(reply["role"], original.Role)
+                || !Equals(reply["user_id"], original.Staff)
+                || !Equals(reply["challenge"], Proof.Hex(original.Challenge)))
+            {
+                StopAttempt();
+                return;
+            }
+            if (work.Repoll && run.Stage == Stage.Repoll && work.Started >= run.RepollAt) run.Stage = Stage.SignLaunch;
+        }
+
+        private bool RememberAttempt(string id)
+        {
+            if (_attempts.Contains(id)) return false;
+            if (_attempts.Count < AttemptLimit) return _attempts.Add(id);
+            Retire();
+            return false;
+        }
+
+        private void RecordAbandonedDiscovery(byte[] bytes)
+        {
+            if (!FronteraTunnelWire.TryReadResponse(FronteraTunnelOperation.Poll, bytes, out var reply)) return;
+            if (Equals(reply["state"], "registered")) _discoveryNeedsIdle = false;
+            else if (_signer.TryReadLaunch(reply, out var abandoned))
+            {
+                RememberAttempt(abandoned.Attempt);
+                _discoveryNeedsIdle = false;
+            }
+        }
+
+        private bool Accept(Work work, object result)
+        {
+            var run = work.Attempt;
+            switch (work.Kind)
+            {
+                case Kind.Present:
+                    if (!(result is Foreground.Launch launch) || launch.Attempt != run.Launch.Attempt
+                        || launch.DispatchedAt < work.Started || launch.ExpiresAt > run.LaunchUntil) return false;
+                    var peer = _readPeer();
+                    if (!Foreground.TryBind(launch, peer, _clock.Now, out run.Link)) return false;
+                    run.LaunchUntil = launch.ExpiresAt;
+                    run.PeerConnection = peer.Connection;
+                    run.Stage = Stage.Prepare;
+                    return true;
+                case Kind.Foreground: return AcceptForeground(work, result as byte[]);
+                case Kind.SignLaunch:
+                case Kind.SignRegistration:
+                case Kind.SignRenewal:
+                    run.Signature = result as string;
+                    if (string.IsNullOrEmpty(run.Signature)) return false;
+                    if (work.Kind == Kind.SignLaunch)
+                    {
+                        if (!run.Signed) return false;
+                        run.Stage = Stage.Prove;
+                    }
+                    if (work.Kind == Kind.SignRegistration) run.Stage = Stage.Register;
+                    if (work.Kind == Kind.SignRenewal) run.Renewal = null;
+                    return true;
+                case Kind.Broker: return AcceptBroker(work, result as byte[]);
+                default: return false;
+            }
+        }
+
+        private bool AcceptForeground(Work work, byte[] bytes)
+        {
+            var run = work.Attempt;
+            if (!run.Link.TryReceive(bytes, _readPeer(), _clock.Now, out var stopAck)) return false;
+            if (stopAck != null) { StopAttempt(stopAck); return true; }
+            if (work.Command == Foreground.Kind.Check)
+            {
+                run.VisibleUntil = Add(work.Started, Foreground.VisibilityMilliseconds);
+                if (run.Stage == Stage.Prepare && run.Link.State == Foreground.Phase.Prepared)
+                {
+                    run.Stage = Stage.Repoll;
+                    run.RepollAt = _clock.Now;
+                }
+            }
+            if (work.Command == Foreground.Kind.Begin)
+            {
+                run.Stage = Stage.Active;
+                if (_clock.Now >= BeginUntil(run)) return false;
+            }
+            return true;
+        }
+
+        private bool AcceptBroker(Work work, byte[] bytes)
+        {
+            var run = work.Attempt;
+            if (!FronteraTunnelWire.TryReadResponse(work.Operation, bytes, out var reply)) return false;
+            switch (work.Operation)
+            {
+                case FronteraTunnelOperation.Prove:
+                    if (_clock.Now >= run.JoinUntil || !_signer.TryReadRegistration(reply, run.Launch, out run.Registration))
+                        return false;
+                    run.RegisterUntil = Math.Min(run.JoinUntil, _clock.Project(run.Registration.RegisterBy));
+                    run.HardUnix = run.Registration.HardExpiry;
+                    run.HardUntil = _clock.Project(run.HardUnix);
+                    run.NativeUntil = Math.Min(Add(work.Started, NativeLifetime), work.PollBound);
+                    run.RenewAt = Add(work.Started, RenewInterval);
+                    run.BrokerUncertain = false;
+                    run.Signature = null;
+                    run.Stage = Stage.SignRegistration;
+                    return _clock.Now < RegistrationUntil(run);
+                case FronteraTunnelOperation.RegisterHost:
+                    if (!_signer.TryReadHostBootstrap(reply, run.Registration, out run.Bootstrap)) return false;
+                    run.BootstrapAt = _clock.Now;
+                    run.BootstrapUnix = _clock.Unix;
+                    run.Signature = null;
+                    run.BrokerUncertain = false;
+                    run.Stage = Stage.Begin;
+                    return _clock.Now < BeginUntil(run);
+                case FronteraTunnelOperation.ChallengeMedia:
+                    run.Renewal = reply;
+                    return true;
+                case FronteraTunnelOperation.RenewMedia:
+                    run.Signature = null;
+                    run.BrokerUncertain = false;
+                    run.NativeUntil = Math.Min(Add(work.Started, NativeLifetime), work.PollBound);
+                    run.RenewAt = Add(work.Started, RenewInterval);
+                    return _clock.Now < run.NativeUntil;
+                default: return false;
+            }
+        }
+    }
+}

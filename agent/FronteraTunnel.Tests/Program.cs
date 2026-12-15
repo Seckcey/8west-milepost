@@ -8,7 +8,7 @@ using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using EightWest.Agent;
 
-internal static class Program
+internal static partial class Program
 {
     private static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     private static readonly Dictionary<string, object> Fixture = Decode(File.ReadAllBytes(
@@ -25,6 +25,11 @@ internal static class Program
                 Console.WriteLine($"Frontera tunnel foreground passed {FronteraTunnelForegroundTests.Run()} checks");
                 return 0;
             }
+            if (args.Length == 1 && args[0] == "--run")
+            {
+                Console.WriteLine($"Frontera tunnel run passed {TestRunOwner()} checks");
+                return 0;
+            }
             TestOfferAndJson();
             TestEndpointAndBodies();
             TestVectors();
@@ -36,6 +41,7 @@ internal static class Program
             {
                 Console.WriteLine($"Frontera tunnel stage 1 passed {_checks} checks");
                 Console.WriteLine($"Frontera tunnel foreground passed {FronteraTunnelForegroundTests.Run()} checks");
+                Console.WriteLine($"Frontera tunnel run passed {TestRunOwner()} checks");
             }
             return 0;
         }
