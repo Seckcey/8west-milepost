@@ -134,10 +134,13 @@ namespace EightWest.Agent
         internal bool Retired => Change(() => _retired);
         internal FronteraTunnelRetirement Retirement => _wire.Retirement;
 
-        internal bool ReceiveStop(byte[] frame) => Change(() =>
+        internal bool ReceiveStop(byte[] frame) => ReceiveStop(null, null, frame);
+
+        internal bool ReceiveStop(string attempt, string connection, byte[] frame) => Change(() =>
         {
             Refresh(checkVisibility: false);
             if (_attempt?.Link == null
+                || (attempt != null && (attempt != _attempt.Launch.Attempt || connection != _attempt.PeerConnection))
                 || !Foreground.TryDecode(frame, out var info) || info.Type != Foreground.Kind.Stop) return false;
             var accepted = _attempt.Link.TryReceive(frame, _readPeer(), _clock.Now, out var response);
             StopAttempt();

@@ -28,6 +28,9 @@
     <Compile Include="../FronteraTunnel/FronteraTunnelRunIo.cs" Link="FronteraTunnel/FronteraTunnelRunIo.cs" />
     <Compile Include="../FronteraTunnel/FronteraTunnelRunDeadlines.cs" Link="FronteraTunnel/FronteraTunnelRunDeadlines.cs" />
     <Compile Include="../FronteraTunnel/FronteraTunnelForeground.cs" Link="FronteraTunnel/FronteraTunnelForeground.cs" />
+    <Compile Include="../FronteraTunnel/FronteraCompanionProtocol.cs" Link="FronteraTunnel/FronteraCompanionProtocol.cs" />
+    <Compile Include="../FronteraTunnel/FronteraInstalledImages.cs" Link="FronteraTunnel/FronteraInstalledImages.cs" />
+    <Compile Include="../FronteraTunnel/FronteraPanelMarker.cs" Link="FronteraTunnel/FronteraPanelMarker.cs" />
     <Reference Include="System.ServiceProcess" />
     <Reference Include="System.Management" />
     <Reference Include="System.Configuration.Install" />

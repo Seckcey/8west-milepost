@@ -145,6 +145,7 @@ namespace EightWest.Agent
         {
             private readonly List<Task<bool>> _steps = new List<Task<bool>>(ConcurrentSteps);
             private readonly IFronteraBrokerExpirySource _expirySource;
+            private readonly FronteraInstalledForeground _installed;
             private FronteraTunnelProof _proof;
             private Task<FronteraBrokerExpiryProof> _expiry;
             private CancellationTokenSource _expiryCancellation;
@@ -163,6 +164,8 @@ namespace EightWest.Agent
                     (wire, request, token) => Task.FromResult(wire.TryPost(request, token, out var body, out _,
                         () => Interlocked.Increment(ref _dispatches), exchange) ? body : null),
                     readOffer, CancelOutsideScheduler);
+                _installed = host as FronteraInstalledForeground;
+                _installed?.AttachStopReceiver(Run.ReceiveStop);
             }
 
             internal FronteraTunnelOffer Offer { get; }
@@ -239,7 +242,11 @@ namespace EightWest.Agent
                 return allIdle && _steps.Count == 0;
             }
 
-            public void Dispose() => _proof?.Dispose();
+            public void Dispose()
+            {
+                _installed?.DetachStopReceiver(Run.ReceiveStop);
+                _proof?.Dispose();
+            }
         }
     }
 }

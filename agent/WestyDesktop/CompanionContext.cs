@@ -20,6 +20,7 @@ namespace EightWest.Desktop
         private readonly NativeTransport transport = new NativeTransport();
         private readonly CancellationTokenSource shutdown = new CancellationTokenSource();
         private readonly NotifyIcon tray;
+        private readonly FronteraAvailability frontera = new FronteraAvailability();
         private readonly CompanionWindow chat = new CompanionWindow();
         private Label status => chat.Status;
         private Button connect => chat.Connect;
@@ -91,12 +92,28 @@ namespace EightWest.Desktop
             menu.Items.Add("Open Westy", null, (s, e) => ShowChat());
             menu.Items.Add("Stop computer control", null, (s, e) => Stop("native_stop"));
             menu.Items.Add("Resume computer checks", null, (s,e)=> { checksPaused=false; UpdateIdleStatus(); });
+            menu.Items.Add(new ToolStripSeparator());
+            var fronteraStatus = new ToolStripMenuItem(frontera.Status) { Enabled = false };
+            var fronteraPause = new ToolStripMenuItem("Pause new Frontera sessions");
+            menu.Items.AddRange(new ToolStripItem[] { fronteraStatus, fronteraPause });
+            void UpdateFronteraTray()
+            {
+                frontera.TrayAlive(!exiting && tray.Visible && tray.Icon != null && ReferenceEquals(tray.ContextMenuStrip, menu)
+                    && !menu.IsDisposed && menu.Items.Contains(fronteraPause) && fronteraPause.Available && fronteraPause.Enabled);
+                fronteraStatus.Text = frontera.Status;
+                fronteraPause.Text = frontera.Paused ? "Resume Frontera" : "Pause new Frontera sessions";
+            }
+            fronteraPause.Click += (s, e) => { frontera.SetPaused(!frontera.Paused); UpdateFronteraTray(); };
+            menu.Opening += (s, e) => UpdateFronteraTray();
+            menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Exit companion", null, (s, e) => ExitThread());
             tray.ContextMenuStrip = menu; tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowChat(); };
             sessionWatcher = new SessionEndWatcher(chat, () => exiting, EndSession);
             connect.Click += async (s, e) => await Connect();
             chat.StopControl.Click += (s, e) => Stop("native_stop");
             SystemEvents.SessionSwitch += SessionSwitch;
+            SystemEvents.PowerModeChanged += FronteraPowerMode;
+            SystemEvents.DisplaySettingsChanged += FronteraDisplayChanged;
             gate.Stopped += (previous, reason) =>
             {
                 if (sessionEnding) return;
@@ -124,6 +141,7 @@ namespace EightWest.Desktop
             launchTimer.Tick += (s, e) =>
             {
                 if (instance.TakeUpdateRequest()) { ExitThread(); return; }
+                UpdateFronteraTray();
                 if (instance.TakeShowRequest()) ShowChat();
             }; launchTimer.Start();
             connectionTimer.Tick += async (s, e) => await CheckConnection(); connectionTimer.Start();
@@ -979,6 +997,7 @@ namespace EightWest.Desktop
         private void SessionSwitch(object sender, SessionSwitchEventArgs e)
         {
             if (exiting) return;
+            frontera.ConsoleChanged();
             if (e.Reason == SessionSwitchReason.SessionLock || e.Reason == SessionSwitchReason.SessionLogoff
                 || e.Reason == SessionSwitchReason.ConsoleDisconnect || e.Reason == SessionSwitchReason.RemoteDisconnect)
             {
@@ -986,6 +1005,14 @@ namespace EightWest.Desktop
                     try { bar.BeginInvoke(new Action(() => Stop("desktop_locked"))); }
                     catch (InvalidOperationException) { gate.Stop("desktop_locked"); }
             }
+        }
+
+        private void FronteraDisplayChanged(object sender, EventArgs e) => frontera.ConsoleChanged();
+
+        private void FronteraPowerMode(object sender, PowerModeChangedEventArgs e)
+        {
+            if (e.Mode == PowerModes.Suspend) frontera.SetSuspended(true);
+            else if (e.Mode == PowerModes.Resume) frontera.SetSuspended(false);
         }
         private void EndSession()
         {
@@ -1013,6 +1040,9 @@ namespace EightWest.Desktop
         {
             if (exiting) return;
             exiting = true; pendingResume = Resume.None; refreshRequested = false;
+            Try(frontera.Dispose);
+            Try(() => SystemEvents.PowerModeChanged -= FronteraPowerMode);
+            Try(() => SystemEvents.DisplaySettingsChanged -= FronteraDisplayChanged);
             if (sessionEnding)
             {
                 var grant = gate.Grant;

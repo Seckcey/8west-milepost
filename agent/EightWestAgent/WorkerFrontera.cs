@@ -16,6 +16,7 @@ namespace EightWest.Agent
         private bool _fronteraStopped;
         private FronteraTunnelOffer _fronteraOffer;
         private WorkerFronteraRun _fronteraRun;
+        private FronteraInstalledForeground _fronteraForeground;
 
         private readonly struct FronteraHeartbeat
         {
@@ -166,8 +167,7 @@ namespace EightWest.Agent
             var exchange = hooks?.FronteraBrokerExchange;
             var host = hooks?.FronteraForeground;
             if (host != null && exchange == null) return; // A synthetic foreground never uses real HTTP.
-            host = host ?? InstalledFronteraForeground();
-            if (host == null || CurrentFronteraOffer() == null) return;
+            if (CurrentFronteraOffer() == null) return;
 
             WorkerFronteraRun started = null;
             lock (_fronteraGate)
@@ -176,6 +176,8 @@ namespace EightWest.Agent
                 existing = _fronteraRun;
                 if (existing == null)
                 {
+                    if (host == null && hooks == null) host = InstalledFronteraForeground();
+                    if (host == null) return;
                     existing = started = new WorkerFronteraRun(host, CurrentFronteraOffer, ReadFronteraRunTime,
                         exchange, hooks?.FronteraBrokerExpiry);
                     Volatile.Write(ref _fronteraRun, existing);
@@ -188,10 +190,17 @@ namespace EightWest.Agent
         private FronteraTunnelRunTime ReadFronteraRunTime()
             => new FronteraTunnelRunTime(FronteraElapsedMilliseconds, new DateTimeOffset(RuntimeUtcNow()).ToUnixTimeMilliseconds());
 
-        private static IFronteraTunnelForegroundHost InstalledFronteraForeground()
+        private IFronteraTunnelForegroundHost InstalledFronteraForeground()
         {
-            // Attach the verified installed helper when its visible Stop and signed cleanup are available.
-            return null;
+            try
+            {
+                return FronteraTunnelWindows.IsInstalledService()
+                    ? _fronteraForeground = new FronteraInstalledForeground(() => FronteraElapsedMilliseconds,
+                        () => CurrentFronteraOffer() != null) : null;
+            }
+            catch (Exception) { return null; }
         }
+
+        private void StopFronteraForeground() => Interlocked.Exchange(ref _fronteraForeground, null)?.Dispose();
     }
 }

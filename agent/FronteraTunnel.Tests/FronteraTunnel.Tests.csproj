@@ -6,6 +6,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../FronteraTunnel/*.cs" Link="Stage1/%(Filename)%(Extension)" />
+    <Compile Include="../EightWestAgent/FronteraForegroundChannel.cs" Link="Stage1/FronteraForegroundChannel.cs" />
+    <Compile Include="../EightWestAgent/FronteraCompanionHandoff.cs" Link="Stage1/FronteraCompanionHandoff.cs" />
     <None Update="fixtures/wire.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="fixtures/foreground-v2.txt" CopyToOutputDirectory="PreserveNewest" />
     <Reference Include="System.Web.Extensions" />

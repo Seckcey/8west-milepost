@@ -14,6 +14,9 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../EndpointRuntime/*.cs" Link="EndpointRuntime/%(Filename)%(Extension)" />
+    <Compile Include="../FronteraTunnel/FronteraCompanionProtocol.cs" Link="FronteraTunnel/FronteraCompanionProtocol.cs" />
+    <Compile Include="../FronteraTunnel/FronteraInstalledImages.cs" Link="FronteraTunnel/FronteraInstalledImages.cs" />
+    <Compile Include="../FronteraTunnel/FronteraPanelMarker.cs" Link="FronteraTunnel/FronteraPanelMarker.cs" />
     <EmbeddedResource Include="../../portal/resources/endpoint-shell-policy.json" LogicalName="EightWest.Desktop.ShellPolicy.json" />
     <EmbeddedResource Include="Branding/westy-horizontal-logo-v1.png" LogicalName="EightWest.Desktop.WestyLogo.png" />
     <EmbeddedResource Include="westy.ico" LogicalName="EightWest.Desktop.Westy.ico" />

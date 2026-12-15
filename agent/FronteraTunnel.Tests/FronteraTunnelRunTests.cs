@@ -320,8 +320,11 @@ internal static partial class Program
         {
             f.Activate();
             Foreground.TryEncode(Foreground.Kind.Stop, new string('d', 32), null, out var stop);
+            Check(!f.Run.ReceiveStop(new string('d', 32), f.ConnectionId, stop)
+                && !f.Run.ReceiveStop(f.AttemptId, new string('e', 32), stop)
+                && f.Run.ReadNativeDeadlines().HasValue, "Stop must be from the exact attached attempt and connection");
             f.Visible = false;
-            Check(f.Run.ReceiveStop(stop), "authenticated foreground Stop works after visibility is lost");
+            Check(f.Run.ReceiveStop(f.AttemptId, f.ConnectionId, stop), "authenticated foreground Stop works after visibility is lost");
             f.Drive();
             Check(f.Count("STOP_ACK") == 1 && !f.Run.StopReceipt && !f.Run.StopDrained,
                 "foreground acknowledgement alone establishes neither signed receipt nor cleanup");
@@ -548,6 +551,7 @@ internal static partial class Program
         }
 
         internal long Unix => Int("now") + Now + WallOffset;
+        internal string ConnectionId => Peer().Connection;
         public string PublicKey => _signer.PublicKey;
         internal bool HasHeldWork => _release != null;
         internal int CompletedSends => _calls.Count(call => call != "DRAIN" && call != "STOP_ACK");

@@ -192,6 +192,7 @@ namespace EightWest.Agent
                 InvalidateFronteraOffer();
             }
             Volatile.Read(ref _fronteraRun)?.Stop();
+            StopFronteraForeground();
             _modules?.Stop();
             try { _endpointTerminal?.Dispose(); } catch { }
             try { _desktopPairing?.Dispose(); } catch { }
