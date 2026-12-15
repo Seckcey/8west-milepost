@@ -354,6 +354,51 @@ internal static class CollectorChecks
                     "joint clock projects monotonic time from a forward UTC jump across both sources");
             }
         }
+
+        foreach (var handoff in new[] { Time(300, 301), Time(301, 300) })
+        {
+            var clock = new TestClock();
+            FronteraStopResultCollector collector = null;
+            bool endedAccepted = false;
+            collector = New(scope, provider, clock, (_, __, ___, ____) =>
+            {
+                endedAccepted = collector.TryAccept(id, Decode(id, "ENDED", vector("ended")));
+                return new FronteraStopNoticeReservation(true, handoff);
+            });
+            using (collector)
+            {
+                BeginStop(collector, id, vector, check);
+                clock.Set(300);
+                check(Settle(collector, id, 300) && collector.TryAccept(id, Decode(id, "STOP", vector("stop"))),
+                    "handoff rollback evidence enqueued");
+                var result = Wait(collector, id, state => state.Uncertain || state.Confirmed);
+                check(endedAccepted && result.Uncertain && !result.Confirmed && !result.StopNoticeRecorded
+                    && !result.TimelyDrain && !result.SignedTerminal.HasValue,
+                    "rollback after owner handoff poisons confirmation and Stop receipt");
+            }
+        }
+
+        foreach (int end in new[] { 999, 1000 })
+        {
+            var clock = new TestClock();
+            using (var collector = New(scope, provider, clock, (_, __, ___, ____) =>
+            {
+                clock.Set(end, 1500);
+                return new FronteraStopNoticeReservation(true, Time(300, 1500));
+            }))
+            {
+                BeginStop(collector, id, vector, check);
+                clock.Set(300);
+                check(Settle(collector, id, 300) && collector.TryAccept(id, Decode(id, "STOP", vector("stop"))),
+                    "handoff projection Stop enqueued");
+                Wait(collector, id, state => state.StopNoticeRecorded || state.Uncertain);
+                check(collector.TryAccept(id, Decode(id, "ENDED", vector("ended"))), "handoff projection terminal enqueued");
+                var result = Wait(collector, id, state => state.SignedTerminal.HasValue);
+                check(result.StopNoticeRecorded == (end == 999) && result.Confirmed == (end == 999)
+                    && result.Uncertain == (end == 1000),
+                    "owner handoff forward UTC jump projects through post-reservation publication");
+            }
+        }
     }
 
     private static void BeginStop(FronteraStopResultCollector collector, FronteraStopProofIdentity id,
@@ -363,6 +408,11 @@ internal static class CollectorChecks
 
     private static FronteraStopResultCollector New(FronteraStopProofScope scope, IFronteraStopSignatureVerifier provider,
         TestClock clock, Func<FronteraStopProofIdentity, long, CancellationToken, bool> record)
+        => New(scope, provider, clock, (source, until, _, token) =>
+            new FronteraStopNoticeReservation(record(source, until, token), clock.Read()));
+
+    private static FronteraStopResultCollector New(FronteraStopProofScope scope, IFronteraStopSignatureVerifier provider,
+        TestClock clock, Func<FronteraStopProofIdentity, long, long, CancellationToken, FronteraStopNoticeReservation> record)
         => new FronteraStopResultCollector(scope, Begin, provider, clock.Read, record);
 
     private static bool Settle(FronteraStopResultCollector collector, FronteraStopProofIdentity id, long elapsed)

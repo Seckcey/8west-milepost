@@ -28,6 +28,18 @@ namespace EightWest.Agent
         }
     }
 
+    internal readonly struct FronteraStopNoticeReservation
+    {
+        internal readonly bool Reserved;
+        internal readonly FronteraTunnelRunTime? ObservedAt;
+
+        internal FronteraStopNoticeReservation(bool reserved, FronteraTunnelRunTime? observedAt = null)
+        {
+            Reserved = reserved;
+            ObservedAt = observedAt;
+        }
+    }
+
     // Receives authenticated foreground IPC and independently signed proof for one frozen run.
     internal sealed class FronteraStopResultCollector : IDisposable
     {
@@ -37,11 +49,11 @@ namespace EightWest.Agent
         private readonly string _beginNonce;
         private readonly IFronteraStopSignatureVerifier _provider;
         private readonly Func<FronteraTunnelRunTime> _readTime;
-        private readonly Func<FronteraStopProofIdentity, long, CancellationToken, bool> _recordNotice;
+        private readonly Func<FronteraStopProofIdentity, long, long, CancellationToken, FronteraStopNoticeReservation> _recordNotice;
         private readonly CancellationTokenSource _cancellation = new CancellationTokenSource();
         private readonly CancellationToken _token;
         private readonly Timer _expiryTimer;
-        // At most one settlement and the bounded samples from the one Stop and Ended verification.
+        // At most one settlement, one owner handoff, and the bounded samples from the one Stop and Ended verification.
         private readonly List<FronteraTunnelRunTime> _observations = new List<FronteraTunnelRunTime>();
         private FronteraTunnelRunTime _latest, _settledProjected;
         // Only the serialized worker accesses these after revocation.
@@ -56,7 +68,8 @@ namespace EightWest.Agent
         private FronteraStopOutcome? _terminal;
 
         internal FronteraStopResultCollector(FronteraStopProofScope scope, string beginNonce, IFronteraStopSignatureVerifier provider,
-            Func<FronteraTunnelRunTime> readTime, Func<FronteraStopProofIdentity, long, CancellationToken, bool> recordNotice)
+            Func<FronteraTunnelRunTime> readTime,
+            Func<FronteraStopProofIdentity, long, long, CancellationToken, FronteraStopNoticeReservation> recordNotice)
         {
             _scope = scope ?? throw new ArgumentNullException(nameof(scope));
             if (!FronteraStopEvidenceFrame.IsIdentity(beginNonce)) throw new ArgumentException(nameof(beginNonce));
@@ -248,14 +261,16 @@ namespace EightWest.Agent
             var recorded = evidence.TryRecordNotice(_scope.Identity, receipt, (_, until) =>
             {
                 if (!SampleWorkerClock() || !TryGetRecordCutoff(until, receipt.DeadlineUnix, out var cutoff)) return false;
-                return _recordNotice(_scope.Identity, cutoff, _token);
+                var reservation = _recordNotice(_scope.Identity, cutoff, receipt.DeadlineUnix, _token);
+                if (reservation.ObservedAt.HasValue && !ObserveWorkerClock(reservation.ObservedAt.Value)) return false;
+                return reservation.Reserved && reservation.ObservedAt.HasValue;
             }, _token);
             var fresh = SampleWorkerClock();
             lock (_gate)
             {
                 if (_closed) return;
                 _recorded = recorded && fresh && Within(_latest, ConfirmBudget);
-                if (!_recorded) _uncertain = true;
+                if (!_recorded || (_localObserved && !TimelyDrainLocked())) _uncertain = true;
                 EvaluateLocked();
             }
         }
@@ -297,9 +312,10 @@ namespace EightWest.Agent
                     && (kind == FronteraStopEvidenceKind.Ended || Within(_latest, ConfirmBudget));
         }
 
-        private bool SampleWorkerClock()
+        private bool SampleWorkerClock() => ObserveWorkerClock(ReadTime());
+
+        private bool ObserveWorkerClock(FronteraTunnelRunTime sample)
         {
-            var sample = ReadTime();
             bool cancel;
             lock (_gate)
             {

@@ -29,6 +29,7 @@ namespace EightWest.Agent
             internal string PrepareNonce, PeerConnection, Signature;
             internal Proof.Registration Registration;
             internal Proof.HostBootstrap Bootstrap;
+            internal FronteraTunnelOffer BootstrapOffer;
             internal Dictionary<string, object> Renewal;
             internal bool Signed, Finished, BrokerUncertain, BrokerExpired, DrainStarted, Drained;
             internal byte[] StopAck;
@@ -54,6 +55,8 @@ namespace EightWest.Agent
             internal bool Repoll, Invalidated, Dispatched, CancellationRequested;
             internal string Kx, Sign, Nonce;
             internal Dictionary<string, object> Renewal;
+            internal FronteraStopProofScope StopProofScope;
+            internal FronteraStopEvidenceFrame StagedManifest;
 
             internal Work(Kind kind, Attempt attempt, long started)
             {
@@ -66,6 +69,23 @@ namespace EightWest.Agent
             }
         }
 
+        private sealed class StopProofObservation
+        {
+            internal readonly FronteraStopProofScope Scope;
+            internal readonly string BeginNonce;
+            internal readonly FronteraStopResultCollector Collector;
+            internal long StopUntil;
+            internal bool NoticeReserved;
+
+            internal StopProofObservation(FronteraTunnelRun owner, FronteraStopProofScope scope, string beginNonce)
+            {
+                Scope = scope;
+                BeginNonce = beginNonce;
+                Collector = new FronteraStopResultCollector(scope, beginNonce, owner._stopVerifier, owner._readTime,
+                    (source, until, signedUnix, token) => owner.ReserveStopNotice(this, source, until, signedUnix, token));
+            }
+        }
+
         private readonly object _gate = new object();
         private readonly FronteraTunnelRunClock _clock = new FronteraTunnelRunClock();
         private readonly Func<FronteraTunnelRunTime> _readTime;
@@ -75,9 +95,12 @@ namespace EightWest.Agent
         private readonly Func<FronteraTunnelWire, FronteraTunnelWire.Request, CancellationToken, Task<byte[]>> _broker;
         private readonly Action<CancellationTokenSource> _cancel;
         private readonly IFronteraTunnelRunSigner _signer;
+        private readonly IFronteraStopSignatureVerifier _stopVerifier;
         private readonly FronteraTunnelWire _wire;
         private readonly HashSet<string> _attempts = new HashSet<string>(StringComparer.Ordinal);
         private List<CancellationTokenSource> _cancelPending;
+        private StopProofObservation _stopProof;
+        private FronteraStopResultCollector _disposeStopProofPending;
         private FronteraTunnelOffer _offer;
         private Attempt _attempt;
         private Work _poll, _control, _foreground, _drain, _ack;
@@ -87,16 +110,18 @@ namespace EightWest.Agent
 
         internal FronteraTunnelRun(FronteraTunnelOffer offer, Func<FronteraTunnelRunTime> readTime,
             Func<Foreground.Peer> readPeer, Func<string> nonce, IFronteraTunnelRunIo io,
-            Func<FronteraTunnelWire, Func<long>, IFronteraTunnelRunSigner> createSigner)
+            Func<FronteraTunnelWire, Func<long>, IFronteraTunnelRunSigner> createSigner,
+            IFronteraStopSignatureVerifier stopVerifier = null)
             : this(offer, readTime, readPeer, nonce, io, createSigner,
-                (_, request, token) => io.BrokerAsync(request.Operation, request.CopyBody(), token), null)
+                (_, request, token) => io.BrokerAsync(request.Operation, request.CopyBody(), token), null, stopVerifier: stopVerifier)
         { }
 
         internal FronteraTunnelRun(FronteraTunnelOffer offer, Func<FronteraTunnelRunTime> readTime,
             Func<Foreground.Peer> readPeer, Func<string> nonce, IFronteraTunnelRunForeground foreground,
             Func<FronteraTunnelWire, Func<long>, IFronteraTunnelRunSigner> createSigner,
             Func<FronteraTunnelWire, FronteraTunnelWire.Request, CancellationToken, Task<byte[]>> broker,
-            Func<FronteraTunnelOffer> readOffer, Action<CancellationTokenSource> cancel = null)
+            Func<FronteraTunnelOffer> readOffer, Action<CancellationTokenSource> cancel = null,
+            IFronteraStopSignatureVerifier stopVerifier = null)
         {
             _offer = offer ?? throw new ArgumentNullException(nameof(offer));
             _readTime = readTime ?? throw new ArgumentNullException(nameof(readTime));
@@ -105,6 +130,7 @@ namespace EightWest.Agent
             _foregroundIo = foreground ?? throw new ArgumentNullException(nameof(foreground));
             _broker = broker ?? throw new ArgumentNullException(nameof(broker));
             _cancel = cancel ?? CancelQuietly;
+            _stopVerifier = stopVerifier;
             if (createSigner == null) throw new ArgumentNullException(nameof(createSigner));
             _wire = new FronteraTunnelWire(offer, readOffer ?? (() => Volatile.Read(ref _offer)), () => _readTime().Elapsed);
             _signer = createSigner(_wire, () => _readTime().Unix) ?? throw new ArgumentException(nameof(createSigner));
@@ -130,8 +156,13 @@ namespace EightWest.Agent
         });
 
         // The receipt and the positive cleanup result answer separate questions.
-        internal bool StopReceipt => Change(() => _stopReceipt);
-        internal bool StopDrained => Change(() => _stopDrained);
+        internal bool StopReceipt => Change(() => _stopVerifier == null ? _stopReceipt : StopProofSnapshot().StopNoticeRecorded);
+        internal bool StopDrained => Change(() =>
+        {
+            if (_stopVerifier == null) return _stopDrained;
+            var snapshot = StopProofSnapshot();
+            return snapshot.StopNoticeRecorded && snapshot.TimelyDrain;
+        });
         internal bool Retired => Change(() => _retired);
         internal FronteraTunnelRetirement Retirement => _wire.Retirement;
         internal FronteraTunnelWire RegistrationWire => _wire;
@@ -154,6 +185,7 @@ namespace EightWest.Agent
         // until is already projected onto this owner's monotonic clock with transport delay deducted.
         internal bool RecordSignedStop(string nonce, long until) => Change(() =>
         {
+            if (_stopVerifier != null) return false;
             Refresh(checkVisibility: false);
             if (nonce == null || nonce != (_attempt?.PrepareNonce ?? _stoppedNonce)) return false;
             StopAttempt();
@@ -166,6 +198,84 @@ namespace EightWest.Agent
             _stopDrained = _drainedAt != 0 && _drainedAt < _signedStopUntil;
             return true;
         });
+
+        // The caller supplies the authenticated pipe identity, independently of the decoded frame.
+        internal bool ReceiveStopProofEvidence(FronteraStopProofIdentity source, FronteraStopEvidenceFrame frame)
+        {
+            if (_stopVerifier == null || frame == null || frame.Attempt != source.Attempt || frame.Run != source.Run) return false;
+            var sample = frame.Kind == FronteraStopEvidenceKind.Manifest ? ReadProofTime() : default;
+            return Change(() =>
+            {
+                var proof = FindStopProof(source, frame.BeginNonce);
+                if (proof != null) return proof.Collector.TryAccept(source, frame);
+
+                // Only one manifest can cross the pending BEGIN. It has no authority until BEGUN succeeds.
+                var pending = _foreground;
+                if (frame.Kind != FronteraStopEvidenceKind.Manifest || pending?.StopProofScope == null
+                    || pending.Attempt != _attempt || _attempt.Stage != Stage.Begin || !pending.Dispatched
+                    || pending.Nonce != frame.BeginNonce || !pending.StopProofScope.Identity.Matches(source)
+                    || pending.StagedManifest != null || sample.Elapsed < _clock.Now || sample.Unix <= 0
+                    || sample.Elapsed >= BeginUntil(_attempt) || sample.Unix >= pending.StopProofScope.HardUnix) return false;
+                pending.StagedManifest = frame;
+                return true;
+            });
+        }
+
+        // The authenticated caller reports actual media settlement independently of a panel exit or Stop ACK.
+        internal bool RecordStopProofSettlement(FronteraStopProofIdentity source, string beginNonce,
+            FronteraTunnelRunTime observedAt, FronteraTunnelRunDrain settlement) => Change(() =>
+            FindStopProof(source, beginNonce)?.Collector.RecordLocalSettlement(source, observedAt,
+                settlement.WorkSettled, settlement.HeldInputsReleased, settlement.BuffersReturned) == true);
+
+        internal FronteraStopResultSnapshot? ReadStopProof(FronteraStopProofIdentity source, string beginNonce)
+            => Change(() => FindStopProof(source, beginNonce)?.Collector.ReadSnapshot(source));
+
+        internal bool DisposeStopProof(FronteraStopProofIdentity source, string beginNonce) => Change(() =>
+        {
+            var proof = FindStopProof(source, beginNonce);
+            if (proof == null || proof.StopUntil == 0) return false;
+            DetachStopProof();
+            return true;
+        });
+
+        private StopProofObservation FindStopProof(FronteraStopProofIdentity source, string beginNonce)
+            => _stopProof != null && _stopProof.BeginNonce == beginNonce && _stopProof.Scope.Identity.Matches(source)
+                ? _stopProof : null;
+
+        private FronteraStopResultSnapshot StopProofSnapshot()
+            => _stopProof?.Collector.ReadSnapshot(_stopProof.Scope.Identity) ?? default;
+
+        private void DetachStopProof()
+        {
+            if (_stopProof == null) return;
+            _disposeStopProofPending = _stopProof.Collector;
+            _stopProof = null;
+        }
+
+        private FronteraTunnelRunTime ReadProofTime()
+        {
+            try { return _readTime(); }
+            catch (Exception) { return default; }
+        }
+
+        private FronteraStopNoticeReservation ReserveStopNotice(StopProofObservation proof, FronteraStopProofIdentity source,
+            long until, long signedUnix, CancellationToken token)
+        {
+            var sample = ReadProofTime();
+            return Change(() =>
+            {
+                if (!ReferenceEquals(_stopProof, proof) || !proof.Scope.Identity.Matches(source) || proof.StopUntil == 0
+                    || proof.NoticeReserved || token.IsCancellationRequested) return default;
+                if (_clockFaulted) return new FronteraStopNoticeReservation(false, default(FronteraTunnelRunTime));
+                if (sample.Unix > FronteraStopProofScope.MaxUnix || !_clock.Read(sample)
+                    || _clock.Now >= Math.Min(proof.StopUntil, Math.Min(until, proof.Scope.HardUntil))
+                    || _clock.Unix >= Math.Min(signedUnix, proof.Scope.HardUnix) || token.IsCancellationRequested)
+                    return new FronteraStopNoticeReservation(false, sample);
+                // This reservation has no legacy receipt side effects. The collector publishes the result.
+                proof.NoticeReserved = true;
+                return new FronteraStopNoticeReservation(true, sample);
+            });
+        }
 
         // Called only with independent positive expiry evidence, after old broker requests have settled.
         internal bool ConfirmBrokerExpiry(string attempt) => Change(() =>
@@ -272,16 +382,24 @@ namespace EightWest.Agent
         private T Change<T>(Func<T> change)
         {
             List<CancellationTokenSource> cancel = null;
+            FronteraStopResultCollector disposeProof = null;
             try
             {
                 lock (_gate)
                 {
                     try { return change(); }
-                    finally { cancel = _cancelPending; _cancelPending = null; }
+                    finally
+                    {
+                        cancel = _cancelPending;
+                        _cancelPending = null;
+                        disposeProof = _disposeStopProofPending;
+                        _disposeStopProofPending = null;
+                    }
                 }
             }
             finally
             {
+                disposeProof?.Dispose();
                 if (cancel != null)
                 {
                     foreach (var source in cancel) _cancel(source);
@@ -373,8 +491,10 @@ namespace EightWest.Agent
         {
             var run = _attempt;
             if (run == null || run.Stage == Stage.Stopped) return;
+            var stoppedAt = _clockFaulted ? default : new FronteraTunnelRunTime(_clock.Now, _clock.Unix);
             run.Stage = Stage.Stopped;
             run.Link?.Close();
+            run.BootstrapOffer = null;
             run.Signature = null;
             run.Renewal = null;
             run.StopAck = ack;
@@ -382,6 +502,12 @@ namespace EightWest.Agent
             _stoppedNonce = run.PrepareNonce;
             _stopUntil = run.DrainUntil;
             QueueCancellation(run.Cancellation);
+            if (_foreground?.Attempt == run) _foreground.StagedManifest = null;
+            if (_stopProof != null)
+            {
+                _stopProof.StopUntil = run.DrainUntil;
+                _stopProof.Collector.Revoke(stoppedAt);
+            }
         }
 
         private void FinishStoppedAttempt()
@@ -528,6 +654,13 @@ namespace EightWest.Agent
             work.Command = kind;
             work.Nonce = nonce;
             if (!run.Link.TryRequest(kind, nonce, _readPeer(), _clock.Now, out work.Bytes, authorization))
+            {
+                StopAttempt();
+                return null;
+            }
+            if (kind == Foreground.Kind.Begin && _stopVerifier != null && (!FronteraStopEvidenceFrame.IsIdentity(nonce)
+                || !FronteraStopProofScope.TryCreate(run.BootstrapOffer, run.Bootstrap, authorization, run.PrepareNonce,
+                    Math.Min(run.HardUntil, _clock.Project(run.HardUnix)), out work.StopProofScope)))
             {
                 StopAttempt();
                 return null;
@@ -687,6 +820,7 @@ namespace EightWest.Agent
             if (run == null)
             {
                 if (_discoveryNeedsIdle || !_signer.TryReadLaunch(reply, out var launch) || !RememberAttempt(launch.Attempt)) return;
+                DetachStopProof();
                 _stopReceipt = _stopDrained = _signedStopObserved = false;
                 _stopUntil = _drainedAt = _signedStopUntil = 0;
                 _stoppedNonce = null;
@@ -778,8 +912,17 @@ namespace EightWest.Agent
             }
             if (work.Command == Foreground.Kind.Begin)
             {
-                run.Stage = Stage.Active;
                 if (_clock.Now >= BeginUntil(run)) return false;
+                if (work.StopProofScope != null)
+                {
+                    var proof = new StopProofObservation(this, work.StopProofScope, work.Nonce);
+                    var manifest = work.StagedManifest;
+                    work.StagedManifest = null;
+                    if (manifest != null) proof.Collector.TryAccept(proof.Scope.Identity, manifest);
+                    _stopProof = proof;
+                }
+                run.BootstrapOffer = null;
+                run.Stage = Stage.Active;
             }
             return true;
         }
@@ -806,6 +949,7 @@ namespace EightWest.Agent
                     if (!_signer.TryReadHostBootstrap(reply, run.Registration, out run.Bootstrap)) return false;
                     run.BootstrapAt = _clock.Now;
                     run.BootstrapUnix = _clock.Unix;
+                    if (_stopVerifier != null) run.BootstrapOffer = _offer;
                     run.Signature = null;
                     run.BrokerUncertain = false;
                     run.Stage = Stage.Begin;

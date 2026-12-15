@@ -19,6 +19,7 @@ internal static partial class Program
         RunInvalidOffersAndProofs();
         RunCanceledCompletions();
         RunStopEvidence();
+        RunOwnedStopProof();
         RunGrantExpiry();
         RunStagingAndPreparation();
         RunFullLifetime();
@@ -541,27 +542,32 @@ internal static partial class Program
         internal FronteraTunnelRunDrain Drain = new FronteraTunnelRunDrain(true, true, true);
         internal CancellationToken HeldCancellation;
 
-        internal RunFixture()
+        internal Func<FronteraTunnelRunTime> ReadTimeOverride;
+
+        internal RunFixture(IFronteraStopSignatureVerifier stopVerifier = null)
         {
-            Run = new FronteraTunnelRun(Offer(), () => new FronteraTunnelRunTime(Now, Unix), Peer, () => Nonce(++_nonce), this,
+            Run = new FronteraTunnelRun(Offer(), () => ReadTimeOverride?.Invoke() ?? CurrentTime, Peer, () => Nonce(++_nonce), this,
                 (wire, wall) =>
                 {
                     _proof = new Proof(wire, wall);
                     _signer = new FronteraTunnelRunProofSigner(_proof);
                     return this;
-                });
+                }, stopVerifier);
         }
 
         internal long Unix => Int("now") + Now + WallOffset;
+        internal FronteraTunnelRunTime CurrentTime => new FronteraTunnelRunTime(Now, Unix);
+        internal string Binding => _binding;
         internal string ConnectionId => Peer().Connection;
         public string PublicKey => _signer.PublicKey;
         internal bool HasHeldWork => _release != null;
         internal int CompletedSends => _calls.Count(call => call != "DRAIN" && call != "STOP_ACK");
         internal int Count(string call) => _calls.Count(entry => entry == call || (call == "Poll" && entry == "REPOLL"));
         internal void Advance(long delta) { Now += delta; }
-        internal void NextAttempt()
+        internal void NextAttempt(bool reuseForegroundNonces = false)
         {
             AttemptId = "101112131415161718191a1b1c1d1e20";
+            if (reuseForegroundNonces) _nonce = 0;
             _proven = _prepared = _begun = false;
         }
         private static string Nonce(int value) => value.ToString("x32", CultureInfo.InvariantCulture);
