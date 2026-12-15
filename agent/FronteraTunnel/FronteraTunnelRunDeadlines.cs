@@ -61,6 +61,23 @@ namespace EightWest.Agent
             Math.Min(Math.Min(NativeUntil, PollUntil), Math.Min(OfferUntil, Math.Min(HardUntil, VisibleUntil))));
     }
 
+    internal readonly struct FronteraTunnelRunTransportDeadlines
+    {
+        internal readonly FronteraTunnelRunDeadlines Bounds;
+        internal readonly long GrantSequence, TransportUntil, TransportUntilUnix;
+
+        internal FronteraTunnelRunTransportDeadlines(FronteraTunnelRunDeadlines bounds, long grantSequence,
+            long transportUntil, long transportUntilUnix)
+        {
+            Bounds = bounds;
+            GrantSequence = grantSequence;
+            TransportUntil = transportUntil;
+            TransportUntilUnix = transportUntilUnix;
+        }
+
+        internal long Until => Math.Min(Bounds.Until, TransportUntil);
+    }
+
     // Synthetic BEGIN staging can start the host before the requester receives BEGUN.
     // This carries no media authority and is valid only for the exact pending BEGIN.
     internal readonly struct FronteraTunnelRunStagingDeadlines

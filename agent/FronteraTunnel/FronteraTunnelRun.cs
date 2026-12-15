@@ -212,9 +212,21 @@ namespace EightWest.Agent
             return true;
         });
 
-        internal bool CanUseMedia(string nonce, long sequence) => Change(() =>
-            Refresh() && _attempt?.Stage == Stage.Active && nonce == _attempt.PrepareNonce
-                && sequence == _attempt.TransportSequence && _attempt.TransportUntil > _clock.Now);
+        internal bool CanUseMedia(string nonce, long sequence) => Change(() => Refresh() && HasTransport(nonce, sequence));
+
+        // Capture the approved sequence and its service cutoffs under the same owner lock.
+        internal FronteraTunnelRunTransportDeadlines? ReadTransportDeadlines(string nonce, long sequence)
+            => Change<FronteraTunnelRunTransportDeadlines?>(() =>
+            {
+                if (!Refresh() || !HasTransport(nonce, sequence)) return null;
+                var run = _attempt;
+                return new FronteraTunnelRunTransportDeadlines(ReadBounds(run), sequence,
+                    Math.Min(run.TransportUntil, _clock.Project(run.TransportUnix)), run.TransportUnix);
+            });
+
+        private bool HasTransport(string nonce, long sequence) =>
+            _attempt?.Stage == Stage.Active && nonce == _attempt.PrepareNonce
+                && sequence == _attempt.TransportSequence && _attempt.TransportUntil > _clock.Now;
 
         internal Task<bool> StepAsync()
         {

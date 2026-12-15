@@ -43,7 +43,15 @@ internal static partial class Program
                 "proof starts after the matching repoll and mutating operations are one shot");
             Check(original.NativeUntil == f.ProvedAt + 30_000 && original.HardUntil == f.HardElapsed
                 && original.Sequence < f.Run.ReadNativeDeadlines().Value.Sequence, "ordered independent native deadlines");
-            Check(!f.Run.CanUseMedia(original.Run, 0) && f.Grant(original.Run), "host must supply the independent transport grant");
+            Check(!f.Run.CanUseMedia(original.Run, 0) && !f.Run.ReadTransportDeadlines(original.Run, 0).HasValue
+                && f.Grant(original.Run), "host must supply the independent transport grant");
+            var authorized = f.Run.ReadTransportDeadlines(original.Run, f.GrantSequence);
+            Check(authorized.HasValue && authorized.Value.GrantSequence == f.GrantSequence
+                && authorized.Value.Bounds.Run == original.Run && authorized.Value.Bounds.Sequence > original.Sequence
+                && authorized.Value.TransportUntil == f.Now + 2800 && authorized.Value.TransportUntilUnix == f.Unix + 2800
+                && authorized.Value.Until == Math.Min(authorized.Value.Bounds.Until, authorized.Value.TransportUntil)
+                && !f.Run.ReadTransportDeadlines(new string('f', 32), f.GrantSequence).HasValue,
+                "transport evidence atomically carries exact run, sequence and effective bounds");
             var firstGrant = f.GrantSequence;
             for (var second = 1; second <= 42; ++second)
             {
@@ -54,8 +62,8 @@ internal static partial class Program
             var renewed = f.Run.ReadNativeDeadlines().Value;
             Check(f.Count("RenewMedia") == 2 && renewed.NativeUntil == f.RenewedAt + 30_000
                 && renewed.HardUntil == original.HardUntil && f.Count("Poll") > 4, "two fake-clock renewals and immutable hard deadline");
-            Check(!f.Run.CanUseMedia(original.Run, firstGrant) && f.Run.CanUseMedia(original.Run, f.GrantSequence),
-                "old transport sequence cannot authorize work");
+            Check(!f.Run.CanUseMedia(original.Run, firstGrant) && !f.Run.ReadTransportDeadlines(original.Run, firstGrant).HasValue
+                && f.Run.CanUseMedia(original.Run, f.GrantSequence), "old transport sequence cannot authorize work");
         }
 
         using (var f = new RunFixture())
@@ -68,9 +76,12 @@ internal static partial class Program
             f.Advance(1000);
             f.Drive();
             f.Advance(499);
-            Check(f.Run.CanUseMedia(run, f.GrantSequence), "transport deadline is half-open after subtracting source delay");
+            var remaining = f.Run.ReadTransportDeadlines(run, f.GrantSequence);
+            Check(f.Run.CanUseMedia(run, f.GrantSequence) && remaining.HasValue && remaining.Value.TransportUntil == f.Now + 1,
+                "transport deadline is half-open after subtracting source delay");
             f.Advance(1);
-            Check(!f.Run.CanUseMedia(run, f.GrantSequence) && !f.Grant(run), "a later grant cannot revive expired media");
+            Check(!f.Run.CanUseMedia(run, f.GrantSequence) && !f.Run.ReadTransportDeadlines(run, f.GrantSequence).HasValue
+                && !f.Grant(run), "a later grant cannot revive expired media");
         }
         using (var f = new RunFixture())
         {
