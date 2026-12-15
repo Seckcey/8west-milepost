@@ -7,6 +7,8 @@
   <ItemGroup>
     <Compile Remove="checks/**/*.cs" />
     <Compile Include="../FronteraTunnel/FronteraStopEvidence.cs" Link="FronteraStopEvidence.cs" />
+    <Compile Include="../FronteraTunnel/FronteraStopEvidenceFrame.cs" Link="FronteraStopEvidenceFrame.cs" />
+    <Compile Include="../FronteraTunnel/FronteraStopResultCollector.cs" Link="FronteraStopResultCollector.cs" />
     <Compile Include="../FronteraTunnel/FronteraStopSignatureVerifier.cs" Link="FronteraStopSignatureVerifier.cs" />
     <Compile Include="../FronteraTunnel/FronteraInstalledImages.cs" Link="FronteraInstalledImages.cs" />
     <Compile Include="../FronteraTunnel/FronteraPanelMarker.cs" Link="FronteraPanelMarker.cs" />

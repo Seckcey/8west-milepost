@@ -58,6 +58,9 @@ internal static class Program
         VerifyUnconfirmed(f);
         VerifyConcurrentDelivery(f);
         Console.WriteLine($"Production-source Stop proof passed {_checks - baseline} checks with {description}.");
+        baseline = _checks;
+        CollectorChecks.Run(provider, f.Scope(), hardUntil => f.Scope(hardUntil), f.Frame, Check);
+        Console.WriteLine($"Production-source Stop result collector passed {_checks - baseline} checks with {description}.");
     }
 
     private static void VerifyTrustedScope(Fixture f)
