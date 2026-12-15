@@ -487,25 +487,38 @@ try {
     if ($usb !== []) $resp['sensor_usb_storage'] = $usb;
 } catch (Throwable $e) { /* best-effort: heartbeat must always succeed */ }
 
-// A private pilot may advertise Frontera availability after a successful core heartbeat.
+// A private profile may advertise Frontera availability after a successful core heartbeat.
 if ($heartbeatPlatform === 'windows') {
     $frontera = cfg('frontera', []);
-    $proofOnly = is_array($frontera) && array_key_exists('managed_pilot', $frontera);
-    $pilot = is_array($frontera) ? ($frontera[$proofOnly ? 'managed_pilot' : 'session_pilot'] ?? null) : null;
-    if (is_array($pilot) && ($frontera['managed_preview'] ?? null) === true
-        && ($pilot['agent_id'] ?? null) === $resp['agent_id'] && $iso !== 1 && (int)($agent['isolated'] ?? 1) === 0) {
+    if (is_array($frontera) && array_key_exists('staff_tunnel_v2', $frontera)) {
         try {
-            require_once __DIR__ . '/../../lib/frontera_access.php';
-            require_once __DIR__ . '/../../lib/frontera_bridge.php';
-            if (mp_frontera_is_https() && (!$proofOnly || mp_frontera_bridge_config() !== null)) {
-                require_once __DIR__ . '/../../lib/render.php';   // shared heartbeat freshness check
-                $offer = $proofOnly
-                    ? mp_frontera_heartbeat_offer(db(), $agent, $pilot)
-                    : mp_frontera_session_heartbeat_offer(db(), $agent, $frontera);
+            require_once __DIR__ . '/../../lib/frontera_tunnel.php';
+            if (mp_frontera_is_https() && $iso !== 1) {
+                require_once __DIR__ . '/../../lib/render.php';
+                $offer = mp_frontera_tunnel_heartbeat_offer(db(), $agent);
                 if ($offer !== null) $resp['frontera'] = $offer;
             }
         } catch (Throwable $e) {
-            // A failed optional discovery read leaves the successful heartbeat response intact.
+            // Optional discovery must preserve the successful core heartbeat.
+        }
+    } else {
+        $proofOnly = is_array($frontera) && array_key_exists('managed_pilot', $frontera);
+        $pilot = is_array($frontera) ? ($frontera[$proofOnly ? 'managed_pilot' : 'session_pilot'] ?? null) : null;
+        if (is_array($pilot) && ($frontera['managed_preview'] ?? null) === true
+            && ($pilot['agent_id'] ?? null) === $resp['agent_id'] && $iso !== 1 && (int)($agent['isolated'] ?? 1) === 0) {
+            try {
+                require_once __DIR__ . '/../../lib/frontera_access.php';
+                require_once __DIR__ . '/../../lib/frontera_bridge.php';
+                if (mp_frontera_is_https() && (!$proofOnly || mp_frontera_bridge_config() !== null)) {
+                    require_once __DIR__ . '/../../lib/render.php';
+                    $offer = $proofOnly
+                        ? mp_frontera_heartbeat_offer(db(), $agent, $pilot)
+                        : mp_frontera_session_heartbeat_offer(db(), $agent, $frontera);
+                    if ($offer !== null) $resp['frontera'] = $offer;
+                }
+            } catch (Throwable $e) {
+                // Optional discovery must preserve the successful core heartbeat.
+            }
         }
     }
 }

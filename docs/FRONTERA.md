@@ -10,6 +10,23 @@ The managed viewer is intended to provide fullscreen and a visible **Stop** cont
 
 Assigned employee access is a separate optional flow with its own current assignment checks. An eligibility check alone does not create a session or grant access. The portal integration depends on matching gateway and client components. This source and its synthetic fixtures do not establish a deployed service, a real endpoint session or customer acceptance.
 
+## Attended staff tunnel (v2)
+
+For a supported Windows computer, the nominated technician uses **Connect** and selects **Frontera**. The person at the computer must allow the request. The viewer offers **Fullscreen** and **Stop**. If Stop is unconfirmed, check the endpoint before treating the session as ended. RustDesk keeps its existing action and availability checks.
+
+The portal reads a single `frontera.staff_tunnel_v2` profile. The enabled profile selects one tenant, client, enrolled agent and staff user. It requires the matching HTTPS viewer origin, host WebSocket target, loopback admin service, a shared secret and pinned viewer files. The signed-in staff and enrolled device must still qualify on each request. The private viewer directory is `portal/config/frontera-staff-tunnel/` with `viewer.js`, `viewer.css` and `manifest.json`. Keep these files and all site settings outside version control. The standalone gateway, private links and Windows software ship separately.
+
+A site without the v2 key retains its existing flow. Never mix the two profiles. Retire the old routes and profile first, preserve the previous configuration and verify the new services before switching on v2. For recovery, stop new requests, confirm outstanding sessions, restore the saved configuration and web routes, then withdraw v2 services. Keep the portal code in place until the site has restored its prior settings.
+
+The following tests use synthetic staff, device and gateway data. The last test requires the same isolated, disposable loopback MySQL environment as the existing heartbeat test, including the explicit database-drop opt-in.
+
+```sh
+php portal/tests/frontera_tunnel_bridge_test.php
+php portal/tests/frontera_tunnel_device_test.php
+php portal/tests/frontera_tunnel_staff_test.php
+php portal/tests/frontera_tunnel_heartbeat_mysql_test.php
+```
+
 ## Focused checks
 
 The following PHP CLI tests use disposable synthetic fixtures in this checkout. They require PHP with SQLite support. The heartbeat, launch and assigned-access tests also require `mbstring`. The launch test needs DOM, and the assigned-access test requires 64-bit PHP. Review each test's output and prerequisites for the revision under test.
