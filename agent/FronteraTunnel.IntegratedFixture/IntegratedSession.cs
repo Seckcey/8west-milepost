@@ -36,6 +36,7 @@ internal sealed class IntegratedSession : IFronteraTunnelRunIo, IDisposable
     private long _sequence, _lastReceivedGrant, _activatedAt, _stopAt, _heartbeatAt, _lastWireUntil;
     private int _renewals;
     private bool _initiallyRegistered, _paintRequested, _painted, _input, _sustained, _stopping;
+    private string _registrationLease;
     private bool _revokeSent, _drainDispatched;
     private Task<FronteraTunnelOffer> _heartbeat;
     private volatile string _failureStage = "register the CNG signer";
@@ -89,6 +90,7 @@ internal sealed class IntegratedSession : IFronteraTunnelRunIo, IDisposable
     {
         try
         {
+            Require(await _owner.StepAsync() && _registrationLease != null && !_initiallyRegistered);
             Require(await _owner.StepAsync() && _initiallyRegistered);
             Require(Proof.TryHex(_proof.PublicKey, 65, out var key));
             _failureStage = "wait for the real staff attempt";
@@ -499,8 +501,18 @@ internal sealed class IntegratedSession : IFronteraTunnelRunIo, IDisposable
             && Equals(fields["generation"], _offer.Generation));
         var result = await _portal.DeviceAsync(_offer, request, cancellation);
         Require(FronteraTunnelWire.TryReadResponse(operation, result, out var response));
-        if (operation == FronteraTunnelOperation.Poll && _child.Attempt == null && Equals(response["state"], "registered"))
-            _initiallyRegistered = true;
+        if (operation == FronteraTunnelOperation.RegistrationOpen)
+        {
+            Require(_registrationLease == null && Proof.TryHex(_proof.PublicKey, 65, out var key)
+                && Equals(response["binding"], Proof.Hex(Proof.Hash(key))) && Equals(response["nonce"], fields["nonce"])
+                && Equals(response["generation"], _offer.Generation));
+            _registrationLease = (string)response["lease"];
+        }
+        if (operation == FronteraTunnelOperation.Poll)
+        {
+            Require(_registrationLease != null && Equals(fields["lease"], _registrationLease));
+            if (_child.Attempt == null && Equals(response["state"], "registered")) _initiallyRegistered = true;
+        }
         return result;
     }
 

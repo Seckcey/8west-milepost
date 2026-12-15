@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
@@ -10,8 +11,8 @@ using System.Web.Script.Serialization;
 
 namespace EightWest.Agent
 {
-    internal enum FronteraTunnelOperation { Poll, Prove, RegisterHost, ChallengeMedia, RenewMedia }
-    internal enum FronteraTunnelRetirement { None, OfferLost, AuthorizationRejected, SigningFailed, ProofCapacityExhausted, Disposed }
+    internal enum FronteraTunnelOperation { Poll, Prove, RegisterHost, ChallengeMedia, RenewMedia, RegistrationOpen, RegistrationStatus }
+    internal enum FronteraTunnelRetirement { None, OfferLost, AuthorizationRejected, SigningFailed, ProofCapacityExhausted, Disposed, RegistrationLost }
 
     internal sealed class FronteraTunnelWire
     {
@@ -33,6 +34,8 @@ namespace EightWest.Agent
         private readonly Func<FronteraTunnelOffer> _latestOffer;
         private readonly Func<long> _elapsedMilliseconds;
         private string _publicKey;
+        private string _registrationLease;
+        internal string RegistrationLease => Volatile.Read(ref _registrationLease);
         private int _retirement;
         private int _activeRequests;
         private int _proofDisposed;
@@ -86,12 +89,17 @@ namespace EightWest.Agent
         {
             private readonly FronteraTunnelWire _owner;
             private readonly byte[] _body;
+            internal readonly string Nonce, PublicKey, Lease;
 
-            private Request(FronteraTunnelWire owner, FronteraTunnelOperation operation, byte[] body)
+            private Request(FronteraTunnelWire owner, FronteraTunnelOperation operation, byte[] body,
+                string nonce, string publicKey, string lease)
             {
                 _owner = owner;
                 Operation = operation;
                 _body = body;
+                Nonce = nonce;
+                PublicKey = publicKey;
+                Lease = lease;
             }
 
             internal FronteraTunnelOperation Operation { get; }
@@ -101,9 +109,24 @@ namespace EightWest.Agent
             internal byte[] CopyBody() => (byte[])_body.Clone();
 
             internal static Request Prepare(FronteraTunnelWire wire, FronteraTunnelOperation operation,
-                string attempt, string session, string signature, string kx, string sign)
-                => TryEncode(operation, wire.Offer.Generation, Volatile.Read(ref wire._publicKey),
-                    out var body, attempt, session, signature, kx, sign) ? new Request(wire, operation, body) : null;
+                string attempt, string session, string signature, string kx, string sign, string nonce)
+            {
+                var key = Volatile.Read(ref wire._publicKey);
+                var lease = operation == FronteraTunnelOperation.Poll ? wire.RegistrationLease : null;
+                return TryEncode(operation, wire.Offer.Generation, key, out var body, attempt, session, signature,
+                    kx, sign, lease, nonce) ? new Request(wire, operation, body, nonce, key, lease) : null;
+            }
+
+            internal static Request PrepareStatus(FronteraTunnelWire wire, FronteraTunnelOffer current)
+            {
+                var key = Volatile.Read(ref wire._publicKey);
+                var lease = wire.RegistrationLease;
+                var nonce = NewRegistrationNonce();
+                const FronteraTunnelOperation operation = FronteraTunnelOperation.RegistrationStatus;
+                return TryEncode(operation, current.Generation, key, out var body,
+                    lease: lease, nonce: nonce, retiredGeneration: wire.Offer.Generation)
+                    ? new Request(wire, operation, body, nonce, key, lease) : null;
+            }
         }
 
         internal readonly struct ExchangeReply
@@ -114,8 +137,50 @@ namespace EightWest.Agent
         }
 
         internal Request Prepare(FronteraTunnelOperation operation, string attempt = null, string session = null,
-            string signature = null, string kx = null, string sign = null)
-            => Request.Prepare(this, operation, attempt, session, signature, kx, sign);
+            string signature = null, string kx = null, string sign = null, string nonce = null)
+            => Request.Prepare(this, operation, attempt, session, signature, kx, sign, nonce);
+
+        internal static string NewRegistrationNonce()
+        {
+            var data = new byte[32];
+            using (var random = RandomNumberGenerator.Create())
+                do { random.GetBytes(data); } while (!FronteraTunnelProof.Nonzero(data));
+            return FronteraTunnelProof.Hex(data);
+        }
+
+        internal bool TryAcceptRegistrationOpen(Request request, byte[] bytes)
+        {
+            if (request?.BelongsTo(this) != true || request.Operation != FronteraTunnelOperation.RegistrationOpen
+                || !IsCurrent() || !TryReadResponse(request.Operation, bytes, out var reply)
+                || !MatchesRegistrationReply(request, Offer.Generation, reply)) return false;
+            var lease = (string)reply["lease"];
+            var prior = Interlocked.CompareExchange(ref _registrationLease, lease, null);
+            return prior == null || prior == lease;
+        }
+
+        internal bool VerifyRegistrationExpiry(FronteraTunnelOffer authority, Func<FronteraTunnelOffer> current,
+            CancellationToken cancellation, Func<Request, CancellationToken, ExchangeReply> exchange)
+        {
+            if (authority == null || authority.AgentId != Offer.AgentId || authority.Origin != Offer.Origin
+                || Retirement == FronteraTunnelRetirement.None) return false;
+            var command = Request.PrepareStatus(this, authority);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            bool Open() => !cancellation.IsCancellationRequested && clock.ElapsedMilliseconds < RequestMilliseconds
+                && authority.IsCurrent(current(), ElapsedMilliseconds);
+            if (command == null || !Open()) return false;
+            var received = exchange != null ? exchange(command, cancellation)
+                : Send(command, authority, cancellation, Open, null);
+            return received.Status == HttpStatusCode.OK && Open()
+                && TryReadResponse(command.Operation, received.Body, out var parsed)
+                && Equals(parsed["state"], "expired") && MatchesRegistrationReply(command, authority.Generation, parsed)
+                && Equals(parsed["retired_generation"], Offer.Generation) && Equals(parsed["lease"], command.Lease)
+                && Open();
+        }
+
+        private static bool MatchesRegistrationReply(Request request, long generation, Dictionary<string, object> parsed)
+            => Equals(parsed["generation"], generation) && Equals(parsed["nonce"], request.Nonce)
+                && FronteraTunnelProof.TryHex(request.PublicKey, 65, out var key)
+                && Equals(parsed["binding"], FronteraTunnelProof.Hex(FronteraTunnelProof.Hash(key)));
 
         internal bool TryPost(FronteraTunnelOperation operation, CancellationToken cancellation,
             out Dictionary<string, object> reply, string attempt = null, string session = null,
@@ -133,9 +198,15 @@ namespace EightWest.Agent
             {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 bool Open() => !cancellation.IsCancellationRequested && clock.ElapsedMilliseconds < RequestMilliseconds && IsCurrent();
-                if (command?.BelongsTo(this) != true || !Open()) return false;
-                dispatched?.Invoke();
-                var received = exchange != null ? exchange(command, cancellation) : Send(command, cancellation, Open);
+                if (command?.BelongsTo(this) != true || command.Operation == FronteraTunnelOperation.RegistrationStatus
+                    || !Open()) return false;
+                ExchangeReply received;
+                if (exchange != null)
+                {
+                    dispatched?.Invoke();
+                    received = exchange(command, cancellation);
+                }
+                else received = Send(command, Offer, cancellation, Open, dispatched);
                 if (received.Status == HttpStatusCode.Unauthorized || received.Status == HttpStatusCode.Forbidden)
                     Retire(FronteraTunnelRetirement.AuthorizationRejected);
                 if (received.Status != HttpStatusCode.OK || !Open()
@@ -147,9 +218,10 @@ namespace EightWest.Agent
             finally { Interlocked.Decrement(ref _activeRequests); }
         }
 
-        private ExchangeReply Send(Request command, CancellationToken cancellation, Func<bool> open)
+        private ExchangeReply Send(Request command, FronteraTunnelOffer authority, CancellationToken cancellation,
+            Func<bool> open, Action dispatched)
         {
-            var request = (HttpWebRequest)WebRequest.Create(Offer.Origin + DevicePath);
+            var request = (HttpWebRequest)WebRequest.Create(authority.Origin + DevicePath);
             request.Method = "POST";
             request.ContentType = "application/json";
             request.Accept = "application/json";
@@ -162,7 +234,7 @@ namespace EightWest.Agent
             request.Timeout = RequestMilliseconds;
             request.ReadWriteTimeout = RequestMilliseconds;
             request.MaximumResponseHeadersLength = 8;
-            if (!Offer.TryAuthorize(request)) return default;
+            if (!authority.TryAuthorize(request)) return default;
 
             using (cancellation.Register(() => Abort(request)))
             using (var timeout = new Timer(_ => Abort(request), null, RequestMilliseconds, Timeout.Infinite))
@@ -173,6 +245,7 @@ namespace EightWest.Agent
                     using (var stream = request.GetRequestStream())
                     {
                         if (!open()) return default;
+                        dispatched?.Invoke();
                         command.WriteTo(stream);
                     }
 
@@ -233,7 +306,7 @@ namespace EightWest.Agent
 
         internal static bool TryEncode(FronteraTunnelOperation operation, long generation, string publicKey,
             out byte[] body, string attempt = null, string session = null, string signature = null,
-            string kx = null, string sign = null)
+            string kx = null, string sign = null, string lease = null, string nonce = null, long? retiredGeneration = null)
         {
             body = null;
             if (generation < 1 || generation > FronteraTunnelOffer.MaxGeneration
@@ -247,20 +320,42 @@ namespace EightWest.Agent
                 case FronteraTunnelOperation.RegisterHost: op = "register_host"; break;
                 case FronteraTunnelOperation.ChallengeMedia: op = "challenge_media"; break;
                 case FronteraTunnelOperation.RenewMedia: op = "renew_media"; break;
+                case FronteraTunnelOperation.RegistrationOpen: op = "registration_open"; break;
+                case FronteraTunnelOperation.RegistrationStatus: op = "registration_status"; break;
                 default: return false;
             }
 
-            if ((attempt != null) != (operation != FronteraTunnelOperation.Poll)
-                || (session != null) != (operation != FronteraTunnelOperation.Poll && operation != FronteraTunnelOperation.Prove)
+            var open = operation == FronteraTunnelOperation.RegistrationOpen;
+            var status = operation == FronteraTunnelOperation.RegistrationStatus;
+            var scopedAttempt = operation != FronteraTunnelOperation.Poll && !open && !status;
+            if ((attempt != null) != scopedAttempt
+                || (session != null) != (scopedAttempt && operation != FronteraTunnelOperation.Prove)
                 || (signature != null) != (operation == FronteraTunnelOperation.Prove
                     || operation == FronteraTunnelOperation.RegisterHost || operation == FronteraTunnelOperation.RenewMedia)
                 || (kx != null) != (operation == FronteraTunnelOperation.RegisterHost)
-                || (sign != null) != (operation == FronteraTunnelOperation.RegisterHost)) return false;
+                || (sign != null) != (operation == FronteraTunnelOperation.RegisterHost)
+                || (lease != null) != (operation == FronteraTunnelOperation.Poll || status)
+                || (nonce != null) != (open || status) || retiredGeneration.HasValue != status) return false;
 
             var fields = new Dictionary<string, object>
             {
                 ["protocol"] = Protocol, ["op"] = op, ["generation"] = generation, ["public_key"] = publicKey,
             };
+            if (lease != null)
+            {
+                if (!IsRegistrationHex(lease)) return false;
+                fields.Add("lease", lease);
+            }
+            if (nonce != null)
+            {
+                if (!IsRegistrationHex(nonce)) return false;
+                fields.Add("nonce", nonce);
+            }
+            if (retiredGeneration.HasValue)
+            {
+                if (retiredGeneration < 1 || retiredGeneration > FronteraTunnelOffer.MaxGeneration) return false;
+                fields.Add("retired_generation", retiredGeneration.Value);
+            }
             if (attempt != null)
             {
                 if (!FronteraTunnelProof.TryHex(attempt, 16, out var bytes) || !FronteraTunnelProof.Nonzero(bytes)) return false;
@@ -320,7 +415,15 @@ namespace EightWest.Agent
             {
                 case FronteraTunnelOperation.Poll:
                     return HasState(reply, "registered", "protocol", "state")
+                        || HasState(reply, "unavailable", "protocol", "state")
                         || HasState(reply, "launch", "protocol", "state", "attempt", "user_id", "role", "challenge");
+                case FronteraTunnelOperation.RegistrationOpen:
+                    return HasState(reply, "opened", "protocol", "state", "binding", "nonce", "generation", "lease")
+                        && ValidRegistrationReply(reply);
+                case FronteraTunnelOperation.RegistrationStatus:
+                    return Exact(reply, "protocol", "state", "binding", "nonce", "generation", "lease", "retired_generation")
+                        && Equals(reply["protocol"], Protocol) && (Equals(reply["state"], "pending") || Equals(reply["state"], "expired"))
+                        && ValidRegistrationReply(reply) && IsGeneration(reply["retired_generation"]);
                 case FronteraTunnelOperation.Prove:
                     return HasState(reply, "register_required", "protocol", "state", "attempt", "session", "registration");
                 case FronteraTunnelOperation.RegisterHost:
@@ -333,6 +436,16 @@ namespace EightWest.Agent
                     return false;
             }
         }
+
+        private static bool ValidRegistrationReply(Dictionary<string, object> reply)
+            => IsGeneration(reply["generation"]) && IsRegistrationHex(reply["lease"] as string)
+                && IsRegistrationHex(reply["nonce"] as string) && IsRegistrationHex(reply["binding"] as string);
+
+        private static bool IsGeneration(object value)
+            => value is long generation && generation > 0 && generation <= FronteraTunnelOffer.MaxGeneration;
+
+        private static bool IsRegistrationHex(string value)
+            => FronteraTunnelProof.TryHex(value, 32, out var bytes) && FronteraTunnelProof.Nonzero(bytes);
 
         internal static bool Exact(IDictionary<string, object> value, params string[] fields)
         {

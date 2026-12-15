@@ -153,7 +153,8 @@ internal static partial class Program
             f.Activate(requireActive: false);
             Check(f.Count("Prove") == 1 && f.Count("RegisterHost") == 0 && f.Finished == 1,
                 "malformed or duplicate registration members fail without retry and finish the signature");
-            Check(f.Run.ConfirmBrokerExpiry(f.AttemptId), "uncertain prove waits for broker expiry after drain");
+            Check(f.Run.ConfirmBrokerExpiry(f.AttemptId) && f.Run.Retired,
+                "uncertain prove waits for broker expiry after drain and retires the old wire");
         }
         using (var f = new RunFixture())
         {
@@ -526,6 +527,7 @@ internal static partial class Program
         private long _dispatched;
         private byte[] _launch;
         private string _binding;
+        private readonly string _registrationLease = new string('c', 64);
         private bool _prepared, _proven, _begun;
         internal readonly FronteraTunnelRun Run;
         internal readonly List<string> PollKeys = new List<string>();
@@ -667,7 +669,12 @@ internal static partial class Program
             Dictionary<string, object> response;
             switch (operation)
             {
+                case FronteraTunnelOperation.RegistrationOpen:
+                    response = Reply("opened", "lease", _registrationLease, "nonce", fields["nonce"],
+                        "binding", Proof.Hex(Proof.Hash(Hex(PublicKey))), "generation", fields["generation"]);
+                    break;
                 case FronteraTunnelOperation.Poll:
+                    Check(Equals(fields["lease"], _registrationLease), "poll carries the exact lease accepted by the run");
                     PollKeys.Add((string)fields["public_key"]);
                     if (_proven) { response = Reply("registered"); break; }
                     if (_prepared) action = "REPOLL";

@@ -30,7 +30,7 @@ internal sealed class BrokerHarness : IFronteraTunnelRunIo, IDisposable
     private long _proveDispatch = -1;
     private int _drains;
     private bool _registered, _matchedRepoll, _proved;
-    private string _prepare;
+    private string _prepare, _lease;
     internal string Fingerprint { get; }
     internal string Evidence { get; private set; }
 
@@ -61,6 +61,7 @@ internal sealed class BrokerHarness : IFronteraTunnelRunIo, IDisposable
 
     internal async Task RegisterAsync()
     {
+        Require(await StepAsync() && _lease != null && !_registered, "real owner obtains the Open lease before making itself available");
         Require(await StepAsync() && _registered, "real owner registered via initial poll");
     }
 
@@ -198,7 +199,13 @@ internal sealed class BrokerHarness : IFronteraTunnelRunIo, IDisposable
         Require(FronteraTunnelWire.TryReadResponse(operation, bytes, out var response), "real broker reply fits operation");
         switch (operation)
         {
+            case FronteraTunnelOperation.RegistrationOpen:
+                Require(_lease == null && Equals(response["binding"], Fingerprint) && Equals(response["nonce"], fields["nonce"])
+                    && Equals(response["generation"], _offer.Generation), "Go issued a lease for the exact CNG key, nonce and enrollment");
+                _lease = (string)response["lease"];
+                break;
             case FronteraTunnelOperation.Poll:
+                Require(_lease != null && Equals(fields["lease"], _lease), "all polls carry the real broker-issued lease");
                 RecordPoll(response);
                 break;
             case FronteraTunnelOperation.Prove:

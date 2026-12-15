@@ -169,20 +169,28 @@ internal static partial class Program
             && !FronteraTunnelWire.TryReadResponse(FronteraTunnelOperation.RenewMedia, extraRenewed, out _),
             "unavailable, wrong operation, and extra members cannot become a renewal success");
         var signature = new string('a', 128);
-        CheckEncode(FronteraTunnelOperation.Poll, "poll", 4);
+        CheckEncode(FronteraTunnelOperation.Poll, "poll", 5, lease: new string('b', 64));
+        CheckEncode(FronteraTunnelOperation.RegistrationOpen, "registration_open", 5, nonce: new string('a', 64));
+        CheckEncode(FronteraTunnelOperation.RegistrationStatus, "registration_status", 7, lease: new string('b', 64),
+            nonce: new string('a', 64), retiredGeneration: Int("generation") - 1);
+        Check(!FronteraTunnelWire.TryEncode(FronteraTunnelOperation.Poll, Int("generation"), Text("public_key"), out _),
+            "a poll without a lease cannot be encoded");
+        Check(!FronteraTunnelWire.TryEncode(FronteraTunnelOperation.RegistrationStatus, Int("generation"), Text("public_key"), out _,
+            lease: new string('b', 64), nonce: new string('a', 64)), "status requires a separate retired generation");
         CheckEncode(FronteraTunnelOperation.Prove, "prove", 6, Text("attempt"), signature: signature);
         CheckEncode(FronteraTunnelOperation.RegisterHost, "register_host", 9, Text("attempt"), Text("session"), signature, Text("kx"), Text("sign"));
         CheckEncode(FronteraTunnelOperation.ChallengeMedia, "challenge_media", 6, Text("attempt"), Text("session"));
         CheckEncode(FronteraTunnelOperation.RenewMedia, "renew_media", 7, Text("attempt"), Text("session"), signature);
         Check(!FronteraTunnelWire.TryEncode(FronteraTunnelOperation.Poll, Int("generation"), Text("public_key"), out _,
-            attempt: Text("attempt")), "poll rejects extra attempt input");
+            attempt: Text("attempt"), lease: new string('b', 64)), "poll rejects extra attempt input");
         Check(!FronteraTunnelWire.TryEncode(FronteraTunnelOperation.Prove, Int("generation"), Text("public_key"), out _,
             new string('0', 32), signature: signature), "zero attempt rejected");
         Check(!FronteraTunnelWire.TryEncode(FronteraTunnelOperation.RenewMedia, Int("generation"), Text("public_key"), out _,
             Text("attempt"), Text("session") + "=", signature), "padded base64 rejected");
         Check(!FronteraTunnelWire.TryEncode(FronteraTunnelOperation.RegisterHost, Int("generation"), Text("public_key"), out _,
             Text("attempt"), Text("session"), signature, Text("kx"), Text("kx")), "duplicate channel public keys rejected");
-        Check(!FronteraTunnelWire.TryEncode(FronteraTunnelOperation.Poll, Int("generation"), "04" + new string('1', 128), out _),
+        Check(!FronteraTunnelWire.TryEncode(FronteraTunnelOperation.Poll, Int("generation"), "04" + new string('1', 128), out _,
+            lease: new string('b', 64)),
             "off-curve P-256 public key rejected");
     }
 
@@ -406,6 +414,12 @@ internal static partial class Program
         using (var proof = new FronteraTunnelProof(oldWire, () => now, testLimit))
         {
             oldKey = proof.PublicKey;
+            var openNonce = new string('a', 64);
+            var open = oldWire.Prepare(FronteraTunnelOperation.RegistrationOpen, nonce: openNonce);
+            var leaseReply = Reply("opened", "lease", new string('b', 64), "nonce", openNonce,
+                "generation", latest.Generation, "binding", FronteraTunnelProof.Hex(FronteraTunnelProof.Hash(Hex(oldKey))));
+            Check(oldWire.TryAcceptRegistrationOpen(open, Encoding.UTF8.GetBytes(Json.Serialize(leaseReply))),
+                "capacity fixture binds its synthetic lease");
             var launchBytes = ReplaceFingerprint(Text("launch"), oldKey);
             var firstReply = LaunchReply(launchBytes);
             Check(proof.TryReadLaunch(firstReply, out var launch) && proof.TrySignLaunch(launch, out _)
@@ -472,10 +486,11 @@ internal static partial class Program
             Base64(Text("kx")), Base64(Text("sign")));
 
     private static void CheckEncode(FronteraTunnelOperation operation, string op, int keys,
-        string attempt = null, string session = null, string signature = null, string kx = null, string sign = null)
+        string attempt = null, string session = null, string signature = null, string kx = null, string sign = null,
+        string lease = null, string nonce = null, long? retiredGeneration = null)
     {
         Check(FronteraTunnelWire.TryEncode(operation, Int("generation"), Text("public_key"), out var bytes,
-            attempt, session, signature, kx, sign), "encode request " + op);
+            attempt, session, signature, kx, sign, lease, nonce, retiredGeneration), "encode request " + op);
         var decoded = Decode(bytes);
         Check(decoded.Count == keys && Equals(decoded["protocol"], FronteraTunnelWire.Protocol) && Equals(decoded["op"], op)
             && Equals(decoded["generation"], Int("generation")) && Equals(decoded["public_key"], Text("public_key"))

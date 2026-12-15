@@ -21,6 +21,8 @@ namespace EightWest.Agent.Tests
         internal static void Run(Action<bool, string> check)
         {
             TypedRequests(check);
+            OpenRetryAndExpiryProof(check);
+            PollTimeoutNeedsProof(check);
             ReadinessAndProof(check);
             ExpiryOrAuthorization(check, false);
             ExpiryOrAuthorization(check, true);
@@ -36,6 +38,12 @@ namespace EightWest.Agent.Tests
             using (var signer = new Proof(wire))
             using (var otherSigner = new Proof(other))
             {
+                var nonce = Wire.NewRegistrationNonce();
+                var open = wire.Prepare(FronteraTunnelOperation.RegistrationOpen, nonce: nonce);
+                check(wire.Prepare(FronteraTunnelOperation.Poll) == null, "no poll before a verified Open");
+                var opening = new Call(open, default);
+                check(!wire.TryAcceptRegistrationOpen(open, OpenReply(opening, Wire.NewRegistrationNonce()))
+                    && wire.TryAcceptRegistrationOpen(open, OpenReply(opening)), "Open response must echo the exact nonce");
                 var poll = wire.Prepare(FronteraTunnelOperation.Poll);
                 var sends = 0;
                 Wire.ExchangeReply Echo(Wire.Request _, CancellationToken __)
@@ -58,6 +66,119 @@ namespace EightWest.Agent.Tests
                 }), "typed exchange rejects even a valid response after epoch withdrawal");
             }
         }
+
+        private static void OpenRetryAndExpiryProof(Action<bool, string> check)
+        {
+            using (var fixture = new Fixture { ExposeOpen = true })
+            {
+                var rig = fixture.Rig;
+                fixture.Attach(ready: true, useProof: false);
+                rig.Respond(Reply(generation: 7));
+                rig.Heartbeat();
+                var opened = fixture.Next();
+                check(opened.Request.Operation == FronteraTunnelOperation.RegistrationOpen && opened.Nonce != null
+                    && opened.Lease == null, "the first broker action opens a lease before any Poll");
+                opened.Finish(HttpStatusCode.ServiceUnavailable, null);
+                Advance(rig, 1001);
+                var replay = fixture.Next();
+                check(replay.Request.Operation == FronteraTunnelOperation.RegistrationOpen && replay.Nonce == opened.Nonce
+                    && replay.PublicKey == opened.PublicKey, "lost Open retries the exact nonce without sending Poll");
+                Advance(rig, 14_001);
+                replay.Finish(HttpStatusCode.OK, OpenReply(replay));
+                var reopened = fixture.Next();
+                check(reopened.Request.Operation == FronteraTunnelOperation.RegistrationOpen && reopened.Nonce != replay.Nonce,
+                    "the pending admission window bounds nonce reuse and late Open replies");
+                reopened.Finish(HttpStatusCode.OK, OpenReply(reopened));
+                var old = fixture.Next();
+                check(old.Request.Operation == FronteraTunnelOperation.Poll && old.Lease == reopened.Nonce,
+                    "only the validated Open lease is sent on Poll");
+                old.Finish(HttpStatusCode.OK, Encode(new { protocol = Wire.Protocol, state = "unavailable" }));
+                var first = fixture.Next();
+                check(first.Request.Operation == FronteraTunnelOperation.RegistrationStatus && first.Generation == 7
+                    && first.RetiredGeneration == 7 && first.PublicKey == old.PublicKey && first.Lease == old.Lease,
+                    "a broker-rejected Poll retires the wire and queries the exact leased registration");
+
+                const string rotatedBearer = "synthetic-frontera-same-device-new-credential";
+                rig.State.AuthToken = rotatedBearer;
+                rig.Api.SetToken(rotatedBearer);
+                rig.Respond(Reply(generation: 8));
+                rig.Heartbeat();
+                Until(() => first.Token.IsCancellationRequested);
+                first.Finish(HttpStatusCode.OK, ExpiryReply(first));
+                Advance(rig, 1001);
+                var second = fixture.Next();
+                check(second.Request.Operation == FronteraTunnelOperation.RegistrationStatus && second.Generation == 8
+                    && second.RetiredGeneration == 7 && second.Nonce != first.Nonce && second.Lease == old.Lease,
+                    "a rotated bearer rejects in-flight evidence and asks about the old lease with a fresh nonce");
+                second.Finish(HttpStatusCode.OK, ExpiryReply(second, nonce: first.Nonce));
+                Advance(rig, 1001);
+                var third = fixture.Next();
+                check(third.Request.Operation == FronteraTunnelOperation.RegistrationStatus && third.Nonce != second.Nonce,
+                    "a mismatched receipt cannot release the old broker epoch");
+                third.Finish(HttpStatusCode.OK, ExpiryReply(third, state: "pending"));
+                Advance(rig, 1001);
+                var fourth = fixture.Next();
+                check(fourth.Request.Operation == FronteraTunnelOperation.RegistrationStatus && fourth.Nonce != third.Nonce,
+                    "a pending receipt cannot release the old broker epoch");
+                fourth.Finish(HttpStatusCode.OK, ExpiryReply(fourth));
+                var replacement = fixture.Next();
+                check(replacement.Request.Operation == FronteraTunnelOperation.RegistrationOpen && replacement.Generation == 8
+                    && replacement.PublicKey != old.PublicKey, "matching broker expiry releases one fresh key under current authority");
+                replacement.Finish(HttpStatusCode.OK, OpenReply(replacement));
+                var fresh = fixture.Next();
+                check(fresh.Request.Operation == FronteraTunnelOperation.Poll && fresh.Lease != old.Lease,
+                    "the replacement key must obtain a new lease before Poll");
+                fresh.Finish(HttpStatusCode.OK, Registered);
+            }
+        }
+
+        private static void Advance(Rig rig, long milliseconds)
+        {
+            Interlocked.Add(ref rig.Clock, milliseconds);
+            rig.RunOwner.Signal();
+        }
+
+        private static void PollTimeoutNeedsProof(Action<bool, string> check)
+        {
+            using (var fixture = new Fixture())
+            {
+                var rig = fixture.Rig;
+                fixture.Attach(ready: true, useProof: false);
+                rig.Respond(Reply(generation: 7));
+                rig.Heartbeat();
+                var old = fixture.Next();
+                old.Finish(HttpStatusCode.ServiceUnavailable, null);
+                Advance(rig, 45_000);
+                var status = fixture.Next();
+                check(status.Request.Operation == FronteraTunnelOperation.RegistrationStatus && status.Lease == old.Lease
+                    && status.PublicKey == old.PublicKey, "the local timeout stops polling and still requires broker expiry");
+                status.Finish(HttpStatusCode.OK, ExpiryReply(status, state: "pending"));
+                Advance(rig, 1_001);
+                var followup = fixture.Next();
+                check(followup.Request.Operation == FronteraTunnelOperation.RegistrationStatus && followup.Nonce != status.Nonce,
+                    "an unreachable first poll can remain registered and must not be restarted on a timer");
+                followup.Finish(HttpStatusCode.OK, ExpiryReply(followup));
+                var replacement = fixture.Next();
+                check(replacement.Request.Operation == FronteraTunnelOperation.Poll && replacement.Lease != old.Lease
+                    && replacement.PublicKey != old.PublicKey, "the provider's expiry response releases timed-out discovery");
+                replacement.Finish(HttpStatusCode.OK, Registered);
+            }
+        }
+
+        private static byte[] OpenReply(Call call, string nonce = null) => Encode(new
+        {
+            protocol = Wire.Protocol, state = "opened", binding = Fingerprint(call.PublicKey),
+            generation = call.Generation, lease = call.Nonce, nonce = nonce ?? call.Nonce,
+        });
+
+        private static byte[] ExpiryReply(Call call, string state = "expired", string nonce = null) => Encode(new
+        {
+            protocol = Wire.Protocol, state, binding = Fingerprint(call.PublicKey),
+            generation = call.Generation, retired_generation = call.RetiredGeneration, lease = call.Lease, nonce = nonce ?? call.Nonce,
+        });
+
+        private static string Fingerprint(string key)
+            => Proof.TryHex(key, 65, out var point) ? Proof.Hex(Proof.Hash(point)) : null;
 
         private static void ReadinessAndProof(Action<bool, string> check)
         {
@@ -105,7 +226,7 @@ namespace EightWest.Agent.Tests
                 old.Finish(HttpStatusCode.OK, Registered);
                 var proof = fixture.NextProof();
                 check(proof.Query.Origin == Origin && proof.Query.AgentId == 42 && proof.Query.Generation == 7
-                    && proof.Query.PublicKey == old.PublicKey && fixture.Sends == 1,
+                    && proof.Query.PublicKey == old.PublicKey && proof.Query.Lease == old.Lease && fixture.Sends == 1,
                     "readiness recovery waits for expiry proof correlated to the prior key");
                 var wrong = new FronteraBrokerExpiryQuery(rig.Worker.CurrentFronteraOffer(), "other-key", null);
                 proof.Complete(new FronteraBrokerExpiryProof(wrong));
@@ -219,6 +340,7 @@ namespace EightWest.Agent.Tests
             private int _stopping;
             internal readonly Rig Rig = new Rig();
             internal readonly TestHost Host;
+            internal bool ExposeOpen;
             internal int Sends => _held.Count;
             internal int ProofQueries => _heldProofs.Count;
 
@@ -238,6 +360,8 @@ namespace EightWest.Agent.Tests
             private Wire.ExchangeReply Exchange(Wire.Request request, CancellationToken cancellation)
             {
                 var call = new Call(request, cancellation);
+                if (request.Operation == FronteraTunnelOperation.RegistrationOpen && !ExposeOpen)
+                    return new Wire.ExchangeReply(HttpStatusCode.OK, OpenReply(call));
                 _held.Add(call);
                 _calls.Add(call);
                 if (Volatile.Read(ref _stopping) != 0) return default;
@@ -280,6 +404,8 @@ namespace EightWest.Agent.Tests
             internal readonly CancellationToken Token;
             internal readonly string PublicKey;
             internal readonly long Generation;
+            internal readonly string Lease, Nonce;
+            internal readonly long RetiredGeneration;
             internal readonly TaskCompletionSource<Wire.ExchangeReply> Reply =
                 new TaskCompletionSource<Wire.ExchangeReply>(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -290,6 +416,9 @@ namespace EightWest.Agent.Tests
                 if (!Wire.TryDecode(request.CopyBody(), out var fields)) throw new InvalidOperationException("Expected typed request");
                 PublicKey = (string)fields["public_key"];
                 Generation = (long)fields["generation"];
+                Lease = fields.TryGetValue("lease", out var lease) ? (string)lease : null;
+                Nonce = fields.TryGetValue("nonce", out var nonce) ? (string)nonce : null;
+                RetiredGeneration = fields.TryGetValue("retired_generation", out var retired) ? (long)retired : 0;
             }
 
             internal void Finish(HttpStatusCode status, byte[] reply) => Reply.TrySetResult(new Wire.ExchangeReply(status, reply));

@@ -18,13 +18,14 @@ namespace EightWest.Agent
 
     internal sealed class FronteraBrokerExpiryQuery
     {
-        internal FronteraBrokerExpiryQuery(FronteraTunnelOffer offer, string publicKey, string attempt)
+        internal FronteraBrokerExpiryQuery(FronteraTunnelOffer offer, string publicKey, string attempt, string lease = null)
         {
             Origin = offer.Origin;
             AgentId = offer.AgentId;
             Generation = offer.Generation;
             PublicKey = publicKey;
             Attempt = attempt;
+            Lease = lease;
         }
 
         internal string Origin { get; }
@@ -32,6 +33,7 @@ namespace EightWest.Agent
         internal long Generation { get; }
         internal string PublicKey { get; }
         internal string Attempt { get; }
+        internal string Lease { get; }
     }
 
     internal sealed class FronteraBrokerExpiryProof
@@ -86,6 +88,12 @@ namespace EightWest.Agent
 
         private bool Stopping => Volatile.Read(ref _stopping) != 0;
 
+        private FronteraTunnelOffer BrokerAuthority()
+        {
+            try { return Stopping ? null : _readOffer(); }
+            catch (Exception) { return null; }
+        }
+
         private FronteraTunnelOffer LiveOffer()
         {
             try
@@ -108,7 +116,7 @@ namespace EightWest.Agent
                 var latest = LiveOffer();
                 if (epoch == null && latest != null && (rejected == null || !rejected.IsCurrent(latest, _readTime().Elapsed)))
                 {
-                    try { epoch = new Epoch(latest, _host, LiveOffer, _readTime, _exchange, _expirySource); }
+                    try { epoch = new Epoch(latest, _host, LiveOffer, BrokerAuthority, _readTime, _exchange, _expirySource); }
                     catch (Exception ex)
                     {
                         rejected = latest;
@@ -124,7 +132,8 @@ namespace EightWest.Agent
                     {
                         // An explicit wire rejection stays fenced for this offer. A transient
                         // local readiness loss may run again after settlement and broker expiry.
-                        if (epoch.Run.Retirement != FronteraTunnelRetirement.OfferLost) rejected = epoch.Offer;
+                        if (epoch.Run.Retirement != FronteraTunnelRetirement.OfferLost
+                            && epoch.Run.Retirement != FronteraTunnelRetirement.RegistrationLost) rejected = epoch.Offer;
                         epoch.Dispose();
                         epoch = null;
                     }
@@ -146,23 +155,29 @@ namespace EightWest.Agent
             private readonly List<Task<bool>> _steps = new List<Task<bool>>(ConcurrentSteps);
             private readonly IFronteraBrokerExpirySource _expirySource;
             private readonly FronteraInstalledForeground _installed;
+            private readonly Func<FronteraTunnelOffer> _readAuthority;
+            private readonly Func<Wire.Request, CancellationToken, Wire.ExchangeReply> _exchange;
             private FronteraTunnelProof _proof;
             private Task<FronteraBrokerExpiryProof> _expiry;
             private CancellationTokenSource _expiryCancellation;
             private FronteraBrokerExpiryQuery _query;
+            private FronteraTunnelOffer _expiryAuthority;
             private long _dispatches, _queriedDispatches, _expiredThrough, _nextExpiryCheck;
             private bool _expiryCancelScheduled;
 
             internal Epoch(FronteraTunnelOffer offer, IFronteraTunnelForegroundHost host,
-                Func<FronteraTunnelOffer> readOffer, Func<FronteraTunnelRunTime> readTime,
+                Func<FronteraTunnelOffer> readOffer, Func<FronteraTunnelOffer> readAuthority, Func<FronteraTunnelRunTime> readTime,
                 Func<Wire.Request, CancellationToken, Wire.ExchangeReply> exchange, IFronteraBrokerExpirySource expirySource)
             {
                 Offer = offer;
                 _expirySource = expirySource;
+                _readAuthority = readAuthority;
+                _exchange = exchange;
                 Run = new FronteraTunnelRun(offer, readTime, () => ReadPeer(host), () => Guid.NewGuid().ToString("N"), host,
                     (wire, unix) => new FronteraTunnelRunProofSigner(_proof = new FronteraTunnelProof(wire, unix)),
                     (wire, request, token) => Task.FromResult(wire.TryPost(request, token, out var body, out _,
-                        () => Interlocked.Increment(ref _dispatches), exchange) ? body : null),
+                        CountsAsMutation(request.Operation) ? (Action)(() => Interlocked.Increment(ref _dispatches)) : null,
+                        exchange) ? body : null),
                     readOffer, CancelOutsideScheduler);
                 _installed = host as FronteraInstalledForeground;
                 _installed?.AttachStopReceiver(Run.ReceiveStop);
@@ -175,6 +190,10 @@ namespace EightWest.Agent
             internal bool BrokerReleased => Interlocked.Read(ref _dispatches) == _expiredThrough;
             internal void ScheduleStep() => _steps.Add(Task.Run(Run.StepAsync));
 
+            private static bool CountsAsMutation(FronteraTunnelOperation operation)
+                => operation == FronteraTunnelOperation.Poll || operation == FronteraTunnelOperation.Prove
+                    || operation == FronteraTunnelOperation.RegisterHost || operation == FronteraTunnelOperation.RenewMedia;
+
             private static void CancelOutsideScheduler(CancellationTokenSource source)
                 => Task.Run(() => FronteraTunnelRun.CancelQuietly(source));
 
@@ -186,12 +205,11 @@ namespace EightWest.Agent
 
             internal void CheckBrokerExpiry(long now, bool stopping)
             {
-                if (_expirySource == null) return;
                 if (_expiry != null)
                 {
                     if (!_expiry.IsCompleted)
                     {
-                        if (stopping && !_expiryCancelScheduled)
+                        if (!_expiryCancelScheduled && (stopping || !_expiryAuthority.IsCurrent(_readAuthority(), now)))
                         {
                             _expiryCancelScheduled = true;
                             CancelOutsideScheduler(_expiryCancellation);
@@ -200,24 +218,34 @@ namespace EightWest.Agent
                     }
                     var result = _expiry.Status == TaskStatus.RanToCompletion ? _expiry.Result : null;
                     _ = _expiry.Exception;
-                    var expired = !_expiryCancellation.IsCancellationRequested && ReferenceEquals(result?.Query, _query)
+                    var expired = !stopping && !_expiryCancellation.IsCancellationRequested
+                        && _expiryAuthority.IsCurrent(_readAuthority(), now) && ReferenceEquals(result?.Query, _query)
                         && Interlocked.Read(ref _dispatches) == _queriedDispatches
                         && (_query.Attempt == null ? Run.Retired : Run.ConfirmBrokerExpiry(_query.Attempt));
                     if (expired) _expiredThrough = _queriedDispatches;
                     _expiryCancellation.Dispose();
                     _expiry = null;
                     _query = null;
+                    _expiryAuthority = null;
                 }
                 if (stopping || _steps.Count != 0 || BrokerReleased || now < _nextExpiryCheck) return;
                 var attempt = Run.BrokerExpiryAttempt();
                 if (!Run.Retired && attempt == null) return;
+                var authority = _readAuthority();
+                if (authority == null || authority.Origin != Offer.Origin || authority.AgentId != Offer.AgentId
+                    || !authority.IsFreshAt(now) || !Run.StartBrokerExpiry(attempt)) return;
                 _queriedDispatches = Interlocked.Read(ref _dispatches);
-                _query = new FronteraBrokerExpiryQuery(Offer, _proof.PublicKey, attempt);
+                _expiryAuthority = authority;
+                var wire = Run.RegistrationWire;
+                _query = new FronteraBrokerExpiryQuery(Offer, _proof.PublicKey, attempt, wire.RegistrationLease);
                 _expiryCancellation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
                 _expiryCancelScheduled = false;
                 var cancellation = _expiryCancellation.Token;
                 var query = _query;
-                _expiry = Task.Run(() => _expirySource.VerifyAsync(query, cancellation));
+                _expiry = _expirySource != null
+                    ? Task.Run(() => _expirySource.VerifyAsync(query, cancellation))
+                    : Task.Run(() => wire.VerifyRegistrationExpiry(authority, _readAuthority, cancellation, _exchange)
+                        ? new FronteraBrokerExpiryProof(query) : null);
                 _nextExpiryCheck = FronteraTunnelRunClock.Add(now, 1000);
             }
 

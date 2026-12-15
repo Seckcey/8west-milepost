@@ -13,6 +13,7 @@ namespace EightWest.Agent
     internal sealed class FronteraTunnelRun
     {
         private const long PollInterval = 10_000, PollLifetime = 45_000, RenewInterval = 20_000;
+        private const long OpenRetry = 1_000, PendingLeaseLifetime = 15_000;
         private const long NativeLifetime = 30_000, JoinLifetime = 12_000, MaxTransportLifetime = 3_000;
         private const int AttemptLimit = 4096;
 
@@ -80,8 +81,8 @@ namespace EightWest.Agent
         private FronteraTunnelOffer _offer;
         private Attempt _attempt;
         private Work _poll, _control, _foreground, _drain, _ack;
-        private long _pollAt, _onlineUntil, _stopUntil, _drainedAt, _signedStopUntil;
-        private string _stoppedNonce;
+        private long _pollAt, _onlineUntil, _stopUntil, _drainedAt, _signedStopUntil, _openNonceUntil, _registrationUntil;
+        private string _stoppedNonce, _openNonce;
         private bool _retired, _clockFaulted, _stopReceipt, _stopDrained, _signedStopObserved, _discoveryNeedsIdle;
 
         internal FronteraTunnelRun(FronteraTunnelOffer offer, Func<FronteraTunnelRunTime> readTime,
@@ -133,6 +134,7 @@ namespace EightWest.Agent
         internal bool StopDrained => Change(() => _stopDrained);
         internal bool Retired => Change(() => _retired);
         internal FronteraTunnelRetirement Retirement => _wire.Retirement;
+        internal FronteraTunnelWire RegistrationWire => _wire;
 
         internal bool ReceiveStop(byte[] frame) => ReceiveStop(null, null, frame);
 
@@ -170,6 +172,7 @@ namespace EightWest.Agent
         {
             if (_attempt?.Stage != Stage.Stopped || _attempt.Launch.Attempt != attempt || _control != null || _poll != null)
                 return false;
+            Retire(FronteraTunnelRetirement.RegistrationLost);
             _attempt.BrokerExpired = true;
             FinishStoppedAttempt();
             return true;
@@ -181,6 +184,16 @@ namespace EightWest.Agent
         internal string BrokerExpiryAttempt() => Change(() =>
             _attempt?.Stage == Stage.Stopped && _attempt.BrokerUncertain && !_attempt.BrokerExpired
                 && _control == null && _poll == null ? _attempt.Launch.Attempt : null);
+
+        internal bool StartBrokerExpiry(string attempt) => Change(() =>
+        {
+            if (_control != null || _poll != null || _wire.RegistrationLease == null) return false;
+            if (attempt == null) return _retired;
+            if (_attempt?.Stage != Stage.Stopped || !_attempt.BrokerUncertain || _attempt.BrokerExpired
+                || _attempt.Launch.Attempt != attempt) return false;
+            Retire(FronteraTunnelRetirement.RegistrationLost);
+            return true;
+        });
 
         internal FronteraTunnelRunDeadlines? ReadNativeDeadlines() => Change<FronteraTunnelRunDeadlines?>(() =>
         {
@@ -299,6 +312,11 @@ namespace EightWest.Agent
                 Retire();
                 return false;
             }
+            if (_registrationUntil != 0 && _clock.Now >= _registrationUntil)
+            {
+                Retire(FronteraTunnelRetirement.RegistrationLost);
+                return false;
+            }
             var run = _attempt;
             if (run == null || run.Stage == Stage.Stopped) return true;
             if (_clock.Now >= _onlineUntil || (checkVisibility && run.Link != null && !run.Link.Observe(_readPeer(), _clock.Now))
@@ -314,11 +332,11 @@ namespace EightWest.Agent
             return true;
         }
 
-        private void Retire()
+        private void Retire(FronteraTunnelRetirement reason = FronteraTunnelRetirement.OfferLost)
         {
             if (_retired) return;
             _retired = true;
-            _wire.Retire(FronteraTunnelRetirement.OfferLost);
+            _wire.Retire(reason);
             if (_attempt == null && _poll != null) InvalidateDiscovery();
             StopAttempt();
         }
@@ -327,7 +345,7 @@ namespace EightWest.Agent
         {
             if (_poll.Invalidated) return;
             _poll.Invalidated = true;
-            _discoveryNeedsIdle |= _poll.Dispatched;
+            _discoveryNeedsIdle |= _poll.Dispatched && _poll.Operation == FronteraTunnelOperation.Poll;
             QueueCancellation(_poll.OwnedCancellation);
         }
 
@@ -391,6 +409,20 @@ namespace EightWest.Agent
                 if (_attempt != null) return NextCleanup(_attempt);
             }
             if (_retired) return null;
+            if (_wire.RegistrationLease == null)
+            {
+                if (_poll != null || _clock.Now < _pollAt) return null;
+                if (_openNonce == null || _clock.Now >= _openNonceUntil)
+                {
+                    _openNonce = FronteraTunnelWire.NewRegistrationNonce();
+                    _openNonceUntil = Add(_clock.Now, PendingLeaseLifetime);
+                }
+                var open = NewWork(Kind.Broker, null);
+                open.Operation = FronteraTunnelOperation.RegistrationOpen;
+                open.BrokerRequest = _wire.Prepare(open.Operation, nonce: _openNonce);
+                _pollAt = Add(_clock.Now, OpenRetry);
+                return _poll = open;
+            }
             var run = _attempt;
             if (_foreground == null && run?.Link != null)
             {
@@ -568,6 +600,8 @@ namespace EightWest.Agent
                 return false;
             if (work.Invalidated) return false;
             work.Dispatched = true;
+            if (work.Kind == Kind.Broker && work.Operation == FronteraTunnelOperation.Poll && _registrationUntil == 0)
+                _registrationUntil = Add(work.Started, PollLifetime);
             if (work.Kind == Kind.Broker && work.BrokerRequest != null
                 && (work.Operation == FronteraTunnelOperation.Prove || work.Operation == FronteraTunnelOperation.RegisterHost
                     || work.Operation == FronteraTunnelOperation.RenewMedia))
@@ -600,7 +634,16 @@ namespace EightWest.Agent
                 {
                     try
                     {
-                        if (!work.Invalidated) OnPoll(work, result as byte[]);
+                        if (work.Operation == FronteraTunnelOperation.RegistrationOpen)
+                        {
+                            if (!work.Invalidated && _clock.Now < _openNonceUntil
+                                && _wire.TryAcceptRegistrationOpen(work.BrokerRequest, result as byte[]))
+                            {
+                                _openNonce = null;
+                                _pollAt = _clock.Now;
+                            }
+                        }
+                        else if (!work.Invalidated) OnPoll(work, result as byte[]);
                         else RecordAbandonedDiscovery(result as byte[]);
                     }
                     catch (Exception) { Retire(); }
@@ -629,7 +672,12 @@ namespace EightWest.Agent
                 if (run != null && work.Repoll) StopAttempt();
                 return;
             }
-            _onlineUntil = Add(work.Started, PollLifetime);
+            if (Equals(reply["state"], "unavailable"))
+            {
+                Retire(FronteraTunnelRetirement.RegistrationLost);
+                return;
+            }
+            _registrationUntil = _onlineUntil = Add(work.Started, PollLifetime);
             if (Equals(reply["state"], "registered"))
             {
                 _discoveryNeedsIdle = false;
