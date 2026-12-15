@@ -51,6 +51,22 @@ internal static class FixtureProtocol
     internal static bool IsNonce(string value) => Proof.TryHex(value, 16, out var bytes) && Proof.Nonzero(bytes);
     internal static string Nonce() => Guid.NewGuid().ToString("N");
 
+    internal static string ButtonNonce(string attempt, string run, string begin)
+    {
+        var bytes = new byte[16];
+        using (var random = RandomNumberGenerator.Create())
+        {
+            for (int i = 0; i < 16; i++)
+            {
+                random.GetBytes(bytes);
+                if (!Proof.Nonzero(bytes)) continue;
+                var candidate = Proof.Hex(bytes);
+                if (candidate != attempt && candidate != run && candidate != begin) return candidate;
+            }
+        }
+        throw new CryptographicException("could not create the host button nonce");
+    }
+
     internal static byte[] ProofEnvelope(string token)
     {
         const int maximum = Frontera.StopProof.StopProofAttempt.MaxEnvelopeBytes;

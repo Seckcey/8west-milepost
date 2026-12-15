@@ -167,7 +167,7 @@ internal sealed class IntegratedSession : IFronteraTunnelRunIo, IDisposable
                     Require(!_stop.Seen && _prepare != null && !_child.Closed);
                     var wasStopping = _stopping;
                     var accepted = _owner.ReceiveStop(wire);
-                    _stop.Observe(foreground.Nonce, accepted);
+                    _stop.Observe(foreground.Nonce, accepted, wasStopping);
                     Revoke(fromChild: true);
                     Require(accepted || wasStopping);
                 }
@@ -250,7 +250,8 @@ internal sealed class IntegratedSession : IFronteraTunnelRunIo, IDisposable
                     break;
                 case "host_stop":
                     Require(fields.Length == 2 && _setup.Mode == "host" && _evidence.Armed && !_stopping);
-                    _stop.RequestHost(() => _child.SendCleanup(Line("FTP3", "HOST_STOP", _child.Attempt, stage.Run)));
+                    var buttonNonce = ButtonNonce(_child.Attempt, stage.Run, stage.Begin);
+                    _stop.RequestHost(_child.Attempt, stage.Run, buttonNonce, _child.SendCleanup);
                     break;
                 default:
                     Require(false);

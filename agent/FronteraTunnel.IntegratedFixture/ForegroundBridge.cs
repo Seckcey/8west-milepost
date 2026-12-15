@@ -219,27 +219,29 @@ internal sealed class PreparedEvidence
 internal sealed class StopHandshake
 {
     private Task _hostWrite;
-    private string _accepted;
+    private string _buttonNonce, _accepted;
     private bool _acceptedAfterHostRequest, _acknowledged;
     internal bool Seen { get; private set; }
     internal bool HostRequested => _hostWrite != null;
     internal bool HostQualified => _hostWrite?.Status == TaskStatus.RanToCompletion
         && _acceptedAfterHostRequest && _acknowledged;
 
-    internal void RequestHost(Func<Task> write)
+    internal void RequestHost(string attempt, string run, string buttonNonce, Func<string, Task> write)
     {
-        Require(!HostRequested && !Seen);
-        _hostWrite = write();
+        Require(!HostRequested && !Seen && IsNonce(attempt) && IsNonce(run) && IsNonce(buttonNonce)
+            && attempt != run && buttonNonce != attempt && buttonNonce != run);
+        _buttonNonce = buttonNonce;
+        _hostWrite = write(Line("FTP3", "HOST_STOP", attempt, run, buttonNonce));
     }
 
-    internal void Observe(string nonce, bool accepted)
+    internal void Observe(string nonce, bool accepted, bool alreadyRevoked)
     {
         Require(!Seen && IsNonce(nonce));
         Seen = true;
         if (accepted)
         {
             _accepted = nonce;
-            _acceptedAfterHostRequest = HostRequested;
+            _acceptedAfterHostRequest = HostRequested && nonce == _buttonNonce && !alreadyRevoked;
         }
     }
 

@@ -135,28 +135,51 @@ internal static class FixtureChecks
 
     private static void CheckHostStopAcknowledgment()
     {
+        var nonce = ButtonNonce(Attempt, Run, Begin);
+        Require(IsNonce(nonce) && nonce != Attempt && nonce != Run && nonce != Begin
+            && IsNonce(ButtonNonce(Attempt, Run, nonce)));
+
         var evidenced = new StopHandshake();
         var hostWrite = new TaskCompletionSource<bool>();
-        evidenced.RequestHost(() => hostWrite.Task);
-        evidenced.Observe(Run, accepted: true);
+        evidenced.RequestHost(Attempt, Run, nonce, frame =>
+        {
+            Require(frame == "FTP3 HOST_STOP " + Attempt + " " + Run + " " + nonce);
+            return hostWrite.Task;
+        });
+        Reject(() => evidenced.RequestHost(Attempt, Run, Begin, _ => Task.CompletedTask));
+        evidenced.Observe(nonce, accepted: true, alreadyRevoked: false);
         Reject(() => evidenced.AckWritten(Attempt));
         Require(!evidenced.HostQualified);
-        evidenced.AckWritten(Run);
+        evidenced.AckWritten(nonce);
         Require(!evidenced.HostQualified);
         hostWrite.SetResult(true);
         Require(evidenced.HostQualified);
-        Reject(() => evidenced.AckWritten(Run));
+        Reject(() => evidenced.AckWritten(nonce));
 
         var unrequested = new StopHandshake();
-        unrequested.Observe(Run, accepted: true);
-        unrequested.AckWritten(Run);
+        unrequested.Observe(nonce, accepted: true, alreadyRevoked: false);
+        unrequested.AckWritten(nonce);
         Require(!unrequested.HostQualified);
-        Reject(() => unrequested.RequestHost(() => Task.CompletedTask));
+        Reject(() => unrequested.RequestHost(Attempt, Run, nonce, _ => Task.CompletedTask));
+
+        var crossed = new StopHandshake();
+        crossed.RequestHost(Attempt, Run, nonce, _ => Task.CompletedTask);
+        crossed.Observe(Begin, accepted: true, alreadyRevoked: false);
+        crossed.AckWritten(Begin); // The generic Stop still receives its actual acknowledgement.
+        Require(!crossed.HostQualified);
+
+        var late = new StopHandshake();
+        late.RequestHost(Attempt, Run, nonce, _ => Task.CompletedTask);
+        late.Observe(nonce, accepted: true, alreadyRevoked: true);
+        late.AckWritten(nonce);
+        Require(!late.HostQualified);
 
         var rejected = new StopHandshake();
-        rejected.RequestHost(() => Task.CompletedTask);
-        rejected.Observe(Run, accepted: false);
-        Reject(() => rejected.AckWritten(Run));
+        Reject(() => rejected.RequestHost(Attempt, Run, new string('0', 32), _ => Task.CompletedTask));
+        Reject(() => rejected.RequestHost(Attempt, Run, Run, _ => Task.CompletedTask));
+        rejected.RequestHost(Attempt, Run, nonce, _ => Task.CompletedTask);
+        rejected.Observe(nonce, accepted: false, alreadyRevoked: false);
+        Reject(() => rejected.AckWritten(nonce));
         Require(!rejected.HostQualified);
     }
 
