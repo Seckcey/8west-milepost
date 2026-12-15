@@ -21,6 +21,9 @@
     <InternalsVisibleTo Include="EightWestAgent.Tests" />
     <Compile Include="../EndpointRuntime/*.cs" Link="EndpointRuntime/%(Filename)%(Extension)" />
     <Compile Include="../WestyDesktop/CompanionUpdateSignal.cs" Link="CompanionUpdateSignal.cs" />
+    <Compile Include="../FronteraTunnel/FronteraTunnelOffer.cs" Link="FronteraTunnel/FronteraTunnelOffer.cs" />
+    <Compile Include="../FronteraTunnel/FronteraTunnelWire.cs" Link="FronteraTunnel/FronteraTunnelWire.cs" />
+    <Compile Include="../FronteraTunnel/FronteraTunnelProof.cs" Link="FronteraTunnel/FronteraTunnelProof.cs" />
     <Reference Include="System.ServiceProcess" />
     <Reference Include="System.Management" />
     <Reference Include="System.Configuration.Install" />

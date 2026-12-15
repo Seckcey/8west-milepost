@@ -17,14 +17,17 @@ namespace EightWest.Agent
         internal long Generation { get; }
         internal long ReceivedAt { get; }
         private readonly string _bearer;
+        private readonly object _epoch;
 
-        private FronteraTunnelOffer(string origin, string bearer, long agentId, long generation, long receivedAt)
+        private FronteraTunnelOffer(string origin, string bearer, long agentId, long generation, long receivedAt,
+            object epoch = null)
         {
             Origin = origin;
             _bearer = bearer;
             AgentId = agentId;
             Generation = generation;
             ReceivedAt = receivedAt;
+            _epoch = epoch;
         }
 
         // The caller captures these values from the request that produced the authenticated heartbeat.
@@ -38,7 +41,7 @@ namespace EightWest.Agent
                 || string.IsNullOrEmpty(respondingBearer) || respondingBearer.Length > 1024
                 || !BearerShape.IsMatch(respondingBearer)
                 || !heartbeat.TryGetValue("ok", out var ok) || !Equals(ok, true)
-                || !heartbeat.TryGetValue("agent_id", out var agentId) || Integer(agentId) != knownAgentId
+                || ReadAgentId(heartbeat) != knownAgentId
                 || !heartbeat.TryGetValue("frontera", out var value) || !(value is IDictionary<string, object> fields)
                 || !FronteraTunnelWire.Exact(fields, "contract", "generation", "ttl_seconds")
                 || !Equals(fields["contract"], FronteraTunnelWire.Protocol)
@@ -57,9 +60,28 @@ namespace EightWest.Agent
 
         // A matching fresh heartbeat extends the offer without replacing its ephemeral proof key.
         internal bool IsCurrent(FronteraTunnelOffer latest, long now)
-            => latest != null && latest.Generation == Generation && latest.ReceivedAt >= ReceivedAt
-                && latest.MatchesCredential(Origin, _bearer, AgentId)
-                && now >= latest.ReceivedAt && now - latest.ReceivedAt < LifetimeMilliseconds;
+            => latest != null && ReferenceEquals(_epoch, latest._epoch) && SameBinding(latest)
+                && latest.ReceivedAt >= ReceivedAt && latest.IsFreshAt(now);
+
+        internal bool IsFreshAt(long now)
+            => now >= ReceivedAt && now - ReceivedAt < LifetimeMilliseconds;
+
+        // Once withdrawn or expired, a proof key from an earlier offer must stay retired even
+        // when the portal later advertises the same generation and bearer.
+        internal FronteraTunnelOffer BindEpoch(FronteraTunnelOffer previous)
+        {
+            var epoch = previous != null && previous.IsFreshAt(ReceivedAt) && SameBinding(previous)
+                ? previous._epoch : null;
+            return new FronteraTunnelOffer(Origin, _bearer, AgentId, Generation, ReceivedAt, epoch ?? new object());
+        }
+
+        private bool SameBinding(FronteraTunnelOffer offer)
+            => offer.Generation == Generation && offer.AgentId == AgentId && offer.Origin == Origin
+                && string.Equals(offer._bearer, _bearer, StringComparison.Ordinal);
+
+        internal static long ReadAgentId(IDictionary<string, object> heartbeat)
+            => heartbeat != null && heartbeat.TryGetValue("agent_id", out var value)
+                ? Math.Max(0, Integer(value)) : 0;
 
         internal bool TryAuthorize(System.Net.HttpWebRequest request)
         {

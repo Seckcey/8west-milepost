@@ -19,6 +19,8 @@ namespace EightWest.Agent
     {
         public Func<int> Heartbeat { get; set; }
         public Func<string, object, bool, Dictionary<string, object>> PortalPost { get; set; }
+        internal Func<HttpWebRequest, object, Dictionary<string, object>> HeartbeatSend { get; set; }
+        internal Func<string> HeartbeatLocalIp { get; set; }
         public Action StartRealtime { get; set; }
         public Action QueueSecurityPreflight { get; set; }
         public Func<KeyValuePair<bool, string>> RustDeskSetup { get; set; }
@@ -37,7 +39,7 @@ namespace EightWest.Agent
     /// The agent's main loop: enroll once, then heartbeat / run jobs / report inventory
     /// until the service stops.
     /// </summary>
-    public class Worker
+    public partial class Worker
     {
         public const string RustDeskReadinessContract = "windows_private_relay_v3";
 
@@ -181,6 +183,11 @@ namespace EightWest.Agent
 
         public void Stop()
         {
+            lock (_fronteraGate)
+            {
+                _fronteraStopped = true;
+                InvalidateFronteraOffer();
+            }
             _modules?.Stop();
             try { _endpointTerminal?.Dispose(); } catch { }
             try { _desktopPairing?.Dispose(); } catch { }
@@ -269,7 +276,7 @@ namespace EightWest.Agent
                     if (AgentRegistryAcl.NeedsAttention(registryAcl))
                         Log.Warn("The agent's registry key could not be restricted to SYSTEM and Administrators ("
                             + registryAcl + "). The enrollment key may still be readable by signed-in users.");
-                    _cfg = Config.Load();
+                    SetWorkerConfig(Config.Load());
                     RuntimeDiagnostics.Phase("config_loaded",
                         "portal_configured=" + (!string.IsNullOrEmpty(_cfg.PortalUrl) ? "true" : "false"));
                     QueueLegacyUpgradeCleanup(migration, fileMigration);
@@ -363,6 +370,7 @@ namespace EightWest.Agent
                 }
                 catch (Exception ex)
                 {
+                    lock (_fronteraGate) InvalidateFronteraOffer();
                     RuntimeDiagnostics.Phase("worker_supervisor_failure", RuntimeDiagnostics.DescribeException(ex));
                     FileTransfers.Stop();
                     _state?.ActiveUpdateSession?.Stop();
@@ -416,7 +424,7 @@ namespace EightWest.Agent
                 var result = InstallIntake.Apply(_state, OpenAgentKey, InstallIntake.ExpandPath, RuntimeUtcNow(), _rotationJitter.NextDouble());
                 RuntimeDiagnostics.Phase("install_intake", result);
                 intakeChecked = result != "deferred";
-                _cfg = _runtimeTestHooks?.ReadEnrollmentConfig?.Invoke() ?? Config.Load();
+                SetWorkerConfig(_runtimeTestHooks?.ReadEnrollmentConfig?.Invoke() ?? Config.Load());
             }
             var keepPending = ReconcilePendingSlot();
             var enrollKeyGuard = "none";
@@ -432,8 +440,7 @@ namespace EightWest.Agent
             {
                 Log.Warn("The enrollment key in the registry was missing or an installer placeholder. "
                     + "It was restored from the agent's saved copy.");
-                if (_runtimeTestHooks?.ReadEnrollmentConfig == null) _cfg = Config.Load();
-                else _cfg = _runtimeTestHooks.ReadEnrollmentConfig();
+                SetWorkerConfig(_runtimeTestHooks?.ReadEnrollmentConfig == null ? Config.Load() : _runtimeTestHooks.ReadEnrollmentConfig());
             }
             else if (enrollKeyGuard.StartsWith("failed:", StringComparison.Ordinal))
                 Log.Warn("The enrollment key check could not run (" + enrollKeyGuard + ").");
@@ -960,6 +967,8 @@ namespace EightWest.Agent
             TimeSpan started = EnrollmentElapsed;
             bool awaitingAnswer = false;
             bool pending = false;
+            bool pausedFrontera = false;
+            bool replacedBearer = false;
             try
             {
                 RefreshEnrollmentKey(force: true);
@@ -996,6 +1005,12 @@ namespace EightWest.Agent
                 // the computer itself rotating its token and not a new enrollment: a refusal is
                 // recorded on this computer and does not count against its site's address. A
                 // first enrollment has no token and sends none.
+                lock (_fronteraGate)
+                {
+                    _fronteraEnrollmentInFlight++;
+                    InvalidateFronteraOffer();
+                    pausedFrontera = true;
+                }
                 awaitingAnswer = true;
                 var resp = PostPortal(instruction == null ? "/api/enroll.php" : "/api/enroll_exchange.php",
                     body, auth: !string.IsNullOrEmpty(_state.AuthToken));
@@ -1019,6 +1034,7 @@ namespace EightWest.Agent
                     if (pending) _state.PendingEnrollFingerprint = _state.PreviousEnrollKey = "";
                     _state.ApplyEnrollmentToken(token);
                 }
+                replacedBearer = true;
                 _installFunnel?.Exchange(true, 200, (long)(EnrollmentElapsed - started).TotalMilliseconds);
                 _api.SetToken(_state.AuthToken);
                 _heartbeatSecs = HeartbeatSeconds(Num(resp, "heartbeat_secs", 60));
@@ -1055,6 +1071,17 @@ namespace EightWest.Agent
                     Log.Warn("Enrollment failed. " + RuntimeDiagnostics.DescribeException(ex));
                 RuntimeDiagnostics.Phase("enrollment_failed", _lastEnrollFailure);
                 return false;
+            }
+            finally
+            {
+                if (pausedFrontera)
+                {
+                    lock (_fronteraGate)
+                    {
+                        if (replacedBearer) _fronteraAgentId = 0;
+                        _fronteraEnrollmentInFlight--;
+                    }
+                }
             }
         }
 
@@ -1194,7 +1221,11 @@ namespace EightWest.Agent
                 {
                     MarkFirstHeartbeatFailure(aex);
                     Log.Warn("Token rejected (401). Re-enrolling.");
-                    _state.AuthToken = "";
+                    lock (_fronteraGate)
+                    {
+                        _state.AuthToken = "";
+                        InvalidateFronteraOffer();
+                    }
                     portalContact = Enroll() || ScheduleRetry(recovering: true);
                     if (portalContact) { PublishUpdate(_pendingUpdate); _pendingUpdate = null; }
                 }
@@ -1265,11 +1296,10 @@ namespace EightWest.Agent
         }
 
         // Keep real response handling in tests; replace only the external HTTP request.
-        private Dictionary<string, object> PostPortal(string path, object body, bool auth = true,
-            ApiClient client = null)
+        private Dictionary<string, object> PostPortal(string path, object body, bool auth = true)
         {
             var testPost = _runtimeTestHooks?.PortalPost;
-            return testPost != null ? testPost(path, body, auth) : (client ?? _api).Post(path, body, auth);
+            return testPost != null ? testPost(path, body, auth) : _api.Post(path, body, auth);
         }
 
         private int Heartbeat()
@@ -1288,7 +1318,7 @@ namespace EightWest.Agent
                 }
                 catch { requestedCode = null; }
             }
-            var resp = PostPortal("/api/heartbeat.php", body);
+            var resp = PostHeartbeat(body, _api);
             ReportInstallHeartbeat(resp);
             if (requestedCode != null && resp != null && resp.TryGetValue("ok", out var ok) && Equals(ok, true)
                 && resp.TryGetValue("enroll_refresh", out var refresh) && refresh is Dictionary<string,object> offer
@@ -1611,7 +1641,7 @@ namespace EightWest.Agent
             var body = new Dictionary<string, object>
             {
                 ["last_user"] = LoggedInUser(),
-                ["local_ip"] = LocalIp(),
+                ["local_ip"] = _runtimeTestHooks?.HeartbeatLocalIp?.Invoke() ?? LocalIp(),
                 ["agent_version"] = Version,
                 ["rustdesk_pass"] = _state.ReportablePassword(),
                 // The key label and capability must describe the same heartbeat-state snapshot.
@@ -1762,8 +1792,7 @@ namespace EightWest.Agent
         {
             try
             {
-                var response = PostPortal("/api/heartbeat.php", BuildHeartbeatBody(),
-                    client: new ApiClient(_cfg.PortalUrl, _state.AuthToken));
+                var response = PostHeartbeat(BuildHeartbeatBody(), new ApiClient(_cfg.PortalUrl, _state.AuthToken));
                 ReportInstallHeartbeat(response);
                 _state.ApplyTerminalHeartbeat(_cfg.PortalUrl, response);
                 // Same exactly-once contract as Heartbeat(): a pending isolation event that
@@ -2198,7 +2227,7 @@ namespace EightWest.Agent
         {
             var reason = IsolationManager.ParseReason(payload);   // audit text ONLY — never instructions
             string receipt;
-            bool ok;
+            bool ok = false;
 
             // i5 (take-six repair): CAPTURE BEFORE ANYTHING CHANGES, and persist it — the
             // default-deny flip is only ever made against a restorable receipt. No capture →
@@ -2225,10 +2254,14 @@ namespace EightWest.Agent
             // in the apply wedges, IsolationMaintenance self-lifts at the D1 window even though
             // _state.Isolated was never set — live rules can never outlive their watchdog again.
             _isolationApplyStartedUtc = DateTime.UtcNow;
-            _isolationApplyInFlight = true;
+            BeginIsolationApply();
             try { ok = IsolationManager.Apply(ManagementPlaneEndpoints(), captured, out receipt); }
             catch (Exception ex) { ok = false; receipt = "apply error: " + ex.Message; }
-            finally { _isolationApplyInFlight = false; }
+            finally
+            {
+                if (ok) _state.Isolated = true;
+                _isolationApplyInFlight = false;
+            }
 
             if (!ok)
             {
@@ -2243,7 +2276,6 @@ namespace EightWest.Agent
             }
 
             var now = DateTime.UtcNow.ToString("o");
-            _state.Isolated = true;
             _state.IsolationSinceUtc = now;
             _state.IsolationLastPortalContactUtc = now;   // this job itself arrived via the portal
             bool rtUp = false;

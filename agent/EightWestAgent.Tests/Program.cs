@@ -381,6 +381,15 @@ namespace EightWest.Agent.Tests
             AgentState.StorageDirectoryOverrideForTests = testState;
             ProtectedRuntimeStaging.RootDirectoryOverrideForTests = testStaging;
             Log.SinkForTests = testLog;
+            if (args.Length == 0 || (args.Length == 1 && args[0] == "--frontera-heartbeat-only"))
+            {
+                FronteraHeartbeatTests.Run(Assert);
+                if (args.Length != 0)
+                {
+                    Console.WriteLine(SummaryLine(_passed, _failed, _skipped));
+                    return _failed == 0 ? 0 : 1;
+                }
+            }
             if (args.Length == 0 || (args.Length == 1 && args[0] == "--file-transfer-only"))
             {
                 FileTransferTests.Run(Assert);
