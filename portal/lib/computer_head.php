@@ -49,10 +49,11 @@ function mp_computer_head(array $c): void
     $neverSeen   = empty($agent['last_seen_at']);
     $canConnect  = !empty($remoteDecision['launch_allowed']);
     $frontera = !$native && $isWindows && is_array($agent['frontera'] ?? null) ? $agent['frontera'] : null;
+    $fronteraV2 = ($frontera['version'] ?? null) === 2;
     $fronteraTarget = $frontera['target'] ?? null;
     $canConnectFrontera = ($frontera['state'] ?? null) === 'ready' && is_string($fronteraTarget)
         && preg_match('/\A[0-9a-f]{64}\z/', $fronteraTarget) === 1;
-    $checkFronteraViewer = $canConnectFrontera && function_exists('mp_frontera_bridge_config')
+    $checkFronteraViewer = !$fronteraV2 && $canConnectFrontera && function_exists('mp_frontera_bridge_config')
         && (mp_frontera_bridge_config()['managed_preview'] ?? false) === true;
     // Remote access is not ready: say why under the head, online or offline. Offline, the reasons still
     // apply (and "not currently online" is one of them), so they are not left for another page.
@@ -98,11 +99,11 @@ function mp_computer_head(array $c): void
         <div>
           <a href="remote.php?id=<?= $id ?>"><?= $canConnect ? 'RustDesk' : 'RustDesk setup' ?></a>
           <?php if ($canConnectFrontera): ?>
-            <form method="post" action="frontera.php">
+            <form method="post" action="<?= $fronteraV2 ? '/frontera-v2.php' : 'frontera.php' ?>">
               <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
               <input type="hidden" name="id" value="<?= $id ?>">
               <input type="hidden" name="target" value="<?= e($fronteraTarget) ?>">
-              <input type="hidden" name="action" value="connect">
+              <input type="hidden" name="action" value="<?= $fronteraV2 ? 'open' : 'connect' ?>">
               <button type="submit" aria-describedby="cp-frontera-state">Frontera</button>
             </form>
             <span class="cp-menu-why" id="cp-frontera-state"<?= $checkFronteraViewer ? ' role="status"' : '' ?>>Managed access</span>

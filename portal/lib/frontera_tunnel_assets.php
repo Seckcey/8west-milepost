@@ -1,0 +1,105 @@
+<?php
+declare(strict_types=1);
+
+require_once __DIR__ . '/frontera_tunnel_staff.php';
+
+const MP_FRONTERA_TUNNEL_JS_PATH = '/frontera-v2-js.php';
+const MP_FRONTERA_TUNNEL_CSS_PATH = '/frontera-v2-css.php';
+
+function mp_frontera_tunnel_asset_bytes(string $directory, string $file, int $limit): ?string
+{
+    $path = $directory . DIRECTORY_SEPARATOR . $file;
+    clearstatcache(true, $path);
+    if (!is_file($path) || is_link($path) || realpath($path) !== $path) {
+        return null;
+    }
+    $bytes = @file_get_contents($path, false, null, 0, $limit + 1);
+    return is_string($bytes) && $bytes !== '' && strlen($bytes) <= $limit ? $bytes : null;
+}
+
+/** Read and verify the same bytes the authenticated asset routes will serve. */
+function mp_frontera_tunnel_assets(array $config, string $portalRoot = APP_ROOT): ?array
+{
+    $pins = ['js' => $config['asset_js_sha256'] ?? null, 'css' => $config['asset_css_sha256'] ?? null];
+    if (!mp_frontera_tunnel_sha256_hex($pins['js']) || !mp_frontera_tunnel_sha256_hex($pins['css'])) {
+        return null;
+    }
+    $root = realpath($portalRoot);
+    $public = realpath($portalRoot . '/public');
+    if ($root === false || $public !== $root . DIRECTORY_SEPARATOR . 'public') {
+        return null;
+    }
+    $directory = $root . DIRECTORY_SEPARATOR . 'config' . DIRECTORY_SEPARATOR . 'frontera-staff-tunnel';
+    clearstatcache(true);
+    if (realpath($directory) !== $directory) {
+        return null;
+    }
+    $manifestBytes = mp_frontera_tunnel_asset_bytes($directory, 'manifest.json', 512);
+    $manifest = $manifestBytes === null ? null : mp_frontera_tunnel_decode_json_object($manifestBytes, 512);
+    if ($manifest === null || !mp_frontera_tunnel_require_exact_fields($manifest, ['version', 'js_sha256', 'css_sha256'])
+        || $manifest['version'] !== 2 || $manifest['js_sha256'] !== $pins['js'] || $manifest['css_sha256'] !== $pins['css']) {
+        return null;
+    }
+    $js = mp_frontera_tunnel_asset_bytes($directory, 'viewer.js', 4 * 1024 * 1024);
+    $css = mp_frontera_tunnel_asset_bytes($directory, 'viewer.css', 64 * 1024);
+    if ($js === null || !hash_equals($pins['js'], hash('sha256', $js))
+        || $css === null || !hash_equals($pins['css'], hash('sha256', $css))) {
+        return null;
+    }
+    return ['js' => $js, 'css' => $css];
+}
+
+function mp_frontera_tunnel_asset_serve(string $kind, array $user): never
+{
+    $method = $_SERVER['REQUEST_METHOD'] ?? '';
+    if (!in_array($method, ['GET', 'HEAD'], true)) {
+        header('Allow: GET, HEAD');
+        http_response_code(405);
+        exit;
+    }
+    $origin = mp_frontera_tunnel_normalize_base_url(cfg('base_url', ''));
+    $path = $kind === 'js' ? MP_FRONTERA_TUNNEL_JS_PATH : MP_FRONTERA_TUNNEL_CSS_PATH;
+    if ($origin === null || !mp_frontera_is_https() || !mp_frontera_tunnel_staff_request_matches($_SERVER, $origin, $path)
+        || !in_array($_SERVER['HTTP_SEC_FETCH_SITE'] ?? 'none', ['none', 'same-origin'], true)) {
+        http_response_code(400);
+        exit;
+    }
+    try {
+        $actor = mp_frontera_tunnel_staff_actor($user);
+        $config = mp_frontera_tunnel_config();
+        if ($actor === null || $config === null) {
+            http_response_code(403);
+            exit;
+        }
+        tenant_bind($actor['tenant_id']);
+        $pdo = db();
+        $snapshot = mp_frontera_tunnel_staff_snapshot(
+            $pdo, $actor['user_id'], $actor['tenant_id'], $config['client_id'], $config['agent_id'], false
+        );
+        if ($snapshot === null || $snapshot['staff']['role'] !== $actor['role']) {
+            http_response_code(403);
+            exit;
+        }
+        $bytes = mp_frontera_tunnel_assets($snapshot['config'])[$kind] ?? null;
+        $current = mp_frontera_tunnel_staff_snapshot(
+            $pdo, $actor['user_id'], $actor['tenant_id'], $config['client_id'], $config['agent_id'], false
+        );
+        if ($bytes === null || !mp_frontera_tunnel_snapshots_match($snapshot, $current, false)) {
+            http_response_code(503);
+            exit;
+        }
+        if (!session_write_close()) {
+            http_response_code(503);
+            exit;
+        }
+        header('Content-Type: ' . ($kind === 'js' ? 'text/javascript' : 'text/css') . '; charset=utf-8');
+        header('Content-Length: ' . strlen($bytes));
+        if ($method === 'GET') {
+            echo $bytes;
+        }
+        exit;
+    } catch (Throwable) {
+        http_response_code(503);
+        exit;
+    }
+}
