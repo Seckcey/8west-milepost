@@ -12,6 +12,8 @@ using static FixtureProtocol;
 
 internal sealed class IntegratedSession : IFronteraTunnelRunIo, IDisposable
 {
+    private const string FaultLatchStage = "observe the child fault latch before drain";
+    private const string FaultCloseStage = "observe child close after fault checks";
     private readonly FixtureLines _node;
     private readonly ForegroundBridge _child;
     private readonly PinnedPortal _portal;
@@ -22,6 +24,8 @@ internal sealed class IntegratedSession : IFronteraTunnelRunIo, IDisposable
     private readonly Proof _proof;
     private readonly StopEvidence _evidence = new StopEvidence();
     private readonly StopHandshake _stop = new StopHandshake();
+    private readonly FaultHandshake _fault;
+    private readonly TransportExpiryFault _expiry;
     private readonly CancellationTokenSource _heartbeatStop = new CancellationTokenSource();
     private readonly List<Task<bool>> _steps = new List<Task<bool>>(6);
     private string _prepare;
@@ -29,7 +33,7 @@ internal sealed class IntegratedSession : IFronteraTunnelRunIo, IDisposable
     private FronteraTunnelRunDeadlines? _last;
     private FronteraTunnelRunTransportDeadlines? _lastTransport;
     private Grant? _pendingGrant;
-    private long _sequence, _activatedAt, _stopAt, _heartbeatAt, _lastWireUntil;
+    private long _sequence, _lastReceivedGrant, _activatedAt, _stopAt, _heartbeatAt, _lastWireUntil;
     private int _renewals;
     private bool _initiallyRegistered, _paintRequested, _painted, _input, _sustained, _stopping;
     private bool _revokeSent, _drainDispatched;
@@ -47,7 +51,8 @@ internal sealed class IntegratedSession : IFronteraTunnelRunIo, IDisposable
     private readonly struct Grant
     {
         internal readonly long Sequence, Elapsed, Until, Ttl;
-        internal Grant(string[] fields)
+        internal readonly bool AfterFault;
+        internal Grant(string[] fields, bool afterFault)
         {
             Require(fields.Length == 8);
             Sequence = Number(fields[4]);
@@ -55,6 +60,7 @@ internal sealed class IntegratedSession : IFronteraTunnelRunIo, IDisposable
             Until = Number(fields[6]);
             Ttl = Number(fields[7]);
             Require(Ttl <= 3000);
+            AfterFault = afterFault;
         }
     }
 
@@ -67,6 +73,8 @@ internal sealed class IntegratedSession : IFronteraTunnelRunIo, IDisposable
         _bearer = bearer;
         _offer = offer;
         _verifier = verifier;
+        if (setup.IsFault) _fault = new FaultHandshake(setup.Mode);
+        if (setup.Mode == "expiry") _expiry = new TransportExpiryFault(stage => _failureStage = stage);
         _child = new ForegroundBridge(image, setup);
         Proof proof = null;
         _owner = new FronteraTunnelRun(offer, PipeClock.Read, _child.ReadPeer, Nonce, this, (wire, wall) =>
@@ -105,11 +113,11 @@ internal sealed class IntegratedSession : IFronteraTunnelRunIo, IDisposable
 
                 if (_stopping)
                 {
-                    _evidence.Step(_owner, locallyRevoked: true, cancellation);
+                    _evidence.Step(_owner, _setup, locallyRevoked: true, cancellation);
                     Require(_evidence.Armed && now < _stopAt + 9500);
                     if (_heartbeat?.IsFaulted == true) _ = _heartbeat.Exception;
                     if (_child.Closed && _drainDispatched && _steps.Count == 0
-                        && (_heartbeat == null || _heartbeat.IsCompleted) && _evidence.Settled(_setup.Mode, now))
+                        && (_heartbeat == null || _heartbeat.IsCompleted) && _evidence.Settled(_setup, now))
                     {
                         await FinishAsync(cancellation);
                         return;
@@ -119,7 +127,7 @@ internal sealed class IntegratedSession : IFronteraTunnelRunIo, IDisposable
                 {
                     MaintainOffer(now);
                     PublishActive(now);
-                    _evidence.Step(_owner, locallyRevoked: false, cancellation);
+                    _evidence.Step(_owner, _setup, locallyRevoked: false, cancellation);
                 }
 
                 if (_steps.Count < 6) _steps.Add(_owner.StepAsync());
@@ -129,28 +137,12 @@ internal sealed class IntegratedSession : IFronteraTunnelRunIo, IDisposable
         catch
         {
             Console.Error.WriteLine("FAIL Windows integrated fixture could not " + _failureStage);
-            try
-            {
-                Revoke(fromChild: false);
-                await SettleFailedChildAsync();
-            }
+            try { Revoke(fromChild: false); }
+            catch (Exception) { }
+            try { await _child.ObserveFailedExitAsync(); }
             catch (Exception) { }
             throw;
         }
-    }
-
-    private async Task SettleFailedChildAsync()
-    {
-        if (!_child.PrepareAcknowledged) return;
-        var end = checked(PipeClock.Read().Elapsed + 8000);
-        while (!_child.Closed && !_child.Ended && !_child.Broken && PipeClock.Read().Elapsed < end)
-        {
-            PumpChild();
-            _steps.RemoveAll(step => step.IsCompleted);
-            if (_steps.Count < 6) _steps.Add(_owner.StepAsync());
-            await Task.Delay(8);
-        }
-        if (_child.Closed) await _child.CheckExitAsync(CancellationToken.None);
     }
 
     private void PumpChild()
@@ -165,11 +157,16 @@ internal sealed class IntegratedSession : IFronteraTunnelRunIo, IDisposable
                 if (foreground.Type == Foreground.Kind.Stop)
                 {
                     Require(!_stop.Seen && _prepare != null && !_child.Closed);
+                    if (_expiry != null) _failureStage = TransportExpiryFault.DisabledAtCutoffStage;
+                    var crossedExpiry = _expiry == null || ObserveTransportExpiry(PipeClock.Read());
                     var wasStopping = _stopping;
                     var accepted = _owner.ReceiveStop(wire);
                     _stop.Observe(foreground.Nonce, accepted, wasStopping);
                     Revoke(fromChild: true);
-                    Require(accepted || wasStopping);
+                    Require((_fault == null || _fault.Dispatched) && crossedExpiry
+                        && (accepted || wasStopping || _expiry?.Expired == true));
+                    if (_fault != null) Require(!_owner.CanUseMedia(_prepare, _sequence));
+                    if (_expiry != null) _failureStage = _fault.Revoked ? "verify independent Stop and cleanup" : FaultLatchStage;
                 }
                 else if (_child.Reply(foreground, wire))
                 {
@@ -192,10 +189,12 @@ internal sealed class IntegratedSession : IFronteraTunnelRunIo, IDisposable
             {
                 case "GRANT":
                     if (!_stopping) _failureStage = "read the time bounded transport grant";
-                    var grant = new Grant(fields);
+                    var grant = new Grant(fields, _fault?.Dispatched == true);
                     if (_stopping) break;
-                    Require(stage != null && !_pendingGrant.HasValue && grant.Sequence == _sequence + 1);
-                    _pendingGrant = grant;
+                    Require(stage != null && !_pendingGrant.HasValue && grant.Sequence == _lastReceivedGrant + 1);
+                    _lastReceivedGrant = grant.Sequence;
+                    if (_expiry?.Committed != true) _pendingGrant = grant;
+                    else _failureStage = FaultLatchStage;
                     break;
                 case "PAINTED":
                     Require(fields.Length == 4 && stage != null && !_stopping && _paintRequested && !_painted);
@@ -208,12 +207,35 @@ internal sealed class IntegratedSession : IFronteraTunnelRunIo, IDisposable
                     _ = _node.Send(Line("input", stage.Run));
                     break;
                 case "DRAINED":
-                    Require(fields.Length == 5 && !_child.Closed);
+                    if (_expiry != null && !_fault.Revoked) _failureStage = FaultLatchStage;
+                    Require(fields.Length == 5 && !_child.Closed && (_fault == null || _fault.Revoked));
                     Revoke(fromChild: true);
                     _child.Drained(fields[4]);
                     break;
+                case "REVOKED":
+                    _failureStage = "validate immediate fault revocation";
+                    Require(_fault != null && stage != null);
+                    var observed = PipeClock.Read();
+                    var cause = _fault.ObserveRevoked(fields, observed.Elapsed);
+                    if (_expiry != null)
+                    {
+                        _failureStage = TransportExpiryFault.DisabledAtCutoffStage;
+                        Require(ObserveTransportExpiry(observed));
+                        _expiry.CheckCause(cause, observed);
+                    }
+                    Revoke(fromChild: true);
+                    Require(!_owner.CanUseMedia(stage.Run, _sequence));
+                    _ = _node.Send(Line("revoked", stage.Run, _setup.Mode));
+                    _failureStage = "verify independent Stop and cleanup";
+                    break;
+                case "CHECKED":
+                    if (_expiry != null) _failureStage = FaultCloseStage;
+                    Require(_fault != null && _stopping);
+                    _fault.ObserveChecked(fields);
+                    break;
                 case "CLOSED":
-                    Require(fields.Length == 4 && _stopping);
+                    if (_expiry != null) _failureStage = FaultCloseStage;
+                    Require(fields.Length == 4 && _stopping && (_fault == null || _fault.Checked));
                     _child.BrowserClosed();
                     break;
                 default:
@@ -243,15 +265,25 @@ internal sealed class IntegratedSession : IFronteraTunnelRunIo, IDisposable
                     _ = _child.SendOrdinary(Line("FTP3", "PAINT", _child.Attempt, stage.Run));
                     break;
                 case "arm":
-                    Require(fields.Length == 2 && _input && !_stopping && (_setup.Mode == "interrupt" || _sustained));
+                    Require(fields.Length == 2 && _input && !_stopping && (!_setup.NeedsSustained || _sustained));
                     _evidence.Arm(_verifier);
                     _failureStage = "verify independent Stop and cleanup";
                     _ = _node.Send(Line("armed", stage.Run));
                     break;
                 case "host_stop":
                     Require(fields.Length == 2 && _setup.Mode == "host" && _evidence.Armed && !_stopping);
-                    var buttonNonce = ButtonNonce(_child.Attempt, stage.Run, stage.Begin);
+                    var buttonNonce = DistinctNonce(_child.Attempt, stage.Run, stage.Begin);
                     _stop.RequestHost(_child.Attempt, stage.Run, buttonNonce, _child.SendCleanup);
+                    break;
+                case "fault":
+                    Require(fields.Length == 3 && _fault != null && fields[2] == _setup.Mode
+                        && _evidence.Armed && !_stopping && _owner.CanUseMedia(stage.Run, _sequence));
+                    var nonce = DistinctNonce(_child.Attempt, stage.Run, stage.Begin);
+                    _failureStage = "observe the armed synthetic fault";
+                    // Queue authority already observed before the child chooses its fault baseline.
+                    _fault.Dispatch(_child.Attempt, stage.Run, stage.Begin, nonce, () => PipeClock.Read().Elapsed, _child.SendOrdinary,
+                        _expiry != null && _pendingGrant.HasValue ? (Action)(() => PublishGrant(stage, PipeClock.Read().Elapsed)) : null);
+                    _failureStage = "observe the armed synthetic fault";
                     break;
                 default:
                     Require(false);
@@ -278,12 +310,22 @@ internal sealed class IntegratedSession : IFronteraTunnelRunIo, IDisposable
     {
         var stage = Volatile.Read(ref _stage);
         if (stage == null) return;
+        if (ObserveTransportExpiry(PipeClock.Read()))
+        {
+            _failureStage = FaultLatchStage;
+            Revoke(fromChild: false);
+            return;
+        }
         var active = _owner.ReadNativeDeadlines();
         if (!active.HasValue)
         {
             if (_last.HasValue || now >= stage.StagedUntil)
             {
-                _failureStage = _last.HasValue ? "maintain active visibility and grant bounds" : "complete staged BEGIN";
+                var expired = ObserveTransportExpiry(PipeClock.Read());
+                if (expired) _failureStage = FaultLatchStage;
+                else if (_expiry?.Committed == true) _failureStage = TransportExpiryFault.CompetingDeadlinesStage;
+                else
+                    _failureStage = _last.HasValue ? "maintain active visibility and grant bounds" : "complete staged BEGIN";
                 Revoke(fromChild: false);
             }
             return;
@@ -299,20 +341,18 @@ internal sealed class IntegratedSession : IFronteraTunnelRunIo, IDisposable
         }
         if (_pendingGrant.HasValue)
         {
-            var grant = _pendingGrant.Value;
-            _pendingGrant = null;
-            _failureStage = "accept the time bounded transport grant";
-            Require(now < _lastWireUntil && _owner.ReceiveTransportGrant(stage.Run, grant.Sequence, grant.Elapsed, grant.Until, grant.Ttl)
-                && _owner.CanUseMedia(stage.Run, grant.Sequence));
-            var approved = _owner.ReadTransportDeadlines(stage.Run, grant.Sequence);
-            Require(approved.HasValue);
-            _sequence = grant.Sequence;
-            SendActive(stage, approved.Value.Bounds, approved.Value);
-            _failureStage = "maintain active media and visibility";
+            PublishGrant(stage, now);
         }
         else if (_sequence > 0)
         {
             var approved = _owner.ReadTransportDeadlines(stage.Run, _sequence);
+            if (!approved.HasValue && ObserveTransportExpiry(PipeClock.Read()))
+            {
+                _failureStage = FaultLatchStage;
+                Revoke(fromChild: false);
+                return;
+            }
+            if (!approved.HasValue && _expiry?.Committed == true) _failureStage = TransportExpiryFault.CompetingDeadlinesStage;
             Require(approved.HasValue);
             SendActive(stage, approved.Value.Bounds, approved.Value);
         }
@@ -321,13 +361,44 @@ internal sealed class IntegratedSession : IFronteraTunnelRunIo, IDisposable
             SendActive(stage, active.Value, null);
         }
 
-        if (!_sustained && _setup.Mode != "interrupt" && _input && _renewals >= 2 && now - _activatedAt >= 62_000
+        if (!_sustained && _setup.NeedsSustained && _input && _renewals >= 2 && now - _activatedAt >= 62_000
             && _owner.CanUseMedia(stage.Run, _sequence))
         {
             _sustained = true;
             _ = _node.Send(Line("sustained", stage.Run));
         }
     }
+
+    private void PublishGrant(StageInfo stage, long now)
+    {
+        var grant = _pendingGrant.Value;
+        _pendingGrant = null;
+        var previous = _lastTransport;
+        FronteraTunnelRunTransportDeadlines? fresh = null;
+        var expires = _expiry != null && grant.AfterFault;
+        var until = grant.Until;
+        _failureStage = expires ? "verify prior live transport grant" : "accept the time bounded transport grant";
+        if (expires)
+        {
+            fresh = _owner.ReadTransportDeadlines(stage.Run, _sequence);
+            Require(previous.HasValue && fresh.HasValue && _owner.CanUseMedia(stage.Run, _sequence));
+            _failureStage = "narrow the authentic transport wall cutoff";
+            until = _expiry.NarrowWallCutoff(PipeClock.Read(), grant.Sequence, grant.Until, grant.Ttl, previous.Value, fresh.Value);
+            _failureStage = "accept the narrowed transport grant";
+        }
+        Require(now < _lastWireUntil && _owner.ReceiveTransportGrant(stage.Run, grant.Sequence, grant.Elapsed, until, grant.Ttl)
+            && _owner.CanUseMedia(stage.Run, grant.Sequence));
+        var approved = _owner.ReadTransportDeadlines(stage.Run, grant.Sequence);
+        Require(approved.HasValue);
+        _sequence = grant.Sequence;
+        SendActive(stage, approved.Value.Bounds, approved.Value);
+        if (expires) _expiry.Commit(previous.Value, fresh.Value, _lastTransport.Value, until, _owner.CanUseMedia(stage.Run, _sequence));
+        _failureStage = expires ? FaultLatchStage : "maintain active media and visibility";
+    }
+
+    private bool ObserveTransportExpiry(FronteraTunnelRunTime now)
+        => _expiry != null && (_expiry.Expired || !_stopping
+            && _expiry.ObserveExpiry(now, () => _owner.CanUseMedia(_prepare, _sequence), PipeClock.Read));
 
     private void SendActive(StageInfo stage, FronteraTunnelRunDeadlines current, FronteraTunnelRunTransportDeadlines? granted)
     {
@@ -359,7 +430,9 @@ internal sealed class IntegratedSession : IFronteraTunnelRunIo, IDisposable
         _last = bounds;
         _lastTransport = granted;
         _lastWireUntil = granted?.Until ?? bounds.Until;
+        if (_expiry?.Committed == true) _expiry.Update(granted.Value);
         _ = _child.SendOrdinary(Active(_child.Attempt, stage.Begin, bounds, stage.JoinUntil, granted));
+        if (_expiry?.Committed == true) _failureStage = FaultLatchStage;
     }
 
     private static bool Equivalent(FronteraTunnelRunDeadlines left, FronteraTunnelRunDeadlines right)
@@ -386,16 +459,21 @@ internal sealed class IntegratedSession : IFronteraTunnelRunIo, IDisposable
 
     private async Task FinishAsync(CancellationToken cancellation)
     {
+        if (_expiry != null) _failureStage = FaultCloseStage;
         await _child.CheckExitAsync(cancellation);
-        Require(_child.QueueSettled && _input && (_setup.Mode == "interrupt" || _sustained)
-            && (_setup.Mode != "host" || _stop.HostQualified));
+        if (_expiry != null) _failureStage = "verify independent Stop and cleanup";
+        Require(_child.QueueSettled && _input && (!_setup.NeedsSustained || _sustained)
+            && (_setup.Mode != "host" || _stop.HostQualified) && (_fault == null || _fault.Complete));
         var receipt = _owner.StopReceipt;
         var drain = _owner.StopDrained;
         var ended = _evidence.ConfirmedEnded;
-        var expected = _setup.Mode == "viewer" || _setup.Mode == "host";
+        var confirmed = _setup.Mode == "viewer" || _setup.Mode == "host" || _setup.Mode == "panel" || _setup.Mode == "expiry";
+        var expectsReceipt = confirmed || _setup.ExpectsUnconfirmedEnded;
+        var expectsLocal = confirmed || _setup.Mode == "lost";
+        var expectsEnded = expectsLocal;
         var local = _child.PositiveDrain;
-        Require(receipt == expected && drain == expected && ended == (_setup.Mode != "interrupt")
-            && local == (_setup.Mode != "interrupt"));
+        Require(receipt == expectsReceipt && drain == confirmed && ended == expectsEnded && local == expectsLocal
+            && (!_setup.ExpectsUnconfirmedEnded || _evidence.UnconfirmedEnded));
         await Within(_node.Send(Line("result", _stage.Run, local ? 1 : 0, receipt ? 1 : 0, drain ? 1 : 0, ended ? 1 : 0)),
             2500, cancellation);
     }
@@ -471,7 +549,11 @@ internal sealed class IntegratedSession : IFronteraTunnelRunIo, IDisposable
 
     public Task<FronteraTunnelRunDrain> DrainAsync(string attempt, long until, CancellationToken cancellation)
         => DispatchDrain(ref _drainDispatched, attempt, _child.Attempt, PipeClock.Read().Elapsed, until,
-            () => Revoke(fromChild: false), () => _child.WaitForDrainAsync(cancellation));
+            () =>
+            {
+                ObserveTransportExpiry(PipeClock.Read());
+                Revoke(fromChild: false);
+            }, () => _child.WaitForDrainAsync(cancellation));
 
     internal static Task<FronteraTunnelRunDrain> DispatchDrain(ref bool dispatched, string attempt, string ownerAttempt,
         long now, long until, Action revoke, Func<Task<FronteraTunnelRunDrain>> observe)

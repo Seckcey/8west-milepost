@@ -168,6 +168,51 @@ func TestRejectMalformedNoticesAndEnvelopes(t *testing.T) {
 	}
 }
 
+func TestUnconfirmedEnded(t *testing.T) {
+	f := fixture(t)
+	scope := jsonBytes(t, f.scope)
+	manifest := signed(t, f.key, jsonBytes(t, f.manifest))
+	ended := maps.Clone(f.ended)
+	ended["reason"], ended["confirmed"], ended["endedMs"] = "stop_unconfirmed", false, testHard
+	wire := signed(t, f.key, jsonBytes(t, ended))
+	if got, err := verify('U', scope, manifest, wire); err != nil || got != testHard {
+		t.Fatalf("truly unconfirmed Ended: got (%d, %v)", got, err)
+	}
+	if _, err := verify('E', scope, manifest, wire); err == nil {
+		t.Fatal("positive verifier accepted unconfirmed Ended")
+	}
+	for field, value := range map[string]any{
+		"reason": "lease_expired", "confirmed": true, "endedMs": testHard + 1, "digest": f.stop["challenge"],
+	} {
+		changed := maps.Clone(ended)
+		changed[field] = value
+		if _, err := verify('U', scope, manifest, signed(t, f.key, jsonBytes(t, changed))); err == nil {
+			t.Fatalf("accepted incompatible unconfirmed Ended field %s", field)
+		}
+	}
+	wrongSigner := ed25519.NewKeyFromSeed(bytes.Repeat([]byte{9}, ed25519.SeedSize))
+	if _, err := verify('U', scope, manifest, signed(t, wrongSigner, jsonBytes(t, ended))); err == nil {
+		t.Fatal("accepted a forged unconfirmed Ended")
+	}
+	var request bytes.Buffer
+	request.WriteByte('U')
+	for _, frame := range [][]byte{scope, manifest, wire} {
+		var length [4]byte
+		binary.LittleEndian.PutUint32(length[:], uint32(len(frame)))
+		request.Write(length[:])
+		request.Write(frame)
+	}
+	var response bytes.Buffer
+	if err := run(bytes.NewReader(request.Bytes()), &response); err != nil || response.Len() != 9 ||
+		response.Bytes()[0] != 'U' || binary.LittleEndian.Uint64(response.Bytes()[1:]) != uint64(testHard) {
+		t.Fatalf("expected one exact U response, got %x (%v)", response.Bytes(), err)
+	}
+	response.Reset()
+	if err := run(bytes.NewReader(append(request.Bytes(), 0)), &response); err == nil || response.Len() != 0 {
+		t.Fatal("accepted trailing data after three U frames")
+	}
+}
+
 func TestPrivateFraming(t *testing.T) {
 	f := fixture(t)
 	var request bytes.Buffer

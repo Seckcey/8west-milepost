@@ -152,6 +152,18 @@ internal sealed class FixtureLines : IDisposable
 
     internal void RevokeOrdinary() => _ordinaryRevoked = true;
 
+    internal async Task<bool> DiscardUntilEndedAsync(int milliseconds)
+    {
+        var until = checked(PipeClock.Read().Elapsed + milliseconds);
+        while (PipeClock.Read().Elapsed < until)
+        {
+            for (int count = 0; count < QueueLimit && _incoming.TryTake(out _); count++) { }
+            if (Ended) return true;
+            await Task.Delay(8);
+        }
+        return false;
+    }
+
     internal async Task CloseCleanlyAsync(CancellationToken cancellation)
     {
         CompleteWrites();

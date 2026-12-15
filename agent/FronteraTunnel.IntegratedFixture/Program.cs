@@ -7,6 +7,9 @@ using static FixtureProtocol;
 
 internal static class Program
 {
+    private const string IntegratedImage = "FronteraTunnelIntegratedChild.exe";
+    private const string FaultImage = "FronteraTunnelFaultChild.exe";
+
     internal static int Main(string[] args)
     {
         CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
@@ -21,8 +24,9 @@ internal static class Program
 
             if (args.Length != 2 || !Console.IsInputRedirected || !Console.IsOutputRedirected
                 || Environment.OSVersion.Platform != PlatformID.Win32NT) return 2;
-            var child = Image(args[0], "FronteraTunnelIntegratedChild.exe");
-            var verifier = Image(args[1], null);
+            var child = Image(args[0]);
+            Require(HasImageName(child, IntegratedImage) || HasImageName(child, FaultImage));
+            var verifier = Image(args[1]);
             using (var limit = new CancellationTokenSource(TimeSpan.FromSeconds(125)))
             using (var input = Console.OpenStandardInput())
             using (var output = Console.OpenStandardOutput())
@@ -46,12 +50,17 @@ internal static class Program
         if (!ok) throw new InvalidDataException(expectation);
     }
 
-    private static string Image(string raw, string expected)
+    private static bool HasImageName(string path, string expected)
+        => Path.GetFileName(path).Equals(expected, StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsChildImage(string path, FixtureSetup setup)
+        => HasImageName(path, setup.IsFault ? FaultImage : IntegratedImage);
+
+    private static string Image(string raw)
     {
         var candidate = Path.GetFullPath(raw);
         Require(Path.IsPathRooted(raw) && !candidate.StartsWith("\\\\", StringComparison.Ordinal)
             && Path.GetExtension(candidate).Equals(".exe", StringComparison.OrdinalIgnoreCase)
-            && (expected == null || Path.GetFileName(candidate).Equals(expected, StringComparison.OrdinalIgnoreCase))
             && File.Exists(candidate) && (File.GetAttributes(candidate) & FileAttributes.ReparsePoint) == 0);
         return candidate;
     }
@@ -64,6 +73,7 @@ internal static class Program
         if (record == "collision") return;
 
         var setup = new FixtureSetup(record);
+        Require(IsChildImage(child, setup));
         var portal = new PinnedPortal(setup.ViewerPort, setup.Certificate);
         var offer = await IntegratedSession.ReadOfferAsync(portal, enrollment.Bearer, enrollment.Generation, cancellation);
         using (var session = new IntegratedSession(node, setup, portal, enrollment.Bearer, offer, child, verifier))

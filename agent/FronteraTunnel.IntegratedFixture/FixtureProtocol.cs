@@ -51,7 +51,7 @@ internal static class FixtureProtocol
     internal static bool IsNonce(string value) => Proof.TryHex(value, 16, out var bytes) && Proof.Nonzero(bytes);
     internal static string Nonce() => Guid.NewGuid().ToString("N");
 
-    internal static string ButtonNonce(string attempt, string run, string begin)
+    internal static string DistinctNonce(string attempt, string run, string begin)
     {
         var bytes = new byte[16];
         using (var random = RandomNumberGenerator.Create())
@@ -64,7 +64,7 @@ internal static class FixtureProtocol
                 if (candidate != attempt && candidate != run && candidate != begin) return candidate;
             }
         }
-        throw new CryptographicException("could not create the host button nonce");
+        throw new CryptographicException("could not create the fixture command nonce");
     }
 
     internal static byte[] ProofEnvelope(string token)
@@ -122,6 +122,9 @@ internal sealed class FixtureSetup
 {
     internal readonly int ViewerPort, HostPort;
     internal readonly string Certificate, Spki, Mode;
+    internal bool IsFault => FaultHandshake.Supports(Mode);
+    internal bool NeedsSustained => Mode != "interrupt" && !IsFault;
+    internal bool ExpectsUnconfirmedEnded => Mode == "encode" || Mode == "release";
 
     internal FixtureSetup(string record)
     {
@@ -133,7 +136,7 @@ internal sealed class FixtureSetup
             && Proof.TryHex(fields[3], 32, out _) && fields[4].Length == 44);
         var spki = Convert.FromBase64String(fields[4]);
         FixtureProtocol.Require(spki.Length == 32 && Convert.ToBase64String(spki) == fields[4]
-            && Array.IndexOf(new[] { "viewer", "host", "lost", "interrupt" }, fields[5]) >= 0);
+            && (FaultHandshake.Supports(fields[5]) || Array.IndexOf(new[] { "viewer", "host", "lost", "interrupt" }, fields[5]) >= 0));
         ViewerPort = (int)viewer;
         HostPort = (int)host;
         Certificate = fields[3];

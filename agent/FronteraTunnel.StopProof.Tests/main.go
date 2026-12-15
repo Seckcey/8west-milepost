@@ -163,11 +163,16 @@ func verify(kind byte, scopeRaw, manifestRaw, noticeRaw []byte) (int64, error) {
 			return 0, rejected
 		}
 		return deadline, nil
-	case 'E':
+	case 'E', 'U':
 		e, err := exactObject(notice, "type", "digest", "reason", "confirmed", "endedMs")
 		ended := e.ms("endedMs")
 		if err != nil || e.str("type") != "frontera-ended-v2" || e.str("digest") != digest ||
-			e.str("reason") != "stop_confirmed" || string(e["confirmed"]) != "true" || ended == 0 || ended >= hard {
+			ended == 0 || ended > hard {
+			return 0, rejected
+		}
+		reason, confirmed := e.str("reason"), string(e["confirmed"])
+		if (kind == 'E' && (reason != "stop_confirmed" || confirmed != "true" || ended == hard)) ||
+			(kind == 'U' && (reason != "stop_unconfirmed" || confirmed != "false")) {
 			return 0, rejected
 		}
 		return ended, nil
@@ -181,7 +186,7 @@ func verify(kind byte, scopeRaw, manifestRaw, noticeRaw []byte) (int64, error) {
 // Reply: the operation and one u64 LE authenticated timestamp, or failure (no reply).
 func run(reader io.Reader, writer io.Writer) error {
 	var kind [1]byte
-	if _, err := io.ReadFull(reader, kind[:]); err != nil || (kind[0] != 'S' && kind[0] != 'E') {
+	if _, err := io.ReadFull(reader, kind[:]); err != nil || (kind[0] != 'S' && kind[0] != 'E' && kind[0] != 'U') {
 		return rejected
 	}
 	scope, err := readFrame(reader, maxScope)

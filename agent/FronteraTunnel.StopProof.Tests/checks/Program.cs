@@ -120,8 +120,93 @@ internal static class Program
         receipt = await attempt.VerifyStopAsync(manifest, stop, noCancellation);
         sample = new StopProofTime(Started + 401, Now + 399);
         Check(receipt != null && !attempt.TryRecordStop(receipt, Record), "clock rollback invalidates a verified receipt");
+        await CheckUnconfirmedEnded(verifier, Frame, Scope());
         Console.WriteLine("Synthetic net48 Stop proof checks passed.");
         return 0;
+    }
+
+    private static async Task CheckUnconfirmedEnded(string verifier, Func<string, byte[]> frame, StopProofScope scope)
+    {
+        var manifest = frame("manifest");
+        var endEarly = frame("unconfirmedBefore");
+        var endAtDeadline = frame("unconfirmedAtDeadline");
+        var stop = frame("stopLong");
+        var confirmed = frame("ended");
+        var token = CancellationToken.None;
+        StopProofTime sample = default;
+        void Sample(long elapsed, long wall) => sample = new StopProofTime(Started + elapsed, Now + wall);
+        StopProofAttempt Attempt() => new StopProofAttempt(verifier, scope, Started, Now, () => sample);
+
+        async Task<StopProofAttempt> Prepared(byte[] usedManifest = null)
+        {
+            Sample(600, 600);
+            var candidate = Attempt();
+            Check(await candidate.VerifyStopAsync(usedManifest ?? manifest, stop, token) != null,
+                "prepared an authentic signed Stop for unconfirmed verification");
+            return candidate;
+        }
+
+        Sample(600, 600);
+        var attempt = Attempt();
+        Check(await attempt.VerifyStopAsync(manifest, confirmed, token) == null
+            && !await attempt.VerifyUnconfirmedEndedAsync(manifest, endEarly, token), "unconfirmed Ended requires a verified Stop");
+        foreach (var test in new[] { ("unconfirmedBeforeLower", false), ("unconfirmedAtLower", true),
+            ("unconfirmedBefore", true), ("unconfirmedAtDeadline", true), ("unconfirmedAfterDeadline", false) })
+        {
+            attempt = await Prepared();
+            Sample(3100, 3100);
+            Check(await attempt.VerifyUnconfirmedEndedAsync(manifest, frame(test.Item1), token) == test.Item2,
+                "authenticated signed Stop window for " + test.Item1);
+            Check(!await attempt.VerifyUnconfirmedEndedAsync(manifest, endEarly, token), "unconfirmed Ended is one-shot");
+        }
+
+        var changedManifest = (byte[])manifest.Clone();
+        attempt = await Prepared(changedManifest);
+        changedManifest[1] = (byte)' ';
+        Sample(3100, 3100);
+        Check(!await attempt.VerifyUnconfirmedEndedAsync(changedManifest, endEarly, token)
+            && await attempt.VerifyUnconfirmedEndedAsync(manifest, endEarly, token), "verified Stop retains immutable exact manifest bytes");
+
+        attempt = await Prepared();
+        Check(await attempt.VerifyConfirmedEndedAsync(manifest, confirmed, token)
+            && !await attempt.VerifyUnconfirmedEndedAsync(manifest, endAtDeadline, token), "confirmed Ended consumes the shared slot");
+        attempt = await Prepared();
+        Sample(2501, 2501);
+        Check(await attempt.VerifyUnconfirmedEndedAsync(manifest, endEarly, token)
+            && !await attempt.VerifyConfirmedEndedAsync(manifest, confirmed, token), "unconfirmed Ended consumes the shared slot");
+
+        attempt = await Prepared();
+        Sample(3100, 3100);
+        var trailing = new byte[endEarly.Length + 1];
+        Array.Copy(endEarly, trailing, endEarly.Length);
+        trailing[trailing.Length - 1] = (byte)'0';
+        Check(!await attempt.VerifyUnconfirmedEndedAsync(manifest, new byte[StopProofAttempt.MaxEnvelopeBytes + 1], token)
+            && !await attempt.VerifyUnconfirmedEndedAsync(manifest, endEarly, new CancellationToken(true))
+            && !await attempt.VerifyUnconfirmedEndedAsync(manifest, trailing, token), "bounded unconfirmed envelope, cancellation, and trailing data");
+        attempt = await Prepared();
+        Check(!await attempt.VerifyUnconfirmedEndedAsync(manifest, confirmed, token), "unconfirmed operation rejects a signed positive Ended");
+
+        foreach (var cutoff in new[] { (8000L, 8000L), (4000L, 10000L) })
+        {
+            attempt = await Prepared();
+            Sample(cutoff.Item1, cutoff.Item2);
+            Check(!await attempt.VerifyUnconfirmedEndedAsync(manifest, endEarly, token), "unconfirmed observation stops at fixed or hard cutoff");
+        }
+        attempt = await Prepared();
+        Sample(3100, 599);
+        Check(!await attempt.VerifyUnconfirmedEndedAsync(manifest, endEarly, token), "unconfirmed observation rejects wall rollback");
+        Sample(3101, 3101);
+        Check(!await attempt.VerifyUnconfirmedEndedAsync(manifest, endEarly, token), "unconfirmed clock failure is sticky");
+
+        Sample(600, 600);
+        attempt = Attempt();
+        var receipt = await attempt.VerifyStopAsync(manifest, stop, token);
+        Sample(3100, 3100);
+        Check(receipt != null && !await attempt.VerifyConfirmedEndedAsync(manifest, confirmed, token)
+            && await attempt.VerifyUnconfirmedEndedAsync(manifest, endAtDeadline, token), "positive expiry preserves only bounded unconfirmed observation");
+        Sample(601, 601);
+        Check(!attempt.TryRecordStop(receipt, (_, __) => throw new InvalidOperationException("late receipt recorded")),
+            "late unconfirmed evidence cannot reopen Stop handoff after the clock rolls back");
     }
 
     private static void Check(bool condition, string message)

@@ -191,6 +191,13 @@ internal sealed class ForegroundBridge : IDisposable
         QueueSettled = true;
     }
 
+    internal async Task ObserveFailedExitAsync()
+    {
+        var lines = Volatile.Read(ref _lines);
+        // After failing, only relieve pipe backpressure and let the child clean up its own browser.
+        if (lines != null && await lines.DiscardUntilEndedAsync(8000)) _child.WaitForExit();
+    }
+
     public void Dispose()
     {
         Revoke();

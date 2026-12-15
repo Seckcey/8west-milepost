@@ -12,10 +12,11 @@ internal sealed class StopEvidence
     private byte[] _manifest, _stop, _ended;
     private Task<StopProofReceipt> _stopTask;
     private Task<bool> _endedTask;
-    private bool _recorded;
+    private bool _recorded, _endedObserved;
     internal long OriginalStop { get; private set; } = -1;
     internal bool Armed => OriginalStop >= 0;
     internal bool ConfirmedEnded { get; private set; }
+    internal bool UnconfirmedEnded { get; private set; }
     internal StopProofScope Scope { get; set; }
 
     internal void Arm(string verifier)
@@ -53,25 +54,33 @@ internal sealed class StopEvidence
         }
     }
 
-    internal void Step(FronteraTunnelRun owner, bool locallyRevoked, CancellationToken cancellation)
+    internal void Step(FronteraTunnelRun owner, FixtureSetup setup, bool locallyRevoked, CancellationToken cancellation)
     {
         if (!Armed || _manifest == null) return;
         if (_stop != null && _stopTask == null) _stopTask = _verification.VerifyStopAsync(_manifest, _stop, cancellation);
-        if (_ended != null && _endedTask == null) _endedTask = _verification.VerifyConfirmedEndedAsync(_manifest, _ended, cancellation);
+        if (_ended != null && _endedTask == null && !setup.ExpectsUnconfirmedEnded)
+            _endedTask = _verification.VerifyConfirmedEndedAsync(_manifest, _ended, cancellation);
         if (locallyRevoked && !_recorded && _stopTask?.IsCompleted == true)
         {
             _recorded = true;
             var receipt = _stopTask.GetAwaiter().GetResult();
             if (receipt != null) _verification.TryRecordStop(receipt, owner.RecordSignedStop);
+            if (setup.IsFault) Require(owner.StopReceipt);
         }
-        if (_endedTask?.IsCompleted == true) ConfirmedEnded = _endedTask.GetAwaiter().GetResult();
+        if (_ended != null && _endedTask == null && setup.ExpectsUnconfirmedEnded && _recorded)
+            _endedTask = _verification.VerifyUnconfirmedEndedAsync(_manifest, _ended, cancellation);
+        if (_endedObserved || _endedTask?.IsCompleted != true) return;
+        if (setup.ExpectsUnconfirmedEnded) UnconfirmedEnded = _endedTask.GetAwaiter().GetResult();
+        else ConfirmedEnded = _endedTask.GetAwaiter().GetResult();
+        _endedObserved = true;
     }
 
-    internal bool Settled(string mode, long now)
+    internal bool Settled(FixtureSetup setup, long now)
     {
         if (!Armed) return false;
-        if (now >= OriginalStop + 3000 && (_stopTask == null || _stopTask.IsCompleted)
-            && (_endedTask == null || _endedTask.IsCompleted)) return true;
-        return _endedTask?.IsCompleted == true && (mode == "lost" || mode == "interrupt" || _recorded);
+        if (setup.IsFault) return _recorded && _endedObserved;
+        if (now >= OriginalStop + 3000 && (_stopTask == null || _recorded)
+            && (_endedTask == null || _endedObserved)) return true;
+        return _endedObserved && (setup.Mode == "lost" || setup.Mode == "interrupt" || _recorded);
     }
 }

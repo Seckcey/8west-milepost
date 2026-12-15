@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -107,18 +108,32 @@ namespace Frontera.StopProof
         public const int MaxEnvelopeBytes = 8192;
         private const int MaxBodyBytes = 4096;
         private const int StopBudgetMs = 3000;
-        private const byte Stop = (byte)'S', Ended = (byte)'E';
+        private const int UnconfirmedObservationMs = 8000;
+        private const byte Stop = (byte)'S', Ended = (byte)'E', UnconfirmedEnded = (byte)'U';
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
 
         private readonly string _verifierExe;
         private readonly StopProofScope _scope;
         private readonly Func<StopProofTime> _ownerClock;
-        private readonly long _stopUntil;
+        private readonly long _stopUntil, _unconfirmedUntil;
         private readonly object _clockGate = new object();
         private StopProofTime _last;
         private long _projectedUnix;
-        private bool _clockClosed;
+        private bool _clockClosed, _stopExpired;
         private int _stopSeen, _endedSeen;
+        private VerifiedStop _verifiedStop;
+
+        private sealed class VerifiedStop
+        {
+            internal readonly byte[] Manifest;
+            internal readonly long Deadline;
+
+            internal VerifiedStop(byte[] manifest, long deadline)
+            {
+                Manifest = manifest;
+                Deadline = deadline;
+            }
+        }
 
         public StopProofAttempt(string verifierExe, StopProofScope scope, long originalStopElapsedMs, long originalStopUnixMs,
             Func<StopProofTime> ownerClock)
@@ -127,7 +142,7 @@ namespace Frontera.StopProof
                 || verifierExe.StartsWith("\\\\", StringComparison.Ordinal) || verifierExe != Path.GetFullPath(verifierExe) || !string.Equals(Path.GetExtension(verifierExe), ".exe",
                     StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("Use the absolute local path to the built synthetic Go verifier.", nameof(verifierExe));
-            if (originalStopElapsedMs < 0 || originalStopElapsedMs > long.MaxValue - StopBudgetMs
+            if (originalStopElapsedMs < 0 || originalStopElapsedMs > long.MaxValue - UnconfirmedObservationMs
                 || originalStopUnixMs <= 0 || originalStopUnixMs > StopProofScope.MaxUnixMs)
                 throw new ArgumentOutOfRangeException(nameof(originalStopElapsedMs));
             _verifierExe = verifierExe;
@@ -135,6 +150,8 @@ namespace Frontera.StopProof
             _ownerClock = ownerClock ?? throw new ArgumentNullException(nameof(ownerClock));
             _stopUntil = Math.Min(scope.HardUntilMs, originalStopElapsedMs + StopBudgetMs);
             _stopUntil = Project(originalStopElapsedMs, originalStopUnixMs, scope.HardExpiryUnixMs, _stopUntil);
+            _unconfirmedUntil = Project(originalStopElapsedMs, originalStopUnixMs, scope.HardExpiryUnixMs,
+                Math.Min(scope.HardUntilMs, originalStopElapsedMs + UnconfirmedObservationMs));
             _last = new StopProofTime(originalStopElapsedMs, originalStopUnixMs);
             _projectedUnix = originalStopUnixMs;
         }
@@ -156,6 +173,7 @@ namespace Frontera.StopProof
                 .ConfigureAwait(false);
             if (verified != deadline || !TryProject(until, deadline, cancellation, out _, out var verifiedUntil))
                 return null;
+            Volatile.Write(ref _verifiedStop, new VerifiedStop(manifest, deadline));
             return new StopProofReceipt(this, _scope.Run, verifiedUntil, deadline);
         }
 
@@ -180,16 +198,31 @@ namespace Frontera.StopProof
             return verified > 0 && Within(_stopUntil, _scope.HardExpiryUnixMs, cancellation);
         }
 
-        private bool ReadTime(out StopProofTime now, out long projectedUnix)
+        // Observe the signed terminal outcome after the Stop budget has closed.
+        // This operation can never supply a receipt or extend the Stop budget.
+        public async Task<bool> VerifyUnconfirmedEndedAsync(byte[] manifest, byte[] ended, CancellationToken cancellation)
+        {
+            var stop = Volatile.Read(ref _verifiedStop);
+            if (stop == null || !Bounded(manifest) || !Bounded(ended) || !manifest.SequenceEqual(stop.Manifest)
+                || !Within(_unconfirmedUntil, _scope.HardExpiryUnixMs, cancellation, unconfirmed: true)
+                || Interlocked.CompareExchange(ref _endedSeen, 1, 0) != 0) return false;
+            ended = (byte[])ended.Clone();
+            var verified = await Task.Run(() => Verify(UnconfirmedEnded, stop.Manifest, ended, _unconfirmedUntil,
+                _scope.HardExpiryUnixMs, cancellation)).ConfigureAwait(false);
+            return verified > 0 && verified >= stop.Deadline - StopBudgetMs && verified <= stop.Deadline
+                && Within(_unconfirmedUntil, _scope.HardExpiryUnixMs, cancellation, unconfirmed: true);
+        }
+
+        private bool ReadTime(out StopProofTime now, out long projectedUnix, bool unconfirmed = false)
         {
             lock (_clockGate)
             {
                 now = default;
                 projectedUnix = 0;
-                if (_clockClosed) return false;
+                if (_clockClosed || (_stopExpired && !unconfirmed)) return false;
                 now = _ownerClock();
                 if (now.ElapsedMs < _last.ElapsedMs || now.UnixMs < _last.UnixMs
-                    || now.UnixMs > StopProofScope.MaxUnixMs || now.ElapsedMs >= _stopUntil)
+                    || now.UnixMs > StopProofScope.MaxUnixMs)
                 {
                     _clockClosed = true;
                     return false;
@@ -197,25 +230,28 @@ namespace Frontera.StopProof
                 _projectedUnix = Math.Max(now.UnixMs, _projectedUnix + (now.ElapsedMs - _last.ElapsedMs));
                 _last = now;
                 projectedUnix = _projectedUnix;
-                _clockClosed = projectedUnix >= _scope.HardExpiryUnixMs;
-                return !_clockClosed;
+                _clockClosed = projectedUnix >= _scope.HardExpiryUnixMs || now.ElapsedMs >= _unconfirmedUntil;
+                _stopExpired |= now.ElapsedMs >= _stopUntil;
+                return !_clockClosed && (!_stopExpired || unconfirmed);
             }
         }
 
-        private bool TryProject(long until, long wallDeadline, CancellationToken cancellation, out long elapsed, out long cutoff)
+        private bool TryProject(long until, long wallDeadline, CancellationToken cancellation, out long elapsed,
+            out long cutoff, bool unconfirmed = false)
         {
             elapsed = cutoff = 0;
-            if (cancellation.IsCancellationRequested || !ReadTime(out var now, out var nowUnix)) return false;
+            if (cancellation.IsCancellationRequested || !ReadTime(out var now, out var nowUnix, unconfirmed)) return false;
             elapsed = now.ElapsedMs;
-            cutoff = Project(elapsed, nowUnix, Math.Min(wallDeadline, _scope.HardExpiryUnixMs), Math.Min(until, _stopUntil));
+            var limit = unconfirmed ? _unconfirmedUntil : _stopUntil;
+            cutoff = Project(elapsed, nowUnix, Math.Min(wallDeadline, _scope.HardExpiryUnixMs), Math.Min(until, limit));
             return cutoff > elapsed;
         }
 
-        private int Remaining(long until, long wallDeadline, CancellationToken cancellation)
-            => TryProject(until, wallDeadline, cancellation, out var elapsed, out var cutoff) ? (int)(cutoff - elapsed) : 0;
+        private int Remaining(long until, long wallDeadline, CancellationToken cancellation, bool unconfirmed)
+            => TryProject(until, wallDeadline, cancellation, out var elapsed, out var cutoff, unconfirmed) ? (int)(cutoff - elapsed) : 0;
 
-        private bool Within(long until, long wallDeadline, CancellationToken cancellation)
-            => Remaining(until, wallDeadline, cancellation) > 0;
+        private bool Within(long until, long wallDeadline, CancellationToken cancellation, bool unconfirmed = false)
+            => Remaining(until, wallDeadline, cancellation, unconfirmed) > 0;
 
         private static long Project(long elapsed, long unix, long deadline, long cap)
             => elapsed + Math.Max(0, Math.Min(deadline - unix, cap - elapsed));
@@ -246,7 +282,8 @@ namespace Frontera.StopProof
         private long Verify(byte kind, byte[] manifest, byte[] notice, long until, long unixDeadline,
             CancellationToken cancellation)
         {
-            if (!Within(until, unixDeadline, cancellation)) return 0;
+            var unconfirmed = kind == UnconfirmedEnded;
+            if (!Within(until, unixDeadline, cancellation, unconfirmed)) return 0;
             using (var process = new Process())
             {
                 process.StartInfo = new ProcessStartInfo
@@ -265,7 +302,7 @@ namespace Frontera.StopProof
                     using (var watchdog = CancellationTokenSource.CreateLinkedTokenSource(cancellation))
                     using (watchdog.Token.Register(() => Kill(process)))
                     {
-                        var remaining = Remaining(until, unixDeadline, watchdog.Token);
+                        var remaining = Remaining(until, unixDeadline, watchdog.Token, unconfirmed);
                         if (remaining == 0) return 0;
                         watchdog.CancelAfter(remaining);
                         using (var pipe = process.StandardInput.BaseStream)
@@ -288,9 +325,9 @@ namespace Frontera.StopProof
                             if (length != 9 || response[0] != kind) return 0;
                         }
 
-                        remaining = Remaining(until, unixDeadline, watchdog.Token);
+                        remaining = Remaining(until, unixDeadline, watchdog.Token, unconfirmed);
                         if (remaining == 0 || !process.WaitForExit(remaining) || process.ExitCode != 0
-                            || !Within(until, unixDeadline, watchdog.Token)) return 0;
+                            || !Within(until, unixDeadline, watchdog.Token, unconfirmed)) return 0;
                         var timestamp = BitConverter.ToInt64(response, 1);
                         return timestamp > 0 && timestamp <= StopProofScope.MaxUnixMs ? timestamp : 0;
                     }
