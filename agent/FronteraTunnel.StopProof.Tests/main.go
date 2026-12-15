@@ -186,7 +186,7 @@ func verify(kind byte, scopeRaw, manifestRaw, noticeRaw []byte) (int64, error) {
 // Reply: the operation and one u64 LE authenticated timestamp, or failure (no reply).
 func run(reader io.Reader, writer io.Writer) error {
 	var kind [1]byte
-	if _, err := io.ReadFull(reader, kind[:]); err != nil || (kind[0] != 'S' && kind[0] != 'E' && kind[0] != 'U') {
+	if _, err := io.ReadFull(reader, kind[:]); err != nil || (kind[0] != 'S' && kind[0] != 'E' && kind[0] != 'U' && kind[0] != 'V') {
 		return rejected
 	}
 	scope, err := readFrame(reader, maxScope)
@@ -204,6 +204,16 @@ func run(reader io.Reader, writer io.Writer) error {
 	var extra [1]byte
 	if _, err := io.ReadFull(reader, extra[:]); err != io.EOF {
 		return rejected
+	}
+	// The managed production-source checks inject only the primitive through
+	// this test-only private operation. Go does not parse the managed proof for it.
+	if kind[0] == 'V' {
+		if len(scope) != ed25519.PublicKeySize || len(manifest) > maxBody || len(notice) != ed25519.SignatureSize ||
+			!ed25519.Verify(ed25519.PublicKey(scope), manifest, notice) {
+			return rejected
+		}
+		_, err := writer.Write(kind[:])
+		return err
 	}
 	timestamp, err := verify(kind[0], scope, manifest, notice)
 	if err != nil {

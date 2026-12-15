@@ -31,6 +31,8 @@
     <Compile Include="../FronteraTunnel/FronteraCompanionProtocol.cs" Link="FronteraTunnel/FronteraCompanionProtocol.cs" />
     <Compile Include="../FronteraTunnel/FronteraInstalledImages.cs" Link="FronteraTunnel/FronteraInstalledImages.cs" />
     <Compile Include="../FronteraTunnel/FronteraPanelMarker.cs" Link="FronteraTunnel/FronteraPanelMarker.cs" />
+    <Compile Include="../FronteraTunnel/FronteraStopProofScope.cs" Link="FronteraTunnel/FronteraStopProofScope.cs" />
+    <Compile Include="../FronteraTunnel/FronteraStopEvidence.cs" Link="FronteraTunnel/FronteraStopEvidence.cs" />
     <Reference Include="System.ServiceProcess" />
     <Reference Include="System.Management" />
     <Reference Include="System.Configuration.Install" />

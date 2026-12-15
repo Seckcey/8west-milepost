@@ -5,6 +5,14 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="checks/**/*.cs" />
+    <Compile Include="../FronteraTunnel/FronteraStopEvidence.cs" Link="FronteraStopEvidence.cs" />
+    <Compile Include="../FronteraTunnel/FronteraStopProofScope.cs" Link="FronteraStopProofScope.cs" />
+    <Compile Include="../FronteraTunnel/FronteraTunnelRunDeadlines.cs" Link="FronteraTunnelRunDeadlines.cs" />
+    <Compile Include="../FronteraTunnel/FronteraTunnelOffer.cs" Link="FronteraTunnelOffer.cs" />
+    <Compile Include="../FronteraTunnel/FronteraTunnelWire.cs" Link="FronteraTunnelWire.cs" />
+    <Compile Include="../FronteraTunnel/FronteraTunnelProof.cs" Link="FronteraTunnelProof.cs" />
+    <Compile Include="../FronteraTunnel/FronteraTunnelForeground.cs" Link="FronteraTunnelForeground.cs" />
+    <InternalsVisibleTo Include="FronteraTunnel.StopProof.Checks" />
     <Reference Include="System.Web.Extensions" />
   </ItemGroup>
 </Project>
