@@ -1,0 +1,94 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace EightWest.Agent
+{
+    internal sealed class FronteraTunnelOffer
+    {
+        internal const long MaxGeneration = 1L << 60;
+        internal const long LifetimeMilliseconds = 90_000;
+        private static readonly Regex BearerShape = new Regex(
+            @"\A[A-Za-z0-9._~+/-]+=*\z", RegexOptions.CultureInvariant);
+
+        internal string Origin { get; }
+        internal long AgentId { get; }
+        internal long Generation { get; }
+        internal long ReceivedAt { get; }
+        private readonly string _bearer;
+
+        private FronteraTunnelOffer(string origin, string bearer, long agentId, long generation, long receivedAt)
+        {
+            Origin = origin;
+            _bearer = bearer;
+            AgentId = agentId;
+            Generation = generation;
+            ReceivedAt = receivedAt;
+        }
+
+        // The caller captures these values from the request that produced the authenticated heartbeat.
+        // Current offer publication remains the caller's responsibility after bearer rotation.
+        internal static bool TryRead(IDictionary<string, object> heartbeat, string requestBaseUrl,
+            string respondingBearer, long knownAgentId, long receivedAt, out FronteraTunnelOffer offer)
+        {
+            offer = null;
+            if (heartbeat == null || knownAgentId <= 0 || receivedAt < 0
+                || !TryNormalizeOrigin(requestBaseUrl, out var origin)
+                || string.IsNullOrEmpty(respondingBearer) || respondingBearer.Length > 1024
+                || !BearerShape.IsMatch(respondingBearer)
+                || !heartbeat.TryGetValue("ok", out var ok) || !Equals(ok, true)
+                || !heartbeat.TryGetValue("agent_id", out var agentId) || Integer(agentId) != knownAgentId
+                || !heartbeat.TryGetValue("frontera", out var value) || !(value is IDictionary<string, object> fields)
+                || !FronteraTunnelWire.Exact(fields, "contract", "generation", "ttl_seconds")
+                || !Equals(fields["contract"], FronteraTunnelWire.Protocol)
+                || Integer(fields["ttl_seconds"]) != LifetimeMilliseconds / 1000)
+                return false;
+
+            var generation = Integer(fields["generation"]);
+            if (generation <= 0 || generation > MaxGeneration) return false;
+            offer = new FronteraTunnelOffer(origin, respondingBearer, knownAgentId, generation, receivedAt);
+            return true;
+        }
+
+        internal bool MatchesCredential(string requestBaseUrl, string bearer, long agentId)
+            => AgentId == agentId && TryNormalizeOrigin(requestBaseUrl, out var origin) && Origin == origin
+                && string.Equals(_bearer, bearer, StringComparison.Ordinal);
+
+        // A matching fresh heartbeat extends the offer without replacing its ephemeral proof key.
+        internal bool IsCurrent(FronteraTunnelOffer latest, long now)
+            => latest != null && latest.Generation == Generation && latest.ReceivedAt >= ReceivedAt
+                && latest.MatchesCredential(Origin, _bearer, AgentId)
+                && now >= latest.ReceivedAt && now - latest.ReceivedAt < LifetimeMilliseconds;
+
+        internal bool TryAuthorize(System.Net.HttpWebRequest request)
+        {
+            if (request == null || request.Method != "POST" || request.AllowAutoRedirect
+                || request.RequestUri.AbsoluteUri != Origin + FronteraTunnelWire.DevicePath) return false;
+            request.Headers[System.Net.HttpRequestHeader.Authorization] = "Bearer " + _bearer;
+            return true;
+        }
+
+        internal bool MatchesGeneration(long tenant, long client, long agent, long generation)
+        {
+            if (tenant <= 0 || client <= 0 || agent != AgentId || generation != Generation) return false;
+            var bytes = System.Text.Encoding.UTF8.GetBytes(_bearer);
+            string bearerHash;
+            try { bearerHash = FronteraTunnelProof.Hex(FronteraTunnelProof.Hash(bytes)); }
+            finally { Array.Clear(bytes, 0, bytes.Length); }
+            var input = string.Format(CultureInfo.InvariantCulture, "milepost-frontera-generation-v1\n{0}\n{1}\n{2}\n{3}",
+                tenant, client, agent, bearerHash);
+            var hash = FronteraTunnelProof.Hash(System.Text.Encoding.ASCII.GetBytes(input));
+            return (FronteraTunnelProof.ReadUInt64(hash, 0) >> 4) + 1 == (ulong)generation;
+        }
+
+        private static bool TryNormalizeOrigin(string raw, out string origin)
+        {
+            origin = raw != null && raw.EndsWith("/", StringComparison.Ordinal)
+                ? raw.Substring(0, raw.Length - 1) : raw;
+            return FronteraTunnelWire.TryEndpoint(origin, "https://", out _, out _);
+        }
+
+        private static long Integer(object value) => value is int narrow ? narrow : value is long wide ? wide : 0;
+    }
+}
