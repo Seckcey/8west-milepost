@@ -35,6 +35,11 @@ internal static partial class Program
                 Console.WriteLine($"Frontera tunnel run passed {TestRunOwner()} checks");
                 return 0;
             }
+            if (args.Length == 1 && args[0] == "--media")
+            {
+                Console.WriteLine($"Frontera media protocol passed {FronteraMediaProtocolTests.Run()} checks");
+                return 0;
+            }
             TestOfferAndJson();
             TestEndpointAndBodies();
             TestVectors();
@@ -48,6 +53,7 @@ internal static partial class Program
                 Console.WriteLine($"Frontera tunnel foreground passed {FronteraTunnelForegroundTests.Run()} checks");
                 Console.WriteLine($"Frontera tunnel run passed {TestRunOwner()} checks");
                 Console.WriteLine($"Frontera local channel passed {LocalChannelTests.Run()} checks");
+                Console.WriteLine($"Frontera media protocol passed {FronteraMediaProtocolTests.Run()} checks");
             }
             return 0;
         }
