@@ -9,8 +9,8 @@ namespace EightWest.Agent.Tests
 {
     internal static class FronteraHeartbeatTests
     {
-        private const string Origin = "https://portal.frontera.test";
-        private const string InitialBearer = "synthetic-frontera-bearer";
+        internal const string Origin = "https://portal.frontera.test";
+        internal const string InitialBearer = "synthetic-frontera-bearer";
         private const string NextBearer = "synthetic-frontera-rotated";
         private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.NonPublic;
 
@@ -192,7 +192,7 @@ namespace EightWest.Agent.Tests
                 "the first authenticated new response pins Frontera to the new credential's identity");
         }
 
-        private static Dictionary<string, object> Reply(object agent = null, long? generation = null,
+        internal static Dictionary<string, object> Reply(object agent = null, long? generation = null,
             string contract = FronteraTunnelWire.Protocol)
         {
             var reply = new Dictionary<string, object> { ["ok"] = true, ["agent_id"] = agent ?? 42, ["pending_jobs"] = 18 };
@@ -204,7 +204,7 @@ namespace EightWest.Agent.Tests
             return reply;
         }
 
-        private sealed class Rig
+        internal sealed class Rig
         {
             internal readonly Worker Worker = new Worker();
             internal readonly AgentState State = new AgentState { AgentUid = "synthetic-agent", AuthToken = InitialBearer };
@@ -231,6 +231,7 @@ namespace EightWest.Agent.Tests
             internal object Call(string name, params object[] arguments)
                 => typeof(Worker).GetMethod(name, Instance).Invoke(Worker, arguments);
             internal void Set(string name, object value) => typeof(Worker).GetField(name, Instance).SetValue(Worker, value);
+            internal WorkerFronteraRun RunOwner => (WorkerFronteraRun)typeof(Worker).GetField("_fronteraRun", Instance).GetValue(Worker);
             internal void ChangePortal(string origin) => Call("SetWorkerConfig", new Config { PortalUrl = origin, EnrollKey = "fixture" });
 
             internal void WithDelayedReply<T>(Func<T> call, Dictionary<string, object> reply, Action later)

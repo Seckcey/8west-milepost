@@ -1,0 +1,245 @@
+using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
+using Wire = EightWest.Agent.FronteraTunnelWire;
+using Foreground = EightWest.Agent.FronteraTunnelForeground;
+
+namespace EightWest.Agent
+{
+    // The installed adapter supplies these fast readiness snapshots from verified local state.
+    internal interface IFronteraTunnelForegroundHost : IFronteraTunnelRunForeground
+    {
+        bool TrustedHelperInstalled { get; }
+        bool StopVisible { get; }
+        bool SignedCleanupSupported { get; }
+        Foreground.Peer ReadPeer();
+    }
+
+    internal sealed class FronteraBrokerExpiryQuery
+    {
+        internal FronteraBrokerExpiryQuery(FronteraTunnelOffer offer, string publicKey, string attempt)
+        {
+            Origin = offer.Origin;
+            AgentId = offer.AgentId;
+            Generation = offer.Generation;
+            PublicKey = publicKey;
+            Attempt = attempt;
+        }
+
+        internal string Origin { get; }
+        internal long AgentId { get; }
+        internal long Generation { get; }
+        internal string PublicKey { get; }
+        internal string Attempt { get; }
+    }
+
+    internal sealed class FronteraBrokerExpiryProof
+    {
+        // Only a source with independent broker evidence may construct a positive proof.
+        internal FronteraBrokerExpiryProof(FronteraBrokerExpiryQuery query) { Query = query; }
+        internal FronteraBrokerExpiryQuery Query { get; }
+    }
+
+    internal interface IFronteraBrokerExpirySource
+    {
+        Task<FronteraBrokerExpiryProof> VerifyAsync(FronteraBrokerExpiryQuery query, CancellationToken cancellation);
+    }
+
+    internal sealed class WorkerFronteraRun
+    {
+        private const int TickMilliseconds = 50;
+        private const int ConcurrentSteps = 5;
+        private readonly SemaphoreSlim _wake = new SemaphoreSlim(0, 1);
+        private readonly IFronteraTunnelForegroundHost _host;
+        private readonly Func<FronteraTunnelOffer> _readOffer;
+        private readonly Func<FronteraTunnelRunTime> _readTime;
+        private readonly Func<Wire.Request, CancellationToken, Wire.ExchangeReply> _exchange;
+        private readonly IFronteraBrokerExpirySource _expirySource;
+        private int _stopping;
+
+        internal WorkerFronteraRun(IFronteraTunnelForegroundHost host, Func<FronteraTunnelOffer> readOffer,
+            Func<FronteraTunnelRunTime> readTime, Func<Wire.Request, CancellationToken, Wire.ExchangeReply> exchange,
+            IFronteraBrokerExpirySource expirySource)
+        {
+            _host = host;
+            _readOffer = readOffer;
+            _readTime = readTime;
+            _exchange = exchange;
+            _expirySource = expirySource;
+        }
+
+        internal Task Completion { get; private set; }
+        internal void Start() => Completion = Task.Run(RunAsync);
+
+        internal void Signal()
+        {
+            try { _wake.Release(); }
+            catch (SemaphoreFullException) { }
+        }
+
+        internal void Stop()
+        {
+            Volatile.Write(ref _stopping, 1);
+            Signal();
+        }
+
+        private bool Stopping => Volatile.Read(ref _stopping) != 0;
+
+        private FronteraTunnelOffer LiveOffer()
+        {
+            try
+            {
+                return !Stopping && _host.TrustedHelperInstalled && _host.StopVisible && _host.SignedCleanupSupported
+                    ? _readOffer() : null;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        private async Task RunAsync()
+        {
+            Epoch epoch = null;
+            FronteraTunnelOffer rejected = null;
+            while (true)
+            {
+                var latest = LiveOffer();
+                if (epoch == null && latest != null && (rejected == null || !rejected.IsCurrent(latest, _readTime().Elapsed)))
+                {
+                    try { epoch = new Epoch(latest, _host, LiveOffer, _readTime, _exchange, _expirySource); }
+                    catch (Exception ex)
+                    {
+                        rejected = latest;
+                        Log.Warn("Frontera key initialization failed. " + ex.GetType().Name);
+                    }
+                }
+                if (epoch != null)
+                {
+                    epoch.Run.ObserveOffer(latest);
+                    var idle = epoch.ReapCompletedSteps();
+                    epoch.CheckBrokerExpiry(_readTime().Elapsed, Stopping);
+                    if (epoch.Pending == 0 && epoch.Run.CanReleaseEpoch(epoch.BrokerReleased))
+                    {
+                        // An explicit wire rejection stays fenced for this offer. A transient
+                        // local readiness loss may run again after settlement and broker expiry.
+                        if (epoch.Run.Retirement != FronteraTunnelRetirement.OfferLost) rejected = epoch.Offer;
+                        epoch.Dispose();
+                        epoch = null;
+                    }
+                    else if (Stopping && idle && epoch.Pending == 0)
+                    {
+                        // Local work settled. Broker expiry still requires independent evidence.
+                        epoch.Dispose();
+                        return;
+                    }
+                    else if (epoch.StepCount < ConcurrentSteps) epoch.ScheduleStep();
+                }
+                if (epoch == null && Stopping) return;
+                await _wake.WaitAsync(TickMilliseconds).ConfigureAwait(false);
+            }
+        }
+
+        private sealed class Epoch : IDisposable
+        {
+            private readonly List<Task<bool>> _steps = new List<Task<bool>>(ConcurrentSteps);
+            private readonly IFronteraBrokerExpirySource _expirySource;
+            private FronteraTunnelProof _proof;
+            private Task<FronteraBrokerExpiryProof> _expiry;
+            private CancellationTokenSource _expiryCancellation;
+            private FronteraBrokerExpiryQuery _query;
+            private long _dispatches, _queriedDispatches, _expiredThrough, _nextExpiryCheck;
+            private bool _expiryCancelScheduled;
+
+            internal Epoch(FronteraTunnelOffer offer, IFronteraTunnelForegroundHost host,
+                Func<FronteraTunnelOffer> readOffer, Func<FronteraTunnelRunTime> readTime,
+                Func<Wire.Request, CancellationToken, Wire.ExchangeReply> exchange, IFronteraBrokerExpirySource expirySource)
+            {
+                Offer = offer;
+                _expirySource = expirySource;
+                Run = new FronteraTunnelRun(offer, readTime, () => ReadPeer(host), () => Guid.NewGuid().ToString("N"), host,
+                    (wire, unix) => new FronteraTunnelRunProofSigner(_proof = new FronteraTunnelProof(wire, unix)),
+                    (wire, request, token) => Task.FromResult(wire.TryPost(request, token, out var body, out _,
+                        () => Interlocked.Increment(ref _dispatches), exchange) ? body : null),
+                    readOffer, CancelOutsideScheduler);
+            }
+
+            internal FronteraTunnelOffer Offer { get; }
+            internal FronteraTunnelRun Run { get; }
+            internal int StepCount => _steps.Count;
+            internal int Pending => _steps.Count + (_expiry != null ? 1 : 0);
+            internal bool BrokerReleased => Interlocked.Read(ref _dispatches) == _expiredThrough;
+            internal void ScheduleStep() => _steps.Add(Task.Run(Run.StepAsync));
+
+            private static void CancelOutsideScheduler(CancellationTokenSource source)
+                => Task.Run(() => FronteraTunnelRun.CancelQuietly(source));
+
+            private static Foreground.Peer ReadPeer(IFronteraTunnelForegroundHost host)
+            {
+                try { return host.ReadPeer(); }
+                catch (Exception) { return default; }
+            }
+
+            internal void CheckBrokerExpiry(long now, bool stopping)
+            {
+                if (_expirySource == null) return;
+                if (_expiry != null)
+                {
+                    if (!_expiry.IsCompleted)
+                    {
+                        if (stopping && !_expiryCancelScheduled)
+                        {
+                            _expiryCancelScheduled = true;
+                            CancelOutsideScheduler(_expiryCancellation);
+                        }
+                        return;
+                    }
+                    var result = _expiry.Status == TaskStatus.RanToCompletion ? _expiry.Result : null;
+                    _ = _expiry.Exception;
+                    var expired = !_expiryCancellation.IsCancellationRequested && ReferenceEquals(result?.Query, _query)
+                        && Interlocked.Read(ref _dispatches) == _queriedDispatches
+                        && (_query.Attempt == null ? Run.Retired : Run.ConfirmBrokerExpiry(_query.Attempt));
+                    if (expired) _expiredThrough = _queriedDispatches;
+                    _expiryCancellation.Dispose();
+                    _expiry = null;
+                    _query = null;
+                }
+                if (stopping || _steps.Count != 0 || BrokerReleased || now < _nextExpiryCheck) return;
+                var attempt = Run.BrokerExpiryAttempt();
+                if (!Run.Retired && attempt == null) return;
+                _queriedDispatches = Interlocked.Read(ref _dispatches);
+                _query = new FronteraBrokerExpiryQuery(Offer, _proof.PublicKey, attempt);
+                _expiryCancellation = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                _expiryCancelScheduled = false;
+                var cancellation = _expiryCancellation.Token;
+                var query = _query;
+                _expiry = Task.Run(() => _expirySource.VerifyAsync(query, cancellation));
+                _nextExpiryCheck = FronteraTunnelRunClock.Add(now, 1000);
+            }
+
+            internal bool ReapCompletedSteps()
+            {
+                var allIdle = _steps.Count > 0;
+                for (var index = _steps.Count - 1; index >= 0; index--)
+                {
+                    var step = _steps[index];
+                    if (!step.IsCompleted) { allIdle = false; continue; }
+                    _steps.RemoveAt(index);
+                    if (step.IsFaulted || step.IsCanceled || step.GetAwaiter().GetResult())
+                    {
+                        if (step.IsFaulted)
+                        {
+                            Log.Warn("Frontera scheduler step failed. " + step.Exception.GetBaseException().GetType().Name);
+                            Run.ObserveOffer(null);
+                        }
+                        allIdle = false;
+                    }
+                }
+                return allIdle && _steps.Count == 0;
+            }
+
+            public void Dispose() => _proof?.Dispose();
+        }
+    }
+}

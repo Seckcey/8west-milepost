@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Net;
+using System.Threading;
 
 namespace EightWest.Agent
 {
@@ -14,6 +15,7 @@ namespace EightWest.Agent
         private int _fronteraEnrollmentInFlight;
         private bool _fronteraStopped;
         private FronteraTunnelOffer _fronteraOffer;
+        private WorkerFronteraRun _fronteraRun;
 
         private readonly struct FronteraHeartbeat
         {
@@ -89,6 +91,7 @@ namespace EightWest.Agent
                     && FronteraTunnelOffer.TryRead(response, heartbeat.Origin, heartbeat.Bearer,
                     _fronteraAgentId, FronteraElapsedMilliseconds, out var next) ? next.BindEpoch(_fronteraOffer) : null;
             }
+            NotifyFronteraRun();
         }
 
         internal FronteraTunnelOffer CurrentFronteraOffer()
@@ -140,6 +143,7 @@ namespace EightWest.Agent
                     InvalidateFronteraOffer();
                 _cfg = config;
             }
+            SignalFronteraRun();
         }
 
         private void BeginIsolationApply()
@@ -149,6 +153,45 @@ namespace EightWest.Agent
                 _isolationApplyInFlight = true;
                 InvalidateFronteraOffer();
             }
+            SignalFronteraRun();
+        }
+
+        private void SignalFronteraRun() => Volatile.Read(ref _fronteraRun)?.Signal();
+
+        private void NotifyFronteraRun()
+        {
+            var existing = Volatile.Read(ref _fronteraRun);
+            if (existing != null) { existing.Signal(); return; }
+            var hooks = _runtimeTestHooks;
+            var exchange = hooks?.FronteraBrokerExchange;
+            var host = hooks?.FronteraForeground;
+            if (host != null && exchange == null) return; // A synthetic foreground never uses real HTTP.
+            host = host ?? InstalledFronteraForeground();
+            if (host == null || CurrentFronteraOffer() == null) return;
+
+            WorkerFronteraRun started = null;
+            lock (_fronteraGate)
+            {
+                if (_fronteraStopped) return;
+                existing = _fronteraRun;
+                if (existing == null)
+                {
+                    existing = started = new WorkerFronteraRun(host, CurrentFronteraOffer, ReadFronteraRunTime,
+                        exchange, hooks?.FronteraBrokerExpiry);
+                    Volatile.Write(ref _fronteraRun, existing);
+                }
+            }
+            if (started != null) started.Start();
+            else existing.Signal();
+        }
+
+        private FronteraTunnelRunTime ReadFronteraRunTime()
+            => new FronteraTunnelRunTime(FronteraElapsedMilliseconds, new DateTimeOffset(RuntimeUtcNow()).ToUnixTimeMilliseconds());
+
+        private static IFronteraTunnelForegroundHost InstalledFronteraForeground()
+        {
+            // Attach the verified installed helper when its visible Stop and signed cleanup are available.
+            return null;
         }
     }
 }

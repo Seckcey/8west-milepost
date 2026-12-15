@@ -82,23 +82,73 @@ namespace EightWest.Agent
                 throw new InvalidOperationException("A current offer can bind only one signing key.");
         }
 
+        internal sealed class Request
+        {
+            private readonly FronteraTunnelWire _owner;
+            private readonly byte[] _body;
+
+            private Request(FronteraTunnelWire owner, FronteraTunnelOperation operation, byte[] body)
+            {
+                _owner = owner;
+                Operation = operation;
+                _body = body;
+            }
+
+            internal FronteraTunnelOperation Operation { get; }
+            internal bool BelongsTo(FronteraTunnelWire wire) => ReferenceEquals(_owner, wire);
+            internal int Length => _body.Length;
+            internal void WriteTo(Stream stream) => stream.Write(_body, 0, _body.Length);
+            internal byte[] CopyBody() => (byte[])_body.Clone();
+
+            internal static Request Prepare(FronteraTunnelWire wire, FronteraTunnelOperation operation,
+                string attempt, string session, string signature, string kx, string sign)
+                => TryEncode(operation, wire.Offer.Generation, Volatile.Read(ref wire._publicKey),
+                    out var body, attempt, session, signature, kx, sign) ? new Request(wire, operation, body) : null;
+        }
+
+        internal readonly struct ExchangeReply
+        {
+            internal ExchangeReply(HttpStatusCode status, byte[] body) { Status = status; Body = body; }
+            internal HttpStatusCode Status { get; }
+            internal byte[] Body { get; }
+        }
+
+        internal Request Prepare(FronteraTunnelOperation operation, string attempt = null, string session = null,
+            string signature = null, string kx = null, string sign = null)
+            => Request.Prepare(this, operation, attempt, session, signature, kx, sign);
+
         internal bool TryPost(FronteraTunnelOperation operation, CancellationToken cancellation,
             out Dictionary<string, object> reply, string attempt = null, string session = null,
             string signature = null, string kx = null, string sign = null)
+            => TryPost(Prepare(operation, attempt, session, signature, kx, sign), cancellation, out _, out reply);
+
+        internal bool TryPost(Request command, CancellationToken cancellation, out byte[] body,
+            out Dictionary<string, object> reply, Action dispatched = null,
+            Func<Request, CancellationToken, ExchangeReply> exchange = null)
         {
+            body = null;
+            reply = null;
             Interlocked.Increment(ref _activeRequests);
-            try { return TryPostCore(operation, cancellation, out reply, attempt, session, signature, kx, sign); }
+            try
+            {
+                var clock = System.Diagnostics.Stopwatch.StartNew();
+                bool Open() => !cancellation.IsCancellationRequested && clock.ElapsedMilliseconds < RequestMilliseconds && IsCurrent();
+                if (command?.BelongsTo(this) != true || !Open()) return false;
+                dispatched?.Invoke();
+                var received = exchange != null ? exchange(command, cancellation) : Send(command, cancellation, Open);
+                if (received.Status == HttpStatusCode.Unauthorized || received.Status == HttpStatusCode.Forbidden)
+                    Retire(FronteraTunnelRetirement.AuthorizationRejected);
+                if (received.Status != HttpStatusCode.OK || !Open()
+                    || !TryReadResponse(command.Operation, received.Body, out var parsed) || !Open()) return false;
+                body = received.Body;
+                reply = parsed;
+                return true;
+            }
             finally { Interlocked.Decrement(ref _activeRequests); }
         }
 
-        private bool TryPostCore(FronteraTunnelOperation operation, CancellationToken cancellation,
-            out Dictionary<string, object> reply, string attempt, string session, string signature, string kx, string sign)
+        private ExchangeReply Send(Request command, CancellationToken cancellation, Func<bool> open)
         {
-            reply = null;
-            if (cancellation.IsCancellationRequested || !IsCurrent()
-                || !TryEncode(operation, Offer.Generation, Volatile.Read(ref _publicKey), out var body,
-                    attempt, session, signature, kx, sign)) return false;
-
             var request = (HttpWebRequest)WebRequest.Create(Offer.Origin + DevicePath);
             request.Method = "POST";
             request.ContentType = "application/json";
@@ -108,50 +158,44 @@ namespace EightWest.Agent
             request.AutomaticDecompression = DecompressionMethods.None;
             request.KeepAlive = false;
             request.Pipelined = false;
-            request.ContentLength = body.Length;
+            request.ContentLength = command.Length;
             request.Timeout = RequestMilliseconds;
             request.ReadWriteTimeout = RequestMilliseconds;
             request.MaximumResponseHeadersLength = 8;
-            if (!Offer.TryAuthorize(request)) return false;
+            if (!Offer.TryAuthorize(request)) return default;
 
-            var clock = System.Diagnostics.Stopwatch.StartNew();
-            bool Open() => !cancellation.IsCancellationRequested && clock.ElapsedMilliseconds < RequestMilliseconds && IsCurrent();
             using (cancellation.Register(() => Abort(request)))
             using (var timeout = new Timer(_ => Abort(request), null, RequestMilliseconds, Timeout.Infinite))
             {
                 try
                 {
-                    if (!Open()) return false;
+                    if (!open()) return default;
                     using (var stream = request.GetRequestStream())
                     {
-                        if (!Open()) return false;
-                        stream.Write(body, 0, body.Length);
+                        if (!open()) return default;
+                        command.WriteTo(stream);
                     }
 
-                    if (!Open()) return false;
+                    if (!open()) return default;
                     using (var response = (HttpWebResponse)request.GetResponse())
                     {
-                        if (!Open() || response.StatusCode != HttpStatusCode.OK || response.ResponseUri != request.RequestUri
+                        if (!open() || response.StatusCode != HttpStatusCode.OK || response.ResponseUri != request.RequestUri
                             || !ValidResponseHeaders(response.ContentType, response.ContentEncoding, response.ContentLength))
-                            return false;
+                            return default;
 
                         using (var stream = response.GetResponseStream())
                         {
-                            if (!TryReadBody(stream, response.ContentLength, Open, out var bytes)
-                                || !TryReadResponse(operation, bytes, out var parsed) || !Open()) return false;
-                            reply = parsed;
-                            return true;
+                            return TryReadBody(stream, response.ContentLength, open, out var bytes)
+                                ? new ExchangeReply(response.StatusCode, bytes) : default;
                         }
                     }
                 }
                 catch (WebException ex)
                 {
                     using (var response = ex.Response as HttpWebResponse)
-                        if (response?.StatusCode == HttpStatusCode.Unauthorized || response?.StatusCode == HttpStatusCode.Forbidden)
-                            Retire(FronteraTunnelRetirement.AuthorizationRejected);
-                    return false;
+                        return response == null ? default : new ExchangeReply(response.StatusCode, null);
                 }
-                catch (IOException) { return false; }
+                catch (IOException) { return default; }
                 finally { Abort(request); }
             }
         }

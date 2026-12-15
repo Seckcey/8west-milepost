@@ -5,15 +5,19 @@ using System.Threading.Tasks;
 
 namespace EightWest.Agent
 {
-    // These adapters carry synthetic requests only. The consumer checks Cancellation before use.
-    // A dispatched operation always settles its task, even when cancellation races its response.
-    internal interface IFronteraTunnelRunIo
+    // Independent foreground I/O. A dispatched operation settles even when cancellation races its response.
+    internal interface IFronteraTunnelRunForeground
     {
         Task<FronteraTunnelForeground.Launch> PresentAsync(string attempt, long presentBy, long launchUntil, CancellationToken cancellation);
-        Task<byte[]> BrokerAsync(FronteraTunnelOperation operation, byte[] request, CancellationToken cancellation);
         Task<byte[]> ForegroundAsync(byte[] request, CancellationToken cancellation);
         Task WriteStopAckAsync(byte[] response, long until, CancellationToken cancellation);
         Task<FronteraTunnelRunDrain> DrainAsync(string attempt, long until, CancellationToken cancellation);
+    }
+
+    // Synthetic fixtures keep their original byte-oriented broker transport.
+    internal interface IFronteraTunnelRunIo : IFronteraTunnelRunForeground
+    {
+        Task<byte[]> BrokerAsync(FronteraTunnelOperation operation, byte[] request, CancellationToken cancellation);
     }
 
     internal readonly struct FronteraTunnelRunDrain

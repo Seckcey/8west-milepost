@@ -384,6 +384,7 @@ namespace EightWest.Agent.Tests
             if (args.Length == 0 || (args.Length == 1 && args[0] == "--frontera-heartbeat-only"))
             {
                 FronteraHeartbeatTests.Run(Assert);
+                FronteraSchedulerTests.Run(Assert);
                 if (args.Length != 0)
                 {
                     Console.WriteLine(SummaryLine(_passed, _failed, _skipped));

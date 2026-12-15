@@ -8,8 +8,8 @@ using Proof = EightWest.Agent.FronteraTunnelProof;
 
 namespace EightWest.Agent
 {
-    // Owns one authenticated offer epoch. An injected scheduler can start another step while an earlier
-    // step is awaiting its synthetic transport. All state changes and result acceptance are serialized.
+    // Owns one authenticated offer epoch. The scheduler can start another step while an earlier
+    // step is awaiting I/O. All state changes and result acceptance are serialized.
     internal sealed class FronteraTunnelRun
     {
         private const long PollInterval = 10_000, PollLifetime = 45_000, RenewInterval = 20_000;
@@ -46,6 +46,7 @@ namespace EightWest.Agent
             internal readonly CancellationToken Cancellation;
             internal readonly long Started;
             internal FronteraTunnelOperation Operation;
+            internal FronteraTunnelWire.Request BrokerRequest;
             internal Foreground.Kind Command;
             internal byte[] Bytes;
             internal long Until, PollBound;
@@ -69,7 +70,9 @@ namespace EightWest.Agent
         private readonly Func<FronteraTunnelRunTime> _readTime;
         private readonly Func<Foreground.Peer> _readPeer;
         private readonly Func<string> _nonce;
-        private readonly IFronteraTunnelRunIo _io;
+        private readonly IFronteraTunnelRunForeground _foregroundIo;
+        private readonly Func<FronteraTunnelWire, FronteraTunnelWire.Request, CancellationToken, Task<byte[]>> _broker;
+        private readonly Action<CancellationTokenSource> _cancel;
         private readonly IFronteraTunnelRunSigner _signer;
         private readonly FronteraTunnelWire _wire;
         private readonly HashSet<string> _attempts = new HashSet<string>(StringComparer.Ordinal);
@@ -84,14 +87,25 @@ namespace EightWest.Agent
         internal FronteraTunnelRun(FronteraTunnelOffer offer, Func<FronteraTunnelRunTime> readTime,
             Func<Foreground.Peer> readPeer, Func<string> nonce, IFronteraTunnelRunIo io,
             Func<FronteraTunnelWire, Func<long>, IFronteraTunnelRunSigner> createSigner)
+            : this(offer, readTime, readPeer, nonce, io, createSigner,
+                (_, request, token) => io.BrokerAsync(request.Operation, request.CopyBody(), token), null)
+        { }
+
+        internal FronteraTunnelRun(FronteraTunnelOffer offer, Func<FronteraTunnelRunTime> readTime,
+            Func<Foreground.Peer> readPeer, Func<string> nonce, IFronteraTunnelRunForeground foreground,
+            Func<FronteraTunnelWire, Func<long>, IFronteraTunnelRunSigner> createSigner,
+            Func<FronteraTunnelWire, FronteraTunnelWire.Request, CancellationToken, Task<byte[]>> broker,
+            Func<FronteraTunnelOffer> readOffer, Action<CancellationTokenSource> cancel = null)
         {
             _offer = offer ?? throw new ArgumentNullException(nameof(offer));
             _readTime = readTime ?? throw new ArgumentNullException(nameof(readTime));
             _readPeer = readPeer ?? throw new ArgumentNullException(nameof(readPeer));
             _nonce = nonce ?? throw new ArgumentNullException(nameof(nonce));
-            _io = io ?? throw new ArgumentNullException(nameof(io));
+            _foregroundIo = foreground ?? throw new ArgumentNullException(nameof(foreground));
+            _broker = broker ?? throw new ArgumentNullException(nameof(broker));
+            _cancel = cancel ?? CancelQuietly;
             if (createSigner == null) throw new ArgumentNullException(nameof(createSigner));
-            _wire = new FronteraTunnelWire(offer, () => Volatile.Read(ref _offer), () => _readTime().Elapsed);
+            _wire = new FronteraTunnelWire(offer, readOffer ?? (() => Volatile.Read(ref _offer)), () => _readTime().Elapsed);
             _signer = createSigner(_wire, () => _readTime().Unix) ?? throw new ArgumentException(nameof(createSigner));
         }
 
@@ -118,6 +132,7 @@ namespace EightWest.Agent
         internal bool StopReceipt => Change(() => _stopReceipt);
         internal bool StopDrained => Change(() => _stopDrained);
         internal bool Retired => Change(() => _retired);
+        internal FronteraTunnelRetirement Retirement => _wire.Retirement;
 
         internal bool ReceiveStop(byte[] frame) => Change(() =>
         {
@@ -159,6 +174,10 @@ namespace EightWest.Agent
 
         internal bool CanReleaseEpoch(bool brokerRegistrationExpired) => Change(() =>
             _retired && _attempt == null && _poll == null && brokerRegistrationExpired);
+
+        internal string BrokerExpiryAttempt() => Change(() =>
+            _attempt?.Stage == Stage.Stopped && _attempt.BrokerUncertain && !_attempt.BrokerExpired
+                && _control == null && _poll == null ? _attempt.Launch.Attempt : null);
 
         internal FronteraTunnelRunDeadlines? ReadNativeDeadlines() => Change<FronteraTunnelRunDeadlines?>(() =>
         {
@@ -249,13 +268,16 @@ namespace EightWest.Agent
             {
                 if (cancel != null)
                 {
-                    foreach (var source in cancel)
-                    {
-                        try { source.Cancel(); }
-                        catch (AggregateException) { /* Revocation precedes cancellation callbacks. */ }
-                    }
+                    foreach (var source in cancel) _cancel(source);
                 }
             }
+        }
+
+        internal static void CancelQuietly(CancellationTokenSource source)
+        {
+            try { source.Cancel(); }
+            catch (AggregateException) { /* Revocation precedes cancellation callbacks. */ }
+            catch (ObjectDisposedException) { /* The work has already settled. */ }
         }
 
         private bool Refresh(bool checkVisibility = true)
@@ -440,7 +462,7 @@ namespace EightWest.Agent
             var proving = op == FronteraTunnelOperation.Prove;
             var registering = op == FronteraTunnelOperation.RegisterHost;
             if (proving) run.JoinUntil = Add(work.Started, JoinLifetime);
-            FronteraTunnelWire.TryEncode(op, _offer.Generation, _signer.PublicKey, out work.Bytes,
+            work.BrokerRequest = _wire.Prepare(op,
                 polling ? null : run.Launch.Attempt, polling || proving ? null : run.Registration.Session,
                 proving || registering || op == FronteraTunnelOperation.RenewMedia ? run.Signature : null,
                 registering ? run.Link.Kx : null, registering ? run.Link.Sign : null);
@@ -507,11 +529,11 @@ namespace EightWest.Agent
                 switch (work.Kind)
                 {
                     case Kind.Present:
-                        result = await _io.PresentAsync(run.Launch.Attempt, work.Until, run.LaunchUntil, token).ConfigureAwait(false);
+                        result = await _foregroundIo.PresentAsync(run.Launch.Attempt, work.Until, run.LaunchUntil, token).ConfigureAwait(false);
                         break;
-                    case Kind.Foreground: result = await _io.ForegroundAsync(work.Bytes, token).ConfigureAwait(false); break;
+                    case Kind.Foreground: result = await _foregroundIo.ForegroundAsync(work.Bytes, token).ConfigureAwait(false); break;
                     case Kind.Broker:
-                        if (work.Bytes != null) result = await _io.BrokerAsync(work.Operation, work.Bytes, token).ConfigureAwait(false);
+                        if (work.BrokerRequest != null) result = await _broker(_wire, work.BrokerRequest, token).ConfigureAwait(false);
                         break;
                     case Kind.SignLaunch:
                         result = await _signer.SignLaunchAsync(run.Launch, () => OnLaunchSigned(work), token).ConfigureAwait(false);
@@ -522,8 +544,8 @@ namespace EightWest.Agent
                     case Kind.SignRenewal:
                         result = await _signer.SignRenewalAsync(work.Renewal, run.Bootstrap, token).ConfigureAwait(false);
                         break;
-                    case Kind.AckStop: await _io.WriteStopAckAsync(work.Bytes, work.Until, token).ConfigureAwait(false); break;
-                    case Kind.Drain: result = await _io.DrainAsync(run.Launch.Attempt, work.Until, token).ConfigureAwait(false); break;
+                    case Kind.AckStop: await _foregroundIo.WriteStopAckAsync(work.Bytes, work.Until, token).ConfigureAwait(false); break;
+                    case Kind.Drain: result = await _foregroundIo.DrainAsync(run.Launch.Attempt, work.Until, token).ConfigureAwait(false); break;
                 }
                 return true;
             }
@@ -543,7 +565,7 @@ namespace EightWest.Agent
                 return false;
             if (work.Invalidated) return false;
             work.Dispatched = true;
-            if (work.Kind == Kind.Broker && work.Bytes != null
+            if (work.Kind == Kind.Broker && work.BrokerRequest != null
                 && (work.Operation == FronteraTunnelOperation.Prove || work.Operation == FronteraTunnelOperation.RegisterHost
                     || work.Operation == FronteraTunnelOperation.RenewMedia))
                 work.Attempt.BrokerUncertain = true;

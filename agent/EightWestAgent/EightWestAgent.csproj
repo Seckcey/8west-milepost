@@ -24,6 +24,10 @@
     <Compile Include="../FronteraTunnel/FronteraTunnelOffer.cs" Link="FronteraTunnel/FronteraTunnelOffer.cs" />
     <Compile Include="../FronteraTunnel/FronteraTunnelWire.cs" Link="FronteraTunnel/FronteraTunnelWire.cs" />
     <Compile Include="../FronteraTunnel/FronteraTunnelProof.cs" Link="FronteraTunnel/FronteraTunnelProof.cs" />
+    <Compile Include="../FronteraTunnel/FronteraTunnelRun.cs" Link="FronteraTunnel/FronteraTunnelRun.cs" />
+    <Compile Include="../FronteraTunnel/FronteraTunnelRunIo.cs" Link="FronteraTunnel/FronteraTunnelRunIo.cs" />
+    <Compile Include="../FronteraTunnel/FronteraTunnelRunDeadlines.cs" Link="FronteraTunnel/FronteraTunnelRunDeadlines.cs" />
+    <Compile Include="../FronteraTunnel/FronteraTunnelForeground.cs" Link="FronteraTunnel/FronteraTunnelForeground.cs" />
     <Reference Include="System.ServiceProcess" />
     <Reference Include="System.Management" />
     <Reference Include="System.Configuration.Install" />

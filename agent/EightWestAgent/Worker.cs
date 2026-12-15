@@ -21,6 +21,9 @@ namespace EightWest.Agent
         public Func<string, object, bool, Dictionary<string, object>> PortalPost { get; set; }
         internal Func<HttpWebRequest, object, Dictionary<string, object>> HeartbeatSend { get; set; }
         internal Func<string> HeartbeatLocalIp { get; set; }
+        internal IFronteraTunnelForegroundHost FronteraForeground { get; set; }
+        internal Func<FronteraTunnelWire.Request, CancellationToken, FronteraTunnelWire.ExchangeReply> FronteraBrokerExchange { get; set; }
+        internal IFronteraBrokerExpirySource FronteraBrokerExpiry { get; set; }
         public Action StartRealtime { get; set; }
         public Action QueueSecurityPreflight { get; set; }
         public Func<KeyValuePair<bool, string>> RustDeskSetup { get; set; }
@@ -188,6 +191,7 @@ namespace EightWest.Agent
                 _fronteraStopped = true;
                 InvalidateFronteraOffer();
             }
+            Volatile.Read(ref _fronteraRun)?.Stop();
             _modules?.Stop();
             try { _endpointTerminal?.Dispose(); } catch { }
             try { _desktopPairing?.Dispose(); } catch { }
@@ -371,6 +375,7 @@ namespace EightWest.Agent
                 catch (Exception ex)
                 {
                     lock (_fronteraGate) InvalidateFronteraOffer();
+                    SignalFronteraRun();
                     RuntimeDiagnostics.Phase("worker_supervisor_failure", RuntimeDiagnostics.DescribeException(ex));
                     FileTransfers.Stop();
                     _state?.ActiveUpdateSession?.Stop();
@@ -1011,6 +1016,7 @@ namespace EightWest.Agent
                     InvalidateFronteraOffer();
                     pausedFrontera = true;
                 }
+                SignalFronteraRun();
                 awaitingAnswer = true;
                 var resp = PostPortal(instruction == null ? "/api/enroll.php" : "/api/enroll_exchange.php",
                     body, auth: !string.IsNullOrEmpty(_state.AuthToken));
@@ -1226,6 +1232,7 @@ namespace EightWest.Agent
                         _state.AuthToken = "";
                         InvalidateFronteraOffer();
                     }
+                    SignalFronteraRun();
                     portalContact = Enroll() || ScheduleRetry(recovering: true);
                     if (portalContact) { PublishUpdate(_pendingUpdate); _pendingUpdate = null; }
                 }
