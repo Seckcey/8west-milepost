@@ -8,6 +8,41 @@ using Proof = EightWest.Agent.FronteraTunnelProof;
 
 namespace EightWest.Agent
 {
+    internal readonly struct FronteraTunnelRunRevocation
+    {
+        internal readonly string Attempt;
+        internal readonly string PrepareNonce;
+        internal readonly string Connection;
+        internal readonly FronteraTunnelRunTime StoppedAt;
+        internal readonly long DrainUntil;
+        internal readonly long HardUntil;
+        internal readonly long HardUnix;
+        internal readonly bool ClockFaulted;
+        internal readonly bool FromHelperStop;
+
+        internal FronteraTunnelRunRevocation(string attempt, string prepareNonce, string connection,
+            FronteraTunnelRunTime stoppedAt, long drainUntil, long hardUntil, long hardUnix,
+            bool clockFaulted, bool fromHelperStop)
+        {
+            Attempt = attempt;
+            PrepareNonce = prepareNonce;
+            Connection = connection;
+            StoppedAt = stoppedAt;
+            DrainUntil = drainUntil;
+            HardUntil = hardUntil;
+            HardUnix = hardUnix;
+            ClockFaulted = clockFaulted;
+            FromHelperStop = fromHelperStop;
+        }
+    }
+
+    internal interface IFronteraTunnelRunMediaObserver
+    {
+        void OnAttemptRevoked(FronteraTunnelRunRevocation revocation);
+        void OnAttemptCommitted(string attempt, string prepareNonce, string beginNonce);
+        void OnDeadlinesChanged(string attempt, string prepareNonce);
+    }
+
     // Owns one authenticated offer epoch. The scheduler can start another step while an earlier
     // step is awaiting I/O. All state changes and result acceptance are serialized.
     internal sealed class FronteraTunnelRun
@@ -32,6 +67,7 @@ namespace EightWest.Agent
             internal FronteraTunnelOffer BootstrapOffer;
             internal Dictionary<string, object> Renewal;
             internal bool Signed, Finished, BrokerUncertain, BrokerExpired, DrainStarted, Drained;
+            internal int LiveDisabled;
             internal byte[] StopAck;
             internal long PresentUntil, LaunchUntil, ProveUntil, CheckAt, VisibleUntil, PrepareAt, RepollAt, JoinUntil, RegisterUntil;
             internal long NativeUntil, RenewAt, HardUntil, HardUnix, BootstrapAt, BootstrapUnix;
@@ -76,6 +112,7 @@ namespace EightWest.Agent
             internal readonly FronteraStopResultCollector Collector;
             internal long StopUntil;
             internal bool NoticeReserved;
+            internal bool HoldObservation;
 
             internal StopProofObservation(FronteraTunnelRun owner, FronteraStopProofScope scope, string beginNonce)
             {
@@ -83,6 +120,19 @@ namespace EightWest.Agent
                 BeginNonce = beginNonce;
                 Collector = new FronteraStopResultCollector(scope, beginNonce, owner._stopVerifier, owner._readTime,
                     (source, until, signedUnix, token) => owner.ReserveStopNotice(this, source, until, signedUnix, token));
+            }
+        }
+
+        private sealed class MediaObserverRegistration
+        {
+            internal readonly string Attempt;
+            internal readonly IFronteraTunnelRunMediaObserver Observer;
+            internal bool HoldingStopProof;
+
+            internal MediaObserverRegistration(string attempt, IFronteraTunnelRunMediaObserver observer)
+            {
+                Attempt = attempt;
+                Observer = observer;
             }
         }
 
@@ -98,6 +148,10 @@ namespace EightWest.Agent
         private readonly IFronteraStopSignatureVerifier _stopVerifier;
         private readonly FronteraTunnelWire _wire;
         private readonly HashSet<string> _attempts = new HashSet<string>(StringComparer.Ordinal);
+        private MediaObserverRegistration _mediaObserver;
+        private List<Action> _revokePending;
+        private List<Action> _commitNotifyPending;
+        private List<Action> _deadlineNotifyPending;
         private List<CancellationTokenSource> _cancelPending;
         private StopProofObservation _stopProof;
         private FronteraStopResultCollector _disposeStopProofPending;
@@ -143,7 +197,10 @@ namespace EightWest.Agent
                 Retire();
                 return false;
             }
+            var previousReceivedAt = _offer.ReceivedAt;
             Volatile.Write(ref _offer, latest);
+            if (latest.ReceivedAt != previousReceivedAt && _attempt?.Stage == Stage.Active)
+                QueueDeadlineNotify(_attempt);
             return true;
         });
 
@@ -154,6 +211,59 @@ namespace EightWest.Agent
             StopAttempt();
             return true;
         });
+
+        // Scoped revocation for delayed bridge callbacks. Never affects a different epoch,
+        // attempt, preparation nonce, or peer connection.
+        internal bool StopScoped(long generation, string attempt, string prepareNonce, string connection,
+            FronteraTunnelRunTime? terminalReceivedAt = null) => Change(() =>
+        {
+            if (generation != _offer.Generation || _attempt == null || _attempt.Stage == Stage.Stopped
+                || string.IsNullOrEmpty(attempt) || string.IsNullOrEmpty(prepareNonce) || string.IsNullOrEmpty(connection)
+                || _attempt.Launch.Attempt != attempt || _attempt.PrepareNonce != prepareNonce
+                || _attempt.PeerConnection != connection)
+                return false;
+            Refresh(checkVisibility: false);
+            if (_attempt != null && _attempt.Stage != Stage.Stopped
+                && _attempt.Launch.Attempt == attempt && _attempt.PrepareNonce == prepareNonce
+                && _attempt.PeerConnection == connection)
+                StopAttempt(terminalAt: terminalReceivedAt);
+            return true;
+        });
+
+        internal bool TryAttachMediaObserver(string attempt, IFronteraTunnelRunMediaObserver observer) => Change(() =>
+        {
+            if (string.IsNullOrEmpty(attempt) || observer == null || _retired
+                || _attempt == null || _attempt.Stage == Stage.Stopped || _attempt.Launch.Attempt != attempt
+                || Volatile.Read(ref _attempt.LiveDisabled) != 0
+                || _mediaObserver != null
+                || IsHoldingStopProofLocked)
+                return false;
+            _mediaObserver = new MediaObserverRegistration(attempt, observer);
+            return true;
+        });
+
+        internal void DetachMediaObserver(IFronteraTunnelRunMediaObserver observer) => Change(() =>
+        {
+            if (observer != null && _mediaObserver != null && ReferenceEquals(_mediaObserver.Observer, observer))
+            {
+                _mediaObserver = null;
+                FinishStoppedAttempt();
+            }
+            return true;
+        });
+
+        internal bool IsHoldingStopProof => Change(() => IsHoldingStopProofLocked);
+
+        internal bool IsHoldingHostCompletion => Change(() => IsHoldingHostCompletionLocked);
+
+        private bool IsHoldingStopProofLocked
+            => _stopProof != null && (_stopProof.HoldObservation || _mediaObserver?.HoldingStopProof == true);
+
+        private bool IsHoldingHostCompletionLocked
+            => IsHoldingStopProofLocked || _mediaObserver != null;
+
+        internal bool IsAttemptLiveDisabled(string attempt) => Change(() =>
+            _attempt != null && _attempt.Launch.Attempt == attempt && Volatile.Read(ref _attempt.LiveDisabled) != 0);
 
         // The receipt and the positive cleanup result answer separate questions.
         internal bool StopReceipt => Change(() => _stopVerifier == null ? _stopReceipt : StopProofSnapshot().StopNoticeRecorded);
@@ -176,7 +286,7 @@ namespace EightWest.Agent
                 || (attempt != null && (attempt != _attempt.Launch.Attempt || connection != _attempt.PeerConnection))
                 || !Foreground.TryDecode(frame, out var info) || info.Type != Foreground.Kind.Stop) return false;
             var accepted = _attempt.Link.TryReceive(frame, _readPeer(), _clock.Now, out var response);
-            StopAttempt();
+            StopAttempt(fromHelperStop: true);
             if (response != null) _attempt.StopAck = response;
             return accepted;
         });
@@ -234,7 +344,10 @@ namespace EightWest.Agent
         {
             var proof = FindStopProof(source, beginNonce);
             if (proof == null || proof.StopUntil == 0) return false;
+            if (_mediaObserver != null && _mediaObserver.Attempt == source.Attempt)
+                _mediaObserver.HoldingStopProof = false;
             DetachStopProof();
+            FinishStoppedAttempt();
             return true;
         });
 
@@ -289,7 +402,7 @@ namespace EightWest.Agent
         });
 
         internal bool CanReleaseEpoch(bool brokerRegistrationExpired) => Change(() =>
-            _retired && _attempt == null && _poll == null && brokerRegistrationExpired);
+            _retired && _attempt == null && _poll == null && brokerRegistrationExpired && !IsHoldingHostCompletionLocked);
 
         internal string BrokerExpiryAttempt() => Change(() =>
             _attempt?.Stage == Stage.Stopped && _attempt.BrokerUncertain && !_attempt.BrokerExpired
@@ -370,7 +483,8 @@ namespace EightWest.Agent
             });
 
         private bool HasTransport(string nonce, long sequence) =>
-            _attempt?.Stage == Stage.Active && nonce == _attempt.PrepareNonce
+            _attempt?.Stage == Stage.Active && Volatile.Read(ref _attempt.LiveDisabled) == 0
+                && nonce == _attempt.PrepareNonce
                 && sequence == _attempt.TransportSequence && _attempt.TransportUntil > _clock.Now;
 
         internal Task<bool> StepAsync()
@@ -381,6 +495,9 @@ namespace EightWest.Agent
 
         private T Change<T>(Func<T> change)
         {
+            List<Action> revoke = null;
+            List<Action> commitNotify = null;
+            List<Action> notify = null;
             List<CancellationTokenSource> cancel = null;
             FronteraStopResultCollector disposeProof = null;
             try
@@ -390,6 +507,12 @@ namespace EightWest.Agent
                     try { return change(); }
                     finally
                     {
+                        revoke = _revokePending;
+                        _revokePending = null;
+                        commitNotify = _commitNotifyPending;
+                        _commitNotifyPending = null;
+                        notify = _deadlineNotifyPending;
+                        _deadlineNotifyPending = null;
                         cancel = _cancelPending;
                         _cancelPending = null;
                         disposeProof = _disposeStopProofPending;
@@ -399,10 +522,34 @@ namespace EightWest.Agent
             }
             finally
             {
+                if (revoke != null)
+                {
+                    foreach (var action in revoke)
+                    {
+                        try { action(); }
+                        catch (Exception) { /* Revoke notification cannot block cancellation or teardown. */ }
+                    }
+                }
                 disposeProof?.Dispose();
                 if (cancel != null)
                 {
                     foreach (var source in cancel) _cancel(source);
+                }
+                if (commitNotify != null)
+                {
+                    foreach (var action in commitNotify)
+                    {
+                        try { action(); }
+                        catch (Exception) { /* Commit notifications cannot fault owner transitions. */ }
+                    }
+                }
+                if (notify != null)
+                {
+                    foreach (var action in notify)
+                    {
+                        try { action(); }
+                        catch (Exception) { /* Deadline notifications cannot fault owner transitions. */ }
+                    }
                 }
             }
         }
@@ -473,6 +620,38 @@ namespace EightWest.Agent
             _cancelPending.Add(source);
         }
 
+        private void QueueRevokeNotification(IFronteraTunnelRunMediaObserver observer, FronteraTunnelRunRevocation revocation)
+        {
+            if (_revokePending == null) _revokePending = new List<Action>();
+            _revokePending.Add(() => observer.OnAttemptRevoked(revocation));
+        }
+
+        private void QueueCommitNotify(Attempt run, string beginNonce)
+        {
+            if (run == null || run.Stage != Stage.Active || Volatile.Read(ref run.LiveDisabled) != 0
+                || _mediaObserver == null || _mediaObserver.Attempt != run.Launch.Attempt
+                || string.IsNullOrEmpty(run.PrepareNonce) || string.IsNullOrEmpty(beginNonce))
+                return;
+            var observer = _mediaObserver.Observer;
+            var attempt = run.Launch.Attempt;
+            var prepareNonce = run.PrepareNonce;
+            if (_commitNotifyPending == null) _commitNotifyPending = new List<Action>();
+            _commitNotifyPending.Add(() => observer.OnAttemptCommitted(attempt, prepareNonce, beginNonce));
+        }
+
+        private void QueueDeadlineNotify(Attempt run)
+        {
+            if (run == null || run.Stage != Stage.Active || Volatile.Read(ref run.LiveDisabled) != 0
+                || _mediaObserver == null || _mediaObserver.Attempt != run.Launch.Attempt
+                || string.IsNullOrEmpty(run.PrepareNonce))
+                return;
+            var observer = _mediaObserver.Observer;
+            var attempt = run.Launch.Attempt;
+            var prepareNonce = run.PrepareNonce;
+            if (_deadlineNotifyPending == null) _deadlineNotifyPending = new List<Action>();
+            _deadlineNotifyPending.Add(() => observer.OnDeadlinesChanged(attempt, prepareNonce));
+        }
+
         private void ExpireCleanup(long now)
         {
             if (_ack != null && now >= _ack.Until)
@@ -487,27 +666,59 @@ namespace EightWest.Agent
             }
         }
 
-        private void StopAttempt(byte[] ack = null)
+        private bool CanAnchorTerminalTime(Attempt run, FronteraTunnelRunTime terminal)
+        {
+            if (terminal.Elapsed < 0 || terminal.Unix <= 0 || terminal.Unix > FronteraStopProofScope.MaxUnix)
+                return false;
+            if (terminal.Elapsed > _clock.Now || terminal.Unix > _clock.Unix)
+                return false;
+            if (run.PrepareAt > 0 && terminal.Elapsed < run.PrepareAt)
+                return false;
+            if (_stopProof != null)
+            {
+                var scope = _stopProof.Scope;
+                if (terminal.Elapsed < scope.BeginElapsed || terminal.Unix < scope.BeginUnix
+                    || terminal.Elapsed >= scope.HardUntil || terminal.Unix >= scope.HardUnix)
+                    return false;
+            }
+            return true;
+        }
+
+        private void StopAttempt(byte[] ack = null, bool fromHelperStop = false, FronteraTunnelRunTime? terminalAt = null)
         {
             var run = _attempt;
             if (run == null || run.Stage == Stage.Stopped) return;
             var stoppedAt = _clockFaulted ? default : new FronteraTunnelRunTime(_clock.Now, _clock.Unix);
+            if (!_clockFaulted && terminalAt.HasValue && CanAnchorTerminalTime(run, terminalAt.Value))
+                stoppedAt = terminalAt.Value;
+            Volatile.Write(ref run.LiveDisabled, 1);
             run.Stage = Stage.Stopped;
+            _commitNotifyPending = null;
+            _deadlineNotifyPending = null;
             run.Link?.Close();
             run.BootstrapOffer = null;
             run.Signature = null;
             run.Renewal = null;
             run.StopAck = ack;
-            run.DrainUntil = Add(_clock.Now, MaxTransportLifetime);
+            run.DrainUntil = Add(_clockFaulted ? _clock.Now : stoppedAt.Elapsed, MaxTransportLifetime);
             _stoppedNonce = run.PrepareNonce;
             _stopUntil = run.DrainUntil;
-            QueueCancellation(run.Cancellation);
+            var hardUntil = _stopProof != null ? _stopProof.Scope.HardUntil
+                : run.HardUnix != 0 ? Math.Min(run.HardUntil, _clock.Project(run.HardUnix)) : 0;
+            var hardUnix = _stopProof != null ? _stopProof.Scope.HardUnix : run.HardUnix;
             if (_foreground?.Attempt == run) _foreground.StagedManifest = null;
             if (_stopProof != null)
             {
                 _stopProof.StopUntil = run.DrainUntil;
                 _stopProof.Collector.Revoke(stoppedAt);
             }
+            if (_mediaObserver != null && _mediaObserver.Attempt == run.Launch.Attempt)
+            {
+                QueueRevokeNotification(_mediaObserver.Observer, new FronteraTunnelRunRevocation(
+                    run.Launch.Attempt, run.PrepareNonce, run.PeerConnection, stoppedAt, run.DrainUntil,
+                    hardUntil, hardUnix, _clockFaulted, fromHelperStop));
+            }
+            QueueCancellation(run.Cancellation);
         }
 
         private void FinishStoppedAttempt()
@@ -522,7 +733,8 @@ namespace EightWest.Agent
             }
             if (_foreground != null || _control != null || _poll != null || !run.Drained
                 || _drain != null || _ack != null || (run.StopAck != null && _clock.Now < run.DrainUntil)
-                || (run.BrokerUncertain && !run.BrokerExpired)) return;
+                || (run.BrokerUncertain && !run.BrokerExpired)
+                || IsHoldingHostCompletionLocked) return;
             _attempt = null;
         }
 
@@ -729,7 +941,8 @@ namespace EightWest.Agent
             Refresh();
             if (work.Kind == Kind.Drain) return work == _drain && !work.CancellationRequested;
             if (work.Kind == Kind.AckStop) return work == _ack;
-            if (_retired || work.Cancellation.IsCancellationRequested || work.Attempt != _attempt || _attempt?.Stage == Stage.Stopped)
+            if (_retired || work.Cancellation.IsCancellationRequested || work.Attempt != _attempt || _attempt?.Stage == Stage.Stopped
+                || (_attempt != null && Volatile.Read(ref _attempt.LiveDisabled) != 0))
                 return false;
             if (work.Invalidated) return false;
             work.Dispatched = true;
@@ -815,11 +1028,12 @@ namespace EightWest.Agent
             {
                 _discoveryNeedsIdle = false;
                 if (run != null && run.JoinUntil == 0) StopAttempt();
+                else if (run?.Stage == Stage.Active) QueueDeadlineNotify(run);
                 return;
             }
             if (run == null)
             {
-                if (_discoveryNeedsIdle || !_signer.TryReadLaunch(reply, out var launch) || !RememberAttempt(launch.Attempt)) return;
+                if (_discoveryNeedsIdle || IsHoldingHostCompletionLocked || !_signer.TryReadLaunch(reply, out var launch) || !RememberAttempt(launch.Attempt)) return;
                 DetachStopProof();
                 _stopReceipt = _stopDrained = _signedStopObserved = false;
                 _stopUntil = _drainedAt = _signedStopUntil = 0;
@@ -842,6 +1056,7 @@ namespace EightWest.Agent
                 return;
             }
             if (work.Repoll && run.Stage == Stage.Repoll && work.Started >= run.RepollAt) run.Stage = Stage.SignLaunch;
+            else if (run.Stage == Stage.Active) QueueDeadlineNotify(run);
         }
 
         private bool RememberAttempt(string id)
@@ -900,7 +1115,7 @@ namespace EightWest.Agent
         {
             var run = work.Attempt;
             if (!run.Link.TryReceive(bytes, _readPeer(), _clock.Now, out var stopAck)) return false;
-            if (stopAck != null) { StopAttempt(stopAck); return true; }
+            if (stopAck != null) { StopAttempt(stopAck, fromHelperStop: true); return true; }
             if (work.Command == Foreground.Kind.Check)
             {
                 run.VisibleUntil = Add(work.Started, Foreground.VisibilityMilliseconds);
@@ -908,6 +1123,10 @@ namespace EightWest.Agent
                 {
                     run.Stage = Stage.Repoll;
                     run.RepollAt = _clock.Now;
+                }
+                else if (run.Stage == Stage.Active)
+                {
+                    QueueDeadlineNotify(run);
                 }
             }
             if (work.Command == Foreground.Kind.Begin)
@@ -920,9 +1139,16 @@ namespace EightWest.Agent
                     work.StagedManifest = null;
                     if (manifest != null) proof.Collector.TryAccept(proof.Scope.Identity, manifest);
                     _stopProof = proof;
+                    if (_mediaObserver != null && _mediaObserver.Attempt == run.Launch.Attempt)
+                    {
+                        proof.HoldObservation = true;
+                        _mediaObserver.HoldingStopProof = true;
+                    }
                 }
                 run.BootstrapOffer = null;
                 run.Stage = Stage.Active;
+                QueueCommitNotify(run, work.Nonce);
+                QueueDeadlineNotify(run);
             }
             return true;
         }
@@ -962,7 +1188,9 @@ namespace EightWest.Agent
                     run.BrokerUncertain = false;
                     run.NativeUntil = Math.Min(Add(work.Started, NativeLifetime), work.PollBound);
                     run.RenewAt = Add(work.Started, RenewInterval);
-                    return _clock.Now < run.NativeUntil;
+                    if (_clock.Now >= run.NativeUntil) return false;
+                    if (run.Stage == Stage.Active) QueueDeadlineNotify(run);
+                    return true;
                 default: return false;
             }
         }

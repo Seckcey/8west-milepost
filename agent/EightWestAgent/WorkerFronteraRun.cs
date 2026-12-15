@@ -58,20 +58,28 @@ namespace EightWest.Agent
         private readonly Func<FronteraTunnelRunTime> _readTime;
         private readonly Func<Wire.Request, CancellationToken, Wire.ExchangeReply> _exchange;
         private readonly IFronteraBrokerExpirySource _expirySource;
+        private readonly IFronteraStopSignatureVerifier _stopVerifierOverride;
+        private Epoch _activeEpoch;
         private int _stopping;
+        private int _lastStopHadMedia;
+        private int _lastStopConfirmed;
 
         internal WorkerFronteraRun(IFronteraTunnelForegroundHost host, Func<FronteraTunnelOffer> readOffer,
             Func<FronteraTunnelRunTime> readTime, Func<Wire.Request, CancellationToken, Wire.ExchangeReply> exchange,
-            IFronteraBrokerExpirySource expirySource)
+            IFronteraBrokerExpirySource expirySource, IFronteraStopSignatureVerifier stopVerifier = null)
         {
             _host = host;
             _readOffer = readOffer;
             _readTime = readTime;
             _exchange = exchange;
             _expirySource = expirySource;
+            _stopVerifierOverride = stopVerifier;
         }
 
         internal Task Completion { get; private set; }
+        internal bool HadUnconfirmedStopCleanup
+            => Volatile.Read(ref _lastStopHadMedia) != 0 && Volatile.Read(ref _lastStopConfirmed) == 0;
+
         internal void Start() => Completion = Task.Run(RunAsync);
 
         internal void Signal()
@@ -83,6 +91,12 @@ namespace EightWest.Agent
         internal void Stop()
         {
             Volatile.Write(ref _stopping, 1);
+            var active = Volatile.Read(ref _activeEpoch);
+            if (active != null)
+            {
+                try { active.Run.ObserveOffer(null); }
+                catch (Exception) { /* Scheduler teardown still runs below. */ }
+            }
             Signal();
         }
 
@@ -116,7 +130,15 @@ namespace EightWest.Agent
                 var latest = LiveOffer();
                 if (epoch == null && latest != null && (rejected == null || !rejected.IsCurrent(latest, _readTime().Elapsed)))
                 {
-                    try { epoch = new Epoch(latest, _host, LiveOffer, BrokerAuthority, _readTime, _exchange, _expirySource); }
+                    IFronteraStopSignatureVerifier stopVerifier = _stopVerifierOverride;
+                    if (stopVerifier == null && _host is FronteraInstalledForeground)
+                        FronteraStopSignatureVerifier.TryCreateInstalled(out stopVerifier);
+                    try
+                    {
+                        epoch = new Epoch(latest, _host, LiveOffer, BrokerAuthority, _readTime, _exchange,
+                            _expirySource, stopVerifier, Signal);
+                        Volatile.Write(ref _activeEpoch, epoch);
+                    }
                     catch (Exception ex)
                     {
                         rejected = latest;
@@ -128,25 +150,41 @@ namespace EightWest.Agent
                     epoch.Run.ObserveOffer(latest);
                     var idle = epoch.ReapCompletedSteps();
                     epoch.CheckBrokerExpiry(_readTime().Elapsed, Stopping);
-                    if (epoch.Pending == 0 && epoch.Run.CanReleaseEpoch(epoch.BrokerReleased))
+                    if (epoch.Pending == 0 && !epoch.ObservingStopProof && epoch.Run.CanReleaseEpoch(epoch.BrokerReleased))
                     {
+                        RecordEpochStopOutcome(epoch);
                         // An explicit wire rejection stays fenced for this offer. A transient
                         // local readiness loss may run again after settlement and broker expiry.
                         if (epoch.Run.Retirement != FronteraTunnelRetirement.OfferLost
                             && epoch.Run.Retirement != FronteraTunnelRetirement.RegistrationLost) rejected = epoch.Offer;
+                        Volatile.Write(ref _activeEpoch, null);
                         epoch.Dispose();
                         epoch = null;
                     }
-                    else if (Stopping && idle && epoch.Pending == 0)
+                    else if (Stopping && idle && epoch.Pending == 0 && !epoch.ObservingStopProof)
                     {
-                        // Local work settled. Broker expiry still requires independent evidence.
+                        RecordEpochStopOutcome(epoch);
+                        // Local work and bounded stop-proof observation settled. Broker expiry still requires independent evidence.
+                        Volatile.Write(ref _activeEpoch, null);
                         epoch.Dispose();
                         return;
                     }
-                    else if (epoch.StepCount < ConcurrentSteps) epoch.ScheduleStep();
+                    else if (epoch.StepCount < ConcurrentSteps)
+                    {
+                        epoch.ScheduleStep();
+                    }
                 }
                 if (epoch == null && Stopping) return;
                 await _wake.WaitAsync(TickMilliseconds).ConfigureAwait(false);
+            }
+        }
+
+        private void RecordEpochStopOutcome(Epoch epoch)
+        {
+            if (epoch.TryReadStopOutcome(out var hadMedia, out var confirmed) && hadMedia)
+            {
+                Volatile.Write(ref _lastStopHadMedia, 1);
+                Volatile.Write(ref _lastStopConfirmed, confirmed ? 1 : 0);
             }
         }
 
@@ -155,6 +193,8 @@ namespace EightWest.Agent
             private readonly List<Task<bool>> _steps = new List<Task<bool>>(ConcurrentSteps);
             private readonly IFronteraBrokerExpirySource _expirySource;
             private readonly FronteraInstalledForeground _installed;
+            private readonly FronteraForegroundEpochBinding _binding;
+            private readonly Action _wakeScheduler;
             private readonly Func<FronteraTunnelOffer> _readAuthority;
             private readonly Func<Wire.Request, CancellationToken, Wire.ExchangeReply> _exchange;
             private FronteraTunnelProof _proof;
@@ -167,10 +207,12 @@ namespace EightWest.Agent
 
             internal Epoch(FronteraTunnelOffer offer, IFronteraTunnelForegroundHost host,
                 Func<FronteraTunnelOffer> readOffer, Func<FronteraTunnelOffer> readAuthority, Func<FronteraTunnelRunTime> readTime,
-                Func<Wire.Request, CancellationToken, Wire.ExchangeReply> exchange, IFronteraBrokerExpirySource expirySource)
+                Func<Wire.Request, CancellationToken, Wire.ExchangeReply> exchange, IFronteraBrokerExpirySource expirySource,
+                IFronteraStopSignatureVerifier stopVerifier, Action wakeScheduler)
             {
                 Offer = offer;
                 _expirySource = expirySource;
+                _wakeScheduler = wakeScheduler;
                 _readAuthority = readAuthority;
                 _exchange = exchange;
                 Run = new FronteraTunnelRun(offer, readTime, () => ReadPeer(host), () => Guid.NewGuid().ToString("N"), host,
@@ -178,9 +220,13 @@ namespace EightWest.Agent
                     (wire, request, token) => Task.FromResult(wire.TryPost(request, token, out var body, out _,
                         CountsAsMutation(request.Operation) ? (Action)(() => Interlocked.Increment(ref _dispatches)) : null,
                         exchange) ? body : null),
-                    readOffer, CancelOutsideScheduler);
+                    readOffer, CancelOutsideScheduler, stopVerifier);
                 _installed = host as FronteraInstalledForeground;
-                _installed?.AttachStopReceiver(Run.ReceiveStop);
+                if (_installed != null)
+                {
+                    _binding = new FronteraForegroundEpochBinding(Run, offer.Generation, readTime, stopVerifier, wakeScheduler);
+                    if (!_installed.AttachEpoch(_binding)) Run.ObserveOffer(null);
+                }
             }
 
             internal FronteraTunnelOffer Offer { get; }
@@ -188,7 +234,27 @@ namespace EightWest.Agent
             internal int StepCount => _steps.Count;
             internal int Pending => _steps.Count + (_expiry != null ? 1 : 0);
             internal bool BrokerReleased => Interlocked.Read(ref _dispatches) == _expiredThrough;
-            internal void ScheduleStep() => _steps.Add(Task.Run(Run.StepAsync));
+            internal bool ObservingStopProof
+                => Run.IsHoldingHostCompletion || (_installed != null && _binding != null && _installed.HasPendingObservation(_binding));
+            internal void ScheduleStep()
+            {
+                var step = Task.Run(Run.StepAsync);
+                _steps.Add(step);
+                _ = step.ContinueWith(completed =>
+                {
+                    if (completed.IsFaulted || completed.IsCanceled || completed.Result)
+                        _wakeScheduler();
+                }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            }
+
+            internal bool TryReadStopOutcome(out bool hadMedia, out bool confirmed)
+            {
+                if (_installed != null && _binding != null)
+                    return _installed.TryGetLastStopOutcome(_binding, out hadMedia, out confirmed);
+                hadMedia = false;
+                confirmed = false;
+                return false;
+            }
 
             private static bool CountsAsMutation(FronteraTunnelOperation operation)
                 => operation == FronteraTunnelOperation.Poll || operation == FronteraTunnelOperation.Prove
@@ -272,7 +338,7 @@ namespace EightWest.Agent
 
             public void Dispose()
             {
-                _installed?.DetachStopReceiver(Run.ReceiveStop);
+                if (_binding != null) _installed?.DetachEpoch(_binding);
                 _proof?.Dispose();
             }
         }

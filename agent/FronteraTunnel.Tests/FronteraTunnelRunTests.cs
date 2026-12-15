@@ -23,6 +23,8 @@ internal static partial class Program
         RunGrantExpiry();
         RunStagingAndPreparation();
         RunFullLifetime();
+        RunRevocationOrderingAndScopedStop();
+        RunForegroundMediaBridgeTests();
         return _checks - start;
     }
 
@@ -514,6 +516,163 @@ internal static partial class Program
             Check(!f.Run.ReadNativeDeadlines().HasValue && !f.Grant(nonce), "fresh leases never move the immutable full-run cap");
             f.Drive();
             Check(f.Finished == 1, "full-run expiry closes the signing context once");
+        }
+    }
+
+    private sealed class RecordingMediaObserver : IFronteraTunnelRunMediaObserver
+    {
+        internal readonly Action<FronteraTunnelRunRevocation> OnRevoked;
+        internal int CommitNotifications;
+        internal int DeadlineNotifications;
+        internal string LastCommittedBeginNonce;
+
+        internal RecordingMediaObserver(Action<FronteraTunnelRunRevocation> onRevoked)
+        {
+            OnRevoked = onRevoked;
+        }
+
+        public void OnAttemptRevoked(FronteraTunnelRunRevocation revocation) => OnRevoked(revocation);
+
+        public void OnAttemptCommitted(string attempt, string prepareNonce, string beginNonce)
+        {
+            LastCommittedBeginNonce = beginNonce;
+            Interlocked.Increment(ref CommitNotifications);
+        }
+
+        public void OnDeadlinesChanged(string attempt, string prepareNonce) => Interlocked.Increment(ref DeadlineNotifications);
+    }
+
+    private static void RunRevocationOrderingAndScopedStop()
+    {
+        using (var f = new RunFixture(new OwnerProofProvider()))
+        {
+            var events = new List<string>();
+            FronteraTunnelRunRevocation? observedRevocation = null;
+            var observer = new RecordingMediaObserver(rev =>
+            {
+                Check(f.Run.IsAttemptLiveDisabled(f.AttemptId) && !f.Run.ReadNativeDeadlines().HasValue,
+                    "live-disabled latch is set and Run.Change lock is released before revoke notification");
+                observedRevocation = rev;
+                events.Add("REVOKE");
+            });
+            var duplicateObserver = new RecordingMediaObserver(_ => events.Add("DUPLICATE_REVOKE"));
+
+            f.Hold = "PRESENT";
+            f.Drive();
+            Check(f.Run.TryAttachMediaObserver(f.AttemptId, observer), "attach media observer to pending attempt");
+            Check(!f.Run.TryAttachMediaObserver(f.AttemptId, duplicateObserver)
+                && !f.Run.TryAttachMediaObserver(f.AttemptId, observer),
+                "TryAttachMediaObserver rejects duplicate observers before stop proof exists");
+            f.Release();
+            f.Activate();
+            Check(Volatile.Read(ref observer.CommitNotifications) == 1
+                && observer.LastCommittedBeginNonce == f.BeginNonce
+                && Volatile.Read(ref observer.DeadlineNotifications) >= 1 && f.Run.IsHoldingStopProof,
+                "owner commit sends explicit commit notification, notifies deadlines changed, and holds stop proof observation");
+
+            f.Hold = "CHECK";
+            f.Advance(1000);
+            f.Drive();
+            Check(f.HasHeldWork, "CHECK held before testing revoke-before-cancel order");
+            using (f.HeldCancellation.Register(() => events.Add("CANCEL")))
+            {
+                f.Run.Stop();
+            }
+            Check(events.Count == 2 && events[0] == "REVOKE" && events[1] == "CANCEL",
+                "revoke notification flushes strictly BEFORE attempt cancellation callbacks without firing rejected duplicate");
+            Check(observedRevocation.HasValue && observedRevocation.Value.Attempt == f.AttemptId
+                && observedRevocation.Value.PrepareNonce == f.PrepareNonce
+                && observedRevocation.Value.Connection == f.ConnectionId
+                && !observedRevocation.Value.FromHelperStop,
+                "revocation carries exact attempt, PREPARE nonce and peer connection");
+
+            f.Release();
+            f.Drive();
+            Check(f.Run.IsHoldingStopProof && f.Run.IsHoldingHostCompletion,
+                "stop proof and host completion holds persist across local drain");
+            Check(!f.Run.ObserveOffer(null) && f.Run.Retired && !f.Run.CanReleaseEpoch(true),
+                "epoch cannot be released while stop proof observation is held");
+            Check(f.Run.DisposeStopProof(OwnerIdentity(f), f.BeginNonce)
+                && !f.Run.IsHoldingStopProof && f.Run.IsHoldingHostCompletion && !f.Run.CanReleaseEpoch(true),
+                "disposing stop proof alone still holds epoch until exact host observer completion");
+            f.Run.DetachMediaObserver(observer);
+            Check(!f.Run.IsHoldingHostCompletion && f.Run.CanReleaseEpoch(true),
+                "detaching host observer completes host lifecycle and allows epoch release");
+        }
+
+        // Next attempt admission stays held through exact host completion both with and without stop proof.
+        using (var f = new RunFixture(new OwnerProofProvider()))
+        {
+            var observer = new RecordingMediaObserver(_ => { });
+            f.Hold = "PRESENT";
+            f.Drive();
+            Check(f.Run.TryAttachMediaObserver(f.AttemptId, observer), "attach observer for post-proof admission test");
+            f.Release();
+            f.Activate();
+            f.Run.Stop();
+            f.Drive();
+            Check(f.Count("PRESENT") == 1 && f.Run.DisposeStopProof(OwnerIdentity(f), f.BeginNonce)
+                && !f.Run.IsHoldingStopProof && f.Run.IsHoldingHostCompletion,
+                "after stop proof disposal, attached observer still holds host completion");
+            f.NextAttempt();
+            f.Advance(10_000);
+            f.Drive();
+            Check(f.Count("PRESENT") == 1 && !f.Run.ReadNativeDeadlines().HasValue,
+                "next attempt admission is held while host observer has not detached after proof disposal");
+            f.Run.DetachMediaObserver(observer);
+            f.Advance(10_000);
+            f.Activate();
+            Check(f.Count("PRESENT") == 2 && f.Run.ReadNativeDeadlines().HasValue,
+                "next attempt admission succeeds only after exact host completion");
+        }
+
+        using (var f = new RunFixture(new OwnerProofProvider()))
+        {
+            var observer = new RecordingMediaObserver(_ => { });
+            f.Hold = "PRESENT";
+            f.Drive();
+            Check(f.Run.TryAttachMediaObserver(f.AttemptId, observer), "attach observer for pre-proof stop test");
+            f.Release();
+            f.Hold = "PREPARE";
+            f.Drive();
+            f.Run.Stop();
+            f.Release();
+            f.Drive();
+            Check(!f.Run.IsHoldingStopProof && f.Run.IsHoldingHostCompletion && f.Count("DRAIN") == 1,
+                "pre-proof stop still holds host completion across local drain while observer attached");
+            f.NextAttempt();
+            f.Advance(10_000);
+            f.Drive();
+            Check(f.Count("PRESENT") == 1 && !f.Run.ReadNativeDeadlines().HasValue,
+                "pre-proof host observer holds next attempt admission even without stop proof");
+            f.Run.DetachMediaObserver(observer);
+            f.Advance(10_000);
+            f.Activate();
+            Check(f.Count("PRESENT") == 2 && f.Run.ReadNativeDeadlines().HasValue,
+                "pre-proof host observer detachment unblocks next attempt admission");
+        }
+
+        using (var f = new RunFixture(new OwnerProofProvider()))
+        {
+            f.Activate();
+            Check(!f.Run.StopScoped(Int("generation") + 1, f.AttemptId, f.PrepareNonce, f.ConnectionId)
+                && !f.Run.StopScoped(Int("generation"), new string('f', 32), f.PrepareNonce, f.ConnectionId)
+                && !f.Run.StopScoped(Int("generation"), f.AttemptId, new string('f', 32), f.ConnectionId)
+                && !f.Run.StopScoped(Int("generation"), f.AttemptId, f.PrepareNonce, new string('f', 32))
+                && !f.Run.StopScoped(Int("generation"), f.AttemptId, null, f.ConnectionId)
+                && f.Run.ReadNativeDeadlines().HasValue,
+                "StopScoped rejects any mismatched or null generation/attempt/PREPARE/connection without side effects");
+            var receiptAnchor = f.CurrentTime;
+            f.Advance(25);
+            Check(f.Run.StopScoped(Int("generation"), f.AttemptId, f.PrepareNonce, f.ConnectionId, receiptAnchor)
+                && !f.Run.ReadNativeDeadlines().HasValue && f.Run.IsAttemptLiveDisabled(f.AttemptId)
+                && !f.Run.StopScoped(Int("generation"), f.AttemptId, f.PrepareNonce, f.ConnectionId),
+                "exact StopScoped revokes matching live attempt once and anchors to actual receipt time");
+            Check(f.Run.RecordStopProofSettlement(OwnerIdentity(f), f.BeginNonce, receiptAnchor,
+                new FronteraTunnelRunDrain(true, true, true))
+                && f.Run.ReadStopProof(OwnerIdentity(f), f.BeginNonce).Value.TimelyDrain,
+                "first terminal StopScoped anchored to receipt time accepts settlement at that exact receipt time");
+            f.Run.DisposeStopProof(OwnerIdentity(f), f.BeginNonce);
         }
     }
 

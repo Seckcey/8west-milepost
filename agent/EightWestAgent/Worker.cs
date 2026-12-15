@@ -184,15 +184,18 @@ namespace EightWest.Agent
             _thread = BackgroundWork.Start("EightWestAgentWorker", Run);
         }
 
+        private static readonly TimeSpan FronteraStopCleanupTimeout = TimeSpan.FromSeconds(9);
+
         public void Stop()
         {
+            WorkerFronteraRun fronteraRun;
             lock (_fronteraGate)
             {
                 _fronteraStopped = true;
                 InvalidateFronteraOffer();
+                fronteraRun = _fronteraRun;
             }
-            Volatile.Read(ref _fronteraRun)?.Stop();
-            StopFronteraForeground();
+            StopFronteraBounded(fronteraRun);
             _modules?.Stop();
             try { _endpointTerminal?.Dispose(); } catch { }
             try { _desktopPairing?.Dispose(); } catch { }
@@ -218,6 +221,50 @@ namespace EightWest.Agent
             {
                 RuntimeDiagnostics.Phase("worker_stop_join_failed",
                     RuntimeDiagnostics.DescribeException(ex));
+            }
+        }
+
+        private void StopFronteraBounded(WorkerFronteraRun fronteraRun)
+        {
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            var foreground = Volatile.Read(ref _fronteraForeground);
+            var revoked = false;
+            try
+            {
+                if (fronteraRun != null)
+                {
+                    // Revoke first so live media latches disabled and REVOKE flushes before any foreground disposal.
+                    fronteraRun.Stop();
+                    revoked = true;
+                    var completion = fronteraRun.Completion;
+                    var remaining = FronteraStopCleanupTimeout - elapsed.Elapsed;
+                    if (remaining < TimeSpan.Zero) remaining = TimeSpan.Zero;
+                    if (completion != null && !completion.Wait(remaining))
+                    {
+                        foreground?.MarkShutdownTimeoutUnconfirmed();
+                        RuntimeDiagnostics.Phase("frontera_stop_cleanup_unconfirmed", "reason=timeout");
+                        Log.Warn("Frontera attended support cleanup did not confirm within the bounded shutdown window.");
+                    }
+                    else if (fronteraRun.HadUnconfirmedStopCleanup || foreground?.HasUnconfirmedStopOutcome == true)
+                    {
+                        RuntimeDiagnostics.Phase("frontera_stop_cleanup_unconfirmed", "reason=unconfirmed");
+                        Log.Warn("Frontera attended support cleanup completed without confirmed teardown.");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                foreground?.MarkShutdownTimeoutUnconfirmed();
+                RuntimeDiagnostics.Phase("frontera_stop_cleanup_unconfirmed",
+                    RuntimeDiagnostics.DescribeException(ex));
+                if (revoked)
+                    Log.Warn("Frontera attended support cleanup could not be confirmed during service stop.");
+            }
+            finally
+            {
+                var remainingMs = (int)Math.Max(0, (FronteraStopCleanupTimeout - elapsed.Elapsed).TotalMilliseconds);
+                foreground?.BoundShutdownBudget(remainingMs);
+                StopFronteraForeground();
             }
         }
 
