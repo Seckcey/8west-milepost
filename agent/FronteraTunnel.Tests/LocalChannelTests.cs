@@ -87,6 +87,8 @@ internal static class LocalChannelTests
         await ScopedStopAsync(acceptStop: true, authentic: false, pendingExchange: false);
         await LateAckAsync();
         await RejectPreparedAsync();
+        await StopDuringExchangePredicateAsync();
+        _checks += await FronteraMediaChannelTests.RunAsync();
     }
 
     private static async Task CompanionFramingAsync()
@@ -287,6 +289,57 @@ internal static class LocalChannelTests
         }
     }
 
+    private static async Task StopDuringExchangePredicateAsync()
+    {
+        using (var test = new PipeFixture())
+        {
+            await test.OpenAsync();
+            var enteredPredicate = Completion<bool>();
+            var releasePredicate = Completion<bool>();
+            var calls = 0;
+            using (var channel = test.Channel(acceptStop: true,
+                () =>
+                {
+                    if (Interlocked.Increment(ref calls) == 1)
+                    {
+                        enteredPredicate.TrySetResult(true);
+                        releasePredicate.Task.GetAwaiter().GetResult();
+                    }
+                    return true;
+                },
+                () => true))
+            {
+                try
+                {
+                    var exchange = Task.Run(() => channel.ExchangeAsync(Wire(Frame.Kind.Check, CheckNonce), test.Token));
+                    await test.WaitAsync(enteredPredicate.Task);
+                    await test.SendAsync(Wire(Frame.Kind.Stop, StopNonce));
+                    Check(await test.WaitAsync(test.Stop.Task),
+                        "panel-only STOP dispatches while exchange predicate is blocked");
+                    releasePredicate.TrySetResult(true);
+
+                    Check(await test.WaitAsync(exchange) == null,
+                        "panel-only exchange is suppressed when STOP latches during final predicate");
+                    var deadline = test.Now + 2000;
+                    var ack = channel.AckAsync(Wire(Frame.Kind.StopAck, StopNonce), deadline, test.Token);
+                    var firstOutbound = await test.ReadAsync();
+                    Check(Frame.TryDecode(firstOutbound, out var ackFrame)
+                        && ackFrame.Type == Frame.Kind.StopAck && ackFrame.Nonce == StopNonce,
+                        "stale CHECK is never sent; STOP_ACK is the first outbound frame");
+                    await ack;
+                    var drain = channel.CloseAndSettleAsync(deadline, test.Token);
+                    test.CloseClient();
+                    Check(await test.WaitAsync(drain),
+                        "panel-only channel settles cleanly after suppressed exchange and STOP_ACK");
+                }
+                finally
+                {
+                    releasePredicate.TrySetResult(true);
+                }
+            }
+        }
+    }
+
     private static byte[] Wire(Frame.Kind kind, string nonce)
     {
         if (!Frame.TryEncode(kind, nonce, null, out var result)) throw new InvalidOperationException("Invalid test fixture.");
@@ -326,8 +379,11 @@ internal static class LocalChannelTests
         }
 
         internal FronteraForegroundChannel Channel(bool acceptStop, bool authentic)
+            => Channel(acceptStop, () => authentic, () => authentic);
+
+        internal FronteraForegroundChannel Channel(bool acceptStop, Func<bool> current, Func<bool> verify)
         {
-            var link = new FronteraForegroundChannel(_server, new FronteraPipeReader(_server), () => authentic, () => authentic,
+            var link = new FronteraForegroundChannel(_server, new FronteraPipeReader(_server), current, verify,
                 _ => { Stop.TrySetResult(true); return acceptStop; }, () => Now);
             link.Start();
             return link;
