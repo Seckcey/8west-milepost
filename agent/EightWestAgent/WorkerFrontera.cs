@@ -196,7 +196,7 @@ namespace EightWest.Agent
             {
                 return FronteraTunnelWindows.IsInstalledService()
                     ? _fronteraForeground = new FronteraInstalledForeground(() => FronteraElapsedMilliseconds,
-                        () => CurrentFronteraOffer() != null) : null;
+                        () => CurrentFronteraOffer() != null, enableMediaChannel: true) : null;
             }
             catch (Exception) { return null; }
         }

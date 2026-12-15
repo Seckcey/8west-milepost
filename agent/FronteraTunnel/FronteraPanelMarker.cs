@@ -12,7 +12,12 @@ namespace EightWest.FronteraLocal
 
         // Read the signed, already pinned file itself. Win32 resource lookup may consult
         // language sidecars when a caller asks for language zero.
-        internal static bool Matches(Stream image)
+        internal static bool Matches(Stream image) => Matches(image, Value);
+
+        private static readonly byte[] StaffMedia = Encoding.ASCII.GetBytes("FRONTERA-TUNNEL-2 STAFF-MEDIA 1");
+        internal static bool MatchesStaffMedia(Stream image) => Matches(image, StaffMedia);
+
+        private static bool Matches(Stream image, byte[] expected)
         {
             try
             {
@@ -42,10 +47,10 @@ namespace EightWest.FronteraLocal
                         || !Find(reader, root, resourceSize, languages, 0, out var entry) || (entry & Directory) != 0
                         || entry > resourceSize - 16) return false;
                     long valueRva = Read32(reader, root + entry);
-                    if (Read32(reader, root + entry + 4) != Value.Length || Read32(reader, root + entry + 12) != 0
-                        || valueRva < resourceRva || valueRva - resourceRva > resourceSize - Value.Length) return false;
+                    if (Read32(reader, root + entry + 4) != expected.Length || Read32(reader, root + entry + 12) != 0
+                        || valueRva < resourceRva || valueRva - resourceRva > resourceSize - expected.Length) return false;
                     reader.BaseStream.Position = root + valueRva - resourceRva;
-                    return Value.SequenceEqual(reader.ReadBytes(Value.Length));
+                    return expected.SequenceEqual(reader.ReadBytes(expected.Length));
                 }
             }
             catch (IOException) { return false; }

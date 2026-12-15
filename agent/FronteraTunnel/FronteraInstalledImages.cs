@@ -21,6 +21,8 @@ namespace EightWest.FronteraLocal
         internal static string Companion => Path.Combine(Path.GetDirectoryName(Agent), "Westy", "WestyDesktop.exe");
         internal static string Helper => Path.Combine(Path.GetDirectoryName(Agent), "Frontera", "Frontera.exe");
 
+        internal bool StaffMedia { get; private set; }
+
         internal static FronteraInstalledImages Pin(SafeAccessTokenHandle client)
         {
             var result = new FronteraInstalledImages();
@@ -57,7 +59,8 @@ namespace EightWest.FronteraLocal
                     var leafCertificate = VerifyLeaf(agent, serviceFile);
                     Require(leafCertificate.SequenceEqual(VerifyLeaf(companion, ownFile))
                         && leafCertificate.SequenceEqual(VerifyLeaf(helper, hostFile)));
-                    Require(FronteraPanelMarker.Matches(hostFile));
+                    result.StaffMedia = FronteraPanelMarker.MatchesStaffMedia(hostFile);
+                    Require(result.StaffMedia || FronteraPanelMarker.Matches(hostFile));
                 }
                 return result;
             }

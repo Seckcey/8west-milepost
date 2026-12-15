@@ -239,7 +239,9 @@ namespace EightWest.Agent
                     var completion = fronteraRun.Completion;
                     var remaining = FronteraStopCleanupTimeout - elapsed.Elapsed;
                     if (remaining < TimeSpan.Zero) remaining = TimeSpan.Zero;
-                    if (completion != null && !completion.Wait(remaining))
+                    // Discovery HTTP may still be unwinding. Only a local launch owns
+                    // a helper or proof reader that must settle before host disposal.
+                    if (foreground?.HasActiveLaunch == true && completion != null && !completion.Wait(remaining))
                     {
                         foreground?.MarkShutdownTimeoutUnconfirmed();
                         RuntimeDiagnostics.Phase("frontera_stop_cleanup_unconfirmed", "reason=timeout");

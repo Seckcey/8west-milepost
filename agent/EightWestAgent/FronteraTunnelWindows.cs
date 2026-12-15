@@ -202,6 +202,7 @@ namespace EightWest.Agent
             private readonly Listener _listener;
             private readonly SafeProcessHandle _process;
             private readonly FronteraInstalledImages _images;
+            internal bool StaffMedia => _images.StaffMedia;
             private readonly string _path;
             internal readonly uint ProcessId;
 

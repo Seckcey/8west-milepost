@@ -20,6 +20,7 @@ namespace EightWest.Agent
         { _listener = listener; _now = now; _offer = offer; }
 
         internal Windows.ConsoleLogon Console => _listener.Console;
+        internal bool StaffMediaReady => IsReady && Volatile.Read(ref _peer)?.StaffMedia == true;
         internal bool IsReady => Volatile.Read(ref _ended) == 0 && _now() < Interlocked.Read(ref _freshThrough);
 
         internal async Task RunAsync(CancellationToken stopped)

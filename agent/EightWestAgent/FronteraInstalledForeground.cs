@@ -127,14 +127,14 @@ namespace EightWest.Agent
             : this(now, offer, enableMediaChannel: false)
         { }
 
-        // Separate media channel behind explicit opt-in only; remains false until reviewed STAFF-MEDIA capability.
+        // Both local peers must independently pin the signed staff image for this channel.
         internal FronteraInstalledForeground(Func<long> now, Func<bool> offer, bool enableMediaChannel)
         {
             _now = now;
             _offer = offer;
             _mediaOptIn = enableMediaChannel;
-            _stopVisible = false;
-            _signedCleanupSupported = false;
+            _stopVisible = enableMediaChannel;
+            _signedCleanupSupported = enableMediaChannel && FronteraStopSignatureVerifier.TryCreateInstalled(out _);
             _finalizeBudgetMs = DefaultFinalizeBudgetMilliseconds;
             _disposeBudgetMs = DefaultDisposeBudgetMilliseconds;
             _monitorPollMs = DefaultMonitorPollMilliseconds;
@@ -272,13 +272,16 @@ namespace EightWest.Agent
                 {
                     if (_closed) return false;
                     if (_launch?.Channel != null) return HasFreshHelper(_launch);
-                    return _syntheticReady != null ? _syntheticReady() : _station?.IsReady == true;
+                    return _syntheticReady != null ? _syntheticReady() : StationReady(_station);
                 }
             }
         }
 
         // These are product capabilities read by the broker scheduler before it can poll.
         // This release only exercises the local visible panel and never offers remote sharing.
+        private bool StationReady(FronteraCompanionStation station) =>
+            _mediaOptIn ? _signedCleanupSupported && station?.StaffMediaReady == true : station?.IsReady == true;
+
         public bool StopVisible => _stopVisible;
         public bool SignedCleanupSupported => _signedCleanupSupported;
 
@@ -432,7 +435,7 @@ namespace EightWest.Agent
             {
                 station = _station;
                 var epoch = _epoch;
-                var ready = _syntheticReady != null ? _syntheticReady() : station?.IsReady == true;
+                var ready = _syntheticReady != null ? _syntheticReady() : StationReady(station);
                 if (_closed || _launch != null || epoch == null || ReferenceEquals(_deferredDetach, epoch)
                     || (_mediaOptIn && !epoch.HasVerifiedStopVerifier)
                     || !ready
@@ -512,6 +515,7 @@ namespace EightWest.Agent
                 var helper = listener.Authenticate(FronteraInstalledImages.Helper, cancellation, pid);
                 if (helper == null) return null;
                 owned.Peer = new WindowsHelperPeer(helper);
+                if (helper.StaffMedia != _mediaOptIn) return null;
                 var parser = new FronteraPipeReader(listener.Stream);
                 var visible = await parser.ReadLineAsync(cancellation).ConfigureAwait(false);
                 if (visible != Protocol.Visible(owned.Attempt, owned.Connection) || !helper.VerifyMessage()) return null;

@@ -63,7 +63,8 @@ internal static class LocalChannelTests
 
         using (var marker = PanelImage())
         {
-            Check(FronteraPanelMarker.Matches(marker), "panel marker uses the exact PE resource type, ID and neutral language");
+            Check(FronteraPanelMarker.Matches(marker) && !FronteraPanelMarker.MatchesStaffMedia(marker),
+                "panel-only resources never qualify for staff media");
             marker.Position = 0x240;
             marker.WriteByte(0x80);
             Check(!FronteraPanelMarker.Matches(marker), "an alternate resource language is rejected");
@@ -73,6 +74,14 @@ internal static class LocalChannelTests
             marker.Position = 0x24c;
             marker.WriteByte(99);
             Check(!FronteraPanelMarker.Matches(marker), "a suffixed or oversized marker is rejected");
+        }
+        using (var staff = PanelImage("FRONTERA-TUNNEL-2 STAFF-MEDIA 1"))
+        {
+            Check(FronteraPanelMarker.MatchesStaffMedia(staff) && !FronteraPanelMarker.Matches(staff),
+                "staff media requires a distinct exact marker");
+            staff.Position = 0x240;
+            staff.WriteByte(1);
+            Check(!FronteraPanelMarker.MatchesStaffMedia(staff), "staff marker requires neutral language");
         }
         using (var marker = PanelImage())
         {
@@ -197,7 +206,7 @@ internal static class LocalChannelTests
             => base.ReadAsync(buffer, offset, Math.Min(7, count), cancellation);
     }
 
-    private static MemoryStream PanelImage()
+    private static MemoryStream PanelImage(string value = "FRONTERA-TUNNEL-2 PANEL-ONLY 1")
     {
         var image = new MemoryStream(new byte[1024]);
         using (var writer = new BinaryWriter(image, Encoding.ASCII, leaveOpen: true))
@@ -210,7 +219,7 @@ internal static class LocalChannelTests
             Put(0x20c, 0x00010000); Put(0x210, 10); Put(0x214, 0x80000018);
             Put(0x224, 0x00010000); Put(0x228, 42002); Put(0x22c, 0x80000030);
             Put(0x23c, 0x00010000); Put(0x240, 0); Put(0x244, 0x48);
-            var bytes = Encoding.ASCII.GetBytes("FRONTERA-TUNNEL-2 PANEL-ONLY 1");
+            var bytes = Encoding.ASCII.GetBytes(value);
             Put(0x248, 0x1060); Put(0x24c, (uint)bytes.Length);
             image.Position = 0x260;
             writer.Write(bytes);
