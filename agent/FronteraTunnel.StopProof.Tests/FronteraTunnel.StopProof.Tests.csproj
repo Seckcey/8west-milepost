@@ -2,10 +2,14 @@
   <PropertyGroup>
     <TargetFramework>net48</TargetFramework>
     <LangVersion>latest</LangVersion>
+    <DefineConstants>$(DefineConstants);FRONTERA_STOP_PROVIDER_TEST</DefineConstants>
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="checks/**/*.cs" />
     <Compile Include="../FronteraTunnel/FronteraStopEvidence.cs" Link="FronteraStopEvidence.cs" />
+    <Compile Include="../FronteraTunnel/FronteraStopSignatureVerifier.cs" Link="FronteraStopSignatureVerifier.cs" />
+    <Compile Include="../FronteraTunnel/FronteraInstalledImages.cs" Link="FronteraInstalledImages.cs" />
+    <Compile Include="../FronteraTunnel/FronteraPanelMarker.cs" Link="FronteraPanelMarker.cs" />
     <Compile Include="../FronteraTunnel/FronteraStopProofScope.cs" Link="FronteraStopProofScope.cs" />
     <Compile Include="../FronteraTunnel/FronteraTunnelRunDeadlines.cs" Link="FronteraTunnelRunDeadlines.cs" />
     <Compile Include="../FronteraTunnel/FronteraTunnelOffer.cs" Link="FronteraTunnelOffer.cs" />

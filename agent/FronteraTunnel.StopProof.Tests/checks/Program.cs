@@ -23,19 +23,41 @@ internal static class Program
 
     private static int Main(string[] args)
     {
-        if (args.Length != 1) return 2;
         try
         {
-            var f = new Fixture(args[0]);
-            VerifyTrustedScope(f);
-            VerifyEvidence(f);
-            VerifyDeadlines(f);
-            VerifyUnconfirmed(f);
-            VerifyConcurrentDelivery(f);
-            Console.WriteLine($"Production-source Stop proof passed {_checks} checks with synthetic Go signature provider.");
+            if (ProviderChecks.TryRunRejection(args, Check))
+            {
+                Console.WriteLine($"Stop signature provider rejection passed {_checks} checks.");
+                return 0;
+            }
+            if (args.Length != 1 && args.Length != 2) return 2;
+
+            var go = new GoSignatureVerifier(args[0]);
+            VerifyStopEvidence(go, "synthetic Go signature provider");
+            if (args.Length == 2)
+            {
+                var provider = FronteraStopSignatureVerifier.LoadForOfflineTest(Path.GetFullPath(args[1]));
+                Check(provider != null, "pinned Ed25519 provider starts and self-tests");
+                var baseline = _checks;
+                ProviderChecks.Vectors(provider, go, Check);
+                Console.WriteLine($"Pinned Ed25519 provider passed {_checks - baseline} direct signature checks.");
+                VerifyStopEvidence(provider, "pinned Ed25519 signature provider");
+            }
             return 0;
         }
         catch (Exception error) { Console.Error.WriteLine(error); return 1; }
+    }
+
+    private static void VerifyStopEvidence(IFronteraStopSignatureVerifier provider, string description)
+    {
+        var baseline = _checks;
+        var f = new Fixture(provider);
+        VerifyTrustedScope(f);
+        VerifyEvidence(f);
+        VerifyDeadlines(f);
+        VerifyUnconfirmed(f);
+        VerifyConcurrentDelivery(f);
+        Console.WriteLine($"Production-source Stop proof passed {_checks - baseline} checks with {description}.");
     }
 
     private static void VerifyTrustedScope(Fixture f)
@@ -245,17 +267,32 @@ internal static class Program
         return Wire.Base64Url(bytes);
     }
 
+    private sealed class ObservedVerifier : IFronteraStopSignatureVerifier
+    {
+        private readonly IFronteraStopSignatureVerifier _provider;
+        internal Action AfterVerification;
+
+        internal ObservedVerifier(IFronteraStopSignatureVerifier provider) { _provider = provider; }
+
+        public bool VerifyEd25519(byte[] publicKey, byte[] body, byte[] signature)
+        {
+            if (!_provider.VerifyEd25519(publicKey, body, signature)) return false;
+            AfterVerification?.Invoke();
+            return true;
+        }
+    }
+
     private sealed class Fixture
     {
-        internal readonly GoSignatureVerifier Verifier;
+        internal readonly ObservedVerifier Verifier;
         internal readonly FronteraTunnelOffer Offer = NewOffer("synthetic-bearer");
         private readonly JavaScriptSerializer _serializer = new JavaScriptSerializer();
         private readonly Dictionary<string, object> _vectors, _values;
         private FronteraTunnelRunTime _sample;
 
-        internal Fixture(string path)
+        internal Fixture(IFronteraStopSignatureVerifier provider)
         {
-            Verifier = new GoSignatureVerifier(path);
+            Verifier = new ObservedVerifier(provider);
             _vectors = _serializer.Deserialize<Dictionary<string, object>>(File.ReadAllText(
                 Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "synthetic-wire.json")));
             _values = (Dictionary<string, object>)_vectors["scope"];

@@ -11,7 +11,6 @@ namespace Frontera.StopProof.Tests
     internal sealed class GoSignatureVerifier : IFronteraStopSignatureVerifier
     {
         private readonly string _exe;
-        internal Action AfterVerification;
 
         internal GoSignatureVerifier(string executable) { _exe = Path.GetFullPath(executable); }
 
@@ -48,7 +47,6 @@ namespace Frontera.StopProof.Tests
                         var last = process.StandardOutput.BaseStream.ReadByte();
                         process.WaitForExit();
                         if (watchdog.IsCancellationRequested || process.ExitCode != 0 || first != 'V' || last != -1) return false;
-                        AfterVerification?.Invoke();
                         return true;
                     }
                     finally { Kill(process); }
