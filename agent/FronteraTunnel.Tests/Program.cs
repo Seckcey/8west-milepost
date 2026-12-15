@@ -20,6 +20,11 @@ internal static class Program
     {
         try
         {
+            if (args.Length == 1 && args[0] == "--foreground")
+            {
+                Console.WriteLine($"Frontera tunnel foreground passed {FronteraTunnelForegroundTests.Run()} checks");
+                return 0;
+            }
             TestOfferAndJson();
             TestEndpointAndBodies();
             TestVectors();
@@ -27,7 +32,11 @@ internal static class Program
             var proof = TestCng();
             if (args.Length == 1 && args[0] == "--emit-cng") Console.WriteLine(Json.Serialize(proof));
             else if (args.Length == 1 && args[0] == "--emit-requests") Console.WriteLine(Json.Serialize(Requests));
-            else Console.WriteLine($"Frontera tunnel stage 1 passed {_checks} checks");
+            else
+            {
+                Console.WriteLine($"Frontera tunnel stage 1 passed {_checks} checks");
+                Console.WriteLine($"Frontera tunnel foreground passed {FronteraTunnelForegroundTests.Run()} checks");
+            }
             return 0;
         }
         catch (Exception error)

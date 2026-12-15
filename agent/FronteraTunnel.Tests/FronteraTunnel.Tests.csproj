@@ -7,6 +7,7 @@
   <ItemGroup>
     <Compile Include="../FronteraTunnel/*.cs" Link="Stage1/%(Filename)%(Extension)" />
     <None Update="fixtures/wire.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="fixtures/foreground-v2.txt" CopyToOutputDirectory="PreserveNewest" />
     <Reference Include="System.Web.Extensions" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
