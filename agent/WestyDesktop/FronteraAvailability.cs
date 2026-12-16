@@ -15,14 +15,16 @@ namespace EightWest.Desktop
         private readonly Dictionary<string, long> _consumed = new Dictionary<string, long>(StringComparer.Ordinal);
         private readonly object _gate = new object();
         private CancellationTokenSource _window;
-        private long _trayThrough, _generation;
+        private long _trayThrough, _generation, _agentThrough;
         private int _paused, _suspended, _closed, _childActive;
 
         internal FronteraAvailability() { _ = Task.Run(RunAsync); }
 
         internal bool Paused => Volatile.Read(ref _paused) != 0;
         internal string Status => Volatile.Read(ref _childActive) != 0 ? "Frontera: In use"
-            : Paused ? "Frontera: Paused" : "Frontera: Unavailable";
+            : Paused ? "Frontera: Paused"
+            : Eligible() && FronteraAvailabilityWindows.Now() < Interlocked.Read(ref _agentThrough)
+                ? "Frontera: Agent connected" : "Frontera: Waiting for Agent";
 
         internal void SetPaused(bool value)
         {
@@ -51,6 +53,7 @@ namespace EightWest.Desktop
 
         private void Withdraw()
         {
+            Interlocked.Exchange(ref _agentThrough, 0);
             Interlocked.Increment(ref _generation);
             CancellationTokenSource current;
             lock (_gate) current = _window;
@@ -131,13 +134,18 @@ namespace EightWest.Desktop
                                 if (!Admitted()) return;
                                 ready = true;
                                 until = verifiedAt + Protocol.Freshness;
+                                Interlocked.Exchange(ref _agentThrough, until);
                                 var remaining = until - FronteraAvailabilityWindows.Now();
                                 if (remaining <= 0) return;
                                 cutoff.CancelAfter((int)remaining);
                             }
                         }
                     }
-                    finally { lock (_gate) _window = null; }
+                    finally
+                    {
+                        Interlocked.Exchange(ref _agentThrough, 0);
+                        lock (_gate) _window = null;
+                    }
                 }
             }
             catch (Exception) { /* An optional local availability failure cannot affect other Companion work. */ }

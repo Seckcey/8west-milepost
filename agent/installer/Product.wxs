@@ -35,7 +35,7 @@
        SAME version. MSI compares only the first three components; future code releases must advance
        one of those, never only the fourth. This setting does not establish source identity. -->
   <?ifndef AgentVersion ?>
-  <?define AgentVersion = "1.33.1.0" ?>
+  <?define AgentVersion = "1.33.2.0" ?>
   <?endif?>
 
   <?ifndef WestyBin ?>

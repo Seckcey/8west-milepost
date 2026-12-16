@@ -20,6 +20,11 @@ internal static partial class Program
     {
         try
         {
+            if (args.Length == 1 && args[0] == "--station-shutdown")
+            {
+                TestStationShutdown();
+                return 0;
+            }
             if (args.Length == 1 && args[0] == "--local-channel")
             {
                 Console.WriteLine($"Frontera local channel passed {LocalChannelTests.Run()} checks");
@@ -50,6 +55,7 @@ internal static partial class Program
             else
             {
                 Console.WriteLine($"Frontera tunnel stage 1 passed {_checks} checks");
+                TestStationShutdown();
                 Console.WriteLine($"Frontera tunnel foreground passed {FronteraTunnelForegroundTests.Run()} checks");
                 Console.WriteLine($"Frontera tunnel run passed {TestRunOwner()} checks");
                 Console.WriteLine($"Frontera local channel passed {LocalChannelTests.Run()} checks");

@@ -1028,6 +1028,7 @@ namespace EightWest.Agent
         public void Dispose()
         {
             OwnedLaunch launch;
+            FronteraCompanionStation station;
             int disposeBudgetMs;
             lock (_gate)
             {
@@ -1035,16 +1036,34 @@ namespace EightWest.Agent
                 _closed = true;
                 launch = _launch;
                 disposeBudgetMs = _disposeBudgetMs;
-                _station?.Dispose();
+                station = _station;
+                _station = null;
                 _epoch = null;
                 _deferredDetach = null;
             }
-            _shutdown.Cancel();
+            // On .NET Framework a pending pipe accept registers CancelIoEx against
+            // the live handle. Cancel before closing it, outside the state lock.
+            try { _shutdown.Cancel(); }
+            catch (AggregateException error) when (OnlyDisposedHandles(error))
+            {
+                // A concurrent timeout may already have closed the pipe. Never
+                // turn a cancellation fault into confirmed media cleanup.
+                MarkShutdownTimeoutUnconfirmed();
+            }
+            finally { station?.Dispose(); }
             // Dispose transport only; NEVER dispose Peer while Monitor may still be live.
             launch?.DisposeTransport(releaseProofHold: false);
             launch?.WakeMonitor();
             NotifyClockChanged();
             _ = DisposeWhenSettledAsync(launch, disposeBudgetMs);
+        }
+
+        private static bool OnlyDisposedHandles(AggregateException error)
+        {
+            var failures = error.Flatten().InnerExceptions;
+            foreach (var failure in failures)
+                if (!(failure is ObjectDisposedException)) return false;
+            return failures.Count != 0;
         }
 
         private async Task DisposeWhenSettledAsync(OwnedLaunch launch, int disposeBudgetMs)
