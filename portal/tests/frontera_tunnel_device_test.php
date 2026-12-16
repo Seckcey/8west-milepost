@@ -201,6 +201,60 @@ $check($noOffer() === null, 'Legacy installations do not advertise v2');
 $tunnelFixtureSettings['frontera'] = $profile;
 
 $proof = ['generation' => $generation, 'public_key' => $deviceKey, 'attempt' => $attempt, 'signature' => $signature];
+// The policy is an explicit approval record in protected server configuration.
+// Simulate approval, rotation, revocation and expiry without any live grants.
+$approval = [
+    'approval_ref' => 'synthetic-reference-42', 'tenant_id' => 7, 'client_id' => 19,
+    'agent_id' => 42, 'enrollment_generation' => $generation, 'staff_user_id' => 105,
+    'role' => 'admin', 'scope' => 'screen_and_control',
+    'valid_from' => time() - 60, 'expires_at' => time() + 3600,
+];
+$withApproval = static function (array $records) use ($profile, &$tunnelFixtureSettings): void {
+    $tunnelFixtureSettings['frontera'] = $profile;
+    $tunnelFixtureSettings['frontera']['staff_tunnel_v2']['support_approvals'] = $records;
+};
+$withApproval([$approval]);
+$approvedOffer = $noOffer();
+$check($approvedOffer !== null && $approvedOffer['generation'] !== $generation
+    && array_keys($approvedOffer) === array_keys($expectedOffer), 'Approval rotates registration and leaves discovery opaque');
+$approvedSnapshot = mp_frontera_tunnel_device_snapshot($pdo, $authenticated);
+$check($approvedSnapshot['staff'] === mp_frontera_tunnel_staff_snapshot($pdo, 105, 7, 19, 42)['staff'],
+    'Staff and device must derive the same policy-bound generation');
+$enrolledStaff = array_replace($approvedSnapshot['staff'], ['generation' => $generation]);
+$check(mp_frontera_tunnel_support_approval($approvedSnapshot['config'], $enrolledStaff,
+    $approval['valid_from']) === $approval, 'Exact enrollment and role match at start of policy');
+$check(mp_frontera_tunnel_support_approval($approvedSnapshot['config'], $enrolledStaff,
+    $approval['expires_at']) === null, 'Policy expires at its exclusive boundary');
+foreach (['tenant_id' => 8, 'client_id' => 88, 'agent_id' => 44, 'staff_user_id' => 99, 'role' => 'tech',
+    'enrollment_generation' => $generation + 1, 'scope' => 'other', 'approval_ref' => '', 'valid_from' => time() + 20,
+    'expires_at' => time() - 1] as $key => $wrongValue) {
+    $withApproval([array_replace($approval, [$key => $wrongValue])]);
+    $wrongOffer = $noOffer();
+    $check($wrongOffer === null || $wrongOffer === $expectedOffer, "Invalid or out-of-scope $key cannot grant access");
+}
+$withApproval([$approval, $approval]);
+$check($noOffer() === null, 'Duplicate approval is ambiguous');
+$withApproval([$approval + ['unexpected' => true]]);
+$check($noOffer() === null, 'Reject unknown policy keys');
+$withApproval([$approval]);
+$pdo->exec("UPDATE users SET role = 'tech' WHERE id=105");
+$check($noOffer() === $expectedOffer, 'A different role returns to attended access');
+$pdo->exec("UPDATE users SET role = 'admin' WHERE id=105");
+$changedHash = hash('sha256', 'replacement-enrollment');
+$pdo->prepare('UPDATE agents SET auth_token_hash=? WHERE id=42')->execute([$changedHash]);
+$newAgent = array_replace($authenticated, ['auth_token_hash' => $changedHash]);
+$changedOffer = mp_frontera_tunnel_heartbeat_offer($pdo, $newAgent);
+$check($noOffer() === null && $changedOffer !== null && $changedOffer['generation'] !== $approvedOffer['generation'],
+    'Re-enrollment removes the old authorization');
+$pdo->prepare('UPDATE agents SET auth_token_hash=? WHERE id=42')->execute([$tokenHash]);
+$tunnelFixtureSettings['frontera'] = $profile;
+$check($noOffer() === $expectedOffer && !mp_frontera_tunnel_snapshots_match(
+    $approvedSnapshot, mp_frontera_tunnel_device_snapshot($pdo, $authenticated)), 'Removing approval revokes in-flight policy');
+$check(mp_frontera_tunnel_device_call($pdo, $authenticated, 'prove',
+    array_replace($proof, ['generation' => $approvedOffer['generation']]),
+    static function (): never { throw new RuntimeException('Revoked policy reached the private bridge'); }
+) === mp_frontera_tunnel_unavailable(), 'Removed policy cannot prove or renew under its previous generation');
+
 $transportShouldNotRun = static function (): never { throw new RuntimeException('Ineligible device reached the bridge'); };
 $unavailable = mp_frontera_tunnel_unavailable();
 $check(mp_frontera_tunnel_device_call($pdo, $authenticated, 'prove', array_replace($proof, [
