@@ -49,7 +49,7 @@ test('the hermetic capability suite passes', (t) => {
   assert.match(stdout, /PHASE 6 R3 CAPABILITY TESTS PASSED/, stdout);
 });
 
-test('the registry is the closed universe: 52 rows, one planned zero-support row, exactly 40 recorded minimums', () => {
+test('the registry is the closed universe: 53 rows, one planned zero-support row, exactly 41 recorded minimums', () => {
   const rows = LIB.match(/=> \['label' =>/g) || [];
   // 6.1b b1: count moved 14 -> 15 (sensor_rw_canary); b2 moved its min null -> 1.12.0.
   // 6.2b: count moved 15 -> 16 (sensor_usb_storage); min moved 5 -> 6 (1.15.0 recorded).
@@ -75,7 +75,8 @@ test('the registry is the closed universe: 52 rows, one planned zero-support row
   // The Windows inbound watch adds a release-owned version floor.
   // All five Linux terminal capabilities record a 0.3.0 minimum.
   // The first Windows file transfer handlers ship in 1.32.0.
-  assert.equal(rows.length, 52, `registry must hold exactly 52 capability rows (found ${rows.length})`);
+  assert.equal(rows.length, 53, `registry must hold exactly 53 capability rows (found ${rows.length})`);
+  assert.match(LIB, /'frontera_support_v1' => \['label' => 'Frontera support approval verification', 'platforms' => \['windows'\], 'min_version' => '1\.33\.4'\]/);
   assert.match(LIB, /'file_transfer' => \['label' => 'Administrator file transfer', 'platforms' => \['windows'\], 'min_version' => '1\.32\.0'\]/);
   assert.match(LIB, /'linux_realtime_ws' => \['label' => 'Linux real-time channel', 'platforms' => \['linux'\], 'min_version' => '0\.3\.0'\]/);
   assert.match(LIB, /'linux_terminal' => \['label' => 'Linux administrator terminal', 'platforms' => \['linux'\], 'min_version' => '0\.3\.0'\]/);
@@ -103,7 +104,7 @@ test('the registry is the closed universe: 52 rows, one planned zero-support row
   assert.match(LIB, /'action_host_isolate' => \['label' => '[^']*\(6\.1c\)'/,
     'the 6.1c governed-isolation row must ship in the registry');
   const mins = LIB.match(/'min_version' => (?:'[^']+'|MP_RUSTDESK_INBOUND_WATCH_MIN_VERSION\b)/g) || [];
-  assert.equal(mins.length, 40, `exactly the forty code-documented minimums may be recorded (found ${mins.length})`);
+  assert.equal(mins.length, 41, `exactly 41 code-documented minimums may be recorded (found ${mins.length})`);
   for (const key of ['macos_rustdesk_managed_credential', 'macos_rustdesk_attended', 'macos_westy_companion']) {
     assert.match(LIB, new RegExp(`'${key}' => \\[[^\\n]*'platforms' => \\['macos'\\][^\\n]*'min_version' => '0\\.6\\.0'`),
       `${key} is a Mac-only 0.6.0 capability`);

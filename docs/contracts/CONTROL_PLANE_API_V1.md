@@ -70,7 +70,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `find_your_way.php` | session-page | "Got it" on Home's one-time "Find your way around" card. POST only, with the form's CSRF token: for a signed-in administrator or technician it writes only that person's own `onboarding_tutorial_state` row in their own tenant (key `find_your_way`), after checking the person belongs to that tenant; saying it twice is the same as once. A GET (or any other method) writes nothing and redirects to Home. Presentation only: it changes what Home shows that one person. |
 | `patches.php` | session-page | Patch & app-update management. |
 | `remote.php` | session-page | Remote access (RustDesk) page. |
-| `frontera-v2.php` | session-page | HTTPS POST for the nominated technician to open the attended viewer, request a connection, check status and stop with CSRF protection. |
+| `frontera-v2.php` | session-page | HTTPS POST for the nominated technician to open the viewer, request a connection to a selected enrollment, check status and stop with CSRF protection. Profiles with advance approvals require 8 West ID authentication to start and continue support. Stop remains available to the original authenticated operator. |
 | `frontera-v2-css.php` | session-page | HTTPS GET or HEAD for the verified viewer stylesheet with current staff and device access. |
 | `frontera-v2-js.php` | session-page | HTTPS GET or HEAD for the verified viewer script with current staff and device access. |
 | `frontera.php` | session-page | HTTPS POST for signed-in staff with CSRF protection, selected Windows enrollment checks and Stop. |
@@ -197,7 +197,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `api/desktop_pair.php` | agent | Pair a verified ordinary-user companion through the agent's local identity broker. Rechecks Windows device eligibility and policy; returns a short-lived native capability, never the agent credential. |
 | `api/desktop_native.php` | desktop-native-capability | Bounded native consent, observation, action claim/result and Stop channel. Hashed capability resolves the exact Windows session; server rechecks current authority and task/epoch. One-use observations stay in private transient memory. See [desktop contract](../WESTY_DESKTOP_CONTRACT_V1.md). |
 | `api/heartbeat.php` | agent | Heartbeat + directives. |
-| `api/frontera-v2.php` | agent | HTTPS POST for the nominated Windows enrollment to register and exchange attended support messages. |
+| `api/frontera-v2.php` | agent | HTTPS POST for an authenticated, nominated Windows enrollment to register and exchange support messages. With `X-Frontera-Support: v1`, a poll returning `launch` may include an attempt-bound `support` receipt for a matching active customer approval. The header alone grants no access. See [Frontera](../FRONTERA.md#recording-and-withdrawing-advance-approval). |
 | `api/frontera.php` | agent | HTTPS POST for enrolled device proof and renewal. |
 | `api/inventory.php` | agent | Inventory report. |
 | `api/jobs.php` | agent | Job poll/claim (claims `status='queued'` only). |

@@ -162,6 +162,13 @@ check_staff_tunnel(!mp_frontera_tunnel_staff_record_blocks_open(mp_frontera_tunn
 
 // Persist the failure, cancellation and replacement through separate PHP session acquisitions.
 session_save_path($sessionDir);
+check_staff_tunnel(mp_frontera_tunnel_staff_origin_allowed([], 'local'), 'Attended profile retains its existing sign-in path');
+$supportProfile = ['support_approvals' => [['approval_ref' => 'synthetic']]];
+check_staff_tunnel(mp_frontera_tunnel_staff_origin_allowed($supportProfile, 'sso'), 'Validated 8 West ID sign-in can use managed support');
+foreach (['local', null, '', 'SSO'] as $notSuite) {
+    check_staff_tunnel(!mp_frontera_tunnel_staff_origin_allowed($supportProfile, $notSuite),
+        'A local or unknown session cannot use the advance approval profile');
+}
 check_staff_tunnel(session_start(), 'Start isolated PHP file session');
 $sessionId = session_id();
 $_SESSION = ['uid' => $staff['user_id'], 'csrf' => $csrf];

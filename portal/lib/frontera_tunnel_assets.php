@@ -72,7 +72,8 @@ function mp_frontera_tunnel_asset_serve(string $kind, array $user): never
                 $config, $actor, $_SESSION[MP_FRONTERA_TUNNEL_STAFF_SLOT] ?? null
             );
         }
-        if ($actor === null || $config === null) {
+        if ($actor === null || $config === null
+            || !mp_frontera_tunnel_staff_origin_allowed($config, auth_session_origin($_SESSION))) {
             http_response_code(403);
             exit;
         }

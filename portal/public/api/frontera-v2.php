@@ -45,7 +45,8 @@ try {
     $pdo = db();
     $operation = $request['op'];
     unset($request['protocol'], $request['op']);
-    $reply = mp_frontera_tunnel_device_call($pdo, $agent, $operation, $request);
+    $reply = mp_frontera_tunnel_device_call($pdo, $agent, $operation, $request,
+        supportV1: ($_SERVER['HTTP_X_FRONTERA_SUPPORT'] ?? '') === 'v1');
     if ($operation === 'register_host' && $reply['state'] === 'connected') {
         mp_frontera_tunnel_audit($pdo, $tenantId, null, (int)$agent['id'], 'frontera_tunnel_host_registered');
     }

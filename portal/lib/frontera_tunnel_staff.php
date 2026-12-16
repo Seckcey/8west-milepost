@@ -97,6 +97,13 @@ function mp_frontera_tunnel_staff_actor(?array $user): ?array
     return $tenantId === null ? null : ['user_id' => $userId, 'tenant_id' => $tenantId, 'role' => $role];
 }
 
+// current_user() checks the signed suite claims, subject, tenant, current role and revocation.
+// A local Milepost login must never start a session on a profile with advance approvals.
+function mp_frontera_tunnel_staff_origin_allowed(?array $config, ?string $origin): bool
+{
+    return !isset($config['support_approvals']) || $origin === 'sso';
+}
+
 function mp_frontera_tunnel_staff_session_matches(array $actor, string $csrf, string $sessionId): bool
 {
     return session_status() === PHP_SESSION_ACTIVE && $sessionId !== '' && session_id() === $sessionId

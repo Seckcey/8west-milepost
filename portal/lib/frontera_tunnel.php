@@ -5,6 +5,8 @@ require_once __DIR__ . '/frontera_access.php';
 require_once __DIR__ . '/frontera_tunnel_bridge.php';
 
 const MP_FRONTERA_TUNNEL_PROFILE_KEY = 'staff_tunnel_v2';
+// The v1 Windows reader requires an integer even for a revocable standing approval.
+const MP_FRONTERA_V1_TIME_CEILING = 253402300799;
 
 /**
  * Evaluate and normalize the frontera.staff_tunnel_v2 profile without global state.
@@ -42,6 +44,7 @@ function mp_frontera_tunnel_validate_profile(mixed $fronteraSettings, mixed $bas
         'agent_id' => true,
         'staff_user_id' => true,
         'additional_devices' => true,
+        'support_approvals' => true,
         'viewer_origin' => true,
         'host_origin' => true,
         'host_socket_target' => true,
@@ -85,6 +88,43 @@ function mp_frontera_tunnel_validate_profile(mixed $fronteraSettings, mixed $bas
         $seen[$device['agent_id']] = true;
     }
 
+    // An operator records the reference to an explicit customer approval in the
+    // protected profile. Neither the nomination nor an agent request can create one.
+    $approvals = array_key_exists('support_approvals', $v2) ? $v2['support_approvals'] : [];
+    if (!is_array($approvals) || !array_is_list($approvals) || count($approvals) > count($seen)) {
+        return ['status' => 'invalid', 'config' => null];
+    }
+    $clients = [$nomination['agent_id'] => $nomination['client_id']];
+    foreach ($devices as $device) {
+        $clients[$device['agent_id']] = $device['client_id'];
+    }
+    $approved = [];
+    foreach ($approvals as $approval) {
+        if (!is_array($approval) || !mp_frontera_tunnel_require_exact_fields($approval, [
+            'tenant_id', 'client_id', 'agent_id', 'enrollment_generation', 'staff_user_id', 'role',
+            'scope', 'approval_ref', 'valid_from', 'expires_at',
+        ]) || !mp_frontera_tunnel_positive_id($approval['agent_id'])
+            || !isset($clients[$approval['agent_id']]) || isset($approved[$approval['agent_id']])
+            || $approval['tenant_id'] !== $nomination['tenant_id']
+            || $approval['client_id'] !== $clients[$approval['agent_id']]
+            || $approval['staff_user_id'] !== $nomination['staff_user_id']
+            || !mp_frontera_tunnel_positive_id($approval['enrollment_generation'])
+            || $approval['enrollment_generation'] > (1 << 60)
+            || !in_array($approval['role'], ['admin', 'tech'], true)
+            || $approval['scope'] !== 'screen_and_control'
+            || !is_string($approval['approval_ref'])
+            || !preg_match('/\A[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}\z/', $approval['approval_ref'])
+            || !mp_frontera_tunnel_positive_id($approval['valid_from'])
+            || $approval['valid_from'] >= MP_FRONTERA_V1_TIME_CEILING
+            || ($approval['expires_at'] !== 'until_revoked' && (
+                !mp_frontera_tunnel_positive_id($approval['expires_at'])
+                || $approval['expires_at'] <= $approval['valid_from']
+                || $approval['expires_at'] > MP_FRONTERA_V1_TIME_CEILING))) {
+            return ['status' => 'invalid', 'config' => null];
+        }
+        $approved[$approval['agent_id']] = true;
+    }
+
     $normalizedBaseUrl = mp_frontera_tunnel_normalize_base_url($baseUrl);
     $endpoints = mp_frontera_tunnel_validate_endpoints($v2);
     $secret = $v2['secret'] ?? null;
@@ -117,6 +157,7 @@ function mp_frontera_tunnel_validate_profile(mixed $fronteraSettings, mixed $bas
             'asset_js_sha256' => $assetJs,
             'asset_css_sha256' => $assetCss,
             ...($devices === [] ? [] : ['additional_devices' => $devices]),
+            ...($approvals === [] ? [] : ['support_approvals' => $approvals]),
         ],
     ];
 }
@@ -128,6 +169,43 @@ function mp_frontera_tunnel_profile(): array
         return ['status' => 'invalid', 'config' => null];
     }
     return mp_frontera_tunnel_validate_profile(cfg('frontera', []), cfg('base_url', ''));
+}
+
+// Resolve only against a validated profile and the current primary-database
+// enrollment, before deriving the registration generation. This is never a bearer.
+function mp_frontera_tunnel_support_approval(array $config, array $staff, int $now): ?array
+{
+    foreach ($config['support_approvals'] ?? [] as $approval) {
+        if ($approval['tenant_id'] === $staff['tenant_id'] && $approval['client_id'] === $staff['client_id']
+            && $approval['agent_id'] === $staff['agent_id'] && $approval['staff_user_id'] === $staff['user_id']
+            && $approval['enrollment_generation'] === $staff['generation'] && $approval['role'] === $staff['role']
+            && $approval['valid_from'] <= $now
+            && ($approval['expires_at'] === 'until_revoked' || $now < $approval['expires_at'])) {
+            return $approval;
+        }
+    }
+    return null;
+}
+
+function mp_frontera_tunnel_receipt_expiry(array $approval): int
+{
+    return $approval['expires_at'] === 'until_revoked' ? MP_FRONTERA_V1_TIME_CEILING : $approval['expires_at'];
+}
+
+// The device can independently reconstruct this commitment from the approved
+// fields and its authenticated challenge without receiving the approval reference.
+function mp_frontera_tunnel_policy_digest(array $approval): string
+{
+    return hash('sha256', implode("\n", [
+        'frontera-staff-policy-v1', $approval['tenant_id'], $approval['client_id'], $approval['agent_id'],
+        $approval['enrollment_generation'], $approval['staff_user_id'], $approval['role'], $approval['scope'],
+        hash('sha256', $approval['approval_ref']), $approval['valid_from'], mp_frontera_tunnel_receipt_expiry($approval),
+    ]));
+}
+
+function mp_frontera_tunnel_policy_generation(array $approval): int
+{
+    return hexdec(substr(mp_frontera_tunnel_policy_digest($approval), 0, 15)) + 1;
 }
 
 function mp_frontera_tunnel_config(): ?array
@@ -344,6 +422,13 @@ function mp_frontera_tunnel_build_snapshot(
         || $staff['agent_id'] !== $config['agent_id']) {
         return null;
     }
+    $approval = isset($config['support_approvals']) && mp_agent_supports_capability($enrollmentRow, 'frontera_support_v1')
+        ? mp_frontera_tunnel_support_approval($config, $staff, time()) : null;
+    if ($approval !== null) {
+        // Bind the live registration to the exact consent record. A removed,
+        // replaced or expired policy cannot continue renewing under the old ID.
+        $staff['generation'] = mp_frontera_tunnel_policy_generation($approval);
+    }
     return [
         'config' => $config,
         'revision' => $revision,
@@ -425,7 +510,8 @@ function mp_frontera_tunnel_staff_snapshot(
         return null;
     }
     try {
-        $row = mp_frontera_staff_enrollment($pdo, $userId, $tenantId, $agentId, $clientId, liveFields: true);
+        $row = mp_frontera_staff_enrollment($pdo, $userId, $tenantId, $agentId, $clientId, liveFields: true,
+            supportFields: isset($selection['config']['support_approvals']));
     } catch (PDOException | TenantScopeMissing) {
         return null;
     }
@@ -470,7 +556,8 @@ function mp_frontera_tunnel_device_snapshot(
             $config['tenant_id'],
             $config['agent_id'],
             $config['client_id'],
-            liveFields: true
+            liveFields: true,
+            supportFields: isset($config['support_approvals'])
         );
     } catch (PDOException | TenantScopeMissing) {
         return null;
@@ -652,19 +739,52 @@ function mp_frontera_tunnel_device_call(
     array $authenticated,
     string $operation,
     array $operationFields,
-    ?callable $transport = null
+    ?callable $transport = null,
+    bool $supportV1 = false
 ): array {
-    return mp_frontera_tunnel_guarded_call(
-        static fn(bool $requireOnline): ?array => mp_frontera_tunnel_device_snapshot(
-            $pdo,
-            $authenticated,
-            $requireOnline
-        ),
+    $snapshot = null;
+    $reply = mp_frontera_tunnel_guarded_call(
+        static function (bool $requireOnline) use ($pdo, $authenticated, &$snapshot): ?array {
+            return $snapshot = mp_frontera_tunnel_device_snapshot($pdo, $authenticated, $requireOnline);
+        },
         $operation,
         $operationFields,
         deviceSide: true,
         transport: $transport
     );
+    // Feature negotiation only affects the shape of an already authenticated
+    // launch. Never forward the header, policy or reference through the broker.
+    if (!$supportV1 || $operation !== 'poll' || $reply['state'] !== 'launch'
+        || !isset($snapshot['config']['support_approvals'])) {
+        return $reply;
+    }
+    $staff = $snapshot['staff'];
+    $device = mp_frontera_device_identity([
+        'tenant_id' => $staff['tenant_id'], 'client_id' => $staff['client_id'], 'id' => $staff['agent_id'],
+        'auth_token_hash' => $snapshot['enrollment_marker']['auth_token_hash'],
+    ]);
+    if ($device === null || ($operationFields['generation'] ?? null) !== $staff['generation']) {
+        return mp_frontera_tunnel_unavailable();
+    }
+    if ($device['generation'] === $staff['generation']) {
+        return $reply;
+    }
+    $approval = mp_frontera_tunnel_support_approval($snapshot['config'], $device + $staff, time());
+    if ($approval === null || mp_frontera_tunnel_policy_generation($approval) !== $staff['generation']) {
+        mp_frontera_tunnel_best_effort_revoke($snapshot['config'], $staff,
+            mp_frontera_tunnel_public_key_binding($operationFields['public_key']), $reply['attempt'], $transport);
+        return mp_frontera_tunnel_unavailable();
+    }
+    $reply['support'] = [
+        'scope' => $approval['scope'], 'enrollment_generation' => $approval['enrollment_generation'],
+        'reference_hash' => hash('sha256', $approval['approval_ref']),
+        'valid_from' => $approval['valid_from'], 'expires_at' => mp_frontera_tunnel_receipt_expiry($approval),
+        'binding' => hash('sha256', implode("\n", [
+            'frontera-staff-launch-v1', mp_frontera_tunnel_policy_digest($approval),
+            $reply['attempt'], $reply['challenge'],
+        ])),
+    ];
+    return $reply;
 }
 
 /**
@@ -699,7 +819,8 @@ function mp_frontera_tunnel_staff_status(
     }
 
     try {
-        $row = mp_frontera_staff_enrollment($pdo, $userId, $tenantId, $agentId, $clientId, liveFields: true);
+        $row = mp_frontera_staff_enrollment($pdo, $userId, $tenantId, $agentId, $clientId, liveFields: true,
+            supportFields: isset($selection['config']['support_approvals']));
     } catch (PDOException | TenantScopeMissing) {
         return $unavailable;
     }
