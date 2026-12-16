@@ -81,6 +81,13 @@ $base = 'csrf=' . $csrf;
 $open = $base . '&action=open&id=11&target=' . $target;
 $viewer = $base . '&action=viewer&handle=' . $handle . '&kx=' . $kx . '&sign=' . $sign;
 check_staff_tunnel(mp_frontera_tunnel_staff_form($open)['id'] === 11, 'Open accepts an exact selection');
+$switch = $base . '&action=sign_in&id=11';
+check_staff_tunnel(mp_frontera_tunnel_staff_form($switch) === ['csrf' => $csrf, 'action' => 'sign_in', 'id' => 11],
+    'An explicit ID sign-in carries no viewer or return data');
+foreach ([$switch . '&return=other', $switch . '&target=' . $target, $switch . '&id=12',
+    'action=sign_in&id=11', $base . '&action=sign_in&id=01'] as $badSwitch) {
+    check_staff_tunnel(mp_frontera_tunnel_staff_form($badSwitch) === null, 'Reject unintended sign-in fields');
+}
 check_staff_tunnel(mp_frontera_tunnel_staff_form($viewer)['action'] === 'viewer', 'Viewer accepts distinct public keys');
 foreach ([$open . '&%63srf=' . $csrf, $open . '&id[]=11', $open . '&generation=7', $open . '&role=admin',
     $open . '&', $open . '%Q0', str_replace('id=11', 'id=011', $open), str_replace('id=11', 'id=999999999999999999999', $open),
@@ -164,6 +171,17 @@ check_staff_tunnel(!mp_frontera_tunnel_staff_record_blocks_open(mp_frontera_tunn
 session_save_path($sessionDir);
 check_staff_tunnel(mp_frontera_tunnel_staff_origin_allowed([], 'local'), 'Attended profile retains its existing sign-in path');
 $supportProfile = ['support_approvals' => [['approval_ref' => 'synthetic']]];
+$selection = $supportProfile + ['staff_user_id' => $staff['user_id'], 'tenant_id' => $staff['tenant_id']];
+check_staff_tunnel(mp_frontera_tunnel_signin_required($selection, $staff, 'local'),
+    'The nominated password user can choose 8 West ID');
+foreach ([null, [], array_replace($selection, ['staff_user_id' => 999]), array_replace($selection, ['tenant_id' => 999])] as $otherSelection) {
+    check_staff_tunnel(!mp_frontera_tunnel_signin_required($otherSelection, $staff, 'local'),
+        'No sign-in prompt or account switch for unrelated selections');
+}
+foreach (['sso', null, 'unexpected'] as $originType) {
+    check_staff_tunnel(!mp_frontera_tunnel_signin_required($selection, $staff, $originType),
+        'Never switch an existing ID session or an invalid session');
+}
 check_staff_tunnel(mp_frontera_tunnel_staff_origin_allowed($supportProfile, 'sso'), 'Validated 8 West ID sign-in can use managed support');
 foreach (['local', null, '', 'SSO'] as $notSuite) {
     check_staff_tunnel(!mp_frontera_tunnel_staff_origin_allowed($supportProfile, $notSuite),

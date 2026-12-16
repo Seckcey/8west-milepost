@@ -4,7 +4,9 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/frontera_tunnel_assets.php';
 
-function mp_frontera_tunnel_staff_reply(int $code, array $reply, bool $json, ?int $agentId = null): never
+function mp_frontera_tunnel_staff_reply(
+    int $code, array $reply, bool $json, ?int $agentId = null, ?string $signInCsrf = null
+): never
 {
     if (session_status() === PHP_SESSION_ACTIVE) {
         session_write_close();
@@ -16,19 +18,49 @@ function mp_frontera_tunnel_staff_reply(int $code, array $reply, bool $json, ?in
         echo json_encode($reply, JSON_UNESCAPED_SLASHES);
         exit;
     }
-    header("Content-Security-Policy: default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'");
+    $signIn = $reply['state'] === 'sign_in_required' && $agentId !== null && $signInCsrf !== null;
+    $forms = $signIn ? "'self' https://id.8westit.com" : "'none'";
+    header("Content-Security-Policy: default-src 'none'; style-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action $forms");
     header('Content-Type: text/html; charset=utf-8');
     $message = match ($reply['state']) {
+        'sign_in_required' => 'You signed in with a Milepost password. This computer requires 8 West ID for Frontera.',
         'stopped' => 'The Frontera request was canceled before a live connection opened.',
         'stop_confirmed' => 'Frontera confirmed cleanup on the computer.',
         'stop_unconfirmed' => 'Frontera could not confirm cleanup on the computer.',
-        default => 'The Frontera viewer is unavailable.',
+        default => match ($code) {
+            403 => 'Milepost could not verify this request. Refresh the computer page and try again with your authorized account.',
+            409 => 'This connection request is no longer current. Check for an open viewer, then refresh the computer page.',
+            default => 'The Frontera viewer is unavailable. Return to the computer page and refresh its status.',
+        },
     };
     $back = $agentId === null ? '/clients.php' : '/agent.php?id=' . $agentId;
     ?>
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Frontera</title></head>
-<body><main><h1>Frontera</h1><p role="status"><?= e($message) ?></p><p><a href="<?= e($back) ?>"><?= $agentId === null ? 'Back to clients and computers' : 'Back to computer' ?></a></p></main></body></html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Frontera · Milepost</title>
+<link rel="stylesheet" href="/assets/css/app.css?v=<?= e(MP_ASSET_VER) ?>">
+</head>
+<body class="login-body mp-entry-page mp-entry-finished">
+<main class="login-card">
+  <p class="small">Milepost · Frontera</p>
+  <h1><?= $signIn ? 'Sign in with 8 West ID' : 'Frontera' ?></h1>
+  <p role="status"><?= e($message) ?></p>
+  <?php if ($signIn): ?>
+  <p>Switching signs you out of Milepost in all tabs of this browser. Save your work first. After signing in, open the computer and choose Connect → Frontera again.</p>
+  <form method="post" action="/frontera-v2.php">
+    <input type="hidden" name="csrf" value="<?= e($signInCsrf) ?>">
+    <input type="hidden" name="id" value="<?= $agentId ?>">
+    <input type="hidden" name="action" value="sign_in">
+    <button type="submit" class="btn-primary btn-lg">Switch to 8 West ID</button>
+  </form>
+  <?php endif; ?>
+  <p class="mp-entry-back"><a href="<?= e($back) ?>"><?= $agentId === null ? 'Back to clients and computers' : 'Back to computer' ?></a></p>
+</main>
+</body>
+</html>
     <?php
     exit;
 }
@@ -336,8 +368,8 @@ try {
     }
     $body = file_get_contents('php://input', false, null, 0, 1025);
     $input = is_string($body) ? mp_frontera_tunnel_staff_form($body) : null;
-    if ($input === null || ($input['action'] === 'open' && $json)
-        || (!$json && !in_array($input['action'], ['open', 'stop'], true))) {
+    if ($input === null || ($json && in_array($input['action'], ['open', 'sign_in'], true))
+        || (!$json && !in_array($input['action'], ['open', 'sign_in', 'stop'], true))) {
         mp_frontera_tunnel_staff_reply(400, $unavailable, $json);
     }
 
@@ -352,6 +384,34 @@ try {
     csrf_check();
     tenant_bind($actor['tenant_id']);
     $config = mp_frontera_tunnel_config();
+    // Never promote a password login or replay a launch. Only the explicit second POST
+    // ends the local login. ID handles sign-in and Milepost checks the new user afresh.
+    if (!$json && in_array($input['action'], ['open', 'sign_in'], true)) {
+        $selected = mp_frontera_tunnel_for_agent($config, $input['id']);
+        if (mp_frontera_tunnel_signin_required($selected, $actor, auth_session_origin($_SESSION))) {
+            if (empty(cfg('suite_sso', [])['enabled'])) {
+                mp_frontera_tunnel_staff_reply(503, $unavailable, false, $input['id']);
+            }
+            if (mp_frontera_tunnel_staff_record_blocks_open($_SESSION[MP_FRONTERA_TUNNEL_STAFF_SLOT] ?? null, mp_frontera_tunnel_now_ms())) {
+                mp_frontera_tunnel_staff_reply(409, $unavailable, false, $input['id']);
+            }
+            $snapshot = mp_frontera_tunnel_staff_snapshot(db(), $actor['user_id'], $actor['tenant_id'],
+                $selected['client_id'], $input['id'], requireOnline: false);
+            if (($snapshot['staff']['role'] ?? null) !== $actor['role'] || $snapshot['config'] !== $selected) {
+                mp_frontera_tunnel_staff_reply(403, $unavailable, false);
+            }
+            if ($input['action'] === 'open') {
+                mp_frontera_tunnel_staff_reply(200, ['state' => 'sign_in_required'], false, $input['id'], $input['csrf']);
+            }
+            $destination = suite_login_handoff_url(client_dashboard_return_path($selected['client_id']));
+            logout();
+            header('Location: ' . $destination, true, 303);
+            exit;
+        }
+        if ($input['action'] === 'sign_in') {
+            mp_frontera_tunnel_staff_reply(403, $unavailable, false);
+        }
+    }
     $originAllowed = static fn(): bool => $input['action'] === 'stop'
         || mp_frontera_tunnel_staff_origin_allowed($config, auth_session_origin($_SESSION));
     if (!$originAllowed()) {

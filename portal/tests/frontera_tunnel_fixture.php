@@ -91,12 +91,13 @@ function frt_stage_portal(string $root): void
     }
 }
 
-function frt_config(string $root, array $dbConfig, array $profile): void
+function frt_config(string $root, array $dbConfig, array $profile, bool $testSignIn = false): void
 {
     $config = [
         'db' => $dbConfig, 'tenancy' => ['mode' => 'pool'], 'force_https' => true, 'base_url' => $profile['viewer_origin'],
         'rustdesk' => ['relay_host' => 'synthetic-rustdesk.invalid', 'relay_key' => base64_encode(str_repeat("\x41", 32))],
         'frontera' => ['staff_tunnel_v2' => $profile],
+        ...($testSignIn ? ['suite_sso' => ['enabled' => true, 'issuer' => 'https://id.8westit.com']] : []),
     ];
     frontera_fixture_write("$root/config/config.php", '<?php return ' . var_export($config, true) . ";\n");
 }

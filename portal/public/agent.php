@@ -702,6 +702,9 @@ if ($isWindows && in_array($user['role'] ?? '', ['admin', 'tech'], true)
                 $status = ['state' => 'unavailable', 'target' => null];
             }
             $agent['frontera'] = ['version' => 2, 'state' => $status['state'], 'target' => $status['target']];
+            $agent['frontera']['requires_id'] = !mp_frontera_tunnel_staff_origin_allowed(
+                $selection['config'], auth_session_origin($_SESSION)
+            );
         }
     }
 }

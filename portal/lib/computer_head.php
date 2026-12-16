@@ -106,7 +106,7 @@ function mp_computer_head(array $c): void
               <input type="hidden" name="action" value="<?= $fronteraV2 ? 'open' : 'connect' ?>">
               <button type="submit" aria-describedby="cp-frontera-state">Frontera</button>
             </form>
-            <span class="cp-menu-why" id="cp-frontera-state"<?= $checkFronteraViewer ? ' role="status"' : '' ?>>Managed access</span>
+            <span class="cp-menu-why" id="cp-frontera-state"<?= $checkFronteraViewer ? ' role="status"' : '' ?>><?= $fronteraV2 && !empty($frontera['requires_id']) ? 'Sign in with 8 West ID to connect' : 'Managed access' ?></span>
             <?php if ($checkFronteraViewer): ?>
             <script>
             (() => {

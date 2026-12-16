@@ -30,6 +30,26 @@ function frt_heartbeat(string $upstream, string $bearer, bool $support = false):
     }
 }
 
+/** Issue only synthetic, same-origin requests to the disposable portal. Never follow the ID redirect. */
+function frt_local_page(string $upstream, string $cookie, array $fields, bool $json = false): array
+{
+    $curl = curl_init($upstream . '/frontera-v2.php');
+    try {
+        curl_setopt_array($curl, [
+            CURLOPT_POST => true, CURLOPT_POSTFIELDS => http_build_query($fields), CURLOPT_COOKIE => $cookie,
+            CURLOPT_HTTPHEADER => ['X-Forwarded-Proto: https', 'Host: 127.0.0.1:10443', 'Origin: https://127.0.0.1:10443',
+                'Accept: ' . ($json ? 'application/json' : 'text/html')],
+            CURLOPT_FOLLOWLOCATION => false, CURLOPT_PROXY => '', CURLOPT_NOPROXY => '*',
+            CURLOPT_CONNECTTIMEOUT_MS => 500, CURLOPT_TIMEOUT_MS => 5000, CURLOPT_RETURNTRANSFER => true,
+        ]);
+        $body = curl_exec($curl);
+        frt_check(is_string($body), 'Expected a local page response');
+        return [curl_getinfo($curl, CURLINFO_RESPONSE_CODE), $body, curl_getinfo($curl, CURLINFO_REDIRECT_URL)];
+    } finally {
+        curl_close($curl);
+    }
+}
+
 $root = $server = $drop = null;
 $stage = 'create the isolated schema';
 $result = 0;
@@ -47,6 +67,13 @@ try {
         'secret' => bin2hex(random_bytes(32)),
     ];
     frt_config($root, $config, $profile);
+    require_once "$root/lib/render.php";
+    ini_set('session.save_path', "$root/sessions");
+    session_start_secure();
+    $csrf = bin2hex(random_bytes(32));
+    $_SESSION = ['uid' => FRONTERA_TEST_SCOPE['staff_user_id'], 'auth_origin' => 'local', 'csrf' => $csrf];
+    $cookie = session_name() . '=' . session_id();
+    frt_check(session_write_close(), 'Isolated password sign-in');
     $stage = 'start the exact heartbeat route';
     [$server, $upstream] = frontera_fixture_start($root);
 
@@ -80,6 +107,27 @@ try {
     $standingGeneration = $standing['frontera']['generation'] ?? null;
     frt_check($status === 200 && is_int($standingGeneration) && $standingGeneration !== $changed
         && $standingGeneration !== $generation, 'Standing approval has a distinct generation');
+    $stage = 'show the ID handoff to the selected password user';
+    frt_config($root, $config, ['support_approvals' => [$approval]] + $profile, true);
+    $switch = ['action' => 'sign_in', 'csrf' => $csrf, 'id' => 31];
+    $open = ['action' => 'open', 'target' => str_repeat('a', 64)] + $switch;
+    [$code, $html] = frt_local_page($upstream, $cookie, $open);
+    frt_check($code === 200 && str_contains($html, 'Switch to 8 West ID')
+        && str_contains($html, '/assets/css/app.css?v=') && str_contains($html, '/agent.php?id=31')
+        && !str_contains($html, 'name="handle"') && !str_contains($html, '<script'), 'Styled switch page without a viewer');
+    $stage = 'keep invalid sign-in requests out of the handoff';
+    [$code, $body] = frt_local_page($upstream, $cookie, $switch, true);
+    frt_check($code === 400 && json_decode($body, true) === ['state' => 'unavailable'], 'No JSON redirect');
+    foreach ([['csrf' => str_repeat('b', 64)], ['id' => 32]] as $invalid) {
+        [$code, $body] = frt_local_page($upstream, $cookie, $invalid + $switch);
+        frt_check($code === 403 && !str_contains($body, 'Switch to 8 West ID'), 'No switch for unrelated requests');
+    }
+    $stage = 'switch only on explicit choice and leave the connection unopened';
+    [$code, , $url] = frt_local_page($upstream, $cookie, $switch);
+    frt_check($code === 303 && $url === 'https://id.8westit.com/launch.php?product=milepost&return=client.php%3Fid%3D23',
+        'ID handoff retains only the selected client');
+    frt_check(frt_local_page($upstream, $cookie, $open)[0] === 403, 'Old local sign-in ended');
+    echo "PASS local sign-in guidance and explicit ID handoff\n";
     frt_config($root, $config, $profile);
     [$status, $revoked] = frt_heartbeat($upstream, $tokens[31]['bearer'], true);
     frt_check($status === 200 && ($revoked['frontera'] ?? null) === $offer,
