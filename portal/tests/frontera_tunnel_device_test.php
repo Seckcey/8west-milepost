@@ -142,6 +142,58 @@ $check($noOffer() === $expectedOffer && $generation > (1 << 53),
     'The discovery offer contains only the contract, the exact opaque generation and lifetime');
 $check(mp_frontera_tunnel_heartbeat_offer($pdo, array_replace($authenticated, ['tenant_id' => 8])) === null,
     'A different authorized tenant cannot receive this nomination');
+$second = ['agent_id' => 43, 'client_id' => 21];
+$secondProfile = $profile;
+$secondProfile['staff_tunnel_v2']['additional_devices'] = [$second];
+$secondAuth = array_replace($authenticated, ['id' => 43, 'client_id' => 21, 'auth_token_hash' => hash('sha256', 'second')]);
+$pdo->exec("INSERT INTO clients VALUES (21, 7)");
+$pdo->prepare("INSERT INTO agents VALUES (43, 7, 21, 0, 0, 'Microsoft Windows 11 Pro',
+    '01234567-89ab-4cde-8fab-000000000043', ?, '2025-01-01 00:00:00', ?, 60, 'second', 'second')")
+    ->execute([$secondAuth['auth_token_hash'], $seen]);
+$check(mp_frontera_tunnel_heartbeat_offer($pdo, $secondAuth) === null, 'Single-device scope stays unchanged');
+$tunnelFixtureSettings['frontera'] = $secondProfile;
+$secondOffer = mp_frontera_tunnel_heartbeat_offer($pdo, $secondAuth);
+$check($secondOffer !== null && $secondOffer['generation'] !== $generation && $noOffer() === $expectedOffer,
+    'Two distinct enrolled computers independently discover the gateway');
+$secondary = mp_frontera_tunnel_staff_snapshot($pdo, 105, 7, 21, 43);
+$check($secondary !== null && $secondary['config'] === mp_frontera_tunnel_for_agent(mp_frontera_tunnel_config(), 43)
+    && $secondary['staff']['agent_id'] === 43 && $secondary['staff']['client_id'] === 21,
+    'Viewer and device select the same secondary computer');
+$viewer = ['user_id' => 105, 'tenant_id' => 7];
+$record = ['staff' => $secondary['staff']];
+$fleetConfig = mp_frontera_tunnel_config();
+$check(mp_frontera_tunnel_record_config($fleetConfig, $viewer, $record) === $secondary['config'],
+    'Viewer assets resolve the computer in the current session');
+foreach ([null, [], ['staff' => ['client_id' => 19] + $secondary['staff']],
+    ['staff' => ['tenant_id' => 8] + $secondary['staff']], ['staff' => ['user_id' => 106] + $secondary['staff']]] as $badRecord) {
+    $check(mp_frontera_tunnel_record_config($fleetConfig, $viewer, $badRecord) === null, 'Reject an unrelated viewer record');
+}
+$check(mp_frontera_tunnel_record_config($fleetConfig, ['user_id' => 106] + $viewer, $record) === null,
+    'Viewer assets cannot use another actor');
+foreach ([[105, 8, 21, 43], [105, 7, 19, 43], [106, 7, 21, 43], [105, 7, 21, 44]] as $wrong) {
+    $check(mp_frontera_tunnel_staff_snapshot($pdo, ...$wrong) === null, 'Wrong scope or staff cannot select a device');
+}
+foreach (['auth_token_hash' => $tokenHash, 'tenant_id' => 8, 'client_id' => 19, 'isolated' => 1] as $key => $value) {
+    $check(mp_frontera_tunnel_heartbeat_offer($pdo, array_replace($secondAuth, [$key => $value])) === null,
+        'Secondary device requires its own authenticated enrollment');
+}
+$pdo->exec('UPDATE agents SET is_archived = 1 WHERE id = 43');
+$check(mp_frontera_tunnel_heartbeat_offer($pdo, $secondAuth) === null && $noOffer() === $expectedOffer,
+    'Archiving one computer leaves the other computer eligible');
+$pdo->exec('UPDATE agents SET is_archived = 0 WHERE id = 43');
+$pdo->exec('UPDATE users SET is_active = 0 WHERE id = 105');
+$check(mp_frontera_tunnel_heartbeat_offer($pdo, $secondAuth) === null && $noOffer() === null,
+    'Revoked staff access affects every selected device');
+$pdo->exec('UPDATE users SET is_active = 1 WHERE id = 105');
+foreach ([null, 'all', [$second, $second], [['client_id' => 22, 'agent_id' => 42]], [$second + ['tenant_id' => 8]],
+    [$second + ['staff_user_id' => 106]], [['client_id' => '21', 'agent_id' => 43]], [['agent_id' => 43]]] as $invalid) {
+    $badProfile = $secondProfile;
+    $badProfile['staff_tunnel_v2']['additional_devices'] = $invalid;
+    $check(mp_frontera_tunnel_validate_profile($badProfile, $tunnelFixtureSettings['base_url'])['status'] === 'invalid',
+        'Reject ambiguous or invalid additional device configuration');
+}
+$pdo->exec('DELETE FROM agents WHERE id = 43');
+$pdo->exec('DELETE FROM clients WHERE id = 21');
 $tunnelFixtureSettings['frontera'] = ['managed_preview' => true] + $profile;
 $check($noOffer() === null, 'Mixed profiles cannot advertise v2');
 $tunnelFixtureSettings['frontera'] = [];

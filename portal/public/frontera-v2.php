@@ -106,6 +106,7 @@ function mp_frontera_tunnel_staff_open(
 ): never {
     $unavailable = ['state' => 'unavailable'];
     $agentId = $input['id'];
+    $config = mp_frontera_tunnel_for_agent($config, $agentId);
     if ($config === null || $agentId !== $config['agent_id'] || $actor['user_id'] !== $config['staff_user_id']
         || $actor['tenant_id'] !== $config['tenant_id']) {
         mp_frontera_tunnel_staff_reply(403, $unavailable, $json);
@@ -369,6 +370,7 @@ try {
         }
         mp_frontera_tunnel_staff_reply(409, $unavailable, $json);
     }
+    // Cleanup remains bound to the original attempt and transport even after removing a device.
     if ($input['action'] === 'stop') {
         mp_frontera_tunnel_staff_stop($record, $config, $reopen, $json);
     }
