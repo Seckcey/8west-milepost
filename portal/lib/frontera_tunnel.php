@@ -5,6 +5,8 @@ require_once __DIR__ . '/frontera_access.php';
 require_once __DIR__ . '/frontera_tunnel_bridge.php';
 
 const MP_FRONTERA_TUNNEL_PROFILE_KEY = 'staff_tunnel_v2';
+// The v1 Windows reader requires an integer even for a revocable standing approval.
+const MP_FRONTERA_V1_TIME_CEILING = 253402300799;
 
 /**
  * Evaluate and normalize the frontera.staff_tunnel_v2 profile without global state.
@@ -113,8 +115,11 @@ function mp_frontera_tunnel_validate_profile(mixed $fronteraSettings, mixed $bas
             || !is_string($approval['approval_ref'])
             || !preg_match('/\A[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}\z/', $approval['approval_ref'])
             || !mp_frontera_tunnel_positive_id($approval['valid_from'])
-            || !mp_frontera_tunnel_positive_id($approval['expires_at'])
-            || $approval['expires_at'] <= $approval['valid_from'] || $approval['expires_at'] > 253402300799) {
+            || $approval['valid_from'] >= MP_FRONTERA_V1_TIME_CEILING
+            || ($approval['expires_at'] !== 'until_revoked' && (
+                !mp_frontera_tunnel_positive_id($approval['expires_at'])
+                || $approval['expires_at'] <= $approval['valid_from']
+                || $approval['expires_at'] > MP_FRONTERA_V1_TIME_CEILING))) {
             return ['status' => 'invalid', 'config' => null];
         }
         $approved[$approval['agent_id']] = true;
@@ -174,11 +179,17 @@ function mp_frontera_tunnel_support_approval(array $config, array $staff, int $n
         if ($approval['tenant_id'] === $staff['tenant_id'] && $approval['client_id'] === $staff['client_id']
             && $approval['agent_id'] === $staff['agent_id'] && $approval['staff_user_id'] === $staff['user_id']
             && $approval['enrollment_generation'] === $staff['generation'] && $approval['role'] === $staff['role']
-            && $approval['valid_from'] <= $now && $now < $approval['expires_at']) {
+            && $approval['valid_from'] <= $now
+            && ($approval['expires_at'] === 'until_revoked' || $now < $approval['expires_at'])) {
             return $approval;
         }
     }
     return null;
+}
+
+function mp_frontera_tunnel_receipt_expiry(array $approval): int
+{
+    return $approval['expires_at'] === 'until_revoked' ? MP_FRONTERA_V1_TIME_CEILING : $approval['expires_at'];
 }
 
 // The device can independently reconstruct this commitment from the approved
@@ -188,7 +199,7 @@ function mp_frontera_tunnel_policy_digest(array $approval): string
     return hash('sha256', implode("\n", [
         'frontera-staff-policy-v1', $approval['tenant_id'], $approval['client_id'], $approval['agent_id'],
         $approval['enrollment_generation'], $approval['staff_user_id'], $approval['role'], $approval['scope'],
-        hash('sha256', $approval['approval_ref']), $approval['valid_from'], $approval['expires_at'],
+        hash('sha256', $approval['approval_ref']), $approval['valid_from'], mp_frontera_tunnel_receipt_expiry($approval),
     ]));
 }
 
@@ -767,7 +778,7 @@ function mp_frontera_tunnel_device_call(
     $reply['support'] = [
         'scope' => $approval['scope'], 'enrollment_generation' => $approval['enrollment_generation'],
         'reference_hash' => hash('sha256', $approval['approval_ref']),
-        'valid_from' => $approval['valid_from'], 'expires_at' => $approval['expires_at'],
+        'valid_from' => $approval['valid_from'], 'expires_at' => mp_frontera_tunnel_receipt_expiry($approval),
         'binding' => hash('sha256', implode("\n", [
             'frontera-staff-launch-v1', mp_frontera_tunnel_policy_digest($approval),
             $reply['attempt'], $reply['challenge'],

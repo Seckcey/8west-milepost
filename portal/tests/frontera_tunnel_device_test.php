@@ -285,6 +285,32 @@ $check(mp_frontera_tunnel_support_approval($approvedSnapshot['config'], $enrolle
     $approval['valid_from']) === $approval, 'Exact enrollment and role match at start of policy');
 $check(mp_frontera_tunnel_support_approval($approvedSnapshot['config'], $enrolledStaff,
     $approval['expires_at']) === null, 'Policy expires at its exclusive boundary');
+$standing = array_replace($approval, ['expires_at' => 'until_revoked']);
+$withApproval([$standing]);
+$standingOffer = $noOffer();
+$check($standingOffer !== null && $standingOffer !== $approvedOffer && $standingOffer !== $expectedOffer,
+    'An explicit standing approval has its own registration');
+$standingConfig = mp_frontera_tunnel_config();
+$check(mp_frontera_tunnel_support_approval($standingConfig, $enrolledStaff, $approval['valid_from'] - 1) === null
+    && mp_frontera_tunnel_support_approval($standingConfig, $enrolledStaff, time() + 366 * 86400) === $standing,
+    'Standing approval respects its start and survives without renewal');
+$standingPoll = array_replace($policyPoll, ['generation' => $standingOffer['generation']]);
+$standingLaunch = $makeLaunch($standingOffer['generation']);
+$standingResult = mp_frontera_tunnel_device_call($pdo, $authenticated, 'poll', $standingPoll,
+    static fn (): string => $encode($standingLaunch), true);
+$check(($standingResult['support']['expires_at'] ?? null) === 253402300799
+    && $standingResult['support']['enrollment_generation'] === $generation
+    && !str_contains($encode($standingResult), $standing['approval_ref']), 'Standing receipt uses the supported v1 time range');
+$withApproval([]);
+$check($noOffer() === $expectedOffer && mp_frontera_tunnel_device_call($pdo, $authenticated, 'poll',
+    $standingPoll, static function (): never { throw new RuntimeException('Revoked registration reached transport'); },
+    true) === mp_frontera_tunnel_unavailable(), 'Revoking standing approval prevents the previous launch');
+foreach ([null, false, 0, '', 'never', 'UNTIL_REVOKED', 'until_revoked '] as $invalidExpiry) {
+    $withApproval([array_replace($approval, ['expires_at' => $invalidExpiry])]);
+    $check($noOffer() === null, 'Missing or malformed expiry cannot authorize standing access');
+}
+$withApproval([array_diff_key($standing, ['expires_at' => true])]);
+$check($noOffer() === null, 'Omitted expiry must not imply standing approval');
 foreach (['tenant_id' => 8, 'client_id' => 88, 'agent_id' => 44, 'staff_user_id' => 99, 'role' => 'tech',
     'enrollment_generation' => $generation + 1, 'scope' => 'other', 'approval_ref' => '', 'valid_from' => time() + 20,
     'expires_at' => time() - 1] as $key => $wrongValue) {

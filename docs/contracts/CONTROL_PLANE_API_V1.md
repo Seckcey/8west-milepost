@@ -70,7 +70,7 @@ new endpoint file that is not added here — or that matches no known auth class
 | `find_your_way.php` | session-page | "Got it" on Home's one-time "Find your way around" card. POST only, with the form's CSRF token: for a signed-in administrator or technician it writes only that person's own `onboarding_tutorial_state` row in their own tenant (key `find_your_way`), after checking the person belongs to that tenant; saying it twice is the same as once. A GET (or any other method) writes nothing and redirects to Home. Presentation only: it changes what Home shows that one person. |
 | `patches.php` | session-page | Patch & app-update management. |
 | `remote.php` | session-page | Remote access (RustDesk) page. |
-| `frontera-v2.php` | session-page | HTTPS POST for the nominated technician to open the viewer, request a connection to a selected enrollment, check status and stop with CSRF protection. |
+| `frontera-v2.php` | session-page | HTTPS POST for the nominated technician to open the viewer, request a connection to a selected enrollment, check status and stop with CSRF protection. Profiles with advance approvals require 8 West ID authentication to start and continue support. Stop remains available to the original authenticated operator. |
 | `frontera-v2-css.php` | session-page | HTTPS GET or HEAD for the verified viewer stylesheet with current staff and device access. |
 | `frontera-v2-js.php` | session-page | HTTPS GET or HEAD for the verified viewer script with current staff and device access. |
 | `frontera.php` | session-page | HTTPS POST for signed-in staff with CSRF protection, selected Windows enrollment checks and Stop. |

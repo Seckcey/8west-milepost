@@ -74,6 +74,12 @@ try {
     frt_check($status === 200 && is_int($changed) && $changed !== $generation
         && $capable['frontera'] === array_replace($offer, ['generation' => $changed]),
         'Only the opaque registration generation may change on approval');
+    $approval['expires_at'] = 'until_revoked';
+    frt_config($root, $config, ['support_approvals' => [$approval]] + $profile);
+    [$status, $standing] = frt_heartbeat($upstream, $tokens[31]['bearer'], true);
+    $standingGeneration = $standing['frontera']['generation'] ?? null;
+    frt_check($status === 200 && is_int($standingGeneration) && $standingGeneration !== $changed
+        && $standingGeneration !== $generation, 'Standing approval has a distinct generation');
     frt_config($root, $config, $profile);
     [$status, $revoked] = frt_heartbeat($upstream, $tokens[31]['bearer'], true);
     frt_check($status === 200 && ($revoked['frontera'] ?? null) === $offer,

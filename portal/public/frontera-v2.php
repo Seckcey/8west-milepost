@@ -351,9 +351,14 @@ try {
     }
     csrf_check();
     tenant_bind($actor['tenant_id']);
-    $reopen = static fn(): bool => mp_frontera_tunnel_staff_actor(current_user()) === $actor
-        && mp_frontera_tunnel_staff_session_matches($actor, $input['csrf'], $sessionId);
     $config = mp_frontera_tunnel_config();
+    $originAllowed = static fn(): bool => $input['action'] === 'stop'
+        || mp_frontera_tunnel_staff_origin_allowed($config, auth_session_origin($_SESSION));
+    if (!$originAllowed()) {
+        mp_frontera_tunnel_staff_reply(403, $unavailable, $json);
+    }
+    $reopen = static fn(): bool => mp_frontera_tunnel_staff_actor(current_user()) === $actor
+        && mp_frontera_tunnel_staff_session_matches($actor, $input['csrf'], $sessionId) && $originAllowed();
     ignore_user_abort(true);
     if ($input['action'] === 'open') {
         mp_frontera_tunnel_staff_open(db(), $actor, $input, $config, $reopen, $json);

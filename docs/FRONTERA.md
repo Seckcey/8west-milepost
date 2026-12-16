@@ -12,22 +12,22 @@ Assigned employee access is a separate optional flow with its own current assign
 
 ## Staff support on Windows (v2)
 
-The nominated technician selects **Connect** and then **Frontera**. By default, the person at the computer selects **Allow** before sharing starts. If the customer has already approved this technician and computer for the current time window, a compatible host can start sharing without asking again. The person at the computer can see who is connected and select **Stop**. The viewer offers **Fullscreen** and **Stop**. If Stop is unconfirmed, check the computer before treating the session as ended. RustDesk keeps its existing action and availability checks.
+Sign in through [8 West ID](https://id.8westit.com), open the Windows computer in Milepost and select **Connect** and then **Frontera**. Standing approval lets the nominated technician connect whenever needed without anyone clicking **Allow** on the computer. The sharing panel identifies the technician and offers **Stop**. The viewer offers **Fullscreen** and **Stop**. If Stop is unconfirmed, check the computer before treating the session as ended. RustDesk keeps its existing action and availability checks.
 
 The portal reads one `frontera.staff_tunnel_v2` profile. It nominates one tenant, staff user and primary client and agent pair. The optional `additional_devices` list accepts up to 63 more distinct enrolled agents, each with its own `client_id` and `agent_id` in that tenant. Each request rechecks current staff access and enrollment. Adding a computer does not approve sharing.
 
 ### Recording and withdrawing advance approval
 
-After obtaining customer approval, an operator can record it in the protected profile's `support_approvals` list. Keep at most one record per nominated computer. Each record requires all of the following fields.
+Record an authorized managed support agreement in the protected profile's `support_approvals` list. An agreement can cover the Windows fleet. Record the covered enrollments individually so removing one computer leaves the others unchanged. A profile with advance approvals requires an active 8 West ID sign-in. A local Milepost login cannot use those approvals. Keep at most one record per nominated computer. Each record requires all of the following fields.
 
 | Fields | Required match |
 | --- | --- |
 | `tenant_id`, `client_id`, `agent_id`, `enrollment_generation` | The exact current enrollment of the approved computer |
 | `staff_user_id`, `role` | The nominated technician and current role, either `admin` or `tech` |
 | `scope`, `approval_ref` | `screen_and_control` and a reference to the customer's approval. Use 1–96 letters, digits, dots, underscores or hyphens, beginning with a letter or digit. |
-| `valid_from`, `expires_at` | Unix time in seconds. Approval starts at the first timestamp and ends just before the second. |
+| `valid_from`, `expires_at` | Set the start as Unix time in seconds. Use the exact value `until_revoked` for standing access, or an exclusive end timestamp for a temporary approval. Leaving out the end field is invalid. |
 
-Advance approval requires Windows Agent 1.33.4 or later advertising `frontera_support_v1` and a compatible helper. An older host or a computer without a matching active approval uses the attended flow. A malformed profile or duplicate record can make support unavailable. Remove the record to withdraw approval. Removal, expiry or a changed enrollment invalidates the old approval for future launches and renewals. Use **Stop** to end a current session and check its result.
+Advance approval requires Windows Agent 1.33.4 or later advertising `frontera_support_v1` and a compatible helper. An older host or a computer without a matching active approval asks the person at the computer to select **Allow**. A malformed profile or duplicate record can make support unavailable. Remove the record to withdraw approval. Removal, expiry or a changed enrollment invalidates the old approval for future launches and renewals. Use **Stop** to end a current session and check its result. Standing approval continues across sessions. Each connection still requires fresh checks of the technician, device and session.
 
 ### Site configuration
 
