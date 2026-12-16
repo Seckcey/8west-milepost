@@ -9,14 +9,15 @@ if (PHP_SAPI !== 'cli') {
 
 require_once __DIR__ . '/frontera_tunnel_fixture.php';
 
-function frt_heartbeat(string $upstream, string $bearer): array
+function frt_heartbeat(string $upstream, string $bearer, bool $support = false): array
 {
     $curl = curl_init($upstream . '/api/heartbeat.php');
     try {
         curl_setopt_array($curl, [
             CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => json_encode(['agent_version' => '1.31.1', 'last_user' => 'synthetic-user',
-                'capabilities' => ['heartbeat_presence', 'inventory', 'rustdesk_remote_in']], JSON_THROW_ON_ERROR),
+            CURLOPT_POSTFIELDS => json_encode(['agent_version' => $support ? '1.33.4' : '1.31.1', 'last_user' => 'synthetic-user',
+                'capabilities' => ['heartbeat_presence', 'inventory', 'rustdesk_remote_in',
+                    ...($support ? ['frontera_support_v1'] : [])]], JSON_THROW_ON_ERROR),
             CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-Forwarded-Proto: https', 'Authorization: Bearer ' . $bearer],
             CURLOPT_PROXY => '', CURLOPT_NOPROXY => '*', CURLOPT_CONNECTTIMEOUT_MS => 500, CURLOPT_TIMEOUT_MS => 5000,
             CURLOPT_RETURNTRANSFER => true,
@@ -60,6 +61,24 @@ try {
     frt_check(is_int($generation) && $generation > 9_007_199_254_740_992 && (int)(float)$generation !== $generation,
         'Expected an opaque generation outside the safe JS integer range');
     echo "PASS exact v2 discovery, core heartbeat and RustDesk\n";
+
+    $stage = 'preserve attended discovery and rotate only a capable approved enrollment';
+    $approval = FRONTERA_TEST_SCOPE + ['role' => 'tech', 'scope' => 'screen_and_control',
+        'enrollment_generation' => $generation, 'valid_from' => time() - 30, 'expires_at' => time() + 3600,
+        'approval_ref' => 'synthetic-heartbeat'];
+    frt_config($root, $config, ['support_approvals' => [$approval]] + $profile);
+    [$status, $legacy] = frt_heartbeat($upstream, $tokens[31]['bearer']);
+    frt_check($status === 200 && ($legacy['frontera'] ?? null) === $offer, 'Legacy host must remain attended');
+    [$status, $capable] = frt_heartbeat($upstream, $tokens[31]['bearer'], true);
+    $changed = $capable['frontera']['generation'] ?? null;
+    frt_check($status === 200 && is_int($changed) && $changed !== $generation
+        && $capable['frontera'] === array_replace($offer, ['generation' => $changed]),
+        'Only the opaque registration generation may change on approval');
+    frt_config($root, $config, $profile);
+    [$status, $revoked] = frt_heartbeat($upstream, $tokens[31]['bearer'], true);
+    frt_check($status === 200 && ($revoked['frontera'] ?? null) === $offer,
+        'Removing the policy must restore attended discovery on the next heartbeat');
+    echo "PASS authorized, legacy and revoked enrollment transitions\n";
 
     $stage = 'reject v2 discovery for the foreign enrolled device and invalid bearer';
     [$status, $other] = frt_heartbeat($upstream, $tokens[32]['bearer']);

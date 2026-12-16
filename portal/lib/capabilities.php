@@ -60,6 +60,7 @@ function mp_capabilities_registry(): array
 {
     return [
         'heartbeat_presence' => ['label' => 'Heartbeat + presence',          'platforms' => ['windows', 'macos', 'linux'], 'min_version' => null],
+        'frontera_support_v1' => ['label' => 'Frontera support approval verification', 'platforms' => ['windows'], 'min_version' => '1.33.4'],
         'inventory'          => ['label' => 'Hardware/software inventory',   'platforms' => ['windows', 'macos', 'linux'], 'min_version' => null],
         // 0.1.0 = the first Linux build shipping the bounded, read-only host-health inventory.
         'linux_host_health'  => ['label' => 'Linux host health inventory',   'platforms' => ['linux'],          'min_version' => '0.1.0'],
@@ -293,7 +294,7 @@ function mp_agent_supports_capability(array $agentRow, string $capability): bool
     // Mac remote/companion reports, the Windows inbound watch and the Linux terminal also need a stable build.
     // Other legacy capabilities retain their existing version/authorization contracts.
     if ($capability === 'macos_host_health' || str_starts_with($capability, 'native_')
-        || in_array($capability, ['macos_rustdesk_managed_credential', 'macos_rustdesk_attended',
+        || in_array($capability, ['frontera_support_v1', 'macos_rustdesk_managed_credential', 'macos_rustdesk_attended',
             'macos_westy_companion', 'rustdesk_inbound_watch_v1',
             'linux_realtime_ws', 'linux_terminal', 'linux_terminal_key', 'linux_terminal_off', 'linux_terminal_blocked'], true)) {
         $version = trim((string)($agentRow['agent_version'] ?? ''));

@@ -43,7 +43,8 @@ function mp_frontera_staff_enrollment(
     int $tenantId,
     int $agentId,
     ?int $clientId = null,
-    bool $liveFields = false
+    bool $liveFields = false,
+    bool $supportFields = false
 ): ?array {
     // A caller transaction may hold a read view from before a suspension or reassignment.
     if ($userId < 1 || $tenantId < 1 || $agentId < 1 || ($clientId !== null && $clientId < 1)
@@ -59,6 +60,9 @@ function mp_frontera_staff_enrollment(
     }
 
     $fields = 'a.os_name, a.agent_uid, a.auth_token_hash, a.enrolled_at';
+    if ($supportFields) {
+        $fields .= ', a.agent_version, a.capabilities_json';
+    }
     if ($liveFields) {
         $fields .= ', a.id, a.tenant_id, a.client_id, a.last_seen_at, a.heartbeat_secs, a.display_name, a.hostname';
     }

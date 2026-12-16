@@ -214,10 +214,70 @@ $withApproval = static function (array $records) use ($profile, &$tunnelFixtureS
     $tunnelFixtureSettings['frontera']['staff_tunnel_v2']['support_approvals'] = $records;
 };
 $withApproval([$approval]);
+$vector = array_replace($approval, ['staff_user_id' => 23, 'role' => 'tech',
+    'enrollment_generation' => 312141942454933788, 'valid_from' => 1797264000, 'expires_at' => 1797264120]);
+$check(mp_frontera_tunnel_policy_digest($vector) === '8fa73b3bb46dfbf675b95be337f1445d793cf02117942ad3c9bef6c1bdbae3fe'
+    && mp_frontera_tunnel_policy_generation($vector) === 646956712259411904, 'Windows policy transcript fixture');
+$pdo->exec("ALTER TABLE agents ADD COLUMN capabilities_json TEXT DEFAULT '[]'");
+$pdo->exec("ALTER TABLE agents ADD COLUMN agent_version TEXT DEFAULT '1.33.3'");
+$check($noOffer() === $expectedOffer, 'An attended-only host retains its original enrollment generation');
+$pdo->exec("UPDATE agents SET capabilities_json = '[\"frontera_support_v1\"]' WHERE id=42");
+$check($noOffer() === $expectedOffer, 'A stale agent cannot opt in with the capability alone');
+$pdo->exec("UPDATE agents SET agent_version = '1.33.4' WHERE id=42");
 $approvedOffer = $noOffer();
 $check($approvedOffer !== null && $approvedOffer['generation'] !== $generation
     && array_keys($approvedOffer) === array_keys($expectedOffer), 'Approval rotates registration and leaves discovery opaque');
 $approvedSnapshot = mp_frontera_tunnel_device_snapshot($pdo, $authenticated);
+$policyPoll = ['generation' => $approvedOffer['generation'], 'public_key' => $deviceKey, 'lease' => $lease];
+$makeLaunch = static function (int $gen) use ($attempt, $deviceKey): array {
+    $challenge = "frontera-managed-device-proof-v1\0\x01" . pack('J5', 105, 7, 19, 42, $gen)
+        . hash('sha256', hex2bin($deviceKey), true) . str_repeat("\0", 16) . str_repeat("\x9a", 32);
+    return ['protocol' => MP_FRONTERA_TUNNEL_PROTOCOL, 'state' => 'launch', 'attempt' => $attempt,
+        'user_id' => 105, 'role' => 'admin', 'challenge' => bin2hex($challenge)];
+};
+$launch = $makeLaunch($policyPoll['generation']);
+$sendLaunch = static function (array $config, string $body, string $op) use ($launch, $encode, $check, $policyPoll): string {
+    $check($op === 'poll' && json_decode($body, true) == $policyPoll + [
+        'protocol' => MP_FRONTERA_TUNNEL_PROTOCOL, 'op' => 'poll', 'tenant_id' => 7, 'client_id' => 19, 'agent_id' => 42,
+    ], 'The private broker receives only the original poll contract');
+    return $encode($launch);
+};
+$check(mp_frontera_tunnel_device_call($pdo, $authenticated, 'poll', $policyPoll, $sendLaunch) === $launch,
+    'The launch response never includes approval data without protocol negotiation');
+$authorized = mp_frontera_tunnel_device_call($pdo, $authenticated, 'poll', $policyPoll, $sendLaunch, true);
+$support = $authorized['support'] ?? [];
+$check($support !== [] && $authorized === $launch + ['support' => $support]
+    && $support['valid_from'] === $approval['valid_from'] && $support['expires_at'] === $approval['expires_at']
+    && $support['scope'] === 'screen_and_control' && $support['enrollment_generation'] === $generation
+    && $support['reference_hash'] === hash('sha256', $approval['approval_ref'])
+    && !str_contains($encode($authorized), $approval['approval_ref']), 'Only a capable host gets the scoped launch receipt');
+$other = array_replace($launch, ['attempt' => str_repeat('cd', 16)]);
+$otherReceipt = mp_frontera_tunnel_device_call($pdo, $authenticated, 'poll', $policyPoll,
+    static fn (): string => $encode($other), true);
+$check($otherReceipt['support']['binding'] !== $support['binding'], 'An approval receipt is bound to one attempt');
+$check(mp_frontera_tunnel_device_call($pdo, $authenticated, 'poll', $policyPoll + ['support' => $support],
+    $sendLaunch, true) === mp_frontera_tunnel_unavailable(), 'The host cannot supply an approval');
+foreach (['remove', 'replace', 'actor'] as $drift) {
+    $calls = [];
+    $changed = mp_frontera_tunnel_device_call($pdo, $authenticated, 'poll', $policyPoll,
+        static function (array $config, string $body, string $op) use (
+            $check, $encode, $withApproval, $approval, $drift, $launch, $policyPoll, &$calls
+        ): string {
+            $calls[] = $op;
+            if ($op === 'stop') {
+                $stop = json_decode($body, true);
+                $check($stop['generation'] === $policyPoll['generation'] && $stop['attempt'] === $launch['attempt']
+                    && $stop['role'] === ($drift === 'actor' ? 'tech' : 'admin'), 'Revoke original actor and attempt');
+                return $encode(['protocol' => MP_FRONTERA_TUNNEL_PROTOCOL, 'state' => 'stopped']);
+            }
+            if ($drift === 'actor') return $encode(array_replace($launch, ['role' => 'tech']));
+            $withApproval($drift === 'remove' ? [] : [array_replace($approval, ['approval_ref' => 'replacement'])]);
+            return $encode($launch);
+        }, true);
+    $check($changed === mp_frontera_tunnel_unavailable() && $calls === ['poll', 'stop'],
+        "Policy drift ($drift) during a launch cancels the original attempt");
+    $withApproval([$approval]);
+}
 $check($approvedSnapshot['staff'] === mp_frontera_tunnel_staff_snapshot($pdo, 105, 7, 19, 42)['staff'],
     'Staff and device must derive the same policy-bound generation');
 $enrolledStaff = array_replace($approvedSnapshot['staff'], ['generation' => $generation]);
@@ -250,6 +310,9 @@ $pdo->prepare('UPDATE agents SET auth_token_hash=? WHERE id=42')->execute([$toke
 $tunnelFixtureSettings['frontera'] = $profile;
 $check($noOffer() === $expectedOffer && !mp_frontera_tunnel_snapshots_match(
     $approvedSnapshot, mp_frontera_tunnel_device_snapshot($pdo, $authenticated)), 'Removing approval revokes in-flight policy');
+$ordinary = $makeLaunch($generation);
+$check(mp_frontera_tunnel_device_call($pdo, $authenticated, 'poll', array_replace($policyPoll, ['generation' => $generation]),
+    static fn (): string => $encode($ordinary), true) === $ordinary, 'Capability alone never confers preauthorization');
 $check(mp_frontera_tunnel_device_call($pdo, $authenticated, 'prove',
     array_replace($proof, ['generation' => $approvedOffer['generation']]),
     static function (): never { throw new RuntimeException('Revoked policy reached the private bridge'); }
