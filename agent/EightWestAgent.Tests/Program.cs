@@ -343,11 +343,11 @@ namespace EightWest.Agent.Tests
 
         private static void AssertBaselineCapabilities(string[] caps)
         {
-            Assert(caps.Length == 29 && caps.Contains("rustdesk_inbound_watch_v1") && caps.Contains("file_transfer"),
-                "exactly 29 baseline capabilities advertised including rustdesk_inbound_watch_v1 and file_transfer");
+            Assert(caps.Length == 30 && caps.Contains("rustdesk_inbound_watch_v1") && caps.Contains("file_transfer")
+                && caps.Contains("frontera_support_v1"), "exactly 30 baseline capabilities including Frontera support");
             var expected = new[]
             {
-                "heartbeat_presence", "terminal", "terminal_v2_capable", "inventory", "powershell_jobs", "metrics_stream",
+                "heartbeat_presence", "frontera_support_v1", "terminal", "terminal_v2_capable", "inventory", "powershell_jobs", "metrics_stream",
                 "rustdesk_remote_in", "rustdesk_inbound_watch_v1", "service_monitoring", "patch_scan",
                 "action_patch_install", "action_patch_reboot", "winget_scan", "action_winget_install", "lan_scan",
                 "lan_agent_install", "lan_agent_install_v2", "snmp_collector", "snmp_interface_polling",
