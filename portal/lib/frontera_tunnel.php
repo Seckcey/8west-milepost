@@ -41,6 +41,7 @@ function mp_frontera_tunnel_validate_profile(mixed $fronteraSettings, mixed $bas
         'client_id' => true,
         'agent_id' => true,
         'staff_user_id' => true,
+        'additional_devices' => true,
         'viewer_origin' => true,
         'host_origin' => true,
         'host_socket_target' => true,
@@ -67,6 +68,21 @@ function mp_frontera_tunnel_validate_profile(mixed $fronteraSettings, mixed $bas
     ];
     if (PHP_INT_SIZE < 8 || !mp_frontera_valid_nomination($nomination)) {
         return ['status' => 'invalid', 'config' => null];
+    }
+
+    $devices = array_key_exists('additional_devices', $v2) ? $v2['additional_devices'] : [];
+    if (!is_array($devices) || !array_is_list($devices) || count($devices) > 63) {
+        return ['status' => 'invalid', 'config' => null];
+    }
+    $seen = [$nomination['agent_id'] => true];
+    foreach ($devices as $device) {
+        if (!is_array($device) || !mp_frontera_tunnel_require_exact_fields($device, ['client_id', 'agent_id'])
+            || !mp_frontera_tunnel_positive_id($device['agent_id'])
+            || !mp_frontera_tunnel_positive_id($device['client_id'])
+            || isset($seen[$device['agent_id']])) {
+            return ['status' => 'invalid', 'config' => null];
+        }
+        $seen[$device['agent_id']] = true;
     }
 
     $normalizedBaseUrl = mp_frontera_tunnel_normalize_base_url($baseUrl);
@@ -100,6 +116,7 @@ function mp_frontera_tunnel_validate_profile(mixed $fronteraSettings, mixed $bas
             'secret' => $secret,
             'asset_js_sha256' => $assetJs,
             'asset_css_sha256' => $assetCss,
+            ...($devices === [] ? [] : ['additional_devices' => $devices]),
         ],
     ];
 }
@@ -117,6 +134,42 @@ function mp_frontera_tunnel_config(): ?array
 {
     $profile = mp_frontera_tunnel_profile();
     return $profile['status'] === 'enabled' ? $profile['config'] : null;
+}
+
+// Resolve only a configured client/agent pair, preserving the tenant and staff nomination.
+function mp_frontera_tunnel_for_agent(?array $config, int $agentId): ?array
+{
+    if ($config === null || $agentId < 1) {
+        return null;
+    }
+    $devices = $config['additional_devices'] ?? [];
+    unset($config['additional_devices']);
+    if ($config['agent_id'] === $agentId) {
+        return $config;
+    }
+    foreach ($devices as $device) {
+        if ($device['agent_id'] === $agentId) {
+            $config['client_id'] = $device['client_id'];
+            $config['agent_id'] = $agentId;
+            return $config;
+        }
+    }
+    return null;
+}
+
+function mp_frontera_tunnel_record_config(?array $config, ?array $actor, mixed $record): ?array
+{
+    $staff = is_array($record) ? ($record['staff'] ?? null) : null;
+    if ($config === null || $actor === null || !is_array($staff)
+        || ($staff['user_id'] ?? null) !== $config['staff_user_id']
+        || ($staff['tenant_id'] ?? null) !== $config['tenant_id']
+        || ($actor['user_id'] ?? null) !== $config['staff_user_id']
+        || ($actor['tenant_id'] ?? null) !== $config['tenant_id']
+        || !mp_frontera_tunnel_positive_id($staff['agent_id'] ?? null)) {
+        return null;
+    }
+    $selected = mp_frontera_tunnel_for_agent($config, $staff['agent_id']);
+    return $selected !== null && $selected['client_id'] === ($staff['client_id'] ?? null) ? $selected : null;
 }
 
 function mp_frontera_tunnel_config_revision(): ?string
@@ -178,7 +231,8 @@ function mp_frontera_tunnel_select_staff(
             return ['selected' => false, 'blocked' => true, 'config' => null];
         }
     }
-    $matches = mp_frontera_staff_nomination_matches(
+    $config = mp_frontera_tunnel_for_agent($config, $agentId);
+    $matches = $config !== null && mp_frontera_staff_nomination_matches(
         mp_frontera_tunnel_nomination($config),
         ['tenant_id' => $tenantId, 'client_id' => $clientId, 'agent_id' => $agentId, 'user_id' => $userId]
     );
@@ -203,7 +257,8 @@ function mp_frontera_tunnel_select_device(array $authenticated, ?array $profile 
     if ($status !== 'enabled' || !is_array($config)) {
         return ['selected' => true, 'blocked' => true, 'config' => null];
     }
-    $matches = (int)($authenticated['tenant_id'] ?? 0) === $config['tenant_id']
+    $config = mp_frontera_tunnel_for_agent($config, (int)($authenticated['id'] ?? 0));
+    $matches = $config !== null && (int)($authenticated['tenant_id'] ?? 0) === $config['tenant_id']
         && (int)($authenticated['client_id'] ?? 0) === $config['client_id']
         && (int)($authenticated['id'] ?? 0) === $config['agent_id']
         && (int)($authenticated['isolated'] ?? 1) === 0
