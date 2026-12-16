@@ -65,7 +65,7 @@ namespace EightWest.Agent
                     return v.Major + "." + v.Minor + "." + (v.Build < 0 ? 0 : v.Build);
             }
             catch { /* fall through to the literal */ }
-            return "1.33.3";
+            return "1.33.4";
         }
 
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);
@@ -1644,6 +1644,7 @@ namespace EightWest.Agent
         public static readonly string[] AdvertisedCapabilities =
         {
             "heartbeat_presence",
+            "frontera_support_v1",
             "terminal",
             "terminal_v2_capable",
             "inventory",

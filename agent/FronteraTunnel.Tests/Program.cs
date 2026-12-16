@@ -49,6 +49,7 @@ internal static partial class Program
             TestEndpointAndBodies();
             TestVectors();
             TestCapacity();
+            TestSupportReceipt();
             var proof = TestCng();
             if (args.Length == 1 && args[0] == "--emit-cng") Console.WriteLine(Json.Serialize(proof));
             else if (args.Length == 1 && args[0] == "--emit-requests") Console.WriteLine(Json.Serialize(Requests));
@@ -231,6 +232,64 @@ internal static partial class Program
         Check(FronteraTunnelWire.Base64Url(binding) == Text("binding"), "independent Go scope binding");
         var registration = BuildRegistration(binding);
         Check(FronteraTunnelProof.Hex(registration) == Text("registration_transcript"), "independent Go registration transcript");
+    }
+
+    private const long PolicyGeneration = 646956712259411904;
+
+    private static void UsePolicyGeneration(byte[] challenge)
+    {
+        for (var i = 0; i < 8; ++i) challenge[73 - i] = (byte)(PolicyGeneration >> (i * 8));
+    }
+
+    private static Dictionary<string, object> PolicyReceipt(Dictionary<string, object> message)
+    {
+        const string policy = "8fa73b3bb46dfbf675b95be337f1445d793cf02117942ad3c9bef6c1bdbae3fe";
+        var input = "frontera-staff-launch-v1\n" + policy + "\n" + message["attempt"] + "\n" + message["challenge"];
+        return Object("scope", "screen_and_control", "enrollment_generation", Int("generation"),
+            "reference_hash", "ad5336e02a39bdebd009bf4a73c54ff49bc54f6920b72a6bd037410efdf82686",
+            "valid_from", 1797264000L, "expires_at", 1797264120L,
+            "binding", FronteraTunnelProof.Hex(FronteraTunnelProof.Hash(Encoding.ASCII.GetBytes(input))));
+    }
+
+    private static void TestSupportReceipt()
+    {
+        long wall = Int("now"), elapsed = 10;
+        Check(FronteraTunnelOffer.TryRead(Heartbeat(PolicyGeneration, 90), Text("viewer"), Text("bearer"),
+            Int("agent"), 0, out var offer), "policy-bound offer");
+        var wire = new FronteraTunnelWire(offer, () => offer, () => elapsed);
+        using (var proof = new FronteraTunnelProof(wire, () => wall))
+        {
+            var bytes = ReplaceFingerprint(Text("launch"), proof.PublicKey);
+            UsePolicyGeneration(bytes);
+            var message = LaunchReply(bytes);
+            var receipt = PolicyReceipt(message);
+            Check(!proof.TryReadLaunch(message, out _), "rotated generation requires a receipt");
+            message["support"] = receipt;
+            Check(FronteraTunnelWire.TryReadResponse(FronteraTunnelOperation.Poll, Encoding.UTF8.GetBytes(Json.Serialize(message)),
+                out var parsed) && proof.TryReadLaunch(parsed, out _), "verify portal policy and attempt at inclusive start");
+            foreach (var key in receipt.Keys)
+            {
+                var changed = RoundTrip(message);
+                var fields = (Dictionary<string, object>)changed["support"];
+                fields[key] = fields[key] is long n ? (object)(n + 1) : new string('a', 64);
+                Check(!proof.TryReadLaunch(changed, out _), "reject changed support " + key);
+            }
+            foreach (var key in new[] { "attempt", "role", "user_id" })
+            {
+                var changed = RoundTrip(message);
+                changed[key] = key == "user_id" ? (object)24L : key == "role" ? "admin" : new string('a', 32);
+                Check(!proof.TryReadLaunch(changed, out _), "reject launch drift " + key);
+            }
+            var extra = RoundTrip(message);
+            ((Dictionary<string, object>)extra["support"])["allow"] = true;
+            Check(!proof.TryReadLaunch(extra, out _), "reject unrecognized approval attributes");
+            --wall;
+            Check(!proof.TryReadLaunch(parsed, out _), "policy is not yet valid");
+            ++wall;
+            Check(proof.TryReadLaunch(parsed, out var launch), "verified scoped support");
+            wall += 120000;
+            Check(!proof.TryReadLaunch(parsed, out _) && !proof.TrySignLaunch(launch, out _), "expiry before signing");
+        }
     }
 
     private static Dictionary<string, string> TestCng()

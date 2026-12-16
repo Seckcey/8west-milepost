@@ -234,6 +234,7 @@ namespace EightWest.Agent
             request.Timeout = RequestMilliseconds;
             request.ReadWriteTimeout = RequestMilliseconds;
             request.MaximumResponseHeadersLength = 8;
+            if (command.Operation == FronteraTunnelOperation.Poll) request.Headers["X-Frontera-Support"] = "v1";
             if (!authority.TryAuthorize(request)) return default;
 
             using (cancellation.Register(() => Abort(request)))
@@ -416,7 +417,7 @@ namespace EightWest.Agent
                 case FronteraTunnelOperation.Poll:
                     return HasState(reply, "registered", "protocol", "state")
                         || HasState(reply, "unavailable", "protocol", "state")
-                        || HasState(reply, "launch", "protocol", "state", "attempt", "user_id", "role", "challenge");
+                        || IsLaunch(reply);
                 case FronteraTunnelOperation.RegistrationOpen:
                     return HasState(reply, "opened", "protocol", "state", "binding", "nonce", "generation", "lease")
                         && ValidRegistrationReply(reply);
@@ -440,6 +441,12 @@ namespace EightWest.Agent
         private static bool ValidRegistrationReply(Dictionary<string, object> reply)
             => IsGeneration(reply["generation"]) && IsRegistrationHex(reply["lease"] as string)
                 && IsRegistrationHex(reply["nonce"] as string) && IsRegistrationHex(reply["binding"] as string);
+
+        internal static bool IsLaunch(Dictionary<string, object> reply)
+            => HasState(reply, "launch", "protocol", "state", "attempt", "user_id", "role", "challenge")
+                || (HasState(reply, "launch", "protocol", "state", "attempt", "user_id", "role", "challenge", "support")
+                    && reply["support"] is Dictionary<string, object> support
+                    && Exact(support, "scope", "enrollment_generation", "reference_hash", "valid_from", "expires_at", "binding"));
 
         private static bool IsGeneration(object value)
             => value is long generation && generation > 0 && generation <= FronteraTunnelOffer.MaxGeneration;

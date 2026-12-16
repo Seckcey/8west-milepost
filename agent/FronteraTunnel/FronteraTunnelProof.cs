@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Security.Cryptography;
 using System.Text;
@@ -70,16 +71,17 @@ namespace EightWest.Agent
         {
             launch = null;
             if (reply == null || !_wire.IsCurrent()
-                || !FronteraTunnelWire.HasState(reply, "launch", "protocol", "state", "attempt", "user_id", "role", "challenge")
+                || !FronteraTunnelWire.IsLaunch(reply)
                 || !TryHex(reply["attempt"] as string, 16, out var attempt) || !Nonzero(attempt)
                 || !(reply["user_id"] is long staff) || staff <= 0 || RoleCode(reply["role"] as string) == 0
+                || !SupportReceipt.TryRead(reply, _unixMilliseconds(), _wire.ElapsedMilliseconds, out var support)
                 || !TryReadChallenge(reply["challenge"] as string, 1, staff, _wire.Offer, _fingerprint, new byte[16],
-                    out var challenge)) return false;
+                    out var challenge, support)) return false;
 
             lock (_gate)
             {
                 if (!CanBeginLaunch()) return false;
-                launch = new Launch(_issuedHere, reply["attempt"] as string, reply["role"] as string, challenge);
+                launch = new Launch(_issuedHere, reply["attempt"] as string, reply["role"] as string, challenge, support);
                 return true;
             }
         }
@@ -89,8 +91,9 @@ namespace EightWest.Agent
             signature = null;
             lock (_gate)
             {
+                bool LaunchOpen() => _wire.IsCurrent() && launch.Current(_unixMilliseconds(), _wire.ElapsedMilliseconds);
                 if (launch?.IssuedBy(_issuedHere) != true || !CanBeginLaunch()
-                    || !TrySignOnce(launch.ProofId, launch, launch.Challenge, _wire.IsCurrent, out signature)) return false;
+                    || !TrySignOnce(launch.ProofId, launch, launch.Challenge, LaunchOpen, out signature)) return false;
                 _activeLaunch = launch;
                 _activeRenewals = 0;
                 return true;
@@ -213,7 +216,7 @@ namespace EightWest.Agent
                 || !FronteraTunnelWire.HasState(reply, "renewal", "protocol", "state", "challenge")
                 || !FronteraTunnelWire.TryBase64Url(registration.Session, 16, out var session)
                 || !TryReadChallenge(reply["challenge"] as string, 2, registration.Launch.Staff, _wire.Offer, _fingerprint, session,
-                    out var challenge) || !Equal(challenge, StaffOffset, registration.Launch.Identity)) return false;
+                    out var challenge, registration.Launch.Support) || !Equal(challenge, StaffOffset, registration.Launch.Identity)) return false;
             bool RenewalOpen() => IsCurrent(registration, registration.HardExpiry);
             var proofId = "renewal:" + Hex(Hash(challenge));
             lock (_gate)
@@ -231,7 +234,7 @@ namespace EightWest.Agent
         }
 
         internal static bool TryReadChallenge(string hex, byte operation, long staff, FronteraTunnelOffer offer,
-            byte[] fingerprint, byte[] session, out byte[] challenge)
+            byte[] fingerprint, byte[] session, out byte[] challenge, SupportReceipt support = null)
         {
             challenge = null;
             if (!TryHex(hex, ChallengeBytes, out var bytes) || !Equal(bytes, 0, DeviceDomain)
@@ -245,7 +248,7 @@ namespace EightWest.Agent
             var client = (long)ReadUInt64(bytes, StaffOffset + 16);
             var agent = (long)ReadUInt64(bytes, StaffOffset + 24);
             var generation = (long)ReadUInt64(bytes, StaffOffset + 32);
-            if (!offer.MatchesGeneration(tenant, client, agent, generation)) return false;
+            if (!offer.MatchesGeneration(tenant, client, agent, generation, support)) return false;
             challenge = bytes;
             return true;
         }
@@ -340,7 +343,10 @@ namespace EightWest.Agent
 
         private bool IsCurrent(Registration registration, long deadline)
         {
-            return _wire.IsCurrent() && registration.IsBefore(deadline, _unixMilliseconds(), _wire.ElapsedMilliseconds);
+            if (!_wire.IsCurrent()) return false;
+            var unix = _unixMilliseconds();
+            var elapsed = _wire.ElapsedMilliseconds;
+            return registration.Launch.Current(unix, elapsed) && registration.IsBefore(deadline, unix, elapsed);
         }
 
         private static bool Future(long now, long expiry, long bound)
@@ -428,6 +434,60 @@ namespace EightWest.Agent
             _wire.ProofDisposed();
         }
 
+        // Only the authenticated portal poll can supply this record. Its digest is
+        // committed by the prior offer and the broker challenge. Neither a capability
+        // advertisement nor a receipt on its own establishes an enrolled device.
+        internal sealed class SupportReceipt
+        {
+            private readonly long _tenant, _client, _agent, _enrolled, _generation, _from;
+            private readonly string _reference, _binding;
+            internal readonly long ExpiresUnix, Until;
+
+            private SupportReceipt(long tenant, long client, long agent, long enrolled, long generation,
+                long from, long expires, long until, string reference, string binding)
+            {
+                _tenant = tenant; _client = client; _agent = agent; _enrolled = enrolled; _generation = generation;
+                _from = from; ExpiresUnix = expires; Until = until; _reference = reference; _binding = binding;
+            }
+
+            internal bool Matches(long tenant, long client, long agent, long enrolled, long generation)
+                => tenant == _tenant && client == _client && agent == _agent && enrolled == _enrolled && generation == _generation;
+
+            internal bool Current(long unix, long elapsed) => unix >= _from && unix < ExpiresUnix && elapsed >= 0 && elapsed < Until;
+
+            internal bool SameFields(Dictionary<string, object> fields)
+                => Equals(fields["scope"], "screen_and_control") && Equals(fields["enrollment_generation"], _enrolled)
+                    && Equals(fields["reference_hash"], _reference) && Equals(fields["binding"], _binding)
+                    && Equals(fields["valid_from"], _from / 1000) && Equals(fields["expires_at"], ExpiresUnix / 1000);
+
+            internal static bool TryRead(Dictionary<string, object> reply, long unix, long elapsed, out SupportReceipt receipt)
+            {
+                receipt = null;
+                if (!reply.TryGetValue("support", out var raw)) return true;
+                if (!(raw is Dictionary<string, object> fields) || !Equals(fields["scope"], "screen_and_control")
+                    || !(fields["enrollment_generation"] is long enrolled) || enrolled <= 0 || enrolled > FronteraTunnelOffer.MaxGeneration
+                    || !(fields["valid_from"] is long from) || !(fields["expires_at"] is long expires)
+                    || from <= 0 || expires <= from || expires > 253402300799L || elapsed < 0
+                    || unix < from * 1000 || unix >= expires * 1000
+                    || !(fields["reference_hash"] is string reference) || !TryHex(reference, 32, out _)
+                    || !TryHex(reply["challenge"] as string, ChallengeBytes, out var bytes)) return false;
+                var tenant = (long)ReadUInt64(bytes, StaffOffset + 8);
+                var client = (long)ReadUInt64(bytes, StaffOffset + 16);
+                var agent = (long)ReadUInt64(bytes, StaffOffset + 24);
+                var transcript = string.Format(CultureInfo.InvariantCulture,
+                    "frontera-staff-policy-v1\n{0}\n{1}\n{2}\n{3}\n{4}\n{5}\nscreen_and_control\n{6}\n{7}\n{8}",
+                    tenant, client, agent, enrolled, reply["user_id"], reply["role"], reference, from, expires);
+                var digest = Hash(Encoding.ASCII.GetBytes(transcript));
+                var generation = (long)(ReadUInt64(digest, 0) >> 4) + 1;
+                var binding = Hex(Hash(Encoding.ASCII.GetBytes("frontera-staff-launch-v1\n" + Hex(digest)
+                    + "\n" + reply["attempt"] + "\n" + reply["challenge"])));
+                if (!Equals(fields["binding"], binding)) return false;
+                receipt = new SupportReceipt(tenant, client, agent, enrolled, generation, from * 1000, expires * 1000,
+                    FronteraTunnelRunClock.Add(elapsed, expires * 1000 - unix), reference, binding);
+                return true;
+            }
+        }
+
         internal sealed class Launch
         {
             private readonly object _issuer;
@@ -435,6 +495,12 @@ namespace EightWest.Agent
             internal string Attempt { get; }
             internal string Role { get; }
             internal long Staff { get; }
+            internal SupportReceipt Support { get; }
+            internal bool Current(long unix, long elapsed) => Support == null || Support.Current(unix, elapsed);
+            internal bool SameSupport(Dictionary<string, object> reply)
+                => reply.TryGetValue("support", out var raw)
+                    ? Support != null && raw is Dictionary<string, object> fields && Support.SameFields(fields)
+                    : Support == null;
             internal string ProofId { get; }
             private readonly byte[] _challenge;
             internal byte[] Challenge => (byte[])_challenge.Clone();
@@ -448,8 +514,9 @@ namespace EightWest.Agent
                 }
             }
 
-            internal Launch(object issuer, string attempt, string role, byte[] challenge)
+            internal Launch(object issuer, string attempt, string role, byte[] challenge, SupportReceipt support = null)
             {
+                Support = support;
                 _issuer = issuer;
                 Attempt = attempt;
                 Role = role;

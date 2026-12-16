@@ -91,7 +91,8 @@ namespace EightWest.Agent
             return true;
         }
 
-        internal bool MatchesGeneration(long tenant, long client, long agent, long generation)
+        internal bool MatchesGeneration(long tenant, long client, long agent, long generation,
+            FronteraTunnelProof.SupportReceipt support = null)
         {
             if (tenant <= 0 || client <= 0 || agent != AgentId || generation != Generation) return false;
             var bytes = System.Text.Encoding.UTF8.GetBytes(_bearer);
@@ -101,7 +102,9 @@ namespace EightWest.Agent
             var input = string.Format(CultureInfo.InvariantCulture, "milepost-frontera-generation-v1\n{0}\n{1}\n{2}\n{3}",
                 tenant, client, agent, bearerHash);
             var hash = FronteraTunnelProof.Hash(System.Text.Encoding.ASCII.GetBytes(input));
-            return (FronteraTunnelProof.ReadUInt64(hash, 0) >> 4) + 1 == (ulong)generation;
+            long enrolled = (long)(FronteraTunnelProof.ReadUInt64(hash, 0) >> 4) + 1;
+            return support == null ? enrolled == generation
+                : enrolled != generation && support.Matches(tenant, client, agent, enrolled, generation);
         }
 
         private static bool TryNormalizeOrigin(string raw, out string origin)

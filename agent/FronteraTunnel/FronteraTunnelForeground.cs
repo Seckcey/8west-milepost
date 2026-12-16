@@ -203,14 +203,23 @@ namespace EightWest.Agent
             return _visibleUntil == 0 ? now - _peer.ConnectedAt < StartupMilliseconds : now < _visibleUntil;
         }
 
-        internal bool TryRequest(Kind kind, string nonce, Peer peer, long now, out byte[] wire, BeginAuthorization authorization = null)
+        internal bool TryRequest(Kind kind, string nonce, Peer peer, long now, out byte[] wire, BeginAuthorization authorization = null,
+            FronteraTunnelProof.Launch approved = null)
         {
             wire = null;
             if (!Observe(peer, now) || _outstanding != null || !CanRequest(kind)) return false;
             var isBegin = kind == Kind.Begin;
             long hardUntil = 0;
             if (isBegin && !TryAuthorizedDeadline(authorization, now, out hardUntil)) return false;
-            if (!TryEncode(kind, nonce, isBegin ? authorization.Data.Payload : null, out wire)) return false;
+            string payload = isBegin ? authorization.Data.Payload : null;
+            if (approved != null)
+            {
+                if (kind != Kind.Prepare || approved.Support == null || approved.Attempt != _launch.Attempt
+                    || now >= approved.Support.Until) return false;
+                payload = string.Format(CultureInfo.InvariantCulture, "SUPPORT_V1 {0} {1} {2} screen_and_control {3}",
+                    approved.Attempt, approved.Staff, approved.Role, approved.Support.ExpiresUnix);
+            }
+            if (!TryEncode(kind, nonce, payload, out wire)) return false;
             if (_used.Count >= _nonceLimit || !_used.Add(nonce))
             {
                 wire = null;
@@ -359,10 +368,14 @@ namespace EightWest.Agent
             var index = Array.IndexOf(Names, tokens[1]);
             if (index < 0) return false;
             var kind = (Kind)index;
-            var count = kind == Kind.Begin ? 10 : kind == Kind.Prepared ? 2 : 0;
+            var count = kind == Kind.Begin ? 10 : kind == Kind.Prepared ? 2 : kind == Kind.Prepare && tokens.Length != 3 ? 6 : 0;
             if (tokens.Length != count + 3) return false;
             var fields = new string[count];
             Array.Copy(tokens, 3, fields, 0, count);
+            if (kind == Kind.Prepare && count != 0 && (fields[0] != "SUPPORT_V1" || !ValidNonce(fields[1])
+                || !TryReadHardExpiry(fields[2], out _) || (fields[3] != "admin" && fields[3] != "tech")
+                || fields[4] != "screen_and_control" || !TryReadHardExpiry(fields[5], out var expires)
+                || expires > 253402300799000L)) return false;
             if (kind == Kind.Prepared && !FronteraTunnelWire.Distinct32(fields[0], fields[1])) return false;
             if (kind == Kind.Begin && !ValidateBegin(fields)) return false;
             frame = new Frame(kind, tokens[2], fields);

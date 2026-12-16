@@ -66,7 +66,8 @@ namespace EightWest.Agent
             // verified in the signed broker transcript. Recheck it against this exact offer epoch.
             var identity = launch.Identity;
             if (!offer.MatchesGeneration((long)Proof.ReadUInt64(identity, 8), (long)Proof.ReadUInt64(identity, 16),
-                (long)Proof.ReadUInt64(identity, 24), (long)Proof.ReadUInt64(identity, 32))) return false;
+                (long)Proof.ReadUInt64(identity, 24), (long)Proof.ReadUInt64(identity, 32), launch.Support)
+                || !launch.Current(begin.VerifiedUnixMilliseconds, begin.VerifiedAt)) return false;
 
             scope = new FronteraStopProofScope(new FronteraStopProofIdentity(offer.Generation, launch.Attempt, run, begin.Connection),
                 begin, hardUntil);

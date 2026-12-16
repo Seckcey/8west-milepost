@@ -465,7 +465,7 @@ namespace EightWest.Agent
 
         private FronteraTunnelRunDeadlines ReadBounds(Attempt run) =>
             new FronteraTunnelRunDeadlines(run.PrepareNonce, ++run.SnapshotSequence, _clock.Now, _clock.Unix,
-                run.NativeUntil, _onlineUntil, Add(_offer.ReceivedAt, FronteraTunnelOffer.LifetimeMilliseconds),
+                run.NativeUntil, Math.Min(_onlineUntil, ApprovalUntil(run)), Add(_offer.ReceivedAt, FronteraTunnelOffer.LifetimeMilliseconds),
                 Math.Min(run.HardUntil, _clock.Project(run.HardUnix)), run.VisibleUntil, PendingJoinUntil(run));
 
         private static long? PendingJoinUntil(Attempt run) =>
@@ -611,7 +611,8 @@ namespace EightWest.Agent
             }
             var run = _attempt;
             if (run == null || run.Stage == Stage.Stopped) return true;
-            if (_clock.Now >= _onlineUntil || (checkVisibility && run.Link != null && !run.Link.Observe(_readPeer(), _clock.Now))
+            if (!run.Launch.Current(_clock.Unix, _clock.Now) || _clock.Now >= _onlineUntil
+                || (checkVisibility && run.Link != null && !run.Link.Observe(_readPeer(), _clock.Now))
                 || (run.Stage == Stage.Present && _clock.Now >= run.PresentUntil)
                 || (run.JoinUntil == 0 && _clock.Now >= run.ProveUntil)
                 || (PendingJoinUntil(run) is long joinUntil && _clock.Now >= joinUntil)
@@ -859,6 +860,9 @@ namespace EightWest.Agent
 
         private Work NewWork(Kind kind, Attempt run) => new Work(kind, run, _clock.Now);
 
+        private long ApprovalUntil(Attempt run) => run.Launch.Support == null ? long.MaxValue
+            : Math.Min(run.Launch.Support.Until, _clock.Project(run.Launch.Support.ExpiresUnix));
+
         private Work Broker(Attempt run, FronteraTunnelOperation op)
         {
             var work = NewWork(Kind.Broker, run);
@@ -898,7 +902,8 @@ namespace EightWest.Agent
             var work = NewWork(Kind.Foreground, run);
             work.Command = kind;
             work.Nonce = nonce;
-            if (!run.Link.TryRequest(kind, nonce, _readPeer(), _clock.Now, out work.Bytes, authorization))
+            var approved = kind == Foreground.Kind.Prepare && run.Launch.Support != null ? run.Launch : null;
+            if (!run.Link.TryRequest(kind, nonce, _readPeer(), _clock.Now, out work.Bytes, authorization, approved))
             {
                 StopAttempt();
                 return null;
@@ -1077,6 +1082,9 @@ namespace EightWest.Agent
                 _stopUntil = _drainedAt = _signedStopUntil = 0;
                 _stoppedNonce = null;
                 var launchUntil = Math.Min(_onlineUntil, Add(_offer.ReceivedAt, FronteraTunnelOffer.LifetimeMilliseconds));
+                if (!launch.Current(_clock.Unix, _clock.Now)) return;
+                if (launch.Support != null) launchUntil = Math.Min(launchUntil,
+                    Math.Min(launch.Support.Until, _clock.Project(launch.Support.ExpiresUnix)));
                 _attempt = new Attempt(launch)
                 {
                     PresentUntil = Math.Min(launchUntil, Add(_clock.Now, Foreground.StartupMilliseconds)),
@@ -1088,7 +1096,7 @@ namespace EightWest.Agent
             var original = run.Launch;
             if (!Equals(reply["attempt"], original.Attempt) || !Equals(reply["role"], original.Role)
                 || !Equals(reply["user_id"], original.Staff)
-                || !Equals(reply["challenge"], Proof.Hex(original.Challenge)))
+                || !Equals(reply["challenge"], Proof.Hex(original.Challenge)) || !original.SameSupport(reply))
             {
                 StopAttempt();
                 return;

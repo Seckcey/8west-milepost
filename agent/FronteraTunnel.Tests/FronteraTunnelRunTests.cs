@@ -16,6 +16,7 @@ internal static partial class Program
     {
         var start = _checks;
         RunHappyPathAndDeadlines();
+        RunSupportPolicy();
         RunInvalidOffersAndProofs();
         RunCanceledCompletions();
         RunStopEvidence();
@@ -26,6 +27,42 @@ internal static partial class Program
         RunRevocationOrderingAndScopedStop();
         RunForegroundMediaBridgeTests();
         return _checks - start;
+    }
+
+    private static void RunSupportPolicy()
+    {
+        using (var f = new RunFixture(policy: true))
+        {
+            f.HardDuration = 300000;
+            f.Activate();
+            var run = f.Run.ReadNativeDeadlines().Value.Run;
+            for (int i = 0; i < 118; i++)
+            {
+                Check(f.Grant(run), "independent grants in an approved session");
+                f.Advance(1000);
+                if (i == 59) Check(FronteraTunnelOffer.TryRead(Heartbeat(PolicyGeneration, 90), Text("viewer"),
+                    Text("bearer"), Int("agent"), f.Now, out var renewed) && f.Run.ObserveOffer(renewed),
+                    "fresh heartbeat preserves the same approval");
+                f.Drive();
+            }
+            Check(f.Count("RenewMedia") == 5, "policy generation remains bound through renewal");
+            Check(f.Run.ReadNativeDeadlines().Value.PollUntil == 120000, "approval caps foreground deadline");
+            f.Advance(120000 - f.Now);
+            f.Drive();
+            Check(!f.Run.ReadNativeDeadlines().HasValue && !f.Grant(run), "approval ends at exclusive expiry");
+        }
+        using (var f = new RunFixture(policy: true) { RepollChange = "revoke" })
+        {
+            f.Activate(false);
+            Check(f.Count("REPOLL") == 1 && f.Count("Prove") == 0 && f.Count("BEGIN") == 0,
+                "withdrawn preauthorization cannot progress from preparation to sharing");
+        }
+        using (var f = new RunFixture(policy: true))
+        {
+            f.Activate();
+            f.Run.ObserveOffer(Offer(f.Now));
+            Check(!f.Run.ReadNativeDeadlines().HasValue, "returning to attended enrollment retires prior approval");
+        }
     }
 
     private static void RunHappyPathAndDeadlines()
@@ -703,9 +740,14 @@ internal static partial class Program
 
         internal Func<FronteraTunnelRunTime> ReadTimeOverride;
 
-        internal RunFixture(IFronteraStopSignatureVerifier stopVerifier = null)
+        private readonly bool _policy;
+        internal RunFixture(IFronteraStopSignatureVerifier stopVerifier = null, bool policy = false)
         {
-            Run = new FronteraTunnelRun(Offer(), () => ReadTimeOverride?.Invoke() ?? CurrentTime, Peer, () => Nonce(++_nonce), this,
+            _policy = policy;
+            var offer = Offer();
+            if (policy) Check(FronteraTunnelOffer.TryRead(Heartbeat(PolicyGeneration, 90), Text("viewer"), Text("bearer"),
+                Int("agent"), 1, out offer), "scoped fixture offer");
+            Run = new FronteraTunnelRun(offer, () => ReadTimeOverride?.Invoke() ?? CurrentTime, Peer, () => Nonce(++_nonce), this,
                 (wire, wall) =>
                 {
                     _proof = new Proof(wire, wall);
@@ -801,6 +843,8 @@ internal static partial class Program
             {
                 case Foreground.Kind.Hello: action = "HELLO"; kind = Foreground.Kind.HelloAck; break;
                 case Foreground.Kind.Prepare:
+                    Check(_policy ? string.Join(" ", frame.Fields) == "SUPPORT_V1 " + AttemptId + " 23 tech screen_and_control 1797264120000"
+                        : frame.Fields.Length == 0, "foreground uses only the verified authority for this attempt");
                     action = "PREPARE";
                     kind = Foreground.Kind.PrepareAck;
                     _prepared = true;
@@ -844,11 +888,14 @@ internal static partial class Program
                     if (_proven) { response = Reply("registered"); break; }
                     if (_prepared) action = "REPOLL";
                     _launch = ReplaceFingerprint(Text("launch"), PublicKey);
+                    if (_policy) UsePolicyGeneration(_launch);
                     _launch[_launch.Length - 1] ^= (byte)(Hex(AttemptId).Last() ^ Hex(Text("attempt")).Last());
                     response = Reply("launch", "attempt", AttemptId, "user_id", Int("staff"), "role", "tech", "challenge", Proof.Hex(_launch));
+                    if (_policy) response["support"] = PolicyReceipt(response);
                     if (action != "REPOLL") break;
                     switch (RepollChange)
                     {
+                        case "revoke": response.Remove("support"); break;
                         case "attempt": response["attempt"] = Nonce(19000); break;
                         case "role": response["role"] = "admin"; break;
                         case "user_id": response["user_id"] = Int("staff") + 1; break;
@@ -878,6 +925,7 @@ internal static partial class Program
                     break;
                 case FronteraTunnelOperation.ChallengeMedia:
                     var renewal = ReplaceFingerprint(Text("renew"), PublicKey);
+                    if (_policy) UsePolicyGeneration(renewal);
                     renewal[renewal.Length - 1] ^= (byte)++_renewal;
                     response = Reply("renewal", "challenge", Proof.Hex(renewal));
                     break;
