@@ -66,7 +66,8 @@ namespace EightWest.Agent
             internal Proof.HostBootstrap Bootstrap;
             internal FronteraTunnelOffer BootstrapOffer;
             internal Dictionary<string, object> Renewal;
-            internal bool Signed, Finished, BrokerUncertain, BrokerExpired, DrainStarted, Drained;
+            internal bool? LocalResourcesReleased;
+            internal bool Signed, Finished, BrokerUncertain, BrokerExpired, DrainStarted, Drained, HostExited;
             internal int LiveDisabled;
             internal byte[] StopAck;
             internal long PresentUntil, LaunchUntil, ProveUntil, CheckAt, VisibleUntil, PrepareAt, RepollAt, JoinUntil, RegisterUntil;
@@ -274,6 +275,8 @@ namespace EightWest.Agent
             return snapshot.StopNoticeRecorded && snapshot.TimelyDrain;
         });
         internal bool Retired => Change(() => _retired);
+        private string _stopStage;
+        internal string StopStage => Change(() => _stopStage);
         internal FronteraTunnelRetirement Retirement => _wire.Retirement;
         internal FronteraTunnelWire RegistrationWire => _wire;
 
@@ -346,6 +349,12 @@ namespace EightWest.Agent
             if (proof == null || proof.StopUntil == 0) return false;
             if (_mediaObserver != null && _mediaObserver.Attempt == source.Attempt)
                 _mediaObserver.HoldingStopProof = false;
+            if (_attempt?.Stage == Stage.Stopped && _attempt.Launch.Attempt == source.Attempt)
+            {
+                var snapshot = StopProofSnapshot();
+                _attempt.LocalResourcesReleased = snapshot.LocalSettlementObserved
+                    && snapshot.HeldInputsReleased && snapshot.BuffersReturned;
+            }
             DetachStopProof();
             FinishStoppedAttempt();
             return true;
@@ -401,8 +410,26 @@ namespace EightWest.Agent
             return true;
         });
 
+        // Installed foreground reports this only after the exact helper has exited,
+        // its pipe and monitor have settled, and its transport has been disposed.
+        internal void RecordHostExit(long generation, string attempt, bool hadMedia) => Change(() =>
+        {
+            var run = _attempt;
+            if (generation != _offer.Generation || run?.Stage != Stage.Stopped || !run.DrainStarted
+                || run.Launch.Attempt != attempt || IsHoldingHostCompletionLocked) return false;
+            if (run.LocalResourcesReleased == false || (hadMedia && run.LocalResourcesReleased != true)) return false;
+            run.HostExited = true;
+            return true;
+        });
+
         internal bool CanReleaseEpoch(bool brokerRegistrationExpired) => Change(() =>
-            _retired && _attempt == null && _poll == null && brokerRegistrationExpired && !IsHoldingHostCompletionLocked);
+        {
+            if (!_retired || !brokerRegistrationExpired || _poll != null || IsHoldingHostCompletionLocked) return false;
+            // Permit replacement of a dead registration only. Never resume the old
+            // attempt or change the drain result or signed Stop evidence.
+            if (_attempt?.HostExited == true) FinishStoppedAttempt(expiredRegistration: true);
+            return _attempt == null;
+        });
 
         internal string BrokerExpiryAttempt() => Change(() =>
             _attempt?.Stage == Stage.Stopped && _attempt.BrokerUncertain && !_attempt.BrokerExpired
@@ -593,7 +620,10 @@ namespace EightWest.Agent
                 || (run.NativeUntil != 0 && _clock.Now >= run.NativeUntil)
                 || (run.HardUnix != 0 && (_clock.Now >= run.HardUntil || _clock.Unix >= run.HardUnix))
                 || (run.TransportUntil != 0 && (_clock.Now >= run.TransportUntil || _clock.Unix >= run.TransportUnix)))
-                StopAttempt();
+                StopAttempt(stage: _clock.Now >= _onlineUntil ? "PollExpired"
+                    : run.NativeUntil != 0 && _clock.Now >= run.NativeUntil ? "NativeExpired"
+                    : run.TransportUntil != 0 && (_clock.Now >= run.TransportUntil || _clock.Unix >= run.TransportUnix)
+                        ? "TransportExpired" : "VisibilityOrDeadline");
             return true;
         }
 
@@ -684,10 +714,12 @@ namespace EightWest.Agent
             return true;
         }
 
-        private void StopAttempt(byte[] ack = null, bool fromHelperStop = false, FronteraTunnelRunTime? terminalAt = null)
+        private void StopAttempt(byte[] ack = null, bool fromHelperStop = false, FronteraTunnelRunTime? terminalAt = null,
+            [System.Runtime.CompilerServices.CallerMemberName] string stage = null)
         {
             var run = _attempt;
             if (run == null || run.Stage == Stage.Stopped) return;
+            _stopStage = run.Stage + "/" + (fromHelperStop ? "HelperStop" : stage);
             var stoppedAt = _clockFaulted ? default : new FronteraTunnelRunTime(_clock.Now, _clock.Unix);
             if (!_clockFaulted && terminalAt.HasValue && CanAnchorTerminalTime(run, terminalAt.Value))
                 stoppedAt = terminalAt.Value;
@@ -721,7 +753,7 @@ namespace EightWest.Agent
             QueueCancellation(run.Cancellation);
         }
 
-        private void FinishStoppedAttempt()
+        private void FinishStoppedAttempt(bool expiredRegistration = false)
         {
             var run = _attempt;
             if (run?.Stage != Stage.Stopped) return;
@@ -731,7 +763,8 @@ namespace EightWest.Agent
                 try { if (!_signer.FinishRun(run.Launch)) Retire(); }
                 catch (Exception) { Retire(); }
             }
-            if (_foreground != null || _control != null || _poll != null || !run.Drained
+            if (_foreground != null || _control != null || _poll != null
+                || (!run.Drained && !(expiredRegistration && run.HostExited))
                 || _drain != null || _ack != null || (run.StopAck != null && _clock.Now < run.DrainUntil)
                 || (run.BrokerUncertain && !run.BrokerExpired)
                 || IsHoldingHostCompletionLocked) return;
@@ -967,6 +1000,7 @@ namespace EightWest.Agent
             {
                 _drain = null;
                 run.Drained = result is FronteraTunnelRunDrain drain && drain.Confirmed;
+                if (!run.Drained) Retire(FronteraTunnelRetirement.RegistrationLost);
                 if (!_clockFaulted && run.Drained)
                 {
                     _drainedAt = _clock.Now;
@@ -1002,7 +1036,11 @@ namespace EightWest.Agent
                 else return;
                 if (!_retired && run == _attempt && run.Stage != Stage.Stopped)
                 {
-                    try { if (!Accept(work, result)) StopAttempt(); }
+                    try
+                    {
+                        if (!Accept(work, result)) StopAttempt(stage: work.Kind == Kind.Broker
+                            ? work.Operation.ToString() : work.Kind.ToString());
+                    }
                     catch (Exception) { Retire(); }
                 }
             }

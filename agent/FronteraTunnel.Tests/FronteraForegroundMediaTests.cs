@@ -1361,7 +1361,63 @@ internal static partial class Program
                 && outcome.Finalized && !outcome.LocalDrainConfirmed && !outcome.CleanupConfirmed
                 && outcome.PipeSettled && outcome.MonitorSettled && outcome.ProcessExited,
                 "missing local SETTLED prevents cleanup confirmation even when pipe, monitor and process exit settle");
+            hostFix.Run.ObserveOffer(null);
+            Check(!hostFix.Run.CanReleaseEpoch(true), "missing input release evidence holds the epoch after exit");
             hostFix.CheckNoFaults();
+        }
+
+        using (var f = new SyntheticInstalledHostFixture(500, 500))
+        {
+            await f.DriveAsync().ConfigureAwait(false);
+            Check(f.Media != null && !f.Media.HasMediaScopeBound, "panel connected before media");
+            f.Run.Stop();
+            var cleanup = f.StartCleanupStepsAsync();
+            await f.WaitForConditionAsync(() => !f.Media.Channel.Alive, "pre-media pipe closed").ConfigureAwait(false);
+            f.AdvanceRaw(3100);
+            f.Host.NotifyClockChanged();
+            await f.WaitAsync(cleanup, "pre-media drain timed out").ConfigureAwait(false);
+            Check(f.Run.Retired && !f.Run.CanReleaseEpoch(true), "live panel holds timed out registration");
+            f.Peer.Exited = true;
+            f.Host.NotifyClockChanged();
+            await f.WaitAsync(f.Peer.DisposedSignal.Task, "late panel exit").ConfigureAwait(false);
+            Check(!f.Run.CanReleaseEpoch(false), "pre-media recovery waits for independent expiry");
+            await f.WaitForConditionAsync(() => f.Run.CanReleaseEpoch(true),
+                "pre-media launch released after late exit").ConfigureAwait(false);
+            Check(!f.Run.StopDrained && !f.Run.StopReceipt, "late panel exit never confirms Stop");
+            f.CheckNoFaults();
+        }
+
+        // A partial SETTLED is never a successful Stop. A retired registration can be
+        // replaced only after independent expiry, local teardown and explicit input release.
+        foreach (var released in new[] { false, true })
+        using (var f = new SyntheticInstalledHostFixture(500, 500))
+        {
+            await f.ActivateAsync().ConfigureAwait(false);
+            var media = f.Media;
+            f.Run.Stop();
+            var cleanup = f.StartCleanupStepsAsync();
+            await f.WaitForConditionAsync(() => media.LocalDrainEntered, "partial drain entered").ConfigureAwait(false);
+            var evidence = f.BuildEvidence();
+            f.SendRaw(evidence.Stop);
+            f.SendSettled(false, released, true);
+            f.SendRaw(evidence.Ended);
+            await f.WaitAsync(cleanup, "partial drain finished").ConfigureAwait(false);
+            await f.WaitAsync(media.ObservationCompletion, "partial observation finished").ConfigureAwait(false);
+            f.Run.ObserveOffer(null);
+            Check(!f.Run.CanReleaseEpoch(true), "a live peer holds the retired epoch");
+            f.Peer.Exited = true;
+            f.Host.NotifyClockChanged();
+            await f.WaitAsync(f.Peer.DisposedSignal.Task, "partial peer disposed").ConfigureAwait(false);
+            await f.WaitForConditionAsync(() => !f.Host.HasActiveLaunch && !f.Run.IsHoldingHostCompletion,
+                "partial launch released").ConfigureAwait(false);
+            Check(!f.Run.CanReleaseEpoch(false), "retirement still requires registration expiry");
+            if (released)
+                await f.WaitForConditionAsync(() => f.Run.CanReleaseEpoch(true),
+                    "retired epoch released after teardown and independent expiry").ConfigureAwait(false);
+            else
+                Check(!f.Run.CanReleaseEpoch(true), "unreleased inputs hold the retired epoch");
+            Check(!f.Run.StopDrained && f.Host.HasUnconfirmedStopOutcome, "retirement never upgrades Stop");
+            f.CheckNoFaults();
         }
 
         // 6. InstalledForeground.Dispose under live monitor bounds shutdown wait and never disposes Peer until monitor finishes.

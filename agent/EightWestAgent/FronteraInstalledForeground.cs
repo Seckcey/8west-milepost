@@ -679,7 +679,10 @@ namespace EightWest.Agent
                 try
                 {
                     if (await Task.WhenAny(owned.PresentSettled.Task, expired).ConfigureAwait(false) != owned.PresentSettled.Task)
+                    {
+                        DeferTeardown(owned);
                         return default;
+                    }
 
                     if (owned.Media != null && owned.Media.HasMediaScopeBound)
                     {
@@ -717,10 +720,7 @@ namespace EightWest.Agent
 
                     if (!pipeSettled || !monitorSettled || !exited || deadline.IsCancellationRequested || _now() >= until)
                     {
-                        lock (_gate) owned.TimedOutOrFaulted = true;
-                        owned.DrainCompleted.TrySetResult(true);
-                        if (owned.Media != null) StartLateExitCleanupIfNeeded(owned);
-                        NotifyStateChanged();
+                        DeferTeardown(owned);
                         return default;
                     }
 
@@ -752,13 +752,31 @@ namespace EightWest.Agent
                 }
                 catch (Exception)
                 {
-                    lock (_gate) owned.TimedOutOrFaulted = true;
-                    owned.DrainCompleted.TrySetResult(true);
-                    if (owned.Media != null) StartLateExitCleanupIfNeeded(owned);
-                    NotifyStateChanged();
+                    DeferTeardown(owned);
                     return default;
                 }
                 finally { deadline.Cancel(); }
+            }
+        }
+
+        private void DeferTeardown(OwnedLaunch owned)
+        {
+            lock (_gate) owned.TimedOutOrFaulted = true;
+            owned.DrainCompleted.TrySetResult(true);
+            StartLateExitCleanupIfNeeded(owned);
+            NotifyStateChanged();
+        }
+
+        private static void FinishTeardown(OwnedLaunch owned, bool hadMedia)
+        {
+            owned.DisposeTransport(releaseProofHold: false);
+            if (owned.TryDisposePeerIfMonitorCompleted())
+                owned.Binding.Run.RecordHostExit(owned.Binding.Generation, owned.Attempt, hadMedia);
+            if (owned.TimedOutOrFaulted || !owned.DrainConfirmed || (hadMedia && !owned.Media.SignedStopConfirmed))
+            {
+                // Only fixed stage names and booleans. No user, session, device or input data.
+                Log.Warn($"Frontera unconfirmed cleanup stage={owned.Binding.Run.StopStage} media={hadMedia} "
+                    + $"drained={owned.DrainConfirmed} late={owned.TimedOutOrFaulted}");
             }
         }
 
@@ -862,8 +880,7 @@ namespace EightWest.Agent
                 }
                 if (cleared)
                 {
-                    owned.DisposeTransport(releaseProofHold: false);
-                    owned.TryDisposePeerIfMonitorCompleted();
+                    FinishTeardown(owned, true);
                 }
             }
             else
@@ -919,19 +936,20 @@ namespace EightWest.Agent
 
                     var presentSettled = owned.PresentSettled.Task.IsCompleted;
                     var drainCompleted = owned.DrainCompleted.Task.IsCompleted;
-                    var pipeSettled = owned.Media == null
-                        ? (owned.Channel == null || !owned.Channel.Alive)
-                        : owned.Media.PipeSettled;
-                    if (!pipeSettled && presentSettled && owned.Media != null)
+                    var pipeSettled = presentSettled && (owned.Channel == null || owned.Media?.PipeSettled == true);
+                    if (!pipeSettled && presentSettled)
                     {
                         var retryUntil = FronteraTunnelRunClock.Add(_now(), 250);
-                        pipeSettled = await owned.Media.TrySettlePipeAsync(retryUntil, stopped).ConfigureAwait(false);
+                        pipeSettled = owned.Media != null
+                            ? await owned.Media.TrySettlePipeAsync(retryUntil, stopped).ConfigureAwait(false)
+                            : await owned.Channel.CloseAndSettleAsync(retryUntil, stopped).ConfigureAwait(false);
                     }
                     if (pipeSettled) owned.WakeMonitor();
                     var monitorSettled = owned.Monitor.IsCompleted;
                     var exited = HasPeerExited(owned);
 
-                    if (presentSettled && drainCompleted && pipeSettled && monitorSettled && exited)
+                    if (presentSettled && drainCompleted && pipeSettled && monitorSettled && exited
+                        && (owned.Media == null || !owned.Media.HasMediaScopeBound || owned.Media.ObservationFinished))
                     {
                         var hadMedia = owned.Media != null && owned.Media.HasMediaScopeBound;
                         var signedConfirmed = owned.Media?.SignedStopConfirmed == true;
@@ -964,8 +982,7 @@ namespace EightWest.Agent
                         }
                         if (cleared)
                         {
-                            owned.DisposeTransport(releaseProofHold: false);
-                            owned.TryDisposePeerIfMonitorCompleted();
+                            FinishTeardown(owned, hadMedia);
                             NotifyStateChanged();
                             try { owned.Binding.WakeScheduler(); }
                             catch (Exception) { }
