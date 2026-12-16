@@ -30,6 +30,7 @@ function mp_frontera_tunnel_staff_form(string $body): ?array
 
     $required = match ($input['action'] ?? null) {
         'open' => ['action', 'csrf', 'id', 'target'],
+        'sign_in' => ['action', 'csrf', 'id'],
         'connect', 'progress', 'stop' => ['action', 'csrf', 'handle'],
         'viewer' => ['action', 'csrf', 'handle', 'kx', 'sign'],
         default => null,
@@ -38,9 +39,9 @@ function mp_frontera_tunnel_staff_form(string $body): ?array
         || !mp_frontera_tunnel_sha256_hex($input['csrf'])) {
         return null;
     }
-    if ($input['action'] === 'open') {
+    if (in_array($input['action'], ['open', 'sign_in'], true)) {
         if (!ctype_digit($input['id']) || (int)$input['id'] < 1 || (string)(int)$input['id'] !== $input['id']
-            || !mp_frontera_tunnel_sha256_hex($input['target'])) {
+            || ($input['action'] === 'open' && !mp_frontera_tunnel_sha256_hex($input['target']))) {
             return null;
         }
         $input['id'] = (int)$input['id'];
@@ -102,6 +103,13 @@ function mp_frontera_tunnel_staff_actor(?array $user): ?array
 function mp_frontera_tunnel_staff_origin_allowed(?array $config, ?string $origin): bool
 {
     return !isset($config['support_approvals']) || $origin === 'sso';
+}
+
+/** Only the password-signed-in owner can choose the ID handoff for a nominated computer. */
+function mp_frontera_tunnel_signin_required(?array $config, array $actor, ?string $origin): bool
+{
+    return $origin === 'local' && !mp_frontera_tunnel_staff_origin_allowed($config, $origin)
+        && $config['staff_user_id'] === $actor['user_id'] && $config['tenant_id'] === $actor['tenant_id'];
 }
 
 function mp_frontera_tunnel_staff_session_matches(array $actor, string $csrf, string $sessionId): bool

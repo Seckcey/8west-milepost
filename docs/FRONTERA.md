@@ -18,6 +18,8 @@ The portal reads one `frontera.staff_tunnel_v2` profile. It nominates one tenant
 
 ### Recording and withdrawing advance approval
 
+For a computer covered by advance approval, sign in to Milepost using **Continue with 8 West ID**. If you used a Milepost password, **Connect** → **Frontera** shows a sign-in page. Save your work before selecting **Switch to 8 West ID**. This ends your local Milepost sign-in across tabs in the same browser. After signing in, reopen the computer and select **Connect** → **Frontera**. Signing in does not start a session. To keep your current login, use **Back to computer**.
+
 Record an authorized managed support agreement in the protected profile's `support_approvals` list. An agreement can cover the Windows fleet. Record the covered enrollments individually so removing one computer leaves the others unchanged. A profile with advance approvals requires an active 8 West ID sign-in. A local Milepost login cannot use those approvals. Keep at most one record per nominated computer. Each record requires all of the following fields.
 
 | Fields | Required match |
