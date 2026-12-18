@@ -8,7 +8,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>westy.ico</ApplicationIcon>
     <PlatformTarget>x64</PlatformTarget>
-    <Version>0.1.30</Version>
+    <Version>0.1.31</Version>
     <Company>8 West Ventures, LLC</Company>
     <Product>Westy Desktop Companion</Product>
   </PropertyGroup>

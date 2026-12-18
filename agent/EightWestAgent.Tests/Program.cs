@@ -347,7 +347,7 @@ namespace EightWest.Agent.Tests
                 && caps.Contains("frontera_support_v1"), "exactly 30 baseline capabilities including Frontera support");
             var expected = new[]
             {
-                "heartbeat_presence", "frontera_support_v1", "terminal", "terminal_v2_capable", "inventory", "powershell_jobs", "metrics_stream",
+                "heartbeat_presence", "terminal", "terminal_v2_capable", "frontera_support_v1", "inventory", "powershell_jobs", "metrics_stream",
                 "rustdesk_remote_in", "rustdesk_inbound_watch_v1", "service_monitoring", "patch_scan",
                 "action_patch_install", "action_patch_reboot", "winget_scan", "action_winget_install", "lan_scan",
                 "lan_agent_install", "lan_agent_install_v2", "snmp_collector", "snmp_interface_polling",
@@ -3214,7 +3214,7 @@ namespace EightWest.Agent.Tests
             if (discoveryV2Arguments[3] is SnmpCollector.Credential parsedDiscoveryV2Credential)
                 parsedDiscoveryV2Credential.Clear();
 
-            Assert(Worker.Version == "1.33.0", "the agent reports candidate version 1.33.0");
+            Assert(Worker.Version == "1.33.6", "the agent reports candidate version 1.33.6");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;

@@ -27,6 +27,7 @@ internal static partial class Program
         await TestMediaHappyPathOrderedPumpAndChangedDeadlinesAsync().ConfigureAwait(false);
         await TestMediaOwnerCommitPausedAsync().ConfigureAwait(false);
         await TestMediaCrossedRevokeCheckCancellationAndStopAsync().ConfigureAwait(false);
+        await TestStopDuringLiveWriteAsync().ConfigureAwait(false);
         await TestMediaDelayedEndAfterAckAndObservationBudgetsAsync().ConfigureAwait(false);
         await TestMediaBadAndMissingSettledAsync().ConfigureAwait(false);
         await TestMediaStaleEpochAndScopedCallbacksAsync().ConfigureAwait(false);
@@ -310,6 +311,100 @@ internal static partial class Program
             await f.WaitAsync(f.Media.ObservationCompletion, "terminal-without-stop observation").ConfigureAwait(false);
             Check(f.LastDrainResult.Confirmed && f.Media.StopProofConfirmed,
                 "authenticated terminal media without prior STOP latches scoped Run stop before passing evidence");
+        }
+    }
+
+    // A local STOP can cancel CHECK or ACTIVE after dispatch, with or without delivery.
+    // Keep the writer pending until the owner has really canceled, independent of scheduling.
+    private static async Task TestStopDuringLiveWriteAsync()
+    {
+        foreach (var active in new[] { false, true })
+        foreach (var delivered in new[] { false, true })
+        foreach (var outcome in new[] { "signed", "unsigned", "fault", "missing" })
+        using (var f = new MediaBridgeFixture(new OwnerProofProvider()))
+        {
+            await f.ActivateAsync().ConfigureAwait(false);
+            await f.WaitForActiveCountAsync(1).ConfigureAwait(false);
+            var started = Completion<bool>();
+            var pending = Completion<bool>();
+            var writes = 0;
+            f.Stream.OnWriteAsync = (bytes, ct) =>
+            {
+                if (Interlocked.Increment(ref writes) != 1) return Task.CompletedTask;
+                var line = Encoding.ASCII.GetString(bytes);
+                started.TrySetResult(line.Contains(active ? " ACTIVE " : " CHECK "));
+                if (delivered) f.Stream.CompleteWrite(bytes);
+                return pending.Task;
+            };
+            var check = Task.CompletedTask;
+            if (active)
+                f.SendGrant(1, f.Now - f.PrepareAt, f.Unix + 2800, 2800);
+            else
+            {
+                f.HoldNextCheck = true;
+                f.Advance(1000);
+                check = f.Run.StepAsync();
+            }
+
+            try
+            {
+                Check(await f.WaitAsync(started.Task, "live write entered").ConfigureAwait(false), "expected live frame");
+                f.SendHelperStop();
+                await f.WaitForHelperStopHandledAsync().ConfigureAwait(false);
+                await f.WaitForConditionAsync(() => f.Media.Channel.WriteAmbiguous, "live write canceled").ConfigureAwait(false);
+                await f.WaitAsync(check, "CHECK cancellation").ConfigureAwait(false);
+                var cleanup = f.StartCleanupStepsAsync();
+                await f.WaitForConditionAsync(() => f.Media.LocalDrainEntered, "local drain starts").ConfigureAwait(false);
+                Check(f.Media.Channel.Alive && f.Media.Channel.LiveDisabled && !f.Media.Channel.ActivePublished
+                    && !f.Run.ReadNativeDeadlines().HasValue && !f.Media.Channel.PublishActive(f.MediaScope),
+                    "after live cancellation only the scoped proof reader survives");
+                if (outcome == "fault" || outcome == "missing")
+                {
+                    if (outcome == "fault") pending.SetException(new IOException("late write fault"));
+                    else
+                    {
+                        pending.SetCanceled();
+                        f.Advance(2500);
+                        f.Media.NotifyClockChanged();
+                    }
+                    await f.WaitAsync(cleanup, "absent settlement").ConfigureAwait(false);
+                    if (outcome == "fault") Check(!f.Media.Channel.Alive, "actual I/O fault closes proof reader");
+                    f.Advance(9000);
+                    f.Media.NotifyClockChanged();
+                    await f.WaitAsync(f.Media.ObservationCompletion, "failed observation").ConfigureAwait(false);
+                    Check(!f.LastDrainResult.Confirmed && !f.Media.StopProofConfirmed && !f.Media.Channel.Alive,
+                        "neither a fault nor a missing settlement can confirm cleanup");
+                    continue;
+                }
+
+                if (delivered) pending.SetResult(true);
+                else pending.SetCanceled();
+                var proof = f.BuildEvidence();
+                if (outcome == "signed") f.SendRaw(proof.Stop);
+                f.SendSettled(true, true, true);
+                if (outcome == "signed") f.SendRaw(proof.Ended);
+                await f.WaitAsync(cleanup, "local settlement").ConfigureAwait(false);
+                Check(f.LastDrainResult.Confirmed, "local release arrives independently of signed confirmation");
+                if (outcome == "unsigned")
+                {
+                    f.Advance(9000);
+                    f.Media.NotifyClockChanged();
+                }
+                await f.WaitAsync(f.Media.ObservationCompletion, "bounded observation").ConfigureAwait(false);
+                Check(f.Media.StopProofConfirmed == (outcome == "signed") && !f.Media.Channel.Alive
+                    && f.Media.PipeSettled && !f.Run.IsHoldingHostCompletion && Volatile.Read(ref writes) == 1,
+                    "signed result is truthful and no second write follows an uncertain dispatch");
+                var oldConnection = f.ConnectionId;
+                f.HoldNextCheck = false;
+                f.NextAttempt();
+                f.Advance(10_000);
+                await f.ActivateAsync().ConfigureAwait(false);
+                await f.WaitForActiveCountAsync(1).ConfigureAwait(false);
+                Check(f.ConnectionId != oldConnection && f.Media.Channel.ActivePublished,
+                    "next connection activates on the same Agent run");
+                f.CheckNoFaults();
+            }
+            finally { pending.TrySetCanceled(); }
         }
     }
 

@@ -47,6 +47,7 @@ internal static class FronteraMediaChannelTests
         await ProofAfterStopAckAndRevokeAsync();
         await StaleQueuedWritesAndPriorityRevokeAsync();
         await StalledAndPartialWritesAmbiguityAsync();
+        await StopWithQueuedAckAsync();
         await DispatchClaimDuringFinalPredicateAsync();
         await StageDeadlineThroughReplyAndCommitAsync();
         return _checks;
@@ -1330,6 +1331,58 @@ internal static class FronteraMediaChannelTests
         finally
         {
             TaskScheduler.UnobservedTaskException -= onUnobserved;
+        }
+    }
+
+    private static async Task StopWithQueuedAckAsync()
+    {
+        foreach (var atDeadline in new[] { false, true })
+        using (var lifetime = new CancellationTokenSource(5000))
+        using (var live = new CancellationTokenSource())
+        using (var stream = new DuplexTestStream())
+        {
+            var stop = Completion<bool>();
+            var pending = Completion<bool>();
+            var settlement = Completion<bool>();
+            var now = 10L;
+            var writes = 0;
+            var ambiguities = 0;
+            var callbacks = new FronteraMediaCallbacks(
+                (a, b) => new FronteraMediaStage(ValidScope, StageWire(ValidScope, 1)),
+                m => { if (m.Kind == FronteraMediaHelperKind.Settled) settlement.TrySetResult(true); },
+                () => Interlocked.Increment(ref ambiguities));
+            using (var channel = new FronteraForegroundChannel(stream, new FronteraPipeReader(stream),
+                () => true, () => true, _ => { stop.TrySetResult(true); return true; },
+                () => Interlocked.Read(ref now), callbacks))
+            {
+                channel.Start();
+                await CompleteBeginAsync(channel, stream, lifetime.Token);
+                Check(channel.PublishActive(ValidScope), "activate before queued ACK");
+                stream.OnWriteAsync = (bytes, token) =>
+                {
+                    Interlocked.Increment(ref writes);
+                    return pending.Task;
+                };
+                var writing = channel.SendActiveAsync(ValidScope, s => ActiveJoinWire(s, 1), 3000, live.Token);
+                Check(writes == 1, "live dispatch in flight");
+                stream.EnqueueInbound(Wire(Foreground.Kind.Stop, StopNonce));
+                await WaitAsync(stop.Task, lifetime.Token, "verified STOP");
+                var ack = channel.AckAsync(Wire(Foreground.Kind.StopAck, StopNonce), 4000, lifetime.Token);
+                Check(!ack.IsCompleted, "ACK queued behind live write");
+                if (atDeadline) Interlocked.Exchange(ref now, 3000);
+                live.Cancel();
+                await WaitAsync(ack, lifetime.Token, "ACK released without writing");
+                Check(await WaitAsync(writing, lifetime.Token, "live dispatch canceled") == FronteraMediaWriteStatus.Ambiguous
+                    && channel.LiveDisabled && channel.WriteAmbiguous && channel.Alive == !atDeadline
+                    && writes == 1 && ambiguities == 1, "only a pre-deadline cancellation permits proof reads");
+                if (!atDeadline)
+                {
+                    stream.EnqueueInbound(SettledWire(ValidScope, true, true, true));
+                    await WaitAsync(settlement.Task, lifetime.Token, "reader still verifies local settlement");
+                }
+                pending.TrySetCanceled();
+                Check(await channel.CloseAndSettleAsync(5000, lifetime.Token), "canceled writer and reader settled");
+            }
         }
     }
 

@@ -71,6 +71,7 @@ namespace EightWest.Agent
         private enum WriteDispatchKind
         {
             LiveExchange,
+            LiveCheck,
             LiveBegin,
             LiveActive,
             Revoke,
@@ -93,8 +94,9 @@ namespace EightWest.Agent
                 StopNonce = stopNonce;
             }
 
-            internal static WriteDispatch ForLiveExchange(TaskCompletionSource<byte[]> expectedReply)
-                => new WriteDispatch(WriteDispatchKind.LiveExchange, expectedReply: expectedReply);
+            internal static WriteDispatch ForLiveExchange(TaskCompletionSource<byte[]> expectedReply, bool check)
+                => new WriteDispatch(check ? WriteDispatchKind.LiveCheck : WriteDispatchKind.LiveExchange,
+                    expectedReply: expectedReply);
 
             internal static WriteDispatch ForLiveBegin(TaskCompletionSource<byte[]> expectedReply, FronteraMediaScope scope)
                 => new WriteDispatch(WriteDispatchKind.LiveBegin, expectedReply: expectedReply, scope: scope);
@@ -392,7 +394,7 @@ namespace EightWest.Agent
                         return null;
 
                     var payloadToWrite = wire;
-                    var dispatch = WriteDispatch.ForLiveExchange(expected);
+                    var dispatch = WriteDispatch.ForLiveExchange(expected, frame.Type == Foreground.Kind.Check);
                     if (isBegin)
                     {
                         // Re-evaluate owner callback AFTER any write wait with no monitor held.
@@ -705,9 +707,11 @@ namespace EightWest.Agent
                 {
                     if (!await AcquireWriteAsync(priority: true, deadline.Token).ConfigureAwait(false))
                     {
-                        bool busyOrUncertain;
-                        lock (_gate) busyOrUncertain = _writeBusy || _writeUncertain;
-                        if (busyOrUncertain) ReportWriteAmbiguityAndClose();
+                        // An ACK suppressed in the queue never reached the pipe. The
+                        // uncertain live writer already owns teardown in that case.
+                        bool stalled;
+                        lock (_gate) stalled = _writeBusy && !_writeUncertain;
+                        if (stalled) ReportWriteAmbiguityAndClose();
                         return;
                     }
                     var releaseWrite = true;
@@ -828,16 +832,27 @@ namespace EightWest.Agent
             return true;
         }
 
-        private void ReportWriteAmbiguityAndClose()
+        private void ReportWriteAmbiguityAndClose() => ReportWriteAmbiguity(false);
+
+        private void ReportWriteAmbiguity(bool canceledLiveWrite)
         {
-            bool notify;
+            bool notify, proofOnly;
+            List<WriteWaiter> suppressed = null;
             lock (_gate)
             {
                 _writeUncertain = true;
+                // STOP was decoded on the verified pipe before it canceled this write.
+                // Poison the entire outbound stream, including queued ACKs. The single
+                // reader still checks the peer, scope and STOP acceptance before it can
+                // deliver EVIDENCE/SETTLED within the existing observation deadlines.
+                proofOnly = canceledLiveWrite && !_closed && _stopNonce != null
+                    && _media != null && _scopeBound && _beginCommitted;
+                if (proofOnly) suppressed = DrainWaitersLocked(_priorityWriters);
                 notify = !_ambiguityReported;
                 _ambiguityReported = true;
             }
-            Close(preserveStop: false, preserveRevokedProof: false);
+            if (proofOnly) CompleteWaiters(suppressed, false);
+            else Close(preserveStop: false, preserveRevokedProof: false);
             if (notify)
             {
                 try { _media?.OnWriteAmbiguity?.Invoke(); }
@@ -851,6 +866,7 @@ namespace EightWest.Agent
             switch (dispatch.Kind)
             {
                 case WriteDispatchKind.LiveExchange:
+                case WriteDispatchKind.LiveCheck:
                     return !LiveDisabledLocked && dispatch.ExpectedReply != null && _reply == dispatch.ExpectedReply;
 
                 case WriteDispatchKind.LiveBegin:
@@ -915,11 +931,23 @@ namespace EightWest.Agent
                     return new WriteOutcome(FronteraMediaWriteStatus.Ambiguous, releaseNow: true);
                 }
 
+                void ReportInterruptedWrite()
+                {
+                    var live = dispatch.Kind == WriteDispatchKind.LiveCheck || dispatch.Kind == WriteDispatchKind.LiveActive;
+                    var canceledLiveWrite = live && writeToken.IsCancellationRequested && !writeTask.IsFaulted;
+                    if (canceledLiveWrite && until.HasValue)
+                    {
+                        try { canceledLiveWrite = _now() < until.Value; }
+                        catch (Exception) { canceledLiveWrite = false; }
+                    }
+                    ReportWriteAmbiguity(canceledLiveWrite);
+                }
+
                 using (writeToken.Register(() =>
                 {
                     if (Interlocked.Exchange(ref settled, 1) == 0)
                     {
-                        ReportWriteAmbiguityAndClose();
+                        ReportInterruptedWrite();
                         aborted.TrySetResult(true);
                     }
                 }))
@@ -937,20 +965,24 @@ namespace EightWest.Agent
                         }
 
                         ObserveTaskFault(writeTask);
-                        ReportWriteAmbiguityAndClose();
+                        ReportInterruptedWrite();
                         return new WriteOutcome(FronteraMediaWriteStatus.Ambiguous, releaseNow: true);
                     }
 
-                    ReportWriteAmbiguityAndClose();
+                    // Cancellation already reported the ambiguity. A real I/O fault
+                    // (including a later one) must still close the proof reader.
+                    if (Interlocked.Exchange(ref settled, 1) == 0) ReportWriteAmbiguityAndClose();
                     if (writeTask.IsCompleted)
                     {
                         ObserveTaskFault(writeTask);
+                        if (writeTask.IsFaulted) Dispose();
                         return new WriteOutcome(FronteraMediaWriteStatus.Ambiguous, releaseNow: true);
                     }
 
                     _ = writeTask.ContinueWith(t =>
                     {
                         ObserveTaskFault(t);
+                        if (t.IsFaulted) Dispose();
                         ReleaseWrite();
                     }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
 
