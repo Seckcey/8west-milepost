@@ -27,6 +27,7 @@ internal static partial class Program
         ConsoleReplies();
         ConsoleProof();
         ConsoleManifests();
+        ConsoleSignedByTheRelay();
         ConsoleRun();
         ConsoleCancelled();
         return _checks - start;
@@ -295,6 +296,54 @@ internal static partial class Program
                     Check(result.Confirmed == (console == says), "a Stop counts only with the manifest of its own kind");
                     f.Run.DisposeStopProof(source, f.BeginNonce);
                 }
+    }
+
+    // What Frontera's own relay authority has signed, with real signatures, for one session of each kind.
+    private static void ConsoleSignedByTheRelay()
+    {
+        var file = (Dictionary<string, object>)Json.DeserializeObject(File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fixtures", "relay-signed-v1.json")));
+        var sessions = ((object[])file["sessions"]).Cast<Dictionary<string, object>>().ToArray();
+        var verifier = new Ed25519Reference();
+        Check(verifier.SelfTest(), "the signature check is the one of RFC 8032");
+        Check(sessions.Count(it => (string)it["payload"] == Payload) == 1 && sessions.Count(it => (string)it["payload"] == "") == 1, "one of each kind");
+        foreach (var signed in sessions)
+        {
+            string Get(string name) => (string)signed[name];
+            long started = (long)signed["started_ms"], hard = (long)signed["hard_expiry_ms"], stopped = (long)signed["stopped_ms"];
+            var of = Get("payload") == Payload;
+            var begin = new Foreground.BeginData(Text("attempt"), Get("session"), Get("binding"), Get("authority"), hard, Text("viewer"), Text("socket"), Text("control"), Text("media"));
+            foreach (var console in new[] { true, false })
+            {
+                var leases = new FronteraLeaseCheck(begin, Get("host_kx"), Get("host_sign"), verifier, console);
+                Check(leases.TryManifest(Get("manifest")) == (console == of), "the relay's manifest opens a session of its own kind only, at the first reader");
+                const ulong shared = 900_000_000;
+                var grant = new FronteraControlMessage(FronteraControlOp.Granted) { Sequence = 1, Until = shared + 2_900_000, Wall = (ulong)started + 2900, Envelope = Get("host_lease"), Other = Get("viewer_lease") };
+                Check(leases.TryGrant(grant, started, shared, out var left) == (console == of) && (left > 0) == (console == of), "and its leases grant only that");
+
+                // The second reader judges the Stop. Its scope is made from the same verified objects as in a real run.
+                var offer = console ? ConsoleOffer() : Offer();
+                var challenge = console ? ConsoleChallenge("launch", Text("public_key")) : Hex(Text("launch"));
+                Proof.SupportReceipt receipt = null;
+                if (console) Check(Proof.SupportReceipt.TryRead(ConsoleLaunch(challenge, Text("attempt"), 5, 1), started, 1, out receipt, ConsoleCandidate), "an approval");
+                var launch = new Proof.Launch(new object(), Text("attempt"), "tech", challenge, receipt, console ? 5 : 0);
+                var registration = new Proof.Registration(new object(), launch, Get("session"), Get("binding"), Text("registration_nonce"), Get("authority"), Text("socket"), started, 1, started + 12_000, hard);
+                var bootstrap = new Proof.HostBootstrap(new object(), registration, Text("control"), Text("media"));
+                var authorization = new Foreground.BeginAuthorization(begin, new string('4', 32), Get("host_kx"), Get("host_sign"), 1, started, 2000);
+                Check(FronteraStopProofScope.TryCreate(offer, bootstrap, authorization, new string('5', 32), 1 + hard - started, out var scope) && scope.Console == console, "the scope knows the kind from the offer");
+                var evidence = new FronteraStopEvidence(scope, verifier, new FronteraTunnelRunTime(1 + stopped - started, stopped), () => new FronteraTunnelRunTime(201 + stopped - started, stopped + 200));
+                var manifest = Encoding.ASCII.GetBytes(Get("manifest"));
+                Check((evidence.VerifyStop(scope.Identity, manifest, Encoding.ASCII.GetBytes(Get("stop")), default) != null) == (console == of), "the relay's Stop counts only for its own kind");
+                var ended = evidence.VerifyEnded(scope.Identity, manifest, Encoding.ASCII.GetBytes(Get("ended")), default);
+                Check(console == of ? ended?.Outcome == FronteraStopOutcome.Confirmed : ended == null, "and so does its signed end");
+            }
+            // The signature covers the kind. Nobody can add it or take it away afterwards.
+            var outer = Decode(Encoding.ASCII.GetBytes(Get("manifest")));
+            var encoded = (string)outer["body"];
+            Check(Wire.TryBase64Url(encoded, encoded.Length * 6 / 8, out var body), "the signed text");
+            var other = of ? Without(Decode(body), "payload") : With(Decode(body), "payload", Payload);
+            var forged = Encoding.ASCII.GetString(Bytes(Object("body", Wire.Base64Url(Bytes(other)), "signature", outer["signature"])));
+            Check(!new FronteraLeaseCheck(begin, Get("host_kx"), Get("host_sign"), verifier, !of).TryManifest(forged), "a manifest that was changed into the other kind is not signed");
+        }
     }
 
     private static string States(RunFixture f) => string.Join(" ", f.Said.Select(it => it.State).Where((it, at) => at == 0 || f.Said[at - 1].State != it));

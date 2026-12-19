@@ -33,6 +33,8 @@
     <None Update="fixtures/control-v1.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Update="fixtures/page-v1.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Update="fixtures/console-binding-v1.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="fixtures/relay-signed-v1.json" CopyToOutputDirectory="PreserveNewest" />
+    <Reference Include="System.Numerics" />
     <Reference Include="System.ServiceProcess" />
     <Reference Include="System.Web.Extensions" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />

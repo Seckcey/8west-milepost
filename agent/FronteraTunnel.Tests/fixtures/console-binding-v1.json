@@ -245,6 +245,28 @@
       "attempt": "101112131415161718191a1b1c1d1e1f",
       "challenge": "66726f6e746572612d6d616e616765642d6465766963652d70726f6f662d76310001000000000000001700000000000000070000000000000013000000000000002a085302cca1e07fcd263a4dbe41488fb87214b0032339dbb9f0c8da14c16dfcf13084bf3c2552eca50000000000000000000000000000000078377b525757b494427f89014f97d79928f3938d14eb51e20fb5dec9834eb304",
       "support_binding": "c49a04886a667bc42a0345055846b21449e41f1b94d18bdcac603263c1415e7f"
+    },
+    {
+      "name": "Milepost's own example",
+      "tenant_id": 7,
+      "client_id": 19,
+      "agent_id": 42,
+      "enrollment_generation": 312141942454933788,
+      "staff_user_id": 23,
+      "role": "tech",
+      "scope": "screen_and_control",
+      "approval_ref": "synthetic-reference-42",
+      "valid_from": 1797264000,
+      "expires_at": 253402300799,
+      "payload": "frontera_console_v1",
+      "candidate_sha256": "abababababababababababababababababababababababababababababababab",
+      "reference_hash": "ad5336e02a39bdebd009bf4a73c54ff49bc54f6920b72a6bd037410efdf82686",
+      "transcript": "frontera-staff-policy-console-v1\n7\n19\n42\n312141942454933788\n23\ntech\nscreen_and_control\nad5336e02a39bdebd009bf4a73c54ff49bc54f6920b72a6bd037410efdf82686\n1797264000\n253402300799\nfrontera_console_v1\nabababababababababababababababababababababababababababababababab",
+      "digest": "b45845e38fb357525b6d8fead1a76b06d3bf8ab77d2ac2f1d68d9954816c5cff",
+      "generation": 812200848028022134,
+      "attempt": "101112131415161718191a1b1c1d1e1f",
+      "challenge": "66726f6e746572612d6d616e616765642d6465766963652d70726f6f662d76310001000000000000001700000000000000070000000000000013000000000000002a0b45845e38fb3576263a4dbe41488fb87214b0032339dbb9f0c8da14c16dfcf13084bf3c2552eca50000000000000000000000000000000078377b525757b494427f89014f97d79928f3938d14eb51e20fb5dec9834eb304",
+      "support_binding": "1ecda52a5ecbcc7dfe9aa0a025bf5be02c7389ed2ec6b0b1eaff92a48de96327"
     }
   ]
 }

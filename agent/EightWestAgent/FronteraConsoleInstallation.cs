@@ -97,7 +97,8 @@ namespace EightWest.Agent
                 var now = _verified;
                 if (now != null && now.Stamp == stamp) return;
                 if (now != null) Volatile.Write(ref _verified, null); // Whatever it is now, it is not what was verified.
-                else if (stamp == null || stamp == _refused) return;
+                if (stamp == null) { _refused = null; return; }
+                if (stamp == _refused) return;
                 var candidate = Verify(out var digests);
                 if (candidate != null && Stamp() == stamp) Volatile.Write(ref _verified, new Verified { Candidate = candidate, Digests = digests, Stamp = stamp });
                 else _refused = candidate == null ? stamp : null;
