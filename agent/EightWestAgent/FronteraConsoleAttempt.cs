@@ -645,7 +645,7 @@ namespace EightWest.Agent
             var hadMedia = HadMedia;
             try
             {
-                var asked = _screens.SettleAsync(FronteraTunnelRunClock.Add(_stoppedAt.Elapsed, SettleMs));
+                var asked = _screens.SettleAsync(FronteraTunnelRunClock.Add(_stoppedAt.Elapsed, _teardownOffset + _teardown.ElapsedMilliseconds + Left(SettleMs))); // Earlier when the peer stopped first.
                 var peer = hadMedia ? _peerAccount.Task : Task.FromResult(true);
                 await Task.WhenAny(Task.WhenAll(asked, peer), Task.Delay(Left(SettleMs))).ConfigureAwait(false);
                 if (asked.Status == TaskStatus.RanToCompletion) helpers = asked.Result;

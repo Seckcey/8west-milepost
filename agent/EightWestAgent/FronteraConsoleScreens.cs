@@ -62,7 +62,8 @@ namespace EightWest.Agent
     // about what it gave back. One helper at a time.
     internal sealed class FronteraConsoleScreens : IFronteraConsoleScreens
     {
-        internal const int PaceMs = 100, AccountMs = 2600, ExitMs = 2600, StartMs = 5000, RetryMs = 1000, WakeMs = 2000;
+        internal const int PaceMs = 100, ExitMs = 2600, StartMs = 5000, RetryMs = 1000, WakeMs = 2000;
+        internal const int AccountMs = FronteraConsoleAttempt.SettleMs; // What was held is let go within this time, or nobody believes it. The end of a process may take longer.
 
         private readonly object _gate = new object();
         private readonly Func<long> _now;
@@ -83,7 +84,7 @@ namespace EightWest.Agent
         private Secure _secure;
         private bool _settling, _disposed, _started;
         private bool? _apart; // Windows asks for approvals on a desktop of its own. Null before the first look. Without that an open desktop is never shown.
-        private bool _over; // The Stop panel on the open desktop has ended this attempt, or the helper there was lost. Nothing begins again.
+        private bool _over; // The Stop panel on the open desktop has ended this attempt, the helper there was lost, or a key may have stayed down. Nothing begins again.
         private long _changes; // How often something was reported that ends whatever was known.
         private FronteraDisplayState _shown = FronteraDisplayState.Unknown;
         private bool _asleep; // It was off, and nobody has said since then that it is on.
@@ -93,7 +94,7 @@ namespace EightWest.Agent
         private Task _noting = Task.CompletedTask;
         private bool _allClean = true, _allReleased = true, _keysDoubted; // Over all helpers of this attempt.
         private readonly TaskCompletionSource<bool> _allGone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        private long _sequence, _startAfter;
+        private long _sequence, _startAfter, _settleBy = long.MaxValue; // After that, no word about keys makes a Stop clean.
 
         // Everything that one look rests on. It never changes, and a newer look never lends it anything.
         private sealed class Basis
@@ -126,7 +127,8 @@ namespace EightWest.Agent
             internal bool Given;               // The peer has its two handles.
             internal bool Doubted, KeysDoubted; // An account was incomplete or did not fit. No later one takes that back.
             internal bool InputOpen;           // The event that ends input is not signaled now.
-            internal bool MayType;             // Leave to type or click has been on its way to it. From then on only its own account says that nothing is held.
+            internal bool MayType;             // Leave to type or click has been on its way to it.
+            internal bool KeysOwed;            // The same since its last account. Only the next one can say that nothing is held.
             internal bool Keep;                // It was asked to keep the display on, until then.
             internal long KeepUntil;
             internal bool Waking;              // It may be waking the display right now.
@@ -408,6 +410,7 @@ namespace EightWest.Agent
                 var disposition = (_asleep || mixed) && result.Disposition == FronteraObservationDisposition.Current ? FronteraObservationDisposition.Suspend : result.Disposition;
                 if (page != null) known = Math.Min(known, page.Time); // The page is the oldest part as a rule.
                 after = _look = new FronteraScreenLook(disposition, seen, known, basis, mixed && result.Reason == FronteraObservationReason.None ? FronteraObservationReason.LocalApproval : result.Reason);
+                if (helper?.KeysOwed == true && !helper.KeysDoubted && helper.Awaiting != 0 && TooLate(helper)) DoubtKeys(helper);
                 if (proven) Tend(seen, facts);
                 if (usable != null && result.Reason == FronteraObservationReason.Page) StartPageAgain(usable);
                 if (usable != null && usable.Active && disposition != FronteraObservationDisposition.Current && (_secure == null || !_secure.Page || _asleep)) Withdraw(usable); // Not even to be compared.
@@ -495,7 +498,7 @@ namespace EightWest.Agent
                 helper.Planned |= !helper.Leaving;
                 Leave(helper);
             }
-            else if (helper.Awaiting != 0 && _now() - helper.AwaitingSince > AccountMs) Leave(helper);
+            else if (helper.Awaiting != 0 && TooLate(helper)) Leave(helper);
         }
 
         // Under the lock. Without a trustworthy comparison the page needs a new first picture, and that needs everything back first.
@@ -562,7 +565,7 @@ namespace EightWest.Agent
                     if (helper.Queue.First != null) {
                         next = helper.Queue.First.Value;
                         helper.Queue.RemoveFirst();
-                        if (next.Control) helper.MayType = true; // Before it leaves. Whatever happens now, this helper may have typed.
+                        if (next.Control) helper.MayType = helper.KeysOwed = true; // Before it leaves. Whatever happens now, this helper may have typed.
                         if (next.Op == Op.Permit && next.Mapping != 0) // Only what really goes out. A withdrawal can have removed others.
                         {
                             var stamp = new FronteraScreenStamp(next.Generation, next.Mapping);
@@ -633,6 +636,18 @@ namespace EightWest.Agent
             return true;
         }
 
+        // Under the lock. Nobody knows whether a key or a button is still down, and no later word changes that. Another screen could get
+        // what was meant for this one, so the attempt ends here, unconfirmed.
+        private void DoubtKeys(Helper helper)
+        {
+            helper.KeysDoubted = _keysDoubted = true;
+            _allReleased = false;
+            if (_settling || !End(helper)) return;
+            Note("Helper " + helper.Number + " cannot say that every key was let go.");
+            var stop = _localStop;
+            _ = Task.Run(() => stop()); // Never from in here. It comes back for the end of everything.
+        }
+
         // When the panel was proven, on this clock. One proof is one moment, however often it is named, and they only go forward.
         private static long PanelTime(Helper helper, FronteraHelperMessage look, Func<ulong, long> at)
         {
@@ -670,10 +685,11 @@ namespace EightWest.Agent
             _observer.ForgetPage();
             helper.Pages.Clear(); // All of that was compared with a first picture that is gone now.
             helper.RestartedPage = helper.HeardPage;
-            if (!keys) helper.KeysDoubted = true;
+            if (keys) helper.KeysOwed = false;
             if (fits && keys && account.EverythingBack) return;
             helper.Doubted = true;
             Leave(helper);
+            if (!keys) DoubtKeys(helper);
         }
 
         // Saying that everything is released is not enough. The helper's own numbers have to say the same, and in time: nothing is
@@ -683,8 +699,10 @@ namespace EightWest.Agent
         {
             if (!helper.MayType) return account.LastDispatch == 0 && account.Started == 0 && account.Ended == 0 && account.Held == 0 && !account.DeliveryDoubted;
             return account.Held == 0 && !account.DeliveryDoubted && account.Started == account.Ended && account.Started <= account.LastDispatch
-                && account.LastDispatch >= (last?.LastDispatch ?? 0) && account.Started >= (last?.Started ?? 0) && _now() - helper.AwaitingSince <= AccountMs;
+                && account.LastDispatch >= (last?.LastDispatch ?? 0) && account.Started >= (last?.Started ?? 0) && (!helper.KeysOwed || !TooLate(helper));
         }
+
+        private bool TooLate(Helper helper) => _now() > Math.Min(helper.AwaitingSince + AccountMs, _settleBy);
 
         // Under the lock. It gets nothing to do any more, and what it has is asked for once.
         private void Leave(Helper helper)
@@ -726,11 +744,9 @@ namespace EightWest.Agent
                 var account = helper.LastAccount;
                 var answered = helper.Finished && helper.Awaiting == 0 && account != null && account.Revision == helper.Withdrawn;
                 if (helper.Doubted || (helper.EverActive && !(answered && account.EverythingBack))) _allClean = false;
-                // Once it may have typed, only its account of the very last withdrawal says that nothing is held. Its end says nothing about
-                // that, because Windows keeps a key down for a program that is gone.
-                if (helper.MayType && !(helper.Awaiting == 0 && account != null && account.Revision == helper.Withdrawn)) helper.KeysDoubted = true;
-                if (helper.KeysDoubted || (helper.EverActive && !(answered && account.InputsReleased))) _allReleased = false;
-                _keysDoubted |= helper.KeysDoubted;
+                // Its end says nothing about keys, because Windows keeps one down for a program that is gone.
+                if (helper.KeysOwed && !helper.KeysDoubted) DoubtKeys(helper);
+                if (helper.EverActive && !(answered && account.InputsReleased)) _allReleased = false;
                 if (_look?.Seen.Helper == helper.Number) _look = null;
                 _secure = null;
                 if (!helper.Ready && !helper.Overtaken && !helper.Planned) _startAfter = _now() + RetryMs; // It never worked. Trying again at once would only do the same.
@@ -766,6 +782,7 @@ namespace EightWest.Agent
             lock (_gate)
             {
                 _settling = true;
+                _settleBy = until;
                 last = _helper;
                 if (last != null) Leave(last);
             }
