@@ -163,7 +163,7 @@ namespace EightWest.Agent
             }
 
             // Still this helper, and for an ordinary one its person still has the open console.
-            private bool MayServe() => IsHelper() && (_logon == null || FronteraTunnelWindows.OwnsOpenConsole(_logon));
+            private bool MayServe() => IsHelper() && (_logon == null || (FronteraTunnelWindows.ApprovalsAreSeparate() && FronteraTunnelWindows.OwnsOpenConsole(_logon)));
 
             // A question that Windows did not answer is no exit.
             private bool HasExited => _process == null || _process.IsInvalid || WaitForSingleObject(_process, 0) == 0;

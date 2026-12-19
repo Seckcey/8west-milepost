@@ -70,7 +70,8 @@ namespace EightWest.Agent
         /// <param name="candidate">The digest of the installed parts when all of them were verified, or null.</param>
         /// <param name="hold">Runs something while nobody can change the pause setting.</param>
         /// <param name="desktop">Sessions may also begin on an open desktop: the installed helper is qualified for that, and Windows asks
-        /// for approvals somewhere else, see FronteraTunnelWindows.ApprovalsAreSeparate. Without it they may not. A session that runs
+        /// for approvals somewhere else, see FronteraTunnelWindows.ApprovalsAreSeparate. The person there must not run everything with
+        /// extra rights either, which is looked at with everything else. Without it they may not. A session that runs
         /// goes on either way. Asked often, so it has to answer at once.</param>
         internal FronteraReadinessRule(Func<long> now, Func<FronteraPauseState> pause, Func<string> candidate, Func<FronteraOccupancy> occupancy, Func<Func<bool>, bool> hold = null, Func<bool> desktop = null)
         {
@@ -168,7 +169,7 @@ namespace EightWest.Agent
             try { candidate = _candidate(); }
             catch (Exception) { candidate = null; }
             bool desktop;
-            try { desktop = candidate != null && _desktop(); }
+            try { desktop = candidate != null && _facts?.Ordinary == true && _desktop(); }
             catch (Exception) { desktop = false; }
             var key = new Key { Desktop = desktop, Setting = pause, Pause = pause?.Revision ?? -1, Candidate = candidate, Changes = _changes, Facts = _facts };
             key.State = candidate == null ? FronteraReadinessState.Unavailable : pause == null || pause.Paused ? FronteraReadinessState.Paused : Seen();

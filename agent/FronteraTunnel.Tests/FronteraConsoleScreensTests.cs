@@ -36,6 +36,7 @@ internal static class FronteraConsoleScreensTests
             ("crash", Crash), ("never ready", NeverReady), ("refused start", RefusedStart), ("kept something", KeptSomething), ("no account", NoAccount), ("future", Future), ("settle at once", SettleAtOnce), ("hangs at the end", HangsAtTheEnd),
             ("sleeping display", SleepingDisplay), ("display that stays off", DisplayStaysOff), ("bent accounts", BentAccounts), ("hanging session", HangingSession), ("old look", OldLook), ("peer refused", PeerRefused), ("slow log", SlowLog), ("unlocked", Unlocked), ("overtaken wake", OvertakenWake), ("dies waking", DiesWaking), ("half awake", HalfAwake), ("ten unlocks", TenUnlocks), ("the panel comes and goes", PanelComesAndGoes), ("the panel ends", PanelEnds), ("a lock meets a Stop", LockMeetsStop), ("desktop helper lost", DesktopHelperLost), ("late desktop helper", LateDesktopHelper), ("somebody else's desktop", SomebodyElsesDesktop), ("wrong part", WrongPart), ("an account at the lock", AccountAtTheLock), ("no authority", NoAuthority), ("nothing left", NothingLeft),
             ("typing", Typing), ("typing in doubt", TypingInDoubt), ("typing and a crash", TypingAndACrash), ("never typed", NeverTyped), ("typing and a late account", TypingAndALateAccount),
+            ("approvals move", ApprovalsMove), ("a short break", ShortBreak),
         };
         var failures = new List<string>();
         Task.WhenAll(cases.Select(it => Task.Run(async () =>
@@ -280,6 +281,7 @@ internal static class FronteraConsoleScreensTests
                             await SayAsync(new Message(Op.Display) { Revision = message.Revision, On = message.On }).ConfigureAwait(false);
                             break;
                         case Op.Finish:
+                            if (_world.FinishGate != null) await _world.FinishGate.Task.ConfigureAwait(false);
                             if (_world.NeverFinishes) { await _killed.Task.ConfigureAwait(false); return; }
                             await SayAsync(new Message(Op.Finished)).ConfigureAwait(false);
                             return;
@@ -359,6 +361,8 @@ internal static class FronteraConsoleScreensTests
         private int _panel = (int)FronteraPanelState.Visible;
         internal FronteraPanelState Panel { get => (FronteraPanelState)Volatile.Read(ref _panel); set => Volatile.Write(ref _panel, (int)value); }
         internal volatile bool PanelHangs;
+        internal volatile bool Mixed, MixedBreaks; // Windows asks for approvals on the open desktop itself, or nobody can tell.
+        internal TaskCompletionSource<bool> FinishGate; // A helper says its last word only then.
         internal int LocalStops;
         internal TaskCompletionSource<bool> SlowStart; // A helper is ready only then.
         internal readonly List<bool> Planned = new List<bool>(); // Of each helper that has gone.
@@ -377,7 +381,7 @@ internal static class FronteraConsoleScreensTests
         internal uint[] Contexts { get { lock (_contexts) return _contexts.ToArray(); } }
         internal volatile bool Driving = true;
 
-        internal World() { Screens = new FronteraConsoleScreens(() => Now, Evidence, this, () => Display, note => { Log?.Wait(20_000); lock (Notes) Notes.Add(note); }); }
+        internal World() { Screens = new FronteraConsoleScreens(() => Now, Evidence, this, () => Display, note => { Log?.Wait(20_000); lock (Notes) Notes.Add(note); }, () => MixedBreaks ? throw new InvalidOperationException() : !Mixed); }
         internal long Now => 1000 + _clock.ElapsedMilliseconds;
         internal void Fail(Exception error) { if (_fault == null) _fault = error; }
         internal Played Helper { get { lock (_helpers) return _helpers.LastOrDefault(); } }
@@ -1165,8 +1169,8 @@ internal static class FronteraConsoleScreensTests
     // Somebody presses Stop while the PC is being locked. And the panel goes away with the desktop, which is nobody's Stop.
     private static async Task LockMeetsStop()
     {
-        foreach (var why in new[] { FronteraPanelEnd.Stop, FronteraPanelEnd.Covered })
-            using (var world = new World { Desktop = Desktop.Default, Locked = false, NeverFinishes = true }.Start())
+        foreach (var why in new[] { FronteraPanelEnd.Stop, FronteraPanelEnd.Closed, FronteraPanelEnd.Covered })
+            using (var world = new World { Desktop = Desktop.Default, Locked = false, FinishGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously) }.Start())
             {
                 await world.Showing(Kind.Ordinary).ConfigureAwait(false);
                 var helper = world.Helper;
@@ -1174,17 +1178,19 @@ internal static class FronteraConsoleScreensTests
                 await world.Until(() => helper.All(Op.Revoke).Length != 0 && helper.All(Op.Finish).Length != 0, "a lock takes the desktop back").ConfigureAwait(false);
                 Check(!helper.MayLook, "at once");
                 await helper.EndPanel(why).ConfigureAwait(false);
-                if (why == FronteraPanelEnd.Stop)
+                if (why != FronteraPanelEnd.Covered) await world.Until(() => world.LocalStops == 1, why + " is heard all the same", 1000).ConfigureAwait(false);
+                world.FinishGate.SetResult(true);
+                if (why != FronteraPanelEnd.Covered)
                 {
-                    await world.Until(() => world.LocalStops == 1, "Stop is heard all the same").ConfigureAwait(false);
+                    await world.Until(() => helper.Disposed == 1, "the helper ends").ConfigureAwait(false);
                     await Task.Delay(400).ConfigureAwait(false);
-                    Check(world.Helpers.Count == 1, "and no other helper follows");
+                    Check(world.Helpers.Count == 1 && world.LocalStops == 1, "and no other one follows");
+                    await world.Settled(true, "a Stop during the lock").ConfigureAwait(false);
                     continue;
                 }
-                world.NeverFinishes = false;
                 await world.Until(() => world.Helpers.Count == 2, "the lock screen gets its helper").ConfigureAwait(false);
                 await world.Showing(Kind.Locked).ConfigureAwait(false);
-                Check(world.LocalStops == 0 && world.Planned.SequenceEqual(new[] { false }), "a panel that goes with its desktop is no Stop, and an end by force is never a planned one");
+                Check(world.LocalStops == 0 && world.Planned.SequenceEqual(new[] { true }), "a panel that goes with its desktop is no Stop");
             }
     }
 
@@ -1255,20 +1261,109 @@ internal static class FronteraConsoleScreensTests
             }
     }
 
-    // The end of a helper is planned only when it has accounted for everything. It is told apart for the peer.
+    // The desktop's helper goes because the PC is locked. Another one follows only when it has accounted for everything. Otherwise the
+    // attempt is over, and nothing that comes later makes its result a clean one.
     private static async Task AccountAtTheLock()
     {
-        foreach (var keeps in new[] { false, true })
-            using (var world = new World { Desktop = Desktop.Default, Locked = false, Keeps = keeps }.Start())
+        foreach (var what in new[] { "everything", "kept something", "no account", "never finishes", "kept a key" })
+            using (var world = new World { Desktop = Desktop.Default, Locked = false, Keeps = what == "kept something", NoAccount = what == "no account", NeverFinishes = what == "never finishes" }.Start())
             {
+                var clean = what == "everything";
+                if (what == "kept a key") world.Bend = account => account.InputsReleased = false;
                 await world.Showing(Kind.Ordinary).ConfigureAwait(false);
                 world.Locked = true;
                 await world.Until(() => world.Gone.Count == 1, "the desktop's helper goes").ConfigureAwait(false);
-                Check(world.Planned.SequenceEqual(new[] { !keeps }) && world.LocalStops == 0, keeps ? "one that kept something has no planned end" : "with everything given back its end is planned");
-                world.Keeps = false;
-                await world.Showing(Kind.Locked).ConfigureAwait(false);
-                await world.Settled(!keeps, "that change of helpers").ConfigureAwait(false);
+                Check(world.Planned.SequenceEqual(new[] { clean }), what + (clean ? ": its end is planned" : ": that end is not planned"));
+                world.Keeps = world.NoAccount = world.NeverFinishes = false;
+                world.Bend = null;
+                if (clean) await world.Showing(Kind.Locked).ConfigureAwait(false);
+                else
+                {
+                    await world.Until(() => world.LocalStops == 1, what + " ends the attempt", 1000).ConfigureAwait(false);
+                    await Task.Delay(1500).ConfigureAwait(false);
+                    Check(world.Starts == 1 && world.LocalStops == 1 && world.Screens.Look()?.Disposition != Disposition.Current, what + ": and nobody takes its place");
+                }
+                await world.Settled(clean, what).ConfigureAwait(false);
+                Check(await world.Screens.Gone.ConfigureAwait(false) == (what != "kept a key"), what + ": and whether a key may be held is kept as well");
             }
+    }
+
+    // Somebody changes where Windows asks for approvals, while a session is running. Windows needs no restart for that.
+    private static async Task ApprovalsMove()
+    {
+        using (var world = new World { Desktop = Desktop.Default, Locked = false }.Start())
+        {
+            await world.Showing(Kind.Ordinary).ConfigureAwait(false);
+            var helper = world.Helper;
+            foreach (var breaks in new[] { false, true })
+            {
+                var generation = helper.All(Op.Permit).Last().Generation;
+                if (breaks) world.MixedBreaks = true; else world.Mixed = true;
+                await world.Until(() => !helper.MayLook && world.Screens.Look()?.Reason == FronteraObservationReason.LocalApproval, "an open desktop that an approval could be on is hidden", 1000).ConfigureAwait(false);
+                var leave = helper.All(Op.Permit).Length;
+                await Task.Delay(500).ConfigureAwait(false);
+                Check(helper.All(Op.Permit).Length == leave && !helper.MayLook && world.Ends == 0 && world.LocalStops == 0 && world.Screens.Look().Disposition == Disposition.Suspend, "for as long as that is so, also when nobody can tell");
+                world.Mixed = world.MixedBreaks = false;
+                await world.Showing(Kind.Ordinary).ConfigureAwait(false);
+                Check(helper.All(Op.Permit).Last().Generation > generation, "and then it is a new screen");
+            }
+            await world.Settled(true, "that session").ConfigureAwait(false);
+        }
+        using (var world = new World { Desktop = Desktop.Default, Locked = false }.Start()) // Decided on just before the change, and said just after it.
+            for (var round = 0; round < 5; round++)
+            {
+                await world.Showing(Kind.Ordinary).ConfigureAwait(false);
+                world.Driving = false;
+                await Task.Delay(120).ConfigureAwait(false); // Nobody else gives leave any more.
+                bool Give(out int more)
+                {
+                    var look = world.Screens.Look();
+                    var before = world.Helper.All(Op.Permit).Length;
+                    if (look?.Disposition == Disposition.Current) world.Screens.Permit(new FronteraScreenStamp(900 + (uint)round, 900 + (uint)round), look, world.Now + 3000, default);
+                    Thread.Sleep(40);
+                    more = world.Helper.All(Op.Permit).Length - before;
+                    return look?.Disposition == Disposition.Current;
+                }
+                await world.Until(() => Give(out var more) && more == 1, "leave goes out at once").ConfigureAwait(false);
+                await world.Until(() => world.Screens.Look()?.Disposition == Disposition.Current, "and the next look is there").ConfigureAwait(false);
+                world.Mixed = true;
+                Give(out var late);
+                Check(late == 0, "but not when approvals have moved since that look");
+                world.Mixed = false;
+                world.Driving = true;
+            }
+        using (var world = new World { Desktop = Desktop.Default, Locked = false, Mixed = true }.Start())
+        {
+            await Task.Delay(900).ConfigureAwait(false);
+            Check(world.Starts == 0 && world.Ends == 0, "nor does a helper for such a desktop start");
+            world.Locked = true;
+            await world.Showing(Kind.Locked).ConfigureAwait(false);
+            Check(!world.Helper.Ordinary, "the lock screen has nothing to do with that");
+        }
+    }
+
+    // The helper names the panel as not proven in a single look, because it was away between two of them.
+    private static async Task ShortBreak()
+    {
+        using (var world = new World { Desktop = Desktop.Default, Locked = false }.Start())
+        {
+            await world.Showing(Kind.Ordinary).ConfigureAwait(false);
+            for (var round = 0; round < 3; round++)
+            {
+                var helper = world.Helper;
+                var before = helper.All(Op.Permit).Last();
+                var doubts = world.Doubts;
+                var once = 0;
+                long away = 0;
+                world.BendLook = (it, look) => { if (Interlocked.Exchange(ref once, 1) == 0) { look.Panel = FronteraPanelState.Starting; Interlocked.Exchange(ref away, (long)look.Look); } };
+                await world.Until(() => Interlocked.Read(ref away) != 0 && world.Doubts > doubts, "one such look is enough").ConfigureAwait(false);
+                await world.Until(() => helper.All(Op.Permit).Last().Generation > before.Generation, "then there is a new screen").ConfigureAwait(false);
+                var next = helper.All(Op.Permit).First(it => it.Generation > before.Generation);
+                Check((long)next.Look >= Interlocked.Read(ref away) + 2 && world.LocalStops == 0 && world.Helpers.Count == 1, "after two new proofs, with the same helper");
+                await world.Showing(Kind.Ordinary).ConfigureAwait(false);
+            }
+            await world.Settled(true, "that helper").ConfigureAwait(false);
+        }
     }
 
     private static async Task PeerRefused()

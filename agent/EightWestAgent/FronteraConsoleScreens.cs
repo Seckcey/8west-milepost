@@ -69,6 +69,7 @@ namespace EightWest.Agent
         private readonly Func<FronteraSessionEvidence> _session;
         private readonly IFronteraHelperLauncher _launcher;
         private readonly Func<FronteraDisplayState> _display;
+        private readonly Func<bool> _approvals;
         private readonly Action<string> _note;
         private readonly FronteraConsoleObserver _observer = new FronteraConsoleObserver();
         private readonly FronteraWake _wake = new FronteraWake();
@@ -81,6 +82,7 @@ namespace EightWest.Agent
         private FronteraScreenLook _look;
         private Secure _secure;
         private bool _settling, _disposed, _started;
+        private bool? _apart; // Windows asks for approvals on a desktop of its own. Null before the first look. Without that an open desktop is never shown.
         private bool _over; // The Stop panel on the open desktop has ended this attempt, or the helper there was lost. Nothing begins again.
         private long _changes; // How often something was reported that ends whatever was known.
         private FronteraDisplayState _shown = FronteraDisplayState.Unknown;
@@ -154,8 +156,11 @@ namespace EightWest.Agent
 
         /// <param name="display">What Windows says about the display. Null when nobody can say.</param>
         /// <param name="note">One line for the log. Never anything about what a screen shows or who is on it.</param>
-        internal FronteraConsoleScreens(Func<long> now, Func<FronteraSessionEvidence> session, IFronteraHelperLauncher launcher, Func<FronteraDisplayState> display = null, Action<string> note = null)
+        /// <param name="approvals">Windows asks for approvals on a desktop of its own. Null for this computer's own setting.</param>
+        internal FronteraConsoleScreens(Func<long> now, Func<FronteraSessionEvidence> session, IFronteraHelperLauncher launcher, Func<FronteraDisplayState> display = null, Action<string> note = null,
+            Func<bool> approvals = null)
         {
+            _approvals = approvals ?? FronteraTunnelWindows.ApprovalsAreSeparate;
             _display = display ?? (() => FronteraDisplayState.Unknown);
             _note = note ?? (_ => { });
             _now = now;
@@ -217,6 +222,7 @@ namespace EightWest.Agent
                 var basis = look?.Basis as Basis;
                 if (_settling || basis == null || look.Seen.Kind > FronteraScreenKind.Ordinary || !ReferenceEquals(look, _look) || !Usable(helper) || helper.Number != basis.Helper || basis.Changes != _changes || _asleep || _display() != _shown || !Same(helper.Surface, basis.Surface)) return;
                 if (basis.Page != 0 && (helper.Page?.Revision != basis.Page || helper.Pages.Any(news => news.Comparison != FronteraPageComparison.Same))) return; // The page has changed meanwhile.
+                if (helper.Ordinary && !Apart()) { Forget(); _wake.Signal(); return; } // The setting can change while somebody is looking.
                 if (!Until(Math.Min(authority, look.At + FronteraConsoleObserver.StaleMs), out var end)) return;
                 helper.Viewing = helper.Active = helper.EverActive = true;
                 if (input.Control && !helper.InputOpen) // Nothing is owed from before, see Usable. Without the leave below it still types nothing.
@@ -370,7 +376,7 @@ namespace EightWest.Agent
             var began = _now();
             var facts = FronteraSessionFacts.Classify(Interlocked.Increment(ref _sequence), began, _session());
             var shown = _display();
-            if (Turned(shown, facts)) { _doubt(); _wake.Signal(); return true; }
+            if (Turned(shown, facts, Apart())) { _doubt(); _wake.Signal(); return true; }
             FronteraObservationResult result;
             FronteraScreenLook before, after;
             lock (_gate)
@@ -398,9 +404,10 @@ namespace EightWest.Agent
                     ? new Secure { At = known, Changes = _changes, Helper = usable.Number, Surface = usable.Surface, Prelogon = seen.Prelogon } : null;
                 var page = seen.Kind == FronteraScreenKind.SignIn ? usable?.Page : null;
                 var basis = usable == null ? null : new Basis { Changes = _changes, Helper = usable.Number, Surface = usable.Surface, Page = page?.Revision ?? 0 };
-                var disposition = _asleep && result.Disposition == FronteraObservationDisposition.Current ? FronteraObservationDisposition.Suspend : result.Disposition;
+                var mixed = seen.Kind == FronteraScreenKind.Ordinary && _apart != true; // An approval could be asked for right there.
+                var disposition = (_asleep || mixed) && result.Disposition == FronteraObservationDisposition.Current ? FronteraObservationDisposition.Suspend : result.Disposition;
                 if (page != null) known = Math.Min(known, page.Time); // The page is the oldest part as a rule.
-                after = _look = new FronteraScreenLook(disposition, seen, known, basis, result.Reason);
+                after = _look = new FronteraScreenLook(disposition, seen, known, basis, mixed && result.Reason == FronteraObservationReason.None ? FronteraObservationReason.LocalApproval : result.Reason);
                 if (proven) Tend(seen, facts);
                 if (usable != null && result.Reason == FronteraObservationReason.Page) StartPageAgain(usable);
                 if (usable != null && usable.Active && disposition != FronteraObservationDisposition.Current && (_secure == null || !_secure.Page || _asleep)) Withdraw(usable); // Not even to be compared.
@@ -414,12 +421,18 @@ namespace EightWest.Agent
 
         // Something new about the session, or a display that has just gone off or on, ends everything that was known. It counts at once,
         // also while the helper has nothing new to say. Looking begins again after that.
-        private bool Turned(FronteraDisplayState shown, FronteraSessionFacts facts)
+        private bool Turned(FronteraDisplayState shown, FronteraSessionFacts facts, bool apart)
         {
             lock (_gate)
             {
                 var other = _facts != null && (!facts.Equals(_facts) || facts.Lock != _facts.Lock); // Equal facts are about the same person, locked or not.
                 _facts = facts;
+                if (_apart != null && _apart != apart) // Either way. An open desktop begins again with new proofs.
+                {
+                    Note(apart ? "Windows asks for approvals on its own desktop again." : "Windows does not ask for approvals on its own desktop. An open desktop is not shown.");
+                    other = true;
+                }
+                _apart = apart;
                 if (shown == _shown)
                 {
                     if (other) Forget();
@@ -433,6 +446,13 @@ namespace EightWest.Agent
                 KeepOn(_helper, null);
                 return true;
             }
+        }
+
+        // A setting that cannot be read is not supported either.
+        private bool Apart()
+        {
+            try { return _approvals(); }
+            catch (Exception) { return false; }
         }
 
         // Under the lock. While somebody may look, the display does not go to sleep again. That is taken back only for a reason, not
@@ -465,7 +485,7 @@ namespace EightWest.Agent
             var closed = seen.Prelogon || seen.Lock == FronteraConsoleLock.Locked;
             if (helper == null)
             {
-                if (!open && !closed) return;
+                if (!closed && !(open && _apart == true)) return;
                 if (_gone.Number != 0 || _lastNumber == uint.MaxValue || _now() < _startAfter) return; // The peer has to hear about the last one first.
                 _helper = helper = new Helper { Number = ++_lastNumber, Session = seen.Session, Prelogon = seen.Prelogon, Logon = open ? facts.Logon : null, Changes = _changes };
                 _ = Task.Run(() => LiveAsync(helper));
@@ -591,9 +611,9 @@ namespace EightWest.Agent
                     case Op.PanelEnd:
                         if (!helper.Ordinary || message.Helper != helper.Number) throw new InvalidDataException("This helper has no panel.");
                         Note("The Stop panel of helper " + helper.Number + " has ended: " + message.PanelReason + ".");
-                        // Whoever pressed Stop is always heard. Anything else says nothing once the helper is on its way out, because the desktop
-                        // goes away before it does.
-                        if (helper.Leaving && message.PanelReason != FronteraPanelEnd.Stop) break;
+                        // Whoever pressed Stop or Pause or closed the panel is always heard, up to the helper's last word. Anything else says
+                        // nothing once the helper is on its way out, because the desktop goes away before it does.
+                        if (helper.Leaving && message.PanelReason != FronteraPanelEnd.Stop && message.PanelReason != FronteraPanelEnd.Closed) break;
                         over = End(helper);
                         break;
                 }
@@ -714,15 +734,21 @@ namespace EightWest.Agent
                 if (_look?.Seen.Helper == helper.Number) _look = null;
                 _secure = null;
                 if (!helper.Ready && !helper.Overtaken && !helper.Planned) _startAfter = _now() + RetryMs; // It never worked. Trying again at once would only do the same.
+                // The helper of an open desktop that leaves without a complete account ends the attempt. Somebody's desktop was shown, and nobody
+                // can say what is left of that. So no other helper follows, and the result above stays as it is.
+                var complete = helper.Finished && !helper.Doubted && !helper.KeysDoubted && (!helper.EverActive || (answered && account.EverythingBack));
+                lost = helper.Ordinary && helper.Ready && !complete && !_over && !_settling;
+                if (lost) { _over = true; Note("Helper " + helper.Number + " left the open desktop without a complete account."); }
                 if (ReferenceEquals(_helper, helper)) _helper = null;
                 if (ReferenceEquals(_offered, helper)) _offered = null;
                 // Only one that the peer can have heard of. Another one follows only when this one has said itself that it left nothing.
-                if (helper.Given) _gone = new FronteraGoneHelper(helper.Number, helper.Planned && !_over && helper.Finished && !helper.Doubted && !helper.KeysDoubted && (!helper.EverActive || (answered && account.EverythingBack)));
+                if (helper.Given) _gone = new FronteraGoneHelper(helper.Number, helper.Planned && !_over && complete);
                 helper.Over.TrySetResult(true);
                 if (_disposed) _allGone.TrySetResult(!_keysDoubted);
             }
             helper.Outgoing.Signal();
             _doubt();
+            if (lost) _localStop();
             _wake.Signal();
         }
 

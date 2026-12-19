@@ -64,6 +64,7 @@ namespace EightWest.Agent
         internal IReadOnlyList<FronteraSessionEntry> Before, After;
         internal FronteraTokenStatus Token;
         internal FronteraLogonIdentity Logon;
+        internal bool Ordinary; // That person's programs run without extra rights, so a helper could be one of them.
     }
 
     internal sealed class FronteraSessionFacts : IEquatable<FronteraSessionFacts>
@@ -74,10 +75,12 @@ namespace EightWest.Agent
         internal readonly FronteraConsoleLock Lock;
         internal readonly FronteraLogonStatus Status;
         internal readonly FronteraLogonIdentity Logon;
+        internal readonly bool Ordinary; // See FronteraSessionEvidence. Only whoever begins a session on an open desktop asks for it.
 
         internal FronteraSessionFacts(long sequence, long time, uint session, FronteraConsolePresence presence, FronteraConsoleLock locked,
-            FronteraLogonStatus status, FronteraLogonIdentity logon)
+            FronteraLogonStatus status, FronteraLogonIdentity logon, bool ordinary = false)
         {
+            Ordinary = ordinary;
             Sequence = sequence;
             Time = time;
             Session = session;
@@ -97,7 +100,7 @@ namespace EightWest.Agent
         {
             FronteraSessionFacts Of(FronteraConsolePresence presence, uint session = 0, FronteraConsoleLock locked = FronteraConsoleLock.Unknown,
                 FronteraLogonStatus status = FronteraLogonStatus.Unknown, FronteraLogonIdentity logon = null)
-                => new FronteraSessionFacts(sequence, time, session, presence, locked, status, logon);
+                => new FronteraSessionFacts(sequence, time, session, presence, locked, status, logon, logon != null && seen.Ordinary);
 
             if (seen == null) return Of(FronteraConsolePresence.Unknown);
             var console = seen.ConsoleBefore;

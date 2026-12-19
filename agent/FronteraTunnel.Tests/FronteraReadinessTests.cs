@@ -41,7 +41,7 @@ internal static class FronteraReadinessTests
         internal FronteraPauseState Setting = new FronteraPauseState(false, 4, true);
         internal string Candidate = "c1";
         internal FronteraOccupancy Occupied;
-        internal bool Breaks, Desktop, DesktopBreaks;
+        internal bool Breaks, Desktop, DesktopBreaks, Elevated;
         internal readonly FronteraReadinessRule Rule;
         private long _sequence;
 
@@ -52,7 +52,7 @@ internal static class FronteraReadinessTests
         }
         internal FronteraSessionFacts Facts(FronteraLogonStatus status = FronteraLogonStatus.VerifiedInteractive, FronteraConsoleLock locked = FronteraConsoleLock.Locked, FronteraLogonIdentity who = null,
             FronteraConsolePresence presence = FronteraConsolePresence.Physical)
-            => new FronteraSessionFacts(++_sequence, Now, presence == FronteraConsolePresence.Physical ? 2u : 0, presence, locked, status, status == FronteraLogonStatus.VerifiedInteractive ? who ?? Anna : null);
+            => new FronteraSessionFacts(++_sequence, Now, presence == FronteraConsolePresence.Physical ? 2u : 0, presence, locked, status, status == FronteraLogonStatus.VerifiedInteractive ? who ?? Anna : null, !Elevated);
         internal FronteraSessionFacts FactsAt(long time) => new FronteraSessionFacts(++_sequence, time, 2, FronteraConsolePresence.Physical, FronteraConsoleLock.Locked, FronteraLogonStatus.VerifiedInteractive, Anna);
         // Looks at the same thing for a while, ten times a second.
         internal World See(Func<FronteraSessionFacts> what, int looks = 3)
@@ -111,6 +111,14 @@ internal static class FronteraReadinessTests
         Check(world.Rule.Admission() == null && !world.Rule.Read().Ready, "until it is not any more");
         world.Desktop = true;
         Check(world.Rule.Admission() > read.AdmissionRevision, "and after that under a new number");
+        world.Elevated = true;
+        world.See(() => world.Facts(locked: FronteraConsoleLock.Unlocked));
+        Check(world.Rule.Read().State == State.Ordinary && world.Rule.Admission() == null && !world.Rule.Read().Ready, "a person whose programs all have extra rights cannot have a helper, so nobody is invited");
+        world.See(() => world.Facts(locked: FronteraConsoleLock.Locked));
+        Check(world.Rule.Admission() != null, "the lock screen does not need that");
+        world.Elevated = false;
+        world.See(() => world.Facts(locked: FronteraConsoleLock.Unlocked));
+        Check(world.Rule.Admission() != null, "and it counts again once it fits");
         world.DesktopBreaks = true;
         Check(world.Rule.Admission() == null, "nobody can tell");
         world.DesktopBreaks = false;
