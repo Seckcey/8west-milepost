@@ -311,7 +311,7 @@ internal static partial class Program
     }
 
     private static FronteraStopProofIdentity OwnerIdentity(RunFixture f)
-        => new FronteraStopProofIdentity(Int("generation"), f.AttemptId, f.PrepareNonce, f.ConnectionId);
+        => new FronteraStopProofIdentity(f.Generation, f.AttemptId, f.PrepareNonce, f.ConnectionId);
 
     private static FronteraStopResultSnapshot WaitForOwnerProof(RunFixture f, FronteraStopProofIdentity source, string begin,
         Func<FronteraStopResultSnapshot, bool> ready)
@@ -342,7 +342,7 @@ internal static partial class Program
     }
 
     private static (FronteraStopEvidenceFrame Manifest, FronteraStopEvidenceFrame Stop, FronteraStopEvidenceFrame Ended)
-        BuildOwnerEvidence(RunFixture f, long? signedUntil = null, string begin = null)
+        BuildOwnerEvidence(RunFixture f, long? signedUntil = null, string begin = null, bool console = false)
     {
         byte[] Encode(object payload) => Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(payload));
         string Key(byte fill) => Wire.Base64Url(Enumerable.Repeat(fill, 32).ToArray());
@@ -354,9 +354,11 @@ internal static partial class Program
             return frame;
         }
 
-        var manifest = Encode(Object("type", "frontera-manifest-v2", "sid", Text("session"), "binding", f.Binding, "purpose", "staff",
+        var fields = Object("type", "frontera-manifest-v2", "sid", Text("session"), "binding", f.Binding, "purpose", "staff",
             "viewerOrigin", Text("viewer"), "hostOrigin", Text("host"), "viewerKx", Key(209), "hostKx", Text("kx"),
-            "viewerSign", Key(214), "hostSign", Text("sign"), "hardExpiryMs", Int("now") + f.HardElapsed));
+            "viewerSign", Key(214), "hostSign", Text("sign"), "hardExpiryMs", Int("now") + f.HardElapsed);
+        if (console) fields["payload"] = Payload;
+        var manifest = Encode(fields);
         var digest = Wire.Base64Url(Proof.Hash(manifest));
         return (Frame("MANIFEST", manifest), Frame("STOP", Encode(Object("type", "frontera-stop-v2", "digest", digest,
             "challenge", Key(220), "deadlineMs", signedUntil ?? f.Unix + 2000))),

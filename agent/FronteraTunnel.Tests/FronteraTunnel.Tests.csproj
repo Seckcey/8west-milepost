@@ -17,6 +17,8 @@
     <Compile Include="../EightWestAgent/FronteraDisplayWatch.cs" Link="Stage1/FronteraDisplayWatch.cs" />
     <Compile Include="../EightWestAgent/FronteraConsoleReadiness.cs" Link="Stage1/FronteraConsoleReadiness.cs" />
     <Compile Include="../EightWestAgent/FronteraConsoleHost.cs" Link="Stage1/FronteraConsoleHost.cs" />
+    <Compile Include="../EightWestAgent/FronteraConsoleInstallation.cs" Link="Stage1/FronteraConsoleInstallation.cs" />
+    <Compile Include="../EightWestAgent/FronteraPeerWindows.cs" Link="Stage1/FronteraPeerWindows.cs" />
     <Compile Include="../EightWestAgent/FronteraPauseStation.cs" Link="Stage1/FronteraPauseStation.cs" />
     <Compile Include="../WestyDesktop/FronteraPauseChoice.cs" Link="Stage1/FronteraPauseChoice.cs" />
     <Compile Include="../EightWestAgent/FronteraCompanionStation.cs" Link="Stage1/FronteraCompanionStation.cs" />
@@ -30,6 +32,8 @@
     <None Update="fixtures/helper-v1.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Update="fixtures/control-v1.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Update="fixtures/page-v1.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="fixtures/console-binding-v1.json" CopyToOutputDirectory="PreserveNewest" />
+    <Reference Include="System.ServiceProcess" />
     <Reference Include="System.Web.Extensions" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>

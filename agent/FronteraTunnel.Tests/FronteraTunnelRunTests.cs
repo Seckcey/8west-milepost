@@ -778,11 +778,21 @@ internal static partial class Program
 
         internal Func<FronteraTunnelRunTime> ReadTimeOverride;
 
-        private readonly bool _policy;
-        internal RunFixture(IFronteraStopSignatureVerifier stopVerifier = null, bool policy = false)
+        // Only for sessions that follow the Windows screen: what this PC says about itself, and what the played broker has heard.
+        internal FronteraConsoleReport Windows = new FronteraConsoleReport("locked", 7);
+        internal readonly List<FronteraConsoleReport> Said = new List<FronteraConsoleReport>();
+        internal bool LaunchAnyway, ReportFails;
+        internal string PollChange;
+        private long _askedUnder;
+        private bool _ended;
+
+        private readonly bool _policy, _console;
+        internal long Generation { get; }
+        internal RunFixture(IFronteraStopSignatureVerifier stopVerifier = null, bool policy = false, bool console = false)
         {
             _policy = policy;
-            var offer = Offer();
+            _console = console;
+            var offer = console ? ConsoleOffer() : Offer();
             if (policy) Check(FronteraTunnelOffer.TryRead(Heartbeat(PolicyGeneration, 90), Text("viewer"), Text("bearer"),
                 Int("agent"), 1, out offer), "scoped fixture offer");
             Run = new FronteraTunnelRun(offer, () => ReadTimeOverride?.Invoke() ?? CurrentTime, Peer, () => Nonce(++_nonce), this,
@@ -792,6 +802,10 @@ internal static partial class Program
                     _signer = new FronteraTunnelRunProofSigner(_proof);
                     return this;
                 }, stopVerifier);
+            Generation = offer.Generation;
+            if (!console) return;
+            Run.Report = () => ReportFails ? throw new InvalidOperationException() : Windows;
+            Run.Admission = () => Windows.Admits ? Windows.Revision : (long?)null;
         }
 
         internal long Unix => Int("now") + Now + WallOffset;
@@ -807,8 +821,28 @@ internal static partial class Program
         {
             AttemptId = "101112131415161718191a1b1c1d1e20";
             if (reuseForegroundNonces) _nonce = 0;
-            _proven = _prepared = _begun = false;
+            _proven = _prepared = _begun = _ended = false;
+            _askedUnder = 0;
         }
+
+        // The broker launches only under the number that it was told, and a session that was asked for ends with that number.
+        private Dictionary<string, object> ConsolePoll(Dictionary<string, object> fields)
+        {
+            var said = new FronteraConsoleReport((string)fields["console_state"], (long)fields["admission_revision"], (long)fields["report_seq"], fields.TryGetValue("attempt", out var named) ? (string)named : null);
+            Check(said.Valid && fields.Count == (said.Attempt == null ? 9 : 10) && (Said.Count == 0 || (said.Sequence > Said.Last().Sequence && said.Revision >= Said.Last().Revision)), "reports are exact and in order");
+            Check(said.Attempt == null || said.Attempt == AttemptId, "and name the session that was launched");
+            Said.Add(said);
+            _ended |= _askedUnder != 0 && said.Revision != _askedUnder && !_proven;
+            var launches = !_proven && !_ended && (LaunchAnyway || said.Admits || said.State == "starting");
+            if (launches) _askedUnder = said.Revision;
+            _launch = ConsoleChallenge("launch", PublicKey);
+            _launch[_launch.Length - 1] ^= (byte)(Hex(AttemptId).Last() ^ Hex(Text("attempt")).Last());
+            var response = launches ? ConsoleLaunch(_launch, AttemptId, said.Revision, said.Sequence) : Reply("registered", "payload", Payload, "admission_revision", said.Revision, "report_seq", said.Sequence);
+            if (PollChange == "support") response.Remove(PollChange);
+            else if (PollChange != null) response[PollChange] = response[PollChange] is long number ? (object)(number + 1) : "x";
+            return response;
+        }
+
         private static string Nonce(int value) => value.ToString("x32", CultureInfo.InvariantCulture);
         private Foreground.Peer Peer() => new Foreground.Peer(Nonce(10000 + _connection), 42, 7, 7,
             _dispatched + 1, _dispatched + 2, true, true, Visible, Visible);
@@ -881,7 +915,7 @@ internal static partial class Program
             {
                 case Foreground.Kind.Hello: action = "HELLO"; kind = Foreground.Kind.HelloAck; break;
                 case Foreground.Kind.Prepare:
-                    Check(_policy ? string.Join(" ", frame.Fields) == "SUPPORT_V1 " + AttemptId + " 23 tech screen_and_control 1797264120000"
+                    Check(_policy || _console ? string.Join(" ", frame.Fields) == "SUPPORT_V1 " + AttemptId + " 23 tech screen_and_control 1797264120000"
                         : frame.Fields.Length == 0, "foreground uses only the verified authority for this attempt");
                     action = "PREPARE";
                     kind = Foreground.Kind.PrepareAck;
@@ -919,6 +953,11 @@ internal static partial class Program
                 case FronteraTunnelOperation.RegistrationOpen:
                     response = Reply("opened", "lease", _registrationLease, "nonce", fields["nonce"],
                         "binding", Proof.Hex(Proof.Hash(Hex(PublicKey))), "generation", fields["generation"]);
+                    if (_console) { response["payload"] = fields["payload"]; response["candidate_sha256"] = fields["candidate_sha256"]; }
+                    break;
+                case FronteraTunnelOperation.Poll when _console:
+                    if (_prepared && !_proven) action = "REPOLL";
+                    response = ConsolePoll(fields);
                     break;
                 case FronteraTunnelOperation.Poll:
                     Check(Equals(fields["lease"], _registrationLease), "poll carries the exact lease accepted by the run");
@@ -949,20 +988,28 @@ internal static partial class Program
                     FronteraTunnelWire.TryBase64Url(Text("session"), 16, out var sid);
                     FronteraTunnelWire.TryBase64Url(Text("authority"), 32, out var authority);
                     _binding = FronteraTunnelWire.Base64Url(Proof.BuildScopeBinding(_launch, 2, Hex(AttemptId), sid, authority,
-                        Int("now") + HardElapsed, Text("viewer"), Text("host"), Text("socket")));
+                        Int("now") + HardElapsed, Text("viewer"), Text("host"), Text("socket"), _console ? Hex(ConsoleCandidate) : null, _askedUnder));
                     response = Reply("register_required", "attempt", AttemptId, "session", Text("session"), "registration",
                         Object("binding", _binding, "nonce", Text("registration_nonce"), "registerByMs", Unix + 12_000,
                             "authorityPublicKey", Text("authority"), "hardExpiryMs", Int("now") + HardElapsed,
                             "viewerOrigin", Text("viewer"), "hostOrigin", Text("host"), "hostSocketTarget", Text("socket")));
+                    if (_console)
+                    {
+                        Check(Equals(fields["payload"], Payload), "proof of the right kind");
+                        var registration = (Dictionary<string, object>)response["registration"];
+                        registration["payload"] = Payload;
+                        registration["admission_revision"] = _askedUnder;
+                    }
                     break;
                 case FronteraTunnelOperation.RegisterHost:
                     response = Reply("connected", "bootstrap", Object("role", "host", "sid", Text("session"), "binding", _binding,
                         "purpose", "staff", "viewerOrigin", Text("viewer"), "hostOrigin", Text("host"), "sourceOrigin", Text("host"),
                         "socketTarget", Text("socket"), "authorityPublicKey", Text("authority"), "hardExpiryMs", Int("now") + HardElapsed,
                         "tickets", Object("control", Text("control"), "media", Text("media"))));
+                    if (_console) ((Dictionary<string, object>)response["bootstrap"])["payload"] = Payload;
                     break;
                 case FronteraTunnelOperation.ChallengeMedia:
-                    var renewal = ReplaceFingerprint(Text("renew"), PublicKey);
+                    var renewal = _console ? ConsoleChallenge("renew", PublicKey) : ReplaceFingerprint(Text("renew"), PublicKey);
                     if (_policy) UsePolicyGeneration(renewal);
                     renewal[renewal.Length - 1] ^= (byte)++_renewal;
                     response = Reply("renewal", "challenge", Proof.Hex(renewal));

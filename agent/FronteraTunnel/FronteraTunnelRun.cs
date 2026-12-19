@@ -47,7 +47,7 @@ namespace EightWest.Agent
     // step is awaiting I/O. All state changes and result acceptance are serialized.
     internal sealed class FronteraTunnelRun
     {
-        private const long PollInterval = 10_000, PollLifetime = 45_000, RenewInterval = 20_000;
+        private const long PollInterval = 10_000, ConsolePollInterval = 1_000, PollLifetime = 45_000, RenewInterval = 20_000;
         private const long OpenRetry = 1_000, PendingLeaseLifetime = 15_000;
         private const long NativeLifetime = 30_000, JoinLifetime = 12_000, MaxTransportLifetime = 3_000;
         private const int AttemptLimit = 4096;
@@ -91,6 +91,7 @@ namespace EightWest.Agent
             internal byte[] Bytes;
             internal long Until, PollBound;
             internal bool Repoll, Invalidated, Dispatched, CancellationRequested;
+            internal bool ReportOnly; // Says how the PC is doing while an attempt is being cleared away. Nothing can begin with it.
             internal string Kx, Sign, Nonce;
             internal Dictionary<string, object> Renewal;
             internal FronteraStopProofScope StopProofScope;
@@ -204,6 +205,29 @@ namespace EightWest.Agent
             catch (Exception) { return null; }
         }
         private bool Admitted(Attempt run) => run.Admission.HasValue && ReadAdmission() == run.Admission;
+
+        // Only for sessions that follow the Windows screen: how this PC is doing, and the number under which a new session may begin.
+        // It goes along with every poll. The broker has to say it back, and nothing begins under any other number.
+        internal Func<FronteraConsoleReport> Report;
+        private FronteraConsoleReport _reported;
+        private long _reports;
+        private bool Console => _wire.Offer.Console;
+        private FronteraConsoleReport ReadReport()
+        {
+            FronteraConsoleReport now = default;
+            try { if (Report != null) now = Report(); }
+            catch (Exception) { /* Nobody can tell. */ }
+            // Only the run knows which session is meant, from the moment it takes the launch until everything of it is cleared away.
+            // The broker counts a session as begun only from the first report that says so.
+            var run = _attempt;
+            var state = run == null ? now.State : run.Stage == Stage.Stopped ? FronteraConsoleReport.Cleanup
+                : run.Stage == Stage.Active ? FronteraConsoleReport.Active : FronteraConsoleReport.Starting;
+            if (run == null && (state == FronteraConsoleReport.Starting || state == FronteraConsoleReport.Active)) state = FronteraConsoleReport.Cleanup; // The host still has an earlier one.
+            if (!FronteraConsoleReport.IsState(state)) state = FronteraConsoleReport.Unverified;
+            // The number never goes back. The broker would take that for an old report.
+            return new FronteraConsoleReport(state, Math.Max(1, Math.Max(now.Revision, _reported.Revision)), 0,
+                run != null && run.Stage != Stage.Stopped ? run.Launch.Attempt : null);
+        }
 
         internal bool ObserveOffer(FronteraTunnelOffer latest, bool admitting = true) => Change(() =>
         {
@@ -663,7 +687,7 @@ namespace EightWest.Agent
             if (_retired) return;
             _retired = true;
             _wire.Retire(reason);
-            if (_attempt == null && _poll != null) InvalidateDiscovery();
+            if (_poll != null && (_attempt == null || _poll.ReportOnly)) InvalidateDiscovery();
             StopAttempt();
         }
 
@@ -800,6 +824,7 @@ namespace EightWest.Agent
                 || (run.BrokerUncertain && !run.BrokerExpired)
                 || IsHoldingHostCompletionLocked) return;
             _attempt = null;
+            if (Console) _pollAt = _clock.Now; // The broker offers nothing until it hears that everything is cleared away.
         }
 
         private Work Next()
@@ -808,7 +833,7 @@ namespace EightWest.Agent
             if (_attempt?.Stage == Stage.Stopped)
             {
                 FinishStoppedAttempt();
-                if (_attempt != null) return NextCleanup(_attempt);
+                if (_attempt != null) return NextCleanup(_attempt) ?? NextReport();
             }
             if (_retired) return null;
             if (_wire.RegistrationLease == null)
@@ -832,11 +857,11 @@ namespace EightWest.Agent
                 if (send != null) return send;
                 if (run.Stage == Stage.Stopped) return NextCleanup(run);
             }
-            if (_poll == null && (_clock.Now >= _pollAt || run?.Stage == Stage.Repoll))
+            if (_poll == null && (PollDue() || run?.Stage == Stage.Repoll))
             {
                 var poll = Broker(run, FronteraTunnelOperation.Poll);
                 poll.Repoll = run?.Stage == Stage.Repoll;
-                _pollAt = Add(_clock.Now, PollInterval);
+                _pollAt = Add(_clock.Now, Console ? ConsolePollInterval : PollInterval);
                 return _poll = poll;
             }
             if (_control != null || run == null) return null;
@@ -866,6 +891,18 @@ namespace EightWest.Agent
                     break;
             }
             return null;
+        }
+
+        private bool PollDue() => _clock.Now >= _pollAt || (Console && !ReadReport().Same(_reported));
+
+        // The broker goes on hearing how the PC is doing, also while nothing can begin yet.
+        private Work NextReport()
+        {
+            if (!Console || _retired || _poll != null || _wire.RegistrationLease == null || !PollDue()) return null;
+            var poll = Broker(null, FronteraTunnelOperation.Poll);
+            poll.ReportOnly = true;
+            _pollAt = Add(_clock.Now, ConsolePollInterval);
+            return _poll = poll;
         }
 
         private Work NextCleanup(Attempt run)
@@ -902,10 +939,16 @@ namespace EightWest.Agent
             var proving = op == FronteraTunnelOperation.Prove;
             var registering = op == FronteraTunnelOperation.RegisterHost;
             if (proving) run.JoinUntil = Add(work.Started, JoinLifetime);
+            FronteraConsoleReport? report = null;
+            if (polling && Console)
+            {
+                var now = ReadReport(); // Before anything is sent, so that whatever happens meanwhile has another number.
+                report = _reported = new FronteraConsoleReport(now.State, now.Revision, ++_reports, now.Attempt);
+            }
             work.BrokerRequest = _wire.Prepare(op,
                 polling ? null : run.Launch.Attempt, polling || proving ? null : run.Registration.Session,
                 proving || registering || op == FronteraTunnelOperation.RenewMedia ? run.Signature : null,
-                registering ? run.Link.Kx : null, registering ? run.Link.Sign : null);
+                registering ? run.Link.Kx : null, registering ? run.Link.Sign : null, report: report);
             return work;
         }
 
@@ -1009,6 +1052,7 @@ namespace EightWest.Agent
             Refresh();
             if (work.Kind == Kind.Drain) return work == _drain && !work.CancellationRequested;
             if (work.Kind == Kind.AckStop) return work == _ack;
+            if (work.ReportOnly) return work.Dispatched = work == _poll && !_retired && !work.Invalidated;
             if (_retired || work.Cancellation.IsCancellationRequested || work.Attempt != _attempt || _attempt?.Stage == Stage.Stopped
                 || (_attempt != null && Volatile.Read(ref _attempt.LiveDisabled) != 0))
                 return false;
@@ -1045,7 +1089,11 @@ namespace EightWest.Agent
             else if (work == _poll)
             {
                 _poll = null;
-                if (!_retired && run == _attempt && run?.Stage != Stage.Stopped)
+                if (work.ReportOnly)
+                {
+                    if (!_retired && !work.Invalidated) OnReport(work, result as byte[]);
+                }
+                else if (!_retired && run == _attempt && run?.Stage != Stage.Stopped)
                 {
                     try
                     {
@@ -1059,7 +1107,7 @@ namespace EightWest.Agent
                             }
                         }
                         else if (!work.Invalidated) OnPoll(work, result as byte[]);
-                        else RecordAbandonedDiscovery(result as byte[]);
+                        else RecordAbandonedDiscovery(work, result as byte[]);
                     }
                     catch (Exception) { Retire(); }
                 }
@@ -1082,11 +1130,26 @@ namespace EightWest.Agent
             FinishStoppedAttempt();
         }
 
+        // An answer to exactly this poll. Both kinds of it say the number and the place in the order back.
+        private bool TryReadPoll(Work work, byte[] bytes, out Dictionary<string, object> reply)
+        {
+            if (!FronteraTunnelWire.TryReadResponse(FronteraTunnelOperation.Poll, bytes, out reply, Console)) return false;
+            return !Console || Equals(reply["state"], "unavailable")
+                || (work.BrokerRequest?.Report is FronteraConsoleReport said && Equals(reply["admission_revision"], said.Revision) && Equals(reply["report_seq"], said.Sequence));
+        }
+
+        private void OnReport(Work work, byte[] bytes)
+        {
+            if (_clock.Now >= Add(work.Started, PollLifetime) || !TryReadPoll(work, bytes, out var reply)) return;
+            if (Equals(reply["state"], "unavailable")) Retire(FronteraTunnelRetirement.RegistrationLost);
+            else _registrationUntil = _onlineUntil = Add(work.Started, PollLifetime);
+        }
+
         private void OnPoll(Work work, byte[] bytes)
         {
             var run = work.Attempt;
             if (_clock.Now >= Add(work.Started, PollLifetime)
-                || !FronteraTunnelWire.TryReadResponse(FronteraTunnelOperation.Poll, bytes, out var reply))
+                || !TryReadPoll(work, bytes, out var reply))
             {
                 if (run != null && work.Repoll) StopAttempt();
                 return;
@@ -1117,6 +1180,9 @@ namespace EightWest.Agent
                     Math.Min(launch.Support.Until, _clock.Project(launch.Support.ExpiresUnix)));
                 var admission = ReadAdmission();
                 if (!admission.HasValue) return;
+                // It was asked for under the number that was sent with this poll. Whatever has happened since then has another one.
+                if (Console && (!(work.BrokerRequest.Report is FronteraConsoleReport said) || !said.Admits || admission != said.Revision
+                    || launch.AdmissionRevision != said.Revision)) return;
                 _attempt = new Attempt(launch)
                 {
                     Admission = admission,
@@ -1129,7 +1195,8 @@ namespace EightWest.Agent
             var original = run.Launch;
             if (!Equals(reply["attempt"], original.Attempt) || !Equals(reply["role"], original.Role)
                 || !Equals(reply["user_id"], original.Staff)
-                || !Equals(reply["challenge"], Proof.Hex(original.Challenge)) || !original.SameSupport(reply))
+                || !Equals(reply["challenge"], Proof.Hex(original.Challenge)) || !original.SameSupport(reply)
+                || (Console && run.Stage != Stage.Active && !Equals(reply["admission_revision"], original.AdmissionRevision)))
             {
                 StopAttempt();
                 return;
@@ -1146,9 +1213,9 @@ namespace EightWest.Agent
             return false;
         }
 
-        private void RecordAbandonedDiscovery(byte[] bytes)
+        private void RecordAbandonedDiscovery(Work work, byte[] bytes)
         {
-            if (!FronteraTunnelWire.TryReadResponse(FronteraTunnelOperation.Poll, bytes, out var reply)) return;
+            if (!TryReadPoll(work, bytes, out var reply)) return;
             if (Equals(reply["state"], "registered")) _discoveryNeedsIdle = false;
             else if (_signer.TryReadLaunch(reply, out var abandoned))
             {
