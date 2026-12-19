@@ -160,6 +160,108 @@ namespace EightWest.Agent
             _media = media;
         }
 
+        // Installed media only, after binding a specific helper. A lock can only
+        // remove access. This state never authorizes live work, even after unlock.
+        private Func<bool> _originalConsoleLocked, _verifyLockedReceipt;
+        private Func<bool> _stopForLock;
+        private readonly TaskCompletionSource<bool> _lockStopFinished = Signal<bool>();
+        private long _lockedUntil;
+
+        internal bool LockCleanupOnly { get { lock (_gate) return _lockedUntil != 0; } }
+
+        internal void ConfigureLockCleanup(Func<bool> originalConsoleLocked, Func<bool> verifyReceipt, Func<bool> stop)
+        {
+            lock (_gate)
+            {
+                if (_started || _closed || _media == null || _stopForLock != null)
+                    throw new InvalidOperationException();
+                _originalConsoleLocked = originalConsoleLocked ?? throw new ArgumentNullException(nameof(originalConsoleLocked));
+                _verifyLockedReceipt = verifyReceipt ?? throw new ArgumentNullException(nameof(verifyReceipt));
+                _stopForLock = stop ?? throw new ArgumentNullException(nameof(stop));
+            }
+        }
+
+        internal bool TryStopForConsoleLock()
+        {
+            if (_originalConsoleLocked == null) return false;
+            // Only an observed lock starts the window. A quick unlock cannot
+            // restart work or extend it. The original live identity must match.
+            if (!_originalConsoleLocked() && !(LockCleanupOnly && _current())) return false;
+            var now = _now();
+            TaskCompletionSource<byte[]> reply;
+            List<WriteWaiter> live;
+            lock (_gate)
+            {
+                if (_closed || _writeUncertain || !_scopeBound || !_beginCommitted) return false;
+                if (_lockedUntil != 0) return now < _lockedUntil;
+                _lockedUntil = FronteraTunnelRunClock.Add(now, FronteraForegroundMedia.LocalDrainMilliseconds);
+                _revoked = true;
+                _revokeWriteClaimed = true;
+                reply = _reply;
+                _reply = null;
+                live = DrainWaitersLocked(_liveWriters);
+            }
+            // Do not hold the channel lock while calling the run owner. Revoke
+            // callbacks can enter this channel synchronously. A concurrent reader
+            // must wait until the exact old attempt has lost live authorization.
+            var stopped = false;
+            try
+            {
+                _ = BoundLockedReaderAsync(_lockedUntil);
+                CompleteWaiters(live, false);
+                reply?.TrySetResult(null);
+                stopped = _stopForLock();
+                return stopped;
+            }
+            finally { _lockStopFinished.TrySetResult(stopped); }
+        }
+
+        private async Task BoundLockedReaderAsync(long until)
+        {
+            // A silent helper may leave ReadAsync blocked without another monitor
+            // tick or pipe message. Dispose unblocks both the reader and Stop wait.
+            try
+            {
+                using (var deadline = Deadline(until, _now, CancellationToken.None))
+                using (deadline.Token.Register(Dispose))
+                    await _reader.ConfigureAwait(false);
+            }
+            catch (Exception) { Dispose(); }
+        }
+
+        private bool VerifyFinalSender()
+            => LockCleanupOnly && (_verifyLockedReceipt() || _verifyMessage());
+
+        private async Task<bool> ReadLockedReceiptAsync(byte[] bytes)
+        {
+            if (!TryStopForConsoleLock() || !VerifyFinalSender()) return false;
+            var stopped = _lockStopFinished.Task;
+            var needsRecheck = !stopped.IsCompleted;
+            if (!await stopped.ConfigureAwait(false)) return false;
+            // Recheck the sender after any wait. This is still the sole pipe reader.
+            if (needsRecheck && !VerifyFinalSender()) return false;
+            FronteraMediaScope scope;
+            var now = _now();
+            lock (_gate)
+            {
+                if (_closed || _writeUncertain || now >= _lockedUntil) return false;
+                scope = _boundScope;
+            }
+            // Discard an already in-flight reply, grant or helper STOP. No ACK,
+            // grants, manifest, or live exchange can be produced by this reader.
+            if (!HasMediaPrefix(bytes))
+                return Foreground.TryDecode(bytes, out var frame)
+                    && (frame.Type == Foreground.Kind.Stop || IsHelperReply(frame.Type));
+            if (!FronteraMediaProtocol.TryDecodeHelperMessage(bytes, scope, out var msg)) return false;
+            if (msg.Kind == FronteraMediaHelperKind.Grant || (msg.Kind == FronteraMediaHelperKind.Evidence
+                && msg.Evidence?.Kind == FronteraStopEvidenceKind.Manifest)) return true;
+            if (msg.Kind != FronteraMediaHelperKind.Settled && !(msg.Kind == FronteraMediaHelperKind.Evidence
+                && (msg.Evidence?.Kind == FronteraStopEvidenceKind.Stop || msg.Evidence?.Kind == FronteraStopEvidenceKind.Ended)))
+                return false;
+            _media.ReceiveMessage(msg);
+            return true;
+        }
+
         internal void Start()
         {
             lock (_gate)
@@ -220,7 +322,15 @@ namespace EightWest.Agent
                 while (Alive)
                 {
                     var bytes = await _parser.ReadAsync(MaxFrame, CancellationToken.None).ConfigureAwait(false);
-                    if (bytes == null || !_verifyMessage()) break;
+                    if (bytes == null) break;
+                    // Identity verification runs outside the channel gate. Sample
+                    // the irreversible Stop again before admitting this frame.
+                    var verifiedLive = !LockCleanupOnly && _verifyMessage();
+                    if (!verifiedLive || LockCleanupOnly)
+                    {
+                        if (!await ReadLockedReceiptAsync(bytes).ConfigureAwait(false)) break;
+                        continue;
+                    }
 
                     if (_media != null && HasMediaPrefix(bytes))
                     {
@@ -255,7 +365,20 @@ namespace EightWest.Agent
                             continue;
                         }
 
-                        if (!Alive) break;
+                        // Claim ordinary delivery under the same gate as lock
+                        // shutdown. Terminal media admitted before this point
+                        // independently calls StopScoped before queuing proof.
+                        bool finalOnly;
+                        lock (_gate)
+                        {
+                            if (_closed) break;
+                            finalOnly = _lockedUntil != 0;
+                        }
+                        if (finalOnly)
+                        {
+                            if (!await ReadLockedReceiptAsync(bytes).ConfigureAwait(false)) break;
+                            continue;
+                        }
                         _media.ReceiveMessage(mediaMessage);
                         continue;
                     }
@@ -627,7 +750,8 @@ namespace EightWest.Agent
                     if (!canSend || deadline.IsCancellationRequested || _now() >= until || !_current())
                     {
                         bool stopped;
-                        lock (_gate) stopped = _stopNonce != null;
+                        lock (_gate) stopped = _stopNonce != null || _lockedUntil != 0;
+                        if (!stopped && TryStopForConsoleLock()) return FronteraMediaWriteStatus.Suppressed;
                         if (!stopped) Close(preserveStop: true, preserveRevokedProof: false);
                         return FronteraMediaWriteStatus.Suppressed;
                     }
@@ -640,7 +764,7 @@ namespace EightWest.Agent
                         if (outcome.Status == FronteraMediaWriteStatus.Suppressed)
                         {
                             bool stopped;
-                            lock (_gate) stopped = _stopNonce != null;
+                            lock (_gate) stopped = _stopNonce != null || _lockedUntil != 0;
                             if (!stopped) Close(preserveStop: true, preserveRevokedProof: false);
                         }
                         return outcome.Status;
@@ -825,6 +949,7 @@ namespace EightWest.Agent
             CompleteWaiters(priorityWaiters, false);
             outstanding?.TrySetResult(null);
             activeWriteAbort?.TrySetResult(true);
+            _lockStopFinished.TrySetResult(false);
             _ackSettled.TrySetResult(false);
             try { _pipe.Dispose(); }
             catch (ObjectDisposedException) { }
@@ -862,7 +987,7 @@ namespace EightWest.Agent
 
         private bool TryClaimDispatchLocked(WriteDispatch dispatch)
         {
-            if (_closed || _writeUncertain) return false;
+            if (_closed || _writeUncertain || _lockedUntil != 0) return false;
             switch (dispatch.Kind)
             {
                 case WriteDispatchKind.LiveExchange:

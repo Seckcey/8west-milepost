@@ -192,7 +192,14 @@ namespace EightWest.Agent
 
             internal bool VerifyMessage(uint process)
             {
-                if (!PipeClient(out var pid) || pid != process || !ConsoleCurrent) return false;
+                return ConsoleCurrent && VerifyOriginalSender(process) && ConsoleCurrent;
+            }
+
+            // Identity check only. Live messages still require the unlocked console
+            // on both sides of the check. A locked peer can only finish teardown.
+            internal bool VerifyOriginalSender(uint process)
+            {
+                if (!PipeClient(out var pid) || pid != process) return false;
                 var verified = false;
                 _pipe.RunAsClient(() =>
                 {
@@ -200,7 +207,7 @@ namespace EightWest.Agent
                         verified = identity?.ImpersonationLevel == TokenImpersonationLevel.Identification
                             && Console.Matches(ReadLogon(identity, Console.Session, requireOrdinaryToken: true));
                 });
-                return verified && PipeClient(out pid) && pid == process && ConsoleCurrent;
+                return verified && PipeClient(out pid) && pid == process;
             }
 
             internal bool PipeClient(out uint pid)
@@ -230,14 +237,22 @@ namespace EightWest.Agent
 
             // WAIT_OBJECT_0 means the owned process has terminated. Failed handle checks are uncertainty.
             internal bool HasExited => WaitForSingleObject(_process, 0) == 0;
-            internal bool IsCurrent => Current();
+            internal bool IsCurrent => _listener.ConsoleCurrent && OriginalProcess();
+
+            // This does not open a console user token, start a process or read the desktop.
+            // Only the already authenticated ordinary helper on the same locked console
+            // may deliver its final, attempt-bound cleanup messages.
+            internal bool OriginalConsoleLocked => ReadConsoleState(Session) == ConsoleState.Locked
+                && OriginalProcess() && ReadConsoleState(Session) == ConsoleState.Locked;
+            internal bool VerifyLockedReceipt() => OriginalConsoleLocked
+                && _listener.VerifyOriginalSender(ProcessId) && OriginalConsoleLocked;
             internal bool VerifyMessage() => IsCurrent && _listener.VerifyMessage(ProcessId);
             internal uint Session => (uint)_listener.Console.Session;
 
-            private bool Current()
+            private bool OriginalProcess()
             {
                 var console = _listener.Console;
-                if (WaitForSingleObject(_process, 0) != 0x102 || !_listener.ConsoleCurrent
+                if (WaitForSingleObject(_process, 0) != 0x102
                     || !_listener.PipeClient(out var pid) || pid != ProcessId
                     || !FronteraInstalledImages.Match(ImageName(_process), _path)
                     || !OpenProcessToken(_process, TokenQueryDuplicate, out var token)) return false;

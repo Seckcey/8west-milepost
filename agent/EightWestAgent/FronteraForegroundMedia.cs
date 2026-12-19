@@ -247,6 +247,7 @@ namespace EightWest.Agent
         internal Action OnBeforeCommitCheckExit;
         internal Action OnBeforeProofItemProcess;
         internal Action OnBeforeTerminalRevoke;
+        internal Action OnBeforeConsoleStop;
 
         internal FronteraForegroundChannel Channel { get; }
         internal FronteraForegroundEpochBinding Binding => _binding;
@@ -902,6 +903,15 @@ namespace EightWest.Agent
                 }
                 WakeObserver();
             });
+        }
+
+        internal bool StopForConsoleLock()
+        {
+            OnBeforeConsoleStop?.Invoke();
+            // Called after the channel has irrevocably disabled dispatch.
+            // The normal Stop path also owns the deadlines and proof observer.
+            EnsureScopedRunStopped();
+            return _binding.Run.IsAttemptLiveDisabled(_attempt);
         }
 
         private bool EnsureScopedRunStopped(FronteraTunnelRunTime? terminalReceivedAt = null)

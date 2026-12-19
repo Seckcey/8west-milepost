@@ -35,6 +35,7 @@ internal static partial class Program
         await TestMediaClosedPeerAndAmbiguousWriteAsync().ConfigureAwait(false);
         await TestMediaProviderMarkerAbsentAndLegacyAsync().ConfigureAwait(false);
         await TestMediaBarrierCommitPumpAndTerminalHardeningAsync().ConfigureAwait(false);
+        await TestInstalledConsoleLockCleanupAsync().ConfigureAwait(false);
         await TestMediaPipeSettleAndInstalledWorkerLifecycleAsync().ConfigureAwait(false);
     }
 
@@ -1224,6 +1225,270 @@ internal static partial class Program
         }
     }
 
+    private static async Task TestInstalledConsoleLockCleanupAsync()
+    {
+        // The service can see the console lock before the ordinary desktop helper's
+        // last cleanup report arrives. Live work must stop, but keep exact teardown evidence.
+        using (var f = new SyntheticInstalledHostFixture(1000, 1000))
+        {
+            await f.ActivateAsync().ConfigureAwait(false);
+            var media = f.Media;
+            var ev = f.BuildEvidence();
+            var writes = 0;
+            f.Stream.OnWriteAsync = (_, __) => { Interlocked.Increment(ref writes); return Task.CompletedTask; };
+            f.Peer.Verify = false;
+            f.Peer.Locked = true;
+            await f.WaitForConditionAsync(() => media.LiveDisabled || !media.Channel.Alive,
+                "console loss reached installed monitor").ConfigureAwait(false);
+            Check(media.Channel.Alive && media.Channel.LiveDisabled && !media.Channel.ActivePublished,
+                "lock stops active traffic while retaining the cleanup reader");
+            await f.WaitForConditionAsync(() => !f.Run.ReadNativeDeadlines().HasValue,
+                "lock revokes exact launch before accepting cleanup").ConfigureAwait(false);
+            var cleanup = f.StartCleanupStepsAsync();
+            f.SendRaw(ev.Stop);
+            f.SendSettled(false, true, true);
+            f.SendRaw(ev.Ended);
+            await f.WaitAsync(cleanup, "locked peer reported local release").ConfigureAwait(false);
+            await f.WaitAsync(media.ObservationCompletion, "locked peer observation settled").ConfigureAwait(false);
+            f.Run.ObserveOffer(null);
+            Check(!f.Run.CanReleaseEpoch(true), "locked peer still alive prevents replacement");
+            f.Peer.Exited = true;
+            f.Host.NotifyClockChanged();
+            await f.WaitAsync(f.Peer.DisposedSignal.Task, "locked helper exit observed").ConfigureAwait(false);
+            Check(!f.Run.CanReleaseEpoch(false), "cleanup needs independent registration expiry");
+            await f.WaitForConditionAsync(() => f.Run.CanReleaseEpoch(true),
+                "recover on same Agent after local release, helper exit and broker expiry").ConfigureAwait(false);
+            Check(Volatile.Read(ref writes) == 0 && !f.Run.StopDrained && f.Host.HasUnconfirmedStopOutcome,
+                "locked reader cannot write or upgrade an incomplete Stop");
+            f.CheckNoFaults();
+        }
+
+        // A monitor can atomically prohibit traffic before it calls into the
+        // run owner. Hold it there while the reader authenticates a receipt.
+        using (var f = new SyntheticInstalledHostFixture(1000, 1000))
+        {
+            await f.ActivateAsync().ConfigureAwait(false);
+            var media = f.Media;
+            var stopping = Completion<bool>();
+            var resume = Completion<bool>();
+            var checkedReceipt = Completion<bool>();
+            var accepted = Completion<bool>();
+            var ev = f.BuildEvidence();
+            media.OnBeforeConsoleStop = () => { stopping.TrySetResult(true); resume.Task.Wait(5000); };
+            media.OnBeforeTerminalRevoke = () => accepted.TrySetResult(true);
+            f.Peer.OnReceipt = () => checkedReceipt.TrySetResult(true);
+            try
+            {
+                f.Peer.Locked = true;
+                await f.WaitAsync(stopping.Task, "monitor latched lock before StopScoped").ConfigureAwait(false);
+                f.SendRaw(ev.Stop);
+                await f.WaitAsync(checkedReceipt.Task, "reader checked original helper").ConfigureAwait(false);
+                await Task.WhenAny(accepted.Task, Task.Delay(100)).ConfigureAwait(false);
+                Check(!accepted.Task.IsCompleted && media.Channel.LiveDisabled && !media.Channel.ActivePublished,
+                    "receipt cannot race ahead of the owner's Stop");
+            }
+            finally { resume.TrySetResult(true); }
+            await f.WaitAsync(accepted.Task, "receipt delivered after StopScoped").ConfigureAwait(false);
+            Check(f.Run.IsAttemptLiveDisabled(f.MediaScope.Attempt), "same attempt stopped before receipt delivery");
+            var cleanup = f.StartCleanupStepsAsync();
+            f.SendSettled(true, true, true);
+            f.SendRaw(ev.Ended);
+            await f.WaitAsync(cleanup, "ordered lock drain").ConfigureAwait(false);
+            await f.WaitAsync(media.ObservationCompletion, "ordered lock observation").ConfigureAwait(false);
+            f.Peer.Exited = true;
+            f.Host.NotifyClockChanged();
+            await f.WaitAsync(f.Peer.DisposedSignal.Task, "ordered lock finalized").ConfigureAwait(false);
+            f.CheckNoFaults();
+        }
+
+        // Verification runs outside the channel gate. Stop the verifier after
+        // it sampled the unlocked identity and let the monitor win the race.
+        using (var f = new SyntheticInstalledHostFixture(1000, 1000))
+        {
+            await f.ActivateAsync().ConfigureAwait(false);
+            var media = f.Media;
+            var ev = f.BuildEvidence();
+            var verified = Completion<bool>();
+            var releaseRead = Completion<bool>();
+            var monitor = Completion<bool>();
+            var releaseStop = Completion<bool>();
+            var readPath = Completion<bool>();
+            f.Peer.AfterVerify = () => { verified.TrySetResult(true); releaseRead.Task.Wait(5000); };
+            media.OnBeforeConsoleStop = () => { monitor.TrySetResult(true); releaseStop.Task.Wait(5000); };
+            f.Peer.OnReceipt = () => readPath.TrySetResult(true);
+            media.OnBeforeTerminalRevoke = () => readPath.TrySetResult(false);
+            try
+            {
+                f.SendRaw(ev.Stop);
+                await f.WaitAsync(verified.Task, "suspend verified ordinary frame").ConfigureAwait(false);
+                f.Peer.Locked = true;
+                await f.WaitAsync(monitor.Task, "monitor latches during sender verification").ConfigureAwait(false);
+                releaseRead.TrySetResult(true);
+                await f.WaitAsync(readPath.Task, "frame reaches delivery decision").ConfigureAwait(false);
+                Check(readPath.Task.Result && media.Channel.LiveDisabled,
+                    "an in-flight verification must use the locked receipt path after revocation");
+            }
+            finally { releaseRead.TrySetResult(true); releaseStop.TrySetResult(true); }
+            await f.WaitForConditionAsync(() => media.LiveDisabled, "old user lost sharing").ConfigureAwait(false);
+            var cleanup = f.StartCleanupStepsAsync();
+            f.SendSettled(true, true, true);
+            f.SendRaw(ev.Ended);
+            await f.WaitAsync(cleanup, "crossed verification cleanup").ConfigureAwait(false);
+            await f.WaitAsync(media.ObservationCompletion, "crossed verification observer").ConfigureAwait(false);
+            Check(media.SignedStopConfirmed, "crossed verification still checks original proof");
+            f.Peer.Exited = true;
+            f.Host.NotifyClockChanged();
+            await f.WaitAsync(f.Peer.DisposedSignal.Task, "crossed verification finalized").ConfigureAwait(false);
+            f.CheckNoFaults();
+        }
+
+        // Reader can see the transition before the periodic monitor. Hold the
+        // monitor to force that ordering, including an already queued STOP.
+        using (var f = new SyntheticInstalledHostFixture(1000, 1000))
+        {
+            await f.ActivateAsync().ConfigureAwait(false);
+            var media = f.Media;
+            var entered = Completion<bool>();
+            var resume = Completion<bool>();
+            var ev = f.BuildEvidence();
+            f.Peer.OnIsCurrentCalled = () => { entered.TrySetResult(true); resume.Task.Wait(5000); };
+            try
+            {
+                await f.WaitAsync(entered.Task, "hold monitor before lock").ConfigureAwait(false);
+                f.Peer.Locked = true;
+                f.SendRaw(ConcatBytes(EncodeForeground(Foreground.Kind.Stop, new string('9', 32)),
+                    ev.Manifest, EncodeForeground(Foreground.Kind.HelloAck, new string('8', 32))));
+                await f.WaitForConditionAsync(() => media.LiveDisabled && media.Channel.LockCleanupOnly,
+                    "reader revokes on locked console").ConfigureAwait(false);
+                Check(!media.Channel.PublishActive(f.MediaScope) && !f.Run.ReadNativeDeadlines().HasValue,
+                    "no ACTIVE can be published from a locked channel");
+                var cleanup = f.StartCleanupStepsAsync();
+                f.SendRaw(ev.Stop);
+                f.SendSettled(true, true, true);
+                f.SendRaw(ev.Ended);
+                await f.WaitAsync(cleanup, "reader-first cleanup").ConfigureAwait(false);
+                await f.WaitAsync(media.ObservationCompletion, "verified final messages survive lock").ConfigureAwait(false);
+                Check(media.SignedStopConfirmed && f.Run.StopDrained, "complete signed evidence still required and recognized");
+            }
+            finally
+            {
+                f.Peer.Exited = true;
+                resume.TrySetResult(true);
+                f.Host.NotifyClockChanged();
+            }
+            await f.WaitAsync(f.Peer.DisposedSignal.Task, "reader-first peer disposed").ConfigureAwait(false);
+            f.CheckNoFaults();
+        }
+
+        // An already requested service Stop may discover the lock while trying
+        // to send REVOKE. No monitor or inbound activity can help the writer here.
+        using (var f = new SyntheticInstalledHostFixture(1000, 1000))
+        {
+            await f.ActivateAsync().ConfigureAwait(false);
+            var media = f.Media;
+            var entered = Completion<bool>();
+            var resume = Completion<bool>();
+            var ev = f.BuildEvidence();
+            var calls = 0;
+            var writes = f.Stream.WriteChunkCount;
+            f.Peer.OnIsCurrentCalled = () =>
+            {
+                if (Interlocked.Increment(ref calls) == 1)
+                {
+                    entered.TrySetResult(true);
+                    resume.Task.Wait(5000);
+                }
+            };
+            try
+            {
+                await f.WaitAsync(entered.Task, "hold monitor for service Stop").ConfigureAwait(false);
+                f.Peer.Locked = true;
+                await f.WaitAsync(Task.Run(() => f.Run.Stop()), "service Stop returns during lock").ConfigureAwait(false);
+                Check(media.Channel.LockCleanupOnly && media.Channel.Alive && media.LiveDisabled,
+                    "writer-first stop preserves only the locked reader");
+                var cleanup = f.StartCleanupStepsAsync();
+                f.SendRaw(ev.Stop);
+                f.SendSettled(true, true, true);
+                f.SendRaw(ev.Ended);
+                await f.WaitAsync(cleanup, "writer-first local drain").ConfigureAwait(false);
+                await f.WaitAsync(media.ObservationCompletion, "writer-first observer").ConfigureAwait(false);
+                Check(media.SignedStopConfirmed && f.Stream.WriteChunkCount == writes,
+                    "writer-first lock cannot dispatch a new message");
+            }
+            finally
+            {
+                f.Peer.Exited = true;
+                resume.TrySetResult(true);
+                f.Host.NotifyClockChanged();
+            }
+            await f.WaitAsync(f.Peer.DisposedSignal.Task, "writer-first peer disposed").ConfigureAwait(false);
+            f.CheckNoFaults();
+        }
+
+        // A very short lock can end while cleanup is still in flight. The
+        // original verified sender may finish teardown but may never go live.
+        using (var f = new SyntheticInstalledHostFixture(1000, 1000))
+        {
+            await f.ActivateAsync().ConfigureAwait(false);
+            var media = f.Media;
+            var ev = f.BuildEvidence();
+            var writes = f.Stream.WriteChunkCount;
+            f.Peer.Locked = true;
+            await f.WaitForConditionAsync(() => media.Channel.LockCleanupOnly && media.LiveDisabled,
+                "brief lock ends live traffic").ConfigureAwait(false);
+            var cleanup = f.StartCleanupStepsAsync();
+            f.Peer.Locked = false;
+            Check(!media.Channel.PublishActive(f.MediaScope), "unlock never restores the original grant");
+            f.SendRaw(ConcatBytes(ev.Stop, EncodeSettled(f.MediaScope, true, true, true), ev.Ended));
+            await f.WaitAsync(cleanup, "same user rapid unlock cleanup").ConfigureAwait(false);
+            await f.WaitAsync(media.ObservationCompletion, "same user rapid unlock observation").ConfigureAwait(false);
+            Check(media.SignedStopConfirmed && f.Stream.WriteChunkCount == writes,
+                "rapid unlock preserves original cleanup without any outbound message");
+            f.Peer.Exited = true;
+            f.Host.NotifyClockChanged();
+            await f.WaitAsync(f.Peer.DisposedSignal.Task, "rapid unlock helper disposed").ConfigureAwait(false);
+            f.CheckNoFaults();
+        }
+
+        foreach (var fault in new[] { "wrong sender", "wrong attempt", "expired", "new user", "lost identity", "early exit", "silent" })
+        using (var f = new SyntheticInstalledHostFixture(500, 500))
+        {
+            await f.ActivateAsync().ConfigureAwait(false);
+            var media = f.Media;
+            f.Peer.Locked = true;
+            await f.WaitForConditionAsync(() => media.Channel.LockCleanupOnly && media.LiveDisabled, fault + " stop").ConfigureAwait(false);
+            var cleanup = f.StartCleanupStepsAsync();
+            switch (fault)
+            {
+                case "wrong sender": f.Peer.ReceiptValid = false; f.SendSettled(true, true, true); break;
+                case "wrong attempt":
+                    var stale = new FronteraMediaScope(new string('a', 32), f.MediaScope.Run, f.MediaScope.BeginNonce);
+                    f.SendRaw(EncodeSettled(stale, true, true, true)); break;
+                case "expired": f.AdvanceRaw(FronteraForegroundMedia.LocalDrainMilliseconds); f.Host.NotifyClockChanged(); break;
+                case "new user": f.Peer.Current = false; f.Peer.Locked = false; break;
+                case "lost identity": f.Peer.Current = false; break;
+                case "early exit":
+                    var ev = f.BuildEvidence();
+                    f.Peer.OnReceipt = () => f.Peer.Exited = true;
+                    f.SendRaw(ConcatBytes(ev.Stop, EncodeSettled(f.MediaScope, true, true, true), ev.Ended));
+                    break;
+                case "silent":
+                    // No clock advancement or messages. A real-time cutoff must still close the pipe.
+                    break;
+            }
+            await f.WaitForConditionAsync(() => !media.Channel.Alive, fault + " closes the reader").ConfigureAwait(false);
+            f.Peer.Exited = true;
+            f.Host.NotifyClockChanged();
+            await f.WaitAsync(cleanup, fault + " drain").ConfigureAwait(false);
+            await f.WaitAsync(media.ObservationCompletion, fault + " observer ended").ConfigureAwait(false);
+            await f.WaitAsync(f.Peer.DisposedSignal.Task, fault + " process released").ConfigureAwait(false);
+            f.Run.ObserveOffer(null);
+            Check(!media.Channel.ActivePublished && !media.SignedStopConfirmed && !f.Run.StopDrained
+                && !f.Run.CanReleaseEpoch(true), fault + " cannot establish release, confirm Stop or reopen");
+            f.CheckNoFaults();
+        }
+    }
+
     private static async Task TestMediaPipeSettleAndInstalledWorkerLifecycleAsync()
     {
         // 1a. PreserveProofHoldForFinalizer preserves proof hold past ObservationCompletion until explicit release (Media:1262).
@@ -1335,6 +1600,11 @@ internal static partial class Program
 
             wf.SendRaw(ev.Stop);
             wf.SendRaw(ev.Ended);
+            // An exited process cannot authenticate a still-buffered message.
+            // Keep ACK blocked until the signed terminal report is actually verified.
+            await wf.WaitForConditionAsync(() => wf.ReadProof()?.SignedTerminal == FronteraStopOutcome.Confirmed
+                || media.FinalStopProof?.SignedTerminal == FronteraStopOutcome.Confirmed,
+                "signed terminal authenticated before helper exit").ConfigureAwait(false);
             releaseAck.TrySetResult(true);
             wf.Peer.Exited = true;
             await wf.WaitAsync(wf.WorkerRun.Completion, "worker completion after concurrent ACK+drain").ConfigureAwait(false);
@@ -1556,6 +1826,15 @@ internal static partial class Program
         internal Action OnMonitorTick;
         internal volatile bool Exited;
         internal volatile bool Current = true;
+        internal volatile bool Locked;
+        internal volatile bool ReceiptValid = true;
+        public bool OriginalConsoleLocked => Locked && Current && !Exited;
+        internal Action OnReceipt;
+        public bool VerifyLockedReceipt()
+        {
+            OnReceipt?.Invoke();
+            return OriginalConsoleLocked && ReceiptValid;
+        }
         internal volatile bool Verify = true;
         internal volatile bool Disposed;
         internal volatile bool DisposedWhileMonitorRunning;
@@ -1576,7 +1855,7 @@ internal static partial class Program
                     OnIsCurrentCalled?.Invoke();
                     Interlocked.Increment(ref _ticks);
                     OnMonitorTick?.Invoke();
-                    return Current;
+                    return Current && !Locked;
                 }
                 finally
                 {
@@ -1585,7 +1864,13 @@ internal static partial class Program
             }
         }
 
-        public bool VerifyMessage() => Verify;
+        internal Action AfterVerify;
+        public bool VerifyMessage()
+        {
+            var authorized = !Locked && Current && !Exited && Verify;
+            AfterVerify?.Invoke();
+            return authorized;
+        }
 
         public void Dispose()
         {

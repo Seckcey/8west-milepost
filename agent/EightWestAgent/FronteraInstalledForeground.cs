@@ -53,6 +53,8 @@ namespace EightWest.Agent
             bool HasExited { get; }
             bool IsCurrent { get; }
             bool VerifyMessage();
+            bool OriginalConsoleLocked { get; }
+            bool VerifyLockedReceipt();
         }
 
         internal sealed class SyntheticLaunchContext
@@ -96,6 +98,8 @@ namespace EightWest.Agent
             public bool HasExited => _peer.HasExited;
             public bool IsCurrent => _peer.IsCurrent;
             public bool VerifyMessage() => _peer.VerifyMessage();
+            public bool OriginalConsoleLocked => _peer.OriginalConsoleLocked;
+            public bool VerifyLockedReceipt() => _peer.VerifyLockedReceipt();
             public void Dispose() => _peer.Dispose();
         }
 
@@ -558,6 +562,8 @@ namespace EightWest.Agent
                     preserveProofHoldForFinalizer: true))
                     return null;
                 channel = media.Channel;
+                channel.ConfigureLockCleanup(() => helper.OriginalConsoleLocked,
+                    helper.VerifyLockedReceipt, media.StopForConsoleLock);
             }
             else
             {
@@ -621,7 +627,8 @@ namespace EightWest.Agent
         }
 
         private bool HasFreshHelper(OwnedLaunch launch)
-            => launch?.Channel?.Alive == true && _now() < Interlocked.Read(ref launch.CheckedThrough);
+            => launch?.Channel?.Alive == true && !launch.Channel.LockCleanupOnly
+                && _now() < Interlocked.Read(ref launch.CheckedThrough);
 
         private async Task MonitorAsync(OwnedLaunch launch)
         {
@@ -630,8 +637,12 @@ namespace EightWest.Agent
                 while (launch.Channel.Alive && !launch.MonitorStop.IsCancellationRequested)
                 {
                     var checkedAt = _now();
-                    if (!launch.Peer.IsCurrent) break;
-                    Interlocked.Exchange(ref launch.CheckedThrough, checkedAt + 500);
+                    if (launch.Channel.LockCleanupOnly || !launch.Peer.IsCurrent)
+                    {
+                        Interlocked.Exchange(ref launch.CheckedThrough, 0);
+                        if (!launch.Channel.TryStopForConsoleLock()) break;
+                    }
+                    else Interlocked.Exchange(ref launch.CheckedThrough, checkedAt + 500);
                     try { await Task.Delay(_monitorPollMs, launch.MonitorStop.Token).ConfigureAwait(false); }
                     catch (OperationCanceledException) { break; }
                 }
