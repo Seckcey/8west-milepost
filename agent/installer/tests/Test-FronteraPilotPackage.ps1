@@ -56,7 +56,7 @@ try {
         @('DELETE FROM `MsiServiceConfig`', 'restricted service identity', 'no identity of its own'),
         @("UPDATE ``ServiceControl`` SET ``Event``=163 WHERE ``ServiceControl``='svcFronteraPeerControl'", 'never start it', 'a start by the installer'),
         @("UPDATE ``ServiceControl`` SET ``Event``=34 WHERE ``ServiceControl``='svcFronteraPeerControl'", 'stop and remove', 'a service that stays behind'),
-        @("UPDATE ``Wix4ServiceConfig`` SET ``ServiceName``='EightWestFronteraPeer' WHERE ``ServiceName``='EightWestAgent'", 'recovery actions', 'recovery actions for the media service'),
+        @("INSERT INTO ``Wix4ServiceConfig`` (``ServiceName``, ``Component_``, ``NewService``, ``FirstFailureActionType``, ``SecondFailureActionType``, ``ThirdFailureActionType``) VALUES ('EightWestFronteraPeer', 'cmpFronteraPeer', 1, 'restart', 'restart', 'restart')", 'recovery actions', 'recovery actions for the media service'),
         @("UPDATE ``Directory`` SET ``DefaultDir``='Elsewhere' WHERE ``Directory``='FRONTERAFOLDER'", 'folder name changed', 'another folder'),
         @("UPDATE ``File`` SET ``FileName``='other.exe' WHERE ``File``='FronteraConsoleExe'", 'exact file', 'another file name'),
         @("DELETE FROM ``File`` WHERE ``File``='FronteraConsoleCatalog'", 'exactly 17 files', 'a missing catalog')
