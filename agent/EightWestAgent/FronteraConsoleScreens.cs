@@ -615,7 +615,7 @@ namespace EightWest.Agent
                     case Op.PanelEnd:
                         if (!helper.Ordinary || message.Helper != helper.Number) throw new InvalidDataException("This helper has no panel.");
                         Note("The Stop panel of helper " + helper.Number + " has ended: " + message.PanelReason + ".");
-                        // Whoever pressed Stop or Pause or closed the panel is always heard, up to the helper's last word. Anything else says
+                        // Whoever pressed Stop or closed the panel is always heard, up to the helper's last word. Anything else says
                         // nothing once the helper is on its way out, because the desktop goes away before it does.
                         if (helper.Leaving && message.PanelReason != FronteraPanelEnd.Stop && message.PanelReason != FronteraPanelEnd.Closed) break;
                         over = End(helper);
