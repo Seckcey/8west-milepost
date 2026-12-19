@@ -5,6 +5,7 @@ require_once __DIR__ . '/frontera_access.php';
 require_once __DIR__ . '/frontera_tunnel_bridge.php';
 
 const MP_FRONTERA_TUNNEL_PROFILE_KEY = 'staff_tunnel_v2';
+const MP_FRONTERA_TUNNEL_NOT_AVAILABLE = 'Frontera is not available on this computer right now.';
 // The v1 Windows reader requires an integer even for a revocable standing approval.
 const MP_FRONTERA_V1_TIME_CEILING = 253402300799;
 
@@ -1018,26 +1019,32 @@ function mp_frontera_tunnel_console_status(array $snapshot, array $reply): array
         : ['state' => 'ready', 'target' => $target, 'binding' => $reply['binding'], 'console' => $reply['console_state']];
 }
 
-/** The computer page's words for it. Only the screens that a session may begin on mention Connect. */
+/**
+ * The words for it, on the computer page and on the page of a refused start. Each has to hold for everything that leads to its
+ * state, also for what passes by itself.
+ */
 function mp_frontera_tunnel_console_text(string $state): string
 {
+    // A key that Frontera pressed may still be down. The Agent remembers that over its own restart, and only a full restart of
+    // Windows ends it. Shut down can keep what Windows had loaded.
+    $clear = ' Refresh status in a minute. If this stays, restart Windows on it. Choose Restart, not Shut down. If that does not help, report it.';
     return match ($state) {
-        'prelogon' => 'Windows sign-in screen · Connect with Frontera.',
-        'locked' => 'Windows locked · Connect with Frontera.',
-        'paused' => 'New Frontera sessions are paused.',
-        'desktop' => 'Windows unlocked · Connect with Frontera.',
+        'prelogon' => 'Windows is at the sign-in screen. You sign in to Windows in the viewer.',
+        'locked' => 'Windows is locked. You unlock it in the viewer.',
+        'paused' => 'Frontera is paused on this computer. Resume it there, in the Westy menu.',
+        'desktop' => 'Windows is unlocked. You go straight to the desktop.',
         'ordinary' => "Windows is unlocked, and this computer's approval settings don't allow Frontera on the open desktop.",
-        'remote' => "Remote Windows sessions aren't supported.",
-        'multiple' => 'More than one Windows session is active.',
+        'remote' => "Somebody is using this computer through Remote Desktop. Frontera shows only the computer's own screen.",
+        'multiple' => 'Somebody is signed in to another Windows session on this computer, for example through Remote Desktop. Frontera has to wait until that session ends.',
         'unsupported' => "Frontera can't show this computer's display or its protected Windows screen.",
-        'starting' => 'Connecting…',
-        'active' => 'Frontera session in progress.',
-        'cleanup' => 'Ending the previous session…',
-        'unavailable' => 'Frontera components need repair or update.',
-        'update' => 'Frontera update required.',
-        'withdrawn' => 'Frontera unavailable',
-        'stop_waiting' => 'Previous Stop unconfirmed. Waiting for cleanup.',
-        'stop_unfinished' => 'Previous session has not finished safely.',
+        'starting' => 'A Frontera session is already starting on this computer.',
+        'active' => 'A Frontera session is in progress on this computer. It ends with Stop in its viewer tab.',
+        'cleanup' => 'The last Frontera session has not finished on this computer.' . $clear,
+        'unavailable' => 'The Frontera parts on this computer are not confirmed as the approved ones. After a start or an update that can take a few minutes. Refresh status. If this stays, report it.',
+        'update' => 'Frontera needs an update before it can connect to this computer.',
+        'withdrawn' => MP_FRONTERA_TUNNEL_NOT_AVAILABLE,
+        'stop_waiting' => 'Milepost could not confirm that your last Frontera session here ended. It is waiting for this computer to report again. Refresh status in a moment.',
+        'stop_unfinished' => 'Milepost could not confirm that your last Frontera session here ended, and this computer has not finished it.' . $clear,
         default => 'Checking Windows session.',
     };
 }

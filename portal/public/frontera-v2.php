@@ -24,10 +24,12 @@ function mp_frontera_tunnel_staff_reply(
     header('Content-Type: text/html; charset=utf-8');
     $message = match ($reply['state']) {
         'sign_in_required' => 'You signed in with a Milepost password. This computer requires 8 West ID for Frontera.',
-        'not_ready' => $reply['notice'],
-        'stopped' => 'The Frontera request was canceled before a live connection opened.',
-        'stop_confirmed' => 'Frontera confirmed cleanup on the computer.',
-        'stop_unconfirmed' => 'Frontera could not confirm cleanup on the computer.',
+        // Only a refused start comes here. The reason alone can read as if it were starting now.
+        'not_ready' => 'Frontera did not start. ' . $reply['notice'],
+        // The viewer says the same about a Stop.
+        'stopped' => 'Request canceled. No connection was opened.',
+        'stop_confirmed' => 'Session ended. The computer confirmed that it stopped.',
+        'stop_unconfirmed' => 'Not confirmed: this computer may still be connected. Go back to the computer and choose Refresh status.',
         default => match ($code) {
             403 => 'Milepost could not verify this request. Refresh the computer page and try again with your authorized account.',
             409 => 'This connection request is no longer current. Check for an open viewer, then refresh the computer page.',
@@ -86,7 +88,7 @@ function mp_frontera_tunnel_staff_page(array $config, array $record, string $csr
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Frontera</title>
+  <title><?= e($device) ?> · Frontera · Milepost</title>
   <link rel="stylesheet" href="<?= $style ?>" integrity="<?= e($cssSri) ?>">
   <script src="<?= $script ?>" integrity="<?= e($jsSri) ?>" defer></script>
 </head>
