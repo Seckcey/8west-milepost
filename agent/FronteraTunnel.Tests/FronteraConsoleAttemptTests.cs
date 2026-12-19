@@ -57,6 +57,7 @@ internal static partial class Program
             ("another time", () => AttemptUnclean("a peer that names another end than the signed one", world => world.Configure = peer => peer.OtherTime = true, relay: "clean")),
             ("another reason", () => AttemptUnclean("a peer that names another reason than the signed one", world => world.Configure = peer => peer.OtherReason = true, relay: "clean")),
             ("stopped long before", () => AttemptUnclean("a peer that had stopped long before it said so", world => world.Configure = peer => peer.StoppedBefore = 2_600_000)),
+            ("peer stopped first", AttemptPeerFirst),
             ("stops in the future", () => AttemptUnclean("a peer that has not stopped yet", world => world.Configure = peer => peer.StoppedBefore = -900_000, relay: null)),
             ("judged too late", () => AttemptUnclean("a Stop that its own judge calls late", world => world.Screens.InSettle = () => Interlocked.Exchange(ref world.Jump, 2600))),
             ("long wait", AttemptLongWait), ("same registration", AttemptRegistration),
@@ -139,6 +140,7 @@ internal static partial class Program
         public void Revoke() { lock (_gate) Allowed = default; }
         internal int Compares, Invalidated;
         internal Action InSettle;
+        internal long SettleWithin;
         public void Invalidate() => Interlocked.Increment(ref Invalidated);
         internal bool Ended;
         public void End() { lock (_gate) { Allowed = default; Ended = true; } }
@@ -151,6 +153,7 @@ internal static partial class Program
         public async Task<FronteraTunnelRunDrain> SettleAsync(long until)
         {
             Hold(!MayLook && Ended, "nobody may look any more when the accounts are asked for");
+            SettleWithin = until - _now();
             Interlocked.Increment(ref Settled);
             InSettle?.Invoke();
             if (Silent) await Task.Delay(Timeout.Infinite).ConfigureAwait(false);
@@ -397,7 +400,7 @@ internal static partial class Program
         }
 
         // What the relay and the peer do after a Stop.
-        private async Task EndAsync()
+        internal async Task EndAsync()
         {
             if (Interlocked.Exchange(ref _ended, 1) != 0) return;
             if (_digest == null) return;
@@ -789,6 +792,18 @@ internal static partial class Program
             Hold(world.Peer.Terminated == 0, "and the peer still ends by itself");
             // What is certain about the past stays as it is. Once everything has ended, somebody may connect again all the same.
             if (!world.Screens.Silent) await world.Until(() => world.Binding.Run.CanReleaseEpoch(brokerRegistrationExpired: true) == !keeps, keeps ? "somebody may hold a key, so nobody connects" : "the next connection is possible").ConfigureAwait(false);
+        }
+    }
+
+    // The time for letting go began when the first one stopped, and not when the other one heard of it.
+    private static async Task AttemptPeerFirst()
+    {
+        using (var world = new AttemptWorld { Configure = peer => peer.StoppedBefore = 1_500_000 })
+        {
+            await world.Active().ConfigureAwait(false);
+            await world.Peer.EndAsync().ConfigureAwait(false);
+            await world.Until(() => world.Screens.Settled == 1, "the helpers are asked what came back").ConfigureAwait(false);
+            Hold(world.Screens.SettleWithin > 0 && world.Screens.SettleWithin <= 1000, "and have only what is left of it: " + world.Screens.SettleWithin);
         }
     }
 

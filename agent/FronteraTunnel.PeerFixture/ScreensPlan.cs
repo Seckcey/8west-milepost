@@ -72,6 +72,7 @@ internal static class ScreensPlan
         internal readonly List<long> Opened = new List<long>(); // From the first sign of another screen to its first picture, for an open desktop.
         private long _hiddenAt;
         internal int OnContext;
+        internal string Look = ""; // A number for the last picture as a whole. It says when two of them are the same, and nothing else.
         internal uint Context => _context;
         internal FronteraScreenKind Kind => _kind;
         internal static long Now => 1000 + Clock.ElapsedMilliseconds;
@@ -163,6 +164,7 @@ internal static class ScreensPlan
                 }
                 var parts = answer.Split(' ').Skip(1).Select(it => it.Split('=')).ToDictionary(it => it[0], it => it[1]);
                 Pictures++;
+                Look = parts["hash"];
                 Times.Add(double.Parse(parts["ms"], CultureInfo.InvariantCulture));
                 if (parts["size"] != seen.Width + "x" + seen.Height) { Bad++; Write("bad " + answer); }
                 if (int.Parse(parts["colors"]) < 10 && Plain++ == 0) Write("plain " + answer);
@@ -265,7 +267,9 @@ internal static class ScreensPlan
     }
 
     // Harmless keys on the lock and sign-in screens of this isolated machine. Nothing is ever submitted: what goes into the box for
-    // the password is one letter, and it is deleted again at once. Whether Windows takes a real password is not for a fixture to say.
+    // the password is one letter, and it is deleted again at once. That Windows took a key does not yet say that the box got it, so
+    // the pictures have to show it as well: the page looks different with the letter, and exactly as before without it. Only
+    // whether two pictures are the same is ever compared. Whether Windows takes a real password is not for a fixture to say.
     internal static void Typing(Action<string, bool, string> note, CancellationToken stopped)
     {
         string Key(string name, int code) => "{\"type\":\"key\",\"key\":\"" + name + "\",\"vk\":" + code + ",\"down\":true}";
@@ -279,6 +283,16 @@ internal static class ScreensPlan
         }
         // A picture of what is there now, and the technician's word that it was painted.
         bool Painted(Attempt it, FronteraScreenKind kind) => it.Until(() => it.Step() && it.Kind == kind && it.Say("paint") == "painted", 10000);
+        // Every look that the page has by itself, with a caret that comes and goes. Nothing when it never holds still.
+        HashSet<string> Still(Attempt it)
+        {
+            var looks = new HashSet<string>();
+            long since = Attempt.Now, until = since + 10000;
+            while (Attempt.Now - since < 1500 && Attempt.Now < until) if (it.Step() && looks.Add(it.Look)) since = Attempt.Now;
+            return Attempt.Now < until && looks.Count != 0 ? looks : null;
+        }
+        // The page gets one of these looks, or another one, within two seconds.
+        bool Turns(Attempt it, HashSet<string> looks, bool known) => it.Until(() => it.Step() && looks.Contains(it.Look) == known, 2000);
 
         using (var attempt = Begin())
         {
@@ -291,23 +305,31 @@ internal static class ScreensPlan
             var outcomes = new Dictionary<string, int>();
             var times = new List<double>();
             var context = 0u;
-            var pages = 0;
+            int pages = 0, came = 0, went = 0;
+            HashSet<string> empty = null; // How the page looks with nothing in the box.
+            void Count(string what) => outcomes[what] = outcomes.TryGetValue(what, out var before) ? before + 1 : 1;
+            bool Type(string key)
+            {
+                if (!Painted(attempt, FronteraScreenKind.SignIn)) { Count("not painted"); return false; }
+                var answer = attempt.Say("type " + key).Split(' ');
+                Count(answer[0]);
+                if (answer.Length > 1) times.Add(double.Parse(answer[1].Substring(3), CultureInfo.InvariantCulture));
+                return answer[0] == "delivered";
+            }
             for (var round = 0; round < 50 && !stopped.IsCancellationRequested; round++)
             {
-                if (!Painted(attempt, FronteraScreenKind.SignIn)) { outcomes["not painted"] = outcomes.TryGetValue("not painted", out var missing) ? missing + 1 : 1; continue; }
-                if (attempt.Context != context) { context = attempt.Context; pages++; }
-                foreach (var key in new[] { Key("a", 65), Key("Backspace", 8) })
-                {
-                    var answer = attempt.Say("type " + key).Split(' ');
-                    outcomes[answer[0]] = outcomes.TryGetValue(answer[0], out var number) ? number + 1 : 1;
-                    if (answer.Length > 1) times.Add(double.Parse(answer[1].Substring(3), CultureInfo.InvariantCulture));
-                }
+                if (!Painted(attempt, FronteraScreenKind.SignIn)) { Count("not painted"); continue; }
+                if (attempt.Context != context || empty == null) { context = attempt.Context; pages++; empty = Still(attempt); }
+                if (empty == null) { Count("never still"); continue; }
+                if (Type(Key("a", 65)) && Turns(attempt, empty, false)) came++;
+                if (Type(Key("Backspace", 8)) && Turns(attempt, empty, true)) went++; else empty = null; // Whatever is in the box now, it is not what was known.
             }
             times.Sort();
             note("a-hundred-keys-on-the-sign-in-page", outcomes.TryGetValue("delivered", out var delivered) && delivered == 100, string.Join(" ", outcomes.Select(it => it.Key + "=" + it.Value)) + " pages=" + pages
                 + (times.Count == 0 ? "" : $" medianMs={times[times.Count / 2]:0.0} slowestMs={times.Last():0.0}"));
+            note("the-box-shows-every-letter-and-loses-it-again", came == 50 && went == 50, $"came={came} went={went} looks={empty?.Count ?? 0}");
             var forged = Painted(attempt, FronteraScreenKind.SignIn) ? attempt.Say("forge " + Key("a", 65)) : "not painted";
-            note("somebody-else's-key-is-refused", forged.StartsWith("refused", StringComparison.Ordinal), forged);
+            note("somebody-else's-key-is-refused", forged.StartsWith("refused", StringComparison.Ordinal) && empty != null && !Turns(attempt, empty, false), forged);
             note("the-screen-settles", attempt.Say("leave") == "settled", "");
             foreach (var line in attempt.Lines) note("log", true, line);
             var drain = attempt.Settle();
