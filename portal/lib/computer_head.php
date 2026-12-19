@@ -53,6 +53,15 @@ function mp_computer_head(array $c): void
     $fronteraTarget = $frontera['target'] ?? null;
     $canConnectFrontera = ($frontera['state'] ?? null) === 'ready' && is_string($fronteraTarget)
         && preg_match('/\A[0-9a-f]{64}\z/', $fronteraTarget) === 1;
+    $canSignInToWindows = $fronteraV2 && $online && $canConnect
+        && ($remoteDecision['credential_allowed'] ?? false) === true
+        && ($frontera['windows_handoff'] ?? false) === true && empty($frontera['requires_id'])
+        && ($canConnectFrontera || in_array($frontera['state'] ?? null, ['waiting', 'locked'], true));
+    $windowsGuide = $canSignInToWindows && ($_SERVER['REQUEST_METHOD'] ?? null) === 'GET'
+        && count($_GET) === 2 && ($_GET['id'] ?? null) === (string)$id
+        && in_array($_GET['frontera_windows'] ?? null, ['1', 'check'], true);
+    // The device may have a different registration after Windows sign-in.
+    $resumeFrontera = $windowsGuide && $_GET['frontera_windows'] === 'check' && $canConnectFrontera;
     $checkFronteraViewer = !$fronteraV2 && $canConnectFrontera && function_exists('mp_frontera_bridge_config')
         && (mp_frontera_bridge_config()['managed_preview'] ?? false) === true;
     // Remote access is not ready: say why under the head, online or offline. Offline, the reasons still
@@ -183,13 +192,16 @@ function mp_computer_head(array $c): void
             <button type="button" disabled aria-describedby="cp-frontera-state">Frontera</button>
             <span class="cp-menu-why" id="cp-frontera-state"><?= match ($frontera['state'] ?? null) {
                 'offline' => 'Computer offline',
-                'locked' => 'Windows is locked. Unlock the computer, then refresh its status.',
+                'locked' => $canSignInToWindows ? 'Windows is locked.' : 'Windows is locked. Unlock the computer, then refresh its status.',
                 'waiting' => 'Waiting for Frontera to check in',
                 default => 'Service unavailable',
             } ?></span>
             <?php if (in_array($frontera['state'] ?? null, ['waiting', 'locked'], true)): ?>
               <a href="agent.php?id=<?= $id ?>&amp;frontera_check=1" aria-describedby="cp-frontera-state">Refresh status</a>
             <?php endif; ?>
+          <?php endif; ?>
+          <?php if ($canSignInToWindows): ?>
+            <a href="agent.php?id=<?= $id ?>&amp;frontera_windows=1#frontera-windows">Windows sign-in via RustDesk</a>
           <?php endif; ?>
         </div>
       </details>
@@ -281,6 +293,35 @@ function mp_computer_head(array $c): void
     <p class="cp-head-note"><?= e(lan_wake_verdict_text($wolVerdict)) ?></p>
   <?php endif; ?>
 </div>
+<?php if ($windowsGuide): ?>
+<section class="cp-callout" id="frontera-windows" aria-labelledby="frontera-windows-title">
+  <div>
+    <p class="cp-callout-title" id="frontera-windows-title">Sign in to Windows on <?= e($agent['display_name'] ?: $agent['hostname']) ?></p>
+    <p>Open RustDesk and sign in on the Windows screen. Leave RustDesk connected and return to this tab. Closing it can lock the computer again.</p>
+    <p role="status"><?= match (true) {
+        $resumeFrontera => 'Frontera checked in. Stop Frontera before closing RustDesk.',
+        $frontera['state'] === 'locked' => 'Windows is locked. After signing in, check again.',
+        $frontera['state'] === 'waiting' => 'Waiting for Frontera to check in. Once you see the desktop, check again.',
+        default => 'When you see the desktop, check Frontera here.',
+    } ?></p>
+  </div>
+  <div class="cp-callout-actions">
+    <a class="<?= $resumeFrontera ? 'btn-ghost' : 'btn-primary' ?> btn-sm" href="remote.php?id=<?= $id ?>" target="_blank" rel="noopener noreferrer">Open RustDesk</a>
+    <?php if ($resumeFrontera): ?>
+      <form method="post" action="/frontera-v2.php">
+        <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+        <input type="hidden" name="id" value="<?= $id ?>">
+        <input type="hidden" name="target" value="<?= e($fronteraTarget) ?>">
+        <input type="hidden" name="action" value="open">
+        <button type="submit" class="btn-primary btn-sm">Continue in Frontera</button>
+      </form>
+    <?php else: ?>
+      <a class="btn-ghost btn-sm" href="agent.php?id=<?= $id ?>&amp;frontera_windows=check">Check Frontera</a>
+    <?php endif; ?>
+    <a class="btn-ghost btn-sm" href="agent.php?id=<?= $id ?>">Back to computer</a>
+  </div>
+</section>
+<?php endif; ?>
 <?php if ($remoteCallout): ?>
 <?php // Why Connect is not offered, said once under the head instead of inside Computer details. ?>
 <div class="cp-callout" role="note">

@@ -2,7 +2,15 @@
 
 ## When Windows is locked
 
-With a compatible Frontera Agent and relay, **Connect** shows **Windows is locked** after the Agent reports a lock. A Frontera request from an older computer page also checks the current status before opening the viewer. The separately authorized RustDesk option keeps its existing availability rules. This version of the Frontera viewer cannot display Windows sign-in.
+With a compatible Frontera Agent and relay, **Connect** shows **Windows is locked** after the Agent reports a lock. A Frontera request from an older computer page also checks the current status before opening the viewer. Earlier installations can show a recent registration or **Waiting for Frontera to check in**. The browser viewer cannot display Windows sign-in.
+
+Technicians who signed in with 8 West ID can use a separate Windows sign-in guide on approved computers where RustDesk is also available.
+
+1. Choose **Connect** and **Windows sign-in via RustDesk** on the computer page.
+2. Choose **Open RustDesk**. The existing Milepost remote access page opens in a new tab and rechecks access. Sign in only on the computer’s Windows screen.
+3. Keep RustDesk connected. Closing it can lock Windows again. Return to the original tab and choose **Check Frontera**.
+4. Once the desktop is unlocked, choose **Continue in Frontera**. This starts a fresh, independently authorized request.
+5. Use **Stop** in Frontera first. Then end the separate RustDesk connection. Stopping one session does not close the other.
 
 After signing in to Windows, choose **Refresh status**. The last lock report expires after 15 seconds. The relay waits for another authenticated check-in before offering a new connection. An offline computer continues to show **Computer offline**. If a session ended during the lock, its Stop result remains a separate record.
 

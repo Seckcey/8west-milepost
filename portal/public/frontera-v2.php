@@ -24,7 +24,7 @@ function mp_frontera_tunnel_staff_reply(
     header('Content-Type: text/html; charset=utf-8');
     $message = match ($reply['state']) {
         'sign_in_required' => 'You signed in with a Milepost password. This computer requires 8 West ID for Frontera.',
-        'locked' => 'Windows is locked. Unlock the computer, then return to its page and refresh its status.',
+        'locked' => 'Windows is locked. Return to the computer and choose Windows sign-in via RustDesk if available. Then check Frontera again.',
         'stopped' => 'The Frontera request was canceled before a live connection opened.',
         'stop_confirmed' => 'Frontera confirmed cleanup on the computer.',
         'stop_unconfirmed' => 'Frontera could not confirm cleanup on the computer.',
@@ -35,6 +35,9 @@ function mp_frontera_tunnel_staff_reply(
         },
     };
     $back = $agentId === null ? '/clients.php' : '/agent.php?id=' . $agentId;
+    if ($agentId !== null && $reply['state'] === 'locked') {
+        $back .= '&frontera_windows=1#frontera-windows';
+    }
     ?>
 <!doctype html>
 <html lang="en">

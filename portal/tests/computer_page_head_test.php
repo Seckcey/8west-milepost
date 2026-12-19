@@ -96,6 +96,57 @@ $lockedHead = head(['agent' => $lockedComputer, 'remoteDecision' => ['launch_all
 head_check(str_contains($lockedHead, 'Windows is locked.') && str_contains($lockedHead, 'agent.php?id=7&amp;frontera_check=1')
     && !str_contains($lockedHead, 'action="/frontera-v2.php"') && str_contains($lockedHead, 'href="remote.php?id=7"'),
     'Locked Windows shows refresh and keeps the separately authorized RustDesk link without offering a stale Frontera launch');
+$beforeGet = $_GET;
+$beforeMethod = $_SERVER['REQUEST_METHOD'] ?? null;
+$_SERVER['REQUEST_METHOD'] = 'GET';
+$_GET = ['id' => '7', 'frontera_windows' => '1'];
+$handoff = ['agent' => $lockedComputer, 'remoteDecision' => ['launch_allowed' => true, 'credential_allowed' => true]];
+$handoff['agent']['frontera'] += ['windows_handoff' => true, 'requires_id' => false];
+$handoff['agent']['display_name'] = '<Test & Desk>';
+$guide = head($handoff);
+head_check(str_contains($guide, 'Windows sign-in via RustDesk') && str_contains($guide, 'Sign in to Windows on &lt;Test &amp; Desk&gt;')
+    && str_contains($guide, 'href="remote.php?id=7" target="_blank" rel="noopener noreferrer"')
+    && str_contains($guide, 'href="agent.php?id=7&amp;frontera_windows=check">Check Frontera</a>'),
+    'An authorized technician can open the existing remote page and refresh the same Windows computer');
+head_check(!str_contains($guide, 'rustdesk://') && !str_contains($guide, 'type="password"')
+    && !str_contains($guide, 'action="/frontera-v2.php"') && !str_contains($guide, 'Continue in Frontera'),
+    'The guide holds no login form or provider URI and cannot offer a locked launch');
+$waitingForWindows = $handoff;
+$waitingForWindows['agent']['frontera']['state'] = 'waiting';
+head_check(str_contains(head($waitingForWindows), 'Waiting for Frontera to check in. Once you see the desktop')
+    && !str_contains(head($waitingForWindows), 'Continue in Frontera'), 'Older waiting devices can also reach the sign-in guide');
+$resume = $handoff;
+$resume['agent']['frontera']['state'] = 'ready';
+$resume['agent']['frontera']['target'] = str_repeat('f', 64);
+head_check(!str_contains(head($resume), 'Continue in Frontera'),
+    'The initial guide cannot continue with a registration from before Windows sign-in');
+$_GET['frontera_windows'] = 'check';
+$ready = head($resume);
+$section = explode('</section>', explode('id="frontera-windows"', $ready, 2)[1] ?? '')[0];
+head_check(str_contains($section, '<form method="post" action="/frontera-v2.php">')
+    && str_contains($section, 'name="csrf" value="tok"') && str_contains($section, 'name="id" value="7"')
+    && str_contains($section, 'name="target" value="' . str_repeat('f', 64) . '"')
+    && str_contains($section, 'name="action" value="open"') && str_contains($section, 'Continue in Frontera')
+    && !str_contains($section, '<script'), 'Ready requires an explicit new launch through the existing authenticated action');
+foreach ([
+    ['online' => false], ['remoteDecision' => ['launch_allowed' => false]], ['remoteDecision' => ['credential_allowed' => false]],
+    ['agent' => ['frontera' => ['windows_handoff' => false]]], ['agent' => ['frontera' => ['requires_id' => true]]],
+    ['agent' => ['frontera' => ['state' => 'offline']]], ['agent' => ['frontera' => ['state' => 'unavailable']]],
+    ['agent' => ['frontera' => ['version' => 1]]], ['agent' => ['frontera' => ['state' => 'ready', 'target' => 'invalid']]],
+] as $denied) {
+    $without = head(array_replace_recursive($handoff, $denied));
+    head_check(!str_contains($without, 'id="frontera-windows"') && !str_contains($without, 'Windows sign-in via RustDesk'),
+        'A query cannot supply missing device or provider authority');
+}
+foreach ([['GET', ['id'=>'8','frontera_windows'=>'1']], ['GET', ['id'=>'7','frontera_windows'=>['1']]],
+    ['GET', ['id'=>'7','frontera_windows'=>'1','action'=>'open']], ['POST', ['id'=>'7','frontera_windows'=>'1']]] as [$method, $query]) {
+    $_SERVER['REQUEST_METHOD'] = $method;
+    $_GET = $query;
+    head_check(!str_contains(head($handoff), 'id="frontera-windows"'), 'Only an exact same-computer GET opens the guide');
+}
+$_GET = $beforeGet;
+if ($beforeMethod === null) unset($_SERVER['REQUEST_METHOD']);
+else $_SERVER['REQUEST_METHOD'] = $beforeMethod;
 $has = static fn(string $html, string ...$all): bool => array_reduce($all, static fn(bool $ok, string $s): bool => $ok && str_contains($html, $s), true);
 $none = static fn(string $html, string ...$all): bool => array_reduce($all, static fn(bool $ok, string $s): bool => $ok && !str_contains($html, $s), true);
 
