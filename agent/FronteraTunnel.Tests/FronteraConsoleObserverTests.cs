@@ -106,7 +106,7 @@ internal static class FronteraConsoleObserverTests
             return Last;
         }
 
-        internal void Report(uint revision, Comparison comparison) => Page = new FronteraPageEvidence(++_page, Now + 100, Session, Helper, Layout, revision, comparison);
+        internal void Report(uint revision, Comparison comparison, int later = 100) => Page = new FronteraPageEvidence(++_page, Now + later, Session, Helper, Layout, revision, comparison);
         internal uint Context => Last.Observation.Context;
     }
 
