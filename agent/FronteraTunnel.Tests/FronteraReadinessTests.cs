@@ -21,6 +21,7 @@ internal static class FronteraReadinessTests
         Pause();
         Occupied();
         Approvals();
+        OpenDesktop();
         Loop().GetAwaiter().GetResult();
         return _checks;
     }
@@ -39,13 +40,14 @@ internal static class FronteraReadinessTests
         internal FronteraPauseState Setting = new FronteraPauseState(false, 4, true);
         internal string Candidate = "c1";
         internal FronteraOccupancy Occupied;
-        internal bool Breaks;
+        internal bool Breaks, Desktop, DesktopBreaks;
         internal readonly FronteraReadinessRule Rule;
         private long _sequence;
 
         internal World()
         {
-            Rule = new FronteraReadinessRule(() => Now, () => Breaks ? throw new InvalidOperationException() : Setting, () => Breaks ? throw new InvalidOperationException() : Candidate, () => Breaks ? throw new InvalidOperationException() : Occupied);
+            Rule = new FronteraReadinessRule(() => Now, () => Breaks ? throw new InvalidOperationException() : Setting, () => Breaks ? throw new InvalidOperationException() : Candidate, () => Breaks ? throw new InvalidOperationException() : Occupied,
+                () => DesktopBreaks ? throw new InvalidOperationException() : Desktop);
         }
         internal FronteraSessionFacts Facts(FronteraLogonStatus status = FronteraLogonStatus.VerifiedInteractive, FronteraConsoleLock locked = FronteraConsoleLock.Locked, FronteraLogonIdentity who = null,
             FronteraConsolePresence presence = FronteraConsolePresence.Physical)
@@ -91,6 +93,45 @@ internal static class FronteraReadinessTests
             world.Breaks = true;
             Check(world.Rule.Admission() == null && world.Rule.Read().State == State.Cleanup, "nor when nobody can tell");
         }
+    }
+
+    // An open desktop, once the installed parts and this PC are qualified for it.
+    private static void OpenDesktop()
+    {
+        World Open(bool qualified) { var made = new World { Desktop = qualified }; return made.See(() => made.Facts(locked: FronteraConsoleLock.Unlocked)); }
+        var off = Open(false);
+        Check(off.Rule.Read().State == State.Ordinary && !off.Rule.Read().Ready && off.Rule.Admission() == null, "an open desktop is not ready by itself");
+        var world = Open(true);
+        var read = world.Rule.Read();
+        Check(read.State == State.Ordinary && read.Ready && world.Rule.Admission() == read.AdmissionRevision, "a qualified one is");
+        world.Desktop = false;
+        Check(world.Rule.Admission() == null && !world.Rule.Read().Ready, "until it is not any more");
+        world.Desktop = true;
+        Check(world.Rule.Admission() > read.AdmissionRevision, "and after that under a new number");
+        world.DesktopBreaks = true;
+        Check(world.Rule.Admission() == null, "nobody can tell");
+        world.DesktopBreaks = false;
+        world.Candidate = null;
+        Check(world.Rule.Admission() == null && world.Rule.Read().State == State.Unavailable, "nor without verified parts");
+        world.Candidate = "c1";
+        world.Setting = new FronteraPauseState(true, 5, true);
+        Check(world.Rule.Admission() == null, "nor while paused");
+        foreach (var (status, locked, presence) in new[]
+        {
+            (FronteraLogonStatus.VerifiedInteractive, FronteraConsoleLock.Unknown, FronteraConsolePresence.Physical), (FronteraLogonStatus.Unknown, FronteraConsoleLock.Unlocked, FronteraConsolePresence.Physical),
+            (FronteraLogonStatus.Competing, FronteraConsoleLock.Unlocked, FronteraConsolePresence.Physical), (FronteraLogonStatus.Unknown, FronteraConsoleLock.Unlocked, FronteraConsolePresence.Remote),
+        })
+        {
+            world = new World { Desktop = true };
+            world.See(() => world.Facts(status, locked, presence: presence));
+            Check(world.Rule.Admission() == null && !world.Rule.Read().Ready, "and nothing else than a verified open desktop: " + status + " " + locked + " " + presence);
+        }
+        world = Open(true);
+        var before = world.Rule.Admission();
+        world.See(() => world.Facts(locked: FronteraConsoleLock.Locked));
+        Check(before != null && world.Rule.Admission() > before, "locking it takes a new number");
+        world.Occupied = FronteraOccupancy.Active;
+        Check(!world.Rule.Read().Ready, "and a running session leaves no room for another one");
     }
 
     // Where Windows asks for an administrator's approval. An open desktop is only supported when that is always somewhere else.

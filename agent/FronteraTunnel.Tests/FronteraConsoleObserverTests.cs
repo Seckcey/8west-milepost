@@ -34,6 +34,7 @@ internal static class FronteraConsoleObserverTests
         Layouts();
         Pages();
         Timing();
+        Panels();
         Machine();
         Sampling().GetAwaiter().GetResult();
         ThisPc();
@@ -72,6 +73,9 @@ internal static class FronteraConsoleObserverTests
         internal FronteraLayoutIdentity Layout = Screen;
         internal bool Stop, HasSurface = true, UiAccess;
         internal uint? SurfaceHelper;
+        internal bool? Ordinary; // Whose helper it is. By itself always the right one.
+        internal FronteraPanelState? Panel; // Instead of what Stop says.
+        internal long PanelAge;
         internal FronteraPageEvidence Page;
         internal FronteraObservationResult Last;
         private long _sequence, _surface, _page;
@@ -82,7 +86,13 @@ internal static class FronteraConsoleObserverTests
         internal FronteraSessionFacts Facts(long? sequence = null, long? time = null) => new FronteraSessionFacts(sequence ?? ++_sequence, time ?? Now,
             Presence == Presence.Physical ? Session : 0, Presence, Lock, Status, Status == Status.VerifiedInteractive ? Logon : null);
         internal FronteraSurfaceFacts Surface(long? sequence = null, long? time = null)
-            => HasSurface ? new FronteraSurfaceFacts(sequence ?? Next(), time ?? Now, Session, SurfaceHelper ?? Helper, Desktop, Layout, UiAccess) : null;
+        {
+            if (!HasSurface) return null;
+            var number = sequence ?? Next();
+            var ordinary = Ordinary ?? (Lock == Lock.Unlocked && Status == Status.VerifiedInteractive);
+            var panel = !ordinary ? FronteraPanelState.None : Panel ?? (Stop ? FronteraPanelState.Visible : FronteraPanelState.Starting);
+            return new FronteraSurfaceFacts(number, time ?? Now, Session, SurfaceHelper ?? Helper, Desktop, Layout, UiAccess, ordinary, panel, number, Now - PanelAge);
+        }
 
         // Each helper counts its own reports from one, as the real ones do.
         private long Next()
@@ -96,7 +106,7 @@ internal static class FronteraConsoleObserverTests
             Now += after;
             if (Page != null && Page.Helper == Helper && Page.Time < Now - 100) Page = new FronteraPageEvidence(++_page, Now, Session, Helper, Layout, Page.Revision, Comparison.Same);
             var session = Facts();
-            return Last = Observer.Observe(Now, session, Helper, Surface(), Page, Stop);
+            return Last = Observer.Observe(Now, session, Helper, Surface(), Page);
         }
 
         // Enough samples for anything that can be admitted to be admitted.
@@ -125,6 +135,7 @@ internal static class FronteraConsoleObserverTests
                 Status = words[3] == "interactive" ? Status.VerifiedInteractive : words[3] == "prelogon" ? Status.VerifiedPrelogon : Status.Unknown,
                 Desktop = words[5] != "yes" ? Desktop.Other : name == "default" ? Desktop.Default : name == "winlogon" ? Desktop.Winlogon : Desktop.Other,
                 Stop = words[7] == "yes",
+                Ordinary = words[2] == "unlocked" && words[3] == "interactive" && words[5] == "yes" && name == "default", // Only that screen is the ordinary helper's.
             };
             rig.Sample();
             rig.Sample();
@@ -349,9 +360,9 @@ internal static class FronteraConsoleObserverTests
         rig.Report(1, Comparison.Initial);
         rig.Sample();
         rig.Now += 130;
-        rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), rig.Page, false);
+        rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), rig.Page);
         rig.Now += 130;
-        Check(rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), rig.Page, false).Reason == Reason.Page, "an old comparison is doubt");
+        Check(rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), rig.Page).Reason == Reason.Page, "an old comparison is doubt");
         foreach (var wrong in new[]
         {
             new FronteraPageEvidence(90, 1600, 2, 6, Screen, 1, Comparison.Initial), new FronteraPageEvidence(90, 1600, 3, 5, Screen, 1, Comparison.Initial),
@@ -391,10 +402,10 @@ internal static class FronteraConsoleObserverTests
         rig.Report(1, Comparison.Initial);
         Check(rig.Sample().Disposition == Disposition.Current && rig.Page.Sequence == 1 && rig.Context == 2, "with a first picture of its own");
         rig.Now += 100;
-        Check(rig.Observer.Observe(rig.Now, rig.Facts(), 6, delayed, rig.Page, false).Reason == Reason.Helper, "a late report from the old helper is refused");
+        Check(rig.Observer.Observe(rig.Now, rig.Facts(), 6, delayed, rig.Page).Reason == Reason.Helper, "a late report from the old helper is refused");
         rig.Page = delayedPage;
         rig.Now += 100;
-        Check(rig.Observer.Observe(rig.Now, rig.Facts(), 6, rig.Surface(), rig.Page, false).Reason == Reason.Page, "and so is its late page");
+        Check(rig.Observer.Observe(rig.Now, rig.Facts(), 6, rig.Surface(), rig.Page).Reason == Reason.Page, "and so is its late page");
 
         // Every field of a report is part of its story. After a contradiction only a first picture with a new revision helps.
         FronteraPageEvidence Report(Rig it, long sequence, uint revision, Comparison comparison, long age = 0, uint session = 2, FronteraLayoutIdentity layout = null)
@@ -403,7 +414,7 @@ internal static class FronteraConsoleObserverTests
         {
             it.Now += after;
             return it.Observer.Observe(it.Now, it.Facts(), 5, it.Surface(), page == null ? null : new FronteraPageEvidence(page.Sequence, page.Time + after, page.Session, page.Helper,
-                page.Layout, page.Revision, page.Comparison), false).Reason;
+                page.Layout, page.Revision, page.Comparison)).Reason;
         }
         foreach (var same in new[] { true, false }) // the same sequence again, or the next one
             foreach (var (what, make) in new (string, Func<Rig, FronteraPageEvidence>)[]
@@ -433,7 +444,7 @@ internal static class FronteraConsoleObserverTests
                 var made = rig.Now;
                 rig.Now += 100;
                 var second = new FronteraPageEvidence(same ? 1 : 2, same ? made : rig.Now, 2, 5, Screen, 9, same ? Comparison.Initial : Comparison.Same);
-                Check(rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), second, false).Reason == Reason.Page, "another revision is a contradiction");
+                Check(rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), second).Reason == Reason.Page, "another revision is a contradiction");
                 Check(Look(rig, Report(rig, 3, next, Comparison.Initial)) == (fine ? Reason.Settling : Reason.Page), "right after it, revision " + next + (fine ? " is new" : " is used up"));
             }
         foreach (var change in new Func<FronteraPageEvidence, FronteraPageEvidence>[]
@@ -447,11 +458,11 @@ internal static class FronteraConsoleObserverTests
             rig.Settle();
             rig.Now += 100;
             var first = new FronteraPageEvidence(1, rig.Now, 2, 5, Screen, 5, Comparison.Initial);
-            Check(rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), first, false).Reason == Reason.None, "a first picture");
+            Check(rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), first).Reason == Reason.None, "a first picture");
             rig.Now += 100;
-            Check(rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), change(first), false).Reason == Reason.Page, "one field that differs under the same number is enough");
+            Check(rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), change(first)).Reason == Reason.Page, "one field that differs under the same number is enough");
             rig.Now += 10;
-            Check(rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), first, false).Reason == Reason.Page, "and the original does not mend it");
+            Check(rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), first).Reason == Reason.Page, "and the original does not mend it");
         }
 
         // The comparison has to go on by itself, whatever else is fresh.
@@ -462,7 +473,7 @@ internal static class FronteraConsoleObserverTests
             Look(rig, Report(rig, 1, 1, Comparison.Initial));
             var made = rig.Now;
             FronteraPageEvidence At(long sequence, long time, uint revision, Comparison comparison) => new FronteraPageEvidence(sequence, time, 2, 5, Screen, revision, comparison);
-            Reason Raw(int after, FronteraPageEvidence page) { rig.Now += after; return rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), page, false).Reason; }
+            Reason Raw(int after, FronteraPageEvidence page) { rig.Now += after; return rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), page).Reason; }
             Check(Raw(100, At(1, made, 1, Comparison.Initial)) == Reason.None && Raw(100, At(1, made, 1, Comparison.Initial)) == Reason.None, "a report may be repeated while it is fresh");
             Check(Raw(gap - 200, At(2, made + gap, 1, Comparison.Same)) == (gap == 250 ? Reason.None : Reason.Page), "the next one must follow within 250 ms, also after " + gap);
             Check(gap == 250 || (Raw(100, At(3, rig.Now + 100, 1, Comparison.Same)) == Reason.Page && Raw(100, At(4, rig.Now + 100, 2, Comparison.Initial)) == Reason.Settling), "or the page starts again");
@@ -490,7 +501,7 @@ internal static class FronteraConsoleObserverTests
             rig.Page = original;
             Check(rig.Sample().Disposition == (fine ? Disposition.Current : Disposition.Suspend), "and a contradiction cannot be taken back");
             rig.Now += 51; // 251 ms after the report was made
-            Check(rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), original, false).Reason == Reason.Page, "repeating an old report does not make it fresh");
+            Check(rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), original).Reason == Reason.Page, "repeating an old report does not make it fresh");
             rig.Page = null;
             rig.Report(2, Comparison.Changed);
             Check(fine || rig.Settle().Reason == Reason.Page, "a change says nothing after a contradiction");
@@ -515,12 +526,12 @@ internal static class FronteraConsoleObserverTests
 
         foreach (var (what, act) in new (string, Func<Rig, FronteraObservationResult>)[]
         {
-            ("old session facts", it => it.Observer.Observe(it.Now, it.Facts(time: it.Now - 251), 5, it.Surface(), null, false)),
-            ("session facts from the future", it => it.Observer.Observe(it.Now, it.Facts(time: it.Now + 1), 5, it.Surface(), null, false)),
-            ("session facts that were replaced", it => it.Observer.Observe(it.Now, it.Facts(sequence: 5), 5, it.Surface(sequence: 99), null, false)),
-            ("missing session facts", it => it.Observer.Observe(it.Now, null, 5, it.Surface(), null, false)),
-            ("old surface facts", it => it.Observer.Observe(it.Now, it.Facts(), 5, it.Surface(time: it.Now - 251), null, false)),
-            ("surface facts that were replaced", it => it.Observer.Observe(it.Now, it.Facts(), 5, it.Surface(sequence: 5), null, false)),
+            ("old session facts", it => it.Observer.Observe(it.Now, it.Facts(time: it.Now - 251), 5, it.Surface(), null)),
+            ("session facts from the future", it => it.Observer.Observe(it.Now, it.Facts(time: it.Now + 1), 5, it.Surface(), null)),
+            ("session facts that were replaced", it => it.Observer.Observe(it.Now, it.Facts(sequence: 5), 5, it.Surface(sequence: 99), null)),
+            ("missing session facts", it => it.Observer.Observe(it.Now, null, 5, it.Surface(), null)),
+            ("old surface facts", it => it.Observer.Observe(it.Now, it.Facts(), 5, it.Surface(time: it.Now - 251), null)),
+            ("surface facts that were replaced", it => it.Observer.Observe(it.Now, it.Facts(), 5, it.Surface(sequence: 5), null)),
         })
         {
             rig = new Rig();
@@ -532,7 +543,7 @@ internal static class FronteraConsoleObserverTests
         }
         rig = new Rig();
         rig.Settle();
-        Check(rig.Observer.Observe(rig.Now + 250, rig.Facts(), 5, rig.Surface(), null, false).Disposition == Disposition.Current, "250 ms old still counts");
+        Check(rig.Observer.Observe(rig.Now + 250, rig.Facts(), 5, rig.Surface(), null).Disposition == Disposition.Current, "250 ms old still counts");
 
         foreach (var gap in new[] { 250, 251, 5000 })
         {
@@ -559,8 +570,88 @@ internal static class FronteraConsoleObserverTests
         }
         rig = new Rig { Lock = Lock.Unlocked, Desktop = Desktop.Default, Stop = true };
         rig.Settle();
-        rig.Stop = false;
+        rig.Panel = FronteraPanelState.Lost;
         Check(rig.Sample().Reason == Reason.LocalStop && rig.Last.Observation.Kind == Kind.Ordinary && rig.Last.Observation.Coverage == FronteraStopCoverage.None, "a lost Stop panel is reported at once");
+    }
+
+    // The ordinary desktop: only with its own helper, and only while that one's Stop panel is proven.
+    private static void Panels()
+    {
+        Rig Open() => new Rig { Lock = Lock.Unlocked, Desktop = Desktop.Default, Stop = true };
+        var rig = Open();
+        Check(rig.Settle().Disposition == Disposition.Current && rig.Last.Observation.Coverage == FronteraStopCoverage.LocalVerified, "an open desktop with a proven panel");
+
+        rig = Open();
+        rig.Stop = false;
+        Check(rig.Settle().Reason == Reason.LocalStop && rig.Last.Disposition == Disposition.Suspend && rig.Last.Observation.Coverage == FronteraStopCoverage.None, "without one nothing is shown, and it is never Milepost's Stop instead");
+        rig.Stop = true;
+        Check(rig.Sample().Disposition == Disposition.Suspend, "one proof is none");
+        Check(rig.Sample(99).Disposition == Disposition.Suspend, "nor are two that are too close");
+        Check(rig.Sample(1).Disposition == Disposition.Current, "two that are 100 ms apart are enough");
+        rig.Stop = false;
+        Check(rig.Sample().Reason == Reason.LocalStop && rig.Last.Disposition == Disposition.Suspend && rig.Last.Observation.Kind == Kind.Unknown && rig.Last.Observation.Logon == 1, "a doubt suspends at once, and does not end it");
+        rig.Stop = true;
+        Check(rig.Sample().Disposition == Disposition.Suspend && rig.Settle().Disposition == Disposition.Current, "it needs two new proofs after that");
+
+        foreach (var (age, fine) in new[] { (250, true), (251, false), (-1, false) })
+        {
+            rig = Open();
+            rig.Settle();
+            rig.PanelAge = 125;
+            Check(rig.Sample(125).Disposition == Disposition.Current, "everything else is looked at all the while");
+            rig.PanelAge = age;
+            Check((rig.Sample(Math.Max(age, 125) - 125).Disposition == Disposition.Current) == fine && (fine || rig.Last.Reason == Reason.LocalStop), "a proof of " + age + " ms ago");
+        }
+        rig = Open();
+        rig.Settle();
+        FronteraSurfaceFacts Shown(long number, long panel, long at) => new FronteraSurfaceFacts(number, rig.Now, 2, 5, Desktop.Default, Screen, false, true, FronteraPanelState.Visible, panel, at);
+        FronteraObservationResult See(long panel, long at, int after = 100) { rig.Now += after; return rig.Observer.Observe(rig.Now, rig.Facts(), 5, Shown(rig.Now, panel, at), null); }
+        Check(See(50, rig.Now + 100).Disposition == Disposition.Current, "proofs count up");
+        var made = rig.Now;
+        Check(See(50, made).Disposition == Disposition.Current, "one that is said again is still the same");
+        Check(See(50, made + 100).Reason == Reason.LocalStop, "but it does not get younger by that");
+        Check(See(49, rig.Now + 100).Reason == Reason.LocalStop, "and an earlier one never counts again");
+
+        // Who may show what.
+        rig = Open();
+        rig.Ordinary = false;
+        Check(rig.Settle().Reason == Reason.Helper && rig.Last.Disposition == Disposition.Suspend && rig.Last.Observation.Logon == 1, "the helper for the lock screen never shows an open desktop");
+        foreach (var desktop in new[] { Desktop.Default, Desktop.Winlogon })
+        {
+            rig = new Rig { Desktop = desktop, Ordinary = true, Stop = true };
+            Check(rig.Settle().Reason == Reason.Helper && rig.Last.Disposition == Disposition.Suspend, "nor the one for the desktop a lock screen");
+        }
+        rig = Open();
+        rig.Settle();
+        rig.Desktop = Desktop.Other;
+        Check(rig.Settle().Reason == Reason.LocalApproval && rig.Last.Disposition == Disposition.Suspend && rig.Last.Observation.Logon == 1, "a desktop that Windows hides from it is a prompt for somebody there");
+        rig.Desktop = Desktop.Default;
+        Check(rig.Sample().Disposition == Disposition.Suspend && rig.Settle().Disposition == Disposition.Current, "and after that everything is confirmed again");
+
+        rig = Open();
+        rig.Settle();
+        rig.Panel = FronteraPanelState.Lost;
+        Check(rig.Sample().Disposition == Disposition.End && rig.Last.Reason == Reason.LocalStop, "a panel that is lost ends it");
+        rig.Panel = null;
+        Check(rig.Settle().Disposition == Disposition.End, "for good");
+        rig = Open();
+        rig.Panel = FronteraPanelState.Lost;
+        rig.Sample();
+        rig.Sample();
+        Check(rig.Sample().Disposition == Disposition.End && rig.Last.Reason == Reason.LocalStop, "also one that was lost before it was ever proven");
+        rig = Open();
+        rig.Settle();
+        rig.Lock = Lock.Locked;
+        rig.Ordinary = true;
+        rig.Panel = FronteraPanelState.Lost;
+        Check(rig.Settle().Disposition == Disposition.Suspend, "what becomes of the panel of a PC that is locked by now is no Stop");
+        rig = Open();
+        rig.Settle();
+        rig.Helper = 6;
+        rig.Stop = false;
+        Check(rig.Settle().Observation.Coverage == FronteraStopCoverage.None && rig.Last.Reason == Reason.LocalStop, "another helper needs a panel of its own");
+        rig.Stop = true;
+        Check(rig.Settle().Disposition == Disposition.Current, "and counts its own proofs from one");
     }
 
     // The observer drives the accepted state machine: no picture or input may follow a page that changed.
@@ -612,7 +703,7 @@ internal static class FronteraConsoleObserverTests
         rig = new Rig { Lock = Lock.Unlocked, Desktop = Desktop.Default, Stop = true };
         state = new FronteraConsoleState(scope, rig.Now, 90000);
         Step(5);
-        rig.Stop = false;
+        rig.Panel = FronteraPanelState.Lost;
         Step(1);
         Check(state.Reason == FronteraConsoleEnd.PanelLost, "losing the Stop panel on the desktop ends it");
         rig = new Rig { Lock = Lock.Unlocked, Desktop = Desktop.Default, Stop = true };
