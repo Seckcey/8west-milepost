@@ -1018,14 +1018,15 @@ function mp_frontera_tunnel_console_status(array $snapshot, array $reply): array
         : ['state' => 'ready', 'target' => $target, 'binding' => $reply['binding'], 'console' => $reply['console_state']];
 }
 
-/** The computer page's words for it. Only the two screens that a session may begin on mention Connect. */
+/** The computer page's words for it. Only the screens that a session may begin on mention Connect. */
 function mp_frontera_tunnel_console_text(string $state): string
 {
     return match ($state) {
         'prelogon' => 'Windows sign-in screen · Connect with Frontera.',
         'locked' => 'Windows locked · Connect with Frontera.',
         'paused' => 'New Frontera sessions are paused.',
-        'ordinary' => 'Windows is unlocked. Console support for this desktop is not available yet.',
+        'desktop' => 'Windows unlocked · Connect with Frontera.',
+        'ordinary' => "Windows is unlocked, and this computer's approval settings don't allow Frontera on the open desktop.",
         'remote' => "Remote Windows sessions aren't supported.",
         'multiple' => 'More than one Windows session is active.',
         'unsupported' => "Frontera can't show this computer's display or its protected Windows screen.",

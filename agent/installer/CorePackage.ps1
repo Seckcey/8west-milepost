@@ -15,6 +15,52 @@ function Test-MpCoreIncludedFeatures($Value) {
     return $true
 }
 
+# The file that names the programs of a connection that follows the Windows screen. The Agent accepts exactly this content, see
+# FronteraConsoleInstallation.cs. The verifier is the reviewed library in the Frontera helper's own package.
+function Get-MpFronteraConsoleManifest([string]$Agent, [string]$Peer, [string]$Helper) {
+    foreach ($digest in $Agent, $Peer, $Helper) { if ($digest -cnotmatch '\A[a-f0-9]{64}\z') { throw 'The Frontera component manifest needs lowercase SHA-256 digests.' } }
+    return (@'
+{
+  "contract": "frontera-console-components-v1",
+  "payload": "frontera_console_v1",
+  "components": {
+    "agent": { "file": "EightWestAgent.exe", "sha256": "{agent}" },
+    "peer": { "file": "Frontera.Peer.exe", "sha256": "{peer}" },
+    "helper": { "file": "Frontera.Console.exe", "sha256": "{helper}" },
+    "verifier": { "file": "BouncyCastle.Cryptography.dll", "sha256": "4f96977e9c67334742c683410b3a361258219f0d3084a5e0bc10fba96cf23a0d" }
+  },
+  "protocols": {
+    "tunnel": "frontera-staff-tunnel-v2",
+    "peer_link": "FPL1",
+    "peer_control": "FPC1",
+    "helper_control": "FHC1",
+    "records": "FC01"
+  }
+}
+'@).Replace("`r`n", "`n").Replace('{agent}', $Agent).Replace('{peer}', $Peer).Replace('{helper}', $Helper) + "`n"
+}
+
+# Writes the manifest and its catalog next to the two programs. For a signed package, sign all programs first, call this, and then
+# sign the catalog. Returns the digest by which Milepost knows this candidate.
+function New-MpFronteraConsoleManifest([string]$AgentExe, [string]$ConsoleDirectory) {
+    $ConsoleDirectory = (Resolve-Path -LiteralPath $ConsoleDirectory).Path
+    $manifest = Join-Path $ConsoleDirectory 'frontera-console.json'
+    $catalog = Join-Path $ConsoleDirectory 'frontera-console.cat'
+    if ((Test-Path -LiteralPath $manifest) -or (Test-Path -LiteralPath $catalog)) { throw 'This folder already holds a Frontera component manifest.' }
+    $digests = @($AgentExe, (Join-Path $ConsoleDirectory 'Frontera.Peer.exe'), (Join-Path $ConsoleDirectory 'Frontera.Console.exe') |
+        ForEach-Object { (Get-FileHash -LiteralPath $_ -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant() })
+    # A catalog covers every file in a folder, so it is made from a folder with only the manifest.
+    $alone = Join-Path $ConsoleDirectory ('manifest-' + [guid]::NewGuid().ToString('N'))
+    $null = New-Item -ItemType Directory -Path $alone
+    try {
+        $source = Join-Path $alone 'frontera-console.json'
+        [IO.File]::WriteAllText($source, (Get-MpFronteraConsoleManifest -Agent $digests[0] -Peer $digests[1] -Helper $digests[2]), [Text.UTF8Encoding]::new($false))
+        $null = New-FileCatalog -Path $alone -CatalogFilePath $catalog -CatalogVersion 2.0 -ErrorAction Stop
+        Move-Item -LiteralPath $source -Destination $manifest
+    } finally { Remove-Item -LiteralPath $alone -Recurse -Force }
+    return (Get-FileHash -LiteralPath $manifest -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+
 function Assert-MpSharpSnmpPublisher([string]$Path) {
     $sig = Get-AuthenticodeSignature -LiteralPath $Path
     if ($sig.Status -ne 'Valid' -or $null -eq $sig.TimeStamperCertificate -or

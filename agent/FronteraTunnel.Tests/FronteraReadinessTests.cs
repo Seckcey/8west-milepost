@@ -20,6 +20,7 @@ internal static class FronteraReadinessTests
         Numbers();
         Pause();
         Occupied();
+        Committing();
         Approvals();
         OpenDesktop();
         Loop().GetAwaiter().GetResult();
@@ -47,7 +48,7 @@ internal static class FronteraReadinessTests
         internal World()
         {
             Rule = new FronteraReadinessRule(() => Now, () => Breaks ? throw new InvalidOperationException() : Setting, () => Breaks ? throw new InvalidOperationException() : Candidate, () => Breaks ? throw new InvalidOperationException() : Occupied,
-                () => DesktopBreaks ? throw new InvalidOperationException() : Desktop);
+                desktop: () => DesktopBreaks ? throw new InvalidOperationException() : Desktop);
         }
         internal FronteraSessionFacts Facts(FronteraLogonStatus status = FronteraLogonStatus.VerifiedInteractive, FronteraConsoleLock locked = FronteraConsoleLock.Locked, FronteraLogonIdentity who = null,
             FronteraConsolePresence presence = FronteraConsolePresence.Physical)
@@ -101,9 +102,11 @@ internal static class FronteraReadinessTests
         World Open(bool qualified) { var made = new World { Desktop = qualified }; return made.See(() => made.Facts(locked: FronteraConsoleLock.Unlocked)); }
         var off = Open(false);
         Check(off.Rule.Read().State == State.Ordinary && !off.Rule.Read().Ready && off.Rule.Admission() == null, "an open desktop is not ready by itself");
+        Check(off.Rule.Read().Word == "ordinary" && !new FronteraConsoleReport(off.Rule.Read().Word, 1).Admits, "and Milepost hears that");
         var world = Open(true);
         var read = world.Rule.Read();
         Check(read.State == State.Ordinary && read.Ready && world.Rule.Admission() == read.AdmissionRevision, "a qualified one is");
+        Check(read.Word == "desktop" && new FronteraConsoleReport(read.Word, 1).Admits, "and Milepost hears another word");
         world.Desktop = false;
         Check(world.Rule.Admission() == null && !world.Rule.Read().Ready, "until it is not any more");
         world.Desktop = true;
@@ -239,6 +242,44 @@ internal static class FronteraReadinessTests
         Check(world.Rule.Admission() == null && world.Rule.Read().State == State.Cleanup, "what Windows shows still counts for the next one");
         world.Occupied = FronteraOccupancy.None;
         Check(world.Rule.Read().State == State.Ordinary, "which hears why it has to wait");
+    }
+
+    private sealed class NoStore : IFronteraPauseStore
+    {
+        public byte[] Read() => null;
+        public void Write(byte[] content) { }
+    }
+
+    // Beginning and whatever forbids it happen one after the other, in either order. Nothing fits in between.
+    private static void Committing()
+    {
+        foreach (var what in new[] { "a pause", "a change that Windows reports" })
+        {
+            var world = new World();
+            var setting = new FronteraPauseSetting(new NoStore(), null);
+            var rule = new FronteraReadinessRule(() => world.Now, setting.Read, () => "c1", () => FronteraOccupancy.None, setting.Hold);
+            void Forbid() { if (what == "a pause") setting.Pause(); else rule.Invalidate(); }
+            void See() { for (var look = 0; look < 3; look++) { world.Now += 100; rule.Accept(rule.Begin(), world.FactsAt(world.Now)); } }
+            See();
+            var asked = rule.Admission().Value;
+            Check(!rule.Commit(asked + 1, () => throw new InvalidOperationException()), "only under its own number");
+            Check(!rule.Commit(asked, () => false), "and only when the rest agrees");
+
+            Task late = null;
+            var begun = rule.Commit(asked, () =>
+            {
+                late = Task.Run((Action)Forbid);
+                Check(!late.Wait(100), what + " waits until the session has begun");
+                return true;
+            });
+            Check(begun && late.Wait(5000) && rule.Admission() == null, "and counts for the next one");
+
+            if (what == "a pause") setting.Resume(setting.Read().Revision);
+            See();
+            asked = rule.Admission().Value;
+            Forbid();
+            Check(!rule.Commit(asked, () => throw new InvalidOperationException()), what + " that came first always wins");
+        }
     }
 
     private static async Task Loop()

@@ -192,7 +192,7 @@ namespace EightWest.Agent
                         if (_fronteraPause == null || !FronteraConsoleInstallation.IsPresent) return null;
                         StartFronteraConsole();
                     }
-                    else if (_fronteraConsole.Candidate == null) _fronteraInstallation.Retry();
+                    else _fronteraInstallation.Qualify();
                 }
             }
             catch (Exception ex) { Log.Warn("Frontera's parts for the Windows screen could not be checked. " + ex.GetType().Name); }
@@ -202,16 +202,16 @@ namespace EightWest.Agent
         private void StartFronteraConsole()
         {
             if (_fronteraInstallation == null) _fronteraInstallation = FronteraConsoleInstallation.OfThisAgent();
-            else _fronteraInstallation.Retry();
+            else _fronteraInstallation.Qualify();
             var parts = _fronteraInstallation;
             if (parts.Candidate == null) return;
             FronteraConsoleHost host = null;
             var display = new FronteraDisplayWatch(() => host?.SignalConsoleChange());
             host = new FronteraConsoleHost(() => parts.Candidate != null,
-                launch => new FronteraPeerLaunch(new FronteraPeerWindows(FronteraConsoleInstallation.Service, parts.Peer, @"\\.\pipe\8WestIT.Frontera.Peer.", launch, parts.IsPeer)),
+                (launch, approved) => new FronteraPeerLaunch(new FronteraPeerWindows(FronteraConsoleInstallation.Service, parts.Peer, @"\\.\pipe\8WestIT.Frontera.Peer.", launch, image => parts.IsPeer(approved, image))),
                 epoch => new FronteraConsoleScreens(() => epoch.ReadTime().Elapsed, FronteraTunnelWindows.ReadPhysicalSnapshot,
-                    new FronteraHelperWindows(parts.Helper, @"\\.\pipe\8WestIT.Frontera.Helper.", parts.IsHelper), () => display.State, line => Log.Info("Frontera: " + line)));
-            var rule = new FronteraReadinessRule(() => FronteraElapsedMilliseconds, () => _fronteraPause.Read(), () => parts.Candidate, () => host.Occupancy);
+                    new FronteraHelperWindows(parts.Helper, @"\\.\pipe\8WestIT.Frontera.Helper.", image => parts.IsHelper(epoch.Candidate, image)), () => display.State, line => Log.Info("Frontera: " + line)), parts.Qualify);
+            var rule = new FronteraReadinessRule(() => FronteraElapsedMilliseconds, () => _fronteraPause.Read(), () => parts.Candidate, () => host.Occupancy, _fronteraPause.Hold, FronteraTunnelWindows.ApprovalsAreSeparate);
             var readiness = new FronteraConsoleReadiness(() => FronteraElapsedMilliseconds, FronteraTunnelWindows.ReadPhysicalSnapshot, rule,
                 () => Volatile.Read(ref _fronteraRun)?.Wake());
             var made = new FronteraConsoleService(host, readiness, () => parts.Candidate, display, parts);

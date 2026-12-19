@@ -167,7 +167,7 @@ internal static partial class Program
             Check(older.All(it => Equals(console[it.Key], it.Value)) && console.Keys.Except(older.Keys).OrderBy(it => it, StringComparer.Ordinal).SequenceEqual(expected), operation + " adds exactly what it has to");
             Check(expected.Length == 0 || Equals(console["payload"], Payload), "and says what it is for");
         }
-        foreach (var state in new[] { "checking", "paused", "prelogon", "locked", "ordinary", "unverified", "remote", "multiple", "unsupported", "cleanup", "unavailable", "starting", "active" })
+        foreach (var state in new[] { "checking", "paused", "prelogon", "locked", "desktop", "ordinary", "unverified", "remote", "multiple", "unsupported", "cleanup", "unavailable", "starting", "active" })
         {
             var names = state == "starting" || state == "active";
             Check(Encode(Operation.Poll, out var poll, new Report(state, 4, 9, names ? Text("attempt") : null), ConsoleCandidate) && poll.Count == (names ? 10 : 9) && Equals(poll["payload"], Payload)
