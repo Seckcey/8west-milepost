@@ -155,7 +155,7 @@ namespace EightWest.Agent
             = new Dictionary<uint, KeyValuePair<FronteraInputEffect, uint>>();
         private long _now, _grant, _announcedAt, _acquiredAt, _sentAt, _acknowledgedAt, _stoppedAt, _owedBy, _captureBegun;
         private FronteraConsoleObservation? _seen;
-        private FronteraFrameRef _outstanding, _acknowledged;
+        private FronteraFrameRef _outstanding, _acknowledged, _owedFrame;
         private FronteraConsoleOwed _owed;
         private bool _view, _control, _receipt, _lost, _anchored, _captureComplete;
         private uint _session, _logon, _firstSession, _firstLogon, _capture, _nextCapture, _inputSequence, _inputElapsed, _nextDispatch, _owedGeneration, _owedHelper;
@@ -364,6 +364,17 @@ namespace EightWest.Agent
             return true;
         }
 
+        // The viewer dropped the one picture that was on its way when this screen ended, and cleared its canvas. That pays the
+        // viewer's part of the debt and nothing else. A picture that was acknowledged before is not owed, so then this says nothing.
+        internal bool Cleared(long now, FronteraFrameRef frame)
+        {
+            Advance(now);
+            if (Phase == FronteraConsolePhase.Ended || (_owed & FronteraConsoleOwed.Viewer) == 0 || _owedFrame == null || !_owedFrame.Matches(frame)) return false;
+            _owed &= ~FronteraConsoleOwed.Viewer;
+            Conclude();
+            return true;
+        }
+
         // The exit of this exact helper is verified, and it can never come back. That returns its own buffers only.
         internal bool HelperExited(long now, FronteraConsoleScope scope, uint helper)
         {
@@ -505,6 +516,7 @@ namespace EightWest.Agent
                 _owed = owed;
                 _owedGeneration = Stamp.Generation;
                 _owedHelper = _seen?.Helper ?? 0;
+                _owedFrame = _outstanding;
                 _owedBy = at + SettleMs;
             }
             _capture = 0;

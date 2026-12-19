@@ -4,7 +4,7 @@ namespace EightWest.Agent
 {
     internal enum FronteraScreenKind : byte { Locked, SignIn, Ordinary, Uac, Unknown }
     internal enum FronteraStopCoverage : byte { None, LocalVerified, MilepostOnly }
-    internal enum FronteraConsoleOp : byte { Switch = 1, Screen = 2, Ack = 4 }
+    internal enum FronteraConsoleOp : byte { Switch = 1, Screen = 2, Ack = 4, Cleared = 6 }
 
     internal sealed class FronteraConsoleMessage
     {
@@ -12,12 +12,12 @@ namespace EightWest.Agent
         internal uint Generation, Mapping, Width, Height;
         internal FronteraScreenKind Kind;
         internal FronteraStopCoverage Coverage;
-        internal byte[] Frame; // The 24-byte picture number in an ACK. Never picture content.
+        internal byte[] Frame; // The 24-byte picture number in an ACK or a cleared receipt. Never picture content.
     }
 
     // The Agent's part of frontera_console_v1: ASCII "FC01", opcode (1 byte), generation and mapping
     // (4 bytes each), then the fields of that message, in network byte order. The Agent handles screen
-    // changes and acknowledgments only. Pictures (3) and typed input (5) are refused here on purpose, so
+    // changes, acknowledgments and cleared receipts only. Pictures (3) and typed input (5) are refused here on purpose, so
     // this service never holds a screen or a password. Nothing uses this yet. Frontera's C++ and
     // TypeScript versions run the same fixtures/console-v1.txt.
     internal static class FronteraConsoleContract
@@ -65,6 +65,7 @@ namespace EightWest.Agent
                     read.Height = Read(bytes, HeaderBytes + 6);
                     break;
                 case FronteraConsoleOp.Ack:
+                case FronteraConsoleOp.Cleared:
                     if (rest != FrameBytes) return false;
                     read.Frame = new byte[FrameBytes];
                     Buffer.BlockCopy(bytes, HeaderBytes, read.Frame, 0, FrameBytes);
@@ -80,7 +81,8 @@ namespace EightWest.Agent
         internal static byte[] Encode(FronteraConsoleMessage message, bool fromHost)
         {
             if (message == null || !IsValid(message, fromHost)) return null;
-            var body = message.Op == FronteraConsoleOp.Screen ? ScreenBytes : message.Op == FronteraConsoleOp.Ack ? FrameBytes : 0;
+            var framed = message.Op == FronteraConsoleOp.Ack || message.Op == FronteraConsoleOp.Cleared;
+            var body = message.Op == FronteraConsoleOp.Screen ? ScreenBytes : framed ? FrameBytes : 0;
             var bytes = new byte[HeaderBytes + body];
             bytes[0] = (byte)'F';
             bytes[1] = (byte)'C';
@@ -89,7 +91,7 @@ namespace EightWest.Agent
             bytes[4] = (byte)message.Op;
             Write(bytes, 5, message.Generation);
             Write(bytes, 9, message.Mapping);
-            if (message.Op == FronteraConsoleOp.Ack) Buffer.BlockCopy(message.Frame, 0, bytes, HeaderBytes, FrameBytes);
+            if (framed) Buffer.BlockCopy(message.Frame, 0, bytes, HeaderBytes, FrameBytes);
             if (message.Op == FronteraConsoleOp.Screen)
             {
                 bytes[HeaderBytes] = (byte)message.Kind;
@@ -110,6 +112,7 @@ namespace EightWest.Agent
                 case FronteraConsoleOp.Screen:
                     return fromHost && CoverageAllows(message.Kind, message.Coverage) && ValidScreen(message.Width, message.Height);
                 case FronteraConsoleOp.Ack:
+                case FronteraConsoleOp.Cleared: // The viewer dropped this picture after a switch. Never proof that it was seen.
                     return !fromHost && FrameSequence(message.Frame) != 0;
                 default:
                     return false;

@@ -9,7 +9,7 @@ using EightWest.Agent;
 internal static class FronteraConsoleContractTests
 {
     // Frontera's web tests check the same hash, so the three versions cannot drift apart.
-    private const string SharedSha256 = "a3edc404970321f66b79a486666ad9aeb5a081287c153805147d351806378684";
+    private const string SharedSha256 = "fa36a43177a58f8791508d1f72b5f99876c128d25d53e626601800da6aa3c30f";
     private static int _checks;
 
     internal static int Run()
@@ -113,6 +113,7 @@ internal static class FronteraConsoleContractTests
             case "returned": return state.ReturnCapture(now, scope, Number(2));
             case "frame": return state.Frame(now, scope, Number(2), Frame(3));
             case "ack": return state.Ack(now, Frame(2));
+            case "cleared": return state.Cleared(now, Frame(2));
             case "input": return state.BeginInput(now, Frame(2), Number(6), Number(7), Named<FronteraInputEffect>(words[8]), Number(9)) != 0;
             case "done": return state.CompleteInput(now, scope, Number(2), Named<FronteraInputDelivery>(words[3]));
             case "grant": return state.Grant(now, scope, long.Parse(words[2]));
