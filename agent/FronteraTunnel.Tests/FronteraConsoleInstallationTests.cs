@@ -133,8 +133,8 @@ internal static class FronteraConsoleInstallationTests
             {
                 var candidate = Digest(File.ReadAllBytes(PathOf("frontera-console.json")));
                 Check(all.Candidate == candidate && all.Peer == PathOf("Frontera.Peer.exe") && all.Helper == PathOf("Frontera.Console.exe"), "all parts together have the digest of the file that names them");
-                using (var peer = File.OpenRead(all.Peer)) Check(all.IsPeer(peer), "the peer is the peer");
-                using (var peer = File.OpenRead(all.Peer)) Check(!all.IsHelper(peer), "and not the helper");
+                using (var peer = File.OpenRead(all.Peer)) Check(all.IsPeer(candidate, peer), "the peer is the peer");
+                using (var peer = File.OpenRead(all.Peer)) Check(!all.IsHelper(candidate, peer), "and not the helper");
                 var looks = played.Looks;
                 for (var look = 0; look < 5; look++) all.Look();
                 Check(played.Looks == looks && all.Candidate == candidate, "looking again reads nothing");
@@ -159,6 +159,9 @@ internal static class FronteraConsoleInstallationTests
                 File.WriteAllText(PathOf("frontera-console.json"), File.ReadAllText(PathOf("frontera-console.json")) + " ");
                 all.Look();
                 Check(all.Candidate != null && all.Candidate != candidate, "the same parts under another file are another candidate");
+                using (var peer = File.OpenRead(all.Peer)) Check(!all.IsPeer(candidate, peer), "and nothing of it starts for what was approved before");
+                using (var peer = File.OpenRead(all.Peer)) Check(all.IsPeer(all.Candidate, peer), "only for itself");
+                using (var helper = File.OpenRead(all.Helper)) Check(!all.IsHelper(candidate, helper) && !all.IsHelper(null, helper), "nor its helper");
             }
             Install();
             foreach (var broken in new (string What, Action<Played> Do)[] { ("without our signature", it => it.Signed = false), ("without its service", it => it.Service = false), ("while nothing signed can be checked", it => it.Verifier = false),
@@ -169,7 +172,7 @@ internal static class FronteraConsoleInstallationTests
                 using (var none = Open())
                 {
                     Check(none.Candidate == null, broken.What);
-                    using (var peer = File.OpenRead(none.Peer)) Check(!none.IsPeer(peer), "nothing counts as a part then");
+                    using (var peer = File.OpenRead(none.Peer)) Check(!none.IsPeer(null, peer), "nothing counts as a part then");
                     var looks = played.Looks;
                     none.Look();
                     Check(played.Looks == looks, "the same files are not read again and again");
@@ -213,6 +216,33 @@ internal static class FronteraConsoleInstallationTests
                         Check(all.Candidate != null == back, "a new look decides");
                     }
                 }
+
+            // Nothing is verified yet. While the files are read, one is replaced by another and then put back. It was never missing.
+            played = new Played { Signed = false };
+            Install();
+            using (var all = Open())
+            using (var reading = new ManualResetEventSlim())
+            using (var go = new ManualResetEventSlim())
+            {
+                Check(all.Candidate == null, "not yet");
+                played.Signed = true;
+                var first = 0;
+                played.WhileReading = () => { if (Interlocked.Exchange(ref first, 1) == 0) { reading.Set(); Hold(go.Wait(5000)); } };
+                var slow = Task.Run(all.Qualify);
+                Check(reading.Wait(5000), "reading");
+                var path = PathOf("frontera-console.cat");
+                var content = File.ReadAllBytes(path);
+                DateTime made = File.GetCreationTimeUtc(path), written = File.GetLastWriteTimeUtc(path);
+                File.WriteAllText(path, "something longer than before");
+                all.Look();
+                File.WriteAllBytes(path, content);
+                File.SetCreationTimeUtc(path, made);
+                File.SetLastWriteTimeUtc(path, written);
+                go.Set();
+                Check(slow.Wait(5000) && slow.Result == null && all.Candidate == null, "what was read across a change that somebody saw is worth nothing");
+                all.Look();
+                Check(all.Candidate != null, "the next look reads it again");
+            }
         }
         finally { Directory.Delete(root, true); }
     }

@@ -57,6 +57,7 @@ namespace EightWest.Agent
         private readonly object _reading = new object(); // While the files are read. Taken first.
         private readonly object _gate = new object();
         private long _breaks;
+        private string _readStamp; // How the files looked when the read that is going on began.
         private Verified _verified;
         private string _refused; // How the files looked when they did not fit. Nothing is read again before that changes.
 
@@ -78,13 +79,14 @@ namespace EightWest.Agent
         internal string Candidate => Volatile.Read(ref _verified)?.Candidate;
         internal string Peer => PathOf("peer");
         internal string Helper => PathOf("helper");
-        internal bool IsPeer(Stream image) => Fits("peer", image);
-        internal bool IsHelper(Stream image) => Fits("helper", image);
+        // The program of exactly the approved installation, also when another one has been verified since.
+        internal bool IsPeer(string approved, Stream image) => Fits("peer", approved, image);
+        internal bool IsHelper(string approved, Stream image) => Fits("helper", approved, image);
 
         private string PathOf(string part) => part == "agent" ? _agent : Path.Combine(_folder, Files[part]);
 
-        private bool Fits(string part, Stream image)
-            => Volatile.Read(ref _verified) is Verified now && DigestOf(image) == now.Digests[part];
+        private bool Fits(string part, string approved, Stream image)
+            => Volatile.Read(ref _verified) is Verified now && now.Candidate == approved && DigestOf(image) == now.Digests[part];
 
         private static string DigestOf(Stream content)
         {
@@ -99,6 +101,7 @@ namespace EightWest.Agent
             catch (Exception) { stamp = null; }
             lock (_gate)
             {
+                if (_readStamp != null && _readStamp != stamp) _breaks++; // Also when they look right again before it ends.
                 if (_verified != null && _verified.Stamp == stamp) return;
                 if (_verified != null || stamp == null) // Whatever it is now, it is not what was verified. What is being read for that is void.
                 {
@@ -120,18 +123,25 @@ namespace EightWest.Agent
         private string Read()
         {
             long breaks;
-            lock (_gate) breaks = _breaks;
             string candidate = null, stamp = null;
             Dictionary<string, string> digests = null;
+            try { stamp = Stamp(); }
+            catch (Exception) { /* Like a missing one. */ }
+            lock (_gate)
+            {
+                breaks = _breaks;
+                _readStamp = stamp;
+                _refused = null; // That is being found out again.
+            }
             try
             {
-                stamp = Stamp();
                 if (stamp != null) candidate = Verify(out digests);
                 if (candidate != null && Stamp() != stamp) candidate = stamp = null;
             }
             catch (Exception) { candidate = null; }
             lock (_gate)
             {
+                _readStamp = null;
                 if (breaks != _breaks) return null; // Something did not fit in the meantime. The next look begins again.
                 Volatile.Write(ref _verified, candidate == null ? null : new Verified { Candidate = candidate, Digests = digests, Stamp = stamp });
                 _refused = candidate == null ? stamp : null;

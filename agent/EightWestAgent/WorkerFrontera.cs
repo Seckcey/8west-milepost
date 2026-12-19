@@ -208,9 +208,9 @@ namespace EightWest.Agent
             FronteraConsoleHost host = null;
             var display = new FronteraDisplayWatch(() => host?.SignalConsoleChange());
             host = new FronteraConsoleHost(() => parts.Candidate != null,
-                launch => new FronteraPeerLaunch(new FronteraPeerWindows(FronteraConsoleInstallation.Service, parts.Peer, @"\\.\pipe\8WestIT.Frontera.Peer.", launch, parts.IsPeer)),
+                (launch, approved) => new FronteraPeerLaunch(new FronteraPeerWindows(FronteraConsoleInstallation.Service, parts.Peer, @"\\.\pipe\8WestIT.Frontera.Peer.", launch, image => parts.IsPeer(approved, image))),
                 epoch => new FronteraConsoleScreens(() => epoch.ReadTime().Elapsed, FronteraTunnelWindows.ReadPhysicalSnapshot,
-                    new FronteraHelperWindows(parts.Helper, @"\\.\pipe\8WestIT.Frontera.Helper.", parts.IsHelper), () => display.State, line => Log.Info("Frontera: " + line)), parts.Qualify);
+                    new FronteraHelperWindows(parts.Helper, @"\\.\pipe\8WestIT.Frontera.Helper.", image => parts.IsHelper(epoch.Candidate, image)), () => display.State, line => Log.Info("Frontera: " + line)), parts.Qualify);
             var rule = new FronteraReadinessRule(() => FronteraElapsedMilliseconds, () => _fronteraPause.Read(), () => parts.Candidate, () => host.Occupancy, _fronteraPause.Hold);
             var readiness = new FronteraConsoleReadiness(() => FronteraElapsedMilliseconds, FronteraTunnelWindows.ReadPhysicalSnapshot, rule,
                 () => Volatile.Read(ref _fronteraRun)?.Wake());

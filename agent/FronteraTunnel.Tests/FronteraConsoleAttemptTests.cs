@@ -155,6 +155,7 @@ internal static partial class Program
 
     private sealed class FakePeer : IFronteraPeerPort
     {
+        internal string Approved; // The installation that it has to come from.
         private readonly AttemptWorld _world;
         private readonly byte[] _launch;
         private readonly string _name = "8West.Frontera.AttemptTests." + Guid.NewGuid().ToString("N");
@@ -437,7 +438,7 @@ internal static partial class Program
             if (console)
             {
                 Screens = new FakeScreens(() => Now);
-                Host = new FronteraConsoleHost(() => Console.Candidate != null, launch => { var peer = new FakePeer(this, launch); Configure?.Invoke(peer); lock (Peers) Peers.Add(peer); return peer; },
+                Host = new FronteraConsoleHost(() => Console.Candidate != null, (launch, approved) => { var peer = new FakePeer(this, launch) { Approved = approved }; Configure?.Invoke(peer); lock (Peers) Peers.Add(peer); return peer; },
                     binding => { Binding = binding; if (Screens.Ended) Screens = new FakeScreens(() => Now); return Screens; }, () => Console.Found());
                 Console = new PlayedConsole(this);
                 Worker = new WorkerFronteraRun(Console.Desktop, () => Withdrawn ? null : Console.Offer(), () => new FronteraTunnelRunTime(Now, Unix), Console.Broker, expirySource: null, stopVerifier: new OwnerProofProvider(),
@@ -447,7 +448,7 @@ internal static partial class Program
                 return;
             }
             Screens = new FakeScreens(() => Now);
-            Host = new FronteraConsoleHost(() => true, launch => { var peer = new FakePeer(this, launch); Configure?.Invoke(peer); lock (Peers) Peers.Add(peer); return peer; }, binding => { Binding = binding; return Screens; });
+            Host = new FronteraConsoleHost(() => true, (launch, approved) => { var peer = new FakePeer(this, launch) { Approved = approved }; Configure?.Invoke(peer); lock (Peers) Peers.Add(peer); return peer; }, binding => { Binding = binding; return Screens; });
             Worker = new WorkerFronteraRun(Host, () => Withdrawn ? null : CurrentOffer(), () => Broken ? default : new FronteraTunnelRunTime(Now, Unix), Broker, expirySource: null, stopVerifier: new OwnerProofProvider(),
                 admission: () => { var now = Pause.Read(); return now.Paused ? (long?)null : now.Revision; });
         }

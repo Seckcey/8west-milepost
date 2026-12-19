@@ -198,6 +198,7 @@ internal static partial class Program
             var starting = world.Console.Heard.Where(it => it.State == Report.Starting).ToArray();
             Hold(starting.All(it => it.Attempt == world.AttemptId && it.Revision == starting[0].Revision) && world.Console.Heard.Last().Attempt == world.AttemptId, "one session, under one number");
             Hold(world.Host.Occupancy == FronteraOccupancy.Active && world.Binding.Console, "the host says the same");
+            Hold(world.Peer.Approved == ConsoleCandidate && world.Binding.Candidate == ConsoleCandidate, "its programs have to be of the approved installation");
             var polls = world.Console.Heard.Length;
             var clock = System.Diagnostics.Stopwatch.StartNew();
             await world.Until(() => world.Console.Heard.Length >= polls + 3, "it goes on telling").ConfigureAwait(false);
