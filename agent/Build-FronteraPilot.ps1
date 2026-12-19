@@ -14,9 +14,10 @@ param(
   # The pinned RustDesk installer, see signing/signing-manifest.json. This script downloads nothing.
   [Parameter(Mandatory)][string]$RustDeskInstaller,
   [string]$ConsoleDirectory,
-  [string]$SourceRoot = (Split-Path -Parent $PSScriptRoot)
+  [string]$SourceRoot
 )
 $ErrorActionPreference = 'Stop'
+if (!$SourceRoot) { $SourceRoot = Split-Path -Parent $PSScriptRoot }
 $SourceRoot = (Resolve-Path -LiteralPath $SourceRoot).Path.TrimEnd('\')
 $out = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
 foreach ($tree in $SourceRoot, (Split-Path -Parent $PSScriptRoot)) {
