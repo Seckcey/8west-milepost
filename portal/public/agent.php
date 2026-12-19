@@ -687,9 +687,30 @@ $canTerminal = $isWindows && $online && rt_enabled()
     && mp_agent_supports_capability($agent, 'terminal');
 if ($isWindows && in_array($user['role'] ?? '', ['admin', 'tech'], true)
     && (int)($agent['client_id'] ?? 0) > 0 && cfg('frontera', []) !== []) {
-    require_once __DIR__ . '/../lib/frontera_access.php';
-    $agent['frontera'] = mp_frontera_staff_status(db(), (int)$user['id'], tenant_require(),
-        (int)$agent['client_id'], $id);
+    require_once __DIR__ . '/../lib/frontera_tunnel_assets.php';
+    $tenantId = tenant_require();
+    $staffId = (int)$user['id'];
+    $clientId = (int)$agent['client_id'];
+    $profile = mp_frontera_tunnel_profile();
+    $selection = mp_frontera_tunnel_select_staff($staffId, $tenantId, $clientId, $id, $profile);
+    if ($profile['status'] === 'disabled') {
+        $agent['frontera'] = mp_frontera_staff_status(db(), $staffId, $tenantId, $clientId, $id);
+    } elseif ($selection['selected'] && !$selection['blocked']) {
+        $status = mp_frontera_tunnel_staff_status(db(), $staffId, $tenantId, $clientId, $id);
+        if ($status !== null) {
+            if ($status['state'] === 'ready' && mp_frontera_tunnel_assets($selection['config']) === null) {
+                $status = ['state' => 'unavailable', 'target' => null];
+            }
+            $agent['frontera'] = ['version' => 2, 'state' => $status['state'], 'target' => $status['target']];
+            $origin = auth_session_origin($_SESSION);
+            $agent['frontera']['requires_id'] = !mp_frontera_tunnel_staff_origin_allowed($selection['config'], $origin);
+            // Both products still perform their own live authorization on launch.
+            $agent['frontera']['windows_handoff'] = $origin === 'sso' && isset($selection['config']['support_approvals']);
+            $agent['frontera']['request_open'] = mp_frontera_tunnel_staff_record_blocks_open(
+                $_SESSION[MP_FRONTERA_TUNNEL_STAFF_SLOT] ?? null, mp_frontera_tunnel_now_ms()
+            );
+        }
+    }
 }
 $render_pagehead = function () use ($online, $agent, $wolMac, $wolSender, $wolVerdict, $csrf, $isoBadge, $canWake, $agentPlatform, $remoteDecision, $isAdmin, $toolsOn, $liveUptime, $liveUser, $rdRepairAgentOk, $curVer, $canTerminal): void {
     // The one computer head (lib/computer_head.php), shared with the Mac and Linux page. It decides what to

@@ -18,7 +18,9 @@ function check(bool $cond, string $name): void {
 /* ── A. registry shape ─────────────────────────────────────────────────────────────── */
 $reg = mp_capabilities_registry();
 check(is_array($reg) && count($reg) >= 10, 'A1 registry has the v1 capability set');
-check(count($reg) === 52, 'the merged registry has exactly 52 capabilities');
+check(count($reg) === 53, 'the merged registry has exactly 53 capabilities');
+check($reg['frontera_support_v1']['platforms'] === ['windows']
+    && $reg['frontera_support_v1']['min_version'] === '1.33.4', 'Windows support approval requires a capable build');
 check(($reg['file_transfer'] ?? null) === ['label'=>'Administrator file transfer','platforms'=>['windows'],'min_version'=>'1.32.0'],
       'Windows file transfer has a 1.32.0 minimum');
 check(isset($reg['sensor_script_signals']), 'A2 the planned 6.1 sensor row exists (zero-support honesty)');
@@ -37,7 +39,7 @@ check(($reg['macos_rustdesk_remote_in']['min_version'] ?? null) === '0.3.0'
       'A3b Mac remote-in has its independent 0.3.0 capability contract');
 check($reg['lan_scan']['min_version'] === '1.7.0', 'A4 lan_scan min matches the heartbeat 1.7.0+ comment');
 $mins = array_filter(array_column($reg, 'min_version'));
-check(count($mins) === 40, 'A5 the 40 recorded minimums include the five Linux terminal capabilities, Windows inbound watch and file transfer');
+check(count($mins) === 41, 'A5 the 41 recorded minimums include Frontera support approval verification');
 foreach (['linux_realtime_ws', 'linux_terminal', 'linux_terminal_key', 'linux_terminal_off', 'linux_terminal_blocked'] as $cap) {
     check($reg[$cap]['platforms'] === ['linux'] && $reg[$cap]['min_version'] === '0.3.0', "$cap has its own Linux version line");
     $row = ['os_name'=>'Linux', 'agent_version'=>'0.3.0', 'capabilities_json'=>json_encode([$cap])];
