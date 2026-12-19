@@ -6,15 +6,29 @@
     <PlatformTarget>x64</PlatformTarget>
     <LangVersion>latest</LangVersion>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <NoWarn>$(NoWarn);CS0649</NoWarn> <!-- Places where the other tests step in. -->
     <AssemblyName>FronteraPeerFixtureOwner</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../FronteraTunnel/FronteraPeerLink.cs" Link="FronteraPeerLink.cs" />
-    <Compile Include="../EightWestAgent/FronteraPeerWindows.cs" Link="FronteraPeerWindows.cs" />
-    <Compile Include="../FronteraTunnel/FronteraPeerControl.cs" Link="FronteraPeerControl.cs" />
-    <Compile Include="../FronteraTunnel/FronteraRecordFields.cs" Link="FronteraRecordFields.cs" />
-    <Compile Include="../FronteraTunnel/FronteraConsoleState.cs" Link="FronteraConsoleState.cs" />
-    <Compile Include="../FronteraTunnel/FronteraConsoleContract.cs" Link="FronteraConsoleContract.cs" />
+    <Compile Include="../FronteraTunnel/*.cs" Link="Stage1/%(Filename)%(Extension)" />
+    <Compile Include="../EightWestAgent/FronteraForegroundChannel.cs" Link="Stage1/FronteraForegroundChannel.cs" />
+    <Compile Include="../EightWestAgent/FronteraForegroundMedia.cs" Link="Stage1/FronteraForegroundMedia.cs" />
+    <Compile Include="../EightWestAgent/FronteraCompanionHandoff.cs" Link="Stage1/FronteraCompanionHandoff.cs" />
+    <Compile Include="../EightWestAgent/FronteraConsoleMonitor.cs" Link="Stage1/FronteraConsoleMonitor.cs" />
+    <Compile Include="../EightWestAgent/WorkerFronteraRun.cs" Link="Stage1/WorkerFronteraRun.cs" />
+    <Compile Include="../EightWestAgent/FronteraInstalledForeground.cs" Link="Stage1/FronteraInstalledForeground.cs" />
+    <Compile Include="../EightWestAgent/FronteraConsoleAttempt.cs" Link="Stage1/FronteraConsoleAttempt.cs" />
+    <Compile Include="../EightWestAgent/FronteraConsoleScreens.cs" Link="Stage1/FronteraConsoleScreens.cs" />
+    <Compile Include="../EightWestAgent/FronteraConsoleHost.cs" Link="Stage1/FronteraConsoleHost.cs" />
+    <Compile Include="../EightWestAgent/FronteraPauseStation.cs" Link="Stage1/FronteraPauseStation.cs" />
+    <Compile Include="../WestyDesktop/FronteraPauseChoice.cs" Link="Stage1/FronteraPauseChoice.cs" />
+    <Compile Include="../EightWestAgent/FronteraCompanionStation.cs" Link="Stage1/FronteraCompanionStation.cs" />
+    <Compile Include="../EightWestAgent/DesktopPairingIdentity.cs" Link="Stage1/DesktopPairingIdentity.cs" />
+    <Compile Include="../EightWestAgent/FronteraTunnelWindows.cs" Link="Stage1/FronteraTunnelWindows.cs" />
+    <Compile Include="../EightWestAgent/FronteraTunnelWindowsInterop.cs" Link="Stage1/FronteraTunnelWindowsInterop.cs" />
+    <Compile Include="../EightWestAgent/FronteraPeerWindows.cs" Link="Stage1/FronteraPeerWindows.cs" />
+    <Compile Include="../EightWestAgent/FronteraHelperWindows.cs" Link="Stage1/FronteraHelperWindows.cs" />
+    <Reference Include="System.Web.Extensions" />
     <Reference Include="System.ServiceProcess" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>

@@ -134,15 +134,21 @@ namespace EightWest.Agent
             _pinned?.Dispose();
         }
 
-        // Keeps the exact image open without write or delete sharing while the peer runs.
-        private bool PinImage()
+        private bool PinImage() => (_pinned = PinReviewed(_image, _reviewed)) != null;
+
+        // Keeps the exact image open without write or delete sharing while it runs. Null when it is not the reviewed one, or when
+        // anybody but an administrator could have put it there.
+        internal static FileStream PinReviewed(string image, Func<Stream, bool> reviewed)
         {
-            for (var path = new DirectoryInfo(Path.GetDirectoryName(_image)); path != null; path = path.Parent)
-                if ((path.Attributes & FileAttributes.ReparsePoint) != 0) return false;
-            if ((File.GetAttributes(_image) & FileAttributes.ReparsePoint) != 0 || !OnlyAdministratorsWrite(new DirectoryInfo(Path.GetDirectoryName(_image)).GetAccessControl())
-                || !OnlyAdministratorsWrite(new FileInfo(_image).GetAccessControl())) return false;
-            _pinned = new FileStream(_image, FileMode.Open, FileAccess.Read, FileShare.Read);
-            return _reviewed(_pinned);
+            for (var path = new DirectoryInfo(Path.GetDirectoryName(image)); path != null; path = path.Parent)
+                if ((path.Attributes & FileAttributes.ReparsePoint) != 0) return null;
+            if ((File.GetAttributes(image) & FileAttributes.ReparsePoint) != 0 || !OnlyAdministratorsWrite(new DirectoryInfo(Path.GetDirectoryName(image)).GetAccessControl())
+                || !OnlyAdministratorsWrite(new FileInfo(image).GetAccessControl())) return null;
+            var pinned = new FileStream(image, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var right = false;
+            try { right = reviewed(pinned); }
+            finally { if (!right) pinned.Dispose(); }
+            return right ? pinned : null;
         }
 
         private static bool OnlyAdministratorsWrite(FileSystemSecurity security)
@@ -156,9 +162,11 @@ namespace EightWest.Agent
                     || trusted.Contains(rule.IdentityReference.Value) || ((uint)rule.FileSystemRights & ((uint)writes | 0x50000000)) == 0);
         }
 
-        protected static SafePipeHandle CreatePipe(string name, SecurityIdentifier peer)
+        protected static SafePipeHandle CreatePipe(string name, SecurityIdentifier peer) => CreateLocalPipe(name, $"D:P(A;;GA;;;SY)(A;;0x{ClientAccess:x8};;;{peer.Value})");
+
+        // One instance, for this computer only, and only for those named here.
+        internal static SafePipeHandle CreateLocalPipe(string name, string sddl)
         {
-            var sddl = $"D:P(A;;GA;;;SY)(A;;0x{ClientAccess:x8};;;{peer.Value})";
             if (!ConvertStringSecurityDescriptorToSecurityDescriptor(sddl, 1, out var descriptor, IntPtr.Zero)) throw new Win32Exception();
             try
             {
@@ -186,7 +194,7 @@ namespace EightWest.Agent
             return count;
         }
 
-        private static string ImageOf(SafeProcessHandle process)
+        internal static string ImageOf(SafeProcessHandle process)
         {
             var name = new StringBuilder(32768);
             var size = (uint)name.Capacity;

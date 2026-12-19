@@ -82,6 +82,9 @@ internal static class FixturePlan
                 case "boot": await BootAsync(stopped).ConfigureAwait(false); break;
                 case "hold": await HoldAsync(file, true, stopped).ConfigureAwait(false); break;
                 case "hold-nojob": await HoldAsync(file, false, stopped).ConfigureAwait(false); break;
+                case "screens": ScreensPlan.Static(Note, stopped); break;
+                case "watch": ScreensPlan.Watch(file, Note, stopped); break;
+                case "hold-helper": ScreensPlan.Hold(file, stopped); break;
                 default: Note("plan", false, "unknown"); break;
             }
         }

@@ -1,0 +1,289 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Threading;
+using System.Threading.Tasks;
+using EightWest.Agent;
+using Microsoft.Win32.SafeHandles;
+
+namespace EightWest.Agent
+{
+    internal static class Log { internal static void Warn(string message) { } } // The Agent has its own. Nothing here needs one.
+}
+
+// TEST FIXTURE. Gets real helpers into the real console session with the Agent's own code, and has another process ask them for
+// pictures. Only numbers about pictures are written down.
+internal static class ScreensPlan
+{
+    private static readonly string Folder = Path.GetDirectoryName(Path.GetFullPath(typeof(ScreensPlan).Assembly.Location));
+
+    internal static FronteraHelperWindows Launcher(string pin = null)
+    {
+        pin = pin ?? File.ReadAllText(Path.Combine(Folder, "helper-pin.txt")).Trim();
+        return new FronteraHelperWindows(Path.Combine(Folder, "helper_fixture.exe"), @"\\.\pipe\8West.Frontera.HelperFixture.", image =>
+        {
+            using (var sha = SHA256.Create()) return string.Equals(BitConverter.ToString(sha.ComputeHash(image)).Replace("-", ""), pin, StringComparison.OrdinalIgnoreCase);
+        });
+    }
+
+    private sealed class Viewer : IDisposable
+    {
+        private readonly Process _process = Process.Start(new ProcessStartInfo(Path.Combine(Folder, "viewer_fixture.exe")) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, RedirectStandardOutput = true });
+        internal uint Id => (uint)_process.Id;
+        internal string Say(string line) { _process.StandardInput.WriteLine(line); _process.StandardInput.Flush(); return _process.StandardOutput.ReadLine() ?? "ended"; }
+        public void Dispose() { try { _process.StandardInput.Close(); if (!_process.WaitForExit(3000)) _process.Kill(); } catch (InvalidOperationException) { } _process.Dispose(); }
+    }
+
+    // One attempt as the Agent makes it, without the network.
+    internal sealed class Attempt : IDisposable
+    {
+        private static readonly Stopwatch Clock = Stopwatch.StartNew();
+        private readonly Viewer _viewer = new Viewer();
+        private uint _generation, _context, _number;
+        private FronteraScreenKind _kind;
+        private long _since;
+        private volatile bool _doubt, _over;
+        private readonly object _gate = new object();
+        private readonly Thread _allowing;
+        private FronteraConsoleObservation _seen;
+        internal readonly FronteraConsoleScreens Screens;
+        internal readonly List<string> Log = new List<string>();
+        internal readonly List<double> Times = new List<double>();
+        internal FronteraScreenHelper Helper;
+        internal int Pictures, None, Bad, Helpers, Gone, AfterDoubt;
+        internal int OnContext;
+        internal uint Context => _context;
+        internal FronteraScreenKind Kind => _kind;
+        internal static long Now => 1000 + Clock.ElapsedMilliseconds;
+
+        internal Attempt()
+        {
+            Screens = new FronteraConsoleScreens(() => Now, FronteraTunnelWindows.ReadPhysicalSnapshot, Launcher());
+            _since = Now;
+            Screens.Start(_viewer.Id, () => { }, () => { _doubt = true; Screens.Revoke(); });
+            _allowing = new Thread(Allow) { IsBackground = true };
+            _allowing.Start();
+        }
+
+        internal string Say(string line) => _viewer.Say(line);
+        internal void Write(string line) { lock (_gate) Log.Add((Now - _since) + " " + line); }
+        internal string[] Lines { get { lock (_gate) return Log.ToArray(); } }
+        private void StopAllowing() { _over = true; _allowing.Join(); }
+
+        // What the attempt does about every 100 ms, whatever the peer is waiting for.
+        private void Allow()
+        {
+            while (!_over)
+            {
+                lock (_gate)
+                {
+                    var look = Screens.Look();
+                    if (look?.Disposition != FronteraObservationDisposition.Current || Now - look.At >= 250)
+                    {
+                        Screens.Revoke();
+                        Screens.Compare(Now + 250);
+                        if (_context != 0) { Write("hidden after " + OnContext + " pictures, " + look?.Disposition + " " + look?.Seen.Kind); _context = 0; }
+                    }
+                    else
+                    {
+                        var seen = look.Seen;
+                        if (seen.Context != _context)
+                        {
+                            _generation++;
+                            _context = seen.Context;
+                            _kind = seen.Kind;
+                            OnContext = 0;
+                            Write($"shows {seen.Kind} context={seen.Context} prelogon={seen.Prelogon} {seen.Width}x{seen.Height} stop={seen.Coverage}");
+                        }
+                        _seen = seen;
+                        Screens.Permit(new FronteraScreenStamp(_generation, _generation), seen, look.At + 250);
+                    }
+                }
+                Thread.Sleep(80);
+            }
+        }
+
+        // One turn of what the peer does. True when there was a picture.
+        internal bool Step()
+        {
+            var gone = Screens.TakeGone();
+            if (gone != 0) { Gone++; Write("gone " + gone + " " + Say("gone")); Helper = null; }
+            var helper = Screens.TakeHelper();
+            if (helper != null)
+            {
+                Helper = helper;
+                Helpers++;
+                Write("helper " + helper.Number + " " + Say($"helper {helper.Number} {helper.Process} {helper.Section} {helper.Size} {helper.Channel} {BitConverter.ToString(helper.Link).Replace("-", "").ToLowerInvariant()}"));
+            }
+            FronteraConsoleObservation seen;
+            uint generation;
+            lock (_gate)
+            {
+                if (_context == 0 || Helper == null || _seen.Helper != Helper.Number) return false;
+                seen = _seen;
+                generation = _generation;
+                _doubt = false;
+            }
+            var answer = Say($"ask {generation} {generation} {++_number} {seen.Context} {seen.Layout} {seen.Width} {seen.Height} {(int)seen.Desktop} {(seen.Kind == FronteraScreenKind.SignIn ? 1 : 0)}");
+            lock (_gate)
+            {
+                if (!answer.StartsWith("picture ", StringComparison.Ordinal))
+                {
+                    if (None++ < 5 || !answer.StartsWith("none", StringComparison.Ordinal)) Write("answer " + answer + " for context " + seen.Context + ", now " + _context);
+                    return false;
+                }
+                var parts = answer.Split(' ').Skip(1).Select(it => it.Split('=')).ToDictionary(it => it[0], it => it[1]);
+                Pictures++;
+                Times.Add(double.Parse(parts["ms"], CultureInfo.InvariantCulture));
+                if (parts["size"] != seen.Width + "x" + seen.Height || int.Parse(parts["colors"]) < 10) { Bad++; Write("bad " + answer); }
+                if (_doubt) AfterDoubt++;
+                if (seen.Context == _context && OnContext++ == 0) Write("first " + answer);
+                return true;
+            }
+        }
+
+        internal bool Until(Func<bool> reached, int milliseconds)
+        {
+            var until = Now + milliseconds;
+            while (!reached())
+            {
+                if (Now > until) return false;
+                Step();
+                Thread.Sleep(20);
+            }
+            return true;
+        }
+
+        internal FronteraTunnelRunDrain Settle() { StopAllowing(); return Screens.SettleAsync(Now + 3500).GetAwaiter().GetResult(); }
+        public void Dispose() { StopAllowing(); Screens.Dispose(); _viewer.Dispose(); }
+    }
+
+    // On whatever secure screen is there when it starts.
+    internal static void Static(Action<string, bool, string> note, CancellationToken stopped)
+    {
+        using (var attempt = new Attempt())
+        {
+            var began = Attempt.Now;
+            var shown = attempt.Until(() => attempt.Pictures > 0, 10000);
+            foreach (var line in attempt.Lines) note("log", true, line);
+            note("first-picture", shown, "ms=" + (Attempt.Now - began) + " kind=" + attempt.Kind + " look=" + attempt.Screens.Look()?.Disposition + "/" + attempt.Screens.Look()?.Seen.Kind);
+            if (!shown) return;
+            using (var process = Process.GetProcessById((int)attempt.Helper.Process))
+            {
+                note("helper-in-console-session", process.SessionId == (int)FronteraTunnelWindows.ReadPhysicalSnapshot().ConsoleBefore, "session=" + process.SessionId);
+                note("helper-privileges", Privileges(process, out var left) && left <= 1, "left=" + left);
+                note("helper-starts-nothing", InJob(process), "");
+            }
+            note("peer-memory-read-only", attempt.Say("write") == "readonly", "");
+            attempt.Times.Clear();
+            attempt.None = 0;
+            var context = attempt.Context;
+            var had = attempt.Pictures;
+            attempt.Until(() => attempt.Pictures >= had + 200 || stopped.IsCancellationRequested, 60000);
+            var times = attempt.Times.OrderBy(it => it).ToArray();
+            note("two-hundred-pictures", attempt.Pictures >= had + 200 && attempt.Bad == 0, times.Length == 0 ? "none" : $"none={attempt.None} bad={attempt.Bad} context={context}->{attempt.Context} medianMs={times[times.Length / 2]:0.0} p95Ms={times[times.Length * 95 / 100]:0.0} slowestMs={times.Last():0.0}");
+
+            var last = attempt.Helper.Number;
+            using (var process = Process.GetProcessById((int)attempt.Helper.Process)) process.Kill();
+            var killed = Attempt.Now;
+            had = attempt.Pictures;
+            var replaced = attempt.Until(() => attempt.Helper != null && attempt.Helper.Number != last && attempt.Pictures > had + 1, 10000);
+            note("killed-helper-is-replaced", replaced && attempt.Helper.Number == last + 1, "ms=" + (Attempt.Now - killed));
+            note("killed-helper-is-never-called-clean", !attempt.Settle().Confirmed, "");
+        }
+        using (var attempt = new Attempt())
+        {
+            var shown = attempt.Until(() => attempt.Pictures > 5, 10000);
+            var clock = Stopwatch.StartNew();
+            var drain = attempt.Settle();
+            note("settles-clean", shown && drain.Confirmed, $"ms={clock.ElapsedMilliseconds} work={drain.WorkSettled} inputs={drain.HeldInputsReleased} buffers={drain.BuffersReturned}");
+        }
+        note("no-helper-left", Process.GetProcessesByName("helper_fixture").Length == 0, "");
+        var refused = Launcher(new string('0', 64)).StartAsync(FronteraTunnelWindows.ReadPhysicalSnapshot().ConsoleBefore, FronteraPeerRecord.Random(16)).GetAwaiter().GetResult();
+        note("wrong-image-refused", refused == null, "");
+
+        Cycle();
+        Cycle();
+        var before = Handles();
+        var clean = 0;
+        for (var round = 0; round < 20 && !stopped.IsCancellationRequested; round++) if (Cycle()) clean++;
+        var after = Handles();
+        note("twenty-attempts", clean == 20, "clean=" + clean);
+        note("handles-after-twenty", after <= before + 10, $"before={before} after={after}");
+        note("no-helper-left-at-the-end", Process.GetProcessesByName("helper_fixture").Length == 0, "");
+    }
+
+    private static bool Cycle()
+    {
+        using (var attempt = new Attempt()) return attempt.Until(() => attempt.Pictures > 2, 10000) && attempt.Settle().Confirmed;
+    }
+
+    // Goes on while somebody outside changes the screen. Ends with a file called stop.
+    internal static void Watch(string file, Action<string, bool, string> note, CancellationToken stopped)
+    {
+        var stop = Path.Combine(Path.GetDirectoryName(file), "stop.txt");
+        File.Delete(stop);
+        using (var attempt = new Attempt())
+        {
+            var limit = Attempt.Now + 240000;
+            var written = 0;
+            while (!File.Exists(stop) && Attempt.Now < limit && !stopped.IsCancellationRequested)
+            {
+                attempt.Step();
+                var lines = attempt.Lines;
+                if (lines.Length != written) File.WriteAllLines(file + ".live", lines.Concat(new[] { "last kind=" + attempt.Kind + " context=" + attempt.Context }));
+                written = lines.Length;
+                Thread.Sleep(40);
+            }
+            foreach (var line in attempt.Lines) note("log", true, line);
+            var drain = attempt.Settle();
+            note("watch", attempt.Bad == 0 && attempt.Pictures > 0, $"pictures={attempt.Pictures} none={attempt.None} bad={attempt.Bad} helpers={attempt.Helpers} gone={attempt.Gone} overtaken={attempt.AfterDoubt}");
+            note("watch-settles-clean", drain.Confirmed, $"work={drain.WorkSettled} inputs={drain.HeldInputsReleased} buffers={drain.BuffersReturned}");
+        }
+        note("no-helper-left", Process.GetProcessesByName("helper_fixture").Length == 0, "");
+    }
+
+    internal static void Hold(string file, CancellationToken stopped)
+    {
+        using (var attempt = new Attempt())
+        {
+            if (!attempt.Until(() => attempt.Pictures > 2, 10000)) return;
+            File.WriteAllText(file, "holding owner=" + Process.GetCurrentProcess().Id + " peer=" + attempt.Helper.Process);
+            attempt.Until(() => stopped.IsCancellationRequested, 50000);
+        }
+    }
+
+    private static int Handles()
+    {
+        for (var round = 0; round < 3; round++) { GC.Collect(); GC.WaitForPendingFinalizers(); }
+        using (var process = Process.GetCurrentProcess()) return process.HandleCount;
+    }
+
+    private static bool InJob(Process process) => IsProcessInJob(process.Handle, IntPtr.Zero, out var inside) && inside;
+
+    private static bool Privileges(Process process, out int count)
+    {
+        count = -1;
+        if (!OpenProcessToken(process.Handle, 8, out var token)) return false;
+        using (token)
+        {
+            var storage = Marshal.AllocHGlobal(4096);
+            try
+            {
+                if (!GetTokenInformation(token, 3, storage, 4096, out _)) return false;
+                count = Marshal.ReadInt32(storage);
+                return true;
+            }
+            finally { Marshal.FreeHGlobal(storage); }
+        }
+    }
+
+    [DllImport("advapi32.dll", SetLastError = true)] private static extern bool OpenProcessToken(IntPtr process, uint access, out SafeFileHandle token);
+    [DllImport("advapi32.dll", SetLastError = true)] private static extern bool GetTokenInformation(SafeFileHandle token, int field, IntPtr value, int size, out int needed);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool IsProcessInJob(IntPtr process, IntPtr job, out bool inside);
+}
