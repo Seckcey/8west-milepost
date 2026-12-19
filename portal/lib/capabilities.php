@@ -204,10 +204,21 @@ function mp_capabilities_registry(): array
  * can never carry an invented capability); case-insensitive dedupe keeps the registry's casing.
  *
  * @param mixed $value raw $in['capabilities']
- * @param array<int, string> $without registry keys that count as unknown here, so that they take no place from any other
  * @return array<int, string> registry keys, registry order preserved by insertion
  */
-function mp_capabilities_sanitize($value, array $without = []): array
+function mp_capabilities_sanitize($value): array
+{
+    return mp_capabilities_sanitize_without($value, []);
+}
+
+/**
+ * The same, with registry keys that count as unknown for this call, so that they take no place from any other.
+ *
+ * @param mixed $value
+ * @param array<int, string> $without
+ * @return array<int, string>
+ */
+function mp_capabilities_sanitize_without($value, array $without): array
 {
     if (!is_array($value)) return [];
     $known = array_diff_key(mp_capabilities_registry(), array_flip($without));

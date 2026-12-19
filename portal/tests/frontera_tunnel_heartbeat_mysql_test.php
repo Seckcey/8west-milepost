@@ -149,7 +149,6 @@ try {
     [$ordinary, $stored] = $beat();
     frt_check(array_keys($ordinary) === ['contract', 'generation', 'ttl_seconds'] && !str_contains($stored, 'frontera_candidate:')
         && json_decode($stored, true) === ['heartbeat_presence', 'inventory', 'frontera_support_v1'], 'Nothing is offered that nobody chose, and nothing is stored about it');
-    require_once __DIR__ . '/../lib/capabilities.php';
     $others = array_slice(array_values(array_diff(array_keys(mp_capabilities_registry()), ['frontera_console_v1'])), 0, 32);
     $full = $beat(['capabilities' => $others])[1];
     frt_check(count(json_decode($full, true)) > 20 && $beat(['capabilities' => ['frontera_console_v1', ...$others]])[1] === $full,

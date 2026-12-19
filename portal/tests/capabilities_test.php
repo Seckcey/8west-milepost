@@ -187,8 +187,8 @@ $big = array_fill(0, 40, 'lan_scan');
 foreach (array_keys($reg) as $k) $big[] = $k;
 check(count(mp_capabilities_sanitize($big)) <= 32, 'B5 the 32-entry cap holds');
 $others = array_values(array_diff(array_keys($reg), ['frontera_console_v1']));
-check(mp_capabilities_sanitize(['frontera_console_v1', ...$others], ['frontera_console_v1']) === array_slice($others, 0, 32)
-    && mp_capabilities_sanitize([' FRONTERA_console_v1 '], ['frontera_console_v1']) === [], 'B6 a key that does not count takes no place in a full list');
+check(mp_capabilities_sanitize_without(['frontera_console_v1', ...$others], ['frontera_console_v1']) === array_slice($others, 0, 32)
+    && mp_capabilities_sanitize_without([' FRONTERA_console_v1 '], ['frontera_console_v1']) === [], 'B6 a key that does not count takes no place in a full list');
 
 /* ── C. stored-cell decoder ────────────────────────────────────────────────────────── */
 check(mp_capabilities_from_stored(null) === [], 'C1 NULL cell decodes empty (never reported)');
