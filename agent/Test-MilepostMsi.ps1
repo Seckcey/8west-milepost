@@ -165,9 +165,9 @@ function Test-MpFronteraConsoleService {
     if ($service.Count -ne 1 -or ($service[0].Values -join '|') -cne 'EightWestFronteraPeer|16|3|32769|||NT AUTHORITY\LocalService|||cmpFronteraPeer') {
         throw 'REFUSED: the Frontera media service must be its own on-demand LocalService process without dependencies or arguments.'
     }
-    # 5 is the service SID, 3 is restricted, 3 is on install and on reinstall.
+    # On install and on reinstall (5), the kind of service identity (5) is restricted (3).
     $sid = @(Get-MpMsiRows $Database 'SELECT `Name`,`Event`,`ConfigType`,`Argument`,`Component_` FROM `MsiServiceConfig`')
-    if ($sid.Count -ne 1 -or ($sid[0].Values -join '|') -cne 'EightWestFronteraPeer|3|5|3|cmpFronteraPeer') { throw 'REFUSED: the Frontera media service needs its restricted service identity.' }
+    if ($sid.Count -ne 1 -or ($sid[0].Values -join '|') -cne 'EightWestFronteraPeer|5|5|3|cmpFronteraPeer') { throw 'REFUSED: the Frontera media service needs its restricted service identity.' }
     # 162: stop on install and on uninstall, remove on uninstall. Never start.
     $control = @(Get-MpMsiRows $Database 'SELECT `Name`,`Event`,`Arguments`,`Wait`,`Component_` FROM `ServiceControl` WHERE `ServiceControl`=''svcFronteraPeerControl''')
     if ($control.Count -ne 1 -or ($control[0].Values -join '|') -cne 'EightWestFronteraPeer|162||1|cmpFronteraPeer') { throw 'REFUSED: the installer must stop and remove the Frontera media service and never start it.' }
@@ -456,7 +456,8 @@ function Test-MilepostMsi {
         $media = @(Get-MpMsiRows $database 'SELECT `DiskId`,`LastSequence`,`Cabinet` FROM `Media`')
         if ($media.Count -ne 1 -or ($media[0].Values -join '|') -cne "1|$($coreFiles.Count)|#core.cab") { throw 'REFUSED: expected one embedded core cabinet.' }
         $length = (Get-Item -LiteralPath $resolved).Length
-        if ($length -ge 30000000) { throw "REFUSED: core MSI is $length bytes, limit is under 30,000,000." }
+        # Agent 1.28 updates itself only to a package below 30,000,000 bytes, later ones to one below 60,000,000. The pilot goes to no other computer.
+        if ($length -ge $(if ($FronteraConsole) { 60000000 } else { 30000000 })) { throw "REFUSED: core MSI is $length bytes, limit is under 30,000,000." }
         $seal = @{}
         foreach ($name in 'MP_PACKAGE_SOURCE','MP_PACKAGE_LAYOUT','MP_PACKAGE_FEATURES','MP_PACKAGE_VERSIONS','MP_PACKAGE_MODULES','MP_PACKAGE_PAYLOADS','MSIFASTINSTALL') {
             $seal[$name] = Get-MpMsiScalar $database "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='$name'"

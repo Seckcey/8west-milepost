@@ -1,0 +1,42 @@
+# Rehearses the private Frontera pilot on a throwaway Windows runner: install, upgrade, go back, uninstall. Everything is unsigned
+# and stays on the runner. Only branches of that work run it.
+name: Frontera pilot rehearsal
+on:
+  push:
+    branches:
+      - claude/frontera-**
+    paths:
+      - agent/installer/**
+      - agent/Build-FronteraPilot.ps1
+      - agent/New-FronteraRecoverySource.ps1
+      - agent/Test-MilepostMsi.ps1
+      - agent/EightWestAgent/EightWestAgent.csproj
+      - .github/workflows/frontera-pilot.yml
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  rehearsal:
+    name: Install, upgrade and go back
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+        with:
+          dotnet-version: 8.0.x
+      - name: Install WiX
+        shell: powershell
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          if ($LASTEXITCODE) { throw 'WiX did not install.' }
+          wix extension add -g WixToolset.Util.wixext/5.0.2
+          if ($LASTEXITCODE) { throw 'The WiX extension did not install.' }
+      - name: Rehearse
+        shell: powershell
+        run: ./agent/installer/tests/Invoke-FronteraPilotRehearsal.ps1
