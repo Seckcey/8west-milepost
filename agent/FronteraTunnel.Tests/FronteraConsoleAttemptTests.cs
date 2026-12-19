@@ -103,7 +103,7 @@ internal static partial class Program
             {
                 if (_given == Seen.Helper || _gone != 0) return null;
                 _given = Seen.Helper;
-                return new FronteraScreenHelper(_given, 77, 0x100, 4096000, 0x104);
+                return new FronteraScreenHelper(_given, 77, 0x100, 4096000, 0x104, FronteraPeerRecord.Random(16));
             }
         }
         public uint TakeGone() { lock (_gate) { var gone = _gone; _gone = 0; return gone; } }

@@ -54,6 +54,7 @@ namespace EightWest.Agent
         internal FronteraConsoleObservation Seen;                   // Permit
         internal uint Helper, Process, Size;                        // Helper; HelperGone has the first one
         internal ulong Section, Channel;                            // Helper: handles in the peer
+        internal byte[] Link;                                       // Helper: what both ends put into every record between them
         internal byte Reason;                                       // Stop: 1 stop, 2 revoked
         internal byte[] ExchangeKey, SigningKey;                    // Keys
         internal byte Kind;                                         // Evidence: 1 manifest, 2 stop, 3 ended
@@ -169,7 +170,7 @@ namespace EightWest.Agent
                 case FronteraControlOp.Revoke: return f.U64(ref m.Version) && m.Version != 0;
                 case FronteraControlOp.Helper:
                     return f.U32(ref m.Helper) && m.Helper != 0 && f.U32(ref m.Process) && m.Process != 0 && f.U64(ref m.Section) && m.Section != 0 && f.U32(ref m.Size) && m.Size != 0
-                        && f.U64(ref m.Channel) && m.Channel != 0 && m.Channel != m.Section;
+                        && f.U64(ref m.Channel) && m.Channel != 0 && m.Channel != m.Section && f.Raw(ref m.Link, IdBytes);
                 case FronteraControlOp.HelperGone: return f.U32(ref m.Helper) && m.Helper != 0;
                 case FronteraControlOp.Stop: return f.Choice(ref m.Reason, 2) && m.Reason != 0;
                 case FronteraControlOp.Closing:

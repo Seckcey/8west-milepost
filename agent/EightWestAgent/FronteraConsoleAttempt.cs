@@ -29,9 +29,11 @@ namespace EightWest.Agent
     {
         internal readonly uint Number, Process, Size;
         internal readonly ulong Section, Channel;
+        internal readonly byte[] Link; // Only this helper and this peer know it.
 
-        internal FronteraScreenHelper(uint number, uint process, ulong section, uint size, ulong channel)
+        internal FronteraScreenHelper(uint number, uint process, ulong section, uint size, ulong channel, byte[] link)
         {
+            Link = link;
             Number = number;
             Process = process;
             Section = section;
@@ -432,7 +434,7 @@ namespace EightWest.Agent
             var gone = _screens.TakeGone();
             if (gone != 0) Post(new FronteraControlMessage(Op.HelperGone) { Helper = gone });
             var helper = _screens.TakeHelper();
-            if (helper != null) Post(new FronteraControlMessage(Op.Helper) { Helper = helper.Number, Process = helper.Process, Section = helper.Section, Size = helper.Size, Channel = helper.Channel });
+            if (helper != null) Post(new FronteraControlMessage(Op.Helper) { Helper = helper.Number, Process = helper.Process, Section = helper.Section, Size = helper.Size, Channel = helper.Channel, Link = helper.Link });
 
             var changes = Interlocked.Read(ref _changes);
             var look = _screens.Look();
