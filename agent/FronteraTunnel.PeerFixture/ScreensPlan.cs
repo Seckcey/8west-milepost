@@ -77,7 +77,7 @@ internal static class ScreensPlan
             _display = new FronteraDisplayWatch(() => Screens?.Invalidate());
             Screens = new FronteraConsoleScreens(() => Now, FronteraTunnelWindows.ReadPhysicalSnapshot, Launcher(), () => _display.State, Write);
             _since = Now;
-            Screens.Start(_viewer.Id, () => _news.Set(), () => { _doubt = true; Screens.Revoke(); _news.Set(); });
+            Screens.Start(_viewer.Id, () => _news.Set(), () => { _doubt = true; Screens.Revoke(); _news.Set(); }, () => { });
             _allowing = new Thread(Allow) { IsBackground = true };
             _allowing.Start();
         }
@@ -121,7 +121,7 @@ internal static class ScreensPlan
                         Ages.Add(Now - look.At);
                         if (_until != 0 && look.At + 250 > _until) Left.Add(_until - Now);
                         _until = look.At + 250;
-                        Screens.Permit(new FronteraScreenStamp(_generation, _generation), look, Now + 3000);
+                        Screens.Permit(new FronteraScreenStamp(_generation, _generation), look, Now + 3000, default);
                     }
                 }
                 _news.WaitOne(100);
@@ -131,8 +131,8 @@ internal static class ScreensPlan
         // One turn of what the peer does. True when there was a picture.
         internal bool Step()
         {
-            var gone = Screens.TakeGone();
-            if (gone != 0) { Gone++; Write("gone " + gone + " " + Say("gone")); Helper = null; }
+            var gone = Screens.TakeGoneHelper();
+            if (gone.Number != 0) { Gone++; Write("gone " + gone.Number + " " + Say("gone")); Helper = null; }
             var helper = Screens.TakeHelper();
             if (helper != null)
             {

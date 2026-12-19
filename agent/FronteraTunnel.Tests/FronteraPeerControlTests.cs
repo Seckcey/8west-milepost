@@ -15,7 +15,7 @@ using Record = EightWest.Agent.FronteraControlRecord;
 // FPC1: the shared cases, which record may follow which, and the Agent's end of a real local pipe.
 internal static class FronteraPeerControlTests
 {
-    private const string SharedSha256 = "1070856683a6d1b59b5cb7b429a68b72c31785d275521f29478c6141e42ad683";
+    private const string SharedSha256 = "e02ef3cff4decbff842d6ea735ba9d830de85186527d991d071520dc78e7249b";
     private static byte[] _launch, _attempt;
     private static int _checks;
 
@@ -46,7 +46,7 @@ internal static class FronteraPeerControlTests
                     + $"desktop={(int)s.Desktop},uac={Bit(s.Uac)},context={s.Context},helper={s.Helper},layout={s.Layout},width={s.Width},height={s.Height},coverage={(int)s.Coverage}";
             case Op.Revoke: return $"version={m.Version}";
             case Op.Helper: return $"helper={m.Helper},process={m.Process},section={m.Section},size={m.Size},channel={m.Channel},link={Hex(m.Link)}";
-            case Op.HelperGone: return $"helper={m.Helper}";
+            case Op.HelperGone: return $"helper={m.Helper},planned={(m.Planned ? 1 : 0)}";
             case Op.Stop: return $"reason={m.Reason}";
             case Op.Keys: return $"exchange={Hex(m.ExchangeKey)},signing={Hex(m.SigningKey)}";
             case Op.Begun: return $"begin={Hex(m.BeginNonce)}";

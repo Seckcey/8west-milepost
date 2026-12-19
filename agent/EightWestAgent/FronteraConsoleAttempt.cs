@@ -46,6 +46,31 @@ namespace EightWest.Agent
         }
     }
 
+    // Whether this technician may type and click now, and who that is: the digest of the manifest and the open key that the relay's
+    // authority signed, as the Agent itself has checked them. The media peer can choose neither. Never a name.
+    internal readonly struct FronteraInputAuthority
+    {
+        internal readonly bool Control;
+        internal readonly byte[] ManifestDigest, ViewerSign;
+
+        internal FronteraInputAuthority(bool control, byte[] manifestDigest, byte[] viewerSign)
+        {
+            Control = control && manifestDigest != null && viewerSign != null;
+            ManifestDigest = manifestDigest;
+            ViewerSign = viewerSign;
+        }
+    }
+
+    // A helper that has ended for certain. Planned is true only when another one follows for the same person and this one gave
+    // everything back. Then its end is no loss.
+    internal readonly struct FronteraGoneHelper
+    {
+        internal readonly uint Number;
+        internal readonly bool Planned;
+
+        internal FronteraGoneHelper(uint number, bool planned) { Number = number; Planned = planned; }
+    }
+
     // The Windows side of one attempt: the facts, and the helpers that take the pictures. A helper gets its permission from here
     // and never from the media peer. Every call returns at once, except the last one.
     internal interface IFronteraConsoleScreens : IDisposable
@@ -54,16 +79,19 @@ namespace EightWest.Agent
         /// <param name="fresh">There is a new look, a new helper or one less. Nothing that was allowed is in doubt.</param>
         /// <param name="doubt">Windows reported a change, or a look failed. Whatever was allowed ends before this returns. Both may
         /// be called from any thread.</param>
-        void Start(uint peer, Action fresh, Action doubt);
+        /// <param name="localStop">Somebody at the computer pressed Stop, or the panel with it is gone. It ends this attempt at once
+        /// and does not wait for the next look. From any thread.</param>
+        void Start(uint peer, Action fresh, Action doubt, Action localStop);
         // Null when nothing can be said. The caller checks the age.
         FronteraScreenLook Look();
         // Once for each helper.
         FronteraScreenHelper TakeHelper();
-        // A helper that has ended for certain, or zero. Once for each.
-        uint TakeGone();
+        // A helper that has ended for certain, or number zero. Once for each.
+        FronteraGoneHelper TakeGoneHelper();
         // Lets the helper in this look see exactly this screen, as long as all that the look rests on still holds. Only for the last
-        // look that Look gave. It ends with the age of that look or with the attempt's authority, whichever comes first.
-        void Permit(FronteraScreenStamp stamp, FronteraScreenLook look, long authority);
+        // look that Look gave. It ends with the age of that look or with the attempt's authority, whichever comes first. Typing and
+        // clicking on it is allowed only with the input's own authority.
+        void Permit(FronteraScreenStamp stamp, FronteraScreenLook look, long authority, FronteraInputAuthority input);
         // The attempt has its authority until then, but nobody may see anything. A helper may go on comparing the sign-in page with
         // itself, because a page that was not watched all the time cannot be shown. A display that is off is woken, once.
         void Compare(long authority);
@@ -471,8 +499,8 @@ namespace EightWest.Agent
         // False ends the attempt.
         private bool Watch()
         {
-            var gone = _screens.TakeGone();
-            if (gone != 0) Post(new FronteraControlMessage(Op.HelperGone) { Helper = gone });
+            var gone = _screens.TakeGoneHelper();
+            if (gone.Number != 0) Post(new FronteraControlMessage(Op.HelperGone) { Helper = gone.Number, Planned = gone.Planned });
             var helper = _screens.TakeHelper();
             if (helper != null) Post(new FronteraControlMessage(Op.Helper) { Helper = helper.Number, Process = helper.Process, Section = helper.Section, Size = helper.Size, Channel = helper.Channel, Link = helper.Link });
 
@@ -528,7 +556,7 @@ namespace EightWest.Agent
                         Version = _version, SeenAt = FronteraSharedClock.At(shared, now, look.At), Until = FronteraSharedClock.At(shared, now, limits.Value.Until), View = true, Control = false, Seen = look.Seen,
                     };
                 }
-                if (stamp.Mapping != 0) _screens.Permit(stamp, look, limits.Value.Until);
+                if (stamp.Mapping != 0) _screens.Permit(stamp, look, limits.Value.Until, default);
                 else
                 {
                     _screens.Revoke();
@@ -569,7 +597,7 @@ namespace EightWest.Agent
         {
             try
             {
-                if (await _ready.Task.ConfigureAwait(false)) _screens.Start(_port.ProcessId, _watch.Signal, Doubted);
+                if (await _ready.Task.ConfigureAwait(false)) _screens.Start(_port.ProcessId, _watch.Signal, Doubted, Stop);
             }
             catch (Exception) { Stop(); }
             FronteraPeerResult result = null;
