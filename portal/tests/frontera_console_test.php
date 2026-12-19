@@ -406,14 +406,20 @@ function console_run(string $root): void
     $page = static function (?array $reply, ?array $record = null) use ($ask, $root): array {
         return mp_frontera_tunnel_page_state($ask($reply), mp_frontera_tunnel_for_agent(mp_frontera_tunnel_config(), 31), 'sso', $record, 1_000_000, $root);
     };
+    $clear = ' Refresh status in a minute. If this stays, restart Windows on it. Choose Restart, not Shut down. If that does not help, report it.';
+    $parts = 'The Frontera parts on this computer are not confirmed as the approved ones. After a start or an update that can take a few minutes. Refresh status. If this stays, report it.';
+    $update = 'Frontera needs an update before it can connect to this computer.';
+    $none = 'Frontera is not available on this computer right now.';
     $texts = [
-        'checking' => 'Checking Windows session.', 'unverified' => 'Checking Windows session.', 'paused' => 'New Frontera sessions are paused.',
-        'prelogon' => 'Windows sign-in screen · Connect with Frontera.', 'locked' => 'Windows locked · Connect with Frontera.',
-        'desktop' => 'Windows unlocked · Connect with Frontera.',
-        'ordinary' => "Windows is unlocked, and this computer's approval settings don't allow Frontera on the open desktop.", 'remote' => "Remote Windows sessions aren't supported.",
-        'multiple' => 'More than one Windows session is active.', 'unsupported' => "Frontera can't show this computer's display or its protected Windows screen.",
-        'starting' => 'Connecting…', 'active' => 'Frontera session in progress.', 'cleanup' => 'Ending the previous session…',
-        'unavailable' => 'Frontera components need repair or update.',
+        'checking' => 'Checking Windows session.', 'unverified' => 'Checking Windows session.', 'paused' => 'Frontera is paused on this computer. Resume it there, in the Westy menu.',
+        'prelogon' => 'Windows is at the sign-in screen. You sign in to Windows in the viewer.', 'locked' => 'Windows is locked. You unlock it in the viewer.',
+        'desktop' => 'Windows is unlocked. You go straight to the desktop.',
+        'ordinary' => "Windows is unlocked, and this computer's approval settings don't allow Frontera on the open desktop.",
+        'remote' => "Somebody is using this computer through Remote Desktop. Frontera shows only the computer's own screen.",
+        'multiple' => 'Somebody is signed in to another Windows session on this computer, for example through Remote Desktop. Frontera has to wait until that session ends.',
+        'unsupported' => "Frontera can't show this computer's display or its protected Windows screen.",
+        'starting' => 'A Frontera session is already starting on this computer.', 'active' => 'A Frontera session is in progress on this computer. It ends with Stop in its viewer tab.',
+        'cleanup' => 'The last Frontera session has not finished on this computer.' . $clear, 'unavailable' => $parts,
     ];
     console_check(array_diff(MP_FRONTERA_CONSOLE_STATES, array_keys($texts)) === [], 'every state has its words');
     foreach ($texts as $screen => $text) {
@@ -426,13 +432,13 @@ function console_run(string $root): void
     foreach ([
         ['Checking Windows session.', 'waiting', ['state' => 'waiting'], null],
         ['Checking Windows session.', 'waiting', ['state' => 'locked'], null], // A lock report of the older kind allows nothing.
-        ['Frontera update required.', 'unavailable', ['state' => 'ready', 'binding' => $binding], null],
-        ['Frontera unavailable', 'unavailable', ['state' => 'unavailable'], null],
-        ['Frontera unavailable', 'unavailable', null, null],
-        ['Previous Stop unconfirmed. Waiting for cleanup.', 'waiting', ['state' => 'waiting'], $stopped],
-        ['Previous session has not finished safely.', 'waiting', $said('waiting', 'cleanup'), $stopped],
+        [$update, 'unavailable', ['state' => 'ready', 'binding' => $binding], null],
+        [$none, 'unavailable', ['state' => 'unavailable'], null],
+        [$none, 'unavailable', null, null],
+        ['Milepost could not confirm that your last Frontera session here ended. It is waiting for this computer to report again. Refresh status in a moment.', 'waiting', ['state' => 'waiting'], $stopped],
+        ['Milepost could not confirm that your last Frontera session here ended, and this computer has not finished it.' . $clear, 'waiting', $said('waiting', 'cleanup'), $stopped],
         ['Checking Windows session.', 'waiting', $said('waiting', 'checking'), $stopped],
-        ['Windows locked · Connect with Frontera.', 'ready', $said('ready', 'locked') + ['binding' => $binding], $stopped],
+        [$texts['locked'], 'ready', $said('ready', 'locked') + ['binding' => $binding], $stopped],
         ['Checking Windows session.', 'waiting', ['state' => 'waiting'], ['staff' => ['agent_id' => 32]] + $stopped],
         ['Checking Windows session.', 'waiting', ['state' => 'waiting'], ['retain_until' => 1_000_000] + $stopped],
     ] as $index => [$text, $state, $reply, $record]) {
@@ -446,7 +452,7 @@ function console_run(string $root): void
     $never = static function (): never { throw new RuntimeException('The broker was asked about other parts'); };
     $shown = mp_frontera_tunnel_staff_status($pdo, 42, 11, 23, 31, $never);
     console_check($shown === ['state' => 'unavailable', 'target' => null, 'binding' => null, 'console' => 'unavailable']
-        && mp_frontera_tunnel_console_text('unavailable') === 'Frontera components need repair or update.' && mp_frontera_tunnel_staff_snapshot($pdo, 42, 11, 23, 31) === null,
+        && mp_frontera_tunnel_console_text('unavailable') === $parts && mp_frontera_tunnel_staff_snapshot($pdo, 42, 11, 23, 31) === null,
         'other parts than the approved ones: no session of any kind, and the page says why');
     $pdo->exec("UPDATE agents SET last_seen_at = '2026-01-03 00:00:00' WHERE id = 31");
     $gone = ['state' => 'offline', 'target' => null, 'binding' => null];
@@ -456,7 +462,7 @@ function console_run(string $root): void
     console_check(mp_frontera_tunnel_staff_status($pdo, 42, 11, 23, 31, $never) === $gone && $offer() === null, 'an offline computer is offline');
     $installed($full);
     console_settings($root, ['support_approvals' => []] + $profile);
-    console_check($page(['state' => 'unavailable'])['notice'] === 'Frontera unavailable' && !isset($page(['state' => 'waiting'])['notice']), 'after the approval is withdrawn');
+    console_check($page(['state' => 'unavailable'])['notice'] === $none && !isset($page(['state' => 'waiting'])['notice']), 'after the approval is withdrawn');
     foreach ([['console_pilot' => null] + $profile, $plain] as $index => $settings) {
         console_settings($root, $settings);
         foreach ([['waiting', ['state' => 'waiting']], ['locked', ['state' => 'locked']], ['ready', ['state' => 'ready', 'binding' => $binding]], ['unavailable', null],
@@ -469,7 +475,7 @@ function console_run(string $root): void
     $older = $viewer('const older = true;');
     console_settings($root, $older + $profile);
     $shown = $page($said('ready', 'locked') + ['binding' => $binding]);
-    console_check($shown['notice'] === 'Frontera update required.' && $shown['target'] === null && $shown['state'] === 'unavailable', 'an older viewer is never offered such a session');
+    console_check($shown['notice'] === $update && $shown['target'] === null && $shown['state'] === 'unavailable', 'an older viewer is never offered such a session');
     console_settings($root, $older + $plain);
     console_check($page(['state' => 'ready', 'binding' => $binding])['state'] === 'ready', 'and it still opens the older kind');
 
@@ -535,11 +541,12 @@ function console_run(string $root): void
     foreach (['paused', 'ordinary', 'starting', 'active', 'cleanup'] as $screen) {
         console_broker($root, ['status' => $said('waiting', $screen)] + $whole);
         [$code, $html, $handle] = $open($selection);
-        console_check($code === 409 && $handle === '' && str_contains($html, e($texts[$screen])), "the launch page says $screen");
+        console_check($code === 409 && $handle === '' && str_contains($html, '<p role="status">Frontera did not start. ' . e($texts[$screen]) . '</p>'), "the page of a refused start says $screen");
     }
     foreach (['registration of the older kind' => ['state' => 'ready', 'binding' => $binding], 'older lock report' => ['state' => 'locked']] as $name => $reply) {
         console_broker($root, ['status' => $reply] + $whole);
-        console_check($open($selection)[2] === '', "$name: nothing opens");
+        [$code, $html, $handle] = $open($selection);
+        console_check($handle === '' && str_contains($html, 'Frontera did not start. ') === ($code === 409), "$name: nothing opens");
     }
     foreach (['support_approvals' => [], 'console_pilot' => null] as $name => $value) {
         console_broker($root, $whole);
@@ -571,7 +578,30 @@ function console_run(string $root): void
         == [[], [], ['binding' => $binding], $same, $same + $pair, $same], 'its requests carry nothing new');
     console_broker($root, ['status' => ['state' => 'locked']]);
     [$code, $html] = $open($target($before));
-    console_check($code === 409 && str_contains($html, 'Windows is locked. Frontera on this computer needs it unlocked first.'), 'its lock notice is what it was');
+    console_check($code === 409 && str_contains($html, 'Frontera did not start. Windows is locked. Frontera on this computer needs it unlocked first.'), 'its lock notice says the same reason');
+
+    // Stop without the viewer's script answers with a page. It says the same as the viewer, and nothing about a start.
+    $stopPage = static function (string $handle) use ($base, &$cookie): array {
+        $context = stream_context_create(['http' => ['method' => 'POST', 'ignore_errors' => true, 'timeout' => 15,
+            'content' => http_build_query(['csrf' => CONSOLE_CSRF, 'action' => 'stop', 'handle' => $handle]),
+            'header' => implode("\r\n", ['Host: portal.example.com', 'X-Forwarded-Proto: https', 'Origin: ' . CONSOLE_ORIGIN,
+                'Content-Type: application/x-www-form-urlencoded', 'Accept: text/html', 'Cookie: ' . $cookie])]]);
+        $html = file_get_contents($base . '/frontera-v2.php', false, $context);
+        preg_match('/<p role="status">(.*?)<\/p>/', (string)$html, $said);
+        return [$said[1] ?? '', str_contains((string)$html, '<a href="/agent.php?id=31">Back to computer</a>')];
+    };
+    foreach ([['stop_confirmed', true, 'Session ended. The computer confirmed that it stopped.'],
+        ['stop_unconfirmed', true, 'Not confirmed: this computer may still be connected. Go back to the computer and choose Refresh status.'],
+        ['stopped', true, 'Request canceled. No connection was opened.'], ['stop_confirmed', false, 'Request canceled. No connection was opened.']] as [$outcome, $connect, $text]) {
+        console_broker($root, ['status' => $before, 'stop' => ['state' => $outcome]] + $whole);
+        [, $html, $handle] = $open($target($before));
+        console_check(str_contains($html, '<title>Front desk · Frontera · Milepost</title>'), 'the tab names its computer');
+        if ($connect) $act('connect', $handle);
+        console_check($stopPage($handle) === [$text, true], "the page after a Stop says: $text");
+        console_check($stopPage($handle) === [$text, true], "and says it again: $text");
+    }
+    [$code, $html] = console_post($base, ['action' => 'open', 'id' => 32, 'target' => $selection], $cookie);
+    console_check($code !== 200 && !str_contains($html, 'did not start'), 'a request that was not allowed at all says nothing about a start');
     console_check(!str_contains((string)json_encode($pdo->query('SELECT * FROM audit_log')->fetchAll()), CONSOLE_PARTS), 'the activity trail holds no parts');
 
     // ── 8. What a check-in leaves behind ──
