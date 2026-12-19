@@ -169,8 +169,15 @@ namespace EightWest.Agent
 
         // A quiet screen still needs genuine new captures, also while a picture waits for its acknowledgment.
         // Give back an unpublished capture before starting the next one.
-        internal bool NeedsCapture => (_capture == 0 || _captureComplete) && ((Phase == FronteraConsolePhase.AwaitFrame && _capture == 0)
-            || ((Phase == FronteraConsolePhase.AwaitAck || Phase == FronteraConsolePhase.Controlling) && _now - _acquiredAt >= AcquireMs));
+        internal bool NeedsCapture
+        {
+            get
+            {
+                if (_capture != 0 && !_captureComplete) return false;
+                if (Phase == FronteraConsolePhase.AwaitFrame) return _capture == 0 || _now - _captureBegun >= AcquireMs;
+                return (Phase == FronteraConsolePhase.AwaitAck || Phase == FronteraConsolePhase.Controlling) && _now - _acquiredAt >= AcquireMs;
+            }
+        }
         internal bool NeedsFrame => Phase == FronteraConsolePhase.AwaitFrame
             || (Phase == FronteraConsolePhase.Controlling && _outstanding == null && _now - _sentAt >= FreshMs);
 
@@ -194,13 +201,13 @@ namespace EightWest.Agent
             if (_seen.HasValue)
             {
                 var before = _seen.Value;
-                if (before.Kind == FronteraScreenKind.Ordinary && seen.Kind == FronteraScreenKind.Ordinary && before.Helper == seen.Helper
+                if (ServesDesktop && seen.Kind == FronteraScreenKind.Ordinary && before.Helper == seen.Helper
                     && before.Coverage == FronteraStopCoverage.LocalVerified && seen.Coverage != FronteraStopCoverage.LocalVerified)
                     return Finish(FronteraConsoleEnd.PanelLost, _now);
                 if (!Retire()) return false;
             }
             _seen = seen;
-            if (_anchored && _logon == 0 && seen.Session == _session && seen.Helper != 0) _prelogonHelpers.Add(seen.Helper);
+            if (seen.Prelogon && seen.Verified && seen.Session == _session && seen.Helper != 0) _prelogonHelpers.Add(seen.Helper);
             return true;
         }
 
@@ -361,6 +368,7 @@ namespace EightWest.Agent
         internal bool HelperExited(long now, FronteraConsoleScope scope, uint helper)
         {
             var live = Advance(now);
+            var desktop = ServesDesktop;
             if (!_scope.Matches(scope) || Phase == FronteraConsolePhase.Ended || helper == 0 || !_exited.Add(helper)) return false;
             if (_owed != FronteraConsoleOwed.None && helper == _owedHelper)
             {
@@ -375,7 +383,7 @@ namespace EightWest.Agent
             if (!live || !_seen.HasValue || helper != _seen.Value.Helper) return true;
             var input = _held.Count != 0 || _dispatches.Count != 0;
             if (input) _lost = true;
-            if (input || _seen.Value.Kind == FronteraScreenKind.Ordinary)
+            if (input || desktop)
                 Finish(input ? FronteraConsoleEnd.Unsettled : FronteraConsoleEnd.HelperLost, _now);
             else if (Retire()) _seen = null;
             if (_owedHelper == helper) _owed &= ~FronteraConsoleOwed.Helper;
@@ -403,6 +411,10 @@ namespace EightWest.Agent
 
         // A helper that exited, or that served the sign-in page before the first sign-in, never shows another screen.
         private bool Eligible(uint helper) => !_exited.Contains(helper) && !(_logon != 0 && _prelogonHelpers.Contains(helper));
+
+        // The desktop's own helper, not a sign-in helper that is waiting to be replaced.
+        private bool ServesDesktop => _seen.HasValue && _logon != 0 && _seen.Value.Session == _session && _seen.Value.Logon == _logon
+            && Eligible(_seen.Value.Helper) && _seen.Value.Kind == FronteraScreenKind.Ordinary;
 
         private static FronteraConsoleEnd ReplacedBy(FronteraConsoleObservation seen, uint session, uint logon)
         {

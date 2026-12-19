@@ -9,7 +9,7 @@ using EightWest.Agent;
 internal static class FronteraConsoleContractTests
 {
     // Frontera's web tests check the same hash, so the three versions cannot drift apart.
-    private const string SharedSha256 = "8ad35e2ec872028ef2f377e50c177721bd9cd838a523efe575f5a649d1b4b7f3";
+    private const string SharedSha256 = "a3edc404970321f66b79a486666ad9aeb5a081287c153805147d351806378684";
     private static int _checks;
 
     internal static int Run()
@@ -122,6 +122,7 @@ internal static class FronteraConsoleContractTests
             case "stop": return state.Stop(now, scope, Named<FronteraConsoleEnd>(words[2]));
             case "receipt": return state.Receipt(now, scope, Flag(2));
             case "tick": state.Tick(now); return true;
+            case "wants_capture": state.Tick(now); return state.NeedsCapture;
             default: throw new InvalidOperationException("Unknown event in the shared cases: " + name);
         }
     }
