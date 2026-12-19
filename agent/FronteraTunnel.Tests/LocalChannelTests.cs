@@ -89,6 +89,16 @@ internal static class LocalChannelTests
             marker.WriteByte((byte)'x');
             Check(!FronteraPanelMarker.Matches(marker), "same resource ID with different bytes does not qualify");
         }
+        using (var helper = PanelImage("FRONTERA-CONSOLE-1 HELPER 1"))
+        {
+            Check(FronteraPanelMarker.MatchesConsoleHelper(helper) && !FronteraPanelMarker.Matches(helper) && !FronteraPanelMarker.MatchesStaffMedia(helper),
+                "the helper for the Windows screen has a marker of its own");
+            helper.Position = 0x260;
+            helper.WriteByte((byte)'x');
+            Check(!FronteraPanelMarker.MatchesConsoleHelper(helper), "and only with exactly these bytes");
+        }
+        foreach (var other in new[] { "FRONTERA-TUNNEL-2 PANEL-ONLY 1", "FRONTERA-TUNNEL-2 STAFF-MEDIA 1" })
+            using (var panel = PanelImage(other)) Check(!FronteraPanelMarker.MatchesConsoleHelper(panel), "the attended programs never pass for that helper");
 
         await ScopedStopAsync(acceptStop: true, authentic: true, pendingExchange: true);
         await ScopedStopAsync(acceptStop: true, authentic: true, pendingExchange: false);

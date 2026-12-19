@@ -20,6 +20,7 @@ internal static class FronteraReadinessTests
         Numbers();
         Pause();
         Occupied();
+        Approvals();
         Loop().GetAwaiter().GetResult();
         return _checks;
     }
@@ -90,6 +91,14 @@ internal static class FronteraReadinessTests
             world.Breaks = true;
             Check(world.Rule.Admission() == null && world.Rule.Read().State == State.Cleanup, "nor when nobody can tell");
         }
+    }
+
+    // Where Windows asks for an administrator's approval. An open desktop is only supported when that is always somewhere else.
+    private static void Approvals()
+    {
+        Check(FronteraTunnelWindows.ApprovalsAreSeparate(1, 1, null) && FronteraTunnelWindows.ApprovalsAreSeparate(1, 1, 0), "the secure desktop, as Windows comes");
+        foreach (var (enabled, secure, toggle) in new (object, object, object)[] { (0, 1, 0), (1, 0, 0), (1, 1, 1), (null, 1, 0), (1, null, 0), (null, null, null), ("1", 1, 0), (1, 2, 0), (1, 1, "0"), (1L, 1, 0) })
+            Check(!FronteraTunnelWindows.ApprovalsAreSeparate(enabled, secure, toggle), $"anything else is refused: {enabled} {secure} {toggle}");
     }
 
     private static void Evidence()

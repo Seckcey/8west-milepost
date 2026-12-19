@@ -27,11 +27,30 @@ namespace EightWest.Agent
         void Terminate();
     }
 
+    // What one new helper has to be. It never changes, and whatever has happened since then makes the helper worthless.
+    internal sealed class FronteraHelperLaunch
+    {
+        internal readonly uint Number, Session;
+        internal readonly FronteraLogonIdentity Logon; // For the ordinary desktop: whose helper this is, and nobody else's. Null for the lock and sign-in screens.
+        internal readonly byte[] Link;
+        internal readonly long Changes; // What had been seen when this was decided.
+
+        internal FronteraHelperLaunch(uint number, uint session, FronteraLogonIdentity logon, byte[] link, long changes)
+        {
+            Number = number;
+            Session = session;
+            Logon = logon;
+            Link = link;
+            Changes = changes;
+        }
+
+        internal bool Ordinary => Logon != null;
+    }
+
     internal interface IFronteraHelperLauncher
     {
-        // Starts and verifies one helper in this session. Null when that failed, and then nothing of it is left or it is followed to
-        // its end in there.
-        Task<IFronteraHelperProcess> StartAsync(uint session, byte[] link);
+        // Starts and verifies one helper. Null when that failed, and then nothing of it is left or it is followed to its end in there.
+        Task<IFronteraHelperProcess> StartAsync(FronteraHelperLaunch launch);
     }
 
     // The Windows side of one attempt. It looks at the session itself, gets a helper for what only a process inside can see,
@@ -443,7 +462,7 @@ namespace EightWest.Agent
         {
             try
             {
-                var starting = _launcher.StartAsync(helper.Session, helper.Link);
+                var starting = _launcher.StartAsync(new FronteraHelperLaunch(helper.Number, helper.Session, null, helper.Link, 0));
                 helper.Process = await starting.ConfigureAwait(false);
                 bool wanted;
                 lock (_gate) wanted = !helper.Leaving && !_settling; // Starting takes a while, and much can have happened.

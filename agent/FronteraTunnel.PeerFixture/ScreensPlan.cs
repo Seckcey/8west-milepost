@@ -240,7 +240,7 @@ internal static class ScreensPlan
         }
         if (!SettledOnce) return; // Nothing below could pass.
         note("no-helper-left", Process.GetProcessesByName("helper_fixture").Length == 0, "");
-        var refused = Launcher(new string('0', 64)).StartAsync(FronteraTunnelWindows.ReadPhysicalSnapshot().ConsoleBefore, FronteraPeerRecord.Random(16)).GetAwaiter().GetResult();
+        var refused = Launcher(new string('0', 64)).StartAsync(new FronteraHelperLaunch(1, FronteraTunnelWindows.ReadPhysicalSnapshot().ConsoleBefore, null, FronteraPeerRecord.Random(16), 0)).GetAwaiter().GetResult();
         note("wrong-image-refused", refused == null, "");
 
         Cycle();

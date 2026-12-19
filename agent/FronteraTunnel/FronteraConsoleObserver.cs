@@ -25,6 +25,7 @@ namespace EightWest.Agent
         private readonly long _authentication;
 
         internal uint Session => _session;
+        internal string LogonSid => _logon; // Who may open a helper's pipe.
 
         internal FronteraLogonIdentity(uint session, string user, string logon, long authentication)
         {

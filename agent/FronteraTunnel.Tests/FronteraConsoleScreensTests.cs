@@ -352,14 +352,14 @@ internal static class FronteraConsoleScreensTests
             };
         }
 
-        public Task<IFronteraHelperProcess> StartAsync(uint session, byte[] link)
+        public Task<IFronteraHelperProcess> StartAsync(FronteraHelperLaunch launch)
         {
             Interlocked.Increment(ref Starts);
             if (RefusesStart) return Task.FromResult<IFronteraHelperProcess>(null);
             lock (_helpers)
             {
                 Check(Helpers.All(it => it.Disposed == 1), "one helper at a time, and the last one has ended for certain");
-                var helper = new Played(this, session, link);
+                var helper = new Played(this, launch.Session, launch.Link);
                 _helpers.Add(helper);
                 return Task.FromResult<IFronteraHelperProcess>(helper);
             }
