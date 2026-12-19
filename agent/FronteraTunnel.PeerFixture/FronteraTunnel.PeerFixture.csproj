@@ -8,6 +8,7 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <NoWarn>$(NoWarn);CS0649</NoWarn> <!-- Places where the other tests step in. -->
     <AssemblyName>FronteraPeerFixtureOwner</AssemblyName>
+    <DefineConstants>$(DefineConstants);FRONTERA_STOP_PROVIDER_TEST</DefineConstants> <!-- The relay's signatures are checked for real, with the library from this folder. -->
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../FronteraTunnel/*.cs" Link="Stage1/%(Filename)%(Extension)" />

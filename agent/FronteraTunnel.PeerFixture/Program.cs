@@ -45,7 +45,7 @@ internal sealed class OwnerService : ServiceBase
     private readonly CancellationTokenSource _stopped = new CancellationTokenSource();
     private Task _work = Task.CompletedTask;
 
-    internal OwnerService(string bootPlan) { ServiceName = Name; CanShutdown = true; AutoLog = false; _bootPlan = bootPlan; }
+    internal OwnerService(string bootPlan) { ServiceName = Name; CanShutdown = true; CanHandleSessionChangeEvent = true; AutoLog = false; _bootPlan = bootPlan; }
 
     protected override void OnStart(string[] args)
     {
@@ -60,6 +60,7 @@ internal sealed class OwnerService : ServiceBase
     }
 
     protected override void OnStop() { _stopped.Cancel(); }
+    protected override void OnSessionChange(SessionChangeDescription change) { IntegratedPlan.SessionChanged(); }
     protected override void OnShutdown() { _stopped.Cancel(); }
 }
 
@@ -85,6 +86,7 @@ internal static class FixturePlan
                 case "screens": ScreensPlan.Static(Note, stopped); break;
                 case "watch": ScreensPlan.Watch(file, Note, stopped); break;
                 case "handoff": ScreensPlan.Handoff(file, Note, stopped); break;
+                case "integrated": IntegratedPlan.Run(file, Note, stopped); break;
                 case "hold-helper": ScreensPlan.Hold(file, stopped); break;
                 default: Note("plan", false, "unknown"); break;
             }
