@@ -185,167 +185,38 @@ internal static class FixturePlan
     }
 }
 
-internal sealed class WindowsPeerSystem : IFronteraPeerSystem
+// The Agent's own Windows calls, with the faults and the questions that only a test needs.
+internal sealed class WindowsPeerSystem : FronteraPeerWindows
 {
     private const string PeerService = "FronteraPeerFixture";
-    private const uint OverlappedFirstDuplex = 0x40080003, RejectRemoteClients = 8, ClientAccess = 0x00100183;
-    private const uint LookOnly = 0x00100000 | 0x1000; // synchronize, query limited
-    private const uint Control = LookOnly | 0x0400 | 0x0001 | 0x0100; // plus query, terminate, set quota
-    private readonly string _image, _pin, _name, _launchText, _fault;
+    private const uint ClientAccess = 0x00100183;
+    private readonly string _fault;
     private readonly bool _useJob;
-    private readonly SecurityIdentifier _serviceSid;
-    private FileStream _pinned;
-    private NamedPipeServerStream _pipe;
-    private SafeProcessHandle _watched, _process; // Looking only, and later full control of the same process.
-    private SafeFileHandle _job;
-    private int _disconnected;
-
-    internal uint ProcessId { get; private set; }
 
     internal WindowsPeerSystem(string folder, byte[] launch, string pin, string fault, bool useJob)
+        : base(PeerService, Path.Combine(folder, "peer_fixture.exe"), @"\\.\pipe\8West.Frontera.PeerFixture.", launch, image => Matches(image, pin))
     {
-        _image = Path.Combine(folder, "peer_fixture.exe");
-        _pin = pin;
         _fault = fault;
         _useJob = useJob;
-        _launchText = BitConverter.ToString(launch).Replace("-", "").ToLowerInvariant();
-        _name = @"\\.\pipe\8West.Frontera.PeerFixture." + _launchText;
-        _serviceSid = (SecurityIdentifier)new NTAccount("NT SERVICE", PeerService).Translate(typeof(SecurityIdentifier));
     }
 
-    public bool Prepare()
+    private static bool Matches(Stream image, string pin)
     {
-        if (!PinImage()) return false;
-        var handle = CreatePipe(_name, _serviceSid);
-        if (handle.IsInvalid) { handle.Dispose(); return false; }
-        _pipe = new NamedPipeServerStream(PipeDirection.InOut, true, false, handle);
-        return true;
-    }
-
-    public async Task<Stream> ConnectedAsync()
-    {
-        await _pipe.WaitForConnectionAsync().ConfigureAwait(false);
-        return _pipe;
-    }
-
-    public FronteraServiceStart Start()
-    {
-        using (var service = new ServiceController(PeerService))
-            try
-            {
-                service.Start(_fault == null ? new[] { _launchText } : new[] { _launchText, _fault });
-                return FronteraServiceStart.Accepted;
-            }
-            catch (Exception error)
-            {
-                var code = ((error as Win32Exception) ?? (error.InnerException as Win32Exception))?.NativeErrorCode ?? 0;
-                return Refusals.Contains(code) ? FronteraServiceStart.Refused : FronteraServiceStart.Uncertain;
-            }
-    }
-
-    // Answers after which Windows has started nothing: file or access problems, already running, disabled, missing, stopping,
-    // failed dependencies, failed sign-in and marked for deletion. A request timeout (1053) is not one of them.
-    private static readonly int[] Refusals = { 2, 3, 5, 193, 577, 1055, 1056, 1058, 1059, 1060, 1061, 1068, 1069, 1072, 1075 };
-
-    public FronteraServiceState Query(out uint process)
-    {
-        process = 0;
-        using (var service = new ServiceController(PeerService))
-        using (var handle = service.ServiceHandle)
-        {
-            if (!QueryServiceStatusEx(handle, 0, out var status, Marshal.SizeOf(typeof(ServiceStatus)), out _) || status.Type != 0x10) return FronteraServiceState.Unknown;
-            if (status.State == 1) return FronteraServiceState.Stopped;
-            if (status.State != 4) return FronteraServiceState.Changing; // Its process number may be wrong.
-            process = status.ProcessId;
-            return FronteraServiceState.Running;
-        }
-    }
-
-    public bool Watch(uint process)
-    {
-        _watched = OpenProcess(LookOnly, false, process);
-        ProcessId = process;
-        return !_watched.IsInvalid && IsPeer(_watched);
-    }
-
-    public uint PipeClient() => GetNamedPipeClientProcessId(_pipe.SafePipeHandle, out var process) ? process : 0;
-    public bool Own() => !(_process = OpenProcess(Control, false, ProcessId)).IsInvalid;
-    public bool Contain() => !_useJob || AssignJob();
-    public bool IsPeer() => GetNamedPipeClientSessionId(_pipe.SafePipeHandle, out var session) && session == 0 && IsPeer(_process);
-    public bool AnyLeft() => (_watched != null && !_watched.IsInvalid && WaitForSingleObject(_watched, 0) != 0) || PeerProcesses() != 0;
-
-    private bool IsPeer(SafeProcessHandle process)
-    {
-        if (WaitForSingleObject(process, 0) != 0x102 || !string.Equals(ImageOf(process), _image, StringComparison.OrdinalIgnoreCase)
-            || !OpenProcessToken(process, 0x000A, out var token)) return false;
-        using (token)
-        using (var identity = new WindowsIdentity(token.DangerousGetHandle()))
-            return identity.User.Value == "S-1-5-19" && TokenNumber(token, 12) == 0 && TokenNumber(token, 26) == 0
-                && identity.Groups.Cast<SecurityIdentifier>().Contains(_serviceSid) && RestrictedSids(token).Contains(_serviceSid);
-    }
-
-    public void Disconnect() { if (_pipe != null && Interlocked.Exchange(ref _disconnected, 1) == 0) _pipe.Dispose(); }
-    public void Terminate() { if (!_process.IsClosed) TerminateProcess(_process, 99); }
-
-    public void Dispose()
-    {
-        Disconnect();
-        _job?.Dispose(); // The job ends its process when this last handle closes.
-        _process?.Dispose();
-        _watched?.Dispose();
-        _pinned?.Dispose();
-    }
-
-    // Keeps the exact image open without write or delete sharing while the peer runs.
-    private bool PinImage()
-    {
-        for (var path = new DirectoryInfo(Path.GetDirectoryName(_image)); path != null; path = path.Parent)
-            if ((path.Attributes & FileAttributes.ReparsePoint) != 0) return false;
-        if ((File.GetAttributes(_image) & FileAttributes.ReparsePoint) != 0 || !OnlyAdministratorsWrite(new DirectoryInfo(Path.GetDirectoryName(_image)).GetAccessControl())
-            || !OnlyAdministratorsWrite(new FileInfo(_image).GetAccessControl())) return false;
-        _pinned = new FileStream(_image, FileMode.Open, FileAccess.Read, FileShare.Read);
         using (var sha = SHA256.Create())
-            return string.Equals(BitConverter.ToString(sha.ComputeHash(_pinned)).Replace("-", ""), _pin, StringComparison.OrdinalIgnoreCase);
+            return string.Equals(BitConverter.ToString(sha.ComputeHash(image)).Replace("-", ""), pin, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool OnlyAdministratorsWrite(FileSystemSecurity security)
-    {
-        var trusted = new[] { "S-1-5-18", "S-1-5-32-544", "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464" };
-        const FileSystemRights writes = FileSystemRights.WriteData | FileSystemRights.AppendData | FileSystemRights.WriteAttributes | FileSystemRights.WriteExtendedAttributes
-            | FileSystemRights.Delete | FileSystemRights.DeleteSubdirectoriesAndFiles | FileSystemRights.ChangePermissions | FileSystemRights.TakeOwnership;
-        return trusted.Contains(security.GetOwner(typeof(SecurityIdentifier)).Value)
-            && security.GetAccessRules(true, true, typeof(SecurityIdentifier)).Cast<FileSystemAccessRule>().All(rule =>
-                rule.AccessControlType == AccessControlType.Deny || (rule.PropagationFlags & PropagationFlags.InheritOnly) != 0
-                || trusted.Contains(rule.IdentityReference.Value) || ((uint)rule.FileSystemRights & ((uint)writes | 0x50000000)) == 0);
-    }
-
-    private static SafePipeHandle CreatePipe(string name, SecurityIdentifier peer)
-    {
-        var sddl = $"D:P(A;;GA;;;SY)(A;;0x{ClientAccess:x8};;;{peer.Value})";
-        if (!ConvertStringSecurityDescriptorToSecurityDescriptor(sddl, 1, out var descriptor, IntPtr.Zero)) throw new Win32Exception();
-        try
-        {
-            var security = new SecurityAttributes { Length = Marshal.SizeOf(typeof(SecurityAttributes)), Descriptor = descriptor };
-            return CreateNamedPipe(name, OverlappedFirstDuplex, RejectRemoteClients, 1, 4096, 4096, 0, ref security);
-        }
-        finally { LocalFree(descriptor); }
-    }
-
-    private bool AssignJob()
-    {
-        _job = CreateJobObject(IntPtr.Zero, null);
-        var limits = new JobLimits { Flags = 0x2000 | 0x0008, ActiveProcesses = 1 }; // kill on close, one process
-        return !_job.IsInvalid && SetInformationJobObject(_job, 9, ref limits, Marshal.SizeOf(typeof(JobLimits))) && AssignProcessToJobObject(_job, _process);
-    }
+    protected override string[] Arguments => _fault == null ? base.Arguments : new[] { LaunchText, _fault };
+    public override bool Contain() => !_useJob || base.Contain();
 
     // ---- what the suite asks while the peer is Ready ----
 
-    internal bool SecondPipeIsRefused() { using (var second = CreatePipe(_name, _serviceSid)) return second.IsInvalid; }
+    internal bool SecondPipeIsRefused() { using (var second = CreatePipe(PipeName, ServiceSid)) return second.IsInvalid; }
 
     internal bool SecondStartIsRefused()
     {
         using (var service = new ServiceController(PeerService))
-            try { service.Start(new[] { _launchText }); return false; }
+            try { service.Start(new[] { LaunchText }); return false; }
             catch (InvalidOperationException error) { return (error.InnerException as Win32Exception)?.NativeErrorCode == 1056; }
     }
 
@@ -354,10 +225,10 @@ internal sealed class WindowsPeerSystem : IFronteraPeerSystem
     {
         if (!LogonUser("LocalService", "NT AUTHORITY", null, 5, 0, out var token)) return false;
         using (token) // The only owner of this handle.
-        using (var other = CreatePipe(_name + ".other", _serviceSid))
+        using (var other = CreatePipe(PipeName + ".other", ServiceSid))
             return !other.IsInvalid && WindowsIdentity.RunImpersonated(token, () =>
             {
-                using (var client = CreateFile(_name + ".other", ClientAccess, 0, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero))
+                using (var client = CreateFile(PipeName + ".other", ClientAccess, 0, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero))
                     return client.IsInvalid && Marshal.GetLastWin32Error() == 5;
             });
     }
@@ -369,7 +240,7 @@ internal sealed class WindowsPeerSystem : IFronteraPeerSystem
         for (uint kind = 0; kind < 2; kind++) // drawing objects, then windows and menus
         {
             SetLastError(0);
-            var count = GetGuiResources(_process, kind);
+            var count = GetGuiResources(Owned, kind);
             if (count == 0 && Marshal.GetLastWin32Error() != 0) return false;
             objects += count;
         }
@@ -411,70 +282,13 @@ internal sealed class WindowsPeerSystem : IFronteraPeerSystem
         finally { WTSFreeMemory(list); }
     }
 
-    private static string ImageOf(SafeProcessHandle process)
-    {
-        var name = new StringBuilder(32768);
-        var size = (uint)name.Capacity;
-        return QueryFullProcessImageName(process, 0, name, ref size) ? name.ToString() : null;
-    }
-
-    private static int TokenNumber(SafeFileHandle token, int field)
-        => GetTokenInformation(token, field, out var value, 4, out _) ? value : -1;
-
-    private static List<SecurityIdentifier> RestrictedSids(SafeFileHandle token)
-    {
-        var sids = new List<SecurityIdentifier>();
-        GetTokenInformation(token, 11, IntPtr.Zero, 0, out var bytes);
-        if (bytes <= 0 || bytes > 65536) return sids;
-        var storage = Marshal.AllocHGlobal(bytes);
-        try
-        {
-            if (!GetTokenInformation(token, 11, storage, bytes, out bytes)) return sids;
-            for (int index = 0, count = Marshal.ReadInt32(storage); index < count; index++)
-                sids.Add(new SecurityIdentifier(Marshal.ReadIntPtr(storage, IntPtr.Size + index * 2 * IntPtr.Size)));
-            return sids;
-        }
-        finally { Marshal.FreeHGlobal(storage); }
-    }
-
-    [StructLayout(LayoutKind.Sequential)] private struct SecurityAttributes { internal int Length; internal IntPtr Descriptor; internal int Inherit; }
-    [StructLayout(LayoutKind.Sequential)] private struct ServiceStatus { internal uint Type, State, Accepted, ExitCode, SpecificExitCode, CheckPoint, WaitHint, ProcessId, Flags; }
     [StructLayout(LayoutKind.Sequential)] private struct SessionInfo { internal uint Id; internal IntPtr Station; internal int State; }
-    [StructLayout(LayoutKind.Sequential)]
-    private struct JobLimits // JOBOBJECT_EXTENDED_LIMIT_INFORMATION
-    {
-        internal long ProcessTime, JobTime;
-        internal uint Flags;
-        internal UIntPtr MinimumSet, MaximumSet;
-        internal uint ActiveProcesses;
-        internal UIntPtr Affinity;
-        internal uint Priority, Scheduling;
-        internal ulong Io1, Io2, Io3, Io4, Io5, Io6;
-        internal UIntPtr ProcessMemory, JobMemory, PeakProcessMemory, PeakJobMemory;
-    }
 
-    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string text, uint revision, out IntPtr descriptor, IntPtr size);
-    [DllImport("kernel32.dll")] private static extern IntPtr LocalFree(IntPtr memory);
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern SafePipeHandle CreateNamedPipe(string name, uint open, uint mode, uint instances, uint output, uint input, uint timeout, ref SecurityAttributes security);
     [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern SafeFileHandle CreateFile(string name, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out uint process);
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetNamedPipeClientSessionId(SafePipeHandle pipe, out uint session);
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern SafeProcessHandle OpenProcess(uint access, bool inherit, uint process);
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool GetProcessTimes(SafeProcessHandle process, out long created, out long exited, out long kernel, out long user);
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern bool QueryFullProcessImageName(SafeProcessHandle process, uint flags, StringBuilder name, ref uint size);
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern uint WaitForSingleObject(SafeProcessHandle process, uint milliseconds);
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool TerminateProcess(SafeProcessHandle process, uint code);
-    [DllImport("kernel32.dll")] private static extern ulong GetTickCount64();
-    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern SafeFileHandle CreateJobObject(IntPtr security, string name);
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetInformationJobObject(SafeFileHandle job, int kind, ref JobLimits limits, int size);
-    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool AssignProcessToJobObject(SafeFileHandle job, SafeProcessHandle process);
-    [DllImport("advapi32.dll", SetLastError = true)] private static extern bool OpenProcessToken(SafeProcessHandle process, uint access, out SafeFileHandle token);
-    [DllImport("advapi32.dll", SetLastError = true)] private static extern bool GetTokenInformation(SafeFileHandle token, int field, out int value, int size, out int needed);
-    [DllImport("advapi32.dll", SetLastError = true)] private static extern bool GetTokenInformation(SafeFileHandle token, int field, IntPtr value, int size, out int needed);
     [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern bool LogonUser(string user, string domain, string password, int type, int provider, out SafeAccessTokenHandle token);
-    [DllImport("advapi32.dll", SetLastError = true)] private static extern bool QueryServiceStatusEx(SafeHandle service, int level, out ServiceStatus status, int size, out int needed);
     [DllImport("user32.dll", SetLastError = true)] private static extern uint GetGuiResources(SafeProcessHandle process, uint kind);
     [DllImport("kernel32.dll")] private static extern void SetLastError(uint error);
+    [DllImport("kernel32.dll")] private static extern ulong GetTickCount64();
     [DllImport("wtsapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern bool WTSEnumerateSessions(IntPtr server, int reserved, int version, out IntPtr list, out int count);
     [DllImport("wtsapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern bool WTSQuerySessionInformation(IntPtr server, uint session, int field, out IntPtr value, out int bytes);
     [DllImport("wtsapi32.dll")] private static extern void WTSFreeMemory(IntPtr memory);
