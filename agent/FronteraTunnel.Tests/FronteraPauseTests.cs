@@ -41,7 +41,26 @@ internal static class FronteraPauseTests
         OnDisk();
         Messages();
         Companion();
+        Stopping();
         return _checks;
+    }
+
+    // The service stops while the pause station waits for somebody. Stopping is what closes the pipe, and that comes last.
+    private static void Stopping()
+    {
+        using (var shutdown = new CancellationTokenSource())
+        {
+            var connected = new TaskCompletionSource<bool>();
+            shutdown.Token.Register(() => connected.TrySetException(new ObjectDisposedException("pipe")));
+            var waiting = FronteraPauseStation.WaitAsync(connected.Task, () => true, new FronteraWake(), shutdown.Token);
+            var stopped = Task.Factory.StartNew(shutdown.Cancel, TaskCreationOptions.LongRunning);
+            Check(stopped.Wait(5000) && waiting.Wait(5000) && waiting.Result && connected.Task.IsFaulted, "stopping returns and closes the pipe");
+        }
+        var wake = new FronteraWake();
+        var gone = FronteraPauseStation.WaitAsync(new TaskCompletionSource<bool>().Task, () => false, wake, CancellationToken.None);
+        wake.Signal();
+        Check(gone.Wait(5000) && !gone.Result, "a pipe for somebody who has left is given up");
+        Check(FronteraPauseStation.WaitAsync(Task.CompletedTask, () => false, new FronteraWake(), CancellationToken.None).Result, "somebody who connected is served");
     }
 
     private static bool Is(FronteraPauseState state, bool paused, long revision, bool saved = true)
