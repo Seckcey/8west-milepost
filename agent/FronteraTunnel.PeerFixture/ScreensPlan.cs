@@ -53,6 +53,9 @@ internal static class ScreensPlan
         private readonly object _gate = new object();
         private readonly Thread _allowing;
         private FronteraConsoleObservation _seen;
+        private string _waits;
+        private bool _showing; // The number of a lock screen is zero, so that says nothing.
+        internal int Plain; // Of one color. Windows itself is black for a moment when it changes desktops.
         private readonly AutoResetEvent _news = new AutoResetEvent(false); // The attempt is told about each new look as well.
         internal readonly List<long> Ages = new List<long>(); // How old the facts were when leave was renewed.
         internal readonly List<long> Left = new List<long>(); // What was left of the leave before, at that moment.
@@ -95,14 +98,18 @@ internal static class ScreensPlan
                     {
                         Screens.Revoke();
                         Screens.Compare(Now + 250);
-                        if (_context != 0) { Write("hidden after " + OnContext + " pictures, " + look?.Disposition + " " + look?.Seen.Kind + " " + look?.Reason + " age=" + (look == null ? -1 : Now - look.At)); _context = 0; }
+                        var waits = look == null ? "nothing known" : $"{look.Disposition} {look.Reason} lock={look.Seen.Lock} desktop={look.Seen.Desktop} helper={look.Seen.Helper}";
+                        if (waits != _waits) { _waits = waits; if (!_showing) Write("waits " + waits); }
+                        if (_showing) { Write("hidden after " + OnContext + " pictures, " + look?.Disposition + " " + look?.Seen.Kind + " " + look?.Reason + " age=" + (look == null ? -1 : Now - look.At)); _showing = false; }
                     }
                     else
                     {
                         var seen = look.Seen;
-                        if (seen.Context != _context)
+                        _waits = null;
+                        if (!_showing || !seen.Equals(_seen))
                         {
                             _generation++;
+                            _showing = true;
                             _context = seen.Context;
                             _kind = seen.Kind;
                             OnContext = 0;
@@ -136,7 +143,7 @@ internal static class ScreensPlan
             uint generation;
             lock (_gate)
             {
-                if (_context == 0 || Helper == null || _seen.Helper != Helper.Number) return false;
+                if (!_showing || Helper == null || _seen.Helper != Helper.Number) return false;
                 seen = _seen;
                 generation = _generation;
                 _doubt = false;
@@ -152,9 +159,10 @@ internal static class ScreensPlan
                 var parts = answer.Split(' ').Skip(1).Select(it => it.Split('=')).ToDictionary(it => it[0], it => it[1]);
                 Pictures++;
                 Times.Add(double.Parse(parts["ms"], CultureInfo.InvariantCulture));
-                if (parts["size"] != seen.Width + "x" + seen.Height || int.Parse(parts["colors"]) < 10) { Bad++; Write("bad " + answer); }
+                if (parts["size"] != seen.Width + "x" + seen.Height) { Bad++; Write("bad " + answer); }
+                if (int.Parse(parts["colors"]) < 10 && Plain++ == 0) Write("plain " + answer);
                 if (_doubt) AfterDoubt++;
-                if (seen.Context == _context && OnContext++ == 0) Write("first " + answer);
+                if (generation == _generation && OnContext++ == 0) Write("first " + answer);
                 return true;
             }
         }
@@ -271,7 +279,7 @@ internal static class ScreensPlan
             foreach (var line in attempt.Lines) note("log", true, line);
             var drain = attempt.Settle();
             note("margins", true, attempt.Margins());
-            note("watch", attempt.Bad == 0 && attempt.Pictures > 0, $"pictures={attempt.Pictures} none={attempt.None} bad={attempt.Bad} helpers={attempt.Helpers} gone={attempt.Gone} overtaken={attempt.AfterDoubt}");
+            note("watch", attempt.Bad == 0 && attempt.Pictures > 0, $"pictures={attempt.Pictures} none={attempt.None} bad={attempt.Bad} plain={attempt.Plain} helpers={attempt.Helpers} gone={attempt.Gone} overtaken={attempt.AfterDoubt}");
             note("watch-settles-clean", drain.Confirmed, $"work={drain.WorkSettled} inputs={drain.HeldInputsReleased} buffers={drain.BuffersReturned}");
         }
         note("no-helper-left", Process.GetProcessesByName("helper_fixture").Length == 0, "");
