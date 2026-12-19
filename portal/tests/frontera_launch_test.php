@@ -98,7 +98,7 @@ function frontera_check_unconfigured(string $base, string $root, PDO $pdo): void
     frontera_check(
         $head->evaluate('count(//a[@href="remote.php?id=31" and normalize-space()="Connect"])') === 1.0
         && $head->evaluate('count(' . $menu . '//button[@disabled and contains(normalize-space(), "Frontera")])') === 1.0
-        && str_contains($html['body'], 'Service unavailable'),
+        && str_contains($html['body'], 'Frontera is not available on this computer right now.'),
         'The unavailable Frontera choice leaves RustDesk as the Connect button',
     );
     foreach ([

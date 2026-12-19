@@ -18,9 +18,15 @@ function check(bool $cond, string $name): void {
 /* ── A. registry shape ─────────────────────────────────────────────────────────────── */
 $reg = mp_capabilities_registry();
 check(is_array($reg) && count($reg) >= 10, 'A1 registry has the v1 capability set');
-check(count($reg) === 53, 'the merged registry has exactly 53 capabilities');
+check(count($reg) === 54, 'the merged registry has exactly 54 capabilities');
 check($reg['frontera_support_v1']['platforms'] === ['windows']
     && $reg['frontera_support_v1']['min_version'] === '1.33.4', 'Windows support approval requires a capable build');
+$consoleRow = ['os_name' => 'Windows 11 Pro', 'agent_version' => '1.33.8', 'capabilities_json' => '["frontera_console_v1"]'];
+check($reg['frontera_console_v1']['platforms'] === ['windows'] && mp_agent_supports_capability($consoleRow, 'frontera_console_v1'),
+    'Frontera on the Windows sign-in and lock screen is for Windows only');
+foreach ([['agent_version' => '1.33.7'], ['agent_version' => ''], ['agent_version' => '1.33.8-rc1'], ['os_name' => 'Ubuntu 24.04'], ['capabilities_json' => '[]']] as $without) {
+    check(!mp_agent_supports_capability($without + $consoleRow, 'frontera_console_v1'), 'and needs a stable supported build that says so: ' . json_encode($without));
+}
 check(($reg['file_transfer'] ?? null) === ['label'=>'Administrator file transfer','platforms'=>['windows'],'min_version'=>'1.32.0'],
       'Windows file transfer has a 1.32.0 minimum');
 check(isset($reg['sensor_script_signals']), 'A2 the planned 6.1 sensor row exists (zero-support honesty)');
@@ -39,7 +45,7 @@ check(($reg['macos_rustdesk_remote_in']['min_version'] ?? null) === '0.3.0'
       'A3b Mac remote-in has its independent 0.3.0 capability contract');
 check($reg['lan_scan']['min_version'] === '1.7.0', 'A4 lan_scan min matches the heartbeat 1.7.0+ comment');
 $mins = array_filter(array_column($reg, 'min_version'));
-check(count($mins) === 41, 'A5 the 41 recorded minimums include Frontera support approval verification');
+check(count($mins) === 42, 'A5 the 42 recorded minimums include both Frontera capabilities');
 foreach (['linux_realtime_ws', 'linux_terminal', 'linux_terminal_key', 'linux_terminal_off', 'linux_terminal_blocked'] as $cap) {
     check($reg[$cap]['platforms'] === ['linux'] && $reg[$cap]['min_version'] === '0.3.0', "$cap has its own Linux version line");
     $row = ['os_name'=>'Linux', 'agent_version'=>'0.3.0', 'capabilities_json'=>json_encode([$cap])];
@@ -180,6 +186,9 @@ check(mp_capabilities_sanitize(['Inventory']) === ['inventory'], 'B4 casing cano
 $big = array_fill(0, 40, 'lan_scan');
 foreach (array_keys($reg) as $k) $big[] = $k;
 check(count(mp_capabilities_sanitize($big)) <= 32, 'B5 the 32-entry cap holds');
+$others = array_values(array_diff(array_keys($reg), ['frontera_console_v1']));
+check(mp_capabilities_sanitize_without(['frontera_console_v1', ...$others], ['frontera_console_v1']) === array_slice($others, 0, 32)
+    && mp_capabilities_sanitize_without([' FRONTERA_console_v1 '], ['frontera_console_v1']) === [], 'B6 a key that does not count takes no place in a full list');
 
 /* ── C. stored-cell decoder ────────────────────────────────────────────────────────── */
 check(mp_capabilities_from_stored(null) === [], 'C1 NULL cell decodes empty (never reported)');

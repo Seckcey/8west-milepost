@@ -5,8 +5,29 @@ require_once __DIR__ . '/frontera_access.php';
 require_once __DIR__ . '/frontera_tunnel_bridge.php';
 
 const MP_FRONTERA_TUNNEL_PROFILE_KEY = 'staff_tunnel_v2';
+const MP_FRONTERA_TUNNEL_NOT_AVAILABLE = 'Frontera is not available on this computer right now.';
 // The v1 Windows reader requires an integer even for a revocable standing approval.
 const MP_FRONTERA_V1_TIME_CEILING = 253402300799;
+
+/**
+ * The one computer that may have sessions which follow its Windows screen. An operator writes it into the protected profile,
+ * and no page can. It names a computer of the profile itself, so adding a computer never includes it. Anything missing or
+ * wrong means off and leaves the rest of the profile as it is.
+ *
+ * @param array<int,int> $clients The client of each computer in the profile.
+ */
+function mp_frontera_tunnel_console_pilot(mixed $pilot, array $clients): ?array
+{
+    return is_array($pilot) && mp_frontera_tunnel_require_exact_fields($pilot, [
+        'enabled', 'client_id', 'agent_id', 'enrollment_generation', 'candidate_sha256',
+    ]) && $pilot['enabled'] === true
+        && mp_frontera_tunnel_positive_id($pilot['agent_id'])
+        && mp_frontera_tunnel_positive_id($pilot['client_id'])
+        && ($clients[$pilot['agent_id']] ?? null) === $pilot['client_id']
+        && mp_frontera_tunnel_positive_id($pilot['enrollment_generation'])
+        && $pilot['enrollment_generation'] <= (1 << 60)
+        && mp_frontera_tunnel_sha256_hex($pilot['candidate_sha256']) ? $pilot : null;
+}
 
 /**
  * Evaluate and normalize the frontera.staff_tunnel_v2 profile without global state.
@@ -45,6 +66,7 @@ function mp_frontera_tunnel_validate_profile(mixed $fronteraSettings, mixed $bas
         'staff_user_id' => true,
         'additional_devices' => true,
         'support_approvals' => true,
+        'console_pilot' => true,
         'viewer_origin' => true,
         'host_origin' => true,
         'host_socket_target' => true,
@@ -141,6 +163,7 @@ function mp_frontera_tunnel_validate_profile(mixed $fronteraSettings, mixed $bas
         return ['status' => 'invalid', 'config' => null];
     }
 
+    $pilot = mp_frontera_tunnel_console_pilot($v2['console_pilot'] ?? null, $clients);
     return [
         'status' => 'enabled',
         'config' => [
@@ -158,6 +181,7 @@ function mp_frontera_tunnel_validate_profile(mixed $fronteraSettings, mixed $bas
             'asset_css_sha256' => $assetCss,
             ...($devices === [] ? [] : ['additional_devices' => $devices]),
             ...($approvals === [] ? [] : ['support_approvals' => $approvals]),
+            ...($pilot === null ? [] : ['console_pilot' => $pilot]),
         ],
     ];
 }
@@ -194,18 +218,57 @@ function mp_frontera_tunnel_receipt_expiry(array $approval): int
 
 // The device can independently reconstruct this commitment from the approved
 // fields and its authenticated challenge without receiving the approval reference.
-function mp_frontera_tunnel_policy_digest(array $approval): string
+// A session that follows the Windows screen has a transcript of its own, with the payload and the approved installation.
+function mp_frontera_tunnel_policy_digest(array $approval, ?array $console = null): string
 {
     return hash('sha256', implode("\n", [
-        'frontera-staff-policy-v1', $approval['tenant_id'], $approval['client_id'], $approval['agent_id'],
+        $console === null ? 'frontera-staff-policy-v1' : 'frontera-staff-policy-console-v1',
+        $approval['tenant_id'], $approval['client_id'], $approval['agent_id'],
         $approval['enrollment_generation'], $approval['staff_user_id'], $approval['role'], $approval['scope'],
         hash('sha256', $approval['approval_ref']), $approval['valid_from'], mp_frontera_tunnel_receipt_expiry($approval),
+        ...($console === null ? [] : [$console['payload'], $console['candidate_sha256']]),
     ]));
 }
 
-function mp_frontera_tunnel_policy_generation(array $approval): int
+function mp_frontera_tunnel_policy_generation(array $approval, ?array $console = null): int
 {
-    return hexdec(substr(mp_frontera_tunnel_policy_digest($approval), 0, 15)) + 1;
+    return hexdec(substr(mp_frontera_tunnel_policy_digest($approval, $console), 0, 15)) + 1;
+}
+
+/** The approval that counts for this enrollment right now, when the Agent can check it. */
+function mp_frontera_tunnel_row_approval(array $config, array $row, array $staff): ?array
+{
+    return isset($config['support_approvals']) && mp_agent_supports_capability($row, 'frontera_support_v1')
+        ? mp_frontera_tunnel_support_approval($config, $staff, time()) : null;
+}
+
+/**
+ * Whether sessions on this computer follow its Windows screen. Null when nobody chose it for that, or its Agent cannot do it.
+ * 'withdrawn' when the standing approval or the enrollment no longer fits. Both leave everything as it is without the pilot.
+ * 'mismatch' when other parts are installed than the approved ones. Then there is no Frontera session of any kind.
+ *
+ * @param array $staff The identity with the enrollment's own generation.
+ * @return array{payload:string,candidate_sha256:string}|'withdrawn'|'mismatch'|null
+ */
+function mp_frontera_tunnel_console_standing(array $config, array $row, array $staff): array|string|null
+{
+    $pilot = $config['console_pilot'] ?? null;
+    if ($pilot === null || !mp_agent_supports_capability($row, MP_FRONTERA_CONSOLE_PAYLOAD)) {
+        return null;
+    }
+    $approval = mp_frontera_tunnel_row_approval($config, $row, $staff);
+    if ($approval === null || $approval['expires_at'] !== 'until_revoked'
+        || $pilot['enrollment_generation'] !== $staff['generation']) {
+        return 'withdrawn';
+    }
+    return mp_frontera_candidate_stored($row['capabilities_json'] ?? null) === $pilot['candidate_sha256']
+        ? ['payload' => MP_FRONTERA_CONSOLE_PAYLOAD, 'candidate_sha256' => $pilot['candidate_sha256']] : 'mismatch';
+}
+
+/** Whether somebody chose this computer for sessions on its Windows screen. The computer itself has no say in it. */
+function mp_frontera_tunnel_console_chosen(?array $config, int $agentId): bool
+{
+    return $agentId > 0 && ($config['console_pilot']['agent_id'] ?? null) === $agentId;
 }
 
 function mp_frontera_tunnel_config(): ?array
@@ -222,6 +285,9 @@ function mp_frontera_tunnel_for_agent(?array $config, int $agentId): ?array
     }
     $devices = $config['additional_devices'] ?? [];
     unset($config['additional_devices']);
+    if (($config['console_pilot']['agent_id'] ?? $agentId) !== $agentId) {
+        unset($config['console_pilot']);
+    }
     if ($config['agent_id'] === $agentId) {
         return $config;
     }
@@ -348,8 +414,10 @@ function mp_frontera_tunnel_select_device(array $authenticated, ?array $profile 
 
 /**
  * Opaque v2 browser selection digest. Keeps int64 generation server-side and disjoint from v1 targets.
+ * For a session that follows the Windows screen it also covers the payload, the approved installation and the number that the
+ * computer offered it under, so a page from before a change selects nothing.
  */
-function mp_frontera_tunnel_staff_target(array $staff, array $config, string $binding): ?string
+function mp_frontera_tunnel_staff_target(array $staff, array $config, string $binding, ?array $console = null): ?string
 {
     $endpoints = mp_frontera_tunnel_validate_endpoints($config);
     if ($endpoints === null || !mp_frontera_tunnel_sha256_hex($binding)
@@ -368,6 +436,7 @@ function mp_frontera_tunnel_staff_target(array $staff, array $config, string $bi
         $endpoints['host_origin'],
         $endpoints['host_socket_target'],
         $binding,
+        ...($console === null ? [] : [$console['payload'], $console['candidate_sha256'], $console['admission_revision']]),
     ]));
 }
 
@@ -422,12 +491,16 @@ function mp_frontera_tunnel_build_snapshot(
         || $staff['agent_id'] !== $config['agent_id']) {
         return null;
     }
-    $approval = isset($config['support_approvals']) && mp_agent_supports_capability($enrollmentRow, 'frontera_support_v1')
-        ? mp_frontera_tunnel_support_approval($config, $staff, time()) : null;
+    $standing = mp_frontera_tunnel_console_standing($config, $enrollmentRow, $staff);
+    if ($standing === 'mismatch') {
+        return null;
+    }
+    $console = is_array($standing) ? $standing : null;
+    $approval = mp_frontera_tunnel_row_approval($config, $enrollmentRow, $staff);
     if ($approval !== null) {
         // Bind the live registration to the exact consent record. A removed,
         // replaced or expired policy cannot continue renewing under the old ID.
-        $staff['generation'] = mp_frontera_tunnel_policy_generation($approval);
+        $staff['generation'] = mp_frontera_tunnel_policy_generation($approval, $console);
     }
     return [
         'config' => $config,
@@ -439,6 +512,7 @@ function mp_frontera_tunnel_build_snapshot(
             'enrolled_at' => (string)$enrollmentRow['enrolled_at'],
         ],
         'online' => $online,
+        ...($console === null ? [] : ['console' => $console]),
     ];
 }
 
@@ -447,7 +521,7 @@ function mp_frontera_tunnel_valid_snapshot(?array $snapshot, bool $requireOnline
     if (!is_array($snapshot)
         || !mp_frontera_tunnel_require_exact_fields(
             $snapshot,
-            ['config', 'revision', 'staff', 'enrollment_marker', 'online']
+            ['config', 'revision', 'staff', 'enrollment_marker', 'online', ...(isset($snapshot['console']) ? ['console'] : [])]
         )
         || !is_array($snapshot['config'])
         || !mp_frontera_tunnel_sha256_hex($snapshot['revision'])
@@ -484,6 +558,7 @@ function mp_frontera_tunnel_snapshots_match(?array $before, ?array $after, bool 
     return hash_equals($before['revision'], $after['revision'])
         && $before['config'] === $after['config']
         && $before['staff'] === $after['staff']
+        && ($before['console'] ?? null) === ($after['console'] ?? null)
         && $before['enrollment_marker'] === $after['enrollment_marker'];
 }
 
@@ -585,7 +660,7 @@ function mp_frontera_tunnel_heartbeat_offer(PDO $pdo, array $authenticated): ?ar
         'contract' => MP_FRONTERA_TUNNEL_PROTOCOL,
         'generation' => $snapshot['staff']['generation'],
         'ttl_seconds' => 90,
-    ];
+    ] + ($snapshot['console'] ?? []);
 }
 
 function mp_frontera_tunnel_best_effort_revoke(
@@ -612,6 +687,17 @@ function mp_frontera_tunnel_best_effort_revoke(
     }
 }
 
+/** A request is of the kind that the computer has right now, and for the approved installation. What cleans up fits both. */
+function mp_frontera_tunnel_console_request_fits(array $snapshot, string $operation, array $fields): bool
+{
+    if (mp_frontera_tunnel_console_fields($operation) === null) {
+        return !array_key_exists('payload', $fields);
+    }
+    $console = $snapshot['console'] ?? null;
+    return ($console['payload'] ?? null) === ($fields['payload'] ?? null)
+        && ($operation !== 'registration_open' || ($console['candidate_sha256'] ?? null) === ($fields['candidate_sha256'] ?? null));
+}
+
 /**
  * Guard a single /v2/milepost network action with immediate pre- and post-snapshot verification.
  * Suppresses the reply and best-effort revokes any known exact attempt if state shifts mid-call.
@@ -625,7 +711,7 @@ function mp_frontera_tunnel_guarded_call(
 ): array {
     $unavailable = mp_frontera_tunnel_unavailable();
     if ($deviceSide) {
-        $deviceFields = mp_frontera_tunnel_device_fields($operation);
+        $deviceFields = mp_frontera_tunnel_device_fields($operation, $operationFields);
         if ($deviceFields === null) {
             return $unavailable;
         }
@@ -643,6 +729,10 @@ function mp_frontera_tunnel_guarded_call(
     $requireOnline = !in_array($operation, ['stop', 'registration_status'], true);
     $before = $snapshotReader($requireOnline);
     if (!mp_frontera_tunnel_valid_snapshot($before, $requireOnline)) {
+        return $unavailable;
+    }
+
+    if (!mp_frontera_tunnel_console_request_fits($before, $operation, $operationFields)) {
         return $unavailable;
     }
 
@@ -676,6 +766,9 @@ function mp_frontera_tunnel_guarded_call(
     $knownAttempt = mp_frontera_attempt($bridgeFields['attempt'] ?? null) ? $bridgeFields['attempt'] : null;
 
     $reply = mp_frontera_tunnel_bridge_call($before['config'], $operation, $bridgeFields, $transport);
+    if ($operation === 'status' && isset($reply['payload']) && !isset($before['console'])) {
+        $reply = $unavailable;
+    }
     if ($knownAttempt === null && mp_frontera_attempt($reply['attempt'] ?? null)) {
         $knownAttempt = $reply['attempt'];
     }
@@ -754,8 +847,17 @@ function mp_frontera_tunnel_device_call(
     );
     // Feature negotiation only affects the shape of an already authenticated
     // launch. Never forward the header, policy or reference through the broker.
-    if (!$supportV1 || $operation !== 'poll' || $reply['state'] !== 'launch'
-        || !isset($snapshot['config']['support_approvals'])) {
+    $console = $snapshot['console'] ?? null;
+    if ($operation !== 'poll' || $reply['state'] !== 'launch') {
+        return $reply;
+    }
+    if ($console !== null && !$supportV1) {
+        // Nobody at a sign-in screen can be asked. Without the receipt there is no session.
+        mp_frontera_tunnel_best_effort_revoke($snapshot['config'], $snapshot['staff'],
+            mp_frontera_tunnel_public_key_binding($operationFields['public_key']), $reply['attempt'], $transport);
+        return mp_frontera_tunnel_unavailable();
+    }
+    if (!$supportV1 || !isset($snapshot['config']['support_approvals'])) {
         return $reply;
     }
     $staff = $snapshot['staff'];
@@ -770,7 +872,7 @@ function mp_frontera_tunnel_device_call(
         return $reply;
     }
     $approval = mp_frontera_tunnel_support_approval($snapshot['config'], $device + $staff, time());
-    if ($approval === null || mp_frontera_tunnel_policy_generation($approval) !== $staff['generation']) {
+    if ($approval === null || mp_frontera_tunnel_policy_generation($approval, $console) !== $staff['generation']) {
         mp_frontera_tunnel_best_effort_revoke($snapshot['config'], $staff,
             mp_frontera_tunnel_public_key_binding($operationFields['public_key']), $reply['attempt'], $transport);
         return mp_frontera_tunnel_unavailable();
@@ -780,18 +882,19 @@ function mp_frontera_tunnel_device_call(
         'reference_hash' => hash('sha256', $approval['approval_ref']),
         'valid_from' => $approval['valid_from'], 'expires_at' => mp_frontera_tunnel_receipt_expiry($approval),
         'binding' => hash('sha256', implode("\n", [
-            'frontera-staff-launch-v1', mp_frontera_tunnel_policy_digest($approval),
+            'frontera-staff-launch-v1', mp_frontera_tunnel_policy_digest($approval, $console),
             $reply['attempt'], $reply['challenge'],
         ])),
-    ];
+    ] + ($console ?? []);
     return $reply;
 }
 
 /**
  * Evaluate staff-side v2 readiness for the nominated computer page.
  * Returns null when v2 is disabled, not nominated for this actor/device, or fails preflight/eligibility.
+ * On the computer chosen for it, 'console' says what its Windows screen allows. The number behind that stays here.
  *
- * @return array{state:'ready'|'waiting'|'locked'|'offline'|'unavailable',target:?string,binding:?string}|null
+ * @return array{state:'ready'|'waiting'|'locked'|'offline'|'unavailable',target:?string,binding:?string,console?:string}|null
  */
 function mp_frontera_tunnel_staff_status(
     PDO $pdo,
@@ -820,12 +923,18 @@ function mp_frontera_tunnel_staff_status(
 
     try {
         $row = mp_frontera_staff_enrollment($pdo, $userId, $tenantId, $agentId, $clientId, liveFields: true,
-            supportFields: isset($selection['config']['support_approvals']));
+            supportFields: isset($selection['config']['support_approvals']) || isset($selection['config']['console_pilot']));
     } catch (PDOException | TenantScopeMissing) {
         return $unavailable;
     }
     if ($row === null || !mp_frontera_tunnel_config_current($rawFrontera, $rawBaseUrl, $revision)) {
         return null;
+    }
+    $enrolled = mp_frontera_staff_identity($row, $userId);
+    $standing = $enrolled === null ? null : mp_frontera_tunnel_console_standing($selection['config'], $row, $enrolled);
+    if ($standing === 'mismatch') {
+        return mp_frontera_agent_online($row) ? $unavailable + ['console' => 'unavailable']
+            : ['state' => 'offline', 'target' => null, 'binding' => null];
     }
     $initial = mp_frontera_tunnel_build_snapshot(
         $selection['config'],
@@ -877,6 +986,9 @@ function mp_frontera_tunnel_staff_status(
     if (!mp_frontera_tunnel_snapshots_match($initial, $afterSnapshot, requireOnline: true)) {
         return null;
     }
+    if (isset($initial['console'])) {
+        return mp_frontera_tunnel_console_status($afterSnapshot, $reply);
+    }
     if ($reply['state'] === 'ready') {
         $target = mp_frontera_tunnel_staff_target($afterSnapshot['staff'], $afterSnapshot['config'], $reply['binding']);
         return $target === null
@@ -887,7 +999,60 @@ function mp_frontera_tunnel_staff_status(
         'state' => in_array($reply['state'], ['waiting', 'locked', 'unavailable'], true) ? $reply['state'] : 'unavailable',
         'target' => null,
         'binding' => null,
+        ...($standing === 'withdrawn' && $reply['state'] === 'unavailable' ? ['console' => 'withdrawn'] : []),
     ];
+}
+
+/** What the broker's answer means on a computer whose sessions follow the Windows screen. */
+function mp_frontera_tunnel_console_status(array $snapshot, array $reply): array
+{
+    $nothing = ['target' => null, 'binding' => null];
+    if (!isset($reply['payload'])) {
+        return match ($reply['state']) {
+            // It has not registered yet. A lock report of the older kind says no more than that here.
+            'waiting', 'locked' => ['state' => 'waiting'] + $nothing + ['console' => 'unregistered'],
+            // Something here only knows sessions of the older kind.
+            'ready' => ['state' => 'unavailable'] + $nothing + ['console' => 'update'],
+            default => ['state' => 'unavailable'] + $nothing + ['console' => 'withdrawn'],
+        };
+    }
+    if ($reply['state'] !== 'ready') {
+        return ['state' => 'waiting'] + $nothing + ['console' => $reply['console_state']];
+    }
+    $target = mp_frontera_tunnel_staff_target($snapshot['staff'], $snapshot['config'],
+        $reply['binding'], $snapshot['console'] + ['admission_revision' => $reply['admission_revision']]);
+    return $target === null ? ['state' => 'unavailable'] + $nothing + ['console' => 'withdrawn']
+        : ['state' => 'ready', 'target' => $target, 'binding' => $reply['binding'], 'console' => $reply['console_state']];
+}
+
+/**
+ * The words for it, on the computer page and on the page of a refused start. Each has to hold for everything that leads to its
+ * state, also for what passes by itself.
+ */
+function mp_frontera_tunnel_console_text(string $state): string
+{
+    // A key that Frontera pressed may still be down. The Agent remembers that over its own restart, and only a full restart of
+    // Windows ends it. Shut down can keep what Windows had loaded.
+    $clear = ' Refresh status in a minute. If this stays, restart Windows on it. Choose Restart, not Shut down. If that does not help, report it.';
+    return match ($state) {
+        'prelogon' => 'Windows is at the sign-in screen. You sign in to Windows in the viewer.',
+        'locked' => 'Windows is locked. You unlock it in the viewer.',
+        'paused' => 'Frontera is paused on this computer. Resume it there, in the Westy menu.',
+        'desktop' => 'Windows is unlocked. You go straight to the desktop.',
+        'ordinary' => "Windows is unlocked, and this computer's approval settings don't allow Frontera on the open desktop.",
+        'remote' => "Somebody is using this computer through Remote Desktop. Frontera shows only the computer's own screen.",
+        'multiple' => 'Somebody is signed in to another Windows session on this computer, for example through Remote Desktop. Frontera has to wait until that session ends.',
+        'unsupported' => "Frontera can't show this computer's display or its protected Windows screen.",
+        'starting' => 'A Frontera session is already starting on this computer.',
+        'active' => 'A Frontera session is in progress on this computer. It ends with Stop in its viewer tab.',
+        'cleanup' => 'The last Frontera session has not finished on this computer.' . $clear,
+        'unavailable' => 'The Frontera parts on this computer are not confirmed as the approved ones. After a start or an update that can take a few minutes. Refresh status. If this stays, report it.',
+        'update' => 'Frontera needs an update before it can connect to this computer.',
+        'withdrawn' => MP_FRONTERA_TUNNEL_NOT_AVAILABLE,
+        'stop_waiting' => 'Milepost could not confirm that your last Frontera session here ended. It is waiting for this computer to report again. Refresh status in a moment.',
+        'stop_unfinished' => 'Milepost could not confirm that your last Frontera session here ended, and this computer has not finished it.' . $clear,
+        default => 'Checking Windows session.',
+    };
 }
 
 /** Minimal outcome audit wrapper that never records keys, bootstrap, transcripts, or credentials. */

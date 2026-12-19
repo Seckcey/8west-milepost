@@ -24,10 +24,12 @@ function mp_frontera_tunnel_staff_reply(
     header('Content-Type: text/html; charset=utf-8');
     $message = match ($reply['state']) {
         'sign_in_required' => 'You signed in with a Milepost password. This computer requires 8 West ID for Frontera.',
-        'locked' => 'Windows is locked. Frontera on this computer needs it unlocked first. Return to the computer and try again once it is.',
-        'stopped' => 'The Frontera request was canceled before a live connection opened.',
-        'stop_confirmed' => 'Frontera confirmed cleanup on the computer.',
-        'stop_unconfirmed' => 'Frontera could not confirm cleanup on the computer.',
+        // Only a refused start comes here. The reason alone can read as if it were starting now.
+        'not_ready' => 'Frontera did not start. ' . $reply['notice'],
+        // The viewer says the same about a Stop.
+        'stopped' => 'Request canceled. No connection was opened.',
+        'stop_confirmed' => 'Session ended. The computer confirmed that it stopped.',
+        'stop_unconfirmed' => 'Not confirmed: this computer may still be connected. Go back to the computer and choose Refresh status.',
         default => match ($code) {
             403 => 'Milepost could not verify this request. Refresh the computer page and try again with your authorized account.',
             409 => 'This connection request is no longer current. Check for an open viewer, then refresh the computer page.',
@@ -86,12 +88,12 @@ function mp_frontera_tunnel_staff_page(array $config, array $record, string $csr
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Frontera</title>
+  <title><?= e($device) ?> · Frontera · Milepost</title>
   <link rel="stylesheet" href="<?= $style ?>" integrity="<?= e($cssSri) ?>">
   <script src="<?= $script ?>" integrity="<?= e($jsSri) ?>" defer></script>
 </head>
 <body>
-<main id="ft-root">
+<main id="ft-root"<?= isset($record['console']) ? ' data-payload="console"' : '' ?>>
   <header>
     <div>
       <h1 id="ft-device"><?= e($device) ?></h1>
@@ -124,21 +126,6 @@ function mp_frontera_tunnel_staff_reader(PDO $pdo, array $actor, int $clientId, 
     };
 }
 
-function mp_frontera_tunnel_staff_ready(?array $snapshot, string $target, ?bool &$locked = null): ?string
-{
-    $locked = false;
-    if ($snapshot === null) {
-        return null;
-    }
-    $reply = mp_frontera_tunnel_bridge_call($snapshot['config'], 'status', $snapshot['staff']);
-    $locked = $reply['state'] === 'locked';
-    if ($reply['state'] !== 'ready') {
-        return null;
-    }
-    $currentTarget = mp_frontera_tunnel_staff_target($snapshot['staff'], $snapshot['config'], $reply['binding']);
-    return $currentTarget !== null && hash_equals($currentTarget, $target) ? $reply['binding'] : null;
-}
-
 function mp_frontera_tunnel_staff_open(
     PDO $pdo, array $actor, array $input, ?array $config, Closure $reopen, bool $json
 ): never {
@@ -161,15 +148,15 @@ function mp_frontera_tunnel_staff_open(
         mp_frontera_tunnel_staff_reply(503, $unavailable, $json, $agentId);
     }
     $before = $read();
-    if ($before === null || $before['config'] !== $config) {
+    if ($before === null || $before['config'] !== $config || mp_frontera_tunnel_viewer($config, isset($before['console'])) === null) {
         mp_frontera_tunnel_staff_reply(503, $unavailable, $json, $agentId);
     }
-    $binding = mp_frontera_tunnel_staff_ready($before, $input['target'], $locked);
-    if (($binding === null && !$locked) || !$reopen() || !mp_frontera_tunnel_snapshots_match($before, $read())) {
+    $ready = mp_frontera_tunnel_staff_ready($before, $input['target'], $why);
+    if (($ready === null && $why === null) || !$reopen() || !mp_frontera_tunnel_snapshots_match($before, $read())) {
         mp_frontera_tunnel_staff_reply(503, $unavailable, $json, $agentId);
     }
-    if ($locked) {
-        mp_frontera_tunnel_staff_reply(409, ['state' => 'locked'], $json, $agentId);
+    if ($ready === null) {
+        mp_frontera_tunnel_staff_reply(409, ['state' => 'not_ready', 'notice' => $why], $json, $agentId);
     }
     $now = mp_frontera_tunnel_now_ms();
     if (mp_frontera_tunnel_staff_record_blocks_open($_SESSION[MP_FRONTERA_TUNNEL_STAFF_SLOT] ?? null, $now)) {
@@ -179,7 +166,7 @@ function mp_frontera_tunnel_staff_open(
     if ($device === null || $device['staff_role'] !== $actor['role']) {
         mp_frontera_tunnel_staff_reply(503, $unavailable, $json, $agentId);
     }
-    $record = mp_frontera_tunnel_staff_record($before, $binding, $now);
+    $record = mp_frontera_tunnel_staff_record($before, $ready['binding'], $now, $ready['console']);
     mp_frontera_tunnel_staff_install($record, $now);
     if (!session_write_close()) {
         mp_frontera_tunnel_staff_reply(503, $unavailable, $json, $agentId);
@@ -248,6 +235,11 @@ function mp_frontera_tunnel_staff_run(
     $unavailable = ['state' => 'unavailable'];
     $op = $input['action'];
     $staff = $record['staff'];
+    $console = $record['console'] ?? null;
+    if (($console['payload'] ?? null) !== ($input['payload'] ?? null)) {
+        // This viewer and this session are not of the same kind. Stop still works for both.
+        mp_frontera_tunnel_staff_reply(409, $unavailable, true);
+    }
     $reservation = mp_frontera_tunnel_staff_reserve($record, $op, mp_frontera_tunnel_now_ms());
     if ($reservation === null) {
         mp_frontera_tunnel_staff_reply(409, $unavailable, true);
@@ -262,13 +254,13 @@ function mp_frontera_tunnel_staff_run(
     $connectSent = false;
     $before = null;
     try {
-        $assetsReady = $op !== 'connect' || ($config !== null && mp_frontera_tunnel_assets($config) !== null);
+        $assetsReady = $op !== 'connect' || ($config !== null && mp_frontera_tunnel_viewer($config, $console !== null) !== null);
         $before = $read();
-        $valid = $assetsReady && $before !== null && hash_equals($record['snapshot'], mp_frontera_tunnel_staff_snapshot_pin($before));
+        $valid = $assetsReady && $before !== null && hash_equals($record['snapshot'], mp_frontera_tunnel_staff_snapshot_pin($before, $console));
         if ($valid && $op === 'connect') {
-            $target = mp_frontera_tunnel_staff_target($staff, $before['config'], $record['binding']);
-            $binding = $target === null ? null : mp_frontera_tunnel_staff_ready($before, $target);
-            $valid = $binding === $record['binding'];
+            $target = mp_frontera_tunnel_staff_target($staff, $before['config'], $record['binding'], $console);
+            $valid = $target !== null
+                && mp_frontera_tunnel_staff_ready($before, $target) === ['binding' => $record['binding'], 'console' => $console];
         }
         $valid = $valid && $reopen()
             && mp_frontera_tunnel_staff_same_reservation($_SESSION[MP_FRONTERA_TUNNEL_STAFF_SLOT] ?? null, $reservation)
@@ -277,15 +269,8 @@ function mp_frontera_tunnel_staff_run(
             $valid = session_write_close() && $valid;
         }
         if ($valid && mp_frontera_tunnel_now_ms() < $reservation['operation_expires']) {
-            $fields = $staff + ['binding' => $record['binding']];
-            if ($op !== 'connect') {
-                $fields['attempt'] = $record['attempt'];
-            }
-            if ($op === 'viewer') {
-                $fields += ['kx' => $input['kx'], 'sign' => $input['sign']];
-            }
             $connectSent = $op === 'connect';
-            $reply = mp_frontera_tunnel_bridge_call($before['config'], $op, $fields);
+            $reply = mp_frontera_tunnel_bridge_call($before['config'], $op, mp_frontera_tunnel_staff_request($record, $op, $input));
             if ($op === 'connect' && $reply['state'] === 'pending') {
                 mp_frontera_tunnel_staff_audit_action($staff, 'frontera_tunnel_connect_pending');
             } elseif ($op === 'viewer' && $reply['state'] === 'connected') {

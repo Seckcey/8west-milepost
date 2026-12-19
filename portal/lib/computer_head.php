@@ -58,6 +58,9 @@ function mp_computer_head(array $c): void
         && preg_match('/\A[0-9a-f]{64}\z/', $fronteraTarget) === 1 && !$fronteraNoSignIn;
     // The page applies the same admission rule as the launch: one Frontera request at a time.
     $fronteraBusy = !empty($frontera['request_open']);
+    // On a computer whose Frontera sessions follow the Windows screen, this says what that screen allows.
+    $fronteraNotice = is_string($frontera['notice'] ?? null) ? $frontera['notice'] : null;
+    $fronteraWhyNot = ($frontera['state'] ?? null) === 'ready' ? null : $fronteraNotice;
     // RustDesk is the normal way in. Frontera takes its place only when RustDesk is not ready here.
     $fronteraFallback = !$canConnect && $canConnectFrontera && !$fronteraBusy;
     $checkFronteraViewer = !$fronteraV2 && $canConnectFrontera && function_exists('mp_frontera_bridge_config')
@@ -100,7 +103,8 @@ function mp_computer_head(array $c): void
        address, so this page shows one only to a viewer, who may not manage it. */ ?>
     <?php if ($frontera !== null): ?>
       <?php
-      $fronteraLabel = $fronteraSignIn ? 'Sign in with 8 West ID' : 'Connect with Frontera';
+      $fronteraLabel = $fronteraSignIn ? 'Connect with Frontera (8 West ID sign-in)' : 'Connect with Frontera';
+      $fronteraRefresh = 'agent.php?id=' . $id . '&amp;frontera_check=1';
       // The older viewer check needs its menu. The current one can be a single button.
       $fronteraButton = $fronteraFallback && $fronteraV2;
       $showFronteraStatus = ($_SERVER['REQUEST_METHOD'] ?? null) === 'GET'
@@ -114,12 +118,12 @@ function mp_computer_head(array $c): void
         <summary class="<?= $fronteraFallback ? 'btn-primary ep-button ep-button-primary' : ($tabbed ? 'ep-button' : 'btn-ghost ep-button') ?>"><?= $canConnect ? "RustDesk didn't connect?" : ($fronteraFallback ? 'Connect with Frontera' : 'Remote access') ?> <?= mp_endpoint_icon('chevron') ?></summary>
         <div>
           <?php if (!$canConnect): ?><a href="remote.php?id=<?= $id ?>">RustDesk setup</a><?php endif; ?>
-          <?php if ($fronteraBusy): ?>
+          <?php if ($fronteraBusy && $fronteraWhyNot === null): ?>
             <button type="button" disabled aria-describedby="cp-frontera-state">Frontera</button>
             <span class="cp-menu-why" id="cp-frontera-state">A Frontera request is still open. Use Stop in its tab, or wait for it to expire.</span>
           <?php elseif ($canConnectFrontera): ?>
-            <?php mp_computer_head_frontera_form($id, $csrf, $fronteraTarget, $fronteraV2, $fronteraSignIn ? $fronteraLabel : 'Frontera'); ?>
-            <span class="cp-menu-why" id="cp-frontera-state"<?= $checkFronteraViewer ? ' role="status"' : '' ?>><?= $fronteraSignIn ? 'Frontera needs your 8 West ID sign-in.' : 'Connect with Frontera instead.' ?></span>
+            <?php mp_computer_head_frontera_form($id, $csrf, $fronteraTarget, $fronteraV2, $fronteraV2 ? $fronteraLabel : 'Frontera'); ?>
+            <span class="cp-menu-why" id="cp-frontera-state"<?= $checkFronteraViewer ? ' role="status"' : '' ?>><?= $fronteraSignIn ? 'Frontera needs your 8 West ID sign-in.' : e($fronteraNotice ?? ($fronteraV2 ? 'Use this instead of RustDesk.' : 'Connect with Frontera instead.')) ?></span>
             <?php if ($checkFronteraViewer): ?>
             <script>
             (() => {
@@ -195,16 +199,17 @@ function mp_computer_head(array $c): void
             <?php endif; ?>
           <?php else: ?>
             <button type="button" disabled aria-describedby="cp-frontera-state">Frontera</button>
-            <span class="cp-menu-why" id="cp-frontera-state"><?= match ($online ? ($frontera['state'] ?? null) : 'offline') {
+            <span class="cp-menu-why" id="cp-frontera-state"><?= $online && $fronteraWhyNot !== null ? e($fronteraWhyNot) : match ($online ? ($frontera['state'] ?? null) : 'offline') {
                 'offline' => 'Computer offline',
                 'locked' => 'Windows is locked. Frontera on this computer needs it unlocked first.',
                 'waiting' => 'Waiting for Frontera to check in',
-                'ready' => $fronteraNoSignIn ? 'Frontera needs an 8 West ID sign-in, which is not turned on here.' : 'Service unavailable',
-                default => 'Service unavailable',
-            } ?></span>
-            <?php if ($online && in_array($frontera['state'] ?? null, ['waiting', 'locked'], true)): ?>
-              <a href="agent.php?id=<?= $id ?>&amp;frontera_check=1" aria-describedby="cp-frontera-state">Refresh status</a>
-            <?php endif; ?>
+                'ready' => $fronteraNoSignIn ? 'Frontera needs an 8 West ID sign-in, which is not turned on here.' : 'Frontera is not available on this computer right now.',
+                default => 'Frontera is not available on this computer right now.',
+            } ?><?= $online && $canConnect && ($frontera['state'] ?? null) === 'unavailable' ? ' Use RustDesk.' : '' ?></span>
+          <?php endif; ?>
+          <?php // A Stop that nobody confirmed sends the technician here for this link, in whatever state the computer is. ?>
+          <?php if ($fronteraV2 || ($online && !$canConnectFrontera && in_array($frontera['state'] ?? null, ['waiting', 'locked'], true))): ?>
+            <a href="<?= $fronteraRefresh ?>" aria-describedby="cp-frontera-state">Refresh status</a>
           <?php endif; ?>
         </div>
       </details>
@@ -300,7 +305,7 @@ function mp_computer_head(array $c): void
 <?php if ($remoteCallout): ?>
 <?php // Why Connect is not offered, said once under the head instead of inside Computer details. ?>
 <div class="cp-callout" role="note">
-  <div><?php if ($frontera !== null): ?><p class="cp-callout-title">RustDesk isn't ready on this computer</p><?php if ($fronteraFallback): ?><p>You can connect with Frontera instead.</p><?php endif; ?><?php else: ?><p class="cp-callout-title">Remote access isn't ready on this computer</p><?php endif; ?>
+  <div><?php if ($frontera !== null): ?><p class="cp-callout-title">RustDesk isn't ready on this computer</p><?php if ($fronteraFallback): ?><p>You can connect with Frontera instead.<?= $fronteraSignIn || $fronteraNotice === null ? '' : ' ' . e($fronteraNotice) ?></p><?php endif; ?><?php else: ?><p class="cp-callout-title">Remote access isn't ready on this computer</p><?php endif; ?>
     <?php if ($remoteReasons): ?>
       <?php // The first three reasons are in view; a longer list waits behind one line, so the callout
             // stays short above every tab. ?>
@@ -321,6 +326,7 @@ function mp_computer_head(array $c): void
     <?php endif; ?>
   </div>
   <div class="cp-callout-actions">
+    <?php if ($fronteraFallback && $fronteraV2): ?><a class="btn-sm btn-ghost" href="<?= $fronteraRefresh ?>">Refresh status</a><?php endif; ?>
     <a class="btn-sm" href="remote.php?id=<?= $id ?>">See how to fix it</a>
     <?php if ($isAdmin && $rdRepairAgentOk): ?><a class="btn-sm btn-ghost" href="<?= $tabbed ? 'agent.php?id=' . $id . '&amp;tab=details' : '' ?>#remote-repair"<?= $tabbed ? ' data-cp-go="details" data-cp-target="remote-repair"' : '' ?>><?= $frontera !== null ? 'Repair RustDesk' : 'Repair remote access' ?></a><?php endif; ?>
   </div>

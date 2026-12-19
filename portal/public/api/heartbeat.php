@@ -93,6 +93,7 @@ if ($macHeartbeat) $rdPass = '';
 // CASE guard below, exactly like rustdesk_status_json. The advertised set is a compile-time
 // constant of the agent build — version-pinned by construction.
 $capJson = '';
+$capsReported = is_array($in['capabilities'] ?? null);
 $termKeyToSend = '';
 $capabilityStorageKey = 'capabilities_json';
 // The token-rotation marker (lib/rt_hello.php) is enroll.php's alone. It is honoured only while
@@ -103,6 +104,18 @@ $rotated     = mp_heartbeat_rotated($storedCaps, $ver, $heartbeatPlatform);
 $revokeMarker = mp_token_rotated($storedCaps) && !$rotated;
 if (isset($in['capabilities']) && is_array($in['capabilities'])) {
     $capSet = mp_capabilities_sanitize($in['capabilities']);
+    // Sessions on the Windows screen are stored only for the computer that was chosen for them. For every other one the list is
+    // what it was before they existed, also when it is full. Nothing that goes wrong here may cost a check-in.
+    $consoleChosen = false;
+    if (in_array('frontera_console_v1', $capSet, true)) {
+        try {
+            require_once __DIR__ . '/../../lib/frontera_tunnel.php';
+            $consoleChosen = mp_frontera_tunnel_console_chosen(mp_frontera_tunnel_config(), (int)$agent['id']);
+        } catch (Throwable) {
+            // Not chosen.
+        }
+        if (!$consoleChosen) $capSet = mp_capabilities_sanitize_without($in['capabilities'], ['frontera_console_v1']);
+    }
     // The terminal key for grant v2 (docs/TERMINAL_USER_SHELL_DESIGN.md §5): 'terminal_v2' is
     // stored only while the agent reports the id of its current term_key; otherwise it is stripped
     // and the key goes back in THIS response (HTTPS, bearer-authenticated, never the realtime
@@ -112,6 +125,7 @@ if (isset($in['capabilities']) && is_array($in['capabilities'])) {
     [$capSet, $termKeyToSend] = mp_term_heartbeat_key($capSet, $in['terminal_key_id'] ?? null,
         $rotated ? mp_term_agent_key($agent) : '', $heartbeatPlatform);
     $capSet = mp_heartbeat_keep_rotation($capSet, $rotated);
+    if ($consoleChosen) $capSet = mp_frontera_candidate_add($capSet, $in['frontera_candidate_sha256'] ?? null);
     // An explicit [] is meaningful: this build reports no execution surface, so clear any
     // capability set retained from an older installation. Only an ABSENT key preserves storage.
     $enc = json_encode(array_values($capSet), JSON_UNESCAPED_SLASHES);
@@ -191,7 +205,7 @@ try {
         $heartbeatTenantId,
         static function (PDO $transactionPdo) use (
             $agent, $heartbeatPlatform, $heartbeatTenantId, $lastUser, $publicIp, $localIp, $ver,
-            $rdId, $rdPass, $rdVer, $rdStatus, $iso, $isoEvent, $macManagedCredential, $modulesJson, $watchWithoutCapabilityList,
+            $rdId, $rdPass, $rdVer, $rdStatus, $iso, $isoEvent, $macManagedCredential, $modulesJson, $watchWithoutCapabilityList, $capsReported,
             &$macStoredCredential, &$termKeyToSend, &$rotated, &$capJson
         ): void {
             // The same locked ownership read supplies the prior stored credential (Mac 0.6.0 rotation audit)
@@ -225,6 +239,7 @@ try {
                     if (count($others) !== count($caps)) $capJson = json_encode(array_values($others), JSON_THROW_ON_ERROR);
                 }
             }
+            if (!$capsReported) $capJson = mp_frontera_console_withdraw($capJson !== '' ? $capJson : (string)$lockedCaps) ?? $capJson;
             // $capJson is captured by reference: the list decided here is also the one the pending-job
             // count and the SNMP health snapshot below work from, never the one computed before the lock.
             $capJson = mp_heartbeat_caps_under_lock($capJson, is_string($lockedCaps) ? $lockedCaps : null, $ver, $heartbeatPlatform);
