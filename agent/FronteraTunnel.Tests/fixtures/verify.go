@@ -22,7 +22,7 @@ const (
 	viewer   = "https://viewer.frontera.test"
 	host     = "https://frontera-host.invalid"
 	socket   = "wss://relay.frontera.test:8443"
-	bearer   = "synthetic-frontera-stage-one-only"
+	bearer   = "fake-frontera-stage-one-only"
 	staff    = 23
 	tenant   = 7
 	client   = 19

@@ -10,8 +10,8 @@ namespace EightWest.Agent.Tests
     internal static class FronteraHeartbeatTests
     {
         internal const string Origin = "https://portal.frontera.test";
-        internal const string InitialBearer = "synthetic-frontera-bearer";
-        private const string NextBearer = "synthetic-frontera-rotated";
+        internal const string InitialBearer = "fake-frontera-bearer";
+        private const string NextBearer = "fake-frontera-rotated";
         private const BindingFlags Instance = BindingFlags.Instance | BindingFlags.NonPublic;
 
         internal static void Run(Action<bool, string> check)

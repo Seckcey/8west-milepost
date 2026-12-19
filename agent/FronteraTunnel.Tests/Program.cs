@@ -481,7 +481,8 @@ internal static partial class Program
         const string policy = "8fa73b3bb46dfbf675b95be337f1445d793cf02117942ad3c9bef6c1bdbae3fe";
         var input = "frontera-staff-launch-v1\n" + policy + "\n" + message["attempt"] + "\n" + message["challenge"];
         return Object("scope", "screen_and_control", "enrollment_generation", Int("generation"),
-            "reference_hash", "ad5336e02a39bdebd009bf4a73c54ff49bc54f6920b72a6bd037410efdf82686",
+            "reference_hash",
+            "ad5336e02a39bdebd009bf4a73c54ff49bc54f6920b72a6bd037410efdf82686",
             "valid_from", 1797264000L, "expires_at", 1797264120L,
             "binding", FronteraTunnelProof.Hex(FronteraTunnelProof.Hash(Encoding.ASCII.GetBytes(input))));
     }
