@@ -35,7 +35,7 @@
        SAME version. MSI compares only the first three components; future code releases must advance
        one of those, never only the fourth. This setting does not establish source identity. -->
   <?ifndef AgentVersion ?>
-  <?define AgentVersion = "1.33.7.0" ?>
+  <?define AgentVersion = "1.33.8.0" ?>
   <?endif?>
 
   <?ifndef WestyBin ?>
@@ -175,6 +175,9 @@
       <ComponentGroupRef Id="WestyComponents" />
       <ComponentGroupRef Id="EndpointRuntimeComponents" />
       <ComponentGroupRef Id="CuaRuntimeComponents" />
+      <?ifdef FronteraConsoleBin ?>
+      <ComponentGroupRef Id="FronteraConsoleComponents" />
+      <?endif ?>
     </Feature>
 
     <StandardDirectory Id="ProgramMenuFolder" />
@@ -188,6 +191,9 @@
           <Directory Id="WESTYFOLDER" Name="Westy" />
           <Directory Id="RUNTIMEFOLDER" Name="Runtime" />
           <Directory Id="CUAFOLDER" Name="Cua" />
+          <?ifdef FronteraConsoleBin ?>
+          <Directory Id="FRONTERAFOLDER" Name="Frontera" />
+          <?endif ?>
         </Directory>
       </Directory>
     </StandardDirectory>
@@ -281,6 +287,40 @@
         <File Id="CuaRuntimeNotice" Source="$(sys.SOURCEFILEDIR)..\CuaRuntime\upstream\CUA-NOTICE.txt" KeyPath="yes" />
       </Component>
     </ComponentGroup>
+    <?ifdef FronteraConsoleBin ?>
+    <!-- Only in the private Frontera pilot, see Build-FronteraPilot.ps1. Every other package has none of this. The folder is the
+         one of the Frontera helper's own package and keeps the rights that it inherits from Program Files. -->
+    <ComponentGroup Id="FronteraConsoleComponents" Directory="FRONTERAFOLDER">
+      <Component Id="cmpFronteraPeer" Guid="2BB4182F-1878-4AFD-8015-C7C3142964DA" Bitness="always64">
+        <File Id="FronteraPeerExe" Source="$(var.FronteraConsoleBin)\Frontera.Peer.exe" KeyPath="yes" />
+        <!-- The Agent starts this service for one connection and checks these settings first. Nothing else starts or restarts it. -->
+        <ServiceInstall Id="svcFronteraPeer"
+                        Name="EightWestFronteraPeer"
+                        DisplayName="Milepost Frontera Media"
+                        Description="Carries the picture of a Frontera connection while Windows is locked or signing in. The Milepost Agent starts it only for that."
+                        Type="ownProcess"
+                        Start="demand"
+                        Account="NT AUTHORITY\LocalService"
+                        ErrorControl="normal"
+                        Vital="yes">
+          <ServiceConfig Id="svcFronteraPeerSid" ServiceSid="restricted" OnInstall="yes" OnReinstall="yes" />
+        </ServiceInstall>
+        <ServiceControl Id="svcFronteraPeerControl" Name="EightWestFronteraPeer" Stop="both" Remove="uninstall" Wait="yes" />
+      </Component>
+      <Component Id="cmpFronteraConsole" Guid="4D0794FA-026F-4BF2-AAFE-D9BCB521B0BF" Bitness="always64">
+        <File Id="FronteraConsoleExe" Source="$(var.FronteraConsoleBin)\Frontera.Console.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="cmpFronteraConsoleManifest" Guid="1CE80120-2F2C-4C7F-BB8A-A591B9EF5008" Bitness="always64">
+        <File Id="FronteraConsoleManifest" Source="$(var.FronteraConsoleBin)\frontera-console.json" KeyPath="yes" />
+      </Component>
+      <Component Id="cmpFronteraConsoleCatalog" Guid="FE3D3447-5927-4331-86E5-4C86F30A64FE" Bitness="always64">
+        <File Id="FronteraConsoleCatalog" Source="$(var.FronteraConsoleBin)\frontera-console.cat" KeyPath="yes" />
+      </Component>
+      <Component Id="cmpFronteraSodiumLicense" Guid="FED70815-AF64-46B4-9B85-C2B5FAAB69D0" Bitness="always64">
+        <File Id="FronteraSodiumLicense" Source="$(var.FronteraConsoleBin)\libsodium-LICENSE.txt" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+    <?endif ?>
     <ComponentGroup Id="WestyComponents" Directory="WESTYFOLDER">
       <Component Id="cmpWestyDesktop" Guid="B8E3D541-540A-4BFB-B549-586B79BC5833" Bitness="always64">
         <File Id="WestyDesktopExe" Source="$(var.WestyBin)\WestyDesktop.exe" KeyPath="yes">

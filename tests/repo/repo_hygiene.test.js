@@ -172,6 +172,9 @@ const SECRET_PATTERNS = [
 /** Files whose whole purpose is to describe secret patterns — this test itself. */
 const CONTENT_SCAN_SKIP = [/(^|\/)tests\/repo\/repo_hygiene\.test\.js$/];
 
+const CONSOLE_BINDING = 'agent/FronteraTunnel.Tests/fixtures/console-binding-v1.json';
+const CONSOLE_BINDING_SHA256 = 'eaa198a1385cabc7351e7d3fb8e149c752aafd224ab09e53c437d203f582a1cf';
+
 // This shared PHP/Go contract fixture contains a public SHA-256 quote digest, not a
 // credential. Admit only its exact field after recomputing it from the public quote;
 // every other line and every secret pattern in that fixture is still scanned.
@@ -181,6 +184,15 @@ function verifiedPublicQuoteDigest(rel, line, text, pattern) {
   if (rel === 'docs/contracts/westy-workflow-hardware-v3.json'
       && pattern === '64-hex secret near a secret keyword'
       && /^\s*"device_binding_key": "a{64}",\s*$/.test(line)) return true;
+  // The invented sign-in of the Frontera wire fixture. PHP, Go and C# tests derive their expected values from exactly this text,
+  // so it cannot become another placeholder. Only that line of that file is admitted.
+  if (rel === 'agent/FronteraTunnel.Tests/fixtures/wire.json' && pattern === 'secret assigned a long literal value'
+      && line.trim() === '"bearer": "synthetic-frontera-stage-one-only",') return true;
+  // Digests of invented data that Milepost, the relay and the Agent have to agree on. Only this reviewed file, byte for byte.
+  if (rel === CONSOLE_BINDING && pattern === '64-hex secret near a secret keyword'
+      && /^"(?:device_key_hash|reference_hash)": "[a-f0-9]{64}",?$/.test(line.trim())) {
+    return createHash('sha256').update(text.replace(/\r\n/g, '\n')).digest('hex') === CONSOLE_BINDING_SHA256;
+  }
   if (rel !== 'portal/tests/fixtures/customer_orders/coastmark_secure_plus_v1.json'
       || pattern !== '64-hex secret near a secret keyword'
       || !/^\s*"quote_hash": "[a-f0-9]{64}"\s*$/.test(line)) return false;
@@ -210,6 +222,20 @@ test('only the reproducible public quote digest is admitted by the secret guard'
   assert.equal(verifiedPublicQuoteDigest(hardware,example.replace('device_binding_key','service_secret'),'',pattern),false);
   assert.equal(verifiedPublicQuoteDigest('portal/config/config.php',example,'',pattern),false);
   assert.equal(verifiedPublicQuoteDigest(hardware,example.replace('a'.repeat(64),'0123456789abcdef'.repeat(4)),'',pattern),false);
+  const wire = 'agent/FronteraTunnel.Tests/fixtures/wire.json', literal = 'secret assigned a long literal value';
+  const bearer = '  "bearer": "synthetic-frontera-stage-one-only",';
+  assert.equal(verifiedPublicQuoteDigest(wire, bearer, '', literal), true);
+  assert.equal(verifiedPublicQuoteDigest(wire, bearer.replace('-only', '-only2'), '', literal), false);
+  assert.equal(verifiedPublicQuoteDigest(wire, bearer.replace('bearer', 'password'), '', literal), false);
+  assert.equal(verifiedPublicQuoteDigest(wire, bearer + ' "secret": "unrelated-value"', '', literal), false);
+  assert.equal(verifiedPublicQuoteDigest(wire, bearer, '', pattern), false);
+  assert.equal(verifiedPublicQuoteDigest('agent/EightWestAgent/Worker.cs', bearer, '', literal), false);
+  const agreed = fs.readFileSync(path.join(REPO_ROOT, CONSOLE_BINDING), 'utf8');
+  const agreedLine = agreed.split(/\r?\n/).find(value => value.includes('"device_key_hash"'));
+  assert.equal(verifiedPublicQuoteDigest(CONSOLE_BINDING, agreedLine, agreed, pattern), true);
+  assert.equal(verifiedPublicQuoteDigest(CONSOLE_BINDING, agreedLine, agreed + ' ', pattern), false);
+  assert.equal(verifiedPublicQuoteDigest(CONSOLE_BINDING, agreedLine.replace('device_key_hash', 'app_secret'), agreed, pattern), false);
+  assert.equal(verifiedPublicQuoteDigest(wire, agreedLine, agreed, pattern), false);
 });
 
 const TEXT_EXT = new Set([

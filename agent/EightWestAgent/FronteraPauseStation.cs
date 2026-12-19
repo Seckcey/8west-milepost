@@ -48,6 +48,23 @@ namespace EightWest.Agent
             catch (OperationCanceledException) { }
         }
 
+        // True once somebody connects or the service stops, false when the pipe was made for somebody who is gone. This goes on
+        // inside the stopping thread's own Cancel, before that has closed the pipe. So it must not wait for the pipe by itself
+        // then: it would go round forever, and the service would never stop.
+        internal static async Task<bool> WaitAsync(Task connected, Func<bool> current, FronteraWake wake, CancellationToken stopped)
+        {
+            while (!connected.IsCompleted && !stopped.IsCancellationRequested)
+            {
+                using (var waiting = CancellationTokenSource.CreateLinkedTokenSource(stopped))
+                {
+                    await Task.WhenAny(connected, wake.WaitAsync(RetryMilliseconds, waiting.Token)).ConfigureAwait(false);
+                    waiting.Cancel();
+                }
+                if (!connected.IsCompleted && !stopped.IsCancellationRequested && !current()) return false;
+            }
+            return true;
+        }
+
         private async Task<bool> ServeAsync(CancellationToken stopped)
         {
             using (var listener = Windows.Listen(FronteraPauseProtocol.Pipe))
@@ -57,14 +74,8 @@ namespace EightWest.Agent
                 using (cutoff.Token.Register(listener.Dispose)) // This is what ends a pending wait, never a token of its own.
                 {
                     var connected = listener.AcceptAsync(cutoff.Token);
-                    while (!connected.IsCompleted)
+                    if (!await WaitAsync(connected, () => listener.ConsoleCurrent, _wake, stopped).ConfigureAwait(false))
                     {
-                        using (var waiting = CancellationTokenSource.CreateLinkedTokenSource(stopped))
-                        {
-                            await Task.WhenAny(connected, _wake.WaitAsync(RetryMilliseconds, waiting.Token)).ConfigureAwait(false);
-                            waiting.Cancel();
-                        }
-                        if (connected.IsCompleted || listener.ConsoleCurrent) continue;
                         cutoff.Cancel(); // The pipe was made for somebody who is not there any more.
                         try { await connected.ConfigureAwait(false); }
                         catch (Exception) { /* It was ended here. */ }
