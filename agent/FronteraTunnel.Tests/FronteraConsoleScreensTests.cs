@@ -185,7 +185,7 @@ internal static class FronteraConsoleScreensTests
         internal Message[] All(Op op) { lock (Heard) return Heard.Where(it => it.Op == op).ToArray(); }
         // Somebody may see this context right now.
         internal bool Shows(uint context) { lock (_gate) return _permit != null && _permit.Mapping != 0 && _permit.Context == context && FronteraSharedClock.Now < _permit.At; }
-        internal bool MayLook { get { lock (_gate) return _permit != null && FronteraSharedClock.Now < _permit.At; } }
+        internal bool MayLook { get { lock (_gate) return !_killed.Task.IsCompleted && _permit != null && FronteraSharedClock.Now < _permit.At; } } // A program that is gone looks at nothing.
 
         private async Task SayAsync(Message message)
         {
