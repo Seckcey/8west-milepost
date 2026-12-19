@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using Foreground = EightWest.Agent.FronteraTunnelForeground;
@@ -17,6 +18,8 @@ namespace EightWest.Agent
         private FronteraForegroundEpochBinding _epoch, _leaving, _lastBinding;
         private FronteraConsoleAttempt _attempt;
         private bool _lastHadMedia, _lastConfirmed, _closed;
+        // What became of the last attempts, for a scheduler that asks late. Nobody else knows that any more.
+        private readonly List<(FronteraForegroundEpochBinding Binding, string Attempt, FronteraTunnelRunDrain Drain)> _ended = new List<(FronteraForegroundEpochBinding, string, FronteraTunnelRunDrain)>();
 
         /// <param name="installed">The reviewed peer and helper are installed and unchanged.</param>
         internal FronteraConsoleHost(Func<bool> installed, Func<byte[], IFronteraPeerPort> port, Func<FronteraForegroundEpochBinding, IFronteraConsoleScreens> screens)
@@ -107,6 +110,8 @@ namespace EightWest.Agent
                 _lastBinding = attempt.Binding;
                 _lastHadMedia = attempt.HadMedia;
                 _lastConfirmed = attempt.Confirmed;
+                _ended.Add((attempt.Binding, attempt.Attempt, attempt.Drain));
+                if (_ended.Count > 16) _ended.RemoveAt(0); // The scheduler asks about the last one only, and it does so before the next one begins.
                 if (_leaving != null && ReferenceEquals(_epoch, _leaving)) _epoch = null;
                 _leaving = null;
             }
@@ -127,7 +132,12 @@ namespace EightWest.Agent
         public Task<FronteraTunnelRunDrain> DrainAsync(string attempt, long until, CancellationToken cancellation)
         {
             FronteraConsoleAttempt active;
-            lock (_gate) active = _attempt;
+            lock (_gate)
+            {
+                active = _attempt;
+                // Also while the next one runs. Only an attempt that never got this far has nothing to give back.
+                for (var at = _ended.Count - 1; at >= 0; at--) if (_ended[at].Attempt == attempt) return Task.FromResult(_ended[at].Drain);
+            }
             if (active == null) return Task.FromResult(new FronteraTunnelRunDrain(true, true, true));
             return active.Attempt == attempt ? active.DrainAsync(until, cancellation) : Task.FromResult(default(FronteraTunnelRunDrain));
         }

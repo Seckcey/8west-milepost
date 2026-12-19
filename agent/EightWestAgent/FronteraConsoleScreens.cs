@@ -82,6 +82,7 @@ namespace EightWest.Agent
             internal long At, Changes;
             internal uint Helper;
             internal FronteraSurfaceFacts Surface;
+            internal bool Prelogon;
             internal bool Page => Surface.Desktop == FronteraConsoleDesktop.Winlogon;
         }
 
@@ -96,7 +97,7 @@ namespace EightWest.Agent
             internal bool Waking;              // It may be waking the display right now.
             internal readonly List<FronteraScreenStamp> Stamps = new List<FronteraScreenStamp>(); // What it got leave for, from its last account on.
             internal bool ShownSince;          // Somebody was allowed to see something since the last account.
-            internal uint Compared;            // How many comparisons it has told.
+            internal uint Compared, ComparedBefore; // How many comparisons it has told, and how many by its last account.
             internal readonly byte[] Link = FronteraPeerRecord.Random(16), PeerLink = FronteraPeerRecord.Random(16);
             internal IFronteraHelperProcess Process;
             internal ulong Section, Channel;
@@ -179,11 +180,10 @@ namespace EightWest.Agent
                 _authority = authority;
                 var helper = _helper;
                 var basis = look?.Basis as Basis;
-                if (basis == null || !ReferenceEquals(look, _look) || !Usable(helper) || helper.Number != basis.Helper || basis.Changes != _changes || _asleep || _display() != _shown || !Same(helper.Surface, basis.Surface)) return;
+                if (_settling || basis == null || !ReferenceEquals(look, _look) || !Usable(helper) || helper.Number != basis.Helper || basis.Changes != _changes || _asleep || _display() != _shown || !Same(helper.Surface, basis.Surface)) return;
                 if (basis.Page != 0 && (helper.Page?.Revision != basis.Page || helper.Pages.Any(news => news.Comparison != FronteraPageComparison.Same))) return; // The page has changed meanwhile.
                 if (!Until(Math.Min(authority, look.At + FronteraConsoleObserver.StaleMs), out var end)) return;
-                helper.Viewing = helper.Active = helper.EverActive = helper.ShownSince = true;
-                if (helper.Stamps.Count == 0 || !helper.Stamps[helper.Stamps.Count - 1].Equals(stamp)) helper.Stamps.Add(stamp);
+                helper.Viewing = helper.Active = helper.EverActive = true;
                 KeepOn(helper, true);
                 Post(helper, new FronteraHelperMessage(Op.Permit)
                 {
@@ -200,7 +200,7 @@ namespace EightWest.Agent
                 _authority = authority;
                 var helper = _helper;
                 var secure = _secure;
-                if (secure == null || !Usable(helper) || helper.Number != secure.Helper || secure.Changes != _changes || _display() != _shown || !Same(helper.Surface, secure.Surface)) return;
+                if (_settling || secure == null || !Usable(helper) || helper.Number != secure.Helper || secure.Changes != _changes || _display() != _shown || !Same(helper.Surface, secure.Surface)) return;
                 if (!Until(Math.Min(authority, secure.At + FronteraConsoleObserver.StaleMs), out var end)) return;
                 if (_shown == FronteraDisplayState.Off) { Wake(helper, secure, end); return; }
                 if (_asleep) return; // Dimmed or unknown after it was off. Only a display that is certainly on counts.
@@ -219,7 +219,7 @@ namespace EightWest.Agent
             _wokenAt = _now();
             Note("The display is off. Helper " + helper.Number + " wakes it.");
             helper.Waking = helper.EverActive = true;
-            Post(helper, new FronteraHelperMessage(Op.Wake) { Revision = ++helper.Revision, Look = (ulong)secure.Surface.Sequence, At = end });
+            Post(helper, new FronteraHelperMessage(Op.Wake) { Revision = ++helper.Revision, Look = (ulong)secure.Surface.Sequence, At = end, Session = secure.Surface.Session, Prelogon = secure.Prelogon });
         }
 
         private static bool Usable(Helper helper) => helper != null && helper.Ready && !helper.Leaving && helper.Awaiting == 0 && helper.Surface != null;
@@ -246,6 +246,22 @@ namespace EightWest.Agent
         {
             lock (_gate) Forget();
             _wake.Signal();
+        }
+
+        public void End()
+        {
+            lock (_gate)
+            {
+                _settling = true; // From here on nothing is allowed, and no other helper is started.
+                _authority = 0;
+                _offered = null;
+                Forget();
+                var helper = _helper;
+                if (helper == null || !helper.Keep || !helper.Ready || helper.Leaving) return;
+                helper.Keep = false;
+                Until(_now() + 1000, out var end);
+                Post(helper, new FronteraHelperMessage(Op.Keep) { Revision = ++helper.Revision, On = false, At = end });
+            }
         }
 
         // Under the lock. Nothing that was known counts any more, also when everything looks the same again.
@@ -333,7 +349,7 @@ namespace EightWest.Agent
                 var locked = proven && (seen.Prelogon || seen.Lock == FronteraConsoleLock.Locked);
                 var known = usable == null ? facts.Time : Math.Min(facts.Time, usable.Surface.Time);
                 _secure = locked && usable != null && FronteraConsoleObserver.Protected(facts, usable.Surface.Desktop) && usable.Surface.Session == seen.Session && usable.Surface.Layout?.IsValid == true && !usable.Surface.UiAccess
-                    ? new Secure { At = known, Changes = _changes, Helper = usable.Number, Surface = usable.Surface } : null;
+                    ? new Secure { At = known, Changes = _changes, Helper = usable.Number, Surface = usable.Surface, Prelogon = seen.Prelogon } : null;
                 var page = seen.Kind == FronteraScreenKind.SignIn ? usable?.Page : null;
                 var basis = usable == null ? null : new Basis { Changes = _changes, Helper = usable.Number, Surface = usable.Surface, Page = page?.Revision ?? 0 };
                 var disposition = _asleep && result.Disposition == FronteraObservationDisposition.Current ? FronteraObservationDisposition.Suspend : result.Disposition;
@@ -379,7 +395,7 @@ namespace EightWest.Agent
         {
             if (helper == null || !helper.Ready || helper.Leaving) return;
             var now = _now();
-            var live = now < _authority && !_asleep;
+            var live = now < _authority && !_asleep && !_settling;
             if (helper.Keep && now >= helper.KeepUntil) helper.Keep = false; // It has ended over there as well.
             if (locked == true && live && _shown != FronteraDisplayState.Unknown)
             {
@@ -464,7 +480,16 @@ namespace EightWest.Agent
                 lock (_gate)
                 {
                     if (helper.Over.Task.IsCompleted) return;
-                    if (helper.Queue.First != null) { next = helper.Queue.First.Value; helper.Queue.RemoveFirst(); }
+                    if (helper.Queue.First != null) {
+                        next = helper.Queue.First.Value;
+                        helper.Queue.RemoveFirst();
+                        if (next.Op == Op.Permit && next.Mapping != 0) // Only what really goes out. A withdrawal can have removed others.
+                        {
+                            var stamp = new FronteraScreenStamp(next.Generation, next.Mapping);
+                            if (helper.Stamps.Count == 0 || !helper.Stamps[helper.Stamps.Count - 1].Equals(stamp)) helper.Stamps.Add(stamp);
+                            helper.ShownSince = true;
+                        }
+                    }
                 }
                 if (next == null) { await helper.Outgoing.WaitAsync(Timeout.Infinite).ConfigureAwait(false); continue; }
                 try { await channel.SendAsync(next).ConfigureAwait(false); }
@@ -515,12 +540,14 @@ namespace EightWest.Agent
             var none = account.Generation == 0 && account.Mapping == 0;
             var at = none ? -1 : helper.Stamps.IndexOf(new FronteraScreenStamp(account.Generation, account.Mapping));
             var before = last?.Publication ?? 0;
+            var taken = (long)account.Capture - (last?.Capture ?? 0); // Since the last account, at which nothing was left of anything.
             var fits = (none ? last == null || (last.Generation == 0 && last.Mapping == 0) : at >= 0)
                 && account.Publication >= before && (helper.ShownSince && !none || account.Publication == before)
-                && account.Capture >= Math.Max(helper.Compared, last?.Capture ?? 0) && account.Publication <= account.Capture;
+                && taken >= helper.Compared - helper.ComparedBefore && taken >= (long)account.Publication - before;
             helper.LastAccount = account;
             if (at > 0) helper.Stamps.RemoveRange(0, at);
             helper.ShownSince = false;
+            helper.ComparedBefore = helper.Compared;
             helper.Waking = false;
             helper.Awaiting = 0;
             helper.Page = null;

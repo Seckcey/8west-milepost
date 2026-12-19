@@ -122,6 +122,7 @@ internal static partial class Program
         {
             Authority = authority;
             var until = Math.Min(authority, look.At + 250);
+            Hold(!Ended, "nothing is allowed after the end");
             lock (_gate) { Allowed = stamp; AllowedSeen = look.Seen; Until = until; Permits++; }
             Hold(stamp.Mapping != 0 && until > _now() && until <= _now() + 250, "a helper gets leave for a moment only");
         }
@@ -129,15 +130,17 @@ internal static partial class Program
         internal int Compares, Invalidated;
         internal Action InSettle;
         public void Invalidate() => Interlocked.Increment(ref Invalidated);
+        internal bool Ended;
+        public void End() { lock (_gate) { Allowed = default; Ended = true; } }
         public void Compare(long authority)
         {
             Interlocked.Increment(ref Compares);
-            Hold(Allowed.Mapping == 0 && authority > _now() - 20 && authority <= _now() + 3100, "nothing is compared while somebody looks, or after the attempt's own authority");
+            Hold(!Ended && Allowed.Mapping == 0 && authority > _now() - 20 && authority <= _now() + 3100, "nothing is compared while somebody looks, or after the attempt's own authority");
         }
         internal bool MayLook { get { lock (_gate) return Allowed.Mapping != 0 && _now() < Until; } }
         public async Task<FronteraTunnelRunDrain> SettleAsync(long until)
         {
-            Hold(!MayLook, "nobody may look any more when the accounts are asked for");
+            Hold(!MayLook && Ended, "nobody may look any more when the accounts are asked for");
             Interlocked.Increment(ref Settled);
             InSettle?.Invoke();
             if (Silent) await Task.Delay(Timeout.Infinite).ConfigureAwait(false);
@@ -197,6 +200,7 @@ internal static partial class Program
         public void Terminate() { Interlocked.Increment(ref Terminated); _killed.TrySetResult(true); Crash(); }
         public void Dispose() { Disconnect(); Interlocked.Increment(ref Disposed); }
         private readonly TaskCompletionSource<bool> _killed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal bool Crashed;
         internal void Crash() => _pipe?.Dispose();
         internal bool Has(Op op) { lock (Heard) return Heard.Any(it => it.Op == op); }
         internal Control Last(Op op) { lock (Heard) return Heard.LastOrDefault(it => it.Op == op); }
@@ -461,6 +465,11 @@ internal static partial class Program
             await Until(() => Binding != null && Host.TryGetLastStopOutcome(Binding, out _, out _) && !Host.HasPendingObservation(Binding), what + " settles", 16_000).ConfigureAwait(false);
             Hold(Host.TryGetLastStopOutcome(Binding, out var hadMedia, out var isConfirmed) && hadMedia && isConfirmed == confirmed, what + (confirmed ? " is confirmed" : " is never confirmed"));
             Hold(Screens.Disposed && !Screens.MayLook && Peer.Disposed == 1, "nothing of it is left");
+            // A scheduler that asks only now gets the same answer as one that asked in time.
+            var late = await Host.DrainAsync(AttemptId, Now + 1000, CancellationToken.None).ConfigureAwait(false);
+            if (Peer.StoppedBefore == 0) Hold(late.WorkSettled == (Screens.Settles.WorkSettled && !Screens.Silent && Peer.Clean && !Peer.WrongAccount && !Peer.Crashed && !Broken) && late.BuffersReturned == (Screens.Settles.BuffersReturned && !Screens.Silent),
+                what + ": what came back is not forgotten: " + late.WorkSettled + " " + late.BuffersReturned);
+            Hold((await Host.DrainAsync(new string('9', 32), Now + 1000, CancellationToken.None).ConfigureAwait(false)).Confirmed, "only an attempt that never got this far has nothing to give back");
         }
         private Wire.ExchangeReply Broker(Wire.Request request, CancellationToken cancellation)
         {
@@ -648,6 +657,7 @@ internal static partial class Program
     {
         using (var world = await new AttemptWorld().Active().ConfigureAwait(false))
         {
+            world.Peer.Crashed = true;
             world.Peer.Crash();
             await world.Until(() => !world.Screens.MayLook, "a lost peer shuts the helper out", 1000).ConfigureAwait(false);
             await world.Stopped(false, "a session whose peer crashed").ConfigureAwait(false);

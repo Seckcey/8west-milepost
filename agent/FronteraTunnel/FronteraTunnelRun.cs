@@ -431,7 +431,8 @@ namespace EightWest.Agent
         internal void RecordHostExit(long generation, string attempt, bool hadMedia, bool everythingGone = false) => Change(() =>
         {
             var run = _attempt;
-            if (generation != _offer.Generation || run?.Stage != Stage.Stopped || !run.DrainStarted
+            // That everything has ended is certain, whether or not the scheduler has asked for the drain by now.
+            if (generation != _offer.Generation || run?.Stage != Stage.Stopped
                 || run.Launch.Attempt != attempt || IsHoldingHostCompletionLocked) return false;
             if (everythingGone) run.LocalResourcesReleased = true;
             if (run.LocalResourcesReleased == false || (hadMedia && run.LocalResourcesReleased != true)) return false;

@@ -71,6 +71,9 @@ namespace EightWest.Agent
         void Revoke();
         // Windows reported a change. No look from before it counts any more.
         void Invalidate();
+        // The attempt is over. Everything that was allowed or is on its way is taken back before this returns, the display too, and
+        // nothing is allowed again. What came back is asked for afterwards, with SettleAsync.
+        void End();
         // What the helpers themselves say after the last revocation: keys released and memory given back. Not what the peer says.
         Task<FronteraTunnelRunDrain> SettleAsync(long until);
         // Completes once every helper of this attempt has ended for certain, however long that takes. False when one of them may
@@ -118,7 +121,7 @@ namespace EightWest.Agent
         private long _teardownOffset;
         private FronteraControlMessage _ended;
         private FronteraScreenStamp _stamp; // The screen that a helper may look at. No mapping while there is none.
-        private bool _peerClean, _contradicted;
+        private bool _peerClean, _contradicted, _abandoned;
         private ulong _peerStoppedAt; // On the shared clock, or zero. The limits after a Stop begin with whoever stopped first.
 
         internal FronteraConsoleAttempt(string attempt, FronteraForegroundEpochBinding binding, Func<byte[], IFronteraPeerPort> port, IFronteraConsoleScreens screens, FronteraPeerGate gate)
@@ -134,6 +137,8 @@ namespace EightWest.Agent
         internal FronteraForegroundEpochBinding Binding => _binding;
         internal bool HadMedia { get { lock (_gate) return _hadMedia; } }
         internal bool Confirmed { get; private set; } // Read after Completion.
+        // What came back, for whoever asks after Completion. An attempt that never started anything has nothing to give back.
+        internal FronteraTunnelRunDrain Drain => _drained.Task.IsCompleted ? _drained.Task.Result : _abandoned ? new FronteraTunnelRunDrain(true, true, true) : default;
         // Everything of this attempt has ended, its process too.
         internal Task Completion => _completed.Task;
 
@@ -256,7 +261,7 @@ namespace EightWest.Agent
                     _stamp = default;
                     _grants.Clear();
                 }
-                Quietly(_screens.Revoke);
+                Quietly(_screens.End);
             }
             Post(new FronteraControlMessage(Op.Stop) { Reason = 1 });
             _ready.TrySetResult(false);
@@ -662,6 +667,7 @@ namespace EightWest.Agent
 
         private void Abandon()
         {
+            _abandoned = true;
             Quietly(_port.Dispose);
             Quietly(_screens.Dispose);
             _completed.TrySetResult(true);

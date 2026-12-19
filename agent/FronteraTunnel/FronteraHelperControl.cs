@@ -41,7 +41,8 @@ namespace EightWest.Agent
         internal ulong At;                             // Permit, Wake, Keep: its end; Look, Page: when Windows was asked
         internal uint Generation, Mapping;             // Permit; Account has the last ones
         internal uint Context, Layout;                 // Permit: the Agent's own numbers
-        internal uint Session;                         // Look
+        internal uint Session;                         // Look; Wake: the one that it is for
+        internal bool Prelogon;                        // Wake: nobody has signed in there. Otherwise somebody has, and it is locked
         internal FronteraConsoleDesktop Desktop;       // Look
         internal bool UiAccess;                        // Look
         internal FronteraLayoutIdentity Display;       // Look, or null
@@ -75,7 +76,7 @@ namespace EightWest.Agent
                     return f.U64(ref m.Revision) && m.Revision != 0 && Moment(f, ref m.Look) && Moment(f, ref m.At) && f.U32(ref m.Generation) && f.U32(ref m.Mapping) && (m.Generation != 0 || m.Mapping == 0)
                         && f.U32(ref m.Context) && f.U32(ref m.Layout) && (m.Layout != 0 || m.Mapping == 0) && f.U32(ref m.PageRevision) && (m.Mapping != 0 || m.PageRevision == 0);
                 case FronteraHelperOp.Revoke: return f.U64(ref m.Revision) && m.Revision != 0;
-                case FronteraHelperOp.Wake: return f.U64(ref m.Revision) && m.Revision != 0 && Moment(f, ref m.Look) && Moment(f, ref m.At);
+                case FronteraHelperOp.Wake: return f.U64(ref m.Revision) && m.Revision != 0 && Moment(f, ref m.Look) && Moment(f, ref m.At) && f.U32(ref m.Session) && m.Session != 0 && f.Yes(ref m.Prelogon);
                 case FronteraHelperOp.Keep: return f.U64(ref m.Revision) && m.Revision != 0 && f.Yes(ref m.On) && Moment(f, ref m.At);
                 case FronteraHelperOp.Display:
                     var woken = (byte)m.Woken;

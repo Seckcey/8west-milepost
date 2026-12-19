@@ -22,7 +22,7 @@ using Record = EightWest.Agent.FronteraHelperRecord;
 // and they all run at the same time.
 internal static class FronteraConsoleScreensTests
 {
-    private const string SharedSha256 = "ca4ae0d39afa95c12fc896b78b55de95538c10e14c79af2a3c2e408697075327";
+    private const string SharedSha256 = "a1aec8c609de4dd8cbbb8b6cf54b91efd056f85f45a4dabb2d8e1027b012e475";
     private static int _checks;
 
     internal static int Run()
@@ -64,7 +64,7 @@ internal static class FronteraConsoleScreensTests
         {
             case Op.Open: return $"helper={m.Helper},peer={Hex(m.PeerLink)},section={m.Section},bytes={m.SectionBytes},channel={m.Channel}";
             case Op.Permit: return $"revision={m.Revision},look={m.Look},at={m.At},generation={m.Generation},mapping={m.Mapping},context={m.Context},layout={m.Layout},page={m.PageRevision}";
-            case Op.Wake: return $"revision={m.Revision},look={m.Look},at={m.At}";
+            case Op.Wake: return $"revision={m.Revision},look={m.Look},at={m.At},session={m.Session},prelogon={Bit(m.Prelogon)}";
             case Op.Keep: return $"revision={m.Revision},on={Bit(m.On)},at={m.At}";
             case Op.Display: return $"revision={m.Revision},woken={(int)m.Woken},on={Bit(m.On)}";
             case Op.Revoke: return $"revision={m.Revision}";
@@ -134,6 +134,7 @@ internal static class FronteraConsoleScreensTests
         private bool _keeping;
         internal bool Keeping { get { lock (_gate) return _keeping && FronteraSharedClock.Now < _keepUntil; } }
         internal string Pages = "";
+        internal long Longest;
         internal readonly uint Session;
         internal readonly List<Message> Heard = new List<Message>();
         internal int Terminated, Disposed;
@@ -241,6 +242,7 @@ internal static class FronteraConsoleScreensTests
                             break;
                         case Op.Wake:
                             Check(_world.Display == FronteraDisplayState.Off && FronteraSharedClock.Now < message.At + 100_000 && message.Look <= _looks, "only a display that is off is woken");
+                            Check(message.Session == Session && message.Prelogon == !_world.User, "for exactly the session and the kind of screen that were proven");
                             Wakes++;
                             if (_world.DiesWaking) { Kill(); return; }
                             if (_world.SlowWake != null) { _ = Task.Run(async () => { await _world.SlowWake.Task.ConfigureAwait(false); await SayAsync(new Message(Op.Display) { Revision = message.Revision, Woken = FronteraWakeResult.Late }).ConfigureAwait(false); }); break; }
@@ -268,8 +270,11 @@ internal static class FronteraConsoleScreensTests
         {
             try
             {
+                var pace = Stopwatch.StartNew();
                 while (!_killed.Task.IsCompleted)
                 {
+                    Longest = Math.Max(Longest, pace.ElapsedMilliseconds); // This PC can be too busy to play a helper in time.
+                    pace.Restart();
                     if (!Mute)
                     {
                         var at = FronteraSharedClock.Now;
@@ -424,7 +429,7 @@ internal static class FronteraConsoleScreensTests
             Check(world.Given.Count == 1 && world.Given[0].Section == 0x20 && world.Given[0].Channel == 0x24 && world.Given[0].Link.Length == 16, "the peer gets its own two handles");
             var first = world.Screens.Look().Seen.Context;
             await Task.Delay(1200).ConfigureAwait(false);
-            Check(world.Screens.Look().Seen.Context == first && world.Helper.Shows(first) && world.Starts == 1, "a quiet page stays the same one");
+            Check(world.Screens.Look().Seen.Context == first && world.Helper.Shows(first) && world.Starts == 1, "a quiet page stays the same one: " + first + ", " + world.Screens.Look().Seen.Context + " " + world.Screens.Look().Disposition + " " + world.Screens.Look().Reason + ", shows " + world.Helper.Shows(first) + ", pages " + world.Helper.Pages + ", longest wait " + world.Helper.Longest + " ms");
             for (var page = 2; page < 7; page++)
             {
                 var before = world.Screens.Look()?.Seen.Context ?? 0;
@@ -690,6 +695,22 @@ internal static class FronteraConsoleScreensTests
                 await world.Showing(Kind.Locked).ConfigureAwait(false);
                 await world.Settled(false, "an attempt with such an account (" + what + ")").ConfigureAwait(false);
             }
+        using (var world = new World().Start()) // The totals alone would allow this one.
+        {
+            uint taken = 0;
+            var bent = 0;
+            world.Bend = account => taken = account.Capture;
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            world.Desktop = Desktop.Default;
+            await world.Showing(Kind.Locked).ConfigureAwait(false);
+            var first = world.Helper;
+            world.Bend = account => { if (Interlocked.Exchange(ref bent, 1) == 0) account.Capture = taken; };
+            world.Desktop = Desktop.Winlogon;
+            await world.Until(() => first.Disposed == 1 && world.Helpers.Count == 2, "more given out than was taken since the last account").ConfigureAwait(false);
+            Check(first.All(Op.Revoke).Length >= 2, "although the account before was right");
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            await world.Settled(false, "which").ConfigureAwait(false);
+        }
     }
 
     // Windows does not answer about the session any more. The helper still looks, and that is not enough for anything.
@@ -777,7 +798,7 @@ internal static class FronteraConsoleScreensTests
     // The wake has been sent, and then everything changes before the helper gets to it.
     private static async Task OvertakenWake()
     {
-        foreach (var (what, change) in new (string, Action<World>)[] { ("an unlock", it => it.Locked = false), ("the display", it => it.Display = FronteraDisplayState.On), ("a notice from Windows", it => it.Screens.Invalidate()), ("a Stop", it => _ = it.Screens.SettleAsync(it.Now + 2500)) })
+        foreach (var (what, change) in new (string, Action<World>)[] { ("an unlock", it => it.Locked = false), ("the display", it => it.Display = FronteraDisplayState.On), ("a notice from Windows", it => it.Screens.Invalidate()), ("a Stop", it => it.Screens.End()) })
             using (var world = new World { Desktop = Desktop.Default, Display = FronteraDisplayState.Off, SlowWake = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously) }.Start())
             {
                 await world.Until(() => world.Helper?.Wakes == 1, "a wake is on its way").ConfigureAwait(false);
@@ -786,6 +807,18 @@ internal static class FronteraConsoleScreensTests
                 await world.Until(() => world.Helper.All(Op.Revoke).Length == 1, what + " takes it back").ConfigureAwait(false);
                 world.SlowWake.TrySetResult(true);
             }
+        // After the end nothing begins again, whoever still asks for it. What came back is asked for later.
+        using (var world = new World().Start())
+        {
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            await world.Until(() => world.Helper.Keeping, "the display is kept on").ConfigureAwait(false);
+            world.Screens.End();
+            await world.Until(() => !world.Helper.MayLook && !world.Helper.Keeping, "the end takes everything back").ConfigureAwait(false);
+            var heard = world.Helper.Heard.Count;
+            await Task.Delay(500).ConfigureAwait(false);
+            Check(world.Helper.Heard.Count == heard && world.Starts == 1, "and although the screen is still there, nothing more is said or started");
+            await world.Settled(true, "an attempt that settles late").ConfigureAwait(false);
+        }
     }
 
     // A helper that dies with the wake in its hands has shown nothing. What became of the display is still unknown.
