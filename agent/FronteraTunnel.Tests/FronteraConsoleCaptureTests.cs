@@ -34,7 +34,7 @@ internal static class FronteraConsoleCaptureTests
                 rig.Now += after;
                 rig.Page = null;
                 if (revision != 0 || comparison == Comparison.Indeterminate) rig.Report(revision, comparison, 0);
-                var seen = rig.Observer.Observe(rig.Now, rig.Facts(), rig.Helper, rig.Surface(), rig.Page, false);
+                var seen = rig.Observer.Observe(rig.Now, rig.Facts(), rig.Helper, rig.Surface(), rig.Page);
                 state.Observe(rig.Now, scope, seen.Observation);
                 return seen;
             }

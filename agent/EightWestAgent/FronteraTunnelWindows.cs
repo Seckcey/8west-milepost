@@ -10,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using EightWest.DesktopSecurity;
 using EightWest.FronteraLocal;
+using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 
 namespace EightWest.Agent
@@ -219,6 +220,48 @@ namespace EightWest.Agent
             }
             finally { Marshal.FreeHGlobal(storage); }
         }
+
+        // ---- a helper on the ordinary desktop
+
+        // The token of exactly this sign-in, without any extra rights. Null for everybody else, also for a person whose programs all
+        // run as administrator. Only LocalSystem gets one.
+        internal static SafeAccessTokenHandle OpenOrdinaryToken(FronteraLogonIdentity expected)
+        {
+            if (expected?.IsComplete != true || !WTSQueryUserToken(expected.Session, out var token)) return null;
+            if (IsOrdinaryLogon(token.DangerousGetHandle(), expected)) return token;
+            token.Dispose();
+            return null;
+        }
+
+        // This token belongs to exactly this sign-in and has no extra rights.
+        internal static bool IsOrdinaryLogon(IntPtr token, FronteraLogonIdentity expected)
+        {
+            using (var identity = new WindowsIdentity(token))
+            {
+                var logon = ReadLogon(identity, (int)expected.Session, requireOrdinaryToken: true);
+                return logon != null && TryReadAuthentication(identity.Token, out var authentication)
+                    && expected.Equals(new FronteraLogonIdentity(expected.Session, logon.User, logon.Logon, authentication));
+            }
+        }
+
+        // This sign-in has the physical console right now, unlocked, and nobody else does.
+        internal static bool OwnsOpenConsole(FronteraLogonIdentity expected)
+        {
+            if (!IsActiveUnlockedConsole(expected.Session)) return false;
+            using (var token = OpenOrdinaryToken(expected)) return token != null && IsActiveUnlockedConsole(expected.Session);
+        }
+
+        // Where Windows asks for an administrator's approval. Only when that is always on its own secure desktop can nobody see or
+        // answer it from here. Anything else, or an unknown setting, is not supported on an open desktop. This never changes it.
+        internal static bool ApprovalsAreSeparate()
+        {
+            using (var root = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
+            using (var policy = root.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System"))
+                return ApprovalsAreSeparate(policy?.GetValue("EnableLUA"), policy?.GetValue("PromptOnSecureDesktop"), policy?.GetValue("EnableUIADesktopToggle"));
+        }
+
+        /// <param name="toggle">Lets some programs move the question to the ordinary desktop. Windows leaves it out when it is off.</param>
+        internal static bool ApprovalsAreSeparate(object enabled, object secure, object toggle) => enabled is int on && on == 1 && secure is int apart && apart == 1 && (toggle == null || (toggle is int moves && moves == 0));
 
         private static bool TokenValue(IntPtr token, int field, out int value)
             => GetTokenInformation(token, field, out value, sizeof(int), out var bytes) && bytes == sizeof(int);

@@ -30,7 +30,7 @@ namespace EightWest.Agent
             Attempt = attempt;
         }
 
-        internal bool Admits => State == "prelogon" || State == "locked";
+        internal bool Admits => State == "prelogon" || State == "locked" || State == "desktop"; // An open desktop that may not be shown is "ordinary".
         internal bool Same(FronteraConsoleReport other) => State == other.State && Revision == other.Revision && Attempt == other.Attempt;
         internal bool Valid => IsState(State) && Revision > 0 && Sequence > 0
             && (State == Starting || State == Active ? FronteraTunnelProof.TryHex(Attempt, 16, out var bytes) && FronteraTunnelProof.Nonzero(bytes) : Attempt == null);
@@ -39,7 +39,7 @@ namespace EightWest.Agent
         {
             switch (state)
             {
-                case "checking": case "paused": case "prelogon": case "locked": case "ordinary": case "unverified": case "remote":
+                case "checking": case "paused": case "prelogon": case "locked": case "desktop": case "ordinary": case "unverified": case "remote":
                 case "multiple": case "unsupported": case "starting": case "active": case "cleanup": case "unavailable": return true;
                 default: return false;
             }

@@ -25,7 +25,16 @@ namespace EightWest.Agent
         Account,    // After a withdrawal: what was going on has ended, and what came back.
         Finished,   // The last one.
         Display,    // What became of a wake, and whether the display is being kept on.
+        PanelEnd,   // The panel with the local Stop is gone, or somebody pressed it. Once.
     }
+
+    // What a helper may be used for. It is started for one of them and checks that itself.
+    internal enum FronteraHelperRole : byte { None, Protected, Ordinary }
+
+    // The panel with the local Stop, as the helper's own panel thread has proven it. A protected helper has none.
+    internal enum FronteraPanelState : byte { None, Starting, Visible, Lost }
+
+    internal enum FronteraPanelEnd : byte { None, Stop, Closed, Covered, Broken, Hung, Destroyed }
 
     // What became of the one event that wakes a display.
     internal enum FronteraWakeResult : byte { None, Sent, Late, OtherScreen, ScreenSaver, Unknown, Refused, DisplayOn, Unlocked }
@@ -37,13 +46,18 @@ namespace EightWest.Agent
         internal byte[] PeerLink;                      // Open
         internal ulong Section, Channel;               // Open
         internal ulong Cancel;                         // Open: an event. Once it is signaled, no display is woken any more
+        internal FronteraHelperRole Role;              // Open
+        internal ulong InputCancel;                    // Open: another event. While it is signaled, nothing is typed or clicked
         internal ulong Revision;                       // Permit, Revoke, Wake, Keep; Account and Display name the one that they answer
         internal ulong Look;                           // Permit, Wake: the look that it rests on; Look: its own number; Page: the display it was of
         internal ulong At;                             // Permit, Wake, Keep: its end; Look, Page: when Windows was asked
         internal uint Generation, Mapping;             // Permit; Account has the last ones
         internal uint Context, Layout;                 // Permit: the Agent's own numbers
-        internal uint Session;                         // Look; Wake: the one that it is for
-        internal bool Prelogon;                        // Wake: nobody has signed in there. Otherwise somebody has, and it is locked
+        internal uint Session;                         // Open, Look; Wake: the one that it is for
+        internal bool Prelogon;                        // Permit, Wake: nobody has signed in there. Otherwise somebody has, and it is locked
+        internal FronteraScreenKind Kind;              // Permit
+        internal bool Control;                         // Permit: this technician may type and click on it
+        internal byte[] ManifestDigest, ViewerSign;    // Permit: who this technician is, as the Agent itself has verified it. Both or neither
         internal FronteraConsoleDesktop Desktop;       // Look
         internal bool UiAccess;                        // Look
         internal FronteraLayoutIdentity Display;       // Look, or null
@@ -52,6 +66,12 @@ namespace EightWest.Agent
         internal FronteraPageComparison Comparison;    // Page
         internal uint Capture, Publication;            // Account: the last ones there were, or zero
         internal bool WorkSettled, InputsReleased, PrivateWiped, SharedReturned; // Account
+        internal uint LastDispatch, Started, Ended;    // Account: how many events there were. Never which ones
+        internal ushort Held;                          // Account: keys and buttons that are still down
+        internal bool DeliveryDoubted;                 // Account: nobody can say what became of one of them
+        internal FronteraPanelState Panel;             // Look
+        internal ulong PanelSequence, PanelAt;         // Look: the panel's own last proof, and when that was
+        internal FronteraPanelEnd PanelReason;         // PanelEnd, with the helper, its last look or zero, and the time
         internal bool On;                              // Keep; Display: it is being kept on
         internal FronteraWakeResult Woken;             // Display
 
@@ -64,7 +84,16 @@ namespace EightWest.Agent
         internal const int HeaderBytes = 28, MaximumBytes = 1024, IdBytes = 16, MaximumMonitor = 256;
         private const ulong MaximumSafe = (1UL << 53) - 1;
 
+        internal const int KeyBytes = 32;
+
         private static bool Moment(FronteraRecordFields f, ref ulong value) => f.U64(ref value) && value != 0 && value <= MaximumSafe;
+
+        // Who the viewer is: both values, or neither and then all of it zero.
+        private static bool Viewer(FronteraRecordFields f, FronteraHelperMessage m)
+        {
+            if (!f.RawOrNone(ref m.ManifestDigest, KeyBytes) || !f.RawOrNone(ref m.ViewerSign, KeyBytes)) return false;
+            return (m.ManifestDigest == null) == (m.ViewerSign == null) && (!m.Control || m.ViewerSign != null);
+        }
 
         private static bool Walk(FronteraRecordFields f, FronteraHelperMessage m)
         {
@@ -72,10 +101,11 @@ namespace EightWest.Agent
             {
                 case FronteraHelperOp.Open:
                     return f.U32(ref m.Helper) && m.Helper != 0 && f.Raw(ref m.PeerLink, IdBytes) && f.U64(ref m.Section) && m.Section != 0 && f.U32(ref m.SectionBytes) && m.SectionBytes != 0
-                        && f.U64(ref m.Channel) && m.Channel != 0 && m.Channel != m.Section && f.U64(ref m.Cancel) && m.Cancel != 0 && m.Cancel != m.Section && m.Cancel != m.Channel;
+                        && f.U64(ref m.Channel) && m.Channel != 0 && m.Channel != m.Section && f.U64(ref m.Cancel) && m.Cancel != 0 && m.Cancel != m.Section && m.Cancel != m.Channel
+                        && WalkRole(f, m) && f.U32(ref m.Session) && m.Session != 0 && f.U64(ref m.InputCancel) && m.InputCancel != 0 && m.InputCancel != m.Section && m.InputCancel != m.Channel && m.InputCancel != m.Cancel;
                 case FronteraHelperOp.Permit:
                     return f.U64(ref m.Revision) && m.Revision != 0 && Moment(f, ref m.Look) && Moment(f, ref m.At) && f.U32(ref m.Generation) && f.U32(ref m.Mapping) && (m.Generation != 0 || m.Mapping == 0)
-                        && f.U32(ref m.Context) && f.U32(ref m.Layout) && (m.Layout != 0 || m.Mapping == 0) && f.U32(ref m.PageRevision) && (m.Mapping != 0 || m.PageRevision == 0);
+                        && f.U32(ref m.Context) && f.U32(ref m.Layout) && (m.Layout != 0 || m.Mapping == 0) && f.U32(ref m.PageRevision) && (m.Mapping != 0 || m.PageRevision == 0) && WalkScreen(f, m) && Viewer(f, m);
                 case FronteraHelperOp.Revoke: return f.U64(ref m.Revision) && m.Revision != 0;
                 case FronteraHelperOp.Wake: return f.U64(ref m.Revision) && m.Revision != 0 && Moment(f, ref m.Look) && Moment(f, ref m.At) && f.U32(ref m.Session) && m.Session != 0 && f.Yes(ref m.Prelogon);
                 case FronteraHelperOp.Keep: return f.U64(ref m.Revision) && m.Revision != 0 && f.Yes(ref m.On) && Moment(f, ref m.At);
@@ -95,9 +125,41 @@ namespace EightWest.Agent
                     return true;
                 case FronteraHelperOp.Account:
                     return f.U64(ref m.Revision) && m.Revision != 0 && f.U32(ref m.Generation) && f.U32(ref m.Mapping) && f.U32(ref m.Capture) && f.U32(ref m.Publication)
-                        && f.Yes(ref m.WorkSettled) && f.Yes(ref m.InputsReleased) && f.Yes(ref m.PrivateWiped) && f.Yes(ref m.SharedReturned);
+                        && f.Yes(ref m.WorkSettled) && f.Yes(ref m.InputsReleased) && f.Yes(ref m.PrivateWiped) && f.Yes(ref m.SharedReturned)
+                        && f.U32(ref m.LastDispatch) && f.U32(ref m.Started) && f.U32(ref m.Ended) && f.U16(ref m.Held) && f.Yes(ref m.DeliveryDoubted);
+                case FronteraHelperOp.PanelEnd:
+                    var reason = (byte)m.PanelReason;
+                    if (!f.U32(ref m.Helper) || m.Helper == 0 || !f.U64(ref m.Look) || m.Look > MaximumSafe || !Moment(f, ref m.At) || !f.Choice(ref reason, 6) || reason == 0) return false;
+                    m.PanelReason = (FronteraPanelEnd)reason;
+                    return true;
                 default: return false;
             }
+        }
+
+        private static bool WalkRole(FronteraRecordFields f, FronteraHelperMessage m)
+        {
+            var role = (byte)m.Role;
+            if (!f.Choice(ref role, 2) || role == 0) return false;
+            m.Role = (FronteraHelperRole)role;
+            return true;
+        }
+
+        // What somebody may see is a lock curtain, a sign-in page or a desktop. Control needs a screen that somebody may see.
+        private static bool WalkScreen(FronteraRecordFields f, FronteraHelperMessage m)
+        {
+            var kind = (byte)m.Kind;
+            if (!f.Choice(ref kind, 4) || !f.Yes(ref m.Prelogon) || !f.Yes(ref m.Control)) return false;
+            m.Kind = (FronteraScreenKind)kind;
+            return m.Mapping == 0 ? !m.Control : m.Kind <= FronteraScreenKind.Ordinary && (!m.Prelogon || m.Kind == FronteraScreenKind.SignIn);
+        }
+
+        private static bool WalkPanel(FronteraRecordFields f, FronteraHelperMessage m)
+        {
+            var panel = (byte)m.Panel;
+            if (!f.Choice(ref panel, 3) || !f.U64(ref m.PanelSequence) || m.PanelSequence > MaximumSafe || !f.U64(ref m.PanelAt) || m.PanelAt > MaximumSafe) return false;
+            m.Panel = (FronteraPanelState)panel;
+            if ((m.PanelSequence == 0) != (m.PanelAt == 0)) return false;
+            return m.Panel == FronteraPanelState.None ? m.PanelSequence == 0 : m.Panel == FronteraPanelState.Starting || m.PanelSequence != 0;
         }
 
         private static bool WalkLook(FronteraRecordFields f, FronteraHelperMessage m)
@@ -106,7 +168,7 @@ namespace EightWest.Agent
             var shown = m.Display != null;
             if (!Moment(f, ref m.Look) || !Moment(f, ref m.At) || !f.U32(ref m.Session) || !f.Choice(ref desktop, 2) || !f.Yes(ref m.UiAccess) || !f.Yes(ref shown)) return false;
             m.Desktop = (FronteraConsoleDesktop)desktop;
-            if (!shown) return true;
+            if (!shown) return WalkPanel(f, m);
             var d = m.Display;
             ulong adapter = d?.Adapter ?? 0;
             uint source = d?.Source ?? 0, target = d?.Target ?? 0, width = d?.Width ?? 0, height = d?.Height ?? 0, rotation = d?.Rotation ?? 0, dpi = d?.Dpi ?? 0;
@@ -115,7 +177,7 @@ namespace EightWest.Agent
             if (!f.U64(ref adapter) || !f.U32(ref source) || !f.U32(ref target) || !f.Wide(ref monitor, MaximumMonitor) || !f.I32(ref left) || !f.I32(ref top) || !f.U32(ref width) || !f.U32(ref height)
                 || !f.U32(ref rotation) || !f.U32(ref dpi)) return false;
             m.Display = new FronteraLayoutIdentity(adapter, source, target, monitor, left, top, width, height, rotation, dpi);
-            return m.Display.IsValid;
+            return m.Display.IsValid && WalkPanel(f, m);
         }
 
         // The whole size of the record that begins with these 8 bytes, or zero.
@@ -158,7 +220,7 @@ namespace EightWest.Agent
 
     internal sealed class FronteraHelperOrder
     {
-        private bool _opened, _ready, _finishing, _finished, _woken;
+        private bool _opened, _ready, _finishing, _finished, _woken, _panelEnded;
         internal bool Finished => _finished;
 
         private static bool Once(ref bool done, bool allowed)
@@ -184,6 +246,7 @@ namespace EightWest.Agent
                 case FronteraHelperOp.Page:
                 case FronteraHelperOp.Account:
                 case FronteraHelperOp.Display: return _ready;
+                case FronteraHelperOp.PanelEnd: return Once(ref _panelEnded, _ready);
                 case FronteraHelperOp.Finished: return Once(ref _finished, _finishing);
                 default: return false;
             }

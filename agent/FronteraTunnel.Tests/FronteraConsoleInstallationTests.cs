@@ -94,7 +94,7 @@ internal static class FronteraConsoleInstallationTests
         internal bool Signed = true, Service = true, Verifier = true;
         internal string Unsafe;
         internal int Looks;
-        internal Action WhileReading;
+        internal Action WhileReading, WhileLooking;
         public FileStream Pin(string path, Func<Stream, bool> right)
         {
             Looks++;
@@ -106,7 +106,7 @@ internal static class FronteraConsoleInstallationTests
             return null;
         }
         public bool Vouched(string catalog, string path, FileStream open, byte[] digest) => Signed && File.Exists(catalog) && Digest(File.ReadAllBytes(path)) == FronteraTunnelProof.Hex(digest);
-        public bool VerifierReady() => Verifier;
+        public bool VerifierReady() { WhileLooking?.Invoke(); return Verifier; } // After the files were looked at.
         public bool ServiceReady(string image) => Service && image.EndsWith(@"\Frontera\Frontera.Peer.exe", StringComparison.Ordinal);
     }
 
@@ -146,6 +146,7 @@ internal static class FronteraConsoleInstallationTests
                     if (!file.EndsWith(".cat", StringComparison.Ordinal))
                     {
                         File.WriteAllBytes(path, content.Select((b, at) => at == 12 ? (byte)(b ^ 1) : b).ToArray());
+                        File.SetLastWriteTimeUtc(path, written.AddSeconds(2)); // Two writes can fall into the same moment of the clock.
                         all.Look();
                         Check(all.Candidate == null, "another " + file + " ends it");
                     }
@@ -217,34 +218,61 @@ internal static class FronteraConsoleInstallationTests
                     }
                 }
 
-            // Nothing is verified yet. While the files are read, one is replaced by another and then put back. It was never missing.
-            played = new Played { Signed = false };
+            // Nothing is verified yet. One file is replaced by another and then put back, while the files are read or just before that,
+            // while it is found out how they look. It was never missing.
+            foreach (var before in new[] { false, true })
+            {
+                played = new Played { Signed = false };
+                Install();
+                using (var all = Open())
+                using (var reading = new ManualResetEventSlim())
+                using (var go = new ManualResetEventSlim())
+                {
+                    Check(all.Candidate == null, "not yet");
+                    played.Signed = true;
+                    var first = 0;
+                    Action wait = () => { if (Interlocked.Exchange(ref first, 1) == 0) { reading.Set(); Hold(go.Wait(5000)); } };
+                    if (before) played.WhileLooking = wait; else played.WhileReading = wait;
+                    var slow = Task.Run(all.Qualify);
+                    Check(reading.Wait(5000), "reading");
+                    var path = PathOf("frontera-console.cat");
+                    var content = File.ReadAllBytes(path);
+                    DateTime made = File.GetCreationTimeUtc(path), written = File.GetLastWriteTimeUtc(path);
+                    File.WriteAllText(path, "something longer than before");
+                    all.Look();
+                    File.WriteAllBytes(path, content);
+                    File.SetCreationTimeUtc(path, made);
+                    File.SetLastWriteTimeUtc(path, written);
+                    go.Set();
+                    Check(slow.Wait(5000) && slow.Result == null && all.Candidate == null, "what was read across a change that somebody saw is worth nothing");
+                    all.Look();
+                    Check(all.Candidate != null, "the next look reads it again");
+                }
+            }
+
+            // Another installation with the same programs is verified while one of them is being read.
+            played = new Played();
             Install();
             using (var all = Open())
-            using (var reading = new ManualResetEventSlim())
-            using (var go = new ManualResetEventSlim())
             {
-                Check(all.Candidate == null, "not yet");
-                played.Signed = true;
-                var first = 0;
-                played.WhileReading = () => { if (Interlocked.Exchange(ref first, 1) == 0) { reading.Set(); Hold(go.Wait(5000)); } };
-                var slow = Task.Run(all.Qualify);
-                Check(reading.Wait(5000), "reading");
-                var path = PathOf("frontera-console.cat");
-                var content = File.ReadAllBytes(path);
-                DateTime made = File.GetCreationTimeUtc(path), written = File.GetLastWriteTimeUtc(path);
-                File.WriteAllText(path, "something longer than before");
-                all.Look();
-                File.WriteAllBytes(path, content);
-                File.SetCreationTimeUtc(path, made);
-                File.SetLastWriteTimeUtc(path, written);
-                go.Set();
-                Check(slow.Wait(5000) && slow.Result == null && all.Candidate == null, "what was read across a change that somebody saw is worth nothing");
-                all.Look();
-                Check(all.Candidate != null, "the next look reads it again");
+                var approved = all.Candidate;
+                var image = new Slow(File.ReadAllBytes(all.Peer), () =>
+                {
+                    File.WriteAllText(PathOf("frontera-console.json"), File.ReadAllText(PathOf("frontera-console.json")) + " ");
+                    Check(all.Qualify() is string other && other != approved, "another one");
+                });
+                Check(!all.IsPeer(approved, image), "then it does not start for the one that was approved");
+                using (var same = File.OpenRead(all.Peer)) Check(all.IsPeer(all.Candidate, same), "although it is the same program");
             }
         }
         finally { Directory.Delete(root, true); }
+    }
+
+    private sealed class Slow : MemoryStream
+    {
+        private Action _meanwhile;
+        internal Slow(byte[] content, Action meanwhile) : base(content) { _meanwhile = meanwhile; }
+        public override int Read(byte[] buffer, int offset, int count) { Interlocked.Exchange(ref _meanwhile, null)?.Invoke(); return base.Read(buffer, offset, count); }
     }
 
     private static void Hold(bool passed) { if (!passed) throw new TimeoutException(); }

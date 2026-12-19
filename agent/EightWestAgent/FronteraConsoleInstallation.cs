@@ -57,7 +57,9 @@ namespace EightWest.Agent
         private readonly object _reading = new object(); // While the files are read. Taken first.
         private readonly object _gate = new object();
         private long _breaks;
-        private string _readStamp; // How the files looked when the read that is going on began.
+        private bool _readsFiles; // With _readStamp, how they looked when that began.
+        private string _readStamp;
+        private List<string> _seen; // What others saw while that was being found out.
         private Verified _verified;
         private string _refused; // How the files looked when they did not fit. Nothing is read again before that changes.
 
@@ -86,7 +88,8 @@ namespace EightWest.Agent
         private string PathOf(string part) => part == "agent" ? _agent : Path.Combine(_folder, Files[part]);
 
         private bool Fits(string part, string approved, Stream image)
-            => Volatile.Read(ref _verified) is Verified now && now.Candidate == approved && DigestOf(image) == now.Digests[part];
+            => Volatile.Read(ref _verified) is Verified now && now.Candidate == approved && DigestOf(image) == now.Digests[part]
+                && Volatile.Read(ref _verified)?.Candidate == approved; // Reading the program takes a while.
 
         private static string DigestOf(Stream content)
         {
@@ -101,7 +104,8 @@ namespace EightWest.Agent
             catch (Exception) { stamp = null; }
             lock (_gate)
             {
-                if (_readStamp != null && _readStamp != stamp) _breaks++; // Also when they look right again before it ends.
+                if (_seen != null) _seen.Add(stamp);
+                else if (_readsFiles && _readStamp != stamp) _breaks++; // Also when they look right again before it ends.
                 if (_verified != null && _verified.Stamp == stamp) return;
                 if (_verified != null || stamp == null) // Whatever it is now, it is not what was verified. What is being read for that is void.
                 {
@@ -124,14 +128,21 @@ namespace EightWest.Agent
         {
             long breaks;
             string candidate = null, stamp = null;
+            lock (_gate)
+            {
+                breaks = _breaks;
+                _seen = new List<string>();
+                _refused = null; // That is being found out again.
+            }
             Dictionary<string, string> digests = null;
             try { stamp = Stamp(); }
             catch (Exception) { /* Like a missing one. */ }
             lock (_gate)
             {
-                breaks = _breaks;
+                if (_seen.Exists(other => other != stamp)) _breaks++;
+                _seen = null;
+                _readsFiles = true;
                 _readStamp = stamp;
-                _refused = null; // That is being found out again.
             }
             try
             {
@@ -141,7 +152,7 @@ namespace EightWest.Agent
             catch (Exception) { candidate = null; }
             lock (_gate)
             {
-                _readStamp = null;
+                _readsFiles = false;
                 if (breaks != _breaks) return null; // Something did not fit in the meantime. The next look begins again.
                 Volatile.Write(ref _verified, candidate == null ? null : new Verified { Candidate = candidate, Digests = digests, Stamp = stamp });
                 _refused = candidate == null ? stamp : null;
