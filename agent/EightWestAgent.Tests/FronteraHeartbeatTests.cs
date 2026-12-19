@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Net;
 using System.Reflection;
 using System.Threading;
@@ -21,6 +22,29 @@ namespace EightWest.Agent.Tests
             InFlightAndWithdrawal(check);
             EnrollmentIsolationAndStop(check);
             IdentityWhileSuppressed(check);
+            ConsoleOfferWithoutParts(check);
+        }
+
+        // Milepost offers sessions that follow the Windows screen, and this computer does not have the verified parts for them.
+        private static void ConsoleOfferWithoutParts(Action<bool, string> check)
+        {
+            var rig = new Rig();
+            Dictionary<string, object> sent = null;
+            var offered = Reply(generation: 7);
+            rig.Hooks.HeartbeatSend = (_, body) =>
+            {
+                sent = (Dictionary<string, object>)body;
+                return offered;
+            };
+            rig.Heartbeat();
+            check(rig.Worker.CurrentFronteraOffer() != null && !sent.ContainsKey("frontera_candidate_sha256")
+                && !((string[])sent["capabilities"]).Contains("frontera_console_v1"), "without the parts the heartbeat is what it always was");
+            var console = (Dictionary<string, object>)offered["frontera"];
+            console["payload"] = "frontera_console_v1";
+            console["candidate_sha256"] = new string('a', 64);
+            rig.Clock += 1000;
+            rig.Heartbeat();
+            check(rig.Worker.CurrentFronteraOffer() == null, "an offer for parts that are not installed is none, and it ends the one before");
         }
 
         // Drive the actual ServiceBase callback on an unstarted service object.

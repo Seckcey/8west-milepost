@@ -27,7 +27,7 @@ namespace EightWest.Agent
         {
             // Even a notification from another session is only a hint. The worker
             // independently checks the physical console and its current offer.
-            _worker.SignalFronteraRun();
+            _worker.SignalFronteraSession();
         }
 
         protected override bool OnPowerEvent(PowerBroadcastStatus status)

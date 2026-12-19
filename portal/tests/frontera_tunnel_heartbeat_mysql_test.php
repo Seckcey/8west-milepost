@@ -9,13 +9,13 @@ if (PHP_SAPI !== 'cli') {
 
 require_once __DIR__ . '/frontera_tunnel_fixture.php';
 
-function frt_heartbeat(string $upstream, string $bearer, bool $support = false): array
+function frt_heartbeat(string $upstream, string $bearer, bool $support = false, ?array $fields = null): array
 {
     $curl = curl_init($upstream . '/api/heartbeat.php');
     try {
         curl_setopt_array($curl, [
             CURLOPT_POST => true,
-            CURLOPT_POSTFIELDS => json_encode(['agent_version' => $support ? '1.33.4' : '1.31.1', 'last_user' => 'synthetic-user',
+            CURLOPT_POSTFIELDS => json_encode($fields ?? ['agent_version' => $support ? '1.33.4' : '1.31.1', 'last_user' => 'synthetic-user',
                 'capabilities' => ['heartbeat_presence', 'inventory', 'rustdesk_remote_in',
                     ...($support ? ['frontera_support_v1'] : [])]], JSON_THROW_ON_ERROR),
             CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-Forwarded-Proto: https', 'Authorization: Bearer ' . $bearer],
@@ -133,6 +133,40 @@ try {
     frt_check($status === 200 && ($revoked['frontera'] ?? null) === $offer,
         'Removing the policy must restore attended discovery on the next heartbeat');
     echo "PASS authorized, legacy and revoked enrollment transitions\n";
+
+    $stage = 'offer sessions on the Windows screen only to the chosen computer with the approved parts';
+    $parts = str_repeat('ab', 32);
+    $pilot = ['enabled' => true, 'client_id' => 23, 'agent_id' => 31, 'enrollment_generation' => $generation, 'candidate_sha256' => $parts];
+    $chosen = ['support_approvals' => [$approval], 'console_pilot' => $pilot] + $profile;
+    $said = ['agent_version' => '1.33.8', 'last_user' => '', 'frontera_candidate_sha256' => $parts,
+        'capabilities' => ['heartbeat_presence', 'inventory', 'frontera_support_v1', 'frontera_console_v1']];
+    $beat = static function (array $change = [], array $without = []) use ($upstream, $tokens, $said, $pdo): array {
+        [$status, $reply] = frt_heartbeat($upstream, $tokens[31]['bearer'], fields: array_diff_key($change + $said, array_flip($without)));
+        frt_check($status === 200 && ($reply['ok'] ?? false) === true && ($reply['agent_id'] ?? null) === 31, 'Core heartbeat');
+        return [$reply['frontera'] ?? null, (string)$pdo->query('SELECT capabilities_json FROM agents WHERE id = 31')->fetchColumn()];
+    };
+    frt_config($root, $config, ['support_approvals' => [$approval]] + $profile);
+    [$ordinary, $stored] = $beat();
+    frt_check(array_keys($ordinary) === ['contract', 'generation', 'ttl_seconds'] && str_contains($stored, 'frontera_candidate:' . $parts),
+        'The parts are remembered, and nothing is offered that nobody chose');
+    frt_config($root, $config, $chosen);
+    [$console] = $beat();
+    frt_check(is_int($console['generation'] ?? null) && !in_array($console['generation'], [$generation, $ordinary['generation']], true)
+        && $console === ['contract' => FRONTERA_TEST_PROTOCOL, 'generation' => $console['generation'], 'ttl_seconds' => 90,
+            'payload' => 'frontera_console_v1', 'candidate_sha256' => $parts], 'Exactly the five fields, under its own generation');
+    frt_check($beat()[0] === $console, 'The next check-in extends the same offer');
+    frt_check($beat(['frontera_candidate_sha256' => str_repeat('cd', 32)])[0] === null && $beat([], ['frontera_candidate_sha256'])[0] === null,
+        'Other or unnamed parts get no offer at all');
+    frt_check($beat()[0] === $console, 'The approved parts again');
+    [$silent, $stored] = $beat([], ['capabilities']);
+    frt_check($silent === $ordinary && !str_contains($stored, 'frontera_console_v1') && !str_contains($stored, 'frontera_candidate:')
+        && str_contains($stored, 'frontera_support_v1') && str_contains($stored, 'inventory'), 'A check-in without its list no longer speaks for the parts');
+    frt_check($beat(['agent_version' => '1.33.7'])[0] === $ordinary, 'An older version keeps the ordinary offer');
+    frt_check($beat(['capabilities' => ['frontera_support_v1', 'frontera_candidate:' . $parts]])[0] === $ordinary, 'The list itself cannot name parts');
+    frt_config($root, $config, ['console_pilot' => ['enabled' => false] + $pilot] + $chosen);
+    frt_check($beat()[0] === $ordinary, 'Switching it off restores the ordinary offer');
+    frt_config($root, $config, $profile);
+    echo "PASS sessions on the Windows screen are offered to one computer with the approved parts\n";
 
     $stage = 'reject v2 discovery for the foreign enrolled device and invalid bearer';
     [$status, $other] = frt_heartbeat($upstream, $tokens[32]['bearer']);

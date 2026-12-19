@@ -24,6 +24,9 @@ const MP_RUSTDESK_INBOUND_WATCH_MIN_VERSION = '1.31.0';
 /** Server-only, independent of hello v2. The replacement key has not checked in yet. */
 const MP_KEY_CHANGED_MARKER = 'key_changed';
 
+/** Server-only too: the installed Frontera parts this computer reported, stored beside its capabilities. */
+const MP_FRONTERA_CANDIDATE_RECEIPT = 'frontera_candidate:';
+
 /** Add the hold to the fresh enrollment list, never to the previous installation's claims. */
 function mp_key_changed_add(?string $json): string
 {
@@ -47,6 +50,37 @@ function mp_key_changed_remove(?string $json): ?string
     return $caps === [] ? null : json_encode(array_values($caps), JSON_THROW_ON_ERROR);
 }
 
+/** The reported parts count only together with the capability they belong to. An agent's own list can never carry this entry. */
+function mp_frontera_candidate_add(array $caps, mixed $candidate): array
+{
+    if (in_array('frontera_console_v1', $caps, true) && is_string($candidate)
+        && preg_match('/\A[0-9a-f]{64}\z/', $candidate) === 1 && $candidate !== str_repeat('0', 64)) {
+        $caps[] = MP_FRONTERA_CANDIDATE_RECEIPT . $candidate;
+    }
+    return $caps;
+}
+
+function mp_frontera_candidate_stored(?string $json): ?string
+{
+    $caps = json_decode((string)$json, true);
+    foreach (is_array($caps) ? $caps : [] as $cap) {
+        if (is_string($cap) && str_starts_with($cap, MP_FRONTERA_CANDIDATE_RECEIPT)) {
+            return substr($cap, strlen(MP_FRONTERA_CANDIDATE_RECEIPT));
+        }
+    }
+    return null;
+}
+
+/** A check-in without a capability list does not speak for the installed parts. Null when there is nothing to take away. */
+function mp_frontera_console_withdraw(?string $json): ?string
+{
+    $caps = json_decode((string)$json, true);
+    if (!is_array($caps)) return null;
+    $kept = array_filter($caps, static fn($cap): bool => $cap !== 'frontera_console_v1'
+        && !(is_string($cap) && str_starts_with($cap, MP_FRONTERA_CANDIDATE_RECEIPT)));
+    return count($kept) === count($caps) ? null : json_encode(array_values($kept), JSON_THROW_ON_ERROR);
+}
+
 /**
  * The known-capability universe. Keyed by capability key; each row:
  *   label       human-facing name for the NOC card
@@ -61,6 +95,8 @@ function mp_capabilities_registry(): array
     return [
         'heartbeat_presence' => ['label' => 'Heartbeat + presence',          'platforms' => ['windows', 'macos', 'linux'], 'min_version' => null],
         'frontera_support_v1' => ['label' => 'Frontera support approval verification', 'platforms' => ['windows'], 'min_version' => '1.33.4'],
+        // 1.33.7 does not have it. The approved installation is checked separately, by its digest.
+        'frontera_console_v1' => ['label' => 'Frontera on the Windows sign-in and lock screen', 'platforms' => ['windows'], 'min_version' => '1.33.8'],
         'inventory'          => ['label' => 'Hardware/software inventory',   'platforms' => ['windows', 'macos', 'linux'], 'min_version' => null],
         // 0.1.0 = the first Linux build shipping the bounded, read-only host-health inventory.
         'linux_host_health'  => ['label' => 'Linux host health inventory',   'platforms' => ['linux'],          'min_version' => '0.1.0'],
@@ -294,7 +330,7 @@ function mp_agent_supports_capability(array $agentRow, string $capability): bool
     // Mac remote/companion reports, the Windows inbound watch and the Linux terminal also need a stable build.
     // Other legacy capabilities retain their existing version/authorization contracts.
     if ($capability === 'macos_host_health' || str_starts_with($capability, 'native_')
-        || in_array($capability, ['frontera_support_v1', 'macos_rustdesk_managed_credential', 'macos_rustdesk_attended',
+        || in_array($capability, ['frontera_support_v1', 'frontera_console_v1', 'macos_rustdesk_managed_credential', 'macos_rustdesk_attended',
             'macos_westy_companion', 'rustdesk_inbound_watch_v1',
             'linux_realtime_ws', 'linux_terminal', 'linux_terminal_key', 'linux_terminal_off', 'linux_terminal_blocked'], true)) {
         $version = trim((string)($agentRow['agent_version'] ?? ''));

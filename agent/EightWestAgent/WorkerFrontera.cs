@@ -19,6 +19,9 @@ namespace EightWest.Agent
         private FronteraInstalledForeground _fronteraForeground;
         private FronteraPauseSetting _fronteraPause;
         private FronteraPauseStation _fronteraPauseStation;
+        private readonly object _fronteraInstallationGate = new object(); // Never taken while another lock is held. Checking takes a while.
+        private FronteraConsoleInstallation _fronteraInstallation;
+        private FronteraConsoleService _fronteraConsole; // Only while the parts for sessions that follow the Windows screen are installed.
 
         private readonly struct FronteraHeartbeat
         {
@@ -92,7 +95,8 @@ namespace EightWest.Agent
                 if (_fronteraAgentId == 0) _fronteraAgentId = FronteraTunnelOffer.ReadAgentId(response);
                 _fronteraOffer = heartbeat.CanPublish && !FronteraIsolated
                     && FronteraTunnelOffer.TryRead(response, heartbeat.Origin, heartbeat.Bearer,
-                    _fronteraAgentId, FronteraElapsedMilliseconds, out var next) ? next.BindEpoch(_fronteraOffer) : null;
+                    _fronteraAgentId, FronteraElapsedMilliseconds, out var next)
+                    && (!next.Console || next.Candidate == Volatile.Read(ref _fronteraConsole)?.Candidate) ? next.BindEpoch(_fronteraOffer) : null;
             }
             NotifyFronteraRun();
         }
@@ -165,6 +169,60 @@ namespace EightWest.Agent
             Volatile.Read(ref _fronteraPauseStation)?.Signal();
         }
 
+        // Safe on a callback of Windows, which says only that something about a session has changed.
+        internal void SignalFronteraSession()
+        {
+            var run = Volatile.Read(ref _fronteraRun);
+            if (run == null) Volatile.Read(ref _fronteraConsole)?.WindowsChanged();
+            else run.Signal(windows: true);
+            Volatile.Read(ref _fronteraPauseStation)?.Signal();
+        }
+
+        // The digest of the installed parts for sessions that follow the Windows screen, or null. Without the file that names them
+        // this does nothing. Called before each heartbeat, because Windows may not be able to check signatures right after a start.
+        private string ReadFronteraCandidate()
+        {
+            if (_runtimeTestHooks != null) return null;
+            try
+            {
+                lock (_fronteraInstallationGate)
+                {
+                    if (_fronteraConsole == null)
+                    {
+                        if (_fronteraPause == null || !FronteraConsoleInstallation.IsPresent) return null;
+                        StartFronteraConsole();
+                    }
+                    else if (_fronteraConsole.Candidate == null) _fronteraInstallation.Retry();
+                }
+            }
+            catch (Exception ex) { Log.Warn("Frontera's parts for the Windows screen could not be checked. " + ex.GetType().Name); }
+            return _fronteraConsole?.Candidate;
+        }
+
+        private void StartFronteraConsole()
+        {
+            if (_fronteraInstallation == null) _fronteraInstallation = FronteraConsoleInstallation.OfThisAgent();
+            else _fronteraInstallation.Retry();
+            var parts = _fronteraInstallation;
+            if (parts.Candidate == null) return;
+            FronteraConsoleHost host = null;
+            var display = new FronteraDisplayWatch(() => host?.SignalConsoleChange());
+            host = new FronteraConsoleHost(() => parts.Candidate != null,
+                launch => new FronteraPeerLaunch(new FronteraPeerWindows(FronteraConsoleInstallation.Service, parts.Peer, @"\\.\pipe\8WestIT.Frontera.Peer.", launch, parts.IsPeer)),
+                epoch => new FronteraConsoleScreens(() => epoch.ReadTime().Elapsed, FronteraTunnelWindows.ReadPhysicalSnapshot,
+                    new FronteraHelperWindows(parts.Helper, @"\\.\pipe\8WestIT.Frontera.Helper.", parts.IsHelper), () => display.State, line => Log.Info("Frontera: " + line)));
+            var rule = new FronteraReadinessRule(() => FronteraElapsedMilliseconds, () => _fronteraPause.Read(), () => parts.Candidate, () => host.Occupancy);
+            var readiness = new FronteraConsoleReadiness(() => FronteraElapsedMilliseconds, FronteraTunnelWindows.ReadPhysicalSnapshot, rule,
+                () => Volatile.Read(ref _fronteraRun)?.Wake());
+            var made = new FronteraConsoleService(host, readiness, () => parts.Candidate, display, parts);
+            lock (_fronteraGate)
+            {
+                if (_fronteraStopped) { made.Dispose(); return; }
+                Volatile.Write(ref _fronteraConsole, made);
+            }
+            readiness.Start();
+        }
+
         // Null while new sessions are paused, and when the setting is missing.
         private long? ReadFronteraAdmission()
         {
@@ -206,7 +264,7 @@ namespace EightWest.Agent
                     existing = started = new WorkerFronteraRun(host, CurrentFronteraOffer, ReadFronteraRunTime,
                         exchange, hooks?.FronteraBrokerExpiry, readConsole: hooks == null && host is FronteraInstalledForeground
                             ? FronteraTunnelWindows.ReadConsoleState : null,
-                        admission: hooks == null ? ReadFronteraAdmission : (Func<long?>)null);
+                        admission: hooks == null ? ReadFronteraAdmission : (Func<long?>)null, follow: () => Volatile.Read(ref _fronteraConsole));
                     Volatile.Write(ref _fronteraRun, existing);
                 }
             }
@@ -223,7 +281,7 @@ namespace EightWest.Agent
             {
                 return FronteraTunnelWindows.IsInstalledService()
                     ? _fronteraForeground = new FronteraInstalledForeground(() => FronteraElapsedMilliseconds,
-                        () => CurrentFronteraOffer() != null, enableMediaChannel: true) : null;
+                        () => CurrentFronteraOffer()?.Console == false, enableMediaChannel: true) : null;
             }
             catch (Exception) { return null; }
         }
@@ -232,6 +290,7 @@ namespace EightWest.Agent
         {
             Interlocked.Exchange(ref _fronteraPauseStation, null)?.Dispose();
             Interlocked.Exchange(ref _fronteraForeground, null)?.Dispose();
+            Volatile.Read(ref _fronteraConsole)?.Dispose(); // It stays readable, for whatever of it is still ending.
         }
     }
 }
