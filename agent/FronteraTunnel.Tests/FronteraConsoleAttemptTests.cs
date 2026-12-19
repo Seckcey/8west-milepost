@@ -29,7 +29,8 @@ internal static partial class Program
         Interlocked.Increment(ref _attemptChecks);
     }
 
-    internal static int TestConsoleAttempts()
+    /// <param name="only">Names of cases, separated by commas. Then each of them runs this many times at once, to catch what happens rarely.</param>
+    internal static int TestConsoleAttempts(string only = null, int copies = 1)
     {
         _attemptChecks = 0;
         ThreadPool.SetMinThreads(128, 128); // The worlds only wait, but each needs its threads at the same moment.
@@ -56,10 +57,11 @@ internal static partial class Program
             ("stopped long before", () => AttemptUnclean("a peer that had stopped long before it said so", world => world.Configure = peer => peer.StoppedBefore = 2_600_000)),
             ("stops in the future", () => AttemptUnclean("a peer that has not stopped yet", world => world.Configure = peer => peer.StoppedBefore = -900_000, relay: null)),
             ("judged too late", () => AttemptUnclean("a Stop that its own judge calls late", world => world.Screens.InSettle = () => Interlocked.Exchange(ref world.Jump, 2600))),
-            ("long wait", AttemptLongWait),
+            ("long wait", AttemptLongWait), ("same registration", AttemptRegistration),
             ("stale name", AttemptStaleName), ("clock fault", AttemptClockFault), ("pause", AttemptPause),
             ("relay refuses", () => AttemptUnclean("a relay that does not confirm", world => world.Configure = peer => peer.RelayConfirms = false)),
         };
+        if (only != null) cases = cases.Where(it => only.Split(',').Contains(it.Name)).SelectMany(it => Enumerable.Repeat(it, copies)).ToArray();
         var failures = new List<string>();
         Task.WhenAll(cases.Select(it => Task.Run(async () =>
         {
@@ -200,6 +202,7 @@ internal static partial class Program
         public void Terminate() { Interlocked.Increment(ref Terminated); _killed.TrySetResult(true); Crash(); }
         public void Dispose() { Disconnect(); Interlocked.Increment(ref Disposed); }
         private readonly TaskCompletionSource<bool> _killed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        private bool _closing;
         internal bool Crashed;
         internal void Crash() => _pipe?.Dispose();
         internal bool Has(Op op) { lock (Heard) return Heard.Any(it => it.Op == op); }
@@ -222,6 +225,8 @@ internal static partial class Program
             await _writing.WaitAsync().ConfigureAwait(false);
             try
             {
+                if (_closing && (message.Op == Op.Granted || message.Op == Op.Screen || message.Op == Op.Begun)) return; // Like the real one, which has stopped by then.
+                _closing |= message.Op == Op.Closing;
                 var bytes = Record.Encode(message, _launch, _attempt, ++_sent);
                 Hold(bytes != null, "the played peer writes valid records");
                 await _pipe.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
@@ -449,7 +454,7 @@ internal static partial class Program
             while (!reached())
             {
                 if (_fault != null) throw new InvalidOperationException("A played part failed: " + _fault.Message, _fault);
-                if (limit.ElapsedMilliseconds > milliseconds) throw new TimeoutException("never happened: " + what + ". The run stopped at " + (Binding?.Run.StopStage ?? "nothing") + ", the peer heard " + string.Join(" ", Peer?.All().Select(it => it.Op.ToString()).Distinct() ?? new string[0]) + " and gave " + (Peer?.Grants ?? 0) + " grants. The broker was asked " + string.Join(" ", Asked.Take(12)));
+                if (limit.ElapsedMilliseconds > milliseconds) throw new TimeoutException("never happened: " + what + ". The run stopped at " + (Binding?.Run.StopStage ?? "nothing") + ", the peer heard " + string.Join(" ", Peer?.All().Select(it => it.Op.ToString()).Distinct() ?? new string[0]) + " and gave " + (Peer?.Grants ?? 0) + " grants. Retired: " + Binding?.Run.Retirement + ", holding " + Binding?.Run.IsHoldingHostCompletion + ". The broker was asked " + string.Join(" ", Asked.Take(12)));
                 await Task.Delay(5).ConfigureAwait(false);
             }
             Interlocked.Increment(ref _attemptChecks);
@@ -463,7 +468,7 @@ internal static partial class Program
         internal async Task Stopped(bool confirmed, string what)
         {
             await Until(() => Binding != null && Host.TryGetLastStopOutcome(Binding, out _, out _) && !Host.HasPendingObservation(Binding), what + " settles", 16_000).ConfigureAwait(false);
-            Hold(Host.TryGetLastStopOutcome(Binding, out var hadMedia, out var isConfirmed) && hadMedia && isConfirmed == confirmed, what + (confirmed ? " is confirmed" : " is never confirmed"));
+            Hold(Host.TryGetLastStopOutcome(Binding, out var hadMedia, out var isConfirmed) && hadMedia && isConfirmed == confirmed, what + (confirmed ? " is confirmed" : " is never confirmed") + ". Had media " + hadMedia + ", relay heard " + Peer.RelayHeard + ", retired " + Binding.Run.Retirement + ", settled " + Screens.Settled + ", " + Host.LastEnd);
             Hold(Screens.Disposed && !Screens.MayLook && Peer.Disposed == 1, "nothing of it is left");
             // A scheduler that asks only now gets the same answer as one that asked in time.
             var late = await Host.DrainAsync(AttemptId, Now + 1000, CancellationToken.None).ConfigureAwait(false);
@@ -609,6 +614,32 @@ internal static partial class Program
             Hold(world.Screens.Permits == given, "and no leave is given any more");
             await world.Stopped(true, "a Stop in the middle of a look").ConfigureAwait(false);
         }
+    }
+
+    // The offer stays, and only the session ends. After a clean one the PC goes on under its registration. After one that the relay
+    // never confirmed, everything here may be settled, and the registration has to run out all the same.
+    private static async Task AttemptRegistration()
+    {
+        foreach (var confirms in new[] { true, false })
+            using (var world = new AttemptWorld { Configure = peer => peer.RelayConfirms = confirms })
+            {
+                await world.Active().ConfigureAwait(false);
+                world.Binding.Run.Stop();
+                await world.Stopped(confirms, "a session that was stopped here").ConfigureAwait(false);
+                int Polls() { lock (world.Asked) return world.Asked.Count(it => it == "Poll"); }
+                var polls = Polls();
+                if (confirms)
+                {
+                    await world.Until(() => Polls() > polls, "the PC goes on asking for the next session", 15_000).ConfigureAwait(false); // It does that every ten seconds.
+                    Hold(world.Binding.Run.Retirement == FronteraTunnelRetirement.None, "under the registration it has");
+                    continue;
+                }
+                await world.Until(() => world.Binding.Run.Retirement == FronteraTunnelRetirement.RegistrationLost, "that registration is given up").ConfigureAwait(false);
+                polls = Polls();
+                await Task.Delay(11_000).ConfigureAwait(false);
+                Hold(Polls() == polls && !world.Binding.Run.CanReleaseEpoch(brokerRegistrationExpired: false), "nobody asks for another session under it");
+                Hold(world.Binding.Run.CanReleaseEpoch(brokerRegistrationExpired: true), "until the broker has let it expire");
+            }
     }
 
     // An approval prompt, a sleeping display or another helper can take longer than any lease. That ends no attempt.

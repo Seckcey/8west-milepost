@@ -56,6 +56,11 @@ internal static partial class Program
                 Console.WriteLine($"Frontera media protocol passed {FronteraMediaProtocolTests.Run()} checks");
                 return 0;
             }
+            if (args.Length == 3 && args[0] == "--console-attempt")
+            {
+                Console.WriteLine($"Frontera console attempt passed {TestConsoleAttempts(args[1], int.Parse(args[2]))} checks");
+                return 0;
+            }
             if (args.Length == 1 && args[0] == "--console-attempt")
             {
                 Console.WriteLine($"Frontera console attempt passed {TestConsoleAttempts()} checks");

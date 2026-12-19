@@ -53,6 +53,7 @@ namespace EightWest.Agent
             private NamedPipeServerStream _pipe;
             private SafeProcessHandle _process;
             private SafeFileHandle _job, _peerSection, _peerChannel; // The last two wait for the peer.
+            private EventWaitHandle _cancel;
             private string _image;
             private uint _session;
             private int _shared, _disposed;
@@ -158,11 +159,12 @@ namespace EightWest.Agent
                 finally { Marshal.FreeHGlobal(storage); }
             }
 
-            public bool Share(out ulong section, out ulong channel, out uint bytes)
+            public bool Share(out ulong section, out ulong channel, out ulong cancel, out uint bytes)
             {
-                section = channel = 0;
+                section = channel = cancel = 0;
                 bytes = SectionBytes;
                 if (Interlocked.Exchange(ref _shared, 1) != 0 || !IsHelper()) return false;
+                _cancel = new EventWaitHandle(false, EventResetMode.ManualReset); // Without a name.
                 _peerSection = CreateSection();
                 if (_peerSection == null || _peerSection.IsInvalid) return false;
                 var name = _pipePrefix + "link." + Guid.NewGuid().ToString("N");
@@ -170,9 +172,10 @@ namespace EightWest.Agent
                 {
                     if (server.IsInvalid) return false;
                     _peerChannel = CreateFile(name, 0xC0000000, 0, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
-                    const uint mapBoth = 0x6, sameAccess = 0x2;
+                    const uint mapBoth = 0x6, sameAccess = 0x2, waitOnly = 0x00100000;
                     // Whatever the helper was given ends with it.
-                    return !_peerChannel.IsInvalid && Copy(_peerSection, _process, mapBoth, 0, out section) && Copy(server, _process, 0, sameAccess, out channel);
+                    return !_peerChannel.IsInvalid && Copy(_peerSection, _process, mapBoth, 0, out section) && Copy(server, _process, 0, sameAccess, out channel)
+                        && Copy(_cancel.SafeWaitHandle, _process, waitOnly, 0, out cancel); // It can hear it and never take it back.
                 }
             }
 
@@ -193,6 +196,8 @@ namespace EightWest.Agent
                 }
                 finally { Withhold(); }
             }
+
+            public void CancelWake() => _cancel?.Set();
 
             public void Withhold()
             {
@@ -237,6 +242,7 @@ namespace EightWest.Agent
                 if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
                 Withhold();
                 _pipe?.Dispose();
+                _cancel?.Dispose();
                 _job?.Dispose(); // The job ends its process when this last handle closes.
                 _process?.Dispose();
                 _pinned?.Dispose();

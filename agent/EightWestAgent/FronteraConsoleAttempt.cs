@@ -137,8 +137,11 @@ namespace EightWest.Agent
         internal FronteraForegroundEpochBinding Binding => _binding;
         internal bool HadMedia { get { lock (_gate) return _hadMedia; } }
         internal bool Confirmed { get; private set; } // Read after Completion.
+        internal string End { get; private set; } = "not observed"; // For the log: who agreed and who did not. Never anything about the session itself.
         // What came back, for whoever asks after Completion. An attempt that never started anything has nothing to give back.
         internal FronteraTunnelRunDrain Drain => _drained.Task.IsCompleted ? _drained.Task.Result : _abandoned ? new FronteraTunnelRunDrain(true, true, true) : default;
+        private void Note(string what) { lock (_gate) _trouble += "; " + what; }
+        private string _trouble = "";
         // Everything of this attempt has ended, its process too.
         internal Task Completion => _completed.Task;
 
@@ -292,6 +295,7 @@ namespace EightWest.Agent
                 while (await channel.ReceiveAsync().ConfigureAwait(false) is FronteraControlMessage message) Hear(message);
                 await sending.ConfigureAwait(false);
             }
+            catch (Exception error) { Note("listening: " + error.GetType().Name + " " + error.Message); throw; }
             finally
             {
                 lock (_gate) _alive = false;
@@ -332,8 +336,9 @@ namespace EightWest.Agent
                 }
                 if (next == null) { await _outgoing.WaitAsync(Timeout.Infinite).ConfigureAwait(false); continue; }
                 try { await channel.SendAsync(next).ConfigureAwait(false); } // What may not be said any more, because the peer has moved on, is not needed either.
-                catch (Exception)
+                catch (Exception error)
                 {
+                    Note("sending " + next.Op + ": " + error.GetType().Name);
                     Stop();
                     FronteraTunnelRun.CancelQuietly(_abort); // Also when only this side is wrong. Then the reader would wait for ever.
                     return;
@@ -641,8 +646,12 @@ namespace EightWest.Agent
             var result = _binding.Run.ReadStopProof(Identity, _begin);
             var signed = result?.Confirmed == true;
             lock (_gate)
+            {
+                End = $"signed {signed}, terminal {result?.SignedTerminal}, uncertain {result?.Uncertain}, drained {result?.TimelyDrain}, recorded {result?.StopNoticeRecorded}, peer {_peerClean}, contradicted {_contradicted}, "
+                    + (_ended == null ? "no end" : $"end {_ended.Why} signed {_ended.Signed} confirmed {_ended.Confirmed}") + $", {_teardownOffset + _teardown.ElapsedMilliseconds} ms";
                 Confirmed = signed && !_contradicted && _peerClean && _ended != null && _ended.Signed && _ended.Confirmed && !_ended.Expired
                     && _ended.Why == "stop_confirmed" && _ended.Wall == (ulong)result.Value.SignedEndedUnix; // The same end, not only one like it.
+            }
         }
 
         internal async Task<FronteraTunnelRunDrain> DrainAsync(long until, CancellationToken cancellation)
@@ -656,8 +665,10 @@ namespace EightWest.Agent
         private void Release(FronteraPeerResult result, bool nothingHeld)
         {
             if (result?.Phase != FronteraPeerPhase.Closed) Confirmed = false;
+            End += $", link {result?.Phase} {result?.Failure} after {result?.ElapsedMs} ms{_trouble}";
             bool hadMedia;
             lock (_gate) hadMedia = _hadMedia;
+            if (hadMedia && !Confirmed) _binding.Run.RetireUnconfirmed(_binding.Generation, _attempt); // While the run still waits for this attempt.
             if (hadMedia) _binding.Run.DisposeStopProof(Identity, _begin);
             _binding.Run.DetachMediaObserver(this);
             _binding.Run.RecordHostExit(_binding.Generation, _attempt, hadMedia, everythingGone: nothingHeld);

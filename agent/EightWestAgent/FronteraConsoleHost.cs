@@ -32,6 +32,7 @@ namespace EightWest.Agent
         public bool TrustedHelperInstalled { get { lock (_gate) if (_closed) return false; return _installed(); } }
         public bool StopVisible => true; // Always in Milepost. A desktop needs its own panel as well, see FronteraConsoleObserver.
         public bool SignedCleanupSupported => true;
+        internal string LastEnd { get; private set; }
 
         public void SignalConsoleChange()
         {
@@ -110,6 +111,7 @@ namespace EightWest.Agent
                 _lastBinding = attempt.Binding;
                 _lastHadMedia = attempt.HadMedia;
                 _lastConfirmed = attempt.Confirmed;
+                LastEnd = attempt.End;
                 _ended.Add((attempt.Binding, attempt.Attempt, attempt.Drain));
                 if (_ended.Count > 16) _ended.RemoveAt(0); // The scheduler asks about the last one only, and it does so before the next one begins.
                 if (_leaving != null && ReferenceEquals(_epoch, _leaving)) _epoch = null;

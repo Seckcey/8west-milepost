@@ -36,6 +36,7 @@ namespace EightWest.Agent
         internal uint Helper, SectionBytes;            // Open
         internal byte[] PeerLink;                      // Open
         internal ulong Section, Channel;               // Open
+        internal ulong Cancel;                         // Open: an event. Once it is signaled, no display is woken any more
         internal ulong Revision;                       // Permit, Revoke, Wake, Keep; Account and Display name the one that they answer
         internal ulong Look;                           // Permit, Wake: the look that it rests on; Look: its own number; Page: the display it was of
         internal ulong At;                             // Permit, Wake, Keep: its end; Look, Page: when Windows was asked
@@ -71,7 +72,7 @@ namespace EightWest.Agent
             {
                 case FronteraHelperOp.Open:
                     return f.U32(ref m.Helper) && m.Helper != 0 && f.Raw(ref m.PeerLink, IdBytes) && f.U64(ref m.Section) && m.Section != 0 && f.U32(ref m.SectionBytes) && m.SectionBytes != 0
-                        && f.U64(ref m.Channel) && m.Channel != 0 && m.Channel != m.Section;
+                        && f.U64(ref m.Channel) && m.Channel != 0 && m.Channel != m.Section && f.U64(ref m.Cancel) && m.Cancel != 0 && m.Cancel != m.Section && m.Cancel != m.Channel;
                 case FronteraHelperOp.Permit:
                     return f.U64(ref m.Revision) && m.Revision != 0 && Moment(f, ref m.Look) && Moment(f, ref m.At) && f.U32(ref m.Generation) && f.U32(ref m.Mapping) && (m.Generation != 0 || m.Mapping == 0)
                         && f.U32(ref m.Context) && f.U32(ref m.Layout) && (m.Layout != 0 || m.Mapping == 0) && f.U32(ref m.PageRevision) && (m.Mapping != 0 || m.PageRevision == 0);

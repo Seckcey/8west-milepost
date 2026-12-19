@@ -397,9 +397,11 @@ namespace EightWest.Agent
         private FronteraStopNoticeReservation ReserveStopNotice(StopProofObservation proof, FronteraStopProofIdentity source,
             long until, long signedUnix, CancellationToken token)
         {
-            var sample = ReadProofTime();
             return Change(() =>
             {
+                // Read in here. One that was read before could be a moment older than what another thread has read meanwhile, and that
+                // would look like a clock that goes back.
+                var sample = ReadProofTime();
                 if (!ReferenceEquals(_stopProof, proof) || !proof.Scope.Identity.Matches(source) || proof.StopUntil == 0
                     || proof.NoticeReserved || token.IsCancellationRequested) return default;
                 if (_clockFaulted) return new FronteraStopNoticeReservation(false, default(FronteraTunnelRunTime));
@@ -437,6 +439,15 @@ namespace EightWest.Agent
             if (everythingGone) run.LocalResourcesReleased = true;
             if (run.LocalResourcesReleased == false || (hadMedia && run.LocalResourcesReleased != true)) return false;
             run.HostExited = true;
+            return true;
+        });
+
+        // A session that carried pictures has ended without the relay's signed word that the Stop was clean. Everything here may be
+        // settled, but nobody starts another one on the same registration. The broker has to let that one expire first.
+        internal void RetireUnconfirmed(long generation, string attempt) => Change(() =>
+        {
+            if (generation != _offer.Generation || _attempt?.Stage != Stage.Stopped || _attempt.Launch.Attempt != attempt) return false;
+            Retire(FronteraTunnelRetirement.RegistrationLost);
             return true;
         });
 

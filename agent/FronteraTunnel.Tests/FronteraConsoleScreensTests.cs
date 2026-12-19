@@ -22,7 +22,7 @@ using Record = EightWest.Agent.FronteraHelperRecord;
 // and they all run at the same time.
 internal static class FronteraConsoleScreensTests
 {
-    private const string SharedSha256 = "a1aec8c609de4dd8cbbb8b6cf54b91efd056f85f45a4dabb2d8e1027b012e475";
+    private const string SharedSha256 = "e2938acaa7ca6dc5701cfabbd4c5a9d49824b7f89b44e08b6728a1e3448bce61";
     private static int _checks;
 
     internal static int Run()
@@ -62,7 +62,7 @@ internal static class FronteraConsoleScreensTests
         int Bit(bool value) => value ? 1 : 0;
         switch (m.Op)
         {
-            case Op.Open: return $"helper={m.Helper},peer={Hex(m.PeerLink)},section={m.Section},bytes={m.SectionBytes},channel={m.Channel}";
+            case Op.Open: return $"helper={m.Helper},peer={Hex(m.PeerLink)},section={m.Section},bytes={m.SectionBytes},channel={m.Channel},cancel={m.Cancel}";
             case Op.Permit: return $"revision={m.Revision},look={m.Look},at={m.At},generation={m.Generation},mapping={m.Mapping},context={m.Context},layout={m.Layout},page={m.PageRevision}";
             case Op.Wake: return $"revision={m.Revision},look={m.Look},at={m.At},session={m.Session},prelogon={Bit(m.Prelogon)}";
             case Op.Keep: return $"revision={m.Revision},on={Bit(m.On)},at={m.At}";
@@ -155,7 +155,9 @@ internal static class FronteraConsoleScreensTests
 
         public uint ProcessId => 900 + Session;
         public Stream Pipe => _server;
-        public bool Share(out ulong section, out ulong channel, out uint bytes) { section = 0x10; channel = 0x14; bytes = 4096 + 1280 * 800 * 4; return true; }
+        internal int Cancelled;
+        public void CancelWake() => Interlocked.Increment(ref Cancelled);
+        public bool Share(out ulong section, out ulong channel, out ulong cancel, out uint bytes) { section = 0x10; channel = 0x14; cancel = 0x18; bytes = 4096 + 1280 * 800 * 4; return true; }
         internal int Given, Withheld;
         public bool Give(uint peer, out ulong section, out ulong channel)
         {
@@ -211,7 +213,7 @@ internal static class FronteraConsoleScreensTests
                     switch (message.Op)
                     {
                         case Op.Open:
-                            Check(message.Section == 0x10 && message.Channel == 0x14, "it gets its own handles");
+                            Check(message.Section == 0x10 && message.Channel == 0x14 && message.Cancel == 0x18, "it gets its own handles");
                             if (_world.NeverReady) break;
                             await SayAsync(new Message(Op.Ready)).ConfigureAwait(false);
                             looking = Task.Run(LookAsync);
@@ -695,18 +697,24 @@ internal static class FronteraConsoleScreensTests
                 await world.Showing(Kind.Locked).ConfigureAwait(false);
                 await world.Settled(false, "an attempt with such an account (" + what + ")").ConfigureAwait(false);
             }
-        using (var world = new World().Start()) // The totals alone would allow this one.
+        foreach (var stale in new[] { false, true })
+        using (var world = new World().Start()) // The totals alone would allow these.
         {
-            uint taken = 0;
+            uint taken = 0, generation = 0, mapping = 0;
             var bent = 0;
-            world.Bend = account => taken = account.Capture;
+            world.Bend = account => { taken = account.Capture; generation = account.Generation; mapping = account.Mapping; };
             await world.Showing(Kind.SignIn).ConfigureAwait(false);
             world.Desktop = Desktop.Default;
             await world.Showing(Kind.Locked).ConfigureAwait(false);
             var first = world.Helper;
-            world.Bend = account => { if (Interlocked.Exchange(ref bent, 1) == 0) account.Capture = taken; };
+            world.Bend = account =>
+            {
+                if (Interlocked.Exchange(ref bent, 1) != 0) return;
+                if (stale) { account.Generation = generation; account.Mapping = mapping; } // Something new, under the name of the screen before.
+                else account.Capture = taken;
+            };
             world.Desktop = Desktop.Winlogon;
-            await world.Until(() => first.Disposed == 1 && world.Helpers.Count == 2, "more given out than was taken since the last account").ConfigureAwait(false);
+            await world.Until(() => first.Disposed == 1 && world.Helpers.Count == 2, stale ? "something new under an old name" : "more given out than was taken since the last account").ConfigureAwait(false);
             Check(first.All(Op.Revoke).Length >= 2, "although the account before was right");
             await world.Showing(Kind.SignIn).ConfigureAwait(false);
             await world.Settled(false, "which").ConfigureAwait(false);
@@ -802,9 +810,10 @@ internal static class FronteraConsoleScreensTests
             using (var world = new World { Desktop = Desktop.Default, Display = FronteraDisplayState.Off, SlowWake = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously) }.Start())
             {
                 await world.Until(() => world.Helper?.Wakes == 1, "a wake is on its way").ConfigureAwait(false);
-                Check(world.Helper.All(Op.Revoke).Length == 0, "and nothing has changed");
+                Check(world.Helper.All(Op.Revoke).Length == 0 && world.Helper.Cancelled == 0, "and nothing has changed");
                 change(world);
-                await world.Until(() => world.Helper.All(Op.Revoke).Length == 1, what + " takes it back").ConfigureAwait(false);
+                if (what == "a Stop" || what == "a notice from Windows") Check(world.Helper.Cancelled > 0, what + " counts before it returns, whatever is still on its way");
+                await world.Until(() => world.Helper.Cancelled > 0 && world.Helper.All(Op.Revoke).Length == 1, what + " takes it back").ConfigureAwait(false);
                 world.SlowWake.TrySetResult(true);
             }
         // After the end nothing begins again, whoever still asks for it. What came back is asked for later.
@@ -819,6 +828,14 @@ internal static class FronteraConsoleScreensTests
             Check(world.Helper.Heard.Count == heard && world.Starts == 1, "and although the screen is still there, nothing more is said or started");
             await world.Settled(true, "an attempt that settles late").ConfigureAwait(false);
         }
+        for (var round = 0; round < 6; round++) // The end and the settlement in one breath, with the display kept on and with other words after the withdrawal.
+            using (var world = new World().Start())
+            {
+                await world.Showing(Kind.SignIn).ConfigureAwait(false);
+                await world.Until(() => world.Helper.Keeping, "the display is kept on").ConfigureAwait(false);
+                world.Screens.End();
+                await world.Settled(true, "an attempt that settles at once").ConfigureAwait(false);
+            }
     }
 
     // A helper that dies with the wake in its hands has shown nothing. What became of the display is still unknown.
