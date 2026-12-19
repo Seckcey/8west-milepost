@@ -59,6 +59,9 @@ namespace EightWest.Agent
         uint TakeGone();
         // Lets the helper in this observation look at exactly this screen until then, and no other helper at anything.
         void Permit(FronteraScreenStamp stamp, FronteraConsoleObservation seen, long until);
+        // The attempt has its authority until then, but nobody may see anything. A helper may go on comparing the sign-in page with
+        // itself, because a page that was not watched all the time cannot be shown.
+        void Compare(long until);
         // Nobody may look at anything. Works at once.
         void Revoke();
         // What the helpers themselves say after the last revocation: keys released and memory given back. Not what the peer says.
@@ -445,7 +448,12 @@ namespace EightWest.Agent
             lock (_gate) grant = _grant;
             var limits = grant == 0 ? null : _binding.Run.ReadTransportDeadlines(_run, grant);
             var current = look?.Disposition == FronteraObservationDisposition.Current && look.At <= now && now - look.At < FronteraConsoleObserver.StaleMs && limits.HasValue && limits.Value.Until > now;
-            if (!current) { Withdraw(); return true; }
+            if (!current)
+            {
+                Withdraw();
+                lock (_leave) if (!_revoked && limits.HasValue && limits.Value.Until > now) _screens.Compare(Math.Min(FronteraTunnelRunClock.Add(now, FronteraConsoleObserver.StaleMs), limits.Value.Until));
+                return true;
+            }
 
             var until = Math.Min(FronteraTunnelRunClock.Add(look.At, FronteraConsoleObserver.StaleMs), limits.Value.Until);
             FronteraControlMessage permit;
@@ -467,7 +475,11 @@ namespace EightWest.Agent
                     };
                 }
                 if (stamp.Mapping != 0) _screens.Permit(stamp, look.Seen, until);
-                else _screens.Revoke();
+                else
+                {
+                    _screens.Revoke();
+                    _screens.Compare(until);
+                }
                 Post(permit);
             }
             return true;

@@ -114,6 +114,12 @@ internal static partial class Program
             Hold(stamp.Mapping != 0 && until > _now() && until <= _now() + 250, "a helper gets leave for a moment only");
         }
         public void Revoke() { lock (_gate) Allowed = default; }
+        internal int Compares;
+        public void Compare(long until)
+        {
+            Interlocked.Increment(ref Compares);
+            Hold(Allowed.Mapping == 0 && until > _now() - 20 && until <= _now() + 250, "comparing is for a moment as well, and never while somebody looks");
+        }
         internal bool MayLook { get { lock (_gate) return Allowed.Mapping != 0 && _now() < Until; } }
         public async Task<FronteraTunnelRunDrain> SettleAsync(long until)
         {

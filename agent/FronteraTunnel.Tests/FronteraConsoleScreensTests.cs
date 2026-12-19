@@ -1,0 +1,574 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Pipes;
+using System.Linq;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using EightWest.Agent;
+using Comparison = EightWest.Agent.FronteraPageComparison;
+using Desktop = EightWest.Agent.FronteraConsoleDesktop;
+using Disposition = EightWest.Agent.FronteraObservationDisposition;
+using Kind = EightWest.Agent.FronteraScreenKind;
+using Message = EightWest.Agent.FronteraHelperMessage;
+using Op = EightWest.Agent.FronteraHelperOp;
+using Record = EightWest.Agent.FronteraHelperRecord;
+
+// The helper's messages with the shared cases, and the part that gets helpers, believes what is proven and gives leave. The
+// Windows session and the helper processes are played, over real pipes and with the real limits. Every case has its own world
+// and they all run at the same time.
+internal static class FronteraConsoleScreensTests
+{
+    private const string SharedSha256 = "bfbc6be4d7d541dfde142ec99bd3b7423946147878dc16e4d43ba4c19e73bab8";
+    private static int _checks;
+
+    internal static int Run()
+    {
+        _checks = 0;
+        ThreadPool.SetMinThreads(128, 128);
+        Shared();
+        var cases = new (string Name, Func<Task> Run)[]
+        {
+            ("sign-in page", SignInPage), ("lock screen", LockScreen), ("first sign-in", FirstSignIn), ("approval prompt", ApprovalPrompt), ("somebody else", SomebodyElse), ("silent helper", SilentHelper),
+            ("crash", Crash), ("never ready", NeverReady), ("refused start", RefusedStart), ("kept something", KeptSomething), ("no account", NoAccount), ("future", Future), ("settle at once", SettleAtOnce), ("hangs at the end", HangsAtTheEnd),
+        };
+        var failures = new List<string>();
+        Task.WhenAll(cases.Select(it => Task.Run(async () =>
+        {
+            try { await it.Run().ConfigureAwait(false); }
+            catch (Exception error) { lock (failures) failures.Add("\"" + it.Name + "\": " + error.Message); }
+        }))).GetAwaiter().GetResult();
+        if (failures.Count != 0) throw new InvalidOperationException("Frontera console screens, " + failures.Count + " of " + cases.Length + " cases failed.\n" + string.Join("\n", failures));
+        return _checks;
+    }
+
+    private static void Check(bool passed, string what)
+    {
+        if (!passed) throw new InvalidOperationException("Frontera console screens: " + what);
+        Interlocked.Increment(ref _checks);
+    }
+
+    // ---- the shared cases
+
+    private static string Hex(byte[] bytes) => BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant();
+    private static byte[] Unhex(string text) => text == "-" ? new byte[0] : Enumerable.Range(0, text.Length / 2).Select(at => Convert.ToByte(text.Substring(at * 2, 2), 16)).ToArray();
+
+    private static string Describe(Message m)
+    {
+        int Bit(bool value) => value ? 1 : 0;
+        switch (m.Op)
+        {
+            case Op.Open: return $"helper={m.Helper},peer={Hex(m.PeerLink)},section={m.Section},bytes={m.SectionBytes},channel={m.Channel}";
+            case Op.Permit: return $"revision={m.Revision},look={m.Look},at={m.At},generation={m.Generation},mapping={m.Mapping},context={m.Context},layout={m.Layout}";
+            case Op.Revoke: return $"revision={m.Revision}";
+            case Op.Look:
+                var d = m.Display;
+                return $"look={m.Look},at={m.At},session={m.Session},desktop={(int)m.Desktop},uiaccess={Bit(m.UiAccess)}," + (d == null ? "display=none"
+                    : $"adapter={d.Adapter},source={d.Source},target={d.Target},monitor={Hex(Encoding.BigEndianUnicode.GetBytes(d.Monitor))},left={d.Left},top={d.Top},width={d.Width},height={d.Height},rotation={d.Rotation},dpi={d.Dpi}");
+            case Op.Page: return $"sequence={m.Sequence},look={m.Look},at={m.At},page={m.PageRevision},comparison={(int)m.Comparison}";
+            case Op.Account:
+                return $"revision={m.Revision},generation={m.Generation},mapping={m.Mapping},capture={m.Capture},publication={m.Publication},work={Bit(m.WorkSettled)},inputs={Bit(m.InputsReleased)},private={Bit(m.PrivateWiped)},shared={Bit(m.SharedReturned)}";
+            default: return "-";
+        }
+    }
+
+    private static void Shared()
+    {
+        var text = File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fixtures", "helper-v1.txt"), Encoding.UTF8).Replace("\r\n", "\n");
+        using (var sha = SHA256.Create()) Check(Hex(sha.ComputeHash(Encoding.UTF8.GetBytes(text))) == SharedSha256, "the shared cases are the agreed copy");
+        byte[] link = null;
+        int good = 0, bad = 0, orders = 0;
+        foreach (var words in text.Split('\n').Where(line => line.Length != 0 && line[0] != '#').Select(line => line.Split(' ')))
+        {
+            if (words[0] == "link") { link = Unhex(words[1]); continue; }
+            if (words[0] == "order")
+            {
+                var ops = words[3].Split(',').Select(byte.Parse).ToArray();
+                var order = new FronteraHelperOrder();
+                for (var at = 0; at < ops.Length; at++) Check(order.Next((Op)ops[at]) == (words[2] == "ok" || at + 1 < ops.Length), words[1] + " at " + at);
+                orders++;
+                continue;
+            }
+            if (words[1] != "C") continue; // Between a helper and the media peer. The Agent never sees those.
+            var bytes = Unhex(words[6]);
+            var sequence = uint.Parse(words[4]);
+            Check(Record.TryDecode(bytes, link, sequence, out var read) == (words[5] == "ok"), words[2] + " should be " + words[5]);
+            if (read == null) { bad++; continue; }
+            Check(Describe(read) == words[7] && (byte)read.Op == byte.Parse(words[3]), words[2] + " has the agreed fields, not " + Describe(read));
+            Check(Record.Encode(read, link, sequence)?.SequenceEqual(bytes) == true, words[2] + " is written the same way");
+            good++;
+        }
+        Check(good >= 18 && bad >= 45 && orders >= 12, "the shared cases were read");
+    }
+
+    // ---- the played Windows
+
+    private sealed class Played : IFronteraHelperProcess
+    {
+        private readonly World _world;
+        private readonly byte[] _link;
+        private readonly string _name = "8West.Frontera.ScreensTests." + Guid.NewGuid().ToString("N");
+        private readonly NamedPipeServerStream _server;
+        private readonly NamedPipeClientStream _client;
+        private readonly SemaphoreSlim _writing = new SemaphoreSlim(1, 1);
+        private readonly TaskCompletionSource<bool> _killed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly Task _life;
+        private uint _sent, _received;
+        private ulong _looks, _pages;
+        private uint _pageRevision;
+        private int _first; // The front that the first picture of the page was of. Zero without one.
+        private readonly object _gate = new object();
+        private Message _permit;
+        internal readonly uint Session;
+        internal readonly List<Message> Heard = new List<Message>();
+        internal int Terminated, Disposed;
+        internal bool Mute, Stuck;
+
+        internal Played(World world, uint session, byte[] link)
+        {
+            _world = world;
+            _link = link;
+            Session = session;
+            _server = new NamedPipeServerStream(_name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 4096, 4096);
+            _client = new NamedPipeClientStream(".", _name, PipeDirection.InOut, PipeOptions.Asynchronous);
+            var connected = _server.WaitForConnectionAsync();
+            _client.Connect(5000);
+            connected.GetAwaiter().GetResult();
+            _life = Task.Run(LiveAsync);
+        }
+
+        public uint ProcessId => 900 + Session;
+        public Stream Pipe => _server;
+        public bool Share(uint peer, out FronteraHelperShare share)
+        {
+            Check(peer == 4242, "the memory is shared with the verified peer only");
+            share = new FronteraHelperShare { HelperSection = 0x10, HelperChannel = 0x14, PeerSection = 0x20, PeerChannel = 0x24, Bytes = 4096 + 1280 * 800 * 4 };
+            return true;
+        }
+        public async Task<bool> WaitForExitAsync(int milliseconds) => await Task.WhenAny(_life, Task.Delay(milliseconds)).ConfigureAwait(false) == _life;
+        public void Terminate() { Interlocked.Increment(ref Terminated); Kill(); }
+        internal void Kill() { _killed.TrySetResult(true); _client.Dispose(); }
+        public void Dispose() { _server.Dispose(); Interlocked.Increment(ref Disposed); }
+        internal Message[] All(Op op) { lock (Heard) return Heard.Where(it => it.Op == op).ToArray(); }
+        // Somebody may see this context right now.
+        internal bool Shows(uint context) { lock (_gate) return _permit != null && _permit.Mapping != 0 && _permit.Context == context && FronteraSharedClock.Now < _permit.At; }
+        internal bool MayLook { get { lock (_gate) return _permit != null && FronteraSharedClock.Now < _permit.At; } }
+
+        private async Task SayAsync(Message message)
+        {
+            await _writing.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                var bytes = Record.Encode(message, _link, ++_sent);
+                Check(bytes != null, "the played helper writes valid records");
+                await _client.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false);
+            }
+            finally { _writing.Release(); }
+        }
+
+        private async Task LiveAsync()
+        {
+            try
+            {
+                var looking = Task.CompletedTask;
+                while (true)
+                {
+                    async Task<byte[]> Read(int size)
+                    {
+                        var into = new byte[size];
+                        for (var done = 0; done < size;)
+                        {
+                            var read = await _client.ReadAsync(into, done, size - done).ConfigureAwait(false);
+                            if (read == 0) throw new EndOfStreamException();
+                            done += read;
+                        }
+                        return into;
+                    }
+                    var start = await Read(8).ConfigureAwait(false);
+                    var bytes = start.Concat(await Read(Record.Size(start) - 8).ConfigureAwait(false)).ToArray();
+                    Check(Record.TryDecode(bytes, _link, ++_received, out var message), "the Agent writes valid records");
+                    lock (Heard) Heard.Add(message);
+                    switch (message.Op)
+                    {
+                        case Op.Open:
+                            Check(message.Section == 0x10 && message.Channel == 0x14, "it gets its own handles");
+                            if (_world.NeverReady) break;
+                            await SayAsync(new Message(Op.Ready)).ConfigureAwait(false);
+                            looking = Task.Run(LookAsync);
+                            break;
+                        case Op.Permit:
+                            lock (_gate)
+                            {
+                                Check(message.At > FronteraSharedClock.Now - 400_000 && message.At <= FronteraSharedClock.Now + 260_000, "leave is for a moment only");
+                                Check(message.Look <= _looks && message.Look + 4 > _looks, "and rests on a look that this helper has just taken");
+                                _permit = message;
+                            }
+                            break;
+                        case Op.Revoke:
+                            lock (_gate) { _permit = null; _first = 0; }
+                            if (_world.NoAccount) break;
+                            await Task.Delay(15).ConfigureAwait(false);
+                            await SayAsync(new Message(Op.Account) { Revision = message.Revision, WorkSettled = true, InputsReleased = true, PrivateWiped = true, SharedReturned = !_world.Keeps }).ConfigureAwait(false);
+                            break;
+                        case Op.Finish:
+                            if (_world.NeverFinishes) { await _killed.Task.ConfigureAwait(false); return; }
+                            await SayAsync(new Message(Op.Finished)).ConfigureAwait(false);
+                            return;
+                    }
+                }
+            }
+            catch (Exception error) when (error is IOException || error is ObjectDisposedException || error is InvalidOperationException && _killed.Task.IsCompleted) { /* Somebody ended it. */ }
+            catch (Exception error) { _world.Fail(error); }
+            finally { _client.Dispose(); }
+        }
+
+        private async Task LookAsync()
+        {
+            try
+            {
+                while (!_killed.Task.IsCompleted)
+                {
+                    if (!Mute)
+                    {
+                        var at = FronteraSharedClock.Now;
+                        Message page = null;
+                        var look = new Message(Op.Look) { Look = ++_looks, At = at + (_world.Future ? 5_000_000UL : 0), Session = Session, Desktop = _world.Desktop, Display = World.Layout };
+                        lock (_gate)
+                            if (MayLookNow() && _world.Desktop == Desktop.Winlogon)
+                            {
+                                var front = _world.Front;
+                                var comparison = _first == 0 ? Comparison.Initial : _first == front ? Comparison.Same : Comparison.Changed;
+                                if (comparison != Comparison.Same) _pageRevision++;
+                                _first = front;
+                                page = new Message(Op.Page) { Sequence = ++_pages, Look = _looks, At = at, PageRevision = _pageRevision, Comparison = comparison };
+                            }
+                        await SayAsync(look).ConfigureAwait(false);
+                        if (page != null) await SayAsync(page).ConfigureAwait(false);
+                    }
+                    await Task.Delay(80).ConfigureAwait(false);
+                }
+            }
+            catch (Exception) { /* The link is over. */ }
+        }
+        private bool MayLookNow() => _permit != null && FronteraSharedClock.Now < _permit.At;
+    }
+
+    private sealed class World : IFronteraHelperLauncher, IDisposable
+    {
+        internal static readonly FronteraLayoutIdentity Layout = new FronteraLayoutIdentity(1, 0, 1, "monitor", 0, 0, 1280, 800, 1, 96);
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+        private readonly CancellationTokenSource _over = new CancellationTokenSource(30_000);
+        private Exception _fault;
+        internal readonly FronteraConsoleScreens Screens;
+        internal readonly List<Played> Helpers = new List<Played>();
+        internal volatile bool Locked = true, User = true, NeverReady, RefusesStart, NoAccount, Keeps, NeverFinishes, Future;
+        internal volatile int Front = 1, Person = 1;
+        internal int Session = 2, Protocol, Starts, Doubts, Ends;
+        private int _desktop = (int)Desktop.Winlogon;
+        internal Desktop Desktop { get => (Desktop)Volatile.Read(ref _desktop); set => Volatile.Write(ref _desktop, (int)value); }
+        internal readonly List<FronteraScreenHelper> Given = new List<FronteraScreenHelper>();
+        internal readonly List<uint> Gone = new List<uint>();
+        private readonly List<uint> _contexts = new List<uint>();
+        internal uint[] Contexts { get { lock (_contexts) return _contexts.ToArray(); } }
+        internal volatile bool Driving = true;
+
+        internal World() { Screens = new FronteraConsoleScreens(() => Now, Evidence, this); }
+        internal long Now => 1000 + _clock.ElapsedMilliseconds;
+        internal void Fail(Exception error) { if (_fault == null) _fault = error; }
+        internal Played Helper { get { lock (Helpers) return Helpers.LastOrDefault(); } }
+
+        private FronteraSessionEvidence Evidence()
+        {
+            var session = (uint)Volatile.Read(ref Session);
+            var list = new[] { new FronteraSessionEntry(session, User ? FronteraSessionEntry.Active : FronteraSessionEntry.Connected, User) };
+            return new FronteraSessionEvidence
+            {
+                ConsoleBefore = session, ConsoleAfter = session, InfoSession = session, Protocol = Protocol, State = list[0].State, LockFlag = !User ? -1 : Locked ? 0 : 1, InfoHasUser = User, Before = list, After = list,
+                Token = User ? FronteraTokenStatus.Present : FronteraTokenStatus.None, Logon = User ? new FronteraLogonIdentity(session, "S-1-5-21-" + Person, "logon" + Person, 100 + Person) : null,
+            };
+        }
+
+        public Task<IFronteraHelperProcess> StartAsync(uint session, byte[] link)
+        {
+            Interlocked.Increment(ref Starts);
+            if (RefusesStart) return Task.FromResult<IFronteraHelperProcess>(null);
+            lock (Helpers)
+            {
+                Check(Helpers.All(it => it.Disposed == 1), "one helper at a time, and the last one has ended for certain");
+                var helper = new Played(this, session, link);
+                Helpers.Add(helper);
+                return Task.FromResult<IFronteraHelperProcess>(helper);
+            }
+        }
+
+        // What the attempt does all the time: it takes helpers, and gives leave for what is proven.
+        internal World Start()
+        {
+            Screens.Start(4242, () => { }, () => { Interlocked.Increment(ref Doubts); Screens.Revoke(); });
+            _ = Task.Run(async () =>
+            {
+                uint generation = 0, context = 0;
+                while (!_over.IsCancellationRequested)
+                {
+                    if (Driving)
+                        try
+                        {
+                            var gone = Screens.TakeGone();
+                            if (gone != 0) lock (Gone) Gone.Add(gone);
+                            var helper = Screens.TakeHelper();
+                            if (helper != null) lock (Given) { Check(Given.Count == 0 || Gone.Contains(Given.Last().Number), "the peer hears about the end of the last helper first"); Given.Add(helper); }
+                            var look = Screens.Look();
+                            if (look?.Disposition == Disposition.End) Interlocked.Increment(ref Ends);
+                            if (look?.Disposition == Disposition.Current && Now - look.At < 250)
+                            {
+                                if (generation == 0 || context != look.Seen.Context) { generation++; context = look.Seen.Context; lock (_contexts) _contexts.Add(context); }
+                                Screens.Permit(new FronteraScreenStamp(generation, generation), look.Seen, look.At + 250);
+                            }
+                            else { Screens.Revoke(); Screens.Compare(Now + 250); }
+                        }
+                        catch (Exception error) { Fail(error); }
+                    await Task.Delay(40).ConfigureAwait(false);
+                }
+            });
+            return this;
+        }
+        internal async Task Until(Func<bool> reached, string what, int milliseconds = 8000)
+        {
+            var limit = Stopwatch.StartNew();
+            while (!reached())
+            {
+                if (_fault != null) throw new InvalidOperationException("A played part failed: " + _fault.Message, _fault);
+                if (limit.ElapsedMilliseconds > milliseconds)
+                    throw new TimeoutException("never happened: " + what + ". " + Screens.Look()?.Disposition + " " + Screens.Look()?.Seen.Kind + ", starts " + Starts + ", heard " + string.Join(" ", Helper?.Heard.ToArray().Select(it => it.Op.ToString()).Distinct() ?? new string[0]));
+                await Task.Delay(5).ConfigureAwait(false);
+            }
+            Interlocked.Increment(ref _checks);
+        }
+        internal Task Showing(Kind kind) => Until(() => Screens.Look() is FronteraScreenLook look && look.Disposition == Disposition.Current && look.Seen.Kind == kind && Helper?.Shows(look.Seen.Context) == true, "a helper shows " + kind);
+        internal async Task Settled(bool clean, string what)
+        {
+            Driving = false;
+            var drain = await Screens.SettleAsync(Now + 2500).ConfigureAwait(false);
+            Check(drain.Confirmed == clean, what + (clean ? " gives everything back" : " is never called clean") + $" (work {drain.WorkSettled}, inputs {drain.HeldInputsReleased}, buffers {drain.BuffersReturned}; the last one was ended {Helper?.Terminated} times by force and heard {string.Join(" ", Helper?.Heard.ToArray().Select(it => it.Op.ToString()).Reverse().Take(6) ?? new string[0])})");
+            Screens.Dispose();
+            await Until(() => Helpers.All(it => it.Disposed == 1), "every helper ends").ConfigureAwait(false);
+            Check(!Helpers.Any(it => it.MayLook), "and none of them may look");
+        }
+        public void Dispose() { _over.Cancel(); Screens.Dispose(); lock (Helpers) foreach (var helper in Helpers) helper.Kill(); }
+    }
+
+    // ---- the cases
+
+    private static async Task SignInPage()
+    {
+        using (var world = new World().Start())
+        {
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            Check(world.Given.Count == 1 && world.Given[0].Section == 0x20 && world.Given[0].Channel == 0x24 && world.Given[0].Link.Length == 16, "the peer gets its own two handles");
+            var first = world.Screens.Look().Seen.Context;
+            await Task.Delay(1200).ConfigureAwait(false);
+            Check(world.Screens.Look().Seen.Context == first && world.Helper.Shows(first) && world.Starts == 1, "a quiet page stays the same one");
+            for (var page = 2; page < 7; page++)
+            {
+                var before = world.Screens.Look()?.Seen.Context ?? 0;
+                var last = world.Contexts.Max();
+                world.Front = page;
+                await world.Until(() => world.Contexts.Max() > last, "another page gets another number").ConfigureAwait(false);
+                await world.Showing(Kind.SignIn).ConfigureAwait(false);
+                Check(!world.Helper.Shows(last), "and the old number shows nothing");
+            }
+            var all = world.Contexts;
+            Check(all.SequenceEqual(all.OrderBy(it => it)) && all.Distinct().Count() == all.Length, "no number ever returns");
+            await world.Settled(true, "a helper at the sign-in page").ConfigureAwait(false);
+            Check(world.Helper.Terminated == 0 && world.Helper.All(Op.Finish).Length == 1, "and it ends by itself");
+        }
+    }
+
+    private static async Task LockScreen()
+    {
+        using (var world = new World { Desktop = Desktop.Default }.Start())
+        {
+            await world.Showing(Kind.Locked).ConfigureAwait(false);
+            world.Desktop = Desktop.Winlogon;
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            world.Desktop = Desktop.Default;
+            await world.Showing(Kind.Locked).ConfigureAwait(false);
+            // Signed in again. Without a verified Stop panel on the desktop nobody may see it.
+            world.Locked = false;
+            await world.Until(() => world.Screens.Look()?.Seen.Kind == Kind.Ordinary, "the desktop is recognized").ConfigureAwait(false);
+            await world.Until(() => !world.Helper.MayLook, "and not shown").ConfigureAwait(false);
+            await Task.Delay(400).ConfigureAwait(false);
+            Check(!world.Helper.MayLook && world.Screens.Look().Seen.Coverage == FronteraStopCoverage.None, "because Stop would not be visible there");
+            await world.Settled(true, "that helper").ConfigureAwait(false);
+        }
+    }
+
+    private static async Task FirstSignIn()
+    {
+        using (var world = new World { User = false, Session = 1 }.Start())
+        {
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            Check(world.Screens.Look().Seen.Prelogon && world.Helper.Session == 1, "before anybody has signed in");
+            var first = world.Helper;
+            world.Desktop = Desktop.Default;
+            world.Locked = false;
+            world.User = true;
+            await world.Until(() => world.Helpers.Count == 2 && world.Given.Count == 2, "the first sign-in gets a helper of its own").ConfigureAwait(false);
+            Check(!first.MayLook && first.Disposed == 1 && first.Terminated == 0 && world.Gone.SequenceEqual(new uint[] { 1 }) && world.Given[1].Number == 2, "after the one before has ended");
+            world.Locked = true;
+            await world.Showing(Kind.Locked).ConfigureAwait(false);
+            Check(world.Screens.Look().Seen.Helper == 2 && world.Screens.Look().Seen.Logon == 1, "which follows that one person");
+            await world.Settled(true, "both helpers").ConfigureAwait(false);
+        }
+    }
+
+    // UAC is on the same secure desktop as the sign-in page. Nothing of it may even be compared.
+    private static async Task ApprovalPrompt()
+    {
+        using (var world = new World { Locked = false }.Start())
+        {
+            await world.Until(() => world.Screens.Look()?.Seen.Helper == 1, "the helper looks").ConfigureAwait(false);
+            await Task.Delay(700).ConfigureAwait(false);
+            Check(world.Helper.All(Op.Permit).Length == 0 && world.Screens.Look().Disposition == Disposition.Suspend, "an approval prompt is neither shown nor compared");
+            world.Locked = true;
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            world.Locked = false;
+            await world.Until(() => !world.Helper.MayLook, "and nothing is left of earlier leave").ConfigureAwait(false);
+        }
+    }
+
+    private static async Task SomebodyElse()
+    {
+        foreach (var remote in new[] { false, true })
+            using (var world = new World().Start())
+            {
+                await world.Showing(Kind.SignIn).ConfigureAwait(false);
+                var doubts = world.Doubts;
+                if (remote) Volatile.Write(ref world.Protocol, 2); else world.Person = 2;
+                await world.Until(() => world.Ends > 0, remote ? "a remote session ends the attempt" : "another person ends the attempt").ConfigureAwait(false);
+                Check(world.Doubts > doubts, "and takes the leave back at once");
+                await world.Until(() => !world.Helper.MayLook, "so nobody may look").ConfigureAwait(false);
+                await world.Settled(true, "the helper").ConfigureAwait(false);
+                Check(world.Starts == 1, "and no other one is started");
+            }
+    }
+
+    private static async Task SilentHelper()
+    {
+        using (var world = new World().Start())
+        {
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            for (var round = 0; round < 3; round++)
+            {
+                world.Helper.Mute = true;
+                await world.Until(() => world.Screens.Look()?.Disposition != Disposition.Current && !world.Helper.MayLook, "silence is doubt", 600).ConfigureAwait(false);
+                world.Helper.Mute = false;
+                await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            }
+        }
+    }
+
+    private static async Task Crash()
+    {
+        using (var world = new World().Start())
+        {
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            var context = world.Screens.Look().Seen.Context;
+            world.Helper.Kill();
+            await world.Until(() => world.Given.Count == 2, "a helper that crashed is replaced").ConfigureAwait(false);
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            Check(world.Gone.SequenceEqual(new uint[] { 1 }) && world.Screens.Look().Seen.Context > context, "by one with a new number and a new page");
+            await world.Settled(false, "an attempt with a helper that crashed").ConfigureAwait(false);
+        }
+    }
+
+    private static async Task NeverReady()
+    {
+        using (var world = new World { NeverReady = true }.Start())
+        {
+            await world.Until(() => world.Helpers.Count == 1, "a helper starts").ConfigureAwait(false);
+            var clock = Stopwatch.StartNew();
+            await world.Until(() => world.Helpers[0].Disposed == 1, "one that is never ready is ended").ConfigureAwait(false);
+            Check(clock.ElapsedMilliseconds > 4500 && clock.ElapsedMilliseconds < 7000 && world.Given.Count == 0 && world.Helpers[0].Terminated > 0, "after five seconds, and nobody ever hears of it");
+            world.NeverReady = false;
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            await world.Settled(true, "the next one, because the first never had anything,").ConfigureAwait(false);
+        }
+    }
+
+    private static async Task RefusedStart()
+    {
+        using (var world = new World { RefusesStart = true }.Start())
+        {
+            await world.Until(() => world.Starts >= 3, "a start that Windows refuses is tried again").ConfigureAwait(false);
+            Check(world.Now > 3000 && world.Starts <= 4, "once in a second");
+            world.RefusesStart = false;
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task KeptSomething()
+    {
+        using (var world = new World().Start())
+        {
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            world.Keeps = true;
+            world.Desktop = Desktop.Default;
+            await world.Until(() => world.Helpers.Count == 2, "a helper that kept something is not used again").ConfigureAwait(false);
+            world.Keeps = false;
+            await world.Showing(Kind.Locked).ConfigureAwait(false);
+            await world.Settled(false, "an attempt in which something was kept").ConfigureAwait(false);
+        }
+    }
+
+    private static async Task NoAccount()
+    {
+        using (var world = new World().Start())
+        {
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            world.NoAccount = true;
+            world.Desktop = Desktop.Default;
+            var helper = world.Helper;
+            await world.Until(() => helper.All(Op.Revoke).Length == 1, "leave is taken back").ConfigureAwait(false);
+            var clock = Stopwatch.StartNew();
+            await world.Until(() => helper.Disposed == 1, "a helper that does not say what came back is ended").ConfigureAwait(false);
+            Check(clock.ElapsedMilliseconds > 2200 && !helper.All(Op.Permit).Skip(helper.All(Op.Permit).Length).Any() && !helper.MayLook, "and got no new leave meanwhile");
+            world.NoAccount = false;
+            await world.Showing(Kind.Locked).ConfigureAwait(false);
+            await world.Settled(false, "an attempt without that account").ConfigureAwait(false);
+        }
+    }
+
+    private static async Task Future()
+    {
+        using (var world = new World { Future = true }.Start())
+        {
+            await world.Until(() => world.Helpers.Count >= 2, "a helper that looked in the future is ended").ConfigureAwait(false);
+            Check(world.Screens.Look()?.Disposition != Disposition.Current && world.Helpers.All(it => it.All(Op.Permit).Length == 0), "and nothing it said is believed");
+        }
+    }
+
+    private static async Task SettleAtOnce()
+    {
+        using (var world = new World()) await world.Settled(true, "an attempt that never had a helper").ConfigureAwait(false);
+        using (var world = new World().Start())
+        {
+            await world.Until(() => world.Helpers.Count == 1, "a helper has just been started").ConfigureAwait(false);
+            await world.Settled(true, "one that had no leave yet").ConfigureAwait(false);
+            Check(world.Helper.All(Op.Permit).Length == 0, "and never got any");
+        }
+    }
+
+    private static async Task HangsAtTheEnd()
+    {
+        using (var world = new World { NeverFinishes = true }.Start())
+        {
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            await world.Settled(false, "a helper that never finishes").ConfigureAwait(false);
+            Check(world.Helper.Terminated > 0, "it is ended by force");
+        }
+    }
+}

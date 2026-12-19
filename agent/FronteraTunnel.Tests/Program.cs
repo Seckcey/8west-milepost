@@ -61,6 +61,11 @@ internal static partial class Program
                 Console.WriteLine($"Frontera console attempt passed {TestConsoleAttempts()} checks");
                 return 0;
             }
+            if (args.Length == 1 && args[0] == "--console-screens")
+            {
+                Console.WriteLine($"Frontera console screens passed {FronteraConsoleScreensTests.Run()} checks");
+                return 0;
+            }
             if (args.Length == 1 && args[0] == "--peer-control")
             {
                 Console.WriteLine($"Frontera peer control passed {FronteraPeerControlTests.Run()} checks");
@@ -125,6 +130,7 @@ internal static partial class Program
                 Console.WriteLine($"Frontera pause passed {FronteraPauseTests.Run()} checks");
                 Console.WriteLine($"Frontera peer control passed {FronteraPeerControlTests.Run()} checks");
                 Console.WriteLine($"Frontera console attempt passed {TestConsoleAttempts()} checks");
+                Console.WriteLine($"Frontera console screens passed {FronteraConsoleScreensTests.Run()} checks");
                 Console.WriteLine($"Frontera console contract passed {FronteraConsoleContractTests.Run()} checks");
                 Console.WriteLine($"Frontera console observation passed {FronteraConsoleObserverTests.Run()} checks");
                 Console.WriteLine($"Frontera console safety passed {FronteraConsoleSafetyTests.Run()} checks");

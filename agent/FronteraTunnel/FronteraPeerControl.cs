@@ -74,90 +74,7 @@ namespace EightWest.Agent
         internal const int HeaderBytes = 44, MaximumBytes = 4608, MaximumEnvelope = 2048, IdBytes = 16;
         private const ulong MaximumSafe = (1UL << 53) - 1, MaximumEnrollment = 1UL << 60; // The second is FronteraTunnelOffer.MaxGeneration.
 
-        // Writing and reading walk over the same fields in the same order, so neither can drift from the other.
-        private sealed class Fields
-        {
-            private readonly MemoryStream _to;
-            private readonly byte[] _from;
-            private int _at;
-
-            internal Fields(MemoryStream to) { _to = to; }
-            internal Fields(byte[] from, int at) { _from = from; _at = at; }
-            internal bool AtEnd => _at == _from.Length;
-
-            private bool Number(ref ulong value, int bytes)
-            {
-                if (_to != null)
-                {
-                    for (var shift = bytes * 8 - 8; shift >= 0; shift -= 8) _to.WriteByte((byte)(value >> shift));
-                    return true;
-                }
-                if (_from.Length - _at < bytes) return false;
-                value = 0;
-                for (var end = _at + bytes; _at < end; _at++) value = value << 8 | _from[_at];
-                return true;
-            }
-            internal bool U64(ref ulong value) => Number(ref value, 8);
-            internal bool U32(ref uint value)
-            {
-                ulong wide = value;
-                if (!Number(ref wide, 4)) return false;
-                value = (uint)wide;
-                return true;
-            }
-            // Yes and no, and the small lists, are single bytes with nothing else allowed.
-            internal bool Choice(ref byte value, byte largest)
-            {
-                ulong wide = value;
-                if ((_to != null && value > largest) || !Number(ref wide, 1) || wide > largest) return false;
-                value = (byte)wide;
-                return true;
-            }
-            internal bool Yes(ref bool value)
-            {
-                var number = value ? (byte)1 : (byte)0;
-                if (!Choice(ref number, 1)) return false;
-                value = number != 0;
-                return true;
-            }
-            internal bool Raw(ref byte[] value, int bytes)
-            {
-                if (_to != null)
-                {
-                    if (value?.Length != bytes) return false;
-                    _to.Write(value, 0, bytes);
-                }
-                else
-                {
-                    if (_from.Length - _at < bytes) return false;
-                    value = new byte[bytes];
-                    Buffer.BlockCopy(_from, _at, value, 0, bytes);
-                    _at += bytes;
-                }
-                return value.Any(item => item != 0);
-            }
-            internal bool Word(ref string value, int limit)
-            {
-                ulong size = 0;
-                if (_to != null)
-                {
-                    if (string.IsNullOrEmpty(value) || value.Length > limit || !Printable(value)) return false;
-                    size = (ulong)value.Length;
-                    Number(ref size, 2);
-                    var bytes = Encoding.ASCII.GetBytes(value);
-                    _to.Write(bytes, 0, bytes.Length);
-                    return true;
-                }
-                if (!Number(ref size, 2) || size == 0 || size > (ulong)limit || _from.Length - _at < (int)size) return false;
-                var letters = new char[(int)size];
-                for (var index = 0; index < letters.Length; index++) letters[index] = (char)_from[_at++];
-                value = new string(letters);
-                return Printable(value);
-            }
-            private static bool Printable(string text) => text.All(letter => letter > 0x20 && letter < 0x7F);
-        }
-
-        private static bool Walk(Fields f, FronteraControlMessage m)
+        private static bool Walk(FronteraRecordFields f, FronteraControlMessage m)
         {
             switch (m.Op)
             {
@@ -192,9 +109,9 @@ namespace EightWest.Agent
             }
         }
 
-        private static bool Moment(Fields f, ref ulong value) => f.U64(ref value) && value != 0 && value <= MaximumSafe;
+        private static bool Moment(FronteraRecordFields f, ref ulong value) => f.U64(ref value) && value != 0 && value <= MaximumSafe;
 
-        private static bool WalkPermit(Fields f, FronteraControlMessage m)
+        private static bool WalkPermit(FronteraRecordFields f, FronteraControlMessage m)
         {
             var seen = m.Seen;
             bool console = seen.Console, prelogon = seen.Prelogon, uac = seen.Uac;
@@ -222,7 +139,7 @@ namespace EightWest.Agent
             using (var to = new MemoryStream())
             {
                 to.Write(new[] { (byte)'F', (byte)'P', (byte)'C', (byte)'1', (byte)message.Op, (byte)0, (byte)0, (byte)0 }, 0, 8);
-                var fields = new Fields(to);
+                var fields = new FronteraRecordFields(to);
                 if (sequence == 0 || !fields.U32(ref sequence) || !fields.Raw(ref launch, IdBytes) || !fields.Raw(ref attempt, IdBytes) || !Walk(fields, message) || to.Length > MaximumBytes) return null;
                 var bytes = to.ToArray();
                 bytes[6] = (byte)(bytes.Length >> 8);
@@ -235,7 +152,7 @@ namespace EightWest.Agent
         {
             message = null;
             if (bytes == null || bytes.Length < HeaderBytes || Size(bytes) != bytes.Length || sequence == 0) return false;
-            var fields = new Fields(bytes, 8);
+            var fields = new FronteraRecordFields(bytes, 8);
             uint number = 0;
             byte[] fromLaunch = null, fromAttempt = null;
             if (!fields.U32(ref number) || number != sequence || !fields.Raw(ref fromLaunch, IdBytes) || !fromLaunch.SequenceEqual(launch)
