@@ -107,6 +107,9 @@ namespace EightWest.Agent
         // Completes once every helper of this attempt has ended for certain, however long that takes. False when one of them may
         // have left a key down. It says nothing about whether the end was clean.
         Task<bool> Gone { get; }
+        // When the last word arrived that everything a technician had pressed was let go, on the shared clock. Zero when nobody ever
+        // owed one. Whoever hears only later when the Stop really was can still tell whether that word came in time.
+        ulong KeysAccountedAt { get; }
     }
 
     // The Agent's half of one attempt that follows the Windows screen. The run keeps its own steps and limits, and this answers
@@ -622,8 +625,13 @@ namespace EightWest.Agent
             await Task.WhenAny(_revokedSignal.Task, Task.Delay(FinishMs)).ConfigureAwait(false);
             if (_revokedSignal.Task.IsCompleted) await _drained.Task.ConfigureAwait(false);
             Quietly(_screens.Dispose);
-            Release(result, await _screens.Gone.ConfigureAwait(false)); // However long that takes as well. Nothing of this attempt is left then.
+            var nothingHeld = await _screens.Gone.ConfigureAwait(false); // However long that takes as well. Nothing of this attempt is left then.
+            Release(result, nothingHeld && InTime(_screens.KeysAccountedAt));
         }
+
+        // The helpers had to answer within our own limit. But the peer can have stopped before us and have said so only after they had
+        // answered, and everything counts from the first Stop. By now its word is here, or it never comes.
+        private bool InTime(ulong accounted) { lock (_gate) return _peerStoppedAt == 0 || accounted <= _peerStoppedAt + SettleMs * 1000UL; }
 
         // What is left of a limit that began with the Stop. Never asks the run's clock, which may be the thing that failed.
         private int Left(int budget)

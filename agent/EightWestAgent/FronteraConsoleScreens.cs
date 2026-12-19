@@ -95,6 +95,7 @@ namespace EightWest.Agent
         private bool _allClean = true, _allReleased = true, _keysDoubted; // Over all helpers of this attempt.
         private readonly TaskCompletionSource<bool> _allGone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         private long _sequence, _startAfter, _settleBy = long.MaxValue; // After that, no word about keys makes a Stop clean.
+        private ulong _keysAccountedAt;
 
         // Everything that one look rests on. It never changes, and a newer look never lends it anything.
         private sealed class Basis
@@ -606,7 +607,7 @@ namespace EightWest.Agent
                         helper.Compared++;
                         helper.Pages.Enqueue(new FronteraPageEvidence((long)message.Sequence, At(message.At), helper.Session, helper.Number, display, message.PageRevision, message.Comparison));
                         break;
-                    case Op.Account: HearAccount(helper, message); break;
+                    case Op.Account: HearAccount(helper, message, shared); break;
                     case Op.Display:
                         if (message.Woken != FronteraWakeResult.None) { helper.Waking = false; Note("Waking the display: " + message.Woken + "."); }
                         else if (!message.On && helper.Keep) { helper.Keep = false; Note("The display is not being kept on any more."); }
@@ -662,7 +663,7 @@ namespace EightWest.Agent
 
         // Under the lock. Every account has to answer the withdrawal that is open, and to follow from the one before and from what this
         // helper was allowed. One that does not, or that names something missing, is never made good by a later one.
-        private void HearAccount(Helper helper, FronteraHelperMessage account)
+        private void HearAccount(Helper helper, FronteraHelperMessage account, ulong heard)
         {
             if (helper.Awaiting == 0 || account.Revision != helper.Awaiting) throw new InvalidDataException("A helper gave an account that nobody asked for.");
             var last = helper.LastAccount;
@@ -685,7 +686,7 @@ namespace EightWest.Agent
             _observer.ForgetPage();
             helper.Pages.Clear(); // All of that was compared with a first picture that is gone now.
             helper.RestartedPage = helper.HeardPage;
-            if (keys) helper.KeysOwed = false;
+            if (keys && helper.KeysOwed) { helper.KeysOwed = false; _keysAccountedAt = heard; }
             if (fits && keys && account.EverythingBack) return;
             helper.Doubted = true;
             Leave(helper);
@@ -795,6 +796,7 @@ namespace EightWest.Agent
         }
 
         public Task<bool> Gone => _allGone.Task;
+        public ulong KeysAccountedAt { get { lock (_gate) return _keysAccountedAt; } }
 
         public void Dispose()
         {
