@@ -353,6 +353,9 @@ namespace EightWest.Agent
         {
             var live = Advance(now);
             if (!_scope.Matches(scope) || Phase == FronteraConsolePhase.Ended || (_owed & kind) == 0 || generation != _owedGeneration) return false;
+            // A picture that was on its way when the screen changed is paid for by the viewer's own receipt, see Cleared. Only the end
+            // of the attempt itself, when the lane is gone, can be settled here.
+            if (complete && kind == FronteraConsoleOwed.Viewer && generation != Stamp.Generation) return false;
             if (!complete)
             {
                 _lost = true;

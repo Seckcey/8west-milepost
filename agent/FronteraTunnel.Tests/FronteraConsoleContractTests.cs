@@ -9,7 +9,7 @@ using EightWest.Agent;
 internal static class FronteraConsoleContractTests
 {
     // Frontera's web tests check the same hash, so the three versions cannot drift apart.
-    private const string SharedSha256 = "fa36a43177a58f8791508d1f72b5f99876c128d25d53e626601800da6aa3c30f";
+    private const string SharedSha256 = "114c26c799cca8ac0b1e3b54784bae1b742ef8050aec02a04bc41bbb76bfa05b";
     private static int _checks;
 
     internal static int Run()

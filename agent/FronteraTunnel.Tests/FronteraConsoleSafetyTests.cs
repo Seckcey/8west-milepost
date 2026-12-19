@@ -38,7 +38,7 @@ internal static class FronteraConsoleSafetyTests
     {
         internal readonly Rig Rig = new Rig();
         internal readonly FronteraConsoleState State;
-        internal FronteraFrameRef Shown, Sent;
+        internal FronteraFrameRef Shown, Sent, Last;
         private byte _frames;
 
         internal Attempt(Action<Rig> start = null)
@@ -52,7 +52,7 @@ internal static class FronteraConsoleSafetyTests
         internal FronteraFrameRef Frame()
         {
             var number = ++_frames;
-            return new FronteraFrameRef(State.Stamp, Enumerable.Range(0, 24).Select(at => at == 7 ? number : at < 8 ? (byte)0 : (byte)1).ToArray());
+            return Last = new FronteraFrameRef(State.Stamp, Enumerable.Range(0, 24).Select(at => at == 7 ? number : at < 8 ? (byte)0 : (byte)1).ToArray());
         }
         internal bool Publish(out FronteraFrameRef frame)
         {
@@ -65,7 +65,7 @@ internal static class FronteraConsoleSafetyTests
         {
             var all = true;
             foreach (var kind in new[] { Owed.Input, Owed.Helper, Owed.Peer, Owed.Viewer })
-                if ((only & kind) != 0) all = State.Settle(Rig.Now, Scope, generation, kind, complete) && all;
+                if ((only & kind) != 0) all = (kind == Owed.Viewer && complete ? Last != null && State.Cleared(Rig.Now, Last) : State.Settle(Rig.Now, Scope, generation, kind, complete)) && all;
             return all;
         }
     }
