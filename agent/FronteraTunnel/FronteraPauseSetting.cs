@@ -151,10 +151,10 @@ namespace EightWest.Agent
         private readonly Func<FileSecurity> _security;
 
         // The new file keeps its own access list, whatever was there before.
-        internal FronteraPauseFile(string directory, Func<FileSecurity> security = null)
+        internal FronteraPauseFile(string directory, Func<FileSecurity> security = null, string name = "frontera-pause")
         {
             _directory = directory;
-            _path = Path.Combine(directory, "frontera-pause");
+            _path = Path.Combine(directory, name);
             _security = security;
         }
 
@@ -191,7 +191,7 @@ namespace EightWest.Agent
                     file.Write(content, 0, content.Length);
                     file.Flush(true);
                 }
-                if (!MoveFileEx(next, _path, ReplaceExisting | WriteThrough)) throw new IOException("The Frontera pause setting was not saved.", Marshal.GetHRForLastWin32Error());
+                if (!MoveFileEx(next, _path, ReplaceExisting | WriteThrough)) throw new IOException("A Frontera setting was not saved.", Marshal.GetHRForLastWin32Error());
             }
             finally
             {

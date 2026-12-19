@@ -210,7 +210,8 @@ namespace EightWest.Agent
             host = new FronteraConsoleHost(() => parts.Candidate != null,
                 launch => new FronteraPeerLaunch(new FronteraPeerWindows(FronteraConsoleInstallation.Service, parts.Peer, @"\\.\pipe\8WestIT.Frontera.Peer.", launch, parts.IsPeer)),
                 epoch => new FronteraConsoleScreens(() => epoch.ReadTime().Elapsed, FronteraTunnelWindows.ReadPhysicalSnapshot,
-                    new FronteraHelperWindows(parts.Helper, @"\\.\pipe\8WestIT.Frontera.Helper.", parts.IsHelper), () => display.State, line => Log.Info("Frontera: " + line)));
+                    new FronteraHelperWindows(parts.Helper, @"\\.\pipe\8WestIT.Frontera.Helper.", parts.IsHelper), () => display.State, line => Log.Info("Frontera: " + line)),
+                new FronteraInputRecovery(new FronteraPauseFile(AgentState.Dir, AgentState.TerminalStateFileSecurity, "frontera-input"), TerminalClockFile.ReadBootIdentity));
             var rule = new FronteraReadinessRule(() => FronteraElapsedMilliseconds, () => _fronteraPause.Read(), () => parts.Candidate, () => host.Occupancy);
             var readiness = new FronteraConsoleReadiness(() => FronteraElapsedMilliseconds, FronteraTunnelWindows.ReadPhysicalSnapshot, rule,
                 () => Volatile.Read(ref _fronteraRun)?.Wake());

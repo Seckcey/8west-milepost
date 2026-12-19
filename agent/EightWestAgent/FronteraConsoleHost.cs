@@ -15,6 +15,7 @@ namespace EightWest.Agent
         private readonly Func<bool> _installed;
         private readonly Func<byte[], IFronteraPeerPort> _port;
         private readonly Func<FronteraForegroundEpochBinding, IFronteraConsoleScreens> _screens;
+        private readonly FronteraInputRecovery _recovery;
         private FronteraForegroundEpochBinding _epoch, _leaving, _lastBinding;
         private FronteraConsoleAttempt _attempt;
         private bool _lastHadMedia, _lastConfirmed, _closed;
@@ -22,8 +23,10 @@ namespace EightWest.Agent
         private readonly List<(FronteraForegroundEpochBinding Binding, string Attempt, FronteraTunnelRunDrain Drain)> _ended = new List<(FronteraForegroundEpochBinding, string, FronteraTunnelRunDrain)>();
 
         /// <param name="installed">The reviewed peer and helper are installed and unchanged.</param>
-        internal FronteraConsoleHost(Func<bool> installed, Func<byte[], IFronteraPeerPort> port, Func<FronteraForegroundEpochBinding, IFronteraConsoleScreens> screens)
+        /// <param name="recovery">Whether an earlier session may have left a key down. Without it nobody can type.</param>
+        internal FronteraConsoleHost(Func<bool> installed, Func<byte[], IFronteraPeerPort> port, Func<FronteraForegroundEpochBinding, IFronteraConsoleScreens> screens, FronteraInputRecovery recovery = null)
         {
+            _recovery = recovery;
             _installed = installed;
             _port = port;
             _screens = screens;
@@ -34,14 +37,15 @@ namespace EightWest.Agent
         public bool SignedCleanupSupported => true;
         internal string LastEnd { get; private set; }
 
-        // Whether a session is on its way, going on, or not cleared away yet.
+        // Whether a session is on its way, going on, or not cleared away yet. One that may have left a key down is not cleared away
+        // before Windows has started anew, also when this service was restarted meanwhile.
         internal FronteraOccupancy Occupancy
         {
             get
             {
                 FronteraConsoleAttempt attempt;
                 lock (_gate) attempt = _attempt;
-                return attempt?.Occupancy ?? FronteraOccupancy.None;
+                return attempt?.Occupancy ?? (_recovery?.Unresolved == true ? FronteraOccupancy.Cleanup : FronteraOccupancy.None);
             }
         }
 
@@ -106,8 +110,8 @@ namespace EightWest.Agent
             FronteraConsoleAttempt started;
             lock (_gate)
             {
-                if (_closed || _epoch == null || _attempt != null || !_epoch.HasVerifiedStopVerifier || !_installed()) return Task.FromResult<Foreground.Launch>(null);
-                _attempt = started = new FronteraConsoleAttempt(attempt, _epoch, _port, _screens(_epoch), _peers);
+                if (_closed || _epoch == null || _attempt != null || _recovery?.Unresolved == true || !_epoch.HasVerifiedStopVerifier || !_installed()) return Task.FromResult<Foreground.Launch>(null);
+                _attempt = started = new FronteraConsoleAttempt(attempt, _epoch, _port, _screens(_epoch), _peers, _recovery);
             }
             started.Completion.ContinueWith(_ => Ended(started), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
             return started.PresentAsync(presentBy, launchUntil, cancellation);
