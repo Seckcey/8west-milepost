@@ -15,7 +15,7 @@ using Record = EightWest.Agent.FronteraControlRecord;
 // FPC1: the shared cases, which record may follow which, and the Agent's end of a real local pipe.
 internal static class FronteraPeerControlTests
 {
-    private const string SharedSha256 = "142d1c8d472224f4396a4a399279231157601831f2ae9586e42e299a49305d42";
+    private const string SharedSha256 = "6b891003ab8dd62f4e7a42cf268fbf2d874a8a7b979be7a412febc2b1a1a977d";
     private static byte[] _launch, _attempt;
     private static int _checks;
 
@@ -25,6 +25,7 @@ internal static class FronteraPeerControlTests
         Shared();
         Conversation().GetAwaiter().GetResult();
         Faults().GetAwaiter().GetResult();
+        Clock();
         return _checks;
     }
 
@@ -41,7 +42,7 @@ internal static class FronteraPeerControlTests
             case Op.Open: return $"enrollment={m.Enrollment},connection={Hex(m.Connection)}";
             case Op.Begin: return $"run={Hex(m.Run)},begin={Hex(m.BeginNonce)},session={m.Session},binding={m.Binding},authority={m.Authority},hard={m.HardExpiry},viewer={m.ViewerOrigin},socket={m.SocketTarget},control={m.ControlTicket},media={m.MediaTicket}";
             case Op.Permit:
-                return $"version={m.Version},age={m.AgeMs},valid={m.ValidMs},view={Bit(m.View)},control={Bit(m.Control)},console={Bit(s.Console)},session={s.Session},lock={(int)s.Lock},logon={s.Logon},prelogon={Bit(s.Prelogon)},"
+                return $"version={m.Version},seen={m.SeenAt},until={m.Until},view={Bit(m.View)},control={Bit(m.Control)},console={Bit(s.Console)},session={s.Session},lock={(int)s.Lock},logon={s.Logon},prelogon={Bit(s.Prelogon)},"
                     + $"desktop={(int)s.Desktop},uac={Bit(s.Uac)},context={s.Context},helper={s.Helper},layout={s.Layout},width={s.Width},height={s.Height},coverage={(int)s.Coverage}";
             case Op.Revoke: return $"version={m.Version}";
             case Op.Helper: return $"helper={m.Helper},process={m.Process},section={m.Section},size={m.Size},channel={m.Channel}";
@@ -50,8 +51,10 @@ internal static class FronteraPeerControlTests
             case Op.Keys: return $"exchange={Hex(m.ExchangeKey)},signing={Hex(m.SigningKey)}";
             case Op.Begun: return $"begin={Hex(m.BeginNonce)}";
             case Op.Evidence: return $"kind={m.Kind},envelope={m.Envelope}";
-            case Op.Granted: return $"sequence={m.Sequence},left={m.LeftMs},wall={m.Wall},envelope={m.Envelope},other={m.Other}";
+            case Op.Granted: return $"sequence={m.Sequence},until={m.Until},wall={m.Wall},envelope={m.Envelope},other={m.Other}";
             case Op.Screen: return $"version={m.Version},generation={m.Generation},mapping={m.Mapping}";
+            case Op.Account:
+            case Op.Release: return $"generation={m.Generation},complete={Bit(m.Complete)}";
             case Op.Settled: return $"generation={m.Generation},kinds={m.Kinds},complete={Bit(m.Complete)}";
             case Op.Ended: return $"expired={Bit(m.Expired)},signed={Bit(m.Signed)},confirmed={Bit(m.Confirmed)},wall={m.Wall},why={m.Why}";
             default: return "-";
@@ -93,9 +96,23 @@ internal static class FronteraPeerControlTests
     {
         Enrollment = 5, Connection = Fill(1, 16), Run = Fill(2, 16), BeginNonce = Fill(3, 16), Session = "t", Binding = "t", Authority = "t", ControlTicket = "t", MediaTicket = "m",
         ViewerOrigin = "https://viewer.example.com", SocketTarget = "wss://relay.example.net", HardExpiry = 1800000000000, Version = 1, Reason = 1, ExchangeKey = Fill(4, 32), SigningKey = Fill(5, 32),
-        Kind = 1, Envelope = "a", Other = "b", Sequence = 1, Wall = 1, Generation = 1, Kinds = 1, LeftMs = 100, Why = "stopped",
+        Kind = 1, Envelope = "a", Other = "b", Sequence = 1, Wall = 1, Generation = 1, Kinds = 1, SeenAt = 1, Until = 1, Why = "stopped",
     };
     private static byte[] Fill(byte value, int size) => Enumerable.Repeat(value, size).ToArray();
+
+    // One clock for the whole machine, and a conversion that never adds time.
+    private static void Clock()
+    {
+        Check(FronteraSharedClock.Point(25, 10_000_000) == 2 && FronteraSharedClock.Point(10_000_000, 10_000_000) == 1_000_000 && FronteraSharedClock.Point(long.MaxValue, 10_000_000) == 922337203685477580
+            && FronteraSharedClock.Point(3, 3_000_000) == 1, "ticks become whole microseconds without overflow");
+        var before = FronteraSharedClock.Now;
+        System.Threading.Thread.Sleep(20);
+        var passed = FronteraSharedClock.Now - before;
+        Check(passed >= 15_000 && passed < 2_000_000, "and it runs");
+        const ulong shared = 50_000_000;
+        Check(FronteraSharedClock.At(shared, 1000, 1000) == shared - 1000 && FronteraSharedClock.At(shared, 1000, 900) == shared - 101_000 && FronteraSharedClock.At(shared, 1000, 1250) == shared + 249_000, "a point is one millisecond early at most");
+        Check(FronteraSharedClock.At(5, 1000, 0) == 1, "and never before the beginning");
+    }
 
     // The peer's end, played by the test.
     private sealed class Peer : IDisposable

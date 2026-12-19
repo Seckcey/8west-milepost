@@ -14,7 +14,8 @@ namespace EightWest.Agent
     internal sealed class FronteraLeaseCheck
     {
         internal const long MaximumMs = 3000;
-        private const int MaximumNonces = 4096; // Far more than one attempt of thirty minutes can have.
+        // Both sides renew every 260 ms at most, for at most thirty minutes. Each grant has two leases.
+        private const int MaximumNonces = 2 * (30 * 60 * 1000 / 250);
 
         private readonly Foreground.BeginData _begin;
         private readonly string _exchangeKey, _signingKey;
@@ -47,13 +48,15 @@ namespace EightWest.Agent
             return true;
         }
 
-        // Grants count from one without gaps, and each one needs newer leases from both sides. Returns how much longer it really lasts.
-        internal bool TryGrant(FronteraControlMessage grant, long unix, out long left)
+        // Grants count from one without gaps, and each one needs newer leases from both sides. Returns how much longer it really
+        // lasts: never beyond what either lease was signed for, nor beyond the peer's own two cutoffs, however long it was on its way.
+        internal bool TryGrant(FronteraControlMessage grant, long unix, ulong shared, out long left)
         {
             left = 0;
-            if (_digest == null || grant.Sequence != (ulong)_sequence + 1 || !TryLease(grant.Envelope, "host", _host, unix, out var host, out var hostUntil)
-                || !TryLease(grant.Other, "viewer", _viewer, unix, out var viewer, out var viewerUntil)) return false;
-            left = Math.Min(Math.Min(grant.LeftMs, MaximumMs), Math.Min(hostUntil, viewerUntil) - unix);
+            if (_digest == null || grant.Sequence != (ulong)_sequence + 1 || !TryLease(grant.Envelope, "host", _host, unix, out var host, out var hostLeft)
+                || !TryLease(grant.Other, "viewer", _viewer, unix, out var viewer, out var viewerLeft)) return false;
+            var reported = grant.Until > shared ? (long)Math.Min((grant.Until - shared) / 1000, MaximumMs) : 0;
+            left = Math.Min(Math.Min(reported, Math.Min((long)grant.Wall, long.MaxValue) - unix), Math.Min(hostLeft, viewerLeft));
             if (left <= 0) return false;
             _sequence++;
             _host = host;
@@ -61,16 +64,16 @@ namespace EightWest.Agent
             return true;
         }
 
-        private bool TryLease(string envelope, string role, long after, long unix, out long sequence, out long until)
+        private bool TryLease(string envelope, string role, long after, long unix, out long sequence, out long left)
         {
-            sequence = until = 0;
+            sequence = left = 0;
             if (!TryOpen(envelope, out var fields, out _) || !Wire.Exact(fields, "type", "digest", "role", "seq", "nonce", "ttlMs", "expiresMs")
                 || !Equals(fields["type"], "frontera-lease-v2") || !Equals(fields["digest"], _digest) || !Equals(fields["role"], role)
                 || !(fields["seq"] is long number) || number <= after || !(fields["ttlMs"] is long life) || life < 1 || life > MaximumMs
                 || !(fields["expiresMs"] is long expires) || expires <= unix || expires > _begin.HardExpiryUnixMilliseconds
                 || !(fields["nonce"] is string nonce) || !Wire.TryBase64Url(nonce, 32, out _) || _nonces.Count >= MaximumNonces || !_nonces.Add(nonce)) return false;
             sequence = number;
-            until = expires;
+            left = Math.Min(life, expires - unix);
             return true;
         }
 

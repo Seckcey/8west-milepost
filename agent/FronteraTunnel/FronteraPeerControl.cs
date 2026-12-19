@@ -11,6 +11,9 @@ namespace EightWest.Agent
     // record names the launch and the attempt, and each direction counts its own records without gaps. No pictures, no typed
     // characters and no private keys ever go through here. Frontera has the same code in native/staff_peer_control.cpp, and
     // both run the same cases.
+    //
+    // Times are points on QueryPerformanceCounter in whole microseconds. That clock is one for the whole machine, so a record
+    // that waited somewhere has lost that time, and nothing starts counting again when it arrives.
     internal enum FronteraControlOp : byte
     {
         // From the Agent.
@@ -21,6 +24,7 @@ namespace EightWest.Agent
         Helper,      // A verified helper and the memory it shares with the peer.
         HelperGone,  // That helper has ended for certain.
         Stop,
+        Release,     // The helpers gave everything back, or not. Only now may the peer sign that the Stop was clean.
         Finish,      // The last one.
         // From the peer.
         Keys = 65,   // The open halves.
@@ -29,6 +33,8 @@ namespace EightWest.Agent
         Granted,     // Leave to send and accept, with both signed leases that it comes from.
         Screen,      // The screen that now counts, and the permit it came from. No mapping while switching.
         Settled,     // What came back from an earlier screen.
+        Closing,     // The peer has stopped, whoever wanted that. Nothing is sent or accepted any more.
+        Account,     // Once, after that: everything that the peer itself held came back, or not.
         Ended,
         Finished,    // The last one.
     }
@@ -43,7 +49,7 @@ namespace EightWest.Agent
         internal string Session, Binding, Authority, ViewerOrigin, SocketTarget, ControlTicket, MediaTicket; // Begin
         internal ulong HardExpiry;                                  // Begin
         internal ulong Version;                                     // Permit, Revoke, Screen
-        internal uint AgeMs, ValidMs;                               // Permit: the observation's age when sent, and how much longer all of it may last
+        internal ulong SeenAt, Until;                               // Permit: when Windows was looked at, and when all of it ends; Granted has the second one
         internal bool View, Control;                                // Permit
         internal FronteraConsoleObservation Seen;                   // Permit
         internal uint Helper, Process, Size;                        // Helper; HelperGone has the first one
@@ -53,10 +59,9 @@ namespace EightWest.Agent
         internal byte Kind;                                         // Evidence: 1 manifest, 2 stop, 3 ended
         internal string Envelope, Other;                            // Evidence; Granted: the host's lease and the viewer's
         internal ulong Sequence, Wall;                              // Granted; Ended has the time
-        internal uint LeftMs;                                       // Granted
-        internal uint Generation, Mapping;                          // Screen; Settled has the first one
+        internal uint Generation, Mapping;                          // Screen; Settled, Account and Release have the first one
         internal byte Kinds;                                        // Settled: input 1, helper 2, peer 4, viewer 8
-        internal bool Complete;                                     // Settled
+        internal bool Complete;                                     // Settled, Account, Release
         internal bool Expired, Signed, Confirmed;                   // Ended
         internal string Why;                                        // Ended
 
@@ -167,15 +172,18 @@ namespace EightWest.Agent
                         && f.U64(ref m.Channel) && m.Channel != 0 && m.Channel != m.Section;
                 case FronteraControlOp.HelperGone: return f.U32(ref m.Helper) && m.Helper != 0;
                 case FronteraControlOp.Stop: return f.Choice(ref m.Reason, 2) && m.Reason != 0;
+                case FronteraControlOp.Closing:
                 case FronteraControlOp.Finish:
                 case FronteraControlOp.Finished: return true;
                 case FronteraControlOp.Keys: return f.Raw(ref m.ExchangeKey, 32) && f.Raw(ref m.SigningKey, 32) && !m.ExchangeKey.SequenceEqual(m.SigningKey);
                 case FronteraControlOp.Begun: return f.Raw(ref m.BeginNonce, IdBytes);
                 case FronteraControlOp.Evidence: return f.Choice(ref m.Kind, 3) && m.Kind != 0 && f.Word(ref m.Envelope, MaximumEnvelope);
                 case FronteraControlOp.Granted:
-                    return f.U64(ref m.Sequence) && m.Sequence != 0 && m.Sequence <= MaximumSafe && f.U32(ref m.LeftMs) && m.LeftMs != 0 && m.LeftMs <= 3000
+                    return f.U64(ref m.Sequence) && m.Sequence != 0 && m.Sequence <= MaximumSafe && Moment(f, ref m.Until)
                         && f.U64(ref m.Wall) && m.Wall != 0 && m.Wall <= MaximumSafe && f.Word(ref m.Envelope, MaximumEnvelope) && f.Word(ref m.Other, MaximumEnvelope);
                 case FronteraControlOp.Screen: return f.U64(ref m.Version) && f.U32(ref m.Generation) && m.Generation != 0 && f.U32(ref m.Mapping) && (m.Version != 0 || m.Mapping == 0);
+                case FronteraControlOp.Account:
+                case FronteraControlOp.Release: return f.U32(ref m.Generation) && f.Yes(ref m.Complete); // No generation when no screen was ever announced.
                 case FronteraControlOp.Settled: return f.U32(ref m.Generation) && m.Generation != 0 && f.Choice(ref m.Kinds, 15) && m.Kinds != 0 && f.Yes(ref m.Complete);
                 case FronteraControlOp.Ended:
                     return f.Yes(ref m.Expired) && f.Yes(ref m.Signed) && f.Yes(ref m.Confirmed) && (m.Signed || !m.Confirmed) && f.U64(ref m.Wall) && m.Wall <= MaximumSafe && f.Word(ref m.Why, 64);
@@ -183,13 +191,15 @@ namespace EightWest.Agent
             }
         }
 
+        private static bool Moment(Fields f, ref ulong value) => f.U64(ref value) && value != 0 && value <= MaximumSafe;
+
         private static bool WalkPermit(Fields f, FronteraControlMessage m)
         {
             var seen = m.Seen;
             bool console = seen.Console, prelogon = seen.Prelogon, uac = seen.Uac;
             uint session = seen.Session, logon = seen.Logon, context = seen.Context, helper = seen.Helper, layout = seen.Layout, width = seen.Width, height = seen.Height;
             byte locked = (byte)seen.Lock, desktop = (byte)seen.Desktop, coverage = (byte)seen.Coverage;
-            if (!f.U64(ref m.Version) || m.Version == 0 || !f.U32(ref m.AgeMs) || !f.U32(ref m.ValidMs) || !f.Yes(ref m.View) || !f.Yes(ref m.Control) || (m.Control && !m.View)
+            if (!f.U64(ref m.Version) || m.Version == 0 || !Moment(f, ref m.SeenAt) || !Moment(f, ref m.Until) || !f.Yes(ref m.View) || !f.Yes(ref m.Control) || (m.Control && !m.View)
                 || !f.Yes(ref console) || !f.U32(ref session) || !f.Choice(ref locked, 2) || !f.U32(ref logon) || !f.Yes(ref prelogon) || !f.Choice(ref desktop, 2) || !f.Yes(ref uac)
                 || !f.U32(ref context) || !f.U32(ref helper) || !f.U32(ref layout) || !f.U32(ref width) || !f.U32(ref height) || !f.Choice(ref coverage, 2)) return false;
             m.Seen = new FronteraConsoleObservation(console, session, (FronteraConsoleLock)locked, logon, prelogon, (FronteraConsoleDesktop)desktop, uac, context, helper, layout, width, height,
@@ -236,10 +246,27 @@ namespace EightWest.Agent
         }
     }
 
+    // The one clock that the Agent, its media peer and its helpers share. The Agent's own elapsed time starts somewhere else and
+    // counts whole milliseconds, so it is turned into this one right when something is said, and always to the safe side.
+    internal static class FronteraSharedClock
+    {
+        internal static ulong Now => Point(System.Diagnostics.Stopwatch.GetTimestamp(), System.Diagnostics.Stopwatch.Frequency);
+
+        // The same numbers as native code gets, also after years of uptime.
+        internal static ulong Point(long ticks, long frequency) => (ulong)(ticks / frequency * 1_000_000 + ticks % frequency * 1_000_000 / frequency);
+
+        // `shared` has to be read before `elapsed`. Then time that passes in between only makes things older.
+        internal static ulong At(ulong shared, long elapsed, long point)
+        {
+            var distance = (elapsed - point + 1) * 1000; // Both were cut to whole milliseconds. The one covers that.
+            return distance >= 0 ? (ulong)Math.Max(1, (long)shared - distance) : shared + (ulong)-distance;
+        }
+    }
+
     // Which record may come next. Both ends ask for what they send and for what they receive.
     internal sealed class FronteraControlOrder
     {
-        private bool _opened, _keyed, _begin, _begun, _stopping, _ended, _finishing, _finished;
+        private bool _opened, _keyed, _begin, _begun, _stopping, _released, _closing, _accounted, _ended, _finishing, _finished;
 
         internal bool Finished => _finished;
 
@@ -262,14 +289,17 @@ namespace EightWest.Agent
                 case FronteraControlOp.Revoke:
                 case FronteraControlOp.HelperGone: return _opened && !_finishing;
                 case FronteraControlOp.Stop: return Once(ref _stopping, _opened && !_finishing);
+                case FronteraControlOp.Release: return Once(ref _released, _accounted && !_finishing);
                 case FronteraControlOp.Finish: return Once(ref _finishing, _opened);
                 case FronteraControlOp.Keys: return Once(ref _keyed, _opened);
                 case FronteraControlOp.Begun: return Once(ref _begun, _begin);
-                case FronteraControlOp.Evidence:
                 case FronteraControlOp.Granted:
-                case FronteraControlOp.Screen: return _begun && !_ended;
-                case FronteraControlOp.Settled: return _begun;
-                case FronteraControlOp.Ended: return Once(ref _ended, _begun);
+                case FronteraControlOp.Screen: return _begun && !_closing;
+                case FronteraControlOp.Evidence: return _begun && !_ended;
+                case FronteraControlOp.Settled: return _begun && !_accounted;
+                case FronteraControlOp.Closing: return Once(ref _closing, _begun);
+                case FronteraControlOp.Account: return Once(ref _accounted, _closing);
+                case FronteraControlOp.Ended: return Once(ref _ended, _closing);
                 case FronteraControlOp.Finished: return Once(ref _finished, _finishing);
                 default: return false;
             }

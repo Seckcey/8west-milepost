@@ -73,7 +73,7 @@ namespace EightWest.Agent
         private readonly IFronteraStopSignatureVerifier _stopVerifierOverride;
         private readonly Func<FronteraTunnelWindows.ConsoleState> _readConsole;
         private readonly Action<FronteraTunnelOffer, CancellationToken, Func<bool>> _reportLocked;
-        private readonly Func<bool> _isPaused;
+        private readonly Func<long?> _admission;
         private readonly CancellationTokenSource _observerStop = new CancellationTokenSource();
         private Epoch _activeEpoch;
         private int _stopping;
@@ -84,9 +84,9 @@ namespace EightWest.Agent
             Func<FronteraTunnelRunTime> readTime, Func<Wire.Request, CancellationToken, Wire.ExchangeReply> exchange,
             IFronteraBrokerExpirySource expirySource, IFronteraStopSignatureVerifier stopVerifier = null,
             Func<FronteraTunnelWindows.ConsoleState> readConsole = null,
-            Action<FronteraTunnelOffer, CancellationToken, Func<bool>> reportLocked = null, Func<bool> isPaused = null)
+            Action<FronteraTunnelOffer, CancellationToken, Func<bool>> reportLocked = null, Func<long?> admission = null)
         {
-            _isPaused = isPaused;
+            _admission = admission;
             _host = host;
             _readOffer = readOffer;
             _readTime = readTime;
@@ -178,7 +178,7 @@ namespace EightWest.Agent
         // New sessions only. One that cannot be read counts as a pause.
         private bool Admitting()
         {
-            try { return _isPaused?.Invoke() != true; }
+            try { return _admission == null || _admission().HasValue; }
             catch (Exception) { return false; }
         }
 
@@ -200,6 +200,7 @@ namespace EightWest.Agent
                     {
                         epoch = new Epoch(latest, _host, LiveOffer, BrokerAuthority, _readTime, _exchange,
                             _expirySource, stopVerifier, _wake.Signal);
+                        epoch.Run.Admission = _admission;
                         Volatile.Write(ref _activeEpoch, epoch);
                     }
                     catch (Exception ex)

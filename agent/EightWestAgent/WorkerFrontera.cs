@@ -165,6 +165,13 @@ namespace EightWest.Agent
             Volatile.Read(ref _fronteraPauseStation)?.Signal();
         }
 
+        // Null while new sessions are paused, and when the setting is missing.
+        private long? ReadFronteraAdmission()
+        {
+            var now = _fronteraPause?.Read();
+            return now == null || now.Paused ? (long?)null : now.Revision;
+        }
+
         // Before anything can be offered, and without Companion or anybody signed in.
         private void StartFronteraPause()
         {
@@ -199,7 +206,7 @@ namespace EightWest.Agent
                     existing = started = new WorkerFronteraRun(host, CurrentFronteraOffer, ReadFronteraRunTime,
                         exchange, hooks?.FronteraBrokerExpiry, readConsole: hooks == null && host is FronteraInstalledForeground
                             ? FronteraTunnelWindows.ReadConsoleState : null,
-                        isPaused: hooks == null ? () => _fronteraPause?.Paused != false : (Func<bool>)null);
+                        admission: hooks == null ? ReadFronteraAdmission : (Func<long?>)null);
                     Volatile.Write(ref _fronteraRun, existing);
                 }
             }

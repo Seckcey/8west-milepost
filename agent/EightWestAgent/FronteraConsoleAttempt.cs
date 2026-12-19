@@ -45,8 +45,10 @@ namespace EightWest.Agent
     internal interface IFronteraConsoleScreens : IDisposable
     {
         /// <param name="peer">The verified media peer that a helper shares its pictures with.</param>
-        /// <param name="changed">Called whenever something is new or in doubt, from any thread.</param>
-        void Start(uint peer, Action changed);
+        /// <param name="fresh">There is a new look, a new helper or one less. Nothing that was allowed is in doubt.</param>
+        /// <param name="doubt">Windows reported a change, or a look failed. Whatever was allowed ends before this returns. Both may
+        /// be called from any thread.</param>
+        void Start(uint peer, Action fresh, Action doubt);
         // Null when nothing can be said. The caller checks the age.
         FronteraScreenLook Look();
         // Once for each helper.
@@ -67,7 +69,6 @@ namespace EightWest.Agent
     internal sealed class FronteraConsoleAttempt : IFronteraTunnelRunMediaObserver
     {
         internal const int SettleMs = 2500, ObserveMs = 8000, PaceMs = 100, FinishMs = 1500;
-        private const int KeptPermits = 64;
 
         private readonly object _gate = new object();
         // Taken first. Deciding that a helper may look and telling it are one step, and so are taking it back and telling it. Without
@@ -83,22 +84,26 @@ namespace EightWest.Agent
         private readonly FronteraWake _watch = new FronteraWake(), _outgoing = new FronteraWake();
         private readonly CancellationTokenSource _abort = new CancellationTokenSource();
         private readonly LinkedList<FronteraControlMessage> _queue = new LinkedList<FronteraControlMessage>();
-        private readonly Queue<KeyValuePair<long, FronteraControlMessage>> _grants = new Queue<KeyValuePair<long, FronteraControlMessage>>(); // With the time they came.
-        private readonly Dictionary<ulong, FronteraConsoleObservation> _permits = new Dictionary<ulong, FronteraConsoleObservation>();
-        private readonly TaskCompletionSource<bool> _ready = Signal(), _begun = Signal(), _peerSettled = Signal(), _peerEnded = Signal(), _revokedSignal = Signal(), _completed = Signal();
+        private readonly Queue<FronteraControlMessage> _grants = new Queue<FronteraControlMessage>();
+        private readonly TaskCompletionSource<bool> _ready = Signal(), _begun = Signal(), _peerAccount = Signal(), _peerEnded = Signal(), _revokedSignal = Signal(), _completed = Signal();
         private readonly TaskCompletionSource<FronteraTunnelRunDrain> _drained = new TaskCompletionSource<FronteraTunnelRunDrain>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         private FronteraLeaseCheck _leases;
         private Task<FronteraPeerResult> _link;
         private string _kx, _sign, _run, _begin;
-        private long _connectedAt, _authenticatedAt, _preparedAt, _grant;
+        private long _dispatchedAt, _connectedAt, _authenticatedAt, _preparedAt, _grant;
         private FronteraTunnelRunTime _stoppedAt;
         private bool _alive, _approved, _revoked, _finishing, _faulted, _hadMedia;
         private ulong _version, _permitted; // The last one sent, and the one that holds now or zero.
+        private ulong _since; // The first permit since when the same screen was allowed without any gap. Only what the peer says about these counts.
         private FronteraConsoleObservation _seen;
-        private uint _generation;
+        private uint _generation, _mapping; // The last ones that the peer announced.
+        private bool _mapped;
+        private System.Diagnostics.Stopwatch _teardown; // Runs from the revocation. The run's clock may have stopped, and this one never does.
+        private long _teardownOffset;
+        private FronteraControlMessage _ended;
         private FronteraScreenStamp _stamp; // The screen that a helper may look at. No mapping while there is none.
-        private bool _peerClean;
+        private bool _peerClean, _contradicted;
 
         internal FronteraConsoleAttempt(string attempt, FronteraForegroundEpochBinding binding, Func<byte[], IFronteraPeerPort> port, IFronteraConsoleScreens screens, FronteraPeerGate gate)
         {
@@ -131,7 +136,7 @@ namespace EightWest.Agent
 
         internal async Task<Foreground.Launch> PresentAsync(long presentBy, long launchUntil, CancellationToken cancellation)
         {
-            var dispatched = Now;
+            var dispatched = _dispatchedAt = Now;
             if (!_binding.Run.TryAttachMediaObserver(_attempt, this)) { Abandon(); return null; }
             lock (_gate) _link = _owner.RunLentAsync(_port, TalkAsync, _abort.Token);
             _ = Task.Run(FollowLinkAsync);
@@ -220,6 +225,9 @@ namespace EightWest.Agent
                     if (_revoked) return;
                     _revoked = true;
                     _stoppedAt = revocation.StoppedAt;
+                    _teardown = System.Diagnostics.Stopwatch.StartNew();
+                    if (revocation.ClockFaulted) _contradicted = true; // Without a clock nothing was in time.
+                    else _teardownOffset = Math.Max(0, Now - _stoppedAt.Elapsed);
                     _permitted = 0;
                     _stamp = default;
                     _grants.Clear();
@@ -239,10 +247,11 @@ namespace EightWest.Agent
         private async Task TalkAsync(Stream pipe, CancellationToken cancellation)
         {
             var channel = new FronteraPeerChannel(pipe, _launch, Bytes(_attempt));
+            // The run wants to see that this came after the launch, and its clock counts whole milliseconds.
+            for (var turn = 0; turn < 20 && Now <= _dispatchedAt; turn++) await Task.Delay(1).ConfigureAwait(false);
             lock (_gate)
             {
-                _connectedAt = Now;
-                _authenticatedAt = FronteraTunnelRunClock.Add(_connectedAt, 0);
+                _connectedAt = _authenticatedAt = Now;
                 _alive = !_revoked;
                 if (_revoked) return;
             }
@@ -259,7 +268,7 @@ namespace EightWest.Agent
                 lock (_gate) _alive = false;
                 _outgoing.Signal();
                 _peerEnded.TrySetResult(false);
-                _peerSettled.TrySetResult(false);
+                _peerAccount.TrySetResult(false);
             }
         }
 
@@ -317,12 +326,19 @@ namespace EightWest.Agent
                 case Op.Evidence: HearEvidence(message); return;
                 case Op.Granted: HearGrant(message); return;
                 case Op.Screen: HearScreen(message); return;
-                case Op.Settled:
-                    // All kinds at once is the peer's own last account. Anything before that is one screen's.
-                    if (message.Kinds == 15) { _peerClean = message.Complete; _peerSettled.TrySetResult(message.Complete); }
+                case Op.Settled: return; // One earlier screen's. The peer keeps that order by itself.
+                case Op.Closing: Stop(); return; // It has stopped, whoever wanted that. The helpers are shut out before this returns.
+                case Op.Account:
+                    lock (_gate)
+                    {
+                        if (message.Generation != _generation) _contradicted = true; // About another screen than the last one that it announced.
+                        _peerClean = message.Complete && !_contradicted;
+                    }
+                    _peerAccount.TrySetResult(_peerClean);
                     return;
                 case Op.Ended:
                     Stop();
+                    lock (_gate) _ended = message;
                     _peerEnded.TrySetResult(true);
                     return;
             }
@@ -341,44 +357,49 @@ namespace EightWest.Agent
 
         private void HearGrant(FronteraControlMessage message)
         {
-            var now = Now;
             lock (_gate)
             {
                 if (_revoked) return;
-                if (_grants.Count < 8) _grants.Enqueue(new KeyValuePair<long, FronteraControlMessage>(now, message));
+                if (_grants.Count < 8) _grants.Enqueue(message);
                 else _faulted = true;
             }
             // The watch takes them in order. The peer can be faster than the run's own answer to BEGIN, and that one comes first.
             if (_faulted) Stop(); else _watch.Signal();
         }
 
-        private bool Grant(FronteraControlMessage message, long receivedAt)
+        private bool Grant(FronteraControlMessage message)
         {
             var time = _binding.ReadTime();
-            if (!_leases.TryGrant(message, time.Unix - (time.Elapsed - receivedAt), out var left)) return false;
-            if (!_binding.Run.ReceiveTransportGrant(_run, (long)message.Sequence, receivedAt - _preparedAt, time.Unix - (time.Elapsed - receivedAt) + left, left)) return false;
+            if (!_leases.TryGrant(message, time.Unix, FronteraSharedClock.Now, out var left)) return false;
+            if (!_binding.Run.ReceiveTransportGrant(_run, (long)message.Sequence, time.Elapsed - _preparedAt, time.Unix + left, left)) return false;
             lock (_gate) _grant = (long)message.Sequence;
             return true;
         }
 
-        // The peer names the screen that counts now. Only then does the helper get leave to look at it.
+        // The peer names the screen that counts now. Only then does the helper get leave to look at it. A name that was on its way
+        // while Windows changed, or while there was any doubt, belongs to nothing any more, also when everything looks the same again.
         private void HearScreen(FronteraControlMessage message)
         {
-            FronteraConsoleObservation seen;
+            bool faulted;
             lock (_leave)
             {
                 lock (_gate)
                 {
-                    if (message.Generation < _generation || (message.Mapping != 0 && message.Generation != _generation)) _faulted = true;
-                    _generation = message.Generation;
+                    // Switches count up. Each one is followed by at most one screen, and those count up as well.
+                    faulted = message.Mapping == 0 ? message.Generation <= _generation
+                        : message.Generation != _generation || _mapped || message.Mapping <= _mapping || message.Version == 0 || message.Version > _version;
                     _stamp = default;
-                    if (message.Mapping != 0 && !_permits.ContainsKey(message.Version)) _faulted = true;
-                    seen = message.Mapping != 0 && !_faulted ? _permits[message.Version] : default;
-                    if (!_faulted && message.Mapping != 0 && _permitted != 0 && seen.Equals(_seen)) _stamp = new FronteraScreenStamp(message.Generation, message.Mapping);
+                    _generation = message.Generation;
+                    _mapped = message.Mapping != 0;
+                    if (_mapped)
+                    {
+                        _mapping = message.Mapping;
+                        if (!faulted && _permitted != 0 && message.Version >= _since) _stamp = new FronteraScreenStamp(message.Generation, message.Mapping);
+                    }
                 }
                 Quietly(_screens.Revoke);
             }
-            if (_faulted) { Stop(); return; }
+            if (faulted) { Stop(); return; }
             _watch.Signal(); // Lets the helper look, if the screen is still the one that Windows shows.
         }
 
@@ -390,14 +411,14 @@ namespace EightWest.Agent
             {
                 while (true)
                 {
-                    KeyValuePair<long, FronteraControlMessage> grant;
+                    FronteraControlMessage grant;
                     lock (_gate)
                     {
                         if (_revoked) return;
                         if (_grants.Count == 0) break;
                         grant = _grants.Dequeue();
                     }
-                    if (!Grant(grant.Value, grant.Key)) { Stop(); return; }
+                    if (!Grant(grant)) { Stop(); return; }
                 }
                 try { if (!Watch()) { Stop(); return; } }
                 catch (Exception) { Stop(); return; }
@@ -416,6 +437,7 @@ namespace EightWest.Agent
             var changes = Interlocked.Read(ref _changes);
             var look = _screens.Look();
             if (look?.Disposition == FronteraObservationDisposition.End) return false;
+            var shared = FronteraSharedClock.Now; // Before the other clock, see At.
             var now = Now;
             long grant;
             lock (_gate) grant = _grant;
@@ -431,15 +453,15 @@ namespace EightWest.Agent
                 lock (_gate)
                 {
                     if (_revoked || Interlocked.Read(ref _changes) != changes) return true; // The next look is already on its way.
-                    if (_permitted != 0 && !look.Seen.Equals(_seen)) _stamp = default; // Another screen. The peer has to announce it first.
-                    _seen = look.Seen;
+                    var unbroken = _permitted != 0 && look.Seen.Equals(_seen);
                     _permitted = ++_version;
-                    _permits[_version] = look.Seen;
-                    if (_version > KeptPermits) _permits.Remove(_version - KeptPermits);
+                    if (!unbroken) _since = _version;
+                    if (!unbroken) _stamp = default; // Another screen, or the same one after a gap. The peer has to announce it first.
+                    _seen = look.Seen;
                     stamp = _stamp;
                     permit = new FronteraControlMessage(Op.Permit)
                     {
-                        Version = _version, AgeMs = (uint)(now - look.At), ValidMs = (uint)Math.Min(limits.Value.Until - now, uint.MaxValue), View = true, Control = false, Seen = look.Seen,
+                        Version = _version, SeenAt = FronteraSharedClock.At(shared, now, look.At), Until = FronteraSharedClock.At(shared, now, limits.Value.Until), View = true, Control = false, Seen = look.Seen,
                     };
                 }
                 if (stamp.Mapping != 0) _screens.Permit(stamp, look.Seen, until);
@@ -479,7 +501,7 @@ namespace EightWest.Agent
         {
             try
             {
-                if (await _ready.Task.ConfigureAwait(false)) _screens.Start(_port.ProcessId, _watch.Signal);
+                if (await _ready.Task.ConfigureAwait(false)) _screens.Start(_port.ProcessId, _watch.Signal, ScreenChanged);
             }
             catch (Exception) { Stop(); }
             FronteraPeerResult result = null;
@@ -495,24 +517,33 @@ namespace EightWest.Agent
             Release(result);
         }
 
-        // After a Stop. What the helpers say and what the peer says are asked for separately, and both count.
+        // What is left of a limit that began with the Stop. Never asks the run's clock, which may be the thing that failed.
+        private int Left(int budget) => (int)Math.Max(0, budget - _teardownOffset - _teardown.ElapsedMilliseconds);
+
+        // After a Stop. What the helpers say and what the peer says are asked for separately. The peer may sign that the Stop was
+        // clean only once both have let go, because the relay tells the technician what it hears from the peer.
         private async Task SettleAsync()
         {
-            var until = FronteraTunnelRunClock.Add(_stoppedAt.Elapsed, SettleMs);
             var helpers = default(FronteraTunnelRunDrain);
             var clean = false;
+            var hadMedia = HadMedia;
             try
             {
-                var asked = _screens.SettleAsync(until);
-                var peer = HadMedia ? _peerSettled.Task : Task.FromResult(true);
-                await WithinAsync(Task.WhenAll(asked, peer), until).ConfigureAwait(false);
+                var asked = _screens.SettleAsync(FronteraTunnelRunClock.Add(_stoppedAt.Elapsed, SettleMs));
+                var peer = hadMedia ? _peerAccount.Task : Task.FromResult(true);
+                await Task.WhenAny(Task.WhenAll(asked, peer), Task.Delay(Left(SettleMs))).ConfigureAwait(false);
                 if (asked.Status == TaskStatus.RanToCompletion) helpers = asked.Result;
                 clean = peer.Status == TaskStatus.RanToCompletion && peer.Result;
             }
             catch (Exception) { /* Whatever did not answer did not settle. */ }
             var drain = new FronteraTunnelRunDrain(helpers.WorkSettled && clean, helpers.HeldInputsReleased, helpers.BuffersReturned);
-            var hadMedia = HadMedia;
-            if (hadMedia) _binding.Run.RecordStopProofSettlement(Identity, _begin, _binding.ReadTime(), drain);
+            uint generation;
+            lock (_gate) generation = _generation;
+            if (hadMedia)
+            {
+                var recorded = _binding.Run.RecordStopProofSettlement(Identity, _begin, _binding.ReadTime(), drain);
+                if (_peerAccount.Task.IsCompleted) Post(new FronteraControlMessage(Op.Release) { Generation = generation, Complete = drain.Confirmed && recorded && Left(SettleMs) > 0 });
+            }
             _drained.TrySetResult(drain);
 
             if (hadMedia) await ObserveAsync().ConfigureAwait(false);
@@ -524,28 +555,24 @@ namespace EightWest.Agent
         // Keeps listening for the relay's signed end, also when the run has stopped waiting.
         private async Task ObserveAsync()
         {
-            var until = FronteraTunnelRunClock.Add(_stoppedAt.Elapsed, ObserveMs);
-            await WithinAsync(_peerEnded.Task, until).ConfigureAwait(false);
-            while (Now < until) // The signature is checked on another thread.
+            await Task.WhenAny(_peerEnded.Task, Task.Delay(Left(ObserveMs))).ConfigureAwait(false);
+            while (Left(ObserveMs) > 0) // The signature is checked on another thread.
             {
                 var proof = _binding.Run.ReadStopProof(Identity, _begin);
                 if (!proof.HasValue || proof.Value.Confirmed || proof.Value.SignedTerminal.HasValue || (proof.Value.Uncertain && _peerEnded.Task.IsCompleted)) break;
                 await Task.Delay(10).ConfigureAwait(false);
             }
-            Confirmed = _binding.Run.ReadStopProof(Identity, _begin)?.Confirmed == true && _peerClean;
-        }
-
-        private async Task WithinAsync(Task task, long until)
-        {
-            while (!task.IsCompleted && Now < until)
-                await Task.WhenAny(task, Task.Delay((int)Math.Max(1, Math.Min(50, until - Now)))).ConfigureAwait(false);
+            // Three have to agree, and none of them speaks for another: the relay's signature as we checked it, the peer's account and
+            // the peer's own state at the end. A single contradiction is enough.
+            var signed = _binding.Run.ReadStopProof(Identity, _begin)?.Confirmed == true;
+            lock (_gate) Confirmed = signed && !_contradicted && _peerClean && _ended != null && _ended.Signed && _ended.Confirmed && !_ended.Expired;
         }
 
         internal async Task<FronteraTunnelRunDrain> DrainAsync(long until, CancellationToken cancellation)
         {
-            using (cancellation.Register(_outgoing.Signal))
-                while (!_drained.Task.IsCompleted && !cancellation.IsCancellationRequested && Now < until)
-                    await Task.WhenAny(_drained.Task, Task.Delay((int)Math.Max(1, Math.Min(50, until - Now)))).ConfigureAwait(false);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            while (!_drained.Task.IsCompleted && !cancellation.IsCancellationRequested && Now < until && clock.ElapsedMilliseconds < ObserveMs)
+                await Task.WhenAny(_drained.Task, Task.Delay(20)).ConfigureAwait(false);
             return _drained.Task.IsCompleted ? _drained.Task.Result : default;
         }
 

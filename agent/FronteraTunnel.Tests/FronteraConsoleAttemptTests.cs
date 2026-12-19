@@ -47,6 +47,9 @@ internal static partial class Program
             ("helper not clean", () => AttemptUnclean("a helper that kept something", world => world.Screens.Settles = new FronteraTunnelRunDrain(true, true, false))),
             ("helper silent", () => AttemptUnclean("a helper that never answers", world => world.Screens.Silent = true)),
             ("peer not clean", () => AttemptUnclean("a peer that kept something", world => world.Configure = peer => peer.Clean = false)),
+            ("wrong account", () => AttemptUnclean("a peer whose account is about another screen", world => world.Configure = peer => peer.WrongAccount = true)),
+            ("contradiction", () => AttemptUnclean("a peer that contradicts the relay's signature", world => world.Configure = peer => peer.Contradicts = true, relay: "clean")),
+            ("stale name", AttemptStaleName), ("clock fault", AttemptClockFault), ("pause", AttemptPause),
             ("relay refuses", () => AttemptUnclean("a relay that does not confirm", world => world.Configure = peer => peer.RelayConfirms = false)),
         };
         var failures = new List<string>();
@@ -65,7 +68,7 @@ internal static partial class Program
     {
         private readonly object _gate = new object();
         private readonly Func<long> _now;
-        private Action _changed;
+        private Action _fresh, _doubt;
         private uint _given, _gone;
         internal FronteraConsoleObservation Seen = Sight(1);
         internal Disposition Disposition = Disposition.Current;
@@ -84,7 +87,9 @@ internal static partial class Program
         internal static FronteraConsoleObservation Sight(uint context, uint helper = 5)
             => new FronteraConsoleObservation(true, 2, FronteraConsoleLock.Locked, 1, false, FronteraConsoleDesktop.Winlogon, false, context, helper, 3, 1280, 800, FronteraStopCoverage.MilepostOnly);
 
-        public void Start(uint peer, Action changed) { Peer = peer; _changed = changed; }
+        public void Start(uint peer, Action fresh, Action doubt) { Peer = peer; _fresh = fresh; _doubt = doubt; }
+        internal void Fresh() => _fresh();
+        internal void Doubt() => _doubt();
         public FronteraScreenLook Look()
         {
             var look = Blind ? null : new FronteraScreenLook(Disposition, Seen, _now() - Late);
@@ -102,7 +107,7 @@ internal static partial class Program
             }
         }
         public uint TakeGone() { lock (_gate) { var gone = _gone; _gone = 0; return gone; } }
-        internal void Replace(uint helper) { lock (_gate) { _gone = _given; Seen = Sight(Seen.Context + 1, helper); } _changed?.Invoke(); }
+        internal void Replace(uint helper) { lock (_gate) { _gone = _given; Seen = Sight(Seen.Context + 1, helper); } _doubt?.Invoke(); }
         public void Permit(FronteraScreenStamp stamp, FronteraConsoleObservation seen, long until)
         {
             lock (_gate) { Allowed = stamp; AllowedSeen = seen; Until = until; Permits++; }
@@ -134,6 +139,12 @@ internal static partial class Program
         private string _digest;
         private int _ended;
         internal bool Forge, RepeatLease, SkipGrant, WrongManifest, UnknownPermit, GoesBack, NeverFinishes;
+        internal bool StaleScreen, WrongAccount, Contradicts, HoldsBegun;
+        internal readonly TaskCompletionSource<bool> LetBegin = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource<Control> _release = new TaskCompletionSource<Control>(TaskCreationOptions.RunContinuationsAsynchronously);
+        private uint _told;
+        private Control _heldBack;
+        internal string RelayHeard;
         internal bool Clean = true, RelayConfirms = true, RelayAnswers = true, Exits = true;
         internal readonly List<Control> Heard = new List<Control>();
         internal int Grants, Terminated, Disposed;
@@ -234,30 +245,63 @@ internal static partial class Program
                     return;
                 case Op.Begin:
                     Hold(message.Session == Text("session") && message.ControlTicket == Text("control") && message.MediaTicket == Text("media") && message.HardExpiry == (ulong)_world.Hard, "the bootstrap is the broker's own");
-                    await SayAsync(new Control(Op.Begun) { BeginNonce = message.BeginNonce }).ConfigureAwait(false);
-                    await SayAsync(new Control(Op.Evidence) { Kind = 1, Envelope = Manifest(message) }).ConfigureAwait(false);
-                    _ = Task.Run(GrantsAsync);
+                    if (HoldsBegun) { _ = Task.Run(async () => { await LetBegin.Task.ConfigureAwait(false); await StartMediaAsync(message).ConfigureAwait(false); }); return; }
+                    await StartMediaAsync(message).ConfigureAwait(false);
+                    return;
+                case Op.Release: _release.TrySetResult(message); return;
+                case Op.Stop: _ = Task.Run(EndAsync); return;
+                case Op.Revoke:
+                    if (_heldBack != null)
+                    {
+                        // The name of the screen from before the doubt was still on its way. The Agent hears it only after it has given
+                        // new leave for a screen that looks the same, and before it hears about the switch.
+                        var late = _heldBack;
+                        _heldBack = null;
+                        var looks = _world.Screens.Looks;
+                        await _world.Until(() => _world.Screens.Looks >= looks + 2, "new leave is given").ConfigureAwait(false);
+                        await SayAsync(late).ConfigureAwait(false);
+                        for (var moment = 0; moment < 25; moment++) { Hold(!_world.Screens.MayLook, "an old name opens nothing"); await Task.Delay(5).ConfigureAwait(false); }
+                        StaleSaid++;
+                    }
+                    await SwitchAsync().ConfigureAwait(false);
                     return;
                 case Op.Permit:
                     Permitted = message;
                     if (Mapping != 0 && message.Seen.Equals(_shown)) return;
                     await SwitchAsync().ConfigureAwait(false);
                     _shown = message.Seen;
+                    if (StaleScreen && HoldNext)
+                    {
+                        HoldNext = false;
+                        _told = Generation;
+                        _heldBack = new Control(Op.Screen) { Version = message.Version, Generation = Generation, Mapping = Mapping = Generation };
+                        Held = true;
+                        return;
+                    }
                     if (GoesBack && Generation > 2) Generation = 1;
                     await SayAsync(new Control(Op.Screen) { Version = UnknownPermit ? 900 : message.Version, Generation = Generation, Mapping = Mapping = Generation }).ConfigureAwait(false);
+                    _told = Generation;
                     if (GoesBack) _shown = default;
                     return;
-                case Op.Revoke: await SwitchAsync().ConfigureAwait(false); return;
-                case Op.Stop: await EndAsync().ConfigureAwait(false); return;
             }
         }
         private FronteraConsoleObservation _shown;
+        internal bool HoldNext, Held;
+        internal int StaleSaid;
+
+        private async Task StartMediaAsync(Control message)
+        {
+            await SayAsync(new Control(Op.Begun) { BeginNonce = message.BeginNonce }).ConfigureAwait(false);
+            await SayAsync(new Control(Op.Evidence) { Kind = 1, Envelope = Manifest(message) }).ConfigureAwait(false);
+            _ = Task.Run(GrantsAsync);
+        }
 
         private async Task SwitchAsync()
         {
             Mapping = 0;
             _shown = default;
             await SayAsync(new Control(Op.Screen) { Generation = ++Generation }).ConfigureAwait(false);
+            _told = Generation;
         }
 
         private static byte[] Encode(object payload) => Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(payload));
@@ -288,7 +332,7 @@ internal static partial class Program
                 {
                     var bad = number == 2; // The first one is always right, so every fault meets a running session.
                     if (!(RepeatLease && bad)) viewer = Lease("viewer", number, Forge && bad);
-                    await SayAsync(new Control(Op.Granted) { Sequence = (ulong)(SkipGrant && bad ? number + 1 : number), LeftMs = 2900, Wall = (ulong)(_world.Unix + 2900), Envelope = Lease("host", number, false), Other = viewer }).ConfigureAwait(false);
+                    await SayAsync(new Control(Op.Granted) { Sequence = (ulong)(SkipGrant && bad ? number + 1 : number), Until = FronteraSharedClock.Now + 2_900_000, Wall = (ulong)(_world.Unix + 2900), Envelope = Lease("host", number, false), Other = viewer }).ConfigureAwait(false);
                     Interlocked.Increment(ref Grants);
                     await Task.Delay(700, _world.Over).ConfigureAwait(false);
                 }
@@ -301,13 +345,16 @@ internal static partial class Program
         {
             if (Interlocked.Exchange(ref _ended, 1) != 0) return;
             if (_digest == null) return;
-            await SayAsync(new Control(Op.Settled) { Generation = Generation, Kinds = 15, Complete = Clean }).ConfigureAwait(false);
+            await SayAsync(new Control(Op.Closing)).ConfigureAwait(false);
+            await SayAsync(new Control(Op.Account) { Generation = WrongAccount ? _told + 1 : _told, Complete = Clean }).ConfigureAwait(false);
             if (!RelayAnswers) return;
             await SayAsync(new Control(Op.Evidence) { Kind = 2, Envelope = Sign(Object("type", "frontera-stop-v2", "digest", _digest, "challenge", Key(220), "deadlineMs", _world.Unix + 2500)) }).ConfigureAwait(false);
-            await Task.Delay(30).ConfigureAwait(false);
-            var confirmed = Clean && RelayConfirms;
+            // The real peer signs only after this, and the relay confirms only what the peer has signed.
+            await Task.WhenAny(_release.Task, Task.Delay(2600)).ConfigureAwait(false);
+            var confirmed = Clean && RelayConfirms && _release.Task.IsCompleted && _release.Task.Result.Complete;
+            RelayHeard = confirmed ? "clean" : "not clean";
             await SayAsync(new Control(Op.Evidence) { Kind = 3, Envelope = Sign(Object("type", "frontera-ended-v2", "digest", _digest, "confirmed", confirmed, "reason", confirmed ? "stop_confirmed" : "stop_unconfirmed", "endedMs", _world.Unix)) }).ConfigureAwait(false);
-            await SayAsync(new Control(Op.Ended) { Signed = true, Confirmed = confirmed, Wall = (ulong)_world.Unix, Why = confirmed ? "stop_confirmed" : "stop_unconfirmed" }).ConfigureAwait(false);
+            await SayAsync(new Control(Op.Ended) { Signed = true, Confirmed = confirmed && !Contradicts, Wall = (ulong)_world.Unix, Why = confirmed ? "stop_confirmed" : "stop_unconfirmed" }).ConfigureAwait(false);
         }
     }
 
@@ -328,6 +375,8 @@ internal static partial class Program
         internal FronteraForegroundEpochBinding Binding;
         internal Action<FakePeer> Configure;
         internal bool Withdrawn;
+        internal volatile bool Broken;
+        internal readonly FronteraPauseSetting Pause = new FronteraPauseSetting(new Memory(), null);
         internal readonly List<string> Asked = new List<string>();
         internal long Hard;
         internal string AttemptId = Text("attempt");
@@ -337,7 +386,8 @@ internal static partial class Program
             _policy = policy;
             Screens = new FakeScreens(() => Now);
             Host = new FronteraConsoleHost(() => true, launch => { var peer = new FakePeer(this, launch); Configure?.Invoke(peer); lock (Peers) Peers.Add(peer); return peer; }, binding => { Binding = binding; return Screens; });
-            Worker = new WorkerFronteraRun(Host, () => Withdrawn ? null : CurrentOffer(), () => new FronteraTunnelRunTime(Now, Unix), Broker, expirySource: null, stopVerifier: new OwnerProofProvider());
+            Worker = new WorkerFronteraRun(Host, () => Withdrawn ? null : CurrentOffer(), () => Broken ? default : new FronteraTunnelRunTime(Now, Unix), Broker, expirySource: null, stopVerifier: new OwnerProofProvider(),
+                admission: () => { var now = Pause.Read(); return now.Paused ? (long?)null : now.Revision; });
         }
 
         internal long Now => 10 + _clock.ElapsedMilliseconds;
@@ -437,7 +487,7 @@ internal static partial class Program
             Hold(world.Screens.MayLook && world.Screens.Allowed.Generation == peer.Generation && world.Screens.Allowed.Mapping == peer.Mapping, "the helper looks at the screen that the peer announced");
             var permits = peer.All().Where(it => it.Op == Op.Permit).ToArray();
             Hold(permits.Select(it => it.Version).SequenceEqual(Enumerable.Range(1, permits.Length).Select(it => (ulong)it)), "permits count up");
-            Hold(permits.All(it => it.AgeMs < 250 && it.ValidMs > 0 && it.ValidMs <= 3000 && it.View && !it.Control), "each one is fresh, short, and for looking only");
+            Hold(permits.All(it => it.Until > it.SeenAt && it.Until - it.SeenAt <= 3_250_000 && it.View && !it.Control), "each one is fresh, short, and for looking only");
             Hold(peer.Has(Op.Helper) && peer.All().Count(it => it.Op == Op.Helper) == 1, "the peer hears about the helper once");
             world.Withdrawn = true;
             world.Worker.Signal();
@@ -467,7 +517,7 @@ internal static partial class Program
     {
         using (var world = await new AttemptWorld().Active().ConfigureAwait(false))
         {
-            foreach (var doubt in new Action[] { () => world.Screens.Blind = true, () => world.Screens.Late = 260, () => world.Screens.Late = -50, () => world.Screens.Disposition = Disposition.Suspend })
+            foreach (var doubt in new Action[] { () => { world.Screens.Blind = true; world.Screens.Doubt(); Hold(!world.Screens.MayLook, "doubt works before it returns"); }, () => world.Screens.Blind = true, () => world.Screens.Late = 260, () => world.Screens.Late = -50, () => world.Screens.Disposition = Disposition.Suspend })
             {
                 var revokes = world.Peer.All().Count(it => it.Op == Op.Revoke);
                 doubt();
@@ -482,7 +532,8 @@ internal static partial class Program
             }
             world.Screens.Late = 200;
             await Task.Delay(150).ConfigureAwait(false);
-            Hold(world.Peer.Permitted.AgeMs >= 200 && world.Peer.Permitted.AgeMs < 250, "the peer hears how old a look is");
+            var age = FronteraSharedClock.Now - world.Peer.Permitted.SeenAt;
+            Hold(age >= 200_000 && age < 600_000, "the peer hears when Windows was looked at, not when it was told");
         }
     }
 
@@ -592,7 +643,7 @@ internal static partial class Program
         }
     }
 
-    private static async Task AttemptUnclean(string what, Action<AttemptWorld> change)
+    private static async Task AttemptUnclean(string what, Action<AttemptWorld> change, string relay = "not clean")
     {
         using (var world = new AttemptWorld())
         {
@@ -601,13 +652,82 @@ internal static partial class Program
             world.Withdrawn = true;
             world.Worker.Signal();
             await world.Stopped(false, what).ConfigureAwait(false);
+            Hold(world.Peer.RelayHeard == relay, what + ": the relay and the technician hear that too");
+            Hold(world.Peer.Terminated == 0, "and the peer still ends by itself");
         }
+    }
+
+    // A screen is named, then there is doubt, then everything looks the same again. Only now does the name arrive.
+    private static async Task AttemptStaleName()
+    {
+        using (var world = new AttemptWorld { Configure = peer => peer.StaleScreen = true })
+        {
+            await world.Active().ConfigureAwait(false);
+            for (var round = 0; round < 8; round++)
+            {
+                var peer = world.Peer;
+                peer.Held = false;
+                var said = peer.StaleSaid;
+                peer.HoldNext = true;
+                world.Screens.Doubt();
+                await world.Until(() => peer.Held, "a name is held back").ConfigureAwait(false);
+                world.Screens.Doubt();
+                await world.Until(() => peer.StaleSaid == said + 1, "it arrives after new leave was given").ConfigureAwait(false);
+                await world.Until(() => world.Screens.MayLook, "a new name does").ConfigureAwait(false);
+            }
+        }
+    }
+
+    // The service's clock breaks in the middle of a session. Nothing is confirmed any more, and everything still ends.
+    private static async Task AttemptClockFault()
+    {
+        using (var world = await new AttemptWorld().Active().ConfigureAwait(false))
+        {
+            var clock = Stopwatch.StartNew();
+            world.Broken = true;
+            await world.Until(() => !world.Screens.MayLook && world.Peer.Has(Op.Stop), "a broken clock ends the attempt").ConfigureAwait(false);
+            await world.Until(() => world.Screens.Disposed && world.Peer.Disposed == 1, "and the teardown does not wait for it", 16_000).ConfigureAwait(false);
+            Hold(clock.ElapsedMilliseconds < 14_000, "in its usual time");
+            Hold(!world.Host.TryGetLastStopOutcome(world.Binding, out _, out var confirmed) || !confirmed, "without any confirmation");
+        }
+    }
+
+    // The peer has the bootstrap but has not answered yet. A pause that was acknowledged by then wins, also when it has been
+    // lifted again before the scheduler ever looked.
+    private static async Task AttemptPause()
+    {
+        foreach (var lifted in new[] { false, true })
+            using (var world = new AttemptWorld { Configure = peer => peer.HoldsBegun = true })
+            {
+                world.Worker.Start();
+                await world.Until(() => world.Peer?.Has(Op.Begin) == true, "the bootstrap is delivered").ConfigureAwait(false);
+                var paused = world.Pause.Pause();
+                Hold(paused.Paused && paused.Saved, "the pause is acknowledged");
+                if (lifted) Hold(!world.Pause.Resume(paused.Revision).Paused, "and lifted at once");
+                world.Peer.LetBegin.TrySetResult(true);
+                await world.Until(() => world.Peer.Has(Op.Stop), "the session does not begin").ConfigureAwait(false);
+                Hold(!world.Peer.Has(Op.Permit) && world.Screens.Permits == 0, "and nothing was ever seen");
+            }
+        using (var world = await new AttemptWorld().Active().ConfigureAwait(false))
+        {
+            Hold(world.Pause.Pause().Paused, "a pause during a session");
+            var permits = world.Screens.Permits;
+            await world.Until(() => world.Screens.Permits > permits + 8 && world.Screens.MayLook, "leaves it alone").ConfigureAwait(false);
+            Hold(!world.Peer.Has(Op.Stop), "until it ends by itself");
+        }
+    }
+
+    private sealed class Memory : IFronteraPauseStore
+    {
+        private byte[] _content;
+        public byte[] Read() => _content;
+        public void Write(byte[] content) => _content = content;
     }
 
     // Every field that a grant rests on, one at a time.
     private static void LeaseRules()
     {
-        const long unix = 1_800_000_000_000, hard = unix + 600_000;
+        const long unix = 1_800_000_000_000, hard = unix + 1_900_000;
         string Key(byte fill) => Wire.Base64Url(Enumerable.Repeat(fill, 32).ToArray());
         var begin = new FronteraTunnelForeground.BeginData(new string('1', 32), Text("session"), Key(1), Text("authority"), hard, Text("viewer"), Text("socket"), Key(3), Key(4));
         Dictionary<string, object> Manifest() => Object("type", "frontera-manifest-v2", "sid", begin.Session, "binding", begin.Binding, "purpose", "staff", "viewerOrigin", begin.ViewerOrigin, "hostOrigin", Wire.HostOrigin,
@@ -628,22 +748,47 @@ internal static partial class Program
 
         var digest = Wire.Base64Url(Proof.Hash(Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(Manifest()))));
         Dictionary<string, object> Lease(string role, long number, byte nonce) => Object("type", "frontera-lease-v2", "digest", digest, "role", role, "seq", number, "nonce", Key(nonce), "ttlMs", 3000L, "expiresMs", unix + 2000);
-        Control Grant(ulong number, string host, string viewer, uint left = 2500) => new Control(Op.Granted) { Sequence = number, LeftMs = left, Wall = (ulong)unix, Envelope = host, Other = viewer };
+        const ulong shared = 900_000_000;
+        Control Grant(ulong number, string host, string viewer, long left = 2500, long wall = 2500) => new Control(Op.Granted) { Sequence = number, Until = (ulong)((long)shared + left * 1000), Wall = (ulong)(unix + wall), Envelope = host, Other = viewer };
         string Host(long number = 1, byte nonce = 21) => FakePeer.Sign(Lease("host", number, nonce));
         string Viewer(long number = 1, byte nonce = 41) => FakePeer.Sign(Lease("viewer", number, nonce));
+        string Short(string role, byte nonce) { var lease = Lease(role, 1, nonce); lease["ttlMs"] = 900L; return FakePeer.Sign(lease); }
         var good = Check();
-        Hold(good.TryGrant(Grant(1, Host(), Viewer()), unix, out var lasts) && lasts == 2000, "a grant lasts no longer than its leases");
-        Hold(good.TryGrant(Grant(2, Host(2, 22), Viewer(5, 42), 700), unix, out lasts) && lasts == 700, "nor than the peer says");
+        Hold(good.TryGrant(Grant(1, Host(), Viewer()), unix, shared, out var lasts) && lasts == 2000, "a grant lasts no longer than its leases");
+        Hold(good.TryGrant(Grant(2, Host(2, 22), Viewer(5, 42), 700), unix, shared, out lasts) && lasts == 700, "nor than the peer says");
+        Hold(Check().TryGrant(Grant(1, Host(), Viewer(), wall: 600), unix, shared, out lasts) && lasts == 600, "on either clock");
+        Hold(Check().TryGrant(Grant(1, Short("host", 21), Viewer()), unix, shared, out lasts) && lasts == 900 && Check().TryGrant(Grant(1, Host(), Short("viewer", 41)), unix, shared, out lasts) && lasts == 900, "nor than either lease was signed for");
+        Hold(Check().TryGrant(Grant(1, Host(), Viewer(), 1500), unix, shared + 1_200_000, out lasts) && lasts == 300 && !Check().TryGrant(Grant(1, Host(), Viewer(), 1500), unix, shared + 1_500_000, out _), "and the time on its way is gone");
+        Hold(!Check().TryGrant(Grant(1, Host(), Viewer(), wall: 0), unix, shared, out _), "nothing is left at its end");
         foreach (var bad in new[] { Grant(2, Host(3, 23), Viewer(6, 43)), Grant(4, Host(3, 24), Viewer(6, 44)), Grant(3, Host(2, 25), Viewer(6, 45)), Grant(3, Host(3, 26), Viewer(5, 46)), Grant(3, Host(3, 21), Viewer(6, 47)), Grant(3, Viewer(6, 48), Host(3, 27)) })
-            Hold(!good.TryGrant(bad, unix, out _), "an old number, lease, nonce or role is refused");
-        Hold(!Check(false).TryGrant(Grant(1, Host(), Viewer()), unix, out _), "nothing is granted before the manifest");
-        Hold(!Check().TryGrant(Grant(1, Host(), Viewer()), unix + 2000, out _) && Check().TryGrant(Grant(1, Host(), Viewer()), unix + 1999, out lasts) && lasts == 1, "a lease ends on the millisecond");
+            Hold(!good.TryGrant(bad, unix, shared, out _), "an old number, lease, nonce or role is refused");
+        Hold(!Check(false).TryGrant(Grant(1, Host(), Viewer()), unix, shared, out _), "nothing is granted before the manifest");
+        Hold(!Check().TryGrant(Grant(1, Host(), Viewer(), wall: 5000), unix + 2000, shared, out _) && Check().TryGrant(Grant(1, Host(), Viewer(), wall: 5000), unix + 1999, shared, out lasts) && lasts == 1, "a lease ends on the millisecond");
+
+        // Thirty minutes of renewals, as fast as both sides may renew.
+        var whole = Check();
+        var count = 0;
+        for (long at = 0; at < 30 * 60 * 1000; at += 260)
+        {
+            count++;
+            string Fast(string role, byte side)
+            {
+                var nonce = new byte[32];
+                nonce[0] = side;
+                BitConverter.GetBytes(count).CopyTo(nonce, 4);
+                return FakePeer.Sign(Object("type", "frontera-lease-v2", "digest", digest, "role", role, "seq", (long)count, "nonce", Wire.Base64Url(nonce), "ttlMs", 3000L, "expiresMs", unix + at + 3000));
+            }
+            var grant = new Control(Op.Granted) { Sequence = (ulong)count, Until = shared + (ulong)(at + 2900) * 1000, Wall = (ulong)(unix + at + 2900), Envelope = Fast("host", 1), Other = Fast("viewer", 2) };
+            var renewed = whole.TryGrant(grant, unix + at, shared + (ulong)at * 1000, out var left);
+            if (!renewed || left != 2900) throw new InvalidOperationException("Frontera console attempt: renewal " + count + " after " + at + " ms is refused");
+        }
+        Hold(count > 6900, "a whole half hour is renewed without end");
         foreach (var change in new (string, object)[] { ("type", "x"), ("digest", Key(1)), ("role", "viewer"), ("seq", 0L), ("seq", "1"), ("nonce", "x"), ("ttlMs", 0L), ("ttlMs", 3001L), ("expiresMs", unix), ("expiresMs", hard + 1), ("extra", 1L) })
         {
             var wrong = Lease("host", 1, 21);
             wrong[change.Item1] = change.Item2;
-            Hold(!Check().TryGrant(Grant(1, FakePeer.Sign(wrong), Viewer()), unix, out _), "a lease with another " + change.Item1 + " is refused");
+            Hold(!Check().TryGrant(Grant(1, FakePeer.Sign(wrong), Viewer()), unix, shared, out _), "a lease with another " + change.Item1 + " is refused");
         }
-        Hold(!Check().TryGrant(Grant(1, FakePeer.Sign(Lease("host", 1, 21), forge: true), Viewer()), unix, out _) && !Check().TryGrant(Grant(1, Host(), FakePeer.Sign(Lease("viewer", 1, 41), forge: true)), unix, out _), "both signatures count");
+        Hold(!Check().TryGrant(Grant(1, FakePeer.Sign(Lease("host", 1, 21), forge: true), Viewer()), unix, shared, out _) && !Check().TryGrant(Grant(1, Host(), FakePeer.Sign(Lease("viewer", 1, 41), forge: true)), unix, shared, out _), "both signatures count");
     }
 }

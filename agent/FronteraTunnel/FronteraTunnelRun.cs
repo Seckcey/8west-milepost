@@ -67,6 +67,7 @@ namespace EightWest.Agent
             internal FronteraTunnelOffer BootstrapOffer;
             internal Dictionary<string, object> Renewal;
             internal bool? LocalResourcesReleased;
+            internal long? Admission; // The setting that this attempt began under.
             internal bool Signed, Finished, BrokerUncertain, BrokerExpired, DrainStarted, Drained, HostExited;
             internal int LiveDisabled;
             internal byte[] StopAck;
@@ -193,6 +194,17 @@ namespace EightWest.Agent
 
         /// <param name="admitting">False while new sessions are paused. A session that has begun goes on. Anything before that,
         /// and everything once it has stopped, ends here together with this registration.</param>
+        // Whether new sessions are wanted, as a number that changes with every change of that, or null while they are paused. It is
+        // asked again in the very step that makes a session active, so a pause that was acknowledged before is never too late.
+        internal Func<long?> Admission;
+        private long? ReadAdmission()
+        {
+            if (Admission == null) return 0;
+            try { return Admission(); }
+            catch (Exception) { return null; }
+        }
+        private bool Admitted(Attempt run) => run.Admission.HasValue && ReadAdmission() == run.Admission;
+
         internal bool ObserveOffer(FronteraTunnelOffer latest, bool admitting = true) => Change(() =>
         {
             if (!Refresh() || latest == null || !_offer.IsCurrent(latest, _clock.Now) || (!admitting && _attempt?.Stage != Stage.Active))
@@ -614,6 +626,7 @@ namespace EightWest.Agent
             var run = _attempt;
             if (run == null || run.Stage == Stage.Stopped) return true;
             if (!run.Launch.Current(_clock.Unix, _clock.Now) || _clock.Now >= _onlineUntil
+                || (run.Stage != Stage.Active && !Admitted(run))
                 || (checkVisibility && run.Link != null && !run.Link.Observe(_readPeer(), _clock.Now))
                 || (run.Stage == Stage.Present && _clock.Now >= run.PresentUntil)
                 || (run.JoinUntil == 0 && _clock.Now >= run.ProveUntil)
@@ -1087,8 +1100,11 @@ namespace EightWest.Agent
                 if (!launch.Current(_clock.Unix, _clock.Now)) return;
                 if (launch.Support != null) launchUntil = Math.Min(launchUntil,
                     Math.Min(launch.Support.Until, _clock.Project(launch.Support.ExpiresUnix)));
+                var admission = ReadAdmission();
+                if (!admission.HasValue) return;
                 _attempt = new Attempt(launch)
                 {
+                    Admission = admission,
                     PresentUntil = Math.Min(launchUntil, Add(_clock.Now, Foreground.StartupMilliseconds)),
                     LaunchUntil = launchUntil,
                     ProveUntil = launchUntil,
@@ -1179,7 +1195,7 @@ namespace EightWest.Agent
             }
             if (work.Command == Foreground.Kind.Begin)
             {
-                if (_clock.Now >= BeginUntil(run)) return false;
+                if (_clock.Now >= BeginUntil(run) || !Admitted(run)) return false;
                 if (work.StopProofScope != null)
                 {
                     var proof = new StopProofObservation(this, work.StopProofScope, work.Nonce);
