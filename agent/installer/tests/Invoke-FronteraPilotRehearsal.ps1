@@ -91,7 +91,10 @@ Check ((& $digest "$frontera\frontera-console.json") -ceq $pilot.unsigned_candid
 $named = (Get-Content -Raw "$frontera\frontera-console.json" | ConvertFrom-Json).components
 Check ((& $digest "$home64\EightWestAgent.exe") -ceq $named.agent.sha256 -and (& $digest $image) -ceq $named.peer.sha256 -and
     (& $digest "$frontera\Frontera.Console.exe") -ceq $named.helper.sha256) 'it names the installed programs'
-Check ((Get-Acl $frontera).Sddl -ceq (Get-Acl "$home64\Westy").Sddl -and (Get-Acl $image).Sddl -ceq (Get-Acl "$home64\EightWestAgent.exe").Sddl) "its rights are those of the Agent's folder"
+# The folder was made by this test, so only its owner may differ.
+$rights = { param($path) (Get-Acl -LiteralPath $path).GetSecurityDescriptorSddlForm('Access') }
+Check ((& $rights $frontera) -ceq (& $rights "$home64\Westy")) "the folder has the rights of the Agent's other folders: $(& $rights $frontera) / $(& $rights "$home64\Westy")"
+Check ((Get-Acl -LiteralPath $image).Sddl -ceq (Get-Acl -LiteralPath "$home64\EightWestAgent.exe").Sddl) "the programs have the rights and the owner of the Agent: $((Get-Acl -LiteralPath $image).Sddl)"
 Start-Service EightWestFronteraPeer
 Check ((Get-Service EightWestFronteraPeer).Status -eq 'Running') 'a restricted LocalService can start from this folder'
 
