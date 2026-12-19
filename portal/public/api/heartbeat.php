@@ -114,7 +114,7 @@ if (isset($in['capabilities']) && is_array($in['capabilities'])) {
         } catch (Throwable) {
             // Not chosen.
         }
-        if (!$consoleChosen) $capSet = mp_capabilities_sanitize($in['capabilities'], ['frontera_console_v1']);
+        if (!$consoleChosen) $capSet = mp_capabilities_sanitize_without($in['capabilities'], ['frontera_console_v1']);
     }
     // The terminal key for grant v2 (docs/TERMINAL_USER_SHELL_DESIGN.md §5): 'terminal_v2' is
     // stored only while the agent reports the id of its current term_key; otherwise it is stripped
