@@ -658,6 +658,7 @@ internal static class FronteraConsoleScreensTests
         {
             await world.Showing(Kind.SignIn).ConfigureAwait(false);
             await world.Until(() => world.Helper.Typed && world.Helper.MayType, "a helper that may type").ConfigureAwait(false);
+            var began = FronteraSharedClock.Now;
             for (var turn = 2; turn < 5; turn++)
             {
                 var before = world.Helper.InputAllowed;
@@ -668,6 +669,7 @@ internal static class FronteraConsoleScreensTests
             Check(!world.Helper.MayType || !world.Driving, "a withdrawal counts before it returns");
             await world.Settled(true, "an attempt in which somebody typed").ConfigureAwait(false);
             Check(await world.Screens.Gone.ConfigureAwait(false), "and nothing is held");
+            Check(world.Screens.KeysAccountedAt > began && world.Screens.KeysAccountedAt < FronteraSharedClock.Now, "and everybody can see when the helper has said so");
         }
     }
 
@@ -766,7 +768,7 @@ internal static class FronteraConsoleScreensTests
             world.Helper.Kill();
             await world.Until(() => world.Helpers.Count == 2, "another helper").ConfigureAwait(false);
             await world.Settled(false, "a crash").ConfigureAwait(false);
-            Check(await world.Screens.Gone.ConfigureAwait(false), "leaves no key down when nobody could type");
+            Check(await world.Screens.Gone.ConfigureAwait(false) && world.Screens.KeysAccountedAt == 0, "leaves no key down when nobody could type");
         }
         using (var world = new World { Bend = it => it.Started = it.Ended = it.LastDispatch = 1 }.Start())
         {
