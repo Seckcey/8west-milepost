@@ -706,6 +706,9 @@ if ($isWindows && in_array($user['role'] ?? '', ['admin', 'tech'], true)
             $agent['frontera']['requires_id'] = !mp_frontera_tunnel_staff_origin_allowed($selection['config'], $origin);
             // Both products still perform their own live authorization on launch.
             $agent['frontera']['windows_handoff'] = $origin === 'sso' && isset($selection['config']['support_approvals']);
+            $agent['frontera']['request_open'] = mp_frontera_tunnel_staff_record_blocks_open(
+                $_SESSION[MP_FRONTERA_TUNNEL_STAFF_SLOT] ?? null, mp_frontera_tunnel_now_ms()
+            );
         }
     }
 }

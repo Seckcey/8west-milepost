@@ -511,7 +511,7 @@ test('Computer page: an action bar by state, a facts strip, and five tabs over t
     `<form id="cp-frontera-open" method="post" action="<?= $fronteraV2 ? '/frontera-v2.php' : 'frontera.php' ?>">`,
     '<form method="post" class="inline-form cp-wake">',
   ], 'the head only offers the Frontera and Wake forms');
-  const fronteraForm = head.match(/<\?php if \(\$canConnectFrontera\): \?>\s*(<form\b[\s\S]*?<\/form>)/)?.[1];
+  const fronteraForm = head.match(/<\?php if \(\$previousRequest\): \?>[^?]*<\?php elseif \(\$canConnectFrontera\): \?>\s*(<form\b[\s\S]*?<\/form>)/)?.[1];
   assert.deepEqual(fronteraForm?.split('\n').map((line) => line.trim()), [
     `<form id="cp-frontera-open" method="post" action="<?= $fronteraV2 ? '/frontera-v2.php' : 'frontera.php' ?>">`,
     '<input type="hidden" name="csrf" value="<?= e($csrf) ?>">',

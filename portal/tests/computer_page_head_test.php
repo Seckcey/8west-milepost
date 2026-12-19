@@ -45,10 +45,7 @@ function scripts_list(): array { return $GLOBALS['t_scripts']; }
 function lan_enabled(): bool { return $GLOBALS['t_lan']; }
 function lan_wake_verdict_text(array $v): string { return 'Wake result: ' . $v['state']; }
 function time_ago(?string $utc): string { return $utc ? '3m ago' : 'never'; }
-function mp_remote_reason_text(string $code): string {
-    return ['agent_offline' => 'The device is not currently online.', 'remote_status_stale' => 'The status report is old.',
-            'remote_service_not_running' => 'The remote-access service is not running.'][$code] ?? 'Remote access is not ready.';
-}
+require_once __DIR__ . '/../lib/remote_readiness.php';
 
 // ── the real head: mp_crumbs() as lib/render.php defines it, and lib/computer_head.php ──
 require_once __DIR__ . '/page_head_standin.php';
@@ -100,7 +97,18 @@ $beforeGet = $_GET;
 $beforeMethod = $_SERVER['REQUEST_METHOD'] ?? null;
 $_SERVER['REQUEST_METHOD'] = 'GET';
 $_GET = ['id' => '7', 'frontera_windows' => '1'];
-$handoff = ['agent' => $lockedComputer, 'remoteDecision' => ['launch_allowed' => true, 'credential_allowed' => true]];
+$windows = $lockedComputer + [
+    'platform' => 'windows', 'agent_version' => '1.33.7',
+    'rustdesk_id' => 'synthetic', 'rustdesk_credential_present' => true,
+    'rustdesk_status_json' => [
+        'status_received_at' => '2026-11-11 10:00:00', 'id_present' => true,
+        'device_id_binding' => hash('sha256', 'synthetic'), 'credential_present_current_heartbeat' => true,
+        'service' => 'running', 'readiness_contract' => MP_REMOTE_WINDOWS_READINESS_CONTRACT, 'provision_status' => 'ok',
+    ],
+];
+$handoff = ['agent' => $lockedComputer, 'remoteDecision' => mp_remote_access_decision(
+    $windows, null, true, strtotime('2026-11-11 10:00:10 UTC')
+)];
 $handoff['agent']['frontera'] += ['windows_handoff' => true, 'requires_id' => false];
 $handoff['agent']['display_name'] = '<Test & Desk>';
 $guide = head($handoff);
@@ -108,7 +116,7 @@ head_check(str_contains($guide, 'Windows sign-in via RustDesk') && str_contains(
     && str_contains($guide, 'href="remote.php?id=7" target="_blank" rel="noopener noreferrer"')
     && str_contains($guide, 'href="agent.php?id=7&amp;frontera_windows=check">Check Frontera</a>'),
     'An authorized technician can open the existing remote page and refresh the same Windows computer');
-head_check(!str_contains($guide, 'rustdesk://') && !str_contains($guide, 'type="password"')
+head_check(str_contains($guide, 'Windows last reported a lock.') && !str_contains($guide, 'rustdesk://') && !str_contains($guide, 'type="password"')
     && !str_contains($guide, 'action="/frontera-v2.php"') && !str_contains($guide, 'Continue in Frontera'),
     'The guide holds no login form or provider URI and cannot offer a locked launch');
 $waitingForWindows = $handoff;
@@ -119,7 +127,7 @@ $resume = $handoff;
 $resume['agent']['frontera']['state'] = 'ready';
 $resume['agent']['frontera']['target'] = str_repeat('f', 64);
 head_check(!str_contains(head($resume), 'Continue in Frontera'),
-    'The initial guide cannot continue with a registration from before Windows sign-in');
+    'The initial guide always requires a separate status check');
 $_GET['frontera_windows'] = 'check';
 $ready = head($resume);
 $section = explode('</section>', explode('id="frontera-windows"', $ready, 2)[1] ?? '')[0];
@@ -129,7 +137,17 @@ head_check(substr_count($ready, 'action="/frontera-v2.php"') === 1
     && str_contains($ready, 'name="target" value="' . str_repeat('f', 64) . '"')
     && str_contains($ready, 'name="action" value="open"') && str_contains($section, 'Continue in Frontera')
     && str_contains($section, 'type="submit" form="cp-frontera-open"') && !str_contains($section, '<form')
-    && !str_contains($section, '<script'), 'Ready requires an explicit new launch through the existing authenticated action');
+    && str_contains($section, 'Continue only when you see the Windows desktop in RustDesk.')
+    && !str_contains($section, '<script'), 'Ready alone does not establish that Windows was unlocked');
+foreach ([$resume, $waitingForWindows, $handoff] as $busy) {
+    $busy['agent']['frontera']['request_open'] = true;
+    $busyHead = head($busy);
+    head_check(str_contains($busyHead, 'Use Stop in the earlier Frontera tab')
+        && str_contains($busyHead, 'Check Frontera') && !str_contains($busyHead, 'Continue in Frontera')
+        && !str_contains($busyHead, 'action="/frontera-v2.php"') && !str_contains($busyHead, '>Open RustDesk</a>')
+        && str_contains($busyHead, 'href="remote.php?id=7">RustDesk</a>'),
+        'Existing session blocks another handoff but preserves the separate RustDesk menu option');
+}
 foreach ([
     ['online' => false], ['remoteDecision' => ['launch_allowed' => false]], ['remoteDecision' => ['credential_allowed' => false]],
     ['agent' => ['frontera' => ['windows_handoff' => false]]], ['agent' => ['frontera' => ['requires_id' => true]]],
@@ -159,7 +177,7 @@ head_check($has($html, '>Set up remote access</a>', 'Run a tool', 'data-cp-tools
 head_check($has($html, 'href="agent.php?id=7&amp;tab=details#rename" data-cp-go="details" data-cp-target="rename">Rename or move</a>',
     'href="agent.php?id=7&amp;tab=details#remove-computer" data-cp-go="details" data-cp-target="remove-computer">Remove this computer</a>'), 'Rename and Remove open Details on a Windows computer');
 head_check($none($html, 'ep-button-primary', 'btn-primary'), 'Nothing is filled while remote access is not ready');
-head_check($has($html, "Remote access isn't ready on this computer", '<li>The remote-access service is not running.</li>', '>See how to fix it</a>',
+head_check($has($html, "Remote access isn't ready on this computer", '<li>' . e(mp_remote_reason_text('remote_service_not_running')) . '</li>', '>See how to fix it</a>',
     'href="agent.php?id=7&amp;tab=details#remote-repair" data-cp-go="details" data-cp-target="remote-repair">Repair remote access</a>'), 'The callout says why, with the next step');
 head_check($has($html, '<dt>Signed in</dt><dd><span data-metric="user">maria.lopez</span>', '<dt>Up for</dt><dd><span data-metric="uptime">1h 1m</span>', '<dt>Last report</dt>', '<dt>Agent</dt><dd>1.26.0</dd>'), 'The facts are under the name');
 head_check(str_starts_with($html, '<nav class="mp-crumbs" aria-label="Breadcrumb"><ol><li><a href="clients.php">Clients &amp; computers</a></li><li><span class="mp-crumb-sep" aria-hidden="true">/</span><a href="client.php?id=3">Cedar Ridge Dental</a></li></ol></nav>'),
@@ -235,7 +253,7 @@ head_check(substr_count($page, 'id="remove-computer"') === 1 && substr_count($pa
 
 // ── offline, remote access not ready: the reasons are still said ──
 $html = head(['online' => false, 'remoteDecision' => ['launch_allowed' => false, 'reason_codes' => ['agent_offline', 'remote_status_stale']]]);
-head_check($has($html, "Remote access isn't ready on this computer", '<li>The device is not currently online.</li>', '<li>The status report is old.</li>', '>Set up remote access</a>'), 'Offline, the callout still lists the reasons');
+head_check($has($html, "Remote access isn't ready on this computer", '<li>The device is not currently online.</li>', '<li>' . e(mp_remote_reason_text('remote_status_stale')) . '</li>', '>Set up remote access</a>'), 'Offline, the callout still lists the reasons');
 head_check($none($html, 'Run a tool', '>Restart</a>', '<dt>Up for</dt>') && $has($html, '<dt>Last seen</dt>', 'data-cp-when'), 'And nothing that needs the computer to be on is offered');
 $html = head(['remoteDecision' => ['launch_allowed' => false, 'reason_codes' => ['a', 'b', 'c', 'd', 'e']]]);
 head_check(substr_count(substr($html, (int)strpos($html, '<div class="cp-callout"')), '<li>') === 5 && $has($html, '<summary>2 more reasons</summary>'), 'A long list keeps three reasons in view and the rest behind one line');
