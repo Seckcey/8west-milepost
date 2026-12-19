@@ -202,6 +202,7 @@ internal static partial class Program
 
         public uint ProcessId => 4242;
         public bool VerifyPeer() => true;
+        public bool VerifyConfined() => true;
         public bool VerifySameProcess() => true;
         public async Task<Stream> StartAsync(CancellationToken cancellation)
         {

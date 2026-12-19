@@ -17,8 +17,9 @@ using Microsoft.Win32.SafeHandles;
 namespace EightWest.Agent
 {
     // The Windows calls behind one launch of the media peer, see FronteraPeerLaunch. The peer is a service of its own that runs as
-    // LocalService with a restricted token in session 0. Nothing is trusted because of its name: the image, the account, the
-    // restricted identity of exactly this service and the end of exactly this launch's pipe all have to fit.
+    // LocalService in session 0, which gives up its privileges and goes down to low integrity before it says Ready. Windows gives no
+    // TLS to a restricted service identity. Nothing is trusted because of its name: the image, the account, the identity of exactly
+    // this service and the end of exactly this launch's pipe all have to fit.
     internal class FronteraPeerWindows : IFronteraPeerSystem
     {
         private const uint OverlappedFirstDuplex = 0x40080003, RejectRemoteClients = 8, ClientAccess = 0x00100183;
@@ -119,8 +120,19 @@ namespace EightWest.Agent
             using (token)
             using (var identity = new WindowsIdentity(token.DangerousGetHandle()))
                 return identity.User.Value == "S-1-5-19" && TokenNumber(token, 12) == 0 && TokenNumber(token, 26) == 0
-                    && identity.Groups.Cast<SecurityIdentifier>().Contains(ServiceSid) && RestrictedSids(token).Contains(ServiceSid);
+                    && identity.Groups.Cast<SecurityIdentifier>().Contains(ServiceSid);
         }
+
+        public bool IsConfined()
+        {
+            if (!OpenProcessToken(Owned, 0x0008, out var token)) return false;
+            using (token)
+                return TokenValue(token, 3, privileges => Marshal.ReadInt32(privileges)) == 0
+                    && TokenValue(token, 25, label => IntegrityOf(new SecurityIdentifier(Marshal.ReadIntPtr(label)))) is int level && level >= 0 && level <= 0x1000;
+        }
+
+        private static int IntegrityOf(SecurityIdentifier label)
+            => label.Value.StartsWith("S-1-16-", StringComparison.Ordinal) && int.TryParse(label.Value.Substring(7), out var level) ? level : -1;
 
         public void Disconnect() { if (_pipe != null && Interlocked.Exchange(ref _disconnected, 1) == 0) _pipe.Dispose(); }
         public void Terminate() { if (!Owned.IsClosed) TerminateProcess(Owned, 99); }
@@ -204,19 +216,13 @@ namespace EightWest.Agent
         private static int TokenNumber(SafeFileHandle token, int field)
             => GetTokenInformation(token, field, out var value, 4, out _) ? value : -1;
 
-        private static List<SecurityIdentifier> RestrictedSids(SafeFileHandle token)
+        // Something of the token that has no fixed size. -1 when Windows does not say it.
+        private static int TokenValue(SafeFileHandle token, int field, Func<IntPtr, int> read)
         {
-            var sids = new List<SecurityIdentifier>();
-            GetTokenInformation(token, 11, IntPtr.Zero, 0, out var bytes);
-            if (bytes <= 0 || bytes > 65536) return sids;
+            GetTokenInformation(token, field, IntPtr.Zero, 0, out var bytes);
+            if (bytes <= 0 || bytes > 65536) return -1;
             var storage = Marshal.AllocHGlobal(bytes);
-            try
-            {
-                if (!GetTokenInformation(token, 11, storage, bytes, out bytes)) return sids;
-                for (int index = 0, count = Marshal.ReadInt32(storage); index < count; index++)
-                    sids.Add(new SecurityIdentifier(Marshal.ReadIntPtr(storage, IntPtr.Size + index * 2 * IntPtr.Size)));
-                return sids;
-            }
+            try { return GetTokenInformation(token, field, storage, bytes, out bytes) ? read(storage) : -1; }
             finally { Marshal.FreeHGlobal(storage); }
         }
 

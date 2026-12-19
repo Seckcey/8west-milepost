@@ -101,6 +101,8 @@ namespace EightWest.Agent
         uint ProcessId { get; }
         // Checks the running service, its process, account, session, image and pipe end.
         bool VerifyPeer();
+        // It has given up everything that it does not need. It has to before it says Ready, and it cannot take that back.
+        bool VerifyConfined();
         // The same process is still the one at the end of the pipe. It may already have exited.
         bool VerifySameProcess();
         // True when nothing of this launch is left, also when it never started.
@@ -134,6 +136,8 @@ namespace EightWest.Agent
         bool Contain();
         // The owned process still runs as the peer service, in session 0.
         bool IsPeer();
+        // Low integrity at most, and no privilege.
+        bool IsConfined();
         // The watched process or any other of this image is still there, or Windows could not say.
         bool AnyLeft();
         void Disconnect();
@@ -176,6 +180,7 @@ namespace EightWest.Agent
         }
 
         public uint ProcessId => _process;
+        public bool VerifyConfined() => VerifySameProcess() && _system.IsConfined();
         public bool VerifyPeer() => VerifySameProcess() && _system.Query(out var process) == FronteraServiceState.Running && process == _process && _system.IsPeer();
 
         // The watched handle stays open, so Windows cannot give this number to another process.
@@ -259,7 +264,7 @@ namespace EightWest.Agent
                         await SendAsync(stream, FronteraPeerOp.Challenge).ConfigureAwait(false);
                         await ReceiveAsync(stream, FronteraPeerOp.Ready).ConfigureAwait(false);
                         limit.Check();
-                        if (!port.VerifyPeer()) throw new Failed(FronteraPeerFailure.Identity);
+                        if (!port.VerifyPeer() || !port.VerifyConfined()) throw new Failed(FronteraPeerFailure.Identity);
                         limit.Check();
                     }
                     catch (Exception error) when (!(error is Failed)) { throw limit.Explain(error, Phase); }

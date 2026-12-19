@@ -165,9 +165,11 @@ function Test-MpFronteraConsoleService {
     if ($service.Count -ne 1 -or ($service[0].Values -join '|') -cne 'EightWestFronteraPeer|16|3|32769|||NT AUTHORITY\LocalService|||cmpFronteraPeer') {
         throw 'REFUSED: the Frontera media service must be its own on-demand LocalService process without dependencies or arguments.'
     }
-    # On install and on reinstall (5), the kind of service identity (5) is restricted (3).
+    # On install and on reinstall (5), the kind of service identity (5) is one of its own (1). Windows gives no TLS to a restricted one.
+    # And it gets exactly the one privilege (6) that every process has.
     $sid = @(Get-MpMsiRows $Database 'SELECT `Name`,`Event`,`ConfigType`,`Argument`,`Component_` FROM `MsiServiceConfig`')
-    if ($sid.Count -ne 1 -or ($sid[0].Values -join '|') -cne 'EightWestFronteraPeer|5|5|3|cmpFronteraPeer') { throw 'REFUSED: the Frontera media service needs its restricted service identity.' }
+    $sid = @($sid | ForEach-Object { $_.Values -join '|' } | Sort-Object)
+    if (($sid -join ';') -cne 'EightWestFronteraPeer|5|5|1|cmpFronteraPeer;EightWestFronteraPeer|5|6|SeChangeNotifyPrivilege|cmpFronteraPeer') { throw 'REFUSED: the Frontera media service needs its own service identity.' }
     # 162: stop on install and on uninstall, remove on uninstall. Never start.
     $control = @(Get-MpMsiRows $Database 'SELECT `Name`,`Event`,`Arguments`,`Wait`,`Component_` FROM `ServiceControl` WHERE `ServiceControl`=''svcFronteraPeerControl''')
     if ($control.Count -ne 1 -or ($control[0].Values -join '|') -cne 'EightWestFronteraPeer|162||1|cmpFronteraPeer') { throw 'REFUSED: the installer must stop and remove the Frontera media service and never start it.' }

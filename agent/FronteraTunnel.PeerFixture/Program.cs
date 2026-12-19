@@ -120,7 +120,8 @@ internal static class FixturePlan
     {
         var first = await LaunchAsync(whileReady: async (port, system) =>
         {
-            Note("peer-session-0-localservice-restricted-no-uiaccess", port.VerifyPeer());
+            Note("peer-session-0-localservice-no-uiaccess", port.VerifyPeer());
+            Note("peer-has-no-privilege-and-low-integrity", port.VerifyConfined());
             Note("peer-has-no-gui-objects", system.GuiObjects(out var objects) && objects == 0, "objects=" + objects); // It also checks its own desktop before Ready.
             Note("pipe-refuses-other-localservice", system.OtherLocalServiceIsRefused());
             Note("second-pipe-with-this-name-refused", system.SecondPipeIsRefused());
