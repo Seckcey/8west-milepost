@@ -59,6 +59,8 @@ internal static partial class Program
             ("judged too late", () => AttemptUnclean("a Stop that its own judge calls late", world => world.Screens.InSettle = () => Interlocked.Exchange(ref world.Jump, 2600))),
             ("long wait", AttemptLongWait), ("same registration", AttemptRegistration),
             ("stale name", AttemptStaleName), ("clock fault", AttemptClockFault), ("pause", AttemptPause),
+            ("console whole", ConsoleWhole), ("console not ready", ConsoleNotReady), ("console called off", ConsoleCalledOff), ("console pause and heartbeats", ConsoleUndisturbed),
+            ("console manifest", ConsoleWrongManifest), ("console parts changed", ConsolePartsChanged), ("console unconfirmed", ConsoleUnconfirmed), ("console key held", ConsoleKeyHeld), ("console kinds", ConsoleKinds),
             ("relay refuses", () => AttemptUnclean("a relay that does not confirm", world => world.Configure = peer => peer.RelayConfirms = false)),
         };
         if (only != null) cases = cases.Where(it => only.Split(',').Contains(it.Name)).SelectMany(it => Enumerable.Repeat(it, copies)).ToArray();
@@ -164,6 +166,7 @@ internal static partial class Program
         private uint _sent, _received;
         private string _digest;
         private int _ended;
+        internal bool NoPayload; // The relay's signed manifest does not say which kind of session it is.
         internal bool Forge, RepeatLease, SkipGrant, WrongManifest, UnknownPermit, GoesBack, NeverFinishes;
         internal bool StaleScreen, WrongAccount, Contradicts, HoldsBegun, OtherTime, OtherReason;
         internal long StoppedBefore; // In microseconds. Below zero it claims a moment that has not come yet.
@@ -359,6 +362,7 @@ internal static partial class Program
         {
             var payload = Object("type", "frontera-manifest-v2", "sid", begin.Session, "binding", begin.Binding, "purpose", "staff", "viewerOrigin", begin.ViewerOrigin, "hostOrigin", Text("host"),
                 "viewerKx", Key(209), "hostKx", WrongManifest ? Key(210) : Text("kx"), "viewerSign", Key(214), "hostSign", Text("sign"), "hardExpiryMs", (long)begin.HardExpiry);
+            if (_world.Console != null && !NoPayload) payload["payload"] = Payload;
             _digest = Wire.Base64Url(Proof.Hash(Encode(payload)));
             return Sign(payload);
         }
@@ -424,9 +428,24 @@ internal static partial class Program
         internal long Hard;
         internal string AttemptId = Text("attempt");
 
-        internal AttemptWorld(bool policy = true)
+        internal readonly PlayedConsole Console; // Null for the cases that speak the older kind.
+
+        /// <param name="console">Speaks frontera_console_v1 from end to end, with the Agent's own readiness loop.</param>
+        internal AttemptWorld(bool policy = true, bool console = false)
         {
             _policy = policy;
+            if (console)
+            {
+                Screens = new FakeScreens(() => Now);
+                Host = new FronteraConsoleHost(() => Console.Candidate != null, launch => { var peer = new FakePeer(this, launch); Configure?.Invoke(peer); lock (Peers) Peers.Add(peer); return peer; },
+                    binding => { Binding = binding; if (Screens.Ended) Screens = new FakeScreens(() => Now); return Screens; });
+                Console = new PlayedConsole(this);
+                Worker = new WorkerFronteraRun(Console.Desktop, () => Withdrawn ? null : Console.Offer(), () => new FronteraTunnelRunTime(Now, Unix), Console.Broker, expirySource: null, stopVerifier: new OwnerProofProvider(),
+                    readConsole: () => FronteraTunnelWindows.ConsoleState.Locked, reportLocked: (offer, token, current) => Interlocked.Increment(ref Console.LockReports),
+                    admission: () => { var now = Pause.Read(); return now.Paused ? (long?)null : now.Revision; }, follow: () => Console.Service);
+                Console.Start();
+                return;
+            }
             Screens = new FakeScreens(() => Now);
             Host = new FronteraConsoleHost(() => true, launch => { var peer = new FakePeer(this, launch); Configure?.Invoke(peer); lock (Peers) Peers.Add(peer); return peer; }, binding => { Binding = binding; return Screens; });
             Worker = new WorkerFronteraRun(Host, () => Withdrawn ? null : CurrentOffer(), () => Broken ? default : new FronteraTunnelRunTime(Now, Unix), Broker, expirySource: null, stopVerifier: new OwnerProofProvider(),
@@ -520,6 +539,7 @@ internal static partial class Program
             Worker.Stop();
             _over.Cancel();
             Peer?.Crash();
+            Console?.Service?.Dispose();
             Host.Dispose();
         }
     }
