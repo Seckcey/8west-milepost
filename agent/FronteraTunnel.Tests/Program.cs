@@ -51,6 +51,11 @@ internal static partial class Program
                 Console.WriteLine($"Frontera media protocol passed {FronteraMediaProtocolTests.Run()} checks");
                 return 0;
             }
+            if (args.Length == 1 && args[0] == "--console-contract")
+            {
+                Console.WriteLine($"Frontera console contract passed {FronteraConsoleContractTests.Run()} checks");
+                return 0;
+            }
             if (args.Length == 0)
             {
                 TestConsoleRetryAndExpiry();
@@ -77,6 +82,7 @@ internal static partial class Program
                 Console.WriteLine($"Frontera tunnel run passed {TestRunOwner()} checks");
                 Console.WriteLine($"Frontera local channel passed {LocalChannelTests.Run()} checks");
                 Console.WriteLine($"Frontera media protocol passed {FronteraMediaProtocolTests.Run()} checks");
+                Console.WriteLine($"Frontera console contract passed {FronteraConsoleContractTests.Run()} checks");
             }
             return 0;
         }
