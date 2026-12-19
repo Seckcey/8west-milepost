@@ -60,4 +60,4 @@ the number after that, and so do the numbers of Westy. A normal release must be 
 ## Rehearsal
 
 `.github/workflows/frontera-pilot.yml` installs the accepted pilot, the new one and the way back on a throwaway Windows runner, with
-unsigned packages and stand-ins for the two console programs, and uninstalls. It runs when the installer changes on a `claude/frontera-**` branch.
+unsigned packages and stand-ins for the two console programs, refuses the older version, and uninstalls. It runs when the installer changes on a `claude/frontera-**` branch.

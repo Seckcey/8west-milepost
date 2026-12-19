@@ -47,6 +47,27 @@ try {
     Refuse 'exactly 12 files' 'a pilot is refused wherever an ordinary package is expected' { Test-MilepostMsi -Path $pilot }
     Refuse 'protected agent directory' 'an ordinary package is refused as a pilot' { Test-MilepostMsi -Path $recovery -FronteraConsole }
 
+    # The packaged Agent itself reads the manifest, with the rules that it has on the computer.
+    $packaged = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Join-Path $PilotDirectory 'bind/EightWestAgent.exe')))
+    $rules = $packaged.GetType('EightWest.Agent.FronteraConsoleInstallation', $true).GetMethod('TryReadManifest', [Reflection.BindingFlags]'Static,NonPublic')
+    function Read-ByAgent([byte[]]$Content) {
+        $answer = [object[]]@($Content, $null)
+        if (!$rules.Invoke($null, $answer)) { return $null }
+        return $answer[1]
+    }
+    $console = Join-Path $PilotDirectory 'bind/console'
+    $written = [IO.File]::ReadAllBytes((Join-Path $console 'frontera-console.json'))
+    $named = Read-ByAgent $written
+    $digest = { param($path) (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() }
+    Check ($null -ne $named -and $named.Count -eq 4) 'the Agent accepts the manifest'
+    Check ($named['agent'] -ceq (& $digest (Join-Path $PilotDirectory 'bind/EightWestAgent.exe')) -and $named['peer'] -ceq (& $digest (Join-Path $console 'Frontera.Peer.exe')) -and
+        $named['helper'] -ceq (& $digest (Join-Path $console 'Frontera.Console.exe')) -and $named['verifier'] -cmatch '\A[0-9a-f]{64}\z') 'the Agent reads the digests of the packaged programs'
+    $text = [Text.Encoding]::UTF8.GetString($written)
+    foreach ($change in @('"FPC1"', '"FPC2"'), @('Frontera.Peer.exe', 'frontera_console_peer.exe'), @('"payload"', '"other"')) {
+        $other = $text.Replace($change[0], $change[1])
+        Check ($other -cne $text -and $null -eq (Read-ByAgent ([Text.Encoding]::UTF8.GetBytes($other)))) "the Agent refuses $($change[1])"
+    }
+
     foreach ($case in @(
         @("UPDATE ``ServiceInstall`` SET ``StartName``='LocalSystem' WHERE ``ServiceInstall``='svcFronteraPeer'", 'LocalService process', 'another account'),
         @("UPDATE ``ServiceInstall`` SET ``StartType``=2 WHERE ``ServiceInstall``='svcFronteraPeer'", 'LocalService process', 'a start together with Windows'),
