@@ -791,7 +791,7 @@ function mp_frontera_tunnel_device_call(
  * Evaluate staff-side v2 readiness for the nominated computer page.
  * Returns null when v2 is disabled, not nominated for this actor/device, or fails preflight/eligibility.
  *
- * @return array{state:'ready'|'waiting'|'offline'|'unavailable',target:?string,binding:?string}|null
+ * @return array{state:'ready'|'waiting'|'locked'|'offline'|'unavailable',target:?string,binding:?string}|null
  */
 function mp_frontera_tunnel_staff_status(
     PDO $pdo,
@@ -884,7 +884,7 @@ function mp_frontera_tunnel_staff_status(
             : ['state' => 'ready', 'target' => $target, 'binding' => $reply['binding']];
     }
     return [
-        'state' => in_array($reply['state'], ['waiting', 'unavailable'], true) ? $reply['state'] : 'unavailable',
+        'state' => in_array($reply['state'], ['waiting', 'locked', 'unavailable'], true) ? $reply['state'] : 'unavailable',
         'target' => null,
         'binding' => null,
     ];

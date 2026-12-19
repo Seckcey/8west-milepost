@@ -451,8 +451,30 @@ function mp_frontera_tunnel_test_run(): void
         'poll launch for non-nominated staff_user_id must be rejected'
     );
 
-    // status (waiting, ready, unavailable + extra-field rejection).
+    // An authenticated lock report can only suppress availability.
     $statusReq = mp_frontera_tunnel_build_request('status', $staffIdentity);
+    $lockNotice = ['protocol' => MP_FRONTERA_TUNNEL_PROTOCOL, 'op' => 'console_locked', 'generation' => $deviceBase['generation']];
+    $lockReq = mp_frontera_tunnel_build_request('console_locked', $deviceBase);
+    $locked = ['protocol' => MP_FRONTERA_TUNNEL_PROTOCOL, 'state' => 'locked'];
+    $lockBody = json_encode($locked, JSON_THROW_ON_ERROR);
+    mp_frontera_tunnel_test_assert($lockReq !== null && count($lockReq) === 6
+        && mp_frontera_tunnel_parse_device_request(json_encode($lockNotice, JSON_THROW_ON_ERROR)) === $lockNotice,
+        'Lock report requires only protocol, operation and enrollment generation from the Agent');
+    foreach (['user_id', 'role', 'lease', 'binding', 'public_key', 'agent_id', 'unlocked', 'password'] as $extra) {
+        mp_frontera_tunnel_test_assert(mp_frontera_tunnel_parse_device_request(
+            json_encode($lockNotice + [$extra => 'extra'], JSON_THROW_ON_ERROR)) === null,
+            'Unexpected field in lock report must be rejected');
+    }
+    mp_frontera_tunnel_test_assert(mp_frontera_tunnel_build_request('console_locked', $staffIdentity) === null
+        && mp_frontera_tunnel_build_request('console_unlocked', $deviceBase) === null,
+        'Staff cannot impersonate a device and no unlock action exists');
+    foreach (['console_locked' => $lockReq, 'status' => $statusReq] as $operation => $request) {
+        mp_frontera_tunnel_test_assert(
+            mp_frontera_tunnel_validate_response($operation, $request, $lockBody, $cfg, $nowMs) === $locked
+            && mp_frontera_tunnel_validate_response($operation, $request,
+                json_encode($locked + ['binding' => $enrolledBinding], JSON_THROW_ON_ERROR), $cfg, $nowMs) === null,
+            'Locked response may never contain a target binding');
+    }
     mp_frontera_tunnel_test_assert($statusReq !== null && count($statusReq) === 8, 'status request must have 8 fields');
     mp_frontera_tunnel_test_assert(
         mp_frontera_tunnel_validate_response(
@@ -880,6 +902,25 @@ function mp_frontera_tunnel_test_run(): void
         'Guarded viewer call must succeed when pre and post snapshots match'
     );
 
+    $lockTransport = static fn(): array => ['status' => 200, 'content_type' => 'application/json',
+        'body' => $lockBody, 'now_ms' => $nowMs];
+    $lockFields = ['generation' => $snapOnline['staff']['generation']];
+    $reports = 0;
+    foreach ([$snapOnline, $snapRevisionChanged, $snapOfflineForStop, null] as $afterReport) {
+        $reads = 0;
+        $reported = mp_frontera_tunnel_guarded_call(
+            static function (bool $online) use (&$reads, $snapOnline, $afterReport): ?array {
+                return $online && ++$reads === 1 ? $snapOnline : $afterReport;
+            }, 'console_locked', $lockFields, deviceSide: true, transport: $lockTransport);
+        mp_frontera_tunnel_test_assert($reads === 2
+            && $reported['state'] === ($afterReport === $snapOnline ? 'locked' : 'unavailable'),
+            'Only a matching live device before and after a lock notice receives the acknowledgment');
+    }
+    $stale = mp_frontera_tunnel_guarded_call(static fn(bool $online): ?array => $online ? $snapOnline : null,
+        'console_locked', ['generation' => $lockFields['generation'] + 1], deviceSide: true,
+        transport: static function () use (&$reports): array { $reports++; return []; });
+    mp_frontera_tunnel_test_assert($reports === 0 && $stale['state'] === 'unavailable',
+        'Stale enrollment cannot report a lock for a replacement');
     $pollOk = mp_frontera_tunnel_guarded_call(
         static fn(bool $reqOnline): ?array => $reqOnline ? $snapOnline : null,
         'poll',

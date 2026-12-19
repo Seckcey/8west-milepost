@@ -24,6 +24,7 @@ function mp_frontera_tunnel_staff_reply(
     header('Content-Type: text/html; charset=utf-8');
     $message = match ($reply['state']) {
         'sign_in_required' => 'You signed in with a Milepost password. This computer requires 8 West ID for Frontera.',
+        'locked' => 'Windows is locked. Return to the computer and choose Windows sign-in via RustDesk if available. Then check Frontera again.',
         'stopped' => 'The Frontera request was canceled before a live connection opened.',
         'stop_confirmed' => 'Frontera confirmed cleanup on the computer.',
         'stop_unconfirmed' => 'Frontera could not confirm cleanup on the computer.',
@@ -34,6 +35,9 @@ function mp_frontera_tunnel_staff_reply(
         },
     };
     $back = $agentId === null ? '/clients.php' : '/agent.php?id=' . $agentId;
+    if ($agentId !== null && $reply['state'] === 'locked') {
+        $back .= '&frontera_windows=1#frontera-windows';
+    }
     ?>
 <!doctype html>
 <html lang="en">
@@ -48,6 +52,9 @@ function mp_frontera_tunnel_staff_reply(
   <p class="small">Milepost · Frontera</p>
   <h1><?= $signIn ? 'Sign in with 8 West ID' : 'Frontera' ?></h1>
   <p role="status"><?= e($message) ?></p>
+  <?php if (in_array($reply['state'], ['stopped', 'stop_confirmed', 'stop_unconfirmed'], true)): ?>
+  <p>If you used RustDesk, end that connection separately.</p>
+  <?php endif; ?>
   <?php if ($signIn): ?>
   <p>Switching signs you out of Milepost in all tabs of this browser. Save your work first. After signing in, open the computer and choose Connect → Frontera again.</p>
   <form method="post" action="/frontera-v2.php">
@@ -92,7 +99,13 @@ function mp_frontera_tunnel_staff_page(array $config, array $record, string $csr
 <body>
 <main id="ft-root">
   <header>
-    <div><h1 id="ft-device"><?= e($device) ?></h1><p id="ft-status" role="status">Preparing the Frontera viewer.</p></div>
+    <div>
+      <h1 id="ft-device"><?= e($device) ?></h1>
+      <p id="ft-status" role="status">Preparing the Frontera viewer.</p>
+      <?php if (isset($config['support_approvals'])): ?>
+      <small>If you used RustDesk, close it after stopping Frontera.</small>
+      <?php endif; ?>
+    </div>
     <div>
       <button type="button" id="ft-fullscreen" disabled>Fullscreen</button>
       <form method="post" action="<?= $endpoint ?>" id="ft-form">
@@ -120,12 +133,14 @@ function mp_frontera_tunnel_staff_reader(PDO $pdo, array $actor, int $clientId, 
     };
 }
 
-function mp_frontera_tunnel_staff_ready(?array $snapshot, string $target): ?string
+function mp_frontera_tunnel_staff_ready(?array $snapshot, string $target, ?bool &$locked = null): ?string
 {
+    $locked = false;
     if ($snapshot === null) {
         return null;
     }
     $reply = mp_frontera_tunnel_bridge_call($snapshot['config'], 'status', $snapshot['staff']);
+    $locked = $reply['state'] === 'locked';
     if ($reply['state'] !== 'ready') {
         return null;
     }
@@ -158,9 +173,12 @@ function mp_frontera_tunnel_staff_open(
     if ($before === null || $before['config'] !== $config) {
         mp_frontera_tunnel_staff_reply(503, $unavailable, $json, $agentId);
     }
-    $binding = mp_frontera_tunnel_staff_ready($before, $input['target']);
-    if ($binding === null || !$reopen() || !mp_frontera_tunnel_snapshots_match($before, $read())) {
+    $binding = mp_frontera_tunnel_staff_ready($before, $input['target'], $locked);
+    if (($binding === null && !$locked) || !$reopen() || !mp_frontera_tunnel_snapshots_match($before, $read())) {
         mp_frontera_tunnel_staff_reply(503, $unavailable, $json, $agentId);
+    }
+    if ($locked) {
+        mp_frontera_tunnel_staff_reply(409, ['state' => 'locked'], $json, $agentId);
     }
     $now = mp_frontera_tunnel_now_ms();
     if (mp_frontera_tunnel_staff_record_blocks_open($_SESSION[MP_FRONTERA_TUNNEL_STAFF_SLOT] ?? null, $now)) {

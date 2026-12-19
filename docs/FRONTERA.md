@@ -1,5 +1,23 @@
 # Frontera portal integration
 
+## When Windows is locked
+
+With a compatible Frontera Agent and relay, **Connect** shows **Windows is locked** after the Agent reports a lock. A Frontera request from an older computer page also checks the current status before opening the viewer. Earlier installations can show a recent registration or **Waiting for Frontera to check in**. The browser viewer cannot display Windows sign-in.
+
+Technicians who signed in with 8 West ID can use a separate Windows sign-in guide on approved computers where RustDesk is also available.
+
+1. Choose **Connect** and **Windows sign-in via RustDesk** on the computer page.
+2. If a Frontera request is still open, choose **Stop** in its original tab and check again. Choose **Open RustDesk**. The existing Milepost remote access page opens in a new tab and rechecks access. Sign in only on the computer’s Windows screen.
+3. Keep RustDesk connected. Closing it can lock Windows again. Return to the original tab and choose **Check Frontera**.
+4. Wait until you see the Windows desktop in RustDesk. A recent Frontera check-in can outlast a lock. Only then choose **Continue in Frontera** to start a fresh, independently authorized request.
+5. Use **Stop** in Frontera first. Then end the separate RustDesk connection. Stopping one session does not close the other.
+
+After signing in to Windows, allow about 30 seconds for a status update. The last lock report expires after 15 seconds. The relay waits for another authenticated check-in before offering a new connection. An offline computer continues to show **Computer offline**. If a session ended during the lock, its Stop result remains a separate record.
+
+The authenticated device route accepts only the protocol, the operation `console_locked` and the current enrollment generation for this report. Milepost derives the device identity and rechecks the enrollment before and after contacting the private relay. Only the selected technician can read this status. A locked response has no binding or connection target.
+
+The guide works with earlier Agent and relay versions. To enable automatic lock reporting, update both the portal and the relay in either order before updating the private Agent. Roll back the Agent first.
+
 This source adds a Frontera option to the intended support flow. For a configured eligible computer, a signed-in technician chooses **Connect**, then **Frontera**. Existing valid enrollment and current staff and device access are checked. A nominated test scope can limit the option to one selected computer and technician. RustDesk remains available through its existing action and readiness rules.
 
 When the menu says it is waiting for Frontera to check in, **Refresh status** checks the computer again. Select **Connect > Frontera** to start a request when it is ready. If a request is still waiting, its **Refresh status** checks that request without starting another. Check that the desktop is unlocked and the Frontera window is visible, or select **Stop** to cancel.
