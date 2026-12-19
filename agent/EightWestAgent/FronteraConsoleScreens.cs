@@ -98,6 +98,7 @@ namespace EightWest.Agent
             internal bool Prelogon, Ready, Leaving, Finished;
             internal bool Given;               // The peer has its two handles.
             internal bool Doubted, KeysDoubted; // An account was incomplete or did not fit. No later one takes that back.
+            internal bool InputOpen;           // The event that ends input is not signaled now.
             internal bool MayType;             // Leave to type or click has been on its way to it. From then on only its own account says that nothing is held.
             internal bool Keep;                // It was asked to keep the display on, until then.
             internal long KeepUntil;
@@ -192,7 +193,11 @@ namespace EightWest.Agent
                 if (basis.Page != 0 && (helper.Page?.Revision != basis.Page || helper.Pages.Any(news => news.Comparison != FronteraPageComparison.Same))) return; // The page has changed meanwhile.
                 if (!Until(Math.Min(authority, look.At + FronteraConsoleObserver.StaleMs), out var end)) return;
                 helper.Viewing = helper.Active = helper.EverActive = true;
-                if (input.Control) helper.Process.AllowInput(); // Nothing is owed from before, see Usable. The helper still types nothing without the leave below.
+                if (input.Control && !helper.InputOpen) // Nothing is owed from before, see Usable. Without the leave below it still types nothing.
+                {
+                    helper.InputOpen = true;
+                    helper.Process.AllowInput();
+                }
                 KeepOn(helper, true);
                 Post(helper, new FronteraHelperMessage(Op.Permit)
                 {
@@ -288,6 +293,7 @@ namespace EightWest.Agent
         // Under the lock. The helper gets no new leave before it has said what came back.
         private void Withdraw(Helper helper)
         {
+            helper.InputOpen = false;
             Quietly(() => helper.Process?.CancelInput()); // Whatever it was told, and whatever is still on its way to it.
             if (helper.Waking || _settling) Quietly(() => helper.Process?.CancelWake()); // There is only one wake, so nothing else is lost.
             helper.Viewing = helper.Active = false;
