@@ -51,6 +51,16 @@ internal static partial class Program
                 Console.WriteLine($"Frontera tunnel run passed {TestRunOwner()} checks");
                 return 0;
             }
+            if (args.Length == 1 && args[0] == "--console-wire")
+            {
+                Console.WriteLine($"Frontera console wire passed {TestConsoleWire()} checks");
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--console-installation")
+            {
+                Console.WriteLine($"Frontera console installation passed {FronteraConsoleInstallationTests.Run()} checks");
+                return 0;
+            }
             if (args.Length == 1 && args[0] == "--media")
             {
                 Console.WriteLine($"Frontera media protocol passed {FronteraMediaProtocolTests.Run()} checks");
@@ -135,6 +145,8 @@ internal static partial class Program
                 TestStationShutdown();
                 Console.WriteLine($"Frontera tunnel foreground passed {FronteraTunnelForegroundTests.Run()} checks");
                 Console.WriteLine($"Frontera tunnel run passed {TestRunOwner()} checks");
+                Console.WriteLine($"Frontera console wire passed {TestConsoleWire()} checks");
+                Console.WriteLine($"Frontera console installation passed {FronteraConsoleInstallationTests.Run()} checks");
                 Console.WriteLine($"Frontera local channel passed {LocalChannelTests.Run()} checks");
                 Console.WriteLine($"Frontera media protocol passed {FronteraMediaProtocolTests.Run()} checks");
                 Console.WriteLine($"Frontera pause passed {FronteraPauseTests.Run()} checks");

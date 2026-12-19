@@ -34,6 +34,17 @@ namespace EightWest.Agent
         public bool SignedCleanupSupported => true;
         internal string LastEnd { get; private set; }
 
+        // Whether a session is on its way, going on, or not cleared away yet.
+        internal FronteraOccupancy Occupancy
+        {
+            get
+            {
+                FronteraConsoleAttempt attempt;
+                lock (_gate) attempt = _attempt;
+                return attempt?.Occupancy ?? FronteraOccupancy.None;
+            }
+        }
+
         public void SignalConsoleChange()
         {
             FronteraConsoleAttempt attempt;

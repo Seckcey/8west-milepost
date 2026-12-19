@@ -23,6 +23,7 @@ namespace EightWest.Agent
         private const int MaxConsumedProofs = 4096;
         private static readonly byte[] DeviceDomain = Encoding.ASCII.GetBytes("frontera-managed-device-proof-v1\0");
         private static readonly byte[] ScopeDomain = Encoding.ASCII.GetBytes("frontera-staff-scope-v2\0");
+        private static readonly byte[] ConsoleScopeDomain = Encoding.ASCII.GetBytes("frontera-staff-scope-console-v1\0");
         private static readonly byte[] RegistrationDomain = Encoding.ASCII.GetBytes("frontera-staff-host-registration-v2\0");
         private static readonly byte[] CngPublicP256Header = { (byte)'E', (byte)'C', (byte)'S', (byte)'1', 32, 0, 0, 0 };
 
@@ -71,17 +72,19 @@ namespace EightWest.Agent
         {
             launch = null;
             if (reply == null || !_wire.IsCurrent()
-                || !FronteraTunnelWire.IsLaunch(reply)
+                || !(_wire.Offer.Console ? FronteraTunnelWire.IsConsoleLaunch(reply) : FronteraTunnelWire.IsLaunch(reply))
                 || !TryHex(reply["attempt"] as string, 16, out var attempt) || !Nonzero(attempt)
                 || !(reply["user_id"] is long staff) || staff <= 0 || RoleCode(reply["role"] as string) == 0
-                || !SupportReceipt.TryRead(reply, _unixMilliseconds(), _wire.ElapsedMilliseconds, out var support)
+                || !SupportReceipt.TryRead(reply, _unixMilliseconds(), _wire.ElapsedMilliseconds, out var support, _wire.Offer.Candidate)
                 || !TryReadChallenge(reply["challenge"] as string, 1, staff, _wire.Offer, _fingerprint, new byte[16],
                     out var challenge, support)) return false;
+            long revision = 0;
+            if (_wire.Offer.Console && (!(reply["admission_revision"] is long asked) || (revision = asked) <= 0)) return false;
 
             lock (_gate)
             {
                 if (!CanBeginLaunch()) return false;
-                launch = new Launch(_issuedHere, reply["attempt"] as string, reply["role"] as string, challenge, support);
+                launch = new Launch(_issuedHere, reply["attempt"] as string, reply["role"] as string, challenge, support, revision);
                 return true;
             }
         }
@@ -134,8 +137,7 @@ namespace EightWest.Agent
                 || !Equals(reply["attempt"], launch.Attempt)
                 || !FronteraTunnelWire.TryBase64Url(reply["session"] as string, 16, out var sid)
                 || !(reply["registration"] is Dictionary<string, object> fields)
-                || !FronteraTunnelWire.Exact(fields, "binding", "nonce", "registerByMs", "authorityPublicKey", "hardExpiryMs",
-                    "viewerOrigin", "hostOrigin", "hostSocketTarget")
+                || !IsRegistration(fields, launch)
                 || !FronteraTunnelWire.TryBase64Url(fields["binding"] as string, 32, out var binding)
                 || Equal(binding, 0, _fingerprint) || !FronteraTunnelWire.TryBase64Url(fields["nonce"] as string, 32, out _)
                 || !FronteraTunnelWire.TryBase64Url(fields["authorityPublicKey"] as string, 32, out var authority)
@@ -148,7 +150,7 @@ namespace EightWest.Agent
             TryHex(launch.Attempt, 16, out var attempt);
             var target = (string)fields["hostSocketTarget"];
             var expected = BuildScopeBinding(launch.Challenge, RoleCode(launch.Role), attempt, sid, authority, hard,
-                _wire.Offer.Origin, FronteraTunnelWire.HostOrigin, target);
+                _wire.Offer.Origin, FronteraTunnelWire.HostOrigin, target, CandidateBytes(), launch.AdmissionRevision);
             if (!Equal(binding, 0, expected)) return false;
 
             var accepted = new Registration(_issuedHere, launch, (string)reply["session"], (string)fields["binding"], (string)fields["nonce"],
@@ -161,6 +163,25 @@ namespace EightWest.Agent
                 return true;
             }
         }
+
+        // A session that follows the Windows screen says so at every step, and under which number it was asked for.
+        private bool IsRegistration(Dictionary<string, object> fields, Launch launch)
+            => _wire.Offer.Console
+                ? FronteraTunnelWire.Exact(fields, "binding", "nonce", "registerByMs", "authorityPublicKey", "hardExpiryMs",
+                    "viewerOrigin", "hostOrigin", "hostSocketTarget", "payload", "admission_revision")
+                    && Equals(fields["payload"], FronteraTunnelWire.ConsolePayload) && Equals(fields["admission_revision"], launch.AdmissionRevision)
+                : FronteraTunnelWire.Exact(fields, "binding", "nonce", "registerByMs", "authorityPublicKey", "hardExpiryMs",
+                    "viewerOrigin", "hostOrigin", "hostSocketTarget");
+
+        private bool IsBootstrap(Dictionary<string, object> fields)
+            => _wire.Offer.Console
+                ? FronteraTunnelWire.Exact(fields, "role", "sid", "binding", "purpose", "viewerOrigin", "hostOrigin",
+                    "sourceOrigin", "socketTarget", "authorityPublicKey", "hardExpiryMs", "tickets", "payload")
+                    && Equals(fields["payload"], FronteraTunnelWire.ConsolePayload)
+                : FronteraTunnelWire.Exact(fields, "role", "sid", "binding", "purpose", "viewerOrigin", "hostOrigin",
+                    "sourceOrigin", "socketTarget", "authorityPublicKey", "hardExpiryMs", "tickets");
+
+        private byte[] CandidateBytes() => TryHex(_wire.Offer.Candidate, 32, out var candidate) ? candidate : null;
 
         internal bool TrySignRegistration(Registration registration, string kx, string sign, out string signature)
         {
@@ -185,8 +206,7 @@ namespace EightWest.Agent
                 || !IsCurrent(registration, registration.HardExpiry)
                 || !FronteraTunnelWire.HasState(reply, "connected", "protocol", "state", "bootstrap")
                 || !(reply["bootstrap"] is Dictionary<string, object> fields)
-                || !FronteraTunnelWire.Exact(fields, "role", "sid", "binding", "purpose", "viewerOrigin", "hostOrigin",
-                    "sourceOrigin", "socketTarget", "authorityPublicKey", "hardExpiryMs", "tickets")
+                || !IsBootstrap(fields)
                 || !Equals(fields["role"], "host") || !Equals(fields["sid"], registration.Session)
                 || !Equals(fields["binding"], registration.Binding) || !Equals(fields["purpose"], "staff")
                 || !Equals(fields["viewerOrigin"], _wire.Offer.Origin) || !Equals(fields["hostOrigin"], FronteraTunnelWire.HostOrigin)
@@ -253,12 +273,15 @@ namespace EightWest.Agent
             return true;
         }
 
+        /// <param name="candidate">The installed parts of a session that follows the Windows screen. Null for the older kind, whose
+        /// digest is what it always was.</param>
         internal static byte[] BuildScopeBinding(byte[] launch, byte role, byte[] attempt, byte[] session,
-            byte[] authority, long hard, string viewerOrigin, string hostOrigin, string socketTarget)
+            byte[] authority, long hard, string viewerOrigin, string hostOrigin, string socketTarget,
+            byte[] candidate = null, long admissionRevision = 0)
         {
             using (var bytes = new MemoryStream())
             {
-                Write(bytes, ScopeDomain);
+                Write(bytes, candidate == null ? ScopeDomain : ConsoleScopeDomain);
                 bytes.Write(launch, StaffOffset, 5 * 8);
                 bytes.WriteByte(role);
                 bytes.Write(launch, FingerprintOffset, 32);
@@ -270,6 +293,12 @@ namespace EightWest.Agent
                 WriteTarget(bytes, viewerOrigin);
                 WriteTarget(bytes, hostOrigin);
                 WriteTarget(bytes, socketTarget);
+                if (candidate != null)
+                {
+                    WriteTarget(bytes, FronteraTunnelWire.ConsolePayload);
+                    Write(bytes, candidate);
+                    WriteUInt64(bytes, (ulong)admissionRevision);
+                }
                 return Hash(bytes.ToArray());
             }
         }
@@ -440,12 +469,13 @@ namespace EightWest.Agent
         internal sealed class SupportReceipt
         {
             private readonly long _tenant, _client, _agent, _enrolled, _generation, _from;
-            private readonly string _reference, _binding;
+            private readonly string _reference, _binding, _candidate;
             internal readonly long ExpiresUnix, Until;
 
             private SupportReceipt(long tenant, long client, long agent, long enrolled, long generation,
-                long from, long expires, long until, string reference, string binding)
+                long from, long expires, long until, string reference, string binding, string candidate)
             {
+                _candidate = candidate;
                 _tenant = tenant; _client = client; _agent = agent; _enrolled = enrolled; _generation = generation;
                 _from = from; ExpiresUnix = expires; Until = until; _reference = reference; _binding = binding;
             }
@@ -458,32 +488,50 @@ namespace EightWest.Agent
             internal bool SameFields(Dictionary<string, object> fields)
                 => Equals(fields["scope"], "screen_and_control") && Equals(fields["enrollment_generation"], _enrolled)
                     && Equals(fields["reference_hash"], _reference) && Equals(fields["binding"], _binding)
-                    && Equals(fields["valid_from"], _from / 1000) && Equals(fields["expires_at"], ExpiresUnix / 1000);
+                    && Equals(fields["valid_from"], _from / 1000) && Equals(fields["expires_at"], ExpiresUnix / 1000)
+                    && IsFor(fields, _candidate);
 
-            internal static bool TryRead(Dictionary<string, object> reply, long unix, long elapsed, out SupportReceipt receipt)
+            private static bool IsFor(Dictionary<string, object> fields, string candidate)
+                => candidate == null || (fields.TryGetValue("payload", out var payload) && Equals(payload, FronteraTunnelWire.ConsolePayload)
+                    && fields.TryGetValue("candidate_sha256", out var parts) && Equals(parts, candidate));
+
+            // What the approval says, in the order that Milepost hashes it. One for a session that follows the Windows screen also
+            // names that and the installed parts, so it is another approval with another generation.
+            internal static byte[] PolicyTranscript(long tenant, long client, long agent, long enrolled, object staff, object role,
+                string reference, long from, long expires, string candidate = null)
+            {
+                var transcript = string.Format(CultureInfo.InvariantCulture,
+                    "frontera-staff-policy-{9}v1\n{0}\n{1}\n{2}\n{3}\n{4}\n{5}\nscreen_and_control\n{6}\n{7}\n{8}",
+                    tenant, client, agent, enrolled, staff, role, reference, from, expires, candidate == null ? "" : "console-");
+                return Encoding.ASCII.GetBytes(candidate == null ? transcript
+                    : transcript + "\n" + FronteraTunnelWire.ConsolePayload + "\n" + candidate);
+            }
+
+            internal static long GenerationOf(byte[] digest) => (long)(ReadUInt64(digest, 0) >> 4) + 1;
+
+            internal static bool TryRead(Dictionary<string, object> reply, long unix, long elapsed, out SupportReceipt receipt, string candidate = null)
             {
                 receipt = null;
-                if (!reply.TryGetValue("support", out var raw)) return true;
+                // Nobody can agree at a lock screen. Without an approval that was given in advance there is no such session.
+                if (!reply.TryGetValue("support", out var raw)) return candidate == null;
                 if (!(raw is Dictionary<string, object> fields) || !Equals(fields["scope"], "screen_and_control")
                     || !(fields["enrollment_generation"] is long enrolled) || enrolled <= 0 || enrolled > FronteraTunnelOffer.MaxGeneration
                     || !(fields["valid_from"] is long from) || !(fields["expires_at"] is long expires)
                     || from <= 0 || expires <= from || expires > 253402300799L || elapsed < 0
                     || unix < from * 1000 || unix >= expires * 1000
                     || !(fields["reference_hash"] is string reference) || !TryHex(reference, 32, out _)
+                    || !IsFor(fields, candidate)
                     || !TryHex(reply["challenge"] as string, ChallengeBytes, out var bytes)) return false;
                 var tenant = (long)ReadUInt64(bytes, StaffOffset + 8);
                 var client = (long)ReadUInt64(bytes, StaffOffset + 16);
                 var agent = (long)ReadUInt64(bytes, StaffOffset + 24);
-                var transcript = string.Format(CultureInfo.InvariantCulture,
-                    "frontera-staff-policy-v1\n{0}\n{1}\n{2}\n{3}\n{4}\n{5}\nscreen_and_control\n{6}\n{7}\n{8}",
-                    tenant, client, agent, enrolled, reply["user_id"], reply["role"], reference, from, expires);
-                var digest = Hash(Encoding.ASCII.GetBytes(transcript));
-                var generation = (long)(ReadUInt64(digest, 0) >> 4) + 1;
+                var digest = Hash(PolicyTranscript(tenant, client, agent, enrolled, reply["user_id"], reply["role"], reference, from, expires, candidate));
+                var generation = GenerationOf(digest);
                 var binding = Hex(Hash(Encoding.ASCII.GetBytes("frontera-staff-launch-v1\n" + Hex(digest)
                     + "\n" + reply["attempt"] + "\n" + reply["challenge"])));
                 if (!Equals(fields["binding"], binding)) return false;
                 receipt = new SupportReceipt(tenant, client, agent, enrolled, generation, from * 1000, expires * 1000,
-                    FronteraTunnelRunClock.Add(elapsed, expires * 1000 - unix), reference, binding);
+                    FronteraTunnelRunClock.Add(elapsed, expires * 1000 - unix), reference, binding, candidate);
                 return true;
             }
         }
@@ -496,6 +544,7 @@ namespace EightWest.Agent
             internal string Role { get; }
             internal long Staff { get; }
             internal SupportReceipt Support { get; }
+            internal long AdmissionRevision { get; } // The number that this session was asked for under. Zero for the older kind.
             internal bool Current(long unix, long elapsed) => Support == null || Support.Current(unix, elapsed);
             internal bool SameSupport(Dictionary<string, object> reply)
                 => reply.TryGetValue("support", out var raw)
@@ -514,8 +563,9 @@ namespace EightWest.Agent
                 }
             }
 
-            internal Launch(object issuer, string attempt, string role, byte[] challenge, SupportReceipt support = null)
+            internal Launch(object issuer, string attempt, string role, byte[] challenge, SupportReceipt support = null, long admissionRevision = 0)
             {
+                AdmissionRevision = admissionRevision;
                 Support = support;
                 _issuer = issuer;
                 Attempt = attempt;

@@ -22,11 +22,14 @@ namespace EightWest.Agent
         private readonly byte[] _authority;
         private readonly IFronteraStopSignatureVerifier _verifier;
         private readonly HashSet<string> _nonces = new HashSet<string>(StringComparer.Ordinal);
+        private readonly bool _console;
         private string _digest;
         private long _sequence, _host, _viewer;
 
-        internal FronteraLeaseCheck(Foreground.BeginData begin, string exchangeKey, string signingKey, IFronteraStopSignatureVerifier verifier)
+        /// <param name="console">The session follows the Windows screen, and the manifest has to say so. For any other it must not.</param>
+        internal FronteraLeaseCheck(Foreground.BeginData begin, string exchangeKey, string signingKey, IFronteraStopSignatureVerifier verifier, bool console = false)
         {
+            _console = console;
             _begin = begin ?? throw new ArgumentNullException(nameof(begin));
             _exchangeKey = exchangeKey;
             _signingKey = signingKey;
@@ -38,7 +41,7 @@ namespace EightWest.Agent
         internal bool TryManifest(string envelope)
         {
             if (_digest != null || !TryOpen(envelope, out var fields, out var body)
-                || !Wire.Exact(fields, "type", "sid", "binding", "purpose", "viewerOrigin", "hostOrigin", "viewerKx", "hostKx", "viewerSign", "hostSign", "hardExpiryMs")
+                || !FronteraStopEvidence.IsManifest(fields, _console)
                 || !Equals(fields["type"], "frontera-manifest-v2") || !Equals(fields["purpose"], "staff") || !Equals(fields["sid"], _begin.Session)
                 || !Equals(fields["binding"], _begin.Binding) || !Equals(fields["viewerOrigin"], _begin.ViewerOrigin) || !Equals(fields["hostOrigin"], Wire.HostOrigin)
                 || !Equals(fields["hostKx"], _exchangeKey) || !Equals(fields["hostSign"], _signingKey) || !Equals(fields["hardExpiryMs"], _begin.HardExpiryUnixMilliseconds)) return false;

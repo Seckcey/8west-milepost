@@ -49,6 +49,7 @@ internal static class FronteraReadinessTests
         internal FronteraSessionFacts Facts(FronteraLogonStatus status = FronteraLogonStatus.VerifiedInteractive, FronteraConsoleLock locked = FronteraConsoleLock.Locked, FronteraLogonIdentity who = null,
             FronteraConsolePresence presence = FronteraConsolePresence.Physical)
             => new FronteraSessionFacts(++_sequence, Now, presence == FronteraConsolePresence.Physical ? 2u : 0, presence, locked, status, status == FronteraLogonStatus.VerifiedInteractive ? who ?? Anna : null);
+        internal FronteraSessionFacts FactsAt(long time) => new FronteraSessionFacts(++_sequence, time, 2, FronteraConsolePresence.Physical, FronteraConsoleLock.Locked, FronteraLogonStatus.VerifiedInteractive, Anna);
         // Looks at the same thing for a while, ten times a second.
         internal World See(Func<FronteraSessionFacts> what, int looks = 3)
         {
@@ -133,6 +134,7 @@ internal static class FronteraReadinessTests
             ("somebody else is signed in, and then the first one again", it => { it.See(() => it.Facts(who: Ben), 1); it.Locked(); }),
             ("Windows reports something, and all looks the same", it => { it.Rule.Invalidate(); it.Locked(); }),
             ("nobody looked for a while, and nobody asked meanwhile", it => { it.Now += 400; it.Locked(); }),
+            ("Windows took too long to answer, and nobody asked meanwhile", it => { it.Now += 150; var began = it.Rule.Begin(); var facts = it.Facts(); it.Now += 110; it.Rule.Accept(began, facts); it.Locked(); }),
             ("a pause and a resume that nobody saw", it => { it.Setting = new FronteraPauseState(false, 6, true); it.Locked(); }),
             ("other parts were installed", it => { it.Candidate = "c2"; it.Locked(); }),
             ("parts were replaced and put back", it => { it.Candidate = null; it.Rule.Read(); it.Candidate = "c1"; it.Locked(); }),
@@ -158,6 +160,18 @@ internal static class FronteraReadinessTests
         Check(world.Rule.Admission() > before, "a resume is a new beginning, and Windows was watched all the while");
         world.Setting = null;
         Check(world.Rule.Admission() == null && world.Rule.Read().State == State.Paused, "a setting that is missing is a pause");
+
+        // It is paused in the middle of an answer. The answer is of one moment, and the next one says so under a new number.
+        var asked = 0;
+        var paused = new FronteraPauseState(true, 8, true);
+        var now = 10_000L;
+        var rule = new FronteraReadinessRule(() => now, () => ++asked == 1 ? new FronteraPauseState(false, 7, true) : paused, () => "c1", () => FronteraOccupancy.None);
+        for (var look = 0; look < 3; look++) { now += 100; asked = 0; rule.Accept(rule.Begin(), world.FactsAt(now)); }
+        asked = 0;
+        var during = rule.Read();
+        Check(during.State == State.Locked && !during.Pause.Paused && during.Pause.Revision == 7, "an answer never contradicts itself");
+        var after = rule.Read();
+        Check(after.State == State.Paused && after.Pause.Paused && after.AdmissionRevision > during.AdmissionRevision, "and the next one has the pause");
     }
 
     private static void Occupied()

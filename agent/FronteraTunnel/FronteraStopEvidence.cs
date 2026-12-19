@@ -171,8 +171,7 @@ namespace EightWest.Agent
         {
             digest = null;
             if (!TrySignedObject(raw, out var manifest, out var body)
-                || !Wire.Exact(manifest, "type", "sid", "binding", "purpose", "viewerOrigin", "hostOrigin",
-                    "viewerKx", "hostKx", "viewerSign", "hostSign", "hardExpiryMs")
+                || !IsManifest(manifest, _scope.Console)
                 || !Equals(manifest["type"], "frontera-manifest-v2") || !Equals(manifest["purpose"], "staff")
                 || !Equals(manifest["sid"], _scope.Session) || !Equals(manifest["binding"], _scope.Binding)
                 || !Equals(manifest["viewerOrigin"], _scope.ViewerOrigin) || !Equals(manifest["hostOrigin"], Wire.HostOrigin)
@@ -184,6 +183,14 @@ namespace EightWest.Agent
             digest = Wire.Base64Url(Proof.Hash(body));
             return true;
         }
+
+        // Exactly the fields of a manifest. One for a session that follows the Windows screen says so, and no other may.
+        internal static bool IsManifest(Dictionary<string, object> fields, bool console)
+            => console
+                ? Wire.Exact(fields, "type", "sid", "binding", "purpose", "viewerOrigin", "hostOrigin",
+                    "viewerKx", "hostKx", "viewerSign", "hostSign", "hardExpiryMs", "payload") && Equals(fields["payload"], Wire.ConsolePayload)
+                : Wire.Exact(fields, "type", "sid", "binding", "purpose", "viewerOrigin", "hostOrigin",
+                    "viewerKx", "hostKx", "viewerSign", "hostSign", "hardExpiryMs");
 
         private bool TrySignedObject(byte[] envelope, out Dictionary<string, object> fields)
             => TrySignedObject(envelope, out fields, out _);
