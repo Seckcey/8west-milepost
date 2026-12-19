@@ -354,9 +354,9 @@ namespace EightWest.Agent
         internal bool ReceiveStopProofEvidence(FronteraStopProofIdentity source, FronteraStopEvidenceFrame frame)
         {
             if (_stopVerifier == null || frame == null || frame.Attempt != source.Attempt || frame.Run != source.Run) return false;
-            var sample = frame.Kind == FronteraStopEvidenceKind.Manifest ? ReadProofTime() : default;
             return Change(() =>
             {
+                var sample = frame.Kind == FronteraStopEvidenceKind.Manifest ? ReadProofTime() : default; // In here, as for ReserveStopNotice.
                 var proof = FindStopProof(source, frame.BeginNonce);
                 if (proof != null) return proof.Collector.TryAccept(source, frame);
 

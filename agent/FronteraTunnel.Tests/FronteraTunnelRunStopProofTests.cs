@@ -54,6 +54,30 @@ internal static partial class Program
             f.Run.DisposeStopProof(source, f.BeginNonce);
         }
 
+        // Somebody else reads a newer time just while this one is read. That is no clock that goes back.
+        using (var f = new RunFixture(new OwnerProofProvider()))
+        {
+            f.Hold = "BEGIN";
+            f.Activate(requireActive: false);
+            var source = OwnerIdentity(f);
+            var manifest = BuildOwnerEvidence(f).Manifest;
+            System.Threading.Tasks.Task other = null;
+            f.ReadTimeOverride = () =>
+            {
+                f.ReadTimeOverride = null;
+                var sample = f.CurrentTime;
+                f.Now++;
+                other = System.Threading.Tasks.Task.Run(() => f.Run.ObserveOffer(Offer(f.Now)));
+                other.Wait(200); // It has to wait for its turn now.
+                return sample;
+            };
+            Check(f.Run.ReceiveStopProofEvidence(source, manifest) && other.Wait(5000), "a manifest is taken while another thread moves the clock on");
+            f.Release();
+            Check(f.Run.ReadStopProof(source, f.BeginNonce).HasValue, "and BEGUN has it");
+            f.Run.Stop();
+            f.Run.DisposeStopProof(source, f.BeginNonce);
+        }
+
         foreach (var stopFirst in new[] { false, true })
         {
             using (var f = new RunFixture(new OwnerProofProvider()))
@@ -183,15 +207,17 @@ internal static partial class Program
                 AtReservationClockRead(f, provider, sample =>
                 {
                     Volatile.Write(ref ownerReadHit, true);
-                    entered.Set();
-                    if (!release.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException();
                     return new FronteraTunnelRunTime(sample.Elapsed + delta.Elapsed, sample.Unix + delta.Unix);
-                }, callbackReturned.Set);
+                }, callbackReturned.Set, () =>
+                {
+                    entered.Set(); // The clock is read under the run's lock, so everything else arrives before that.
+                    if (!release.Wait(TimeSpan.FromSeconds(5))) throw new TimeoutException();
+                });
                 Check(f.Run.ReceiveStopProofEvidence(source, frames.Manifest),
                     "record manifest before testing reservation " + delta.Label + " rollback");
                 f.Run.Stop();
                 Check(f.Run.ReceiveStopProofEvidence(source, frames.Stop) && entered.Wait(TimeSpan.FromSeconds(3)),
-                    "signed Stop reaches the owner reservation clock read for " + delta.Label + " rollback");
+                    "signed Stop is being verified for " + delta.Label + " rollback");
                 try
                 {
                     Check(f.Run.ReceiveStopProofEvidence(source, frames.Ended)
@@ -324,10 +350,11 @@ internal static partial class Program
 
     // The manifest and Stop checks sample the worker clock before the separate owner reservation.
     private static void AtReservationClockRead(RunFixture f, OwnerProofProvider provider,
-        Func<FronteraTunnelRunTime, FronteraTunnelRunTime> read, Action callbackReturned = null)
+        Func<FronteraTunnelRunTime, FronteraTunnelRunTime> read, Action callbackReturned = null, Action before = null)
     {
         provider.OnStop = () =>
         {
+            before?.Invoke();
             var worker = Thread.CurrentThread.ManagedThreadId;
             int reads = 0;
             f.ReadTimeOverride = () =>

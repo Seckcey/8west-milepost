@@ -52,6 +52,7 @@ namespace EightWest.Agent
         {
             internal FronteraReadinessState State;
             internal FronteraSessionFacts Facts;
+            internal FronteraPauseState Setting; // What was decided with. Only its number is compared.
             internal long Pause, Changes;
             internal string Candidate;
         }
@@ -76,12 +77,13 @@ namespace EightWest.Agent
             lock (_gate)
             {
                 if (changes != _changes) return false;
+                if (_facts != null && _now() - _facts.Time > FronteraConsoleObserver.StaleMs) Lapse(); // This look took too long. Nobody knew anything for a moment, also when nobody asked.
                 if (facts == null)
                 {
                     _facts = null;
                     _confirmed = false;
                 }
-                else if (_facts == null || !facts.Equals(_facts) || facts.Lock != _facts.Lock || facts.Time < _facts.Time || facts.Time - _facts.Time > FronteraConsoleObserver.StaleMs)
+                else if (_facts == null || !facts.Equals(_facts) || facts.Lock != _facts.Lock || facts.Time < _facts.Time)
                 {
                     // Something else, or a gap in which anything could have happened. It begins again.
                     _since = facts.Time;
@@ -132,7 +134,7 @@ namespace EightWest.Agent
                 var now = Judge();
                 var state = occupied == FronteraOccupancy.Starting ? FronteraReadinessState.Starting : occupied == FronteraOccupancy.Active ? FronteraReadinessState.Active
                     : occupied == FronteraOccupancy.Cleanup ? FronteraReadinessState.Cleanup : now.State;
-                return new FronteraReadiness(state, _revision, ReadPause(), now.Candidate);
+                return new FronteraReadiness(state, _revision, now.Setting, now.Candidate);
             }
         }
 
@@ -143,12 +145,12 @@ namespace EightWest.Agent
             string candidate;
             try { candidate = _candidate(); }
             catch (Exception) { candidate = null; }
-            var key = new Key { Pause = pause?.Revision ?? -1, Candidate = candidate, Changes = _changes, Facts = _facts };
+            var key = new Key { Setting = pause, Pause = pause?.Revision ?? -1, Candidate = candidate, Changes = _changes, Facts = _facts };
             key.State = candidate == null ? FronteraReadinessState.Unavailable : pause == null || pause.Paused ? FronteraReadinessState.Paused : Seen();
             var same = key.State == _last.State && key.Pause == _last.Pause && key.Candidate == _last.Candidate && key.Changes == _last.Changes;
             if (!same && _revision != long.MaxValue) _revision++;
             _last = key;
-            return _revision == long.MaxValue ? new Key { State = FronteraReadinessState.Unavailable } : key; // There is no number left for another session.
+            return _revision == long.MaxValue ? new Key { State = FronteraReadinessState.Unavailable, Setting = pause } : key; // There is no number left for another session.
         }
 
         private FronteraReadinessState Seen()
@@ -157,9 +159,7 @@ namespace EightWest.Agent
             var age = _now() - _facts.Time;
             if (age < 0 || age > FronteraConsoleObserver.StaleMs) // Also while a question to Windows hangs.
             {
-                _facts = null;
-                _confirmed = false;
-                _changes++;
+                Lapse();
                 return FronteraReadinessState.Unverified;
             }
             if (!_confirmed) return FronteraReadinessState.Checking;
@@ -178,6 +178,13 @@ namespace EightWest.Agent
                     return _facts.Lock == FronteraConsoleLock.Locked ? FronteraReadinessState.Locked : _facts.Lock == FronteraConsoleLock.Unlocked ? FronteraReadinessState.Ordinary : FronteraReadinessState.Unverified;
                 default: return FronteraReadinessState.Unverified;
             }
+        }
+
+        private void Lapse()
+        {
+            _facts = null;
+            _confirmed = false;
+            _changes++;
         }
 
         private FronteraPauseState ReadPause()
