@@ -17,6 +17,8 @@ namespace EightWest.Agent
         private FronteraTunnelOffer _fronteraOffer;
         private WorkerFronteraRun _fronteraRun;
         private FronteraInstalledForeground _fronteraForeground;
+        private FronteraPauseSetting _fronteraPause;
+        private FronteraPauseStation _fronteraPauseStation;
 
         private readonly struct FronteraHeartbeat
         {
@@ -157,7 +159,23 @@ namespace EightWest.Agent
             SignalFronteraRun();
         }
 
-        internal void SignalFronteraRun() => Volatile.Read(ref _fronteraRun)?.Signal();
+        internal void SignalFronteraRun()
+        {
+            Volatile.Read(ref _fronteraRun)?.Signal();
+            Volatile.Read(ref _fronteraPauseStation)?.Signal();
+        }
+
+        // Before anything can be offered, and without Companion or anybody signed in.
+        private void StartFronteraPause()
+        {
+            try
+            {
+                if (_runtimeTestHooks != null || !FronteraTunnelWindows.IsInstalledService()) return;
+                _fronteraPause = new FronteraPauseSetting(new FronteraPauseFile(AgentState.Dir, AgentState.TerminalStateFileSecurity), SignalFronteraRun);
+                Volatile.Write(ref _fronteraPauseStation, new FronteraPauseStation(_fronteraPause));
+            }
+            catch (Exception ex) { Log.Warn("Frontera pause setting did not start. " + ex.GetType().Name); }
+        }
 
         private void NotifyFronteraRun()
         {
@@ -180,7 +198,8 @@ namespace EightWest.Agent
                     if (host == null) return;
                     existing = started = new WorkerFronteraRun(host, CurrentFronteraOffer, ReadFronteraRunTime,
                         exchange, hooks?.FronteraBrokerExpiry, readConsole: hooks == null && host is FronteraInstalledForeground
-                            ? FronteraTunnelWindows.ReadConsoleState : null);
+                            ? FronteraTunnelWindows.ReadConsoleState : null,
+                        isPaused: hooks == null ? () => _fronteraPause?.Paused != false : (Func<bool>)null);
                     Volatile.Write(ref _fronteraRun, existing);
                 }
             }
@@ -202,6 +221,10 @@ namespace EightWest.Agent
             catch (Exception) { return null; }
         }
 
-        private void StopFronteraForeground() => Interlocked.Exchange(ref _fronteraForeground, null)?.Dispose();
+        private void StopFronteraForeground()
+        {
+            Interlocked.Exchange(ref _fronteraPauseStation, null)?.Dispose();
+            Interlocked.Exchange(ref _fronteraForeground, null)?.Dispose();
+        }
     }
 }

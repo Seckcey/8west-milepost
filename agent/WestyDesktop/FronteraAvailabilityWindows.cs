@@ -69,10 +69,10 @@ namespace EightWest.Desktop
             private readonly ServicePeerIdentity identity;
             private readonly uint pid, session;
 
-            internal Peer()
+            internal Peer(string pipe = FronteraCompanionProtocol.AvailabilityPipe)
             {
                 // OPEN_EXISTING, the existing individual rights, overlapped I/O and identification-only SQOS.
-                var handle = CreateFile(FronteraCompanionProtocol.AvailabilityPipe, 0x00100183, 0, IntPtr.Zero, 3, 0x40110000, IntPtr.Zero);
+                var handle = CreateFile(pipe, 0x00100183, 0, IntPtr.Zero, 3, 0x40110000, IntPtr.Zero);
                 try
                 {
                     if (handle.IsInvalid || !GetNamedPipeServerProcessId(handle, out pid)

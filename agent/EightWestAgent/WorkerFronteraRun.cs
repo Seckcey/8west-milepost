@@ -63,6 +63,7 @@ namespace EightWest.Agent
         private readonly IFronteraStopSignatureVerifier _stopVerifierOverride;
         private readonly Func<FronteraTunnelWindows.ConsoleState> _readConsole;
         private readonly Action<FronteraTunnelOffer, CancellationToken, Func<bool>> _reportLocked;
+        private readonly Func<bool> _isPaused;
         private readonly CancellationTokenSource _observerStop = new CancellationTokenSource();
         private Epoch _activeEpoch;
         private int _stopping;
@@ -73,8 +74,9 @@ namespace EightWest.Agent
             Func<FronteraTunnelRunTime> readTime, Func<Wire.Request, CancellationToken, Wire.ExchangeReply> exchange,
             IFronteraBrokerExpirySource expirySource, IFronteraStopSignatureVerifier stopVerifier = null,
             Func<FronteraTunnelWindows.ConsoleState> readConsole = null,
-            Action<FronteraTunnelOffer, CancellationToken, Func<bool>> reportLocked = null)
+            Action<FronteraTunnelOffer, CancellationToken, Func<bool>> reportLocked = null, Func<bool> isPaused = null)
         {
+            _isPaused = isPaused;
             _host = host;
             _readOffer = readOffer;
             _readTime = readTime;
@@ -163,6 +165,13 @@ namespace EightWest.Agent
             }
         }
 
+        // New sessions only. One that cannot be read counts as a pause.
+        private bool Admitting()
+        {
+            try { return _isPaused?.Invoke() != true; }
+            catch (Exception) { return false; }
+        }
+
         private async Task RunAsync()
         {
             Epoch epoch = null;
@@ -171,7 +180,8 @@ namespace EightWest.Agent
             while (true)
             {
                 var latest = LiveOffer();
-                if (epoch == null && latest != null && (rejected == null || !rejected.IsCurrent(latest, _readTime().Elapsed)))
+                var admitting = Admitting();
+                if (epoch == null && admitting && latest != null && (rejected == null || !rejected.IsCurrent(latest, _readTime().Elapsed)))
                 {
                     IFronteraStopSignatureVerifier stopVerifier = _stopVerifierOverride;
                     if (stopVerifier == null && _host is FronteraInstalledForeground)
@@ -190,7 +200,7 @@ namespace EightWest.Agent
                 }
                 if (epoch != null)
                 {
-                    epoch.Run.ObserveOffer(latest);
+                    epoch.Run.ObserveOffer(latest, admitting);
                     var idle = epoch.ReapCompletedSteps();
                     epoch.CheckBrokerExpiry(_readTime().Elapsed, Stopping);
                     if (epoch.Pending == 0 && !epoch.ObservingStopProof && epoch.Run.CanReleaseEpoch(epoch.BrokerReleased))
@@ -222,7 +232,7 @@ namespace EightWest.Agent
                 // tick through every live epoch, including signed Stop cleanup.
                 // While waiting for a local helper, check for offer expiry once
                 // per second. A signal or epoch retirement forces a fresh check.
-                var park = epoch == null && idleTicks == 0 && NoOffer();
+                var park = epoch == null && idleTicks == 0 && (NoOffer() || !Admitting()); // Resume gives a signal.
                 var signaled = await _wake.WaitAsync(park ? Timeout.Infinite : TickMilliseconds).ConfigureAwait(false);
                 idleTicks = signaled || epoch != null ? 0 : (idleTicks + 1) % (1000 / TickMilliseconds);
             }

@@ -26,7 +26,45 @@ internal static partial class Program
         RunFullLifetime();
         RunRevocationOrderingAndScopedStop();
         RunForegroundMediaBridgeTests();
+        RunPaused();
         return _checks - start;
+    }
+
+    // A pause at every step of a launch. Before BEGIN is answered nothing may come of it. After that the session goes on until
+    // it stops, and then nothing new begins.
+    private static void RunPaused()
+    {
+        foreach (var step in new[] { "RegistrationOpen", "Poll", "PRESENT", "HELLO", "CHECK", "PREPARE", "REPOLL", "Prove", "RegisterHost", "BEGIN" })
+            foreach (var late in new[] { false, true })
+                using (var f = new RunFixture { Hold = step })
+                {
+                    f.Drive();
+                    f.Advance(1000);
+                    f.Drive();
+                    Check(f.HasHeldWork, "held at " + step);
+                    if (late) f.Release(); // The answer arrives just before the pause. Only a begun session survives that.
+                    Check(f.Run.ObserveOffer(Offer(f.Now), admitting: false) == (late && step == "BEGIN"), "a pause after " + step);
+                    if (!late) f.Release();
+                    f.Drive();
+                    var begun = late && step == "BEGIN";
+                    Check(f.Run.ReadNativeDeadlines().HasValue == begun && f.Run.Retired == !begun, "what had not begun is withdrawn: " + step);
+                    Check(begun || f.Count("BEGIN") <= (step == "BEGIN" ? 1 : 0), "and never begins afterwards");
+                    Check(!f.Run.ObserveOffer(Offer(f.Now)) || begun, "nor does resuming bring it back");
+                }
+        using (var f = new RunFixture())
+        {
+            f.Activate();
+            var run = f.Run.ReadNativeDeadlines().Value.Run;
+            for (var second = 0; second < 50; second++)
+            {
+                Check(f.Run.ObserveOffer(Offer(f.Now), admitting: false) && f.Grant(run), "a session goes on during a pause");
+                f.Advance(1000);
+                f.Drive();
+            }
+            Check(f.Count("RenewMedia") >= 2, "and is renewed");
+            f.Run.Stop();
+            Check(!f.Run.ObserveOffer(Offer(f.Now), admitting: false) && f.Run.Retired, "once it has stopped, nothing new begins");
+        }
     }
 
     private static void RunSupportPolicy()

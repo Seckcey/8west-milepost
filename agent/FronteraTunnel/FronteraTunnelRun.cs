@@ -191,9 +191,11 @@ namespace EightWest.Agent
             _signer = createSigner(_wire, () => _readTime().Unix) ?? throw new ArgumentException(nameof(createSigner));
         }
 
-        internal bool ObserveOffer(FronteraTunnelOffer latest) => Change(() =>
+        /// <param name="admitting">False while new sessions are paused. A session that has begun goes on. Anything before that,
+        /// and everything once it has stopped, ends here together with this registration.</param>
+        internal bool ObserveOffer(FronteraTunnelOffer latest, bool admitting = true) => Change(() =>
         {
-            if (!Refresh() || latest == null || !_offer.IsCurrent(latest, _clock.Now))
+            if (!Refresh() || latest == null || !_offer.IsCurrent(latest, _clock.Now) || (!admitting && _attempt?.Stage != Stage.Active))
             {
                 Retire();
                 return false;

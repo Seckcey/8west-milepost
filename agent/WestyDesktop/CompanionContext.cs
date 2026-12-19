@@ -104,7 +104,7 @@ namespace EightWest.Desktop
                 fronteraPause.Text = frontera.Paused ? "Resume Frontera" : "Pause new Frontera sessions";
             }
             fronteraPause.Click += (s, e) => { frontera.SetPaused(!frontera.Paused); UpdateFronteraTray(); };
-            menu.Opening += (s, e) => UpdateFronteraTray();
+            menu.Opening += (s, e) => { frontera.CheckPause(); UpdateFronteraTray(); };
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add("Exit companion", null, (s, e) => ExitThread());
             tray.ContextMenuStrip = menu; tray.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) ShowChat(); };

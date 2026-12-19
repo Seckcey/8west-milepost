@@ -181,6 +181,7 @@ namespace EightWest.Agent
 
         public void Start()
         {
+            StartFronteraPause();
             _thread = BackgroundWork.Start("EightWestAgentWorker", Run);
         }
 

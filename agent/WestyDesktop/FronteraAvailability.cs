@@ -16,19 +16,66 @@ namespace EightWest.Desktop
         private readonly object _gate = new object();
         private CancellationTokenSource _window;
         private long _trayThrough, _generation, _agentThrough;
-        private int _paused, _suspended, _closed, _childActive;
+        private int _suspended, _closed, _childActive;
+        private readonly FronteraPauseChoice _pause;
+        private readonly SemaphoreSlim _pauseWake = new SemaphoreSlim(0, 1);
 
-        internal FronteraAvailability() { _ = Task.Run(RunAsync); }
+        internal FronteraAvailability()
+        {
+            _pause = new FronteraPauseChoice(AskAgentAsync, Withdraw);
+            _ = Task.Run(RunAsync);
+            _ = Task.Run(RunPauseAsync);
+        }
 
-        internal bool Paused => Volatile.Read(ref _paused) != 0;
+        internal bool Paused => _pause.Paused;
         internal string Status => Volatile.Read(ref _childActive) != 0 ? "Frontera: In use"
-            : Paused ? "Frontera: Paused"
-            : Eligible() && FronteraAvailabilityWindows.Now() < Interlocked.Read(ref _agentThrough)
-                ? "Frontera: Agent connected" : "Frontera: Waiting for Agent";
+            : _pause.Status ?? (Eligible() && FronteraAvailabilityWindows.Now() < Interlocked.Read(ref _agentThrough)
+                ? "Frontera: Agent connected" : "Frontera: Waiting for Agent");
 
         internal void SetPaused(bool value)
         {
-            if (Interlocked.Exchange(ref _paused, value ? 1 : 0) == 0 && value) Withdraw();
+            _pause.Choose(value);
+            CheckPause();
+        }
+
+        // Also when the menu opens, because the Agent keeps the setting and somebody else may have changed it.
+        internal void CheckPause()
+        {
+            try { _pauseWake.Release(); }
+            catch (SemaphoreFullException) { /* It is already on its way. */ }
+        }
+
+        private async Task RunPauseAsync()
+        {
+            try
+            {
+                while (true)
+                {
+                    var answered = await _pause.SyncAsync(_shutdown.Token).ConfigureAwait(false);
+                    await _pauseWake.WaitAsync(_pause.Waiting || !answered ? 2000 : 60_000, _shutdown.Token).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (ObjectDisposedException) { }
+        }
+
+        private static async Task<string> AskAgentAsync(string line, CancellationToken cancellation)
+        {
+            try
+            {
+                using (var cutoff = CancellationTokenSource.CreateLinkedTokenSource(cancellation))
+                using (var peer = new FronteraAvailabilityWindows.Peer(FronteraPauseProtocol.Pipe))
+                using (cutoff.Token.Register(peer.Stream.Dispose))
+                {
+                    cutoff.CancelAfter(Protocol.Startup);
+                    peer.Verify();
+                    await Protocol.WriteLine(peer.Stream, line, CancellationToken.None).ConfigureAwait(false);
+                    var answer = await new FronteraPipeReader(peer.Stream).ReadLineAsync(CancellationToken.None).ConfigureAwait(false);
+                    peer.Verify();
+                    return answer;
+                }
+            }
+            catch (Exception) when (!cancellation.IsCancellationRequested) { return null; }
         }
 
         internal void SetSuspended(bool value)

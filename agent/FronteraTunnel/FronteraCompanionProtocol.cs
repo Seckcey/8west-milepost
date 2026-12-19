@@ -81,6 +81,60 @@ namespace EightWest.FronteraLocal
         }
     }
 
+    internal enum FronteraPauseRequestKind { Status, Pause, Resume }
+
+    internal readonly struct FronteraPauseRequest
+    {
+        internal readonly FronteraPauseRequestKind Kind;
+        internal readonly string Nonce;
+        internal readonly long Seen;
+        internal FronteraPauseRequest(FronteraPauseRequestKind kind, string nonce, long seen) { Kind = kind; Nonce = nonce; Seen = seen; }
+    }
+
+    // Companion asks and the Agent answers, on a pipe of its own, because the availability pipe is closed during a pause. A
+    // resume names the pause that the person saw.
+    internal static class FronteraPauseProtocol
+    {
+        internal const string Pipe = @"\\.\pipe\8WestIT.Frontera.Pause.v1";
+        private const string Channel = "FRONTERA-PAUSE-CONTROL-1";
+
+        internal static string Status(string nonce) => Channel + " STATUS " + nonce;
+        internal static string Pause(string nonce) => Channel + " PAUSE " + nonce;
+        internal static string Resume(string nonce, long seen) => Channel + " RESUME " + nonce + " " + seen.ToString(CultureInfo.InvariantCulture);
+        internal static string State(string nonce, bool paused, long revision, bool saved)
+            => string.Format(CultureInfo.InvariantCulture, "{0} STATE {1} {2} {3} {4}", Channel, nonce, paused ? 1 : 0, revision, saved ? 1 : 0);
+
+        internal static bool TryReadRequest(string line, out FronteraPauseRequest request)
+        {
+            request = default;
+            var parts = line?.Split(' ');
+            if (parts == null || parts.Length < 3 || parts[0] != Channel || !FronteraCompanionProtocol.IsNonce(parts[2])) return false;
+            long seen = 0;
+            if (parts[1] == "STATUS" && parts.Length == 3) request = new FronteraPauseRequest(FronteraPauseRequestKind.Status, parts[2], 0);
+            else if (parts[1] == "PAUSE" && parts.Length == 3) request = new FronteraPauseRequest(FronteraPauseRequestKind.Pause, parts[2], 0);
+            else if (parts[1] == "RESUME" && parts.Length == 4 && TryReadNumber(parts[3], out seen)) request = new FronteraPauseRequest(FronteraPauseRequestKind.Resume, parts[2], seen);
+            else return false;
+            return true;
+        }
+
+        internal static bool TryReadState(string line, string nonce, out bool paused, out long revision, out bool saved)
+        {
+            paused = true;
+            saved = false;
+            revision = 0;
+            var parts = line?.Split(' ');
+            if (parts == null || parts.Length != 6 || !TryReadNumber(parts[4], out var number)
+                || line != State(nonce, parts[3] == "1", number, parts[5] == "1")) return false;
+            paused = parts[3] == "1";
+            saved = parts[5] == "1";
+            revision = number;
+            return true;
+        }
+
+        private static bool TryReadNumber(string text, out long value)
+            => long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out value) && text == value.ToString(CultureInfo.InvariantCulture);
+    }
+
     // One instance owns all reads from an IPC connection. Retain bytes after LF so adjacent
     // frames, including a STOP following a reply, are consumed independently.
     internal sealed class FronteraPipeReader
