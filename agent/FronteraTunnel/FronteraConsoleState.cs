@@ -150,15 +150,15 @@ namespace EightWest.Agent
         private const int MaxDispatches = 64;
 
         private readonly FronteraConsoleScope _scope;
-        private readonly HashSet<uint> _sessionHelpers = new HashSet<uint>(), _exited = new HashSet<uint>(), _held = new HashSet<uint>();
+        private readonly HashSet<uint> _prelogonHelpers = new HashSet<uint>(), _exited = new HashSet<uint>(), _held = new HashSet<uint>();
         private readonly Dictionary<uint, KeyValuePair<FronteraInputEffect, uint>> _dispatches
             = new Dictionary<uint, KeyValuePair<FronteraInputEffect, uint>>();
-        private long _now, _grant, _announcedAt, _acquiredAt, _sentAt, _acknowledgedAt, _stoppedAt, _owedBy;
+        private long _now, _grant, _announcedAt, _acquiredAt, _sentAt, _acknowledgedAt, _stoppedAt, _owedBy, _captureBegun;
         private FronteraConsoleObservation? _seen;
         private FronteraFrameRef _outstanding, _acknowledged;
         private FronteraConsoleOwed _owed;
-        private bool _view, _control, _receipt, _lost, _anchored, _captured;
-        private uint _session, _logon, _inputSequence, _inputElapsed, _nextDispatch, _owedGeneration, _owedHelper;
+        private bool _view, _control, _receipt, _lost, _anchored, _captureComplete;
+        private uint _session, _logon, _firstSession, _firstLogon, _capture, _nextCapture, _inputSequence, _inputElapsed, _nextDispatch, _owedGeneration, _owedHelper;
         private ulong _lastFrame;
 
         internal FronteraConsolePhase Phase { get; private set; } = FronteraConsolePhase.Switching;
@@ -168,8 +168,9 @@ namespace EightWest.Agent
         internal bool Control => Phase == FronteraConsolePhase.Controlling && _control && _now - _acquiredAt < FreshMs;
 
         // A quiet screen still needs genuine new captures, also while a picture waits for its acknowledgment.
-        internal bool NeedsAcquisition => Phase == FronteraConsolePhase.AwaitFrame
-            || ((Phase == FronteraConsolePhase.AwaitAck || Phase == FronteraConsolePhase.Controlling) && _now - _acquiredAt >= AcquireMs);
+        // Give back an unpublished capture before starting the next one.
+        internal bool NeedsCapture => (_capture == 0 || _captureComplete) && ((Phase == FronteraConsolePhase.AwaitFrame && _capture == 0)
+            || ((Phase == FronteraConsolePhase.AwaitAck || Phase == FronteraConsolePhase.Controlling) && _now - _acquiredAt >= AcquireMs));
         internal bool NeedsFrame => Phase == FronteraConsolePhase.AwaitFrame
             || (Phase == FronteraConsolePhase.Controlling && _outstanding == null && _now - _sentAt >= FreshMs);
 
@@ -199,7 +200,7 @@ namespace EightWest.Agent
                 if (!Retire()) return false;
             }
             _seen = seen;
-            if (_anchored && seen.Session == _session && seen.Helper != 0) _sessionHelpers.Add(seen.Helper);
+            if (_anchored && _logon == 0 && seen.Session == _session && seen.Helper != 0) _prelogonHelpers.Add(seen.Helper);
             return true;
         }
 
@@ -226,7 +227,7 @@ namespace EightWest.Agent
             if (!Advance(now) || Phase != FronteraConsolePhase.Switching || !_view || _owed != FronteraConsoleOwed.None || !_seen.HasValue || !_anchored)
                 return false;
             var seen = _seen.Value;
-            if (seen.Session != _session || seen.Logon != _logon || _exited.Contains(seen.Helper)
+            if (seen.Session != _session || seen.Logon != _logon || !Eligible(seen.Helper)
                 || !FronteraConsoleContract.CoverageAllows(seen.Kind, seen.Coverage)) return false;
             if (Stamp.Mapping == uint.MaxValue) return Finish(FronteraConsoleEnd.Exhausted, _now);
             Stamp = new FronteraScreenStamp(Stamp.Generation, Stamp.Mapping + 1);
@@ -235,22 +236,47 @@ namespace EightWest.Agent
             return true;
         }
 
-        // A genuine capture finished on this exact screen.
-        internal bool Acquired(long now, FronteraScreenStamp stamp)
+        // Returns a capture number, or zero. From here the helper owes a buffer. One capture at a time.
+        internal uint BeginCapture(long now, FronteraScreenStamp stamp)
         {
-            if (!Advance(now) || !stamp.Equals(Stamp) || !Showing) return false;
-            _acquiredAt = _now;
-            _captured = true;
+            if (!Advance(now) || !stamp.Equals(Stamp) || !Showing || _capture != 0 || _nextCapture == uint.MaxValue) return 0;
+            _capture = ++_nextCapture;
+            _captureBegun = _now;
+            _captureComplete = false;
+            return _capture;
+        }
+
+        // A genuine capture finished, and the encoder may now hold a copy. Its age counts from when it began.
+        internal bool EndCapture(long now, FronteraConsoleScope scope, uint capture, bool succeeded)
+        {
+            if (!Advance(now) || !_scope.Matches(scope) || capture == 0 || capture != _capture || _captureComplete) return false;
+            if (!succeeded)
+            {
+                _capture = 0;
+                return true;
+            }
+            _captureComplete = true;
+            _acquiredAt = _captureBegun;
             return true;
         }
 
-        internal bool Frame(long now, FronteraFrameRef frame)
+        // The helper and the encoder both gave back a capture that was never published.
+        internal bool ReturnCapture(long now, FronteraConsoleScope scope, uint capture)
         {
-            if (!Advance(now) || frame == null || !frame.Stamp.Equals(Stamp) || !_captured || _outstanding != null || frame.Sequence <= _lastFrame
+            if (!Advance(now) || !_scope.Matches(scope) || capture == 0 || capture != _capture || !_captureComplete) return false;
+            _capture = 0;
+            return true;
+        }
+
+        // Publishes one recent capture as one picture.
+        internal bool Frame(long now, FronteraConsoleScope scope, uint capture, FronteraFrameRef frame)
+        {
+            if (!Advance(now) || !_scope.Matches(scope) || frame == null || !frame.Stamp.Equals(Stamp) || capture == 0 || capture != _capture
+                || !_captureComplete || _now - _captureBegun >= FreshMs || _outstanding != null || frame.Sequence <= _lastFrame
                 || (Phase != FronteraConsolePhase.AwaitFrame && Phase != FronteraConsolePhase.Controlling)) return false;
             _lastFrame = frame.Sequence;
             _outstanding = frame;
-            _captured = false;
+            _capture = 0;
             _sentAt = _now;
             if (Phase == FronteraConsolePhase.AwaitFrame) Phase = FronteraConsolePhase.AwaitAck;
             return true;
@@ -267,6 +293,16 @@ namespace EightWest.Agent
             return true;
         }
 
+        // One key is delivered in order, and release-all waits for every key. An event that has to wait is not used up.
+        internal bool InputWaits(FronteraInputEffect effect, uint slot)
+        {
+            if (effect == FronteraInputEffect.None) return false;
+            foreach (var other in _dispatches.Values)
+                if (other.Key != FronteraInputEffect.None && (effect == FronteraInputEffect.Release
+                    || other.Key == FronteraInputEffect.Release || other.Value == slot)) return true;
+            return false;
+        }
+
         // Returns a dispatch number, or zero. The slot is an opaque number for a key or button held elsewhere. The Agent never
         // learns which key. Events on this screen are numbered from one without gaps. A refused one is used up. A gap needs a new screen.
         internal uint BeginInput(long now, FronteraFrameRef frame, uint sequence, uint elapsed, FronteraInputEffect effect, uint slot)
@@ -277,6 +313,7 @@ namespace EightWest.Agent
                 Retire();
                 return 0;
             }
+            if (InputWaits(effect, slot)) return 0;
             _inputSequence = sequence;
             if (!Control || _acknowledged == null || !_acknowledged.Matches(frame) || elapsed < _inputElapsed
                 || _dispatches.Count >= MaxDispatches || _nextDispatch == uint.MaxValue) return 0;
@@ -286,9 +323,9 @@ namespace EightWest.Agent
         }
 
         // Windows took the event, refused it, or nobody can tell. A key is released only when its release was delivered.
-        internal bool CompleteInput(long now, uint dispatch, FronteraInputDelivery delivery)
+        internal bool CompleteInput(long now, FronteraConsoleScope scope, uint dispatch, FronteraInputDelivery delivery)
         {
-            if (!Advance(now) || !_dispatches.TryGetValue(dispatch, out var done)) return false;
+            if (!Advance(now) || !_scope.Matches(scope) || !_dispatches.TryGetValue(dispatch, out var done)) return false;
             if (delivery == FronteraInputDelivery.Unknown)
             {
                 _lost = true;
@@ -364,36 +401,48 @@ namespace EightWest.Agent
 
         internal void Tick(long now) => Advance(now);
 
+        // A helper that exited, or that served the sign-in page before the first sign-in, never shows another screen.
+        private bool Eligible(uint helper) => !_exited.Contains(helper) && !(_logon != 0 && _prelogonHelpers.Contains(helper));
+
+        private static FronteraConsoleEnd ReplacedBy(FronteraConsoleObservation seen, uint session, uint logon)
+        {
+            if (seen.Session != session) return FronteraConsoleEnd.SessionReplaced;
+            if (!seen.Verified || seen.Logon == logon) return FronteraConsoleEnd.None;
+            return seen.Logon != 0 ? FronteraConsoleEnd.IdentityChanged : FronteraConsoleEnd.SignedOut;
+        }
+
         private FronteraConsoleEnd Identity(FronteraConsoleObservation seen)
         {
             if (!seen.Console) return FronteraConsoleEnd.RemoteSession;
+            if (seen.Session == 0) return FronteraConsoleEnd.None; // Windows names no console session while it switches.
             if (!_anchored)
             {
-                if (seen.Verified && seen.Session != 0 && seen.Helper != 0)
-                {
-                    _anchored = true;
-                    _session = seen.Session;
-                    _logon = seen.Logon;
-                }
-                return FronteraConsoleEnd.None;
-            }
-            if (seen.Session == 0) return FronteraConsoleEnd.None; // Windows names no console session while it switches.
-            var signedIn = seen.Verified && seen.Logon != 0 && seen.Lock == FronteraConsoleLock.Unlocked && seen.Helper != 0;
-            if (seen.Session != _session)
-            {
-                // Windows can give a first sign-in its own session. Follow it once, complete and into a helper that
-                // never served the old session. Until then the new session stays hidden and changes nothing.
-                if (_logon != 0) return FronteraConsoleEnd.SessionReplaced;
-                if (!signedIn) return FronteraConsoleEnd.None;
-                if (_sessionHelpers.Contains(seen.Helper) || _exited.Contains(seen.Helper)) return FronteraConsoleEnd.SessionReplaced;
+                if (!seen.Verified) return FronteraConsoleEnd.None;
+                _anchored = true;
                 _session = seen.Session;
                 _logon = seen.Logon;
-                _sessionHelpers.Clear();
                 return FronteraConsoleEnd.None;
             }
-            if (!seen.Verified || seen.Logon == _logon) return FronteraConsoleEnd.None;
-            if (_logon != 0) return seen.Logon != 0 ? FronteraConsoleEnd.IdentityChanged : FronteraConsoleEnd.SignedOut;
-            if (signedIn) _logon = seen.Logon;
+            if (_logon != 0) return ReplacedBy(seen, _session, _logon);
+
+            // Nobody was signed in. The first person verified is the only one this attempt can follow, even before
+            // a helper is ready. Windows may give them their own session.
+            if (_firstLogon == 0)
+            {
+                if (!seen.Verified || seen.Logon == 0) return FronteraConsoleEnd.None;
+                _firstSession = seen.Session;
+                _firstLogon = seen.Logon;
+            }
+            else
+            {
+                var end = ReplacedBy(seen, _firstSession, _firstLogon);
+                if (end != FronteraConsoleEnd.None) return end;
+            }
+            if (!seen.Verified || seen.Lock != FronteraConsoleLock.Unlocked || seen.Helper == 0) return FronteraConsoleEnd.None;
+            if (_exited.Contains(seen.Helper) || _prelogonHelpers.Contains(seen.Helper))
+                return seen.Session == _session ? FronteraConsoleEnd.None : FronteraConsoleEnd.SessionReplaced;
+            _session = _firstSession;
+            _logon = _firstLogon;
             return FronteraConsoleEnd.None;
         }
 
@@ -436,8 +485,9 @@ namespace EightWest.Agent
         {
             var owed = FronteraConsoleOwed.None;
             if (_held.Count != 0 || _dispatches.Count != 0) owed |= FronteraConsoleOwed.Input;
-            if (_captured || _outstanding != null) owed |= FronteraConsoleOwed.Helper;
-            if (_outstanding != null) owed |= FronteraConsoleOwed.Peer | FronteraConsoleOwed.Viewer;
+            if (_capture != 0 || _outstanding != null) owed |= FronteraConsoleOwed.Helper;
+            if ((_capture != 0 && _captureComplete) || _outstanding != null) owed |= FronteraConsoleOwed.Peer;
+            if (_outstanding != null) owed |= FronteraConsoleOwed.Viewer;
             if (_owed == FronteraConsoleOwed.None && owed != FronteraConsoleOwed.None)
             {
                 _owed = owed;
@@ -445,7 +495,7 @@ namespace EightWest.Agent
                 _owedHelper = _seen?.Helper ?? 0;
                 _owedBy = at + SettleMs;
             }
-            _captured = false;
+            _capture = 0;
             _outstanding = _acknowledged = null;
             _held.Clear();
             _dispatches.Clear();

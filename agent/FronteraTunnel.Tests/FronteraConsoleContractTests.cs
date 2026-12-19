@@ -9,7 +9,7 @@ using EightWest.Agent;
 internal static class FronteraConsoleContractTests
 {
     // Frontera's web tests check the same hash, so the three versions cannot drift apart.
-    private const string SharedSha256 = "2bfddc8bcf18aa2adeeae2e541e6bae7ced2c6618627382208a745ead7e9ece3";
+    private const string SharedSha256 = "8ad35e2ec872028ef2f377e50c177721bd9cd838a523efe575f5a649d1b4b7f3";
     private static int _checks;
 
     internal static int Run()
@@ -75,7 +75,7 @@ internal static class FronteraConsoleContractTests
                 Name(state.Reason), state.Confirmed ? "1" : "0");
             Check(actual == line.Substring(split + 4), trace + ": " + line + " but got " + actual);
         }
-        Check(traces >= 70, "the shared traces were read");
+        Check(traces >= 95, "the shared traces were read");
     }
 
     private static FronteraConsoleScope ScopeUntil(long hard) => new FronteraConsoleScope("attempt-a", "connection-a", "binding-a", 7, hard);
@@ -93,7 +93,7 @@ internal static class FronteraConsoleContractTests
         var now = long.Parse(words[0]);
         uint Number(int at) => uint.Parse(words[at]);
         bool Flag(int at) => words[at] == "1";
-        FronteraFrameRef Frame() => Picture(Number(2), Number(3), ulong.Parse(words[4]), byte.Parse(words[5]));
+        FronteraFrameRef Frame(int at) => Picture(Number(at), Number(at + 1), ulong.Parse(words[at + 2]), byte.Parse(words[at + 3]));
         var name = words[1];
         var scope = own;
         if (name.StartsWith("other:", StringComparison.Ordinal)) // Genuine evidence, but for another attempt.
@@ -108,11 +108,13 @@ internal static class FronteraConsoleContractTests
                     Named<FronteraConsoleDesktop>(words[7]), Flag(8), Number(9), Number(10), Number(11), Number(12), Number(13),
                     words[14] == "local" ? FronteraStopCoverage.LocalVerified : words[14] == "milepost" ? FronteraStopCoverage.MilepostOnly : FronteraStopCoverage.None));
             case "screen": return state.Screen(now);
-            case "acquired": return state.Acquired(now, new FronteraScreenStamp(Number(2), Number(3)));
-            case "frame": return state.Frame(now, Frame());
-            case "ack": return state.Ack(now, Frame());
-            case "input": return state.BeginInput(now, Frame(), Number(6), Number(7), Named<FronteraInputEffect>(words[8]), Number(9)) != 0;
-            case "done": return state.CompleteInput(now, Number(2), Named<FronteraInputDelivery>(words[3]));
+            case "capture": return state.BeginCapture(now, new FronteraScreenStamp(Number(2), Number(3))) != 0;
+            case "captured": return state.EndCapture(now, scope, Number(2), Flag(3));
+            case "returned": return state.ReturnCapture(now, scope, Number(2));
+            case "frame": return state.Frame(now, scope, Number(2), Frame(3));
+            case "ack": return state.Ack(now, Frame(2));
+            case "input": return state.BeginInput(now, Frame(2), Number(6), Number(7), Named<FronteraInputEffect>(words[8]), Number(9)) != 0;
+            case "done": return state.CompleteInput(now, scope, Number(2), Named<FronteraInputDelivery>(words[3]));
             case "grant": return state.Grant(now, scope, long.Parse(words[2]));
             case "authority": return state.Authority(now, scope, Flag(2), Flag(3));
             case "settle": return state.Settle(now, scope, Number(2), Named<FronteraConsoleOwed>(words[3]), Flag(4));
@@ -136,18 +138,22 @@ internal static class FronteraConsoleContractTests
         Check(state.Authority(0, scope, true, true) && state.Observe(0, scope, LockScreen()) && state.Screen(0), "a quiet lock screen opens");
         ulong pictures = 0;
         var captures = 0;
+        uint capture = 0;
         for (long now = 100; now <= threeMinutes; now += 100)
         {
             Check(state.Grant(now, scope, now + 3000), "the grant renews");
-            if (state.NeedsAcquisition)
+            if (state.NeedsCapture)
             {
+                if (capture != 0) Check(state.ReturnCapture(now, scope, capture), "an unpublished capture is given back");
                 captures++;
-                Check(state.Acquired(now, state.Stamp), "a genuine capture counts");
+                capture = state.BeginCapture(now, state.Stamp);
+                Check(capture != 0 && state.EndCapture(now, scope, capture, true), "a genuine capture counts");
             }
-            if (state.NeedsFrame)
+            if (state.NeedsFrame && capture != 0)
             {
                 var frame = Picture(state.Stamp.Generation, state.Stamp.Mapping, ++pictures, 1);
-                Check(state.Frame(now, frame) && state.Ack(now, frame), "a genuine picture keeps it current");
+                Check(state.Frame(now, scope, capture, frame) && state.Ack(now, frame), "a genuine picture keeps it current");
+                capture = 0;
             }
             Check(state.Control, "control never lapses on a healthy quiet screen");
         }
