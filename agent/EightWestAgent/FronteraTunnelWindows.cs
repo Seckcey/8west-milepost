@@ -147,6 +147,7 @@ namespace EightWest.Agent
                 var logon = ReadLogon(identity, (int)session, requireOrdinaryToken: false);
                 if (logon != null && TryReadAuthentication(identity.Token, out var authentication))
                     seen.Logon = new FronteraLogonIdentity(session, logon.User, logon.Logon, authentication);
+                seen.Ordinary = seen.Logon != null && IsOrdinary(identity.Token);
             }
         }
 
