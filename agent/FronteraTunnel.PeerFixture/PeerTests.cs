@@ -213,6 +213,44 @@ internal static class PeerTests
         }))).ConfigureAwait(false);
         Check(result.Phase == FronteraPeerPhase.Closed, "records in pieces are read whole");
 
+        // The pipe is lent for FPC1 between Ready and Close.
+        var attempt = FronteraPeerRecord.Random(16);
+        Func<Peer, Task> talks = Ready(async peer =>
+        {
+            await peer.Send(FronteraPeerOp.Ready).ConfigureAwait(false);
+            async Task<byte[]> Hear(int size) { var bytes = new byte[size]; for (var at = 0; at < size;) at += await peer.Stream.ReadAsync(bytes, at, size - at).ConfigureAwait(false); return bytes; }
+            var open = await Hear(68).ConfigureAwait(false);
+            Check(FronteraControlRecord.TryDecode(open, peer.Launch, attempt, 1, out var opened) && opened.Op == FronteraControlOp.Open, "the attempt is opened");
+            var keys = new FronteraControlMessage(FronteraControlOp.Keys) { ExchangeKey = FronteraPeerRecord.Random(32), SigningKey = FronteraPeerRecord.Random(32) };
+            await peer.Send(FronteraControlRecord.Encode(keys, peer.Launch, attempt, 1)).ConfigureAwait(false);
+            await Hear(44).ConfigureAwait(false);
+            await peer.Send(FronteraControlRecord.Encode(new FronteraControlMessage(FronteraControlOp.Finished), peer.Launch, attempt, 2)).ConfigureAwait(false);
+            Check(await peer.Receive(FronteraPeerOp.Close).ConfigureAwait(false), "then Close comes as before");
+            await peer.Send(FronteraPeerOp.Drained).ConfigureAwait(false);
+        });
+        port = new Port(talks);
+        var lending = port;
+        result = await new FronteraPeerOwner(port.Launch, port.Gate).RunLentAsync(port, async (stream, _) =>
+        {
+            var channel = new FronteraPeerChannel(stream, lending.Launch, attempt);
+            Check(await channel.SendAsync(new FronteraControlMessage(FronteraControlOp.Open) { Enrollment = 1, Connection = FronteraPeerRecord.Random(16) }).ConfigureAwait(false)
+                && (await channel.ReceiveAsync().ConfigureAwait(false)).Op == FronteraControlOp.Keys && await channel.SendAsync(new FronteraControlMessage(FronteraControlOp.Finish)).ConfigureAwait(false)
+                && (await channel.ReceiveAsync().ConfigureAwait(false)).Op == FronteraControlOp.Finished && await channel.ReceiveAsync().ConfigureAwait(false) == null, "FPC1 runs on the lent pipe");
+        }, default).ConfigureAwait(false);
+        Check(result.Phase == FronteraPeerPhase.Closed && result.Drained && result.Exited, "and the link closes cleanly afterwards");
+        using (var source = new CancellationTokenSource(200))
+        {
+            port = new Port(Closing(peer => peer.End()));
+            lending = port;
+            var blocked = Stopwatch.StartNew();
+            result = await new FronteraPeerOwner(port.Launch, port.Gate).RunLentAsync(port, (stream, _) => new FronteraPeerChannel(stream, lending.Launch, attempt).ReceiveAsync(), source.Token).ConfigureAwait(false);
+            Check(result.Failure == FronteraPeerFailure.Cancelled && blocked.ElapsedMilliseconds < 2500, "cancellation ends a read that waits on the lent pipe");
+        }
+        port = new Port(Ready(async peer => { await peer.Send(FronteraPeerOp.Ready).ConfigureAwait(false); await peer.Send(new byte[60]).ConfigureAwait(false); await peer.End().ConfigureAwait(false); }));
+        lending = port;
+        result = await new FronteraPeerOwner(port.Launch, port.Gate).RunLentAsync(port, (stream, _) => new FronteraPeerChannel(stream, lending.Launch, attempt).ReceiveAsync(), default).ConfigureAwait(false);
+        Check(result.Failure == FronteraPeerFailure.Protocol && result.Authenticated, "a wrong record on the lent pipe is a protocol failure");
+
         await Refused("a peer that cannot start", FronteraPeerFailure.Start, false, new Port(Good) { Starts = false });
         await Refused("a peer with the wrong identity", FronteraPeerFailure.Identity, false, new Port(Good) { Verify = _ => false });
         await Refused("a peer that changes before Ready counts", FronteraPeerFailure.Identity, false, new Port(Good) { Verify = call => call == 1 });

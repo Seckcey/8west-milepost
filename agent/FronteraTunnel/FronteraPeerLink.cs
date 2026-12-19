@@ -214,7 +214,12 @@ namespace EightWest.Agent
         }
 
         /// <param name="whileReady">What the owner does with the peer. Close follows when it returns.</param>
-        internal async Task<FronteraPeerResult> RunAsync(IFronteraPeerPort port, Func<CancellationToken, Task> whileReady, CancellationToken cancellation)
+        internal Task<FronteraPeerResult> RunAsync(IFronteraPeerPort port, Func<CancellationToken, Task> whileReady, CancellationToken cancellation)
+            => RunLentAsync(port, whileReady == null ? (Func<Stream, CancellationToken, Task>)null : (_, token) => whileReady(token), cancellation);
+
+        /// <param name="whileReady">Gets the verified pipe for whole records of its own, see FronteraPeerChannel. When it returns,
+        /// the next byte in each direction belongs to this link again. Cancellation disconnects the pipe under it.</param>
+        internal async Task<FronteraPeerResult> RunLentAsync(IFronteraPeerPort port, Func<Stream, CancellationToken, Task> whileReady, CancellationToken cancellation)
         {
             if (Interlocked.Exchange(ref _started, 1) != 0) throw new InvalidOperationException("A launch runs once.");
             var clock = Stopwatch.StartNew();
@@ -254,7 +259,9 @@ namespace EightWest.Agent
 
                 result.Authenticated = true;
                 Phase = FronteraPeerPhase.Ready;
-                if (whileReady != null) await whileReady(cancellation).ConfigureAwait(false);
+                if (whileReady != null)
+                    using (cancellation.Register(() => { _ = Task.Run(() => Quietly(port.Disconnect)); }))
+                        await whileReady(stream, cancellation).ConfigureAwait(false);
                 cancellation.ThrowIfCancellationRequested();
 
                 Phase = FronteraPeerPhase.Closing;
@@ -283,7 +290,8 @@ namespace EightWest.Agent
             catch (Exception error)
             {
                 result.Failure = error is Failed failed ? failed.Reason
-                    : cancellation.IsCancellationRequested ? FronteraPeerFailure.Cancelled : FronteraPeerFailure.Disconnected;
+                    : cancellation.IsCancellationRequested ? FronteraPeerFailure.Cancelled
+                    : error is InvalidDataException ? FronteraPeerFailure.Protocol : FronteraPeerFailure.Disconnected;
                 Phase = FronteraPeerPhase.Failed;
                 // The result never waits for a start or a cleanup that Windows holds up.
                 var settled = Task.Run(() => SettleAsync(starting, port));

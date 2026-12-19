@@ -10,6 +10,9 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../FronteraTunnel/FronteraPeerLink.cs" Link="FronteraPeerLink.cs" />
+    <Compile Include="../FronteraTunnel/FronteraPeerControl.cs" Link="FronteraPeerControl.cs" />
+    <Compile Include="../FronteraTunnel/FronteraConsoleState.cs" Link="FronteraConsoleState.cs" />
+    <Compile Include="../FronteraTunnel/FronteraConsoleContract.cs" Link="FronteraConsoleContract.cs" />
     <Reference Include="System.ServiceProcess" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>

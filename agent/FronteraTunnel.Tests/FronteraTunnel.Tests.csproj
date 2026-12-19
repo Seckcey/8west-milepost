@@ -22,6 +22,7 @@
     <None Update="fixtures/foreground-v2.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Update="fixtures/console-v1.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Update="fixtures/observation-v1.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="fixtures/control-v1.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Update="fixtures/page-v1.txt" CopyToOutputDirectory="PreserveNewest" />
     <Reference Include="System.Web.Extensions" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
