@@ -42,7 +42,7 @@ internal static partial class Program
         internal PlayedConsole(AttemptWorld world)
         {
             _world = world;
-            var rule = new FronteraReadinessRule(() => world.Now, () => world.Pause.Read(), () => Candidate, () => world.Host.Occupancy);
+            var rule = new FronteraReadinessRule(() => world.Now, () => world.Pause.Read(), () => Candidate, () => world.Host.Occupancy, world.Pause.Hold);
             _readiness = new FronteraConsoleReadiness(() => world.Now, Look, rule, () => world.Worker?.Wake());
             Service = new FronteraConsoleService(world.Host, _readiness, () => Candidate);
         }

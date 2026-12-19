@@ -20,6 +20,7 @@ internal static class FronteraReadinessTests
         Numbers();
         Pause();
         Occupied();
+        Committing();
         Loop().GetAwaiter().GetResult();
         return _checks;
     }
@@ -189,6 +190,44 @@ internal static class FronteraReadinessTests
         Check(world.Rule.Admission() == null && world.Rule.Read().State == State.Cleanup, "what Windows shows still counts for the next one");
         world.Occupied = FronteraOccupancy.None;
         Check(world.Rule.Read().State == State.Ordinary, "which hears why it has to wait");
+    }
+
+    private sealed class NoStore : IFronteraPauseStore
+    {
+        public byte[] Read() => null;
+        public void Write(byte[] content) { }
+    }
+
+    // Beginning and whatever forbids it happen one after the other, in either order. Nothing fits in between.
+    private static void Committing()
+    {
+        foreach (var what in new[] { "a pause", "a change that Windows reports" })
+        {
+            var world = new World();
+            var setting = new FronteraPauseSetting(new NoStore(), null);
+            var rule = new FronteraReadinessRule(() => world.Now, setting.Read, () => "c1", () => FronteraOccupancy.None, setting.Hold);
+            void Forbid() { if (what == "a pause") setting.Pause(); else rule.Invalidate(); }
+            void See() { for (var look = 0; look < 3; look++) { world.Now += 100; rule.Accept(rule.Begin(), world.FactsAt(world.Now)); } }
+            See();
+            var asked = rule.Admission().Value;
+            Check(!rule.Commit(asked + 1, () => throw new InvalidOperationException()), "only under its own number");
+            Check(!rule.Commit(asked, () => false), "and only when the rest agrees");
+
+            Task late = null;
+            var begun = rule.Commit(asked, () =>
+            {
+                late = Task.Run((Action)Forbid);
+                Check(!late.Wait(100), what + " waits until the session has begun");
+                return true;
+            });
+            Check(begun && late.Wait(5000) && rule.Admission() == null, "and counts for the next one");
+
+            if (what == "a pause") setting.Resume(setting.Read().Revision);
+            See();
+            asked = rule.Admission().Value;
+            Forbid();
+            Check(!rule.Commit(asked, () => throw new InvalidOperationException()), what + " that came first always wins");
+        }
     }
 
     private static async Task Loop()

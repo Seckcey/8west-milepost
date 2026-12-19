@@ -89,7 +89,7 @@ internal static class FronteraConsoleInstallationTests
 
     private sealed class Played : FronteraConsoleInstallation.ISystem
     {
-        internal bool Signed = true, Service = true;
+        internal bool Signed = true, Service = true, Verifier = true;
         internal string Unsafe;
         internal int Looks;
         public FileStream Pin(string path, Func<Stream, bool> right)
@@ -102,6 +102,7 @@ internal static class FronteraConsoleInstallationTests
             return null;
         }
         public bool Vouched(string catalog, string path, FileStream open, byte[] digest) => Signed && File.Exists(catalog) && Digest(File.ReadAllBytes(path)) == FronteraTunnelProof.Hex(digest);
+        public bool VerifierReady() => Verifier;
         public bool ServiceReady(string image) => Service && image.EndsWith(@"\Frontera\Frontera.Peer.exe", StringComparison.Ordinal);
     }
 
@@ -156,7 +157,7 @@ internal static class FronteraConsoleInstallationTests
                 Check(all.Candidate != null && all.Candidate != candidate, "the same parts under another file are another candidate");
             }
             Install();
-            foreach (var broken in new (string What, Action<Played> Do)[] { ("without our signature", it => it.Signed = false), ("without its service", it => it.Service = false),
+            foreach (var broken in new (string What, Action<Played> Do)[] { ("without our signature", it => it.Signed = false), ("without its service", it => it.Service = false), ("while nothing signed can be checked", it => it.Verifier = false),
                 ("with a manifest that others could change", it => it.Unsafe = "frontera-console.json"), ("with a program that others could change", it => it.Unsafe = "Frontera.Console.exe") })
             {
                 played = new Played();
@@ -168,10 +169,16 @@ internal static class FronteraConsoleInstallationTests
                     var looks = played.Looks;
                     none.Look();
                     Check(played.Looks == looks, "the same files are not read again and again");
-                    played.Signed = played.Service = true;
+                    played.Signed = played.Service = played.Verifier = true;
                     played.Unsafe = null;
-                    none.Retry();
-                    Check(none.Candidate != null, "until somebody asks again");
+                    Check(none.Qualify() && none.Candidate != null, "until somebody asks again");
+                    broken.Do(played); // Afterwards, and no file looks any different.
+                    if (!played.Service || !played.Verifier)
+                    {
+                        none.Look();
+                        Check(none.Candidate == null, "noticed at the next look: " + broken.What);
+                    }
+                    Check(!none.Qualify() && none.Candidate == null, "noticed before anything is offered or begins: " + broken.What);
                 }
             }
         }

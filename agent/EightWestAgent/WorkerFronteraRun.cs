@@ -79,6 +79,7 @@ namespace EightWest.Agent
         internal FronteraConsoleHost Host { get; }
         internal string Candidate => _candidate();
         internal long? Admission() => _readiness.Rule.Admission();
+        internal bool Commit(long revision, Func<bool> begin) => _readiness.Rule.Commit(revision, begin);
         internal FronteraConsoleReport Report()
         {
             var now = _readiness.Rule.Read();
@@ -262,10 +263,11 @@ namespace EightWest.Agent
                         FronteraStopSignatureVerifier.TryCreateInstalled(out stopVerifier);
                     try
                     {
+                        if (follow != null && stopVerifier == null) throw new InvalidOperationException(); // Nothing that the relay signs could be checked.
                         epoch = new Epoch(latest, host, LiveOffer, BrokerAuthority, _readTime, _exchange,
                             _expirySource, stopVerifier, _wake.Signal);
                         epoch.Run.Admission = follow == null ? _admission : follow.Admission;
-                        if (follow != null) epoch.Run.Report = follow.Report;
+                        if (follow != null) { epoch.Run.Report = follow.Report; epoch.Run.Commit = follow.Commit; }
                         Volatile.Write(ref _activeEpoch, epoch);
                     }
                     catch (Exception ex)

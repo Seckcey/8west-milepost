@@ -40,6 +40,8 @@ namespace EightWest.Agent
             bool Vouched(string catalog, string path, FileStream open, byte[] digest);
             // The service of the media peer is set up as it has to be, for this image.
             bool ServiceReady(string image);
+            // This Agent can check what the relay signs.
+            bool VerifierReady();
         }
 
         // What was verified together, at one moment.
@@ -87,7 +89,7 @@ namespace EightWest.Agent
             using (var sha = SHA256.Create()) return FronteraTunnelProof.Hex(sha.ComputeHash(content));
         }
 
-        // Once a second. All of it is read again only when a file looks different from the last time.
+        // Once a second. The service is looked at each time, the content of the files only when one looks different from the last time.
         internal void Look()
         {
             if (!Monitor.TryEnter(_looking)) return;
@@ -107,13 +109,27 @@ namespace EightWest.Agent
             finally { Monitor.Exit(_looking); }
         }
 
-        // Windows may not have been ready to check a signature when the service started. So it is asked again now and then.
-        internal void Retry()
+        // Everything is checked again, whatever the files look like. Before these sessions are offered, and before one begins.
+        internal bool Qualify()
         {
-            lock (_looking) _refused = null;
-            Look();
+            lock (_looking)
+            {
+                string candidate = null, stamp = null;
+                Dictionary<string, string> digests = null;
+                try
+                {
+                    stamp = Stamp();
+                    if (stamp != null) candidate = Verify(out digests);
+                    if (candidate != null && Stamp() != stamp) candidate = null;
+                }
+                catch (Exception) { candidate = null; }
+                Volatile.Write(ref _verified, candidate == null ? null : new Verified { Candidate = candidate, Digests = digests, Stamp = stamp });
+                _refused = candidate == null ? stamp : null;
+                return candidate != null;
+            }
         }
 
+        // Null when something is missing, or when the service or this Agent is not ready for these sessions.
         private string Stamp()
         {
             var lines = new List<string>();
@@ -123,7 +139,7 @@ namespace EightWest.Agent
                 if (!file.Exists) return null;
                 lines.Add(file.Length + " " + file.LastWriteTimeUtc.Ticks + " " + file.CreationTimeUtc.Ticks);
             }
-            return string.Join("\n", lines);
+            return _system.ServiceReady(Peer) && _system.VerifierReady() ? string.Join("\n", lines) : null;
         }
 
         // The digest of the manifest when everything that it names is installed, unchanged and set up. Otherwise null.
@@ -140,7 +156,6 @@ namespace EightWest.Agent
                 foreach (var part in named)
                     using (var file = _system.Pin(PathOf(part.Key), stream => DigestOf(stream) == part.Value))
                         if (file == null) return null;
-                if (!_system.ServiceReady(Peer)) return null;
                 digests = named;
                 return FronteraTunnelProof.Hex(digest);
             }
@@ -188,6 +203,8 @@ namespace EightWest.Agent
                 using (var pinned = FronteraPeerWindows.PinReviewed(catalog, _ => true))
                     return pinned != null && FronteraCatalog.Signer(catalog, path, open, digest) == FronteraCatalog.Publisher;
             }
+
+            public bool VerifierReady() => FronteraStopSignatureVerifier.TryCreateInstalled(out _);
 
             public bool ServiceReady(string image)
             {

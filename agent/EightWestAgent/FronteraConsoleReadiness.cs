@@ -41,6 +41,7 @@ namespace EightWest.Agent
         private readonly Func<FronteraPauseState> _pause;
         private readonly Func<string> _candidate;
         private readonly Func<FronteraOccupancy> _occupancy;
+        private readonly Func<Func<bool>, bool> _hold;
         private long _changes, _revision = 1;
         private FronteraSessionFacts _facts; // The last ones, while they count.
         private long _since;
@@ -59,8 +60,10 @@ namespace EightWest.Agent
 
         /// <param name="pause">The setting of this computer. Null when it is missing, and that counts as a pause.</param>
         /// <param name="candidate">The digest of the installed parts when all of them were verified, or null.</param>
-        internal FronteraReadinessRule(Func<long> now, Func<FronteraPauseState> pause, Func<string> candidate, Func<FronteraOccupancy> occupancy)
+        /// <param name="hold">Runs something while nobody can change the pause setting.</param>
+        internal FronteraReadinessRule(Func<long> now, Func<FronteraPauseState> pause, Func<string> candidate, Func<FronteraOccupancy> occupancy, Func<Func<bool>, bool> hold = null)
         {
+            _hold = hold ?? (action => action());
             _now = now;
             _pause = pause;
             _candidate = candidate;
@@ -122,6 +125,13 @@ namespace EightWest.Agent
                 var state = Judge().State;
                 return state == FronteraReadinessState.Prelogon || state == FronteraReadinessState.Locked ? _revision : (long?)null;
             }
+        }
+
+        // Begins a session under the number that it was asked for, or not at all. A pause or a change that Windows reports comes before
+        // this or after it, never in the middle: one that was already told always wins.
+        internal bool Commit(long revision, Func<bool> begin)
+        {
+            lock (_gate) return _hold(() => Admission() == revision && begin());
         }
 
         internal FronteraReadiness Read()
