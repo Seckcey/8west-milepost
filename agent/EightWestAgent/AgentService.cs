@@ -19,7 +19,15 @@ namespace EightWest.Agent
             CanStop = true;
             CanShutdown = true;
             CanHandlePowerEvent = true;
+            CanHandleSessionChangeEvent = true;
             AutoLog = true;
+        }
+
+        protected override void OnSessionChange(SessionChangeDescription changeDescription)
+        {
+            // Even a notification from another session is only a hint. The worker
+            // independently checks the physical console and its current offer.
+            _worker.SignalFronteraRun();
         }
 
         protected override bool OnPowerEvent(PowerBroadcastStatus status)

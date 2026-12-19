@@ -157,7 +157,7 @@ namespace EightWest.Agent
             SignalFronteraRun();
         }
 
-        private void SignalFronteraRun() => Volatile.Read(ref _fronteraRun)?.Signal();
+        internal void SignalFronteraRun() => Volatile.Read(ref _fronteraRun)?.Signal();
 
         private void NotifyFronteraRun()
         {

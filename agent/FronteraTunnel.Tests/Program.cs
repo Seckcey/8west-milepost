@@ -21,6 +21,11 @@ internal static partial class Program
     {
         try
         {
+            if (args.Length == 1 && args[0] == "--console-idle")
+            {
+                TestConsoleIdle();
+                return 0;
+            }
             if (args.Length == 1 && args[0] == "--station-shutdown")
             {
                 TestStationShutdown();
@@ -46,6 +51,12 @@ internal static partial class Program
                 Console.WriteLine($"Frontera media protocol passed {FronteraMediaProtocolTests.Run()} checks");
                 return 0;
             }
+            if (args.Length == 0)
+            {
+                TestConsoleRetryAndExpiry();
+                TestConsoleIdle();
+            }
+            TestEpochClock();
             TestConsoleReports();
             TestBlockedConsoleReport(withdrawFirst: false);
             TestBlockedConsoleReport(withdrawFirst: true);
@@ -160,6 +171,9 @@ internal static partial class Program
             try
             {
                 Check(entered.Wait(5000) && stillCurrent(), "observer starts a current diagnostic");
+                var burst = Task.Run(() => { for (int i = 0; i < 1000; i++) run.Signal(); });
+                Check(burst.Wait(2000) && Volatile.Read(ref calls) == 1,
+                    "a blocked status report cannot block callbacks or spawn concurrent reports");
                 if (withdrawFirst)
                 {
                     Volatile.Write(ref current, null);
@@ -197,12 +211,25 @@ internal static partial class Program
             FronteraTunnelWindows.ClassifyConsole(3, 3, 0, 0, 4) })
             Check(state == FronteraTunnelWindows.ConsoleState.Unknown, "ambiguous state cannot announce lock or readiness");
 
-        var reports = new WorkerFronteraRun.ConsoleReports();
-        var offer = Offer();
+        var pulse = new FronteraWake();
+        for (int i = 0; i < 1000; i++) pulse.Signal();
+        Check(pulse.WaitAsync(0).Result && !pulse.WaitAsync(0).Result, "a burst retains one wake before a wait");
+        var waiting = pulse.WaitAsync(Timeout.Infinite);
+        pulse.Signal();
+        Check(waiting.Wait(3000) && waiting.Result, "an already parked consumer wakes");
+        var reports = new FronteraConsoleMonitor();
+        var offer = Offer().BindEpoch(null);
         Check(!reports.Due(null, 1, true) && !reports.Due(offer, 1, false), "no authority or unlocked");
         Check(reports.Due(offer, 2, true) && !reports.Due(offer, 6001, true)
             && reports.Due(offer, 6002, true), "report transitions once, then refresh with bounded frequency");
-        Check(!reports.Due(offer, 6003, false) && reports.Due(offer, 6004, true), "rapid relock reports immediately");
+        Check(reports.NextCheck(6002) == 6000 && !reports.Due(offer, 11999, true)
+            && reports.NextCheck(11999) == 3 && reports.NextCheck(12007) == 1,
+            "duplicate signals and slow replies cannot push a locked refresh past its deadline");
+        Check(!reports.Due(offer, 12008, false) && reports.NextCheck(12008) == 1000
+            && reports.Due(offer, 12009, true), "regular fallback and rapid relock report immediately");
+        Check(!reports.Due(Offer(12010).BindEpoch(offer), 12010, true)
+            && reports.Due(Offer(12011).BindEpoch(null), 12011, true),
+            "a refreshed offer preserves the timer and a new authorization can report independently");
         Check(!reports.Due(offer, 90001, true), "expired offer is silent");
         var message = Decode(FronteraTunnelWire.Request.Locked(offer).CopyBody());
         Check(message.Count == 3 && Equals(message["op"], "console_locked")

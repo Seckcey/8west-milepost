@@ -1228,8 +1228,9 @@ internal static partial class Program
     private static async Task TestInstalledConsoleLockCleanupAsync()
     {
         // The service can see the console lock before the ordinary desktop helper's
-        // last cleanup report arrives. Live work must stop, but keep exact teardown evidence.
-        using (var f = new SyntheticInstalledHostFixture(1000, 1000))
+        // last cleanup report arrives. Drive this case by notification alone, with
+        // the periodic monitor set well beyond the test deadline.
+        using (var f = new SyntheticInstalledHostFixture(1000, 1000, manualWake: true))
         {
             await f.ActivateAsync().ConfigureAwait(false);
             var media = f.Media;
@@ -1238,8 +1239,9 @@ internal static partial class Program
             f.Stream.OnWriteAsync = (_, __) => { Interlocked.Increment(ref writes); return Task.CompletedTask; };
             f.Peer.Verify = false;
             f.Peer.Locked = true;
+            f.Host.SignalConsoleChange();
             await f.WaitForConditionAsync(() => media.LiveDisabled || !media.Channel.Alive,
-                "console loss reached installed monitor").ConfigureAwait(false);
+                "console notification reached installed monitor").ConfigureAwait(false);
             Check(media.Channel.Alive && media.Channel.LiveDisabled && !media.Channel.ActivePublished,
                 "lock stops active traffic while retaining the cleanup reader");
             await f.WaitForConditionAsync(() => !f.Run.ReadNativeDeadlines().HasValue,
@@ -1585,6 +1587,9 @@ internal static partial class Program
                 wf.Stream.CompleteWrite(bytes);
             };
 
+            // A monotonic millisecond can pass before the next Windows wall
+            // clock update. The two clocks have both stayed nondecreasing.
+            wf.AdvanceBetweenUtcTicks();
             wf.SendHelperStop();
             await wf.WaitAsync(media.HelperStopHandled, "worker helper STOP handled").ConfigureAwait(false);
             await wf.WaitAsync(ackHeld.Task, "worker scheduled hung STOP_ACK while stopping").ConfigureAwait(false);
@@ -1909,8 +1914,11 @@ internal static partial class Program
         internal const long QpcFrequency = 10_000_000L;
         internal string AttemptId = Text("attempt"), PrepareNonce, BeginNonce;
 
-        internal SyntheticInstalledHostFixture(int finalizeBudgetMs, int disposeBudgetMs)
+        private readonly bool _manualWake;
+
+        internal SyntheticInstalledHostFixture(int finalizeBudgetMs, int disposeBudgetMs, bool manualWake = false)
         {
+            _manualWake = manualWake;
             var offer = Offer();
             var verifier = new OwnerProofProvider();
             Host = FronteraInstalledForeground.CreateSyntheticForTests(
@@ -1921,7 +1929,7 @@ internal static partial class Program
                 syntheticPresent: PresentSyntheticAsync,
                 finalizeBudgetMs: finalizeBudgetMs,
                 disposeBudgetMs: disposeBudgetMs,
-                monitorPollMs: 5,
+                monitorPollMs: manualWake ? 30000 : 5,
                 exitPollMs: 5);
             Host.StateChanged += NotifyState;
             Run = new FronteraTunnelRun(offer, () => CurrentTime, Host.ReadPeer, () => Nonce(++_nonce), Host,
@@ -1962,7 +1970,16 @@ internal static partial class Program
                 if (Peer != null)
                 {
                     var targetTick = Peer.MonitorTicks + 3;
-                    await WaitForConditionAsync(() => Peer.MonitorTicks >= targetTick, "monitor tick refresh").ConfigureAwait(false);
+                    if (_manualWake)
+                    {
+                        while (Peer.MonitorTicks < targetTick)
+                        {
+                            var prior = Peer.MonitorTicks;
+                            Host.SignalConsoleChange();
+                            await WaitForConditionAsync(() => Peer.MonitorTicks > prior, "manual monitor wake").ConfigureAwait(false);
+                        }
+                    }
+                    else await WaitForConditionAsync(() => Peer.MonitorTicks >= targetTick, "monitor tick refresh").ConfigureAwait(false);
                 }
             }
         }
@@ -2276,8 +2293,22 @@ internal static partial class Program
                 expirySource: null, stopVerifier: new OwnerProofProvider());
         }
 
-        internal long Unix => Int("now") + Volatile.Read(ref Now);
-        internal FronteraTunnelRunTime CurrentTime => new FronteraTunnelRunTime(Volatile.Read(ref Now), Unix);
+        private long _wallAt = long.MaxValue;
+        internal void AdvanceBetweenUtcTicks()
+        {
+            Interlocked.Exchange(ref _wallAt, Interlocked.Read(ref Now));
+            Interlocked.Increment(ref Now);
+        }
+
+        internal long Unix => CurrentTime.Unix;
+        internal FronteraTunnelRunTime CurrentTime
+        {
+            get
+            {
+                var elapsed = Interlocked.Read(ref Now);
+                return new FronteraTunnelRunTime(elapsed, Int("now") + Math.Min(elapsed, Interlocked.Read(ref _wallAt)));
+            }
+        }
         internal FronteraMediaScope MediaScope => new FronteraMediaScope(AttemptId, PrepareNonce, BeginNonce);
 
         internal FronteraStopResultSnapshot? ReadProof()

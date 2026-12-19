@@ -10,6 +10,7 @@ namespace EightWest.Agent
     // The installed adapter supplies these fast readiness snapshots from verified local state.
     internal interface IFronteraTunnelForegroundHost : IFronteraTunnelRunForeground
     {
+        void SignalConsoleChange();
         bool TrustedHelperInstalled { get; }
         bool StopVisible { get; }
         bool SignedCleanupSupported { get; }
@@ -52,7 +53,8 @@ namespace EightWest.Agent
     {
         private const int TickMilliseconds = 50;
         private const int ConcurrentSteps = 5;
-        private readonly SemaphoreSlim _wake = new SemaphoreSlim(0, 1);
+        private readonly FronteraWake _wake = new FronteraWake();
+        private readonly FronteraConsoleMonitor _console;
         private readonly IFronteraTunnelForegroundHost _host;
         private readonly Func<FronteraTunnelOffer> _readOffer;
         private readonly Func<FronteraTunnelRunTime> _readTime;
@@ -79,6 +81,7 @@ namespace EightWest.Agent
             _exchange = exchange;
             _expirySource = expirySource;
             _stopVerifierOverride = stopVerifier;
+            if (readConsole != null) _console = new FronteraConsoleMonitor();
             _readConsole = readConsole;
             _reportLocked = reportLocked ?? Wire.ReportLocked;
         }
@@ -91,7 +94,9 @@ namespace EightWest.Agent
 
         private async Task RunWithObserverAsync()
         {
-            if (_readConsole != null) _ = Task.Run(() => ObserveConsoleAsync(_observerStop.Token));
+            if (_console != null)
+                _ = Task.Run(() => _console.ObserveAsync(ReadAuthority, _readTime, _readConsole,
+                    _reportLocked, _observerStop.Token));
             try { await RunAsync().ConfigureAwait(false); }
             finally { StopReporting(); }
         }
@@ -105,51 +110,14 @@ namespace EightWest.Agent
                 _ = Task.Run(() => FronteraTunnelRun.CancelQuietly(_observerStop));
         }
 
-        // Keep network I/O off the renewal and Stop scheduler. A missing report
-        // must never confer readiness or change the local desktop checks.
-        private async Task ObserveConsoleAsync(CancellationToken cancellation)
-        {
-            var reports = new ConsoleReports();
-            while (!Stopping && !cancellation.IsCancellationRequested)
-            {
-                try
-                {
-                    var offer = BrokerAuthority();
-                    var locked = offer != null && _readConsole() == FronteraTunnelWindows.ConsoleState.Locked;
-                    if (reports.Due(offer, _readTime().Elapsed, locked))
-                        _reportLocked(offer, cancellation, () => !Stopping && !cancellation.IsCancellationRequested
-                            && _readConsole() == FronteraTunnelWindows.ConsoleState.Locked
-                            && offer.IsCurrent(BrokerAuthority(), _readTime().Elapsed));
-                }
-                catch (Exception) { /* An unavailable diagnostic cannot retire a valid session. */ }
-                try { await Task.Delay(1000, cancellation).ConfigureAwait(false); }
-                catch (OperationCanceledException) { return; }
-            }
-        }
-
-        internal sealed class ConsoleReports
-        {
-            private FronteraTunnelOffer _reported;
-            private long _last;
-
-            internal bool Due(FronteraTunnelOffer offer, long now, bool locked)
-            {
-                if (!locked || offer == null || !offer.IsFreshAt(now))
-                {
-                    _reported = null;
-                    return false;
-                }
-                if (_reported != null && _reported.IsCurrent(offer, now) && now - _last < 6000) return false;
-                _reported = offer;
-                _last = now;
-                return true;
-            }
-        }
-
+        // Only authority or Windows changes fan out. A normal poll or media
+        // completion wakes the scheduler alone, never the console observer.
         internal void Signal()
         {
-            try { _wake.Release(); }
-            catch (SemaphoreFullException) { }
+            if (Stopping) return;
+            _wake.Signal();
+            _console?.Signal();
+            _host.SignalConsoleChange();
         }
 
         internal void Stop()
@@ -161,14 +129,24 @@ namespace EightWest.Agent
                 try { active.Run.ObserveOffer(null); }
                 catch (Exception) { /* Scheduler teardown still runs below. */ }
             }
-            Signal();
+            _wake.Signal();
         }
 
         private bool Stopping => Volatile.Read(ref _stopping) != 0;
 
+        // A failed read denies use of the offer but cannot establish that it
+        // disappeared. The monitor and scheduler retry instead of parking.
+        private FronteraTunnelOffer ReadAuthority() => Stopping ? null : _readOffer();
+
+        private bool NoOffer()
+        {
+            try { return ReadAuthority() == null; }
+            catch (Exception) { return false; }
+        }
+
         private FronteraTunnelOffer BrokerAuthority()
         {
-            try { return Stopping ? null : _readOffer(); }
+            try { return ReadAuthority(); }
             catch (Exception) { return null; }
         }
 
@@ -189,6 +167,7 @@ namespace EightWest.Agent
         {
             Epoch epoch = null;
             FronteraTunnelOffer rejected = null;
+            int idleTicks = 0;
             while (true)
             {
                 var latest = LiveOffer();
@@ -200,7 +179,7 @@ namespace EightWest.Agent
                     try
                     {
                         epoch = new Epoch(latest, _host, LiveOffer, BrokerAuthority, _readTime, _exchange,
-                            _expirySource, stopVerifier, Signal);
+                            _expirySource, stopVerifier, _wake.Signal);
                         Volatile.Write(ref _activeEpoch, epoch);
                     }
                     catch (Exception ex)
@@ -239,7 +218,13 @@ namespace EightWest.Agent
                     }
                 }
                 if (epoch == null && Stopping) return;
-                await _wake.WaitAsync(TickMilliseconds).ConfigureAwait(false);
+                // Only a heartbeat can publish another offer. Keep the normal
+                // tick through every live epoch, including signed Stop cleanup.
+                // While waiting for a local helper, check for offer expiry once
+                // per second. A signal or epoch retirement forces a fresh check.
+                var park = epoch == null && idleTicks == 0 && NoOffer();
+                var signaled = await _wake.WaitAsync(park ? Timeout.Infinite : TickMilliseconds).ConfigureAwait(false);
+                idleTicks = signaled || epoch != null ? 0 : (idleTicks + 1) % (1000 / TickMilliseconds);
             }
         }
 
@@ -249,6 +234,33 @@ namespace EightWest.Agent
             {
                 Volatile.Write(ref _lastStopHadMedia, 1);
                 Volatile.Write(ref _lastStopConfirmed, confirmed ? 1 : 0);
+            }
+        }
+
+        // Windows may advance the elapsed clock before the next UTC tick.
+        // The run already projects UTC forward by elapsed time. Use that same
+        // clock for its local observer and cleanup receipts, or a later raw
+        // sample can appear to precede Stop. Reject genuine raw clock reversals.
+        internal sealed class EpochClock
+        {
+            private readonly Func<FronteraTunnelRunTime> _read;
+            private readonly FronteraTunnelRunClock _clock = new FronteraTunnelRunClock();
+            private bool _faulted;
+
+            internal EpochClock(Func<FronteraTunnelRunTime> read) { _read = read; }
+
+            internal FronteraTunnelRunTime Read()
+            {
+                lock (_clock)
+                {
+                    if (_faulted) return default;
+                    if (!_clock.Read(_read()) || _clock.Unix > FronteraStopProofScope.MaxUnix)
+                    {
+                        _faulted = true;
+                        return default;
+                    }
+                    return new FronteraTunnelRunTime(_clock.Now, _clock.Unix);
+                }
             }
         }
 
@@ -279,7 +291,8 @@ namespace EightWest.Agent
                 _wakeScheduler = wakeScheduler;
                 _readAuthority = readAuthority;
                 _exchange = exchange;
-                Run = new FronteraTunnelRun(offer, readTime, () => ReadPeer(host), () => Guid.NewGuid().ToString("N"), host,
+                var clock = new EpochClock(readTime);
+                Run = new FronteraTunnelRun(offer, clock.Read, () => ReadPeer(host), () => Guid.NewGuid().ToString("N"), host,
                     (wire, unix) => new FronteraTunnelRunProofSigner(_proof = new FronteraTunnelProof(wire, unix)),
                     (wire, request, token) => Task.FromResult(wire.TryPost(request, token, out var body, out _,
                         CountsAsMutation(request.Operation) ? (Action)(() => Interlocked.Increment(ref _dispatches)) : null,
@@ -288,7 +301,7 @@ namespace EightWest.Agent
                 _installed = host as FronteraInstalledForeground;
                 if (_installed != null)
                 {
-                    _binding = new FronteraForegroundEpochBinding(Run, offer.Generation, readTime, stopVerifier, wakeScheduler);
+                    _binding = new FronteraForegroundEpochBinding(Run, offer.Generation, clock.Read, stopVerifier, wakeScheduler);
                     if (!_installed.AttachEpoch(_binding)) Run.ObserveOffer(null);
                 }
             }

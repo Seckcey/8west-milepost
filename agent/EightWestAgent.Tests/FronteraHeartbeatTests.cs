@@ -16,10 +16,101 @@ namespace EightWest.Agent.Tests
 
         internal static void Run(Action<bool, string> check)
         {
+            ServiceConsoleChanges(check);
             RequestsAndExpiry(check);
             InFlightAndWithdrawal(check);
             EnrollmentIsolationAndStop(check);
             IdentityWhileSuppressed(check);
+        }
+
+        // Drive the actual ServiceBase callback on an unstarted service object.
+        // No service registration, installed helper, real console or HTTP is involved.
+        private static void ServiceConsoleChanges(Action<bool, string> check)
+        {
+            var service = typeof(Worker).Assembly.GetType("EightWest.Agent.AgentService", true);
+            var notify = service.GetMethod("OnSessionChange", Instance);
+            var change = notify.GetParameters()[0].ParameterType;
+            var reason = change.GetProperty("Reason").PropertyType;
+            using (var instance = (IDisposable)Activator.CreateInstance(service))
+            {
+                void Send(string name) => notify.Invoke(instance, new[] {
+                    Activator.CreateInstance(change, Instance | BindingFlags.Public, null,
+                        new object[] { Enum.Parse(reason, name), 17 }, null) });
+                var worker = (Worker)service.GetField("_worker", Instance).GetValue(instance);
+                var owner = typeof(Worker).GetField("_fronteraRun", Instance);
+                Send("SessionLock");
+                check((bool)service.GetProperty("CanHandleSessionChangeEvent").GetValue(instance)
+                    && owner.GetValue(worker) == null, "Windows notifications cannot create an unprovisioned Frontera worker");
+
+                int listener = 0, probes = 0, notices = 0, reads = 0;
+                var state = (int)FronteraTunnelWindows.ConsoleState.Unlocked;
+                FronteraTunnelOffer current = null;
+                Func<bool> valid = null;
+                using (var host = new FronteraInstalledForeground(() => 100, () => {
+                    Interlocked.Increment(ref listener);
+                    return false;
+                }))
+                {
+                    var run = new WorkerFronteraRun(host, () => {
+                        Interlocked.Increment(ref reads);
+                        return Volatile.Read(ref current);
+                    }, () => new FronteraTunnelRunTime(100, 1800000000000), null, null,
+                    readConsole: () => {
+                        var snapshot = Volatile.Read(ref state);
+                        Interlocked.Increment(ref probes);
+                        return (FronteraTunnelWindows.ConsoleState)snapshot;
+                    }, reportLocked: (_, __, allowed) => {
+                        Volatile.Write(ref valid, allowed);
+                        Interlocked.Increment(ref notices);
+                    });
+                    owner.SetValue(worker, run);
+                    run.Start();
+                    try
+                    {
+                        check(SpinWait.SpinUntil(() => Volatile.Read(ref listener) > 0 && Volatile.Read(ref reads) >= 2, 3000)
+                            && probes == 0, "no console read without a current offer");
+                        FronteraTunnelOffer.TryRead(Reply(generation: 17), Origin, InitialBearer, 42, 100, out var offer);
+                        Volatile.Write(ref current, offer.BindEpoch(null));
+                        worker.SignalFronteraRun();
+                        check(SpinWait.SpinUntil(() => Volatile.Read(ref probes) > 0 && Volatile.Read(ref listener) >= 2, 3000)
+                            && notices == 0, "fresh authority wakes the parked observer and local availability check");
+
+                        int prior = Volatile.Read(ref probes);
+                        Send("SessionLock");
+                        check(SpinWait.SpinUntil(() => Volatile.Read(ref probes) > prior, 500),
+                            "a Windows lock signal wakes the observer before fallback");
+                        prior = Volatile.Read(ref probes);
+                        Send("SessionLogon");
+                        check(SpinWait.SpinUntil(() => Volatile.Read(ref probes) > prior, 500) && Volatile.Read(ref notices) == 0,
+                            "another session's lock cannot report an unlocked console as locked");
+                        Volatile.Write(ref state, (int)FronteraTunnelWindows.ConsoleState.Locked);
+                        Send("ConsoleDisconnect");
+                        check(SpinWait.SpinUntil(() => Volatile.Read(ref notices) == 1, 500) && valid(),
+                            "actual console state, not the reason or session number, drives a lock report");
+                        Volatile.Write(ref state, (int)FronteraTunnelWindows.ConsoleState.Unlocked);
+                        check(!valid(), "an unlock invalidates an unsent report even before the notification");
+                        prior = Volatile.Read(ref probes);
+                        Send("SessionUnlock");
+                        check(SpinWait.SpinUntil(() => Volatile.Read(ref probes) > prior, 500),
+                            "unlock wakes the monitor before its fallback timer");
+                        Volatile.Write(ref state, (int)FronteraTunnelWindows.ConsoleState.Locked);
+                        Send("SessionLock");
+                        check(SpinWait.SpinUntil(() => Volatile.Read(ref notices) == 2, 500) && valid(),
+                            "a quick relock reports again without waiting for a periodic refresh");
+                        Volatile.Write(ref current, null);
+                        Send("SessionLogoff");
+                        check(!valid(), "a late lock report cannot use a withdrawn offer");
+                    }
+                    finally
+                    {
+                        run.Stop();
+                        check(run.Completion.Wait(3000), "the service observer cannot hold the scheduler on Stop");
+                        Send("SessionLogon");
+                        check(!run.HadUnconfirmedStopCleanup && run.Completion.IsCompleted,
+                            "a late Windows notification cannot revive a stopped owner or invent a media outcome");
+                    }
+                }
+            }
         }
 
         private static void RequestsAndExpiry(Action<bool, string> check)

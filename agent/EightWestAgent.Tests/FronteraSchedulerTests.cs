@@ -193,6 +193,19 @@ namespace EightWest.Agent.Tests
                 rig.Heartbeat();
                 Until(() => Volatile.Read(ref host.TrustChecks) != 0);
                 check(fixture.Sends == 0, "missing trusted helper prevents polling");
+                rig.Respond(Reply());
+                rig.Heartbeat();
+                Thread.Sleep(200);
+                int parked = Volatile.Read(ref host.TrustChecks);
+                Thread.Sleep(250);
+                check(parked == Volatile.Read(ref host.TrustChecks) && rig.Worker.CurrentFronteraOffer() == null,
+                    "withdrawal parks an idle scheduler");
+                int signals = Volatile.Read(ref host.ConsoleSignals);
+                rig.Respond(Reply(generation: 7));
+                rig.Heartbeat();
+                Until(() => Volatile.Read(ref host.TrustChecks) > parked);
+                check(Volatile.Read(ref host.ConsoleSignals) > signals && fixture.Sends == 0,
+                    "the next authenticated heartbeat wakes the parked scheduler and its foreground host");
                 host.Trusted = true;
                 rig.RunOwner.Signal();
                 Until(() => Volatile.Read(ref host.StopChecks) != 0);
@@ -439,6 +452,8 @@ namespace EightWest.Agent.Tests
             internal volatile bool Trusted, Visible, Cleanup, FailPeer;
             internal int TrustChecks, StopChecks, CleanupChecks, PresentCalls, Drains;
             internal TestHost(Func<long> readTime) { _readTime = readTime; }
+            internal int ConsoleSignals;
+            public void SignalConsoleChange() => Interlocked.Increment(ref ConsoleSignals);
             public bool TrustedHelperInstalled { get { Interlocked.Increment(ref TrustChecks); return Trusted; } }
             public bool StopVisible { get { Interlocked.Increment(ref StopChecks); return Visible; } }
             public bool SignedCleanupSupported { get { Interlocked.Increment(ref CleanupChecks); return Cleanup; } }

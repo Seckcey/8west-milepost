@@ -106,6 +106,8 @@ namespace EightWest.Agent
         private readonly object _gate = new object();
         private readonly CancellationTokenSource _shutdown = new CancellationTokenSource();
         private readonly SemaphoreSlim _clockWake = new SemaphoreSlim(0, 1);
+        private readonly FronteraWake _availabilityWake = new FronteraWake();
+        private readonly FronteraWake _monitorWake = new FronteraWake();
         private readonly Func<long> _now;
         private readonly Func<bool> _offer;
         private readonly bool _mediaOptIn;
@@ -397,6 +399,12 @@ namespace EightWest.Agent
             return false;
         }
 
+        public void SignalConsoleChange()
+        {
+            _availabilityWake.Signal();
+            _monitorWake.Signal();
+        }
+
         private async Task ListenAsync()
         {
             var stopped = _shutdown.Token;
@@ -408,7 +416,12 @@ namespace EightWest.Agent
                     {
                         bool idle;
                         lock (_gate) idle = !_closed && _launch == null;
-                        if (idle && _offer())
+                        if (idle && !_offer())
+                        {
+                            await _availabilityWake.WaitAsync(Timeout.Infinite, stopped).ConfigureAwait(false);
+                            continue;
+                        }
+                        if (idle)
                         using (var listener = Windows.Listen(Protocol.AvailabilityPipe))
                         if (listener != null)
                         using (var station = new FronteraCompanionStation(listener, _now, _offer))
@@ -419,7 +432,7 @@ namespace EightWest.Agent
                         }
                     }
                     catch (Exception) { /* The service stays available for its other work. */ }
-                    await Task.Delay(500, stopped).ConfigureAwait(false);
+                    await _availabilityWake.WaitAsync(500, stopped).ConfigureAwait(false);
                 }
             }
             catch (OperationCanceledException) { }
@@ -643,7 +656,7 @@ namespace EightWest.Agent
                         if (!launch.Channel.TryStopForConsoleLock()) break;
                     }
                     else Interlocked.Exchange(ref launch.CheckedThrough, checkedAt + 500);
-                    try { await Task.Delay(_monitorPollMs, launch.MonitorStop.Token).ConfigureAwait(false); }
+                    try { await _monitorWake.WaitAsync(_monitorPollMs, launch.MonitorStop.Token).ConfigureAwait(false); }
                     catch (OperationCanceledException) { break; }
                 }
             }

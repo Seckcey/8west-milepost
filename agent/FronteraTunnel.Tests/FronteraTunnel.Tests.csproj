@@ -9,6 +9,7 @@
     <Compile Include="../EightWestAgent/FronteraForegroundChannel.cs" Link="Stage1/FronteraForegroundChannel.cs" />
     <Compile Include="../EightWestAgent/FronteraForegroundMedia.cs" Link="Stage1/FronteraForegroundMedia.cs" />
     <Compile Include="../EightWestAgent/FronteraCompanionHandoff.cs" Link="Stage1/FronteraCompanionHandoff.cs" />
+    <Compile Include="../EightWestAgent/FronteraConsoleMonitor.cs" Link="Stage1/FronteraConsoleMonitor.cs" />
     <Compile Include="../EightWestAgent/WorkerFronteraRun.cs" Link="Stage1/WorkerFronteraRun.cs" />
     <Compile Include="../EightWestAgent/FronteraInstalledForeground.cs" Link="Stage1/FronteraInstalledForeground.cs" />
     <Compile Include="../EightWestAgent/FronteraCompanionStation.cs" Link="Stage1/FronteraCompanionStation.cs" />
