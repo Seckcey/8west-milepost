@@ -24,7 +24,7 @@ function mp_frontera_tunnel_staff_reply(
     header('Content-Type: text/html; charset=utf-8');
     $message = match ($reply['state']) {
         'sign_in_required' => 'You signed in with a Milepost password. This computer requires 8 West ID for Frontera.',
-        'locked' => 'Windows is locked. Return to the computer and choose Windows sign-in via RustDesk if available. Then check Frontera again.',
+        'locked' => 'Windows is locked. Frontera on this computer needs it unlocked first. Return to the computer and try again once it is.',
         'stopped' => 'The Frontera request was canceled before a live connection opened.',
         'stop_confirmed' => 'Frontera confirmed cleanup on the computer.',
         'stop_unconfirmed' => 'Frontera could not confirm cleanup on the computer.',
@@ -35,9 +35,6 @@ function mp_frontera_tunnel_staff_reply(
         },
     };
     $back = $agentId === null ? '/clients.php' : '/agent.php?id=' . $agentId;
-    if ($agentId !== null && $reply['state'] === 'locked') {
-        $back .= '&frontera_windows=1#frontera-windows';
-    }
     ?>
 <!doctype html>
 <html lang="en">
@@ -52,11 +49,8 @@ function mp_frontera_tunnel_staff_reply(
   <p class="small">Milepost · Frontera</p>
   <h1><?= $signIn ? 'Sign in with 8 West ID' : 'Frontera' ?></h1>
   <p role="status"><?= e($message) ?></p>
-  <?php if (in_array($reply['state'], ['stopped', 'stop_confirmed', 'stop_unconfirmed'], true)): ?>
-  <p>If you used RustDesk, end that connection separately.</p>
-  <?php endif; ?>
   <?php if ($signIn): ?>
-  <p>Switching signs you out of Milepost in all tabs of this browser. Save your work first. After signing in, open the computer and choose Connect → Frontera again.</p>
+  <p>Switching signs you out of Milepost in all tabs of this browser. Save your work first. After signing in, open the computer and choose Frontera again.</p>
   <form method="post" action="/frontera-v2.php">
     <input type="hidden" name="csrf" value="<?= e($signInCsrf) ?>">
     <input type="hidden" name="id" value="<?= $agentId ?>">
@@ -102,9 +96,6 @@ function mp_frontera_tunnel_staff_page(array $config, array $record, string $csr
     <div>
       <h1 id="ft-device"><?= e($device) ?></h1>
       <p id="ft-status" role="status">Preparing the Frontera viewer.</p>
-      <?php if (isset($config['support_approvals'])): ?>
-      <small>If you used RustDesk, close it after stopping Frontera.</small>
-      <?php endif; ?>
     </div>
     <div>
       <button type="button" id="ft-fullscreen" disabled>Fullscreen</button>

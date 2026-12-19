@@ -49,6 +49,22 @@ function mp_frontera_tunnel_assets(array $config, string $portalRoot = APP_ROOT)
     return ['js' => $js, 'css' => $css];
 }
 
+/**
+ * What the computer page shows for Frontera, from one status reading. Ready needs the approved viewer files
+ * on this server too. The launch checks the person, the computer and the target again.
+ */
+function mp_frontera_tunnel_page_state(
+    array $status, array $config, ?string $origin, ?array $record, int $now, string $portalRoot = APP_ROOT
+): array {
+    if ($status['state'] === 'ready' && mp_frontera_tunnel_assets($config, $portalRoot) === null) {
+        $status = ['state' => 'unavailable', 'target' => null];
+    }
+    return ['version' => 2, 'state' => $status['state'], 'target' => $status['target'],
+        'requires_id' => !mp_frontera_tunnel_staff_origin_allowed($config, $origin),
+        'sign_in_ready' => !empty(cfg('suite_sso', [])['enabled']),
+        'request_open' => mp_frontera_tunnel_staff_record_blocks_open($record, $now)];
+}
+
 function mp_frontera_tunnel_asset_serve(string $kind, array $user): never
 {
     $method = $_SERVER['REQUEST_METHOD'] ?? '';
