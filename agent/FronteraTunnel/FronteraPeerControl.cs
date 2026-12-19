@@ -66,7 +66,7 @@ namespace EightWest.Agent
     internal static class FronteraControlRecord
     {
         internal const int HeaderBytes = 44, MaximumBytes = 4608, MaximumEnvelope = 2048, IdBytes = 16;
-        private const ulong MaximumSafe = (1UL << 53) - 1;
+        private const ulong MaximumSafe = (1UL << 53) - 1, MaximumEnrollment = 1UL << 60; // The second is FronteraTunnelOffer.MaxGeneration.
 
         // Writing and reading walk over the same fields in the same order, so neither can drift from the other.
         private sealed class Fields
@@ -155,7 +155,7 @@ namespace EightWest.Agent
         {
             switch (m.Op)
             {
-                case FronteraControlOp.Open: return f.U64(ref m.Enrollment) && m.Enrollment != 0 && m.Enrollment <= MaximumSafe && f.Raw(ref m.Connection, IdBytes);
+                case FronteraControlOp.Open: return f.U64(ref m.Enrollment) && m.Enrollment != 0 && m.Enrollment <= MaximumEnrollment && f.Raw(ref m.Connection, IdBytes);
                 case FronteraControlOp.Begin:
                     return f.Raw(ref m.Run, IdBytes) && f.Raw(ref m.BeginNonce, IdBytes) && f.Word(ref m.Session, 22) && f.Word(ref m.Binding, 43) && f.Word(ref m.Authority, 43)
                         && f.U64(ref m.HardExpiry) && m.HardExpiry != 0 && m.HardExpiry <= MaximumSafe && f.Word(ref m.ViewerOrigin, 512) && f.Word(ref m.SocketTarget, 512)
@@ -295,7 +295,8 @@ namespace EightWest.Agent
             _attempt = (byte[])attempt.Clone();
         }
 
-        // False when it may not be sent now. Nothing has left then, and the channel goes on.
+        // False when it may not be sent now. Nothing has left then, and the channel goes on. A message that could never be sent is a
+        // mistake in here and throws, because nobody would ever answer it.
         internal async Task<bool> SendAsync(FronteraControlMessage message)
         {
             await _writing.WaitAsync().ConfigureAwait(false);
@@ -306,7 +307,8 @@ namespace EightWest.Agent
                 {
                     if (_broken || (byte)message.Op > (byte)FronteraControlOp.Finish || _sent == uint.MaxValue) return false;
                     bytes = FronteraControlRecord.Encode(message, _launch, _attempt, _sent + 1);
-                    if (bytes == null || !_order.Next(message.Op)) return false;
+                    if (bytes == null) { _broken = true; throw new InvalidDataException("Invalid peer message " + message.Op + "."); }
+                    if (!_order.Next(message.Op)) return false;
                     _sent++;
                 }
                 try { await _pipe.WriteAsync(bytes, 0, bytes.Length).ConfigureAwait(false); }

@@ -84,6 +84,7 @@ internal static class PeerTests
             return _server;
         }
 
+        public uint ProcessId => 1;
         public bool VerifyPeer() => Verify(Interlocked.Increment(ref _verified));
         public bool VerifySameProcess() => SameProcess;
         public async Task<bool> WaitForExitAsync(int milliseconds, CancellationToken cancellation)

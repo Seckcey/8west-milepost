@@ -192,10 +192,17 @@ namespace EightWest.Agent
         {
             fields = null;
             body = null;
+            return Wire.TryBase64Url(_scope.Authority, 32, out var publicKey) && TrySignedObject(_verifier, publicKey, envelope, out fields, out body);
+        }
+
+        // Opens one envelope that this key has signed.
+        internal static bool TrySignedObject(IFronteraStopSignatureVerifier verifier, byte[] publicKey, byte[] envelope, out Dictionary<string, object> fields, out byte[] body)
+        {
+            fields = null;
+            body = null;
             if (!Wire.TryDecode(envelope, out var outer) || !Wire.Exact(outer, "body", "signature")
-                || !TryBody(outer["body"] as string, out body) || !Wire.TryBase64Url(outer["signature"] as string, 64, out var sig)
-                || !Wire.TryBase64Url(_scope.Authority, 32, out var publicKey)) return false;
-            try { return _verifier.VerifyEd25519(publicKey, body, sig) && Wire.TryDecode(body, out fields); }
+                || !TryBody(outer["body"] as string, out body) || !Wire.TryBase64Url(outer["signature"] as string, 64, out var sig)) return false;
+            try { return verifier.VerifyEd25519(publicKey, body, sig) && Wire.TryDecode(body, out fields); }
             catch (CryptographicException) { return false; }
             catch (NotSupportedException) { return false; }
         }

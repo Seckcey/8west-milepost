@@ -1,0 +1,140 @@
+using System;
+using System.Threading;
+using System.Threading.Tasks;
+using Foreground = EightWest.Agent.FronteraTunnelForeground;
+
+namespace EightWest.Agent
+{
+    // Puts attempts that follow the Windows screen behind the scheduler that already runs the desktop ones. One at a time. It
+    // needs nobody at the computer and no Companion. Where Stop works is decided for each screen, never here.
+    internal sealed class FronteraConsoleHost : IFronteraTunnelForegroundHost, IFronteraEpochHost, IDisposable
+    {
+        private readonly object _gate = new object();
+        private readonly FronteraPeerGate _peers = new FronteraPeerGate();
+        private readonly Func<bool> _installed;
+        private readonly Func<byte[], IFronteraPeerPort> _port;
+        private readonly Func<FronteraForegroundEpochBinding, IFronteraConsoleScreens> _screens;
+        private FronteraForegroundEpochBinding _epoch, _leaving, _lastBinding;
+        private FronteraConsoleAttempt _attempt;
+        private bool _lastHadMedia, _lastConfirmed, _closed;
+
+        /// <param name="installed">The reviewed peer and helper are installed and unchanged.</param>
+        internal FronteraConsoleHost(Func<bool> installed, Func<byte[], IFronteraPeerPort> port, Func<FronteraForegroundEpochBinding, IFronteraConsoleScreens> screens)
+        {
+            _installed = installed;
+            _port = port;
+            _screens = screens;
+        }
+
+        public bool TrustedHelperInstalled { get { lock (_gate) if (_closed) return false; return _installed(); } }
+        public bool StopVisible => true; // Always in Milepost. A desktop needs its own panel as well, see FronteraConsoleObserver.
+        public bool SignedCleanupSupported => true;
+
+        public void SignalConsoleChange()
+        {
+            FronteraConsoleAttempt attempt;
+            lock (_gate) attempt = _attempt;
+            attempt?.ScreenChanged();
+        }
+
+        public Foreground.Peer ReadPeer()
+        {
+            FronteraConsoleAttempt attempt;
+            lock (_gate) attempt = _attempt;
+            return attempt?.ReadPeer() ?? default;
+        }
+
+        public bool AttachEpoch(FronteraForegroundEpochBinding binding)
+        {
+            if (binding == null) throw new ArgumentNullException(nameof(binding));
+            lock (_gate)
+            {
+                if (_closed || _attempt != null) return false;
+                _epoch = binding;
+                _leaving = null;
+                return true;
+            }
+        }
+
+        public bool DetachEpoch(FronteraForegroundEpochBinding binding)
+        {
+            lock (_gate)
+            {
+                if (binding == null || !ReferenceEquals(_epoch, binding)) return false;
+                if (_attempt != null) { _leaving = binding; return false; }
+                _epoch = null;
+                return true;
+            }
+        }
+
+        public bool HasPendingObservation(FronteraForegroundEpochBinding binding)
+        {
+            lock (_gate) return binding != null && _attempt != null && ReferenceEquals(_attempt.Binding, binding) && _attempt.HadMedia;
+        }
+
+        public bool TryGetLastStopOutcome(FronteraForegroundEpochBinding binding, out bool hadMedia, out bool confirmed)
+        {
+            lock (_gate)
+            {
+                hadMedia = confirmed = false;
+                if (binding == null) return false;
+                if (_attempt != null && ReferenceEquals(_attempt.Binding, binding)) { hadMedia = _attempt.HadMedia; return hadMedia; } // Not settled, so not confirmed.
+                if (!ReferenceEquals(_lastBinding, binding)) return false;
+                hadMedia = _lastHadMedia;
+                confirmed = _lastConfirmed;
+                return true;
+            }
+        }
+
+        public Task<Foreground.Launch> PresentAsync(string attempt, long presentBy, long launchUntil, CancellationToken cancellation)
+        {
+            FronteraConsoleAttempt started;
+            lock (_gate)
+            {
+                if (_closed || _epoch == null || _attempt != null || !_epoch.HasVerifiedStopVerifier || !_installed()) return Task.FromResult<Foreground.Launch>(null);
+                _attempt = started = new FronteraConsoleAttempt(attempt, _epoch, _port, _screens(_epoch), _peers);
+            }
+            started.Completion.ContinueWith(_ => Ended(started), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+            return started.PresentAsync(presentBy, launchUntil, cancellation);
+        }
+
+        private void Ended(FronteraConsoleAttempt attempt)
+        {
+            lock (_gate)
+            {
+                if (!ReferenceEquals(_attempt, attempt)) return;
+                _attempt = null;
+                _lastBinding = attempt.Binding;
+                _lastHadMedia = attempt.HadMedia;
+                _lastConfirmed = attempt.Confirmed;
+                if (_leaving != null && ReferenceEquals(_epoch, _leaving)) _epoch = null;
+                _leaving = null;
+            }
+            try { attempt.Binding.WakeScheduler(); }
+            catch (Exception) { /* The scheduler looks again by itself. */ }
+        }
+
+        public Task<byte[]> ForegroundAsync(byte[] request, CancellationToken cancellation)
+        {
+            FronteraConsoleAttempt attempt;
+            lock (_gate) attempt = _attempt;
+            return attempt?.ExchangeAsync(request, cancellation) ?? Task.FromResult<byte[]>(null);
+        }
+
+        // Nothing here asks for a Stop with a frame, so there is nothing to acknowledge.
+        public Task WriteStopAckAsync(byte[] response, long until, CancellationToken cancellation) => Task.CompletedTask;
+
+        public Task<FronteraTunnelRunDrain> DrainAsync(string attempt, long until, CancellationToken cancellation)
+        {
+            FronteraConsoleAttempt active;
+            lock (_gate) active = _attempt;
+            if (active == null) return Task.FromResult(new FronteraTunnelRunDrain(true, true, true));
+            return active.Attempt == attempt ? active.DrainAsync(until, cancellation) : Task.FromResult(default(FronteraTunnelRunDrain));
+        }
+
+        public void Dispose()
+        {
+            lock (_gate) _closed = true; // A running attempt is ended by its run, and settles by itself.
+        }
+    }
+}

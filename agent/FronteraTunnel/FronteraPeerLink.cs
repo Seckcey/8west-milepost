@@ -97,6 +97,8 @@ namespace EightWest.Agent
         // Creates the pipe, starts the peer, holds its process and returns its connected stream, or null. Cancellation stops
         // it before the start. Once Windows may have started the service, WaitForExitAsync follows it to its end.
         Task<Stream> StartAsync(CancellationToken cancellation);
+        // The process at the end of the pipe. Zero before it has connected.
+        uint ProcessId { get; }
         // Checks the running service, its process, account, session, image and pipe end.
         bool VerifyPeer();
         // The same process is still the one at the end of the pipe. It may already have exited.
@@ -173,6 +175,7 @@ namespace EightWest.Agent
             return _system.Contain() ? stream : null;
         }
 
+        public uint ProcessId => _process;
         public bool VerifyPeer() => VerifySameProcess() && _system.Query(out var process) == FronteraServiceState.Running && process == _process && _system.IsPeer();
 
         // The watched handle stays open, so Windows cannot give this number to another process.
@@ -204,7 +207,11 @@ namespace EightWest.Agent
         private readonly byte[] _launch, _challenge = FronteraPeerRecord.Random(FronteraPeerRecord.ChallengeBytes);
         private int _started;
 
+        private readonly TaskCompletionSource<bool> _gone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
         internal FronteraPeerPhase Phase { get; private set; } = FronteraPeerPhase.New;
+        // Nothing of this launch is left, its process included. A failed launch can take longer than its result.
+        internal Task Gone => _gone.Task;
 
         internal FronteraPeerOwner(byte[] launch, FronteraPeerGate gate)
         {
@@ -229,6 +236,7 @@ namespace EightWest.Agent
                 Phase = result.Phase = FronteraPeerPhase.Failed;
                 result.Failure = FronteraPeerFailure.Busy;
                 port.Dispose();
+                _gone.TrySetResult(true);
                 return result;
             }
             Task<Stream> starting = null;
@@ -286,6 +294,7 @@ namespace EightWest.Agent
                 Phase = FronteraPeerPhase.Closed;
                 Quietly(port.Dispose);
                 _gate.Leave();
+                _gone.TrySetResult(true);
             }
             catch (Exception error)
             {
@@ -328,6 +337,7 @@ namespace EightWest.Agent
             }
             Quietly(port.Dispose);
             _gate.Leave();
+            _gone.TrySetResult(true);
         }
 
         private static void Quietly(Action action)

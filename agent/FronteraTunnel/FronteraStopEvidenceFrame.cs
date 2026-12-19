@@ -19,6 +19,11 @@ namespace EightWest.Agent
             FronteraStopEvidenceKind kind, byte[] envelope)
         { Attempt = attempt; Run = run; BeginNonce = beginNonce; Kind = kind; _envelope = envelope; }
 
+        // From the verified media peer, which sends the authority's own bytes. They are checked like any others.
+        internal static FronteraStopEvidenceFrame FromPeer(string attempt, string run, string beginNonce, FronteraStopEvidenceKind kind, string envelope)
+            => IsIdentity(attempt) && IsIdentity(run) && IsIdentity(beginNonce) && !string.IsNullOrEmpty(envelope) && envelope.Length <= MaxEnvelopeBytes
+                ? new FronteraStopEvidenceFrame(attempt, run, beginNonce, kind, Encoding.ASCII.GetBytes(envelope)) : null;
+
         internal byte[] CopyEnvelope() => (byte[])_envelope.Clone();
 
         internal static bool TryDecode(byte[] frame, out FronteraStopEvidenceFrame value)

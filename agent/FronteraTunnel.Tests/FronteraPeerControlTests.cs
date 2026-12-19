@@ -15,7 +15,7 @@ using Record = EightWest.Agent.FronteraControlRecord;
 // FPC1: the shared cases, which record may follow which, and the Agent's end of a real local pipe.
 internal static class FronteraPeerControlTests
 {
-    private const string SharedSha256 = "22eb34f8c0abf16e94faf541e444b68c5248947825d9457796da4fe415de1c05";
+    private const string SharedSha256 = "142d1c8d472224f4396a4a399279231157601831f2ae9586e42e299a49305d42";
     private static byte[] _launch, _attempt;
     private static int _checks;
 
@@ -201,6 +201,13 @@ internal static class FronteraPeerControlTests
                 catch (IOException) { still = true; }
                 Check(refused && still && !await peer.Agent.SendAsync(Make(Op.Permit)).ConfigureAwait(false), fault.Item1 + " ends the link for good");
             }
+        using (var peer = await new Peer().Begun().ConfigureAwait(false))
+        {
+            var refused = false;
+            try { await peer.Agent.SendAsync(new Message(Op.Revoke)).ConfigureAwait(false); }
+            catch (InvalidDataException) { refused = true; }
+            Check(refused && !await peer.Agent.SendAsync(Make(Op.Permit)).ConfigureAwait(false), "a message that can never be sent is not lost in silence");
+        }
         // Pending work ends when the owner disconnects the pipe, without a token.
         using (var peer = await new Peer().Begun().ConfigureAwait(false))
         {
