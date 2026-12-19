@@ -353,6 +353,7 @@ namespace EightWest.Agent
             {
                 // One number, one story. Repeating it makes it no younger.
                 if (!page.Equals(last) || !Fresh(last.Time) || !Fits(page, surface)) _pageBroken = true;
+                _pageRevision = Math.Max(_pageRevision, page.Revision);
                 return !_pageBroken;
             }
 

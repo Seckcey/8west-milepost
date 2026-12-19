@@ -423,6 +423,37 @@ internal static class FronteraConsoleObserverTests
                 Check(Look(rig, Report(rig, 8, 8, Comparison.Initial)) == Reason.Settling && Look(rig, Report(rig, 9, 8, Comparison.Same)) == Reason.None, "a new first picture does: " + what);
             }
 
+        // A revision is used up by whoever names it, also by a contradiction. Only the named field differs here.
+        foreach (var same in new[] { true, false })
+            foreach (var (next, fine) in new[] { (6u, false), (9u, false), (10u, true) })
+            {
+                rig = new Rig();
+                rig.Settle();
+                Look(rig, Report(rig, 1, 5, Comparison.Initial));
+                var made = rig.Now;
+                rig.Now += 100;
+                var second = new FronteraPageEvidence(same ? 1 : 2, same ? made : rig.Now, 2, 5, Screen, 9, same ? Comparison.Initial : Comparison.Same);
+                Check(rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), second, false).Reason == Reason.Page, "another revision is a contradiction");
+                Check(Look(rig, Report(rig, 3, next, Comparison.Initial)) == (fine ? Reason.Settling : Reason.Page), "right after it, revision " + next + (fine ? " is new" : " is used up"));
+            }
+        foreach (var change in new Func<FronteraPageEvidence, FronteraPageEvidence>[]
+        {
+            it => new FronteraPageEvidence(it.Sequence, it.Time, 3, it.Helper, it.Layout, it.Revision, it.Comparison), it => new FronteraPageEvidence(it.Sequence, it.Time, it.Session, it.Helper, Layout(target: 5), it.Revision, it.Comparison),
+            it => new FronteraPageEvidence(it.Sequence, it.Time, it.Session, it.Helper, it.Layout, it.Revision - 1, it.Comparison), it => new FronteraPageEvidence(it.Sequence, it.Time, it.Session, it.Helper, it.Layout, it.Revision, Comparison.Same),
+            it => new FronteraPageEvidence(it.Sequence, it.Time + 1, it.Session, it.Helper, it.Layout, it.Revision, it.Comparison),
+        })
+        {
+            rig = new Rig();
+            rig.Settle();
+            rig.Now += 100;
+            var first = new FronteraPageEvidence(1, rig.Now, 2, 5, Screen, 5, Comparison.Initial);
+            Check(rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), first, false).Reason == Reason.None, "a first picture");
+            rig.Now += 100;
+            Check(rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), change(first), false).Reason == Reason.Page, "one field that differs under the same number is enough");
+            rig.Now += 10;
+            Check(rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), first, false).Reason == Reason.Page, "and the original does not mend it");
+        }
+
         // The comparison has to go on by itself, whatever else is fresh.
         foreach (var gap in new[] { 250, 251 })
         {
