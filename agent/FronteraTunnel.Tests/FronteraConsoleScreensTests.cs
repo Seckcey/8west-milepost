@@ -36,7 +36,7 @@ internal static class FronteraConsoleScreensTests
             ("crash", Crash), ("never ready", NeverReady), ("refused start", RefusedStart), ("kept something", KeptSomething), ("no account", NoAccount), ("future", Future), ("settle at once", SettleAtOnce), ("hangs at the end", HangsAtTheEnd),
             ("sleeping display", SleepingDisplay), ("display that stays off", DisplayStaysOff), ("bent accounts", BentAccounts), ("hanging session", HangingSession), ("old look", OldLook), ("peer refused", PeerRefused), ("slow log", SlowLog), ("unlocked", Unlocked), ("overtaken wake", OvertakenWake), ("dies waking", DiesWaking), ("half awake", HalfAwake), ("ten unlocks", TenUnlocks), ("the panel comes and goes", PanelComesAndGoes), ("the panel ends", PanelEnds), ("a lock meets a Stop", LockMeetsStop), ("desktop helper lost", DesktopHelperLost), ("late desktop helper", LateDesktopHelper), ("somebody else's desktop", SomebodyElsesDesktop), ("wrong part", WrongPart), ("an account at the lock", AccountAtTheLock), ("no authority", NoAuthority), ("nothing left", NothingLeft),
             ("typing", Typing), ("typing in doubt", TypingInDoubt), ("typing and a crash", TypingAndACrash), ("never typed", NeverTyped), ("typing and a late account", TypingAndALateAccount),
-            ("approvals move", ApprovalsMove), ("a short break", ShortBreak),
+            ("approvals move", ApprovalsMove), ("a short break", ShortBreak), ("hangs at the lock", HangsAtTheLock),
         };
         var failures = new List<string>();
         Task.WhenAll(cases.Select(it => Task.Run(async () =>
@@ -1224,6 +1224,26 @@ internal static class FronteraConsoleScreensTests
                 await world.Showing(Kind.Locked).ConfigureAwait(false);
                 Check(world.LocalStops == 0 && world.Planned.SequenceEqual(new[] { true }), "a panel that goes with its desktop is no Stop");
             }
+    }
+
+    // The panel hung while the PC was being locked. Such a helper ends without its last word, because somebody may have pressed Stop.
+    private static async Task HangsAtTheLock()
+    {
+        using (var world = new World { Desktop = Desktop.Default, Locked = false, FinishGate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously) }.Start())
+        {
+            await world.Showing(Kind.Ordinary).ConfigureAwait(false);
+            var helper = world.Helper;
+            world.Locked = true;
+            await world.Until(() => helper.All(Op.Finish).Length != 0, "the desktop's helper is asked to end").ConfigureAwait(false);
+            await helper.EndPanel(FronteraPanelEnd.Hung).ConfigureAwait(false);
+            await Task.Delay(200).ConfigureAwait(false);
+            helper.Kill();
+            world.FinishGate.SetResult(true); // Its link is gone, so nobody hears a last word.
+            await world.Until(() => world.LocalStops == 1 && world.Gone.Count == 1, "that ends the attempt", 2000).ConfigureAwait(false);
+            await Task.Delay(1200).ConfigureAwait(false);
+            Check(world.Starts == 1 && world.Planned.SequenceEqual(new[] { false }), "and no other helper follows");
+            await world.Settled(false, "an attempt whose panel hung at the lock").ConfigureAwait(false);
+        }
     }
 
     private static async Task DesktopHelperLost()
