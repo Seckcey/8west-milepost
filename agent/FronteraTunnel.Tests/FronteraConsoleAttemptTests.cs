@@ -438,7 +438,7 @@ internal static partial class Program
             {
                 Screens = new FakeScreens(() => Now);
                 Host = new FronteraConsoleHost(() => Console.Candidate != null, launch => { var peer = new FakePeer(this, launch); Configure?.Invoke(peer); lock (Peers) Peers.Add(peer); return peer; },
-                    binding => { Binding = binding; if (Screens.Ended) Screens = new FakeScreens(() => Now); return Screens; });
+                    binding => { Binding = binding; if (Screens.Ended) Screens = new FakeScreens(() => Now); return Screens; }, () => Console.Found());
                 Console = new PlayedConsole(this);
                 Worker = new WorkerFronteraRun(Console.Desktop, () => Withdrawn ? null : Console.Offer(), () => new FronteraTunnelRunTime(Now, Unix), Console.Broker, expirySource: null, stopVerifier: new OwnerProofProvider(),
                     readConsole: () => FronteraTunnelWindows.ConsoleState.Locked, reportLocked: (offer, token, current) => Interlocked.Increment(ref Console.LockReports),

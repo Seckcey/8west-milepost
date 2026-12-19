@@ -17,14 +17,14 @@ namespace EightWest.Agent
         private readonly Func<FronteraForegroundEpochBinding, IFronteraConsoleScreens> _screens;
         private FronteraForegroundEpochBinding _epoch, _leaving, _lastBinding;
         private FronteraConsoleAttempt _attempt;
-        private readonly Func<bool> _qualify;
+        private readonly Func<string> _qualify;
         private bool _lastHadMedia, _lastConfirmed, _closed;
         // What became of the last attempts, for a scheduler that asks late. Nobody else knows that any more.
         private readonly List<(FronteraForegroundEpochBinding Binding, string Attempt, FronteraTunnelRunDrain Drain)> _ended = new List<(FronteraForegroundEpochBinding, string, FronteraTunnelRunDrain)>();
 
         /// <param name="installed">The reviewed peer and helper are installed and unchanged.</param>
-        /// <param name="qualify">Checks all of that again. It takes a moment.</param>
-        internal FronteraConsoleHost(Func<bool> installed, Func<byte[], IFronteraPeerPort> port, Func<FronteraForegroundEpochBinding, IFronteraConsoleScreens> screens, Func<bool> qualify = null)
+        /// <param name="qualify">Checks all of that again and says which installation it is, or null. It takes a moment.</param>
+        internal FronteraConsoleHost(Func<bool> installed, Func<byte[], IFronteraPeerPort> port, Func<FronteraForegroundEpochBinding, IFronteraConsoleScreens> screens, Func<string> qualify = null)
         {
             _qualify = qualify;
             _installed = installed;
@@ -106,14 +106,15 @@ namespace EightWest.Agent
 
         public async Task<Foreground.Launch> PresentAsync(string attempt, long presentBy, long launchUntil, CancellationToken cancellation)
         {
-            if (_qualify != null && !await Task.Run(_qualify).ConfigureAwait(false)) return null;
+            var found = _qualify == null ? null : await Task.Run(_qualify).ConfigureAwait(false);
             FronteraConsoleAttempt started;
             lock (_gate)
             {
                 if (_closed || _epoch == null || _attempt != null || !_epoch.HasVerifiedStopVerifier || !_installed()) return null;
+                if (_qualify != null && (found == null || found != _epoch.Candidate)) return null; // Only what was approved, and as it is now.
                 _attempt = started = new FronteraConsoleAttempt(attempt, _epoch, _port, _screens(_epoch), _peers);
             }
-            started.Completion.ContinueWith(_ => Ended(started), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+            _ = started.Completion.ContinueWith(_ => Ended(started), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
             return await started.PresentAsync(presentBy, launchUntil, cancellation).ConfigureAwait(false);
         }
 

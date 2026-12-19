@@ -34,6 +34,7 @@ internal static partial class Program
 
         internal volatile string Candidate = ConsoleCandidate, Offered = ConsoleCandidate;
         internal volatile bool Older, Expired;
+        internal Func<string> Found; // What a full look at the installation says.
         internal int LockFlag, LockReports, Registrations, Launches;
         internal readonly List<Report> Said = new List<Report>();
         internal readonly NoDesktop Desktop = new NoDesktop();
@@ -42,6 +43,7 @@ internal static partial class Program
         internal PlayedConsole(AttemptWorld world)
         {
             _world = world;
+            Found = () => Candidate;
             var rule = new FronteraReadinessRule(() => world.Now, () => world.Pause.Read(), () => Candidate, () => world.Host.Occupancy, world.Pause.Hold);
             _readiness = new FronteraConsoleReadiness(() => world.Now, Look, rule, () => world.Worker?.Wake());
             Service = new FronteraConsoleService(world.Host, _readiness, () => Candidate);
@@ -300,6 +302,16 @@ internal static partial class Program
 
     private static async Task ConsolePartsChanged()
     {
+        foreach (var found in new[] { null, new string('b', 64) }) // Found only at the last look, while everything still says the approved ones.
+            using (var world = new AttemptWorld(console: true))
+            {
+                world.Console.Found = () => found;
+                world.Console.Ask();
+                world.Worker.Start();
+                await world.Until(() => world.Console.Launches > 0, "the session is asked for").ConfigureAwait(false);
+                await Task.Delay(700).ConfigureAwait(false);
+                Hold(world.Peers.Count == 0, "other parts than the approved ones never start");
+            }
         using (var world = new AttemptWorld(console: true))
         {
             await ConsoleBegun(world).ConfigureAwait(false);

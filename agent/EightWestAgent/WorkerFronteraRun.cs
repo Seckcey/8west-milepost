@@ -389,7 +389,7 @@ namespace EightWest.Agent
                 _installed = host as IFronteraEpochHost;
                 if (_installed != null)
                 {
-                    _binding = new FronteraForegroundEpochBinding(Run, offer.Generation, clock.Read, stopVerifier, wakeScheduler, offer.Console);
+                    _binding = new FronteraForegroundEpochBinding(Run, offer.Generation, clock.Read, stopVerifier, wakeScheduler, offer.Console ? offer.Candidate : null);
                     if (!_installed.AttachEpoch(_binding)) Run.ObserveOffer(null);
                 }
             }

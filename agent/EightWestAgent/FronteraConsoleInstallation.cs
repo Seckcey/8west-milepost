@@ -54,7 +54,9 @@ namespace EightWest.Agent
         private readonly string _agent, _folder;
         private readonly ISystem _system;
         private readonly Timer _timer;
-        private readonly object _looking = new object();
+        private readonly object _reading = new object(); // While the files are read. Taken first.
+        private readonly object _gate = new object();
+        private long _breaks;
         private Verified _verified;
         private string _refused; // How the files looked when they did not fit. Nothing is read again before that changes.
 
@@ -89,43 +91,51 @@ namespace EightWest.Agent
             using (var sha = SHA256.Create()) return FronteraTunnelProof.Hex(sha.ComputeHash(content));
         }
 
-        // Once a second. The service is looked at each time, the content of the files only when one looks different from the last time.
+        // Once a second, also while everything is being read again. Then the service and what the files look like still count at once.
         internal void Look()
         {
-            if (!Monitor.TryEnter(_looking)) return;
-            try
+            string stamp;
+            try { stamp = Stamp(); }
+            catch (Exception) { stamp = null; }
+            lock (_gate)
             {
-                var stamp = Stamp();
-                var now = _verified;
-                if (now != null && now.Stamp == stamp) return;
-                if (now != null) Volatile.Write(ref _verified, null); // Whatever it is now, it is not what was verified.
-                if (stamp == null) { _refused = null; return; }
+                if (_verified != null && _verified.Stamp == stamp) return;
+                if (_verified != null || stamp == null) // Whatever it is now, it is not what was verified. What is being read for that is void.
+                {
+                    Volatile.Write(ref _verified, null);
+                    _breaks++;
+                }
+                if (stamp == null) _refused = null;
                 if (stamp == _refused) return;
-                var candidate = Verify(out var digests);
-                if (candidate != null && Stamp() == stamp) Volatile.Write(ref _verified, new Verified { Candidate = candidate, Digests = digests, Stamp = stamp });
-                else _refused = candidate == null ? stamp : null;
             }
-            catch (Exception) { Volatile.Write(ref _verified, null); }
-            finally { Monitor.Exit(_looking); }
+            if (!Monitor.TryEnter(_reading)) return;
+            try { Read(); }
+            finally { Monitor.Exit(_reading); }
         }
 
-        // Everything is checked again, whatever the files look like. Before these sessions are offered, and before one begins.
-        internal bool Qualify()
+        // Everything is read again, whatever the files look like. Before these sessions are offered, and before one begins. The digest
+        // of what is installed right now, or null.
+        internal string Qualify() { lock (_reading) return Read(); }
+
+        private string Read()
         {
-            lock (_looking)
+            long breaks;
+            lock (_gate) breaks = _breaks;
+            string candidate = null, stamp = null;
+            Dictionary<string, string> digests = null;
+            try
             {
-                string candidate = null, stamp = null;
-                Dictionary<string, string> digests = null;
-                try
-                {
-                    stamp = Stamp();
-                    if (stamp != null) candidate = Verify(out digests);
-                    if (candidate != null && Stamp() != stamp) candidate = null;
-                }
-                catch (Exception) { candidate = null; }
+                stamp = Stamp();
+                if (stamp != null) candidate = Verify(out digests);
+                if (candidate != null && Stamp() != stamp) candidate = stamp = null;
+            }
+            catch (Exception) { candidate = null; }
+            lock (_gate)
+            {
+                if (breaks != _breaks) return null; // Something did not fit in the meantime. The next look begins again.
                 Volatile.Write(ref _verified, candidate == null ? null : new Verified { Candidate = candidate, Digests = digests, Stamp = stamp });
                 _refused = candidate == null ? stamp : null;
-                return candidate != null;
+                return candidate;
             }
         }
 

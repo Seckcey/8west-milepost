@@ -5,6 +5,8 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using EightWest.Agent;
 using Wire = EightWest.Agent.FronteraTunnelWire;
@@ -92,9 +94,11 @@ internal static class FronteraConsoleInstallationTests
         internal bool Signed = true, Service = true, Verifier = true;
         internal string Unsafe;
         internal int Looks;
+        internal Action WhileReading;
         public FileStream Pin(string path, Func<Stream, bool> right)
         {
             Looks++;
+            WhileReading?.Invoke();
             if (Path.GetFileName(path) == Unsafe) return null;
             var open = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             if (right(open)) return open;
@@ -171,19 +175,49 @@ internal static class FronteraConsoleInstallationTests
                     Check(played.Looks == looks, "the same files are not read again and again");
                     played.Signed = played.Service = played.Verifier = true;
                     played.Unsafe = null;
-                    Check(none.Qualify() && none.Candidate != null, "until somebody asks again");
+                    Check(none.Qualify() is string found && none.Candidate == found, "until somebody asks again");
                     broken.Do(played); // Afterwards, and no file looks any different.
                     if (!played.Service || !played.Verifier)
                     {
                         none.Look();
                         Check(none.Candidate == null, "noticed at the next look: " + broken.What);
                     }
-                    Check(!none.Qualify() && none.Candidate == null, "noticed before anything is offered or begins: " + broken.What);
+                    Check(none.Qualify() == null && none.Candidate == null, "noticed before anything is offered or begins: " + broken.What);
                 }
             }
+
+            // Everything is being read again, which takes a while. What does not fit meanwhile still ends it at once, and what was read
+            // before that never brings it back.
+            foreach (var what in new[] { "the service", "the signature check", "a file" })
+                foreach (var back in new[] { false, true })
+                {
+                    played = new Played();
+                    Install();
+                    using (var all = Open())
+                    using (var reading = new ManualResetEventSlim())
+                    using (var go = new ManualResetEventSlim())
+                    {
+                        Check(all.Candidate != null, "ready");
+                        var first = 0;
+                        played.WhileReading = () => { if (Interlocked.Exchange(ref first, 1) == 0) { reading.Set(); Hold(go.Wait(5000)); } };
+                        var slow = Task.Run(all.Qualify);
+                        Check(reading.Wait(5000), "reading");
+                        var path = PathOf("frontera-console.cat");
+                        if (what == "the service") played.Service = false; else if (what == "the signature check") played.Verifier = false; else File.Delete(path);
+                        all.Look();
+                        Check(all.Candidate == null, what + " counts while the files are read");
+                        if (back) { played.Service = played.Verifier = true; if (what == "a file") File.WriteAllText(path, "synthetic"); }
+                        go.Set();
+                        Check(slow.Wait(5000) && slow.Result == null && all.Candidate == null, "what was read across that is worth nothing: " + what);
+                        all.Look();
+                        Check(all.Candidate != null == back, "a new look decides");
+                    }
+                }
         }
         finally { Directory.Delete(root, true); }
     }
+
+    private static void Hold(bool passed) { if (!passed) throw new TimeoutException(); }
 
     private static void Service()
     {
