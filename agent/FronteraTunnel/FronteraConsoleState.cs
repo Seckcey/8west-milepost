@@ -352,6 +352,7 @@ namespace EightWest.Agent
         internal bool Settle(long now, FronteraConsoleScope scope, uint generation, FronteraConsoleOwed kind, bool complete)
         {
             var live = Advance(now);
+            if (kind != FronteraConsoleOwed.Input && kind != FronteraConsoleOwed.Helper && kind != FronteraConsoleOwed.Peer && kind != FronteraConsoleOwed.Viewer) return false; // One at a time, never a mixture.
             if (!_scope.Matches(scope) || Phase == FronteraConsolePhase.Ended || (_owed & kind) == 0 || generation != _owedGeneration) return false;
             // A picture that was on its way when the screen changed is paid for by the viewer's own receipt, see Cleared. Only the end
             // of the attempt itself, when the lane is gone, can be settled here.

@@ -26,6 +26,7 @@ internal static class FronteraConsoleSafetyTests
         Check(_overtaken > 0, "pictures were overtaken by a change");
         Identities();
         Stops();
+        Mixtures();
         return _checks;
     }
 
@@ -208,6 +209,25 @@ internal static class FronteraConsoleSafetyTests
                 attempt.Look(4);
                 Check(other ? attempt.State.Reason == End.IdentityChanged && !attempt.Show() : attempt.Show(), other ? "somebody else never gets the desktop" : "the same person does");
             }
+    }
+
+    // Claims that mix several debts, or name none, settle nothing. Each one is still owed afterwards.
+    private static void Mixtures()
+    {
+        for (var mask = 0; mask < 32; mask++)
+        {
+            if (mask == 1 || mask == 2 || mask == 4 || mask == 8) continue;
+            var attempt = new Attempt();
+            var state = attempt.State;
+            attempt.Look(4);
+            var now = attempt.Rig.Now;
+            Require(attempt.Show() && state.BeginInput(now, attempt.Shown, 1, 1, FronteraInputEffect.None, 0) != 0 && attempt.Publish(out attempt.Sent), "a picture is on its way");
+            var generation = state.Stamp.Generation;
+            state.Stop(now, Scope, End.Stop);
+            state.Receipt(now, Scope, true);
+            foreach (var complete in new[] { true, false }) Check(!state.Settle(now, Scope, generation, (Owed)mask, complete), "a mixture settles nothing");
+            Check(!state.Confirmed && attempt.GiveBack(generation, Owed.Input | Owed.Helper | Owed.Peer | Owed.Viewer) && state.Confirmed, "each one still has to come back");
+        }
     }
 
     // Stop in every phase, with each kind of work still owed.
