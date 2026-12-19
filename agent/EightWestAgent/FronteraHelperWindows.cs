@@ -8,6 +8,7 @@ using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using EightWest.FronteraLocal;
 using Microsoft.Win32.SafeHandles;
 
 namespace EightWest.Agent
@@ -76,7 +77,7 @@ namespace EightWest.Agent
                 _image = image;
                 if (_logon != null && (_logon.Session != _session || !_logon.IsComplete || !FronteraTunnelWindows.ApprovalsAreSeparate() || !FronteraTunnelWindows.OwnsOpenConsole(_logon))) return false;
                 _pinned = FronteraPeerWindows.PinReviewed(image, reviewed);
-                if (_pinned == null) return false;
+                if (_pinned == null || (_logon != null && !FronteraPanelMarker.MatchesConsoleHelper(_pinned))) return false; // An older one knows nothing of a Stop panel.
                 var number = BitConverter.ToString(link).Replace("-", "").ToLowerInvariant();
                 // Only this one sign-in can open the pipe of an ordinary helper. Which of its programs did is checked afterwards.
                 var pipe = FronteraPeerWindows.CreateLocalPipe(_pipePrefix + number, _logon == null ? SystemOnly : SystemOnly + $"(A;;0x{HelperAccess:x8};;;{_logon.LogonSid})");

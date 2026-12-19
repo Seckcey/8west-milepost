@@ -67,6 +67,9 @@ internal static class ScreensPlan
         internal readonly List<double> Times = new List<double>();
         internal FronteraScreenHelper Helper;
         internal int Pictures, None, Bad, Helpers, Gone, AfterDoubt;
+        internal int Planned, LocalStops, Desktops, Uncovered, Curtains; // Uncovered: pictures of an open desktop without a proven Stop panel. There must be none.
+        internal readonly List<long> Opened = new List<long>(); // From the first sign of another screen to its first picture, for an open desktop.
+        private long _hiddenAt;
         internal int OnContext;
         internal uint Context => _context;
         internal FronteraScreenKind Kind => _kind;
@@ -77,7 +80,7 @@ internal static class ScreensPlan
             _display = new FronteraDisplayWatch(() => Screens?.Invalidate());
             Screens = new FronteraConsoleScreens(() => Now, FronteraTunnelWindows.ReadPhysicalSnapshot, Launcher(), () => _display.State, Write);
             _since = Now;
-            Screens.Start(_viewer.Id, () => _news.Set(), () => { _doubt = true; Screens.Revoke(); _news.Set(); }, () => { });
+            Screens.Start(_viewer.Id, () => _news.Set(), () => { _doubt = true; Screens.Revoke(); _news.Set(); }, () => { Interlocked.Increment(ref LocalStops); Write("local stop"); Screens.End(); });
             _allowing = new Thread(Allow) { IsBackground = true };
             _allowing.Start();
         }
@@ -101,7 +104,7 @@ internal static class ScreensPlan
                         Screens.Compare(Now + 3000);
                         var waits = look == null ? "nothing known" : $"{look.Disposition} {look.Reason} lock={look.Seen.Lock} desktop={look.Seen.Desktop} helper={look.Seen.Helper}";
                         if (waits != _waits) { _waits = waits; if (!_showing) Write("waits " + waits); }
-                        if (_showing) { Write("hidden after " + OnContext + " pictures, " + look?.Disposition + " " + look?.Seen.Kind + " " + look?.Reason + " age=" + (look == null ? -1 : Now - look.At)); _showing = false; }
+                        if (_showing) { Write("hidden after " + OnContext + " pictures, " + look?.Disposition + " " + look?.Seen.Kind + " " + look?.Reason + " age=" + (look == null ? -1 : Now - look.At)); _showing = false; _hiddenAt = Now; }
                     }
                     else
                     {
@@ -132,7 +135,7 @@ internal static class ScreensPlan
         internal bool Step()
         {
             var gone = Screens.TakeGoneHelper();
-            if (gone.Number != 0) { Gone++; Write("gone " + gone.Number + " " + Say("gone")); Helper = null; }
+            if (gone.Number != 0) { Gone++; if (gone.Planned) Planned++; Write("gone " + gone.Number + (gone.Planned ? " planned " : " ") + Say("gone")); Helper = null; }
             var helper = Screens.TakeHelper();
             if (helper != null)
             {
@@ -164,7 +167,13 @@ internal static class ScreensPlan
                 if (int.Parse(parts["colors"]) < 10 && Plain++ == 0) Write("plain " + answer);
                 Good.Add((long)double.Parse(parts["left"], CultureInfo.InvariantCulture));
                 if (_doubt) AfterDoubt++;
-                if (generation == _generation && OnContext++ == 0) Write("first " + answer);
+                if (seen.Kind == FronteraScreenKind.Ordinary && seen.Coverage != FronteraStopCoverage.LocalVerified) Uncovered++;
+                if (generation == _generation && OnContext++ == 0)
+                {
+                    Write("first " + answer);
+                    if (seen.Kind == FronteraScreenKind.Ordinary) { Desktops++; if (_hiddenAt != 0) Opened.Add(Now - _hiddenAt); }
+                    else Curtains++;
+                }
                 return true;
             }
         }
@@ -285,6 +294,74 @@ internal static class ScreensPlan
             note("watch-settles-clean", drain.Confirmed, $"work={drain.WorkSettled} inputs={drain.HeldInputsReleased} buffers={drain.BuffersReturned}");
         }
         note("no-helper-left", Process.GetProcessesByName("helper_fixture").Length == 0, "");
+    }
+
+    // Goes on while somebody outside signs in, locks and unlocks. Ends with a file called stop. Every helper has to be the right one
+    // for what Windows shows, and there is never more than one of them.
+    internal static void Handoff(string file, Action<string, bool, string> note, CancellationToken stopped)
+    {
+        var stop = Path.Combine(Path.GetDirectoryName(file), "stop.txt");
+        File.Delete(stop);
+        int most = 0, wrong = 0, checkedHelpers = 0;
+        using (var attempt = new Attempt())
+        {
+            var limit = Attempt.Now + 1_500_000;
+            var written = 0;
+            uint last = 0;
+            while (!File.Exists(stop) && Attempt.Now < limit && !stopped.IsCancellationRequested)
+            {
+                var shown = attempt.Step();
+                var running = Process.GetProcessesByName("helper_fixture");
+                most = Math.Max(most, running.Length);
+                foreach (var process in running) process.Dispose();
+                if (shown && attempt.Helper != null && attempt.Helper.Number != last)
+                {
+                    last = attempt.Helper.Number;
+                    checkedHelpers++;
+                    var who = Who(attempt.Helper.Process);
+                    var wanted = attempt.Kind == FronteraScreenKind.Ordinary ? "person" : "system";
+                    if (who != wanted) wrong++;
+                    attempt.Write("helper " + last + " for " + attempt.Kind + " is " + who);
+                }
+                var lines = attempt.Lines;
+                if (lines.Length != written)
+                    try { File.WriteAllLines(file + ".live", lines.Concat(new[] { "last kind=" + attempt.Kind + " desktops=" + attempt.Desktops + " curtains=" + attempt.Curtains })); }
+                    catch (IOException) { lines = new string[0]; } // Somebody is reading it. The next turn writes it.
+                written = lines.Length;
+                Thread.Sleep(20);
+            }
+            foreach (var line in attempt.Lines) note("log", true, line);
+            var stops = attempt.LocalStops;
+            var drain = attempt.Settle();
+            note("margins", true, attempt.Margins());
+            note("handoff", attempt.Bad == 0 && attempt.Desktops > 0 && attempt.Curtains > 0, $"desktops={attempt.Desktops} curtains={attempt.Curtains} pictures={attempt.Pictures} bad={attempt.Bad} helpers={attempt.Helpers} localstops={stops}");
+            note("every-helper-is-the-right-one", wrong == 0 && checkedHelpers > 1, $"checked={checkedHelpers} wrong={wrong}");
+            note("one-helper-at-a-time", most == 1, "most=" + most);
+            note("no-desktop-without-stop", attempt.Uncovered == 0, "uncovered=" + attempt.Uncovered);
+            note("every-end-was-planned", attempt.Gone == attempt.Planned, $"gone={attempt.Gone} planned={attempt.Planned}");
+            var opened = attempt.Opened.OrderBy(it => it).ToArray();
+            note("time-to-the-desktop", true, opened.Length == 0 ? "none" : $"median={opened[opened.Length / 2]} most={opened.Last()}");
+            note("handoff-settles-clean", drain.Confirmed, $"work={drain.WorkSettled} inputs={drain.HeldInputsReleased} buffers={drain.BuffersReturned}");
+        }
+        note("no-helper-left", Process.GetProcessesByName("helper_fixture").Length == 0, "");
+        note("approvals-are-separate", FronteraTunnelWindows.ApprovalsAreSeparate(), "");
+    }
+
+    // Whose program this is, without any name: Windows' own, or the one of the person who has the open console, with no extra rights.
+    private static string Who(uint id)
+    {
+        try
+        {
+            var person = FronteraTunnelWindows.ReadPhysicalSnapshot().Logon;
+            using (var process = Process.GetProcessById((int)id))
+            {
+                if (!OpenProcessToken(process.Handle, 8, out var token)) return "unknown";
+                using (token)
+                using (var identity = new System.Security.Principal.WindowsIdentity(token.DangerousGetHandle()))
+                    return identity.IsSystem ? "system" : person != null && FronteraTunnelWindows.IsOrdinaryLogon(identity.Token, person) ? "person" : "somebody";
+            }
+        }
+        catch (Exception error) when (error is ArgumentException || error is InvalidOperationException || error is System.ComponentModel.Win32Exception) { return "gone"; }
     }
 
     internal static void Hold(string file, CancellationToken stopped)
