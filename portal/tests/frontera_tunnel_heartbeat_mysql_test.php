@@ -147,8 +147,10 @@ try {
     };
     frt_config($root, $config, ['support_approvals' => [$approval]] + $profile);
     [$ordinary, $stored] = $beat();
-    frt_check(array_keys($ordinary) === ['contract', 'generation', 'ttl_seconds'] && str_contains($stored, 'frontera_candidate:' . $parts),
-        'The parts are remembered, and nothing is offered that nobody chose');
+    frt_check(array_keys($ordinary) === ['contract', 'generation', 'ttl_seconds'] && !str_contains($stored, 'frontera_candidate:')
+        && json_decode($stored, true) === ['heartbeat_presence', 'inventory', 'frontera_support_v1'], 'Nothing is offered that nobody chose, and nothing is stored about it');
+    frt_config($root, $config, ['console_pilot' => ['agent_id' => 32] + $pilot] + $chosen);
+    frt_check(!str_contains($beat()[1], 'frontera_co') && !str_contains($beat()[1], 'frontera_candidate:'), 'Also not while another computer is named');
     frt_config($root, $config, $chosen);
     [$console] = $beat();
     frt_check(is_int($console['generation'] ?? null) && !in_array($console['generation'], [$generation, $ordinary['generation']], true)
