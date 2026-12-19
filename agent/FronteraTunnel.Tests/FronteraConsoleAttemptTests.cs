@@ -45,6 +45,8 @@ internal static partial class Program
             ("unknown permit", () => AttemptFault("a screen for a permit that was never given", peer => peer.UnknownPermit = true)),
             ("screen goes back", () => AttemptFault("a screen number that goes back", peer => peer.GoesBack = true)),
             ("helper not clean", () => AttemptUnclean("a helper that kept something", world => world.Screens.Settles = new FronteraTunnelRunDrain(true, true, false))),
+            ("helper crashed before", () => AttemptUnclean("a session with a helper that crashed", world => world.Screens.Settles = new FronteraTunnelRunDrain(false, false, false))),
+            ("key held", () => AttemptUnclean("a helper that may hold a key", world => { world.Screens.Settles = new FronteraTunnelRunDrain(false, false, false); world.Screens.Gone = Task.FromResult(false); }, keeps: true)),
             ("helper silent", () => AttemptUnclean("a helper that never answers", world => world.Screens.Silent = true)),
             ("peer not clean", () => AttemptUnclean("a peer that kept something", world => world.Configure = peer => peer.Clean = false)),
             ("wrong account", () => AttemptUnclean("a peer whose account is about another screen", world => world.Configure = peer => peer.WrongAccount = true)),
@@ -114,8 +116,12 @@ internal static partial class Program
         }
         public uint TakeGone() { lock (_gate) { var gone = _gone; _gone = 0; return gone; } }
         internal void Replace(uint helper) { lock (_gate) { _gone = _given; Seen = Sight(Seen.Context + 1, helper); } _doubt?.Invoke(); }
-        public void Permit(FronteraScreenStamp stamp, FronteraScreenLook look, long until)
+        public Task<bool> Gone { get; internal set; } = Task.FromResult(true);
+        internal long Authority;
+        public void Permit(FronteraScreenStamp stamp, FronteraScreenLook look, long authority)
         {
+            Authority = authority;
+            var until = Math.Min(authority, look.At + 250);
             lock (_gate) { Allowed = stamp; AllowedSeen = look.Seen; Until = until; Permits++; }
             Hold(stamp.Mapping != 0 && until > _now() && until <= _now() + 250, "a helper gets leave for a moment only");
         }
@@ -123,10 +129,10 @@ internal static partial class Program
         internal int Compares, Invalidated;
         internal Action InSettle;
         public void Invalidate() => Interlocked.Increment(ref Invalidated);
-        public void Compare(long until)
+        public void Compare(long authority)
         {
             Interlocked.Increment(ref Compares);
-            Hold(Allowed.Mapping == 0 && until > _now() - 20 && until <= _now() + 250, "comparing is for a moment as well, and never while somebody looks");
+            Hold(Allowed.Mapping == 0 && authority > _now() - 20 && authority <= _now() + 3100, "nothing is compared while somebody looks, or after the attempt's own authority");
         }
         internal bool MayLook { get { lock (_gate) return Allowed.Mapping != 0 && _now() < Until; } }
         public async Task<FronteraTunnelRunDrain> SettleAsync(long until)
@@ -158,6 +164,7 @@ internal static partial class Program
         internal long StoppedBefore; // In microseconds. Below zero it claims a moment that has not come yet.
         internal int Suspended;
         internal ulong SuspendedUntil;
+        internal FronteraConsoleObservation SuspendedSeen;
         internal readonly TaskCompletionSource<bool> LetBegin = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource<Control> _release = new TaskCompletionSource<Control>(TaskCreationOptions.RunContinuationsAsynchronously);
         private uint _told;
@@ -288,6 +295,7 @@ internal static partial class Program
                     {
                         Hold(!message.Control && message.Until + 5000 > SuspendedUntil && message.Until > FronteraSharedClock.Now, "an attempt without a screen goes on for as long as its authority: " + message.Control + ", until " + ((long)message.Until - (long)FronteraSharedClock.Now) + " from now, " + ((long)message.Until - (long)SuspendedUntil) + " after the last");
                         SuspendedUntil = message.Until;
+                        SuspendedSeen = message.Seen;
                         Suspended++;
                         return;
                     }
@@ -604,6 +612,10 @@ internal static partial class Program
             var first = world.Peer.SuspendedUntil;
             await world.Until(() => world.Peer.SuspendedUntil > first + 4_000_000, "for longer than the lease it began with").ConfigureAwait(false);
             Hold(!world.Peer.Has(Op.Stop) && !world.Screens.MayLook && world.Screens.Compares > 20, "while nobody sees anything");
+            Hold(world.Peer.SuspendedSeen.Equals(world.Screens.Seen), "and it knows who is signed in all the same");
+            world.Screens.Late = 400;
+            await world.Until(() => world.Peer.SuspendedSeen.Equals(default), "unless nobody has looked for a while").ConfigureAwait(false);
+            world.Screens.Late = 0;
             world.Screens.Disposition = Disposition.Current;
             await world.Until(() => world.Screens.MayLook, "and then it continues").ConfigureAwait(false);
             world.Withdrawn = true;
@@ -690,7 +702,7 @@ internal static partial class Program
         }
     }
 
-    private static async Task AttemptUnclean(string what, Action<AttemptWorld> change, string relay = "not clean")
+    private static async Task AttemptUnclean(string what, Action<AttemptWorld> change, string relay = "not clean", bool keeps = false)
     {
         using (var world = new AttemptWorld())
         {
@@ -701,6 +713,8 @@ internal static partial class Program
             await world.Stopped(false, what).ConfigureAwait(false);
             Hold(relay == null || world.Peer.RelayHeard == relay, what + ": the relay and the technician hear that too");
             Hold(world.Peer.Terminated == 0, "and the peer still ends by itself");
+            // What is certain about the past stays as it is. Once everything has ended, somebody may connect again all the same.
+            if (!world.Screens.Silent) await world.Until(() => world.Binding.Run.CanReleaseEpoch(brokerRegistrationExpired: true) == !keeps, keeps ? "somebody may hold a key, so nobody connects" : "the next connection is possible").ConfigureAwait(false);
         }
     }
 

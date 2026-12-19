@@ -60,6 +60,7 @@ internal static class ScreensPlan
         internal readonly List<long> Ages = new List<long>(); // How old the facts were when leave was renewed.
         internal readonly List<long> Left = new List<long>(); // What was left of the leave before, at that moment.
         private long _until;
+        internal readonly List<long> Good = new List<long>(); // How long a picture is still good when the peer gets it.
         internal readonly FronteraConsoleScreens Screens;
         private readonly FronteraDisplayWatch _display;
         internal readonly List<string> Log = new List<string>();
@@ -97,7 +98,7 @@ internal static class ScreensPlan
                     if (look?.Disposition != FronteraObservationDisposition.Current || Now - look.At >= 250)
                     {
                         Screens.Revoke();
-                        Screens.Compare(Now + 250);
+                        Screens.Compare(Now + 3000);
                         var waits = look == null ? "nothing known" : $"{look.Disposition} {look.Reason} lock={look.Seen.Lock} desktop={look.Seen.Desktop} helper={look.Seen.Helper}";
                         if (waits != _waits) { _waits = waits; if (!_showing) Write("waits " + waits); }
                         if (_showing) { Write("hidden after " + OnContext + " pictures, " + look?.Disposition + " " + look?.Seen.Kind + " " + look?.Reason + " age=" + (look == null ? -1 : Now - look.At)); _showing = false; }
@@ -120,7 +121,7 @@ internal static class ScreensPlan
                         Ages.Add(Now - look.At);
                         if (_until != 0 && look.At + 250 > _until) Left.Add(_until - Now);
                         _until = look.At + 250;
-                        Screens.Permit(new FronteraScreenStamp(_generation, _generation), look, look.At + 250);
+                        Screens.Permit(new FronteraScreenStamp(_generation, _generation), look, Now + 3000);
                     }
                 }
                 _news.WaitOne(100);
@@ -161,6 +162,7 @@ internal static class ScreensPlan
                 Times.Add(double.Parse(parts["ms"], CultureInfo.InvariantCulture));
                 if (parts["size"] != seen.Width + "x" + seen.Height) { Bad++; Write("bad " + answer); }
                 if (int.Parse(parts["colors"]) < 10 && Plain++ == 0) Write("plain " + answer);
+                Good.Add((long)double.Parse(parts["left"], CultureInfo.InvariantCulture));
                 if (_doubt) AfterDoubt++;
                 if (generation == _generation && OnContext++ == 0) Write("first " + answer);
                 return true;
@@ -172,7 +174,7 @@ internal static class ScreensPlan
             lock (_gate)
             {
                 string Of(List<long> list) { var all = list.OrderBy(it => it).ToArray(); return all.Length == 0 ? "none" : $"n={all.Length} least={all[0]} p5={all[all.Length / 20]} median={all[all.Length / 2]} p95={all[all.Length * 95 / 100]} most={all.Last()}"; }
-                return "age when renewed: " + Of(Ages) + "; left of the leave before: " + Of(Left);
+                return "age when renewed: " + Of(Ages) + "; left of the leave before: " + Of(Left) + "; a picture is still good for: " + Of(Good);
             }
         }
 

@@ -61,17 +61,21 @@ namespace EightWest.Agent
         FronteraScreenHelper TakeHelper();
         // A helper that has ended for certain, or zero. Once for each.
         uint TakeGone();
-        // Lets the helper in this look see exactly this screen until then, as long as all that the look rests on still holds.
-        void Permit(FronteraScreenStamp stamp, FronteraScreenLook look, long until);
+        // Lets the helper in this look see exactly this screen, as long as all that the look rests on still holds. Only for the last
+        // look that Look gave. It ends with the age of that look or with the attempt's authority, whichever comes first.
+        void Permit(FronteraScreenStamp stamp, FronteraScreenLook look, long authority);
         // The attempt has its authority until then, but nobody may see anything. A helper may go on comparing the sign-in page with
         // itself, because a page that was not watched all the time cannot be shown. A display that is off is woken, once.
-        void Compare(long until);
+        void Compare(long authority);
         // Nobody may see anything. Works at once.
         void Revoke();
         // Windows reported a change. No look from before it counts any more.
         void Invalidate();
         // What the helpers themselves say after the last revocation: keys released and memory given back. Not what the peer says.
         Task<FronteraTunnelRunDrain> SettleAsync(long until);
+        // Completes once every helper of this attempt has ended for certain, however long that takes. False when one of them may
+        // have left a key down. It says nothing about whether the end was clean.
+        Task<bool> Gone { get; }
     }
 
     // The Agent's half of one attempt that follows the Windows screen. The run keeps its own steps and limits, and this answers
@@ -482,14 +486,19 @@ namespace EightWest.Agent
                         if (_revoked) return true;
                         // Nothing may be seen, but the attempt itself goes on. The peer has to hear that, or it would end with its last permit.
                         waiting = new FronteraControlMessage(Op.Permit) { Version = ++_version, SeenAt = shared, Until = FronteraSharedClock.At(shared, now, limits.Value.Until), View = false, Control = false, Seen = default };
+                        // Who is signed in is known apart from what may be seen. The peer follows the first person who signs in, and has to hear that.
+                        if (look != null && look.At <= now && now - look.At < FronteraConsoleObserver.StaleMs && look.Seen.Session != 0 && look.Seen.Verified)
+                        {
+                            waiting.Seen = look.Seen;
+                            waiting.SeenAt = FronteraSharedClock.At(shared, now, look.At);
+                        }
                     }
-                    _screens.Compare(Math.Min(FronteraTunnelRunClock.Add(now, FronteraConsoleObserver.StaleMs), limits.Value.Until));
+                    _screens.Compare(limits.Value.Until);
                     Post(waiting);
                 }
                 return true;
             }
 
-            var until = Math.Min(FronteraTunnelRunClock.Add(look.At, FronteraConsoleObserver.StaleMs), limits.Value.Until);
             FronteraControlMessage permit;
             FronteraScreenStamp stamp;
             lock (_leave)
@@ -508,11 +517,11 @@ namespace EightWest.Agent
                         Version = _version, SeenAt = FronteraSharedClock.At(shared, now, look.At), Until = FronteraSharedClock.At(shared, now, limits.Value.Until), View = true, Control = false, Seen = look.Seen,
                     };
                 }
-                if (stamp.Mapping != 0) _screens.Permit(stamp, look, until);
+                if (stamp.Mapping != 0) _screens.Permit(stamp, look, limits.Value.Until);
                 else
                 {
                     _screens.Revoke();
-                    _screens.Compare(until);
+                    _screens.Compare(limits.Value.Until);
                 }
                 Post(permit);
             }
@@ -562,7 +571,8 @@ namespace EightWest.Agent
             await _owner.Gone.ConfigureAwait(false); // However long Windows takes. The next attempt waits for this too.
             await Task.WhenAny(_revokedSignal.Task, Task.Delay(FinishMs)).ConfigureAwait(false);
             if (_revokedSignal.Task.IsCompleted) await _drained.Task.ConfigureAwait(false);
-            Release(result);
+            Quietly(_screens.Dispose);
+            Release(result, await _screens.Gone.ConfigureAwait(false)); // However long that takes as well. Nothing of this attempt is left then.
         }
 
         // What is left of a limit that began with the Stop. Never asks the run's clock, which may be the thing that failed.
@@ -638,15 +648,14 @@ namespace EightWest.Agent
             return _drained.Task.IsCompleted ? _drained.Task.Result : default;
         }
 
-        private void Release(FronteraPeerResult result)
+        private void Release(FronteraPeerResult result, bool nothingHeld)
         {
-            Quietly(_screens.Dispose);
             if (result?.Phase != FronteraPeerPhase.Closed) Confirmed = false;
             bool hadMedia;
             lock (_gate) hadMedia = _hadMedia;
             if (hadMedia) _binding.Run.DisposeStopProof(Identity, _begin);
             _binding.Run.DetachMediaObserver(this);
-            _binding.Run.RecordHostExit(_binding.Generation, _attempt, hadMedia);
+            _binding.Run.RecordHostExit(_binding.Generation, _attempt, hadMedia, everythingGone: nothingHeld);
             _completed.TrySetResult(true);
             Quietly(_binding.WakeScheduler);
         }

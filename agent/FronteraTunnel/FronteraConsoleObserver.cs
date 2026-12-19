@@ -325,6 +325,9 @@ namespace EightWest.Agent
                 : new FronteraObservationResult(FronteraObservationDisposition.Current, FronteraObservationReason.None, seen);
         }
 
+        // A locked or sign-in screen, by the same rule that decides what may be shown.
+        internal static bool Protected(FronteraSessionFacts session, FronteraConsoleDesktop desktop) => Kind(session, desktop, out _) is FronteraScreenKind.SignIn or FronteraScreenKind.Locked;
+
         private static FronteraScreenKind Kind(FronteraSessionFacts session, FronteraConsoleDesktop desktop, out FronteraObservationReason reason)
         {
             reason = FronteraObservationReason.Desktop;

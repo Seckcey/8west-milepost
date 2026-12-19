@@ -28,7 +28,7 @@ namespace EightWest.Agent
     }
 
     // What became of the one event that wakes a display.
-    internal enum FronteraWakeResult : byte { None, Sent, Late, OtherScreen, ScreenSaver, Unknown, Refused }
+    internal enum FronteraWakeResult : byte { None, Sent, Late, OtherScreen, ScreenSaver, Unknown, Refused, DisplayOn, Unlocked }
 
     internal sealed class FronteraHelperMessage
     {
@@ -38,7 +38,7 @@ namespace EightWest.Agent
         internal ulong Section, Channel;               // Open
         internal ulong Revision;                       // Permit, Revoke, Wake, Keep; Account and Display name the one that they answer
         internal ulong Look;                           // Permit, Wake: the look that it rests on; Look: its own number; Page: the display it was of
-        internal ulong At;                             // Permit, Wake: its end; Look, Page: when Windows was asked
+        internal ulong At;                             // Permit, Wake, Keep: its end; Look, Page: when Windows was asked
         internal uint Generation, Mapping;             // Permit; Account has the last ones
         internal uint Context, Layout;                 // Permit: the Agent's own numbers
         internal uint Session;                         // Look
@@ -76,10 +76,10 @@ namespace EightWest.Agent
                         && f.U32(ref m.Context) && f.U32(ref m.Layout) && (m.Layout != 0 || m.Mapping == 0) && f.U32(ref m.PageRevision) && (m.Mapping != 0 || m.PageRevision == 0);
                 case FronteraHelperOp.Revoke: return f.U64(ref m.Revision) && m.Revision != 0;
                 case FronteraHelperOp.Wake: return f.U64(ref m.Revision) && m.Revision != 0 && Moment(f, ref m.Look) && Moment(f, ref m.At);
-                case FronteraHelperOp.Keep: return f.U64(ref m.Revision) && m.Revision != 0 && f.Yes(ref m.On);
+                case FronteraHelperOp.Keep: return f.U64(ref m.Revision) && m.Revision != 0 && f.Yes(ref m.On) && Moment(f, ref m.At);
                 case FronteraHelperOp.Display:
                     var woken = (byte)m.Woken;
-                    if (!f.U64(ref m.Revision) || m.Revision == 0 || !f.Choice(ref woken, 6) || !f.Yes(ref m.On)) return false;
+                    if (!f.U64(ref m.Revision) || m.Revision == 0 || !f.Choice(ref woken, 8) || !f.Yes(ref m.On)) return false;
                     m.Woken = (FronteraWakeResult)woken;
                     return true;
                 case FronteraHelperOp.Finish:
