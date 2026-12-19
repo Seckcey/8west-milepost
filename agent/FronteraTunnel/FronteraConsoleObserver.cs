@@ -236,7 +236,7 @@ namespace EightWest.Agent
         private readonly HashSet<uint> _retired = new HashSet<uint>();
         private FronteraPageEvidence _page;
         private long _now = long.MinValue, _sessionSequence = long.MinValue, _surfaceSequence = long.MinValue;
-        private uint _logonNumber, _layoutNumber, _context, _lastContext, _helper;
+        private uint _logonNumber, _layoutNumber, _context, _lastContext, _helper, _pageRevision;
         private bool _pageBroken;
 
         /// <param name="lastContext">Tests only: starts the context numbers near their end.</param>
@@ -337,30 +337,39 @@ namespace EightWest.Agent
             _helper = helper;
             _surfaceSequence = long.MinValue;
             _page = null;
+            _pageRevision = 0;
             _pageBroken = false;
         }
 
         // True while the page is the one this context was given for. Before a helper's first picture there is nothing to compare.
-        // After that, silence is doubt. After a contradiction, only a new first picture counts.
+        // After that, silence is doubt. After a contradiction or a gap, only a new first picture with a new revision counts.
         private bool SamePage(FronteraPageEvidence page, FronteraSurfaceFacts surface)
         {
             var last = _page;
             if (page == null) return last == null;
-            if (page.Helper != surface.Helper || page.Session != surface.Session || !surface.Layout.Equals(page.Layout) || !Fresh(page.Time)
-                || (last != null && page.Sequence < last.Sequence)) return false;
+            if (page.Helper != surface.Helper) return false; // Late news from a helper that was replaced.
+            if (last != null && page.Sequence < last.Sequence) return false;
             if (last != null && page.Sequence == last.Sequence)
             {
-                if (!page.Equals(last)) _pageBroken = true; // One number, two stories.
+                // One number, one story. Repeating it makes it no younger.
+                if (!page.Equals(last) || !Fresh(last.Time) || !Fits(page, surface)) _pageBroken = true;
                 return !_pageBroken;
             }
-            var next = page.Revision != 0 && (last == null || page.Revision > last.Revision);
-            var fine = page.Comparison == FronteraPageComparison.Initial ? next && (last == null || _pageBroken)
-                : last != null && !_pageBroken && (page.Comparison == FronteraPageComparison.Same ? page.Revision == last.Revision
-                    : page.Comparison == FronteraPageComparison.Changed && next);
-            _pageBroken = !fine;
+
+            var first = last == null;
+            if (!first && (page.Time < last.Time || page.Time - last.Time > StaleMs)) _pageBroken = true;
+            var next = page.Revision > _pageRevision;
+            var fine = Fresh(page.Time) && Fits(page, surface)
+                && (page.Comparison == FronteraPageComparison.Initial ? next && (first || _pageBroken)
+                    : !first && !_pageBroken && (page.Comparison == FronteraPageComparison.Same ? page.Revision == last.Revision
+                        : page.Comparison == FronteraPageComparison.Changed && next));
             _page = page;
+            _pageRevision = Math.Max(_pageRevision, page.Revision);
+            _pageBroken = !fine;
             return fine && page.Comparison != FronteraPageComparison.Changed; // A change always ends the context, also when the old page returns.
         }
+
+        private static bool Fits(FronteraPageEvidence page, FronteraSurfaceFacts surface) => page.Session == surface.Session && surface.Layout.Equals(page.Layout);
 
         private bool Fresh(long time) => time <= _now && _now - time <= StaleMs;
 

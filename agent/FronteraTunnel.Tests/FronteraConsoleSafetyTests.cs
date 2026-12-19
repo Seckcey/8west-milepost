@@ -16,13 +16,14 @@ using Status = EightWest.Agent.FronteraLogonStatus;
 // work is in progress. Frontera's safety_tests.cpp has the other half, with real windows. Made-up screens and keys only.
 internal static class FronteraConsoleSafetyTests
 {
-    private static int _checks;
+    private static int _checks, _overtaken;
 
     internal static int Run()
     {
-        _checks = 0;
+        _checks = _overtaken = 0;
         for (var barrier = 0; barrier < 5; barrier++)
             for (var iteration = 0; iteration < 100; iteration++) Transition(barrier, iteration);
+        Check(_overtaken > 0, "pictures were overtaken by a change");
         Identities();
         Stops();
         return _checks;
@@ -142,10 +143,11 @@ internal static class FronteraConsoleSafetyTests
         }
         Require(front == away, what + "the barrier was reached");
         if (iteration / 4 % 2 != 0) Notice();
-        var seen = noticed;
-        var counted = stage == 1 ? state.EndCapture(rig.Now, Scope, capture, true) : stage == 2 ? state.Frame(rig.Now, Scope, capture, pending) : stage == 3 && state.Ack(rig.Now, pending);
-        Check(!(counted && seen), what + "an old picture does not count");
+        // The viewer paints what it receives until it is told. The host looks at Windows again before it counts anything.
+        if (stage == 3 && !noticed) _overtaken++;
         Notice();
+        var counted = stage == 1 ? state.EndCapture(rig.Now, Scope, capture, true) : stage == 2 ? state.Frame(rig.Now, Scope, capture, pending) : stage == 3 && state.Ack(rig.Now, pending);
+        Check(!counted, what + "an old picture does not count");
         Check(!state.Control && state.BeginInput(rig.Now, old, 1, 1, FronteraInputEffect.Down, 10) == 0 && !state.Ack(rig.Now, old), what + "the old screen takes nothing more");
         home.Held.Clear(); // Released where they were pressed.
         foreach (var kind in new[] { Owed.Input, Owed.Helper, Owed.Peer, Owed.Viewer }) attempt.GiveBack(generation, kind, kind != Owed.Input || !doubted);

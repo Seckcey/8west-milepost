@@ -94,7 +94,7 @@ internal static class FronteraConsoleObserverTests
         internal FronteraObservationResult Sample(int after = 100)
         {
             Now += after;
-            if (Page != null && Page.Helper == Helper && Page.Time < Now - 200) Page = new FronteraPageEvidence(++_page, Now, Session, Helper, Layout, Page.Revision, Comparison.Same);
+            if (Page != null && Page.Helper == Helper && Page.Time < Now - 100) Page = new FronteraPageEvidence(++_page, Now, Session, Helper, Layout, Page.Revision, Comparison.Same);
             var session = Facts();
             return Last = Observer.Observe(Now, session, Helper, Surface(), Page, Stop);
         }
@@ -395,6 +395,47 @@ internal static class FronteraConsoleObserverTests
         rig.Page = delayedPage;
         rig.Now += 100;
         Check(rig.Observer.Observe(rig.Now, rig.Facts(), 6, rig.Surface(), rig.Page, false).Reason == Reason.Page, "and so is its late page");
+
+        // Every field of a report is part of its story. After a contradiction only a first picture with a new revision helps.
+        FronteraPageEvidence Report(Rig it, long sequence, uint revision, Comparison comparison, long age = 0, uint session = 2, FronteraLayoutIdentity layout = null)
+            => new FronteraPageEvidence(sequence, it.Now - age, session, 5, layout ?? Screen, revision, comparison);
+        Reason Look(Rig it, FronteraPageEvidence page, int after = 100)
+        {
+            it.Now += after;
+            return it.Observer.Observe(it.Now, it.Facts(), 5, it.Surface(), page == null ? null : new FronteraPageEvidence(page.Sequence, page.Time + after, page.Session, page.Helper,
+                page.Layout, page.Revision, page.Comparison), false).Reason;
+        }
+        foreach (var same in new[] { true, false }) // the same sequence again, or the next one
+            foreach (var (what, make) in new (string, Func<Rig, FronteraPageEvidence>)[]
+            {
+                ("layout", it => Report(it, same ? 2 : 3, 5, Comparison.Same, layout: Layout(target: 5))), ("session", it => Report(it, same ? 2 : 3, 5, Comparison.Same, session: 3)),
+                ("comparison", it => Report(it, same ? 2 : 3, 5, Comparison.Indeterminate)), ("rollback", it => Report(it, same ? 2 : 3, 2, Comparison.Same)),
+                ("revision", it => Report(it, same ? 2 : 3, 6, Comparison.Same)), ("future", it => Report(it, same ? 2 : 3, 5, Comparison.Same, age: -50)),
+                ("past", it => Report(it, same ? 2 : 3, 5, Comparison.Same, age: 150)),
+            })
+            {
+                rig = new Rig();
+                rig.Settle();
+                Check(Look(rig, Report(rig, 1, 5, Comparison.Initial)) == Reason.None && Look(rig, Report(rig, 2, 5, Comparison.Same)) == Reason.None, "a page is followed");
+                Check(Look(rig, make(rig)) == Reason.Page, "a contradicting " + what + " is doubt");
+                Check(Look(rig, Report(rig, 4, 5, Comparison.Same)) == Reason.Page && Look(rig, Report(rig, 5, 7, Comparison.Changed)) == Reason.Page, "that no later report takes back: " + what);
+                Check(Look(rig, Report(rig, 6, 7, Comparison.Initial)) == Reason.Page && Look(rig, Report(rig, 7, 3, Comparison.Initial)) == Reason.Page, "nor a first picture with a used revision: " + what);
+                Check(Look(rig, Report(rig, 8, 8, Comparison.Initial)) == Reason.Settling && Look(rig, Report(rig, 9, 8, Comparison.Same)) == Reason.None, "a new first picture does: " + what);
+            }
+
+        // The comparison has to go on by itself, whatever else is fresh.
+        foreach (var gap in new[] { 250, 251 })
+        {
+            rig = new Rig();
+            rig.Settle();
+            Look(rig, Report(rig, 1, 1, Comparison.Initial));
+            var made = rig.Now;
+            FronteraPageEvidence At(long sequence, long time, uint revision, Comparison comparison) => new FronteraPageEvidence(sequence, time, 2, 5, Screen, revision, comparison);
+            Reason Raw(int after, FronteraPageEvidence page) { rig.Now += after; return rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), page, false).Reason; }
+            Check(Raw(100, At(1, made, 1, Comparison.Initial)) == Reason.None && Raw(100, At(1, made, 1, Comparison.Initial)) == Reason.None, "a report may be repeated while it is fresh");
+            Check(Raw(gap - 200, At(2, made + gap, 1, Comparison.Same)) == (gap == 250 ? Reason.None : Reason.Page), "the next one must follow within 250 ms, also after " + gap);
+            Check(gap == 250 || (Raw(100, At(3, rig.Now + 100, 1, Comparison.Same)) == Reason.Page && Raw(100, At(4, rig.Now + 100, 2, Comparison.Initial)) == Reason.Settling), "or the page starts again");
+        }
 
         // The same report may be used again while it is fresh. It cannot change its story.
         foreach (var (change, fine) in new (Func<FronteraPageEvidence, FronteraPageEvidence>, bool)[]
