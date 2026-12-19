@@ -605,6 +605,9 @@ function console_run(string $root): void
     console_check(!str_contains((string)json_encode($pdo->query('SELECT * FROM audit_log')->fetchAll()), CONSOLE_PARTS), 'the activity trail holds no parts');
 
     // ── 8. What a check-in leaves behind ──
+    $named = ['console_pilot' => ['agent_id' => 31]];
+    console_check(mp_frontera_tunnel_console_chosen($named, 31) && !mp_frontera_tunnel_console_chosen($named, 32) && !mp_frontera_tunnel_console_chosen($named, 0)
+        && !mp_frontera_tunnel_console_chosen([], 31) && !mp_frontera_tunnel_console_chosen(null, 31), 'only the named computer is chosen');
     console_check(mp_frontera_candidate_stored(json_encode($full)) === CONSOLE_PARTS && mp_capabilities_from_stored(json_encode($full)) === $both, 'the parts are kept beside the capabilities and are not one');
     foreach ([null, '', strtoupper(CONSOLE_PARTS), str_repeat('0', 64), CONSOLE_PARTS . 'ab', 7, [CONSOLE_PARTS]] as $wrong) {
         console_check(mp_frontera_candidate_add($both, $wrong) === $both, 'a malformed report of the parts is dropped');

@@ -265,6 +265,12 @@ function mp_frontera_tunnel_console_standing(array $config, array $row, array $s
         ? ['payload' => MP_FRONTERA_CONSOLE_PAYLOAD, 'candidate_sha256' => $pilot['candidate_sha256']] : 'mismatch';
 }
 
+/** Whether somebody chose this computer for sessions on its Windows screen. The computer itself has no say in it. */
+function mp_frontera_tunnel_console_chosen(?array $config, int $agentId): bool
+{
+    return $agentId > 0 && ($config['console_pilot']['agent_id'] ?? null) === $agentId;
+}
+
 function mp_frontera_tunnel_config(): ?array
 {
     $profile = mp_frontera_tunnel_profile();
