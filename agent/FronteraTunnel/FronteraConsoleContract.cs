@@ -23,7 +23,11 @@ namespace EightWest.Agent
     internal static class FronteraConsoleContract
     {
         private const int HeaderBytes = 13, FrameBytes = 24, ScreenBytes = 10;
-        internal const uint MaxDimension = 16384;
+        private const uint MaxDimension = 16384;
+        private const ulong MaxPixels = 16777216; // 64 MiB uncompressed, the existing capture limit.
+
+        internal static bool ValidScreen(uint width, uint height)
+            => width != 0 && height != 0 && width <= MaxDimension && height <= MaxDimension && (ulong)width * height <= MaxPixels;
 
         // Stop may be Milepost-only on the lock and sign-in screens. The desktop and a UAC prompt need the local one.
         internal static bool CoverageAllows(FronteraScreenKind kind, FronteraStopCoverage coverage)
@@ -104,23 +108,22 @@ namespace EightWest.Agent
                 case FronteraConsoleOp.Switch:
                     return fromHost;
                 case FronteraConsoleOp.Screen:
-                    return fromHost && CoverageAllows(message.Kind, message.Coverage) && message.Width != 0 && message.Height != 0
-                        && message.Width <= MaxDimension && message.Height <= MaxDimension;
+                    return fromHost && CoverageAllows(message.Kind, message.Coverage) && ValidScreen(message.Width, message.Height);
                 case FronteraConsoleOp.Ack:
-                    return !fromHost && ValidFrame(message.Frame);
+                    return !fromHost && FrameSequence(message.Frame) != 0;
                 default:
                     return false;
             }
         }
 
-        // The picture's number (1 to 2^53 - 1), then 16 random bytes that cannot all be zero.
-        private static bool ValidFrame(byte[] frame)
+        // The picture's number (1 to 2^53 - 1), then 16 random bytes that cannot all be zero. Returns zero when not valid.
+        internal static ulong FrameSequence(byte[] frame)
         {
-            if (frame == null || frame.Length != FrameBytes) return false;
+            if (frame == null || frame.Length != FrameBytes) return 0;
             var sequence = (ulong)Read(frame, 0) << 32 | Read(frame, 4);
-            if (sequence < 1 || sequence > 0x1FFFFFFFFFFFFFUL) return false;
-            for (var index = 8; index < FrameBytes; index++) if (frame[index] != 0) return true;
-            return false;
+            if (sequence > 0x1FFFFFFFFFFFFFUL) return 0;
+            for (var index = 8; index < FrameBytes; index++) if (frame[index] != 0) return sequence;
+            return 0;
         }
 
         private static uint Read(byte[] bytes, int at)

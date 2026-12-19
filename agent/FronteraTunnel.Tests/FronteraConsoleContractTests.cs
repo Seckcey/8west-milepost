@@ -9,7 +9,7 @@ using EightWest.Agent;
 internal static class FronteraConsoleContractTests
 {
     // Frontera's web tests check the same hash, so the three versions cannot drift apart.
-    private const string SharedSha256 = "02ad3e0047535a0e258ad1e781d69c18a7197d9a06b9ab764fda095b8aa4c2ac";
+    private const string SharedSha256 = "2bfddc8bcf18aa2adeeae2e541e6bae7ced2c6618627382208a745ead7e9ece3";
     private static int _checks;
 
     internal static int Run()
@@ -23,6 +23,7 @@ internal static class FronteraConsoleContractTests
         Messages(lines);
         Traces(lines);
         QuietScreen();
+        EveryScopeFieldCounts();
         return _checks;
     }
 
@@ -32,7 +33,8 @@ internal static class FronteraConsoleContractTests
         foreach (var line in lines.Where(line => line.StartsWith("message ", StringComparison.Ordinal)))
         {
             var words = line.Split(' ');
-            var bytes = Enumerable.Range(0, words[4].Length / 2).Select(at => Convert.ToByte(words[4].Substring(at * 2, 2), 16)).ToArray();
+            var hex = words[4] == "-" ? "" : words[4];
+            var bytes = Enumerable.Range(0, hex.Length / 2).Select(at => Convert.ToByte(hex.Substring(at * 2, 2), 16)).ToArray();
             var fromHost = words[2] == "host";
             // A valid picture or typed input is still refused by the Agent.
             var content = bytes.Length > 4 && (bytes[4] == 3 || bytes[4] == 5);
@@ -53,6 +55,7 @@ internal static class FronteraConsoleContractTests
     private static void Traces(IEnumerable<string> lines)
     {
         FronteraConsoleState state = null;
+        FronteraConsoleScope scope = null;
         var trace = "";
         var traces = 0;
         foreach (var line in lines.Where(line => !line.StartsWith("message ", StringComparison.Ordinal)))
@@ -62,59 +65,116 @@ internal static class FronteraConsoleContractTests
                 var start = line.Split(' ');
                 trace = start[1];
                 traces++;
-                state = new FronteraConsoleState(long.Parse(start[2]), long.Parse(start[3]), long.Parse(start[4]), uint.Parse(start[5]), uint.Parse(start[6]));
+                scope = ScopeUntil(long.Parse(start[3]));
+                state = new FronteraConsoleState(scope, long.Parse(start[2]), long.Parse(start[4]), uint.Parse(start[5]), uint.Parse(start[6]));
                 continue;
             }
             var split = line.IndexOf(" => ", StringComparison.Ordinal);
-            var accepted = Apply(state, line.Substring(0, split).Split(' '));
-            var actual = string.Join(" ", accepted ? "ok" : "no", Name(state.Phase), state.Control ? "1" : "0", state.Generation, state.Mapping,
+            var accepted = Apply(state, scope, line.Substring(0, split).Split(' '));
+            var actual = string.Join(" ", accepted ? "ok" : "no", Name(state.Phase), state.Control ? "1" : "0", state.Stamp.Generation, state.Stamp.Mapping,
                 Name(state.Reason), state.Confirmed ? "1" : "0");
             Check(actual == line.Substring(split + 4), trace + ": " + line + " but got " + actual);
         }
-        Check(traces >= 48, "the shared traces were read");
+        Check(traces >= 70, "the shared traces were read");
     }
 
-    private static bool Apply(FronteraConsoleState state, string[] words)
+    private static FronteraConsoleScope ScopeUntil(long hard) => new FronteraConsoleScope("attempt-a", "connection-a", "binding-a", 7, hard);
+
+    private static FronteraFrameRef Picture(uint generation, uint mapping, ulong sequence, byte nonce)
+    {
+        var id = new byte[24];
+        for (var at = 7; at >= 0; at--, sequence >>= 8) id[at] = (byte)sequence;
+        id[8] = nonce;
+        return new FronteraFrameRef(new FronteraScreenStamp(generation, mapping), id);
+    }
+
+    private static bool Apply(FronteraConsoleState state, FronteraConsoleScope own, string[] words)
     {
         var now = long.Parse(words[0]);
         uint Number(int at) => uint.Parse(words[at]);
-        switch (words[1])
+        bool Flag(int at) => words[at] == "1";
+        FronteraFrameRef Frame() => Picture(Number(2), Number(3), ulong.Parse(words[4]), byte.Parse(words[5]));
+        var name = words[1];
+        var scope = own;
+        if (name.StartsWith("other:", StringComparison.Ordinal)) // Genuine evidence, but for another attempt.
+        {
+            name = name.Substring(6);
+            scope = new FronteraConsoleScope("attempt-b", own.Connection, own.Binding, own.Enrollment, own.HardExpiry);
+        }
+        switch (name)
         {
             case "observe":
-                return state.Observe(now, new FronteraConsoleObservation(words[2] == "1", Number(3), Named<FronteraConsoleLock>(words[4]), Number(5),
-                    words[6] == "1", Named<FronteraConsoleDesktop>(words[7]), words[8] == "1", Number(9), Number(10), Number(11), Number(12),
-                    words[13] == "local" ? FronteraStopCoverage.LocalVerified : words[13] == "milepost" ? FronteraStopCoverage.MilepostOnly : FronteraStopCoverage.None));
+                return state.Observe(now, scope, new FronteraConsoleObservation(Flag(2), Number(3), Named<FronteraConsoleLock>(words[4]), Number(5), Flag(6),
+                    Named<FronteraConsoleDesktop>(words[7]), Flag(8), Number(9), Number(10), Number(11), Number(12), Number(13),
+                    words[14] == "local" ? FronteraStopCoverage.LocalVerified : words[14] == "milepost" ? FronteraStopCoverage.MilepostOnly : FronteraStopCoverage.None));
             case "screen": return state.Screen(now);
-            case "frame": return state.Frame(now, ulong.Parse(words[2]), words[3] == "1");
-            case "ack": return state.Ack(now, Number(2), Number(3), ulong.Parse(words[4]));
-            case "input": return state.Input(now, Number(2), Number(3), ulong.Parse(words[4]), Number(5), Number(6), Named<FronteraInputEffect>(words[7]), Number(8));
-            case "grant": return state.Grant(now, long.Parse(words[2]));
-            case "authority": return state.Authority(now, words[2] == "1");
-            case "settle": return state.Settle(now, Number(2), words[3] == "1");
-            case "helper_lost": return state.HelperLost(now, Number(2));
-            case "stop": return state.Stop(now, Named<FronteraConsoleEnd>(words[2]));
-            case "receipt": return state.Receipt(now, words[2] == "1");
+            case "acquired": return state.Acquired(now, new FronteraScreenStamp(Number(2), Number(3)));
+            case "frame": return state.Frame(now, Frame());
+            case "ack": return state.Ack(now, Frame());
+            case "input": return state.BeginInput(now, Frame(), Number(6), Number(7), Named<FronteraInputEffect>(words[8]), Number(9)) != 0;
+            case "done": return state.CompleteInput(now, Number(2), Named<FronteraInputDelivery>(words[3]));
+            case "grant": return state.Grant(now, scope, long.Parse(words[2]));
+            case "authority": return state.Authority(now, scope, Flag(2), Flag(3));
+            case "settle": return state.Settle(now, scope, Number(2), Named<FronteraConsoleOwed>(words[3]), Flag(4));
+            case "helper_exited": return state.HelperExited(now, scope, Number(2));
+            case "stop": return state.Stop(now, scope, Named<FronteraConsoleEnd>(words[2]));
+            case "receipt": return state.Receipt(now, scope, Flag(2));
             case "tick": state.Tick(now); return true;
-            default: throw new InvalidOperationException("Unknown event in the shared cases: " + words[1]);
+            default: throw new InvalidOperationException("Unknown event in the shared cases: " + name);
         }
     }
+
+    private static FronteraConsoleObservation LockScreen()
+        => new FronteraConsoleObservation(true, 1, FronteraConsoleLock.Locked, 1, false, FronteraConsoleDesktop.Default, false, 0, 1, 1, 1280, 800,
+            FronteraStopCoverage.MilepostOnly);
 
     private static void QuietScreen()
     {
         const long threeMinutes = 180000;
-        var state = new FronteraConsoleState(0, threeMinutes + 5000, 3000);
-        Check(state.Observe(0, new FronteraConsoleObservation(true, 1, FronteraConsoleLock.Locked, 1, false, FronteraConsoleDesktop.Default, false, 0,
-            1, 1280, 800, FronteraStopCoverage.MilepostOnly)) && state.Screen(0), "a quiet lock screen opens");
+        var scope = ScopeUntil(threeMinutes + 5000);
+        var state = new FronteraConsoleState(scope, 0, 3000);
+        Check(state.Authority(0, scope, true, true) && state.Observe(0, scope, LockScreen()) && state.Screen(0), "a quiet lock screen opens");
         ulong pictures = 0;
+        var captures = 0;
         for (long now = 100; now <= threeMinutes; now += 100)
         {
-            Check(state.Grant(now, now + 3000), "the grant renews");
-            if (!state.NeedsFrame) continue;
-            pictures++;
-            Check(state.Frame(now, pictures, true) && state.Ack(now, 1, 1, pictures), "a genuine picture keeps it current");
+            Check(state.Grant(now, scope, now + 3000), "the grant renews");
+            if (state.NeedsAcquisition)
+            {
+                captures++;
+                Check(state.Acquired(now, state.Stamp), "a genuine capture counts");
+            }
+            if (state.NeedsFrame)
+            {
+                var frame = Picture(state.Stamp.Generation, state.Stamp.Mapping, ++pictures, 1);
+                Check(state.Frame(now, frame) && state.Ack(now, frame), "a genuine picture keeps it current");
+            }
+            Check(state.Control, "control never lapses on a healthy quiet screen");
         }
-        Check(state.Phase == FronteraConsolePhase.Controlling && state.Generation == 1 && pictures >= 85 && pictures <= 91,
-            "three quiet minutes stay on one screen with about one picture every two seconds");
+        Check(state.Phase == FronteraConsolePhase.Controlling && state.Stamp.Generation == 1 && pictures >= 80 && pictures <= 91
+            && captures >= 170 && captures <= 181, "three quiet minutes stay on one screen");
+    }
+
+    private static void EveryScopeFieldCounts()
+    {
+        var own = ScopeUntil(50000);
+        foreach (var other in new[]
+        {
+            null,
+            new FronteraConsoleScope("attempt-ax", own.Connection, own.Binding, 7, 50000),
+            new FronteraConsoleScope(own.Attempt, "connection-ax", own.Binding, 7, 50000),
+            new FronteraConsoleScope(own.Attempt, own.Connection, "binding-ax", 7, 50000),
+            new FronteraConsoleScope(own.Attempt, own.Connection, own.Binding, 8, 50000),
+            new FronteraConsoleScope(own.Attempt, own.Connection, own.Binding, 7, 50001),
+        })
+        {
+            var state = new FronteraConsoleState(own, 0, 1000);
+            Check(!state.Authority(0, other, true, true) && !state.Observe(0, other, LockScreen()) && !state.Grant(0, other, 2000)
+                && !state.HelperExited(0, other, 1) && !state.Stop(0, other, FronteraConsoleEnd.Stop) && state.Phase == FronteraConsolePhase.Switching,
+                "evidence that differs in one scope field is refused");
+            Check(state.Stop(0, own, FronteraConsoleEnd.Stop) && !state.Receipt(1, other, true) && state.Receipt(1, own, true) && state.Confirmed,
+                "only this attempt's receipt confirms it");
+        }
     }
 
     private static T Named<T>(string word) where T : struct
