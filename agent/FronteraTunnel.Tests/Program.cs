@@ -46,6 +46,8 @@ internal static partial class Program
                 return 0;
             }
             TestConsoleReports();
+            TestBlockedConsoleReport(withdrawFirst: false);
+            TestBlockedConsoleReport(withdrawFirst: true);
             TestOfferAndJson();
             TestEndpointAndBodies();
             TestVectors();
@@ -69,6 +71,58 @@ internal static partial class Program
         {
             Console.Error.WriteLine(error);
             return 1;
+        }
+    }
+
+    private static void TestBlockedConsoleReport(bool withdrawFirst)
+    {
+        using (var host = new FronteraInstalledForeground(() => 100, () => false))
+        using (var entered = new ManualResetEventSlim())
+        using (var cancel = new ManualResetEventSlim())
+        using (var release = new ManualResetEventSlim())
+        using (var finished = new ManualResetEventSlim())
+        {
+            var current = Offer();
+            var calls = 0;
+            Func<bool> stillCurrent = null;
+            var run = new WorkerFronteraRun(host, () => Volatile.Read(ref current),
+                () => new FronteraTunnelRunTime(100, 1800000000000), null, null,
+                readConsole: () => FronteraTunnelWindows.ConsoleState.Locked,
+                reportLocked: (offer, token, allowed) => {
+                    Interlocked.Increment(ref calls);
+                    stillCurrent = allowed;
+                    try
+                    {
+                        using (token.Register(() => { cancel.Set(); release.Wait(10000); }))
+                        {
+                            entered.Set();
+                            release.Wait(10000);
+                        }
+                    }
+                    finally { finished.Set(); }
+                });
+            run.Start();
+            try
+            {
+                Check(entered.Wait(5000) && stillCurrent(), "observer starts a current diagnostic");
+                if (withdrawFirst)
+                {
+                    Volatile.Write(ref current, null);
+                    Check(!stillCurrent(), "withdrawal prevents dispatch even in a blocked observer");
+                }
+                var stop = Task.Run(run.Stop);
+                Check(cancel.Wait(3000), "Stop initiates diagnostic cancellation");
+                Check(stop.Wait(1500) && run.Completion.Wait(1500) && !finished.IsSet,
+                    "a blocked HTTP cancellation cannot delay Stop or scheduler completion");
+                Check(!stillCurrent() && calls == 1 && !run.HadUnconfirmedStopCleanup,
+                    "no retry or fabricated media outcome from the observer");
+            }
+            finally
+            {
+                release.Set();
+                run.Stop();
+                Check(finished.Wait(5000) && run.Completion.Wait(5000), "observer and scheduler leave the fixture");
+            }
         }
     }
 

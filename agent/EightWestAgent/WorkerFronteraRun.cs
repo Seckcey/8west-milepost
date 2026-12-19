@@ -59,7 +59,8 @@ namespace EightWest.Agent
         private readonly Func<Wire.Request, CancellationToken, Wire.ExchangeReply> _exchange;
         private readonly IFronteraBrokerExpirySource _expirySource;
         private readonly IFronteraStopSignatureVerifier _stopVerifierOverride;
-        private readonly bool _observeConsole;
+        private readonly Func<FronteraTunnelWindows.ConsoleState> _readConsole;
+        private readonly Action<FronteraTunnelOffer, CancellationToken, Func<bool>> _reportLocked;
         private readonly CancellationTokenSource _observerStop = new CancellationTokenSource();
         private Epoch _activeEpoch;
         private int _stopping;
@@ -69,7 +70,8 @@ namespace EightWest.Agent
         internal WorkerFronteraRun(IFronteraTunnelForegroundHost host, Func<FronteraTunnelOffer> readOffer,
             Func<FronteraTunnelRunTime> readTime, Func<Wire.Request, CancellationToken, Wire.ExchangeReply> exchange,
             IFronteraBrokerExpirySource expirySource, IFronteraStopSignatureVerifier stopVerifier = null,
-            bool observeConsole = false)
+            Func<FronteraTunnelWindows.ConsoleState> readConsole = null,
+            Action<FronteraTunnelOffer, CancellationToken, Func<bool>> reportLocked = null)
         {
             _host = host;
             _readOffer = readOffer;
@@ -77,7 +79,8 @@ namespace EightWest.Agent
             _exchange = exchange;
             _expirySource = expirySource;
             _stopVerifierOverride = stopVerifier;
-            _observeConsole = observeConsole;
+            _readConsole = readConsole;
+            _reportLocked = reportLocked ?? Wire.ReportLocked;
         }
 
         internal Task Completion { get; private set; }
@@ -88,13 +91,18 @@ namespace EightWest.Agent
 
         private async Task RunWithObserverAsync()
         {
-            var observer = _observeConsole ? Task.Run(() => ObserveConsoleAsync(_observerStop.Token)) : Task.CompletedTask;
+            if (_readConsole != null) _ = Task.Run(() => ObserveConsoleAsync(_observerStop.Token));
             try { await RunAsync().ConfigureAwait(false); }
-            finally
-            {
-                _observerStop.Cancel();
-                await observer.ConfigureAwait(false);
-            }
+            finally { StopReporting(); }
+        }
+
+        private void StopReporting()
+        {
+            // Invalidate the dispatch check synchronously. Cancellation callbacks
+            // can block inside HTTP Abort, so neither Stop nor the media scheduler
+            // waits for the diagnostic. Its request also has its own timeout.
+            if (Interlocked.Exchange(ref _stopping, 1) == 0 && _readConsole != null)
+                _ = Task.Run(() => FronteraTunnelRun.CancelQuietly(_observerStop));
         }
 
         // Keep network I/O off the renewal and Stop scheduler. A missing report
@@ -107,10 +115,11 @@ namespace EightWest.Agent
                 try
                 {
                     var offer = BrokerAuthority();
-                    var locked = offer != null && FronteraTunnelWindows.ReadConsoleState() == FronteraTunnelWindows.ConsoleState.Locked;
+                    var locked = offer != null && _readConsole() == FronteraTunnelWindows.ConsoleState.Locked;
                     if (reports.Due(offer, _readTime().Elapsed, locked))
-                        Wire.ReportLocked(offer, cancellation, () => offer.IsCurrent(BrokerAuthority(), _readTime().Elapsed)
-                            && FronteraTunnelWindows.ReadConsoleState() == FronteraTunnelWindows.ConsoleState.Locked);
+                        _reportLocked(offer, cancellation, () => !Stopping && !cancellation.IsCancellationRequested
+                            && _readConsole() == FronteraTunnelWindows.ConsoleState.Locked
+                            && offer.IsCurrent(BrokerAuthority(), _readTime().Elapsed));
                 }
                 catch (Exception) { /* An unavailable diagnostic cannot retire a valid session. */ }
                 try { await Task.Delay(1000, cancellation).ConfigureAwait(false); }
@@ -145,8 +154,7 @@ namespace EightWest.Agent
 
         internal void Stop()
         {
-            Volatile.Write(ref _stopping, 1);
-            _observerStop.Cancel();
+            StopReporting();
             var active = Volatile.Read(ref _activeEpoch);
             if (active != null)
             {

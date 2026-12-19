@@ -179,7 +179,8 @@ namespace EightWest.Agent
                     if (host == null && hooks == null) host = InstalledFronteraForeground();
                     if (host == null) return;
                     existing = started = new WorkerFronteraRun(host, CurrentFronteraOffer, ReadFronteraRunTime,
-                        exchange, hooks?.FronteraBrokerExpiry, observeConsole: hooks == null && host is FronteraInstalledForeground);
+                        exchange, hooks?.FronteraBrokerExpiry, readConsole: hooks == null && host is FronteraInstalledForeground
+                            ? FronteraTunnelWindows.ReadConsoleState : null);
                     Volatile.Write(ref _fronteraRun, existing);
                 }
             }
