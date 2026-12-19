@@ -34,7 +34,7 @@ internal static class FronteraConsoleScreensTests
         {
             ("sign-in page", SignInPage), ("lock screen", LockScreen), ("first sign-in", FirstSignIn), ("approval prompt", ApprovalPrompt), ("somebody else", SomebodyElse), ("silent helper", SilentHelper),
             ("crash", Crash), ("never ready", NeverReady), ("refused start", RefusedStart), ("kept something", KeptSomething), ("no account", NoAccount), ("future", Future), ("settle at once", SettleAtOnce), ("hangs at the end", HangsAtTheEnd),
-            ("sleeping display", SleepingDisplay), ("display that stays off", DisplayStaysOff), ("bent accounts", BentAccounts), ("hanging session", HangingSession), ("old look", OldLook), ("peer refused", PeerRefused),
+            ("sleeping display", SleepingDisplay), ("display that stays off", DisplayStaysOff), ("bent accounts", BentAccounts), ("hanging session", HangingSession), ("old look", OldLook), ("peer refused", PeerRefused), ("slow log", SlowLog),
         };
         var failures = new List<string>();
         Task.WhenAll(cases.Select(it => Task.Run(async () =>
@@ -306,6 +306,7 @@ internal static class FronteraConsoleScreensTests
         internal bool LongOff => _display == FronteraDisplayState.Off && _clock.ElapsedMilliseconds - Interlocked.Read(ref _turned) > 400;
         internal volatile FronteraWakeResult Wakes = FronteraWakeResult.Sent;
         internal Action<Message> Bend; // Changes an account.
+        internal ManualResetEventSlim Log; // The log waits for this one.
         internal readonly List<string> Notes = new List<string>();
         internal int Looked;
         internal volatile int Front = 1, Person = 1;
@@ -318,7 +319,7 @@ internal static class FronteraConsoleScreensTests
         internal uint[] Contexts { get { lock (_contexts) return _contexts.ToArray(); } }
         internal volatile bool Driving = true;
 
-        internal World() { Screens = new FronteraConsoleScreens(() => Now, Evidence, this, () => Display, note => { lock (Notes) Notes.Add(note); }); }
+        internal World() { Screens = new FronteraConsoleScreens(() => Now, Evidence, this, () => Display, note => { Log?.Wait(20_000); lock (Notes) Notes.Add(note); }); }
         internal long Now => 1000 + _clock.ElapsedMilliseconds;
         internal void Fail(Exception error) { if (_fault == null) _fault = error; }
         internal Played Helper { get { lock (_helpers) return _helpers.LastOrDefault(); } }
@@ -727,6 +728,19 @@ internal static class FronteraConsoleScreensTests
                 await world.Until(() => world.Screens.Look()?.Disposition == Disposition.Current && world.Screens.Look().Seen.Context > context, "the same page gets a new number").ConfigureAwait(false);
                 await world.Showing(Kind.SignIn).ConfigureAwait(false);
             }
+        }
+    }
+
+    // The log may wait for somebody who waits for this.
+    private static async Task SlowLog()
+    {
+        using (var world = new World { Display = FronteraDisplayState.Off, Log = new ManualResetEventSlim() }.Start())
+        {
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            Check(world.Notes.Count == 0, "a log that hangs holds up nothing");
+            world.Log.Set();
+            await world.Until(() => { lock (world.Notes) return world.Notes.Count >= 4; }, "and still gets every line").ConfigureAwait(false);
+            lock (world.Notes) Check(world.Notes[0] == "The display is off." && world.Notes[1].Contains("wakes it"), "in order");
         }
     }
 

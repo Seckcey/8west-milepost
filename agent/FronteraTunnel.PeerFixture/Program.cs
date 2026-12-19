@@ -93,7 +93,12 @@ internal static class FixturePlan
         File.WriteAllLines(file, Lines);
     }
 
-    private static void Note(string name, bool passed, string detail = "") => Lines.Add($"{name} {(passed ? "pass" : "FAIL")} {detail}".TrimEnd());
+    private static void Note(string name, bool passed, string detail = "")
+    {
+        Lines.Add($"{name} {(passed ? "pass" : "FAIL")} {detail}".TrimEnd());
+        try { File.WriteAllLines(Path.Combine(Folder, "results", "progress.txt"), Lines); }
+        catch (IOException) { /* Somebody is reading it. */ }
+    }
 
     private static readonly FronteraPeerGate Gate = new FronteraPeerGate();
 

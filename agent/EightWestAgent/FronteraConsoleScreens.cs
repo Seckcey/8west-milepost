@@ -60,6 +60,7 @@ namespace EightWest.Agent
         private FronteraDisplayState _shown = FronteraDisplayState.Unknown;
         private bool _wakeSpent; // Once for each attempt, whatever became of it and whichever helper did it.
         private long _wokenAt, _authority;
+        private Task _noting = Task.CompletedTask;
         private bool _allClean = true, _allReleased = true; // Over all helpers of this attempt.
         private long _sequence, _startAfter;
 
@@ -119,6 +120,9 @@ namespace EightWest.Agent
             _session = session;
             _launcher = launcher;
         }
+
+        // Under the lock. The log gets its lines in order, but never while this is locked: whoever writes them may have a lock as well.
+        private void Note(string line) => _noting = _noting.ContinueWith(_ => { try { _note(line); } catch (Exception) { /* Only a log line. */ } }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
 
         public void Start(uint peer, Action fresh, Action doubt)
         {
@@ -203,7 +207,7 @@ namespace EightWest.Agent
             if (_wakeSpent) return;
             _wakeSpent = true; // Before it is asked for. Nobody finds out afterwards that it happened twice.
             _wokenAt = _now();
-            _note("The display is off. Helper " + helper.Number + " wakes it.");
+            Note("The display is off. Helper " + helper.Number + " wakes it.");
             Post(helper, new FronteraHelperMessage(Op.Wake) { Revision = ++helper.Revision, Look = (ulong)secure.Surface.Sequence, At = end });
         }
 
@@ -301,7 +305,7 @@ namespace EightWest.Agent
             {
                 if (_changes != changes) { _wake.Signal(); return true; } // All of this is from before something happened.
                 before = _look;
-                if (_wokenAt != 0 && _now() - _wokenAt > WakeMs) { _wokenAt = 0; _note("The display did not wake. It is not tried again."); }
+                if (_wokenAt != 0 && _now() - _wokenAt > WakeMs) { _wokenAt = 0; Note("The display did not wake. It is not tried again."); }
                 var helper = _helper;
                 var usable = helper != null && helper.Ready && !helper.Leaving && helper.Surface != null ? helper : null;
                 // The helper looks at its own pace. Its next look is worth a moment, and an old one is worth nothing.
@@ -341,7 +345,7 @@ namespace EightWest.Agent
             lock (_gate)
             {
                 if (shown == _shown) return false;
-                _note("The display is " + shown.ToString().ToLowerInvariant() + (_wokenAt != 0 && shown == FronteraDisplayState.On ? ", " + (_now() - _wokenAt) + " ms after it was woken." : "."));
+                Note("The display is " + shown.ToString().ToLowerInvariant() + (_wokenAt != 0 && shown == FronteraDisplayState.On ? ", " + (_now() - _wokenAt) + " ms after it was woken." : "."));
                 if (shown == FronteraDisplayState.On) _wokenAt = 0;
                 _shown = shown;
                 Forget();
@@ -464,8 +468,8 @@ namespace EightWest.Agent
                         break;
                     case Op.Account: HearAccount(helper, message); break;
                     case Op.Display:
-                        if (message.Woken != FronteraWakeResult.None) _note("Waking the display: " + message.Woken + ".");
-                        else if (message.On != helper.Keep) _note(message.On ? "The display is still being kept on." : "The display is not being kept on.");
+                        if (message.Woken != FronteraWakeResult.None) Note("Waking the display: " + message.Woken + ".");
+                        else if (message.On != helper.Keep) Note(message.On ? "The display is still being kept on." : "The display is not being kept on.");
                         break;
                 }
             }

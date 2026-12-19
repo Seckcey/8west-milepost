@@ -53,6 +53,10 @@ internal static class ScreensPlan
         private readonly object _gate = new object();
         private readonly Thread _allowing;
         private FronteraConsoleObservation _seen;
+        private readonly AutoResetEvent _news = new AutoResetEvent(false); // The attempt is told about each new look as well.
+        internal readonly List<long> Ages = new List<long>(); // How old the facts were when leave was renewed.
+        internal readonly List<long> Left = new List<long>(); // What was left of the leave before, at that moment.
+        private long _until;
         internal readonly FronteraConsoleScreens Screens;
         private readonly FronteraDisplayWatch _display;
         internal readonly List<string> Log = new List<string>();
@@ -69,7 +73,7 @@ internal static class ScreensPlan
             _display = new FronteraDisplayWatch(() => Screens?.Invalidate());
             Screens = new FronteraConsoleScreens(() => Now, FronteraTunnelWindows.ReadPhysicalSnapshot, Launcher(), () => _display.State, Write);
             _since = Now;
-            Screens.Start(_viewer.Id, () => { }, () => { _doubt = true; Screens.Revoke(); });
+            Screens.Start(_viewer.Id, () => _news.Set(), () => { _doubt = true; Screens.Revoke(); _news.Set(); });
             _allowing = new Thread(Allow) { IsBackground = true };
             _allowing.Start();
         }
@@ -91,7 +95,7 @@ internal static class ScreensPlan
                     {
                         Screens.Revoke();
                         Screens.Compare(Now + 250);
-                        if (_context != 0) { Write("hidden after " + OnContext + " pictures, " + look?.Disposition + " " + look?.Seen.Kind); _context = 0; }
+                        if (_context != 0) { Write("hidden after " + OnContext + " pictures, " + look?.Disposition + " " + look?.Seen.Kind + " " + look?.Reason + " age=" + (look == null ? -1 : Now - look.At)); _context = 0; }
                     }
                     else
                     {
@@ -102,13 +106,17 @@ internal static class ScreensPlan
                             _context = seen.Context;
                             _kind = seen.Kind;
                             OnContext = 0;
+                            _until = 0;
                             Write($"shows {seen.Kind} context={seen.Context} prelogon={seen.Prelogon} {seen.Width}x{seen.Height} stop={seen.Coverage}");
                         }
                         _seen = seen;
+                        Ages.Add(Now - look.At);
+                        if (_until != 0 && look.At + 250 > _until) Left.Add(_until - Now);
+                        _until = look.At + 250;
                         Screens.Permit(new FronteraScreenStamp(_generation, _generation), look, look.At + 250);
                     }
                 }
-                Thread.Sleep(80);
+                _news.WaitOne(100);
             }
         }
 
@@ -148,6 +156,15 @@ internal static class ScreensPlan
                 if (_doubt) AfterDoubt++;
                 if (seen.Context == _context && OnContext++ == 0) Write("first " + answer);
                 return true;
+            }
+        }
+
+        internal string Margins()
+        {
+            lock (_gate)
+            {
+                string Of(List<long> list) { var all = list.OrderBy(it => it).ToArray(); return all.Length == 0 ? "none" : $"n={all.Length} least={all[0]} p5={all[all.Length / 20]} median={all[all.Length / 2]} p95={all[all.Length * 95 / 100]} most={all.Last()}"; }
+                return "age when renewed: " + Of(Ages) + "; left of the leave before: " + Of(Left);
             }
         }
 
@@ -191,6 +208,7 @@ internal static class ScreensPlan
             var had = attempt.Pictures;
             attempt.Until(() => attempt.Pictures >= had + 200 || stopped.IsCancellationRequested, 60000);
             var times = attempt.Times.OrderBy(it => it).ToArray();
+            note("margins", true, attempt.Margins());
             note("two-hundred-pictures", attempt.Pictures >= had + 200 && attempt.Bad == 0, times.Length == 0 ? "none" : $"none={attempt.None} bad={attempt.Bad} context={context}->{attempt.Context} medianMs={times[times.Length / 2]:0.0} p95Ms={times[times.Length * 95 / 100]:0.0} slowestMs={times.Last():0.0}");
 
             var last = attempt.Helper.Number;
@@ -244,12 +262,15 @@ internal static class ScreensPlan
             {
                 attempt.Step();
                 var lines = attempt.Lines;
-                if (lines.Length != written) File.WriteAllLines(file + ".live", lines.Concat(new[] { "last kind=" + attempt.Kind + " context=" + attempt.Context }));
+                if (lines.Length != written)
+                    try { File.WriteAllLines(file + ".live", lines.Concat(new[] { "last kind=" + attempt.Kind + " context=" + attempt.Context })); }
+                    catch (IOException) { lines = new string[0]; } // Somebody is reading it. The next turn writes it.
                 written = lines.Length;
                 Thread.Sleep(40);
             }
             foreach (var line in attempt.Lines) note("log", true, line);
             var drain = attempt.Settle();
+            note("margins", true, attempt.Margins());
             note("watch", attempt.Bad == 0 && attempt.Pictures > 0, $"pictures={attempt.Pictures} none={attempt.None} bad={attempt.Bad} helpers={attempt.Helpers} gone={attempt.Gone} overtaken={attempt.AfterDoubt}");
             note("watch-settles-clean", drain.Confirmed, $"work={drain.WorkSettled} inputs={drain.HeldInputsReleased} buffers={drain.BuffersReturned}");
         }
