@@ -123,10 +123,12 @@ head_check(!str_contains(head($resume), 'Continue in Frontera'),
 $_GET['frontera_windows'] = 'check';
 $ready = head($resume);
 $section = explode('</section>', explode('id="frontera-windows"', $ready, 2)[1] ?? '')[0];
-head_check(str_contains($section, '<form method="post" action="/frontera-v2.php">')
-    && str_contains($section, 'name="csrf" value="tok"') && str_contains($section, 'name="id" value="7"')
-    && str_contains($section, 'name="target" value="' . str_repeat('f', 64) . '"')
-    && str_contains($section, 'name="action" value="open"') && str_contains($section, 'Continue in Frontera')
+head_check(substr_count($ready, 'action="/frontera-v2.php"') === 1
+    && str_contains($ready, '<form id="cp-frontera-open" method="post" action="/frontera-v2.php">')
+    && str_contains($ready, 'name="csrf" value="tok"') && str_contains($ready, 'name="id" value="7"')
+    && str_contains($ready, 'name="target" value="' . str_repeat('f', 64) . '"')
+    && str_contains($ready, 'name="action" value="open"') && str_contains($section, 'Continue in Frontera')
+    && str_contains($section, 'type="submit" form="cp-frontera-open"') && !str_contains($section, '<form')
     && !str_contains($section, '<script'), 'Ready requires an explicit new launch through the existing authenticated action');
 foreach ([
     ['online' => false], ['remoteDecision' => ['launch_allowed' => false]], ['remoteDecision' => ['credential_allowed' => false]],

@@ -108,7 +108,7 @@ function mp_computer_head(array $c): void
         <div>
           <a href="remote.php?id=<?= $id ?>"><?= $canConnect ? 'RustDesk' : 'RustDesk setup' ?></a>
           <?php if ($canConnectFrontera): ?>
-            <form method="post" action="<?= $fronteraV2 ? '/frontera-v2.php' : 'frontera.php' ?>">
+            <form id="cp-frontera-open" method="post" action="<?= $fronteraV2 ? '/frontera-v2.php' : 'frontera.php' ?>">
               <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
               <input type="hidden" name="id" value="<?= $id ?>">
               <input type="hidden" name="target" value="<?= e($fronteraTarget) ?>">
@@ -308,13 +308,7 @@ function mp_computer_head(array $c): void
   <div class="cp-callout-actions">
     <a class="<?= $resumeFrontera ? 'btn-ghost' : 'btn-primary' ?> btn-sm" href="remote.php?id=<?= $id ?>" target="_blank" rel="noopener noreferrer">Open RustDesk</a>
     <?php if ($resumeFrontera): ?>
-      <form method="post" action="/frontera-v2.php">
-        <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
-        <input type="hidden" name="id" value="<?= $id ?>">
-        <input type="hidden" name="target" value="<?= e($fronteraTarget) ?>">
-        <input type="hidden" name="action" value="open">
-        <button type="submit" class="btn-primary btn-sm">Continue in Frontera</button>
-      </form>
+      <button type="submit" form="cp-frontera-open" class="btn-primary btn-sm">Continue in Frontera</button>
     <?php else: ?>
       <a class="btn-ghost btn-sm" href="agent.php?id=<?= $id ?>&amp;frontera_windows=check">Check Frontera</a>
     <?php endif; ?>
