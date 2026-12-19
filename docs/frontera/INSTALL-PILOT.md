@@ -54,7 +54,7 @@ The computer keeps its place in Milepost. You do not enroll it again, and you do
   right. The Agent starts it only for a connection, and it stops again afterwards.
 - Milepost shows the computer online with version 1.33.8 after about a minute.
 - RustDesk works as before.
-- Start **Milepost - Westy** from the Start menu if its icon is missing, and choose **Resume Frontera**.
+- Start **Milepost - Westy** from the Start menu if its icon is missing. In its tray menu, choose **Allow Frontera sessions again**.
 
 A locked computer offers **Connect with Frontera** only after this pilot has also been switched on in Milepost for exactly this
 computer and this installer. Until then Frontera behaves as it did before.

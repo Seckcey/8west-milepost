@@ -4,8 +4,8 @@
   "version": "0.5.3",
   "files": {
     "staff-index.json": {
-      "sha256": "2cefeb139350b2601712e064644e906ec9f514e2c4c46c49c461b907e2fd9532",
-      "bytes": 181445
+      "sha256": "340978e485bbac41768bef53bbc4eb0d1ffd6f8ea0466a33a7827b5df39979d9",
+      "bytes": 181964
     }
   },
   "hash_format": "SHA-256 of the exact LF file bytes"

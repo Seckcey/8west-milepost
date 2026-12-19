@@ -22,15 +22,19 @@ The report runs separately from media renewal and Stop. Withdrawal of the offer,
 
 Milepost and the Agent check who may connect. A connection to a locked computer requires approval given in advance. Frontera has no password of its own. It does not save or log typed keys or screen images.
 
-On the desktop, the person at the computer sees a sharing panel with **Pause** and **Stop**. Windows does not show the panel on the lock screen. There, only the technician can stop the session; the page says so.
+In the lock screen pilot, the desktop panel says **IT support connected** with the time and **Can see and control this PC**. It has one button, **Stop**. Windows does not show the panel on the lock screen. There, only the technician can stop the session; the page says so. On computers without the pilot, the desktop panel has **Pause** and **Stop**.
+
+In Westy's tray menu, **Stop Westy computer control** stops Westy's computer control. It does not end a Frontera session. Use **Stop** on the Frontera panel or in its viewer to end that session. To allow new Frontera sessions after pausing them, choose **Allow Frontera sessions again** in Westy's tray menu.
 
 Administrator prompts pause the view until someone answers at the computer. AltGr and dead keys are refused with a message. Ctrl+Alt+Del cannot be sent. The name under **Other user** cannot be typed in this pilot.
 
 ## Connecting with Frontera
 
-RustDesk is the normal way to connect. When RustDesk is not ready and Frontera is ready, choose **Connect with Frontera**. When RustDesk is ready, choose **RustDesk didn't connect?**, then **Frontera** to use the fallback. If Frontera needs your 8 West ID sign-in, the button says **Sign in with 8 West ID**. Existing valid enrollment and current staff and device access are checked. A nominated test scope can limit the option to one selected computer and technician.
+RustDesk is the normal way to connect. When RustDesk is not ready and Frontera is ready, choose **Connect with Frontera**. When RustDesk is ready, choose **RustDesk didn't connect?**, then **Connect with Frontera** to use the fallback. If Frontera needs your 8 West ID sign-in, the button says **Connect with Frontera (8 West ID sign-in)**. Existing valid enrollment and current staff and device access are checked. A nominated test scope can limit the option to one selected computer and technician.
 
-When the menu says it is waiting for Frontera to check in, **Refresh status** checks the computer again. Start a request when Frontera is ready. Only one Frontera request can be open at a time. If one is still open, use **Stop** in its tab or wait for it to expire. If a request is still waiting, its **Refresh status** checks that request without starting another. Check the status on the page, or select **Stop** to cancel.
+Use **Refresh status** to check the computer again. Start a request when Frontera is ready. Only one Frontera request can be open at a time. If one is still open, use **Stop** in its tab or wait for it to expire. If a request is still waiting, its **Refresh status** checks that request without starting another. Check the status on the page, or select **Stop** to cancel.
+
+If the page says the last Frontera session did not finish, it usually clears by itself within about a minute. Choose **Refresh status**. If it stays, restart Windows on that computer. Choose **Restart**, not **Shut down**. If it still stays, use RustDesk and report it.
 
 On an explicit managed launch, a supported browser checks viewer reachability when managed preview is enabled. If the viewer is known to be unavailable, open Milepost in a browser connected to the private network and try again. An inconclusive check continues the normal protected request. A viewer that fails or takes too long to load reports that condition. RustDesk remains available under its existing readiness rules.
 
@@ -40,13 +44,13 @@ Assigned employee access is a separate optional flow with its own current assign
 
 ## Staff support on Windows (v2)
 
-Sign in through [8 West ID](https://id.8westit.com) and open the Windows computer in Milepost. Use the Frontera fallback described above. Standing approval lets the nominated technician connect whenever needed without anyone clicking **Allow** on the computer. The sharing panel identifies the technician and offers **Stop**. In the lock screen pilot, the desktop panel also offers **Pause**. On the lock screen it is not visible; only the technician can stop the session there. The viewer offers **Fullscreen** and **Stop**. If Stop is unconfirmed, check the computer before treating the session as ended. RustDesk keeps its existing action and availability checks.
+Sign in through [8 West ID](https://id.8westit.com) and open the Windows computer in Milepost. Use the Frontera fallback described above. Standing approval lets the nominated technician connect whenever needed without anyone clicking **Allow** on the computer. The desktop sharing panel offers **Stop**. In the lock screen pilot, it is not visible on the lock screen; only the technician can stop the session there. The viewer offers **Fullscreen** and **Stop**. If Stop is unconfirmed, check the computer before treating the session as ended. RustDesk keeps its existing action and availability checks.
 
 The portal reads one `frontera.staff_tunnel_v2` profile. It nominates one tenant, staff user and primary client and agent pair. The optional `additional_devices` list accepts up to 63 more distinct enrolled agents, each with its own `client_id` and `agent_id` in that tenant. Each request rechecks current staff access and enrollment. Adding a computer does not approve sharing.
 
 ### Recording and withdrawing advance approval
 
-For a computer covered by advance approval, sign in to Milepost using **Continue with 8 West ID**. If you used a Milepost password, choose **Sign in with 8 West ID** for Frontera. Save your work before selecting **Switch to 8 West ID** on the sign-in page. This ends your local Milepost sign-in across tabs in the same browser. After signing in, reopen the computer and choose the Frontera fallback. Signing in does not start a session. To keep your current login, use **Back to computer**.
+For a computer covered by advance approval, sign in to Milepost using **Continue with 8 West ID**. If you used a Milepost password, choose **Connect with Frontera (8 West ID sign-in)**. Save your work before selecting **Switch to 8 West ID** on the sign-in page. This ends your local Milepost sign-in across tabs in the same browser. After signing in, reopen the computer and choose the Frontera fallback. Signing in does not start a session. To keep your current login, use **Back to computer**.
 
 Record an authorized managed support agreement in the protected profile's `support_approvals` list. An agreement can cover the Windows fleet. Record the covered enrollments individually so removing one computer leaves the others unchanged. A profile with advance approvals requires an active 8 West ID sign-in. A local Milepost login cannot use those approvals. Keep at most one record per nominated computer. Each record requires all of the following fields.
 
