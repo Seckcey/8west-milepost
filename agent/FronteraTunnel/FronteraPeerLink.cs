@@ -95,7 +95,7 @@ namespace EightWest.Agent
     internal interface IFronteraPeerPort : IDisposable
     {
         // Creates the pipe, starts the peer, holds its process and returns its connected stream, or null. Cancellation stops
-        // it before the start. Once Windows accepted the start, it returns only after it holds the process or the service stopped.
+        // it before the start. Once Windows may have started the service, WaitForExitAsync follows it to its end.
         Task<Stream> StartAsync(CancellationToken cancellation);
         // Checks the running service, its process, account, session, image and pipe end.
         bool VerifyPeer();
@@ -105,8 +105,95 @@ namespace EightWest.Agent
         Task<bool> WaitForExitAsync(int milliseconds, CancellationToken cancellation);
         // Ends all pending work on the pipe, which must not be tied to a cancellation token. Safe to call at any time.
         void Disconnect();
-        // Ends the process proven to be ours, and only that. Never stops a service, which may be running for someone else.
+        // Ends the process proven to belong to this launch, and only that. Never stops a service, which may be running for another.
         void Terminate();
+    }
+
+    internal enum FronteraServiceStart { NotAsked, Refused, Accepted, Uncertain }
+    internal enum FronteraServiceState { Unknown, Changing, Running, Stopped }
+
+    // The Windows calls behind one launch. Each answers for itself and decides nothing.
+    internal interface IFronteraPeerSystem : IDisposable
+    {
+        // Pins the reviewed image and creates this launch's own pipe.
+        bool Prepare();
+        Task<Stream> ConnectedAsync();
+        // Refused only when Windows says so for certain. A timeout is uncertain: the process may be running anyway.
+        FronteraServiceStart Start();
+        // The process number counts only while the service is running.
+        FronteraServiceState Query(out uint process);
+        // Opens a process for looking only, proves that it is the peer service's image and account, and keeps watching it.
+        bool Watch(uint process);
+        // The process at the other end of this launch's pipe, or zero.
+        uint PipeClient();
+        // Takes control of the watched process.
+        bool Own();
+        // Makes the owned process end when this one does.
+        bool Contain();
+        // The owned process still runs as the peer service, in session 0.
+        bool IsPeer();
+        // The watched process or any other of this image is still there, or Windows could not say.
+        bool AnyLeft();
+        void Disconnect();
+        void Terminate();
+    }
+
+    // Starts the peer service for one launch and decides whose process it is. The service name, account and image are the same
+    // for every launch. Only the pipe ties a process to this one, so nothing is contained or ended before that.
+    internal sealed class FronteraPeerLaunch : IFronteraPeerPort
+    {
+        private readonly IFronteraPeerSystem _system;
+        private volatile FronteraServiceStart _start;
+        private volatile uint _process; // Set only for a process that connected to this launch's pipe.
+
+        internal FronteraPeerLaunch(IFronteraPeerSystem system) { _system = system; }
+
+        public async Task<Stream> StartAsync(CancellationToken cancellation)
+        {
+            if (!_system.Prepare()) return null;
+            var connected = _system.ConnectedAsync();
+            cancellation.ThrowIfCancellationRequested();
+            _start = FronteraServiceStart.Uncertain; // Also when the call throws.
+            _start = _system.Start();
+            if (_start != FronteraServiceStart.Accepted) return null;
+
+            // Cancellation does not end this wait, because a service that was started must still be followed.
+            var clock = Stopwatch.StartNew();
+            uint process;
+            FronteraServiceState state;
+            while ((state = _system.Query(out process)) != FronteraServiceState.Running || process == 0)
+            {
+                if (state == FronteraServiceState.Stopped) return null;
+                await Task.Delay(clock.ElapsedMilliseconds < FronteraPeerOwner.StartupMs ? 5 : 250).ConfigureAwait(false);
+            }
+            if (!_system.Watch(process) || _system.Query(out var again) != FronteraServiceState.Running || again != process) return null;
+            var stream = await connected.ConfigureAwait(false);
+            if (_system.PipeClient() != process || !_system.Own()) return null;
+            _process = process;
+            return _system.Contain() ? stream : null;
+        }
+
+        public bool VerifyPeer() => VerifySameProcess() && _system.Query(out var process) == FronteraServiceState.Running && process == _process && _system.IsPeer();
+
+        // The watched handle stays open, so Windows cannot give this number to another process.
+        public bool VerifySameProcess() => _process != 0 && _system.PipeClient() == _process;
+
+        public async Task<bool> WaitForExitAsync(int milliseconds, CancellationToken cancellation)
+        {
+            var clock = Stopwatch.StartNew();
+            while (true)
+            {
+                if (_start == FronteraServiceStart.NotAsked || _start == FronteraServiceStart.Refused) return true;
+                // A service can be reported as stopped before its process has ended.
+                if (_system.Query(out _) == FronteraServiceState.Stopped && !_system.AnyLeft()) return true;
+                if (clock.ElapsedMilliseconds >= milliseconds || cancellation.IsCancellationRequested) return false;
+                await Task.Delay(5).ConfigureAwait(false);
+            }
+        }
+
+        public void Disconnect() => _system.Disconnect();
+        public void Terminate() { if (_process != 0) _system.Terminate(); }
+        public void Dispose() => _system.Dispose();
     }
 
     internal sealed class FronteraPeerOwner

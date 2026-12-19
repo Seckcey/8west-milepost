@@ -95,23 +95,24 @@ internal static class FixturePlan
     private static readonly FronteraPeerGate Gate = new FronteraPeerGate();
 
     private static async Task<FronteraPeerResult> LaunchAsync(string fault = null, string pin = null, bool job = true,
-        Func<WindowsPeerPort, Task> whileReady = null, CancellationToken stopped = default, FronteraPeerGate gate = null)
+        Func<FronteraPeerLaunch, WindowsPeerSystem, Task> whileReady = null, CancellationToken stopped = default, FronteraPeerGate gate = null)
     {
         var launch = FronteraPeerRecord.Random(FronteraPeerRecord.LaunchBytes);
-        var port = new WindowsPeerPort(Folder, launch, pin ?? File.ReadAllText(Path.Combine(Folder, "pin.txt")).Trim(), fault, job);
-        return await new FronteraPeerOwner(launch, gate ?? Gate).RunAsync(port, whileReady == null ? (Func<CancellationToken, Task>)null : _ => whileReady(port), stopped)
+        var system = new WindowsPeerSystem(Folder, launch, pin ?? File.ReadAllText(Path.Combine(Folder, "pin.txt")).Trim(), fault, job);
+        var port = new FronteraPeerLaunch(system);
+        return await new FronteraPeerOwner(launch, gate ?? Gate).RunAsync(port, whileReady == null ? (Func<CancellationToken, Task>)null : _ => whileReady(port, system), stopped)
             .ConfigureAwait(false);
     }
 
     private static async Task SuiteAsync(CancellationToken stopped)
     {
-        var first = await LaunchAsync(whileReady: async port =>
+        var first = await LaunchAsync(whileReady: async (port, system) =>
         {
             Note("peer-session-0-localservice-restricted-no-uiaccess", port.VerifyPeer());
-            Note("peer-has-no-gui-objects", port.GuiObjects(out var objects) && objects == 0, "objects=" + objects); // It also checks its own desktop before Ready.
-            Note("pipe-refuses-other-localservice", port.OtherLocalServiceIsRefused());
-            Note("second-pipe-with-this-name-refused", port.SecondPipeIsRefused());
-            Note("second-start-refused", port.SecondStartIsRefused());
+            Note("peer-has-no-gui-objects", system.GuiObjects(out var objects) && objects == 0, "objects=" + objects); // It also checks its own desktop before Ready.
+            Note("pipe-refuses-other-localservice", system.OtherLocalServiceIsRefused());
+            Note("second-pipe-with-this-name-refused", system.SecondPipeIsRefused());
+            Note("second-start-refused", system.SecondStartIsRefused());
             var waiting = await LaunchAsync(stopped: stopped).ConfigureAwait(false);
             Note("next-launch-waits-for-this-one", waiting.Failure == FronteraPeerFailure.Busy && port.VerifyPeer(), Detail(waiting));
             // Another program that ignores our gate. Its refused start must not touch the peer that is running.
@@ -148,28 +149,28 @@ internal static class FixturePlan
         var after = Handles();
         Note("hundred-launches", clean == 100, $"clean={clean} slowestMs={slowest}");
         Note("handles-after-hundred", after <= before + 10, $"before={before} after={after}");
-        Note("no-peer-left", WindowsPeerPort.PeerProcesses() == 0);
+        Note("no-peer-left", WindowsPeerSystem.PeerProcesses() == 0);
     }
 
     private static async Task BootAsync(CancellationToken stopped)
     {
         Lines.Add("run " + File.ReadAllText(Path.Combine(Folder, "results", "armed.txt")).Trim());
-        var before = WindowsPeerPort.SignedInUsers(out var sessionsBefore);
-        var result = await LaunchAsync(whileReady: port =>
+        var before = WindowsPeerSystem.SignedInUsers(out var sessionsBefore);
+        var result = await LaunchAsync(whileReady: (port, system) =>
         {
-            Note("peer-has-no-gui-objects", port.GuiObjects(out var objects) && objects == 0, "objects=" + objects);
+            Note("peer-has-no-gui-objects", system.GuiObjects(out var objects) && objects == 0, "objects=" + objects);
             return Task.CompletedTask;
         }, stopped: stopped).ConfigureAwait(false);
-        var after = WindowsPeerPort.SignedInUsers(out var sessionsAfter);
+        var after = WindowsPeerSystem.SignedInUsers(out var sessionsAfter);
         Note("before-any-sign-in", before == 0 && after == 0 && sessionsBefore > 0 && sessionsAfter > 0, $"users={before},{after} sessions={sessionsBefore},{sessionsAfter}");
-        Note("boot-launch", Clean(result), Detail(result) + " uptimeMs=" + WindowsPeerPort.Uptime());
-        Note("no-peer-left", WindowsPeerPort.PeerProcesses() == 0);
+        Note("boot-launch", Clean(result), Detail(result) + " uptimeMs=" + WindowsPeerSystem.Uptime());
+        Note("no-peer-left", WindowsPeerSystem.PeerProcesses() == 0);
     }
 
     // Holds Ready until something ends this process. The test then checks that the peer ends too.
-    private static Task HoldAsync(string file, bool job, CancellationToken stopped) => LaunchAsync(job: job, whileReady: async port =>
+    private static Task HoldAsync(string file, bool job, CancellationToken stopped) => LaunchAsync(job: job, whileReady: async (port, system) =>
     {
-        File.WriteAllText(file, "holding owner=" + Process.GetCurrentProcess().Id + " peer=" + port.ProcessId);
+        File.WriteAllText(file, "holding owner=" + Process.GetCurrentProcess().Id + " peer=" + system.ProcessId);
         await Task.Delay(50000, stopped).ConfigureAwait(false);
     }, stopped: stopped);
 
@@ -184,26 +185,24 @@ internal static class FixturePlan
     }
 }
 
-internal sealed class WindowsPeerPort : IFronteraPeerPort
+internal sealed class WindowsPeerSystem : IFronteraPeerSystem
 {
     private const string PeerService = "FronteraPeerFixture";
     private const uint OverlappedFirstDuplex = 0x40080003, RejectRemoteClients = 8, ClientAccess = 0x00100183;
     private const uint LookOnly = 0x00100000 | 0x1000; // synchronize, query limited
-    private const uint Own = LookOnly | 0x0400 | 0x0001 | 0x0100; // plus query, terminate, set quota
+    private const uint Control = LookOnly | 0x0400 | 0x0001 | 0x0100; // plus query, terminate, set quota
     private readonly string _image, _pin, _name, _launchText, _fault;
     private readonly bool _useJob;
     private readonly SecurityIdentifier _serviceSid;
     private FileStream _pinned;
     private NamedPipeServerStream _pipe;
-    private SafeProcessHandle _process; // Set only once the process is proven to be ours.
-    private volatile bool _accepted; // Windows took this start, so the service that runs now is ours until it stops.
+    private SafeProcessHandle _watched, _process; // Looking only, and later full control of the same process.
     private SafeFileHandle _job;
-    private long _created;
     private int _disconnected;
 
     internal uint ProcessId { get; private set; }
 
-    internal WindowsPeerPort(string folder, byte[] launch, string pin, string fault, bool useJob)
+    internal WindowsPeerSystem(string folder, byte[] launch, string pin, string fault, bool useJob)
     {
         _image = Path.Combine(folder, "peer_fixture.exe");
         _pin = pin;
@@ -214,43 +213,66 @@ internal sealed class WindowsPeerPort : IFronteraPeerPort
         _serviceSid = (SecurityIdentifier)new NTAccount("NT SERVICE", PeerService).Translate(typeof(SecurityIdentifier));
     }
 
-    public async Task<Stream> StartAsync(CancellationToken cancellation)
+    public bool Prepare()
     {
-        if (!PinImage()) return null;
+        if (!PinImage()) return false;
         var handle = CreatePipe(_name, _serviceSid);
-        if (handle.IsInvalid) { handle.Dispose(); return null; }
+        if (handle.IsInvalid) { handle.Dispose(); return false; }
         _pipe = new NamedPipeServerStream(PipeDirection.InOut, true, false, handle);
-        var connected = _pipe.WaitForConnectionAsync();
+        return true;
+    }
 
-        cancellation.ThrowIfCancellationRequested();
-        using (var service = new ServiceController(PeerService))
-            service.Start(_fault == null ? new[] { _launchText } : new[] { _launchText, _fault }); // Throws when it is already running.
-        _accepted = true;
-
-        // Windows may report the wrong process until the service is running. Cancellation does not end this wait, because
-        // a service that was started must still be held and ended.
-        var clock = Stopwatch.StartNew();
-        uint id;
-        while ((id = RunningProcess(PeerService, out var stopped)) == 0)
-        {
-            if (stopped) return null;
-            await Task.Delay(clock.ElapsedMilliseconds < FronteraPeerOwner.StartupMs ? 5 : 250).ConfigureAwait(false);
-        }
-        // Look first. Only a process that proves to be this peer is owned, and only an owned one can be contained or ended.
-        // Its number cannot be reused while either handle is open.
-        using (var candidate = OpenProcess(LookOnly, false, id))
-        {
-            if (candidate.IsInvalid || RunningProcess(PeerService, out _) != id || !IsPeer(candidate)
-                || !GetProcessTimes(candidate, out _created, out _, out _, out _)) return null;
-            var owned = OpenProcess(Own, false, id);
-            if (owned.IsInvalid || !GetProcessTimes(owned, out var created, out _, out _, out _) || created != _created) { owned.Dispose(); return null; }
-            ProcessId = id;
-            _process = owned;
-        }
-        if (_useJob && !Contain()) return null;
-        await connected.ConfigureAwait(false);
+    public async Task<Stream> ConnectedAsync()
+    {
+        await _pipe.WaitForConnectionAsync().ConfigureAwait(false);
         return _pipe;
     }
+
+    public FronteraServiceStart Start()
+    {
+        using (var service = new ServiceController(PeerService))
+            try
+            {
+                service.Start(_fault == null ? new[] { _launchText } : new[] { _launchText, _fault });
+                return FronteraServiceStart.Accepted;
+            }
+            catch (Exception error)
+            {
+                var code = ((error as Win32Exception) ?? (error.InnerException as Win32Exception))?.NativeErrorCode ?? 0;
+                return Refusals.Contains(code) ? FronteraServiceStart.Refused : FronteraServiceStart.Uncertain;
+            }
+    }
+
+    // Answers after which Windows has started nothing: file or access problems, already running, disabled, missing, stopping,
+    // failed dependencies, failed sign-in and marked for deletion. A request timeout (1053) is not one of them.
+    private static readonly int[] Refusals = { 2, 3, 5, 193, 577, 1055, 1056, 1058, 1059, 1060, 1061, 1068, 1069, 1072, 1075 };
+
+    public FronteraServiceState Query(out uint process)
+    {
+        process = 0;
+        using (var service = new ServiceController(PeerService))
+        using (var handle = service.ServiceHandle)
+        {
+            if (!QueryServiceStatusEx(handle, 0, out var status, Marshal.SizeOf(typeof(ServiceStatus)), out _) || status.Type != 0x10) return FronteraServiceState.Unknown;
+            if (status.State == 1) return FronteraServiceState.Stopped;
+            if (status.State != 4) return FronteraServiceState.Changing; // Its process number may be wrong.
+            process = status.ProcessId;
+            return FronteraServiceState.Running;
+        }
+    }
+
+    public bool Watch(uint process)
+    {
+        _watched = OpenProcess(LookOnly, false, process);
+        ProcessId = process;
+        return !_watched.IsInvalid && IsPeer(_watched);
+    }
+
+    public uint PipeClient() => GetNamedPipeClientProcessId(_pipe.SafePipeHandle, out var process) ? process : 0;
+    public bool Own() => !(_process = OpenProcess(Control, false, ProcessId)).IsInvalid;
+    public bool Contain() => !_useJob || AssignJob();
+    public bool IsPeer() => GetNamedPipeClientSessionId(_pipe.SafePipeHandle, out var session) && session == 0 && IsPeer(_process);
+    public bool AnyLeft() => (_watched != null && !_watched.IsInvalid && WaitForSingleObject(_watched, 0) != 0) || PeerProcesses() != 0;
 
     private bool IsPeer(SafeProcessHandle process)
     {
@@ -262,35 +284,15 @@ internal sealed class WindowsPeerPort : IFronteraPeerPort
                 && identity.Groups.Cast<SecurityIdentifier>().Contains(_serviceSid) && RestrictedSids(token).Contains(_serviceSid);
     }
 
-    public bool VerifyPeer()
-    {
-        return VerifySameProcess() && RunningProcess(PeerService, out _) == ProcessId
-            && GetNamedPipeClientSessionId(_pipe.SafePipeHandle, out var session) && session == 0 && IsPeer(_process);
-    }
-
-    public bool VerifySameProcess() => _process != null && GetNamedPipeClientProcessId(_pipe.SafePipeHandle, out var id) && id == ProcessId
-        && GetProcessTimes(_process, out var created, out _, out _, out _) && created == _created;
-
-    public async Task<bool> WaitForExitAsync(int milliseconds, CancellationToken cancellation)
-    {
-        var clock = Stopwatch.StartNew();
-        while (true)
-        {
-            if (!_accepted) return true;
-            if ((_process == null || WaitForSingleObject(_process, 0) == 0) && RunningProcess(PeerService, out var stopped) == 0 && stopped) return true;
-            if (clock.ElapsedMilliseconds >= milliseconds || cancellation.IsCancellationRequested) return false;
-            await Task.Delay(5).ConfigureAwait(false);
-        }
-    }
-
     public void Disconnect() { if (_pipe != null && Interlocked.Exchange(ref _disconnected, 1) == 0) _pipe.Dispose(); }
-    public void Terminate() { if (_process != null && !_process.IsClosed) TerminateProcess(_process, 99); }
+    public void Terminate() { if (!_process.IsClosed) TerminateProcess(_process, 99); }
 
     public void Dispose()
     {
         Disconnect();
         _job?.Dispose(); // The job ends its process when this last handle closes.
         _process?.Dispose();
+        _watched?.Dispose();
         _pinned?.Dispose();
     }
 
@@ -329,7 +331,7 @@ internal sealed class WindowsPeerPort : IFronteraPeerPort
         finally { LocalFree(descriptor); }
     }
 
-    private bool Contain()
+    private bool AssignJob()
     {
         _job = CreateJobObject(IntPtr.Zero, null);
         var limits = new JobLimits { Flags = 0x2000 | 0x0008, ActiveProcesses = 1 }; // kill on close, one process
@@ -374,11 +376,15 @@ internal sealed class WindowsPeerPort : IFronteraPeerPort
         return true;
     }
 
+    // Session 0 only. Somebody's own copy elsewhere is not the service.
     internal static int PeerProcesses()
     {
-        var all = Process.GetProcessesByName("peer_fixture");
-        foreach (var process in all) process.Dispose();
-        return all.Length;
+        var count = 0;
+        foreach (var process in Process.GetProcessesByName("peer_fixture"))
+            using (process)
+                try { if (process.SessionId == 0) count++; }
+                catch (InvalidOperationException) { /* It has just ended. */ }
+        return count;
     }
 
     internal static long Uptime() => (long)GetTickCount64();
@@ -403,18 +409,6 @@ internal sealed class WindowsPeerPort : IFronteraPeerPort
             return users;
         }
         finally { WTSFreeMemory(list); }
-    }
-
-    private static uint RunningProcess(string name, out bool stopped)
-    {
-        stopped = false;
-        using (var service = new ServiceController(name))
-        using (var handle = service.ServiceHandle)
-        {
-            if (!QueryServiceStatusEx(handle, 0, out var status, Marshal.SizeOf(typeof(ServiceStatus)), out _)) return 0;
-            stopped = status.State == 1;
-            return status.Type == 0x10 && status.State == 4 ? status.ProcessId : 0;
-        }
     }
 
     private static string ImageOf(SafeProcessHandle process)

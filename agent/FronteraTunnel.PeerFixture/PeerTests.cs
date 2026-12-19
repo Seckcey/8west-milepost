@@ -17,6 +17,7 @@ internal static class PeerTests
         _checks = 0;
         Vectors(File.ReadAllLines(vectors));
         Link().GetAwaiter().GetResult();
+        Launches().GetAwaiter().GetResult();
         return _checks;
     }
 
@@ -296,6 +297,106 @@ internal static class PeerTests
         try { await once.RunAsync(unused, null, default).ConfigureAwait(false); } catch (InvalidOperationException) { again = true; }
         Check(again, "a launch runs once");
         unused.Disconnect();
+    }
+
+    // Windows as each case needs it. A test changes it while the launch is running.
+    private sealed class FakeSystem : IFronteraPeerSystem
+    {
+        internal Func<FronteraServiceStart> Starting = () => FronteraServiceStart.Accepted;
+        internal volatile FronteraServiceState State = FronteraServiceState.Running;
+        internal volatile uint Process = 7, Client = 7;
+        internal volatile bool Left = true, Connects = true, Peer = true;
+        internal int Owned, Contained, Terminated, Disposed;
+        internal Action OnTerminate = () => { };
+        private readonly TaskCompletionSource<Stream> _gone = new TaskCompletionSource<Stream>();
+
+        public bool Prepare() => true;
+        public Task<Stream> ConnectedAsync() => Connects ? Task.FromResult<Stream>(new MemoryStream()) : _gone.Task;
+        public FronteraServiceStart Start() => Starting();
+        public FronteraServiceState Query(out uint process) { process = Process; return State; }
+        public bool Watch(uint process) => Peer;
+        public uint PipeClient() => Client;
+        public bool Own() { Owned++; return true; }
+        public bool Contain() { Contained++; return true; }
+        public bool IsPeer() => false; // Every launch here fails right after it owned its process.
+        public bool AnyLeft() => Left;
+        public void Disconnect() => _gone.TrySetException(new ObjectDisposedException("pipe"));
+        public void Terminate() { Interlocked.Increment(ref Terminated); OnTerminate(); }
+        public void Dispose() => Interlocked.Increment(ref Disposed);
+    }
+
+    // How a launch ends when Windows is unclear about whose process is running.
+    private static async Task Launches()
+    {
+        async Task<(FronteraPeerResult, FronteraPeerGate)> Try(FakeSystem system, CancellationToken cancellation = default)
+        {
+            var gate = new FronteraPeerGate();
+            return (await new FronteraPeerOwner(FronteraPeerRecord.Random(16), gate).RunAsync(new FronteraPeerLaunch(system), null, cancellation).ConfigureAwait(false), gate);
+        }
+        async Task Opens(FakeSystem system, FronteraPeerGate gate, bool ended, string what)
+        {
+            await Task.Delay(100).ConfigureAwait(false);
+            if (!ended) { Check(!gate.TryEnter() && system.Disposed == 0, what); return; }
+            for (var round = 0; round < 400 && Volatile.Read(ref system.Disposed) == 0; round++) await Task.Delay(10).ConfigureAwait(false);
+            await Task.Delay(20).ConfigureAwait(false);
+            Check(system.Disposed == 1 && gate.TryEnter(), what);
+        }
+
+        // Somebody else's peer is running. It stays as it is, and nothing waits for it.
+        var fake = new FakeSystem { Starting = () => FronteraServiceStart.Refused };
+        var (result, gate1) = await Try(fake).ConfigureAwait(false);
+        Check(result.Failure == FronteraPeerFailure.Start && result.Exited && result.ElapsedMs < 1000 && fake.Owned + fake.Contained + fake.Terminated == 0, "a refused start touches nothing");
+        await Opens(fake, gate1, true, "and is over at once").ConfigureAwait(false);
+
+        // Windows gives up on the start, but the process it made lives on.
+        foreach (var starting in new Func<FronteraServiceStart>[] { () => FronteraServiceStart.Uncertain, () => throw new InvalidOperationException() })
+        {
+            fake = new FakeSystem { Starting = starting, State = FronteraServiceState.Stopped };
+            var (late, gate) = await Try(fake).ConfigureAwait(false);
+            Check(late.Failure == FronteraPeerFailure.Start && !late.Exited && fake.Owned + fake.Contained + fake.Terminated == 0, "an uncertain start is never owned or ended");
+            await Opens(fake, gate, false, "its process keeps the next launch out").ConfigureAwait(false);
+            fake.Left = false;
+            await Opens(fake, gate, true, "until it is gone").ConfigureAwait(false);
+        }
+
+        // Our start was accepted, but the service that runs now belongs to another launch.
+        fake = new FakeSystem { Client = 8 };
+        var (other, gate2) = await Try(fake).ConfigureAwait(false);
+        Check(other.Failure == FronteraPeerFailure.Start && !other.Exited && fake.Owned + fake.Contained + fake.Terminated == 0, "a process that is not on our pipe is never owned or ended");
+        fake.State = FronteraServiceState.Stopped;
+        await Opens(fake, gate2, false, "a stopped service alone is not enough").ConfigureAwait(false);
+        fake.State = FronteraServiceState.Running;
+        fake.Process = 9;
+        fake.Left = false;
+        await Opens(fake, gate2, false, "nor is a replacement that is still running").ConfigureAwait(false);
+        fake.State = FronteraServiceState.Stopped;
+        await Opens(fake, gate2, true, "both must be over").ConfigureAwait(false);
+
+        // The running service never connects.
+        fake = new FakeSystem { Connects = false };
+        using (var source = new CancellationTokenSource(100))
+        {
+            var (silent, gate) = await Try(fake, source.Token).ConfigureAwait(false);
+            Check(silent.Failure == FronteraPeerFailure.Cancelled && !silent.Exited && fake.Owned + fake.Contained + fake.Terminated == 0, "a service that never connects is never owned or ended");
+            fake.State = FronteraServiceState.Stopped;
+            fake.Left = false;
+            await Opens(fake, gate, true, "and is followed to its end").ConfigureAwait(false);
+        }
+        fake = new FakeSystem { Peer = false };
+        var (wrong, gate3) = await Try(fake).ConfigureAwait(false);
+        Check(wrong.Failure == FronteraPeerFailure.Start && fake.Owned + fake.Terminated == 0, "a process of the wrong kind is never owned or ended");
+        fake.State = FronteraServiceState.Stopped;
+        fake.Left = false;
+        await Opens(fake, gate3, true, "and is followed too").ConfigureAwait(false);
+
+        // Our own process: the service reports stopped before the process has ended.
+        fake = new FakeSystem();
+        fake.OnTerminate = () => fake.State = FronteraServiceState.Stopped;
+        var (ours, gate4) = await Try(fake).ConfigureAwait(false);
+        Check(ours.Failure == FronteraPeerFailure.Identity && !ours.Exited && fake.Owned == 1 && fake.Contained == 1 && fake.Terminated > 0, "our own process is contained and ended");
+        await Opens(fake, gate4, false, "a stopped service with a living process is not over").ConfigureAwait(false);
+        fake.Left = false;
+        await Opens(fake, gate4, true, "until the process has gone").ConfigureAwait(false);
     }
 
     private static byte[] Hex(string text)
