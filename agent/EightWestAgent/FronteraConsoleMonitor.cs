@@ -29,6 +29,9 @@ namespace EightWest.Agent
         private readonly FronteraWake _wake = new FronteraWake();
         private readonly long _paceMs, _staleMs;
         private long _changes;
+        private Accepted _accepted;
+
+        private sealed class Accepted { internal long Changes, Time; }
 
         internal FronteraConsoleSampler(long paceMs, long staleMs)
         {
@@ -43,27 +46,41 @@ namespace EightWest.Agent
             _wake.Signal();
         }
 
+        // Ask right before relying on what was last accepted. False from the moment Windows reports a change, and when the facts
+        // are too old, also while the next look hangs. Safe from any thread.
+        internal bool IsCurrent(long now)
+        {
+            var accepted = Volatile.Read(ref _accepted);
+            return accepted != null && accepted.Changes == Interlocked.Read(ref _changes) && now >= accepted.Time && now - accepted.Time <= _staleMs;
+        }
+
         // Accepts null when there are no facts to rely on: a failed look, or changes that never leave one intact.
         internal async Task RunAsync<T>(Func<T> read, Action<T> accept, Func<long> now, CancellationToken cancellation) where T : class
         {
             var last = now();
-            while (!cancellation.IsCancellationRequested)
+            try
             {
-                var changes = Interlocked.Read(ref _changes);
-                T facts = null;
-                var failed = false;
-                try { facts = read(); }
-                catch (Exception) { failed = true; }
-                if (cancellation.IsCancellationRequested) return;
-                var intact = Interlocked.Read(ref _changes) == changes;
-                if (failed || intact || now() - last > _staleMs)
+                while (!cancellation.IsCancellationRequested)
                 {
-                    last = now();
-                    accept(intact ? facts : null);
+                    var changes = Interlocked.Read(ref _changes);
+                    var began = now();
+                    T facts = null;
+                    var failed = false;
+                    try { facts = read(); }
+                    catch (Exception) { failed = true; }
+                    if (cancellation.IsCancellationRequested) return;
+                    var intact = Interlocked.Read(ref _changes) == changes;
+                    if (failed || intact || now() - last > _staleMs)
+                    {
+                        last = now();
+                        accept(intact ? facts : null);
+                        Volatile.Write(ref _accepted, intact && facts != null ? new Accepted { Changes = changes, Time = began } : null);
+                    }
+                    try { await _wake.WaitAsync((int)_paceMs, cancellation).ConfigureAwait(false); }
+                    catch (OperationCanceledException) { return; }
                 }
-                try { await _wake.WaitAsync((int)_paceMs, cancellation).ConfigureAwait(false); }
-                catch (OperationCanceledException) { return; }
             }
+            finally { Volatile.Write(ref _accepted, null); }
         }
     }
 

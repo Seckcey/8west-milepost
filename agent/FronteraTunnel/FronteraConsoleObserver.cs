@@ -180,7 +180,7 @@ namespace EightWest.Agent
 
     // The helper's own comparison of the sign-in page with its last picture. The comparison stays in the helper: no account
     // name, no picture and nothing typed is in here. The revision goes up with every change and with every new first picture.
-    internal sealed class FronteraPageEvidence
+    internal sealed class FronteraPageEvidence : IEquatable<FronteraPageEvidence>
     {
         internal readonly long Sequence, Time;
         internal readonly uint Session, Helper, Revision;
@@ -197,6 +197,11 @@ namespace EightWest.Agent
             Revision = revision;
             Comparison = comparison;
         }
+
+        public bool Equals(FronteraPageEvidence other) => other != null && Sequence == other.Sequence && Time == other.Time && Session == other.Session
+            && Helper == other.Helper && Revision == other.Revision && Comparison == other.Comparison && Equals(Layout, other.Layout);
+        public override bool Equals(object other) => Equals(other as FronteraPageEvidence);
+        public override int GetHashCode() => unchecked((int)Helper * 397 ^ Sequence.GetHashCode());
     }
 
     internal sealed class FronteraObservationResult
@@ -228,14 +233,16 @@ namespace EightWest.Agent
         private FronteraLogonIdentity _logon;
         private FronteraLayoutIdentity _layout;
         private FronteraObservationResult _ended;
-        private long _now = long.MinValue, _sessionSequence = long.MinValue, _surfaceSequence = long.MinValue, _pageSequence = long.MinValue;
-        private uint _logonNumber, _layoutNumber, _context, _lastContext, _pageHelper, _pageRevision;
+        private readonly HashSet<uint> _retired = new HashSet<uint>();
+        private FronteraPageEvidence _page;
+        private long _now = long.MinValue, _sessionSequence = long.MinValue, _surfaceSequence = long.MinValue;
+        private uint _logonNumber, _layoutNumber, _context, _lastContext, _helper;
         private bool _pageBroken;
 
         /// <param name="lastContext">Tests only: starts the context numbers near their end.</param>
         internal FronteraConsoleObserver(uint lastContext = 0) { _lastContext = lastContext; }
 
-        /// <param name="helper">The helper instance that the Agent itself is using now, or zero.</param>
+        /// <param name="helper">The helper instance that the Agent itself is using now, or zero. One that was replaced never counts again.</param>
         /// <param name="page">The helper's latest page comparison, or null before its first picture.</param>
         /// <param name="localStop">This helper's Stop panel is verified on the desktop right now.</param>
         internal FronteraObservationResult Observe(long now, FronteraSessionFacts session, uint helper, FronteraSurfaceFacts surface,
@@ -244,6 +251,7 @@ namespace EightWest.Agent
             if (_ended != null) return _ended;
             if (now < _now) return Unidentified(FronteraObservationReason.Clock);
             _now = now;
+            Admit(helper);
             if (session == null || !Fresh(session.Time) || session.Sequence <= _sessionSequence) return Unidentified(FronteraObservationReason.Stale);
             _sessionSequence = session.Sequence;
 
@@ -275,7 +283,7 @@ namespace EightWest.Agent
             }
 
             // The sign-in is proven from here on, and stays proven when the screen cannot be.
-            if (helper == 0 || surface == null || surface.Helper != helper || surface.Session != session.Session || surface.UiAccess)
+            if (helper == 0 || _retired.Contains(helper) || surface == null || surface.Helper != helper || surface.Session != session.Session || surface.UiAccess)
                 return Doubt(FronteraObservationReason.Helper, known);
             if (!Fresh(surface.Time) || surface.Sequence <= _surfaceSequence) return Doubt(FronteraObservationReason.Stale, known);
             _surfaceSequence = surface.Sequence;
@@ -321,24 +329,36 @@ namespace EightWest.Agent
             return locked ? FronteraScreenKind.SignIn : FronteraScreenKind.Unknown;
         }
 
+        // Each helper numbers its own reports from one.
+        private void Admit(uint helper)
+        {
+            if (helper == _helper) return;
+            if (_helper != 0) _retired.Add(_helper);
+            _helper = helper;
+            _surfaceSequence = long.MinValue;
+            _page = null;
+            _pageBroken = false;
+        }
+
         // True while the page is the one this context was given for. Before a helper's first picture there is nothing to compare.
-        // After that, silence is doubt.
+        // After that, silence is doubt. After a contradiction, only a new first picture counts.
         private bool SamePage(FronteraPageEvidence page, FronteraSurfaceFacts surface)
         {
-            var known = _pageHelper == surface.Helper;
-            if (page == null) return !known;
+            var last = _page;
+            if (page == null) return last == null;
             if (page.Helper != surface.Helper || page.Session != surface.Session || !surface.Layout.Equals(page.Layout) || !Fresh(page.Time)
-                || page.Sequence < _pageSequence) return false;
-            if (page.Sequence == _pageSequence) return known && !_pageBroken && page.Revision == _pageRevision;
-
-            _pageSequence = page.Sequence;
-            var next = page.Revision != 0 && (!known || page.Revision > _pageRevision);
-            var fine = page.Comparison == FronteraPageComparison.Initial ? next && (!known || _pageBroken)
-                : page.Comparison == FronteraPageComparison.Same ? known && !_pageBroken && page.Revision == _pageRevision
-                : page.Comparison == FronteraPageComparison.Changed && known && next;
-            _pageHelper = surface.Helper;
+                || (last != null && page.Sequence < last.Sequence)) return false;
+            if (last != null && page.Sequence == last.Sequence)
+            {
+                if (!page.Equals(last)) _pageBroken = true; // One number, two stories.
+                return !_pageBroken;
+            }
+            var next = page.Revision != 0 && (last == null || page.Revision > last.Revision);
+            var fine = page.Comparison == FronteraPageComparison.Initial ? next && (last == null || _pageBroken)
+                : last != null && !_pageBroken && (page.Comparison == FronteraPageComparison.Same ? page.Revision == last.Revision
+                    : page.Comparison == FronteraPageComparison.Changed && next);
             _pageBroken = !fine;
-            if (fine) _pageRevision = page.Revision;
+            _page = page;
             return fine && page.Comparison != FronteraPageComparison.Changed; // A change always ends the context, also when the old page returns.
         }
 
@@ -401,22 +421,23 @@ namespace EightWest.Agent
             public override int GetHashCode() => unchecked((int)_helper * 397 ^ (int)_kind);
         }
 
-        // Two agreeing samples at least 100 ms apart.
+        // Two agreeing samples at least 100 ms apart, without a gap in which anything could have happened.
         private sealed class Confirmation<T> where T : class, IEquatable<T>
         {
             private T _value;
-            private long _since;
+            private long _since, _last;
             private bool _confirmed;
 
             internal bool Confirm(long time, T value)
             {
-                if (_value == null || !_value.Equals(value))
+                if (_value == null || !_value.Equals(value) || time - _last > StaleMs)
                 {
                     _value = value;
                     _since = time;
                     _confirmed = false;
                 }
                 else if (time - _since >= SampleMs) _confirmed = true;
+                _last = time;
                 return _confirmed;
             }
 

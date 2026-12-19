@@ -52,14 +52,14 @@ internal static class FronteraConsoleObserverTests
     }
 
     private static readonly FronteraLogonIdentity Anna = new FronteraLogonIdentity(2, "user-a", "logon-a", 11);
-    private static readonly FronteraLogonIdentity Ben = new FronteraLogonIdentity(2, "user-b", "logon-b", 12);
+    internal static readonly FronteraLogonIdentity Ben = new FronteraLogonIdentity(2, "user-b", "logon-b", 12);
     private static readonly FronteraLayoutIdentity Screen = Layout();
 
-    private static FronteraLayoutIdentity Layout(uint target = 4, string monitor = "monitor-a", uint width = 1920, uint height = 1080, uint rotation = 1, uint dpi = 96)
+    internal static FronteraLayoutIdentity Layout(uint target = 4, string monitor = "monitor-a", uint width = 1920, uint height = 1080, uint rotation = 1, uint dpi = 96)
         => new FronteraLayoutIdentity(9, 0, target, monitor, 0, 0, width, height, rotation, dpi);
 
     // One attempt with a clock. Each setting stays until a test changes it.
-    private sealed class Rig
+    internal sealed class Rig
     {
         internal readonly FronteraConsoleObserver Observer;
         internal long Now = 1000;
@@ -74,19 +74,27 @@ internal static class FronteraConsoleObserverTests
         internal uint? SurfaceHelper;
         internal FronteraPageEvidence Page;
         internal FronteraObservationResult Last;
-        private long _sequence, _page;
+        private long _sequence, _surface, _page;
+        private uint _numbering;
 
         internal Rig(uint lastContext = 0) { Observer = new FronteraConsoleObserver(lastContext); }
 
         internal FronteraSessionFacts Facts(long? sequence = null, long? time = null) => new FronteraSessionFacts(sequence ?? ++_sequence, time ?? Now,
             Presence == Presence.Physical ? Session : 0, Presence, Lock, Status, Status == Status.VerifiedInteractive ? Logon : null);
         internal FronteraSurfaceFacts Surface(long? sequence = null, long? time = null)
-            => HasSurface ? new FronteraSurfaceFacts(sequence ?? _sequence, time ?? Now, Session, SurfaceHelper ?? Helper, Desktop, Layout, UiAccess) : null;
+            => HasSurface ? new FronteraSurfaceFacts(sequence ?? Next(), time ?? Now, Session, SurfaceHelper ?? Helper, Desktop, Layout, UiAccess) : null;
+
+        // Each helper counts its own reports from one, as the real ones do.
+        private long Next()
+        {
+            if (_numbering != Helper) { _numbering = Helper; _surface = _page = 0; }
+            return ++_surface;
+        }
 
         internal FronteraObservationResult Sample(int after = 100)
         {
             Now += after;
-            if (Page != null && Page.Time < Now - 200) Page = new FronteraPageEvidence(++_page, Now, Session, Helper, Layout, Page.Revision, Comparison.Same);
+            if (Page != null && Page.Helper == Helper && Page.Time < Now - 200) Page = new FronteraPageEvidence(++_page, Now, Session, Helper, Layout, Page.Revision, Comparison.Same);
             var session = Facts();
             return Last = Observer.Observe(Now, session, Helper, Surface(), Page, Stop);
         }
@@ -340,7 +348,9 @@ internal static class FronteraConsoleObserverTests
         rig.Settle();
         rig.Report(1, Comparison.Initial);
         rig.Sample();
-        rig.Now += 260;
+        rig.Now += 130;
+        rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), rig.Page, false);
+        rig.Now += 130;
         Check(rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), rig.Page, false).Reason == Reason.Page, "an old comparison is doubt");
         foreach (var wrong in new[]
         {
@@ -362,6 +372,59 @@ internal static class FronteraConsoleObserverTests
         Check(rig.Settle().Observation.Kind == Kind.SignIn && rig.Context == 2, "and to the page is a new page");
         rig.Helper = 8;
         Check(rig.Settle().Disposition == Disposition.Current && rig.Context == 3, "another helper starts its own");
+        rig.Helper = 5;
+        Check(rig.Settle().Disposition == Disposition.Suspend && rig.Last.Reason == Reason.Helper, "and a replaced one never counts again");
+
+        // A replacement counts from one, however long the first helper has been running.
+        rig = new Rig();
+        rig.Settle();
+        rig.Report(1, Comparison.Initial);
+        for (var round = 0; round < 10000; round++) rig.Sample();
+        Check(rig.Last.Disposition == Disposition.Current && rig.Context == 1, "ten thousand looks on one page");
+        var delayed = rig.Surface();
+        var delayedPage = rig.Page;
+        rig.Helper = 6;
+        rig.Page = null;
+        rig.Sample();
+        rig.Sample();
+        Check(rig.Last.Disposition == Disposition.Current && rig.Context == 2, "a replacement is used right away");
+        rig.Report(1, Comparison.Initial);
+        Check(rig.Sample().Disposition == Disposition.Current && rig.Page.Sequence == 1 && rig.Context == 2, "with a first picture of its own");
+        rig.Now += 100;
+        Check(rig.Observer.Observe(rig.Now, rig.Facts(), 6, delayed, rig.Page, false).Reason == Reason.Helper, "a late report from the old helper is refused");
+        rig.Page = delayedPage;
+        rig.Now += 100;
+        Check(rig.Observer.Observe(rig.Now, rig.Facts(), 6, rig.Surface(), rig.Page, false).Reason == Reason.Page, "and so is its late page");
+
+        // The same report may be used again while it is fresh. It cannot change its story.
+        foreach (var (change, fine) in new (Func<FronteraPageEvidence, FronteraPageEvidence>, bool)[]
+        {
+            (it => it, true), (it => new FronteraPageEvidence(it.Sequence, it.Time, it.Session, it.Helper, Layout(), it.Revision, it.Comparison), true),
+            (it => new FronteraPageEvidence(it.Sequence, it.Time, it.Session, it.Helper, it.Layout, it.Revision, Comparison.Indeterminate), false),
+            (it => new FronteraPageEvidence(it.Sequence, it.Time, it.Session, it.Helper, it.Layout, it.Revision, Comparison.Initial), false),
+            (it => new FronteraPageEvidence(it.Sequence, it.Time + 50, it.Session, it.Helper, it.Layout, it.Revision, it.Comparison), false),
+            (it => new FronteraPageEvidence(it.Sequence, it.Time, it.Session, it.Helper, it.Layout, it.Revision + 1, it.Comparison), false),
+        })
+        {
+            rig = new Rig();
+            rig.Settle();
+            rig.Report(1, Comparison.Initial);
+            rig.Sample();
+            rig.Report(1, Comparison.Same);
+            Check(rig.Sample().Disposition == Disposition.Current, "an accepted page report");
+            var original = rig.Page;
+            rig.Page = change(original);
+            Check(rig.Sample().Disposition == (fine ? Disposition.Current : Disposition.Suspend), "the same number with " + (fine ? "the same report" : "another report"));
+            rig.Page = original;
+            Check(rig.Sample().Disposition == (fine ? Disposition.Current : Disposition.Suspend), "and a contradiction cannot be taken back");
+            rig.Now += 51; // 251 ms after the report was made
+            Check(rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), original, false).Reason == Reason.Page, "repeating an old report does not make it fresh");
+            rig.Page = null;
+            rig.Report(2, Comparison.Changed);
+            Check(fine || rig.Settle().Reason == Reason.Page, "a change says nothing after a contradiction");
+            rig.Report(3, Comparison.Initial);
+            Check(fine || rig.Settle().Disposition == Disposition.Current, "a new first picture does");
+        }
 
         rig = new Rig(uint.MaxValue - 1);
         Check(rig.Settle().Disposition == Disposition.Current && rig.Context == uint.MaxValue, "the last number can be used");
@@ -398,6 +461,15 @@ internal static class FronteraConsoleObserverTests
         rig = new Rig();
         rig.Settle();
         Check(rig.Observer.Observe(rig.Now + 250, rig.Facts(), 5, rig.Surface(), null, false).Disposition == Disposition.Current, "250 ms old still counts");
+
+        foreach (var gap in new[] { 250, 251, 5000 })
+        {
+            rig = new Rig();
+            rig.Settle();
+            rig.Sample(gap);
+            Check(rig.Last.Disposition == (gap == 250 ? Disposition.Current : Disposition.Suspend), "agreement does not survive a gap of " + gap);
+            Check(gap == 250 || (rig.Last.Observation.Session == 0 && rig.Sample().Reason == Reason.Settling && rig.Sample().Disposition == Disposition.Current), "and is made again from fresh samples");
+        }
 
         rig = new Rig();
         rig.Settle();
@@ -516,6 +588,31 @@ internal static class FronteraConsoleObserverTests
                 stop.Cancel();
             }, () => clock.ElapsedMilliseconds, stop.Token).ConfigureAwait(false);
             Check(nothing == 1 && clock.ElapsedMilliseconds >= FronteraConsoleObserver.StaleMs && clock.ElapsedMilliseconds < 2000, "an endless burst ends in doubt");
+        }
+
+        // What was accepted stops counting at a change, with age, and when sampling ends, also while a look hangs.
+        using (var stop = new CancellationTokenSource())
+        using (var hang = new ManualResetEventSlim())
+        using (var hanging = new ManualResetEventSlim())
+        {
+            long time = 1000;
+            var fresh = new FronteraConsoleSampler(10, FronteraConsoleObserver.StaleMs);
+            Check(!fresh.IsCurrent(1000), "nothing counts before the first look");
+            var looks = 0;
+            var overtaken = true;
+            var run = Task.Run(() => fresh.RunAsync(() =>
+            {
+                if (++looks == 3) { hanging.Set(); hang.Wait(); }
+                return "x";
+            }, _ => { if (looks == 2) { fresh.Signal(); overtaken = !fresh.IsCurrent(Volatile.Read(ref time)); } }, () => Volatile.Read(ref time), stop.Token));
+            hanging.Wait();
+            Check(overtaken && !fresh.IsCurrent(1000), "a change between the check and the publication counts");
+            hang.Set();
+            for (var round = 0; round < 400 && !fresh.IsCurrent(1000); round++) await Task.Delay(5).ConfigureAwait(false);
+            Check(fresh.IsCurrent(1000) && fresh.IsCurrent(1250) && !fresh.IsCurrent(1251) && !fresh.IsCurrent(999), "facts count for 250 ms from the start of the look");
+            stop.Cancel();
+            await run.ConfigureAwait(false);
+            Check(!fresh.IsCurrent(1000), "and not after sampling ended");
         }
 
         // Cancellation while collecting delivers nothing more.

@@ -66,6 +66,11 @@ internal static partial class Program
                 Console.WriteLine($"Frontera console observation passed {FronteraConsoleObserverTests.Run()} checks");
                 return 0;
             }
+            if (args.Length == 1 && args[0] == "--console-safety")
+            {
+                Console.WriteLine($"Frontera console safety passed {FronteraConsoleSafetyTests.Run()} checks");
+                return 0;
+            }
             if (args.Length == 1 && args[0] == "--console-observation-live")
             {
                 FronteraConsoleObserverTests.Live();
@@ -99,6 +104,7 @@ internal static partial class Program
                 Console.WriteLine($"Frontera media protocol passed {FronteraMediaProtocolTests.Run()} checks");
                 Console.WriteLine($"Frontera console contract passed {FronteraConsoleContractTests.Run()} checks");
                 Console.WriteLine($"Frontera console observation passed {FronteraConsoleObserverTests.Run()} checks");
+                Console.WriteLine($"Frontera console safety passed {FronteraConsoleSafetyTests.Run()} checks");
             }
             return 0;
         }
