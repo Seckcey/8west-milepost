@@ -6,11 +6,7 @@ on:
     branches:
       - claude/frontera-**
     paths:
-      - agent/installer/**
-      - agent/Build-FronteraPilot.ps1
-      - agent/New-FronteraRecoverySource.ps1
-      - agent/Test-MilepostMsi.ps1
-      - agent/EightWestAgent/EightWestAgent.csproj
+      - agent/**
       - .github/workflows/frontera-pilot.yml
 permissions:
   contents: read
