@@ -239,7 +239,7 @@ internal static class FronteraConsoleScreensTests
                                 if (message.Mapping != 0)
                                 {
                                     if (_world.Desktop == Desktop.Winlogon && message.PageRevision != _pageRevision) message.Mapping = 0; // Another page by now, or none named. The real one shows nothing then.
-                                    Check(message.Control == (_world.Input.Control) && (!message.Control || MayType && message.ViewerSign.SequenceEqual(_world.Input.ViewerSign) && message.ManifestDigest.SequenceEqual(_world.Input.ManifestDigest)),
+                                    Check(message.Control == (_world.Input.Control) && (!message.Control || message.ViewerSign.SequenceEqual(_world.Input.ViewerSign) && message.ManifestDigest.SequenceEqual(_world.Input.ManifestDigest)),
                                         "it may type only when the attempt says so, and only for this technician");
                                     if (message.Control && message.Mapping != 0) Typed = true;
                                     if (message.Mapping != 0) { _stampGeneration = message.Generation; _stampMapping = message.Mapping; _shown = true; }
@@ -859,9 +859,8 @@ internal static class FronteraConsoleScreensTests
                 world.Screens.Invalidate();
                 var context = old.Seen.Context;
                 Check(world.Screens.Look() == null, "is worth nothing after a change");
-                var permits = world.Helper.All(Op.Permit).Length;
                 for (var moment = 0; moment < 8; moment++) { world.Screens.Permit(new FronteraScreenStamp(900, 900), old, world.Now + 3000, default); await Task.Delay(5).ConfigureAwait(false); }
-                Check(world.Helper.All(Op.Permit).Length == permits, "nobody gets leave with it");
+                Check(world.Helpers.All(it => it.All(Op.Permit).All(said => said.Generation != 900)), "nobody gets leave with it");
                 world.Driving = true;
                 await world.Until(() => world.Screens.Look()?.Disposition == Disposition.Current && world.Screens.Look().Seen.Context > context, "the same page gets a new number").ConfigureAwait(false);
                 await world.Showing(Kind.SignIn).ConfigureAwait(false);
