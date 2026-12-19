@@ -22,9 +22,11 @@ namespace EightWest.Agent
         internal readonly FronteraStopProofIdentity Identity;
         internal readonly string Session, Binding, ViewerOrigin, Authority, HostKx, HostSign;
         internal readonly long BeginElapsed, BeginUnix, HardUnix, HardUntil;
+        internal readonly bool Console; // The session follows the Windows screen. The signed manifest has to say so as well.
 
-        private FronteraStopProofScope(FronteraStopProofIdentity identity, Foreground.BeginAuthorization begin, long hardUntil)
+        private FronteraStopProofScope(FronteraStopProofIdentity identity, Foreground.BeginAuthorization begin, long hardUntil, bool console)
         {
+            Console = console;
             Identity = identity;
             Session = begin.Data.Session;
             Binding = begin.Data.Binding;
@@ -70,7 +72,7 @@ namespace EightWest.Agent
                 || !launch.Current(begin.VerifiedUnixMilliseconds, begin.VerifiedAt)) return false;
 
             scope = new FronteraStopProofScope(new FronteraStopProofIdentity(offer.Generation, launch.Attempt, run, begin.Connection),
-                begin, hardUntil);
+                begin, hardUntil, offer.Console);
             return true;
         }
 

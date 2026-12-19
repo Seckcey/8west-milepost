@@ -59,6 +59,47 @@ namespace EightWest.Agent
         Task<FronteraBrokerExpiryProof> VerifyAsync(FronteraBrokerExpiryQuery query, CancellationToken cancellation);
     }
 
+    // Everything that a session which follows the Windows screen needs from this PC. It exists only while the installed parts for
+    // that were verified at least once.
+    internal sealed class FronteraConsoleService : IDisposable
+    {
+        private readonly FronteraConsoleReadiness _readiness;
+        private readonly Func<string> _candidate;
+        private readonly IDisposable[] _owned;
+
+        /// <param name="candidate">The digest of the installed parts as long as all of them are verified, or null.</param>
+        internal FronteraConsoleService(FronteraConsoleHost host, FronteraConsoleReadiness readiness, Func<string> candidate, params IDisposable[] owned)
+        {
+            Host = host;
+            _readiness = readiness;
+            _candidate = candidate;
+            _owned = owned;
+        }
+
+        internal FronteraConsoleHost Host { get; }
+        internal string Candidate => _candidate();
+        internal long? Admission() => _readiness.Rule.Admission();
+        internal FronteraConsoleReport Report()
+        {
+            var now = _readiness.Rule.Read();
+            return new FronteraConsoleReport(now.Word, now.AdmissionRevision);
+        }
+
+        // Windows reported a change. Safe on its own callback.
+        internal void WindowsChanged()
+        {
+            _readiness.Invalidate();
+            Host.SignalConsoleChange();
+        }
+
+        public void Dispose()
+        {
+            _readiness.Dispose();
+            Host.Dispose();
+            foreach (var part in _owned) part.Dispose();
+        }
+    }
+
     internal sealed class WorkerFronteraRun
     {
         private const int TickMilliseconds = 50;
@@ -74,6 +115,7 @@ namespace EightWest.Agent
         private readonly Func<FronteraTunnelWindows.ConsoleState> _readConsole;
         private readonly Action<FronteraTunnelOffer, CancellationToken, Func<bool>> _reportLocked;
         private readonly Func<long?> _admission;
+        private readonly Func<FronteraConsoleService> _follow;
         private readonly CancellationTokenSource _observerStop = new CancellationTokenSource();
         private Epoch _activeEpoch;
         private int _stopping;
@@ -84,8 +126,10 @@ namespace EightWest.Agent
             Func<FronteraTunnelRunTime> readTime, Func<Wire.Request, CancellationToken, Wire.ExchangeReply> exchange,
             IFronteraBrokerExpirySource expirySource, IFronteraStopSignatureVerifier stopVerifier = null,
             Func<FronteraTunnelWindows.ConsoleState> readConsole = null,
-            Action<FronteraTunnelOffer, CancellationToken, Func<bool>> reportLocked = null, Func<long?> admission = null)
+            Action<FronteraTunnelOffer, CancellationToken, Func<bool>> reportLocked = null, Func<long?> admission = null,
+            Func<FronteraConsoleService> follow = null)
         {
+            _follow = follow ?? (() => null);
             _admission = admission;
             _host = host;
             _readOffer = readOffer;
@@ -107,7 +151,7 @@ namespace EightWest.Agent
         private async Task RunWithObserverAsync()
         {
             if (_console != null)
-                _ = Task.Run(() => _console.ObserveAsync(ReadAuthority, _readTime, _readConsole,
+                _ = Task.Run(() => _console.ObserveAsync(ReadDesktopAuthority, _readTime, _readConsole,
                     _reportLocked, _observerStop.Token));
             try { await RunAsync().ConfigureAwait(false); }
             finally { StopReporting(); }
@@ -124,13 +168,18 @@ namespace EightWest.Agent
 
         // Only authority or Windows changes fan out. A normal poll or media
         // completion wakes the scheduler alone, never the console observer.
-        internal void Signal()
+        /// <param name="windows">Windows itself reported a change. Only that can put in doubt what a session which follows the Windows
+        /// screen may show. A heartbeat or a pause never interrupts one.</param>
+        internal void Signal(bool windows = false)
         {
+            if (windows) _follow()?.WindowsChanged(); // First, so that whoever wakes up already finds nothing that counts.
             if (Stopping) return;
             _wake.Signal();
             _console?.Signal();
             _host.SignalConsoleChange();
         }
+
+        internal void Wake() => _wake.Signal();
 
         internal void Stop()
         {
@@ -150,6 +199,13 @@ namespace EightWest.Agent
         // disappeared. The monitor and scheduler retry instead of parking.
         private FronteraTunnelOffer ReadAuthority() => Stopping ? null : _readOffer();
 
+        // A PC whose sessions follow the Windows screen says for itself what may begin. The report that it is locked is not for those.
+        private FronteraTunnelOffer ReadDesktopAuthority()
+        {
+            var offer = ReadAuthority();
+            return offer?.Console == true ? null : offer;
+        }
+
         private bool NoOffer()
         {
             try { return ReadAuthority() == null; }
@@ -166,8 +222,12 @@ namespace EightWest.Agent
         {
             try
             {
-                return !Stopping && _host.TrustedHelperInstalled && _host.StopVisible && _host.SignedCleanupSupported
+                var follow = _follow();
+                if (follow != null && !Stopping && _readOffer() is FronteraTunnelOffer offer && offer.Console)
+                    return offer.Candidate == follow.Candidate && follow.Host.TrustedHelperInstalled ? offer : null;
+                var desktop = !Stopping && _host.TrustedHelperInstalled && _host.StopVisible && _host.SignedCleanupSupported
                     ? _readOffer() : null;
+                return desktop?.Console == true ? null : desktop;
             }
             catch (Exception)
             {
@@ -175,9 +235,11 @@ namespace EightWest.Agent
             }
         }
 
-        // New sessions only. One that cannot be read counts as a pause.
-        private bool Admitting()
+        // New sessions only. One that cannot be read counts as a pause. A PC whose sessions follow the Windows screen stays
+        // registered during a pause and says so, see FronteraTunnelRun.Report. Nothing begins all the same.
+        private bool Admitting(FronteraTunnelOffer offer)
         {
+            if (offer?.Console == true) return true;
             try { return _admission == null || _admission().HasValue; }
             catch (Exception) { return false; }
         }
@@ -190,17 +252,20 @@ namespace EightWest.Agent
             while (true)
             {
                 var latest = LiveOffer();
-                var admitting = Admitting();
-                if (epoch == null && admitting && latest != null && (rejected == null || !rejected.IsCurrent(latest, _readTime().Elapsed)))
+                var admitting = Admitting(latest);
+                if (epoch == null && admitting && latest != null && (!latest.Console || _follow() != null) && (rejected == null || !rejected.IsCurrent(latest, _readTime().Elapsed)))
                 {
                     IFronteraStopSignatureVerifier stopVerifier = _stopVerifierOverride;
-                    if (stopVerifier == null && _host is IFronteraEpochHost)
+                    var follow = latest.Console ? _follow() : null;
+                    var host = follow?.Host ?? _host;
+                    if (stopVerifier == null && host is IFronteraEpochHost)
                         FronteraStopSignatureVerifier.TryCreateInstalled(out stopVerifier);
                     try
                     {
-                        epoch = new Epoch(latest, _host, LiveOffer, BrokerAuthority, _readTime, _exchange,
+                        epoch = new Epoch(latest, host, LiveOffer, BrokerAuthority, _readTime, _exchange,
                             _expirySource, stopVerifier, _wake.Signal);
-                        epoch.Run.Admission = _admission;
+                        epoch.Run.Admission = follow == null ? _admission : follow.Admission;
+                        if (follow != null) epoch.Run.Report = follow.Report;
                         Volatile.Write(ref _activeEpoch, epoch);
                     }
                     catch (Exception ex)
@@ -243,7 +308,7 @@ namespace EightWest.Agent
                 // tick through every live epoch, including signed Stop cleanup.
                 // While waiting for a local helper, check for offer expiry once
                 // per second. A signal or epoch retirement forces a fresh check.
-                var park = epoch == null && idleTicks == 0 && (NoOffer() || !Admitting()); // Resume gives a signal.
+                var park = epoch == null && idleTicks == 0 && (NoOffer() || !Admitting(latest)); // Resume gives a signal.
                 var signaled = await _wake.WaitAsync(park ? Timeout.Infinite : TickMilliseconds).ConfigureAwait(false);
                 idleTicks = signaled || epoch != null ? 0 : (idleTicks + 1) % (1000 / TickMilliseconds);
             }
@@ -322,7 +387,7 @@ namespace EightWest.Agent
                 _installed = host as IFronteraEpochHost;
                 if (_installed != null)
                 {
-                    _binding = new FronteraForegroundEpochBinding(Run, offer.Generation, clock.Read, stopVerifier, wakeScheduler);
+                    _binding = new FronteraForegroundEpochBinding(Run, offer.Generation, clock.Read, stopVerifier, wakeScheduler, offer.Console);
                     if (!_installed.AttachEpoch(_binding)) Run.ObserveOffer(null);
                 }
             }

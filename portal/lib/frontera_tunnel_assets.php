@@ -49,6 +49,13 @@ function mp_frontera_tunnel_assets(array $config, string $portalRoot = APP_ROOT)
     return ['js' => $js, 'css' => $css];
 }
 
+/** The approved viewer. One that cannot follow the Windows screen does not contain the payload that it would have to send. */
+function mp_frontera_tunnel_viewer(array $config, bool $console, string $portalRoot = APP_ROOT): ?array
+{
+    $assets = mp_frontera_tunnel_assets($config, $portalRoot);
+    return $assets !== null && $console && !str_contains($assets['js'], MP_FRONTERA_CONSOLE_PAYLOAD) ? null : $assets;
+}
+
 /**
  * What the computer page shows for Frontera, from one status reading. Ready needs the approved viewer files
  * on this server too. The launch checks the person, the computer and the target again.
@@ -56,13 +63,25 @@ function mp_frontera_tunnel_assets(array $config, string $portalRoot = APP_ROOT)
 function mp_frontera_tunnel_page_state(
     array $status, array $config, ?string $origin, ?array $record, int $now, string $portalRoot = APP_ROOT
 ): array {
-    if ($status['state'] === 'ready' && mp_frontera_tunnel_assets($config, $portalRoot) === null) {
+    $console = $status['console'] ?? null;
+    if ($status['state'] === 'ready' && mp_frontera_tunnel_viewer($config, $console !== null, $portalRoot) === null) {
         $status = ['state' => 'unavailable', 'target' => null];
+        $console = $console === null ? null : 'update';
+    }
+    // Whoever could not confirm the last Stop here reads that, until the computer has registered again.
+    if ($console !== null && ($record['phase'] ?? null) === 'stop_unconfirmed'
+        && $record['staff']['agent_id'] === $config['agent_id'] && $now < $record['retain_until']) {
+        $console = match ($console) {
+            'unregistered' => 'stop_waiting',
+            'cleanup' => 'stop_unfinished',
+            default => $console,
+        };
     }
     return ['version' => 2, 'state' => $status['state'], 'target' => $status['target'],
         'requires_id' => !mp_frontera_tunnel_staff_origin_allowed($config, $origin),
         'sign_in_ready' => !empty(cfg('suite_sso', [])['enabled']),
-        'request_open' => mp_frontera_tunnel_staff_record_blocks_open($record, $now)];
+        'request_open' => mp_frontera_tunnel_staff_record_blocks_open($record, $now),
+        ...($console === null ? [] : ['notice' => mp_frontera_tunnel_console_text($console)])];
 }
 
 function mp_frontera_tunnel_asset_serve(string $kind, array $user): never
