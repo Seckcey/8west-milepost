@@ -22,7 +22,7 @@ using Record = EightWest.Agent.FronteraHelperRecord;
 // and they all run at the same time.
 internal static class FronteraConsoleScreensTests
 {
-    private const string SharedSha256 = "e2938acaa7ca6dc5701cfabbd4c5a9d49824b7f89b44e08b6728a1e3448bce61";
+    private const string SharedSha256 = "6a015ac0bf6670212b862a35741c40bd6b9324902f21e2ae78d26e65827ffef2";
     private static int _checks;
 
     internal static int Run()
@@ -35,6 +35,7 @@ internal static class FronteraConsoleScreensTests
             ("sign-in page", SignInPage), ("lock screen", LockScreen), ("first sign-in", FirstSignIn), ("approval prompt", ApprovalPrompt), ("somebody else", SomebodyElse), ("silent helper", SilentHelper),
             ("crash", Crash), ("never ready", NeverReady), ("refused start", RefusedStart), ("kept something", KeptSomething), ("no account", NoAccount), ("future", Future), ("settle at once", SettleAtOnce), ("hangs at the end", HangsAtTheEnd),
             ("sleeping display", SleepingDisplay), ("display that stays off", DisplayStaysOff), ("bent accounts", BentAccounts), ("hanging session", HangingSession), ("old look", OldLook), ("peer refused", PeerRefused), ("slow log", SlowLog), ("unlocked", Unlocked), ("overtaken wake", OvertakenWake), ("dies waking", DiesWaking), ("half awake", HalfAwake), ("no authority", NoAuthority), ("nothing left", NothingLeft),
+            ("typing", Typing), ("typing in doubt", TypingInDoubt), ("typing and a crash", TypingAndACrash), ("never typed", NeverTyped),
         };
         var failures = new List<string>();
         Task.WhenAll(cases.Select(it => Task.Run(async () =>
@@ -62,8 +63,10 @@ internal static class FronteraConsoleScreensTests
         int Bit(bool value) => value ? 1 : 0;
         switch (m.Op)
         {
-            case Op.Open: return $"helper={m.Helper},peer={Hex(m.PeerLink)},section={m.Section},bytes={m.SectionBytes},channel={m.Channel},cancel={m.Cancel}";
-            case Op.Permit: return $"revision={m.Revision},look={m.Look},at={m.At},generation={m.Generation},mapping={m.Mapping},context={m.Context},layout={m.Layout},page={m.PageRevision}";
+            case Op.Open: return $"helper={m.Helper},peer={Hex(m.PeerLink)},section={m.Section},bytes={m.SectionBytes},channel={m.Channel},cancel={m.Cancel},role={(int)m.Role},session={m.Session},inputcancel={m.InputCancel}";
+            case Op.Permit: return $"revision={m.Revision},look={m.Look},at={m.At},generation={m.Generation},mapping={m.Mapping},context={m.Context},layout={m.Layout},page={m.PageRevision}"
+                + $",kind={(int)m.Kind},prelogon={Bit(m.Prelogon)},control={Bit(m.Control)},digest={Hex(m.ManifestDigest ?? new byte[32])},viewer={Hex(m.ViewerSign ?? new byte[32])}";
+            case Op.PanelEnd: return $"helper={m.Helper},look={m.Look},at={m.At},reason={(int)m.PanelReason}";
             case Op.Wake: return $"revision={m.Revision},look={m.Look},at={m.At},session={m.Session},prelogon={Bit(m.Prelogon)}";
             case Op.Keep: return $"revision={m.Revision},on={Bit(m.On)},at={m.At}";
             case Op.Display: return $"revision={m.Revision},woken={(int)m.Woken},on={Bit(m.On)}";
@@ -71,10 +74,12 @@ internal static class FronteraConsoleScreensTests
             case Op.Look:
                 var d = m.Display;
                 return $"look={m.Look},at={m.At},session={m.Session},desktop={(int)m.Desktop},uiaccess={Bit(m.UiAccess)}," + (d == null ? "display=none"
-                    : $"adapter={d.Adapter},source={d.Source},target={d.Target},monitor={Hex(Encoding.BigEndianUnicode.GetBytes(d.Monitor))},left={d.Left},top={d.Top},width={d.Width},height={d.Height},rotation={d.Rotation},dpi={d.Dpi}");
+                    : $"adapter={d.Adapter},source={d.Source},target={d.Target},monitor={Hex(Encoding.BigEndianUnicode.GetBytes(d.Monitor))},left={d.Left},top={d.Top},width={d.Width},height={d.Height},rotation={d.Rotation},dpi={d.Dpi}")
+                    + $",panel={(int)m.Panel},panelsequence={m.PanelSequence},panelat={m.PanelAt}";
             case Op.Page: return $"sequence={m.Sequence},look={m.Look},at={m.At},page={m.PageRevision},comparison={(int)m.Comparison}";
             case Op.Account:
-                return $"revision={m.Revision},generation={m.Generation},mapping={m.Mapping},capture={m.Capture},publication={m.Publication},work={Bit(m.WorkSettled)},inputs={Bit(m.InputsReleased)},private={Bit(m.PrivateWiped)},shared={Bit(m.SharedReturned)}";
+                return $"revision={m.Revision},generation={m.Generation},mapping={m.Mapping},capture={m.Capture},publication={m.Publication},work={Bit(m.WorkSettled)},inputs={Bit(m.InputsReleased)},private={Bit(m.PrivateWiped)},shared={Bit(m.SharedReturned)}"
+                    + $",last={m.LastDispatch},started={m.Started},finished={m.Ended},held={m.Held},doubted={Bit(m.DeliveryDoubted)}";
             default: return "-";
         }
     }
@@ -105,7 +110,7 @@ internal static class FronteraConsoleScreensTests
             Check(Record.Encode(read, link, sequence)?.SequenceEqual(bytes) == true, words[2] + " is written the same way");
             good++;
         }
-        Check(good >= 18 && bad >= 45 && orders >= 12, "the shared cases were read");
+        Check(good == 55 && bad == 119 && orders == 23, "the shared cases were read");
     }
 
     // ---- the played Windows
@@ -126,7 +131,8 @@ internal static class FronteraConsoleScreensTests
         private int _first; // The front that the first picture of the page was of. Zero without one.
         private readonly object _gate = new object();
         private Message _permit;
-        private uint _captures, _answered;
+        private uint _captures, _answered, _dispatches;
+        internal volatile bool Typed; // It has had leave to type.
         private uint _stampGeneration, _stampMapping;
         private bool _shown;
         private ulong _keepUntil;
@@ -157,7 +163,12 @@ internal static class FronteraConsoleScreensTests
         public Stream Pipe => _server;
         internal int Cancelled;
         public void CancelWake() => Interlocked.Increment(ref Cancelled);
-        public bool Share(out ulong section, out ulong channel, out ulong cancel, out uint bytes) { section = 0x10; channel = 0x14; cancel = 0x18; bytes = 4096 + 1280 * 800 * 4; return true; }
+        private int _mayType; // The event that ends input. Not signaled while this is one.
+        internal bool MayType => Volatile.Read(ref _mayType) != 0;
+        internal int InputAllowed;
+        public void CancelInput() => Interlocked.Exchange(ref _mayType, 0);
+        public void AllowInput() { Interlocked.Exchange(ref _mayType, 1); Interlocked.Increment(ref InputAllowed); }
+        public bool Share(out ulong section, out ulong channel, out ulong cancel, out ulong inputCancel, out uint bytes) { section = 0x10; channel = 0x14; cancel = 0x18; inputCancel = 0x1C; bytes = 4096 + 1280 * 800 * 4; return true; }
         internal int Given, Withheld;
         public bool Give(uint peer, out ulong section, out ulong channel)
         {
@@ -213,7 +224,8 @@ internal static class FronteraConsoleScreensTests
                     switch (message.Op)
                     {
                         case Op.Open:
-                            Check(message.Section == 0x10 && message.Channel == 0x14 && message.Cancel == 0x18, "it gets its own handles");
+                            Check(message.Section == 0x10 && message.Channel == 0x14 && message.Cancel == 0x18 && message.InputCancel == 0x1C, "it gets its own handles");
+                            Check(message.Session == Session && message.Role == FronteraHelperRole.Protected, "and hears what it is for");
                             if (_world.NeverReady) break;
                             await SayAsync(new Message(Op.Ready)).ConfigureAwait(false);
                             looking = Task.Run(LookAsync);
@@ -227,18 +239,23 @@ internal static class FronteraConsoleScreensTests
                                 if (message.Mapping != 0)
                                 {
                                     if (_world.Desktop == Desktop.Winlogon && message.PageRevision != _pageRevision) message.Mapping = 0; // Another page by now, or none named. The real one shows nothing then.
+                                    Check(message.Control == (_world.Input.Control) && (!message.Control || MayType && message.ViewerSign.SequenceEqual(_world.Input.ViewerSign) && message.ManifestDigest.SequenceEqual(_world.Input.ManifestDigest)),
+                                        "it may type only when the attempt says so, and only for this technician");
+                                    if (message.Control && message.Mapping != 0) Typed = true;
                                     if (message.Mapping != 0) { _stampGeneration = message.Generation; _stampMapping = message.Mapping; _shown = true; }
                                 }
                                 _permit = message;
                             }
                             break;
                         case Op.Revoke:
+                            Check(!MayType, "the event that ends input comes before any word");
                             lock (_gate) { _permit = null; _first = 0; }
                             if (_world.NoAccount) break;
                             await Task.Delay(15).ConfigureAwait(false);
                             if (_shown) { _answered++; _captures++; }
                             _shown = false;
                             var account = new Message(Op.Account) { Revision = message.Revision, Generation = _stampGeneration, Mapping = _stampMapping, Capture = _captures, Publication = _answered, WorkSettled = true, InputsReleased = true, PrivateWiped = true, SharedReturned = !_world.Keeps };
+                            if (Typed) { _dispatches += 2; account.LastDispatch = account.Started = account.Ended = _dispatches; }
                             _world.Bend?.Invoke(account);
                             await SayAsync(account).ConfigureAwait(false);
                             break;
@@ -321,6 +338,7 @@ internal static class FronteraConsoleScreensTests
         internal bool LongOff => _display == FronteraDisplayState.Off && _clock.ElapsedMilliseconds - Interlocked.Read(ref _turned) > 400;
         internal volatile FronteraWakeResult Wakes = FronteraWakeResult.Sent;
         internal Action<Message> Bend; // Changes an account.
+        internal FronteraInputAuthority Input; // What the attempt says about typing.
         internal ManualResetEventSlim Log; // The log waits for this one.
         internal readonly List<string> Notes = new List<string>();
         internal int Looked;
@@ -368,7 +386,7 @@ internal static class FronteraConsoleScreensTests
         // What the attempt does all the time: it takes helpers, and gives leave for what is proven.
         internal World Start()
         {
-            Screens.Start(4242, () => { }, () => { Interlocked.Increment(ref Doubts); Screens.Revoke(); });
+            Screens.Start(4242, () => { }, () => { Interlocked.Increment(ref Doubts); Screens.Revoke(); }, () => { });
             _ = Task.Run(async () =>
             {
                 uint generation = 0, context = 0;
@@ -377,8 +395,8 @@ internal static class FronteraConsoleScreensTests
                     if (Driving)
                         try
                         {
-                            var gone = Screens.TakeGone();
-                            if (gone != 0) lock (Gone) Gone.Add(gone);
+                            var gone = Screens.TakeGoneHelper();
+                            if (gone.Number != 0) lock (Gone) Gone.Add(gone.Number);
                             var helper = Screens.TakeHelper();
                             if (helper != null) lock (Given) { Check(Given.Count == 0 || Gone.Contains(Given.Last().Number), "the peer hears about the end of the last helper first"); Given.Add(helper); }
                             var look = Screens.Look();
@@ -386,7 +404,7 @@ internal static class FronteraConsoleScreensTests
                             if (look?.Disposition == Disposition.Current && Now - look.At < 250)
                             {
                                 if (generation == 0 || context != look.Seen.Context) { generation++; context = look.Seen.Context; lock (_contexts) _contexts.Add(context); }
-                                Screens.Permit(new FronteraScreenStamp(generation, generation), look, Now + Authority);
+                                Screens.Permit(new FronteraScreenStamp(generation, generation), look, Now + Authority, Input);
                             }
                             else { Screens.Revoke(); Screens.Compare(Now + Authority); }
                         }
@@ -568,6 +586,89 @@ internal static class FronteraConsoleScreensTests
             Check(world.Now > 3000 && world.Starts <= 4, "once in a second");
             world.RefusesStart = false;
             await world.Showing(Kind.SignIn).ConfigureAwait(false);
+        }
+    }
+
+    private static readonly FronteraInputAuthority MayType = new FronteraInputAuthority(true, Enumerable.Repeat((byte)5, 32).ToArray(), Enumerable.Repeat((byte)6, 32).ToArray());
+
+    // A helper that may type accounts for every withdrawal, and gets leave again only after that.
+    private static async Task Typing()
+    {
+        using (var world = new World { Input = MayType }.Start())
+        {
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            await world.Until(() => world.Helper.Typed && world.Helper.MayType, "a helper that may type").ConfigureAwait(false);
+            for (var turn = 2; turn < 5; turn++)
+            {
+                var before = world.Helper.InputAllowed;
+                world.Front = turn;
+                await world.Until(() => world.Helper.InputAllowed > before && world.Helper.MayType, "and again on the next page").ConfigureAwait(false);
+            }
+            world.Screens.Revoke();
+            Check(!world.Helper.MayType || !world.Driving, "a withdrawal counts before it returns");
+            await world.Settled(true, "an attempt in which somebody typed").ConfigureAwait(false);
+            Check(await world.Screens.Gone.ConfigureAwait(false), "and nothing is held");
+        }
+    }
+
+    // Every way in which an account can fail to prove that nothing is held.
+    private static Task TypingInDoubt() => Task.WhenAll(new (string Name, Action<Message> Bend)[]
+    {
+        ("keys that were not released", it => it.InputsReleased = false), ("a held key next to released ones", it => it.Held = 1), ("a doubted event", it => it.DeliveryDoubted = true),
+        ("an event without an end", it => it.Ended--), ("more ends than events", it => it.Ended++), ("more events than it heard of", it => it.LastDispatch--), ("numbers that went back", it => it.LastDispatch = it.Started = it.Ended = 0),
+    }.Select(async bent =>
+    {
+        using (var world = new World { Input = MayType }.Start())
+        {
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            if (bent.Name.StartsWith("numbers")) { var accounts = world.Helper.InputAllowed; world.Front = 2; await world.Until(() => world.Helper.InputAllowed > accounts, "an account before").ConfigureAwait(false); }
+            world.Bend = bent.Bend;
+            world.Front = 3;
+            await world.Until(() => world.Helpers.Count == 2, bent.Name + " ends a helper").ConfigureAwait(false);
+            world.Bend = null; // The next one is in order, and that makes nothing good.
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            await world.Settled(false, bent.Name).ConfigureAwait(false);
+            Check(!await world.Screens.Gone.ConfigureAwait(false), bent.Name + " stays in doubt after every helper has ended");
+        }
+    }));
+
+    // Windows keeps a key down for a program that is gone. Its end proves nothing about that.
+    private static async Task TypingAndACrash()
+    {
+        using (var world = new World { Input = MayType }.Start())
+        {
+            await world.Until(() => world.Helper?.Typed == true, "a helper that may type").ConfigureAwait(false);
+            world.Helper.Kill();
+            await world.Until(() => world.Helpers.Count == 2, "another helper").ConfigureAwait(false);
+            await world.Settled(false, "a helper that went without an account").ConfigureAwait(false);
+            Check(!await world.Screens.Gone.ConfigureAwait(false), "and it may have left a key down");
+        }
+        using (var world = new World { Input = MayType }.Start())
+        {
+            await world.Until(() => world.Helper?.Typed == true, "a helper that may type").ConfigureAwait(false);
+            world.NoAccount = true;
+            await world.Settled(false, "a helper that never accounted").ConfigureAwait(false);
+            Check(!await world.Screens.Gone.ConfigureAwait(false), "leaves the same doubt");
+        }
+    }
+
+    // Without leave to type there is nothing that a crash could leave behind, and an account with numbers is a contradiction.
+    private static async Task NeverTyped()
+    {
+        using (var world = new World().Start())
+        {
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            Check(world.Helper.InputAllowed == 0, "nobody allowed it to type");
+            world.Helper.Kill();
+            await world.Until(() => world.Helpers.Count == 2, "another helper").ConfigureAwait(false);
+            await world.Settled(false, "a crash").ConfigureAwait(false);
+            Check(await world.Screens.Gone.ConfigureAwait(false), "leaves no key down when nobody could type");
+        }
+        using (var world = new World { Bend = it => it.Started = it.Ended = it.LastDispatch = 1 }.Start())
+        {
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            await world.Settled(false, "typing that nobody allowed").ConfigureAwait(false);
+            Check(!await world.Screens.Gone.ConfigureAwait(false), "and nobody knows what it did");
         }
     }
 
@@ -759,7 +860,7 @@ internal static class FronteraConsoleScreensTests
                 var context = old.Seen.Context;
                 Check(world.Screens.Look() == null, "is worth nothing after a change");
                 var permits = world.Helper.All(Op.Permit).Length;
-                for (var moment = 0; moment < 8; moment++) { world.Screens.Permit(new FronteraScreenStamp(900, 900), old, world.Now + 3000); await Task.Delay(5).ConfigureAwait(false); }
+                for (var moment = 0; moment < 8; moment++) { world.Screens.Permit(new FronteraScreenStamp(900, 900), old, world.Now + 3000, default); await Task.Delay(5).ConfigureAwait(false); }
                 Check(world.Helper.All(Op.Permit).Length == permits, "nobody gets leave with it");
                 world.Driving = true;
                 await world.Until(() => world.Screens.Look()?.Disposition == Disposition.Current && world.Screens.Look().Seen.Context > context, "the same page gets a new number").ConfigureAwait(false);

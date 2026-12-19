@@ -99,7 +99,8 @@ internal static partial class Program
         internal static FronteraConsoleObservation Sight(uint context, uint helper = 5)
             => new FronteraConsoleObservation(true, 2, FronteraConsoleLock.Locked, 1, false, FronteraConsoleDesktop.Winlogon, false, context, helper, 3, 1280, 800, FronteraStopCoverage.MilepostOnly);
 
-        public void Start(uint peer, Action fresh, Action doubt) { Peer = peer; _fresh = fresh; _doubt = doubt; }
+        public void Start(uint peer, Action fresh, Action doubt, Action localStop) { Peer = peer; _fresh = fresh; _doubt = doubt; LocalStop = localStop; }
+        internal Action LocalStop;
         internal void Fresh() => _fresh();
         internal void Doubt() => _doubt();
         public FronteraScreenLook Look()
@@ -118,13 +119,16 @@ internal static partial class Program
                 return new FronteraScreenHelper(_given, 77, 0x100, 4096000, 0x104, FronteraPeerRecord.Random(16));
             }
         }
-        public uint TakeGone() { lock (_gate) { var gone = _gone; _gone = 0; return gone; } }
+        public FronteraGoneHelper TakeGoneHelper() { lock (_gate) { var gone = _gone; _gone = 0; return new FronteraGoneHelper(gone, gone != 0 && Planned); } }
+        internal volatile bool Planned;
+        internal FronteraInputAuthority Input;
         internal void Replace(uint helper) { lock (_gate) { _gone = _given; Seen = Sight(Seen.Context + 1, helper); } _doubt?.Invoke(); }
         public Task<bool> Gone { get; internal set; } = Task.FromResult(true);
         internal long Authority;
-        public void Permit(FronteraScreenStamp stamp, FronteraScreenLook look, long authority)
+        public void Permit(FronteraScreenStamp stamp, FronteraScreenLook look, long authority, FronteraInputAuthority input)
         {
             Authority = authority;
+            Input = input;
             var until = Math.Min(authority, look.At + 250);
             Hold(!Ended, "nothing is allowed after the end");
             lock (_gate) { Allowed = stamp; AllowedSeen = look.Seen; Until = until; Permits++; }

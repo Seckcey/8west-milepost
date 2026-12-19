@@ -37,6 +37,13 @@ namespace EightWest.Agent
             value = (uint)wide;
             return true;
         }
+        internal bool U16(ref ushort value)
+        {
+            ulong wide = value;
+            if (!Number(ref wide, 2)) return false;
+            value = (ushort)wide;
+            return true;
+        }
         internal bool I32(ref int value)
         {
             var number = unchecked((uint)value);
@@ -92,6 +99,15 @@ namespace EightWest.Agent
                 _at += bytes;
             }
             return value.Any(item => item != 0);
+        }
+        // The same, or null. Null is as many zeros, and nothing else is.
+        internal bool RawOrNone(ref byte[] value, int bytes)
+        {
+            if (_to != null && value == null) { _to.Write(new byte[bytes], 0, bytes); return true; }
+            if (_to != null) return Raw(ref value, bytes);
+            if (_from.Length - _at < bytes) return false;
+            if (!Raw(ref value, bytes)) value = null;
+            return true;
         }
         internal bool Word(ref string value, int limit)
         {
