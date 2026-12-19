@@ -90,10 +90,10 @@ namespace EightWest.Agent
         bool VerifyPeer();
         // The same process is still the one at the end of the pipe. It may already have exited.
         bool VerifySameProcess();
-        Task<bool> WaitForExitAsync(int milliseconds);
-        // Ends all pending work on the pipe. Safe to call at any time.
+        Task<bool> WaitForExitAsync(int milliseconds, CancellationToken cancellation);
+        // Ends all pending work on the pipe, which must not be tied to a cancellation token. Safe to call at any time.
         void Disconnect();
-        // Ends the owned process. Safe to call after it has exited.
+        // Ends a process proven to be ours, or asks Windows to stop the service when none is. Safe to call at any time.
         void Terminate();
     }
 
@@ -126,16 +126,18 @@ namespace EightWest.Agent
                     try
                     {
                         Phase = FronteraPeerPhase.Starting;
-                        stream = await port.StartAsync(limit.Token).ConfigureAwait(false);
-                        limit.Token.ThrowIfCancellationRequested();
+                        limit.Check();
+                        stream = await StartInTimeAsync(port, limit).ConfigureAwait(false);
+                        limit.Check();
                         if (stream == null) throw new Failed(FronteraPeerFailure.Start);
 
                         Phase = FronteraPeerPhase.Authenticating;
                         if (!port.VerifyPeer()) throw new Failed(FronteraPeerFailure.Identity);
-                        await SendAsync(stream, FronteraPeerOp.Challenge, limit.Token).ConfigureAwait(false);
-                        await ReceiveAsync(stream, FronteraPeerOp.Ready, limit.Token).ConfigureAwait(false);
+                        await SendAsync(stream, FronteraPeerOp.Challenge).ConfigureAwait(false);
+                        await ReceiveAsync(stream, FronteraPeerOp.Ready).ConfigureAwait(false);
+                        limit.Check();
                         if (!port.VerifyPeer()) throw new Failed(FronteraPeerFailure.Identity);
-                        limit.Token.ThrowIfCancellationRequested();
+                        limit.Check();
                     }
                     catch (Exception error) when (!(error is Failed)) { throw limit.Explain(error); }
                 }
@@ -150,16 +152,17 @@ namespace EightWest.Agent
                 {
                     try
                     {
-                        var closing = Stopwatch.StartNew();
-                        await SendAsync(stream, FronteraPeerOp.Close, limit.Token).ConfigureAwait(false);
-                        await ReceiveAsync(stream, FronteraPeerOp.Drained, limit.Token).ConfigureAwait(false);
+                        await SendAsync(stream, FronteraPeerOp.Close).ConfigureAwait(false);
+                        await ReceiveAsync(stream, FronteraPeerOp.Drained).ConfigureAwait(false);
                         // Drained is the last record. Only the end of the pipe may follow it.
-                        if (await stream.ReadAsync(new byte[1], 0, 1, limit.Token).ConfigureAwait(false) != 0) throw new Failed(FronteraPeerFailure.Protocol);
-                        limit.Token.ThrowIfCancellationRequested();
+                        if (await stream.ReadAsync(new byte[1], 0, 1).ConfigureAwait(false) != 0) throw new Failed(FronteraPeerFailure.Protocol);
+                        limit.Check();
                         if (!port.VerifySameProcess()) throw new Failed(FronteraPeerFailure.Identity);
                         result.Drained = true;
-                        result.Exited = await port.WaitForExitAsync((int)Math.Max(0, SettleMs - closing.ElapsedMilliseconds)).ConfigureAwait(false);
+                        result.Exited = await port.WaitForExitAsync(limit.Left, cancellation).ConfigureAwait(false);
+                        cancellation.ThrowIfCancellationRequested();
                         if (!result.Exited) throw new Failed(FronteraPeerFailure.Exit);
+                        limit.Check();
                     }
                     catch (Exception error) when (!(error is Failed)) { throw limit.Explain(error); }
                 }
@@ -172,22 +175,36 @@ namespace EightWest.Agent
                 Phase = FronteraPeerPhase.Failed;
                 port.Disconnect();
                 port.Terminate();
-                result.Exited = await port.WaitForExitAsync(TerminateMs).ConfigureAwait(false);
+                result.Exited = await port.WaitForExitAsync(TerminateMs, CancellationToken.None).ConfigureAwait(false);
             }
             result.Phase = Phase;
             result.ElapsedMs = clock.ElapsedMilliseconds;
             return result;
         }
 
-        private Task SendAsync(Stream stream, FronteraPeerOp op, CancellationToken cancellation)
-            => stream.WriteAsync(FronteraPeerRecord.Encode(op, _launch, _challenge), 0, FronteraPeerRecord.Bytes, cancellation);
+        // Windows can hold a service start far longer than our limit. The launch fails on time, and a start that
+        // finishes later is ended then. It is never admitted.
+        private static async Task<Stream> StartInTimeAsync(IFronteraPeerPort port, Limit limit)
+        {
+            var starting = Task.Run(() => port.StartAsync(limit.Token));
+            var expired = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using (limit.Token.Register(() => expired.TrySetResult(true)))
+                if (await Task.WhenAny(starting, expired.Task).ConfigureAwait(false) == starting) return await starting.ConfigureAwait(false);
+            _ = starting.ContinueWith(late => { _ = late.Exception; port.Disconnect(); port.Terminate(); }, TaskScheduler.Default);
+            throw new OperationCanceledException();
+        }
 
-        private async Task ReceiveAsync(Stream stream, FronteraPeerOp op, CancellationToken cancellation)
+        // Never give a pipe operation a cancellation token. If the pipe closes first, .NET Framework's own cancel callback
+        // throws on a timer thread and ends the whole service. Disconnect is what ends these.
+        private Task SendAsync(Stream stream, FronteraPeerOp op)
+            => stream.WriteAsync(FronteraPeerRecord.Encode(op, _launch, _challenge), 0, FronteraPeerRecord.Bytes);
+
+        private async Task ReceiveAsync(Stream stream, FronteraPeerOp op)
         {
             var record = new byte[FronteraPeerRecord.Bytes];
             for (var done = 0; done < record.Length;)
             {
-                var read = await stream.ReadAsync(record, done, record.Length - done, cancellation).ConfigureAwait(false);
+                var read = await stream.ReadAsync(record, done, record.Length - done).ConfigureAwait(false);
                 if (read <= 0) throw new EndOfStreamException();
                 done += read;
             }
@@ -200,22 +217,33 @@ namespace EightWest.Agent
             internal Failed(FronteraPeerFailure reason) : base(reason.ToString()) { Reason = reason; }
         }
 
-        // .NET Framework cannot cancel a pending pipe read, so the limit also disconnects the pipe under it.
+        // Ends pending work on time by disconnecting the pipe under it.
         private sealed class Limit : IDisposable
         {
             private readonly CancellationToken _outer;
             private readonly CancellationTokenSource _source;
             private readonly CancellationTokenRegistration _disconnect;
+            private readonly Stopwatch _clock = Stopwatch.StartNew();
+            private readonly int _milliseconds;
 
             internal Limit(IFronteraPeerPort port, int milliseconds, CancellationToken outer)
             {
                 _outer = outer;
+                _milliseconds = milliseconds;
                 _source = CancellationTokenSource.CreateLinkedTokenSource(outer);
-                _disconnect = _source.Token.Register(port.Disconnect);
+                _disconnect = _source.Token.Register(() => { try { port.Disconnect(); } catch (Exception) { /* A timer thread must not end the service. */ } });
                 _source.CancelAfter(milliseconds);
             }
 
             internal CancellationToken Token => _source.Token;
+            internal int Left => (int)Math.Max(0, _milliseconds - _clock.ElapsedMilliseconds);
+
+            // Timers can be late, so the clock decides too.
+            internal void Check()
+            {
+                _source.Token.ThrowIfCancellationRequested();
+                if (Left == 0) throw new Failed(FronteraPeerFailure.Timeout);
+            }
 
             internal Failed Explain(Exception error) => new Failed(_outer.IsCancellationRequested ? FronteraPeerFailure.Cancelled
                 : _source.IsCancellationRequested ? FronteraPeerFailure.Timeout

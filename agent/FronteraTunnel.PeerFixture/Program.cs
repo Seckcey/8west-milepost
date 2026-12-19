@@ -45,13 +45,15 @@ internal sealed class OwnerService : ServiceBase
     private readonly CancellationTokenSource _stopped = new CancellationTokenSource();
     private Task _work = Task.CompletedTask;
 
-    internal OwnerService(string bootPlan) { ServiceName = Name; CanShutdown = true; _bootPlan = bootPlan; }
+    internal OwnerService(string bootPlan) { ServiceName = Name; CanShutdown = true; AutoLog = false; _bootPlan = bootPlan; }
 
     protected override void OnStart(string[] args)
     {
         var plan = args.Length == 1 ? args[0] : _bootPlan;
         _work = Task.Run(async () =>
         {
+            // The peer trusts only a fully started owner.
+            using (var self = new ServiceController(Name)) self.WaitForStatus(ServiceControllerStatus.Running, TimeSpan.FromSeconds(10));
             await FixturePlan.RunAsync(plan, _stopped.Token).ConfigureAwait(false);
             Stop();
         });
@@ -99,7 +101,7 @@ internal static class FixturePlan
             var result = await new FronteraPeerOwner(launch).RunAsync(port, whileReady == null ? (Func<CancellationToken, Task>)null : _ => whileReady(port), stopped)
                 .ConfigureAwait(false);
             port.Disconnect();
-            if (!await WindowsPeerPort.WaitForServiceStopAsync(5000).ConfigureAwait(false)) throw new InvalidOperationException("The peer service did not stop.");
+            if (!await WindowsPeerPort.WaitForServiceStopAsync(35000).ConfigureAwait(false)) throw new InvalidOperationException("The peer service did not stop.");
             return result;
         }
     }
@@ -109,7 +111,7 @@ internal static class FixturePlan
         var first = await LaunchAsync(whileReady: async port =>
         {
             Note("peer-session-0-localservice-restricted-no-uiaccess", port.VerifyPeer());
-            Note("peer-has-no-window", !port.HasWindow());
+            Note("peer-has-no-gui-objects", port.GuiObjects(out var objects) && objects == 0, "objects=" + objects); // It also checks its own desktop before Ready.
             Note("pipe-refuses-other-localservice", port.OtherLocalServiceIsRefused());
             Note("second-pipe-with-this-name-refused", port.SecondPipeIsRefused());
             Note("second-start-refused", port.SecondStartIsRefused());
@@ -150,9 +152,11 @@ internal static class FixturePlan
 
     private static async Task BootAsync(CancellationToken stopped)
     {
-        var users = WindowsPeerPort.SignedInUsers();
+        Lines.Add("run " + File.ReadAllText(Path.Combine(Folder, "results", "armed.txt")).Trim());
+        var before = WindowsPeerPort.SignedInUsers(out var sessionsBefore);
         var result = await LaunchAsync(stopped: stopped).ConfigureAwait(false);
-        Note("before-any-sign-in", users == 0 && WindowsPeerPort.SignedInUsers() == 0, "users=" + users);
+        var after = WindowsPeerPort.SignedInUsers(out var sessionsAfter);
+        Note("before-any-sign-in", before == 0 && after == 0 && sessionsBefore > 0 && sessionsAfter > 0, $"users={before},{after} sessions={sessionsBefore},{sessionsAfter}");
         Note("boot-launch", Clean(result), Detail(result) + " uptimeMs=" + WindowsPeerPort.Uptime());
         Note("no-peer-left", WindowsPeerPort.PeerProcesses() == 0);
     }
@@ -179,13 +183,15 @@ internal sealed class WindowsPeerPort : IFronteraPeerPort, IDisposable
 {
     private const string PeerService = "FronteraPeerFixture";
     private const uint OverlappedFirstDuplex = 0x40080003, RejectRemoteClients = 8, ClientAccess = 0x00100183;
-    private const uint ProcessAccess = 0x00100000 | 0x1000 | 0x0001 | 0x0100; // synchronize, query limited, terminate, set quota
+    private const uint LookOnly = 0x00100000 | 0x1000; // synchronize, query limited
+    private const uint Own = LookOnly | 0x0400 | 0x0001 | 0x0100; // plus query, terminate, set quota
     private readonly string _image, _pin, _name, _launchText, _fault;
     private readonly bool _useJob;
     private readonly SecurityIdentifier _serviceSid;
     private FileStream _pinned;
     private NamedPipeServerStream _pipe;
-    private SafeProcessHandle _process;
+    private SafeProcessHandle _process; // Set only once the process is proven to be ours.
+    private int _startAsked;
     private SafeFileHandle _job;
     private long _created;
     private int _disconnected;
@@ -209,40 +215,74 @@ internal sealed class WindowsPeerPort : IFronteraPeerPort, IDisposable
         var handle = CreatePipe(_name, _serviceSid);
         if (handle.IsInvalid) { handle.Dispose(); return null; }
         _pipe = new NamedPipeServerStream(PipeDirection.InOut, true, false, handle);
-        var connected = _pipe.WaitForConnectionAsync(cancellation);
+        var connected = _pipe.WaitForConnectionAsync();
 
+        cancellation.ThrowIfCancellationRequested();
+        _startAsked = 1;
         using (var service = new ServiceController(PeerService))
             service.Start(_fault == null ? new[] { _launchText } : new[] { _launchText, _fault });
-        // Hold the process before trusting its number, then make sure the service still has that number.
-        var id = RunningProcess(PeerService);
-        if (id == 0) return null;
-        _process = OpenProcess(ProcessAccess, false, id);
-        if (_process.IsInvalid || RunningProcess(PeerService) != id || !GetProcessTimes(_process, out _created, out _, out _, out _)) return null;
-        ProcessId = id;
+
+        // Windows may report the wrong process until the service is running.
+        uint id;
+        while ((id = RunningProcess(PeerService, out var stopped)) == 0)
+        {
+            if (stopped) return null;
+            await Task.Delay(5, cancellation).ConfigureAwait(false);
+        }
+        // Look first. Only a process that proves to be this peer is owned, and only an owned one can be contained or ended.
+        // Its number cannot be reused while either handle is open.
+        using (var candidate = OpenProcess(LookOnly, false, id))
+        {
+            if (candidate.IsInvalid || RunningProcess(PeerService, out _) != id || !IsPeer(candidate)
+                || !GetProcessTimes(candidate, out _created, out _, out _, out _)) return null;
+            var owned = OpenProcess(Own, false, id);
+            if (owned.IsInvalid || !GetProcessTimes(owned, out var created, out _, out _, out _) || created != _created) { owned.Dispose(); return null; }
+            ProcessId = id;
+            _process = owned;
+        }
         if (_useJob && !Contain()) return null;
         await connected.ConfigureAwait(false);
         return _pipe;
     }
 
-    public bool VerifyPeer()
+    private bool IsPeer(SafeProcessHandle process)
     {
-        if (!VerifySameProcess() || WaitForSingleObject(_process, 0) != 0x102 || RunningProcess(PeerService) != ProcessId
-            || !GetNamedPipeClientSessionId(_pipe.SafePipeHandle, out var session) || session != 0
-            || !string.Equals(ImageOf(_process), _image, StringComparison.OrdinalIgnoreCase) || !OpenProcessToken(_process, 0x000A, out var token)) return false;
+        if (WaitForSingleObject(process, 0) != 0x102 || !string.Equals(ImageOf(process), _image, StringComparison.OrdinalIgnoreCase)
+            || !OpenProcessToken(process, 0x000A, out var token)) return false;
         using (token)
         using (var identity = new WindowsIdentity(token.DangerousGetHandle()))
             return identity.User.Value == "S-1-5-19" && TokenNumber(token, 12) == 0 && TokenNumber(token, 26) == 0
                 && identity.Groups.Cast<SecurityIdentifier>().Contains(_serviceSid) && RestrictedSids(token).Contains(_serviceSid);
     }
 
+    public bool VerifyPeer()
+    {
+        return VerifySameProcess() && RunningProcess(PeerService, out _) == ProcessId
+            && GetNamedPipeClientSessionId(_pipe.SafePipeHandle, out var session) && session == 0 && IsPeer(_process);
+    }
+
     public bool VerifySameProcess() => _process != null && GetNamedPipeClientProcessId(_pipe.SafePipeHandle, out var id) && id == ProcessId
         && GetProcessTimes(_process, out var created, out _, out _, out _) && created == _created;
 
-    public Task<bool> WaitForExitAsync(int milliseconds)
-        => _process == null || _process.IsInvalid ? Task.FromResult(PeerProcesses() == 0) : Task.Run(() => WaitForSingleObject(_process, (uint)milliseconds) == 0);
+    public async Task<bool> WaitForExitAsync(int milliseconds, CancellationToken cancellation)
+    {
+        var clock = Stopwatch.StartNew();
+        while (true)
+        {
+            if (_process != null ? WaitForSingleObject(_process, 0) == 0 : PeerProcesses() == 0) return true;
+            if (clock.ElapsedMilliseconds >= milliseconds || cancellation.IsCancellationRequested) return false;
+            await Task.Delay(5).ConfigureAwait(false);
+        }
+    }
 
     public void Disconnect() { if (_pipe != null && Interlocked.Exchange(ref _disconnected, 1) == 0) _pipe.Dispose(); }
-    public void Terminate() { if (_process != null && !_process.IsInvalid) TerminateProcess(_process, 99); }
+    public void Terminate()
+    {
+        if (_process != null) { if (!_process.IsClosed) TerminateProcess(_process, 99); }
+        else if (_startAsked != 0)
+            using (var service = new ServiceController(PeerService))
+                try { service.Stop(); } catch (InvalidOperationException) { /* It is not running. */ }
+    }
 
     public void Dispose()
     {
@@ -316,20 +356,27 @@ internal sealed class WindowsPeerPort : IFronteraPeerPort, IDisposable
     internal bool OtherLocalServiceIsRefused()
     {
         if (!LogonUser("LocalService", "NT AUTHORITY", null, 5, 0, out var token)) return false;
-        using (token)
+        using (token) // The only owner of this handle.
         using (var other = CreatePipe(_name + ".other", _serviceSid))
-            return !other.IsInvalid && WindowsIdentity.RunImpersonated(new SafeAccessTokenHandle(token.DangerousGetHandle()), () =>
+            return !other.IsInvalid && WindowsIdentity.RunImpersonated(token, () =>
             {
                 using (var client = CreateFile(_name + ".other", ClientAccess, 0, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero))
                     return client.IsInvalid && Marshal.GetLastWin32Error() == 5;
             });
     }
 
-    internal bool HasWindow()
+    // False when Windows could not say, which never passes.
+    internal bool GuiObjects(out uint objects)
     {
-        var found = false;
-        EnumWindows((window, _) => { GetWindowThreadProcessId(window, out var id); found |= id == ProcessId; return true; }, IntPtr.Zero);
-        return found;
+        objects = 0;
+        for (uint kind = 0; kind < 2; kind++) // drawing objects, then windows and menus
+        {
+            SetLastError(0);
+            var count = GetGuiResources(_process, kind);
+            if (count == 0 && Marshal.GetLastWin32Error() != 0) return false;
+            objects += count;
+        }
+        return true;
     }
 
     internal static int PeerProcesses()
@@ -341,8 +388,10 @@ internal sealed class WindowsPeerPort : IFronteraPeerPort, IDisposable
 
     internal static long Uptime() => (long)GetTickCount64();
 
-    internal static int SignedInUsers()
+    // Minus one when any session could not be read. An incomplete answer is never "nobody".
+    internal static int SignedInUsers(out int sessions)
     {
+        sessions = 0;
         if (!WTSEnumerateSessions(IntPtr.Zero, 0, 1, out var list, out var count)) return -1;
         try
         {
@@ -351,7 +400,8 @@ internal sealed class WindowsPeerPort : IFronteraPeerPort, IDisposable
             for (var index = 0; index < count; index++)
             {
                 var session = (SessionInfo)Marshal.PtrToStructure(IntPtr.Add(list, index * size), typeof(SessionInfo));
-                if (!WTSQuerySessionInformation(IntPtr.Zero, session.Id, 5, out var name, out var bytes)) continue; // user name, only to see if there is one
+                if (!WTSQuerySessionInformation(IntPtr.Zero, session.Id, 5, out var name, out var bytes)) return -1; // user name, only to see if there is one
+                sessions++;
                 if (bytes > 2) users++;
                 WTSFreeMemory(name);
             }
@@ -360,12 +410,16 @@ internal sealed class WindowsPeerPort : IFronteraPeerPort, IDisposable
         finally { WTSFreeMemory(list); }
     }
 
-    private static uint RunningProcess(string name)
+    private static uint RunningProcess(string name, out bool stopped)
     {
+        stopped = false;
         using (var service = new ServiceController(name))
         using (var handle = service.ServiceHandle)
-            return QueryServiceStatusEx(handle, 0, out var status, Marshal.SizeOf(typeof(ServiceStatus)), out _) && status.Type == 0x10
-                && (status.State == 2 || status.State == 4) ? status.ProcessId : 0;
+        {
+            if (!QueryServiceStatusEx(handle, 0, out var status, Marshal.SizeOf(typeof(ServiceStatus)), out _)) return 0;
+            stopped = status.State == 1;
+            return status.Type == 0x10 && status.State == 4 ? status.ProcessId : 0;
+        }
     }
 
     private static string ImageOf(SafeProcessHandle process)
@@ -409,7 +463,6 @@ internal sealed class WindowsPeerPort : IFronteraPeerPort, IDisposable
         internal ulong Io1, Io2, Io3, Io4, Io5, Io6;
         internal UIntPtr ProcessMemory, JobMemory, PeakProcessMemory, PeakJobMemory;
     }
-    private delegate bool WindowSeen(IntPtr window, IntPtr data);
 
     [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string text, uint revision, out IntPtr descriptor, IntPtr size);
     [DllImport("kernel32.dll")] private static extern IntPtr LocalFree(IntPtr memory);
@@ -429,10 +482,10 @@ internal sealed class WindowsPeerPort : IFronteraPeerPort, IDisposable
     [DllImport("advapi32.dll", SetLastError = true)] private static extern bool OpenProcessToken(SafeProcessHandle process, uint access, out SafeFileHandle token);
     [DllImport("advapi32.dll", SetLastError = true)] private static extern bool GetTokenInformation(SafeFileHandle token, int field, out int value, int size, out int needed);
     [DllImport("advapi32.dll", SetLastError = true)] private static extern bool GetTokenInformation(SafeFileHandle token, int field, IntPtr value, int size, out int needed);
-    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern bool LogonUser(string user, string domain, string password, int type, int provider, out SafeFileHandle token);
+    [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern bool LogonUser(string user, string domain, string password, int type, int provider, out SafeAccessTokenHandle token);
     [DllImport("advapi32.dll", SetLastError = true)] private static extern bool QueryServiceStatusEx(SafeHandle service, int level, out ServiceStatus status, int size, out int needed);
-    [DllImport("user32.dll")] private static extern bool EnumWindows(WindowSeen seen, IntPtr data);
-    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+    [DllImport("user32.dll", SetLastError = true)] private static extern uint GetGuiResources(SafeProcessHandle process, uint kind);
+    [DllImport("kernel32.dll")] private static extern void SetLastError(uint error);
     [DllImport("wtsapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern bool WTSEnumerateSessions(IntPtr server, int reserved, int version, out IntPtr list, out int count);
     [DllImport("wtsapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern bool WTSQuerySessionInformation(IntPtr server, uint session, int field, out IntPtr value, out int bytes);
     [DllImport("wtsapi32.dll")] private static extern void WTSFreeMemory(IntPtr memory);

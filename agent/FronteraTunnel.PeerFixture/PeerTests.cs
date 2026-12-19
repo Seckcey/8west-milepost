@@ -49,6 +49,8 @@ internal static class PeerTests
 
         internal int Terminated;
         internal bool Starts = true, Exits = true, SameProcess = true;
+        internal int StartDelayMs;
+        internal Func<CancellationToken, Task<bool>> Exit;
         internal Func<int, bool> Verify = call => true;
         private int _verified;
         internal int Verified => _verified;
@@ -62,6 +64,7 @@ internal static class PeerTests
 
         public async Task<Stream> StartAsync(CancellationToken cancellation)
         {
+            if (StartDelayMs != 0) Thread.Sleep(StartDelayMs); // Blocks and ignores cancellation, as a service start can.
             if (!Starts) return null;
             if (_script != null) _peer = Task.Run(async () =>
             {
@@ -72,14 +75,18 @@ internal static class PeerTests
                     catch (Exception error) when (error is IOException || error is ObjectDisposedException) { }
                 }
             });
-            await _server.WaitForConnectionAsync(cancellation).ConfigureAwait(false);
+            await _server.WaitForConnectionAsync().ConfigureAwait(false);
             return _server;
         }
 
         public bool VerifyPeer() => Verify(Interlocked.Increment(ref _verified));
         public bool VerifySameProcess() => SameProcess;
-        public async Task<bool> WaitForExitAsync(int milliseconds)
-            => Exits && await Task.WhenAny(_peer, Task.Delay(milliseconds)).ConfigureAwait(false) == _peer;
+        public async Task<bool> WaitForExitAsync(int milliseconds, CancellationToken cancellation)
+        {
+            var script = Interlocked.Exchange(ref Exit, null); // Plays once. After a failure the peer just exits.
+            if (script != null) return await script(cancellation).ConfigureAwait(false);
+            return Exits && await Task.WhenAny(_peer, Task.Delay(milliseconds)).ConfigureAwait(false) == _peer;
+        }
         public void Disconnect() => _server.Dispose();
         public void Terminate() => Interlocked.Increment(ref Terminated);
     }
@@ -115,7 +122,7 @@ internal static class PeerTests
         var result = await owner.RunAsync(port, whileReady, cancellation).ConfigureAwait(false);
         port.Disconnect();
         Check(owner.Phase == result.Phase && (result.Phase == FronteraPeerPhase.Closed || result.Phase == FronteraPeerPhase.Failed), "a launch always ends");
-        Check(port.Terminated == (result.Phase == FronteraPeerPhase.Failed ? 1 : 0), "only a failed launch is ended by force");
+        Check(port.Terminated > 0 == (result.Phase == FronteraPeerPhase.Failed), "only a failed launch is ended by force");
         return result;
     }
 
@@ -197,6 +204,12 @@ internal static class PeerTests
         clock.Restart();
         await Refused("a peer that never drains", FronteraPeerFailure.Timeout, true, new Port(Closing(peer => peer.End())));
         Check(clock.ElapsedMilliseconds >= FronteraPeerOwner.SettleMs - 50 && clock.ElapsedMilliseconds < FronteraPeerOwner.SettleMs + 2500, "is limited to 2.5 seconds");
+        var slow = new Port(Good) { StartDelayMs = FronteraPeerOwner.StartupMs + 1000 };
+        clock.Restart();
+        await Refused("a start that Windows holds up", FronteraPeerFailure.Timeout, false, slow);
+        Check(clock.ElapsedMilliseconds < FronteraPeerOwner.StartupMs + FronteraPeerOwner.TerminateMs + 900, "fails on time");
+        await Task.Delay(1500).ConfigureAwait(false);
+        Check(slow.Terminated == 2 && slow.Verified == 0, "and a late start is ended without being admitted");
         await Refused("a peer that never connects", FronteraPeerFailure.Timeout, false, new Port(null));
 
         // Cancel in every phase.
@@ -213,6 +226,12 @@ internal static class PeerTests
             await Refused("cancel while Ready", FronteraPeerFailure.Cancelled, true, new Port(Good), token => { source.Cancel(); return Task.CompletedTask; }, source.Token);
         using (var source = new CancellationTokenSource())
             await Refused("cancel while closing", FronteraPeerFailure.Cancelled, true, new Port(Closing(peer => { source.Cancel(); return peer.End(); })), cancellation: source.Token);
+
+        using (var source = new CancellationTokenSource())
+            await Refused("cancel while the peer exits", FronteraPeerFailure.Cancelled, true,
+                new Port(Good) { Exit = _ => { source.Cancel(); return Task.FromResult(true); } }, cancellation: source.Token, drained: true);
+        await Refused("an exit noticed too late", FronteraPeerFailure.Timeout, true,
+            new Port(Good) { Exit = async _ => { await Task.Delay(FronteraPeerOwner.SettleMs + 300).ConfigureAwait(false); return true; } }, drained: true);
 
         var once = new FronteraPeerOwner(FronteraPeerRecord.Random(16));
         var unused = new Port(Good) { Starts = false };
