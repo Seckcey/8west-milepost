@@ -57,6 +57,8 @@ require_once __DIR__ . '/../lib/file_transfer.php';
 $page = str_replace("\r\n", "\n", (string)file_get_contents(__DIR__ . '/../public/agent.php'));
 $from = strpos($page, '$render_pagehead = function () use (');
 $to = strpos($page, '$render_flash = function (?array $rotationNotice = null) use (');
+head_check(str_contains($page, "\$agent['frontera']['sign_in_ready'] = !empty(cfg('suite_sso', [])['enabled']);")
+    && str_contains((string)file_get_contents(__DIR__ . '/../public/frontera-v2.php'), "if (empty(cfg('suite_sso', [])['enabled'])) {"), 'The page and the launch use the same sign-in switch');
 head_check($from !== false && $to !== false && $to > $from, 'agent.php defines the page-head closure before the flash closure');
 $source = rtrim(substr($page, $from + strlen('$render_pagehead = '), $to - $from - strlen('$render_pagehead = ')));
 head_check(str_ends_with($source, '};'), 'the closure ends where the flash closure begins');
@@ -94,7 +96,7 @@ $has = static fn(string $html, string ...$all): bool => array_reduce($all, stati
 $none = static fn(string $html, string ...$all): bool => array_reduce($all, static fn(bool $ok, string $s): bool => $ok && !str_contains($html, $s), true);
 $fronteraHead = static function (array $frontera, bool $rustDesk, array $over = []) use ($lockedComputer): string {
     $agent = $lockedComputer;
-    $agent['frontera'] = $frontera + ['version' => 2, 'state' => 'ready', 'target' => str_repeat('f', 64), 'requires_id' => false, 'request_open' => false];
+    $agent['frontera'] = $frontera + ['version' => 2, 'state' => 'ready', 'target' => str_repeat('f', 64), 'requires_id' => false, 'sign_in_ready' => true, 'request_open' => false];
     return head($over + ['agent' => $agent, 'remoteDecision' => $rustDesk
         ? ['launch_allowed' => true, 'credential_allowed' => true, 'reason_codes' => []]
         : ['launch_allowed' => false, 'credential_allowed' => false, 'reason_codes' => ['remote_service_not_running']]]);
@@ -116,13 +118,20 @@ head_check($has($html, '<form id="cp-frontera-open" class="cp-connect" method="p
     'RustDesk not ready: Frontera is the one filled button, with the RustDesk reason and repair kept in view');
 head_check($has($fronteraHead([], false, ['remoteDecision' => ['launch_allowed' => false, 'reason_codes' => ['remote_session_may_be_active']]]),
     'Connect with Frontera</button>', e(mp_remote_reason_text('remote_session_may_be_active'))), 'A RustDesk session that may still be active is said beside the fallback');
-head_check($has($fronteraHead([], true), $rustDeskPrimary), 'RustDesk is the main button again as soon as it reports ready');
+$html = $fronteraHead([], false, ['remoteDecision' => ['launch_allowed' => false,
+    'reason_codes' => ['device_id_missing', 'remote_status_stale', 'remote_service_not_running', 'remote_session_may_be_active']]]);
+head_check(strpos($html, e(mp_remote_reason_text('remote_session_may_be_active'))) < strpos($html, e(mp_remote_reason_text('device_id_missing')))
+    && substr_count($html, e(mp_remote_reason_text('remote_session_may_be_active'))) === 1 && $has($html, '<summary>1 more reason</summary>'),
+    'With many reasons, a RustDesk session that may be in use is still said first');
 
 $html = $fronteraHead(['requires_id' => true], false);
 head_check($has($html, '>Sign in with 8 West ID</button>', $launch) && $none($html, 'Connect with Frontera</button>'), 'A password sign-in is sent to 8 West ID first');
 head_check($has($fronteraHead(['requires_id' => true], true), $rustDeskPrimary, '>Sign in with 8 West ID</button>', 'Frontera needs your 8 West ID sign-in.'), 'The same holds behind the quiet question');
 
 foreach ([true, false] as $rustDesk) {
+    $html = $fronteraHead(['requires_id' => true, 'sign_in_ready' => false], $rustDesk);
+    head_check($has($html, 'Frontera needs an 8 West ID sign-in, which is not turned on here.') && $none($html, $launch, '>Sign in with 8 West ID<')
+        && str_contains($html, $rustDesk ? $rustDeskPrimary : '>RustDesk setup</a>'), 'A sign-in this site cannot do is explained, not offered');
     $html = $fronteraHead(['request_open' => true], $rustDesk);
     head_check($has($html, 'A Frontera request is still open.', '<button type="button" disabled') && $none($html, $launch)
         && str_contains($html, $rustDeskPrimary) === $rustDesk, 'One Frontera request at a time, and RustDesk stays available');

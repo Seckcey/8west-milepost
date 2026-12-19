@@ -12,6 +12,7 @@ async function withMenu(browser, origin, options, run) {
   const holds = [];
   let head = script;
   let headSeen;
+  let remoteReply;
   const chooser = page.locator('.cp-actions > details:has(#cp-frontera-state[role="status"])');
   const summary = chooser.locator('summary');
   const button = chooser.getByRole('button', { name: 'Frontera', exact: true });
@@ -58,6 +59,7 @@ async function withMenu(browser, origin, options, run) {
           return route.abort();
         case '/remote.php':
           order.push(request.method() === 'GET' && address.search === '?id=31' ? 'RustDesk' : 'unexpected RustDesk request');
+          await remoteReply;
           return route.fulfill({ contentType: 'text/html', body: '<p>Synthetic RustDesk link observed.</p>' });
         case '/frontera.php': {
           const fields = new URLSearchParams(request.postData() ?? '');
@@ -101,7 +103,7 @@ async function withMenu(browser, origin, options, run) {
       return { seen, release: () => held.resolve(script) };
     }
 
-    await run({ page, button, status, chooser, summary, order, open, submit, holdHead, setHead: reply => { head = reply; } });
+    await run({ page, button, status, chooser, summary, order, open, submit, holdHead, setHead: reply => { head = reply; }, holdRemote: held => { remoteReply = held; } });
   } finally {
     for (const held of holds) held.resolve(script);
     await context.close();
@@ -110,7 +112,7 @@ async function withMenu(browser, origin, options, run) {
 
 export async function checkManagedViewerPreflight(browser, origin) {
   await withMenu(browser, origin, { viewport: { width: 1440, height: 900 } }, async menu => {
-    const { page, button, status, chooser, summary, order, open, submit, holdHead, setHead } = menu;
+    const { page, button, status, chooser, summary, order, open, submit, holdHead, setHead, holdRemote } = menu;
     await open();
     let refusals = 0;
     for (const response of [{ status: 403 }, { status: 404 }, { status: 410 },
@@ -181,9 +183,17 @@ export async function checkManagedViewerPreflight(browser, origin) {
     const pending = holdHead();
     await button.click();
     await pending.seen;
-    await Promise.all([page.waitForURL(origin + '/remote.php?id=31'), page.locator('.cp-actions').getByRole('link', { name: 'Connect', exact: true }).click()]);
+    // Hold the next page so this one stays active: only the click itself can end the check.
+    const remote = Promise.withResolvers();
+    holdRemote(remote.promise);
+    const arrived = page.waitForURL(origin + '/remote.php?id=31');
+    await page.locator('.cp-actions').getByRole('link', { name: 'Connect', exact: true }).click({ noWaitAfter: true });
+    while (!order.includes('RustDesk')) await delay(10);
     pending.release();
-    await delay(100);
+    await delay(300);
+    assert.deepEqual(order, ['HEAD', 'RustDesk'], 'The finished check cannot start Frontera while RustDesk is opening.');
+    remote.resolve();
+    await arrived;
     assert.deepEqual(order, ['HEAD', 'RustDesk'], 'Switching to RustDesk abandons the probe and follows the normal link.');
   });
 

@@ -49,9 +49,6 @@ function mp_frontera_tunnel_staff_reply(
   <p class="small">Milepost · Frontera</p>
   <h1><?= $signIn ? 'Sign in with 8 West ID' : 'Frontera' ?></h1>
   <p role="status"><?= e($message) ?></p>
-  <?php if (in_array($reply['state'], ['stopped', 'stop_confirmed', 'stop_unconfirmed'], true)): ?>
-  <p>If you used RustDesk, end that connection separately.</p>
-  <?php endif; ?>
   <?php if ($signIn): ?>
   <p>Switching signs you out of Milepost in all tabs of this browser. Save your work first. After signing in, open the computer and choose Frontera again.</p>
   <form method="post" action="/frontera-v2.php">
@@ -99,9 +96,6 @@ function mp_frontera_tunnel_staff_page(array $config, array $record, string $csr
     <div>
       <h1 id="ft-device"><?= e($device) ?></h1>
       <p id="ft-status" role="status">Preparing the Frontera viewer.</p>
-      <?php if (isset($config['support_approvals'])): ?>
-      <small>If you used RustDesk, close it after stopping Frontera.</small>
-      <?php endif; ?>
     </div>
     <div>
       <button type="button" id="ft-fullscreen" disabled>Fullscreen</button>

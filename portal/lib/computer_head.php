@@ -51,8 +51,11 @@ function mp_computer_head(array $c): void
     $frontera = !$native && $isWindows && is_array($agent['frontera'] ?? null) ? $agent['frontera'] : null;
     $fronteraV2 = ($frontera['version'] ?? null) === 2;
     $fronteraTarget = $frontera['target'] ?? null;
+    $fronteraSignIn = $fronteraV2 && !empty($frontera['requires_id']);
+    // Never offer a sign-in that the launch page would refuse.
+    $fronteraNoSignIn = $fronteraSignIn && empty($frontera['sign_in_ready']);
     $canConnectFrontera = $online && ($frontera['state'] ?? null) === 'ready' && is_string($fronteraTarget)
-        && preg_match('/\A[0-9a-f]{64}\z/', $fronteraTarget) === 1;
+        && preg_match('/\A[0-9a-f]{64}\z/', $fronteraTarget) === 1 && !$fronteraNoSignIn;
     // The page applies the same admission rule as the launch: one Frontera request at a time.
     $fronteraBusy = !empty($frontera['request_open']);
     // RustDesk is the normal way in. Frontera takes its place only when RustDesk is not ready here.
@@ -63,6 +66,10 @@ function mp_computer_head(array $c): void
     // apply (and "not currently online" is one of them), so they are not left for another page.
     $remoteCallout = $isWindows && !$canConnect && !$neverSeen;
     $remoteReasons = $remoteCallout ? array_values(array_map('strval', (array)($remoteDecision['reason_codes'] ?? []))) : [];
+    // A RustDesk session may still be in use: say so first, never behind "more reasons".
+    if (in_array('remote_session_may_be_active', $remoteReasons, true)) {
+        $remoteReasons = array_values(array_unique(['remote_session_may_be_active', ...$remoteReasons]));
+    }
     // The tabbed page (the workspace) is where the head's menus and Restart lead: its script opens the
     // tab and the section. The classic layout has every section on one page and no such script, so
     // there the head offers only what works as a plain link or form.
@@ -93,7 +100,6 @@ function mp_computer_head(array $c): void
        address, so this page shows one only to a viewer, who may not manage it. */ ?>
     <?php if ($frontera !== null): ?>
       <?php
-      $fronteraSignIn = $fronteraV2 && !empty($frontera['requires_id']);
       $fronteraLabel = $fronteraSignIn ? 'Sign in with 8 West ID' : 'Connect with Frontera';
       // The older viewer check needs its menu. The current one can be a single button.
       $fronteraButton = $fronteraFallback && $fronteraV2;
@@ -193,6 +199,7 @@ function mp_computer_head(array $c): void
                 'offline' => 'Computer offline',
                 'locked' => 'Windows is locked. Frontera on this computer needs it unlocked first.',
                 'waiting' => 'Waiting for Frontera to check in',
+                'ready' => $fronteraNoSignIn ? 'Frontera needs an 8 West ID sign-in, which is not turned on here.' : 'Service unavailable',
                 default => 'Service unavailable',
             } ?></span>
             <?php if ($online && in_array($frontera['state'] ?? null, ['waiting', 'locked'], true)): ?>
@@ -334,6 +341,20 @@ function mp_computer_head_frontera_form(
               <input type="hidden" name="action" value="<?= $v2 ? 'open' : 'connect' ?>">
               <button type="submit"<?= $class !== '' ? ' class="' . e($class) . '"' : ' aria-describedby="cp-frontera-state"' ?>><?= e($label) ?></button>
             </form>
+    <?php if ($v2): ?>
+            <script>
+            (() => {
+              // One press, one request. A second would replace the page that holds Stop.
+              const form = document.getElementById('cp-frontera-open');
+              let sent = false;
+              form.addEventListener('submit', event => {
+                if (sent) event.preventDefault();
+                else if (!event.defaultPrevented) sent = true;
+              });
+              window.addEventListener('pageshow', event => { if (event.persisted) sent = false; });
+            })();
+            </script>
+    <?php endif; ?>
     <?php
 }
 
