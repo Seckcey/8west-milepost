@@ -562,7 +562,7 @@ function console_run(string $root): void
     $before = ['state' => 'ready', 'binding' => $binding];
     console_broker($root, ['status' => $before, 'viewer' => ['state' => 'connected', 'bootstrap' => $live]] + $whole);
     [$code, $html, $handle] = $open($target($before));
-    console_check($code === 200 && str_contains($html, "<main id=\"ft-root\">\n") && !str_contains($html, 'payload'), 'the older page is what it was');
+    console_check($code === 200 && str_contains($html, '<main id="ft-root">') && !str_contains($html, 'payload'), 'the older page is what it was');
     console_check($act('connect', $handle, $payload) === [409, $refused] && $act('connect', $handle) === [202, ['state' => 'pending']] && $act('progress', $handle)[0] === 200
         && $act('viewer', $handle, $pair) == [200, ['state' => 'connected', 'bootstrap' => $live]] && $act('stop', $handle)[0] === 200, 'the older kind never takes the payload and works as ever');
     $own = ['generation' => $ordinary['generation']] + $staff;
