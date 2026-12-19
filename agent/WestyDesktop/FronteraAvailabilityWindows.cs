@@ -21,6 +21,15 @@ namespace EightWest.Desktop
             if (!ProcessIdToSessionId(pid, out session)) session = 0;
         }
 
+        // The Stop panel of a session that follows the Windows screen, see console_panel_class in Frontera's secure_console_panel.hpp. The
+        // Agent opens that one without Companion. This only chooses the words in the menu.
+        internal static bool ConsolePanelVisible()
+        {
+            for (var window = IntPtr.Zero; (window = FindWindowEx(IntPtr.Zero, window, "Frontera.ConsolePanel", null)) != IntPtr.Zero;)
+                if (IsWindowVisible(window)) return true;
+            return false;
+        }
+
         internal static long Now() => unchecked((long)GetTickCount64());
 
         internal bool Healthy() => Environment.UserInteractive && ActiveConsole()
@@ -167,6 +176,8 @@ namespace EightWest.Desktop
         private static extern bool WTSQuerySessionInformation(IntPtr server, uint session, int info, out IntPtr buffer, out int bytes);
         [DllImport("wtsapi32.dll")] private static extern void WTSFreeMemory(IntPtr buffer);
         [DllImport("user32.dll")] private static extern IntPtr GetShellWindow();
+        [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string type, string title);
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern IntPtr SendMessageTimeout(IntPtr window, uint message, UIntPtr wParam, IntPtr lParam,

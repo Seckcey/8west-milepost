@@ -16,7 +16,7 @@ namespace EightWest.Desktop
         private readonly object _gate = new object();
         private CancellationTokenSource _window;
         private long _trayThrough, _generation, _agentThrough;
-        private int _suspended, _closed, _childActive;
+        private int _suspended, _closed, _childActive, _answered;
         private readonly FronteraPauseChoice _pause;
         private readonly SemaphoreSlim _pauseWake = new SemaphoreSlim(0, 1);
 
@@ -28,9 +28,8 @@ namespace EightWest.Desktop
         }
 
         internal bool Paused => _pause.Paused;
-        internal string Status => Volatile.Read(ref _childActive) != 0 ? "Frontera: In use"
-            : _pause.Status ?? (Eligible() && FronteraAvailabilityWindows.Now() < Interlocked.Read(ref _agentThrough)
-                ? "Frontera: Agent connected" : "Frontera: Waiting for Agent");
+        internal string Status => FronteraTrayWords.Status(Volatile.Read(ref _childActive) != 0 || FronteraAvailabilityWindows.ConsolePanelVisible(), _pause.Status,
+            Eligible() && FronteraAvailabilityWindows.Now() < Interlocked.Read(ref _agentThrough), Volatile.Read(ref _answered) != 0);
 
         internal void SetPaused(bool value)
         {
@@ -52,6 +51,7 @@ namespace EightWest.Desktop
                 while (true)
                 {
                     var answered = await _pause.SyncAsync(_shutdown.Token).ConfigureAwait(false);
+                    Volatile.Write(ref _answered, answered ? 1 : 0);
                     await _pauseWake.WaitAsync(_pause.Waiting || !answered ? 2000 : 60_000, _shutdown.Token).ConfigureAwait(false);
                 }
             }

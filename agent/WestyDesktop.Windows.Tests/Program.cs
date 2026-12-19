@@ -20,6 +20,14 @@ internal static partial class Program
     private static void Check(bool value, string name)
     { assertions++; if (!value) throw new Exception(name); }
 
+    // An update closes Westy through its menu. It has to know the menu of this Westy and the one of the version before.
+    private static void TrayWords()
+    {
+        Check(CompanionLaunch.StopWesty == "Stop Westy computer control", "the tray item says whose control it stops");
+        Check(EightWest.Agent.CompanionUpdateTray.StopNames.Contains(CompanionLaunch.StopWesty), "an update finds the menu of this Westy");
+        Check(EightWest.Agent.CompanionUpdateTray.StopNames.Contains("Stop computer control"), "and of one that has been running since before the update");
+    }
+
     [STAThread]
     private static int Main(string[] args)
     {
@@ -33,6 +41,12 @@ internal static partial class Program
         {
             ChatProfileCases();
             Console.WriteLine("PASS " + assertions + " Windows profile assertions");
+            return 0;
+        }
+        if (args.Length == 1 && args[0] == "--tray-words")
+        {
+            TrayWords();
+            Console.WriteLine("PASS " + assertions + " tray word assertions");
             return 0;
         }
         if (args.Length == 1 && args[0] == "--fake-cua") return CuaMcpCases.Fake();
@@ -58,6 +72,7 @@ internal static partial class Program
             }
         }
         var name = "fixture-" + Guid.NewGuid().ToString("N");
+        TrayWords();
         ChatProfileCases();
         using (var first = new CompanionInstance(name))
         {

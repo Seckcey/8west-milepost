@@ -5,6 +5,22 @@ using EightWest.FronteraLocal;
 
 namespace EightWest.Desktop
 {
+    // What the menu of the tray icon says about Frontera.
+    internal static class FronteraTrayWords
+    {
+        internal const string Pause = "Pause new Frontera sessions", Resume = "Allow Frontera sessions again";
+
+        /// <param name="panel">A support session is open on this desktop. Both kinds have a panel with Stop then, and nothing in this
+        /// menu ends them.</param>
+        /// <param name="pause">What there is to say about a pause, or null.</param>
+        /// <param name="ready">The Agent could open an attended session right now.</param>
+        /// <param name="answered">The Agent has answered, and new sessions are not paused. On a PC whose sessions follow the Windows screen
+        /// it needs nothing from here, so that is all that can be known about it.</param>
+        internal static string Status(bool panel, string pause, bool ready, bool answered)
+            => panel ? "Frontera: Support session open. To end it, press Stop on its panel."
+                : pause ?? (ready ? "Frontera: Ready" : answered ? "Frontera: New sessions allowed" : "Frontera: Not ready");
+    }
+
     // Companion's side of "Pause new Frontera sessions". The Agent keeps the setting. A pause works here at once and is repeated
     // until the Agent has it. A resume works only when the Agent says so.
     internal sealed class FronteraPauseChoice
@@ -33,7 +49,7 @@ namespace EightWest.Desktop
             get
             {
                 lock (_gate)
-                    return _wish == Wish.Pause ? "Frontera: Paused, waiting for Agent" : _wish == Wish.Resume ? "Frontera: Resuming"
+                    return _wish == Wish.Pause ? "Frontera: Pausing" : _wish == Wish.Resume ? "Frontera: Resuming"
                         : !_isPaused ? null : _unsaved ? "Frontera: Paused until restart" : "Frontera: Paused";
             }
         }

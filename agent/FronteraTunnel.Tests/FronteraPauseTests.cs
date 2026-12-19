@@ -41,6 +41,7 @@ internal static class FronteraPauseTests
         OnDisk();
         Messages();
         Companion();
+        Words();
         Stopping();
         return _checks;
     }
@@ -182,6 +183,21 @@ internal static class FronteraPauseTests
     }
 
     // Companion's button against the Agent's real setting and answers.
+    // The words in the menu, for both kinds of sessions and for a PC without any.
+    private static void Words()
+    {
+        const string open = "Frontera: Support session open. To end it, press Stop on its panel.";
+        foreach (var pause in new[] { null, "Frontera: Paused", "Frontera: Pausing" })
+            foreach (var ready in new[] { false, true })
+                foreach (var answered in new[] { false, true })
+                {
+                    Check(FronteraTrayWords.Status(true, pause, ready, answered) == open, "an open session comes before everything else, also while new ones are paused");
+                    Check(FronteraTrayWords.Status(false, pause, ready, answered) == (pause ?? (ready ? "Frontera: Ready" : answered ? "Frontera: New sessions allowed" : "Frontera: Not ready")), "otherwise only what is known");
+                }
+        Check(FronteraTrayWords.Pause == "Pause new Frontera sessions" && FronteraTrayWords.Resume == "Allow Frontera sessions again", "the item says what it does");
+        Check(!open.Contains("corner") && !open.Contains("bottom") && !open.Contains("right"), "no place is named, because the panel can be somewhere else");
+    }
+
     private static void Companion()
     {
         var disk = new Disk();
@@ -219,7 +235,7 @@ internal static class FronteraPauseTests
 
         reachable = false;
         restarted.Choose(true);
-        Check(!Sync(restarted) && restarted.Paused && restarted.Waiting && !setting.Paused && restarted.Status == "Frontera: Paused, waiting for Agent", "without the Agent it stays paused here and says so");
+        Check(!Sync(restarted) && restarted.Paused && restarted.Waiting && !setting.Paused && restarted.Status == "Frontera: Pausing", "without the Agent it is paused only here and says no more than that");
         reachable = true;
         Check(Sync(restarted) && setting.Paused && !restarted.Waiting, "until the Agent has it");
         disk.Broken = true;

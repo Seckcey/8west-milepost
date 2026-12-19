@@ -90,18 +90,18 @@ namespace EightWest.Desktop
             tray = new NotifyIcon { Icon = chat.Icon, Text = CompanionLaunch.SignedOutTooltip, Visible = true };
             var menu = new ContextMenuStrip();
             menu.Items.Add("Open Westy", null, (s, e) => ShowChat());
-            menu.Items.Add("Stop computer control", null, (s, e) => Stop("native_stop"));
+            menu.Items.Add(CompanionLaunch.StopWesty, null, (s, e) => Stop("native_stop"));
             menu.Items.Add("Resume computer checks", null, (s,e)=> { checksPaused=false; UpdateIdleStatus(); });
             menu.Items.Add(new ToolStripSeparator());
             var fronteraStatus = new ToolStripMenuItem(frontera.Status) { Enabled = false };
-            var fronteraPause = new ToolStripMenuItem("Pause new Frontera sessions");
+            var fronteraPause = new ToolStripMenuItem(FronteraTrayWords.Pause);
             menu.Items.AddRange(new ToolStripItem[] { fronteraStatus, fronteraPause });
             void UpdateFronteraTray()
             {
                 frontera.TrayAlive(!exiting && tray.Visible && tray.Icon != null && ReferenceEquals(tray.ContextMenuStrip, menu)
                     && !menu.IsDisposed && menu.Items.Contains(fronteraPause) && fronteraPause.Available && fronteraPause.Enabled);
                 fronteraStatus.Text = frontera.Status;
-                fronteraPause.Text = frontera.Paused ? "Resume Frontera" : "Pause new Frontera sessions";
+                fronteraPause.Text = frontera.Paused ? FronteraTrayWords.Resume : FronteraTrayWords.Pause;
             }
             fronteraPause.Click += (s, e) => { frontera.SetPaused(!frontera.Paused); UpdateFronteraTray(); };
             menu.Opening += (s, e) => { frontera.CheckPause(); UpdateFronteraTray(); };
