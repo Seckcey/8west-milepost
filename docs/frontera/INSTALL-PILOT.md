@@ -10,7 +10,7 @@ given directly. They are signed by **8 West Ventures, LLC**.
 | `Milepost-Agent-1.33.9-go-back.msi` | Agent 1.33.9, Westy 0.1.34 | Only to go back. Keep it on the computer. |
 
 The helper is the same program as before with a new signature. The Agent, Westy and the helper only work together when the same
-certificate signed them, and that certificate changes every few days. So always use installers from one set.
+certificate signed them, and the signing certificate can change. So always use installers from one set.
 
 ## Before you start
 
@@ -30,7 +30,7 @@ You should see Milepost Agent **1.33.7.0** and 8 West Frontera Helper **0.1.20**
 6. Check the signatures. Every line must say `Valid` and name 8 West Ventures, LLC:
 
 ```powershell
-Get-ChildItem C:\Frontera\*.msi | Get-AuthenticodeSignature | Format-Table Status, @{ n = 'Signer'; e = { $_.SignerCertificate.Subject } }, Path
+Get-AuthenticodeSignature C:\Frontera\Milepost-Agent-1.33.8.msi, C:\Frontera\FronteraHelper-0.1.21.msi, C:\Frontera\Milepost-Agent-1.33.9-go-back.msi | Format-Table Status, @{ n = 'Signer'; e = { $_.SignerCertificate.Subject } }, Path
 ```
 
 ## Install
@@ -64,7 +64,7 @@ computer and this installer. Until then Frontera behaves as it did before.
 You can go back at any time. Windows does not install an older version over a newer one. That is why the way back is called
 **1.33.9**: inside it is the Agent that you had as 1.33.7. It removes the two new programs and the media service.
 
-1. Ask for the pilot to be switched off in Milepost, or choose **Pause new Frontera sessions** in Westy.
+1. Ask for the pilot to be switched off in Milepost, or choose **Pause new Frontera sessions** in Westy. Wait until no Frontera session is open before going back.
 2. Run this in PowerShell as administrator. The number must be **0**, or **3010** for a restart.
 
 ```powershell
@@ -84,8 +84,8 @@ You cannot put 1.33.8 back over 1.33.9. Another try gets a new number.
 
 ## If something goes wrong
 
-- **An installer ends with another number.** Windows puts back what was there before. Check the versions, keep the `.log` file from
+- **An installer ends with another number.** Do not assume Windows restored the previous installation. Check the versions and services, keep the `.log` file from
   `C:\Frontera`, and send it. It contains this computer's enrollment key, so do not post it anywhere.
 - **Milepost shows the computer offline.** Run `Start-Service EightWestAgent`. If that does not help, go back as described above.
-- **The Agent installed, the helper did not.** The Agent works, Frontera does not. Run the two lines for the helper again, or go back.
+- **The Agent installed, the helper did not.** The Agent works, Frontera does not. After checking the error, stop the Agent, run the helper installer again, and start the Agent. Or go back.
 - Do not uninstall the Agent to fix something. Going back is safer and keeps the enrollment.

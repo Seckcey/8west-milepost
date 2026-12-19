@@ -57,7 +57,7 @@ internal static partial class Program
             ("another time", () => AttemptUnclean("a peer that names another end than the signed one", world => world.Configure = peer => peer.OtherTime = true, relay: "clean")),
             ("another reason", () => AttemptUnclean("a peer that names another reason than the signed one", world => world.Configure = peer => peer.OtherReason = true, relay: "clean")),
             ("stopped long before", () => AttemptUnclean("a peer that had stopped long before it said so", world => world.Configure = peer => peer.StoppedBefore = 2_600_000)),
-            ("peer stopped first", AttemptPeerFirst),
+            ("peer stopped first", AttemptPeerFirst), ("word before the Stop's time", AttemptWordBeforeTime),
             ("stops in the future", () => AttemptUnclean("a peer that has not stopped yet", world => world.Configure = peer => peer.StoppedBefore = -900_000, relay: null)),
             ("judged too late", () => AttemptUnclean("a Stop that its own judge calls late", world => world.Screens.InSettle = () => Interlocked.Exchange(ref world.Jump, 2600))),
             ("long wait", AttemptLongWait), ("same registration", AttemptRegistration),
@@ -141,6 +141,8 @@ internal static partial class Program
         internal int Compares, Invalidated;
         internal Action InSettle;
         internal long SettleWithin;
+        internal int AnswersAfter; // Milliseconds after it was asked. Then the helper says that every key was let go.
+        public ulong KeysAccountedAt { get; private set; }
         public void Invalidate() => Interlocked.Increment(ref Invalidated);
         internal bool Ended;
         public void End() { lock (_gate) { Allowed = default; Ended = true; } }
@@ -156,6 +158,11 @@ internal static partial class Program
             SettleWithin = until - _now();
             Interlocked.Increment(ref Settled);
             InSettle?.Invoke();
+            if (AnswersAfter != 0)
+            {
+                await Task.Delay(AnswersAfter).ConfigureAwait(false);
+                KeysAccountedAt = FronteraSharedClock.Now;
+            }
             if (Silent) await Task.Delay(Timeout.Infinite).ConfigureAwait(false);
             return Settles;
         }
@@ -181,6 +188,7 @@ internal static partial class Program
         internal bool NoPayload; // The relay's signed manifest does not say which kind of session it is.
         internal bool Forge, RepeatLease, SkipGrant, WrongManifest, UnknownPermit, GoesBack, NeverFinishes;
         internal bool StaleScreen, WrongAccount, Contradicts, HoldsBegun, OtherTime, OtherReason;
+        internal int SaysSoAfter; // Its word about its own Stop takes so many milliseconds to arrive.
         internal long StoppedBefore; // In microseconds. Below zero it claims a moment that has not come yet.
         internal int Suspended;
         internal ulong SuspendedUntil;
@@ -404,6 +412,7 @@ internal static partial class Program
         {
             if (Interlocked.Exchange(ref _ended, 1) != 0) return;
             if (_digest == null) return;
+            if (SaysSoAfter != 0) await Task.Delay(SaysSoAfter).ConfigureAwait(false);
             await SayAsync(new Control(Op.Closing) { Until = (ulong)((long)FronteraSharedClock.Now - StoppedBefore) }).ConfigureAwait(false);
             await SayAsync(new Control(Op.Account) { Generation = WrongAccount ? _told + 1 : _told, Complete = Clean }).ConfigureAwait(false);
             if (!RelayAnswers) return;
@@ -804,6 +813,26 @@ internal static partial class Program
             await world.Peer.EndAsync().ConfigureAwait(false);
             await world.Until(() => world.Screens.Settled == 1, "the helpers are asked what came back").ConfigureAwait(false);
             Hold(world.Screens.SettleWithin > 0 && world.Screens.SettleWithin <= 1000, "and have only what is left of it: " + world.Screens.SettleWithin);
+        }
+    }
+
+    // The helper has answered within the Agent's own limit, and only after that does the peer say that it had stopped long before.
+    // What counts is when the answer came, and not when anybody heard of the Stop.
+    private static async Task AttemptWordBeforeTime()
+    {
+        foreach (var (stopped, inTime) in new[] { (2_900_000L, false), (1_900_000L, true) }) // Before the peer says so. The answer is about 200 ms older than that.
+        {
+            var world = new AttemptWorld { Configure = peer => { peer.StoppedBefore = stopped; peer.SaysSoAfter = 1200; } };
+            world.Screens.AnswersAfter = 1000;
+            using (await world.Active().ConfigureAwait(false))
+            {
+                await world.Until(() => world.Screens.Input.Control && Marked(world.Marker, world.AttemptId), "the technician may type").ConfigureAwait(false);
+                world.Withdrawn = true;
+                world.Worker.Signal();
+                await world.Stopped(inTime, inTime ? "a Stop that everybody has kept in time" : "a Stop that began before anybody knew").ConfigureAwait(false);
+                Hold(world.Screens.KeysAccountedAt != 0 && world.Screens.SettleWithin > 2000, "the helper was asked before anybody knew, and has answered in time for that");
+                Hold(world.Recovery.Unresolved == !inTime && Marked(world.Marker, world.AttemptId) == !inTime && (world.Host.Occupancy == FronteraOccupancy.Cleanup) == !inTime, inTime ? "a word in time clears it" : "a word that was too late for the first Stop never clears it");
+            }
         }
     }
 
