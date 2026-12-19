@@ -242,7 +242,8 @@ namespace EightWest.Agent
                     if (remaining < TimeSpan.Zero) remaining = TimeSpan.Zero;
                     // Discovery HTTP may still be unwinding. Only a local launch owns
                     // a helper or proof reader that must settle before host disposal.
-                    if (foreground?.HasActiveLaunch == true && completion != null && !completion.Wait(remaining))
+                    var busy = foreground?.HasActiveLaunch == true || (Volatile.Read(ref _fronteraConsole)?.Host.Occupancy ?? FronteraOccupancy.None) != FronteraOccupancy.None;
+                    if (busy && completion != null && !completion.Wait(remaining))
                     {
                         foreground?.MarkShutdownTimeoutUnconfirmed();
                         RuntimeDiagnostics.Phase("frontera_stop_cleanup_unconfirmed", "reason=timeout");
@@ -1712,6 +1713,13 @@ namespace EightWest.Agent
                 // CASE-guarded so agents that don't send the key never disturb the stored value.
                 ["isolated"] = _state.Isolated ? 1 : 0,
             };
+            // Only with the verified parts for it, and next to their digest. Milepost has to have approved exactly those.
+            var fronteraCandidate = ReadFronteraCandidate();
+            if (fronteraCandidate != null)
+            {
+                body["capabilities"] = ((string[])body["capabilities"]).Concat(new[] { FronteraTunnelWire.ConsolePayload }).ToArray();
+                body["frontera_candidate_sha256"] = fronteraCandidate;
+            }
             // Reported ONLY when a transition is pending (self_lift_deadman / lift_external) —
             // the portal acts on present events; absent means "nothing to tell" (spec §3.3).
             if (!string.IsNullOrEmpty(_state.IsolationEvent))

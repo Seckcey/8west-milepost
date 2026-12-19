@@ -14,8 +14,42 @@ namespace EightWest.Agent
     internal enum FronteraTunnelOperation { Poll, Prove, RegisterHost, ChallengeMedia, RenewMedia, RegistrationOpen, RegistrationStatus, ConsoleLocked }
     internal enum FronteraTunnelRetirement { None, OfferLost, AuthorizationRejected, SigningFailed, ProofCapacityExhausted, Disposed, RegistrationLost }
 
+    // What a PC says about its Windows screen with each poll, and under which number a new session may begin.
+    internal readonly struct FronteraConsoleReport
+    {
+        internal const string Starting = "starting", Active = "active", Cleanup = "cleanup", Unverified = "unverified";
+        internal readonly string State;
+        internal readonly string Attempt; // The session that is starting or has begun. In every other state there is none to name.
+        internal readonly long Revision, Sequence;
+
+        internal FronteraConsoleReport(string state, long revision, long sequence = 0, string attempt = null)
+        {
+            State = state;
+            Revision = revision;
+            Sequence = sequence;
+            Attempt = attempt;
+        }
+
+        internal bool Admits => State == "prelogon" || State == "locked";
+        internal bool Same(FronteraConsoleReport other) => State == other.State && Revision == other.Revision && Attempt == other.Attempt;
+        internal bool Valid => IsState(State) && Revision > 0 && Sequence > 0
+            && (State == Starting || State == Active ? FronteraTunnelProof.TryHex(Attempt, 16, out var bytes) && FronteraTunnelProof.Nonzero(bytes) : Attempt == null);
+
+        internal static bool IsState(string state)
+        {
+            switch (state)
+            {
+                case "checking": case "paused": case "prelogon": case "locked": case "ordinary": case "unverified": case "remote":
+                case "multiple": case "unsupported": case "starting": case "active": case "cleanup": case "unavailable": return true;
+                default: return false;
+            }
+        }
+    }
+
     internal sealed class FronteraTunnelWire
     {
+        // Sessions that follow the Windows screen. Everything without this word is the older kind.
+        internal const string ConsolePayload = "frontera_console_v1";
         internal const string Protocol = "frontera-staff-tunnel-v2";
         internal const string HostOrigin = "https://frontera-host.invalid";
         internal const string DevicePath = "/api/frontera-v2.php";
@@ -90,10 +124,12 @@ namespace EightWest.Agent
             private readonly FronteraTunnelWire _owner;
             private readonly byte[] _body;
             internal readonly string Nonce, PublicKey, Lease;
+            internal readonly FronteraConsoleReport? Report; // Only of a poll for sessions that follow the Windows screen.
 
             private Request(FronteraTunnelWire owner, FronteraTunnelOperation operation, byte[] body,
-                string nonce, string publicKey, string lease)
+                string nonce, string publicKey, string lease, FronteraConsoleReport? report = null)
             {
+                Report = report;
                 _owner = owner;
                 Operation = operation;
                 _body = body;
@@ -115,12 +151,14 @@ namespace EightWest.Agent
                     + offer.Generation.ToString(CultureInfo.InvariantCulture) + "}"), null, null, null);
 
             internal static Request Prepare(FronteraTunnelWire wire, FronteraTunnelOperation operation,
-                string attempt, string session, string signature, string kx, string sign, string nonce)
+                string attempt, string session, string signature, string kx, string sign, string nonce,
+                FronteraConsoleReport? report = null)
             {
                 var key = Volatile.Read(ref wire._publicKey);
                 var lease = operation == FronteraTunnelOperation.Poll ? wire.RegistrationLease : null;
                 return TryEncode(operation, wire.Offer.Generation, key, out var body, attempt, session, signature,
-                    kx, sign, lease, nonce) ? new Request(wire, operation, body, nonce, key, lease) : null;
+                    kx, sign, lease, nonce, candidate: wire.Offer.Candidate, report: report)
+                    ? new Request(wire, operation, body, nonce, key, lease, report) : null;
             }
 
             internal static Request PrepareStatus(FronteraTunnelWire wire, FronteraTunnelOffer current)
@@ -143,8 +181,8 @@ namespace EightWest.Agent
         }
 
         internal Request Prepare(FronteraTunnelOperation operation, string attempt = null, string session = null,
-            string signature = null, string kx = null, string sign = null, string nonce = null)
-            => Request.Prepare(this, operation, attempt, session, signature, kx, sign, nonce);
+            string signature = null, string kx = null, string sign = null, string nonce = null, FronteraConsoleReport? report = null)
+            => Request.Prepare(this, operation, attempt, session, signature, kx, sign, nonce, report);
 
         internal static string NewRegistrationNonce()
         {
@@ -157,8 +195,9 @@ namespace EightWest.Agent
         internal bool TryAcceptRegistrationOpen(Request request, byte[] bytes)
         {
             if (request?.BelongsTo(this) != true || request.Operation != FronteraTunnelOperation.RegistrationOpen
-                || !IsCurrent() || !TryReadResponse(request.Operation, bytes, out var reply)
-                || !MatchesRegistrationReply(request, Offer.Generation, reply)) return false;
+                || !IsCurrent() || !TryReadResponse(request.Operation, bytes, out var reply, Offer.Console)
+                || !MatchesRegistrationReply(request, Offer.Generation, reply)
+                || (Offer.Console && !Equals(reply["candidate_sha256"], Offer.Candidate))) return false;
             var lease = (string)reply["lease"];
             var prior = Interlocked.CompareExchange(ref _registrationLease, lease, null);
             return prior == null || prior == lease;
@@ -216,7 +255,7 @@ namespace EightWest.Agent
                 if (received.Status == HttpStatusCode.Unauthorized || received.Status == HttpStatusCode.Forbidden)
                     Retire(FronteraTunnelRetirement.AuthorizationRejected);
                 if (received.Status != HttpStatusCode.OK || !Open()
-                    || !TryReadResponse(command.Operation, received.Body, out var parsed) || !Open()) return false;
+                    || !TryReadResponse(command.Operation, received.Body, out var parsed, Offer.Console) || !Open()) return false;
                 body = received.Body;
                 reply = parsed;
                 return true;
@@ -324,7 +363,8 @@ namespace EightWest.Agent
 
         internal static bool TryEncode(FronteraTunnelOperation operation, long generation, string publicKey,
             out byte[] body, string attempt = null, string session = null, string signature = null,
-            string kx = null, string sign = null, string lease = null, string nonce = null, long? retiredGeneration = null)
+            string kx = null, string sign = null, string lease = null, string nonce = null, long? retiredGeneration = null,
+            string candidate = null, FronteraConsoleReport? report = null)
         {
             body = null;
             if (generation < 1 || generation > FronteraTunnelOffer.MaxGeneration
@@ -353,7 +393,8 @@ namespace EightWest.Agent
                 || (kx != null) != (operation == FronteraTunnelOperation.RegisterHost)
                 || (sign != null) != (operation == FronteraTunnelOperation.RegisterHost)
                 || (lease != null) != (operation == FronteraTunnelOperation.Poll || status)
-                || (nonce != null) != (open || status) || retiredGeneration.HasValue != status) return false;
+                || (nonce != null) != (open || status) || retiredGeneration.HasValue != status
+                || report.HasValue != (candidate != null && operation == FronteraTunnelOperation.Poll)) return false;
 
             var fields = new Dictionary<string, object>
             {
@@ -396,6 +437,20 @@ namespace EightWest.Agent
                     || !FronteraTunnelProof.Nonzero(rawSignature)) return false;
                 fields.Add("signature", signature);
             }
+            if (candidate != null && !status) // Cleaning up means the same for both kinds.
+            {
+                if (!IsDigest(candidate)) return false;
+                fields.Add("payload", ConsolePayload);
+                if (open) fields.Add("candidate_sha256", candidate);
+            }
+            if (report is FronteraConsoleReport said)
+            {
+                if (!said.Valid) return false;
+                fields.Add("console_state", said.State);
+                fields.Add("admission_revision", said.Revision);
+                fields.Add("report_seq", said.Sequence);
+                if (said.Attempt != null) fields.Add("attempt", said.Attempt);
+            }
 
             body = Utf8.GetBytes(new JavaScriptSerializer { MaxJsonLength = MaxBytes }.Serialize(fields));
             return true;
@@ -418,11 +473,12 @@ namespace EightWest.Agent
             catch (FormatException) { return false; }
         }
 
+        /// <param name="console">Asked for with the payload above. Then the answer has to say so as well, and otherwise it must not.</param>
         internal static bool TryReadResponse(FronteraTunnelOperation operation, byte[] bytes,
-            out Dictionary<string, object> reply)
+            out Dictionary<string, object> reply, bool console = false)
         {
             reply = null;
-            if (!TryDecode(bytes, out var parsed) || !Accepts(operation, parsed)) return false;
+            if (!TryDecode(bytes, out var parsed) || !(console ? AcceptsConsole(operation, parsed) : Accepts(operation, parsed))) return false;
             reply = parsed;
             return true;
         }
@@ -455,6 +511,25 @@ namespace EightWest.Agent
             }
         }
 
+        // The answers that are different for a session that follows the Windows screen. What is inside a registration or a bootstrap is
+        // checked where that is read.
+        private static bool AcceptsConsole(FronteraTunnelOperation operation, Dictionary<string, object> reply)
+        {
+            switch (operation)
+            {
+                case FronteraTunnelOperation.Poll:
+                    if (HasState(reply, "unavailable", "protocol", "state")) return true;
+                    return (HasState(reply, "registered", "protocol", "state", "payload", "admission_revision", "report_seq") || IsConsoleLaunch(reply))
+                        && Equals(reply["payload"], ConsolePayload) && reply["admission_revision"] is long revision && revision > 0
+                        && reply["report_seq"] is long sequence && sequence > 0;
+                case FronteraTunnelOperation.RegistrationOpen:
+                    return HasState(reply, "opened", "protocol", "state", "binding", "nonce", "generation", "lease", "payload", "candidate_sha256")
+                        && ValidRegistrationReply(reply) && Equals(reply["payload"], ConsolePayload) && IsDigest(reply["candidate_sha256"] as string);
+                default:
+                    return Accepts(operation, reply);
+            }
+        }
+
         private static bool ValidRegistrationReply(Dictionary<string, object> reply)
             => IsGeneration(reply["generation"]) && IsRegistrationHex(reply["lease"] as string)
                 && IsRegistrationHex(reply["nonce"] as string) && IsRegistrationHex(reply["binding"] as string);
@@ -464,6 +539,14 @@ namespace EightWest.Agent
                 || (HasState(reply, "launch", "protocol", "state", "attempt", "user_id", "role", "challenge", "support")
                     && reply["support"] is Dictionary<string, object> support
                     && Exact(support, "scope", "enrollment_generation", "reference_hash", "valid_from", "expires_at", "binding"));
+
+        // Always with the approval that was given in advance.
+        internal static bool IsConsoleLaunch(Dictionary<string, object> reply)
+            => HasState(reply, "launch", "protocol", "state", "attempt", "user_id", "role", "challenge", "support", "payload", "admission_revision", "report_seq")
+                && Equals(reply["payload"], ConsolePayload) && reply["support"] is Dictionary<string, object> support
+                && Exact(support, "scope", "enrollment_generation", "reference_hash", "valid_from", "expires_at", "binding", "payload", "candidate_sha256");
+
+        internal static bool IsDigest(string value) => IsRegistrationHex(value);
 
         private static bool IsGeneration(object value)
             => value is long generation && generation > 0 && generation <= FronteraTunnelOffer.MaxGeneration;

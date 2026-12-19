@@ -111,7 +111,7 @@ namespace EightWest.Agent
         private string _kx, _sign, _run, _begin;
         private long _dispatchedAt, _connectedAt, _authenticatedAt, _preparedAt, _grant;
         private FronteraTunnelRunTime _stoppedAt;
-        private bool _alive, _approved, _revoked, _finishing, _faulted, _hadMedia;
+        private bool _alive, _approved, _committed, _revoked, _finishing, _faulted, _hadMedia;
         private ulong _version, _permitted; // The last one sent, and the one that holds now or zero.
         private ulong _since; // The first permit since when the same screen was allowed without any gap. Only what the peer says about these counts.
         private FronteraConsoleObservation _seen;
@@ -136,6 +136,7 @@ namespace EightWest.Agent
         internal string Attempt => _attempt;
         internal FronteraForegroundEpochBinding Binding => _binding;
         internal bool HadMedia { get { lock (_gate) return _hadMedia; } }
+        internal FronteraOccupancy Occupancy { get { lock (_gate) return _revoked ? FronteraOccupancy.Cleanup : _committed ? FronteraOccupancy.Active : FronteraOccupancy.Starting; } }
         internal bool Confirmed { get; private set; } // Read after Completion.
         internal string End { get; private set; } = "not observed"; // For the log: who agreed and who did not. Never anything about the session itself.
         // What came back, for whoever asks after Completion. An attempt that never started anything has nothing to give back.
@@ -220,7 +221,7 @@ namespace EightWest.Agent
             lock (_gate)
             {
                 if (!_alive || _revoked || !_approved || _kx == null || _begin != null || data.Attempt != _attempt || !_binding.HasVerifiedStopVerifier) return false;
-                _leases = new FronteraLeaseCheck(data, _kx, _sign, _binding.StopVerifier);
+                _leases = new FronteraLeaseCheck(data, _kx, _sign, _binding.StopVerifier, _binding.Console);
                 _begin = frame.Nonce;
                 _hadMedia = true;
             }
@@ -240,6 +241,7 @@ namespace EightWest.Agent
             lock (_gate)
             {
                 if (_revoked || prepareNonce != _run || beginNonce != _begin) return;
+                _committed = true;
             }
             _ = Task.Run(WatchAsync);
         }
