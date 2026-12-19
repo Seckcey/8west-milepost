@@ -293,6 +293,19 @@ internal static class ScreensPlan
         }
         // The page gets one of these looks, or another one, within two seconds.
         bool Turns(Attempt it, HashSet<string> looks, bool known) => it.Until(() => it.Step() && looks.Contains(it.Look) == known, 2000);
+        // The page keeps these looks for two seconds. Only pictures that were taken from now on say so, and at least ten of them.
+        bool Keeps(Attempt it, HashSet<string> looks, out int fresh)
+        {
+            fresh = 0;
+            for (var began = Attempt.Now; Attempt.Now - began < 2000 || fresh < 10; Thread.Sleep(20))
+            {
+                if (Attempt.Now - began > 10000) return false;
+                if (!it.Step()) continue;
+                if (!looks.Contains(it.Look)) return false;
+                fresh++;
+            }
+            return true;
+        }
 
         using (var attempt = Begin())
         {
@@ -329,7 +342,9 @@ internal static class ScreensPlan
                 + (times.Count == 0 ? "" : $" medianMs={times[times.Count / 2]:0.0} slowestMs={times.Last():0.0}"));
             note("the-box-shows-every-letter-and-loses-it-again", came == 50 && went == 50, $"came={came} went={went} looks={empty?.Count ?? 0}");
             var forged = Painted(attempt, FronteraScreenKind.SignIn) ? attempt.Say("forge " + Key("a", 65)) : "not painted";
-            note("somebody-else's-key-is-refused", forged.StartsWith("refused", StringComparison.Ordinal) && empty != null && !Turns(attempt, empty, false), forged);
+            var fresh = 0;
+            var unchanged = empty != null && Keeps(attempt, empty, out fresh);
+            note("somebody-else's-key-is-refused", forged.StartsWith("refused", StringComparison.Ordinal) && unchanged, forged + " unchanged=" + unchanged + " pictures=" + fresh);
             note("the-screen-settles", attempt.Say("leave") == "settled", "");
             foreach (var line in attempt.Lines) note("log", true, line);
             var drain = attempt.Settle();
