@@ -114,8 +114,32 @@ try {
 
     await withPage(running, width, async (page, state) => {
       await page.locator('.cp-actions summary', { hasText: "RustDesk didn't connect?" }).click();
-      await sendsOnce(page, state, page.locator('.cp-actions').getByRole('button', { name: 'Frontera', exact: true }));
+      await sendsOnce(page, state, page.locator('.cp-actions').getByRole('button', { name: 'Connect with Frontera', exact: true }));
     });
+
+    // The longest words of the menu, and the sign-in label, on both widths.
+    const long = 'Milepost could not confirm that your last Frontera session here ended, and this computer has not finished it. Refresh status in a minute. '
+      + 'If this stays, restart Windows on it. Choose Restart, not Shut down. If that does not help, report it.';
+    await withPage(render('running', { state: 'waiting', target: null, notice: long }), width, async (page) => {
+      await page.locator('.cp-actions summary', { hasText: "RustDesk didn't connect?" }).click();
+      assert.ok(await page.getByText(long).isVisible(), 'the whole reason can be read');
+      const refresh = page.getByRole('link', { name: 'Refresh status' });
+      const box = await refresh.boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= width, 'and the next step is on the screen');
+      assert.equal(await refresh.getAttribute('href'), 'agent.php?id=7&frontera_check=1');
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'no sideways scroll with a long reason at ' + width);
+    });
+    for (const rustDesk of ['stopped', 'running']) {
+      await withPage(render(rustDesk, { requires_id: true, notice: 'Windows is locked. You unlock it in the viewer.' }), width, async (page, state) => {
+        if (rustDesk === 'running') await page.locator('.cp-actions summary', { hasText: "RustDesk didn't connect?" }).click();
+        const button = page.locator('.cp-actions').getByRole('button', { name: 'Connect with Frontera (8 West ID sign-in)' });
+        const box = await button.boundingBox();
+        assert.ok(box.x >= 0 && box.x + box.width <= width, 'the sign-in label fits at ' + width);
+        assert.ok(await button.evaluate((element) => element.scrollWidth <= element.clientWidth + 1), 'and nothing of it is cut off');
+        assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'no sideways scroll with the sign-in label at ' + width);
+        await sendsOnce(page, state, button);
+      });
+    }
   }
   console.log('PASS: Frontera stands in for RustDesk, sends one request however often it is pressed, and steps back when RustDesk recovers.');
 } finally {
