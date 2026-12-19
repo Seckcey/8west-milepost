@@ -11,7 +11,7 @@ using System.Web.Script.Serialization;
 
 namespace EightWest.Agent
 {
-    internal enum FronteraTunnelOperation { Poll, Prove, RegisterHost, ChallengeMedia, RenewMedia, RegistrationOpen, RegistrationStatus }
+    internal enum FronteraTunnelOperation { Poll, Prove, RegisterHost, ChallengeMedia, RenewMedia, RegistrationOpen, RegistrationStatus, ConsoleLocked }
     internal enum FronteraTunnelRetirement { None, OfferLost, AuthorizationRejected, SigningFailed, ProofCapacityExhausted, Disposed, RegistrationLost }
 
     internal sealed class FronteraTunnelWire
@@ -107,6 +107,12 @@ namespace EightWest.Agent
             internal int Length => _body.Length;
             internal void WriteTo(Stream stream) => stream.Write(_body, 0, _body.Length);
             internal byte[] CopyBody() => (byte[])_body.Clone();
+
+            // One-way advisory. No signing key, registration, command, or user identity.
+            internal static Request Locked(FronteraTunnelOffer offer)
+                => new Request(null, FronteraTunnelOperation.ConsoleLocked, Utf8.GetBytes(
+                    "{\"protocol\":\"" + Protocol + "\",\"op\":\"console_locked\",\"generation\":"
+                    + offer.Generation.ToString(CultureInfo.InvariantCulture) + "}"), null, null, null);
 
             internal static Request Prepare(FronteraTunnelWire wire, FronteraTunnelOperation operation,
                 string attempt, string session, string signature, string kx, string sign, string nonce)
@@ -218,7 +224,14 @@ namespace EightWest.Agent
             finally { Interlocked.Decrement(ref _activeRequests); }
         }
 
-        private ExchangeReply Send(Request command, FronteraTunnelOffer authority, CancellationToken cancellation,
+        internal static void ReportLocked(FronteraTunnelOffer authority, CancellationToken cancellation, Func<bool> current)
+        {
+            if (!cancellation.IsCancellationRequested && current())
+                Send(Request.Locked(authority), authority, cancellation,
+                    () => !cancellation.IsCancellationRequested && current(), null);
+        }
+
+        private static ExchangeReply Send(Request command, FronteraTunnelOffer authority, CancellationToken cancellation,
             Func<bool> open, Action dispatched)
         {
             var request = (HttpWebRequest)WebRequest.Create(authority.Origin + DevicePath);

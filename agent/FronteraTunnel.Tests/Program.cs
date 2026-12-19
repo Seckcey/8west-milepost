@@ -45,6 +45,7 @@ internal static partial class Program
                 Console.WriteLine($"Frontera media protocol passed {FronteraMediaProtocolTests.Run()} checks");
                 return 0;
             }
+            TestConsoleReports();
             TestOfferAndJson();
             TestEndpointAndBodies();
             TestVectors();
@@ -69,6 +70,35 @@ internal static partial class Program
             Console.Error.WriteLine(error);
             return 1;
         }
+    }
+
+    private static void TestConsoleReports()
+    {
+        Check(FronteraTunnelWindows.ClassifyConsole(3, 3, 0, 0, 3) == FronteraTunnelWindows.ConsoleState.Locked,
+            "only the active physical console can report a lock");
+        Check(FronteraTunnelWindows.ClassifyConsole(3, 3, 0, 1, 3) == FronteraTunnelWindows.ConsoleState.Unlocked,
+            "only the active unlocked console passes the helper check");
+        foreach (var state in new[] {
+            FronteraTunnelWindows.ClassifyConsole(3, 3, 0, -1, 3),
+            FronteraTunnelWindows.ClassifyConsole(3, 3, 0, 2, 3),
+            FronteraTunnelWindows.ClassifyConsole(3, 3, 4, 0, 3),
+            FronteraTunnelWindows.ClassifyConsole(0, 0, 0, 0, 0),
+            FronteraTunnelWindows.ClassifyConsole(uint.MaxValue, -1, 0, 0, uint.MaxValue),
+            FronteraTunnelWindows.ClassifyConsole(3, 4, 0, 1, 3),
+            FronteraTunnelWindows.ClassifyConsole(3, 3, 0, 0, 4) })
+            Check(state == FronteraTunnelWindows.ConsoleState.Unknown, "ambiguous state cannot announce lock or readiness");
+
+        var reports = new WorkerFronteraRun.ConsoleReports();
+        var offer = Offer();
+        Check(!reports.Due(null, 1, true) && !reports.Due(offer, 1, false), "no authority or unlocked");
+        Check(reports.Due(offer, 2, true) && !reports.Due(offer, 6001, true)
+            && reports.Due(offer, 6002, true), "report transitions once, then refresh with bounded frequency");
+        Check(!reports.Due(offer, 6003, false) && reports.Due(offer, 6004, true), "rapid relock reports immediately");
+        Check(!reports.Due(offer, 90001, true), "expired offer is silent");
+        var message = Decode(FronteraTunnelWire.Request.Locked(offer).CopyBody());
+        Check(message.Count == 3 && Equals(message["op"], "console_locked")
+            && Equals(message["protocol"], FronteraTunnelWire.Protocol)
+            && Equals(message["generation"], offer.Generation), "lock notice has no user, target, key, or credential fields");
     }
 
     private static void TestOfferAndJson()

@@ -1,5 +1,11 @@
 # Frontera portal integration
 
+## Windows lock reporting in the private pilot
+
+The installed Windows service checks the physical console once per second while it has a current Frontera offer. A positive Windows lock flag sends a `console_locked` report to the existing HTTPS device route. The Agent repeats the report at most once per six seconds while the same lock persists. It sends no account name, desktop contents, input, or Windows credentials. A different console, a disconnected session, or an unknown flag cannot grant desktop access. The ordinary helper still requires a verified unlocked console.
+
+The report runs separately from media renewal and Stop. Withdrawal of the offer, isolation, expiry, or shutdown prevents a new report. A missing acknowledgment has no bearing on the local cleanup result. There is no remote unlock command. The relay requires a fresh authenticated device poll after the lock report expires. Roll out the matching relay and portal readers before the reporting Agent. During rollback, restore the Agent first. This candidate does not add sign-in or change Windows security settings.
+
 This source adds a Frontera option to the intended support flow. For a configured eligible computer, a signed-in technician chooses **Connect**, then **Frontera**. Existing valid enrollment and current staff and device access are checked. A nominated test scope can limit the option to one selected computer and technician. RustDesk remains available through its existing action and readiness rules.
 
 When the menu says it is waiting for Frontera to check in, **Refresh status** checks the computer again. Select **Connect > Frontera** to start a request when it is ready. If a request is still waiting, its **Refresh status** checks that request without starting another. Check that the desktop is unlocked and the Frontera window is visible, or select **Stop** to cancel.

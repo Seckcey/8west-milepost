@@ -63,30 +63,43 @@ namespace EightWest.Agent
                 return ReadLogon(identity, (int)session, requireOrdinaryToken: false);
         }
 
+        internal enum ConsoleState { Unknown, Locked, Unlocked }
+
+        // Diagnostic only. Reading the console state never opens a user token or a desktop.
+        internal static ConsoleState ReadConsoleState() => ReadConsoleState(WTSGetActiveConsoleSessionId());
+
         private static bool IsActiveUnlockedConsole(uint session)
+            => ReadConsoleState(session) == ConsoleState.Unlocked;
+
+        private static ConsoleState ReadConsoleState(uint session)
         {
-            if (WTSGetActiveConsoleSessionId() != session
+            if (session == 0 || session > int.MaxValue || WTSGetActiveConsoleSessionId() != session
                 || !WTSQuerySessionInformation(IntPtr.Zero, session, WtsClientProtocolType, out var protocol, out var bytes))
-                return false;
-            try { if (protocol == IntPtr.Zero || bytes != sizeof(short) || Marshal.ReadInt16(protocol) != 0) return false; }
+                return ConsoleState.Unknown;
+            try { if (protocol == IntPtr.Zero || bytes != sizeof(short) || Marshal.ReadInt16(protocol) != 0) return ConsoleState.Unknown; }
             finally { WTSFreeMemory(protocol); }
 
             if (!WTSQuerySessionInformation(IntPtr.Zero, session, WtsSessionInfoEx, out var info, out bytes))
-                return false;
+                return ConsoleState.Unknown;
             try
             {
                 // WTSINFOEXW has an 8-byte-aligned union; read the leading level-1 fields.
                 var data = Marshal.OffsetOf(typeof(SessionInfoPrefix), nameof(SessionInfoPrefix.Data)).ToInt32();
-                return info != IntPtr.Zero && bytes >= data + 3 * sizeof(int) && Marshal.ReadInt32(info) == 1
-                    && IsActiveUnlockedSession(session, Marshal.ReadInt32(info, data),
-                        Marshal.ReadInt32(info, data + sizeof(int)), Marshal.ReadInt32(info, data + 2 * sizeof(int)))
-                    && WTSGetActiveConsoleSessionId() == session;
+                if (info == IntPtr.Zero || bytes < data + 3 * sizeof(int) || Marshal.ReadInt32(info) != 1)
+                    return ConsoleState.Unknown;
+                return ClassifyConsole(session, Marshal.ReadInt32(info, data),
+                    Marshal.ReadInt32(info, data + sizeof(int)), Marshal.ReadInt32(info, data + 2 * sizeof(int)),
+                    WTSGetActiveConsoleSessionId());
             }
             finally { WTSFreeMemory(info); }
         }
 
-        internal static bool IsActiveUnlockedSession(uint expected, int actual, int state, int flag)
-            => expected > 0 && expected <= int.MaxValue && actual == expected && state == 0 && flag == 1;
+        internal static ConsoleState ClassifyConsole(uint expected, int actual, int state, int flag, uint current)
+        {
+            if (expected == 0 || expected > int.MaxValue || actual != expected || current != expected || state != 0)
+                return ConsoleState.Unknown;
+            return flag == 0 ? ConsoleState.Locked : flag == 1 ? ConsoleState.Unlocked : ConsoleState.Unknown;
+        }
 
         private static ConsoleLogon ReadLogon(WindowsIdentity identity, int session, bool requireOrdinaryToken)
         {
