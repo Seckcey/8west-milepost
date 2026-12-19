@@ -139,6 +139,22 @@ foreach ([true, false] as $rustDesk) {
             && str_contains($html, 'agent.php?id=7&amp;frontera_check=1') === ($state !== 'unavailable')
             && ($rustDesk || $has($html, 'Remote access ', '>RustDesk setup</a>')), "Frontera $state is explained and cannot be started");
     }
+    // A computer whose Frontera sessions follow the Windows screen says what that screen allows.
+    foreach (['Checking Windows session.', "Remote Windows sessions aren't supported.", 'Connecting…', 'Frontera update required.'] as $text) {
+        foreach ([false, true] as $busy) {
+            $html = $fronteraHead(['state' => 'waiting', 'target' => null, 'notice' => $text, 'request_open' => $busy], $rustDesk);
+            head_check($has($html, '<button type="button" disabled aria-describedby="cp-frontera-state">Frontera</button>', e($text) . '</span>', 'frontera_check=1')
+                && $none($html, $launch, 'Waiting for Frontera to check in', 'request is still open') && str_contains($html, $rustDeskPrimary) === $rustDesk, "The page says: $text");
+        }
+    }
+    $notice = 'Windows locked · Connect with Frontera.';
+    $html = $fronteraHead(['notice' => $notice], $rustDesk);
+    head_check($has($html, $launch, $notice) && substr_count($html, $launch) === 1 && substr_count($html, $notice) === 1 && $filled($html) === 1
+        && str_contains($html, $rustDeskPrimary) === $rustDesk && $none($html, 'instead.'), 'A locked screen that may be shown has one Frontera button, and RustDesk stays first');
+    head_check($has($fronteraHead(['notice' => $notice, 'request_open' => true], $rustDesk), 'A Frontera request is still open.')
+        && $none($fronteraHead(['notice' => $notice, 'request_open' => true], $rustDesk), $launch), 'One request at a time there too');
+    head_check($has($fronteraHead(['notice' => $notice, 'requires_id' => true], $rustDesk), '>Sign in with 8 West ID</button>')
+        && $none($fronteraHead(['notice' => $notice, 'requires_id' => true], $rustDesk), $notice), 'and the 8 West ID sign-in comes first');
     $html = $fronteraHead(['target' => 'invalid'], $rustDesk);
     head_check($none($html, $launch) && $has($html, 'Service unavailable'), 'An invalid target is never offered');
 }

@@ -35,6 +35,11 @@ function mp_frontera_tunnel_staff_form(string $body): ?array
         'viewer' => ['action', 'csrf', 'handle', 'kx', 'sign'],
         default => null,
     };
+    // Only a viewer that can follow the Windows screen says so. Its record decides whether the session is of that kind.
+    if (array_key_exists('payload', $input)) {
+        $required = $input['payload'] === MP_FRONTERA_CONSOLE_PAYLOAD
+            && in_array($input['action'] ?? null, ['connect', 'progress', 'viewer'], true) ? [...$required, 'payload'] : null;
+    }
     if ($required === null || !mp_frontera_tunnel_require_exact_fields($input, $required)
         || !mp_frontera_tunnel_sha256_hex($input['csrf'])) {
         return null;
@@ -119,10 +124,14 @@ function mp_frontera_tunnel_staff_session_matches(array $actor, string $csrf, st
         && is_string($_SESSION['csrf'] ?? null) && hash_equals($_SESSION['csrf'], $csrf);
 }
 
-/** Pin the current primary enrollment and on-disk configuration without storing the enrollment or gateway credential. */
-function mp_frontera_tunnel_staff_snapshot_pin(array $snapshot): string
+/**
+ * Pin the current primary enrollment and on-disk configuration without storing the enrollment or gateway credential.
+ * A session that follows the Windows screen also pins the number that the computer offered it under.
+ */
+function mp_frontera_tunnel_staff_snapshot_pin(array $snapshot, ?array $console = null): string
 {
-    return hash('sha256', serialize([$snapshot['revision'], $snapshot['config'], $snapshot['staff'], $snapshot['enrollment_marker']]));
+    return hash('sha256', serialize([$snapshot['revision'], $snapshot['config'], $snapshot['staff'], $snapshot['enrollment_marker'],
+        ...(isset($snapshot['console']) ? [$snapshot['console'], $console] : [])]));
 }
 
 /** Match the original transport for scoped cleanup even if the current deployment revision changed. */
@@ -133,12 +142,13 @@ function mp_frontera_tunnel_staff_transport_pin(array $config): string
     ]));
 }
 
-function mp_frontera_tunnel_staff_record(array $snapshot, string $binding, int $now): array
+/** @param ?array $console The payload, the approved installation and the number, from a ready answer of the broker. */
+function mp_frontera_tunnel_staff_record(array $snapshot, string $binding, int $now, ?array $console = null): array
 {
     return [
         'handle' => bin2hex(random_bytes(32)),
         'staff' => $snapshot['staff'],
-        'snapshot' => mp_frontera_tunnel_staff_snapshot_pin($snapshot),
+        'snapshot' => mp_frontera_tunnel_staff_snapshot_pin($snapshot, $console),
         'transport' => mp_frontera_tunnel_staff_transport_pin($snapshot['config']),
         'binding' => $binding,
         'attempt' => null,
@@ -148,7 +158,57 @@ function mp_frontera_tunnel_staff_record(array $snapshot, string $binding, int $
         'version' => 0,
         'expires' => $now + MP_FRONTERA_TUNNEL_PREPARE_MS,
         'retain_until' => $now + MP_FRONTERA_TUNNEL_PREPARE_MS,
+        ...($console === null ? [] : ['console' => $console]),
     ];
+}
+
+/** The private request of one staff action. The number goes along once, with the request to begin. */
+function mp_frontera_tunnel_staff_request(array $record, string $action, array $input): array
+{
+    $fields = $record['staff'] + ['binding' => $record['binding']];
+    if ($action !== 'connect') {
+        $fields['attempt'] = $record['attempt'];
+    }
+    if ($action === 'viewer') {
+        $fields += ['kx' => $input['kx'], 'sign' => $input['sign']];
+    }
+    if (isset($record['console'])) {
+        $fields['payload'] = $record['console']['payload'];
+        if ($action === 'connect') {
+            $fields['admission_revision'] = $record['console']['admission_revision'];
+        }
+    }
+    return $fields;
+}
+
+/**
+ * Ask the broker whether exactly this selection may begin right now. When it may not, $why holds the reason, if there is one
+ * that the technician can use.
+ *
+ * @return array{binding:string,console:?array}|null
+ */
+function mp_frontera_tunnel_staff_ready(?array $snapshot, string $target, ?string &$why = null, ?callable $transport = null): ?array
+{
+    $why = null;
+    if ($snapshot === null) {
+        return null;
+    }
+    $reply = mp_frontera_tunnel_bridge_call($snapshot['config'], 'status', $snapshot['staff'], $transport);
+    $console = null;
+    if (isset($snapshot['console'])) {
+        $status = mp_frontera_tunnel_console_status($snapshot, $reply);
+        if ($status['state'] !== 'ready') {
+            $why = mp_frontera_tunnel_console_text($status['console']);
+            return null;
+        }
+        $console = $snapshot['console'] + ['admission_revision' => $reply['admission_revision']];
+    } elseif ($reply['state'] !== 'ready' || isset($reply['payload'])) {
+        $why = $reply['state'] !== 'locked' ? null
+            : 'Windows is locked. Frontera on this computer needs it unlocked first. Return to the computer and try again once it is.';
+        return null;
+    }
+    $current = mp_frontera_tunnel_staff_target($snapshot['staff'], $snapshot['config'], $reply['binding'], $console);
+    return $current !== null && hash_equals($current, $target) ? ['binding' => $reply['binding'], 'console' => $console] : null;
 }
 
 function mp_frontera_tunnel_staff_record_matches(?array $record, array $actor, string $handle): bool
