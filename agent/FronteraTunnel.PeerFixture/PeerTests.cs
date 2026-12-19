@@ -1,0 +1,234 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.IO.Pipes;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using EightWest.Agent;
+
+// Managed tests for the owner's end of the link. They use a real local pipe, a fake peer and no service.
+internal static class PeerTests
+{
+    private static int _checks;
+
+    internal static int Run(string vectors)
+    {
+        _checks = 0;
+        Vectors(File.ReadAllLines(vectors));
+        Link().GetAwaiter().GetResult();
+        return _checks;
+    }
+
+    private static void Vectors(string[] lines)
+    {
+        byte[] launch = null, challenge = null;
+        int good = 0, bad = 0;
+        foreach (var words in lines.Where(line => line.Length != 0 && line[0] != '#').Select(line => line.Split(' ')))
+        {
+            if (words[0] == "launch") { launch = Hex(words[1]); continue; }
+            if (words[0] == "challenge") { challenge = Hex(words[1]); continue; }
+            var op = (FronteraPeerOp)byte.Parse(words[2]);
+            var bytes = Hex(words[5]);
+            var read = FronteraPeerRecord.TryDecode(bytes, op, launch, words[3] == "known" ? challenge : null, out var received);
+            Check(read == (words[4] == "ok"), words[1] + " should be " + words[4]);
+            if (read) { Check(FronteraPeerRecord.Encode(op, launch, received).SequenceEqual(bytes), words[1] + " should encode to the same bytes"); good++; }
+            else bad++;
+        }
+        Check(good >= 5 && bad >= 15, "the shared records were read");
+        Check(!FronteraPeerRecord.TryDecode(null, FronteraPeerOp.Ready, launch, challenge, out _), "nothing is refused");
+    }
+
+    // The peer's end of one pipe. Each case scripts it.
+    private sealed class Port : IFronteraPeerPort
+    {
+        private readonly string _name = "8West.Frontera.PeerTests." + Guid.NewGuid().ToString("N");
+        private readonly Func<Peer, Task> _script;
+        private readonly NamedPipeServerStream _server;
+        private Task _peer = Task.CompletedTask;
+
+        internal int Terminated;
+        internal bool Starts = true, Exits = true, SameProcess = true;
+        internal Func<int, bool> Verify = call => true;
+        private int _verified;
+        internal int Verified => _verified;
+        internal readonly byte[] Launch = FronteraPeerRecord.Random(16);
+
+        internal Port(Func<Peer, Task> script)
+        {
+            _script = script;
+            _server = new NamedPipeServerStream(_name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+        }
+
+        public async Task<Stream> StartAsync(CancellationToken cancellation)
+        {
+            if (!Starts) return null;
+            if (_script != null) _peer = Task.Run(async () =>
+            {
+                using (var client = new NamedPipeClientStream(".", _name, PipeDirection.InOut, PipeOptions.Asynchronous))
+                {
+                    client.Connect(2000);
+                    try { await _script(new Peer(client, Launch)).ConfigureAwait(false); }
+                    catch (Exception error) when (error is IOException || error is ObjectDisposedException) { }
+                }
+            });
+            await _server.WaitForConnectionAsync(cancellation).ConfigureAwait(false);
+            return _server;
+        }
+
+        public bool VerifyPeer() => Verify(Interlocked.Increment(ref _verified));
+        public bool VerifySameProcess() => SameProcess;
+        public async Task<bool> WaitForExitAsync(int milliseconds)
+            => Exits && await Task.WhenAny(_peer, Task.Delay(milliseconds)).ConfigureAwait(false) == _peer;
+        public void Disconnect() => _server.Dispose();
+        public void Terminate() => Interlocked.Increment(ref Terminated);
+    }
+
+    private sealed class Peer
+    {
+        internal readonly Stream Stream;
+        internal byte[] Launch, Challenge;
+        internal Peer(Stream stream, byte[] launch) { Stream = stream; Launch = (byte[])launch.Clone(); }
+
+        internal async Task<bool> Receive(FronteraPeerOp op)
+        {
+            var record = new byte[60];
+            for (var done = 0; done < 60;)
+            {
+                var read = await Stream.ReadAsync(record, done, 60 - done).ConfigureAwait(false);
+                if (read == 0) return false;
+                done += read;
+            }
+            if (!FronteraPeerRecord.TryDecode(record, op, Launch, Challenge, out var challenge)) return false;
+            Challenge = challenge;
+            return true;
+        }
+
+        internal Task Send(byte[] bytes) => Stream.WriteAsync(bytes, 0, bytes.Length);
+        internal Task Send(FronteraPeerOp op) => Send(FronteraPeerRecord.Encode(op, Launch, Challenge));
+        internal Task<int> End() => Stream.ReadAsync(new byte[1], 0, 1);
+    }
+
+    private static async Task<FronteraPeerResult> Play(Port port, Func<CancellationToken, Task> whileReady = null, CancellationToken cancellation = default)
+    {
+        var owner = new FronteraPeerOwner(port.Launch);
+        var result = await owner.RunAsync(port, whileReady, cancellation).ConfigureAwait(false);
+        port.Disconnect();
+        Check(owner.Phase == result.Phase && (result.Phase == FronteraPeerPhase.Closed || result.Phase == FronteraPeerPhase.Failed), "a launch always ends");
+        Check(port.Terminated == (result.Phase == FronteraPeerPhase.Failed ? 1 : 0), "only a failed launch is ended by force");
+        return result;
+    }
+
+    private static async Task Good(Peer peer)
+    {
+        Check(await peer.Receive(FronteraPeerOp.Challenge).ConfigureAwait(false), "the owner speaks first");
+        await peer.Send(FronteraPeerOp.Ready).ConfigureAwait(false);
+        Check(await peer.Receive(FronteraPeerOp.Close).ConfigureAwait(false), "Close uses the same challenge");
+        await peer.Send(FronteraPeerOp.Drained).ConfigureAwait(false);
+    }
+
+    private static Func<Peer, Task> Ready(Func<Peer, Task> then) => async peer =>
+    {
+        await peer.Receive(FronteraPeerOp.Challenge).ConfigureAwait(false);
+        await then(peer).ConfigureAwait(false);
+    };
+
+    private static Func<Peer, Task> Closing(Func<Peer, Task> then) => Ready(async peer =>
+    {
+        await peer.Send(FronteraPeerOp.Ready).ConfigureAwait(false);
+        await peer.Receive(FronteraPeerOp.Close).ConfigureAwait(false);
+        await then(peer).ConfigureAwait(false);
+    });
+
+    private static async Task Refused(string what, FronteraPeerFailure failure, bool authenticated, Port port,
+        Func<CancellationToken, Task> whileReady = null, CancellationToken cancellation = default, bool drained = false)
+    {
+        var result = await Play(port, whileReady, cancellation).ConfigureAwait(false);
+        Check(result.Phase == FronteraPeerPhase.Failed && result.Failure == failure && result.Authenticated == authenticated && result.Drained == drained,
+            what + " (got " + result.Failure + ")");
+    }
+
+    private static byte[] Changed(FronteraPeerOp op, Peer peer, Action<byte[]> change)
+    {
+        var record = FronteraPeerRecord.Encode(op, peer.Launch, peer.Challenge);
+        change(record);
+        return record;
+    }
+
+    private static async Task Link()
+    {
+        var port = new Port(Good);
+        var ready = 0;
+        var result = await Play(port, _ => { ready++; return Task.CompletedTask; }).ConfigureAwait(false);
+        Check(result.Phase == FronteraPeerPhase.Closed && result.Failure == FronteraPeerFailure.None && result.Authenticated && result.Drained
+            && result.Exited && ready == 1 && port.Verified == 2, "a complete link closes cleanly and checks its peer twice");
+
+        result = await Play(new Port(Ready(async peer =>
+        {
+            foreach (var item in FronteraPeerRecord.Encode(FronteraPeerOp.Ready, peer.Launch, peer.Challenge)) await peer.Send(new[] { item }).ConfigureAwait(false);
+            await peer.Receive(FronteraPeerOp.Close).ConfigureAwait(false);
+            var drained = FronteraPeerRecord.Encode(FronteraPeerOp.Drained, peer.Launch, peer.Challenge);
+            await peer.Send(drained.Take(17).ToArray()).ConfigureAwait(false);
+            await Task.Delay(30).ConfigureAwait(false);
+            await peer.Send(drained.Skip(17).ToArray()).ConfigureAwait(false);
+        }))).ConfigureAwait(false);
+        Check(result.Phase == FronteraPeerPhase.Closed, "records in pieces are read whole");
+
+        await Refused("a peer that cannot start", FronteraPeerFailure.Start, false, new Port(Good) { Starts = false });
+        await Refused("a peer with the wrong identity", FronteraPeerFailure.Identity, false, new Port(Good) { Verify = _ => false });
+        await Refused("a peer that changes before Ready counts", FronteraPeerFailure.Identity, false, new Port(Good) { Verify = call => call == 1 });
+        await Refused("a different process at the end", FronteraPeerFailure.Identity, true, new Port(Good) { SameProcess = false });
+        await Refused("another challenge", FronteraPeerFailure.Protocol, false, new Port(Ready(peer => peer.Send(Changed(FronteraPeerOp.Ready, peer, r => r[40] ^= 1)))));
+        await Refused("another launch", FronteraPeerFailure.Protocol, false, new Port(Ready(peer => peer.Send(Changed(FronteraPeerOp.Ready, peer, r => r[12] ^= 1)))));
+        await Refused("a wrong sequence", FronteraPeerFailure.Protocol, false, new Port(Ready(peer => peer.Send(Changed(FronteraPeerOp.Ready, peer, r => r[11] = 9)))));
+        await Refused("an echo instead of Ready", FronteraPeerFailure.Protocol, false, new Port(Ready(peer => peer.Send(FronteraPeerOp.Challenge))));
+        await Refused("half a record", FronteraPeerFailure.Disconnected, false, new Port(Ready(peer => peer.Send(new byte[30]))));
+        await Refused("an early exit", FronteraPeerFailure.Disconnected, false, new Port(_ => Task.CompletedTask));
+        await Refused("a missing Drained", FronteraPeerFailure.Disconnected, true, new Port(Closing(_ => Task.CompletedTask)));
+        await Refused("Ready again instead of Drained", FronteraPeerFailure.Protocol, true, new Port(Closing(peer => peer.Send(FronteraPeerOp.Ready))));
+        await Refused("anything after Drained", FronteraPeerFailure.Protocol, true,
+            new Port(Closing(async peer => { await peer.Send(FronteraPeerOp.Drained).ConfigureAwait(false); await peer.Send(new byte[] { 0 }).ConfigureAwait(false); await peer.End().ConfigureAwait(false); })));
+        await Refused("a peer that never exits", FronteraPeerFailure.Exit, true, new Port(Good) { Exits = false }, drained: true);
+        await Refused("a failure while Ready", FronteraPeerFailure.Disconnected, true, new Port(Closing(_ => Task.CompletedTask)), _ => throw new IOException());
+
+        var clock = Stopwatch.StartNew();
+        await Refused("a silent peer", FronteraPeerFailure.Timeout, false, new Port(Ready(peer => peer.End())));
+        Check(clock.ElapsedMilliseconds >= FronteraPeerOwner.StartupMs - 50 && clock.ElapsedMilliseconds < FronteraPeerOwner.StartupMs + 2500, "is limited to five seconds");
+        clock.Restart();
+        await Refused("a peer that never drains", FronteraPeerFailure.Timeout, true, new Port(Closing(peer => peer.End())));
+        Check(clock.ElapsedMilliseconds >= FronteraPeerOwner.SettleMs - 50 && clock.ElapsedMilliseconds < FronteraPeerOwner.SettleMs + 2500, "is limited to 2.5 seconds");
+        await Refused("a peer that never connects", FronteraPeerFailure.Timeout, false, new Port(null));
+
+        // Cancel in every phase.
+        using (var source = new CancellationTokenSource())
+        {
+            source.Cancel();
+            await Refused("cancel before start", FronteraPeerFailure.Cancelled, false, new Port(Good), cancellation: source.Token);
+        }
+        using (var source = new CancellationTokenSource(150))
+            await Refused("cancel while connecting", FronteraPeerFailure.Cancelled, false, new Port(null), cancellation: source.Token);
+        using (var source = new CancellationTokenSource())
+            await Refused("cancel while authenticating", FronteraPeerFailure.Cancelled, false, new Port(Ready(peer => { source.Cancel(); return peer.End(); })), cancellation: source.Token);
+        using (var source = new CancellationTokenSource())
+            await Refused("cancel while Ready", FronteraPeerFailure.Cancelled, true, new Port(Good), token => { source.Cancel(); return Task.CompletedTask; }, source.Token);
+        using (var source = new CancellationTokenSource())
+            await Refused("cancel while closing", FronteraPeerFailure.Cancelled, true, new Port(Closing(peer => { source.Cancel(); return peer.End(); })), cancellation: source.Token);
+
+        var once = new FronteraPeerOwner(FronteraPeerRecord.Random(16));
+        var unused = new Port(Good) { Starts = false };
+        await once.RunAsync(unused, null, default).ConfigureAwait(false);
+        var again = false;
+        try { await once.RunAsync(unused, null, default).ConfigureAwait(false); } catch (InvalidOperationException) { again = true; }
+        Check(again, "a launch runs once");
+        unused.Disconnect();
+    }
+
+    private static byte[] Hex(string text)
+        => text == "-" ? new byte[0] : Enumerable.Range(0, text.Length / 2).Select(at => Convert.ToByte(text.Substring(at * 2, 2), 16)).ToArray();
+
+    private static void Check(bool passed, string what)
+    {
+        if (!passed) throw new InvalidOperationException("Frontera peer link: " + what);
+        Interlocked.Increment(ref _checks);
+    }
+}
