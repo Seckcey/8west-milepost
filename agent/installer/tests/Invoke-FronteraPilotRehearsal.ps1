@@ -48,7 +48,16 @@ $recovery = & "$agent\Build-FronteraPilot.ps1" -OutputDirectory "$root\recovery"
 
 function Invoke-Installer([string]$Name, [string]$Arguments) {
     $log = "$root\$Name.log"
-    $process = Start-Process msiexec.exe -ArgumentList "$Arguments /qn /norestart /l*v `"$log`"" -PassThru -Wait
+    $process = Start-Process msiexec.exe -ArgumentList "$Arguments /qn /norestart /l*v `"$log`"" -PassThru
+    $null = $process.Handle # Keeps the exit code readable.
+    if (!$process.WaitForExit(180000)) {
+        # An installer that waits forever would leave somebody's computer halfway, so this is a failure and not a slow runner.
+        Get-Content -LiteralPath $log -Tail 25 | Out-Host
+        Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'msiexec|EightWest|Frontera|Westy' } | Format-List Name, ProcessId, ParentProcessId, CommandLine, CreationDate | Out-Host
+        Get-CimInstance Win32_Service -Filter "Name LIKE 'EightWest%'" | Format-List Name, State, ProcessId, CheckPoint, WaitHint | Out-Host
+        Get-Content -LiteralPath "$env:ProgramData\8WestIT\Agent\agent.log" -Tail 30 -ErrorAction SilentlyContinue | Out-Host
+        throw "Rehearsal: $Name did not finish in three minutes."
+    }
     Write-Host "$Name ended with $($process.ExitCode)"
     if ($process.ExitCode -ne 0) { Select-String -LiteralPath $log -Pattern 'Return value 3|Error \d{4}|Disallowing' -Context 4, 0 | Select-Object -First 6 | Out-Host }
     return $process.ExitCode
