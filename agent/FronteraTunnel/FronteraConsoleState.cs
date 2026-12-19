@@ -89,7 +89,7 @@ namespace EightWest.Agent
         /// <param name="logon">The Agent's own number for a verified logon. Never an account name or SID.</param>
         /// <param name="prelogon">Positively verified that nobody is signed in.</param>
         /// <param name="uac">A verified UAC prompt, not only the Winlogon desktop.</param>
-        /// <param name="context">The verified account or prompt asking for credentials. Zero is not verified.</param>
+        /// <param name="context">The sign-in page or prompt as one unbroken picture, never whose account is on it. Zero is not verified.</param>
         /// <param name="layout">The verified monitor, bounds, rotation and scaling. Zero is not verified.</param>
         internal FronteraConsoleObservation(bool console, uint session, FronteraConsoleLock locked, uint logon, bool prelogon,
             FronteraConsoleDesktop desktop, bool uac, uint context, uint helper, uint layout, uint width, uint height, FronteraStopCoverage coverage)

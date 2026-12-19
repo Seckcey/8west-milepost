@@ -22,6 +22,21 @@ namespace EightWest.Agent
         [DllImport("wtsapi32.dll")]
         private static extern void WTSFreeMemory(IntPtr value);
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SessionInfo1
+        {
+            internal uint Environment;
+            internal int State;
+            internal uint Session;
+            internal IntPtr SessionName, HostName, UserName, DomainName, FarmName;
+        }
+
+        [DllImport("wtsapi32.dll", EntryPoint = "WTSEnumerateSessionsExW", SetLastError = true)]
+        private static extern bool WTSEnumerateSessionsEx(IntPtr server, ref uint level, uint filter, out IntPtr sessions, out uint count);
+
+        [DllImport("wtsapi32.dll", EntryPoint = "WTSFreeMemoryExW", SetLastError = true)]
+        private static extern bool WTSFreeMemoryEx(int type, IntPtr memory, uint count);
+
         [DllImport("kernel32.dll")]
         private static extern uint WTSGetActiveConsoleSessionId();
 

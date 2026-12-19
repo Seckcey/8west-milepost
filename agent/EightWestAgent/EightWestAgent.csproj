@@ -37,6 +37,9 @@
     <Compile Include="../FronteraTunnel/FronteraStopResultCollector.cs" Link="FronteraTunnel/FronteraStopResultCollector.cs" />
     <Compile Include="../FronteraTunnel/FronteraStopSignatureVerifier.cs" Link="FronteraTunnel/FronteraStopSignatureVerifier.cs" />
     <Compile Include="../FronteraTunnel/FronteraMediaProtocol.cs" Link="FronteraTunnel/FronteraMediaProtocol.cs" />
+    <Compile Include="../FronteraTunnel/FronteraConsoleContract.cs" Link="FronteraTunnel/FronteraConsoleContract.cs" />
+    <Compile Include="../FronteraTunnel/FronteraConsoleState.cs" Link="FronteraTunnel/FronteraConsoleState.cs" />
+    <Compile Include="../FronteraTunnel/FronteraConsoleObserver.cs" Link="FronteraTunnel/FronteraConsoleObserver.cs" />
     <Reference Include="System.ServiceProcess" />
     <Reference Include="System.Management" />
     <Reference Include="System.Configuration.Install" />

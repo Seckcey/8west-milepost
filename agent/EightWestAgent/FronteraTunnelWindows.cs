@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.IO.Pipes;
@@ -17,8 +18,8 @@ namespace EightWest.Agent
     {
         private const uint LocalClientAccess = 0x00100183, OverlappedFirstDuplex = 0x40080003, RejectRemoteClients = 8;
         private const uint SynchronizeQueryProcess = 0x00101000, TokenQueryDuplicate = 0x000a;
-        private const int WtsClientProtocolType = 16, WtsSessionInfoEx = 25;
-        private const int TokenSession = 12, TokenElevation = 20, TokenIntegrity = 25, TokenUiAccess = 26, TokenAppContainer = 29;
+        private const int WtsClientProtocolType = 16, WtsSessionInfoEx = 25, WtsTypeSessionInfoLevel1 = 2, ErrorNoToken = 1008;
+        private const int TokenStatistics = 10, TokenSession = 12, TokenElevation = 20, TokenIntegrity = 25, TokenUiAccess = 26, TokenAppContainer = 29;
         internal static bool IsInstalledService()
         {
             using (var own = WindowsIdentity.GetCurrent())
@@ -94,6 +95,95 @@ namespace EightWest.Agent
             finally { WTSFreeMemory(info); }
         }
 
+        // Everything Windows says about the physical console, from before and after one look. Nothing is concluded here, see
+        // FronteraSessionFacts.Classify. A part that could not be read stays missing. Needs LocalSystem to read the sign-in.
+        internal static FronteraSessionEvidence ReadPhysicalSnapshot()
+        {
+            var seen = new FronteraSessionEvidence { ConsoleBefore = WTSGetActiveConsoleSessionId(), Before = ReadSessions() };
+            var session = seen.ConsoleBefore;
+            if (session != 0 && session <= int.MaxValue)
+            {
+                if (WTSQuerySessionInformation(IntPtr.Zero, session, WtsClientProtocolType, out var protocol, out var bytes))
+                    try { if (protocol != IntPtr.Zero && bytes == sizeof(short)) seen.Protocol = (ushort)Marshal.ReadInt16(protocol); }
+                    finally { WTSFreeMemory(protocol); }
+                ReadSessionInfo(session, seen);
+                ReadSignIn(session, seen);
+            }
+            seen.After = ReadSessions();
+            seen.ConsoleAfter = WTSGetActiveConsoleSessionId();
+            return seen;
+        }
+
+        private static void ReadSessionInfo(uint session, FronteraSessionEvidence seen)
+        {
+            // WTSINFOEX_LEVEL1_W: session, state and lock flag, a 33-character station name, then the user name.
+            const int userName = 3 * sizeof(int) + 33 * sizeof(char);
+            if (!WTSQuerySessionInformation(IntPtr.Zero, session, WtsSessionInfoEx, out var info, out var bytes)) return;
+            try
+            {
+                var data = Marshal.OffsetOf(typeof(SessionInfoPrefix), nameof(SessionInfoPrefix.Data)).ToInt32();
+                if (info == IntPtr.Zero || bytes < data + userName + sizeof(char) || Marshal.ReadInt32(info) != 1) return;
+                seen.InfoSession = (uint)Marshal.ReadInt32(info, data);
+                seen.State = Marshal.ReadInt32(info, data + sizeof(int));
+                seen.LockFlag = Marshal.ReadInt32(info, data + 2 * sizeof(int));
+                seen.InfoHasUser = Marshal.ReadInt16(info, data + userName) != 0;
+            }
+            finally { WTSFreeMemory(info); }
+        }
+
+        private static void ReadSignIn(uint session, FronteraSessionEvidence seen)
+        {
+            if (!WTSQueryUserToken(session, out var token))
+            {
+                seen.Token = Marshal.GetLastWin32Error() == ErrorNoToken ? FronteraTokenStatus.None : FronteraTokenStatus.Failed;
+                token?.Dispose();
+                return;
+            }
+            seen.Token = FronteraTokenStatus.Present;
+            using (token)
+            using (var identity = new WindowsIdentity(token.DangerousGetHandle()))
+            {
+                var logon = ReadLogon(identity, (int)session, requireOrdinaryToken: false);
+                if (logon != null && TryReadAuthentication(identity.Token, out var authentication))
+                    seen.Logon = new FronteraLogonIdentity(session, logon.User, logon.Logon, authentication);
+            }
+        }
+
+        // TOKEN_STATISTICS starts with the token's number, then the number of the sign-in it belongs to.
+        private static bool TryReadAuthentication(IntPtr token, out long authentication)
+        {
+            const int size = 56;
+            authentication = 0;
+            var storage = Marshal.AllocHGlobal(size);
+            try
+            {
+                if (!GetTokenInformation(token, TokenStatistics, storage, size, out var bytes) || bytes != size) return false;
+                authentication = Marshal.ReadInt64(storage, sizeof(long));
+                return true;
+            }
+            finally { Marshal.FreeHGlobal(storage); }
+        }
+
+        // Null unless Windows listed every session. Only whether a session has a user is kept, never the name.
+        private static IReadOnlyList<FronteraSessionEntry> ReadSessions()
+        {
+            uint level = 1;
+            if (!WTSEnumerateSessionsEx(IntPtr.Zero, ref level, 0, out var list, out var count)) return null;
+            try
+            {
+                if (level != 1 || list == IntPtr.Zero || count == 0 || count > 1024) return null;
+                var size = Marshal.SizeOf(typeof(SessionInfo1));
+                var sessions = new FronteraSessionEntry[count];
+                for (var index = 0; index < count; index++)
+                {
+                    var entry = (SessionInfo1)Marshal.PtrToStructure(IntPtr.Add(list, index * size), typeof(SessionInfo1));
+                    sessions[index] = new FronteraSessionEntry(entry.Session, entry.State, entry.UserName != IntPtr.Zero && Marshal.ReadInt16(entry.UserName) != 0);
+                }
+                return sessions;
+            }
+            finally { WTSFreeMemoryEx(WtsTypeSessionInfoLevel1, list, count); }
+        }
+
         internal static ConsoleState ClassifyConsole(uint expected, int actual, int state, int flag, uint current)
         {
             if (expected == 0 || expected > int.MaxValue || actual != expected || current != expected || state != 0)
@@ -153,13 +243,23 @@ namespace EightWest.Agent
         internal sealed class Listener : IDisposable
         {
             private readonly NamedPipeServerStream _pipe;
+            private int _closed;
             internal ConsoleLogon Console { get; }
 
             internal Listener(ConsoleLogon console, NamedPipeServerStream pipe) { Console = console; _pipe = pipe; }
 
             internal Stream Stream => _pipe;
             internal bool ConsoleCurrent => Console.Matches(ReadConsole());
-            internal Task AcceptAsync(CancellationToken cancellation) => _pipe.WaitForConnectionAsync(cancellation);
+
+            // The caller also disposes this listener when its token is cancelled, which is what ends a pending wait.
+            // Never give the wait itself the token: if the pipe closes first, .NET Framework's own callback throws on a
+            // timer thread and ends the whole service.
+            internal async Task AcceptAsync(CancellationToken cancellation)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                await _pipe.WaitForConnectionAsync().ConfigureAwait(false);
+                cancellation.ThrowIfCancellationRequested();
+            }
 
             // Verify the kernel's exact process before reading from the connection. The security
             // context of the most recent message can be checked only after that message is read.
@@ -214,7 +314,12 @@ namespace EightWest.Agent
                 => GetNamedPipeClientProcessId(_pipe.SafePipeHandle, out pid) && pid != 0
                     && GetNamedPipeClientSessionId(_pipe.SafePipeHandle, out var session) && session == Console.Session;
 
-            public void Dispose() => _pipe.Dispose();
+            public void Dispose()
+            {
+                if (Interlocked.Exchange(ref _closed, 1) != 0) return;
+                try { _pipe.Dispose(); }
+                catch (Exception) { /* Runs inside cancellation callbacks, where nothing would catch it. */ }
+            }
         }
 
         internal sealed class Peer : IDisposable

@@ -31,6 +31,11 @@ internal static partial class Program
                 TestStationShutdown();
                 return 0;
             }
+            if (args.Length == 1 && args[0] == "--station-race")
+            {
+                RaceStations();
+                return 0;
+            }
             if (args.Length == 1 && args[0] == "--local-channel")
             {
                 Console.WriteLine($"Frontera local channel passed {LocalChannelTests.Run()} checks");
@@ -54,6 +59,16 @@ internal static partial class Program
             if (args.Length == 1 && args[0] == "--console-contract")
             {
                 Console.WriteLine($"Frontera console contract passed {FronteraConsoleContractTests.Run()} checks");
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--console-observation")
+            {
+                Console.WriteLine($"Frontera console observation passed {FronteraConsoleObserverTests.Run()} checks");
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--console-observation-live")
+            {
+                FronteraConsoleObserverTests.Live();
                 return 0;
             }
             if (args.Length == 0)
@@ -83,6 +98,7 @@ internal static partial class Program
                 Console.WriteLine($"Frontera local channel passed {LocalChannelTests.Run()} checks");
                 Console.WriteLine($"Frontera media protocol passed {FronteraMediaProtocolTests.Run()} checks");
                 Console.WriteLine($"Frontera console contract passed {FronteraConsoleContractTests.Run()} checks");
+                Console.WriteLine($"Frontera console observation passed {FronteraConsoleObserverTests.Run()} checks");
             }
             return 0;
         }

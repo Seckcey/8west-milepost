@@ -3302,11 +3302,3 @@ namespace EightWest.Agent
         internal static void Warn(string message) { }
     }
 }
-
-namespace EightWest.DesktopSecurity
-{
-    internal static class DesktopPairingIdentity
-    {
-        internal static string ReadLogonSid(System.Security.Principal.WindowsIdentity identity) => null;
-    }
-}

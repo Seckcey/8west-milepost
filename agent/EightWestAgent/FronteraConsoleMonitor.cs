@@ -22,6 +22,51 @@ namespace EightWest.Agent
             => _pending.WaitAsync(delay, cancellation);
     }
 
+    // Collects facts on its own schedule: at a steady pace, and at once after Windows reports a change. Facts that a change
+    // overtook while they were collected are thrown away. Not used in production until the Agent owns these attempts.
+    internal sealed class FronteraConsoleSampler
+    {
+        private readonly FronteraWake _wake = new FronteraWake();
+        private readonly long _paceMs, _staleMs;
+        private long _changes;
+
+        internal FronteraConsoleSampler(long paceMs, long staleMs)
+        {
+            _paceMs = paceMs;
+            _staleMs = staleMs;
+        }
+
+        // Safe on a Windows callback. A burst causes one new look, and every signal still counts as a change.
+        internal void Signal()
+        {
+            Interlocked.Increment(ref _changes);
+            _wake.Signal();
+        }
+
+        // Accepts null when there are no facts to rely on: a failed look, or changes that never leave one intact.
+        internal async Task RunAsync<T>(Func<T> read, Action<T> accept, Func<long> now, CancellationToken cancellation) where T : class
+        {
+            var last = now();
+            while (!cancellation.IsCancellationRequested)
+            {
+                var changes = Interlocked.Read(ref _changes);
+                T facts = null;
+                var failed = false;
+                try { facts = read(); }
+                catch (Exception) { failed = true; }
+                if (cancellation.IsCancellationRequested) return;
+                var intact = Interlocked.Read(ref _changes) == changes;
+                if (failed || intact || now() - last > _staleMs)
+                {
+                    last = now();
+                    accept(intact ? facts : null);
+                }
+                try { await _wake.WaitAsync((int)_paceMs, cancellation).ConfigureAwait(false); }
+                catch (OperationCanceledException) { return; }
+            }
+        }
+    }
+
     // This monitor reports physical console state only. It never starts a session,
     // establishes readiness, or changes the agent's permission to share a desktop.
     internal sealed class FronteraConsoleMonitor

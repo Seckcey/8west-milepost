@@ -13,11 +13,13 @@
     <Compile Include="../EightWestAgent/WorkerFronteraRun.cs" Link="Stage1/WorkerFronteraRun.cs" />
     <Compile Include="../EightWestAgent/FronteraInstalledForeground.cs" Link="Stage1/FronteraInstalledForeground.cs" />
     <Compile Include="../EightWestAgent/FronteraCompanionStation.cs" Link="Stage1/FronteraCompanionStation.cs" />
+    <Compile Include="../EightWestAgent/DesktopPairingIdentity.cs" Link="Stage1/DesktopPairingIdentity.cs" />
     <Compile Include="../EightWestAgent/FronteraTunnelWindows.cs" Link="Stage1/FronteraTunnelWindows.cs" />
     <Compile Include="../EightWestAgent/FronteraTunnelWindowsInterop.cs" Link="Stage1/FronteraTunnelWindowsInterop.cs" />
     <None Update="fixtures/wire.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="fixtures/foreground-v2.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Update="fixtures/console-v1.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="fixtures/observation-v1.txt" CopyToOutputDirectory="PreserveNewest" />
     <Reference Include="System.Web.Extensions" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
