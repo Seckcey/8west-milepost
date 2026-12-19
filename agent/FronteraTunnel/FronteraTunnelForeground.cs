@@ -33,6 +33,7 @@ namespace EightWest.Agent
             internal uint Session { get; }
             internal long DispatchedAt { get; }
             internal long ExpiresAt { get; }
+            internal bool Console { get; private set; }
             private int _claimed;
 
             internal Launch(string attempt, uint process, uint session, long dispatchedAt, long expiresAt)
@@ -44,6 +45,11 @@ namespace EightWest.Agent
                 ExpiresAt = expiresAt;
             }
 
+            // The restricted media peer of an attempt that follows the Windows screen. It runs as a service in session 0 and shows
+            // nothing itself, so no desktop session belongs to it.
+            internal static Launch ForConsole(string attempt, uint process, long dispatchedAt, long expiresAt)
+                => new Launch(attempt, process, 0, dispatchedAt, expiresAt) { Console = true };
+
             internal bool TryClaim() => Interlocked.Exchange(ref _claimed, 1) == 0;
         }
 
@@ -52,11 +58,21 @@ namespace EightWest.Agent
             internal readonly string Connection;
             internal readonly uint Process, Session, ConsoleSession;
             internal readonly long ConnectedAt, AuthenticatedAt;
-            internal readonly bool Trusted, OnDemand, Visible, StopVisible;
+            internal readonly bool Trusted, OnDemand, Visible, StopVisible, Console;
 
             internal Peer(string connection, uint process, uint session, uint consoleSession, long connectedAt, long authenticatedAt,
                 bool trusted, bool onDemand, bool visible, bool stopVisible)
+                : this(connection, process, session, consoleSession, connectedAt, authenticatedAt, trusted, onDemand, visible, stopVisible, console: false) { }
+
+            /// <param name="alive">The verified peer still runs and answers on the same pipe. It says nothing about any screen. What
+            /// may be shown, and where Stop works, is decided for each screen.</param>
+            internal static Peer ForConsole(string connection, uint process, long connectedAt, long authenticatedAt, bool trusted, bool alive)
+                => new Peer(connection, process, 0, 0, connectedAt, authenticatedAt, trusted, onDemand: true, visible: alive, stopVisible: false, console: true);
+
+            private Peer(string connection, uint process, uint session, uint consoleSession, long connectedAt, long authenticatedAt,
+                bool trusted, bool onDemand, bool visible, bool stopVisible, bool console)
             {
+                Console = console;
                 Connection = connection;
                 Process = process;
                 Session = session;
@@ -163,24 +179,27 @@ namespace EightWest.Agent
             link = null;
             if (launch == null || nonceLimit <= 0 || nonceLimit > MaximumNonces || !ValidNonce(launch.Attempt)
                 || launch.DispatchedAt < 0
-                || now >= launch.ExpiresAt || !peer.Visible || !peer.StopVisible
+                || now >= launch.ExpiresAt || !Present(peer)
                 || !PeerMatches(launch, peer, now) || now - peer.ConnectedAt >= StartupMilliseconds || !launch.TryClaim()) return false;
             link = new FronteraTunnelForeground(launch, peer, now, nonceLimit);
             return true;
         }
 
+        // A desktop helper has to be seen, together with its Stop. The console peer only has to be alive.
+        private static bool Present(Peer peer) => peer.Visible && (peer.Console || peer.StopVisible);
+
         private static bool PeerMatches(Launch launch, Peer peer, long now)
             => peer.Trusted && peer.OnDemand && ValidNonce(peer.Connection)
                 && peer.Process != 0 && peer.Process == launch.Process
-                && peer.Session != 0 && peer.Session != uint.MaxValue
-                && peer.Session == peer.ConsoleSession && peer.Session == launch.Session
+                && peer.Console == launch.Console && (launch.Console ? peer.Session == 0 && peer.ConsoleSession == 0 && launch.Session == 0
+                    : peer.Session != 0 && peer.Session != uint.MaxValue && peer.Session == peer.ConsoleSession && peer.Session == launch.Session)
                 && peer.ConnectedAt >= launch.DispatchedAt && peer.AuthenticatedAt >= peer.ConnectedAt
                 && peer.AuthenticatedAt > launch.DispatchedAt && peer.AuthenticatedAt <= now;
 
         internal bool Observe(Peer peer, long now)
         {
             if (State == Phase.Stopped) return false;
-            if (!CurrentPeer(peer, now) || !peer.Visible || !peer.StopVisible
+            if (!CurrentPeer(peer, now) || !Present(peer)
                 || !WithinPhase(now) || (_outstanding != null && now >= _replyBy))
             {
                 Close();

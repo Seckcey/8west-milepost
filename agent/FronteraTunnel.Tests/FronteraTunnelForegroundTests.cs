@@ -27,6 +27,7 @@ internal static class FronteraTunnelForegroundTests
         ProtocolErrors();
         PreparationAndStop();
         AuthorizationAndCapacity();
+        ConsolePeer();
         return _checked;
     }
 
@@ -62,6 +63,30 @@ internal static class FronteraTunnelForegroundTests
         Check(link.TryReceive(Vector(14), Good(visible: false, stopVisible: false), 3020, out var ack)
             && Text(ack) == Text(Vector(15)) && link.State == Link.Phase.Stopped
             && !link.TryReceive(Vector(14), Good(), 3021, out _), "STOP revokes and ACK echoes exactly once");
+    }
+
+    // The restricted media peer in session 0. It shows nothing, so it is bound to its process and pipe, and a desktop helper can
+    // never stand in for it or the other way round.
+    private static void ConsolePeer()
+    {
+        Link.Peer Peer(uint process = 42, long connected = 110, long authenticated = 111, bool trusted = true, bool alive = true, string connection = null)
+            => Link.Peer.ForConsole(connection ?? Good().Connection, process, connected, authenticated, trusted, alive);
+        Link.Launch Start(long expires = 2500) => Link.Launch.ForConsole(Attempt, 42, 100, expires);
+        Check(!Link.TryBind(Start(), Good(process: 42), 112, out _), "a desktop helper is not the console peer");
+        Check(!Link.TryBind(Launch(), Peer(process: Good().Process), 112, out _), "nor is the console peer a desktop helper");
+        Check(!Link.TryBind(new Link.Launch(Attempt, 42, 0, 100, 2500), Peer(), 112, out _), "a launch without a session is not a console launch by accident");
+        Check(!Link.TryBind(Start(), new Link.Peer(Good().Connection, 42, 0, 0, 110, 111, true, true, true, true), 112, out _), "nor is a peer without a session");
+        foreach (var wrong in new[] { Peer(process: 43), Peer(connected: 99), Peer(authenticated: 100), Peer(authenticated: 113), Peer(trusted: false), Peer(alive: false), Peer(connection: new string('0', 32)) })
+            Check(!Link.TryBind(Start(), wrong, 112, out _), "another console peer is refused");
+        var launch = Start();
+        Check(Link.TryBind(launch, Peer(), 112, out var link) && !Link.TryBind(launch, Peer(), 112, out _), "the verified one is bound once");
+        Check(link.TryRequest(Link.Kind.Hello, Nonce(1), Peer(), 120, out _), "and is asked like any other");
+        Check(link.TryReceive(Vector(1), Peer(), 121, out _) && link.TryRequest(Link.Kind.Check, Nonce(2), Peer(), 130, out _) && link.TryReceive(Vector(3), Peer(), 131, out _) && link.State == Link.Phase.Ready, "and follows the same steps");
+        Check(link.Observe(Peer(), 2129) && !link.Observe(Peer(), 2130), "with the same limits");
+        foreach (var change in new[] { Peer(alive: false), Peer(process: 43), Peer(connection: Nonce(77)), Peer(authenticated: 112), Good() })
+        {
+            Check(Link.TryBind(Start(), Peer(), 112, out var other) && other.Observe(Peer(), 113) && !other.Observe(change, 114) && !other.Observe(Peer(), 115), "a peer that ends or changes ends the link for good");
+        }
     }
 
     private static void AdmissionAndClocks()

@@ -39,7 +39,7 @@ namespace EightWest.Agent
         }
     }
 
-    internal sealed class FronteraInstalledForeground : IFronteraTunnelForegroundHost, IDisposable
+    internal sealed class FronteraInstalledForeground : IFronteraTunnelForegroundHost, IDisposable, IFronteraEpochHost
     {
         internal const int DefaultFinalizeBudgetMilliseconds = 2000;
         internal const int DefaultDisposeBudgetMilliseconds = 1500;
@@ -291,7 +291,7 @@ namespace EightWest.Agent
         public bool StopVisible => _stopVisible;
         public bool SignedCleanupSupported => _signedCleanupSupported;
 
-        internal bool AttachEpoch(FronteraForegroundEpochBinding binding)
+        public bool AttachEpoch(FronteraForegroundEpochBinding binding)
         {
             if (binding == null) throw new ArgumentNullException(nameof(binding));
             lock (_gate)
@@ -304,7 +304,7 @@ namespace EightWest.Agent
             }
         }
 
-        internal bool DetachEpoch(FronteraForegroundEpochBinding binding)
+        public bool DetachEpoch(FronteraForegroundEpochBinding binding)
         {
             if (binding == null) return false;
             lock (_gate)
@@ -321,7 +321,7 @@ namespace EightWest.Agent
             }
         }
 
-        internal bool HasPendingObservation(FronteraForegroundEpochBinding binding)
+        public bool HasPendingObservation(FronteraForegroundEpochBinding binding)
         {
             if (binding == null) return false;
             OwnedLaunch launch;
@@ -337,7 +337,7 @@ namespace EightWest.Agent
             return launch.Media.IsObserving || launch.Media.HasMediaScopeBound || !settled;
         }
 
-        internal bool TryGetLastStopOutcome(FronteraForegroundEpochBinding binding, out bool hadMedia, out bool confirmed)
+        public bool TryGetLastStopOutcome(FronteraForegroundEpochBinding binding, out bool hadMedia, out bool confirmed)
         {
             if (TryGetLastStopOutcomeDetails(binding, out var details))
             {

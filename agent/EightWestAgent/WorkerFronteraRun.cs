@@ -17,6 +17,16 @@ namespace EightWest.Agent
         Foreground.Peer ReadPeer();
     }
 
+    // A host whose sessions have signed evidence of their own. It may still be collecting that when the run itself is done.
+    internal interface IFronteraEpochHost
+    {
+        bool AttachEpoch(FronteraForegroundEpochBinding binding);
+        // False while something of this epoch has not settled. It is detached by itself afterwards.
+        bool DetachEpoch(FronteraForegroundEpochBinding binding);
+        bool HasPendingObservation(FronteraForegroundEpochBinding binding);
+        bool TryGetLastStopOutcome(FronteraForegroundEpochBinding binding, out bool hadMedia, out bool confirmed);
+    }
+
     internal sealed class FronteraBrokerExpiryQuery
     {
         internal FronteraBrokerExpiryQuery(FronteraTunnelOffer offer, string publicKey, string attempt, string lease = null)
@@ -184,7 +194,7 @@ namespace EightWest.Agent
                 if (epoch == null && admitting && latest != null && (rejected == null || !rejected.IsCurrent(latest, _readTime().Elapsed)))
                 {
                     IFronteraStopSignatureVerifier stopVerifier = _stopVerifierOverride;
-                    if (stopVerifier == null && _host is FronteraInstalledForeground)
+                    if (stopVerifier == null && _host is IFronteraEpochHost)
                         FronteraStopSignatureVerifier.TryCreateInstalled(out stopVerifier);
                     try
                     {
@@ -278,7 +288,7 @@ namespace EightWest.Agent
         {
             private readonly List<Task<bool>> _steps = new List<Task<bool>>(ConcurrentSteps);
             private readonly IFronteraBrokerExpirySource _expirySource;
-            private readonly FronteraInstalledForeground _installed;
+            private readonly IFronteraEpochHost _installed;
             private readonly FronteraForegroundEpochBinding _binding;
             private readonly Action _wakeScheduler;
             private readonly Func<FronteraTunnelOffer> _readAuthority;
@@ -308,7 +318,7 @@ namespace EightWest.Agent
                         CountsAsMutation(request.Operation) ? (Action)(() => Interlocked.Increment(ref _dispatches)) : null,
                         exchange) ? body : null),
                     readOffer, CancelOutsideScheduler, stopVerifier);
-                _installed = host as FronteraInstalledForeground;
+                _installed = host as IFronteraEpochHost;
                 if (_installed != null)
                 {
                     _binding = new FronteraForegroundEpochBinding(Run, offer.Generation, clock.Read, stopVerifier, wakeScheduler);
