@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -48,6 +49,7 @@ internal static partial class Program
             TestConsoleReports();
             TestBlockedConsoleReport(withdrawFirst: false);
             TestBlockedConsoleReport(withdrawFirst: true);
+            TestConsoleConnectionGroup();
             TestOfferAndJson();
             TestEndpointAndBodies();
             TestVectors();
@@ -72,6 +74,59 @@ internal static partial class Program
             Console.Error.WriteLine(error);
             return 1;
         }
+    }
+
+    private static void TestConsoleConnectionGroup()
+    {
+        // Hold the diagnostic before TLS negotiation. Both clients retain their
+        // normal certificate checks. No HTTP body or credential can reach the fixture.
+        var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        try
+        {
+            var uri = new Uri("https://127.0.0.1:" + ((IPEndPoint)listener.LocalEndpoint).Port + "/");
+            Check(FronteraTunnelOffer.TryRead(Heartbeat(Int("generation"), 90), uri.AbsoluteUri,
+                Text("bearer"), Int("agent"), 1, out var offer), "loopback diagnostic offer");
+            var point = ServicePointManager.FindServicePoint(uri);
+            var previous = point.ConnectionLimit;
+            point.ConnectionLimit = 1;
+            using (var host = new FronteraInstalledForeground(() => 100, () => false))
+            {
+                var run = new WorkerFronteraRun(host, () => offer, () => new FronteraTunnelRunTime(100, 1800000000000),
+                    null, null, readConsole: () => FronteraTunnelWindows.ConsoleState.Locked);
+                var ordinary = (HttpWebRequest)WebRequest.Create(uri);
+                ordinary.Timeout = 3000;
+                var first = listener.AcceptTcpClientAsync();
+                Task control = null;
+                run.Start();
+                try
+                {
+                    Check(first.Wait(3500), "real console report reached the stalled loopback socket");
+                    using (var stalled = first.Result)
+                    {
+                        var second = listener.AcceptTcpClientAsync();
+                        control = Task.Run(() => {
+                            try { using (ordinary.GetResponse()) { } }
+                            catch (WebException) { /* The fixture deliberately does not negotiate TLS. */ }
+                        });
+                        Check(second.Wait(1500), "a stalled lock report must leave the ordinary connection group free");
+                        using (second.Result)
+                        {
+                            var stop = Task.Run(async () => { run.Stop(); await run.Completion.ConfigureAwait(false); });
+                            Check(stop.Wait(1500) && !run.HadUnconfirmedStopCleanup, "Stop stays independent of the real request");
+                        }
+                    }
+                }
+                finally
+                {
+                    run.Stop();
+                    ordinary.Abort();
+                    control?.Wait(3500);
+                    point.ConnectionLimit = previous;
+                }
+            }
+        }
+        finally { listener.Stop(); }
     }
 
     private static void TestBlockedConsoleReport(bool withdrawFirst)

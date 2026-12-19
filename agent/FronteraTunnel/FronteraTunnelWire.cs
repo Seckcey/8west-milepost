@@ -235,6 +235,10 @@ namespace EightWest.Agent
             Func<bool> open, Action dispatched)
         {
             var request = (HttpWebRequest)WebRequest.Create(authority.Origin + DevicePath);
+            // Keep a slow diagnostic out of the .NET Framework connection group
+            // shared by normal heartbeats, media renewals and Stop.
+            if (command.Operation == FronteraTunnelOperation.ConsoleLocked)
+                request.ConnectionGroupName = "FronteraConsoleStatus";
             request.Method = "POST";
             request.ContentType = "application/json";
             request.Accept = "application/json";
