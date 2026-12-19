@@ -17,6 +17,10 @@ namespace EightWest.FronteraLocal
         private static readonly byte[] StaffMedia = Encoding.ASCII.GetBytes("FRONTERA-TUNNEL-2 STAFF-MEDIA 1");
         internal static bool MatchesStaffMedia(Stream image) => Matches(image, StaffMedia);
 
+        // The helper for the Windows screen that knows both of its parts, with the Stop panel of its own for the ordinary desktop.
+        private static readonly byte[] ConsoleHelper = Encoding.ASCII.GetBytes("FRONTERA-CONSOLE-1 HELPER 1");
+        internal static bool MatchesConsoleHelper(Stream image) => Matches(image, ConsoleHelper);
+
         private static bool Matches(Stream image, byte[] expected)
         {
             try

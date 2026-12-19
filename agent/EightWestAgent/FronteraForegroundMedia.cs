@@ -18,7 +18,8 @@ namespace EightWest.Agent
         internal IFronteraStopSignatureVerifier StopVerifier { get; }
         internal Action WakeScheduler { get; }
         internal bool HasVerifiedStopVerifier => StopVerifier != null;
-        internal bool Console { get; } // Agreed with Milepost as a session that follows the Windows screen.
+        internal string Candidate { get; } // The installation that was approved for sessions that follow the Windows screen. Null for the older kind.
+        internal bool Console => Candidate != null;
 
         internal FronteraForegroundEpochBinding(
             FronteraTunnelRun run,
@@ -26,9 +27,9 @@ namespace EightWest.Agent
             Func<FronteraTunnelRunTime> readTime,
             IFronteraStopSignatureVerifier stopVerifier,
             Action wakeScheduler,
-            bool console = false)
+            string candidate = null)
         {
-            Console = console;
+            Candidate = candidate;
             Run = run ?? throw new ArgumentNullException(nameof(run));
             if (generation < 1 || generation > FronteraTunnelOffer.MaxGeneration)
                 throw new ArgumentOutOfRangeException(nameof(generation));

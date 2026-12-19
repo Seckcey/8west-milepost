@@ -25,6 +25,7 @@ namespace EightWest.Agent
         private readonly long _authentication;
 
         internal uint Session => _session;
+        internal string LogonSid => _logon; // Who may open a helper's pipe.
 
         internal FronteraLogonIdentity(uint session, string user, string logon, long authentication)
         {
@@ -165,9 +166,17 @@ namespace EightWest.Agent
         internal readonly FronteraConsoleDesktop Desktop;
         internal readonly FronteraLayoutIdentity Layout;
         internal readonly bool UiAccess;
+        internal readonly bool Ordinary; // The helper of the person who has signed in. Every other one is for the lock and sign-in screens only.
+        internal readonly FronteraPanelState Panel; // Its own Stop panel, with the number and the time of the last proof.
+        internal readonly long PanelSequence, PanelTime;
 
-        internal FronteraSurfaceFacts(long sequence, long time, uint session, uint helper, FronteraConsoleDesktop desktop, FronteraLayoutIdentity layout, bool uiAccess)
+        internal FronteraSurfaceFacts(long sequence, long time, uint session, uint helper, FronteraConsoleDesktop desktop, FronteraLayoutIdentity layout, bool uiAccess,
+            bool ordinary = false, FronteraPanelState panel = FronteraPanelState.None, long panelSequence = 0, long panelTime = 0)
         {
+            Ordinary = ordinary;
+            Panel = panel;
+            PanelSequence = panelSequence;
+            PanelTime = panelTime;
             Sequence = sequence;
             Time = time;
             Session = session;
@@ -238,6 +247,7 @@ namespace EightWest.Agent
         private long _now = long.MinValue, _sessionSequence = long.MinValue, _surfaceSequence = long.MinValue;
         private uint _logonNumber, _layoutNumber, _context, _lastContext, _helper, _pageRevision;
         private bool _pageBroken;
+        private long _panelSequence, _panelTime; // The last proof of this helper's Stop panel. Zero before the first one.
 
         /// <param name="lastContext">Tests only: starts the context numbers near their end.</param>
         internal FronteraConsoleObserver(uint lastContext = 0) { _lastContext = lastContext; }
@@ -254,9 +264,7 @@ namespace EightWest.Agent
 
         /// <param name="helper">The helper instance that the Agent itself is using now, or zero. One that was replaced never counts again.</param>
         /// <param name="page">The helper's latest page comparison, or null before its first picture.</param>
-        /// <param name="localStop">This helper's Stop panel is verified on the desktop right now.</param>
-        internal FronteraObservationResult Observe(long now, FronteraSessionFacts session, uint helper, FronteraSurfaceFacts surface,
-            FronteraPageEvidence page, bool localStop)
+        internal FronteraObservationResult Observe(long now, FronteraSessionFacts session, uint helper, FronteraSurfaceFacts surface, FronteraPageEvidence page)
         {
             if (_ended != null) return _ended;
             if (now < _now) return Unidentified(FronteraObservationReason.Clock);
@@ -301,9 +309,21 @@ namespace EightWest.Agent
             if (surface.Layout == null || !surface.Layout.IsValid) return Doubt(FronteraObservationReason.Display, known);
 
             var kind = Kind(session, surface.Desktop, out var reason);
-            if (kind == FronteraScreenKind.Unknown) return Doubt(reason, known);
+            // A person's own program cannot name a desktop that Windows keeps from it. On an unlocked PC that is a prompt for somebody there.
+            if (kind == FronteraScreenKind.Unknown)
+                return Doubt(surface.Ordinary && session.Lock == FronteraConsoleLock.Unlocked && surface.Desktop == FronteraConsoleDesktop.Other ? FronteraObservationReason.LocalApproval : reason, known);
+            if (surface.Ordinary != (kind == FronteraScreenKind.Ordinary)) return Doubt(FronteraObservationReason.Helper, known); // The other helper's work.
             if (kind == FronteraScreenKind.SignIn && !SamePage(page, surface)) return Doubt(FronteraObservationReason.Page, known);
-            if (!_surface.Confirm(surface.Time, new Surface(kind, session.Lock, helper, surface.Layout)))
+            var stop = false;
+            var time = surface.Time;
+            if (kind == FronteraScreenKind.Ordinary)
+            {
+                var before = _panelSequence;
+                stop = PanelProven(surface);
+                if (stop) time = Math.Min(time, surface.PanelTime);
+                else if (before != 0 && surface.Panel != FronteraPanelState.Lost) return Doubt(FronteraObservationReason.LocalStop, known); // It can come back, and then it has to be confirmed anew.
+            }
+            if (!_surface.Confirm(time, new Surface(kind, session.Lock, helper, surface.Layout, stop)) && surface.Panel != FronteraPanelState.Lost)
             {
                 _context = 0;
                 return Suspend(FronteraObservationReason.Settling, known);
@@ -317,9 +337,10 @@ namespace EightWest.Agent
             }
             // Stop is never assumed. The desktop needs its own verified panel. Only the lock and sign-in screens may rely on Milepost.
             var coverage = kind != FronteraScreenKind.Ordinary ? FronteraStopCoverage.MilepostOnly
-                : localStop ? FronteraStopCoverage.LocalVerified : FronteraStopCoverage.None;
+                : stop ? FronteraStopCoverage.LocalVerified : FronteraStopCoverage.None;
             var seen = new FronteraConsoleObservation(true, known.Session, known.Lock, known.Logon, known.Prelogon, surface.Desktop, false,
                 _context, helper, _layoutNumber, surface.Layout.Width, surface.Layout.Height, coverage);
+            if (kind == FronteraScreenKind.Ordinary && surface.Panel == FronteraPanelState.Lost) return End(FronteraObservationReason.LocalStop, seen); // Pressed, covered or broken. There is no other Stop to fall back to.
             return coverage == FronteraStopCoverage.None
                 ? new FronteraObservationResult(FronteraObservationDisposition.Suspend, FronteraObservationReason.LocalStop, seen)
                 : new FronteraObservationResult(FronteraObservationDisposition.Current, FronteraObservationReason.None, seen);
@@ -352,6 +373,17 @@ namespace EightWest.Agent
             _page = null;
             _pageRevision = 0;
             _pageBroken = false;
+            _panelSequence = _panelTime = 0;
+        }
+
+        // The helper's panel has been proven, not longer ago than anything else may be. Proofs count up, and one number has one time.
+        private bool PanelProven(FronteraSurfaceFacts surface)
+        {
+            if (surface.Panel != FronteraPanelState.Visible || surface.PanelSequence <= 0 || !Fresh(surface.PanelTime) || surface.PanelSequence < _panelSequence || surface.PanelTime < _panelTime
+                || (surface.PanelSequence == _panelSequence && surface.PanelTime != _panelTime)) return false;
+            _panelSequence = surface.PanelSequence;
+            _panelTime = surface.PanelTime;
+            return true;
         }
 
         // True while the page is the one this context was given for. Before a helper's first picture there is nothing to compare.
@@ -434,16 +466,18 @@ namespace EightWest.Agent
             private readonly FronteraConsoleLock _lock;
             private readonly uint _helper;
             private readonly FronteraLayoutIdentity _layout;
+            private readonly bool _stop;
 
-            internal Surface(FronteraScreenKind kind, FronteraConsoleLock locked, uint helper, FronteraLayoutIdentity layout)
+            internal Surface(FronteraScreenKind kind, FronteraConsoleLock locked, uint helper, FronteraLayoutIdentity layout, bool stop)
             {
+                _stop = stop;
                 _kind = kind;
                 _lock = locked;
                 _helper = helper;
                 _layout = layout;
             }
 
-            public bool Equals(Surface other) => other != null && _kind == other._kind && _lock == other._lock && _helper == other._helper && _layout.Equals(other._layout);
+            public bool Equals(Surface other) => other != null && _kind == other._kind && _lock == other._lock && _helper == other._helper && _stop == other._stop && _layout.Equals(other._layout);
             public override bool Equals(object other) => Equals(other as Surface);
             public override int GetHashCode() => unchecked((int)_helper * 397 ^ (int)_kind);
         }

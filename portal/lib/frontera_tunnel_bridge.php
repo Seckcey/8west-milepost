@@ -17,8 +17,9 @@ const MP_FRONTERA_TUNNEL_STOP_TIMEOUT_MS = 5000;
 // Sessions that follow the Windows screen, also while it is locked and before anybody has signed in. Their requests and
 // replies name this payload. The older kind never does, and neither kind is ever taken for the other.
 const MP_FRONTERA_CONSOLE_PAYLOAD = 'frontera_console_v1';
-const MP_FRONTERA_CONSOLE_READY = ['prelogon', 'locked'];
-const MP_FRONTERA_CONSOLE_STATES = ['checking', 'paused', 'prelogon', 'locked', 'ordinary', 'unverified', 'remote',
+// An open desktop that may be shown is 'desktop'. One that may not, because of how Windows asks for approvals there, is 'ordinary'.
+const MP_FRONTERA_CONSOLE_READY = ['prelogon', 'locked', 'desktop'];
+const MP_FRONTERA_CONSOLE_STATES = ['checking', 'paused', 'prelogon', 'locked', 'desktop', 'ordinary', 'unverified', 'remote',
     'multiple', 'unsupported', 'starting', 'active', 'cleanup', 'unavailable'];
 // Only these two speak about one session, so only they name it.
 const MP_FRONTERA_CONSOLE_OCCUPIED = ['starting', 'active'];

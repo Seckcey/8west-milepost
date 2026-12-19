@@ -59,6 +59,9 @@ namespace EightWest.Agent
         internal bool Paused { get { lock (_gate) return _paused; } }
         internal FronteraPauseState Read() { lock (_gate) return new FronteraPauseState(_paused, _revision, _saved); }
 
+        // Nobody changes the setting while this runs. It has to return at once.
+        internal bool Hold(Func<bool> action) { lock (_gate) return action(); }
+
         internal FronteraPauseState Pause()
         {
             lock (_gate)

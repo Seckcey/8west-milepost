@@ -16,19 +16,25 @@ namespace EightWest.Agent
         internal readonly long AdmissionRevision;
         internal readonly FronteraPauseState Pause;
         internal readonly string Candidate; // The verified installation, or null.
+        private readonly bool _desktop;
 
-        internal FronteraReadiness(FronteraReadinessState state, long admissionRevision, FronteraPauseState pause, string candidate)
+        internal FronteraReadiness(FronteraReadinessState state, long admissionRevision, FronteraPauseState pause, string candidate, bool desktop = false)
         {
+            _desktop = desktop;
             State = state;
             AdmissionRevision = admissionRevision;
             Pause = pause;
             Candidate = candidate;
         }
 
-        internal bool Ready => State == FronteraReadinessState.Prelogon || State == FronteraReadinessState.Locked;
+        internal bool Ready => Admits(State, _desktop);
 
-        // As Milepost hears it.
-        internal string Word => State.ToString().ToLowerInvariant();
+        // An open desktop only where the installed parts and this PC are qualified for it.
+        internal static bool Admits(FronteraReadinessState state, bool desktop)
+            => state == FronteraReadinessState.Prelogon || state == FronteraReadinessState.Locked || (state == FronteraReadinessState.Ordinary && desktop);
+
+        // As Milepost hears it. An open desktop has two words, because only one of them lets a session begin.
+        internal string Word => State == FronteraReadinessState.Ordinary && Ready ? "desktop" : State.ToString().ToLowerInvariant();
     }
 
     // Decides whether new sessions may begin. It needs no Companion, nobody at the PC and no picture. The number goes up with
@@ -41,6 +47,8 @@ namespace EightWest.Agent
         private readonly Func<FronteraPauseState> _pause;
         private readonly Func<string> _candidate;
         private readonly Func<FronteraOccupancy> _occupancy;
+        private readonly Func<Func<bool>, bool> _hold;
+        private readonly Func<bool> _desktop;
         private long _changes, _revision = 1;
         private FronteraSessionFacts _facts; // The last ones, while they count.
         private long _since;
@@ -55,12 +63,19 @@ namespace EightWest.Agent
             internal FronteraPauseState Setting; // What was decided with. Only its number is compared.
             internal long Pause, Changes;
             internal string Candidate;
+            internal bool Desktop;
         }
 
         /// <param name="pause">The setting of this computer. Null when it is missing, and that counts as a pause.</param>
         /// <param name="candidate">The digest of the installed parts when all of them were verified, or null.</param>
-        internal FronteraReadinessRule(Func<long> now, Func<FronteraPauseState> pause, Func<string> candidate, Func<FronteraOccupancy> occupancy)
+        /// <param name="hold">Runs something while nobody can change the pause setting.</param>
+        /// <param name="desktop">Sessions may also begin on an open desktop: the installed helper is qualified for that, and Windows asks
+        /// for approvals somewhere else, see FronteraTunnelWindows.ApprovalsAreSeparate. Without it they may not. A session that runs
+        /// goes on either way. Asked often, so it has to answer at once.</param>
+        internal FronteraReadinessRule(Func<long> now, Func<FronteraPauseState> pause, Func<string> candidate, Func<FronteraOccupancy> occupancy, Func<Func<bool>, bool> hold = null, Func<bool> desktop = null)
         {
+            _hold = hold ?? (action => action());
+            _desktop = desktop ?? (() => false);
             _now = now;
             _pause = pause;
             _candidate = candidate;
@@ -119,9 +134,16 @@ namespace EightWest.Agent
         {
             lock (_gate)
             {
-                var state = Judge().State;
-                return state == FronteraReadinessState.Prelogon || state == FronteraReadinessState.Locked ? _revision : (long?)null;
+                var now = Judge();
+                return FronteraReadiness.Admits(now.State, now.Desktop) ? _revision : (long?)null;
             }
+        }
+
+        // Begins a session under the number that it was asked for, or not at all. A pause or a change that Windows reports comes before
+        // this or after it, never in the middle: one that was already told always wins.
+        internal bool Commit(long revision, Func<bool> begin)
+        {
+            lock (_gate) return _hold(() => Admission() == revision && begin());
         }
 
         internal FronteraReadiness Read()
@@ -134,7 +156,7 @@ namespace EightWest.Agent
                 var now = Judge();
                 var state = occupied == FronteraOccupancy.Starting ? FronteraReadinessState.Starting : occupied == FronteraOccupancy.Active ? FronteraReadinessState.Active
                     : occupied == FronteraOccupancy.Cleanup ? FronteraReadinessState.Cleanup : now.State;
-                return new FronteraReadiness(state, _revision, now.Setting, now.Candidate);
+                return new FronteraReadiness(state, _revision, now.Setting, now.Candidate, now.Desktop);
             }
         }
 
@@ -145,9 +167,12 @@ namespace EightWest.Agent
             string candidate;
             try { candidate = _candidate(); }
             catch (Exception) { candidate = null; }
-            var key = new Key { Setting = pause, Pause = pause?.Revision ?? -1, Candidate = candidate, Changes = _changes, Facts = _facts };
+            bool desktop;
+            try { desktop = candidate != null && _desktop(); }
+            catch (Exception) { desktop = false; }
+            var key = new Key { Desktop = desktop, Setting = pause, Pause = pause?.Revision ?? -1, Candidate = candidate, Changes = _changes, Facts = _facts };
             key.State = candidate == null ? FronteraReadinessState.Unavailable : pause == null || pause.Paused ? FronteraReadinessState.Paused : Seen();
-            var same = key.State == _last.State && key.Pause == _last.Pause && key.Candidate == _last.Candidate && key.Changes == _last.Changes;
+            var same = key.State == _last.State && key.Pause == _last.Pause && key.Candidate == _last.Candidate && key.Desktop == _last.Desktop && key.Changes == _last.Changes;
             if (!same && _revision != long.MaxValue) _revision++;
             _last = key;
             return _revision == long.MaxValue ? new Key { State = FronteraReadinessState.Unavailable, Setting = pause } : key; // There is no number left for another session.

@@ -13,19 +13,23 @@ namespace EightWest.Agent
         private readonly object _gate = new object();
         private readonly FronteraPeerGate _peers = new FronteraPeerGate();
         private readonly Func<bool> _installed;
-        private readonly Func<byte[], IFronteraPeerPort> _port;
+        private readonly Func<byte[], string, IFronteraPeerPort> _port;
         private readonly Func<FronteraForegroundEpochBinding, IFronteraConsoleScreens> _screens;
         private readonly FronteraInputRecovery _recovery;
         private FronteraForegroundEpochBinding _epoch, _leaving, _lastBinding;
         private FronteraConsoleAttempt _attempt;
+        private readonly Func<string> _qualify;
         private bool _lastHadMedia, _lastConfirmed, _closed;
         // What became of the last attempts, for a scheduler that asks late. Nobody else knows that any more.
         private readonly List<(FronteraForegroundEpochBinding Binding, string Attempt, FronteraTunnelRunDrain Drain)> _ended = new List<(FronteraForegroundEpochBinding, string, FronteraTunnelRunDrain)>();
 
         /// <param name="installed">The reviewed peer and helper are installed and unchanged.</param>
+        /// <param name="port">A new peer for this launch ID, of exactly the approved installation.</param>
+        /// <param name="qualify">Checks all of that again and says which installation it is, or null. It takes a moment.</param>
         /// <param name="recovery">Whether an earlier session may have left a key down. Without it nobody can type.</param>
-        internal FronteraConsoleHost(Func<bool> installed, Func<byte[], IFronteraPeerPort> port, Func<FronteraForegroundEpochBinding, IFronteraConsoleScreens> screens, FronteraInputRecovery recovery = null)
+        internal FronteraConsoleHost(Func<bool> installed, Func<byte[], string, IFronteraPeerPort> port, Func<FronteraForegroundEpochBinding, IFronteraConsoleScreens> screens, Func<string> qualify = null, FronteraInputRecovery recovery = null)
         {
+            _qualify = qualify;
             _recovery = recovery;
             _installed = installed;
             _port = port;
@@ -105,16 +109,19 @@ namespace EightWest.Agent
             }
         }
 
-        public Task<Foreground.Launch> PresentAsync(string attempt, long presentBy, long launchUntil, CancellationToken cancellation)
+        public async Task<Foreground.Launch> PresentAsync(string attempt, long presentBy, long launchUntil, CancellationToken cancellation)
         {
+            var found = _qualify == null ? null : await Task.Run(_qualify).ConfigureAwait(false);
             FronteraConsoleAttempt started;
             lock (_gate)
             {
-                if (_closed || _epoch == null || _attempt != null || _recovery?.Unresolved == true || !_epoch.HasVerifiedStopVerifier || !_installed()) return Task.FromResult<Foreground.Launch>(null);
-                _attempt = started = new FronteraConsoleAttempt(attempt, _epoch, _port, _screens(_epoch), _peers, _recovery);
+                if (_closed || _epoch == null || _attempt != null || _recovery?.Unresolved == true || !_epoch.HasVerifiedStopVerifier || !_installed()) return null;
+                if (_qualify != null && (found == null || found != _epoch.Candidate)) return null; // Only what was approved, and as it is now.
+                var approved = _epoch.Candidate;
+                _attempt = started = new FronteraConsoleAttempt(attempt, _epoch, launch => _port(launch, approved), _screens(_epoch), _peers, _recovery);
             }
-            started.Completion.ContinueWith(_ => Ended(started), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
-            return started.PresentAsync(presentBy, launchUntil, cancellation);
+            _ = started.Completion.ContinueWith(_ => Ended(started), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+            return await started.PresentAsync(presentBy, launchUntil, cancellation).ConfigureAwait(false);
         }
 
         private void Ended(FronteraConsoleAttempt attempt)

@@ -328,7 +328,7 @@ function console_run(string $root): void
     }
     $said = static fn(string $state, string $screen): array => ['state' => $state, 'payload' => MP_FRONTERA_CONSOLE_PAYLOAD, 'console_state' => $screen, 'admission_revision' => 7];
     foreach (MP_FRONTERA_CONSOLE_STATES as $screen) {
-        $ready = in_array($screen, ['prelogon', 'locked'], true);
+        $ready = in_array($screen, ['prelogon', 'locked', 'desktop'], true);
         console_check(($answer('status', $staff, $said('ready', $screen) + ['binding' => $binding]) !== null) === $ready
             && ($answer('status', $staff, $said('waiting', $screen)) !== null) === !$ready
             && $answer('status', $staff, $said('ready', $screen)) === null
@@ -409,14 +409,15 @@ function console_run(string $root): void
     $texts = [
         'checking' => 'Checking Windows session.', 'unverified' => 'Checking Windows session.', 'paused' => 'New Frontera sessions are paused.',
         'prelogon' => 'Windows sign-in screen · Connect with Frontera.', 'locked' => 'Windows locked · Connect with Frontera.',
-        'ordinary' => 'Windows is unlocked. Console support for this desktop is not available yet.', 'remote' => "Remote Windows sessions aren't supported.",
+        'desktop' => 'Windows unlocked · Connect with Frontera.',
+        'ordinary' => "Windows is unlocked, and this computer's approval settings don't allow Frontera on the open desktop.", 'remote' => "Remote Windows sessions aren't supported.",
         'multiple' => 'More than one Windows session is active.', 'unsupported' => "Frontera can't show this computer's display or its protected Windows screen.",
         'starting' => 'Connecting…', 'active' => 'Frontera session in progress.', 'cleanup' => 'Ending the previous session…',
         'unavailable' => 'Frontera components need repair or update.',
     ];
     console_check(array_diff(MP_FRONTERA_CONSOLE_STATES, array_keys($texts)) === [], 'every state has its words');
     foreach ($texts as $screen => $text) {
-        $ready = in_array($screen, ['prelogon', 'locked'], true);
+        $ready = in_array($screen, ['prelogon', 'locked', 'desktop'], true);
         $shown = $page($said($ready ? 'ready' : 'waiting', $screen) + ($ready ? ['binding' => $binding] : []));
         console_check($shown['notice'] === $text && $shown['state'] === ($ready ? 'ready' : 'waiting') && is_string($shown['target']) === $ready
             && !str_contains(json_encode($shown), 'revision') && !str_contains(json_encode($shown), CONSOLE_PARTS), "the page says $screen, and offers Connect only where it may");

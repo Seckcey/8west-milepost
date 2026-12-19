@@ -98,7 +98,7 @@ namespace EightWest.Agent.Tests
                     && first.RetiredGeneration == 7 && first.PublicKey == old.PublicKey && first.Lease == old.Lease,
                     "a broker-rejected Poll retires the wire and queries the exact leased registration");
 
-                const string rotatedBearer = "synthetic-frontera-same-device-new-credential";
+                const string rotatedBearer = "fake-frontera-same-device-new-credential";
                 rig.State.AuthToken = rotatedBearer;
                 rig.Api.SetToken(rotatedBearer);
                 rig.Respond(Reply(generation: 8));

@@ -198,6 +198,8 @@ namespace EightWest.Agent
         // Whether new sessions are wanted, as a number that changes with every change of that, or null while they are paused. It is
         // asked again in the very step that makes a session active, so a pause that was acknowledged before is never too late.
         internal Func<long?> Admission;
+        // Begins under that setting in one step with it, or refuses. Without it, the setting is only read once more.
+        internal Func<long, Func<bool>, bool> Commit;
         private long? ReadAdmission()
         {
             if (Admission == null) return 0;
@@ -1277,25 +1279,32 @@ namespace EightWest.Agent
             }
             if (work.Command == Foreground.Kind.Begin)
             {
-                if (_clock.Now >= BeginUntil(run) || !Admitted(run)) return false;
-                if (work.StopProofScope != null)
-                {
-                    var proof = new StopProofObservation(this, work.StopProofScope, work.Nonce);
-                    var manifest = work.StagedManifest;
-                    work.StagedManifest = null;
-                    if (manifest != null) proof.Collector.TryAccept(proof.Scope.Identity, manifest);
-                    _stopProof = proof;
-                    if (_mediaObserver != null && _mediaObserver.Attempt == run.Launch.Attempt)
-                    {
-                        proof.HoldObservation = true;
-                        _mediaObserver.HoldingStopProof = true;
-                    }
-                }
-                run.BootstrapOffer = null;
-                run.Stage = Stage.Active;
-                QueueCommitNotify(run, work.Nonce);
-                QueueDeadlineNotify(run);
+                if (_clock.Now >= BeginUntil(run) || !run.Admission.HasValue) return false;
+                return Commit == null ? Admitted(run) && Begun(work) : Commit(run.Admission.Value, () => Begun(work));
             }
+            return true;
+        }
+
+        private bool Begun(Work work)
+        {
+            var run = work.Attempt;
+            if (work.StopProofScope != null)
+            {
+                var proof = new StopProofObservation(this, work.StopProofScope, work.Nonce);
+                var manifest = work.StagedManifest;
+                work.StagedManifest = null;
+                if (manifest != null) proof.Collector.TryAccept(proof.Scope.Identity, manifest);
+                _stopProof = proof;
+                if (_mediaObserver != null && _mediaObserver.Attempt == run.Launch.Attempt)
+                {
+                    proof.HoldObservation = true;
+                    _mediaObserver.HoldingStopProof = true;
+                }
+            }
+            run.BootstrapOffer = null;
+            run.Stage = Stage.Active;
+            QueueCommitNotify(run, work.Nonce);
+            QueueDeadlineNotify(run);
             return true;
         }
 

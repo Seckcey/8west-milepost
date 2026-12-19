@@ -20,6 +20,9 @@ internal static class FronteraReadinessTests
         Numbers();
         Pause();
         Occupied();
+        Committing();
+        Approvals();
+        OpenDesktop();
         Loop().GetAwaiter().GetResult();
         return _checks;
     }
@@ -38,13 +41,14 @@ internal static class FronteraReadinessTests
         internal FronteraPauseState Setting = new FronteraPauseState(false, 4, true);
         internal string Candidate = "c1";
         internal FronteraOccupancy Occupied;
-        internal bool Breaks;
+        internal bool Breaks, Desktop, DesktopBreaks;
         internal readonly FronteraReadinessRule Rule;
         private long _sequence;
 
         internal World()
         {
-            Rule = new FronteraReadinessRule(() => Now, () => Breaks ? throw new InvalidOperationException() : Setting, () => Breaks ? throw new InvalidOperationException() : Candidate, () => Breaks ? throw new InvalidOperationException() : Occupied);
+            Rule = new FronteraReadinessRule(() => Now, () => Breaks ? throw new InvalidOperationException() : Setting, () => Breaks ? throw new InvalidOperationException() : Candidate, () => Breaks ? throw new InvalidOperationException() : Occupied,
+                desktop: () => DesktopBreaks ? throw new InvalidOperationException() : Desktop);
         }
         internal FronteraSessionFacts Facts(FronteraLogonStatus status = FronteraLogonStatus.VerifiedInteractive, FronteraConsoleLock locked = FronteraConsoleLock.Locked, FronteraLogonIdentity who = null,
             FronteraConsolePresence presence = FronteraConsolePresence.Physical)
@@ -90,6 +94,55 @@ internal static class FronteraReadinessTests
             world.Breaks = true;
             Check(world.Rule.Admission() == null && world.Rule.Read().State == State.Cleanup, "nor when nobody can tell");
         }
+    }
+
+    // An open desktop, once the installed parts and this PC are qualified for it.
+    private static void OpenDesktop()
+    {
+        World Open(bool qualified) { var made = new World { Desktop = qualified }; return made.See(() => made.Facts(locked: FronteraConsoleLock.Unlocked)); }
+        var off = Open(false);
+        Check(off.Rule.Read().State == State.Ordinary && !off.Rule.Read().Ready && off.Rule.Admission() == null, "an open desktop is not ready by itself");
+        Check(off.Rule.Read().Word == "ordinary" && !new FronteraConsoleReport(off.Rule.Read().Word, 1).Admits, "and Milepost hears that");
+        var world = Open(true);
+        var read = world.Rule.Read();
+        Check(read.State == State.Ordinary && read.Ready && world.Rule.Admission() == read.AdmissionRevision, "a qualified one is");
+        Check(read.Word == "desktop" && new FronteraConsoleReport(read.Word, 1).Admits, "and Milepost hears another word");
+        world.Desktop = false;
+        Check(world.Rule.Admission() == null && !world.Rule.Read().Ready, "until it is not any more");
+        world.Desktop = true;
+        Check(world.Rule.Admission() > read.AdmissionRevision, "and after that under a new number");
+        world.DesktopBreaks = true;
+        Check(world.Rule.Admission() == null, "nobody can tell");
+        world.DesktopBreaks = false;
+        world.Candidate = null;
+        Check(world.Rule.Admission() == null && world.Rule.Read().State == State.Unavailable, "nor without verified parts");
+        world.Candidate = "c1";
+        world.Setting = new FronteraPauseState(true, 5, true);
+        Check(world.Rule.Admission() == null, "nor while paused");
+        foreach (var (status, locked, presence) in new[]
+        {
+            (FronteraLogonStatus.VerifiedInteractive, FronteraConsoleLock.Unknown, FronteraConsolePresence.Physical), (FronteraLogonStatus.Unknown, FronteraConsoleLock.Unlocked, FronteraConsolePresence.Physical),
+            (FronteraLogonStatus.Competing, FronteraConsoleLock.Unlocked, FronteraConsolePresence.Physical), (FronteraLogonStatus.Unknown, FronteraConsoleLock.Unlocked, FronteraConsolePresence.Remote),
+        })
+        {
+            world = new World { Desktop = true };
+            world.See(() => world.Facts(status, locked, presence: presence));
+            Check(world.Rule.Admission() == null && !world.Rule.Read().Ready, "and nothing else than a verified open desktop: " + status + " " + locked + " " + presence);
+        }
+        world = Open(true);
+        var before = world.Rule.Admission();
+        world.See(() => world.Facts(locked: FronteraConsoleLock.Locked));
+        Check(before != null && world.Rule.Admission() > before, "locking it takes a new number");
+        world.Occupied = FronteraOccupancy.Active;
+        Check(!world.Rule.Read().Ready, "and a running session leaves no room for another one");
+    }
+
+    // Where Windows asks for an administrator's approval. An open desktop is only supported when that is always somewhere else.
+    private static void Approvals()
+    {
+        Check(FronteraTunnelWindows.ApprovalsAreSeparate(1, 1, null) && FronteraTunnelWindows.ApprovalsAreSeparate(1, 1, 0), "the secure desktop, as Windows comes");
+        foreach (var (enabled, secure, toggle) in new (object, object, object)[] { (0, 1, 0), (1, 0, 0), (1, 1, 1), (null, 1, 0), (1, null, 0), (null, null, null), ("1", 1, 0), (1, 2, 0), (1, 1, "0"), (1L, 1, 0) })
+            Check(!FronteraTunnelWindows.ApprovalsAreSeparate(enabled, secure, toggle), $"anything else is refused: {enabled} {secure} {toggle}");
     }
 
     private static void Evidence()
@@ -189,6 +242,44 @@ internal static class FronteraReadinessTests
         Check(world.Rule.Admission() == null && world.Rule.Read().State == State.Cleanup, "what Windows shows still counts for the next one");
         world.Occupied = FronteraOccupancy.None;
         Check(world.Rule.Read().State == State.Ordinary, "which hears why it has to wait");
+    }
+
+    private sealed class NoStore : IFronteraPauseStore
+    {
+        public byte[] Read() => null;
+        public void Write(byte[] content) { }
+    }
+
+    // Beginning and whatever forbids it happen one after the other, in either order. Nothing fits in between.
+    private static void Committing()
+    {
+        foreach (var what in new[] { "a pause", "a change that Windows reports" })
+        {
+            var world = new World();
+            var setting = new FronteraPauseSetting(new NoStore(), null);
+            var rule = new FronteraReadinessRule(() => world.Now, setting.Read, () => "c1", () => FronteraOccupancy.None, setting.Hold);
+            void Forbid() { if (what == "a pause") setting.Pause(); else rule.Invalidate(); }
+            void See() { for (var look = 0; look < 3; look++) { world.Now += 100; rule.Accept(rule.Begin(), world.FactsAt(world.Now)); } }
+            See();
+            var asked = rule.Admission().Value;
+            Check(!rule.Commit(asked + 1, () => throw new InvalidOperationException()), "only under its own number");
+            Check(!rule.Commit(asked, () => false), "and only when the rest agrees");
+
+            Task late = null;
+            var begun = rule.Commit(asked, () =>
+            {
+                late = Task.Run((Action)Forbid);
+                Check(!late.Wait(100), what + " waits until the session has begun");
+                return true;
+            });
+            Check(begun && late.Wait(5000) && rule.Admission() == null, "and counts for the next one");
+
+            if (what == "a pause") setting.Resume(setting.Read().Revision);
+            See();
+            asked = rule.Admission().Value;
+            Forbid();
+            Check(!rule.Commit(asked, () => throw new InvalidOperationException()), what + " that came first always wins");
+        }
     }
 
     private static async Task Loop()

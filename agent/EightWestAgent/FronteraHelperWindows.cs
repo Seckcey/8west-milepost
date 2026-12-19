@@ -8,18 +8,21 @@ using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using EightWest.FronteraLocal;
 using Microsoft.Win32.SafeHandles;
 
 namespace EightWest.Agent
 {
-    // Starts a helper inside the console session and proves that it is the one. It runs as LocalSystem, because Windows shows its
-    // lock and sign-in screens to nobody else, with every privilege taken away that can be. It cannot start other programs, and it
-    // ends when the Agent does.
+    // Starts a helper inside the console session and proves that it is the one. For the lock and sign-in screens it runs as
+    // LocalSystem, because Windows shows those to nobody else, with every privilege taken away that can be. For the ordinary desktop
+    // it is a program of the person who has signed in, with that person's own rights and no more. It cannot start other programs,
+    // and it ends when the Agent does.
     internal sealed class FronteraHelperWindows : IFronteraHelperLauncher
     {
         internal const uint SectionBytes = 4096 + 16_777_216 * 4; // One picture of the largest size, and its header.
         private const int ConnectMs = 5000;
         private const string SystemOnly = "D:P(A;;GA;;;SY)";
+        private const uint HelperAccess = 0x00100183; // Reading and writing, and not making another pipe of that name.
         private readonly string _image, _pipePrefix;
         private readonly Func<Stream, bool> _reviewed;
 
@@ -32,12 +35,12 @@ namespace EightWest.Agent
             _reviewed = reviewed;
         }
 
-        public async Task<IFronteraHelperProcess> StartAsync(uint session, byte[] link)
+        public async Task<IFronteraHelperProcess> StartAsync(FronteraHelperLaunch launch)
         {
-            var running = new Running(_pipePrefix);
+            var running = new Running(_pipePrefix, launch.Session, launch.Logon);
             try
             {
-                if (session != 0 && session <= int.MaxValue && running.Launch(_image, session, link, _reviewed) && await running.ConnectedAsync().ConfigureAwait(false)) return running;
+                if (launch.Session != 0 && launch.Session <= int.MaxValue && running.Launch(_image, launch.Link, _reviewed) && await running.ConnectedAsync().ConfigureAwait(false)) return running;
             }
             catch (Exception) { /* Whatever did not work, nothing of it stays. */ }
             // Ending a process only begins with asking for it. Nobody gets another one before this one has gone for certain.
@@ -54,36 +57,50 @@ namespace EightWest.Agent
             private SafeProcessHandle _process;
             private SafeFileHandle _job, _peerSection, _peerChannel; // The last two wait for the peer.
             private EventWaitHandle _cancel, _inputCancel;
+            private readonly uint _session;
+            private readonly FronteraLogonIdentity _logon; // Null for a helper that runs as LocalSystem.
             private string _image;
-            private uint _session;
             private int _shared, _disposed;
 
-            internal Running(string pipePrefix) { _pipePrefix = pipePrefix; }
+            internal Running(string pipePrefix, uint session, FronteraLogonIdentity logon)
+            {
+                _pipePrefix = pipePrefix;
+                _session = session;
+                _logon = logon;
+            }
 
             public uint ProcessId { get; private set; }
             public Stream Pipe => _pipe;
 
-            internal bool Launch(string image, uint session, byte[] link, Func<Stream, bool> reviewed)
+            internal bool Launch(string image, byte[] link, Func<Stream, bool> reviewed)
             {
                 _image = image;
-                _session = session;
+                if (_logon != null && (_logon.Session != _session || !_logon.IsComplete || !FronteraTunnelWindows.ApprovalsAreSeparate() || !FronteraTunnelWindows.OwnsOpenConsole(_logon))) return false;
                 _pinned = FronteraPeerWindows.PinReviewed(image, reviewed);
-                if (_pinned == null) return false;
+                if (_pinned == null || (_logon != null && !FronteraPanelMarker.MatchesConsoleHelper(_pinned))) return false; // An older one knows nothing of a Stop panel.
                 var number = BitConverter.ToString(link).Replace("-", "").ToLowerInvariant();
-                var pipe = FronteraPeerWindows.CreateLocalPipe(_pipePrefix + number, SystemOnly);
+                // Only this one sign-in can open the pipe of an ordinary helper. Which of its programs did is checked afterwards.
+                var pipe = FronteraPeerWindows.CreateLocalPipe(_pipePrefix + number, _logon == null ? SystemOnly : SystemOnly + $"(A;;0x{HelperAccess:x8};;;{_logon.LogonSid})");
                 if (pipe.IsInvalid) { pipe.Dispose(); return false; }
                 _pipe = new NamedPipeServerStream(PipeDirection.InOut, true, false, pipe);
 
                 _job = CreateJobObject(IntPtr.Zero, null);
                 var limits = new JobLimits { Flags = 0x2000 | 0x0008, ActiveProcesses = 1 }; // kill on close, one process
                 if (_job.IsInvalid || !SetInformationJobObject(_job, 9, ref limits, Marshal.SizeOf(typeof(JobLimits)))) return false;
-                using (var token = SessionToken(session))
+                using (var token = _logon == null ? (SafeHandle)SessionToken(_session) : FronteraTunnelWindows.OpenOrdinaryToken(_logon))
                 {
                     if (token == null) return false;
-                    var startup = new Startup { Size = Marshal.SizeOf(typeof(Startup)), Desktop = @"WinSta0\Winlogon" };
-                    const uint suspended = 0x4, noWindow = 0x08000000;
-                    if (!CreateProcessAsUser(token, image, new StringBuilder("\"" + image + "\" " + number), IntPtr.Zero, IntPtr.Zero, false, suspended | noWindow, IntPtr.Zero,
-                        Path.GetDirectoryName(image), ref startup, out var started)) return false;
+                    var startup = new Startup { Size = Marshal.SizeOf(typeof(Startup)), Desktop = _logon == null ? @"WinSta0\Winlogon" : @"WinSta0\Default" };
+                    const uint suspended = 0x4, unicodeEnvironment = 0x400, noWindow = 0x08000000;
+                    var environment = IntPtr.Zero; // Somebody's own program gets that person's, not the service's.
+                    if (_logon != null && !CreateEnvironmentBlock(out environment, token, false)) return false;
+                    Started started;
+                    try
+                    {
+                        if (!CreateProcessAsUser(token, image, new StringBuilder("\"" + image + "\" " + number), IntPtr.Zero, IntPtr.Zero, false, suspended | noWindow | (_logon == null ? 0 : unicodeEnvironment), environment,
+                            Path.GetDirectoryName(image), ref startup, out started)) return false;
+                    }
+                    finally { if (environment != IntPtr.Zero) DestroyEnvironmentBlock(environment); }
                     _process = new SafeProcessHandle(started.Process, true);
                     ProcessId = started.ProcessId;
                     using (var thread = new SafeFileHandle(started.Thread, true))
@@ -131,7 +148,7 @@ namespace EightWest.Agent
                     await Task.WhenAny(connected, Task.Delay(20)).ConfigureAwait(false);
                 }
                 await connected.ConfigureAwait(false);
-                return GetNamedPipeClientProcessId(_pipe.SafePipeHandle, out var client) && client == ProcessId && IsHelper();
+                return GetNamedPipeClientProcessId(_pipe.SafePipeHandle, out var client) && client == ProcessId && MayServe();
             }
 
             private bool IsHelper()
@@ -140,9 +157,13 @@ namespace EightWest.Agent
                     || !ProcessIdToSessionId(ProcessId, out var session) || session != _session || !OpenProcessToken(_process.DangerousGetHandle(), 0x8, out var token)) return false;
                 using (token)
                 using (var identity = new WindowsIdentity(token.DangerousGetHandle()))
-                    return identity.IsSystem && OnlyOnePrivilege(token) && GetTokenInformation(token, 12, out var own, sizeof(int), out _) && own == _session
+                    if (_logon != null) return FronteraTunnelWindows.IsOrdinaryLogon(identity.Token, _logon);
+                    else return identity.IsSystem && OnlyOnePrivilege(token) && GetTokenInformation(token, 12, out var own, sizeof(int), out _) && own == _session
                         && GetTokenInformation(token, 26, out var uiAccess, sizeof(int), out _) && uiAccess == 0;
             }
+
+            // Still this helper, and for an ordinary one its person still has the open console.
+            private bool MayServe() => IsHelper() && (_logon == null || FronteraTunnelWindows.OwnsOpenConsole(_logon));
 
             // A question that Windows did not answer is no exit.
             private bool HasExited => _process == null || _process.IsInvalid || WaitForSingleObject(_process, 0) == 0;
@@ -163,7 +184,7 @@ namespace EightWest.Agent
             {
                 section = channel = cancel = inputCancel = 0;
                 bytes = SectionBytes;
-                if (Interlocked.Exchange(ref _shared, 1) != 0 || !IsHelper()) return false;
+                if (Interlocked.Exchange(ref _shared, 1) != 0 || !MayServe()) return false;
                 _cancel = new EventWaitHandle(false, EventResetMode.ManualReset); // Without a name.
                 _inputCancel = new EventWaitHandle(true, EventResetMode.ManualReset); // Nothing is typed until that is allowed.
                 _peerSection = CreateSection();
@@ -185,7 +206,7 @@ namespace EightWest.Agent
             {
                 const uint mapRead = 0x4, sameAccess = 0x2, closeSource = 0x1, duplicate = 0x40 | 0x1000 | 0x00100000;
                 section = channel = 0;
-                if (_peerSection == null || _peerChannel == null || _peerSection.IsClosed || _peerChannel.IsClosed || !IsHelper()) return false;
+                if (_peerSection == null || _peerChannel == null || _peerSection.IsClosed || _peerChannel.IsClosed || !MayServe()) return false;
                 try
                 {
                     using (var other = OpenProcess(duplicate, false, peer))
@@ -279,8 +300,10 @@ namespace EightWest.Agent
         }
 
         [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-        private static extern bool CreateProcessAsUser(SafeFileHandle token, string application, StringBuilder command, IntPtr process, IntPtr thread, bool inherit, uint flags, IntPtr environment, string directory,
+        private static extern bool CreateProcessAsUser(SafeHandle token, string application, StringBuilder command, IntPtr process, IntPtr thread, bool inherit, uint flags, IntPtr environment, string directory,
             ref Startup startup, out Started started);
+        [DllImport("userenv.dll", SetLastError = true)] private static extern bool CreateEnvironmentBlock(out IntPtr environment, SafeHandle token, bool inherit);
+        [DllImport("userenv.dll", SetLastError = true)] private static extern bool DestroyEnvironmentBlock(IntPtr environment);
         [DllImport("advapi32.dll", SetLastError = true)] private static extern bool OpenProcessToken(IntPtr process, uint access, out SafeFileHandle token);
         [DllImport("advapi32.dll", SetLastError = true)]
         private static extern bool CreateRestrictedToken(SafeFileHandle token, uint flags, uint disabled, IntPtr disable, uint deleted, IntPtr delete, uint restricted, IntPtr restrict, out SafeFileHandle made);
