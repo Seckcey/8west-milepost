@@ -15,6 +15,7 @@ namespace EightWest.Agent
         private readonly Func<bool> _installed;
         private readonly Func<byte[], string, IFronteraPeerPort> _port;
         private readonly Func<FronteraForegroundEpochBinding, IFronteraConsoleScreens> _screens;
+        private readonly FronteraInputRecovery _recovery;
         private FronteraForegroundEpochBinding _epoch, _leaving, _lastBinding;
         private FronteraConsoleAttempt _attempt;
         private readonly Func<string> _qualify;
@@ -25,9 +26,11 @@ namespace EightWest.Agent
         /// <param name="installed">The reviewed peer and helper are installed and unchanged.</param>
         /// <param name="port">A new peer for this launch ID, of exactly the approved installation.</param>
         /// <param name="qualify">Checks all of that again and says which installation it is, or null. It takes a moment.</param>
-        internal FronteraConsoleHost(Func<bool> installed, Func<byte[], string, IFronteraPeerPort> port, Func<FronteraForegroundEpochBinding, IFronteraConsoleScreens> screens, Func<string> qualify = null)
+        /// <param name="recovery">Whether an earlier session may have left a key down. Without it nobody can type.</param>
+        internal FronteraConsoleHost(Func<bool> installed, Func<byte[], string, IFronteraPeerPort> port, Func<FronteraForegroundEpochBinding, IFronteraConsoleScreens> screens, Func<string> qualify = null, FronteraInputRecovery recovery = null)
         {
             _qualify = qualify;
+            _recovery = recovery;
             _installed = installed;
             _port = port;
             _screens = screens;
@@ -38,14 +41,15 @@ namespace EightWest.Agent
         public bool SignedCleanupSupported => true;
         internal string LastEnd { get; private set; }
 
-        // Whether a session is on its way, going on, or not cleared away yet.
+        // Whether a session is on its way, going on, or not cleared away yet. One that may have left a key down is not cleared away
+        // before Windows has started anew, also when this service was restarted meanwhile.
         internal FronteraOccupancy Occupancy
         {
             get
             {
                 FronteraConsoleAttempt attempt;
                 lock (_gate) attempt = _attempt;
-                return attempt?.Occupancy ?? FronteraOccupancy.None;
+                return attempt?.Occupancy ?? (_recovery?.Unresolved == true ? FronteraOccupancy.Cleanup : FronteraOccupancy.None);
             }
         }
 
@@ -111,10 +115,10 @@ namespace EightWest.Agent
             FronteraConsoleAttempt started;
             lock (_gate)
             {
-                if (_closed || _epoch == null || _attempt != null || !_epoch.HasVerifiedStopVerifier || !_installed()) return null;
+                if (_closed || _epoch == null || _attempt != null || _recovery?.Unresolved == true || !_epoch.HasVerifiedStopVerifier || !_installed()) return null;
                 if (_qualify != null && (found == null || found != _epoch.Candidate)) return null; // Only what was approved, and as it is now.
                 var approved = _epoch.Candidate;
-                _attempt = started = new FronteraConsoleAttempt(attempt, _epoch, launch => _port(launch, approved), _screens(_epoch), _peers);
+                _attempt = started = new FronteraConsoleAttempt(attempt, _epoch, launch => _port(launch, approved), _screens(_epoch), _peers, _recovery);
             }
             _ = started.Completion.ContinueWith(_ => Ended(started), CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
             return await started.PresentAsync(presentBy, launchUntil, cancellation).ConfigureAwait(false);

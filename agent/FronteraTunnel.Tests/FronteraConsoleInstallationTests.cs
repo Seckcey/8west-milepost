@@ -280,10 +280,10 @@ internal static class FronteraConsoleInstallationTests
     private static void Service()
     {
         const string image = @"C:\Program Files\8 West IT\Agent\Frontera\Frontera.Peer.exe";
-        var right = new Dictionary<string, object> { ["Type"] = 0x10, ["Start"] = 3, ["ServiceSidType"] = 3, ["ObjectName"] = @"NT AUTHORITY\LocalService", ["ImagePath"] = "\"" + image + "\"" };
+        var right = new Dictionary<string, object> { ["Type"] = 0x10, ["Start"] = 3, ["ServiceSidType"] = 1, ["RequiredPrivileges"] = new[] { "SeChangeNotifyPrivilege" }, ["ObjectName"] = @"NT AUTHORITY\LocalService", ["ImagePath"] = "\"" + image + "\"" };
         bool Ready(Dictionary<string, object> settings) => FronteraConsoleInstallation.IsServiceReady(image, name => settings.TryGetValue(name, out var value) ? value : null);
         Check(Ready(right), "the service as it has to be");
-        foreach (var change in new (string Name, object Value)[] { ("Type", 0x20), ("Start", 2), ("Start", 4), ("ServiceSidType", 1), ("ObjectName", "LocalSystem"), ("ImagePath", image), ("ImagePath", "\"" + image + "\" x"), ("ImagePath", "\"C:\\x.exe\"") })
+        foreach (var change in new (string Name, object Value)[] { ("Type", 0x20), ("Start", 2), ("Start", 4), ("ServiceSidType", 3), ("ServiceSidType", 0), ("RequiredPrivileges", "SeChangeNotifyPrivilege"), ("RequiredPrivileges", new string[0]), ("RequiredPrivileges", new[] { "SeChangeNotifyPrivilege", "SeImpersonatePrivilege" }), ("ObjectName", "LocalSystem"), ("ImagePath", image), ("ImagePath", "\"" + image + "\" x"), ("ImagePath", "\"C:\\x.exe\"") })
             Check(!Ready(new Dictionary<string, object>(right) { [change.Name] = change.Value }), "another " + change.Name);
         foreach (var name in right.Keys) Check(!Ready(right.Where(it => it.Key != name).ToDictionary(it => it.Key, it => it.Value)), "without " + name);
     }

@@ -34,8 +34,9 @@ internal static class FronteraConsoleScreensTests
         {
             ("sign-in page", SignInPage), ("lock screen", LockScreen), ("first sign-in", FirstSignIn), ("approval prompt", ApprovalPrompt), ("somebody else", SomebodyElse), ("silent helper", SilentHelper),
             ("crash", Crash), ("never ready", NeverReady), ("refused start", RefusedStart), ("kept something", KeptSomething), ("no account", NoAccount), ("future", Future), ("settle at once", SettleAtOnce), ("hangs at the end", HangsAtTheEnd),
-            ("sleeping display", SleepingDisplay), ("display that stays off", DisplayStaysOff), ("bent accounts", BentAccounts), ("hanging session", HangingSession), ("old look", OldLook), ("peer refused", PeerRefused), ("slow log", SlowLog), ("unlocked", Unlocked), ("overtaken wake", OvertakenWake), ("dies waking", DiesWaking), ("half awake", HalfAwake), ("ten unlocks", TenUnlocks), ("the panel comes and goes", PanelComesAndGoes), ("the panel ends", PanelEnds), ("a lock meets a Stop", LockMeetsStop), ("desktop helper lost", DesktopHelperLost), ("late desktop helper", LateDesktopHelper), ("somebody else's desktop", SomebodyElsesDesktop), ("wrong part", WrongPart), ("an account at the lock", AccountAtTheLock), ("approvals move", ApprovalsMove), ("a short break", ShortBreak), ("no authority", NoAuthority), ("nothing left", NothingLeft),
-            ("typing", Typing), ("typing in doubt", TypingInDoubt), ("typing and a crash", TypingAndACrash), ("never typed", NeverTyped),
+            ("sleeping display", SleepingDisplay), ("display that stays off", DisplayStaysOff), ("bent accounts", BentAccounts), ("hanging session", HangingSession), ("old look", OldLook), ("peer refused", PeerRefused), ("slow log", SlowLog), ("unlocked", Unlocked), ("overtaken wake", OvertakenWake), ("dies waking", DiesWaking), ("half awake", HalfAwake), ("ten unlocks", TenUnlocks), ("the panel comes and goes", PanelComesAndGoes), ("the panel ends", PanelEnds), ("a lock meets a Stop", LockMeetsStop), ("desktop helper lost", DesktopHelperLost), ("late desktop helper", LateDesktopHelper), ("somebody else's desktop", SomebodyElsesDesktop), ("wrong part", WrongPart), ("an account at the lock", AccountAtTheLock), ("no authority", NoAuthority), ("nothing left", NothingLeft),
+            ("typing", Typing), ("typing in doubt", TypingInDoubt), ("typing and a crash", TypingAndACrash), ("never typed", NeverTyped), ("typing and a late account", TypingAndALateAccount),
+            ("approvals move", ApprovalsMove), ("a short break", ShortBreak),
         };
         var failures = new List<string>();
         Task.WhenAll(cases.Select(it => Task.Run(async () =>
@@ -186,6 +187,7 @@ internal static class FronteraConsoleScreensTests
         public void Terminate() { Interlocked.Increment(ref Terminated); Kill(); }
         internal void Kill() { _killed.TrySetResult(true); _client.Dispose(); }
         public void Dispose() { _server.Dispose(); Interlocked.Increment(ref Disposed); }
+        internal bool AllowedAgain { get { lock (Heard) { var last = Heard.LastOrDefault(it => it.Op == Op.Permit || it.Op == Op.Revoke); return last?.Op == Op.Permit && last.Control && Heard.Any(it => it.Op == Op.Revoke); } } } // After a withdrawal that it has answered.
         internal Message[] All(Op op) { lock (Heard) return Heard.Where(it => it.Op == op).ToArray(); }
         // Somebody may see this context right now.
         internal bool Shows(uint context) { lock (_gate) return _permit != null && _permit.Mapping != 0 && _permit.Context == context && FronteraSharedClock.Now < _permit.At; }
@@ -257,7 +259,7 @@ internal static class FronteraConsoleScreensTests
                             Check(!MayType, "the event that ends input comes before any word");
                             lock (_gate) { _permit = null; _first = 0; }
                             if (_world.NoAccount) break;
-                            await Task.Delay(15).ConfigureAwait(false);
+                            await Task.Delay(_world.AccountAfter).ConfigureAwait(false);
                             if (_shown) { _answered++; _captures++; }
                             _shown = false;
                             var account = new Message(Op.Account) { Revision = message.Revision, Generation = _stampGeneration, Mapping = _stampMapping, Capture = _captures, Publication = _answered, WorkSettled = true, InputsReleased = true, PrivateWiped = true, SharedReturned = !_world.Keeps };
@@ -363,9 +365,11 @@ internal static class FronteraConsoleScreensTests
         internal volatile bool Mixed, MixedBreaks; // Windows asks for approvals on the open desktop itself, or nobody can tell.
         internal TaskCompletionSource<bool> FinishGate; // A helper says its last word only then.
         internal int LocalStops;
+        internal volatile bool SlowToEnd; // Whoever hears of a local Stop has not done anything yet.
         internal TaskCompletionSource<bool> SlowStart; // A helper is ready only then.
         internal readonly List<bool> Planned = new List<bool>(); // Of each helper that has gone.
         internal FronteraInputAuthority Input; // What the attempt says about typing.
+        internal volatile int AccountAfter = 15; // Milliseconds after the withdrawal.
         internal ManualResetEventSlim Log; // The log waits for this one.
         internal readonly List<string> Notes = new List<string>();
         internal int Looked;
@@ -415,7 +419,7 @@ internal static class FronteraConsoleScreensTests
         // What the attempt does all the time: it takes helpers, and gives leave for what is proven.
         internal World Start()
         {
-            Screens.Start(4242, () => { }, () => { Interlocked.Increment(ref Doubts); Screens.Revoke(); }, () => { Interlocked.Increment(ref LocalStops); Screens.End(); });
+            Screens.Start(4242, () => { }, () => { Interlocked.Increment(ref Doubts); Screens.Revoke(); }, () => { Interlocked.Increment(ref LocalStops); if (!SlowToEnd) Screens.End(); });
             _ = Task.Run(async () =>
             {
                 uint generation = 0, context = 0;
@@ -680,13 +684,25 @@ internal static class FronteraConsoleScreensTests
             if (bent.Name.StartsWith("numbers")) { world.Front = 2; await world.Until(() => world.Helper.All(Op.Revoke).Length == 1, "a withdrawal before").ConfigureAwait(false); await world.Showing(Kind.SignIn).ConfigureAwait(false); } // New leave comes only after its account.
             world.Bend = bent.Bend;
             world.Front = 3;
-            await world.Until(() => world.Helpers.Count == 2, bent.Name + " ends a helper").ConfigureAwait(false);
-            world.Bend = null; // The next one is in order, and that makes nothing good.
-            await world.Showing(Kind.SignIn).ConfigureAwait(false);
-            await world.Settled(false, bent.Name).ConfigureAwait(false);
-            Check(!await world.Screens.Gone.ConfigureAwait(false), bent.Name + " stays in doubt after every helper has ended");
+            await EndsInDoubt(world, bent.Name).ConfigureAwait(false);
         }
     }));
+
+    // From the moment at which a key may have stayed down, nobody looks or types any more, and no other helper begins, whatever the
+    // rest of the attempt does meanwhile. It is never called clean.
+    private static async Task EndsInDoubt(World world, string what)
+    {
+        world.SlowToEnd = true;
+        await world.Until(() => world.LocalStops == 1, what + " ends the attempt", 4000).ConfigureAwait(false);
+        var helper = world.Helper;
+        var leave = helper.All(Op.Permit).Length;
+        world.Bend = null; // All the rest is in order, and that makes nothing good.
+        world.AccountAfter = 15;
+        await Task.Delay(700).ConfigureAwait(false); // Another one would begin at once.
+        Check(world.Starts == 1 && world.LocalStops == 1 && !helper.MayType && helper.All(Op.Permit).Length == leave && world.Screens.Look()?.Disposition != Disposition.Current, what + ": once, and nothing begins again");
+        await world.Settled(false, what).ConfigureAwait(false);
+        Check(!await world.Screens.Gone.ConfigureAwait(false), what + " stays in doubt after every helper has ended");
+    }
 
     // Windows keeps a key down for a program that is gone. Its end proves nothing about that.
     private static async Task TypingAndACrash()
@@ -695,9 +711,16 @@ internal static class FronteraConsoleScreensTests
         {
             await world.Until(() => world.Helper?.Typed == true, "a helper that may type").ConfigureAwait(false);
             world.Helper.Kill();
-            await world.Until(() => world.Helpers.Count == 2, "another helper").ConfigureAwait(false);
-            await world.Settled(false, "a helper that went without an account").ConfigureAwait(false);
-            Check(!await world.Screens.Gone.ConfigureAwait(false), "and it may have left a key down");
+            await EndsInDoubt(world, "a helper that went without an account").ConfigureAwait(false);
+        }
+        using (var world = new World { Input = MayType }.Start()) // It had accounted for everything, and then it was allowed to type again.
+        {
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            await world.Until(() => world.Helper.Typed && world.Helper.MayType, "a helper that may type").ConfigureAwait(false);
+            world.Front = 2;
+            await world.Until(() => world.Helper.AllowedAgain, "and again after a clean account").ConfigureAwait(false);
+            world.Helper.Kill();
+            await EndsInDoubt(world, "a crash after a clean account").ConfigureAwait(false);
         }
         using (var world = new World { Input = MayType }.Start())
         {
@@ -705,6 +728,31 @@ internal static class FronteraConsoleScreensTests
             world.NoAccount = true;
             await world.Settled(false, "a helper that never accounted").ConfigureAwait(false);
             Check(!await world.Screens.Gone.ConfigureAwait(false), "leaves the same doubt");
+        }
+    }
+
+    // Everything in it is right, only the time is not. A helper that needed so long cannot have let go in time.
+    private static async Task TypingAndALateAccount()
+    {
+        Check(FronteraConsoleAttempt.SettleMs == 2500, "what follows is about this limit");
+        using (var world = new World { Input = MayType }.Start())
+        {
+            await world.Until(() => world.Helper?.Typed == true, "a helper that may type").ConfigureAwait(false);
+            world.AccountAfter = 2550;
+            world.Front = 2;
+            await EndsInDoubt(world, "an account that came fifty milliseconds too late").ConfigureAwait(false);
+        }
+        using (var world = new World { Input = MayType }.Start()) // The Stop itself allows less, because the peer had stopped before.
+        {
+            await world.Until(() => world.Helper?.Typed == true, "a helper that may type").ConfigureAwait(false);
+            world.AccountAfter = 1200;
+            world.Driving = false;
+            world.Screens.End();
+            Check(!(await world.Screens.SettleAsync(world.Now + 800).ConfigureAwait(false)).HeldInputsReleased, "nothing is known when the time is over");
+            await world.Until(() => world.Helper.Disposed == 1, "the helper ends in order").ConfigureAwait(false);
+            Check(world.Helper.Terminated == 0, "with its own last word");
+            world.Screens.Dispose();
+            Check(!await world.Screens.Gone.ConfigureAwait(false), "and a word that missed the Stop does not make it good");
         }
     }
 
@@ -854,6 +902,7 @@ internal static class FronteraConsoleScreensTests
                 var bent = 0;
                 world.Bend = account => { if (Interlocked.Exchange(ref bent, 1) == 0) bend(account); };
                 world.Desktop = Desktop.Default;
+                if (what == "kept a key") { await EndsInDoubt(world, what).ConfigureAwait(false); continue; } // Although nobody has allowed it to type.
                 await world.Until(() => first.Disposed == 1 && world.Helpers.Count == 2, what + ": that helper is not used again").ConfigureAwait(false);
                 await world.Showing(Kind.Locked).ConfigureAwait(false);
                 await world.Settled(false, "an attempt with such an account (" + what + ")").ConfigureAwait(false);

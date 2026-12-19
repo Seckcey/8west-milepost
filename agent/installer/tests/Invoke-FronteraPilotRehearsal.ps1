@@ -90,7 +90,8 @@ Assert-Installed $pilot.version $true
 $settings = Get-Item 'HKLM:\SYSTEM\CurrentControlSet\Services\EightWestFronteraPeer'
 $image = "$frontera\Frontera.Peer.exe"
 Check ($settings.GetValue('Type') -eq 0x10 -and $settings.GetValue('Start') -eq 3) 'the media service is its own process and starts on demand'
-Check ($settings.GetValue('ServiceSidType') -eq 3) "the media service is restricted ($($settings.GetValue('ServiceSidType')))"
+Check ($settings.GetValue('ServiceSidType') -eq 1) "the media service has an identity of its own ($($settings.GetValue('ServiceSidType')))"
+Check (($settings.GetValue('RequiredPrivileges') -join ';') -ceq 'SeChangeNotifyPrivilege') 'and only the privilege that every process has'
 Check ($settings.GetValue('ObjectName') -eq 'NT AUTHORITY\LocalService') 'the media service runs as LocalService'
 Check ($settings.GetValue('ImagePath', $null, 'DoNotExpandEnvironmentNames') -eq "`"$image`"") 'its image is quoted and has no arguments'
 Check ($null -eq $settings.GetValue('FailureActions') -and $null -eq $settings.GetValue('DependOnService')) 'it has no recovery actions and no dependency'
@@ -105,7 +106,7 @@ $rights = { param($path) (Get-Acl -LiteralPath $path).GetSecurityDescriptorSddlF
 Check ((& $rights $frontera) -ceq (& $rights "$home64\Westy")) "the folder has the rights of the Agent's other folders: $(& $rights $frontera) / $(& $rights "$home64\Westy")"
 Check ((Get-Acl -LiteralPath $image).Sddl -ceq (Get-Acl -LiteralPath "$home64\EightWestAgent.exe").Sddl) "the programs have the rights and the owner of the Agent: $((Get-Acl -LiteralPath $image).Sddl)"
 Start-Service EightWestFronteraPeer
-Check ((Get-Service EightWestFronteraPeer).Status -eq 'Running') 'a restricted LocalService can start from this folder'
+Check ((Get-Service EightWestFronteraPeer).Status -eq 'Running') 'it can start from this folder'
 
 # It still runs here. The way back has to stop it first.
 Check ((Invoke-Installer 'recovery' "/i `"$($recovery.msi)`"") -eq 0) 'the recovery package installs over the pilot'

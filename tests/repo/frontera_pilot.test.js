@@ -18,7 +18,7 @@ test('the pilot adds exactly two programs, their manifest, its catalog, a licens
     ['Frontera.Peer.exe', 'Frontera.Console.exe', 'frontera-console.json', 'frontera-console.cat', 'libsodium-LICENSE.txt']);
   assert.equal((added.match(/<ServiceInstall\b/g) || []).length, 1);
   assert.match(added, /Name="EightWestFronteraPeer"[\s\S]*?Type="ownProcess"\s+Start="demand"\s+Account="NT AUTHORITY\\LocalService"/);
-  assert.match(added, /<ServiceConfig Id="svcFronteraPeerSid" ServiceSid="restricted" OnInstall="yes" OnReinstall="yes" \/>/);
+  assert.match(added, /<ServiceConfig Id="svcFronteraPeerSid" ServiceSid="unrestricted" OnInstall="yes" OnReinstall="yes">\s*<RequiredPrivilege Name="SeChangeNotifyPrivilege" \/>\s*<\/ServiceConfig>/);
   assert.match(added, /<ServiceControl Id="svcFronteraPeerControl" Name="EightWestFronteraPeer" Stop="both" Remove="uninstall" Wait="yes" \/>/);
   // It is never started by the installer, never restarted by Windows, and opens no rights and no custom action.
   assert.doesNotMatch(added, /Start="install"|Start="auto"|util:|FailureAction|ServiceDependency|PermissionEx|CustomAction|RegistryKey|Interactive/);

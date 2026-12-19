@@ -245,9 +245,11 @@ namespace EightWest.Agent
             }
         }
 
-        // A process of its own, started only on demand, as LocalService, restricted to its own identity, and exactly this image.
+        // A process of its own, started only on demand, as LocalService with an identity of its own, with
+        // the one privilege that every process has, and exactly this image.
         internal static bool IsServiceReady(string image, Func<string, object> setting)
-            => Equals(setting("Type"), 0x10) && Equals(setting("Start"), 3) && Equals(setting("ServiceSidType"), 3)
+            => Equals(setting("Type"), 0x10) && Equals(setting("Start"), 3) && Equals(setting("ServiceSidType"), 1)
+                && setting("RequiredPrivileges") is string[] rights && rights.Length == 1 && rights[0] == "SeChangeNotifyPrivilege"
                 && string.Equals(setting("ObjectName") as string, @"NT AUTHORITY\LocalService", StringComparison.OrdinalIgnoreCase)
                 && string.Equals(setting("ImagePath") as string, "\"" + image + "\"", StringComparison.OrdinalIgnoreCase);
     }

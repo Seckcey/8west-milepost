@@ -303,7 +303,9 @@
                         Account="NT AUTHORITY\LocalService"
                         ErrorControl="normal"
                         Vital="yes">
-          <ServiceConfig Id="svcFronteraPeerSid" ServiceSid="restricted" OnInstall="yes" OnReinstall="yes" />
+          <ServiceConfig Id="svcFronteraPeerSid" ServiceSid="unrestricted" OnInstall="yes" OnReinstall="yes">
+            <RequiredPrivilege Name="SeChangeNotifyPrivilege" />
+          </ServiceConfig>
         </ServiceInstall>
         <ServiceControl Id="svcFronteraPeerControl" Name="EightWestFronteraPeer" Stop="both" Remove="uninstall" Wait="yes" />
       </Component>

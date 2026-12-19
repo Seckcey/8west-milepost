@@ -134,6 +134,8 @@ namespace EightWest.Agent
         private readonly TaskCompletionSource<bool> _ready = Signal(), _begun = Signal(), _peerAccount = Signal(), _peerEnded = Signal(), _revokedSignal = Signal(), _completed = Signal();
         private readonly TaskCompletionSource<FronteraTunnelRunDrain> _drained = new TaskCompletionSource<FronteraTunnelRunDrain>(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        private readonly FronteraInputRecovery _recovery; // Null when nothing can be written down. Then nobody may type.
+        private bool _mayType; // Written down before anybody may. Only the watch asks this.
         private FronteraLeaseCheck _leases;
         private Task<FronteraPeerResult> _link;
         private string _kx, _sign, _run, _begin;
@@ -152,8 +154,9 @@ namespace EightWest.Agent
         private bool _peerClean, _contradicted, _abandoned;
         private ulong _peerStoppedAt; // On the shared clock, or zero. The limits after a Stop begin with whoever stopped first.
 
-        internal FronteraConsoleAttempt(string attempt, FronteraForegroundEpochBinding binding, Func<byte[], IFronteraPeerPort> port, IFronteraConsoleScreens screens, FronteraPeerGate gate)
+        internal FronteraConsoleAttempt(string attempt, FronteraForegroundEpochBinding binding, Func<byte[], IFronteraPeerPort> port, IFronteraConsoleScreens screens, FronteraPeerGate gate, FronteraInputRecovery recovery = null)
         {
+            _recovery = recovery;
             _attempt = attempt;
             _binding = binding;
             _screens = screens;
@@ -540,6 +543,12 @@ namespace EightWest.Agent
                 return true;
             }
 
+            // Typing comes with the same approval as looking, for as long as both signed leases last, on a screen where Stop works. The
+            // helper hears from here who the technician is, and never from the media peer.
+            var input = default(FronteraInputAuthority);
+            if (look.Seen.Kind <= FronteraScreenKind.Ordinary && FronteraConsoleContract.CoverageAllows(look.Seen.Kind, look.Seen.Coverage) && (_mayType || (_mayType = _recovery?.Begin(_attempt) == true)))
+                input = new FronteraInputAuthority(true, _leases.ManifestDigest, _leases.ViewerSign);
+
             FronteraControlMessage permit;
             FronteraScreenStamp stamp;
             lock (_leave)
@@ -555,10 +564,10 @@ namespace EightWest.Agent
                     stamp = _stamp;
                     permit = new FronteraControlMessage(Op.Permit)
                     {
-                        Version = _version, SeenAt = FronteraSharedClock.At(shared, now, look.At), Until = FronteraSharedClock.At(shared, now, limits.Value.Until), View = true, Control = false, Seen = look.Seen,
+                        Version = _version, SeenAt = FronteraSharedClock.At(shared, now, look.At), Until = FronteraSharedClock.At(shared, now, limits.Value.Until), View = true, Control = input.Control, Seen = look.Seen,
                     };
                 }
-                if (stamp.Mapping != 0) _screens.Permit(stamp, look, limits.Value.Until, default);
+                if (stamp.Mapping != 0) _screens.Permit(stamp, look, limits.Value.Until, input);
                 else
                 {
                     _screens.Revoke();
@@ -636,7 +645,7 @@ namespace EightWest.Agent
             var hadMedia = HadMedia;
             try
             {
-                var asked = _screens.SettleAsync(FronteraTunnelRunClock.Add(_stoppedAt.Elapsed, SettleMs));
+                var asked = _screens.SettleAsync(FronteraTunnelRunClock.Add(_stoppedAt.Elapsed, _teardownOffset + _teardown.ElapsedMilliseconds + Left(SettleMs))); // Earlier when the peer stopped first.
                 var peer = hadMedia ? _peerAccount.Task : Task.FromResult(true);
                 await Task.WhenAny(Task.WhenAll(asked, peer), Task.Delay(Left(SettleMs))).ConfigureAwait(false);
                 if (asked.Status == TaskStatus.RanToCompletion) helpers = asked.Result;
@@ -699,6 +708,7 @@ namespace EightWest.Agent
             End += $", link {result?.Phase} {result?.Failure} after {result?.ElapsedMs} ms{_trouble}";
             bool hadMedia;
             lock (_gate) hadMedia = _hadMedia;
+            if (nothingHeld) _recovery?.End(_attempt); // Every helper has accounted for what it typed. Nothing less counts.
             if (hadMedia && !Confirmed) _binding.Run.RetireUnconfirmed(_binding.Generation, _attempt); // While the run still waits for this attempt.
             if (hadMedia) _binding.Run.DisposeStopProof(Identity, _begin);
             _binding.Run.DetachMediaObserver(this);

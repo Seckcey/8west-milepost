@@ -45,7 +45,7 @@ internal sealed class OwnerService : ServiceBase
     private readonly CancellationTokenSource _stopped = new CancellationTokenSource();
     private Task _work = Task.CompletedTask;
 
-    internal OwnerService(string bootPlan) { ServiceName = Name; CanShutdown = true; AutoLog = false; _bootPlan = bootPlan; }
+    internal OwnerService(string bootPlan) { ServiceName = Name; CanShutdown = true; CanHandleSessionChangeEvent = true; AutoLog = false; _bootPlan = bootPlan; }
 
     protected override void OnStart(string[] args)
     {
@@ -60,6 +60,7 @@ internal sealed class OwnerService : ServiceBase
     }
 
     protected override void OnStop() { _stopped.Cancel(); }
+    protected override void OnSessionChange(SessionChangeDescription change) { IntegratedPlan.SessionChanged(); }
     protected override void OnShutdown() { _stopped.Cancel(); }
 }
 
@@ -85,6 +86,8 @@ internal static class FixturePlan
                 case "screens": ScreensPlan.Static(Note, stopped); break;
                 case "watch": ScreensPlan.Watch(file, Note, stopped); break;
                 case "handoff": ScreensPlan.Handoff(file, Note, stopped); break;
+                case "integrated": IntegratedPlan.Run(file, Note, stopped); break;
+                case "typing": ScreensPlan.Typing(Note, stopped); break;
                 case "hold-helper": ScreensPlan.Hold(file, stopped); break;
                 default: Note("plan", false, "unknown"); break;
             }
@@ -117,7 +120,8 @@ internal static class FixturePlan
     {
         var first = await LaunchAsync(whileReady: async (port, system) =>
         {
-            Note("peer-session-0-localservice-restricted-no-uiaccess", port.VerifyPeer());
+            Note("peer-session-0-localservice-no-uiaccess", port.VerifyPeer());
+            Note("peer-has-no-privilege-and-low-integrity", port.VerifyConfined());
             Note("peer-has-no-gui-objects", system.GuiObjects(out var objects) && objects == 0, "objects=" + objects); // It also checks its own desktop before Ready.
             Note("pipe-refuses-other-localservice", system.OtherLocalServiceIsRefused());
             Note("second-pipe-with-this-name-refused", system.SecondPipeIsRefused());

@@ -86,6 +86,8 @@ internal static class PeerTests
 
         public uint ProcessId => 1;
         public bool VerifyPeer() => Verify(Interlocked.Increment(ref _verified));
+        internal bool Confined = true;
+        public bool VerifyConfined() => Confined;
         public bool VerifySameProcess() => SameProcess;
         public async Task<bool> WaitForExitAsync(int milliseconds, CancellationToken cancellation)
         {
@@ -255,6 +257,7 @@ internal static class PeerTests
         await Refused("a peer that cannot start", FronteraPeerFailure.Start, false, new Port(Good) { Starts = false });
         await Refused("a peer with the wrong identity", FronteraPeerFailure.Identity, false, new Port(Good) { Verify = _ => false });
         await Refused("a peer that changes before Ready counts", FronteraPeerFailure.Identity, false, new Port(Good) { Verify = call => call == 1 });
+        await Refused("a peer that has kept what it does not need", FronteraPeerFailure.Identity, false, new Port(Good) { Confined = false });
         await Refused("a different process at the end", FronteraPeerFailure.Identity, true, new Port(Good) { SameProcess = false });
         await Refused("another challenge", FronteraPeerFailure.Protocol, false, new Port(Ready(peer => peer.Send(Changed(FronteraPeerOp.Ready, peer, r => r[40] ^= 1)))));
         await Refused("another launch", FronteraPeerFailure.Protocol, false, new Port(Ready(peer => peer.Send(Changed(FronteraPeerOp.Ready, peer, r => r[12] ^= 1)))));
@@ -357,6 +360,7 @@ internal static class PeerTests
         public uint PipeClient() => Client;
         public bool Own() { Owned++; return true; }
         public bool Contain() { Contained++; return true; }
+        public bool IsConfined() => false;
         public bool IsPeer() => false; // Every launch here fails right after it owned its process.
         public bool AnyLeft() => Left;
         public void Disconnect() => _gone.TrySetException(new ObjectDisposedException("pipe"));
