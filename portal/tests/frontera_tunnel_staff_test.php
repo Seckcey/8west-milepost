@@ -73,6 +73,29 @@ check_staff_tunnel(mp_frontera_tunnel_assets($config, $fixture) === null, 'Dupli
 file_put_contents($assetDir . '/manifest.json', json_encode($manifest));
 
 $target = str_repeat('b', 64);
+// The computer page's own state, from one status reading.
+$ssoEnabled = true;
+function cfg(string $key, mixed $default = null): mixed
+{
+    global $ssoEnabled;
+    return $key === 'suite_sso' ? ['enabled' => $ssoEnabled] : $default;
+}
+$pageState = static fn(array $status, ?string $origin = 'sso', ?array $record = null, array $settings = []): array =>
+    mp_frontera_tunnel_page_state($status, $settings + $config, $origin, $record, 1_000_000, $fixture);
+$readyStatus = ['state' => 'ready', 'target' => $target];
+check_staff_tunnel($pageState($readyStatus) === ['version' => 2, 'state' => 'ready', 'target' => $target, 'requires_id' => false,
+    'sign_in_ready' => true, 'request_open' => false], 'A ready computer with the approved viewer can be offered');
+check_staff_tunnel($pageState($readyStatus, settings: ['asset_js_sha256' => str_repeat('0', 64)])['state'] === 'unavailable'
+    && $pageState($readyStatus, settings: ['asset_js_sha256' => str_repeat('0', 64)])['target'] === null, 'A changed viewer pin offers nothing');
+rename($assetDir . '/viewer.js', $assetDir . '/viewer.gone');
+check_staff_tunnel($pageState($readyStatus)['state'] === 'unavailable', 'Missing viewer files offer nothing');
+rename($assetDir . '/viewer.gone', $assetDir . '/viewer.js');
+check_staff_tunnel($pageState(['state' => 'locked', 'target' => null])['state'] === 'locked', 'Other states pass through');
+$approvalOnly = ['support_approvals' => []];
+check_staff_tunnel($pageState($readyStatus, 'password', settings: $approvalOnly)['requires_id'] === true, 'A password sign-in needs 8 West ID for an approved computer');
+$ssoEnabled = false;
+check_staff_tunnel($pageState($readyStatus, 'password', settings: $approvalOnly)['sign_in_ready'] === false, 'The page knows when 8 West ID sign-in is off');
+$ssoEnabled = true;
 $csrf = str_repeat('c', 64);
 $handle = str_repeat('d', 64);
 $kx = rtrim(strtr(base64_encode(str_repeat("\x01", 32)), '+/', '-_'), '=');
@@ -122,6 +145,8 @@ check_staff_tunnel(!mp_frontera_tunnel_staff_record_matches($prepared, ['tenant_
     'Handle rejected in another tenant');
 check_staff_tunnel(!mp_frontera_tunnel_staff_record_matches($prepared, $staff, $handle), 'Another tab handle is refused');
 check_staff_tunnel(mp_frontera_tunnel_staff_record_blocks_open($prepared, $now), 'Cannot replace a preparing session');
+check_staff_tunnel(mp_frontera_tunnel_page_state($readyStatus, $config, 'sso', $prepared, $now, $fixture)['request_open'] === true,
+    'The page shows that an earlier request is still open');
 check_staff_tunnel(mp_frontera_tunnel_staff_cancel($prepared, $now)['phase'] === 'stopped', 'Stop before connect needs no broker evidence');
 check_staff_tunnel(!mp_frontera_tunnel_staff_record_blocks_open($prepared, $prepared['expires']), 'Unused preparing session expires');
 $connecting = mp_frontera_tunnel_staff_reserve($prepared, 'connect', $now);

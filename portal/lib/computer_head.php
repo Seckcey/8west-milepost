@@ -344,14 +344,17 @@ function mp_computer_head_frontera_form(
     <?php if ($v2): ?>
             <script>
             (() => {
-              // One press, one request. A second would replace the page that holds Stop.
+              // One press, one request. A second would replace the page that holds Stop. The browser does not
+              // say when someone cancels the load, so Escape or ten seconds here makes the button work again.
               const form = document.getElementById('cp-frontera-open');
-              let sent = false;
+              let timer = 0;
+              const reset = () => { clearTimeout(timer); timer = 0; };
               form.addEventListener('submit', event => {
-                if (sent) event.preventDefault();
-                else if (!event.defaultPrevented) sent = true;
+                if (timer) event.preventDefault();
+                else if (!event.defaultPrevented) timer = setTimeout(reset, 10000);
               });
-              window.addEventListener('pageshow', event => { if (event.persisted) sent = false; });
+              document.addEventListener('keydown', event => { if (event.key === 'Escape') reset(); });
+              window.addEventListener('pageshow', event => { if (event.persisted) reset(); });
             })();
             </script>
     <?php endif; ?>

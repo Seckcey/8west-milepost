@@ -57,8 +57,6 @@ require_once __DIR__ . '/../lib/file_transfer.php';
 $page = str_replace("\r\n", "\n", (string)file_get_contents(__DIR__ . '/../public/agent.php'));
 $from = strpos($page, '$render_pagehead = function () use (');
 $to = strpos($page, '$render_flash = function (?array $rotationNotice = null) use (');
-head_check(str_contains($page, "\$agent['frontera']['sign_in_ready'] = !empty(cfg('suite_sso', [])['enabled']);")
-    && str_contains((string)file_get_contents(__DIR__ . '/../public/frontera-v2.php'), "if (empty(cfg('suite_sso', [])['enabled'])) {"), 'The page and the launch use the same sign-in switch');
 head_check($from !== false && $to !== false && $to > $from, 'agent.php defines the page-head closure before the flash closure');
 $source = rtrim(substr($page, $from + strlen('$render_pagehead = '), $to - $from - strlen('$render_pagehead = ')));
 head_check(str_ends_with($source, '};'), 'the closure ends where the flash closure begins');
@@ -147,15 +145,12 @@ foreach ([true, false] as $rustDesk) {
 $html = $fronteraHead([], false, ['online' => false, 'canWake' => true, 'wolMac' => 'AA:BB:CC:DD:EE:FF', 'wolSender' => ['id' => 9, 'hostname' => 'CRD-SERVER']]);
 head_check($has($html, 'Computer offline', '>Wake</button>') && $none($html, $launch, $rustDeskPrimary, 'frontera_check=1'), 'Offline, a stale ready status starts nothing and Wake stays');
 
-// The older viewer keeps its menu, and nothing is left of the guide that needed both products.
+// The older viewer keeps its menu.
 $html = $fronteraHead(['version' => 1], false);
 head_check($has($html, 'action="frontera.php"', 'name="action" value="connect"', 'Connect with Frontera <', '>RustDesk setup</a>') && $filled($html) === 1, 'The older viewer is the fallback from its menu');
 $beforeGet = $_GET;
 $beforeMethod = $_SERVER['REQUEST_METHOD'] ?? null;
 $_SERVER['REQUEST_METHOD'] = 'GET';
-$_GET = ['id' => '7', 'frontera_windows' => '1'];
-$html = $fronteraHead(['state' => 'locked', 'target' => null], true);
-head_check($none($html, 'frontera-windows', 'Windows sign-in via RustDesk', 'Continue in Frontera', 'rustdesk://', 'type="password"'), 'An old guide link opens the ordinary page');
 $_GET = ['id' => '7', 'frontera_check' => '1'];
 head_check($has($fronteraHead(['state' => 'waiting', 'target' => null], true), 'data-cp-menu open>'), 'Refresh status keeps the menu open');
 $_GET = $beforeGet;

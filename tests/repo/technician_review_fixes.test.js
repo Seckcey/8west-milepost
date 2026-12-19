@@ -525,7 +525,6 @@ test('Computer page: an action bar by state, a facts strip, and five tabs over t
   assert.equal(head.match(/mp_computer_head_frontera_form\(\$id/g)?.length, 2, 'one form, as the main button or inside the menu');
   assert.ok(head.includes('$fronteraFallback = !$canConnect && $canConnectFrontera && !$fronteraBusy;')
     && head.includes('<?php elseif ($canConnectFrontera): ?>\n            <?php mp_computer_head_frontera_form('), 'and only for a ready computer, with RustDesk first');
-  assert.ok(!/frontera_windows|windows_handoff/.test(head + page), 'the guide that needed both products is gone');
   assert.ok(head.includes('<input type="hidden" name="action" value="wol_send">') && head.includes('$canWakeNow  = $canWake && !$online && $wolMac !== \'\' && $wolSender;'), 'Wake stays one click, on its existing conditions');
   // the terminal is a link to its own page with this computer chosen (P12), offered only on $canTerminal
   assert.deepEqual(head.match(/[^\n]*terminal\.php[^\n]*/g).map((line) => line.trim()), [

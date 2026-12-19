@@ -5,7 +5,7 @@
  * What it proves:
  *   - RustDesk stopped: one filled button sends one Frontera request with its exact fields;
  *   - pressing it twice before the next page arrives still sends one, from either button;
- *   - coming back to the page lets the button work again;
+ *   - coming back to the page, or cancelling a slow load with Escape, lets the button work again;
  *   - RustDesk running again on refresh: Connect goes back to RustDesk;
  *   - on a phone the main button is at least 44px high and the page does not scroll sideways.
  *
@@ -39,6 +39,7 @@ async function withPage(html, width, run) {
     if (url.origin === origin && url.pathname === '/frontera-v2.php' && request.method() === 'POST') {
       state.posts.push(request.postData());
       await state.hold?.promise;
+      if (state.noContent) return route.fulfill({ status: 204 });
       return route.fulfill({ contentType: 'text/html', body: '<h1>Frontera viewer</h1>' }).catch(() => {});
     }
     state.unexpected.push(request.method() + ' ' + request.url());
@@ -92,6 +93,23 @@ try {
       assert.equal((await connect.innerText()).trim(), 'Connect');
       assert.equal(await connect.getAttribute('href'), 'remote.php?id=7', 'RustDesk is the way in again');
       assert.equal(await page.getByRole('button', { name: 'Connect with Frontera' }).count(), 0);
+    });
+
+    await withPage(stopped, width, async (page, state) => {
+      const button = page.locator('.cp-actions .ep-button-primary');
+      // An answer with no content leaves this page in place, as a cancelled load does.
+      state.noContent = true;
+      const answered = page.waitForResponse((response) => response.status() === 204);
+      await button.click({ noWaitAfter: true });
+      await answered;
+      await button.click({ noWaitAfter: true });
+      await page.waitForTimeout(200);
+      assert.equal(state.posts.length, 1, 'still one request while the first may be loading');
+      state.noContent = false;
+      await page.keyboard.press('Escape');
+      await button.click();
+      await page.getByRole('heading', { name: 'Frontera viewer' }).waitFor();
+      assert.equal(state.posts.length, 2, 'after Escape the button works again');
     });
 
     await withPage(running, width, async (page, state) => {
