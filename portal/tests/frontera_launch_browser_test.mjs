@@ -212,15 +212,16 @@ try {
     try {
       await page.goto(headUrl);
       await page.getByRole('heading', { name: 'Front desk', exact: true }).waitFor();
-      const summary = page.locator('.cp-actions > details > summary').filter({ hasText: /^\s*Connect\s*$/ });
+      const summary = page.locator('.cp-actions > details > summary').filter({ hasText: "RustDesk didn't connect?" });
       const menu = summary.locator('xpath=..');
-      const rustDesk = menu.getByRole('link', { name: 'RustDesk', exact: true });
+      const rustDesk = page.locator('.cp-actions').getByRole('link', { name: 'Connect', exact: true });
       const frontera = menu.getByRole('button', { name: 'Frontera', exact: true });
 
-      assert.equal(await rustDesk.isVisible(), false, 'The Connect options start closed');
+      assert.equal(await rustDesk.isVisible(), true, 'RustDesk is the main button');
+      assert.equal(await frontera.isVisible(), false, 'The Frontera fallback starts closed');
       await summary.focus();
       await page.keyboard.press('Enter');
-      await rustDesk.waitFor({ state: 'visible' });
+      await frontera.waitFor({ state: 'visible' });
       assert.equal(await rustDesk.getAttribute('href'), 'remote.php?id=31', 'RustDesk keeps its existing device link');
 
       const box = await menu.locator(':scope > div').boundingBox();
@@ -232,8 +233,6 @@ try {
       if (screenshots) await page.screenshot({ path: join(screenshots, 'frontera-connect-' + name + '.png') });
 
       if (name === 'desktop') {
-        await page.keyboard.press('Tab');
-        assert.equal(await rustDesk.evaluate(element => element === document.activeElement), true);
         await page.keyboard.press('Tab');
         assert.equal(await frontera.evaluate(element => element === document.activeElement), true);
         const [connect] = await Promise.all([

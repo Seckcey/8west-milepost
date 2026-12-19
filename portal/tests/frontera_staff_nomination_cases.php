@@ -144,7 +144,7 @@ function frontera_check_staff_nomination(string $base, string $root, PDO $pdo): 
         $freshForm = frontera_fixture_form($refreshed);
         frontera_check($refreshedMenu->evaluate('count(//details[@open])') === 1.0
             && $refreshedMenu->evaluate('count(' . $menu . '[@open]//form[@action="frontera.php" and @method="post"])') === 1.0
-            && $refreshedMenu->evaluate('count(' . $menu . '//a[@href="remote.php?id=31"])') === 1.0
+            && $refreshedMenu->evaluate('count(//a[@href="remote.php?id=31" and normalize-space()="Connect"])') === 1.0
             && $refreshedMenu->evaluate('count(' . $menu . $refresh . ')') === 0.0 && $freshForm['target'] !== $form['target'],
             'Readiness refresh shows a freshly bound Connect POST and the existing RustDesk option');
         foreach ([

@@ -114,7 +114,7 @@ html[data-theme="dark"] .ep-meter meter::-webkit-meter-bar{background:var(--mp-c
 @media(max-width:780px){.mp-crumbs:has(+ .cp-head) li:last-child a{line-height:44px}}
 .cp-actions{flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:10px}
 .cp-actions .ep-actions-menu{margin-left:0}
-.cp-actions .cp-wake{display:inline-flex;margin:0}
+.cp-actions .cp-wake,.cp-actions .cp-connect{display:inline-flex;margin:0}
 .cp-actions .ep-button svg{transition:transform .15s ease}
 .cp-menu[open]>summary svg{transform:rotate(180deg)}
 .cp-menu>div{max-height:min(70vh,520px);overflow:auto}
@@ -162,7 +162,7 @@ html[data-theme="dark"] .ep-meter meter::-webkit-meter-bar{background:var(--mp-c
   /* Actions: two columns of 44px buttons. A menu opens across the full width, under the buttons. */
   .cp-actions{position:relative;display:grid;grid-template-columns:1fr 1fr;gap:9px;width:100%}
   .cp-actions>*{min-width:0}
-  .cp-actions .ep-button,.cp-actions>.btn-primary,.cp-actions>.btn-ghost,.cp-actions .cp-wake,.cp-actions .cp-wake button{width:100%;min-height:44px;justify-content:center}
+  .cp-actions .ep-button,.cp-actions>.btn-primary,.cp-actions>.btn-ghost,.cp-actions .cp-wake,.cp-actions .cp-wake button,.cp-actions .cp-connect,.cp-actions .cp-connect button{width:100%;min-height:44px;justify-content:center}
   .ep-heading-actions.cp-actions>.ep-actions-menu{position:static;margin-left:0}
   .cp-actions .ep-actions-menu>div{left:0;right:0;top:calc(100% + 6px)}
   .cp-actions .ep-actions-menu>div :is(button,a){min-height:44px}

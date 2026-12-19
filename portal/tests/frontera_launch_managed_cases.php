@@ -135,7 +135,7 @@ function frontera_fixture_raw_signature(string $challenge, OpenSSLAsymmetricKey 
 /** @return array{csrf:string,id:string,target:string,action:string} */
 function frontera_fixture_form(array $reply): array
 {
-    $form = '//details[normalize-space(summary)="Connect"]//form[@action="frontera.php" and @method="post"]';
+    $form = '//details[.//*[@id="cp-frontera-state"]]//form[@action="frontera.php" and @method="post"]';
     $head = frontera_read_html($reply);
     frontera_check($head->evaluate('count(' . $form . ')') === 1.0,
         'The real Connect menu offers one same-origin Frontera POST');

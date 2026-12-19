@@ -610,9 +610,9 @@ try {
       const connectDeadline = nativeProof && !testReadiness ? Date.now() + 5000 : undefined;
 
       await viewer.goto(browserOrigin + '/fixture-head.php', { waitUntil: 'domcontentloaded', timeout: timeLeft(connectDeadline) });
-      const menu = viewer.locator('.cp-actions > details > summary').filter({ hasText: /^\s*Connect\s*$/ });
+      const menu = viewer.locator('.cp-actions > details > summary').filter({ hasText: "RustDesk didn't connect?" });
       await menu.click({ timeout: timeLeft(connectDeadline) });
-      assert.equal(await viewer.getByRole('link', { name: 'RustDesk', exact: true })
+      assert.equal(await viewer.locator('.cp-actions').getByRole('link', { name: 'Connect', exact: true })
         .getAttribute('href', { timeout: timeLeft(connectDeadline) }), 'remote.php?id=31');
       checkpoint = 'connect';
       const [pending] = await Promise.all([

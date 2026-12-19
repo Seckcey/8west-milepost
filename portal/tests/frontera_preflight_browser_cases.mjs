@@ -171,7 +171,7 @@ export async function checkManagedViewerPreflight(browser, origin) {
       await button.click();
       await pending.seen;
       await abandon();
-      await status.filter({ hasText: 'Managed access' }).waitFor({ state: 'attached' });
+      await status.filter({ hasText: 'Connect with Frontera instead.' }).waitFor({ state: 'attached' });
       pending.release();
       await delay(100);
       assert.deepEqual(order, ['HEAD'], 'An abandoned probe cannot submit Connect later.');
@@ -181,7 +181,7 @@ export async function checkManagedViewerPreflight(browser, origin) {
     const pending = holdHead();
     await button.click();
     await pending.seen;
-    await Promise.all([page.waitForURL(origin + '/remote.php?id=31'), chooser.getByRole('link', { name: 'RustDesk', exact: true }).click()]);
+    await Promise.all([page.waitForURL(origin + '/remote.php?id=31'), page.locator('.cp-actions').getByRole('link', { name: 'Connect', exact: true }).click()]);
     pending.release();
     await delay(100);
     assert.deepEqual(order, ['HEAD', 'RustDesk'], 'Switching to RustDesk abandons the probe and follows the normal link.');
