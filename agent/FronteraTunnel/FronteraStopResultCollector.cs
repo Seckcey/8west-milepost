@@ -11,11 +11,13 @@ namespace EightWest.Agent
         internal readonly bool LocalSettlementObserved, WorkSettled, HeldInputsReleased, BuffersReturned;
         internal readonly bool StopNoticeRecorded, TimelyDrain, Confirmed, Uncertain;
         internal readonly FronteraStopOutcome? SignedTerminal;
+        internal readonly long SignedEndedUnix; // The time in that signature, or zero.
 
         internal FronteraStopResultSnapshot(bool localSettlementObserved, bool workSettled, bool heldInputsReleased,
             bool buffersReturned, bool stopNoticeRecorded, bool timelyDrain, FronteraStopOutcome? signedTerminal,
-            bool confirmed, bool uncertain)
+            bool confirmed, bool uncertain, long signedEndedUnix = 0)
         {
+            SignedEndedUnix = signedEndedUnix;
             LocalSettlementObserved = localSettlementObserved;
             WorkSettled = workSettled;
             HeldInputsReleased = heldInputsReleased;
@@ -66,6 +68,7 @@ namespace EightWest.Agent
         private FronteraTunnelRunTime _stoppedAt, _settledAt;
         private long _signedUntil, _signedUnix;
         private FronteraStopOutcome? _terminal;
+        private long _terminalUnix;
 
         internal FronteraStopResultCollector(FronteraStopProofScope scope, string beginNonce, IFronteraStopSignatureVerifier provider,
             Func<FronteraTunnelRunTime> readTime,
@@ -173,7 +176,7 @@ namespace EightWest.Agent
             {
                 if (_disposed) return default;
                 return new FronteraStopResultSnapshot(_localObserved, _workSettled, _inputsReleased, _buffersReturned,
-                    _recorded, TimelyDrainLocked(), _terminal, _confirmed, _uncertain);
+                    _recorded, TimelyDrainLocked(), _terminal, _confirmed, _uncertain, _terminalUnix);
             }
         }
 
@@ -289,6 +292,7 @@ namespace EightWest.Agent
                     return;
                 }
                 _terminal = terminal.Outcome;
+                _terminalUnix = terminal.EndedUnix;
                 if (terminal.Outcome != FronteraStopOutcome.Confirmed || !Within(_latest, ConfirmBudget)) _uncertain = true;
                 EvaluateLocked();
             }

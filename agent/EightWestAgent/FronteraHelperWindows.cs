@@ -40,7 +40,8 @@ namespace EightWest.Agent
                 if (session != 0 && session <= int.MaxValue && running.Launch(_image, session, link, _reviewed) && await running.ConnectedAsync().ConfigureAwait(false)) return running;
             }
             catch (Exception) { /* Whatever did not work, nothing of it stays. */ }
-            running.Terminate();
+            // Ending a process only begins with asking for it. Nobody gets another one before this one has gone for certain.
+            do running.Terminate(); while (!await running.WaitForExitAsync(1000).ConfigureAwait(false));
             running.Dispose();
             return null;
         }
@@ -51,7 +52,7 @@ namespace EightWest.Agent
             private FileStream _pinned;
             private NamedPipeServerStream _pipe;
             private SafeProcessHandle _process;
-            private SafeFileHandle _job;
+            private SafeFileHandle _job, _peerSection, _peerChannel; // The last two wait for the peer.
             private string _image;
             private uint _session;
             private int _shared, _disposed;
@@ -138,38 +139,68 @@ namespace EightWest.Agent
                     || !ProcessIdToSessionId(ProcessId, out var session) || session != _session || !OpenProcessToken(_process.DangerousGetHandle(), 0x8, out var token)) return false;
                 using (token)
                 using (var identity = new WindowsIdentity(token.DangerousGetHandle()))
-                    return identity.IsSystem && GetTokenInformation(token, 12, out var own, sizeof(int), out _) && own == _session
+                    return identity.IsSystem && OnlyOnePrivilege(token) && GetTokenInformation(token, 12, out var own, sizeof(int), out _) && own == _session
                         && GetTokenInformation(token, 26, out var uiAccess, sizeof(int), out _) && uiAccess == 0;
             }
 
-            private bool HasExited => WaitForSingleObject(_process, 0) != 0x102;
+            // A question that Windows did not answer is no exit.
+            private bool HasExited => _process == null || _process.IsInvalid || WaitForSingleObject(_process, 0) == 0;
 
-            public bool Share(uint peer, out FronteraHelperShare share)
+            // The one that every program has, for walking through folders.
+            private static bool OnlyOnePrivilege(SafeFileHandle token)
             {
-                share = null;
-                if (Interlocked.Exchange(ref _shared, 1) != 0 || !IsHelper()) return false;
-                const uint mapRead = 0x4, mapBoth = 0x6, sameAccess = 0x2, duplicate = 0x40 | 0x1000 | 0x00100000;
-                using (var other = OpenProcess(duplicate, false, peer))
-                using (var section = CreateSection())
+                const int size = 1024, privileges = 3, changeNotify = 23;
+                var storage = Marshal.AllocHGlobal(size);
+                try
                 {
-                    if (other.IsInvalid || section == null || section.IsInvalid) return false;
-                    var name = _pipePrefix + "link." + Guid.NewGuid().ToString("N");
-                    using (var server = FronteraPeerWindows.CreateLocalPipe(name, SystemOnly))
-                    {
-                        if (server.IsInvalid) return false;
-                        using (var client = CreateFile(name, 0xC0000000, 0, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero))
-                        {
-                            var made = new FronteraHelperShare { Bytes = SectionBytes };
-                            if (client.IsInvalid || !Give(section, _process, mapBoth, 0, out made.HelperSection) || !Give(server, _process, 0, sameAccess, out made.HelperChannel)
-                                || !Give(section, other, mapRead, 0, out made.PeerSection) || !Give(client, other, 0, sameAccess, out made.PeerChannel)) return false; // Whatever was given ends with its process.
-                            share = made;
-                            return true;
-                        }
-                    }
+                    return ReadToken(token, privileges, storage, size, out _) && Marshal.ReadInt32(storage) == 1 && Marshal.ReadInt32(storage, 4) == changeNotify && Marshal.ReadInt32(storage, 8) == 0;
+                }
+                finally { Marshal.FreeHGlobal(storage); }
+            }
+
+            public bool Share(out ulong section, out ulong channel, out uint bytes)
+            {
+                section = channel = 0;
+                bytes = SectionBytes;
+                if (Interlocked.Exchange(ref _shared, 1) != 0 || !IsHelper()) return false;
+                _peerSection = CreateSection();
+                if (_peerSection == null || _peerSection.IsInvalid) return false;
+                var name = _pipePrefix + "link." + Guid.NewGuid().ToString("N");
+                using (var server = FronteraPeerWindows.CreateLocalPipe(name, SystemOnly))
+                {
+                    if (server.IsInvalid) return false;
+                    _peerChannel = CreateFile(name, 0xC0000000, 0, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
+                    const uint mapBoth = 0x6, sameAccess = 0x2;
+                    // Whatever the helper was given ends with it.
+                    return !_peerChannel.IsInvalid && Copy(_peerSection, _process, mapBoth, 0, out section) && Copy(server, _process, 0, sameAccess, out channel);
                 }
             }
 
-            private static bool Give(SafeHandle handle, SafeProcessHandle to, uint access, uint options, out ulong given)
+            public bool Give(uint peer, out ulong section, out ulong channel)
+            {
+                const uint mapRead = 0x4, sameAccess = 0x2, closeSource = 0x1, duplicate = 0x40 | 0x1000 | 0x00100000;
+                section = channel = 0;
+                if (_peerSection == null || _peerChannel == null || _peerSection.IsClosed || _peerChannel.IsClosed || !IsHelper()) return false;
+                try
+                {
+                    using (var other = OpenProcess(duplicate, false, peer))
+                    {
+                        if (other.IsInvalid || !Copy(_peerSection, other, mapRead, 0, out section)) return false;
+                        if (Copy(_peerChannel, other, 0, sameAccess, out channel)) return true;
+                        TakeBack(other, new IntPtr((long)section), IntPtr.Zero, IntPtr.Zero, 0, false, closeSource); // Nobody would ever tell the peer about this one.
+                        return false;
+                    }
+                }
+                finally { Withhold(); }
+            }
+
+            public void Withhold()
+            {
+                _peerSection?.Dispose();
+                _peerChannel?.Dispose();
+            }
+
+            private static bool Copy(SafeHandle handle, SafeProcessHandle to, uint access, uint options, out ulong given)
             {
                 var done = DuplicateHandle(new IntPtr(-1), handle, to, out var there, access, false, options);
                 given = done ? (ulong)there.ToInt64() : 0;
@@ -204,6 +235,7 @@ namespace EightWest.Agent
             public void Dispose()
             {
                 if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+                Withhold();
                 _pipe?.Dispose();
                 _job?.Dispose(); // The job ends its process when this last handle closes.
                 _process?.Dispose();
@@ -244,6 +276,8 @@ namespace EightWest.Agent
         [DllImport("advapi32.dll", SetLastError = true)] private static extern bool DuplicateTokenEx(SafeFileHandle token, uint access, IntPtr security, int level, int type, out SafeFileHandle made);
         [DllImport("advapi32.dll", SetLastError = true)] private static extern bool SetTokenInformation(SafeFileHandle token, int field, ref uint value, int size);
         [DllImport("advapi32.dll", SetLastError = true)] private static extern bool GetTokenInformation(SafeFileHandle token, int field, out int value, int size, out int needed);
+        [DllImport("advapi32.dll", EntryPoint = "GetTokenInformation", SetLastError = true)] private static extern bool ReadToken(SafeFileHandle token, int field, IntPtr value, int size, out int needed);
+        [DllImport("kernel32.dll", EntryPoint = "DuplicateHandle", SetLastError = true)] private static extern bool TakeBack(SafeProcessHandle from, IntPtr handle, IntPtr to, IntPtr made, uint access, bool inherit, uint options);
         [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)] private static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string text, uint revision, out IntPtr descriptor, IntPtr size);
         [DllImport("kernel32.dll")] private static extern IntPtr LocalFree(IntPtr memory);
         [DllImport("kernel32.dll", SetLastError = true)] private static extern uint ResumeThread(SafeFileHandle thread);

@@ -242,6 +242,16 @@ namespace EightWest.Agent
         /// <param name="lastContext">Tests only: starts the context numbers near their end.</param>
         internal FronteraConsoleObserver(uint lastContext = 0) { _lastContext = lastContext; }
 
+        // Windows reported a change. Nothing from before it counts, also when everything looks the same again.
+        internal void Interrupt()
+        {
+            _identity.Clear();
+            Retire();
+        }
+
+        // What the page was compared with is gone. Only a new first picture counts.
+        internal void ForgetPage() { if (_page != null) _pageBroken = true; }
+
         /// <param name="helper">The helper instance that the Agent itself is using now, or zero. One that was replaced never counts again.</param>
         /// <param name="page">The helper's latest page comparison, or null before its first picture.</param>
         /// <param name="localStop">This helper's Stop panel is verified on the desktop right now.</param>
@@ -346,7 +356,11 @@ namespace EightWest.Agent
         private bool SamePage(FronteraPageEvidence page, FronteraSurfaceFacts surface)
         {
             var last = _page;
-            if (page == null) return last == null;
+            if (page == null)
+            {
+                ForgetPage();
+                return last == null;
+            }
             if (page.Helper != surface.Helper) return false; // Late news from a helper that was replaced.
             if (last != null && page.Sequence < last.Sequence) return false;
             if (last != null && page.Sequence == last.Sequence)

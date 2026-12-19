@@ -49,6 +49,12 @@ internal static partial class Program
             ("peer not clean", () => AttemptUnclean("a peer that kept something", world => world.Configure = peer => peer.Clean = false)),
             ("wrong account", () => AttemptUnclean("a peer whose account is about another screen", world => world.Configure = peer => peer.WrongAccount = true)),
             ("contradiction", () => AttemptUnclean("a peer that contradicts the relay's signature", world => world.Configure = peer => peer.Contradicts = true, relay: "clean")),
+            ("another time", () => AttemptUnclean("a peer that names another end than the signed one", world => world.Configure = peer => peer.OtherTime = true, relay: "clean")),
+            ("another reason", () => AttemptUnclean("a peer that names another reason than the signed one", world => world.Configure = peer => peer.OtherReason = true, relay: "clean")),
+            ("stopped long before", () => AttemptUnclean("a peer that had stopped long before it said so", world => world.Configure = peer => peer.StoppedBefore = 2_600_000)),
+            ("stops in the future", () => AttemptUnclean("a peer that has not stopped yet", world => world.Configure = peer => peer.StoppedBefore = -900_000, relay: null)),
+            ("judged too late", () => AttemptUnclean("a Stop that its own judge calls late", world => world.Screens.InSettle = () => Interlocked.Exchange(ref world.Jump, 2600))),
+            ("long wait", AttemptLongWait),
             ("stale name", AttemptStaleName), ("clock fault", AttemptClockFault), ("pause", AttemptPause),
             ("relay refuses", () => AttemptUnclean("a relay that does not confirm", world => world.Configure = peer => peer.RelayConfirms = false)),
         };
@@ -108,13 +114,15 @@ internal static partial class Program
         }
         public uint TakeGone() { lock (_gate) { var gone = _gone; _gone = 0; return gone; } }
         internal void Replace(uint helper) { lock (_gate) { _gone = _given; Seen = Sight(Seen.Context + 1, helper); } _doubt?.Invoke(); }
-        public void Permit(FronteraScreenStamp stamp, FronteraConsoleObservation seen, long until)
+        public void Permit(FronteraScreenStamp stamp, FronteraScreenLook look, long until)
         {
-            lock (_gate) { Allowed = stamp; AllowedSeen = seen; Until = until; Permits++; }
+            lock (_gate) { Allowed = stamp; AllowedSeen = look.Seen; Until = until; Permits++; }
             Hold(stamp.Mapping != 0 && until > _now() && until <= _now() + 250, "a helper gets leave for a moment only");
         }
         public void Revoke() { lock (_gate) Allowed = default; }
-        internal int Compares;
+        internal int Compares, Invalidated;
+        internal Action InSettle;
+        public void Invalidate() => Interlocked.Increment(ref Invalidated);
         public void Compare(long until)
         {
             Interlocked.Increment(ref Compares);
@@ -125,6 +133,7 @@ internal static partial class Program
         {
             Hold(!MayLook, "nobody may look any more when the accounts are asked for");
             Interlocked.Increment(ref Settled);
+            InSettle?.Invoke();
             if (Silent) await Task.Delay(Timeout.Infinite).ConfigureAwait(false);
             return Settles;
         }
@@ -145,7 +154,10 @@ internal static partial class Program
         private string _digest;
         private int _ended;
         internal bool Forge, RepeatLease, SkipGrant, WrongManifest, UnknownPermit, GoesBack, NeverFinishes;
-        internal bool StaleScreen, WrongAccount, Contradicts, HoldsBegun;
+        internal bool StaleScreen, WrongAccount, Contradicts, HoldsBegun, OtherTime, OtherReason;
+        internal long StoppedBefore; // In microseconds. Below zero it claims a moment that has not come yet.
+        internal int Suspended;
+        internal ulong SuspendedUntil;
         internal readonly TaskCompletionSource<bool> LetBegin = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly TaskCompletionSource<Control> _release = new TaskCompletionSource<Control>(TaskCreationOptions.RunContinuationsAsynchronously);
         private uint _told;
@@ -272,6 +284,13 @@ internal static partial class Program
                     await SwitchAsync().ConfigureAwait(false);
                     return;
                 case Op.Permit:
+                    if (!message.View)
+                    {
+                        Hold(!message.Control && message.Until + 5000 > SuspendedUntil && message.Until > FronteraSharedClock.Now, "an attempt without a screen goes on for as long as its authority: " + message.Control + ", until " + ((long)message.Until - (long)FronteraSharedClock.Now) + " from now, " + ((long)message.Until - (long)SuspendedUntil) + " after the last");
+                        SuspendedUntil = message.Until;
+                        Suspended++;
+                        return;
+                    }
                     Permitted = message;
                     if (Mapping != 0 && message.Seen.Equals(_shown)) return;
                     await SwitchAsync().ConfigureAwait(false);
@@ -351,7 +370,7 @@ internal static partial class Program
         {
             if (Interlocked.Exchange(ref _ended, 1) != 0) return;
             if (_digest == null) return;
-            await SayAsync(new Control(Op.Closing)).ConfigureAwait(false);
+            await SayAsync(new Control(Op.Closing) { Until = (ulong)((long)FronteraSharedClock.Now - StoppedBefore) }).ConfigureAwait(false);
             await SayAsync(new Control(Op.Account) { Generation = WrongAccount ? _told + 1 : _told, Complete = Clean }).ConfigureAwait(false);
             if (!RelayAnswers) return;
             await SayAsync(new Control(Op.Evidence) { Kind = 2, Envelope = Sign(Object("type", "frontera-stop-v2", "digest", _digest, "challenge", Key(220), "deadlineMs", _world.Unix + 2500)) }).ConfigureAwait(false);
@@ -359,8 +378,9 @@ internal static partial class Program
             await Task.WhenAny(_release.Task, Task.Delay(2600)).ConfigureAwait(false);
             var confirmed = Clean && RelayConfirms && _release.Task.IsCompleted && _release.Task.Result.Complete;
             RelayHeard = confirmed ? "clean" : "not clean";
-            await SayAsync(new Control(Op.Evidence) { Kind = 3, Envelope = Sign(Object("type", "frontera-ended-v2", "digest", _digest, "confirmed", confirmed, "reason", confirmed ? "stop_confirmed" : "stop_unconfirmed", "endedMs", _world.Unix)) }).ConfigureAwait(false);
-            await SayAsync(new Control(Op.Ended) { Signed = true, Confirmed = confirmed && !Contradicts, Wall = (ulong)_world.Unix, Why = confirmed ? "stop_confirmed" : "stop_unconfirmed" }).ConfigureAwait(false);
+            var ended = _world.Unix;
+            await SayAsync(new Control(Op.Evidence) { Kind = 3, Envelope = Sign(Object("type", "frontera-ended-v2", "digest", _digest, "confirmed", confirmed, "reason", confirmed ? "stop_confirmed" : "stop_unconfirmed", "endedMs", ended)) }).ConfigureAwait(false);
+            await SayAsync(new Control(Op.Ended) { Signed = true, Confirmed = confirmed && !Contradicts, Wall = (ulong)(OtherTime ? ended - 1 : ended), Why = OtherReason ? "local_stop" : confirmed ? "stop_confirmed" : "stop_unconfirmed" }).ConfigureAwait(false);
         }
     }
 
@@ -397,7 +417,8 @@ internal static partial class Program
         }
 
         internal long Now => 10 + _clock.ElapsedMilliseconds;
-        internal long Unix => Int("now") + Now;
+        internal long Unix => Int("now") + Now + Interlocked.Read(ref Jump);
+        internal long Jump; // What somebody has set the PC's clock forward by.
         internal CancellationToken Over => _over.Token;
         internal FakePeer Peer { get { lock (Peers) return Peers.LastOrDefault(); } }
         internal void Fail(Exception error) { if (_fault == null) _fault = error; }
@@ -512,7 +533,9 @@ internal static partial class Program
             {
                 var before = world.Screens.Allowed.Generation;
                 world.Screens.Seen = FakeScreens.Sight(page);
+                var invalidated = world.Screens.Invalidated;
                 if (page % 2 == 0) world.Host.SignalConsoleChange(); // Windows says so, or the next look finds it.
+                Hold(world.Screens.Invalidated == invalidated + (page % 2 == 0 ? 1 : 0), "and then no look from before it counts");
                 if (page % 2 == 0) Hold(!world.Screens.MayLook || world.Screens.AllowedSeen.Context == page, "a change that Windows reports shuts the helper out at once");
                 await world.Until(() => world.Screens.MayLook && world.Screens.AllowedSeen.Context == page, "the next screen opens").ConfigureAwait(false);
                 Hold(world.Screens.Allowed.Generation > before && world.Screens.AllowedSeen.Equals(world.Screens.Seen), "as a new one, with exactly what Windows shows");
@@ -568,6 +591,24 @@ internal static partial class Program
             for (var moment = 0; moment < 60; moment++) { Hold(!world.Screens.MayLook, "nobody may look after a Stop"); await Task.Delay(5).ConfigureAwait(false); }
             Hold(world.Screens.Permits == given, "and no leave is given any more");
             await world.Stopped(true, "a Stop in the middle of a look").ConfigureAwait(false);
+        }
+    }
+
+    // An approval prompt, a sleeping display or another helper can take longer than any lease. That ends no attempt.
+    private static async Task AttemptLongWait()
+    {
+        using (var world = await new AttemptWorld().Active().ConfigureAwait(false))
+        {
+            world.Screens.Disposition = Disposition.Suspend;
+            await world.Until(() => world.Peer.Suspended > 0, "the peer hears that the attempt goes on").ConfigureAwait(false);
+            var first = world.Peer.SuspendedUntil;
+            await world.Until(() => world.Peer.SuspendedUntil > first + 4_000_000, "for longer than the lease it began with").ConfigureAwait(false);
+            Hold(!world.Peer.Has(Op.Stop) && !world.Screens.MayLook && world.Screens.Compares > 20, "while nobody sees anything");
+            world.Screens.Disposition = Disposition.Current;
+            await world.Until(() => world.Screens.MayLook, "and then it continues").ConfigureAwait(false);
+            world.Withdrawn = true;
+            world.Worker.Signal();
+            await world.Stopped(true, "a session that waited").ConfigureAwait(false);
         }
     }
 
@@ -658,7 +699,7 @@ internal static partial class Program
             world.Withdrawn = true;
             world.Worker.Signal();
             await world.Stopped(false, what).ConfigureAwait(false);
-            Hold(world.Peer.RelayHeard == relay, what + ": the relay and the technician hear that too");
+            Hold(relay == null || world.Peer.RelayHeard == relay, what + ": the relay and the technician hear that too");
             Hold(world.Peer.Terminated == 0, "and the peer still ends by itself");
         }
     }

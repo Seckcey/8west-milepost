@@ -14,10 +14,14 @@ namespace EightWest.Agent
     {
         internal readonly FronteraObservationDisposition Disposition;
         internal readonly FronteraConsoleObservation Seen;
-        internal readonly long At; // When Windows was looked at. Saying it again makes nothing younger.
+        internal readonly long At; // When the oldest part of it was looked at. Saying it again makes nothing younger.
+        internal readonly FronteraObservationReason Reason; // Why it allows nothing.
+        internal readonly object Basis; // Exactly what it rests on. Only whoever made it knows that.
 
-        internal FronteraScreenLook(FronteraObservationDisposition disposition, FronteraConsoleObservation seen, long at)
+        internal FronteraScreenLook(FronteraObservationDisposition disposition, FronteraConsoleObservation seen, long at, object basis = null, FronteraObservationReason reason = FronteraObservationReason.None)
         {
+            Reason = reason;
+            Basis = basis;
             Disposition = disposition;
             Seen = seen;
             At = at;
@@ -57,13 +61,15 @@ namespace EightWest.Agent
         FronteraScreenHelper TakeHelper();
         // A helper that has ended for certain, or zero. Once for each.
         uint TakeGone();
-        // Lets the helper in this observation look at exactly this screen until then, and no other helper at anything.
-        void Permit(FronteraScreenStamp stamp, FronteraConsoleObservation seen, long until);
+        // Lets the helper in this look see exactly this screen until then, as long as all that the look rests on still holds.
+        void Permit(FronteraScreenStamp stamp, FronteraScreenLook look, long until);
         // The attempt has its authority until then, but nobody may see anything. A helper may go on comparing the sign-in page with
-        // itself, because a page that was not watched all the time cannot be shown.
+        // itself, because a page that was not watched all the time cannot be shown. A display that is off is woken, once.
         void Compare(long until);
-        // Nobody may look at anything. Works at once.
+        // Nobody may see anything. Works at once.
         void Revoke();
+        // Windows reported a change. No look from before it counts any more.
+        void Invalidate();
         // What the helpers themselves say after the last revocation: keys released and memory given back. Not what the peer says.
         Task<FronteraTunnelRunDrain> SettleAsync(long until);
     }
@@ -109,6 +115,7 @@ namespace EightWest.Agent
         private FronteraControlMessage _ended;
         private FronteraScreenStamp _stamp; // The screen that a helper may look at. No mapping while there is none.
         private bool _peerClean, _contradicted;
+        private ulong _peerStoppedAt; // On the shared clock, or zero. The limits after a Stop begin with whoever stopped first.
 
         internal FronteraConsoleAttempt(string attempt, FronteraForegroundEpochBinding binding, Func<byte[], IFronteraPeerPort> port, IFronteraConsoleScreens screens, FronteraPeerGate gate)
         {
@@ -126,8 +133,16 @@ namespace EightWest.Agent
         // Everything of this attempt has ended, its process too.
         internal Task Completion => _completed.Task;
 
-        // Windows changed something. Nothing that was allowed before counts from here on.
+        // Windows changed something. Nothing that was allowed or seen before counts from here on.
         internal void ScreenChanged()
+        {
+            Interlocked.Increment(ref _changes);
+            Quietly(_screens.Invalidate);
+            Doubted();
+        }
+
+        // The screens have found out something new by themselves.
+        private void Doubted()
         {
             Interlocked.Increment(ref _changes); // A look that began before this is worthless, also one that has not been used yet.
             Withdraw();
@@ -332,7 +347,14 @@ namespace EightWest.Agent
                 case Op.Granted: HearGrant(message); return;
                 case Op.Screen: HearScreen(message); return;
                 case Op.Settled: return; // One earlier screen's. The peer keeps that order by itself.
-                case Op.Closing: Stop(); return; // It has stopped, whoever wanted that. The helpers are shut out before this returns.
+                case Op.Closing:
+                    lock (_gate)
+                    {
+                        _peerStoppedAt = message.Until;
+                        if (message.Until > FronteraSharedClock.Now) _contradicted = true;
+                    }
+                    Stop();
+                    return; // It has stopped, whoever wanted that. The helpers are shut out before this returns.
                 case Op.Account:
                     lock (_gate)
                     {
@@ -451,7 +473,19 @@ namespace EightWest.Agent
             if (!current)
             {
                 Withdraw();
-                lock (_leave) if (!_revoked && limits.HasValue && limits.Value.Until > now) _screens.Compare(Math.Min(FronteraTunnelRunClock.Add(now, FronteraConsoleObserver.StaleMs), limits.Value.Until));
+                if (!limits.HasValue || limits.Value.Until <= now) return true;
+                lock (_leave)
+                {
+                    FronteraControlMessage waiting;
+                    lock (_gate)
+                    {
+                        if (_revoked) return true;
+                        // Nothing may be seen, but the attempt itself goes on. The peer has to hear that, or it would end with its last permit.
+                        waiting = new FronteraControlMessage(Op.Permit) { Version = ++_version, SeenAt = shared, Until = FronteraSharedClock.At(shared, now, limits.Value.Until), View = false, Control = false, Seen = default };
+                    }
+                    _screens.Compare(Math.Min(FronteraTunnelRunClock.Add(now, FronteraConsoleObserver.StaleMs), limits.Value.Until));
+                    Post(waiting);
+                }
                 return true;
             }
 
@@ -474,7 +508,7 @@ namespace EightWest.Agent
                         Version = _version, SeenAt = FronteraSharedClock.At(shared, now, look.At), Until = FronteraSharedClock.At(shared, now, limits.Value.Until), View = true, Control = false, Seen = look.Seen,
                     };
                 }
-                if (stamp.Mapping != 0) _screens.Permit(stamp, look.Seen, until);
+                if (stamp.Mapping != 0) _screens.Permit(stamp, look, until);
                 else
                 {
                     _screens.Revoke();
@@ -515,7 +549,7 @@ namespace EightWest.Agent
         {
             try
             {
-                if (await _ready.Task.ConfigureAwait(false)) _screens.Start(_port.ProcessId, _watch.Signal, ScreenChanged);
+                if (await _ready.Task.ConfigureAwait(false)) _screens.Start(_port.ProcessId, _watch.Signal, Doubted);
             }
             catch (Exception) { Stop(); }
             FronteraPeerResult result = null;
@@ -532,7 +566,15 @@ namespace EightWest.Agent
         }
 
         // What is left of a limit that began with the Stop. Never asks the run's clock, which may be the thing that failed.
-        private int Left(int budget) => (int)Math.Max(0, budget - _teardownOffset - _teardown.ElapsedMilliseconds);
+        private int Left(int budget)
+        {
+            ulong peer;
+            lock (_gate) peer = _peerStoppedAt;
+            var since = _teardownOffset + _teardown.ElapsedMilliseconds;
+            var shared = FronteraSharedClock.Now;
+            if (peer != 0 && shared > peer) since = Math.Max(since, (long)((shared - peer) / 1000));
+            return (int)Math.Max(0, budget - since);
+        }
 
         // After a Stop. What the helpers say and what the peer says are asked for separately. The peer may sign that the Stop was
         // clean only once both have let go, because the relay tells the technician what it hears from the peer.
@@ -556,7 +598,10 @@ namespace EightWest.Agent
             if (hadMedia)
             {
                 var recorded = _binding.Run.RecordStopProofSettlement(Identity, _begin, _binding.ReadTime(), drain);
-                if (_peerAccount.Task.IsCompleted) Post(new FronteraControlMessage(Op.Release) { Generation = generation, Complete = drain.Confirmed && recorded && Left(SettleMs) > 0 });
+                // Written down is not enough. The one who judges the Stop has to call it in time as well.
+                var judged = recorded ? _binding.Run.ReadStopProof(Identity, _begin) : null;
+                var timely = judged.HasValue && judged.Value.TimelyDrain && !judged.Value.Uncertain;
+                if (_peerAccount.Task.IsCompleted) Post(new FronteraControlMessage(Op.Release) { Generation = generation, Complete = drain.Confirmed && timely && Left(SettleMs) > 0 });
             }
             _drained.TrySetResult(drain);
 
@@ -578,8 +623,11 @@ namespace EightWest.Agent
             }
             // Three have to agree, and none of them speaks for another: the relay's signature as we checked it, the peer's account and
             // the peer's own state at the end. A single contradiction is enough.
-            var signed = _binding.Run.ReadStopProof(Identity, _begin)?.Confirmed == true;
-            lock (_gate) Confirmed = signed && !_contradicted && _peerClean && _ended != null && _ended.Signed && _ended.Confirmed && !_ended.Expired;
+            var result = _binding.Run.ReadStopProof(Identity, _begin);
+            var signed = result?.Confirmed == true;
+            lock (_gate)
+                Confirmed = signed && !_contradicted && _peerClean && _ended != null && _ended.Signed && _ended.Confirmed && !_ended.Expired
+                    && _ended.Why == "stop_confirmed" && _ended.Wall == (ulong)result.Value.SignedEndedUnix; // The same end, not only one like it.
         }
 
         internal async Task<FronteraTunnelRunDrain> DrainAsync(long until, CancellationToken cancellation)

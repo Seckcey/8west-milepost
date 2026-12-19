@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using Op = EightWest.Agent.FronteraHelperOp;
@@ -12,18 +13,16 @@ namespace EightWest.Agent
     {
         uint ProcessId { get; }
         Stream Pipe { get; }
-        // Puts the memory and one end of a new pipe into the helper, and the same memory for reading only and the other end into
-        // the peer. Once. False when Windows refused any of it.
-        bool Share(uint peer, out FronteraHelperShare share);
+        // Puts the memory and one end of a new pipe into the helper. Once. False when Windows refused any of it.
+        bool Share(out ulong section, out ulong channel, out uint bytes);
+        // Puts the same memory, for reading only, and the other end into the peer. Once, and only right before the peer is told,
+        // because nobody else could close them there. False when Windows refused, and then nothing of it is left there.
+        bool Give(uint peer, out ulong section, out ulong channel);
+        // The peer never gets them. The helper then knows that nobody is there.
+        void Withhold();
         Task<bool> WaitForExitAsync(int milliseconds);
         // Ends exactly this process.
         void Terminate();
-    }
-
-    internal sealed class FronteraHelperShare
-    {
-        internal ulong HelperSection, HelperChannel, PeerSection, PeerChannel;
-        internal uint Bytes;
     }
 
     internal interface IFronteraHelperLauncher
@@ -38,12 +37,14 @@ namespace EightWest.Agent
     // about what it gave back. One helper at a time.
     internal sealed class FronteraConsoleScreens : IFronteraConsoleScreens
     {
-        internal const int PaceMs = 100, AccountMs = 2600, ExitMs = 2500, StartMs = 5000, RetryMs = 1000;
+        internal const int PaceMs = 100, AccountMs = 2600, ExitMs = 2600, StartMs = 5000, RetryMs = 1000, WakeMs = 2000;
 
         private readonly object _gate = new object();
         private readonly Func<long> _now;
         private readonly Func<FronteraSessionEvidence> _session;
         private readonly IFronteraHelperLauncher _launcher;
+        private readonly Func<FronteraDisplayState> _display;
+        private readonly Action<string> _note;
         private readonly FronteraConsoleObserver _observer = new FronteraConsoleObserver();
         private readonly FronteraWake _wake = new FronteraWake();
         private readonly TaskCompletionSource<bool> _stopped = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -53,17 +54,45 @@ namespace EightWest.Agent
         private Helper _offered;
         private uint _gone;
         private FronteraScreenLook _look;
-        private bool _comparable, _settling, _disposed, _started;
+        private Secure _secure;
+        private bool _settling, _disposed, _started;
+        private long _changes; // How often something was reported that ends whatever was known.
+        private FronteraDisplayState _shown = FronteraDisplayState.Unknown;
+        private bool _wakeSpent; // Once for each attempt, whatever became of it and whichever helper did it.
+        private long _wokenAt, _authority;
         private bool _allClean = true, _allReleased = true; // Over all helpers of this attempt.
         private long _sequence, _startAfter;
+
+        // Everything that one look rests on. It never changes, and a newer look never lends it anything.
+        private sealed class Basis
+        {
+            internal long Changes;
+            internal uint Helper, Page;
+            internal FronteraSurfaceFacts Surface;
+        }
+
+        // A locked or sign-in screen, proven just now. The page on it may be compared, and its display may be woken. It says nothing
+        // about whether anybody may see it.
+        private sealed class Secure
+        {
+            internal long At, Changes;
+            internal uint Helper;
+            internal FronteraSurfaceFacts Surface;
+            internal bool Page => Surface.Desktop == FronteraConsoleDesktop.Winlogon;
+        }
 
         private sealed class Helper
         {
             internal uint Number, Session;
             internal bool Prelogon, Ready, Leaving, Finished;
+            internal bool Given;               // The peer has its two handles.
+            internal bool Doubted, KeysDoubted; // An account was incomplete or did not fit. No later one takes that back.
+            internal bool Keep;                // It was asked to keep the display on.
+            internal FronteraScreenStamp LastStamp; // The last one that it got leave for.
             internal readonly byte[] Link = FronteraPeerRecord.Random(16), PeerLink = FronteraPeerRecord.Random(16);
             internal IFronteraHelperProcess Process;
-            internal FronteraHelperShare Share;
+            internal ulong Section, Channel;
+            internal uint Bytes;
             internal readonly LinkedList<FronteraHelperMessage> Queue = new LinkedList<FronteraHelperMessage>();
             internal readonly FronteraWake Outgoing = new FronteraWake();
             internal readonly Dictionary<ulong, FronteraLayoutIdentity> Displays = new Dictionary<ulong, FronteraLayoutIdentity>();
@@ -80,8 +109,12 @@ namespace EightWest.Agent
             internal readonly TaskCompletionSource<bool> Over = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         }
 
-        internal FronteraConsoleScreens(Func<long> now, Func<FronteraSessionEvidence> session, IFronteraHelperLauncher launcher)
+        /// <param name="display">What Windows says about the display. Null when nobody can say.</param>
+        /// <param name="note">One line for the log. Never anything about what a screen shows or who is on it.</param>
+        internal FronteraConsoleScreens(Func<long> now, Func<FronteraSessionEvidence> session, IFronteraHelperLauncher launcher, Func<FronteraDisplayState> display = null, Action<string> note = null)
         {
+            _display = display ?? (() => FronteraDisplayState.Unknown);
+            _note = note ?? (_ => { });
             _now = now;
             _session = session;
             _launcher = launcher;
@@ -108,8 +141,11 @@ namespace EightWest.Agent
             {
                 var helper = _offered;
                 _offered = null;
-                return helper == null || helper.Leaving || _gone != 0 ? null
-                    : new FronteraScreenHelper(helper.Number, helper.Process.ProcessId, helper.Share.PeerSection, helper.Share.Bytes, helper.Share.PeerChannel, helper.PeerLink);
+                if (helper == null || helper.Leaving || _gone != 0) return null;
+                helper.Given = helper.Process.Give(_peer, out var section, out var channel);
+                if (helper.Given) return new FronteraScreenHelper(helper.Number, helper.Process.ProcessId, section, helper.Bytes, channel, helper.PeerLink);
+                Leave(helper);
+                return null;
             }
         }
 
@@ -125,36 +161,86 @@ namespace EightWest.Agent
 
         // ---- leave
 
-        public void Permit(FronteraScreenStamp stamp, FronteraConsoleObservation seen, long until) => Allow(stamp, seen.Helper, seen.Context, seen.Layout, until, viewing: true);
-
-        // The page has to be compared all the time, also while nobody may see it. Only a sign-in page, never another secure screen.
-        public void Compare(long until)
-        {
-            lock (_gate) if (!_comparable || _helper == null || _helper.Viewing) return;
-            Allow(default, 0, 0, 0, until, viewing: false);
-        }
-
-        private void Allow(FronteraScreenStamp stamp, uint number, uint context, uint layout, long until, bool viewing)
+        public void Permit(FronteraScreenStamp stamp, FronteraScreenLook look, long until)
         {
             lock (_gate)
             {
+                _authority = until;
                 var helper = _helper;
-                if (helper == null || !helper.Ready || helper.Leaving || helper.Awaiting != 0 || helper.Surface == null || (viewing && number != helper.Number)) return;
-                var shared = FronteraSharedClock.Now; // Before the other clock, see FronteraSharedClock.At.
-                helper.Viewing = viewing;
-                helper.Active = helper.EverActive = true;
+                var basis = look?.Basis as Basis;
+                if (basis == null || !Usable(helper) || helper.Number != basis.Helper || basis.Changes != _changes || _shown == FronteraDisplayState.Off || _display() != _shown || !Same(helper.Surface, basis.Surface)) return;
+                if (basis.Page != 0 && (helper.Page?.Revision != basis.Page || helper.Pages.Any(news => news.Comparison != FronteraPageComparison.Same))) return; // The page has changed meanwhile.
+                if (!Until(Math.Min(until, look.At + FronteraConsoleObserver.StaleMs), out var end)) return;
+                helper.Viewing = helper.Active = helper.EverActive = true;
+                helper.LastStamp = stamp;
                 Post(helper, new FronteraHelperMessage(Op.Permit)
                 {
-                    Revision = ++helper.Revision, Look = (ulong)helper.Surface.Sequence, At = FronteraSharedClock.At(shared, _now(), until),
-                    Generation = stamp.Generation, Mapping = stamp.Mapping, Context = context, Layout = layout,
+                    Revision = ++helper.Revision, Look = (ulong)basis.Surface.Sequence, At = end, Generation = stamp.Generation, Mapping = stamp.Mapping, Context = look.Seen.Context, Layout = look.Seen.Layout,
+                    PageRevision = basis.Page,
                 });
             }
+        }
+
+        public void Compare(long until)
+        {
+            lock (_gate)
+            {
+                _authority = until;
+                var helper = _helper;
+                var secure = _secure;
+                if (secure == null || !Usable(helper) || helper.Number != secure.Helper || secure.Changes != _changes || _display() != _shown || !Same(helper.Surface, secure.Surface)) return;
+                if (!Until(Math.Min(until, secure.At + FronteraConsoleObserver.StaleMs), out var end)) return;
+                if (_shown == FronteraDisplayState.Off) { Wake(helper, secure, end); return; }
+                if (helper.Viewing || !secure.Page) return;
+                helper.Active = helper.EverActive = true;
+                Post(helper, new FronteraHelperMessage(Op.Permit) { Revision = ++helper.Revision, Look = (ulong)secure.Surface.Sequence, At = end });
+            }
+        }
+
+        // Under the lock. While the display is off, Windows draws too rarely for any picture to be recent enough.
+        private void Wake(Helper helper, Secure secure, ulong end)
+        {
+            if (_wakeSpent) return;
+            _wakeSpent = true; // Before it is asked for. Nobody finds out afterwards that it happened twice.
+            _wokenAt = _now();
+            _note("The display is off. Helper " + helper.Number + " wakes it.");
+            Post(helper, new FronteraHelperMessage(Op.Wake) { Revision = ++helper.Revision, Look = (ulong)secure.Surface.Sequence, At = end });
+        }
+
+        private static bool Usable(Helper helper) => helper != null && helper.Ready && !helper.Leaving && helper.Awaiting == 0 && helper.Surface != null;
+
+        private static bool Same(FronteraSurfaceFacts left, FronteraSurfaceFacts right)
+            => left.Session == right.Session && left.Desktop == right.Desktop && left.UiAccess == right.UiAccess && left.Layout != null && left.Layout.Equals(right.Layout);
+
+        // The same moment on the clock that the helper has. False when it has passed.
+        private bool Until(long point, out ulong end)
+        {
+            var shared = FronteraSharedClock.Now; // Before the other clock, see FronteraSharedClock.At.
+            var now = _now();
+            end = FronteraSharedClock.At(shared, now, point);
+            return point > now;
         }
 
         // Comparing may go on, because nobody sees anything of it.
         public void Revoke()
         {
             lock (_gate) if (_helper != null && _helper.Viewing) Withdraw(_helper);
+        }
+
+        public void Invalidate()
+        {
+            lock (_gate) Forget();
+            _wake.Signal();
+        }
+
+        // Under the lock. Nothing that was known counts any more, also when everything looks the same again.
+        private void Forget()
+        {
+            _changes++;
+            _look = null;
+            _secure = null;
+            _observer.Interrupt();
+            if (_helper != null && _helper.Active) Withdraw(_helper);
         }
 
         // Under the lock. The helper gets no new leave before it has said what came back.
@@ -174,7 +260,7 @@ namespace EightWest.Agent
                 for (var node = helper.Queue.First; node != null;)
                 {
                     var next = node.Next;
-                    if (node.Value.Op == Op.Permit) helper.Queue.Remove(node);
+                    if (node.Value.Op == Op.Permit || node.Value.Op == Op.Wake) helper.Queue.Remove(node);
                     node = next;
                 }
             helper.Queue.AddLast(message);
@@ -196,19 +282,26 @@ namespace EightWest.Agent
 
         private void Doubt()
         {
-            lock (_gate) { _look = null; _comparable = false; }
+            lock (_gate) Forget();
             _doubt();
         }
 
         // False once the attempt has to end.
         private bool Observe()
         {
+            long changes;
+            lock (_gate) changes = _changes;
             var began = _now();
             var facts = FronteraSessionFacts.Classify(Interlocked.Increment(ref _sequence), began, _session());
+            var shown = _display();
+            if (Turned(shown)) { _doubt(); _wake.Signal(); return true; }
             FronteraObservationResult result;
             FronteraScreenLook before, after;
             lock (_gate)
             {
+                if (_changes != changes) { _wake.Signal(); return true; } // All of this is from before something happened.
+                before = _look;
+                if (_wokenAt != 0 && _now() - _wokenAt > WakeMs) { _wokenAt = 0; _note("The display did not wake. It is not tried again."); }
                 var helper = _helper;
                 var usable = helper != null && helper.Ready && !helper.Leaving && helper.Surface != null ? helper : null;
                 // The helper looks at its own pace. Its next look is worth a moment, and an old one is worth nothing.
@@ -220,17 +313,52 @@ namespace EightWest.Agent
                     if (usable.Pages.Count != 0) usable.Page = usable.Pages.Dequeue();
                 }
                 result = _observer.Observe(_now(), facts, usable?.Number ?? 0, usable?.Surface, usable?.Page, localStop: false);
-                before = _look;
-                after = _look = new FronteraScreenLook(result.Disposition, result.Observation, usable == null ? facts.Time : Math.Min(facts.Time, usable.Surface.Time));
-                var proven = result.Observation.Session != 0 && result.Observation.Verified;
-                _comparable = proven && result.Disposition != FronteraObservationDisposition.End && (result.Observation.Prelogon || result.Observation.Lock == FronteraConsoleLock.Locked);
-                if (result.Disposition != FronteraObservationDisposition.End && proven) Tend(result.Observation);
+                var seen = result.Observation;
+                var proven = seen.Session != 0 && seen.Verified && result.Disposition != FronteraObservationDisposition.End;
+                var locked = proven && (seen.Prelogon || seen.Lock == FronteraConsoleLock.Locked);
+                var known = usable == null ? facts.Time : Math.Min(facts.Time, usable.Surface.Time);
+                _secure = locked && usable != null && usable.Surface.Desktop != FronteraConsoleDesktop.Other && usable.Surface.Session == seen.Session && usable.Surface.Layout?.IsValid == true && !usable.Surface.UiAccess
+                    ? new Secure { At = known, Changes = _changes, Helper = usable.Number, Surface = usable.Surface } : null;
+                var page = seen.Kind == FronteraScreenKind.SignIn ? usable?.Page : null;
+                var basis = usable == null ? null : new Basis { Changes = _changes, Helper = usable.Number, Surface = usable.Surface, Page = page?.Revision ?? 0 };
+                var disposition = shown == FronteraDisplayState.Off && result.Disposition == FronteraObservationDisposition.Current ? FronteraObservationDisposition.Suspend : result.Disposition;
+                if (page != null) known = Math.Min(known, page.Time); // The page is the oldest part as a rule.
+                after = _look = new FronteraScreenLook(disposition, seen, known, basis, result.Reason);
+                if (proven) Tend(seen);
                 if (usable != null && result.Reason == FronteraObservationReason.Page) StartPageAgain(usable);
+                if (usable != null && usable.Active && disposition != FronteraObservationDisposition.Current && (_secure == null || !_secure.Page || shown == FronteraDisplayState.Off)) Withdraw(usable); // Not even to be compared.
+                if (proven) KeepOn(usable, locked);
             }
             if (result.Disposition == FronteraObservationDisposition.End) { _doubt(); return false; }
             var goesOn = after.Disposition == FronteraObservationDisposition.Current && (before?.Disposition != FronteraObservationDisposition.Current || after.Seen.Equals(before.Seen));
             if (goesOn || before?.Disposition != FronteraObservationDisposition.Current) _fresh(); else _doubt();
             return true;
+        }
+
+        // A display that has just gone off or on ends everything that was known. Looking begins again after that.
+        private bool Turned(FronteraDisplayState shown)
+        {
+            lock (_gate)
+            {
+                if (shown == _shown) return false;
+                _note("The display is " + shown.ToString().ToLowerInvariant() + (_wokenAt != 0 && shown == FronteraDisplayState.On ? ", " + (_now() - _wokenAt) + " ms after it was woken." : "."));
+                if (shown == FronteraDisplayState.On) _wokenAt = 0;
+                _shown = shown;
+                Forget();
+                KeepOn(_helper, null);
+                return true;
+            }
+        }
+
+        // Under the lock. While somebody may look, the display does not go to sleep again. That is taken back only for a reason, not
+        // for a moment of doubt, because a display that has waited long enough would go off at once.
+        private void KeepOn(Helper helper, bool? locked)
+        {
+            if (helper == null || !helper.Ready || helper.Leaving) return;
+            var on = _shown != FronteraDisplayState.Off && (locked == null || _shown == FronteraDisplayState.Unknown ? helper.Keep : locked.Value && (helper.Keep || _now() < _authority));
+            if (on == helper.Keep) return;
+            helper.Keep = on;
+            Post(helper, new FronteraHelperMessage(Op.Keep) { Revision = ++helper.Revision, On = on });
         }
 
         // Under the lock. The right helper for what is proven now.
@@ -265,7 +393,9 @@ namespace EightWest.Agent
             {
                 var starting = _launcher.StartAsync(helper.Session, helper.Link);
                 helper.Process = await starting.ConfigureAwait(false);
-                if (helper.Process != null) await TalkAsync(helper).ConfigureAwait(false);
+                bool wanted;
+                lock (_gate) wanted = !helper.Leaving && !_settling; // Starting takes a while, and much can have happened.
+                if (helper.Process != null && wanted) await TalkAsync(helper).ConfigureAwait(false);
             }
             catch (Exception) { /* It is ended below, whatever it was. */ }
             await EndAsync(helper).ConfigureAwait(false);
@@ -273,11 +403,11 @@ namespace EightWest.Agent
 
         private async Task TalkAsync(Helper helper)
         {
-            if (!helper.Process.Share(_peer, out helper.Share)) return;
+            if (!helper.Process.Share(out helper.Section, out helper.Channel, out helper.Bytes)) return;
             var channel = new FronteraHelperChannel(helper.Process.Pipe, helper.Link);
             await channel.SendAsync(new FronteraHelperMessage(Op.Open)
             {
-                Helper = helper.Number, PeerLink = helper.PeerLink, Section = helper.Share.HelperSection, SectionBytes = helper.Share.Bytes, Channel = helper.Share.HelperChannel,
+                Helper = helper.Number, PeerLink = helper.PeerLink, Section = helper.Section, SectionBytes = helper.Bytes, Channel = helper.Channel,
             }).ConfigureAwait(false);
             var sending = Task.Run(() => SendAsync(helper, channel));
             var limit = Task.Delay(StartMs);
@@ -332,17 +462,34 @@ namespace EightWest.Agent
                         helper.HeardPage = (long)message.Sequence;
                         helper.Pages.Enqueue(new FronteraPageEvidence((long)message.Sequence, At(message.At), helper.Session, helper.Number, display, message.PageRevision, message.Comparison));
                         break;
-                    case Op.Account:
-                        helper.LastAccount = message;
-                        if (message.Revision != helper.Awaiting) break; // For one before. The last one is still to come.
-                        helper.Awaiting = 0;
-                        helper.Pages.Clear(); // All of that was compared with a first picture that is gone now.
-                        helper.RestartedPage = helper.HeardPage;
-                        if (!message.EverythingBack) Leave(helper);
+                    case Op.Account: HearAccount(helper, message); break;
+                    case Op.Display:
+                        if (message.Woken != FronteraWakeResult.None) _note("Waking the display: " + message.Woken + ".");
+                        else if (message.On != helper.Keep) _note(message.On ? "The display is still being kept on." : "The display is not being kept on.");
                         break;
                 }
             }
             _wake.Signal();
+        }
+
+        // Under the lock. Every account has to answer the withdrawal that is open, and to follow from the one before and from what this
+        // helper was allowed. One that does not, or that names something missing, is never made good by a later one.
+        private void HearAccount(Helper helper, FronteraHelperMessage account)
+        {
+            if (helper.Awaiting == 0 || account.Revision != helper.Awaiting) throw new InvalidDataException("A helper gave an account that nobody asked for.");
+            var last = helper.LastAccount;
+            var fits = account.Generation <= helper.LastStamp.Generation && account.Mapping <= helper.LastStamp.Mapping && account.Publication <= account.Capture
+                && (last == null || (account.Generation >= last.Generation && account.Mapping >= last.Mapping && account.Capture >= last.Capture && account.Publication >= last.Publication));
+            helper.LastAccount = account;
+            helper.Awaiting = 0;
+            helper.Page = null;
+            _observer.ForgetPage();
+            helper.Pages.Clear(); // All of that was compared with a first picture that is gone now.
+            helper.RestartedPage = helper.HeardPage;
+            if (!account.InputsReleased) helper.KeysDoubted = true;
+            if (fits && account.EverythingBack) return;
+            helper.Doubted = true;
+            Leave(helper);
         }
 
         // Under the lock. It gets nothing to do any more, and what it has is asked for once.
@@ -351,6 +498,7 @@ namespace EightWest.Agent
             if (helper.Leaving) return;
             helper.Leaving = true;
             if (ReferenceEquals(_offered, helper)) _offered = null;
+            if (!helper.Given) Quietly(() => helper.Process?.Withhold());
             if (helper.Ready && helper.Awaiting == 0) Withdraw(helper);
             Post(helper, new FronteraHelperMessage(Op.Finish));
             _ = Task.Run(async () =>
@@ -380,12 +528,14 @@ namespace EightWest.Agent
                 // Its end proves that its own memory is gone. Whether everything came back before that, only its last account says.
                 var account = helper.LastAccount;
                 var answered = helper.Finished && helper.Awaiting == 0 && account != null && account.Revision == helper.Revision;
-                if (helper.EverActive && !(answered && account.WorkSettled && account.PrivateWiped && account.SharedReturned)) _allClean = false;
-                if (helper.EverActive && !(answered && account.InputsReleased)) _allReleased = false;
+                if (helper.Doubted || (helper.EverActive && !(answered && account.EverythingBack))) _allClean = false;
+                if (helper.KeysDoubted || (helper.EverActive && !(answered && account.InputsReleased))) _allReleased = false;
+                if (_look?.Seen.Helper == helper.Number) _look = null;
+                _secure = null;
                 if (!helper.Ready) _startAfter = _now() + RetryMs; // It never worked. Trying again at once would only do the same.
                 if (ReferenceEquals(_helper, helper)) _helper = null;
                 if (ReferenceEquals(_offered, helper)) _offered = null;
-                if (helper.Share != null) _gone = helper.Number; // Only one that the peer can have heard of.
+                if (helper.Given) _gone = helper.Number; // Only one that the peer can have heard of.
                 helper.Over.TrySetResult(true);
             }
             helper.Outgoing.Signal();

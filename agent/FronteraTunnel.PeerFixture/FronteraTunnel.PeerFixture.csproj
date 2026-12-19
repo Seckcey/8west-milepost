@@ -27,6 +27,7 @@
     <Compile Include="../EightWestAgent/FronteraTunnelWindows.cs" Link="Stage1/FronteraTunnelWindows.cs" />
     <Compile Include="../EightWestAgent/FronteraTunnelWindowsInterop.cs" Link="Stage1/FronteraTunnelWindowsInterop.cs" />
     <Compile Include="../EightWestAgent/FronteraPeerWindows.cs" Link="Stage1/FronteraPeerWindows.cs" />
+    <Compile Include="../EightWestAgent/FronteraDisplayWatch.cs" Link="Stage1/FronteraDisplayWatch.cs" />
     <Compile Include="../EightWestAgent/FronteraHelperWindows.cs" Link="Stage1/FronteraHelperWindows.cs" />
     <Reference Include="System.Web.Extensions" />
     <Reference Include="System.ServiceProcess" />

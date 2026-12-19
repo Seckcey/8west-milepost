@@ -16,13 +16,19 @@ namespace EightWest.Agent
         Permit,     // Until then this screen may be looked at. Without a mapping it may only be compared, and nobody gets to see it.
         Revoke,     // Nothing may be looked at any more.
         Finish,     // The last one.
+        Wake,       // Once at most: the display is off, and may be turned on for this screen until then.
+        Keep,       // The display stays on from now, or no longer.
         // From the helper.
         Ready = 65,
         Look,       // What has the input, and on which display.
         Page,       // How the sign-in page compares with its first picture.
         Account,    // After a withdrawal: what was going on has ended, and what came back.
         Finished,   // The last one.
+        Display,    // What became of a wake, and whether the display is being kept on.
     }
+
+    // What became of the one event that wakes a display.
+    internal enum FronteraWakeResult : byte { None, Sent, Late, OtherScreen, ScreenSaver, Unknown, Refused }
 
     internal sealed class FronteraHelperMessage
     {
@@ -30,9 +36,9 @@ namespace EightWest.Agent
         internal uint Helper, SectionBytes;            // Open
         internal byte[] PeerLink;                      // Open
         internal ulong Section, Channel;               // Open
-        internal ulong Revision;                       // Permit, Revoke; Account names the withdrawal that it answers
-        internal ulong Look;                           // Permit: the look that it rests on; Look: its own number; Page: the display it was of
-        internal ulong At;                             // Permit: its end; Look, Page: when Windows was asked
+        internal ulong Revision;                       // Permit, Revoke, Wake, Keep; Account and Display name the one that they answer
+        internal ulong Look;                           // Permit, Wake: the look that it rests on; Look: its own number; Page: the display it was of
+        internal ulong At;                             // Permit, Wake: its end; Look, Page: when Windows was asked
         internal uint Generation, Mapping;             // Permit; Account has the last ones
         internal uint Context, Layout;                 // Permit: the Agent's own numbers
         internal uint Session;                         // Look
@@ -40,10 +46,12 @@ namespace EightWest.Agent
         internal bool UiAccess;                        // Look
         internal FronteraLayoutIdentity Display;       // Look, or null
         internal ulong Sequence;                       // Page
-        internal uint PageRevision;                    // Page
+        internal uint PageRevision;                    // Page; Permit: the page that it names, or zero when it names none
         internal FronteraPageComparison Comparison;    // Page
         internal uint Capture, Publication;            // Account: the last ones there were, or zero
         internal bool WorkSettled, InputsReleased, PrivateWiped, SharedReturned; // Account
+        internal bool On;                              // Keep; Display: it is being kept on
+        internal FronteraWakeResult Woken;             // Display
 
         internal FronteraHelperMessage(FronteraHelperOp op) { Op = op; }
         internal bool EverythingBack => WorkSettled && InputsReleased && PrivateWiped && SharedReturned;
@@ -65,8 +73,15 @@ namespace EightWest.Agent
                         && f.U64(ref m.Channel) && m.Channel != 0 && m.Channel != m.Section;
                 case FronteraHelperOp.Permit:
                     return f.U64(ref m.Revision) && m.Revision != 0 && Moment(f, ref m.Look) && Moment(f, ref m.At) && f.U32(ref m.Generation) && f.U32(ref m.Mapping) && (m.Generation != 0 || m.Mapping == 0)
-                        && f.U32(ref m.Context) && f.U32(ref m.Layout) && (m.Layout != 0 || m.Mapping == 0);
+                        && f.U32(ref m.Context) && f.U32(ref m.Layout) && (m.Layout != 0 || m.Mapping == 0) && f.U32(ref m.PageRevision) && (m.Mapping != 0 || m.PageRevision == 0);
                 case FronteraHelperOp.Revoke: return f.U64(ref m.Revision) && m.Revision != 0;
+                case FronteraHelperOp.Wake: return f.U64(ref m.Revision) && m.Revision != 0 && Moment(f, ref m.Look) && Moment(f, ref m.At);
+                case FronteraHelperOp.Keep: return f.U64(ref m.Revision) && m.Revision != 0 && f.Yes(ref m.On);
+                case FronteraHelperOp.Display:
+                    var woken = (byte)m.Woken;
+                    if (!f.U64(ref m.Revision) || m.Revision == 0 || !f.Choice(ref woken, 6) || !f.Yes(ref m.On)) return false;
+                    m.Woken = (FronteraWakeResult)woken;
+                    return true;
                 case FronteraHelperOp.Finish:
                 case FronteraHelperOp.Ready:
                 case FronteraHelperOp.Finished: return true;
@@ -141,7 +156,7 @@ namespace EightWest.Agent
 
     internal sealed class FronteraHelperOrder
     {
-        private bool _opened, _ready, _finishing, _finished;
+        private bool _opened, _ready, _finishing, _finished, _woken;
         internal bool Finished => _finished;
 
         private static bool Once(ref bool done, bool allowed)
@@ -159,11 +174,14 @@ namespace EightWest.Agent
                 case FronteraHelperOp.Open: return Once(ref _opened, true);
                 case FronteraHelperOp.Ready: return Once(ref _ready, _opened);
                 case FronteraHelperOp.Permit:
-                case FronteraHelperOp.Revoke: return _ready && !_finishing;
+                case FronteraHelperOp.Revoke:
+                case FronteraHelperOp.Keep: return _ready && !_finishing;
+                case FronteraHelperOp.Wake: return Once(ref _woken, _ready && !_finishing);
                 case FronteraHelperOp.Finish: return Once(ref _finishing, _opened);
                 case FronteraHelperOp.Look:
                 case FronteraHelperOp.Page:
-                case FronteraHelperOp.Account: return _ready;
+                case FronteraHelperOp.Account:
+                case FronteraHelperOp.Display: return _ready;
                 case FronteraHelperOp.Finished: return Once(ref _finished, _finishing);
                 default: return false;
             }
@@ -197,7 +215,7 @@ namespace EightWest.Agent
                 byte[] bytes;
                 lock (_gate)
                 {
-                    if (_broken || message.Op > FronteraHelperOp.Finish || _sent == uint.MaxValue) return false;
+                    if (_broken || message.Op >= FronteraHelperOp.Ready || _sent == uint.MaxValue) return false;
                     bytes = FronteraHelperRecord.Encode(message, _link, _sent + 1);
                     if (bytes == null) { _broken = true; throw new InvalidDataException("Invalid helper message " + message.Op + "."); }
                     if (!_order.Next(message.Op)) return false;

@@ -22,6 +22,8 @@ internal static class ScreensPlan
 {
     private static readonly string Folder = Path.GetDirectoryName(Path.GetFullPath(typeof(ScreensPlan).Assembly.Location));
 
+    private static bool SettledOnce;
+
     internal static FronteraHelperWindows Launcher(string pin = null)
     {
         pin = pin ?? File.ReadAllText(Path.Combine(Folder, "helper-pin.txt")).Trim();
@@ -52,6 +54,7 @@ internal static class ScreensPlan
         private readonly Thread _allowing;
         private FronteraConsoleObservation _seen;
         internal readonly FronteraConsoleScreens Screens;
+        private readonly FronteraDisplayWatch _display;
         internal readonly List<string> Log = new List<string>();
         internal readonly List<double> Times = new List<double>();
         internal FronteraScreenHelper Helper;
@@ -63,7 +66,8 @@ internal static class ScreensPlan
 
         internal Attempt()
         {
-            Screens = new FronteraConsoleScreens(() => Now, FronteraTunnelWindows.ReadPhysicalSnapshot, Launcher());
+            _display = new FronteraDisplayWatch(() => Screens?.Invalidate());
+            Screens = new FronteraConsoleScreens(() => Now, FronteraTunnelWindows.ReadPhysicalSnapshot, Launcher(), () => _display.State, Write);
             _since = Now;
             Screens.Start(_viewer.Id, () => { }, () => { _doubt = true; Screens.Revoke(); });
             _allowing = new Thread(Allow) { IsBackground = true };
@@ -101,7 +105,7 @@ internal static class ScreensPlan
                             Write($"shows {seen.Kind} context={seen.Context} prelogon={seen.Prelogon} {seen.Width}x{seen.Height} stop={seen.Coverage}");
                         }
                         _seen = seen;
-                        Screens.Permit(new FronteraScreenStamp(_generation, _generation), seen, look.At + 250);
+                        Screens.Permit(new FronteraScreenStamp(_generation, _generation), look, look.At + 250);
                     }
                 }
                 Thread.Sleep(80);
@@ -160,7 +164,7 @@ internal static class ScreensPlan
         }
 
         internal FronteraTunnelRunDrain Settle() { StopAllowing(); return Screens.SettleAsync(Now + 3500).GetAwaiter().GetResult(); }
-        public void Dispose() { StopAllowing(); Screens.Dispose(); _viewer.Dispose(); }
+        public void Dispose() { StopAllowing(); Screens.Dispose(); _display.Dispose(); _viewer.Dispose(); }
     }
 
     // On whatever secure screen is there when it starts.
@@ -179,7 +183,8 @@ internal static class ScreensPlan
                 note("helper-privileges", Privileges(process, out var left) && left <= 1, "left=" + left);
                 note("helper-starts-nothing", InJob(process), "");
             }
-            note("peer-memory-read-only", attempt.Say("write") == "readonly", "");
+            var memory = attempt.Say("write");
+            note("peer-memory-read-only", memory == "readonly", memory);
             attempt.Times.Clear();
             attempt.None = 0;
             var context = attempt.Context;
@@ -201,8 +206,11 @@ internal static class ScreensPlan
             var shown = attempt.Until(() => attempt.Pictures > 5, 10000);
             var clock = Stopwatch.StartNew();
             var drain = attempt.Settle();
-            note("settles-clean", shown && drain.Confirmed, $"ms={clock.ElapsedMilliseconds} work={drain.WorkSettled} inputs={drain.HeldInputsReleased} buffers={drain.BuffersReturned}");
+            foreach (var line in attempt.Lines) note("log", true, line);
+            SettledOnce = shown && drain.Confirmed;
+            note("settles-clean", SettledOnce, $"ms={clock.ElapsedMilliseconds} work={drain.WorkSettled} inputs={drain.HeldInputsReleased} buffers={drain.BuffersReturned}");
         }
+        if (!SettledOnce) return; // Nothing below could pass.
         note("no-helper-left", Process.GetProcessesByName("helper_fixture").Length == 0, "");
         var refused = Launcher(new string('0', 64)).StartAsync(FronteraTunnelWindows.ReadPhysicalSnapshot().ConsoleBefore, FronteraPeerRecord.Random(16)).GetAwaiter().GetResult();
         note("wrong-image-refused", refused == null, "");
@@ -211,7 +219,7 @@ internal static class ScreensPlan
         Cycle();
         var before = Handles();
         var clean = 0;
-        for (var round = 0; round < 20 && !stopped.IsCancellationRequested; round++) if (Cycle()) clean++;
+        for (var round = 0; round < 20 && clean == round && !stopped.IsCancellationRequested; round++) if (Cycle()) clean++;
         var after = Handles();
         note("twenty-attempts", clean == 20, "clean=" + clean);
         note("handles-after-twenty", after <= before + 10, $"before={before} after={after}");
