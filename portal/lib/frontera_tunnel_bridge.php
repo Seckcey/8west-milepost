@@ -297,6 +297,7 @@ function mp_frontera_tunnel_validate_endpoints(array $profileConfig): ?array
 function mp_frontera_tunnel_device_fields(string $operation): ?array
 {
     return match ($operation) {
+        'console_locked' => [],
         'poll' => ['public_key', 'lease'],
         'registration_open' => ['public_key', 'nonce'],
         'registration_status' => ['public_key', 'lease', 'nonce', 'retired_generation'],
@@ -310,11 +311,14 @@ function mp_frontera_tunnel_device_fields(string $operation): ?array
 
 function mp_frontera_tunnel_lease_device_op(string $operation): bool
 {
-    return in_array($operation, ['poll', 'registration_open', 'registration_status'], true);
+    return in_array($operation, ['poll', 'registration_open', 'registration_status', 'console_locked'], true);
 }
 
 function mp_frontera_tunnel_validate_device_fields(array $input, array $fields): bool
 {
+    if (($input['op'] ?? null) === 'console_locked') {
+        return $fields === [];
+    }
     return mp_frontera_tunnel_sec1_p256_public_key($input['public_key'] ?? null)
         && (!in_array('lease', $fields, true) || mp_frontera_tunnel_sha256_hex($input['lease'] ?? null))
         && (!in_array('nonce', $fields, true) || mp_frontera_tunnel_sha256_hex($input['nonce'] ?? null))
@@ -465,6 +469,10 @@ function mp_frontera_tunnel_validate_response(
     }
 
     switch ($operation) {
+        case 'console_locked':
+            return $state === 'locked' && mp_frontera_tunnel_require_exact_fields($reply, ['protocol', 'state'])
+                ? ['protocol' => MP_FRONTERA_TUNNEL_PROTOCOL, 'state' => 'locked']
+                : null;
         case 'registration_open':
         case 'registration_status':
             $isStatus = $operation === 'registration_status';
@@ -514,9 +522,9 @@ function mp_frontera_tunnel_validate_response(
             ];
 
         case 'status':
-            if ($state === 'waiting') {
+            if (in_array($state, ['waiting', 'locked'], true)) {
                 return mp_frontera_tunnel_require_exact_fields($reply, ['protocol', 'state'])
-                    ? ['protocol' => MP_FRONTERA_TUNNEL_PROTOCOL, 'state' => 'waiting']
+                    ? ['protocol' => MP_FRONTERA_TUNNEL_PROTOCOL, 'state' => $state]
                     : null;
             }
             if ($state === 'ready'

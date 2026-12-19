@@ -346,6 +346,20 @@ $check(mp_frontera_tunnel_device_call($pdo, $authenticated, 'prove',
 
 $transportShouldNotRun = static function (): never { throw new RuntimeException('Ineligible device reached the bridge'); };
 $unavailable = mp_frontera_tunnel_unavailable();
+$notice = ['generation' => $generation];
+$lockState = ['protocol' => MP_FRONTERA_TUNNEL_PROTOCOL, 'state' => 'locked'];
+$lockTransport = static fn (): string => json_encode($lockState, JSON_THROW_ON_ERROR);
+$check(mp_frontera_tunnel_device_call($pdo, $authenticated, 'console_locked', $notice, $lockTransport) === $lockState,
+    'An enrolled Windows device may report its own console lock');
+$check(mp_frontera_tunnel_staff_status($pdo, 105, 7, 19, 42, $lockTransport)
+    === ['state' => 'locked', 'target' => null, 'binding' => null],
+    'Locked computers have no connection target or binding');
+$check(mp_frontera_tunnel_staff_status($pdo, 106, 7, 19, 42, $transportShouldNotRun) === null,
+    'An unrelated technician cannot learn the lock state');
+$check(mp_frontera_tunnel_device_call($pdo, array_replace($authenticated, ['tenant_id' => 8]),
+    'console_locked', $notice, $transportShouldNotRun) === $unavailable, 'Wrong tenant cannot report a lock');
+$check(mp_frontera_tunnel_device_call($pdo, $authenticated, 'console_locked', ['generation' => $generation + 1],
+    $transportShouldNotRun) === $unavailable, 'Wrong enrollment cannot report a lock');
 $check(mp_frontera_tunnel_device_call($pdo, $authenticated, 'prove', array_replace($proof, [
     'generation' => $generation - 1,
 ]), $transportShouldNotRun) === $unavailable, 'An echoed generation cannot overrule the primary generation');

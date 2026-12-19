@@ -24,6 +24,7 @@ function mp_frontera_tunnel_staff_reply(
     header('Content-Type: text/html; charset=utf-8');
     $message = match ($reply['state']) {
         'sign_in_required' => 'You signed in with a Milepost password. This computer requires 8 West ID for Frontera.',
+        'locked' => 'Windows is locked. Unlock the computer, then return to its page and refresh its status.',
         'stopped' => 'The Frontera request was canceled before a live connection opened.',
         'stop_confirmed' => 'Frontera confirmed cleanup on the computer.',
         'stop_unconfirmed' => 'Frontera could not confirm cleanup on the computer.',
@@ -120,12 +121,14 @@ function mp_frontera_tunnel_staff_reader(PDO $pdo, array $actor, int $clientId, 
     };
 }
 
-function mp_frontera_tunnel_staff_ready(?array $snapshot, string $target): ?string
+function mp_frontera_tunnel_staff_ready(?array $snapshot, string $target, ?bool &$locked = null): ?string
 {
+    $locked = false;
     if ($snapshot === null) {
         return null;
     }
     $reply = mp_frontera_tunnel_bridge_call($snapshot['config'], 'status', $snapshot['staff']);
+    $locked = $reply['state'] === 'locked';
     if ($reply['state'] !== 'ready') {
         return null;
     }
@@ -158,8 +161,14 @@ function mp_frontera_tunnel_staff_open(
     if ($before === null || $before['config'] !== $config) {
         mp_frontera_tunnel_staff_reply(503, $unavailable, $json, $agentId);
     }
-    $binding = mp_frontera_tunnel_staff_ready($before, $input['target']);
-    if ($binding === null || !$reopen() || !mp_frontera_tunnel_snapshots_match($before, $read())) {
+    $binding = mp_frontera_tunnel_staff_ready($before, $input['target'], $locked);
+    if (!$reopen() || !mp_frontera_tunnel_snapshots_match($before, $read())) {
+        mp_frontera_tunnel_staff_reply(503, $unavailable, $json, $agentId);
+    }
+    if ($locked) {
+        mp_frontera_tunnel_staff_reply(409, ['state' => 'locked'], $json, $agentId);
+    }
+    if ($binding === null) {
         mp_frontera_tunnel_staff_reply(503, $unavailable, $json, $agentId);
     }
     $now = mp_frontera_tunnel_now_ms();

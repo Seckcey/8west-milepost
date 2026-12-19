@@ -183,10 +183,11 @@ function mp_computer_head(array $c): void
             <button type="button" disabled aria-describedby="cp-frontera-state">Frontera</button>
             <span class="cp-menu-why" id="cp-frontera-state"><?= match ($frontera['state'] ?? null) {
                 'offline' => 'Computer offline',
+                'locked' => 'Windows is locked. Unlock the computer, then refresh its status.',
                 'waiting' => 'Waiting for Frontera to check in',
                 default => 'Service unavailable',
             } ?></span>
-            <?php if (($frontera['state'] ?? null) === 'waiting'): ?>
+            <?php if (in_array($frontera['state'] ?? null, ['waiting', 'locked'], true)): ?>
               <a href="agent.php?id=<?= $id ?>&amp;frontera_check=1" aria-describedby="cp-frontera-state">Refresh status</a>
             <?php endif; ?>
           <?php endif; ?>

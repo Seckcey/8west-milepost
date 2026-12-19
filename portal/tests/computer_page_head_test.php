@@ -89,6 +89,13 @@ function head(array $over = []): string
     $render();
     return (string)ob_get_clean();
 }
+$lockedComputer = ['id' => 7, 'client_id' => 3, 'client_name' => 'Sample', 'display_name' => 'Desk',
+    'hostname' => 'TEST', 'os_name' => 'Windows', 'os_version' => '10', 'local_ip' => '', 'last_seen_at' => '2026-11-11 10:00:00',
+    'frontera' => ['version' => 2, 'state' => 'locked', 'target' => null]];
+$lockedHead = head(['agent' => $lockedComputer, 'remoteDecision' => ['launch_allowed' => true]]);
+head_check(str_contains($lockedHead, 'Windows is locked.') && str_contains($lockedHead, 'agent.php?id=7&amp;frontera_check=1')
+    && !str_contains($lockedHead, 'action="/frontera-v2.php"') && str_contains($lockedHead, 'href="remote.php?id=7"'),
+    'Locked Windows shows refresh and keeps the separately authorized RustDesk link without offering a stale Frontera launch');
 $has = static fn(string $html, string ...$all): bool => array_reduce($all, static fn(bool $ok, string $s): bool => $ok && str_contains($html, $s), true);
 $none = static fn(string $html, string ...$all): bool => array_reduce($all, static fn(bool $ok, string $s): bool => $ok && !str_contains($html, $s), true);
 
