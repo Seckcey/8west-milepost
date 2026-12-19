@@ -507,23 +507,24 @@ test('Computer page: an action bar by state, a facts strip, and five tabs over t
   assert.ok(head.includes('$remoteCallout = $isWindows && !$canConnect && !$neverSeen;'), 'the reasons are said online and offline');
   assert.ok(head.includes('<?php if ($tabbed && $isWindows && $online && $isAdmin): ?>') && head.includes('data-cp-go="console" data-cp-restart>Restart</a>'), 'Restart: administrators, a link to the command form');
   assert.ok(workspace.includes("if (type) { type.value = 'restart'; type.dispatchEvent(new Event('change', { bubbles: true })); type.focus(); }"), 'Restart chooses the option; the form is what sends it');
-  assert.deepEqual(head.match(/<form\b(?:"[^"]*"|[^">])*>/g), [
-    `<form id="cp-frontera-open" method="post" action="<?= $fronteraV2 ? '/frontera-v2.php' : 'frontera.php' ?>">`,
+  const fronteraOpen = `<form id="cp-frontera-open"<?= $class !== '' ? ' class="cp-connect"' : '' ?> method="post" action="<?= $v2 ? '/frontera-v2.php' : 'frontera.php' ?>">`;
+  assert.deepEqual(head.split('\n').map((line) => line.trim()).filter((line) => line.startsWith('<form')), [
     '<form method="post" class="inline-form cp-wake">',
+    fronteraOpen,
   ], 'the head only offers the Frontera and Wake forms');
-  const fronteraForm = head.match(/<\?php if \(\$previousRequest\): \?>[^?]*<\?php elseif \(\$canConnectFrontera\): \?>\s*(<form\b[\s\S]*?<\/form>)/)?.[1];
+  const fronteraForm = head.match(/function mp_computer_head_frontera_form\([\s\S]*?\?>\s*(<form\b[\s\S]*?<\/form>)/)?.[1];
   assert.deepEqual(fronteraForm?.split('\n').map((line) => line.trim()), [
-    `<form id="cp-frontera-open" method="post" action="<?= $fronteraV2 ? '/frontera-v2.php' : 'frontera.php' ?>">`,
+    fronteraOpen,
     '<input type="hidden" name="csrf" value="<?= e($csrf) ?>">',
     '<input type="hidden" name="id" value="<?= $id ?>">',
-    '<input type="hidden" name="target" value="<?= e($fronteraTarget) ?>">',
-    `<input type="hidden" name="action" value="<?= $fronteraV2 ? 'open' : 'connect' ?>">`,
-    '<button type="submit" aria-describedby="cp-frontera-state">Frontera</button>',
+    '<input type="hidden" name="target" value="<?= e($target) ?>">',
+    `<input type="hidden" name="action" value="<?= $v2 ? 'open' : 'connect' ?>">`,
+    `<button type="submit"<?= $class !== '' ? ' class="' . e($class) . '"' : ' aria-describedby="cp-frontera-state"' ?>><?= e($label) ?></button>`,
     '</form>',
-  ], 'Frontera only submits a same-origin CSRF-protected Connect for a ready computer');
-  assert.deepEqual(head.match(/<button\b[^>]*\bform="cp-frontera-open"[^>]*>[^<]*<\/button>/g), [
-    '<button type="submit" form="cp-frontera-open" class="btn-primary btn-sm">Continue in Frontera</button>',
-  ], 'Windows sign-in reuses the same form with no action, target or method override');
+  ], 'Frontera only submits a same-origin CSRF-protected Connect');
+  assert.equal(head.match(/mp_computer_head_frontera_form\(\$id/g)?.length, 2, 'one form, as the main button or inside the menu');
+  assert.ok(head.includes('$fronteraFallback = !$canConnect && $canConnectFrontera && !$fronteraBusy;')
+    && head.includes('<?php elseif ($canConnectFrontera): ?>\n            <?php mp_computer_head_frontera_form('), 'and only for a ready computer, with RustDesk first');
   assert.ok(head.includes('<input type="hidden" name="action" value="wol_send">') && head.includes('$canWakeNow  = $canWake && !$online && $wolMac !== \'\' && $wolSender;'), 'Wake stays one click, on its existing conditions');
   // the terminal is a link to its own page with this computer chosen (P12), offered only on $canTerminal
   assert.deepEqual(head.match(/[^\n]*terminal\.php[^\n]*/g).map((line) => line.trim()), [

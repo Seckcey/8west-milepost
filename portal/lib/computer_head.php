@@ -51,24 +51,25 @@ function mp_computer_head(array $c): void
     $frontera = !$native && $isWindows && is_array($agent['frontera'] ?? null) ? $agent['frontera'] : null;
     $fronteraV2 = ($frontera['version'] ?? null) === 2;
     $fronteraTarget = $frontera['target'] ?? null;
-    $canConnectFrontera = ($frontera['state'] ?? null) === 'ready' && is_string($fronteraTarget)
-        && preg_match('/\A[0-9a-f]{64}\z/', $fronteraTarget) === 1;
-    $canSignInToWindows = $fronteraV2 && $online && $canConnect
-        && ($remoteDecision['credential_allowed'] ?? false) === true
-        && ($frontera['windows_handoff'] ?? false) === true && empty($frontera['requires_id'])
-        && ($canConnectFrontera || in_array($frontera['state'] ?? null, ['waiting', 'locked'], true));
-    $windowsGuide = $canSignInToWindows && ($_SERVER['REQUEST_METHOD'] ?? null) === 'GET'
-        && count($_GET) === 2 && ($_GET['id'] ?? null) === (string)$id
-        && in_array($_GET['frontera_windows'] ?? null, ['1', 'check'], true);
-    // Use the same session admission check as open. Only Windows can confirm sign-in.
-    $previousRequest = $windowsGuide && !empty($frontera['request_open']);
-    $resumeFrontera = $windowsGuide && !$previousRequest && $_GET['frontera_windows'] === 'check' && $canConnectFrontera;
+    $fronteraSignIn = $fronteraV2 && !empty($frontera['requires_id']);
+    // Never offer a sign-in that the launch page would refuse.
+    $fronteraNoSignIn = $fronteraSignIn && empty($frontera['sign_in_ready']);
+    $canConnectFrontera = $online && ($frontera['state'] ?? null) === 'ready' && is_string($fronteraTarget)
+        && preg_match('/\A[0-9a-f]{64}\z/', $fronteraTarget) === 1 && !$fronteraNoSignIn;
+    // The page applies the same admission rule as the launch: one Frontera request at a time.
+    $fronteraBusy = !empty($frontera['request_open']);
+    // RustDesk is the normal way in. Frontera takes its place only when RustDesk is not ready here.
+    $fronteraFallback = !$canConnect && $canConnectFrontera && !$fronteraBusy;
     $checkFronteraViewer = !$fronteraV2 && $canConnectFrontera && function_exists('mp_frontera_bridge_config')
         && (mp_frontera_bridge_config()['managed_preview'] ?? false) === true;
     // Remote access is not ready: say why under the head, online or offline. Offline, the reasons still
     // apply (and "not currently online" is one of them), so they are not left for another page.
     $remoteCallout = $isWindows && !$canConnect && !$neverSeen;
     $remoteReasons = $remoteCallout ? array_values(array_map('strval', (array)($remoteDecision['reason_codes'] ?? []))) : [];
+    // A RustDesk session may still be in use: say so first, never behind "more reasons".
+    if (in_array('remote_session_may_be_active', $remoteReasons, true)) {
+        $remoteReasons = array_values(array_unique(['remote_session_may_be_active', ...$remoteReasons]));
+    }
     // The tabbed page (the workspace) is where the head's menus and Restart lead: its script opens the
     // tab and the section. The classic layout has every section on one page and no such script, so
     // there the head offers only what works as a plain link or form.
@@ -99,27 +100,26 @@ function mp_computer_head(array $c): void
        address, so this page shows one only to a viewer, who may not manage it. */ ?>
     <?php if ($frontera !== null): ?>
       <?php
-      $primaryConnect = $canConnect || $canConnectFrontera;
-      $summaryClass = $primaryConnect ? 'btn-primary ep-button ep-button-primary' : ($tabbed ? 'ep-button' : 'btn-ghost ep-button');
+      $fronteraLabel = $fronteraSignIn ? 'Sign in with 8 West ID' : 'Connect with Frontera';
+      // The older viewer check needs its menu. The current one can be a single button.
+      $fronteraButton = $fronteraFallback && $fronteraV2;
       $showFronteraStatus = ($_SERVER['REQUEST_METHOD'] ?? null) === 'GET'
           && count($_GET) === 2 && ($_GET['id'] ?? null) === (string)$id && ($_GET['frontera_check'] ?? null) === '1';
       ?>
+      <?php if ($canConnect): ?>
+      <a class="btn-primary ep-button ep-button-primary" href="remote.php?id=<?= $id ?>" title="Connect to this computer's screen.">Connect</a>
+      <?php endif; ?>
+      <?php if ($fronteraButton): mp_computer_head_frontera_form($id, $csrf, $fronteraTarget, true, $fronteraLabel, 'btn-primary ep-button ep-button-primary'); else: ?>
       <details class="ep-actions-menu cp-menu"<?= $tabbed ? ' data-cp-menu' : '' ?><?= $showFronteraStatus ? ' open' : '' ?>>
-        <summary class="<?= $summaryClass ?>"><?= $primaryConnect ? 'Connect' : 'Remote access' ?> <?= mp_endpoint_icon('chevron') ?></summary>
+        <summary class="<?= $fronteraFallback ? 'btn-primary ep-button ep-button-primary' : ($tabbed ? 'ep-button' : 'btn-ghost ep-button') ?>"><?= $canConnect ? "RustDesk didn't connect?" : ($fronteraFallback ? 'Connect with Frontera' : 'Remote access') ?> <?= mp_endpoint_icon('chevron') ?></summary>
         <div>
-          <a href="remote.php?id=<?= $id ?>"><?= $canConnect ? 'RustDesk' : 'RustDesk setup' ?></a>
-          <?php if ($previousRequest): ?>
+          <?php if (!$canConnect): ?><a href="remote.php?id=<?= $id ?>">RustDesk setup</a><?php endif; ?>
+          <?php if ($fronteraBusy): ?>
             <button type="button" disabled aria-describedby="cp-frontera-state">Frontera</button>
-            <span class="cp-menu-why" id="cp-frontera-state">An earlier request is still open.</span>
+            <span class="cp-menu-why" id="cp-frontera-state">A Frontera request is still open. Use Stop in its tab, or wait for it to expire.</span>
           <?php elseif ($canConnectFrontera): ?>
-            <form id="cp-frontera-open" method="post" action="<?= $fronteraV2 ? '/frontera-v2.php' : 'frontera.php' ?>">
-              <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
-              <input type="hidden" name="id" value="<?= $id ?>">
-              <input type="hidden" name="target" value="<?= e($fronteraTarget) ?>">
-              <input type="hidden" name="action" value="<?= $fronteraV2 ? 'open' : 'connect' ?>">
-              <button type="submit" aria-describedby="cp-frontera-state">Frontera</button>
-            </form>
-            <span class="cp-menu-why" id="cp-frontera-state"<?= $checkFronteraViewer ? ' role="status"' : '' ?>><?= $fronteraV2 && !empty($frontera['requires_id']) ? 'Sign in with 8 West ID to connect' : 'Managed access' ?></span>
+            <?php mp_computer_head_frontera_form($id, $csrf, $fronteraTarget, $fronteraV2, $fronteraSignIn ? $fronteraLabel : 'Frontera'); ?>
+            <span class="cp-menu-why" id="cp-frontera-state"<?= $checkFronteraViewer ? ' role="status"' : '' ?>><?= $fronteraSignIn ? 'Frontera needs your 8 West ID sign-in.' : 'Connect with Frontera instead.' ?></span>
             <?php if ($checkFronteraViewer): ?>
             <script>
             (() => {
@@ -181,7 +181,8 @@ function mp_computer_head(array $c): void
               });
 
               menu.addEventListener('toggle', () => { if (!menu.open) abandon(); });
-              menu.addEventListener('click', event => {
+              // The RustDesk button sits beside this menu, so choosing it must end the check too.
+              menu.parentElement.addEventListener('click', event => {
                 if (event.target instanceof Element && event.target.closest('a[href], summary')) abandon();
               });
               menu.addEventListener('keydown', event => { if (event.key === 'Escape') abandon(); });
@@ -194,21 +195,20 @@ function mp_computer_head(array $c): void
             <?php endif; ?>
           <?php else: ?>
             <button type="button" disabled aria-describedby="cp-frontera-state">Frontera</button>
-            <span class="cp-menu-why" id="cp-frontera-state"><?= match ($frontera['state'] ?? null) {
+            <span class="cp-menu-why" id="cp-frontera-state"><?= match ($online ? ($frontera['state'] ?? null) : 'offline') {
                 'offline' => 'Computer offline',
-                'locked' => $canSignInToWindows ? 'Windows is locked.' : 'Windows is locked. Unlock the computer, then refresh its status.',
+                'locked' => 'Windows is locked. Frontera on this computer needs it unlocked first.',
                 'waiting' => 'Waiting for Frontera to check in',
+                'ready' => $fronteraNoSignIn ? 'Frontera needs an 8 West ID sign-in, which is not turned on here.' : 'Service unavailable',
                 default => 'Service unavailable',
             } ?></span>
-            <?php if (in_array($frontera['state'] ?? null, ['waiting', 'locked'], true)): ?>
+            <?php if ($online && in_array($frontera['state'] ?? null, ['waiting', 'locked'], true)): ?>
               <a href="agent.php?id=<?= $id ?>&amp;frontera_check=1" aria-describedby="cp-frontera-state">Refresh status</a>
             <?php endif; ?>
           <?php endif; ?>
-          <?php if ($canSignInToWindows): ?>
-            <a href="agent.php?id=<?= $id ?>&amp;frontera_windows=1#frontera-windows">Windows sign-in via RustDesk</a>
-          <?php endif; ?>
         </div>
       </details>
+      <?php endif; ?>
     <?php elseif (!empty($remoteDecision['launch_allowed'])): ?>
       <a class="btn-primary ep-button ep-button-primary" href="remote.php?id=<?= $id ?>" title="Connect to this computer's screen.">Connect</a>
     <?php elseif ($agentPlatform === 'macos' && !empty($remoteDecision['attended_launch_allowed'])): ?>
@@ -297,38 +297,10 @@ function mp_computer_head(array $c): void
     <p class="cp-head-note"><?= e(lan_wake_verdict_text($wolVerdict)) ?></p>
   <?php endif; ?>
 </div>
-<?php if ($windowsGuide): ?>
-<section class="cp-callout" id="frontera-windows" aria-labelledby="frontera-windows-title">
-  <div>
-    <p class="cp-callout-title" id="frontera-windows-title">Sign in to Windows on <?= e($agent['display_name'] ?: $agent['hostname']) ?></p>
-    <?php if (!$previousRequest): ?>
-    <p>Open RustDesk and sign in on the Windows screen. Leave RustDesk connected and return to this tab. Closing it can lock the computer again.</p>
-    <?php endif; ?>
-    <p role="status"><?= match (true) {
-        $previousRequest => 'Use Stop in the earlier Frontera tab, then check again. If that tab closed, wait for the request to expire.',
-        $resumeFrontera => 'Continue only when you see the Windows desktop in RustDesk. Stop Frontera before closing RustDesk.',
-        $frontera['state'] === 'locked' => 'Windows last reported a lock. After signing in, allow about 30 seconds for an update and check again.',
-        $frontera['state'] === 'waiting' => 'Waiting for Frontera to check in. Once you see the desktop, check again.',
-        default => 'When you see the desktop, check Frontera here.',
-    } ?></p>
-  </div>
-  <div class="cp-callout-actions">
-    <?php if (!$previousRequest): ?>
-    <a class="<?= $resumeFrontera ? 'btn-ghost' : 'btn-primary' ?> btn-sm" href="remote.php?id=<?= $id ?>" target="_blank" rel="noopener noreferrer">Open RustDesk</a>
-    <?php endif; ?>
-    <?php if ($resumeFrontera): ?>
-      <button type="submit" form="cp-frontera-open" class="btn-primary btn-sm">Continue in Frontera</button>
-    <?php else: ?>
-      <a class="btn-ghost btn-sm" href="agent.php?id=<?= $id ?>&amp;frontera_windows=check">Check Frontera</a>
-    <?php endif; ?>
-    <a class="btn-ghost btn-sm" href="agent.php?id=<?= $id ?>">Back to computer</a>
-  </div>
-</section>
-<?php endif; ?>
 <?php if ($remoteCallout): ?>
 <?php // Why Connect is not offered, said once under the head instead of inside Computer details. ?>
 <div class="cp-callout" role="note">
-  <div><?php if ($frontera !== null): ?><p class="cp-callout-title">RustDesk isn't ready on this computer</p><?php else: ?><p class="cp-callout-title">Remote access isn't ready on this computer</p><?php endif; ?>
+  <div><?php if ($frontera !== null): ?><p class="cp-callout-title">RustDesk isn't ready on this computer</p><?php if ($fronteraFallback): ?><p>You can connect with Frontera instead.</p><?php endif; ?><?php else: ?><p class="cp-callout-title">Remote access isn't ready on this computer</p><?php endif; ?>
     <?php if ($remoteReasons): ?>
       <?php // The first three reasons are in view; a longer list waits behind one line, so the callout
             // stays short above every tab. ?>
@@ -355,6 +327,38 @@ function mp_computer_head(array $c): void
 </div>
 <?php endif; ?>
 <?php
+}
+
+/** The one form that starts Frontera. The launch page checks the person, the computer and the target again. */
+function mp_computer_head_frontera_form(
+    int $id, string $csrf, string $target, bool $v2, string $label, string $class = ''
+): void {
+    ?>
+            <form id="cp-frontera-open"<?= $class !== '' ? ' class="cp-connect"' : '' ?> method="post" action="<?= $v2 ? '/frontera-v2.php' : 'frontera.php' ?>">
+              <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+              <input type="hidden" name="id" value="<?= $id ?>">
+              <input type="hidden" name="target" value="<?= e($target) ?>">
+              <input type="hidden" name="action" value="<?= $v2 ? 'open' : 'connect' ?>">
+              <button type="submit"<?= $class !== '' ? ' class="' . e($class) . '"' : ' aria-describedby="cp-frontera-state"' ?>><?= e($label) ?></button>
+            </form>
+    <?php if ($v2): ?>
+            <script>
+            (() => {
+              // One press, one request. A second would replace the page that holds Stop. The browser does not
+              // say when someone cancels the load, so Escape or ten seconds here makes the button work again.
+              const form = document.getElementById('cp-frontera-open');
+              let timer = 0;
+              const reset = () => { clearTimeout(timer); timer = 0; };
+              form.addEventListener('submit', event => {
+                if (timer) event.preventDefault();
+                else if (!event.defaultPrevented) timer = setTimeout(reset, 10000);
+              });
+              document.addEventListener('keydown', event => { if (event.key === 'Escape') reset(); });
+              window.addEventListener('pageshow', event => { if (event.persisted) reset(); });
+            })();
+            </script>
+    <?php endif; ?>
+    <?php
 }
 
 /**

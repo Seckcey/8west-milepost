@@ -94,12 +94,12 @@ function frontera_check_unconfigured(string $base, string $root, PDO $pdo): void
     frontera_fixture_configure($root, ['origin' => 'http://127.0.0.1:0/path', 'secret' => str_repeat('a', 64)]);
     $html = frontera_request($base, '/fixture-head.php');
     $head = frontera_read_html($html);
-    $menu = '//details[normalize-space(summary)="Connect"]';
+    $menu = '//details[.//*[@id="cp-frontera-state"]]';
     frontera_check(
-        $head->evaluate('count(' . $menu . '//a[@href="remote.php?id=31" and normalize-space()="RustDesk"])') === 1.0
+        $head->evaluate('count(//a[@href="remote.php?id=31" and normalize-space()="Connect"])') === 1.0
         && $head->evaluate('count(' . $menu . '//button[@disabled and contains(normalize-space(), "Frontera")])') === 1.0
         && str_contains($html['body'], 'Service unavailable'),
-        'The unavailable Frontera choice leaves RustDesk in the Connect menu',
+        'The unavailable Frontera choice leaves RustDesk as the Connect button',
     );
     foreach ([
         'Mac' => ['/fixture-head.php?platform=macos', []],

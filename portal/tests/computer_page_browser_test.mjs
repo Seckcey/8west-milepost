@@ -35,7 +35,7 @@
  * Port: MP_COMPUTER_PAGE_PORT (default 18979).
  */
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -242,6 +242,26 @@ try {
     assert.deepEqual(await filled(page), ['Connect']);
     assert.equal((await bar(page))[0], 'Connect');
     assert.equal(await page.locator('.cp-actions a', { hasText: 'Connect' }).getAttribute('href'), 'remote.php?id=' + ready);
+    assert.equal(await page.locator('.cp-callout').count(), 0);
+
+    // the RustDesk service stops and starts again: a refresh reads the latest report each time
+    const service = (state) => {
+      const copy = /serving (.+?) at http:\/\//.exec(log);
+      assert.ok(copy, 'the gallery says where its copy is');
+      const run = spawnSync('php', ['-r', `$p = new PDO('sqlite:' . $argv[1]); $p->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+        $s = json_decode($p->query('SELECT rustdesk_status_json FROM agents WHERE id = ' . (int)$argv[2])->fetchColumn(), true);
+        $s['service'] = $argv[3];
+        $p->prepare('UPDATE agents SET rustdesk_status_json = ? WHERE id = ?')->execute([json_encode($s), (int)$argv[2]]);`,
+        '--', path.join(copy[1], 'data', 'full.sqlite'), String(ready), state], { encoding: 'utf8' });
+      assert.equal(run.status, 0, 'gallery database: ' + run.stdout + run.stderr);
+    };
+    service('stopped');
+    await page.reload();
+    assert.deepEqual(await filled(page), [], 'RustDesk stopped: Connect is gone after a refresh');
+    assert.match(await page.locator('.cp-callout').innerText(), /RustDesk Windows service is not running/);
+    service('running');
+    await page.reload();
+    assert.deepEqual(await filled(page), ['Connect'], 'RustDesk running: Connect is back after a refresh');
     assert.equal(await page.locator('.cp-callout').count(), 0);
 
     // offline: Wake, as one click; nothing that needs the computer to be on; no callout; when it was last seen
