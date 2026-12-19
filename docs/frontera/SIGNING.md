@@ -11,8 +11,8 @@ never contain the programs for the Windows screen. Do not put a pilot under `por
 Run everything in Windows PowerShell 5.1 from clean checkouts, with output folders outside of them.
 
 ```powershell
-# Frontera: the two programs. The folder `console` is in the build folder.
-.\native\build.ps1 -Test -BuildDirectory <build> -SodiumDirectory <libsodium-1.0.22-msvc\libsodium> <the options of the helper build>
+# Frontera: use only the two programs in the build folder's `console` folder.
+.\native\build.ps1 -Test -BuildDirectory <build> -SodiumDirectory <libsodium-1.0.22-msvc\libsodium>
 
 # Milepost: the pilot and the way back.
 .\agent\Build-FronteraPilot.ps1 -OutputDirectory <pilot> -RustDeskInstaller <rustdesk-setup.exe> -ConsoleDirectory <build>\console
@@ -21,7 +21,8 @@ Run everything in Windows PowerShell 5.1 from clean checkouts, with output folde
 .\agent\installer\tests\Test-FronteraPilotPackage.ps1 -PilotDirectory <pilot> -RecoveryDirectory <recovery>
 ```
 
-Write down the digests that they print. The `inputs` folders hold what is signed next. The unsigned installers are only for checking.
+Write down the digests that they print. The `inputs` folders hold what is signed next. Take the unsigned `Frontera.exe` from the
+accepted helper 0.1.20 review folder; sign a copy without rebuilding it. The unsigned installers are only for checking.
 
 ## 2. Sign
 
@@ -31,10 +32,14 @@ SignTool with the Microsoft Artifact Signing library, SHA-256 and the RFC 3161 t
 signtool sign /fd SHA256 /tr http://timestamp.acs.microsoft.com /td SHA256 /dlib <Azure.CodeSigning.Dlib.dll> /dmdf <metadata.json> <file>
 ```
 
-It needs an Azure sign-in with the certificate profile signer role. Work on copies and keep the unsigned files.
+It needs an Azure sign-in with the certificate profile signer role. Work on copies and keep the unsigned files. Use a dedicated
+signing folder accessible only to the signer, Windows and administrators; the kit refuses folders ordinary users can change.
 
 1. Sign seven programs: the Agent and Westy of the pilot, the Agent and Westy of the way back, `Frontera.exe`, `Frontera.Peer.exe` and
-   `Frontera.Console.exe`. Stop if two of them do not have the same certificate.
+   `Frontera.Console.exe`. Stop if two of them do not have the same certificate. If the certificate is new to this PC, after the first
+   signature run `Update-FronteraPublisherEvidence.ps1 -RefreshRevocationEvidence` once, supplying the signed artifact path, its
+   SHA-256 and the publisher certificate's leaf DER SHA-256 with `-ArtifactPath`, `-ExpectedSignedSha256` and
+   `-ExpectedPublisherLeafDerSha256`. Otherwise the offline checks can refuse for lack of revocation evidence.
 2. Put the two signed console programs and `libsodium-LICENSE.txt` into a new folder. Make the manifest from the signed files:
 
    ```powershell
@@ -49,6 +54,7 @@ It needs an Azure sign-in with the certificate profile signer role. Work on copi
    `-MilepostRoot <recovery source>`. These scripts check every signed file first.
 5. Sign the three MSIs. Check them with `Test-FronteraSignedSet.ps1` and `Test-FronteraCoreSignedMsi.ps1`, with `-Console` for the pilot.
 6. Check the pilot once more with `.\agent\Test-MilepostMsi.ps1 -MsiPath <msi> -ExpectedVersion <version>.0 -FronteraConsole`.
+   Both Agent installers are named `agent-template-core.msi`; give each its final name only after every check.
 
 Any change to the Agent, the peer or the console helper needs a new manifest, a new candidate digest and a new version number.
 
