@@ -24,6 +24,7 @@ namespace EightWest.Agent
         private readonly HashSet<string> _nonces = new HashSet<string>(StringComparer.Ordinal);
         private readonly bool _console;
         private string _digest;
+        private byte[] _digestBytes, _viewerSign;
         private long _sequence, _host, _viewer;
 
         /// <param name="console">The session follows the Windows screen, and the manifest has to say so. For any other it must not.</param>
@@ -47,9 +48,16 @@ namespace EightWest.Agent
                 || !Equals(fields["hostKx"], _exchangeKey) || !Equals(fields["hostSign"], _signingKey) || !Equals(fields["hardExpiryMs"], _begin.HardExpiryUnixMilliseconds)) return false;
             var keys = new[] { _begin.Authority, _exchangeKey, _signingKey, fields["viewerKx"] as string, fields["viewerSign"] as string };
             if (keys.Any(key => !Wire.TryBase64Url(key, 32, out _)) || keys.Distinct(StringComparer.Ordinal).Count() != keys.Length) return false;
-            _digest = Wire.Base64Url(Proof.Hash(body));
+            if (!Wire.TryBase64Url((string)fields["viewerSign"], 32, out _viewerSign)) return false;
+            _digestBytes = Proof.Hash(body);
+            _digest = Wire.Base64Url(_digestBytes);
             return true;
         }
+
+        // Who the technician is on this connection: the manifest that the relay's authority has signed, and the open key in it that the
+        // technician's browser signs with. Both null before that was checked here.
+        internal byte[] ManifestDigest => (byte[])_digestBytes?.Clone();
+        internal byte[] ViewerSign => _digestBytes == null ? null : (byte[])_viewerSign.Clone();
 
         // Grants count from one without gaps, and each one needs newer leases from both sides. Returns how much longer it really
         // lasts: never beyond what either lease was signed for, nor beyond the peer's own two cutoffs, however long it was on its way.

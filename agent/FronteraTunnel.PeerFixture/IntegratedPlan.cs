@@ -97,7 +97,7 @@ internal static class IntegratedPlan
             (launch, approved) => new FronteraPeerLaunch(new FronteraPeerWindows("FronteraConsolePeerFixture", Path.Combine(Folder, "console_peer.exe"), @"\\.\pipe\8West.Frontera.PeerFixture.", launch,
                 image => approved == candidate && Digest(image) == peer)),
             epoch => new FronteraConsoleScreens(() => epoch.ReadTime().Elapsed, FronteraTunnelWindows.ReadPhysicalSnapshot, ScreensPlan.Launcher(helper), () => display.State, line => Write("screens " + line)),
-            () => candidate);
+            () => candidate, new FronteraInputRecovery(new Memory(), () => "this start of Windows"));
         var rule = new FronteraReadinessRule(() => Now, pause.Read, () => candidate, () => host.Occupancy, pause.Hold, FronteraTunnelWindows.ApprovalsAreSeparate);
         var readiness = new FronteraConsoleReadiness(() => Now, FronteraTunnelWindows.ReadPhysicalSnapshot, rule, () => Volatile.Read(ref _run)?.Wake());
         _service = new FronteraConsoleService(host, readiness, () => candidate, display);

@@ -35,10 +35,12 @@ internal static partial class Program
         _attemptChecks = 0;
         ThreadPool.SetMinThreads(128, 128); // The worlds only wait, but each needs its threads at the same moment.
         LeaseRules();
+        RecoveryRules();
         var cases = new (string Name, Func<Task> Run)[]
         {
             ("whole", AttemptWhole), ("screens", AttemptScreens), ("doubt", AttemptDoubt), ("identity", AttemptIdentity), ("approval", AttemptApproval),
             ("overtaken", AttemptOvertaken), ("crash", AttemptCrash), ("stuck", AttemptStuck), ("silent relay", AttemptSilentRelay), ("gone helper", AttemptHelpers),
+            ("typing", AttemptTyping), ("typing without a marker", AttemptUnmarked), ("typing in doubt", AttemptTypingInDoubt), ("typing without Stop", AttemptNoStop), ("local Stop", AttemptLocalStop),
             ("wrong signature", () => AttemptFault("a grant without a real signature", peer => peer.Forge = true)),
             ("old lease", () => AttemptFault("a grant with the lease of the one before", peer => peer.RepeatLease = true)),
             ("skipped grant", () => AttemptFault("a grant that skips one", peer => peer.SkipGrant = true)),
@@ -171,6 +173,8 @@ internal static partial class Program
         private uint _sent, _received;
         private string _digest;
         private int _ended;
+        internal string Digest => _digest;
+        internal static string ViewerSign => Key(214);
         internal bool NoPayload; // The relay's signed manifest does not say which kind of session it is.
         internal bool Forge, RepeatLease, SkipGrant, WrongManifest, UnknownPermit, GoesBack, NeverFinishes;
         internal bool StaleScreen, WrongAccount, Contradicts, HoldsBegun, OtherTime, OtherReason;
@@ -429,6 +433,8 @@ internal static partial class Program
         internal bool Withdrawn;
         internal volatile bool Broken;
         internal readonly FronteraPauseSetting Pause = new FronteraPauseSetting(new Memory(), null);
+        internal readonly Memory Marker = new Memory();
+        internal readonly FronteraInputRecovery Recovery;
         internal readonly List<string> Asked = new List<string>();
         internal long Hard;
         internal string AttemptId = Text("attempt");
@@ -439,11 +445,12 @@ internal static partial class Program
         internal AttemptWorld(bool policy = true, bool console = false)
         {
             _policy = policy;
+            Recovery = new FronteraInputRecovery(Marker, () => Boot);
             if (console)
             {
                 Screens = new FakeScreens(() => Now);
                 Host = new FronteraConsoleHost(() => Console.Candidate != null, (launch, approved) => { var peer = new FakePeer(this, launch) { Approved = approved }; Configure?.Invoke(peer); lock (Peers) Peers.Add(peer); return peer; },
-                    binding => { Binding = binding; if (Screens.Ended) Screens = new FakeScreens(() => Now); return Screens; }, () => Console.Found());
+                    binding => { Binding = binding; if (Screens.Ended) Screens = new FakeScreens(() => Now); return Screens; }, () => Console.Found(), Recovery);
                 Console = new PlayedConsole(this);
                 Worker = new WorkerFronteraRun(Console.Desktop, () => Withdrawn ? null : Console.Offer(), () => new FronteraTunnelRunTime(Now, Unix), Console.Broker, expirySource: null, stopVerifier: new OwnerProofProvider(),
                     readConsole: () => FronteraTunnelWindows.ConsoleState.Locked, reportLocked: (offer, token, current) => Interlocked.Increment(ref Console.LockReports),
@@ -452,7 +459,7 @@ internal static partial class Program
                 return;
             }
             Screens = new FakeScreens(() => Now);
-            Host = new FronteraConsoleHost(() => true, (launch, approved) => { var peer = new FakePeer(this, launch) { Approved = approved }; Configure?.Invoke(peer); lock (Peers) Peers.Add(peer); return peer; }, binding => { Binding = binding; return Screens; });
+            Host = new FronteraConsoleHost(() => true, (launch, approved) => { var peer = new FakePeer(this, launch) { Approved = approved }; Configure?.Invoke(peer); lock (Peers) Peers.Add(peer); return peer; }, binding => { Binding = binding; return Screens; }, recovery: Recovery);
             Worker = new WorkerFronteraRun(Host, () => Withdrawn ? null : CurrentOffer(), () => Broken ? default : new FronteraTunnelRunTime(Now, Unix), Broker, expirySource: null, stopVerifier: new OwnerProofProvider(),
                 admission: () => { var now = Pause.Read(); return now.Paused ? (long?)null : now.Revision; });
         }
@@ -561,7 +568,7 @@ internal static partial class Program
             Hold(world.Screens.MayLook && world.Screens.Allowed.Generation == peer.Generation && world.Screens.Allowed.Mapping == peer.Mapping, "the helper looks at the screen that the peer announced");
             var permits = peer.All().Where(it => it.Op == Op.Permit).ToArray();
             Hold(permits.Select(it => it.Version).SequenceEqual(Enumerable.Range(1, permits.Length).Select(it => (ulong)it)), "permits count up");
-            Hold(permits.All(it => it.Until > it.SeenAt && it.Until - it.SeenAt <= 3_250_000 && it.View && !it.Control), "each one is fresh, short, and for looking only");
+            Hold(permits.All(it => it.Until > it.SeenAt && it.Until - it.SeenAt <= 3_250_000 && it.View && it.Control), "each one is fresh and short, and for looking and typing");
             Hold(peer.Has(Op.Helper) && peer.All().Count(it => it.Op == Op.Helper) == 1, "the peer hears about the helper once");
             world.Withdrawn = true;
             world.Worker.Signal();
@@ -846,9 +853,142 @@ internal static partial class Program
 
     private sealed class Memory : IFronteraPauseStore
     {
-        private byte[] _content;
-        public byte[] Read() => _content;
-        public void Write(byte[] content) => _content = content;
+        internal volatile byte[] Content;
+        internal volatile bool Full, Broken; // It takes nothing; it does not even say what it has.
+        internal int Writes;
+        public byte[] Read() => Broken ? throw new IOException() : Content;
+        public void Write(byte[] content)
+        {
+            if (Full) throw new IOException();
+            Content = content;
+            Interlocked.Increment(ref Writes);
+        }
+    }
+
+    private static readonly string Boot = new string('b', 32), OtherBoot = new string('c', 32);
+
+    private static bool Marked(Memory marker, string attempt) => FronteraInputRecovery.TryDecode(marker.Content, out var open, out var whose, out _) && open && whose == attempt;
+
+    // Leave to type comes from the Agent, with who the technician is, and it is written down before.
+    private static async Task AttemptTyping()
+    {
+        using (var world = await new AttemptWorld().Active().ConfigureAwait(false))
+        {
+            await world.Until(() => world.Screens.Input.Control, "the technician may type").ConfigureAwait(false);
+            Wire.TryBase64Url(FakePeer.ViewerSign, 32, out var sign);
+            Wire.TryBase64Url(world.Peer.Digest, 32, out var digest);
+            Hold(world.Screens.Input.ViewerSign.SequenceEqual(sign) && world.Screens.Input.ManifestDigest.SequenceEqual(digest), "the helper hears who that is from the manifest that the Agent has checked itself");
+            Hold(Marked(world.Marker, world.AttemptId) && world.Recovery.Unresolved, "and it was written down");
+            await world.Until(() => world.Screens.Permits > 10, "for a while").ConfigureAwait(false);
+            Hold(world.Marker.Writes == 1, "once");
+            world.Screens.Disposition = Disposition.Suspend;
+            await world.Until(() => !world.Screens.MayLook, "doubt").ConfigureAwait(false);
+            await Task.Delay(250).ConfigureAwait(false);
+            Hold(!world.Peer.Last(Op.Permit).Control && !world.Peer.Last(Op.Permit).View, "takes both back");
+            world.Screens.Disposition = Disposition.Current;
+            await world.Until(() => world.Screens.MayLook && world.Screens.Input.Control, "and both come again").ConfigureAwait(false);
+            world.Withdrawn = true;
+            world.Worker.Signal();
+            await world.Stopped(true, "a clean Stop").ConfigureAwait(false);
+            Hold(!world.Recovery.Unresolved && !Marked(world.Marker, world.AttemptId) && world.Host.Occupancy == FronteraOccupancy.None, "everything was let go, and that is written down as well");
+        }
+    }
+
+    // Nobody may type when it could not be written down before. Looking is not affected.
+    private static async Task AttemptUnmarked()
+    {
+        var world = new AttemptWorld();
+        world.Marker.Full = true;
+        using (await world.Active().ConfigureAwait(false))
+        {
+            await world.Until(() => world.Screens.Permits > 10, "the technician can look").ConfigureAwait(false);
+            Hold(!world.Screens.Input.Control && world.Peer.All().Where(it => it.Op == Op.Permit).All(it => !it.Control), "and cannot type");
+            world.Withdrawn = true;
+            world.Worker.Signal();
+            await world.Stopped(true, "a clean Stop without typing").ConfigureAwait(false);
+            Hold(world.Marker.Content == null && world.Host.Occupancy == FronteraOccupancy.None, "and leaves nothing open");
+        }
+    }
+
+    // A helper never said that everything was let go. No session begins before Windows has started anew, whatever happens to the service.
+    private static async Task AttemptTypingInDoubt()
+    {
+        var world = new AttemptWorld();
+        world.Screens.Settles = new FronteraTunnelRunDrain(true, false, true);
+        world.Screens.Gone = Task.FromResult(false);
+        using (await world.Active().ConfigureAwait(false))
+        {
+            await world.Until(() => world.Screens.Input.Control, "the technician may type").ConfigureAwait(false);
+            world.Withdrawn = true;
+            world.Worker.Signal();
+            await world.Stopped(false, "a key that nobody let go of").ConfigureAwait(false);
+            Hold(world.Recovery.Unresolved && Marked(world.Marker, world.AttemptId) && world.Host.Occupancy == FronteraOccupancy.Cleanup, "it stays written down, and the PC is not free");
+            Hold(!world.Binding.Run.CanReleaseEpoch(brokerRegistrationExpired: true), "nor is its registration");
+            Hold(await world.Host.PresentAsync(new string('7', 32), world.Now + 1000, world.Now + 2000, CancellationToken.None).ConfigureAwait(false) == null, "nobody connects");
+            Hold(new FronteraInputRecovery(world.Marker, () => Boot).Unresolved, "also not after a restart of the service");
+            Hold(!new FronteraInputRecovery(world.Marker, () => OtherBoot).Unresolved, "but after a restart of Windows");
+        }
+    }
+
+    // A screen on which nobody could stop the technician is never one for typing, whatever else is right.
+    private static async Task AttemptNoStop()
+    {
+        var world = new AttemptWorld();
+        world.Screens.Seen = new FronteraConsoleObservation(true, 2, FronteraConsoleLock.Unlocked, 1, false, FronteraConsoleDesktop.Default, false, 0, 5, 3, 1280, 800, FronteraStopCoverage.MilepostOnly);
+        using (await world.Active().ConfigureAwait(false))
+        {
+            await world.Until(() => world.Screens.Permits > 5, "a desktop without its own panel").ConfigureAwait(false);
+            Hold(!world.Screens.Input.Control && world.Peer.All().Where(it => it.Op == Op.Permit).All(it => !it.Control) && world.Marker.Writes == 0, "takes no typing");
+            world.Screens.Seen = new FronteraConsoleObservation(true, 2, FronteraConsoleLock.Unlocked, 1, false, FronteraConsoleDesktop.Default, false, 0, 5, 3, 1280, 800, FronteraStopCoverage.LocalVerified);
+            await world.Until(() => world.Screens.Input.Control && world.Screens.AllowedSeen.Coverage == FronteraStopCoverage.LocalVerified, "with its panel it does").ConfigureAwait(false);
+        }
+    }
+
+    // Somebody at the computer presses Stop. That does not wait for the next look.
+    private static async Task AttemptLocalStop()
+    {
+        using (var world = await new AttemptWorld().Active().ConfigureAwait(false))
+        {
+            world.Screens.LocalStop();
+            Hold(!world.Screens.MayLook && world.Screens.Ended, "it counts before it returns");
+            await world.Until(() => world.Peer.Has(Op.Stop), "and the peer hears it").ConfigureAwait(false);
+            world.Withdrawn = true;
+            await world.Stopped(true, "a local Stop").ConfigureAwait(false);
+        }
+    }
+
+    private static string Key(byte fill) => Wire.Base64Url(Enumerable.Repeat(fill, 32).ToArray());
+
+    private static void RecoveryRules()
+    {
+        string one = new string('1', 32), two = new string('2', 32);
+        var store = new Memory();
+        var first = new FronteraInputRecovery(store, () => Boot);
+        Hold(!first.Unresolved && store.Content == null, "a new PC has nothing open");
+        Hold(first.Begin(one) && first.Unresolved && first.Begin(one) && store.Writes == 1, "one attempt is written down once");
+        Hold(!first.Begin(two), "and no other one next to it");
+        first.End(two);
+        Hold(first.Unresolved, "only its own end counts");
+        Hold(Encoding.ASCII.GetString(store.Content) == "FRONTERA-INPUT-1 1 " + one + " " + Boot + "\n", "nothing else is ever in the file");
+        Hold(new FronteraInputRecovery(store, () => Boot).Unresolved && !new FronteraInputRecovery(store, () => Boot).Begin(two), "a restart of the service forgets nothing");
+        foreach (var unknown in new Func<string>[] { () => null, () => "", () => "x", () => throw new IOException() })
+            Hold(new FronteraInputRecovery(store, unknown).Unresolved && !new FronteraInputRecovery(new Memory(), unknown).Begin(one), "when nobody knows which start of Windows this is, nothing is taken back and nobody may type");
+        var fresh = new FronteraInputRecovery(store, () => OtherBoot);
+        Hold(!fresh.Unresolved && fresh.Begin(two) && fresh.Unresolved, "Windows has started anew, so the old one is over");
+        store.Full = true;
+        fresh.End(two);
+        Hold(fresh.Unresolved, "an end that could not be written down is none");
+        store.Full = false;
+        fresh.End(two);
+        Hold(!fresh.Unresolved && !new FronteraInputRecovery(store, () => OtherBoot).Unresolved, "until it is");
+        var full = new Memory { Full = true };
+        var refused = new FronteraInputRecovery(full, () => Boot);
+        Hold(!refused.Begin(one) && !refused.Begin(one) && !refused.Unresolved, "on a full disk nobody may type, however often that is asked");
+        full.Full = false;
+        Hold(refused.Begin(one) && refused.Unresolved, "until there is room again");
+        Hold(new FronteraInputRecovery(new Memory { Broken = true }, () => Boot).Unresolved, "a file that cannot be read can say anything");
+        foreach (var text in new[] { "", "FRONTERA-INPUT-1 1 " + one + "\n", "FRONTERA-INPUT-1 2 " + one + " " + Boot + "\n", "FRONTERA-INPUT-2 0 " + one + " " + Boot + "\n", "FRONTERA-INPUT-1 0 " + one + " " + Boot, "FRONTERA-INPUT-1 0 " + one + " " + Boot + "\n\n", "FRONTERA-INPUT-1 0 " + one.Substring(1) + " " + Boot + "\n", "FRONTERA-INPUT-1 0  " + one + " " + Boot + "\n" })
+            Hold(new FronteraInputRecovery(new Memory { Content = Encoding.ASCII.GetBytes(text) }, () => OtherBoot).Unresolved, "a file that nobody has written like this");
     }
 
     // Every field that a grant rests on, one at a time.
@@ -871,6 +1011,11 @@ internal static partial class Program
             wrong[field] = field == "hardExpiryMs" ? (object)(hard - 1) : field.EndsWith("Kx", StringComparison.Ordinal) || field.EndsWith("Sign", StringComparison.Ordinal) ? (field.StartsWith("viewer", StringComparison.Ordinal) ? Key(6) : Key(9)) : "x";
             Hold(!Check(false).TryManifest(FakePeer.Sign(wrong)), "a manifest with another " + field + " is refused");
         }
+        var known = Check(false);
+        Hold(known.ManifestDigest == null && known.ViewerSign == null && !known.TryManifest(FakePeer.Sign(Manifest(), forge: true)) && known.ViewerSign == null, "nobody is known before the manifest was checked");
+        Hold(known.TryManifest(FakePeer.Sign(Manifest())) && Wire.Base64Url(known.ViewerSign) == Key(7) && Wire.Base64Url(known.ManifestDigest) == Wire.Base64Url(Proof.Hash(Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(Manifest())))), "then it is the technician that the authority has signed");
+        known.ViewerSign[0] ^= 1;
+        Hold(Wire.Base64Url(known.ViewerSign) == Key(7), "and nobody can change that");
         Hold(!Check(false).TryManifest(FakePeer.Sign(Manifest(), forge: true)) && !Check(false).TryManifest("{}") && !Check(false).TryManifest(null) && !Check().TryManifest(FakePeer.Sign(Manifest())), "so is one that is not signed, and a second one");
 
         var digest = Wire.Base64Url(Proof.Hash(Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(Manifest()))));

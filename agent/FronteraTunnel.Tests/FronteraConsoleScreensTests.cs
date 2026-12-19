@@ -35,7 +35,7 @@ internal static class FronteraConsoleScreensTests
             ("sign-in page", SignInPage), ("lock screen", LockScreen), ("first sign-in", FirstSignIn), ("approval prompt", ApprovalPrompt), ("somebody else", SomebodyElse), ("silent helper", SilentHelper),
             ("crash", Crash), ("never ready", NeverReady), ("refused start", RefusedStart), ("kept something", KeptSomething), ("no account", NoAccount), ("future", Future), ("settle at once", SettleAtOnce), ("hangs at the end", HangsAtTheEnd),
             ("sleeping display", SleepingDisplay), ("display that stays off", DisplayStaysOff), ("bent accounts", BentAccounts), ("hanging session", HangingSession), ("old look", OldLook), ("peer refused", PeerRefused), ("slow log", SlowLog), ("unlocked", Unlocked), ("overtaken wake", OvertakenWake), ("dies waking", DiesWaking), ("half awake", HalfAwake), ("ten unlocks", TenUnlocks), ("the panel comes and goes", PanelComesAndGoes), ("the panel ends", PanelEnds), ("a lock meets a Stop", LockMeetsStop), ("desktop helper lost", DesktopHelperLost), ("late desktop helper", LateDesktopHelper), ("somebody else's desktop", SomebodyElsesDesktop), ("wrong part", WrongPart), ("an account at the lock", AccountAtTheLock), ("no authority", NoAuthority), ("nothing left", NothingLeft),
-            ("typing", Typing), ("typing in doubt", TypingInDoubt), ("typing and a crash", TypingAndACrash), ("never typed", NeverTyped),
+            ("typing", Typing), ("typing in doubt", TypingInDoubt), ("typing and a crash", TypingAndACrash), ("never typed", NeverTyped), ("typing and a late account", TypingAndALateAccount),
         };
         var failures = new List<string>();
         Task.WhenAll(cases.Select(it => Task.Run(async () =>
@@ -257,7 +257,7 @@ internal static class FronteraConsoleScreensTests
                             Check(!MayType, "the event that ends input comes before any word");
                             lock (_gate) { _permit = null; _first = 0; }
                             if (_world.NoAccount) break;
-                            await Task.Delay(15).ConfigureAwait(false);
+                            await Task.Delay(_world.AccountAfter).ConfigureAwait(false);
                             if (_shown) { _answered++; _captures++; }
                             _shown = false;
                             var account = new Message(Op.Account) { Revision = message.Revision, Generation = _stampGeneration, Mapping = _stampMapping, Capture = _captures, Publication = _answered, WorkSettled = true, InputsReleased = true, PrivateWiped = true, SharedReturned = !_world.Keeps };
@@ -363,6 +363,7 @@ internal static class FronteraConsoleScreensTests
         internal TaskCompletionSource<bool> SlowStart; // A helper is ready only then.
         internal readonly List<bool> Planned = new List<bool>(); // Of each helper that has gone.
         internal FronteraInputAuthority Input; // What the attempt says about typing.
+        internal volatile int AccountAfter = 15; // Milliseconds after the withdrawal.
         internal ManualResetEventSlim Log; // The log waits for this one.
         internal readonly List<string> Notes = new List<string>();
         internal int Looked;
@@ -702,6 +703,21 @@ internal static class FronteraConsoleScreensTests
             world.NoAccount = true;
             await world.Settled(false, "a helper that never accounted").ConfigureAwait(false);
             Check(!await world.Screens.Gone.ConfigureAwait(false), "leaves the same doubt");
+        }
+    }
+
+    // Everything in it is right, only the time is not. A helper that needed so long cannot have let go in time.
+    private static async Task TypingAndALateAccount()
+    {
+        using (var world = new World { Input = MayType }.Start())
+        {
+            await world.Until(() => world.Helper?.Typed == true, "a helper that may type").ConfigureAwait(false);
+            world.AccountAfter = FronteraConsoleScreens.AccountMs + 400;
+            world.Front = 2;
+            await world.Until(() => world.Helpers.Count == 2, "a late helper is not used again").ConfigureAwait(false);
+            world.AccountAfter = 15;
+            await world.Settled(false, "an account that came too late").ConfigureAwait(false);
+            Check(!await world.Screens.Gone.ConfigureAwait(false), "and what was held meanwhile nobody knows");
         }
     }
 

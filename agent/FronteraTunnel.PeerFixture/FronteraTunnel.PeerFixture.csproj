@@ -21,6 +21,7 @@
     <Compile Include="../EightWestAgent/FronteraConsoleAttempt.cs" Link="Stage1/FronteraConsoleAttempt.cs" />
     <Compile Include="../EightWestAgent/FronteraConsoleScreens.cs" Link="Stage1/FronteraConsoleScreens.cs" />
     <Compile Include="../EightWestAgent/FronteraConsoleHost.cs" Link="Stage1/FronteraConsoleHost.cs" />
+    <Compile Include="../EightWestAgent/FronteraInputRecovery.cs" Link="Stage1/FronteraInputRecovery.cs" />
     <Compile Include="../EightWestAgent/FronteraConsoleReadiness.cs" Link="Stage1/FronteraConsoleReadiness.cs" />
     <Compile Include="../EightWestAgent/FronteraPauseStation.cs" Link="Stage1/FronteraPauseStation.cs" />
     <Compile Include="../WestyDesktop/FronteraPauseChoice.cs" Link="Stage1/FronteraPauseChoice.cs" />
