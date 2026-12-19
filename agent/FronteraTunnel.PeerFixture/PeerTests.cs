@@ -49,7 +49,9 @@ internal static class PeerTests
 
         internal int Terminated;
         internal bool Starts = true, Exits = true, SameProcess = true;
-        internal int StartDelayMs;
+        internal int StartDelayMs, TerminateDelayMs, Started, Disposed;
+        internal Exception StartError;
+        internal readonly FronteraPeerGate Gate = new FronteraPeerGate();
         internal Func<CancellationToken, Task<bool>> Exit;
         internal Func<int, bool> Verify = call => true;
         private int _verified;
@@ -64,7 +66,9 @@ internal static class PeerTests
 
         public async Task<Stream> StartAsync(CancellationToken cancellation)
         {
+            Interlocked.Increment(ref Started);
             if (StartDelayMs != 0) Thread.Sleep(StartDelayMs); // Blocks and ignores cancellation, as a service start can.
+            if (StartError != null) throw StartError;
             if (!Starts) return null;
             if (_script != null) _peer = Task.Run(async () =>
             {
@@ -88,7 +92,11 @@ internal static class PeerTests
             return Exits && await Task.WhenAny(_peer, Task.Delay(milliseconds)).ConfigureAwait(false) == _peer;
         }
         public void Disconnect() => _server.Dispose();
-        public void Terminate() => Interlocked.Increment(ref Terminated);
+        public void Terminate()
+        {
+            if (Interlocked.Increment(ref Terminated) == 1 && TerminateDelayMs != 0) Thread.Sleep(TerminateDelayMs);
+        }
+        public void Dispose() { Disconnect(); Interlocked.Increment(ref Disposed); }
     }
 
     private sealed class Peer
@@ -118,11 +126,16 @@ internal static class PeerTests
 
     private static async Task<FronteraPeerResult> Play(Port port, Func<CancellationToken, Task> whileReady = null, CancellationToken cancellation = default)
     {
-        var owner = new FronteraPeerOwner(port.Launch);
+        var owner = new FronteraPeerOwner(port.Launch, port.Gate);
         var result = await owner.RunAsync(port, whileReady, cancellation).ConfigureAwait(false);
         port.Disconnect();
         Check(owner.Phase == result.Phase && (result.Phase == FronteraPeerPhase.Closed || result.Phase == FronteraPeerPhase.Failed), "a launch always ends");
-        Check(port.Terminated > 0 == (result.Phase == FronteraPeerPhase.Failed), "only a failed launch is ended by force");
+        if (result.Exited)
+        {
+            Check(port.Terminated > 0 == (result.Phase == FronteraPeerPhase.Failed), "only a failed launch is ended by force");
+            Check(port.Disposed == 1 && port.Gate.TryEnter(), "an ended launch leaves nothing and lets the next one in");
+            port.Gate.Leave();
+        }
         return result;
     }
 
@@ -153,6 +166,24 @@ internal static class PeerTests
         var result = await Play(port, whileReady, cancellation).ConfigureAwait(false);
         Check(result.Phase == FronteraPeerPhase.Failed && result.Failure == failure && result.Authenticated == authenticated && result.Drained == drained,
             what + " (got " + result.Failure + ")");
+    }
+
+    private static async Task NextIsRefused(Port before)
+    {
+        var next = new Port(Good);
+        var result = await new FronteraPeerOwner(next.Launch, before.Gate).RunAsync(next, null, default).ConfigureAwait(false);
+        Check(result.Phase == FronteraPeerPhase.Failed && result.Failure == FronteraPeerFailure.Busy && next.Started == 0 && next.Terminated == 0 && next.Disposed == 1,
+            "the next launch is refused before it starts anything");
+    }
+
+    private static async Task Freed(Port port)
+    {
+        for (var round = 0; round < 600; round++)
+        {
+            if (port.Gate.TryEnter()) { port.Gate.Leave(); Check(port.Disposed == 1, "the launch was cleaned up once"); return; }
+            await Task.Delay(10).ConfigureAwait(false);
+        }
+        Check(false, "the launch settles in the end");
     }
 
     private static byte[] Changed(FronteraPeerOp op, Peer peer, Action<byte[]> change)
@@ -195,7 +226,12 @@ internal static class PeerTests
         await Refused("Ready again instead of Drained", FronteraPeerFailure.Protocol, true, new Port(Closing(peer => peer.Send(FronteraPeerOp.Ready))));
         await Refused("anything after Drained", FronteraPeerFailure.Protocol, true,
             new Port(Closing(async peer => { await peer.Send(FronteraPeerOp.Drained).ConfigureAwait(false); await peer.Send(new byte[] { 0 }).ConfigureAwait(false); await peer.End().ConfigureAwait(false); })));
-        await Refused("a peer that never exits", FronteraPeerFailure.Exit, true, new Port(Good) { Exits = false }, drained: true);
+        var stuck = new Port(Good) { Exits = false };
+        await Refused("a peer that never exits", FronteraPeerFailure.Exit, true, stuck, drained: true);
+        Check(!stuck.Gate.TryEnter(), "a peer that never exits keeps the next one out");
+        stuck.Exits = true;
+        await Freed(stuck).ConfigureAwait(false);
+        await Refused("a service that is already running", FronteraPeerFailure.Start, false, new Port(Good) { StartError = new InvalidOperationException() });
         await Refused("a failure while Ready", FronteraPeerFailure.Disconnected, true, new Port(Closing(_ => Task.CompletedTask)), _ => throw new IOException());
 
         var clock = Stopwatch.StartNew();
@@ -208,8 +244,28 @@ internal static class PeerTests
         clock.Restart();
         await Refused("a start that Windows holds up", FronteraPeerFailure.Timeout, false, slow);
         Check(clock.ElapsedMilliseconds < FronteraPeerOwner.StartupMs + FronteraPeerOwner.TerminateMs + 900, "fails on time");
-        await Task.Delay(1500).ConfigureAwait(false);
-        Check(slow.Terminated == 2 && slow.Verified == 0, "and a late start is ended without being admitted");
+        await NextIsRefused(slow).ConfigureAwait(false);
+        await Freed(slow).ConfigureAwait(false);
+        Check(slow.Terminated > 0 && slow.Verified == 0 && slow.Disposed == 1, "and a late start is ended without being admitted");
+        result = await new FronteraPeerOwner(FronteraPeerRecord.Random(16), slow.Gate).RunAsync(new Port(null) { Starts = false }, null, default).ConfigureAwait(false);
+        Check(result.Failure == FronteraPeerFailure.Start, "then the next launch may begin");
+
+        using (var source = new CancellationTokenSource(200))
+        {
+            slow = new Port(Good) { StartDelayMs = FronteraPeerOwner.TerminateMs + 1500 };
+            clock.Restart();
+            await Refused("cancel while Windows holds up a start", FronteraPeerFailure.Cancelled, false, slow, cancellation: source.Token);
+            Check(clock.ElapsedMilliseconds < FronteraPeerOwner.TerminateMs + 1100, "answers on time");
+            await NextIsRefused(slow).ConfigureAwait(false);
+            await Freed(slow).ConfigureAwait(false);
+            Check(slow.Terminated > 0 && slow.Verified == 0, "and ends the late start");
+        }
+        slow = new Port(Good) { Verify = _ => false, TerminateDelayMs = FronteraPeerOwner.TerminateMs + 1500 };
+        clock.Restart();
+        await Refused("a cleanup that Windows holds up", FronteraPeerFailure.Identity, false, slow);
+        Check(clock.ElapsedMilliseconds < FronteraPeerOwner.TerminateMs + 900, "does not hold up the answer");
+        await NextIsRefused(slow).ConfigureAwait(false);
+        await Freed(slow).ConfigureAwait(false);
         await Refused("a peer that never connects", FronteraPeerFailure.Timeout, false, new Port(null));
 
         // Cancel in every phase.
@@ -233,7 +289,7 @@ internal static class PeerTests
         await Refused("an exit noticed too late", FronteraPeerFailure.Timeout, true,
             new Port(Good) { Exit = async _ => { await Task.Delay(FronteraPeerOwner.SettleMs + 300).ConfigureAwait(false); return true; } }, drained: true);
 
-        var once = new FronteraPeerOwner(FronteraPeerRecord.Random(16));
+        var once = new FronteraPeerOwner(FronteraPeerRecord.Random(16), new FronteraPeerGate());
         var unused = new Port(Good) { Starts = false };
         await once.RunAsync(unused, null, default).ConfigureAwait(false);
         var again = false;

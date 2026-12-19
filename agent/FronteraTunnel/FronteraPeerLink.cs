@@ -9,7 +9,7 @@ namespace EightWest.Agent
 {
     internal enum FronteraPeerPhase { New, Starting, Authenticating, Ready, Closing, Closed, Failed }
     internal enum FronteraPeerOp : byte { Challenge = 1, Ready = 2, Close = 3, Drained = 4 }
-    internal enum FronteraPeerFailure { None, Start, Identity, Timeout, Protocol, Disconnected, Exit, Cancelled }
+    internal enum FronteraPeerFailure { None, Start, Identity, Timeout, Protocol, Disconnected, Exit, Cancelled, Busy }
 
     internal sealed class FronteraPeerResult
     {
@@ -81,19 +81,31 @@ namespace EightWest.Agent
         }
     }
 
-    // What the owner needs from Windows. One port is one launch and is never used again.
-    internal interface IFronteraPeerPort
+    // One for each peer service. Windows runs a service once at a time, so the next launch is refused until the last
+    // start, its process and its cleanup are all over. If they never end, it stays refused.
+    internal sealed class FronteraPeerGate
     {
-        // Creates the pipe, starts the peer, holds its process and returns its connected stream, or null.
+        private int _busy;
+
+        internal bool TryEnter() => Interlocked.CompareExchange(ref _busy, 1, 0) == 0;
+        internal void Leave() => Volatile.Write(ref _busy, 0);
+    }
+
+    // What the owner needs from Windows. One port is one launch. The owner disposes it when everything has ended.
+    internal interface IFronteraPeerPort : IDisposable
+    {
+        // Creates the pipe, starts the peer, holds its process and returns its connected stream, or null. Cancellation stops
+        // it before the start. Once Windows accepted the start, it returns only after it holds the process or the service stopped.
         Task<Stream> StartAsync(CancellationToken cancellation);
         // Checks the running service, its process, account, session, image and pipe end.
         bool VerifyPeer();
         // The same process is still the one at the end of the pipe. It may already have exited.
         bool VerifySameProcess();
+        // True when nothing of this launch is left, also when it never started.
         Task<bool> WaitForExitAsync(int milliseconds, CancellationToken cancellation);
         // Ends all pending work on the pipe, which must not be tied to a cancellation token. Safe to call at any time.
         void Disconnect();
-        // Ends a process proven to be ours, or asks Windows to stop the service when none is. Safe to call at any time.
+        // Ends the process proven to be ours, and only that. Never stops a service, which may be running for someone else.
         void Terminate();
     }
 
@@ -101,13 +113,15 @@ namespace EightWest.Agent
     {
         internal const int StartupMs = 5000, SettleMs = 2500, TerminateMs = 2000;
 
+        private readonly FronteraPeerGate _gate;
         private readonly byte[] _launch, _challenge = FronteraPeerRecord.Random(FronteraPeerRecord.ChallengeBytes);
         private int _started;
 
         internal FronteraPeerPhase Phase { get; private set; } = FronteraPeerPhase.New;
 
-        internal FronteraPeerOwner(byte[] launch)
+        internal FronteraPeerOwner(byte[] launch, FronteraPeerGate gate)
         {
+            _gate = gate ?? throw new ArgumentNullException(nameof(gate));
             if (launch?.Length != FronteraPeerRecord.LaunchBytes) throw new ArgumentException("Invalid launch ID.", nameof(launch));
             _launch = (byte[])launch.Clone();
         }
@@ -118,6 +132,14 @@ namespace EightWest.Agent
             if (Interlocked.Exchange(ref _started, 1) != 0) throw new InvalidOperationException("A launch runs once.");
             var clock = Stopwatch.StartNew();
             var result = new FronteraPeerResult();
+            if (!_gate.TryEnter())
+            {
+                Phase = result.Phase = FronteraPeerPhase.Failed;
+                result.Failure = FronteraPeerFailure.Busy;
+                port.Dispose();
+                return result;
+            }
+            Task<Stream> starting = null;
             try
             {
                 Stream stream;
@@ -127,7 +149,8 @@ namespace EightWest.Agent
                     {
                         Phase = FronteraPeerPhase.Starting;
                         limit.Check();
-                        stream = await StartInTimeAsync(port, limit).ConfigureAwait(false);
+                        starting = Task.Run(() => port.StartAsync(limit.Token));
+                        stream = await InTimeAsync(starting, limit).ConfigureAwait(false);
                         limit.Check();
                         if (stream == null) throw new Failed(FronteraPeerFailure.Start);
 
@@ -139,7 +162,7 @@ namespace EightWest.Agent
                         if (!port.VerifyPeer()) throw new Failed(FronteraPeerFailure.Identity);
                         limit.Check();
                     }
-                    catch (Exception error) when (!(error is Failed)) { throw limit.Explain(error); }
+                    catch (Exception error) when (!(error is Failed)) { throw limit.Explain(error, Phase); }
                 }
 
                 result.Authenticated = true;
@@ -164,34 +187,58 @@ namespace EightWest.Agent
                         if (!result.Exited) throw new Failed(FronteraPeerFailure.Exit);
                         limit.Check();
                     }
-                    catch (Exception error) when (!(error is Failed)) { throw limit.Explain(error); }
+                    catch (Exception error) when (!(error is Failed)) { throw limit.Explain(error, Phase); }
                 }
                 Phase = FronteraPeerPhase.Closed;
+                Quietly(port.Dispose);
+                _gate.Leave();
             }
             catch (Exception error)
             {
                 result.Failure = error is Failed failed ? failed.Reason
                     : cancellation.IsCancellationRequested ? FronteraPeerFailure.Cancelled : FronteraPeerFailure.Disconnected;
                 Phase = FronteraPeerPhase.Failed;
-                port.Disconnect();
-                port.Terminate();
-                result.Exited = await port.WaitForExitAsync(TerminateMs, CancellationToken.None).ConfigureAwait(false);
+                // The result never waits for a start or a cleanup that Windows holds up.
+                var settled = Task.Run(() => SettleAsync(starting, port));
+                result.Exited = await Task.WhenAny(settled, Task.Delay(TerminateMs)).ConfigureAwait(false) == settled;
             }
             result.Phase = Phase;
             result.ElapsedMs = clock.ElapsedMilliseconds;
             return result;
         }
 
-        // Windows can hold a service start far longer than our limit. The launch fails on time, and a start that
-        // finishes later is ended then. It is never admitted.
-        private static async Task<Stream> StartInTimeAsync(IFronteraPeerPort port, Limit limit)
+        // Windows can hold a service start far longer than our limit.
+        private static async Task<Stream> InTimeAsync(Task<Stream> starting, Limit limit)
         {
-            var starting = Task.Run(() => port.StartAsync(limit.Token));
             var expired = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             using (limit.Token.Register(() => expired.TrySetResult(true)))
                 if (await Task.WhenAny(starting, expired.Task).ConfigureAwait(false) == starting) return await starting.ConfigureAwait(false);
-            _ = starting.ContinueWith(late => { _ = late.Exception; port.Disconnect(); port.Terminate(); }, TaskScheduler.Default);
             throw new OperationCanceledException();
+        }
+
+        // Follows a failed launch to its very end, however long that takes. A start that finishes late is ended here and never
+        // admitted. Only then may the next launch begin.
+        private async Task SettleAsync(Task<Stream> starting, IFronteraPeerPort port)
+        {
+            Quietly(port.Disconnect);
+            if (starting != null)
+                try { await starting.ConfigureAwait(false); }
+                catch (Exception) { /* It failed. What it left behind is ended below. */ }
+            Quietly(port.Disconnect); // A late start can have made its pipe after the first one.
+            while (true)
+            {
+                Quietly(port.Terminate);
+                try { if (await port.WaitForExitAsync(TerminateMs, CancellationToken.None).ConfigureAwait(false)) break; }
+                catch (Exception) { await Task.Delay(TerminateMs).ConfigureAwait(false); }
+            }
+            Quietly(port.Dispose);
+            _gate.Leave();
+        }
+
+        private static void Quietly(Action action)
+        {
+            try { action(); }
+            catch (Exception) { /* Cleanup goes on, and nothing may end the service from a pool or timer thread. */ }
         }
 
         // Never give a pipe operation a cancellation token. If the pipe closes first, .NET Framework's own cancel callback
@@ -231,7 +278,7 @@ namespace EightWest.Agent
                 _outer = outer;
                 _milliseconds = milliseconds;
                 _source = CancellationTokenSource.CreateLinkedTokenSource(outer);
-                _disconnect = _source.Token.Register(() => { try { port.Disconnect(); } catch (Exception) { /* A timer thread must not end the service. */ } });
+                _disconnect = _source.Token.Register(() => { _ = Task.Run(() => Quietly(port.Disconnect)); });
                 _source.CancelAfter(milliseconds);
             }
 
@@ -245,8 +292,9 @@ namespace EightWest.Agent
                 if (Left == 0) throw new Failed(FronteraPeerFailure.Timeout);
             }
 
-            internal Failed Explain(Exception error) => new Failed(_outer.IsCancellationRequested ? FronteraPeerFailure.Cancelled
+            internal Failed Explain(Exception error, FronteraPeerPhase phase) => new Failed(_outer.IsCancellationRequested ? FronteraPeerFailure.Cancelled
                 : _source.IsCancellationRequested ? FronteraPeerFailure.Timeout
+                : phase == FronteraPeerPhase.Starting ? FronteraPeerFailure.Start
                 : error is IOException || error is ObjectDisposedException || error is InvalidOperationException ? FronteraPeerFailure.Disconnected
                 : FronteraPeerFailure.Start);
 

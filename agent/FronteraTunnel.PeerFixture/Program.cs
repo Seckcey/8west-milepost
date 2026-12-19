@@ -92,18 +92,15 @@ internal static class FixturePlan
 
     private static void Note(string name, bool passed, string detail = "") => Lines.Add($"{name} {(passed ? "pass" : "FAIL")} {detail}".TrimEnd());
 
+    private static readonly FronteraPeerGate Gate = new FronteraPeerGate();
+
     private static async Task<FronteraPeerResult> LaunchAsync(string fault = null, string pin = null, bool job = true,
-        Func<WindowsPeerPort, Task> whileReady = null, CancellationToken stopped = default)
+        Func<WindowsPeerPort, Task> whileReady = null, CancellationToken stopped = default, FronteraPeerGate gate = null)
     {
         var launch = FronteraPeerRecord.Random(FronteraPeerRecord.LaunchBytes);
-        using (var port = new WindowsPeerPort(Folder, launch, pin ?? File.ReadAllText(Path.Combine(Folder, "pin.txt")).Trim(), fault, job))
-        {
-            var result = await new FronteraPeerOwner(launch).RunAsync(port, whileReady == null ? (Func<CancellationToken, Task>)null : _ => whileReady(port), stopped)
-                .ConfigureAwait(false);
-            port.Disconnect();
-            if (!await WindowsPeerPort.WaitForServiceStopAsync(35000).ConfigureAwait(false)) throw new InvalidOperationException("The peer service did not stop.");
-            return result;
-        }
+        var port = new WindowsPeerPort(Folder, launch, pin ?? File.ReadAllText(Path.Combine(Folder, "pin.txt")).Trim(), fault, job);
+        return await new FronteraPeerOwner(launch, gate ?? Gate).RunAsync(port, whileReady == null ? (Func<CancellationToken, Task>)null : _ => whileReady(port), stopped)
+            .ConfigureAwait(false);
     }
 
     private static async Task SuiteAsync(CancellationToken stopped)
@@ -115,7 +112,11 @@ internal static class FixturePlan
             Note("pipe-refuses-other-localservice", port.OtherLocalServiceIsRefused());
             Note("second-pipe-with-this-name-refused", port.SecondPipeIsRefused());
             Note("second-start-refused", port.SecondStartIsRefused());
-            await Task.CompletedTask.ConfigureAwait(false);
+            var waiting = await LaunchAsync(stopped: stopped).ConfigureAwait(false);
+            Note("next-launch-waits-for-this-one", waiting.Failure == FronteraPeerFailure.Busy && port.VerifyPeer(), Detail(waiting));
+            // Another program that ignores our gate. Its refused start must not touch the peer that is running.
+            var other = await LaunchAsync(stopped: stopped, gate: new FronteraPeerGate()).ConfigureAwait(false);
+            Note("refused-start-leaves-the-running-peer", other.Failure == FronteraPeerFailure.Start && other.Exited && port.VerifyPeer(), Detail(other));
         }, stopped: stopped).ConfigureAwait(false);
         Note("clean-launch", Clean(first), Detail(first));
 
@@ -154,7 +155,11 @@ internal static class FixturePlan
     {
         Lines.Add("run " + File.ReadAllText(Path.Combine(Folder, "results", "armed.txt")).Trim());
         var before = WindowsPeerPort.SignedInUsers(out var sessionsBefore);
-        var result = await LaunchAsync(stopped: stopped).ConfigureAwait(false);
+        var result = await LaunchAsync(whileReady: port =>
+        {
+            Note("peer-has-no-gui-objects", port.GuiObjects(out var objects) && objects == 0, "objects=" + objects);
+            return Task.CompletedTask;
+        }, stopped: stopped).ConfigureAwait(false);
         var after = WindowsPeerPort.SignedInUsers(out var sessionsAfter);
         Note("before-any-sign-in", before == 0 && after == 0 && sessionsBefore > 0 && sessionsAfter > 0, $"users={before},{after} sessions={sessionsBefore},{sessionsAfter}");
         Note("boot-launch", Clean(result), Detail(result) + " uptimeMs=" + WindowsPeerPort.Uptime());
@@ -179,7 +184,7 @@ internal static class FixturePlan
     }
 }
 
-internal sealed class WindowsPeerPort : IFronteraPeerPort, IDisposable
+internal sealed class WindowsPeerPort : IFronteraPeerPort
 {
     private const string PeerService = "FronteraPeerFixture";
     private const uint OverlappedFirstDuplex = 0x40080003, RejectRemoteClients = 8, ClientAccess = 0x00100183;
@@ -191,7 +196,7 @@ internal sealed class WindowsPeerPort : IFronteraPeerPort, IDisposable
     private FileStream _pinned;
     private NamedPipeServerStream _pipe;
     private SafeProcessHandle _process; // Set only once the process is proven to be ours.
-    private int _startAsked;
+    private volatile bool _accepted; // Windows took this start, so the service that runs now is ours until it stops.
     private SafeFileHandle _job;
     private long _created;
     private int _disconnected;
@@ -218,16 +223,18 @@ internal sealed class WindowsPeerPort : IFronteraPeerPort, IDisposable
         var connected = _pipe.WaitForConnectionAsync();
 
         cancellation.ThrowIfCancellationRequested();
-        _startAsked = 1;
         using (var service = new ServiceController(PeerService))
-            service.Start(_fault == null ? new[] { _launchText } : new[] { _launchText, _fault });
+            service.Start(_fault == null ? new[] { _launchText } : new[] { _launchText, _fault }); // Throws when it is already running.
+        _accepted = true;
 
-        // Windows may report the wrong process until the service is running.
+        // Windows may report the wrong process until the service is running. Cancellation does not end this wait, because
+        // a service that was started must still be held and ended.
+        var clock = Stopwatch.StartNew();
         uint id;
         while ((id = RunningProcess(PeerService, out var stopped)) == 0)
         {
             if (stopped) return null;
-            await Task.Delay(5, cancellation).ConfigureAwait(false);
+            await Task.Delay(clock.ElapsedMilliseconds < FronteraPeerOwner.StartupMs ? 5 : 250).ConfigureAwait(false);
         }
         // Look first. Only a process that proves to be this peer is owned, and only an owned one can be contained or ended.
         // Its number cannot be reused while either handle is open.
@@ -269,20 +276,15 @@ internal sealed class WindowsPeerPort : IFronteraPeerPort, IDisposable
         var clock = Stopwatch.StartNew();
         while (true)
         {
-            if (_process != null ? WaitForSingleObject(_process, 0) == 0 : PeerProcesses() == 0) return true;
+            if (!_accepted) return true;
+            if ((_process == null || WaitForSingleObject(_process, 0) == 0) && RunningProcess(PeerService, out var stopped) == 0 && stopped) return true;
             if (clock.ElapsedMilliseconds >= milliseconds || cancellation.IsCancellationRequested) return false;
             await Task.Delay(5).ConfigureAwait(false);
         }
     }
 
     public void Disconnect() { if (_pipe != null && Interlocked.Exchange(ref _disconnected, 1) == 0) _pipe.Dispose(); }
-    public void Terminate()
-    {
-        if (_process != null) { if (!_process.IsClosed) TerminateProcess(_process, 99); }
-        else if (_startAsked != 0)
-            using (var service = new ServiceController(PeerService))
-                try { service.Stop(); } catch (InvalidOperationException) { /* It is not running. */ }
-    }
+    public void Terminate() { if (_process != null && !_process.IsClosed) TerminateProcess(_process, 99); }
 
     public void Dispose()
     {
@@ -291,13 +293,6 @@ internal sealed class WindowsPeerPort : IFronteraPeerPort, IDisposable
         _process?.Dispose();
         _pinned?.Dispose();
     }
-
-    internal static Task<bool> WaitForServiceStopAsync(int milliseconds) => Task.Run(() =>
-    {
-        using (var service = new ServiceController(PeerService))
-            try { service.WaitForStatus(ServiceControllerStatus.Stopped, TimeSpan.FromMilliseconds(milliseconds)); return true; }
-            catch (System.ServiceProcess.TimeoutException) { return false; }
-    });
 
     // Keeps the exact image open without write or delete sharing while the peer runs.
     private bool PinImage()
