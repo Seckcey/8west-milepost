@@ -391,7 +391,8 @@ namespace EightWest.Agent
             if (kind == FronteraStopEvidenceKind.Manifest) { if (!_leases.TryManifest(message.Envelope)) { Stop(); return; } }
             else Stop(); // The relay has ended it. The run has to know that before it can weigh the proof.
             var frame = FronteraStopEvidenceFrame.FromPeer(_attempt, _run, _begin, kind, message.Envelope);
-            if (frame != null) _binding.Run.ReceiveStopProofEvidence(Identity, frame);
+            var taken = frame != null && _binding.Run.ReceiveStopProofEvidence(Identity, frame);
+            if (!taken && kind == FronteraStopEvidenceKind.Manifest) Stop(); // Without it no later Stop could be confirmed.
         }
 
         private FronteraStopProofIdentity Identity => new FronteraStopProofIdentity(_binding.Generation, _attempt, _run, _connection);
