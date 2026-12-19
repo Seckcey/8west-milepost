@@ -85,6 +85,7 @@ internal static class FixturePlan
                 case "screens": ScreensPlan.Static(Note, stopped); break;
                 case "watch": ScreensPlan.Watch(file, Note, stopped); break;
                 case "handoff": ScreensPlan.Handoff(file, Note, stopped); break;
+                case "typing": ScreensPlan.Typing(Note, stopped); break;
                 case "hold-helper": ScreensPlan.Hold(file, stopped); break;
                 default: Note("plan", false, "unknown"); break;
             }

@@ -56,6 +56,7 @@ internal static class ScreensPlan
         private string _waits;
         private bool _showing; // The number of a lock screen is zero, so that says nothing.
         internal int Plain; // Of one color. Windows itself is black for a moment when it changes desktops.
+        internal FronteraInputAuthority Input; // Nobody types unless a plan says so.
         private readonly AutoResetEvent _news = new AutoResetEvent(false); // The attempt is told about each new look as well.
         internal readonly List<long> Ages = new List<long>(); // How old the facts were when leave was renewed.
         internal readonly List<long> Left = new List<long>(); // What was left of the leave before, at that moment.
@@ -124,7 +125,7 @@ internal static class ScreensPlan
                         Ages.Add(Now - look.At);
                         if (_until != 0 && look.At + 250 > _until) Left.Add(_until - Now);
                         _until = look.At + 250;
-                        Screens.Permit(new FronteraScreenStamp(_generation, _generation), look, Now + 3000, default);
+                        Screens.Permit(new FronteraScreenStamp(_generation, _generation), look, Now + 3000, Input);
                     }
                 }
                 _news.WaitOne(100);
@@ -261,6 +262,68 @@ internal static class ScreensPlan
         note("twenty-attempts", clean == 20, "clean=" + clean);
         note("handles-after-twenty", after <= before + 10, $"before={before} after={after}");
         note("no-helper-left-at-the-end", Process.GetProcessesByName("helper_fixture").Length == 0, "");
+    }
+
+    // Harmless keys on the lock and sign-in screens of this isolated machine. Nothing is ever submitted: what goes into the box for
+    // the password is one letter, and it is deleted again at once. Whether Windows takes a real password is not for a fixture to say.
+    internal static void Typing(Action<string, bool, string> note, CancellationToken stopped)
+    {
+        string Key(string name, int code) => "{\"type\":\"key\",\"key\":\"" + name + "\",\"vk\":" + code + ",\"down\":true}";
+        byte[] Bytes(string hex) => Enumerable.Range(0, hex.Length / 2).Select(at => Convert.ToByte(hex.Substring(at * 2, 2), 16)).ToArray();
+        Attempt Begin()
+        {
+            var made = new Attempt();
+            var who = made.Say("who").Split(' ');
+            made.Input = new FronteraInputAuthority(true, Bytes(who[0]), Bytes(who[1]));
+            return made;
+        }
+        // A picture of what is there now, and the technician's word that it was painted.
+        bool Painted(Attempt it, FronteraScreenKind kind) => it.Until(() => it.Step() && it.Kind == kind && it.Say("paint") == "painted", 10000);
+
+        using (var attempt = Begin())
+        {
+            attempt.Until(() => attempt.Pictures > 0, 10000);
+            if (attempt.Kind == FronteraScreenKind.Locked)
+            {
+                var opened = Painted(attempt, FronteraScreenKind.Locked) ? attempt.Say("type " + Key("Enter", 13)) : "not painted";
+                note("a-key-opens-the-curtain", opened.StartsWith("delivered", StringComparison.Ordinal) && attempt.Until(() => attempt.Kind == FronteraScreenKind.SignIn, 10000), opened);
+            }
+            var outcomes = new Dictionary<string, int>();
+            var times = new List<double>();
+            var context = 0u;
+            var pages = 0;
+            for (var round = 0; round < 50 && !stopped.IsCancellationRequested; round++)
+            {
+                if (!Painted(attempt, FronteraScreenKind.SignIn)) { outcomes["not painted"] = outcomes.TryGetValue("not painted", out var missing) ? missing + 1 : 1; continue; }
+                if (attempt.Context != context) { context = attempt.Context; pages++; }
+                foreach (var key in new[] { Key("a", 65), Key("Backspace", 8) })
+                {
+                    var answer = attempt.Say("type " + key).Split(' ');
+                    outcomes[answer[0]] = outcomes.TryGetValue(answer[0], out var number) ? number + 1 : 1;
+                    if (answer.Length > 1) times.Add(double.Parse(answer[1].Substring(3), CultureInfo.InvariantCulture));
+                }
+            }
+            times.Sort();
+            note("a-hundred-keys-on-the-sign-in-page", outcomes.TryGetValue("delivered", out var delivered) && delivered == 100, string.Join(" ", outcomes.Select(it => it.Key + "=" + it.Value)) + " pages=" + pages
+                + (times.Count == 0 ? "" : $" medianMs={times[times.Count / 2]:0.0} slowestMs={times.Last():0.0}"));
+            var forged = Painted(attempt, FronteraScreenKind.SignIn) ? attempt.Say("forge " + Key("a", 65)) : "not painted";
+            note("somebody-else's-key-is-refused", forged.StartsWith("refused", StringComparison.Ordinal), forged);
+            note("the-screen-settles", attempt.Say("leave") == "settled", "");
+            foreach (var line in attempt.Lines) note("log", true, line);
+            var drain = attempt.Settle();
+            note("typing-settles-clean", drain.Confirmed, $"work={drain.WorkSettled} inputs={drain.HeldInputsReleased} buffers={drain.BuffersReturned}");
+            attempt.Screens.Dispose();
+            note("nothing-is-held", attempt.Screens.Gone.Wait(10000) && attempt.Screens.Gone.Result, "");
+        }
+        using (var attempt = Begin()) // A helper that could type and is gone without a word.
+        {
+            var shown = attempt.Until(() => attempt.Pictures > 2, 10000) && attempt.Say("paint") == "painted";
+            using (var process = Process.GetProcessById((int)attempt.Helper.Process)) process.Kill();
+            var drain = attempt.Settle();
+            attempt.Screens.Dispose();
+            note("a-killed-helper-stays-in-doubt", shown && !drain.HeldInputsReleased && attempt.Screens.Gone.Wait(10000) && !attempt.Screens.Gone.Result, "");
+        }
+        note("no-helper-left", Process.GetProcessesByName("helper_fixture").Length == 0, "");
     }
 
     private static bool Cycle()
