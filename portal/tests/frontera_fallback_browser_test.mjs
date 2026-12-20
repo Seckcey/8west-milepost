@@ -119,7 +119,7 @@ try {
 
     // The longest words of the menu, and the sign-in label, on both widths.
     const long = 'Milepost could not confirm that your last Frontera session here ended, and this computer has not finished it. Refresh status in a minute. '
-      + 'If this stays, restart Windows on it. Choose Restart, not Shut down. If that does not help, report it.';
+      + 'If this stays, report it.';
     await withPage(render('running', { state: 'waiting', target: null, notice: long }), width, async (page) => {
       await page.locator('.cp-actions summary', { hasText: "RustDesk didn't connect?" }).click();
       assert.ok(await page.getByText(long).isVisible(), 'the whole reason can be read');

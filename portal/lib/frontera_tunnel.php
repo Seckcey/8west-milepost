@@ -1037,9 +1037,8 @@ function mp_frontera_tunnel_console_status(array $snapshot, array $reply): array
  */
 function mp_frontera_tunnel_console_text(string $state): string
 {
-    // A key that Frontera pressed may still be down. The Agent remembers that over its own restart, and only a full restart of
-    // Windows ends it. Shut down can keep what Windows had loaded.
-    $clear = ' Refresh status in a minute. If this stays, restart Windows on it. Choose Restart, not Shut down. If that does not help, report it.';
+    // The computer is still putting away what the last session has used. That ends by itself.
+    $clear = ' Refresh status in a minute. If this stays, report it.';
     return match ($state) {
         'prelogon' => 'Windows is at the sign-in screen. You sign in to Windows in the viewer.',
         'locked' => 'Windows is locked. You unlock it in the viewer.',
