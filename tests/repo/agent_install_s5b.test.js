@@ -36,7 +36,7 @@ function section(source, start, end) {
 
 test('S5b row 16 the MSI differs from e359ee6c only in its version and has only the two S5 intake rows', () => {
   const wxs = read('agent/installer/Product.wxs');
-  const version = '<?define AgentVersion = "1.33.10.0" ?>';
+  const version = '<?define AgentVersion = "1.34.0.0" ?>';
   assert.ok(wxs.includes(version));
   // The private Frontera pilot adds whole blocks that no other build reads. Everything outside of them is pinned here as before,
   // and frontera_pilot.test.js pins the blocks.
@@ -48,7 +48,7 @@ test('S5b row 16 the MSI differs from e359ee6c only in its version and has only 
   assert.deepEqual([...wxs.matchAll(/<RegistryValue\b[^>]*\bName="(EnrollToken|InstallSource)"[^>]*\bValue="([^"]+)"/g)]
     .map(m => m.slice(1)), [['EnrollToken', '[ENROLLTOKEN]'], ['InstallSource', '[OriginalDatabase]']]);
   assert.doesNotMatch(wxs, /(?:Name|Id)="[^"]*(?:Previous|Pending)/i);
-  assert.match(read('agent/EightWestAgent/EightWestAgent.csproj'), /<Version>1\.33\.10<\/Version>/);
+  assert.match(read('agent/EightWestAgent/EightWestAgent.csproj'), /<Version>1\.34\.0<\/Version>/);
 });
 
 test('S5b row 16 credential and funnel writes use only the four existing registry values', () => {

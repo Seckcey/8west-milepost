@@ -1147,19 +1147,24 @@ internal static class FronteraConsoleScreensTests
 
     private static async Task TenUnlocks()
     {
-        using (var world = new World { Desktop = Desktop.Default }.Start())
+        using (var world = new World { Desktop = Desktop.Default, BendLook = (helper, look) =>
+        {
+            if (helper.Ordinary && look.Panel == FronteraPanelState.Visible) look.PanelPosition = 2250001;
+        } }.Start())
         {
             for (var round = 0; round < 10; round++)
             {
                 world.Locked = true;
                 await world.Showing(Kind.Locked).ConfigureAwait(false);
                 Check(!world.Helper.Ordinary, "the lock screen has its own helper");
+                Check(world.Helper.All(Op.Open).Single().PanelPosition == 0, "a protected helper never gets a tab position");
                 world.Desktop = Desktop.Winlogon;
                 await world.Showing(Kind.SignIn).ConfigureAwait(false);
                 world.Locked = false;
                 world.Desktop = Desktop.Default;
                 await world.Showing(Kind.Ordinary).ConfigureAwait(false);
                 Check(world.Helper.Ordinary && world.Screens.Look().Seen.Logon == 1 && world.Helpers.Count(it => it.MayLook) == 1, "the open desktop too, and only one of them may look");
+                Check(world.Helper.All(Op.Open).Single().PanelPosition == (round == 0 ? 0u : 2250001u), "only this sign-in and attempt remember the chosen height");
             }
             Check(world.Helpers.Count == 20 && world.Gone.SequenceEqual(Enumerable.Range(1, 19).Select(it => (uint)it)) && world.Planned.All(it => it), "twenty helpers one after the other, and every end was planned");
             Check(world.Helpers.Take(19).All(it => it.Terminated == 0 && it.Disposed == 1) && world.LocalStops == 0 && world.Ends == 0, "none of them by force");

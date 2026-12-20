@@ -1,5 +1,11 @@
 # Frontera portal integration
 
+## 1.34.0 candidate
+
+Update the participating PCs before enabling the new picture quality selector. Use Agent 1.34.0 with Westy 0.1.37, Frontera Helper 0.1.23 and its matching console helper and media peer. The previous viewer works with these PCs. Older peers reject the new quality message. Revert the viewer first for rollback. The portal and relay still use `frontera_console_v2`.
+
+The person at the PC can move the Stop tab and fold it into a small connected indicator. Click the indicator once to reveal Stop. The Agent keeps the last verified height in memory for the same connection and Windows sign-in. Unlocking starts a fresh tab at that height and requires new proof before control resumes.
+
 ## When Windows is locked
 
 In the private pilot, Frontera can show the real Windows lock and sign-in screens, including after a restart before anyone signs in. The technician enters the Windows password or PIN. Windows checks it. The same connection continues on the desktop and through another lock and unlock.

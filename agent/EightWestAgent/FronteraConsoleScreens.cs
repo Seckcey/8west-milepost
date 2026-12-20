@@ -101,6 +101,9 @@ namespace EightWest.Agent
         private FronteraSessionEvidence _evidence;
         private FronteraObservationReason _observed;
         private FronteraLogonIdentity _person;
+        // An unlock replaces the panel process. Remember only this attempt's last proven position for this sign-in.
+        private FronteraLogonIdentity _panelOwner;
+        private uint _panelPosition;
         private bool _otherAuthentication, _otherLogon;
         private string _windows; // As it was at the end.
         private readonly TaskCompletionSource<bool> _allGone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -129,6 +132,7 @@ namespace EightWest.Agent
         private sealed class Helper
         {
             internal uint Number, Session;
+            internal uint PanelPosition;
             internal FronteraLogonIdentity Logon; // Of an ordinary helper: the person whose open desktop it shows. Null for the lock and sign-in screens.
             internal bool Ordinary => Logon != null;
             internal long Changes;             // What was known when it was decided on.
@@ -530,6 +534,7 @@ namespace EightWest.Agent
                 if (!closed && !(open && _apart == true)) return;
                 if (_gone.Number != 0 || _lastNumber == uint.MaxValue || _now() < _startAfter) return; // The peer has to hear about the last one first.
                 _helper = helper = new Helper { Number = ++_lastNumber, Session = seen.Session, Prelogon = seen.Prelogon, Logon = open ? facts.Logon : null, Changes = _changes };
+                if (helper.Ordinary && helper.Logon.Equals(_panelOwner)) helper.PanelPosition = _panelPosition;
                 _ = Task.Run(() => LiveAsync(helper));
             }
             else if (helper.Session != seen.Session || (helper.Prelogon && seen.Logon != 0) || (helper.Ordinary ? closed : open)) // Never carried over into somebody's session.
@@ -607,6 +612,7 @@ namespace EightWest.Agent
             {
                 Helper = helper.Number, PeerLink = helper.PeerLink, Section = helper.Section, SectionBytes = helper.Bytes, Channel = helper.Channel, Cancel = helper.Cancel,
                 Role = helper.Ordinary ? FronteraHelperRole.Ordinary : FronteraHelperRole.Protected, Session = helper.Session, InputCancel = helper.InputCancel,
+                PanelPosition = helper.PanelPosition,
             }).ConfigureAwait(false);
             var sending = Task.Run(() => SendAsync(helper, channel));
             var limit = Task.Delay(StartMs);
@@ -666,6 +672,11 @@ namespace EightWest.Agent
                         if (helper.Surface != null && (surface.Sequence <= helper.Surface.Sequence || surface.Time < helper.Surface.Time - 1)) throw new InvalidDataException("A helper repeated a look.");
                         // The panel is not proven any more. That counts before anybody looks again.
                         if (helper.Surface?.Panel == FronteraPanelState.Visible && surface.Panel != FronteraPanelState.Visible) { Forget(); doubted = true; }
+                        if (helper.Ordinary && message.Session == helper.Session && message.Panel == FronteraPanelState.Visible && message.PanelPosition != 0)
+                        {
+                            _panelOwner = helper.Logon;
+                            _panelPosition = message.PanelPosition;
+                        }
                         helper.Surface = surface;
                         helper.Keys.Hear(surface, message.Keys);
                         helper.Displays[message.Look] = message.Display;

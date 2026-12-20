@@ -75,6 +75,7 @@ namespace EightWest.Agent
         internal bool DeliveryDoubted;                 // Account: something went down, or may have, and nobody can say that it is up again
         internal FronteraPanelState Panel;             // Look
         internal ulong PanelSequence, PanelAt;         // Look: the panel's own last proof, and when that was
+        internal uint PanelPosition;                   // Open and Look, ordinary only. Zero means no preference.
         internal FronteraKeysDown Keys;                // Look: at the same moment and on the same desktop as everything else in it
         internal FronteraPanelEnd PanelReason;         // PanelEnd, with the helper, its last look or zero, and the time
         internal bool On;                              // Keep; Display: it is being kept on
@@ -100,14 +101,22 @@ namespace EightWest.Agent
             return (m.ManifestDigest == null) == (m.ViewerSign == null) && (!m.Control || m.ViewerSign != null);
         }
 
-        private static bool Walk(FronteraRecordFields f, FronteraHelperMessage m)
+        // Optional final word. A fraction of work height in three million steps, plus one so the top is distinct from unset.
+        private static bool Position(FronteraRecordFields f, FronteraHelperMessage m, bool reading, bool ordinary)
+        {
+            if (reading ? f.AtEnd : m.PanelPosition == 0) return true;
+            return ordinary && f.U32(ref m.PanelPosition) && m.PanelPosition > 0 && m.PanelPosition <= 3000001;
+        }
+
+        private static bool Walk(FronteraRecordFields f, FronteraHelperMessage m, bool reading = false)
         {
             switch (m.Op)
             {
                 case FronteraHelperOp.Open:
                     return f.U32(ref m.Helper) && m.Helper != 0 && f.Raw(ref m.PeerLink, IdBytes) && f.U64(ref m.Section) && m.Section != 0 && f.U32(ref m.SectionBytes) && m.SectionBytes != 0
                         && f.U64(ref m.Channel) && m.Channel != 0 && m.Channel != m.Section && f.U64(ref m.Cancel) && m.Cancel != 0 && m.Cancel != m.Section && m.Cancel != m.Channel
-                        && WalkRole(f, m) && f.U32(ref m.Session) && m.Session != 0 && f.U64(ref m.InputCancel) && m.InputCancel != 0 && m.InputCancel != m.Section && m.InputCancel != m.Channel && m.InputCancel != m.Cancel;
+                        && WalkRole(f, m) && f.U32(ref m.Session) && m.Session != 0 && f.U64(ref m.InputCancel) && m.InputCancel != 0 && m.InputCancel != m.Section && m.InputCancel != m.Channel && m.InputCancel != m.Cancel
+                        && Position(f, m, reading, m.Role == FronteraHelperRole.Ordinary);
                 case FronteraHelperOp.Permit:
                     return f.U64(ref m.Revision) && m.Revision != 0 && Moment(f, ref m.Look) && Moment(f, ref m.At) && f.U32(ref m.Generation) && f.U32(ref m.Mapping) && (m.Generation != 0 || m.Mapping == 0)
                         && f.U32(ref m.Context) && f.U32(ref m.Layout) && (m.Layout != 0 || m.Mapping == 0) && f.U32(ref m.PageRevision) && (m.Mapping != 0 || m.PageRevision == 0) && WalkScreen(f, m) && Viewer(f, m);
@@ -122,7 +131,7 @@ namespace EightWest.Agent
                 case FronteraHelperOp.Finish:
                 case FronteraHelperOp.Ready:
                 case FronteraHelperOp.Finished: return true;
-                case FronteraHelperOp.Look: return WalkLook(f, m);
+                case FronteraHelperOp.Look: return WalkLook(f, m) && Position(f, m, reading, m.Panel == FronteraPanelState.Visible);
                 case FronteraHelperOp.Page:
                     var comparison = (byte)m.Comparison;
                     if (!Moment(f, ref m.Sequence) || !Moment(f, ref m.Look) || !Moment(f, ref m.At) || !f.U32(ref m.PageRevision) || !f.Choice(ref comparison, 3)) return false;
@@ -225,7 +234,7 @@ namespace EightWest.Agent
             byte[] from = null;
             if (!fields.U32(ref number) || number != sequence || !fields.Raw(ref from, IdBytes) || !from.SequenceEqual(link)) return false;
             var read = new FronteraHelperMessage((FronteraHelperOp)bytes[4]);
-            if (!Walk(fields, read) || !fields.AtEnd) return false;
+            if (!Walk(fields, read, true) || !fields.AtEnd) return false;
             message = read;
             return true;
         }
