@@ -188,6 +188,11 @@ namespace EightWest.Agent
             long now, elapsed;
             lock (_gate)
             {
+                // Loss before a bilateral challenge can still carry an authenticated
+                // negative for this manifest. It can never satisfy either receipt.
+                if (_stop == null && r.Reason != 1 && !_contradiction && !_checkingStop
+                    && ReadTime(cancellation) && r.Ended >= (ulong)_scope.BeginUnix && r.Ended <= (ulong)_clock.Unix)
+                    return _ended = new FronteraSignedEnded(_scope.Identity, FronteraStopOutcome.Unconfirmed, (long)r.Ended);
                 if (_contradiction || _stop == null || !manifest.SequenceEqual(_manifest) || _stop.Challenge != Wire.Base64Url(r.Challenge)
                     || !ReadTime(cancellation) || r.Ended > (ulong)_clock.Unix || r.Ended < D.Decode(_directNotice, D.Sender.Authority).Started)
                 { _contradiction = true; return null; }

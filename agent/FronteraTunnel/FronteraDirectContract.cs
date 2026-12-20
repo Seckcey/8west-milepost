@@ -33,7 +33,7 @@ namespace EightWest.Agent
             PauseRequest = 15,
             Pause = 16,
             Resume = 17,
-            CancelBase = 18,
+            InputRefused = 18,
             NeedWhole = 19,
             WssFrame = 20,
             Ack = 21,
@@ -228,9 +228,8 @@ namespace EightWest.Agent
                         c.Number(ref r.Pause) &&
                         c.Fixed(ref r.Echo, 24) &&
                         c.Fixed(ref r.Frame, 24);
-                case Op.CancelBase:
-                    return r.Role == Sender.Host &&
-                        c.Fixed(ref r.Frame, 24);
+                case Op.InputRefused:
+                    return r.Role == Sender.Host && c.Number(ref r.Request);
                 case Op.NeedWhole:
                     return r.Role == Sender.Viewer;
                 case Op.WssFrame:
@@ -358,7 +357,7 @@ namespace EightWest.Agent
                 case Op.PauseRequest: return r.Request > 0;
                 case Op.Pause: return r.Pause > 0;
                 case Op.Resume: return r.Pause > 0 && Frame(r.Frame) && Frame(r.Echo) && Earlier(r.Echo, r.Frame);
-                case Op.CancelBase: return Frame(r.Frame);
+                case Op.InputRefused: return r.Request > 0;
                 case Op.WssFrame: return Inner(r, r.Picture, 3) && Earlier(r.Echo, Slice(r.Picture, 13, 24));
                 case Op.Ack:
                     return r.Lease > 0 && (r.Recovery == 0 || (r.Recovery == 1 && r.Pause > 0))
@@ -366,7 +365,7 @@ namespace EightWest.Agent
                         && Inner(r, Slice(r.Proof, 8, 37), 4) && Nonzero(Slice(r.Proof, 45, 64));
                 case Op.Piece:
                     return r.Lease > 0 && Frame(r.Frame) && Geometry(r.Width, r.Height) &&
-                        r.Codec == 1 && r.Config == 1 && (r.Flags == 1 || r.Flags == 3) && !Nonzero(r.Base) &&
+                        r.Codec == 1 && r.Config == 1 && r.Flags == 1 && !Nonzero(r.Base) &&
                         r.Total > 37 && r.Total <= 245760 && r.Count == (r.Total + 899) / 900 && r.Part < r.Count &&
                         Nonzero(r.WholeHash) && Earlier(r.Echo, r.Frame) &&
                         r.Sealed.Length == 16 + Math.Min(900, (int)r.Total - 900 * r.Part);
