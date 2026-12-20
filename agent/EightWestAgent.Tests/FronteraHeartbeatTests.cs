@@ -38,9 +38,9 @@ namespace EightWest.Agent.Tests
             };
             rig.Heartbeat();
             check(rig.Worker.CurrentFronteraOffer() != null && !sent.ContainsKey("frontera_candidate_sha256")
-                && !((string[])sent["capabilities"]).Contains("frontera_console_v1"), "without the parts the heartbeat is what it always was");
+                && !((string[])sent["capabilities"]).Contains("frontera_console_v2"), "without the parts the heartbeat is what it always was");
             var console = (Dictionary<string, object>)offered["frontera"];
-            console["payload"] = "frontera_console_v1";
+            console["payload"] = "frontera_console_v2";
             console["candidate_sha256"] = new string('a', 64);
             rig.Clock += 1000;
             rig.Heartbeat();

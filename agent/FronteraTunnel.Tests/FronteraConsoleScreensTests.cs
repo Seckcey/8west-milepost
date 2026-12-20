@@ -22,7 +22,7 @@ using Record = EightWest.Agent.FronteraHelperRecord;
 // and they all run at the same time.
 internal static class FronteraConsoleScreensTests
 {
-    private const string SharedSha256 = "6a015ac0bf6670212b862a35741c40bd6b9324902f21e2ae78d26e65827ffef2";
+    private const string SharedSha256 = "2502786dab4e2fb68a9679297b3527ca8e32831421ed4fe859baf5fc0da1ad8f";
     private static int _checks;
 
     internal static int Run()

@@ -2,20 +2,20 @@
   "about": "Signed by Frontera's own relay authority (server/internal/tunnel) with throwaway keys, for one session of each kind.",
   "sessions": [
     {
-      "authority": "SDgL_6S3BVKFaWX2n8x0laPLwLOgbtT0lOBd4c6UhPA",
-      "binding": "oMacBWeQPRysvPfykHg3UPEsi_pIVFRTVVxFyxXuGOg",
-      "ended": "{\"body\":\"eyJ0eXBlIjoiZnJvbnRlcmEtZW5kZWQtdjIiLCJkaWdlc3QiOiJlN1loQU56SmFVdm1Pb0JUd1NwY0FvTUNGYmdpdndDcXp5QlRtY0tVUWwwIiwicmVhc29uIjoic3RvcF9jb25maXJtZWQiLCJjb25maXJtZWQiOnRydWUsImVuZGVkTXMiOjE3OTcyNjQwMDExMDB9\",\"signature\":\"LDY7aAfn4xc5XWKh4osQM6yKdcCSXUVUZtOZqG33szDmS7UEU5Fl7aBWvR_bpCwRuOeKli3C2XDC-T1lhSa7CQ\"}",
+      "authority": "lVJgHYJzoDdhEtgR-SecIWXvBXYrsKB_qh40kIhoAqw",
+      "binding": "v3H3vmzqRlbmu44YjYZNsn5a-fOEnPFX27SaWjkN1Y4",
+      "ended": "{\"body\":\"eyJ0eXBlIjoiZnJvbnRlcmEtZW5kZWQtdjIiLCJkaWdlc3QiOiJnRzdjNXd0NFdaVjlaWXQ3cnE4Yi02RGFHc3U5S2RGMUFVZVhnMzdBdnlRIiwicmVhc29uIjoic3RvcF9jb25maXJtZWQiLCJjb25maXJtZWQiOnRydWUsImVuZGVkTXMiOjE3OTcyNjQwMDExMDB9\",\"signature\":\"1E4vCG5lKhfkzPeptycaKJxUUCYo1-oAVKTBRCR0halVECxW9fuEu1RGovESQ09lsN_LFpb2xXVbe01GXQjEDA\"}",
       "hard_expiry_ms": 1797264030000,
-      "host_kx": "5T8ta1bMzD9msDm2wtLhlYAeneIpz1eJu3-raf_JSE8",
-      "host_lease": "{\"body\":\"eyJ0eXBlIjoiZnJvbnRlcmEtbGVhc2UtdjIiLCJkaWdlc3QiOiJlN1loQU56SmFVdm1Pb0JUd1NwY0FvTUNGYmdpdndDcXp5QlRtY0tVUWwwIiwicm9sZSI6Imhvc3QiLCJzZXEiOjEsIm5vbmNlIjoiMDR3QkR6VXhuSE1kWGdKQjJaR1NORFlsekN2akcxYlJNanFhWXQ3amp0dyIsInR0bE1zIjozMDAwLCJleHBpcmVzTXMiOjE3OTcyNjQwMDMwMDB9\",\"signature\":\"mjBJyaQny_GlC3oZwKtFoGPQOn52ZRaq7HgjuLyc5L1wTb8mY9olXGgqlfA9vE9ksur1JgTeR_Acjn7J1gcuBA\"}",
-      "host_sign": "_frzC_Z6CAfek6atgp9tj8YUhvP3gmrQxjJPRK5cPME",
-      "manifest": "{\"body\":\"eyJ0eXBlIjoiZnJvbnRlcmEtbWFuaWZlc3QtdjIiLCJzaWQiOiJJQ0VpSXlRbEppY29LU29yTEMwdUx3IiwiYmluZGluZyI6Im9NYWNCV2VRUFJ5c3ZQZnlrSGczVVBFc2lfcElWRlJUVlZ4Rnl4WHVHT2ciLCJwdXJwb3NlIjoic3RhZmYiLCJ2aWV3ZXJPcmlnaW4iOiJodHRwczovL3ZpZXdlci5mcm9udGVyYS50ZXN0IiwiaG9zdE9yaWdpbiI6Imh0dHBzOi8vZnJvbnRlcmEtaG9zdC5pbnZhbGlkIiwidmlld2VyS3giOiJoNllvSmtZSFBHNmk4eHVqWW9JUDd2Rl9XZDZyc3pmS2xQWFVaelltNlVvIiwiaG9zdEt4IjoiNVQ4dGExYk16RDltc0RtMnd0TGhsWUFlbmVJcHoxZUp1My1yYWZfSlNFOCIsInZpZXdlclNpZ24iOiJyN2dSWGY4VG9sdmc2Vm9Yazd5OUFla1lHOEVxVmk5YlNuMFdIYjhGT0swIiwiaG9zdFNpZ24iOiJfZnJ6Q19aNkNBZmVrNmF0Z3A5dGo4WVVodlAzZ21yUXhqSlBSSzVjUE1FIiwiaGFyZEV4cGlyeU1zIjoxNzk3MjY0MDMwMDAwLCJwYXlsb2FkIjoiZnJvbnRlcmFfY29uc29sZV92MSJ9\",\"signature\":\"LhCwQwgkjxnJbUuC5sJWyA19lHRN-dCfYFcii0o4OQSg_T4G6ni4gQJAaUuuDRfxFY9gAcKL1MMpUpvrMgPtBA\"}",
-      "payload": "frontera_console_v1",
+      "host_kx": "9cDKx9z7BIUptWNOUkQDdrA6H1jVS47_x09qbRuweXc",
+      "host_lease": "{\"body\":\"eyJ0eXBlIjoiZnJvbnRlcmEtbGVhc2UtdjIiLCJkaWdlc3QiOiJnRzdjNXd0NFdaVjlaWXQ3cnE4Yi02RGFHc3U5S2RGMUFVZVhnMzdBdnlRIiwicm9sZSI6Imhvc3QiLCJzZXEiOjEsIm5vbmNlIjoieEc2UmdTR25pQmN2NTBSVzYxRnN6UmN0eE1haWw0N0dwc1FMNE5pQjM4ZyIsInR0bE1zIjozMDAwLCJleHBpcmVzTXMiOjE3OTcyNjQwMDMwMDB9\",\"signature\":\"4PTDvoaxkhpiQlwky9PzwEpJ9koHhqbglTBzFyrCbGJMi6n3QS4xufslq2XuSsH9i32FsUPPTRXrGmTE34_0Ag\"}",
+      "host_sign": "7YSkIdpXPb9U94eR7T0jhMrZTqXQdHtNvZbLxe2omWw",
+      "manifest": "{\"body\":\"eyJ0eXBlIjoiZnJvbnRlcmEtbWFuaWZlc3QtdjIiLCJzaWQiOiJJQ0VpSXlRbEppY29LU29yTEMwdUx3IiwiYmluZGluZyI6InYzSDN2bXpxUmxibXU0NFlqWVpOc241YS1mT0VuUEZYMjdTYVdqa04xWTQiLCJwdXJwb3NlIjoic3RhZmYiLCJ2aWV3ZXJPcmlnaW4iOiJodHRwczovL3ZpZXdlci5mcm9udGVyYS50ZXN0IiwiaG9zdE9yaWdpbiI6Imh0dHBzOi8vZnJvbnRlcmEtaG9zdC5pbnZhbGlkIiwidmlld2VyS3giOiJYTlZON2NTQVEydm9kdFhsNTBCc0xDWUhKSmE5VngxY3R3WGpBZC05a1NrIiwiaG9zdEt4IjoiOWNES3g5ejdCSVVwdFdOT1VrUURkckE2SDFqVlM0N194MDlxYlJ1d2VYYyIsInZpZXdlclNpZ24iOiJ5dXdRVURZRlJJSzMxT1l1SkY0d2s3RjBEN0p1YmdvNU1DVndRaFhpMGIwIiwiaG9zdFNpZ24iOiI3WVNrSWRwWFBiOVU5NGVSN1QwamhNclpUcVhRZEh0TnZaYkx4ZTJvbVd3IiwiaGFyZEV4cGlyeU1zIjoxNzk3MjY0MDMwMDAwLCJwYXlsb2FkIjoiZnJvbnRlcmFfY29uc29sZV92MiJ9\",\"signature\":\"uHdBpTw3hpjbcnH25OrUsgKDv2BPxnfDpTChSiVlpOJY931canNG2WmO7-HfdZ3KtQa8UlWRbua_HejgHWOvCg\"}",
+      "payload": "frontera_console_v2",
       "session": "ICEiIyQlJicoKSorLC0uLw",
       "started_ms": 1797264000000,
-      "stop": "{\"body\":\"eyJ0eXBlIjoiZnJvbnRlcmEtc3RvcC12MiIsImRpZ2VzdCI6ImU3WWhBTnpKYVV2bU9vQlR3U3BjQW9NQ0ZiZ2l2d0NxenlCVG1jS1VRbDAiLCJjaGFsbGVuZ2UiOiJIbEtPN1JnSlZnd2FJZGxqcFBna2pDU2I1ODBxYjdzb1BwU3Z1VWdSUV9RIiwiZGVhZGxpbmVNcyI6MTc5NzI2NDAwNDAwMH0\",\"signature\":\"V3dR2RP5F1fqAAeqXFoUDGj0PUkgXUJqxZEoR9upvlCNeCUVFrT5GBR8t_nusygxqJht6XWyjNdELOSsYq0fCA\"}",
+      "stop": "{\"body\":\"eyJ0eXBlIjoiZnJvbnRlcmEtc3RvcC12MiIsImRpZ2VzdCI6ImdHN2M1d3Q0V1pWOVpZdDdycThiLTZEYUdzdTlLZEYxQVVlWGczN0F2eVEiLCJjaGFsbGVuZ2UiOiJ5TzZrcnpicTVURVcweEtCTExjWVdIZmFnTFVLd1hwcnl6ZFJ4c0lrTXVZIiwiZGVhZGxpbmVNcyI6MTc5NzI2NDAwNDAwMH0\",\"signature\":\"rIgHDild5ESUNLbbBtrkS6ryltgmcor5phvTYyUqrmr1lUTvFLNF6SxMMFrYmbo-mkMjotHxPCis5vr2dglhDg\"}",
       "stopped_ms": 1797264001000,
-      "viewer_lease": "{\"body\":\"eyJ0eXBlIjoiZnJvbnRlcmEtbGVhc2UtdjIiLCJkaWdlc3QiOiJlN1loQU56SmFVdm1Pb0JUd1NwY0FvTUNGYmdpdndDcXp5QlRtY0tVUWwwIiwicm9sZSI6InZpZXdlciIsInNlcSI6MSwibm9uY2UiOiI3cnJFNVBUczl1WGxuMmdaa2d5Q0FPSTkzVFM3dm9HWUY2a21ac0lyOHZzIiwidHRsTXMiOjMwMDAsImV4cGlyZXNNcyI6MTc5NzI2NDAwMzAwMH0\",\"signature\":\"y-zoJCTqDtuA2ZwpobNL9sn5v1h7szBICOwC0kLN2qyc6YQEfY9EnU2e6bpHXU-OJPg6JnPSIoR7somOBSbICA\"}"
+      "viewer_lease": "{\"body\":\"eyJ0eXBlIjoiZnJvbnRlcmEtbGVhc2UtdjIiLCJkaWdlc3QiOiJnRzdjNXd0NFdaVjlaWXQ3cnE4Yi02RGFHc3U5S2RGMUFVZVhnMzdBdnlRIiwicm9sZSI6InZpZXdlciIsInNlcSI6MSwibm9uY2UiOiJkTzZxeXZ4eUxkcVJDb0s0U3MxSHQ2bFlaeV9ubndQcDlfRllxNjJZaWRzIiwidHRsTXMiOjMwMDAsImV4cGlyZXNNcyI6MTc5NzI2NDAwMzAwMH0\",\"signature\":\"03D4AY6yKj9C9JFNT9kh72pJflasoj9c_z_hKpYItUcuZcdU--MlzAnOo-IR369a5tZ8qXbApEtsr7YCsb1ZCg\"}"
     },
     {
       "authority": "z_sOEcj5A5y8Rn4eTk7PlfPsoBmZ2niKmz3lP7N1WOc",

@@ -49,7 +49,7 @@ namespace EightWest.Agent
     internal sealed class FronteraTunnelWire
     {
         // Sessions that follow the Windows screen. Everything without this word is the older kind.
-        internal const string ConsolePayload = "frontera_console_v1";
+        internal const string ConsolePayload = FronteraConsoleContract.Payload;
         internal const string Protocol = "frontera-staff-tunnel-v2";
         internal const string HostOrigin = "https://frontera-host.invalid";
         internal const string DevicePath = "/api/frontera-v2.php";

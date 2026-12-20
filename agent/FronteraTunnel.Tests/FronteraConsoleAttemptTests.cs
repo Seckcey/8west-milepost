@@ -454,7 +454,7 @@ internal static partial class Program
 
         internal readonly PlayedConsole Console; // Null for the cases that speak the older kind.
 
-        /// <param name="console">Speaks frontera_console_v1 from end to end, with the Agent's own readiness loop.</param>
+        /// <param name="console">Speaks frontera_console_v2 from end to end, with the Agent's own readiness loop.</param>
         internal AttemptWorld(bool policy = true, bool console = false)
         {
             _policy = policy;
