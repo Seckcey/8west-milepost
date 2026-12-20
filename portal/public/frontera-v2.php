@@ -93,7 +93,8 @@ function mp_frontera_tunnel_staff_page(array $config, array $record, string $csr
   <script src="<?= $script ?>" integrity="<?= e($jsSri) ?>" defer></script>
 </head>
 <body>
-<main id="ft-root"<?= isset($record['console']) ? ' data-payload="console"' : '' ?>>
+<main id="ft-root"<?= ($record['console']['payload'] ?? null) === 'frontera_console_v3'
+    ? ' data-payload="frontera_console_v3"' : (isset($record['console']) ? ' data-payload="console"' : '') ?>>
   <header>
     <div>
       <h1 id="ft-device"><?= e($device) ?></h1>

@@ -53,6 +53,8 @@ function mp_frontera_tunnel_assets(array $config, string $portalRoot = APP_ROOT)
 function mp_frontera_tunnel_viewer(array $config, ?string $payload, string $portalRoot = APP_ROOT): ?array
 {
     $assets = mp_frontera_tunnel_assets($config, $portalRoot);
+    if ($payload !== null && !in_array($payload, MP_FRONTERA_CONSOLE_PAYLOADS, true)) return null;
+    if ($payload === 'frontera_console_v3' && !str_contains($assets['js'] ?? '', 'frontera_console_v2')) return null;
     return $assets !== null && $payload !== null && !str_contains($assets['js'], $payload) ? null : $assets;
 }
 

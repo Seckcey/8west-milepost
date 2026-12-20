@@ -255,6 +255,13 @@ function mp_frontera_tunnel_console_standing(array $config, array $row, array $s
 {
     $pilot = $config['console_pilot'] ?? null;
     $reported = array_values(array_filter(MP_FRONTERA_CONSOLE_PAYLOADS, static fn(string $payload): bool => mp_agent_has_capability($row, $payload)));
+    $forward = ($row['agent_version'] ?? '') === '1.40.0';
+    if ($pilot !== null && ($forward || in_array('frontera_console_v3', $reported, true))) {
+        // The forward set cannot claim an older console. Recovery cannot reuse its receipt.
+        if (!$forward || $reported !== ['frontera_console_v3'] || !mp_agent_supports_capability($row, 'frontera_console_v3')) {
+            return 'mismatch';
+        }
+    }
     if ($pilot === null || array_filter($reported, static fn(string $payload): bool => mp_agent_supports_capability($row, $payload)) === []) {
         return null;
     }
@@ -263,8 +270,26 @@ function mp_frontera_tunnel_console_standing(array $config, array $row, array $s
         || $pilot['enrollment_generation'] !== $staff['generation']) {
         return 'withdrawn';
     }
+    $inventory = json_decode((string)($row['capabilities_json'] ?? ''), true);
+    if (!is_array($inventory) || !array_is_list($inventory)
+        || count(array_filter($inventory, static fn($v) => is_string($v) && str_starts_with($v, MP_FRONTERA_CANDIDATE_RECEIPT))) !== 1
+        || count(array_filter($inventory, static fn($v) => is_string($v) && str_starts_with(strtolower(trim($v)), 'frontera_console_'))) !== 1) {
+        return 'mismatch';
+    }
     return count($reported) === 1 && mp_frontera_candidate_stored($row['capabilities_json'] ?? null) === $pilot['candidate_sha256']
         ? ['payload' => $reported[0], 'candidate_sha256' => $pilot['candidate_sha256']] : 'mismatch';
+}
+
+/** Inspect the original list before the capability storage cap can hide a conflicting claim. */
+function mp_frontera_tunnel_heartbeat_inventory(array $caps, array $reported, mixed $candidate): array
+{
+    $claims = array_values(array_filter($reported, static fn($v) => is_string($v)
+        && str_starts_with(strtolower(trim($v)), 'frontera_console_')));
+    if (count($claims) !== 1 || !in_array($claims[0], MP_FRONTERA_CONSOLE_PAYLOADS, true)
+        || array_values(array_intersect($caps, MP_FRONTERA_CONSOLE_PAYLOADS)) !== $claims) {
+        return $caps;
+    }
+    return mp_frontera_candidate_add($caps, $candidate);
 }
 
 /** Whether somebody chose this computer for sessions on its Windows screen. The computer itself has no say in it. */

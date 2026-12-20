@@ -2,7 +2,8 @@
 /**
  * Sessions that follow the Windows screen, on Milepost's side. The libraries and the routes are the real ones. The database is a
  * disposable SQLite file, and the broker is a loopback listener that writes down what it was asked. Everything runs once for each
- * of the two payloads, in a process of its own, with the other one as the stranger.
+ * supported payload, in a process of its own, with a different payload as the stranger.
+ * Set FRONTERA_VIEWER_FIXTURE_ROOT to a private staged portal tree to check the real dual bundle.
  *
  *   php portal/tests/frontera_console_test.php [payload]
  */
@@ -21,6 +22,8 @@ const CONSOLE_KINDS = [
         'b45845e38fb357525b6d8fead1a76b06d3bf8ab77d2ac2f1d68d9954816c5cff', 812200848028022134],
     'frontera_console_v2' => ['1.33.10', '1.33.9', 'This computer needs an updated Frontera viewer. Refresh the page and try again.',
         '54d8f3a8a4eb0182bc07417fa516143ace5b1e9bcae62dae7b243450bc351982', 382119024987648025],
+    'frontera_console_v3' => ['1.40.0', '1.39.9', 'This computer needs an updated Frontera viewer. Refresh the page and try again.',
+        'b19ebaf4c435e5690a4ac701057a292f99c3d71b4ea11aaeb9b0084e459ea1fa', 799929546966261335],
 ];
 const CONSOLE_CSRF = 'c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5c5';
 const CONSOLE_PARTS = 'abababababababababababababababababababababababababababababababab';
@@ -90,8 +93,8 @@ function console_post(string $base, array $fields, ?string &$cookie): array
 function console_run(string $root, string $kind): void
 {
     [$version, $tooEarly, $noViewer, $exampleDigest, $exampleGeneration] = CONSOLE_KINDS[$kind];
-    $stranger = current(array_diff(array_keys(CONSOLE_KINDS), [$kind]));
-    $strangerVersion = '1.33.10'; // It may report either of them.
+    $stranger = $kind === 'frontera_console_v3' ? 'frontera_console_v2' : current(array_diff(array_keys(CONSOLE_KINDS), [$kind]));
+    $strangerVersion = $kind === 'frontera_console_v3' ? '1.35.0' : '1.33.10';
     frontera_fixture_install($root);
     $source = dirname(__DIR__);
     foreach (['lib/frontera_tunnel.php', 'lib/frontera_tunnel_bridge.php', 'lib/frontera_tunnel_staff.php',
@@ -114,6 +117,8 @@ function console_run(string $root, string $kind): void
         return ['asset_js_sha256' => $pins['js_sha256'], 'asset_css_sha256' => $pins['css_sha256']];
     };
 
+    $direct = $kind === 'frontera_console_v3';
+    $bundle = "const payload = '$kind';" . ($direct ? "const older = 'frontera_console_v2';" : '');
     $pdo = frontera_fixture_db($root);
     frontera_fixture_seed($pdo);
     $pdo->exec("ALTER TABLE agents ADD COLUMN agent_version TEXT DEFAULT '$version'");
@@ -143,6 +148,26 @@ function console_run(string $root, string $kind): void
 
     require_once "$root/lib/render.php";
     require_once "$root/lib/frontera_tunnel_assets.php";
+    $stored = static fn(array $claims, mixed $digest) => mp_frontera_candidate_stored(json_encode(
+        mp_frontera_tunnel_heartbeat_inventory(mp_capabilities_sanitize($claims), $claims, $digest)));
+    console_check($stored($both, CONSOLE_PARTS) === CONSOLE_PARTS, 'the exact claim and digest survive the heartbeat');
+    console_check($stored($both, null) === null && $stored($both, str_repeat('0', 64)) === null, 'missing candidate withdrawn');
+    $many = array_values(array_diff(array_keys(mp_capabilities_registry()), MP_FRONTERA_CONSOLE_PAYLOADS));
+    foreach ([$stranger, $kind, 'frontera_console_v4', ' FRONTERA_CONSOLE_V2 '] as $conflict) {
+        console_check($stored([...$both, ...$many, $conflict], CONSOLE_PARTS) === null, 'a truncated claim cannot earn a receipt');
+    }
+    $staged = getenv('FRONTERA_VIEWER_FIXTURE_ROOT');
+    if ($direct && is_string($staged) && $staged !== '') {
+        $manifest = json_decode(file_get_contents("$staged/config/frontera-staff-tunnel/manifest.json"), true, 4, JSON_THROW_ON_ERROR);
+        $realPins = ['asset_js_sha256' => $manifest['js_sha256'], 'asset_css_sha256' => $manifest['css_sha256']];
+        foreach (['frontera_console_v2', 'frontera_console_v3'] as $selected) {
+            console_check(mp_frontera_tunnel_viewer($realPins, $selected, $staged) !== null, 'the staged viewer serves ' . $selected);
+            foreach (array_keys($realPins) as $pin) {
+                $wrong = [$pin => str_repeat('bc', 32)] + $realPins;
+                console_check(mp_frontera_tunnel_viewer($wrong, $selected, $staged) === null, 'the staged viewer requires the matching ' . $pin);
+            }
+        }
+    }
     tenant_bind(11);
 
     $token = hash('sha256', FRONTERA_FIXTURE_BEARER);
@@ -155,7 +180,7 @@ function console_run(string $root, string $kind): void
     $plain = ['enabled' => true, 'tenant_id' => 11, 'client_id' => 23, 'agent_id' => 31, 'staff_user_id' => 42,
         'additional_devices' => [['client_id' => 24, 'agent_id' => 32]], 'viewer_origin' => CONSOLE_ORIGIN,
         'host_socket_target' => 'wss://relay.example.net', 'admin_origin' => $admin, 'secret' => str_repeat('7b', 32),
-        'support_approvals' => [$approval]] + $viewer("const payload = '$kind';");
+        'support_approvals' => [$approval]] + $viewer($bundle);
     $profile = $plain + ['console_pilot' => $pilot];
     $console = ['payload' => $kind, 'candidate_sha256' => CONSOLE_PARTS];
 
@@ -194,8 +219,8 @@ function console_run(string $root, string $kind): void
     console_check(array_keys((array)$otherOffer) === array_keys($ordinary), 'another computer of the profile keeps the ordinary offer');
     foreach ([
         'an older Agent' => [['frontera_support_v1'], $tooEarly, $ordinary],
-        'an Agent that says it too early' => [$full, $tooEarly, $ordinary],
-        'a version that nobody can read' => [$full, "$version-test", $attended],
+        'an Agent that says it too early' => [$full, $tooEarly, $direct ? null : $ordinary],
+        'a version that nobody can read' => [$full, "$version-test", $direct ? null : $attended],
         'an Agent that cannot check approvals' => [mp_frontera_candidate_add([$kind], CONSOLE_PARTS), $version, $attended],
         'other parts' => [mp_frontera_candidate_add($both, str_repeat('cd', 32)), $version, null],
         'unnamed parts' => [$both, $version, null],
@@ -204,6 +229,28 @@ function console_run(string $root, string $kind): void
     ] as $name => [$caps, $as, $expected]) {
         $installed($caps, $as);
         console_check($offer() === $expected, "$name: no offer of the new kind");
+    }
+    if ($direct) {
+        foreach ([[], ['frontera_console_v2']] as $old) {
+            $installed(mp_frontera_candidate_add(['frontera_support_v1', ...$old], CONSOLE_PARTS));
+            console_check($offer() === null, 'the forward version alone cannot choose or downgrade its console');
+        }
+        $installed($full, '1.40.1');
+        console_check($offer() === null, 'recovery cannot claim the forward capability');
+        $installed([...$full, MP_FRONTERA_CANDIDATE_RECEIPT . str_repeat('cd', 32)]);
+        console_check($offer() === null, 'a second receipt invalidates the approved inventory');
+        foreach ([$kind, 'frontera_console_v4', ' FRONTERA_CONSOLE_V2 '] as $claim) {
+            $installed([...$full, $claim]);
+            console_check($offer() === null, 'ambiguous inventory cannot be reduced to a single known claim');
+        }
+        $ended = ['phase' => 'stop_unconfirmed', 'console' => $console];
+        console_check(mp_frontera_tunnel_staff_finish_stop($ended, 'stop_confirmed') === $ended, 'late proof cannot repair uncertainty');
+    }
+    if ($kind === 'frontera_console_v2') {
+        foreach (['1.33.10', '1.34.0', '1.35.0', '1.40.1'] as $legacy) {
+            $installed($full, $legacy);
+            console_check(($offer()['payload'] ?? null) === $kind, 'an approved older inventory retains its exact payload');
+        }
     }
     $installed($full);
     foreach ([
@@ -258,7 +305,7 @@ function console_run(string $root, string $kind): void
     $build = static fn(string $op, array $fields): bool => mp_frontera_tunnel_build_request($op, $fields) !== null;
     $parse = static fn(string $op, array $fields): bool => mp_frontera_tunnel_parse_device_request(json_encode(
         ['protocol' => MP_FRONTERA_TUNNEL_PROTOCOL, 'op' => $op, 'generation' => $generation] + $fields)) !== null;
-    $bad = ['payload' => 'frontera_console_v3', 'candidate_sha256' => str_repeat('0', 64), 'console_state' => 'open', 'admission_revision' => 0,
+    $bad = ['payload' => 'frontera_console_v4', 'candidate_sha256' => str_repeat('0', 64), 'console_state' => 'open', 'admission_revision' => 0,
         'report_seq' => '3', 'attempt' => str_repeat('0', 32)];
     $largest = 0;
     foreach ($requests as $op => [$who, $fields, $added]) {
@@ -552,15 +599,15 @@ function console_run(string $root, string $kind): void
     console_check($open($target($ready))[0] === 503 && console_asked($root) === [], 'an older viewer is refused before the broker is asked');
     console_settings($root, $viewer("const payload = '$stranger';") + $profile);
     console_check($open($target($ready))[0] === 503 && console_asked($root) === [], 'and so is one that speaks the other payload');
-    console_settings($root, $viewer("const payload = '$kind';") + $profile);
+    console_settings($root, $viewer($bundle) + $profile);
     $selection = $target($ready);
     [$code, $html, $handle] = $open($selection);
-    console_check($code === 200 && str_contains($html, '<main id="ft-root" data-payload="console">') && $handle !== ''
+    console_check($code === 200 && str_contains($html, '<main id="ft-root" data-payload="' . ($direct ? $kind : 'console') . '">') && $handle !== ''
         && !str_contains($html, 'revision') && !str_contains($html, CONSOLE_PARTS), 'the page of such a session says so, and nothing about numbers or parts');
     console_check($act('connect', $handle) === [409, $refused] && array_column(console_asked($root), 'op') === ['status'], 'a viewer that does not say it can show this gets no session');
     console_check($act('connect', $handle, ['payload' => $stranger]) === [409, $refused] && array_column(console_asked($root), 'op') === ['status'],
         'a viewer that says the other payload gets no session');
-    console_check($act('connect', $handle, ['payload' => 'frontera_console_v3'])[0] === 400 && $act('stop', $handle, $payload)[0] === 400, 'an unknown payload, or one on Stop, is refused');
+    console_check($act('connect', $handle, ['payload' => 'frontera_console_v4'])[0] === 400 && $act('stop', $handle, $payload)[0] === 400, 'an unknown payload, or one on Stop, is refused');
 
     $live = ['hardExpiryMs' => mp_frontera_tunnel_now_ms() + 900_000] + $bootstrap;
     $whole = ['status' => $ready, 'connect' => ['state' => 'pending', 'attempt' => $attempt], 'progress' => ['state' => 'authorized'],
@@ -609,7 +656,7 @@ function console_run(string $root, string $kind): void
         console_broker($root, $whole);
         [, , $handle] = $open($selection);
         $act('connect', $handle, $payload);
-        console_settings($root, [$name => $value] + $profile + ($pins = $viewer("const payload = '$kind';")));
+        console_settings($root, [$name => $value] + $profile + ($pins = $viewer($bundle)));
         console_broker($root, $whole);
         console_check($act('progress', $handle, $payload) === [503, $refused] && console_asked($root) == [$envelope('stop') + $same], "taking back $name ends the running session");
         console_settings($root, $pins + $profile);

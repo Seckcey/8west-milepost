@@ -170,7 +170,14 @@ try {
         && str_contains($stored, 'frontera_support_v1') && str_contains($stored, 'inventory'), 'A check-in without its list no longer speaks for the parts');
     frt_check($beat(['agent_version' => '1.33.7'])[0] === $ordinary, 'An older version keeps the ordinary offer');
     frt_check($beat(['capabilities' => ['frontera_support_v1', 'frontera_candidate:' . $parts]])[0] === $ordinary, 'The list itself cannot name parts');
-    // An Agent whose parts speak the second payload gets that one offered, under a generation of its own.
+    // Each approved payload has a distinct generation.
+    $direct = ['agent_version' => '1.40.0', 'capabilities' => ['inventory', 'frontera_support_v1', 'frontera_console_v3']];
+    [$third, $stored] = $beat($direct);
+    frt_check($third['payload'] === 'frontera_console_v3' && $third['candidate_sha256'] === $parts
+        && $third['generation'] !== $console['generation'] && !str_contains($stored, 'frontera_console_v1'), 'Direct admission is bound to this inventory');
+    frt_check($beat(['capabilities' => [...$direct['capabilities'], ...$others, 'frontera_console_v2']] + $direct)[0] === null,
+        'A late mixed claim cannot hide beyond the storage cap');
+    frt_check($beat(['agent_version' => '1.40.1'] + $direct)[0] === null, 'Recovery cannot begin a direct grant');
     $second = ['agent_version' => '1.33.10', 'capabilities' => ['heartbeat_presence', 'inventory', 'frontera_support_v1', 'frontera_console_v2']];
     [$newer, $stored] = $beat($second);
     frt_check($newer === array_replace($console, ['payload' => 'frontera_console_v2', 'generation' => $newer['generation']]),
