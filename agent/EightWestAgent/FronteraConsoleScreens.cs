@@ -12,6 +12,7 @@ namespace EightWest.Agent
     internal interface IFronteraHelperProcess : IDisposable
     {
         uint ProcessId { get; }
+        bool SupportsPanelPosition { get; }
         Stream Pipe { get; }
         // Puts the memory and one end of a new pipe into the helper. Once. False when Windows refused any of it.
         bool Share(out ulong section, out ulong channel, out ulong cancel, out ulong inputCancel, out uint bytes);
@@ -612,7 +613,10 @@ namespace EightWest.Agent
             {
                 Helper = helper.Number, PeerLink = helper.PeerLink, Section = helper.Section, SectionBytes = helper.Bytes, Channel = helper.Channel, Cancel = helper.Cancel,
                 Role = helper.Ordinary ? FronteraHelperRole.Ordinary : FronteraHelperRole.Protected, Session = helper.Session, InputCancel = helper.InputCancel,
-                PanelPosition = helper.PanelPosition,
+                // Only a marked helper understands the optional word. Its presence also tells the helper
+                // this Agent can read a position on Look. The first Open requests the usual one-third height.
+                PanelPosition = helper.Ordinary && helper.Process.SupportsPanelPosition
+                    ? (helper.PanelPosition == 0 ? 1000001u : helper.PanelPosition) : 0u,
             }).ConfigureAwait(false);
             var sending = Task.Run(() => SendAsync(helper, channel));
             var limit = Task.Delay(StartMs);
@@ -672,7 +676,7 @@ namespace EightWest.Agent
                         if (helper.Surface != null && (surface.Sequence <= helper.Surface.Sequence || surface.Time < helper.Surface.Time - 1)) throw new InvalidDataException("A helper repeated a look.");
                         // The panel is not proven any more. That counts before anybody looks again.
                         if (helper.Surface?.Panel == FronteraPanelState.Visible && surface.Panel != FronteraPanelState.Visible) { Forget(); doubted = true; }
-                        if (helper.Ordinary && message.Session == helper.Session && message.Panel == FronteraPanelState.Visible && message.PanelPosition != 0)
+                        if (helper.Ordinary && helper.Process.SupportsPanelPosition && message.Session == helper.Session && message.Panel == FronteraPanelState.Visible && message.PanelPosition != 0)
                         {
                             _panelOwner = helper.Logon;
                             _panelPosition = message.PanelPosition;

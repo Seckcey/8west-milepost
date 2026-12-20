@@ -91,11 +91,17 @@ internal static class LocalChannelTests
         }
         using (var helper = PanelImage("FRONTERA-CONSOLE-1 HELPER 1"))
         {
+            Check(!FronteraPanelMarker.SupportsPanelPosition(helper), "the original helper marker alone never opts in to longer records");
             Check(FronteraPanelMarker.MatchesConsoleHelper(helper) && !FronteraPanelMarker.Matches(helper) && !FronteraPanelMarker.MatchesStaffMedia(helper),
                 "the helper for the Windows screen has a marker of its own");
             helper.Position = 0x260;
             helper.WriteByte((byte)'x');
             Check(!FronteraPanelMarker.MatchesConsoleHelper(helper), "and only with exactly these bytes");
+        }
+        using (var position = PanelImage("FRONTERA-CONSOLE-1 POSITION 1", 42003))
+        {
+            Check(FronteraPanelMarker.SupportsPanelPosition(position) && !FronteraPanelMarker.MatchesConsoleHelper(position),
+                "the position marker does not replace the required helper marker");
         }
         foreach (var other in new[] { "FRONTERA-TUNNEL-2 PANEL-ONLY 1", "FRONTERA-TUNNEL-2 STAFF-MEDIA 1" })
             using (var panel = PanelImage(other)) Check(!FronteraPanelMarker.MatchesConsoleHelper(panel), "the attended programs never pass for that helper");
@@ -216,7 +222,7 @@ internal static class LocalChannelTests
             => base.ReadAsync(buffer, offset, Math.Min(7, count), cancellation);
     }
 
-    private static MemoryStream PanelImage(string value = "FRONTERA-TUNNEL-2 PANEL-ONLY 1")
+    private static MemoryStream PanelImage(string value = "FRONTERA-TUNNEL-2 PANEL-ONLY 1", uint resource = 42002)
     {
         var image = new MemoryStream(new byte[1024]);
         using (var writer = new BinaryWriter(image, Encoding.ASCII, leaveOpen: true))
@@ -227,7 +233,7 @@ internal static class LocalChannelTests
             Put(0x58, 0x20b); Put(0xc4, 16); Put(0xd8, 0x1000); Put(0xdc, 0x180);
             Put(0x150, 0x200); Put(0x154, 0x1000); Put(0x158, 0x200); Put(0x15c, 0x200);
             Put(0x20c, 0x00010000); Put(0x210, 10); Put(0x214, 0x80000018);
-            Put(0x224, 0x00010000); Put(0x228, 42002); Put(0x22c, 0x80000030);
+            Put(0x224, 0x00010000); Put(0x228, resource); Put(0x22c, 0x80000030);
             Put(0x23c, 0x00010000); Put(0x240, 0); Put(0x244, 0x48);
             var bytes = Encoding.ASCII.GetBytes(value);
             Put(0x248, 0x1060); Put(0x24c, (uint)bytes.Length);

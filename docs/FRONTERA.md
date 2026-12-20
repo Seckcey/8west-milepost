@@ -2,9 +2,9 @@
 
 ## 1.34.0 candidate
 
-Update the participating PCs before enabling the new picture quality selector. Use Agent 1.34.0 with Westy 0.1.37, Frontera Helper 0.1.23 and its matching console helper and media peer. The previous viewer works with these PCs. Older peers reject the new quality message. Revert the viewer first for rollback. The portal and relay still use `frontera_console_v2`.
+The viewer can be updated before the PCs or rolled back independently with 1.33.10. Use Agent 1.34.0 with Westy 0.1.37, Frontera Helper 0.1.23 and its matching console helper and media peer. The viewer sends a quality preference only if the first ordinary desktop JPEG advertises support and the viewer has acknowledged that picture. On 1.33.10 the selector stays disabled and quality stays Automatic. The previous viewer ignores the JPEG comment. The portal and relay still use `frontera_console_v2`.
 
-The person at the PC can move the Stop tab and fold it into a small connected indicator. Click the indicator once to reveal Stop. The Agent keeps the last verified height in memory for the same connection and Windows sign-in. Unlocking starts a fresh tab at that height and requires new proof before control resumes.
+The person at the PC can move the Stop tab and fold it into a small connected indicator. Click the indicator once to reveal Stop. The Agent keeps the last verified height in memory for the same connection and Windows sign-in. Unlocking starts a fresh tab at that height and requires new proof before control resumes. The Agent asks for position only when the pinned helper advertises resource 42003. The helper omits the position from replies unless asked, so older Agents can still read them.
 
 ## When Windows is locked
 

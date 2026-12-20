@@ -70,6 +70,7 @@ namespace EightWest.Agent
             }
 
             public uint ProcessId { get; private set; }
+            public bool SupportsPanelPosition { get; private set; }
             public Stream Pipe => _pipe;
 
             internal bool Launch(string image, byte[] link, Func<Stream, bool> reviewed)
@@ -78,6 +79,7 @@ namespace EightWest.Agent
                 if (_logon != null && (_logon.Session != _session || !_logon.IsComplete || !FronteraTunnelWindows.ApprovalsAreSeparate() || !FronteraTunnelWindows.OwnsOpenConsole(_logon))) return false;
                 _pinned = FronteraPeerWindows.PinReviewed(image, reviewed);
                 if (_pinned == null || (_logon != null && !FronteraPanelMarker.MatchesConsoleHelper(_pinned))) return false; // An older one knows nothing of a Stop panel.
+                SupportsPanelPosition = _logon != null && FronteraPanelMarker.SupportsPanelPosition(_pinned);
                 var number = BitConverter.ToString(link).Replace("-", "").ToLowerInvariant();
                 // Only this one sign-in can open the pipe of an ordinary helper. Which of its programs did is checked afterwards.
                 var pipe = FronteraPeerWindows.CreateLocalPipe(_pipePrefix + number, _logon == null ? SystemOnly : SystemOnly + $"(A;;0x{HelperAccess:x8};;;{_logon.LogonSid})");

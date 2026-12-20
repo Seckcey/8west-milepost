@@ -169,6 +169,7 @@ internal static class FronteraConsoleScreensTests
         }
 
         public uint ProcessId => 900 + Session;
+        public bool SupportsPanelPosition => !_world.LegacyPanel;
         public Stream Pipe => _server;
         internal int Cancelled;
         public void CancelWake() => Interlocked.Increment(ref Cancelled);
@@ -363,6 +364,7 @@ internal static class FronteraConsoleScreensTests
         internal volatile FronteraWakeResult Wakes = FronteraWakeResult.Sent;
         internal Action<Message> Bend; // Changes an account.
         internal Action<Played, Message> BendLook;
+        internal bool LegacyPanel;
         private int _panel = (int)FronteraPanelState.Visible;
         internal FronteraPanelState Panel { get => (FronteraPanelState)Volatile.Read(ref _panel); set => Volatile.Write(ref _panel, (int)value); }
         internal volatile FronteraKeysDown Keys = FronteraKeysDown.None; // What the keyboard of this session looks like.
@@ -1164,11 +1166,17 @@ internal static class FronteraConsoleScreensTests
                 world.Desktop = Desktop.Default;
                 await world.Showing(Kind.Ordinary).ConfigureAwait(false);
                 Check(world.Helper.Ordinary && world.Screens.Look().Seen.Logon == 1 && world.Helpers.Count(it => it.MayLook) == 1, "the open desktop too, and only one of them may look");
-                Check(world.Helper.All(Op.Open).Single().PanelPosition == (round == 0 ? 0u : 2250001u), "only this sign-in and attempt remember the chosen height");
+                Check(world.Helper.All(Op.Open).Single().PanelPosition == (round == 0 ? 1000001u : 2250001u), "the first request uses one third, then this sign-in and attempt remember the chosen height");
             }
             Check(world.Helpers.Count == 20 && world.Gone.SequenceEqual(Enumerable.Range(1, 19).Select(it => (uint)it)) && world.Planned.All(it => it), "twenty helpers one after the other, and every end was planned");
             Check(world.Helpers.Take(19).All(it => it.Terminated == 0 && it.Disposed == 1) && world.LocalStops == 0 && world.Ends == 0, "none of them by force");
             await world.Settled(true, "ten unlocks").ConfigureAwait(false);
+        }
+        using (var old = new World { Desktop = Desktop.Default, Locked = false, LegacyPanel = true }.Start())
+        {
+            await old.Showing(Kind.Ordinary).ConfigureAwait(false);
+            Check(old.Helper.All(Op.Open).Single().PanelPosition == 0, "a legacy helper gets the original Open without the position word");
+            await old.Settled(true, "legacy Open").ConfigureAwait(false);
         }
     }
 

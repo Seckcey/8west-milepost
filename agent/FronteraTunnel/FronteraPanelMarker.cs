@@ -20,8 +20,10 @@ namespace EightWest.FronteraLocal
         // The helper for the Windows screen that knows both of its parts, with the Stop panel of its own for the ordinary desktop.
         private static readonly byte[] ConsoleHelper = Encoding.ASCII.GetBytes("FRONTERA-CONSOLE-1 HELPER 1");
         internal static bool MatchesConsoleHelper(Stream image) => Matches(image, ConsoleHelper);
+        private static readonly byte[] Position = Encoding.ASCII.GetBytes("FRONTERA-CONSOLE-1 POSITION 1");
+        internal static bool SupportsPanelPosition(Stream image) => Matches(image, Position, 42003);
 
-        private static bool Matches(Stream image, byte[] expected)
+        private static bool Matches(Stream image, byte[] expected, uint resource = 42002)
         {
             try
             {
@@ -43,7 +45,7 @@ namespace EightWest.FronteraLocal
                     if (resourceRva == 0 || resourceSize < 16) return false;
                     var root = SectionOffset(reader, optional + optionalSize, sections, resourceRva, resourceSize);
                     if (root < 0 || !Find(reader, root, resourceSize, 0, 10, out var type) || (type & Directory) == 0
-                        || !Find(reader, root, resourceSize, type & ~Directory, 42002, out var name) || (name & Directory) == 0)
+                        || !Find(reader, root, resourceSize, type & ~Directory, resource, out var name) || (name & Directory) == 0)
                         return false;
                     var languages = name & ~Directory;
                     if (languages > resourceSize - 24 || Read16(reader, root + languages + 12) != 0
