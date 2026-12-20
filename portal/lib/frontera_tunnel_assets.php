@@ -107,7 +107,7 @@ function mp_frontera_tunnel_asset_serve(string $kind, array $user): never
     try {
         $actor = mp_frontera_tunnel_staff_actor($user);
         $config = mp_frontera_tunnel_config();
-        if (isset($config['additional_devices'])) {
+        if (isset($config['additional_devices']) || isset($config['fleet'])) {
             $config = mp_frontera_tunnel_record_config(
                 $config, $actor, $_SESSION[MP_FRONTERA_TUNNEL_STAFF_SLOT] ?? null
             );

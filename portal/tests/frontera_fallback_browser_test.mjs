@@ -1,12 +1,12 @@
 /**
- * Frontera as the fallback for RustDesk, in a real browser against the real computer head and the real
+ * Frontera beside RustDesk, in a real browser against the real computer head and the real
  * RustDesk readiness decision. Every request is answered here; nothing leaves the test.
  *
  * What it proves:
  *   - RustDesk stopped: one filled button sends one Frontera request with its exact fields;
  *   - pressing it twice before the next page arrives still sends one, from either button;
  *   - coming back to the page, or cancelling a slow load with Escape, lets the button work again;
- *   - RustDesk running again on refresh: Connect goes back to RustDesk;
+ *   - RustDesk running again on refresh: Frontera stays first with RustDesk beside it;
  *   - on a phone the main button is at least 44px high and the page does not scroll sideways.
  *
  * Run: NODE_PATH=<dir>/node_modules node portal/tests/frontera_fallback_browser_test.mjs
@@ -85,14 +85,15 @@ try {
       state.posts.length = 0;
       await sendsOnce(page, state, page.locator('.cp-actions .ep-button-primary'));
 
-      // RustDesk reports running again: the next load puts it first.
+      // Both remain directly accessible after RustDesk recovers.
       await page.goBack();
       state.html = running;
       await page.reload();
       const connect = page.locator('.cp-actions .ep-button-primary');
-      assert.equal((await connect.innerText()).trim(), 'Connect');
-      assert.equal(await connect.getAttribute('href'), 'remote.php?id=7', 'RustDesk is the way in again');
-      assert.equal(await page.getByRole('button', { name: 'Connect with Frontera' }).count(), 0);
+      assert.equal((await connect.innerText()).trim(), 'Connect with Frontera');
+      const fallback = page.locator('.cp-actions').getByRole('link', { name: 'Connect with RustDesk' });
+      assert.equal(await fallback.getAttribute('href'), 'remote.php?id=7');
+      assert.ok(await fallback.isVisible());
     });
 
     await withPage(stopped, width, async (page, state) => {
@@ -113,15 +114,13 @@ try {
     });
 
     await withPage(running, width, async (page, state) => {
-      await page.locator('.cp-actions summary', { hasText: "RustDesk didn't connect?" }).click();
       await sendsOnce(page, state, page.locator('.cp-actions').getByRole('button', { name: 'Connect with Frontera', exact: true }));
     });
 
-    // The longest words of the menu, and the sign-in label, on both widths.
+    // Long status and sign-in text on both widths.
     const long = 'Milepost could not confirm that your last Frontera session here ended, and this computer has not finished it. Refresh status in a minute. '
       + 'If this stays, report it.';
     await withPage(render('running', { state: 'waiting', target: null, notice: long }), width, async (page) => {
-      await page.locator('.cp-actions summary', { hasText: "RustDesk didn't connect?" }).click();
       assert.ok(await page.getByText(long).isVisible(), 'the whole reason can be read');
       const refresh = page.getByRole('link', { name: 'Refresh status' });
       const box = await refresh.boundingBox();
@@ -131,7 +130,6 @@ try {
     });
     for (const rustDesk of ['stopped', 'running']) {
       await withPage(render(rustDesk, { requires_id: true, notice: 'Windows is locked. You unlock it in the viewer.' }), width, async (page, state) => {
-        if (rustDesk === 'running') await page.locator('.cp-actions summary', { hasText: "RustDesk didn't connect?" }).click();
         const button = page.locator('.cp-actions').getByRole('button', { name: 'Connect with Frontera (8 West ID sign-in)' });
         const box = await button.boundingBox();
         assert.ok(box.x >= 0 && box.x + box.width <= width, 'the sign-in label fits at ' + width);
@@ -141,7 +139,7 @@ try {
       });
     }
   }
-  console.log('PASS: Frontera stands in for RustDesk, sends one request however often it is pressed, and steps back when RustDesk recovers.');
+  console.log('PASS: Frontera stays first and sends a single request.');
 } finally {
   await browser.close();
 }

@@ -1,5 +1,5 @@
 <?php
-/** GET the fixed Westy tool named by an enrolled computer's compiled-in SHA-256. */
+/** GET the fixed package named by an enrolled computer's compiled-in SHA-256. */
 declare(strict_types=1);
 require_once __DIR__ . '/../../lib/auth.php';
 require_once __DIR__ . '/../../lib/agent_modules.php';
@@ -13,6 +13,10 @@ tenant_bind($tenantId);
 
 $query = mp_agent_module_query($_SERVER['QUERY_STRING'] ?? '');
 if ($query === null) json_err('Module unavailable', 404);
+if ($query['name'] === 'rustdesk') {
+    require_once __DIR__ . '/../../lib/capabilities.php';
+    if (mp_agent_platform($agent) !== 'windows' || (int)($agent['isolated'] ?? 0) !== 0) json_err('Module unavailable', 404);
+}
 $file = mp_agent_module_open(APP_ROOT . '/installers/modules', $query['name'], $query['sha256']);
 if ($file === null) json_err('Module unavailable', 404);
 $stat = fstat($file);
@@ -39,9 +43,11 @@ register_shutdown_function('desktop_hold_release', $hold);
 try {
     $admitted = mp_active_tenant_write(db(), $tenantId,
         static function (PDO $pdo) use ($agent, $agentId, $tenantId, $start, $query): bool {
-            $current = $pdo->prepare('SELECT id FROM agents WHERE id = ? AND tenant_id = ? AND auth_token_hash = ? AND is_archived = 0 FOR UPDATE');
+            $current = $pdo->prepare('SELECT * FROM agents WHERE id = ? AND tenant_id = ? AND auth_token_hash = ? AND is_archived = 0 FOR UPDATE');
             $current->execute([$agentId, $tenantId, $agent['auth_token_hash']]);
-            if ($current->fetchColumn() === false) return false;
+            $device = $current->fetch(PDO::FETCH_ASSOC);
+            if (!$device || ($query['name'] === 'rustdesk' && (mp_agent_platform($device) !== 'windows'
+                || (int)($device['isolated'] ?? 0) !== 0))) return false;
             if ($start === 0) {
                 $detail = 'name=' . $query['name'] . ' sha256=' . $query['sha256'];
                 $seen = $pdo->prepare("SELECT 1 FROM audit_log WHERE tenant_id = ? AND agent_id = ?

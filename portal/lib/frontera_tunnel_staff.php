@@ -107,7 +107,7 @@ function mp_frontera_tunnel_staff_actor(?array $user): ?array
 // A local Milepost login must never start a session on a profile with advance approvals.
 function mp_frontera_tunnel_staff_origin_allowed(?array $config, ?string $origin): bool
 {
-    return !isset($config['support_approvals']) || $origin === 'sso';
+    return (!isset($config['support_approvals']) && !isset($config['fleet'])) || $origin === 'sso';
 }
 
 /** Only the password-signed-in owner can choose the ID handoff for a nominated computer. */

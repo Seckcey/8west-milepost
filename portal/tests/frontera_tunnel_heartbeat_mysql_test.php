@@ -147,15 +147,13 @@ try {
     };
     frt_config($root, $config, ['support_approvals' => [$approval]] + $profile);
     [$ordinary, $stored] = $beat();
-    frt_check(array_keys($ordinary) === ['contract', 'generation', 'ttl_seconds'] && !str_contains($stored, 'frontera_candidate:')
-        && json_decode($stored, true) === ['heartbeat_presence', 'inventory', 'frontera_support_v1'], 'Nothing is offered that nobody chose, and nothing is stored about it');
+    frt_check(array_keys($ordinary) === ['contract', 'generation', 'ttl_seconds'] && str_contains($stored, 'frontera_candidate:' . $parts)
+        && str_contains($stored, 'frontera_console_v1'), 'Inventory does not grant console access');
     $others = array_slice(array_values(array_diff(array_keys(mp_capabilities_registry()), MP_FRONTERA_CONSOLE_PAYLOADS)), 0, 32);
-    $full = $beat(['capabilities' => $others])[1];
-    frt_check(count(json_decode($full, true)) > 20 && $beat(['capabilities' => ['frontera_console_v1', ...$others]])[1] === $full
-        && $beat(['agent_version' => '1.33.10', 'capabilities' => [...MP_FRONTERA_CONSOLE_PAYLOADS, ...$others]])[1] === $full,
-        'A full list loses nothing to an entry that does not count');
+    $full = json_decode($beat(['capabilities' => ['frontera_console_v1', ...$others]])[1], true);
+    frt_check(count($full) > 20 && in_array('frontera_console_v1', $full, true), 'Bounded full capability list keeps the report');
     frt_config($root, $config, ['console_pilot' => ['agent_id' => 32] + $pilot] + $chosen);
-    frt_check(!str_contains($beat()[1], 'frontera_co') && !str_contains($beat()[1], 'frontera_candidate:'), 'Also not while another computer is named');
+    frt_check($beat()[0] === $ordinary && str_contains($beat()[1], 'frontera_candidate:'), 'A different nomination still grants nothing');
     frt_config($root, $config, $chosen);
     [$console] = $beat();
     frt_check(is_int($console['generation'] ?? null) && !in_array($console['generation'], [$generation, $ordinary['generation']], true)
@@ -186,7 +184,10 @@ try {
     frt_config($root, $config, ['console_pilot' => ['enabled' => false] + $pilot] + $chosen);
     frt_check($beat()[0] === $ordinary && $beat($second)[0] === $ordinary, 'Switching it off restores the ordinary offer');
     frt_config($root, $config, $profile);
-    echo "PASS sessions on the Windows screen are offered to one computer with the approved parts\n";
+    echo "PASS pilot offer stays nominated while all Windows computers can report inventory\n";
+    $stage = 'verify additive fleet schema, switches, releases and update stops';
+    require __DIR__ . '/frontera_fleet_mysql_cases.php';
+    frt_config($root, $config, $profile);
 
     $stage = 'reject v2 discovery for the foreign enrolled device and invalid bearer';
     [$status, $other] = frt_heartbeat($upstream, $tokens[32]['bearer']);

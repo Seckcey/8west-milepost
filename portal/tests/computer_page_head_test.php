@@ -89,7 +89,7 @@ function head(array $over = []): string
 $lockedComputer = ['id' => 7, 'client_id' => 3, 'client_name' => 'Sample', 'display_name' => 'Desk',
     'hostname' => 'TEST', 'os_name' => 'Windows', 'os_version' => '10', 'local_ip' => '', 'last_seen_at' => '2026-11-11 10:00:00',
     'frontera' => ['version' => 2, 'state' => 'locked', 'target' => null]];
-// ── RustDesk is the normal way in and Frontera is the fallback ──
+// ── Frontera first with RustDesk beside it ──
 $has = static fn(string $html, string ...$all): bool => array_reduce($all, static fn(bool $ok, string $s): bool => $ok && str_contains($html, $s), true);
 $none = static fn(string $html, string ...$all): bool => array_reduce($all, static fn(bool $ok, string $s): bool => $ok && !str_contains($html, $s), true);
 $fronteraHead = static function (array $frontera, bool $rustDesk, array $over = []) use ($lockedComputer): string {
@@ -99,16 +99,16 @@ $fronteraHead = static function (array $frontera, bool $rustDesk, array $over = 
         ? ['launch_allowed' => true, 'credential_allowed' => true, 'reason_codes' => []]
         : ['launch_allowed' => false, 'credential_allowed' => false, 'reason_codes' => ['remote_service_not_running']]]);
 };
-$rustDeskPrimary = '<a class="btn-primary ep-button ep-button-primary" href="remote.php?id=7" title="Connect to this computer\'s screen.">Connect</a>';
+$rustDeskPrimary = '>Connect with RustDesk</a>';
 $launch = 'action="/frontera-v2.php"';
 $refreshLink = '<a href="agent.php?id=7&amp;frontera_check=1" aria-describedby="cp-frontera-state">Refresh status</a>';
 $notAvailable = 'Frontera is not available on this computer right now.';
 $filled = static fn(string $html): int => substr_count(explode('<div class="cp-callout"', $html)[0], 'ep-button-primary');
 
 $html = $fronteraHead([], true);
-head_check($has($html, $rustDeskPrimary, "RustDesk didn't connect?", $launch, 'aria-describedby="cp-frontera-state">Connect with Frontera</button>', 'Use this instead of RustDesk.', $refreshLink)
-    && $none($html, '>Frontera</button>', 'cp-callout') && $filled($html) === 1 && substr_count($html, $launch) === 1,
-    'RustDesk ready: Connect opens RustDesk and Frontera waits behind one quiet question');
+head_check($has($html, $rustDeskPrimary, $launch, 'Connect with Frontera</button>')
+    && strpos($html, $launch) < strpos($html, $rustDeskPrimary) && $none($html, 'cp-callout', "RustDesk didn't connect?")
+    && $filled($html) === 1 && substr_count($html, $launch) === 1, 'One primary Frontera button followed by RustDesk');
 $html = $fronteraHead([], false);
 head_check($has($html, '<form id="cp-frontera-open" class="cp-connect" method="post" action="/frontera-v2.php">',
     '<button type="submit" class="btn-primary ep-button ep-button-primary">Connect with Frontera</button>', 'name="csrf" value="tok"', 'name="id" value="7"',
@@ -128,26 +128,26 @@ head_check(strpos($html, e(mp_remote_reason_text('remote_session_may_be_active')
 $html = $fronteraHead(['requires_id' => true], false);
 $signInLabel = '>Connect with Frontera (8 West ID sign-in)</button>';
 head_check($has($html, $signInLabel, $launch) && $none($html, 'Connect with Frontera</button>'), 'A password sign-in is sent to 8 West ID first');
-head_check($has($fronteraHead(['requires_id' => true], true), $rustDeskPrimary, $signInLabel, 'Frontera needs your 8 West ID sign-in.'), 'The same holds behind the quiet question');
+head_check($has($fronteraHead(['requires_id' => true], true), $rustDeskPrimary, $signInLabel, 'Frontera needs your 8 West ID sign-in.'), 'ID handoff beside RustDesk');
 
 foreach ([true, false] as $rustDesk) {
     $html = $fronteraHead(['requires_id' => true, 'sign_in_ready' => false], $rustDesk);
     head_check($has($html, 'Frontera needs an 8 West ID sign-in, which is not turned on here.') && $none($html, $launch, '8 West ID sign-in)')
         && str_contains($html, $rustDesk ? $rustDeskPrimary : '>RustDesk setup</a>'), 'A sign-in this site cannot do is explained, not offered');
     $html = $fronteraHead(['request_open' => true], $rustDesk);
-    head_check($has($html, 'A Frontera request is still open.', $refreshLink, '<button type="button" disabled') && $none($html, $launch)
+    head_check($has($html, 'A Frontera request is still open.', $refreshLink, 'type="button" disabled') && $none($html, $launch)
         && str_contains($html, $rustDeskPrimary) === $rustDesk, 'One Frontera request at a time, and RustDesk stays available');
     foreach (['locked' => 'Windows is locked. Frontera on this computer needs it unlocked first.', 'waiting' => 'Waiting for Frontera to check in', 'unavailable' => $notAvailable . ($rustDesk ? ' Use RustDesk.' : '')] as $state => $text) {
         $html = $fronteraHead(['state' => $state, 'target' => null], $rustDesk);
         head_check($has($html, $text . '</span>') && $none($html, $launch) && str_contains($html, $rustDeskPrimary) === $rustDesk
             && $has($html, $refreshLink)
-            && ($rustDesk || $has($html, 'Remote access ', '>RustDesk setup</a>')), "Frontera $state is explained and cannot be started");
+            && ($rustDesk || $has($html, '>RustDesk setup</a>')), "Frontera $state is explained and cannot be started");
     }
     // A computer whose Frontera sessions follow the Windows screen says what that screen allows.
     foreach (['Checking Windows session.', "Frontera shows only the computer's own screen."] as $text) {
         foreach ([false, true] as $busy) {
             $html = $fronteraHead(['state' => 'waiting', 'target' => null, 'notice' => $text, 'request_open' => $busy], $rustDesk);
-            head_check($has($html, '<button type="button" disabled aria-describedby="cp-frontera-state">Frontera</button>', e($text) . '</span>', 'frontera_check=1')
+            head_check($has($html, 'disabled aria-describedby="cp-frontera-state">Connect with Frontera</button>', e($text) . '</span>', 'frontera_check=1')
                 && $none($html, $launch, 'Waiting for Frontera to check in', 'request is still open') && str_contains($html, $rustDeskPrimary) === $rustDesk, "The page says: $text");
         }
     }
@@ -157,7 +157,7 @@ foreach ([true, false] as $rustDesk) {
     $html = $fronteraHead(['notice' => $notice], $rustDesk);
     head_check($has($html, $launch, $notice) && substr_count($html, $launch) === 1 && substr_count($html, $notice) === 1 && $filled($html) === 1
         && str_contains($html, $rustDeskPrimary) === $rustDesk && $has($html, 'Connect with Frontera</button>', 'Refresh status</a>')
-        && str_contains($html, 'You can connect with Frontera instead. ' . $notice) === !$rustDesk, 'A locked screen that may be shown has one Frontera button, and RustDesk stays first');
+        && str_contains($html, 'You can connect with Frontera instead. ' . $notice) === !$rustDesk, 'One Frontera button, with RustDesk still available');
     head_check($has($fronteraHead(['notice' => $notice, 'request_open' => true], $rustDesk), 'A Frontera request is still open.')
         && $none($fronteraHead(['notice' => $notice, 'request_open' => true], $rustDesk), $launch), 'One request at a time there too');
     head_check($has($fronteraHead(['notice' => $notice, 'requires_id' => true], $rustDesk), $signInLabel)
@@ -176,7 +176,7 @@ $beforeGet = $_GET;
 $beforeMethod = $_SERVER['REQUEST_METHOD'] ?? null;
 $_SERVER['REQUEST_METHOD'] = 'GET';
 $_GET = ['id' => '7', 'frontera_check' => '1'];
-head_check($has($fronteraHead(['state' => 'waiting', 'target' => null], true), 'data-cp-menu open>'), 'Refresh status keeps the menu open');
+head_check($has($fronteraHead(['state' => 'waiting', 'target' => null], true), $refreshLink), 'Refresh remains in the page head');
 $_GET = $beforeGet;
 if ($beforeMethod === null) unset($_SERVER['REQUEST_METHOD']);
 else $_SERVER['REQUEST_METHOD'] = $beforeMethod;

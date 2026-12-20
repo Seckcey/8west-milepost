@@ -131,7 +131,7 @@ function mp_frontera_tunnel_staff_open(
 ): never {
     $unavailable = ['state' => 'unavailable'];
     $agentId = $input['id'];
-    $config = mp_frontera_tunnel_for_agent($config, $agentId);
+    if (!isset($config['fleet'])) $config = mp_frontera_tunnel_for_agent($config, $agentId);
     if ($config === null || $agentId !== $config['agent_id'] || $actor['user_id'] !== $config['staff_user_id']
         || $actor['tenant_id'] !== $config['tenant_id']) {
         mp_frontera_tunnel_staff_reply(403, $unavailable, $json);
@@ -148,6 +148,9 @@ function mp_frontera_tunnel_staff_open(
         mp_frontera_tunnel_staff_reply(503, $unavailable, $json, $agentId);
     }
     $before = $read();
+    if (isset($before['fleet_policy']) && mp_fleet_fresh_claims() === null) {
+        mp_frontera_tunnel_staff_reply(403, $unavailable, $json, $agentId);
+    }
     if ($before === null || $before['config'] !== $config || mp_frontera_tunnel_viewer($config, $before['console']['payload'] ?? null) === null) {
         mp_frontera_tunnel_staff_reply(503, $unavailable, $json, $agentId);
     }
@@ -295,6 +298,15 @@ function mp_frontera_tunnel_staff_run(
     $now = mp_frontera_tunnel_now_ms();
     if ($ownsReservation && $currentAuthority && $now < $reservation['operation_expires']) {
         $accepted = mp_frontera_tunnel_staff_accept($reservation, $reply, $now);
+        if ($accepted !== null && $op === 'connect' && isset($before['fleet_policy'])) {
+            try {
+                $claims = mp_fleet_fresh_claims();
+                if ($claims === null) throw new RuntimeException('Fresh sign-in required.');
+                mp_fleet_bind_attempt($pdo, $staff, $reply['attempt'], $claims);
+            } catch (Throwable) {
+                $accepted = null; // Run the ordinary exact-attempt cancellation below.
+            }
+        }
         if ($accepted !== null) {
             $_SESSION[MP_FRONTERA_TUNNEL_STAFF_SLOT] = $accepted;
             if (session_write_close()) {
@@ -381,7 +393,13 @@ try {
     // Never promote a password login or replay a launch. Only the explicit second POST
     // ends the local login. ID handles sign-in and Milepost checks the new user afresh.
     if (!$json && in_array($input['action'], ['open', 'sign_in'], true)) {
-        $selected = mp_frontera_tunnel_for_agent($config, $input['id']);
+        if (isset($config['fleet'])) {
+            $enrollment = mp_frontera_staff_enrollment(db(), $actor['user_id'], $actor['tenant_id'], $input['id'], liveFields: true);
+            $config = $enrollment === null ? null : mp_fleet_target($config, (int)$enrollment['client_id'], $input['id'], $actor['user_id']);
+            $selected = $config;
+        } else {
+            $selected = mp_frontera_tunnel_for_agent($config, $input['id']);
+        }
         if (mp_frontera_tunnel_signin_required($selected, $actor, auth_session_origin($_SESSION))) {
             if (empty(cfg('suite_sso', [])['enabled'])) {
                 mp_frontera_tunnel_staff_reply(503, $unavailable, false, $input['id']);

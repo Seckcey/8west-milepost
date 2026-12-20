@@ -416,6 +416,15 @@ function mp_frontera_tunnel_validate_request(array $request): ?array
         return null;
     }
     $op = $request['op'];
+    if ($op === 'revoke') {
+        $keys = ['protocol', 'op', 'tenant_id'];
+        if (isset($request['client_id'])) $keys[] = 'client_id';
+        if (isset($request['agent_id'], $request['client_id'])) $keys[] = 'agent_id';
+        foreach (array_slice($keys, 2) as $key) {
+            if (!mp_frontera_tunnel_positive_id($request[$key] ?? null)) return null;
+        }
+        return mp_frontera_tunnel_require_exact_fields($request, $keys) ? $request : null;
+    }
     foreach (['tenant_id', 'client_id', 'agent_id', 'generation'] as $idField) {
         if (!mp_frontera_tunnel_positive_id($request[$idField] ?? null)) {
             return null;
@@ -537,6 +546,8 @@ function mp_frontera_tunnel_validate_response(
     }
 
     switch ($operation) {
+        case 'revoke':
+            return $state === 'revoked' && mp_frontera_tunnel_require_exact_fields($reply, ['protocol', 'state']) ? $reply : null;
         case 'console_locked':
             return $state === 'locked' && mp_frontera_tunnel_require_exact_fields($reply, ['protocol', 'state'])
                 ? ['protocol' => MP_FRONTERA_TUNNEL_PROTOCOL, 'state' => 'locked']
@@ -578,6 +589,7 @@ function mp_frontera_tunnel_validate_response(
                 || !mp_frontera_tunnel_positive_id($reply['user_id'])
                 || !in_array($reply['role'], ['admin', 'tech'], true)
                 || (array_key_exists('staff_user_id', $profileConfig)
+                    && !(isset($profileConfig['fleet']) && $profileConfig['staff_user_id'] === null)
                     && $reply['user_id'] !== $profileConfig['staff_user_id'])
                 || !mp_frontera_device_challenge($reply['challenge'], $reply['user_id'], $validatedReq)) {
                 return null;

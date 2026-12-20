@@ -10,7 +10,7 @@ if (PHP_SAPI !== 'cli') {
 $fixture = sys_get_temp_dir() . '/mp-frontera-tunnel-staff-' . bin2hex(random_bytes(8));
 $assetDir = $fixture . '/config/frontera-staff-tunnel';
 $sessionDir = $fixture . '/sessions';
-$libraries = ['frontera_tunnel_staff.php', 'frontera_tunnel_assets.php', 'frontera_tunnel.php',
+$libraries = ['frontera_tunnel_staff.php', 'frontera_tunnel_assets.php', 'frontera_tunnel.php', 'frontera_fleet.php',
     'frontera_tunnel_bridge.php', 'frontera_access.php', 'frontera_bridge.php', 'tenancy.php', 'capabilities.php'];
 if (!mkdir($assetDir, 0700, true) || !mkdir($fixture . '/public', 0700) || !mkdir($sessionDir, 0700)) {
     throw new RuntimeException('Could not create fixture');

@@ -527,6 +527,11 @@ if ($remotePlatform === 'windows') {
             $agent = $lockedAgent;
             $decision = $lockedDecision;
         } else {
+            if (str_starts_with((string)$lockedAgent['rustdesk_pass'], '!rd-v1:')) {
+                require_once __DIR__ . '/../lib/rustdesk_storage.php';
+                $lockedAgent['rustdesk_pass'] = mp_rd_read($pdo, $tenantId, $id, (string)$lockedAgent['rustdesk_pass'],
+                    cfg('rustdesk_storage_key'));
+            }
             audit((int)$user['id'], $id, 'remote_open',
                 'provider=rustdesk mode=unattended_user source=operator');
             $pdo->commit();

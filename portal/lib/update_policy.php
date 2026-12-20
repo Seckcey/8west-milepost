@@ -34,13 +34,13 @@ function agent_update_device_allowed(PDO $pdo, int $tenantId, int $agentId): boo
  * ownership changes take the same tenant/agent locks. A hold cannot recall an already
  * downloaded installer; endpoint execution/backoff guards continue to govern that work.
  */
-function agent_update_resolve_current(PDO $pdo, array $identity, bool $consumeTarget = false): ?array
+function agent_update_resolve_current(PDO $pdo, array $identity, bool $consumeTarget = false, mixed $fleetReport = null): ?array
 {
     $tenantId = (int)($identity['tenant_id'] ?? 0);
     $agentId = (int)($identity['id'] ?? 0);
     if ($tenantId < 1 || $agentId < 1 || empty($identity['auth_token_hash'])) return null;
     try {
-        return mp_active_tenant_write($pdo, $tenantId, static function (PDO $p) use ($tenantId, $agentId, $identity, $consumeTarget): ?array {
+        return mp_active_tenant_write($pdo, $tenantId, static function (PDO $p) use ($tenantId, $agentId, $identity, $consumeTarget, $fleetReport): ?array {
             $q = $p->prepare('SELECT * FROM agents WHERE tenant_id=? AND id=? AND is_archived=0 AND auth_token_hash=? FOR UPDATE');
             $q->execute([$tenantId, $agentId, (string)$identity['auth_token_hash']]);
             $row = $q->fetch(PDO::FETCH_ASSOC);
@@ -50,13 +50,30 @@ function agent_update_resolve_current(PDO $pdo, array $identity, bool $consumeTa
                     ->execute([$tenantId, $agentId, (string)$row['target_version']]);
                 $row['target_version'] = '';
             }
+            $release = null;
+            $settings = cfg('frontera', []);
+            if (isset($settings['staff_tunnel_v2']['fleet']) && mp_agent_platform($row) === 'windows') {
+                require_once __DIR__ . '/frontera_offers.php';
+                $profile = mp_frontera_tunnel_config();
+                $target = cfg('agent_update', [])['core_target_version'] ?? '';
+                if ($profile === null || $profile['tenant_id'] !== $tenantId) return null;
+                foreach ($profile['fleet']['releases'] as $r) {
+                    if ($target === $r['agent_version']) $release = $r;
+                }
+                if ($release && $consumeTarget) mp_fleet_report($p, $row, $release, $profile['fleet'], $fleetReport);
+            }
             if (agent_update_policy_state($row)['held']) return null;
             // Never clear or replay a job to make a computer eligible. A running operation,
             // including an unresolved old operation, keeps the update deferred.
             $busy = $p->prepare("SELECT 1 FROM jobs j JOIN agents a ON a.id=j.agent_id AND a.tenant_id=? WHERE a.id=? AND j.status='running' LIMIT 1");
             $busy->execute([$tenantId, $agentId]);
             if ($busy->fetchColumn() !== false) return null;
-            return resolve_agent_update($row);
+            $offer = resolve_agent_update($row);
+            if (($offer['variant'] ?? '') === 'core' && isset($settings['staff_tunnel_v2']['fleet'])) {
+                if (!$release || $offer['sha256'] !== $release['installer_sha256']
+                    || $offer['target_version'] !== $release['agent_version'] || !mp_fleet_offer($p, $row, $release)) return null;
+            }
+            return $offer;
         });
     } catch (Throwable $e) { return null; } // heartbeat/enrollment still succeed during migration/recovery
 }

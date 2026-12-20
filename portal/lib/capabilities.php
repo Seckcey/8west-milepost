@@ -32,6 +32,14 @@ const MP_FRONTERA_CONSOLE_PAYLOADS = ['frontera_console_v1', 'frontera_console_v
 
 /** Server-only too: the installed Frontera parts this computer reported, stored beside its capabilities. */
 const MP_FRONTERA_CANDIDATE_RECEIPT = 'frontera_candidate:';
+const MP_FRONTERA_RELEASE_RECEIPT = 'frontera_release:';
+
+function mp_frontera_release_marker(mixed $helper, mixed $installer): ?string
+{
+    if (!is_string($helper) || !preg_match('/\A\d{1,8}\.\d{1,8}\.\d{1,8}\z/', $helper)
+        || !is_string($installer) || !preg_match('/\A[0-9a-f]{64}\z/', $installer)) return null;
+    return MP_FRONTERA_RELEASE_RECEIPT . hash('sha256', $helper . "\n" . $installer);
+}
 
 /** Add the hold to the fresh enrollment list, never to the previous installation's claims. */
 function mp_key_changed_add(?string $json): string
@@ -83,7 +91,7 @@ function mp_frontera_console_withdraw(?string $json): ?string
     $caps = json_decode((string)$json, true);
     if (!is_array($caps)) return null;
     $kept = array_filter($caps, static fn($cap): bool => !in_array($cap, MP_FRONTERA_CONSOLE_PAYLOADS, true)
-        && !(is_string($cap) && str_starts_with($cap, MP_FRONTERA_CANDIDATE_RECEIPT)));
+        && !(is_string($cap) && (str_starts_with($cap, MP_FRONTERA_CANDIDATE_RECEIPT) || str_starts_with($cap, MP_FRONTERA_RELEASE_RECEIPT))));
     return count($kept) === count($caps) ? null : json_encode(array_values($kept), JSON_THROW_ON_ERROR);
 }
 
