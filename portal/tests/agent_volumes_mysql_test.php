@@ -2,12 +2,12 @@
 declare(strict_types=1);
 require_once __DIR__ . '/computer_read_mysql_fixture.php';
 
-[$db, $app] = computer_test_portal([]);
+[$db, $app, $cookies] = computer_test_portal(['agent_live']);
 require_once "$app/lib/tenancy.php";
 require_once "$app/lib/agent_volumes.php";
 mp_test_execute_sql_file($db, mp_test_migration('2026-07-01_phase2_telemetry.sql'));
 tenant_bind(1);
-$now = 1797700000;
+$now = time();
 $insert = $db->prepare('INSERT INTO agent_metric_samples(agent_id,metric_key,instance,value,sampled_at) VALUES(?,?,?,?,?)');
 foreach ([
     [1, 'disk_pct', 'C:', 10, 120], [1, 'disk_pct', 'C:', 80, 10],
@@ -29,3 +29,19 @@ ft_same(null, $rows['D:']['disk_free_gb'], 'stale metric ignored on a fresh driv
 ft_same(null, $rows['D:']['disk_size_gb'], 'missing size');
 ft_same([], mp_agent_volume_samples($db, 2, $now), 'other tenant agent has no visible samples');
 echo "PASS  volume samples are fresh, newest per metric and tenant scoped\n";
+
+foreach (mp_test_sql_statements(file_get_contents(mp_test_migration('2026-06-30_phase1_realtime.sql'))) as $sql) {
+    if (preg_match('/^CREATE TABLE IF NOT EXISTS agent_metrics_latest\b/im', $sql)) $db->exec($sql);
+}
+$db->exec('INSERT INTO agent_metrics_latest(agent_id,disk_c) VALUES(1,77)');
+$address = ft_test_http_start($app, ['-d', 'session.serialize_handler=php']);
+[$status, $wire] = ft_test_request('agent_live.php?id=1', 'GET', null, $cookies[3]);
+ft_same(200, $status, 'technician reads live metrics');
+$data = json_decode($wire, true, 512, JSON_THROW_ON_ERROR);
+ft_same(['C:', 'D:'], array_column($data['volumes'], 'drive'), 'fresh volumes on wire');
+ft_same([80, 42], array_column($data['volumes'], 'used_pct'), 'latest percentages on wire');
+ft_same(0, $data['volumes_more'], 'no overflow');
+ft_same(77, $data['disk_c'], 'legacy disk reading preserved');
+[$status] = ft_test_request('agent_live.php?id=2', 'GET', null, $cookies[3]);
+ft_same(404, $status, 'other tenant computer is hidden');
+echo "PASS  live endpoint returns volumes and preserves tenant isolation\n";

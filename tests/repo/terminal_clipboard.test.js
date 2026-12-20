@@ -17,7 +17,10 @@ async function session(selection = '', clipboardAvailable = true) {
     addEventListener: (_, fn) => { click = fn; },
   };
   const root = { getAttribute: () => null, querySelectorAll: () => [button] };
-  const screen = { addEventListener(type, fn) { (listeners[type] ||= []).push(fn); } };
+  const toasts = [];
+  const screen = {
+    addEventListener(type, fn, options) { (listeners[type] ||= []).push({fn, options}); },
+  };
   const elements = {'mp-term': root, 'mp-term-session': {}, 'mp-term-device': {}, 'mp-term-screen': screen};
   const clipboard = {
     async writeText(text) { writes.push(text); },
@@ -25,7 +28,7 @@ async function session(selection = '', clipboardAvailable = true) {
   };
   const navigator = { clipboard: clipboardAvailable ? clipboard : undefined };
   const window = {
-    navigator, addEventListener() {}, mpToast() {},
+    navigator, addEventListener() {}, mpToast(message) { toasts.push(message); },
     mpConfirm(options) {
       if (options.field) return Promise.resolve('Sample');
       return new Promise(resolve => dialogs.push({options, resolve}));
@@ -65,12 +68,20 @@ async function session(selection = '', clipboardAvailable = true) {
     assert.ok(listeners[type], 'missing terminal ' + type + ' listener');
     const event = {
       type, shiftKey, defaultPrevented: false, clipboardData: { getData: () => text },
-      preventDefault() { this.defaultPrevented = true; }, stopPropagation() {}, stopImmediatePropagation() {},
+      stopped: false,
+      preventDefault() { this.defaultPrevented = true; },
+      stopPropagation() { this.stopped = true; },
+      stopImmediatePropagation() { this.stopped = true; },
     };
-    for (const listener of listeners[type]) listener(event);
+    for (const {fn, options} of listeners[type]) {
+      // xterm stops paste at its textarea or element. Only capture sees it first.
+      if (type === 'paste') assert.ok(options === true || options?.capture === true, 'capture paste before xterm');
+      fn(event);
+    }
+    if (type === 'paste') assert.equal(event.stopped, event.defaultPrevented, 'only guarded pastes stop before xterm');
     return event.defaultPrevented;
   }
-  return {key, fire, term, frames, writes, pastes, dialogs, clipboard,
+  return {key, fire, term, frames, writes, pastes, dialogs, clipboard, toasts,
     get reads() { return reads; }, get clears() { return clears; }};
 }
 
@@ -79,6 +90,7 @@ test('Ctrl+C copies and clears the selection without sending an interrupt', asyn
   assert.equal(s.key('c'), false);
   await flush();
   assert.deepEqual(s.writes, ['selected']);
+  assert.deepEqual(s.toasts, ['Copied']);
   assert.equal(s.clears, 1);
   assert.ok(!s.frames.includes('term_in'));
 });
@@ -92,6 +104,7 @@ test('Ctrl+Shift+C copies selected text', async () => {
   assert.equal(s.key('C', true), false);
   await flush();
   assert.deepEqual(s.writes, ['selected']);
+  assert.deepEqual(s.toasts, ['Copied']);
 });
 
 test('Ctrl+V and Ctrl+Shift+V leave reading to the paste event', async () => {
@@ -159,6 +172,7 @@ test('right-click copies or guards a paste and preserves native menu fallbacks',
   assert.equal(selected.fire('contextmenu'), true);
   await flush();
   assert.deepEqual(selected.writes, ['selection']);
+  assert.deepEqual(selected.toasts, ['Copied']);
   assert.equal(selected.reads, 0);
   assert.equal(selected.term.options.rightClickSelectsWord, false);
   const s = await session();
@@ -185,5 +199,6 @@ test('missing clipboard API never turns selected Ctrl+C into an interrupt', asyn
   assert.equal(s.key('c'), false);
   assert.doesNotThrow(() => s.fire('contextmenu'));
   await flush();
+  assert.deepEqual(s.toasts, []);
   assert.ok(!s.frames.includes('term_in'));
 });

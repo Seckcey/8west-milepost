@@ -4,8 +4,8 @@
  *
  * Served by the screens gallery's own server (portal/tests/screens_gallery.mjs --serve) over its seeded
  * SQLite data. Nothing is stubbed in the page; no outside host is contacted. Names in the data are made
- * up. One case rewrites one response on its way to the page (a live reading with a known uptime and
- * signed-in name) and says so.
+ * up. Two cases rewrite responses to check a known live reading and the return of the empty disk
+ * message after refresh.
  *
  * What it proves:
  *   - five tabs, named Overview, Updates and software, Run, Activity, Details; Run shows tools, a command,
@@ -305,7 +305,22 @@ try {
     assert.equal(await selected(page), 'Run'); assert.ok(await inView(page, '#recent-commands'));
 
     // has not reported yet
-    await page.goto(base + '/agent.php?id=' + never);
+    const spareUrl = base + '/agent.php?id=' + never;
+    await page.route(spareUrl, async (route) => {
+      const real = await route.fetch();
+      // Clear the initial message so only a refresh can restore it.
+      await route.fulfill({ response: real, body: (await real.text()).replace('No disk information yet.', 'Waiting') });
+    });
+    const serverPage = await page.request.get(spareUrl);
+    const initialDiskText = await page.evaluate((html) => {
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      return doc.querySelector('[data-tile="disks"]').textContent.trim().replace(/^Disks\s*/, '');
+    }, await serverPage.text());
+    assert.equal(initialDiskText, 'No disk information yet.');
+    await page.goto(spareUrl);
+    await disks.getByText('No disk information yet.', { exact: true }).waitFor({ timeout: 30000 });
+    assert.equal(await volumes.count(), 0);
+    await page.unroute(spareUrl);
     assert.deepEqual(await bar(page), ['More actions']);
     assert.equal(await page.locator('.cp-head-note').first().innerText(), 'This computer has not reported yet.');
     assert.equal((await facts(page))['Last seen'], 'Never');

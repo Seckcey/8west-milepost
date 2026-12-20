@@ -151,6 +151,8 @@ new endpoint file that is not added here — or that matches no known auth class
 |---|---|---|
 | `agent_jobs.php` | session-json-read | Device job list. |
 | `agent_live.php` | session-json-read | Live metrics for the device page. |
+| `bitdefender_progress.php` | session-json-read | GET the latest installation steps and history for one tenant-owned computer. Admin or tech only. An optional since timestamp excludes earlier installations. No caching or provider calls. |
+| `bitdefender_progress_view.php` | session-page | Standalone installation progress window for an admin or tech. Same computer scope as the JSON read. Sign-in preserves the computer and optional start time. |
 | `bitdefender_status.php` | session-json-read | GET protection verdicts for one tenant-owned client (`client_id=0` selects unassigned computers). Admin or tech only. Foreign and missing clients return 404. No caching, installation or receipt changes. |
 | `setup_status.php` | session-json-read | Whether the first computer of one setup link has checked in (one boolean). Same access as `deploy.php?resume=`; returns nothing about the link. |
 | `agent_timeline.php` | session-json-read | Unified activity timeline (keyset-paginated; shared event model). |

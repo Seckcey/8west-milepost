@@ -47,11 +47,18 @@ foreach (['windows' => 'C:', 'macos' => '/', 'linux' => '/'] as $platform => $dr
         return array_column($rows, 'drive') === $drives;
     });
 }
-volume_case('live free alone keeps inventory size and inventory percentage', static function () use ($disk, $sample, $inventoryAt) {
+volume_case('live system drive and inventory-only removable drive coexist', static function () use ($disk, $sample, $inventoryAt) {
+    $removable = ['drive' => 'E:', 'kind' => 'removable'] + $disk;
+    [$rows] = mp_agent_volumes(['C:' => $sample], [$removable], $inventoryAt, 'windows');
+    return array_column($rows, 'drive') === ['C:', 'E:'] && $rows[0]['live'] === true
+        && $rows[1]['live'] === false && $rows[1]['as_of'] === $inventoryAt
+        && $rows[1]['kind'] === 'removable' && $rows[1]['used_pct'] == 75;
+});
+volume_case('live free and inventory size determine the displayed percentage', static function () use ($disk, $sample, $inventoryAt) {
     $sample['disk_size_gb'] = $sample['disk_pct'] = null;
     [$rows] = mp_agent_volumes(['C:' => $sample], [$disk], $inventoryAt, 'windows');
     return $rows[0]['live'] && $rows[0]['free_gb'] == 60 && abs($rows[0]['size_gb'] - 93.13) < 0.06
-        && $rows[0]['used_pct'] == 75;
+        && abs($rows[0]['used_pct'] - 35.6) < 0.05;
 });
 volume_case('sample without size keeps free, a literal mount path and unknown usage', static function () use ($sample) {
     $mount = '/Volumes/My Data é';

@@ -5,14 +5,14 @@ require_once __DIR__ . '/file_transfer_mysql_fixture.php';
 require_once __DIR__ . '/../lib/bitdefender_workspace.php';
 
 $app = core_test_root() . '/app';
-// Substitute only the database, signed-in technician and package catalogue in the disposable copy.
+// Substitute the database, signed-in technician, catalogue, benefit decision and audit sink.
 // Keep the POST handler, CSRF, review expiry, refusal and session code real.
-$replace = ['bootstrap.php' => 'db', 'auth.php' => 'require_login', 'bitdefender_deploy_store.php' => 'bd_deploy_page_context'];
+$replace = ['bootstrap.php' => ['db', 'audit'], 'auth.php' => ['require_login'],
+    'customer_benefit_protection.php' => ['mp_cbp_context'], 'bitdefender_deploy_store.php' => ['bd_deploy_page_context']];
 foreach (glob(__DIR__ . '/../lib/*.php') as $file) {
     $name = basename($file);
     $source = file_get_contents($file);
-    if (isset($replace[$name])) {
-        $fn = $replace[$name];
+    foreach ($replace[$name] ?? [] as $fn) {
         $source = str_replace("function $fn(", "function unused_$fn(", $source, $count);
         ft_same(1, $count, "fixture boundary $fn");
     }
@@ -22,7 +22,23 @@ $gateway = ['enabled' => true, 'base_url' => 'https://gateway.example.invalid', 
     'key_id' => 'reader', 'hmac_secret' => bin2hex(random_bytes(32)),
     'deploy_enabled' => true, 'deploy_key_id' => 'deploy', 'deploy_hmac_secret' => bin2hex(random_bytes(32))];
 core_test_put("$app/config/config.php", '<?php return ' . var_export(['security_gateway' => $gateway], true) . ';');
-core_test_put("$app/public/bitdefender.php", file_get_contents(__DIR__ . '/../public/bitdefender.php'));
+foreach (['bitdefender', 'agent', 'agent_bitdefender'] as $page) {
+    core_test_put("$app/public/$page.php", file_get_contents(__DIR__ . "/../public/$page.php"));
+}
+core_test_put("$app/public/install-view.php", <<<'PHP'
+<?php
+require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/bitdefender_deploy_panel.php';
+require_once __DIR__ . '/../lib/bitdefender_customer_install_view.php';
+require_login();
+$context = bd_deploy_page_context();
+$context['packages'] = [];
+$sentence = mp_cbp_reason_text('benefit_member_unresolved');
+header('X-Expected-Message: ' . rawurlencode($sentence));
+bd_customer_install_render(['installationAgent' => ['id' => 7, 'display_name' => 'Sample', 'os_name' => 'Windows'],
+    'installationContext' => $context, 'installationReview' => 'sample', 'client' => ['name' => 'Sample'],
+    'installationFlash' => $_SESSION['bd_install_notice']['flash']]);
+PHP);
 core_test_put("$app/fixture.php", <<<'PHP'
 <?php
 function db(): PDO
@@ -46,11 +62,33 @@ function require_login(): array
     tenant_bind(1);
     return ['id' => 3, 'tenant_id' => 1, 'role' => 'tech'];
 }
+function audit($user, $agent, $action, $detail = ''): void
+{
+    if ($action === 'bitdefender_deploy_refused') file_put_contents(__DIR__ . '/refusal', $detail);
+}
+function mp_cbp_context(): never
+{
+    throw new MpCbpRefused('benefit_member_unresolved');
+}
 function bd_deploy_page_context(): array
 {
-    return ['customer' => ['owner' => ['id' => 7, 'tenant_id' => 1, 'client_id' => 1], 'binding' => []],
-        'eligibility' => ['ok' => true, 'reason' => ''], 'packages' => [['package_ref' => 'pkg_' . str_repeat('a', 32)]]];
+    $customer = '00000000-0000-4000-8000-000000000001';
+    $deployment = isset($_GET['state']) ? ['state' => $_GET['state'], 'state_reason' => '',
+        'package_name' => 'Sample', 'created_at' => '2026-12-19 12:00:00'] : null;
+    return ['customer' => str_contains($_SERVER['SCRIPT_NAME'], 'agent_bitdefender') ? null : [
+        'owner' => ['id' => 7, 'tenant_id' => 1, 'client_id' => 1, 'suite_customer_id' => $customer],
+        'binding' => ['tenant' => '8west', 'customer_id' => $customer, 'mapping_revision' => 1, 'company_ref' => 'cmp_' . str_repeat('a', 32)]],
+        'deployment' => $deployment, 'history' => [], 'provider_endpoint' => null, 'catalogue_error' => null,
+        'may_request' => true, 'eligibility' => ['ok' => true, 'reason' => ''],
+        'packages' => [['package_ref' => 'pkg_' . str_repeat('a', 32), 'name' => 'Sample', 'facts_hash' => 'sample']]];
 }
+PHP);
+core_test_put("$app/public/panel.php", <<<'PHP'
+<?php
+require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/bitdefender_deploy_panel.php';
+require_login();
+echo bd_deploy_render_panel(['customer' => null] + bd_deploy_page_context(), csrf_token(), ['id' => 7, 'os_name' => 'Windows']);
 PHP);
 putenv('MILEPOST_TEST_HTTP_BIND=127.0.0.1');
 $address = ft_test_http_start($app, ['-d', "auto_prepend_file=$app/fixture.php", '-d', 'session.serialize_handler=php_serialize']);
@@ -77,6 +115,48 @@ foreach (['expired review' => 7, 'bad CSRF' => 7, 'unknown agent' => 99] as $cas
     }
     if ($ok) { $pass++; echo "PASS  $case redirects with a notice\n"; }
     else { $fail++; echo "FAIL  $case needs a 303 and a visible notice (HTTP $status)\n"; }
+}
+function refusal_check(bool $ok, string $case): void
+{
+    global $pass, $fail;
+    if ($ok) { $pass++; echo "PASS  $case\n"; }
+    else { $fail++; echo "FAIL  $case\n"; }
+}
+$cookie = ["Cookie: EIGHTWEST_RMM=$sid"];
+$headers = ['Content-Type: application/x-www-form-urlencoded', ...$cookie];
+$customer = '00000000-0000-4000-8000-000000000001';
+core_test_put($session, serialize(['csrf' => $csrf, 'bd_customer_reviews' => [$token => [
+    'expires' => time() + 900, 'owner' => ['id' => 7, 'tenant_id' => 1, 'client_id' => 1, 'suite_customer_id' => $customer],
+    'binding' => ['tenant' => '8west', 'customer_id' => $customer, 'mapping_revision' => 1, 'company_ref' => 'cmp_' . str_repeat('a', 32)],
+    'packages' => [['package_ref' => $post['package_ref'], 'facts_hash' => 'sample']],
+]]]));
+[$status] = ft_test_request(explode('#', bd_customer_install_url(1, 7))[0], 'POST', http_build_query($post), $headers);
+refusal_check($status === 303 && file_get_contents("$app/refusal") === 'reason=benefit_refused sub=benefit_member_unresolved',
+    'benefit refusal records its precise sub-reason');
+[$status, $html, $response] = ft_test_request('install-view.php', 'GET', null, $cookie);
+$sentence = rawurldecode($response['x-expected-message'] ?? '');
+refusal_check($status === 200 && $sentence !== '' && preg_match('/<p role="alert" class="alert">([^<]+)<\/p>/', $html, $match)
+    && html_entity_decode($match[1], ENT_QUOTES) === $sentence && strpos($html, 'role="alert"') < strpos($html, '<dl'),
+    'installation starts with the full benefit refusal in an error alert');
+refusal_check(str_contains($html, 'data-bd-install-form="7"'), 'client installation form opens progress');
+
+$post = ['csrf' => $csrf, 'action' => 'bitdefender_deploy', 'confirm' => 'wrong'];
+[$status, , $response] = ft_test_request('agent.php?id=7', 'POST', http_build_query($post), $headers);
+$notice = unserialize(file_get_contents($session), ['allowed_classes' => false])['bd_deploy_notice'] ?? [];
+$sentence = 'Type INSTALL BITDEFENDER exactly to confirm this deployment.';
+refusal_check(in_array($status, [302, 303], true) && ($response['location'] ?? '') === 'agent.php?id=7&tab=actions#bitdefender-deploy'
+    && str_contains(json_encode($notice), $sentence) && file_get_contents("$app/refusal") === 'reason=confirmation_mismatch',
+    'computer refusal returns to the panel and preserves the ordinary audit detail');
+foreach ([1, 0] as $count) {
+    [$status, $html] = ft_test_request('agent_bitdefender.php?id=7', 'GET', null, $cookie);
+    refusal_check($status === 200 && substr_count($html, $sentence) === $count
+        && (!$count || preg_match('/id="bitdefender-deploy".*role="status"[^>]*>' . preg_quote($sentence, '/') . '/s', $html)),
+        "panel renders the refusal $count times");
+}
+foreach (['', 'installing', 'failed', 'succeeded', 'unknown', 'canceled'] as $state) {
+    [$status, $html] = ft_test_request('panel.php' . ($state ? "?state=$state" : ''), 'GET', null, $cookie);
+    refusal_check($status === 200 && str_contains($html, 'data-bd-install-form="7"')
+        && str_contains($html, 'Watch progress') === ($state === 'installing'), "install form and watch link for state '$state'");
 }
 foreach (ft_test_errors($app) as $error) { $fail++; echo "FAIL  fixture: $error\n"; }
 echo "\n$pass passed, $fail failed\n";

@@ -100,8 +100,6 @@ try {
     const files = await computerId(page, 'File server');
     const offline = await computerId(page, 'Operatory 2');
     const url = base + '/agent.php?id=' + front;
-    await page.goto(url);
-    assert.deepEqual(await texts(page.locator('.cp-now .mp-tile-label')), ['Processor used', 'Memory used', 'Disks']);
 
     // the tools: one row each, with a button in view
     await page.goto(url + '&tab=actions');
@@ -149,6 +147,11 @@ try {
     assert.equal(await page.locator('#qa-output').innerText(), 'Checking C:');
     await page.locator('#qa-out-tag', { hasText: 'Finished' }).waitFor();
     assert.equal(await page.locator('#qa-out-cmd-head').textContent(), 'What ran');
+    assert.ok(await commandText.isHidden(), 'the completed command starts collapsed');
+    await page.locator('#qa-out-cmd summary').click();
+    assert.ok(await commandText.isVisible());
+    assert.equal(await commandText.textContent(), command.text);
+    await page.locator('#qa-out-cmd summary').click();
     assert.equal(await page.locator('#qa-out-tag').getAttribute('class'), 'tag tag-done');
     assert.match(await page.locator('#qa-out-when').innerText(), /^today, \d{1,2}:\d{2} (am|pm), took 38 seconds$/, 'when it started, and how long it took');
     assert.equal(await page.locator('#qa-output').innerText(), 'C:  476 GB  185 GB free');
@@ -178,6 +181,8 @@ try {
     await tool(page, 'Last boot time').locator('button').click();
     await page.locator('#qa-out-tag', { hasText: 'Failed (exit code 3)' }).waitFor();
     assert.equal(await page.locator('#qa-out-cmd-label').textContent(), 'Last boot time');
+    assert.ok(await page.locator('#qa-out-cmd-label').isVisible());
+    assert.equal(await commandText.textContent(), '', 'no text remains from the previous job');
     assert.ok(await commandText.isHidden());
     assert.equal(await page.locator('#qa-out-tag').getAttribute('class'), 'tag tag-sev-critical');
     assert.match(await page.locator('#qa-out-when').innerText(), /, took 2 minutes$/);
@@ -345,6 +350,8 @@ try {
     assert.equal(await page.locator('.cp-run-note').innerText(), 'This computer is offline. Anything you run will wait until it checks in.');
     await page.goto(url + '&tab=actions');
     assert.equal(await page.locator('.cp-run-note').count(), 0);
+    await page.goto(url);
+    assert.deepEqual(await texts(page.locator('.cp-now .mp-tile-label')), ['Processor used', 'Memory used', 'Disks']);
     await context.close();
   }
 

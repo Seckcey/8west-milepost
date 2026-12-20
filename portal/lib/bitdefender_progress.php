@@ -1,20 +1,139 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/bitdefender_deploy.php';
 
 // Explain an installation outcome or refusal in plain language.
 function bd_deploy_outcome_text(string $code): string
 {
-    throw new RuntimeException('not implemented: bd_deploy_outcome_text');
+    return match ($code) {
+        'ok' => 'The installer finished without reporting an error.',
+        'endpoint_matched', 'match_confirmed' => 'Milepost linked the computer to its Bitdefender record.',
+        'provider_enrolled' => 'Bitdefender lists this computer.',
+        'provider_policy_applied' => 'Bitdefender applied the protection policy.',
+        'provider_edr_active' => 'Bitdefender confirmed that EDR is active on this computer.',
+        'provider_modules_confirmed' => 'Bitdefender confirmed the selected protection modules.',
+        'provider_confirmed' => 'Bitdefender confirmed protection for this computer.',
+        'already_installed', 'already_protected' => 'Bitdefender is already installed on this computer.',
+        'link_unavailable' => 'The computer could not get the installer link.',
+        'download_failed' => 'The computer could not download the installer.',
+        'download_too_large' => 'The installer exceeded the download size limit.',
+        'signature_untrusted_or_invalid' => 'The computer could not verify the installer signature.',
+        'signer_not_allowed' => 'The installer was not signed by an approved publisher.',
+        'installer_exit_nonzero' => 'The installer stopped with an error.',
+        'installer_timeout' => 'The installer did not finish within the time limit.',
+        'reboot_required' => 'Restart the computer to finish installation.',
+        'prerequisite_missing' => 'The computer is missing a component required by the installer.',
+        'incompatible_security_software' => 'Other security software on this computer prevents installation.',
+        'insufficient_disk_space' => 'Free up disk space before installing Bitdefender.',
+        'another_install_in_progress' => 'Wait for the other installation on this computer to finish.',
+        'canceled' => 'The installation was canceled.',
+        'unknown_error' => 'The computer reported an unidentified installation error.',
+        'role_not_allowed', 'customer_authorization_changed' => 'An admin or technician must confirm the installation.',
+        'confirmation_mismatch' => 'Type INSTALL BITDEFENDER exactly to confirm this deployment.',
+        'package_ref_invalid', 'package_not_offered', 'customer_package_changed' => 'Review the installation again and choose an available package.',
+        'tenant_not_enabled' => 'Bitdefender installation is not enabled for this account.',
+        'form_invalid' => 'The installation form could not be verified. Review the installation again.',
+        'endpoint_archived', 'customer_ownership_changed' => 'The computer was moved or archived. Check the client and computer again.',
+        'unknown_job_type' => 'This computer does not support the requested installation.',
+        'unknown_platform', 'platform_not_allowed' => 'Bitdefender installation from Milepost requires Windows.',
+        'capability_missing', 'agent_version_unsupported' => 'This computer needs agent 1.25.0 or newer with Bitdefender installation support.',
+        'deployment_in_flight' => 'A Bitdefender installation is already in progress on this computer.',
+        'provider_evidence_stale' => 'The protection report is out of date. Wait for the next sync.',
+        'provider_evidence_unknown', 'customer_evidence_unavailable' => 'Milepost could not verify current protection for this computer.',
+        'customer_company_not_linked', 'customer_deployment_not_connected' => 'An admin must verify the Bitdefender connection for this client.',
+        'customer_gateway_unavailable' => 'Milepost could not reach Bitdefender. Try again shortly.',
+        'customer_mapping_changed', 'customer_request_changed', 'review_changed' => 'The client connection or package changed. Review the installation again.',
+        'no_package_available' => 'There is no installation package for this client yet.',
+        'review_expired' => 'That review expired. Reviews last 15 minutes. Review the installation again.',
+        'benefit_refused' => 'The request for included protection was refused.',
+        'replacement_requires_preparation' => 'Record the replacement computer before installing its protection.',
+        'replacement_not_included' => 'This replacement does not qualify for included protection.',
+        'create_failed' => 'Milepost could not start the installation.',
+        default => 'No further installation details are available.',
+    };
 }
 
 // List progress step keys and their display labels in order.
 function bd_progress_steps(): array
 {
-    throw new RuntimeException('not implemented: bd_progress_steps');
+    return [
+        'requested' => 'Requested', 'picked_up' => 'Picked up by the computer',
+        'downloading' => 'Downloading the installer', 'verified' => 'Installer checked',
+        'installing' => 'Installing', 'awaiting' => 'Waiting for Bitdefender to confirm',
+        'protected' => 'Protected',
+    ];
+}
+
+function bd_progress_step(string $state): string
+{
+    return match ($state) {
+        'link_acquired', 'delivered' => 'picked_up',
+        'downloading', 'verified', 'installing' => $state,
+        'reboot_required', 'awaiting_enrollment', 'policy_applied', 'edr_active', 'modules_active' => 'awaiting',
+        'succeeded' => 'protected',
+        default => 'requested',
+    };
 }
 
 // Project the deployment, its history and computer availability into safe display fields.
 function bd_progress_view(?array $deployment, array $events, array $agentRow, int $now): array
 {
-    throw new RuntimeException('not implemented: bd_progress_view');
+    $seen = $agentRow['last_seen_at'] ?? null;
+    $view = ['found' => $deployment !== null, 'deployment' => null, 'steps' => [], 'events' => [],
+        'computer' => ['online' => $seen !== null && strtotime($seen . ' UTC') >= $now - 120, 'last_seen_at' => $seen],
+        'step_seconds' => 0];
+    if ($deployment === null) return $view;
+
+    $state = $deployment['state'];
+    if (!in_array($state, bd_deploy_states(), true)) $state = 'unknown';
+    $final = in_array($state, bd_deploy_terminal_states(), true);
+    $failed = $final && $state !== 'succeeded';
+    $current = bd_progress_step($failed ? ($events[0]['from_state'] ?? '') : $state);
+    $labels = bd_progress_steps();
+    $texts = ['failed' => 'Installation failed', 'unknown' => 'Installation result unknown',
+        'canceled' => 'Installation canceled', 'reboot_required' => 'A restart is required to finish installation'];
+    $reason = $deployment['state_reason'] ?? '';
+    $package = (string)$deployment['package_name'];
+    if (preg_match('~://|www\.|ticket|package_ref|correlation_id|idempotency_key~i', $package)) $package = '';
+    $view['deployment'] = [
+        'id' => (int)$deployment['id'], 'state' => $state, 'state_text' => $texts[$state] ?? $labels[$current],
+        'reason_text' => $reason === '' ? '' : bd_deploy_outcome_text($reason), 'package_name' => $package,
+        'created_at' => $deployment['created_at'], 'updated_at' => $deployment['updated_at'],
+        'final' => $final, 'failed' => $failed,
+    ];
+    // History is newest first. Retain the first arrival time for states sharing a step.
+    $times = [];
+    foreach ($events as $event) {
+        $to = $event['to_state'];
+        if (!in_array($to, bd_deploy_states(), true)) continue;
+        $key = bd_progress_step($to);
+        if (!in_array($to, ['failed', 'canceled', 'unknown'], true)) $times[$key] = $event['occurred_at'];
+        $source = in_array($event['source'], ['agent', 'portal', 'gateway', 'reconcile', 'system'], true)
+            ? $event['source'] : 'system';
+        $eventText = $texts[$to] ?? $labels[$key];
+        if (!empty($event['reason_code'])) $eventText .= ' · ' . bd_deploy_outcome_text($event['reason_code']);
+        $view['events'][] = ['at' => $event['occurred_at'], 'text' => $eventText, 'source' => $source];
+    }
+    $times['requested'] = $deployment['created_at'];
+    $times[$current] ??= $deployment['updated_at'];
+    $view['step_seconds'] = max(0, $now - strtotime($times[$current] . ' UTC'));
+    $pending = false;
+    foreach ($labels as $key => $label) {
+        $status = $pending ? 'pending' : 'done';
+        if ($current === $key) {
+            $status = $failed ? 'failed' : ($final ? 'done' : 'current');
+            $pending = true;
+        }
+        $view['steps'][] = ['key' => $key, 'label' => $label, 'status' => $status, 'at' => $times[$key] ?? null];
+    }
+    return $view;
+}
+
+// Read only the computer's presence, under the already authenticated tenant.
+function bd_progress_computer(PDO $pdo, int $id, int $tenant): ?array
+{
+    return tenant_query($pdo, 'SELECT a.id, a.last_seen_at FROM agents a
+        LEFT JOIN clients c ON c.id = a.client_id AND c.tenant_id = ?
+        WHERE a.id = ? AND a.tenant_id = ? AND a.is_archived = 0
+          AND (a.client_id IS NULL OR c.id IS NOT NULL)', [$tenant, $id, $tenant], $tenant)->fetch() ?: null;
 }

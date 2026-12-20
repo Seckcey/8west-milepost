@@ -118,6 +118,10 @@ function safe_login_return_path($candidate): ?string
             ? null
             : client_dashboard_customer_return_path($customer['provider'], $customer['customer_id']);
     }
+    if (strlen($candidate) <= 86 && preg_match('/^bitdefender_progress_view\.php\?id=([1-9][0-9]*)(?:&since=([1-9][0-9]*))?$/D', $candidate, $progress)) {
+        return client_dashboard_positive_id($progress[1]) && (!isset($progress[2]) || client_dashboard_positive_id($progress[2]))
+            ? $candidate : null;
+    }
     if (strlen($candidate) > 64) return null;
     if (!preg_match('/^(client|network_integrations)\.php\?id=([1-9][0-9]*)$/D', $candidate, $match)) return null;
 

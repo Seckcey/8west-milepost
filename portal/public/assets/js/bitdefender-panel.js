@@ -1,6 +1,18 @@
 (function () {
   'use strict';
 
+  // The computer confirmation dialog intercepts the first submit during capture.
+  document.addEventListener('submit', function (event) {
+    const id = event.target.dataset.bdInstallForm;
+    if (event.defaultPrevented || !id || !/^[1-9][0-9]*$/.test(id)) return;
+    try {
+      window.open('bitdefender_progress_view.php?id=' + id + '&since=' + Math.floor(Date.now() / 1000),
+        'mp-bd-progress-' + id, 'width=520,height=680');
+    } catch {
+      // The installation still submits when the browser blocks new windows.
+    }
+  });
+
   function init() {
     const card = document.querySelector('[data-bd-panel-src]');
     if (!card) return;

@@ -5,7 +5,7 @@ require_once __DIR__ . '/computer_read_mysql_fixture.php';
 $gateway = ['enabled' => true, 'base_url' => 'https://gateway.example.invalid', 'tenant_slugs' => ['8west'],
     'key_id' => 'reader', 'hmac_secret' => bin2hex(random_bytes(32)),
     'deploy_enabled' => true, 'deploy_key_id' => 'deploy', 'deploy_hmac_secret' => bin2hex(random_bytes(32))];
-[$db, $app, $cookies] = computer_test_portal(['bitdefender_progress'], ['security_gateway' => $gateway]);
+[$db, $app, $cookies] = computer_test_portal(['bitdefender_progress', 'bitdefender_progress_view'], ['security_gateway' => $gateway]);
 // Record attempts even when the caller catches the transport exception.
 $path = "$app/lib/security_gateway.php";
 $source = preg_replace('/function mp_security_gateway_(?:protection_)?transport\([^)]*\): array\s*\{/',
@@ -43,5 +43,16 @@ foreach ([5 => true, 6 => false] as $offset => $found) {
     ft_same(200, $status, 'filtered read');
     ft_same($found, json_decode($body, true, 16, JSON_THROW_ON_ERROR)['found'], "since offset $offset");
 }
+foreach (['id=1', 'id=1&since=' . $created] as $query) {
+    $url = "bitdefender_progress_view.php?$query";
+    [$status, , $headers] = ft_test_request($url, 'GET', null, []);
+    ft_same(302, $status, 'signed out page redirects to sign-in');
+    ft_same('login.php?return=' . rawurlencode($url), $headers['location'], 'sign-in preserves the window URL');
+    [$status, $body, $headers] = ft_test_request($url, 'GET', null, $cookies[3]);
+    ft_same(200, $status, 'technician opens progress window');
+    ft_check(str_contains($headers['cache-control'] ?? '', 'no-store'), 'window no-store');
+    ft_check(str_contains($body, 'bitdefender-progress.js'), 'standalone window loads progress script');
+}
+ft_same(404, ft_test_request('bitdefender_progress_view.php?id=2', 'GET', null, $cookies[3])[0], 'other tenant window');
 ft_check(!file_exists("$app/gateway-called"), 'progress never calls the gateway');
 echo "PASS  scoped Bitdefender progress, history, cache policy and start time without gateway reads\n";

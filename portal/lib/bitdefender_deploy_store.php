@@ -17,6 +17,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/tenancy.php';
 require_once __DIR__ . '/jobs.php';
 require_once __DIR__ . '/bitdefender_deploy.php';
+require_once __DIR__ . '/bitdefender_progress.php';
 require_once __DIR__ . '/bitdefender_customer_deploy_store.php';
 require_once __DIR__ . '/bitdefender_edr_choice.php';
 
@@ -712,15 +713,19 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
 }
 
 /** Keep the operator's refusal even when the audit store is unavailable. */
-function bd_deploy_refuse(array $user, array $agentRow, string $code, string $message): array
+function bd_deploy_refuse(array $user, array $agentRow, string $code, ?string $message = null, ?string $sub = null): array
 {
     try {
+        $detail = 'reason=' . bd_deploy_refusal_code($code);
+        if ($code === 'benefit_refused' && $sub !== null && preg_match('/^[a-z][a-z0-9_]{0,63}$/D', $sub)) {
+            $detail .= ' sub=' . $sub;
+        }
         audit(isset($user['id']) ? (int)$user['id'] : null, isset($agentRow['id']) ? (int)$agentRow['id'] : null,
-            'bitdefender_deploy_refused', 'reason=' . bd_deploy_refusal_code($code));
+            'bitdefender_deploy_refused', $detail);
     } catch (Throwable) {
         // The request is still refused.
     }
-    return ['err', $message];
+    return ['err', $message ?? bd_deploy_outcome_text($code)];
 }
 
 /**
@@ -777,8 +782,7 @@ function bd_deploy_handle_request(
         $now = time();
         $review = bd_customer_review_selection($session, $token, $context['customer']['owner'], $context['customer']['binding'], $chosen, $now);
         if ($review === null) {
-            return bd_deploy_refuse($user, $agentRow, bd_customer_review_refusal($session, $token, $now),
-                'The client connection or package changed, or this review expired. Refresh and review the installation again.');
+            return bd_deploy_refuse($user, $agentRow, bd_customer_review_refusal($session, $token, $now));
         }
         if ($context['eligibility']['reason'] === 'deployment_in_flight'
             && ($context['deployment']['idempotency_key'] ?? '') !== $review['idempotency_key']) {
@@ -791,7 +795,7 @@ function bd_deploy_handle_request(
         try {
             $benefit = mp_cbp_context($pdo, $agentRow, $context['customer']);
         } catch (MpCbpRefused $e) {
-            return bd_deploy_refuse($user, $agentRow, 'benefit_refused', mp_cbp_reason_text($e->reason));
+            return bd_deploy_refuse($user, $agentRow, 'benefit_refused', mp_cbp_reason_text($e->reason), $e->reason);
         }
         if ($benefit !== null) {
             // A replacement is only ever the staff proposal of the replacement section: it names the

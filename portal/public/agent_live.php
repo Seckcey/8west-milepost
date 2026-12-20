@@ -14,6 +14,8 @@ require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/tenancy.php';   // Phase 7 / T-1: the scoping seam
 require_once __DIR__ . '/../lib/realtime.php';
 require_once __DIR__ . '/../lib/inventory.php';
+require_once __DIR__ . '/../lib/capabilities.php';
+require_once __DIR__ . '/../lib/agent_volumes.php';
 enforce_https();
 if (!current_user()) json_err('Unauthorized', 401);
 
@@ -21,7 +23,7 @@ $id = (int)($_GET['id'] ?? 0);
 
 // Agent row (only non-archived; 404 otherwise — don't leak existence of archived/missing).
 // Ownership, not existence — through the seam via `clients`, so T-2 scopes it unedited.
-$st = tenant_prepare(db(), 'SELECT a.id, a.last_seen_at, a.heartbeat_secs, a.last_user FROM agents a JOIN clients c ON c.id = a.client_id AND c.tenant_id = ? WHERE a.id=? AND a.is_archived=0');
+$st = tenant_prepare(db(), 'SELECT a.id, a.os_name, a.last_seen_at, a.heartbeat_secs, a.last_user FROM agents a JOIN clients c ON c.id = a.client_id AND c.tenant_id = ? WHERE a.id=? AND a.is_archived=0');
 $st->execute([tenant_require(), $id]);
 $a = $st->fetch();
 if (!$a) json_err('Not found', 404);
@@ -30,6 +32,7 @@ if (!$a) json_err('Not found', 404);
 $ms = db()->prepare('SELECT cpu, mem, disk_c, uptime_secs, logged_user, sampled_at FROM agent_metrics_latest WHERE agent_id=?');
 $ms->execute([$id]);
 $snap = $ms->fetch();
+[$volumes, $overflow] = mp_agent_volume_readings(db(), $id, mp_agent_platform($a));
 
 // Live presence (self-guards; returns null when rt disabled / backend down / timeout).
 $tab = (string)($_GET['viewer'] ?? '');
@@ -99,6 +102,8 @@ json_out([
     'cpu'             => $cpu,
     'mem'             => $mem,
     'disk_c'          => $diskC,
+    'volumes'         => $volumes,
+    'volumes_more'    => $overflow['more'],
     'uptime_secs'     => $uptime,
     'logged_user'     => $loggedUser,
     'last_seen'       => $lastSeen,

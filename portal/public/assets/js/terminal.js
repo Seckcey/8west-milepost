@@ -157,6 +157,40 @@
   function stopClocks() { if (clockTimer) { clearInterval(clockTimer); clockTimer = null; } }
 
   /* ── xterm lifecycle ─────────────────────────────────────────────────────────────────────── */
+  var PASTE_CONFIRM_CHARS = 2000;
+
+  function copySelection(term) {
+    if (!term.hasSelection()) return false;
+    var text = term.getSelection();
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(text).then(function () {
+        if (term.getSelection() === text) term.clearSelection();
+        if (typeof window.mpToast === 'function') window.mpToast('Copied');
+      }, function () { setStatus('Clipboard access was denied. Use the browser menu to copy.'); });
+    }
+    return true;
+  }
+
+  function needsPasteConfirmation(text) {
+    return text.length > PASTE_CONFIRM_CHARS || /[\r\n]/.test(text);
+  }
+
+  function guardedPaste(term, text) {
+    if (!text || !S || !S.sid || S.closed) return;
+    if (!needsPasteConfirmation(text)) { term.paste(text); return; }
+    // Count CRLF once without splitting the entire clipboard into an array.
+    var session = S, lines = 1, breaks = /\r\n?|\n/g;
+    while (breaks.test(text)) lines++;
+    var preview = text.slice(0, 500).split(/\r\n?|\n/, 5).join('\n');
+    window.mpConfirm({
+      title: 'Paste ' + lines + (lines === 1 ? ' line' : ' lines') + ' into the terminal?',
+      body: preview.replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '�') + (preview.length < text.length ? '…' : ''),
+      ok: 'Paste', danger: true
+    }).then(function (yes) {
+      if (yes === true && S === session && !session.closed) term.paste(text);
+    });
+  }
+
   function ensureTerm() {
     if (term) return true;
     if (typeof Terminal === 'undefined' || typeof FitAddon === 'undefined') {
@@ -164,6 +198,7 @@
       return false;
     }
     term = new Terminal({
+      rightClickSelectsWord: false,
       cursorBlink: true,
       scrollback: 5000,
       fontSize: 13,
@@ -173,6 +208,38 @@
     fitAddon = new FitAddon.FitAddon();
     term.loadAddon(fitAddon);
     term.open(screenEl);
+    term.attachCustomKeyEventHandler(function (event) {
+      if (event.type !== 'keydown' || !event.ctrlKey || event.altKey || event.metaKey) return true;
+      var key = event.key.toLowerCase();
+      if (key === 'v') return false; // Leave the browser's native paste shortcut intact.
+      if (key !== 'c' || !copySelection(term)) return true;
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') event.preventDefault();
+      return false;
+    });
+    // xterm consumes paste on its textarea and element before the event can bubble here.
+    screenEl.addEventListener('paste', function (event) {
+      var text = event.clipboardData && event.clipboardData.getData('text/plain');
+      if (!text || !needsPasteConfirmation(text)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      guardedPaste(term, text);
+    }, true);
+    screenEl.addEventListener('contextmenu', function (event) {
+      if (event.shiftKey || !navigator.clipboard) return;
+      if (term.hasSelection()) {
+        if (typeof navigator.clipboard.writeText === 'function') {
+          event.preventDefault();
+          copySelection(term);
+        }
+        return;
+      }
+      if (typeof navigator.clipboard.readText !== 'function') return;
+      event.preventDefault();
+      var session = S;
+      navigator.clipboard.readText().then(function (text) {
+        if (S === session) guardedPaste(term, text);
+      }, function () { setStatus('Clipboard access was denied. Use Ctrl+V or Shift+right-click to paste.'); });
+    }, true);
     term.onData(function (s) {
       if (!S || S.closed || !S.sid) return;
       send('term_in', { sid: S.sid, data: bytesToB64(encodeInput(s)) });

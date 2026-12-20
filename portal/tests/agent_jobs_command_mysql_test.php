@@ -8,7 +8,7 @@ $db->exec('CREATE TABLE tool_actions(id VARCHAR(64), tenant_id INT, display_name
 $db->exec('CREATE TABLE native_job_requests(job_id INT, agent_id INT, client_id INT, tenant_id INT)');
 require_once "$app/lib/tenancy.php";
 require_once "$app/lib/jobs.php";
-$db->exec("UPDATE agents SET capabilities_json='[\"powershell_jobs\"]'");
+$db->exec("UPDATE agents SET capabilities_json='[\"powershell_jobs\",\"bitdefender_install\"]'");
 tenant_bind(1);
 $local = mp_job_insert($db, 1, 1, 'powershell', 'Write-Output sample');
 tenant_unbind();
@@ -32,4 +32,15 @@ foreach ([1 => 'admin', 3 => 'tech'] as $uid => $role) {
     ft_same(404, $read("id=2&job=$foreign")[0], "$role foreign computer");
     ft_same(404, $read("id=1&job=$foreign")[0], "$role foreign job on local computer");
 }
+tenant_bind(1);
+$marker = 'private-install-marker-672';
+$install = mp_job_insert($db, 1, 1, 'bitdefender_install', json_encode(['ticket' => $marker], JSON_THROW_ON_ERROR));
+tenant_unbind();
+[$status, $wire] = ft_test_request("agent_jobs.php?id=1&job=$install", 'GET', null, $cookies[1]);
+ft_same(200, $status, 'admin installation detail');
+ft_check(!str_contains($wire, $marker), 'no installation ticket anywhere in the admin response');
+$command = json_decode($wire, true, 16, JSON_THROW_ON_ERROR)['job']['command'];
+ft_same('other', $command['kind'], 'installation is not a text command');
+ft_check(array_key_exists('text', $command), 'installation command has an explicit text field');
+ft_same(null, $command['text'], 'admin cannot read the installation payload');
 echo "PASS  job commands are scoped to the detail response and viewer\n";

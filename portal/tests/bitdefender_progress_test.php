@@ -31,7 +31,7 @@ $refusals = [
     'customer_authorization_changed', 'customer_ownership_changed', 'customer_request_changed', 'customer_package_changed',
     'customer_deployment_not_connected', 'create_failed',
 ];
-foreach (array_merge(bd_deploy_outcome_codes(), $refusals) as $code) {
+foreach (array_merge(bd_deploy_outcome_codes(), bd_deploy_reconcile_reasons(), ['provider_modules_confirmed'], $refusals) as $code) {
     progress_case("plain sentence for $code", static function () use ($code) {
         $sentence = bd_deploy_outcome_text($code);
         return $sentence !== bd_deploy_outcome_text('unrecognized') && preg_match('/\S.+[.!?]$/u', $sentence)
@@ -66,7 +66,7 @@ foreach ($states as $state => $key) {
         $view = bd_progress_view(['state' => $state] + $deployment, [], $agent, $now);
         $success = $state === 'succeeded';
         $steps = $view['steps'];
-        if (!$view['found'] || $view['deployment']['final'] !== $success || $view['deployment']['failed'] !== false
+        if (!$view['found'] || trim($view['deployment']['state_text']) === '' || $view['deployment']['final'] !== $success || $view['deployment']['failed'] !== false
             || array_column($steps, 'key') !== array_keys($labels) || array_column($steps, 'label') !== array_values($labels)) return false;
         $index = array_search($key, array_keys($labels), true);
         foreach ($steps as $i => $step) {
@@ -83,12 +83,18 @@ foreach ($states as $state => $key) {
                 ['from_state' => 'requested', 'to_state' => 'authorized', 'occurred_at' => $deployment['created_at']] + $event];
             $view = bd_progress_view(['state' => $end] + $deployment, $events, $agent, $now);
             $statuses = array_column($view['steps'], 'status', 'key');
-            return $view['deployment']['final'] === true && $view['deployment']['failed'] === true
+            return trim($view['deployment']['state_text']) !== '' && $view['deployment']['final'] === true && $view['deployment']['failed'] === true
                 && array_keys($statuses, 'failed', true) === [$key] && $statuses['protected'] === 'pending'
                 && !in_array('current', $statuses, true);
         });
     }
 }
+progress_case('failure explains its reason in a sentence', static function () use ($agent, $deployment, $now) {
+    $view = bd_progress_view(['state' => 'failed', 'state_reason' => 'download_failed'] + $deployment, [], $agent, $now);
+    $reason = $view['deployment']['reason_text'];
+    return !str_contains($reason, '_') && preg_match('/\S.+[.!?]$/u', $reason)
+        && $reason === bd_deploy_outcome_text('download_failed');
+});
 progress_case('safe event history, online computer and elapsed step time', static function () use ($agent, $deployment, $event, $now, $at) {
     $events = [['from_state' => 'verified', 'to_state' => 'installing', 'url' => 'https://example.invalid/omit-7'] + $event];
     $view = bd_progress_view(['state' => 'installing'] + $deployment, $events, $agent, $now);
@@ -101,6 +107,10 @@ progress_case('safe event history, online computer and elapsed step time', stati
 progress_case('no deployment and last seen over two minutes ago', static function () use ($now) {
     $view = bd_progress_view(null, [], ['last_seen_at' => gmdate('Y-m-d H:i:s', $now - 121)], $now);
     return $view['found'] === false && $view['computer']['online'] === false;
+});
+progress_case('package display text cannot expose an installer address', static function () use ($deployment, $agent, $now) {
+    $view = bd_progress_view(['state' => 'installing', 'package_name' => 'Sample https://example.invalid/private'] + $deployment, [], $agent, $now);
+    return !str_contains(json_encode($view, JSON_THROW_ON_ERROR), 'example.invalid');
 });
 
 echo "\n$pass passed, $fail failed\n";

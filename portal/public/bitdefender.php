@@ -39,17 +39,31 @@ if ($clientId > 0 && $client === null) {
     exit('Unavailable');
 }
 $customerError = null;
+$installationRedirect = static function (int $agentId, array $flash) use ($tenantId, $clientId): never {
+    $_SESSION['bd_install_notice'] = ['tenant' => $tenantId, 'client' => $clientId, 'agent' => $agentId, 'flash' => $flash];
+    header('Location: ' . bd_customer_install_url($clientId, $agentId), true, 303);
+    exit(e($flash[1]));
+};
+$replacementPost = $method === 'POST' && in_array($_POST['action'] ?? '', MP_CPRP_ACTIONS, true);
+$installationPost = $method === 'POST' && (($_POST['action'] ?? '') === 'install_computer' || $replacementPost);
 $installationAgent = null;
 if (isset($query['agent_id'])) {
     $st = db()->prepare('SELECT id, tenant_id, client_id, hostname, display_name, os_name, agent_version, capabilities_json, last_seen_at, is_archived
         FROM agents WHERE id = :agent AND client_id = :client AND tenant_id = :tenant AND is_archived = 0');
     $st->execute(['agent' => $query['agent_id'], 'client' => $clientId, 'tenant' => $tenantId]);
     $installationAgent = $st->fetch() ?: null;
-    if ($installationAgent === null) { http_response_code(404); exit('Unavailable'); }
+    if ($installationAgent === null) {
+        if ($installationPost) {
+            $installationRedirect((int)$query['agent_id'], ['err', 'This computer is unavailable. Choose a computer from this client and review the installation again.']);
+        }
+        $missingNotice = $_SESSION['bd_install_notice'] ?? [];
+        if ($method !== 'GET' || ($missingNotice['tenant'] ?? null) !== $tenantId
+            || ($missingNotice['client'] ?? null) !== $clientId || ($missingNotice['agent'] ?? null) !== (int)$query['agent_id']
+            || ($missingNotice['flash'][0] ?? null) !== 'err') {
+            http_response_code(404); exit('Computer not found.');
+        }
+    }
 }
-// The three named replacement forms are installation posts of this computer too (admin or tech).
-$replacementPost = $method === 'POST' && in_array($_POST['action'] ?? '', MP_CPRP_ACTIONS, true);
-$installationPost = $method === 'POST' && (($_POST['action'] ?? '') === 'install_computer' || $replacementPost);
 $retryProvision = $method === 'POST' && in_array($_POST['action'] ?? '', ['retry_provision', 'setup_provision'], true);
 $setEdrChoice = $method === 'POST' && ($_POST['action'] ?? '') === 'set_edr_choice';
 // Validate role, owned client and CSRF before any provider read or mapping request.
@@ -67,7 +81,11 @@ if ($method === 'POST') {
         if ($installationPost && $installationAgent !== null) {
             bd_deploy_refuse($user, $installationAgent, 'form_invalid', 'Unavailable');
         }
-        http_response_code(403); exit('Unavailable');
+        http_response_code(403);
+        if ($installationPost && $installationAgent !== null) {
+            $installationRedirect((int)$installationAgent['id'], ['err', bd_deploy_outcome_text('form_invalid')]);
+        }
+        exit('The form could not be verified.');
     }
     csrf_check();
 }
@@ -129,10 +147,9 @@ if ($canProvision && !$setEdrChoice) {
     $provisionOperations = $result['data']['operations'] ?? null;
 }
 if ($installationPost) {
-    $_SESSION['bd_install_notice'] = ['tenant' => $tenantId, 'client' => $clientId, 'agent' => (int)$installationAgent['id'],
-        'flash' => $replacementPost ? mp_cprp_handle_post(db(), $installationAgent, $user, $_POST, $rawConfig)
-            : bd_deploy_handle_request(db(), $installationAgent, $user, $_POST, $rawConfig)];
-    header('Location: ' . bd_customer_install_url($clientId, (int)$installationAgent['id']), true, 303); exit;
+    $installationRedirect((int)$installationAgent['id'], $replacementPost
+        ? mp_cprp_handle_post(db(), $installationAgent, $user, $_POST, $rawConfig)
+        : bd_deploy_handle_request(db(), $installationAgent, $user, $_POST, $rawConfig));
 }
 if ($method === 'POST' && !$setEdrChoice) {
     if (!$customerCanMap) { http_response_code(403); exit('Client connections are not enabled.'); }
@@ -265,9 +282,11 @@ if ($installationAgent !== null) {
     }
     // Store reads only: no Gateway or provider call happens while rendering the replacement section.
     if (($installationContext['customer'] ?? null) !== null) $installationReplacement = mp_cprp_view(db(), $installationAgent);
+}
+if (isset($query['agent_id'])) {
     $notice = $_SESSION['bd_install_notice'] ?? [];
     if (($notice['tenant'] ?? null) === $tenantId && ($notice['client'] ?? null) === $clientId
-        && ($notice['agent'] ?? null) === (int)$installationAgent['id']) { $installationFlash = $notice['flash']; unset($_SESSION['bd_install_notice']); }
+        && ($notice['agent'] ?? null) === (int)$query['agent_id']) { $installationFlash = $notice['flash']; unset($_SESSION['bd_install_notice']); }
 }
 // One client's Protection is a tab of that client: its crumb and row of tabs lead the page, with
 // Protection marked, above Protection's own head and row. All clients' Protection has no client row.
@@ -285,4 +304,7 @@ $model = compact('user', 'clientLead', 'query', 'clientId', 'client', 'clients',
 $secretPage = !empty($installationReview);
 layout_header('Protection', $user, false, $secretPage);
 mp_bd_workspace_render($model);
+if ($installationAgent !== null) {
+    echo '<script src="assets/js/bitdefender-panel.js?v=' . e(MP_ASSET_VER) . '" defer></script>';
+}
 layout_footer($secretPage);

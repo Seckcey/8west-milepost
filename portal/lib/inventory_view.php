@@ -46,15 +46,19 @@ function render_inventory(array $inv, string $platform = 'unknown'): void
       <div>
         <h4>Disks</h4>
         <table class="grid mini">
-          <thead><tr><th>Mount / drive</th><th>Filesystem</th><th>Size</th><th>Free</th></tr></thead>
+          <thead><tr><th>Mount / drive</th><th>Label</th><th>Type</th><th>Filesystem</th><th>Size</th><th>Free</th><th>Used</th></tr></thead>
           <tbody>
           <?php foreach ($disks as $d): ?>
             <tr><td><?= e(is_scalar($d['drive'] ?? null) ? (string)$d['drive'] : '?') ?></td>
+                <td><?= e(is_string($d['label'] ?? null) ? $d['label'] : '—') ?></td>
+                <td><?= e(is_string($d['kind'] ?? null) ? $d['kind'] : '—') ?></td>
                 <td><?= e(is_scalar($d['filesystem'] ?? null) ? (string)$d['filesystem'] : '—') ?></td>
                 <td><?= e(is_scalar($d['size_gb'] ?? null) ? (string)$d['size_gb'] : '?') ?> GB</td>
-                <td><?= e(is_scalar($d['free_gb'] ?? null) ? (string)$d['free_gb'] : '?') ?> GB</td></tr>
+                <td><?= e(is_scalar($d['free_gb'] ?? null) ? (string)$d['free_gb'] : '?') ?> GB</td>
+                <td><?= is_numeric($d['size_gb'] ?? null) && $d['size_gb'] > 0 && is_numeric($d['free_gb'] ?? null)
+                    ? max(0, min(100, round(100 * (1 - $d['free_gb'] / $d['size_gb']), 1))) . '%' : '—' ?></td></tr>
           <?php endforeach; ?>
-          <?php if ($disks === []): ?><tr><td colspan="4" class="muted">No disk inventory reported.</td></tr><?php endif; ?>
+          <?php if ($disks === []): ?><tr><td colspan="7" class="muted">No disk inventory reported.</td></tr><?php endif; ?>
           </tbody>
         </table>
       </div>

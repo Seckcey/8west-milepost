@@ -56,6 +56,45 @@ try {
   assert.ok(id);
   await index.close();
 
+  // Exercise the computer's real delegated confirmation with a local, inert POST target.
+  for (const mode of ['opened', 'blocked', 'throws']) {
+    const page = await context.newPage();
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(base + '/agent.php?id=' + id + '&tab=actions');
+    await page.route('**/__install_probe', route => route.fulfill({ status: 204 }));
+    await page.evaluate(({ mode, id }) => {
+      window.calls = [];
+      window.open = (...args) => {
+        window.calls.push(args);
+        if (mode === 'throws') throw new Error('Blocked');
+        return mode === 'blocked' ? null : {};
+      };
+      const form = document.createElement('form');
+      form.method = 'post';
+      form.action = '__install_probe';
+      form.dataset.bdInstallForm = id;
+      form.dataset.cpConfirm = 'Install Bitdefender on this computer?';
+      const button = document.createElement('button');
+      button.textContent = 'Test installation';
+      form.append(button);
+      document.body.append(form);
+    }, { mode, id });
+    await page.getByText('Test installation', { exact: true }).click();
+    await page.locator('#cp-confirm[open]').waitFor();
+    assert.deepEqual(await page.evaluate(() => window.calls), [], 'no popup before confirmation');
+    const before = Math.floor(Date.now() / 1000);
+    const submitted = page.waitForRequest(r => r.url() === base + '/__install_probe' && r.method() === 'POST');
+    await page.locator('#cp-confirm [data-cp-confirm-ok]').click();
+    await submitted;
+    const calls = await page.evaluate(() => window.calls);
+    assert.equal(calls.length, 1, mode);
+    const since = Number(new URL(calls[0][0], base).searchParams.get('since'));
+    assert.ok(since >= before && since <= Math.floor(Date.now() / 1000));
+    assert.deepEqual(calls[0], ['bitdefender_progress_view.php?id=' + id + '&since=' + since,
+      'mp-bd-progress-' + id, 'width=520,height=680']);
+    await page.close();
+  }
+
   async function open(states) {
     const page = await context.newPage();
     page.on('pageerror', error => errors.push(error.message));
@@ -81,6 +120,7 @@ try {
   assert.equal(live.reads(), 1);
   await live.page.clock.runFor(1);
   await live.shows('Installing can take up to 30 minutes.');
+  await live.shows('Time on this step: 3 seconds');
   assert.match(await live.body(), /Installer checked/);
   assert.doesNotMatch(await live.body(), /\bProtected\b|This computer is offline/);
   await live.page.clock.runFor(3000);

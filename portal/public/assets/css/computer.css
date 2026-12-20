@@ -152,6 +152,9 @@ html[data-theme="dark"] .ep-meter meter::-webkit-meter-bar{background:var(--mp-c
 
 /* Right now: three readings, each with its meter. Disk and network rates wait behind one line. */
 .ep-windows .cp-now .mp-tile-val{font-size:28px;line-height:1.1}
+.cp-now [data-tile="disks"]{min-width:0;overflow-wrap:anywhere}
+.cp-now [data-volumes]{display:grid;gap:12px;font-size:13px}
+.cp-now .mp-vol{display:grid;gap:5px;min-width:0}
 .ep-windows .cp-rates{margin-top:16px}
 .ep-windows .cp-rates .mp-live-grid{grid-template-columns:repeat(4,minmax(0,1fr));margin-top:10px}
 
@@ -291,6 +294,10 @@ html:has(.ep-tile:not([hidden])){scroll-padding-bottom:calc(var(--cp-tile-h,0px)
 .qa-panel .qa-state{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:0 0 10px;color:var(--slate);font-size:13px;line-height:1.5}
 .qa-panel .qa-state:has(#qa-out-when:empty){display:none}
 .qa-panel pre.mp-code{max-height:32vh;margin:0;overflow:auto}
+.qa-panel #qa-out-cmd{margin:0 0 12px;overflow-wrap:anywhere;font-size:14px;line-height:1.5}
+.qa-panel #qa-out-cmd summary{cursor:pointer;padding:6px 0;font-weight:600}
+.qa-panel #qa-out-cmd-note{margin-left:6px;font-weight:400}
+.qa-panel #qa-out-cmd-text{max-height:18vh}
 .qa-panel .qa-late{margin:10px 0 0}
 .run-layout>.qa-panel:not([hidden]){position:sticky;bottom:12px;z-index:2;box-shadow:var(--cp-tile-lift),var(--shadow-pop)}
 /* Westy's button sits in the bottom right corner of the window: the floating panel ends short of it. */

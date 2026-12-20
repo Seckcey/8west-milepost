@@ -6,12 +6,17 @@ require_once __DIR__ . '/bitdefender_edr_choice.php';
 function bd_customer_install_render(array $m): void
 {
     $agent = $m['installationAgent'] ?? null; $context = $m['installationContext'] ?? null;
-    if ($agent === null) return;
+    if ($agent === null && !isset($m['installationFlash'])) return;
     ?>
     <section id="client-installation" class="bd-package">
+      <?php if (($m['installationFlash'][0] ?? null) === 'err'): ?>
+        <p role="alert" class="alert"><?= e($m['installationFlash'][1]) ?></p>
+      <?php elseif (isset($m['installationFlash'])): ?>
+        <p role="status" class="bd-notice"><?= e($m['installationFlash'][1]) ?></p>
+      <?php endif; ?>
+      <?php if ($agent === null): ?></section><?php return; endif; ?>
       <h2>Install on <?= e((string)($agent['display_name'] ?: $agent['hostname'])) ?></h2>
       <p><?= e($m['client']['name']) ?> · One computer · <?= e($agent['os_name']) ?></p>
-      <?php if (isset($m['installationFlash'])): ?><p role="status" class="bd-notice"><?= e($m['installationFlash'][1]) ?></p><?php endif; ?>
       <?php if ($context === null): ?><p>Client installation is unavailable. Check the verified client connection and deployment setup.</p>
       <?php else: ?>
         <?php $receipt = $context['deployment']; $detail = $context['provider_endpoint']; ?>
@@ -28,7 +33,7 @@ function bd_customer_install_render(array $m): void
         <?php elseif (!$context['may_request']): ?>
           <p>An admin or technician must review an available package and confirm installation.</p>
         <?php elseif (!empty($m['installationReview'])): ?>
-          <form method="post">
+          <form method="post" data-bd-install-form="<?= (int)($agent['id'] ?? 0) ?>">
             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
             <input type="hidden" name="action" value="install_computer">
             <input type="hidden" name="review_token" value="<?= e($m['installationReview']) ?>">
@@ -81,7 +86,7 @@ function bd_customer_replacement_render(array $m, array $context): void
             default => 'This replacement was withdrawn by a newer one. Nothing was installed for it.',
         }) ?></p>
         <?php if (in_array($step['state'], ['proposed', 'prepared'], true) && $replacement['enabled']): ?>
-          <form method="post">
+          <form method="post" data-bd-install-form="<?= (int)($m['installationAgent']['id'] ?? 0) ?>">
             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
             <input type="hidden" name="action" value="replacement_install">
             <input type="hidden" name="step_ref" value="<?= e($step['step_ref']) ?>">

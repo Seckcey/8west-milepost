@@ -63,12 +63,22 @@ foreach (['creator' => $admin, 'other admin' => ['id' => 3, 'role' => 'admin'], 
             && $view['text'] === $body;
     });
 }
+command_case('technician never gets script text even when a body is supplied', static function () use ($tech, $run, $raw) {
+    $view = mp_job_command_view(['script_run_id' => 7] + $raw, $tech, $run, null, $raw['payload']);
+    return $view['kind'] === 'script' && $view['label'] === $run['script_name'] && $view['risk'] === $run['script_risk']
+        && array_key_exists('text', $view) && $view['text'] === null;
+});
 command_case('automation exposes text to admin and a label only to tech', static function () use ($raw, $admin, $tech) {
     $job = ['automation_id' => 41] + $raw;
     $full = mp_job_command_view($job, $admin, null, null, null);
     $limited = mp_job_command_view($job, $tech, null, null, null);
     return $full['kind'] === 'command' && $full['text'] === $raw['payload']
         && trim($limited['label']) !== '' && $limited['text'] === null;
+});
+command_case('exactly 20,000 characters stay whole without a shortened flag', static function () use ($admin, $raw) {
+    $text = str_repeat('é', 19999) . '界';
+    $view = mp_job_command_view(['payload' => $text] + $raw, $admin, null, null, null);
+    return $view['text'] === $text && $view['truncated'] === false;
 });
 command_case('20,001 characters shorten at a complete multibyte character', static function () use ($admin, $raw) {
     $expected = str_repeat('é', 19999) . '界';
