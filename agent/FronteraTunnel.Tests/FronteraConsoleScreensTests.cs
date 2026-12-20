@@ -22,7 +22,7 @@ using Record = EightWest.Agent.FronteraHelperRecord;
 // and they all run at the same time.
 internal static class FronteraConsoleScreensTests
 {
-    private const string SharedSha256 = "6a015ac0bf6670212b862a35741c40bd6b9324902f21e2ae78d26e65827ffef2";
+    private const string SharedSha256 = "d4737b7414a5fb629f70744c88b5cd0fdbd6cf099307e0f862543b8069695227";
     private static int _checks;
 
     internal static int Run()
@@ -76,7 +76,7 @@ internal static class FronteraConsoleScreensTests
                 var d = m.Display;
                 return $"look={m.Look},at={m.At},session={m.Session},desktop={(int)m.Desktop},uiaccess={Bit(m.UiAccess)}," + (d == null ? "display=none"
                     : $"adapter={d.Adapter},source={d.Source},target={d.Target},monitor={Hex(Encoding.BigEndianUnicode.GetBytes(d.Monitor))},left={d.Left},top={d.Top},width={d.Width},height={d.Height},rotation={d.Rotation},dpi={d.Dpi}")
-                    + $",panel={(int)m.Panel},panelsequence={m.PanelSequence},panelat={m.PanelAt}";
+                    + $",panel={(int)m.Panel},panelsequence={m.PanelSequence},panelat={m.PanelAt},keys={(int)m.Keys}";
             case Op.Page: return $"sequence={m.Sequence},look={m.Look},at={m.At},page={m.PageRevision},comparison={(int)m.Comparison}";
             case Op.Account:
                 return $"revision={m.Revision},generation={m.Generation},mapping={m.Mapping},capture={m.Capture},publication={m.Publication},work={Bit(m.WorkSettled)},inputs={Bit(m.InputsReleased)},private={Bit(m.PrivateWiped)},shared={Bit(m.SharedReturned)}"
@@ -111,7 +111,8 @@ internal static class FronteraConsoleScreensTests
             Check(Record.Encode(read, link, sequence)?.SequenceEqual(bytes) == true, words[2] + " is written the same way");
             good++;
         }
-        Check(good == 55 && bad == 119 && orders == 23, "the shared cases were read");
+        Check(good == 57 && bad == 121 && orders == 23, "the shared cases were read");
+
     }
 
     // ---- the played Windows

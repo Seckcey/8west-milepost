@@ -66,13 +66,14 @@ namespace EightWest.Agent
         internal bool Complete;                                     // Settled, Account, Release
         internal bool Expired, Signed, Confirmed;                   // Ended
         internal string Why;                                        // Ended
+        internal string Trigger, Summary;                           // Closing: the first reason, in one fixed word, and what the peer has counted
 
         internal FronteraControlMessage(FronteraControlOp op) { Op = op; }
     }
 
     internal static class FronteraControlRecord
     {
-        internal const int HeaderBytes = 44, MaximumBytes = 4608, MaximumEnvelope = 2048, IdBytes = 16;
+        internal const int HeaderBytes = 44, MaximumBytes = 4608, MaximumEnvelope = 2048, IdBytes = 16, MaximumTrigger = 32, MaximumSummary = 1024;
         private const ulong MaximumSafe = (1UL << 53) - 1, MaximumEnrollment = 1UL << 60; // The second is FronteraTunnelOffer.MaxGeneration.
 
         private static bool Walk(FronteraRecordFields f, FronteraControlMessage m)
@@ -91,7 +92,8 @@ namespace EightWest.Agent
                         && f.U64(ref m.Channel) && m.Channel != 0 && m.Channel != m.Section && f.Raw(ref m.Link, IdBytes);
                 case FronteraControlOp.HelperGone: return f.U32(ref m.Helper) && m.Helper != 0 && f.Yes(ref m.Planned);
                 case FronteraControlOp.Stop: return f.Choice(ref m.Reason, 2) && m.Reason != 0;
-                case FronteraControlOp.Closing: return Moment(f, ref m.Until); // When it stopped.
+                case FronteraControlOp.Closing: return Moment(f, ref m.Until) && f.Word(ref m.Trigger, MaximumTrigger) && f.Line(ref m.Summary, MaximumSummary); // When it stopped, and why.
+
                 case FronteraControlOp.Finish:
                 case FronteraControlOp.Finished: return true;
                 case FronteraControlOp.Keys: return f.Raw(ref m.ExchangeKey, 32) && f.Raw(ref m.SigningKey, 32) && !m.ExchangeKey.SequenceEqual(m.SigningKey);

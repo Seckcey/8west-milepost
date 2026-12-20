@@ -15,7 +15,7 @@ using Record = EightWest.Agent.FronteraControlRecord;
 // FPC1: the shared cases, which record may follow which, and the Agent's end of a real local pipe.
 internal static class FronteraPeerControlTests
 {
-    private const string SharedSha256 = "e02ef3cff4decbff842d6ea735ba9d830de85186527d991d071520dc78e7249b";
+    private const string SharedSha256 = "2aeea2952e7887e81eb4cda3a1ad17330575e81b5e3a6ee8b881b73f30543b6f";
     private static byte[] _launch, _attempt;
     private static int _checks;
 
@@ -51,7 +51,7 @@ internal static class FronteraPeerControlTests
             case Op.Keys: return $"exchange={Hex(m.ExchangeKey)},signing={Hex(m.SigningKey)}";
             case Op.Begun: return $"begin={Hex(m.BeginNonce)}";
             case Op.Evidence: return $"kind={m.Kind},envelope={m.Envelope}";
-            case Op.Closing: return $"until={m.Until}";
+            case Op.Closing: return $"until={m.Until},trigger={m.Trigger},summary={Hex(Encoding.ASCII.GetBytes(m.Summary))}";
             case Op.Granted: return $"sequence={m.Sequence},until={m.Until},wall={m.Wall},envelope={m.Envelope},other={m.Other}";
             case Op.Screen: return $"version={m.Version},generation={m.Generation},mapping={m.Mapping}";
             case Op.Account:
@@ -88,7 +88,9 @@ internal static class FronteraPeerControlTests
             Check(Record.Encode(read, _launch, _attempt, sequence)?.SequenceEqual(bytes) == true, name + " is written the same way");
             good++;
         }
-        Check(good >= 25 && bad >= 70 && orders >= 30, "the shared cases were read");
+        Check(good >= 27 && bad >= 78 && orders >= 30, "the shared cases were read");
+        Check(Record.Encode(new Message(Op.Closing) { Until = 5, Trigger = "a b" }, _launch, _attempt, 1) == null && Record.Encode(new Message(Op.Closing) { Until = 5, Trigger = "stop", Summary = "a\nb" }, _launch, _attempt, 1) == null
+            && Record.Encode(new Message(Op.Closing) { Until = 5 }, _launch, _attempt, 1) == null, "a reason is one word, and its numbers are one line");
         Check(Record.Encode(new Message(Op.Revoke), _launch, _attempt, 1) == null && Record.Encode(new Message(Op.Open) { Enrollment = 1 }, _launch, _attempt, 1) == null
             && Record.Encode(new Message(Op.Finish), _launch, _attempt, 0) == null && Record.Encode(new Message(Op.Ended) { Why = "a b" }, _launch, _attempt, 1) == null, "what the peer would refuse is not written");
     }
@@ -97,7 +99,8 @@ internal static class FronteraPeerControlTests
     {
         Enrollment = 5, Connection = Fill(1, 16), Run = Fill(2, 16), BeginNonce = Fill(3, 16), Session = "t", Binding = "t", Authority = "t", ControlTicket = "t", MediaTicket = "m",
         ViewerOrigin = "https://viewer.example.com", SocketTarget = "wss://relay.example.net", HardExpiry = 1800000000000, Version = 1, Reason = 1, Link = Fill(6, 16), ExchangeKey = Fill(4, 32), SigningKey = Fill(5, 32),
-        Kind = 1, Envelope = "a", Other = "b", Sequence = 1, Wall = 1, Generation = 1, Kinds = 1, SeenAt = 1, Until = 1, Why = "stopped",
+        Kind = 1, Envelope = "a", Other = "b", Sequence = 1, Wall = 1, Generation = 1, Kinds = 1, SeenAt = 1, Until = 1, Why = "stopped", Trigger = "viewer_stop",
+
     };
     private static byte[] Fill(byte value, int size) => Enumerable.Repeat(value, size).ToArray();
 

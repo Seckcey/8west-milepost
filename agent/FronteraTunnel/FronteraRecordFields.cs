@@ -127,6 +127,27 @@ namespace EightWest.Agent
             value = new string(letters);
             return Printable(value);
         }
+        // One line in ASCII, with spaces, or nothing at all.
+        internal bool Line(ref string value, int limit)
+        {
+            ulong size = 0;
+            if (_to != null)
+            {
+                value = value ?? "";
+                if (value.Length > limit || !OneLine(value)) return false;
+                size = (ulong)value.Length;
+                Number(ref size, 2);
+                var bytes = Encoding.ASCII.GetBytes(value);
+                _to.Write(bytes, 0, bytes.Length);
+                return true;
+            }
+            if (!Number(ref size, 2) || size > (ulong)limit || _from.Length - _at < (int)size) return false;
+            value = new string(_from.Skip(_at).Take((int)size).Select(letter => (char)letter).ToArray());
+            _at += (int)size;
+            return OneLine(value);
+        }
         private static bool Printable(string text) => text.All(letter => letter > 0x20 && letter < 0x7F);
+        private static bool OneLine(string text) => text.All(letter => letter >= 0x20 && letter < 0x7F);
+
     }
 }

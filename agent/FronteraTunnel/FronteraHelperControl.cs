@@ -34,6 +34,9 @@ namespace EightWest.Agent
     // The panel with the local Stop, as the helper's own panel thread has proven it. A protected helper has none.
     internal enum FronteraPanelState : byte { None, Starting, Visible, Lost }
 
+    // Whether anything is down in the session, whoever holds it: a key or a mouse button. Unknown is also what Windows would not say.
+    internal enum FronteraKeysDown : byte { Unknown, Some, None }
+
     internal enum FronteraPanelEnd : byte { None, Stop, Closed, Covered, Broken, Hung, Destroyed }
 
     // What became of the one event that wakes a display.
@@ -68,9 +71,10 @@ namespace EightWest.Agent
         internal bool WorkSettled, InputsReleased, PrivateWiped, SharedReturned; // Account
         internal uint LastDispatch, Started, Ended;    // Account: how many events there were. Never which ones
         internal ushort Held;                          // Account: keys and buttons that are still down
-        internal bool DeliveryDoubted;                 // Account: nobody can say what became of one of them
+        internal bool DeliveryDoubted;                 // Account: something went down, or may have, and nobody can say that it is up again
         internal FronteraPanelState Panel;             // Look
         internal ulong PanelSequence, PanelAt;         // Look: the panel's own last proof, and when that was
+        internal FronteraKeysDown Keys;                // Look: at the same moment and on the same desktop as everything else in it
         internal FronteraPanelEnd PanelReason;         // PanelEnd, with the helper, its last look or zero, and the time
         internal bool On;                              // Keep; Display: it is being kept on
         internal FronteraWakeResult Woken;             // Display
@@ -162,13 +166,21 @@ namespace EightWest.Agent
             return m.Panel == FronteraPanelState.None ? m.PanelSequence == 0 : m.Panel == FronteraPanelState.Starting || m.PanelSequence != 0;
         }
 
+        private static bool WalkKeys(FronteraRecordFields f, FronteraHelperMessage m)
+        {
+            var keys = (byte)m.Keys;
+            if (!f.Choice(ref keys, 2)) return false;
+            m.Keys = (FronteraKeysDown)keys;
+            return true;
+        }
+
         private static bool WalkLook(FronteraRecordFields f, FronteraHelperMessage m)
         {
             var desktop = (byte)m.Desktop;
             var shown = m.Display != null;
             if (!Moment(f, ref m.Look) || !Moment(f, ref m.At) || !f.U32(ref m.Session) || !f.Choice(ref desktop, 2) || !f.Yes(ref m.UiAccess) || !f.Yes(ref shown)) return false;
             m.Desktop = (FronteraConsoleDesktop)desktop;
-            if (!shown) return WalkPanel(f, m);
+            if (!shown) return WalkPanel(f, m) && WalkKeys(f, m);
             var d = m.Display;
             ulong adapter = d?.Adapter ?? 0;
             uint source = d?.Source ?? 0, target = d?.Target ?? 0, width = d?.Width ?? 0, height = d?.Height ?? 0, rotation = d?.Rotation ?? 0, dpi = d?.Dpi ?? 0;
@@ -177,7 +189,8 @@ namespace EightWest.Agent
             if (!f.U64(ref adapter) || !f.U32(ref source) || !f.U32(ref target) || !f.Wide(ref monitor, MaximumMonitor) || !f.I32(ref left) || !f.I32(ref top) || !f.U32(ref width) || !f.U32(ref height)
                 || !f.U32(ref rotation) || !f.U32(ref dpi)) return false;
             m.Display = new FronteraLayoutIdentity(adapter, source, target, monitor, left, top, width, height, rotation, dpi);
-            return m.Display.IsValid && WalkPanel(f, m);
+            return m.Display.IsValid && WalkPanel(f, m) && WalkKeys(f, m);
+
         }
 
         // The whole size of the record that begins with these 8 bytes, or zero.

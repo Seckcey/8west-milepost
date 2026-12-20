@@ -190,6 +190,8 @@ internal static partial class Program
         internal bool Forge, RepeatLease, SkipGrant, WrongManifest, UnknownPermit, GoesBack, NeverFinishes;
         internal bool StaleScreen, WrongAccount, Contradicts, HoldsBegun, OtherTime, OtherReason;
         internal int SaysSoAfter; // Its word about its own Stop takes so many milliseconds to arrive.
+        internal string Trigger = "remote_stop", Summary = "origin=peer lease_remaining_ms=1200"; // What it says about why.
+
         internal long StoppedBefore; // In microseconds. Below zero it claims a moment that has not come yet.
         internal int Suspended;
         internal ulong SuspendedUntil;
@@ -414,7 +416,7 @@ internal static partial class Program
             if (Interlocked.Exchange(ref _ended, 1) != 0) return;
             if (_digest == null) return;
             if (SaysSoAfter != 0) await Task.Delay(SaysSoAfter).ConfigureAwait(false);
-            await SayAsync(new Control(Op.Closing) { Until = (ulong)((long)FronteraSharedClock.Now - StoppedBefore) }).ConfigureAwait(false);
+            await SayAsync(new Control(Op.Closing) { Until = (ulong)((long)FronteraSharedClock.Now - StoppedBefore), Trigger = Trigger, Summary = Summary }).ConfigureAwait(false);
             await SayAsync(new Control(Op.Account) { Generation = WrongAccount ? _told + 1 : _told, Complete = Clean }).ConfigureAwait(false);
             if (!RelayAnswers) return;
             await SayAsync(new Control(Op.Evidence) { Kind = 2, Envelope = Sign(Object("type", "frontera-stop-v2", "digest", _digest, "challenge", Key(220), "deadlineMs", _world.Unix + 2500)) }).ConfigureAwait(false);
