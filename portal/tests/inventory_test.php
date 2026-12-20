@@ -116,6 +116,22 @@ inv_check(($legacy['network'][0]['subnet'] ?? '') === '255.255.255.0'
     && !array_key_exists('linux_health', $legacy),
     'A5 legacy Windows inventory remains accepted without Linux fields');
 
+$diskInventory = mp_inventory_normalize(['disks' => [
+    ['drive' => '/Volumes/My Data é', 'label' => '<img src=x>', 'kind' => 'removable', 'size_gb' => 40, 'free_gb' => 10],
+    ['drive' => '/data', 'label' => str_repeat('é', 65), 'kind' => str_repeat('a', 17)],
+]], 'macos', false);
+inv_check(($diskInventory['disks'][1]['label'] ?? null) === str_repeat('é', 64)
+    && ($diskInventory['disks'][1]['kind'] ?? null) === str_repeat('a', 16),
+    'disk labels and types survive at their character limits');
+ob_start();
+render_inventory($diskInventory, 'macos');
+$diskHtml = ob_get_clean();
+inv_check(str_contains($diskHtml, '/Volumes/My Data é') && str_contains($diskHtml, '&lt;img src=x&gt;')
+    && !str_contains($diskHtml, '<img src=x>'), 'disk mount and hostile label render as text');
+inv_check(str_contains($diskHtml, '>Label<') && str_contains($diskHtml, '>Type<') && str_contains($diskHtml, '>Used')
+    && str_contains($diskHtml, 'removable') && preg_match('/75(?:\.0+)?%/', $diskHtml),
+    'disk table has label, type and computed usage');
+
 inv_check(inv_throws(fn() => mp_inventory_normalize($linux, 'windows', true)),
     'B1 Windows cannot persist a forged Linux health section');
 inv_check(inv_throws(fn() => mp_inventory_normalize($linux, 'macos', true)),

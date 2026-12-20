@@ -129,7 +129,7 @@ try {
 
     // Right now: three readings; rates behind one line
     assert.equal(await page.locator('.mp-live h3').evaluate((h) => h.firstChild.textContent.trim()), 'Right now');
-    assert.deepEqual(await texts(page.locator('.cp-now .mp-tile-label')), ['Processor used', 'Memory used', 'Main disk used (C:)']);
+    assert.deepEqual(await texts(page.locator('.cp-now .mp-tile-label')), ['Processor used', 'Memory used', 'Disks']);
     assert.equal(await page.locator('.cp-rates [data-rate]').first().isVisible(), false);
     await page.locator('.cp-rates > summary').click();
     assert.deepEqual(await texts(page.locator('.cp-rates .mp-tile-label')), ['Disk read', 'Disk write', 'Download', 'Upload']);
@@ -230,11 +230,31 @@ try {
       const real = await route.fetch(); let data;
       try { data = await real.json(); } catch { return route.fulfill({ response: real }); }
       data.uptime_secs = 90061; data.logged_user = 'test.person';
+      const volume = { drive: 'C:', label: '<img id=volume-marker>', filesystem: 'NTFS', kind: 'fixed',
+        used_pct: 100, free_gb: 0, size_gb: 128, live: true, as_of: '2026-12-19 12:00:00' };
+      data.volumes = [volume, { ...volume, drive: '/Volumes/My Data é', label: '', filesystem: 'APFS',
+        free_gb: 12, size_gb: null, used_pct: null, live: false },
+        ...Array.from({ length: 30 }, (_, i) => ({ ...volume, drive: '/disk' + i, label: '', used_pct: 75, free_gb: 32 }))];
+      data.volumes_more = 8;
       await route.fulfill({ response: real, json: data });
     });
     await page.goto(url);
     await page.locator('.cp-facts [data-metric="uptime"]', { hasText: '1d 1h' }).waitFor({ timeout: 30000 });
     assert.equal(await page.locator('.cp-facts [data-metric="user"]').innerText(), 'test.person');
+    const disks = page.locator('[data-tile="disks"]');
+    const volumes = disks.locator('.mp-vol');
+    assert.equal(await volumes.count(), 32);
+    assert.match(await disks.innerText(), /and 8 more/i);
+    assert.match(await volumes.first().innerText(), /<img id=volume-marker>/);
+    assert.equal(await disks.locator('img').count(), 0);
+    assert.ok(await volumes.first().locator('.is-full').isVisible());
+    assert.ok(await volumes.nth(2).locator('.is-high').isVisible());
+    const partial = await volumes.nth(1).innerText();
+    assert.match(partial, /\/Volumes\/My Data é/);
+    assert.match(partial, /12(?:\.0+)? GB free/);
+    assert.match(partial, /as of /i);
+    assert.doesNotMatch(partial, /NaN|undefined|null|free of/);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'many disks fit the page');
     await page.unroute('**/agent_live.php*');
 
     // remote access ready: Connect is the one filled button, and there is no callout

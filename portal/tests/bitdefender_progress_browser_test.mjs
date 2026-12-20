@@ -1,0 +1,116 @@
+/** A real gallery window and a synthetic progress feed. No installation or provider request. */
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const { chromium } = require('playwright');
+const here = path.dirname(fileURLToPath(import.meta.url));
+const port = Number(process.env.MP_BITDEFENDER_PROGRESS_PORT || 18993);
+assert.ok(Number.isInteger(port) && port >= 1024 && port <= 65535);
+const base = 'http://127.0.0.1:' + port;
+const out = await mkdtemp(path.join(os.tmpdir(), 'mp-bd-progress-'));
+const errors = [];
+let browser, log = '';
+const gallery = spawn(process.execPath, [path.join(here, 'screens_gallery.mjs'), '--serve', '--out', out],
+  { env: { ...process.env, MP_GALLERY_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
+gallery.stdout.on('data', v => { log += v; });
+gallery.stderr.on('data', v => { log += v; });
+
+const labels = {
+  requested: 'Requested', picked_up: 'Picked up by the computer', downloading: 'Downloading the installer',
+  verified: 'Installer checked', installing: 'Installing', awaiting: 'Waiting for Bitdefender to confirm', protected: 'Protected',
+};
+
+function feed(state) {
+  const at = '2026-12-19 12:00:00';
+  const computer = { online: state !== 'requested', last_seen_at: state === 'requested' ? null : at };
+  if (!state) return { found: false, computer, deployment: null, steps: [], events: [], step_seconds: 0 };
+  const failed = state === 'failed';
+  const final = failed || state === 'succeeded';
+  const current = { requested: 0, installing: 4, failed: 4, succeeded: 6 }[state];
+  const steps = Object.entries(labels).map(([key, label], i) => ({
+    key, label, at: i <= current ? at : null,
+    status: i < current || state === 'succeeded' ? 'done' : i > current ? 'pending' : failed ? 'failed' : 'current',
+  }));
+  const stateText = failed ? 'Installation failed' : steps[current].label;
+  return { found: true, computer, steps, step_seconds: 3, events: [],
+    deployment: { id: 41, state, state_text: stateText, reason_text: failed ? 'The installer stopped.' : '',
+      package_name: 'Example', created_at: at, updated_at: at, final, failed } };
+}
+
+try {
+  for (let i = 0; i < 900 && !/sign in:/.test(log); i++) await new Promise(r => setTimeout(r, 200));
+  assert.match(log, /sign in:/, 'the screens gallery server started: ' + log.slice(-800));
+  browser = await chromium.launch({ headless: true });
+  const context = await browser.newContext({ viewport: { width: 520, height: 680 } });
+  const index = await context.newPage();
+  await index.goto(base + '/__gallery_signin.php?uid=2');
+  await index.goto(base + '/computers.php');
+  const href = await index.locator('a.cl-name').filter({ hasText: 'Front desk 1' }).first().getAttribute('href');
+  const id = new URL(href, base).searchParams.get('id');
+  assert.ok(id);
+  await index.close();
+
+  async function open(states) {
+    const page = await context.newPage();
+    page.on('pageerror', error => errors.push(error.message));
+    let reads = 0;
+    await page.route('**/bitdefender_progress.php?*', async route => {
+      assert.equal(new URL(route.request().url()).searchParams.get('id'), id);
+      await route.fulfill({ json: feed(states[Math.min(reads++, states.length - 1)]) });
+    });
+    const start = Date.now() + 60000;
+    await page.clock.install({ time: start - 10000 });
+    await page.clock.pauseAt(start);
+    const response = await page.goto(base + '/bitdefender_progress_view.php?id=' + id);
+    assert.equal(response.status(), 200, 'progress window loads');
+    return { page, reads: () => reads, body: () => page.locator('body').innerText(),
+      shows: text => page.getByText(text, { exact: false }).first().waitFor({ timeout: 5000 }) };
+  }
+
+  const live = await open(['requested', 'installing', 'succeeded']);
+  await live.shows('This computer is offline. The installation starts when it checks in.');
+  assert.doesNotMatch(await live.body(), /\bProtected\b/);
+  assert.equal(live.reads(), 1);
+  await live.page.clock.runFor(2999);
+  assert.equal(live.reads(), 1);
+  await live.page.clock.runFor(1);
+  await live.shows('Installing can take up to 30 minutes.');
+  assert.match(await live.body(), /Installer checked/);
+  assert.doesNotMatch(await live.body(), /\bProtected\b|This computer is offline/);
+  await live.page.clock.runFor(3000);
+  await live.shows('Protected');
+  assert.equal(live.reads(), 3);
+  await live.page.clock.runFor(12000);
+  assert.equal(live.reads(), 3, 'polling stops at success');
+  await live.page.close();
+
+  const failed = await open(['failed']);
+  await failed.shows('The installer stopped.');
+  assert.doesNotMatch(await failed.body(), /\bProtected\b/);
+  await failed.page.clock.runFor(9000);
+  assert.equal(failed.reads(), 1, 'polling stops at failure');
+  await failed.page.close();
+
+  const empty = await open([null]);
+  const message = 'Nothing was started. The reason is on the page you came from.';
+  await empty.page.clock.runFor(29000);
+  assert.ok(!(await empty.body()).includes(message));
+  await empty.page.clock.runFor(1000);
+  await empty.shows(message);
+  assert.doesNotMatch(await empty.body(), /\bProtected\b/);
+  await empty.page.close();
+  assert.deepEqual(errors, []);
+  process.stdout.write('PASS  progress advances, explains offline and missing starts, and stops at final states\n');
+} finally {
+  await browser?.close();
+  gallery.kill('SIGINT');
+  await new Promise(r => setTimeout(r, 800));
+  try { gallery.kill(); } catch {}
+  await rm(out, { recursive: true, force: true }).catch(() => {});
+}

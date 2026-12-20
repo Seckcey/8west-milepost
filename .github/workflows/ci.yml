@@ -143,6 +143,8 @@ jobs:
           php portal/tests/queue_expiry_wording_test.php
           php portal/tests/automation_alert_age_test.php
           php portal/tests/bitdefender_deploy_test.php
+          php portal/tests/bitdefender_progress_test.php
+          php portal/tests/bitdefender_refusal_visible_test.php
           php portal/tests/bitdefender_deploy_store_seam_test.php
           php portal/tests/bitdefender_deploy_panel_test.php
           php portal/tests/bitdefender_protection_status_test.php
@@ -164,6 +166,8 @@ jobs:
           php portal/tests/capabilities_test.php
           php portal/tests/agent_modules_test.php
           php portal/tests/inventory_test.php
+          php portal/tests/agent_volumes_test.php
+          php portal/tests/job_command_view_test.php
           php portal/tests/linux_installer_test.php
           php portal/tests/macos_health_test.php
           php portal/tests/android_management_test.php
@@ -482,6 +486,9 @@ jobs:
           MP_EIA_MYSQL=YES php portal/tests/employee_invitation_authority_test.php
           php portal/tests/android_operations_mysql_test.php
           php portal/tests/bitdefender_deployments_migration_mysql_test.php
+          php portal/tests/bitdefender_progress_endpoint_mysql_test.php
+          php portal/tests/agent_volumes_mysql_test.php
+          php portal/tests/agent_jobs_command_mysql_test.php
           php portal/tests/bitdefender_customer_deployments_migration_mysql_test.php
           php portal/tests/bitdefender_provision_requests_migration_mysql_test.php
           php portal/tests/bitdefender_client_protection_migration_mysql_test.php

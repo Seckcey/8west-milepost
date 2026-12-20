@@ -100,6 +100,8 @@ try {
     const files = await computerId(page, 'File server');
     const offline = await computerId(page, 'Operatory 2');
     const url = base + '/agent.php?id=' + front;
+    await page.goto(url);
+    assert.deepEqual(await texts(page.locator('.cp-now .mp-tile-label')), ['Processor used', 'Memory used', 'Disks']);
 
     // the tools: one row each, with a button in view
     await page.goto(url + '&tab=actions');
@@ -122,10 +124,12 @@ try {
 
     // a plain check: runs at once, sends what it always sent; the panel follows it to the end
     const started = new Date(Date.now() - 2000), ended = new Date(started.getTime() + 38000);
+    const command = { kind: 'action', label: 'Disk space', risk: null, truncated: false,
+      text: 'Write-Output "<script id=command-marker>0</script>"\nGet-Volume' };
     await pretendRun(page, 990001, [
-      { status: 'queued', exit_code: null, output: '', created_at: utc(started), finished_at: null },
-      { status: 'running', exit_code: null, output: 'Checking C:', created_at: utc(started), finished_at: null },
-      { status: 'done', exit_code: 0, output: 'C:  476 GB  185 GB free', created_at: utc(started), finished_at: utc(ended) },
+      { command, status: 'queued', exit_code: null, output: '', created_at: utc(started), finished_at: null },
+      { command, status: 'running', exit_code: null, output: 'Checking C:', created_at: utc(started), finished_at: null },
+      { command, status: 'done', exit_code: 0, output: 'C:  476 GB  185 GB free', created_at: utc(started), finished_at: utc(ended) },
     ]);
     posts.length = 0;
     await tool(page, 'Disk space').locator('button').click();
@@ -133,10 +137,18 @@ try {
     assert.equal(await dlg(page).evaluate((d) => d.open), false, 'no question for a plain check');
     assert.equal(await page.locator('#qa-out-title').innerText(), 'Disk space');
     await page.locator('#qa-out-tag', { hasText: 'Waiting' }).waitFor();
+    await page.locator('#qa-out-cmd-head', { hasText: 'Waiting to run' }).waitFor();
+    assert.equal(await page.locator('#qa-out-cmd-head').innerText(), 'Waiting to run');
+    const commandText = page.locator('#qa-out-cmd pre.mp-code#qa-out-cmd-text');
+    assert.ok(await commandText.isVisible());
+    assert.equal(await commandText.textContent(), command.text);
+    assert.equal(await page.locator('#command-marker, #qa-out-cmd script').count(), 0);
     assert.equal(await page.locator('#qa-output').innerText(), 'Waiting for this computer to check in…');
     await page.locator('#qa-out-tag', { hasText: 'Running' }).waitFor();
+    assert.equal(await page.locator('#qa-out-cmd-head').textContent(), 'Running');
     assert.equal(await page.locator('#qa-output').innerText(), 'Checking C:');
     await page.locator('#qa-out-tag', { hasText: 'Finished' }).waitFor();
+    assert.equal(await page.locator('#qa-out-cmd-head').textContent(), 'What ran');
     assert.equal(await page.locator('#qa-out-tag').getAttribute('class'), 'tag tag-done');
     assert.match(await page.locator('#qa-out-when').innerText(), /^today, \d{1,2}:\d{2} (am|pm), took 38 seconds$/, 'when it started, and how long it took');
     assert.equal(await page.locator('#qa-output').innerText(), 'C:  476 GB  185 GB free');
@@ -161,9 +173,12 @@ try {
     await stopPretending(page, 990001);
 
     // a run that fails says so, with the exit code
-    await pretendRun(page, 990002, [{ status: 'error', exit_code: 3, output: 'Access is denied.', created_at: utc(started), finished_at: utc(new Date(started.getTime() + 125000)) }]);
+    await pretendRun(page, 990002, [{ command: { ...command, label: 'Last boot time', text: null },
+      status: 'error', exit_code: 3, output: 'Access is denied.', created_at: utc(started), finished_at: utc(new Date(started.getTime() + 125000)) }]);
     await tool(page, 'Last boot time').locator('button').click();
     await page.locator('#qa-out-tag', { hasText: 'Failed (exit code 3)' }).waitFor();
+    assert.equal(await page.locator('#qa-out-cmd-label').textContent(), 'Last boot time');
+    assert.ok(await commandText.isHidden());
     assert.equal(await page.locator('#qa-out-tag').getAttribute('class'), 'tag tag-sev-critical');
     assert.match(await page.locator('#qa-out-when').innerText(), /, took 2 minutes$/);
     assert.equal(await page.locator('#qa-output').getAttribute('class'), 'mp-code qa-err');
