@@ -149,6 +149,7 @@ internal static partial class Program
         internal int AnswersAfter; // Milliseconds after it was asked. Then the helper says that every key was let go.
         public ulong KeysAccountedAt { get; private set; }
         public string Why { get; internal set; }
+        public string Windows => "observation=none token=present active_sessions=1 authentication_changed=false logon_changed=false";
         public void Invalidate() => Interlocked.Increment(ref Invalidated);
         internal bool Ended;
         public void End() { lock (_gate) { Allowed = default; Ended = true; } }
@@ -1210,6 +1211,14 @@ internal static partial class Program
         foreach (var said in new[] { "name=anna", "title=My_mail", "password=1234a", "a=1=2", "=5", "5=5", "A=5", "a=", "a", "a=0x10", "a=1.", "a=1.5.2", "a=123456789012345678901", new string('a', 41) + "=1", "a=b c=d", "a=\u00e9" })
             Hold(FronteraEndReport.Line("revoked", "agent", null, false, said, false) == "ended, trigger=revoked origin=agent terminal=unavailable confirmed=false input_recovery_pending=false", "nothing but numbers and known words: " + said);
         Hold(FronteraEndReport.Line("revoked", "agent", null, false, "a=1 name=anna b=2.5 c=true d=frame_timeout", false).EndsWith("confirmed=false a=1 b=2.5 c=true d=frame_timeout input_recovery_pending=false", StringComparison.Ordinal), "and one wrong word takes nothing else with it");
+        foreach (FronteraObservationReason reason in Enum.GetValues(typeof(FronteraObservationReason)))
+            foreach (FronteraTokenStatus token in Enum.GetValues(typeof(FronteraTokenStatus)))
+            {
+                var evidence = new FronteraSessionEvidence { Token = token, Logon = new FronteraLogonIdentity(2, "S-1-5-21-7", "S-1-5-5-0-777", 777), Before = new[] { new FronteraSessionEntry(2, 0, true), new FronteraSessionEntry(0, 4, false), new FronteraSessionEntry(9, 0, true) } };
+                var said = FronteraEndReport.Windows(reason, evidence, true, false);
+                Hold(System.Text.RegularExpressions.Regex.IsMatch(said, @"\Aobservation=[a-z]+(_[a-z]+)* token=(failed|none|present) active_sessions=2 authentication_changed=true logon_changed=false\z"), "what Windows said, without naming anybody: " + said);
+            }
+        Hold(FronteraEndReport.Line("revoked", "agent", null, false, null, false, "observation=none").EndsWith(" input_recovery_pending=false observation=none", StringComparison.Ordinal), "comes last in the line");
         Hold(FronteraEndReport.Line("revoked", "agent", null, false, string.Join(" ", Enumerable.Range(0, 400).Select(it => "a" + it + "=1")), false).Length < 1200, "and never more than fits");
     }
 
@@ -1223,7 +1232,7 @@ internal static partial class Program
                 if (running) await world.Active().ConfigureAwait(false); else world.Worker.Start();
                 end(world);
                 await world.Until(() => world.LastEnded != null, what + " is told", 20_000).ConfigureAwait(false);
-                Hold(world.LastEnded.StartsWith("ended, " + expected, StringComparison.Ordinal) && world.LastEnded.EndsWith(" input_recovery_pending=" + pending, StringComparison.Ordinal), what + " should say " + expected + ", not " + world.LastEnded);
+                Hold(world.LastEnded.StartsWith("ended, " + expected, StringComparison.Ordinal) && world.LastEnded.EndsWith(" input_recovery_pending=" + pending + " " + world.Screens.Windows, StringComparison.Ordinal), what + " should say " + expected + ", not " + world.LastEnded);
                 Hold(world.Ended.Count == 1, "once");
             }
         }

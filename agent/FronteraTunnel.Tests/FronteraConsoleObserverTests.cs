@@ -31,6 +31,7 @@ internal static class FronteraConsoleObserverTests
         Evidence();
         FirstSignIn();
         Identities();
+        Ambiguous();
         Layouts();
         Pages();
         Timing();
@@ -288,6 +289,61 @@ internal static class FronteraConsoleObserverTests
         Check(rig.Sample().Disposition == Disposition.Suspend && rig.Sample().Reason == Reason.Unverified && rig.Last.Observation.Logon == 0, "an unreadable sign-in is not kept alive");
     }
 
+    // While somebody signs in, Windows can give no token, lists that do not agree, or no console, for a moment or for longer. That takes
+    // everything away at once and ends nothing. The sign-in that was there before has to be seen twice again, and then there is a new
+    // screen. What is certain ends the attempt as ever, also right after such a moment.
+    private static void Ambiguous()
+    {
+        var unclear = new (string What, Action<Rig> Change)[]
+        {
+            ("a missing token, or lists that do not agree", it => it.Status = Status.Unknown), ("a console in transition", it => it.Presence = Presence.Transition), ("nobody who can tell", it => it.Presence = Presence.Unknown),
+        };
+        void Back(Rig it) { it.Presence = Presence.Physical; it.Status = Status.VerifiedInteractive; it.Logon = Anna; }
+        foreach (var (what, change) in unclear)
+            foreach (var samples in new[] { 1, 2, 3, 10, 100 })
+            {
+                var rig = new Rig();
+                rig.Settle();
+                var context = rig.Context;
+                change(rig);
+                for (var sample = 0; sample < samples; sample++)
+                    Check(rig.Sample().Disposition == Disposition.Suspend && rig.Last.Observation.Kind == Kind.Unknown && rig.Last.Observation.Logon == 0 && rig.Last.Observation.Helper == 0, what + " allows nothing and ends nothing");
+                Back(rig);
+                Check(rig.Sample().Disposition == Disposition.Suspend, "one look at the old sign-in is not enough");
+                Check(rig.Sample(99).Reason == Reason.Settling && rig.Last.Observation.Session == 0 && rig.Sample(1).Observation.Session == 2, "nor are two that are closer than 100 ms");
+                Check(rig.Settle().Disposition == Disposition.Current && rig.Last.Observation.Logon == 1 && rig.Context > context, "then it goes on as the same person, with a new page");
+
+                foreach (var (next, reason) in new (Action<Rig>, Reason)[] { (it => it.Logon = new FronteraLogonIdentity(2, "user-a", "logon-a", 99), Reason.IdentityChanged), (it => it.Logon = Ben, Reason.IdentityChanged),
+                    (it => it.Status = Status.Competing, Reason.Competing), (it => it.Status = Status.VerifiedPrelogon, Reason.SignedOut) })
+                {
+                    rig = new Rig();
+                    rig.Settle();
+                    change(rig);
+                    for (var sample = 0; sample < samples; sample++) rig.Sample();
+                    Back(rig);
+                    next(rig);
+                    Check(rig.Sample().Disposition == Disposition.Suspend && rig.Sample().Disposition == Disposition.End && rig.Last.Reason == reason, "and whoever is certain then is judged as ever: " + reason);
+                }
+            }
+
+        // All of it in one sign-in, and then the desktop.
+        var hello = new Rig();
+        Check(hello.Settle().Observation.Kind == Kind.SignIn, "the sign-in page");
+        for (var round = 0; round < 3; round++)
+            foreach (var (what, change) in unclear)
+            {
+                Back(hello);
+                change(hello);
+                Check(hello.Sample().Disposition == Disposition.Suspend && hello.Sample().Disposition == Disposition.Suspend, what + " in between");
+            }
+        Back(hello);
+        hello.Lock = Lock.Unlocked;
+        hello.Desktop = Desktop.Default;
+        hello.Helper = 6;
+        hello.Stop = true;
+        Check(hello.Settle().Disposition == Disposition.Current && hello.Last.Observation.Kind == Kind.Ordinary && hello.Last.Observation.Logon == 1, "the desktop of the same person");
+    }
+
     private static void Layouts()
     {
         foreach (var other in new[] { Layout(target: 5), Layout(monitor: "monitor-b"), Layout(rotation: 3), Layout(dpi: 144), Layout(width: 1080, height: 1920, rotation: 2) })
@@ -359,10 +415,30 @@ internal static class FronteraConsoleObserverTests
         rig.Settle();
         rig.Report(1, Comparison.Initial);
         rig.Sample();
-        rig.Now += 130;
-        rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), rig.Page);
-        rig.Now += 130;
-        Check(rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), rig.Page).Reason == Reason.Page, "an old comparison is doubt");
+        for (var age = 125; age <= 1000; age += 125)
+        {
+            rig.Now += 125;
+            Check(rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), rig.Page).Reason == Reason.None, "a slow PC needs a moment for the next comparison: " + age + " ms");
+        }
+        rig.Now += 1;
+        Check(rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), rig.Page).Reason == Reason.Page, "a comparison that is older than a second is doubt");
+        foreach (var late in new[] { 100, 900 }) // However long the last one has been, a page that has changed counts at once.
+        {
+            rig = new Rig();
+            rig.Settle();
+            rig.Report(1, Comparison.Initial);
+            rig.Sample();
+            for (var passed = 100; passed < late; passed += 100) { rig.Now += 100; Check(rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), rig.Page).Reason == Reason.None, "nothing new"); }
+            rig.Report(2, Comparison.Changed);
+            rig.Now += 100;
+            Check(rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), rig.Page).Reason == Reason.Page, "a change suspends at once, also after " + late);
+        }
+        rig = new Rig(); // Only the comparison may be that old. What Windows and the helper say may not.
+        rig.Settle();
+        rig.Report(1, Comparison.Initial);
+        rig.Sample();
+        rig.Now += 100;
+        Check(rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(time: rig.Now - 251), rig.Page).Reason == Reason.Stale, "an old look is none, however fresh the page is");
         foreach (var wrong in new[]
         {
             new FronteraPageEvidence(90, 1600, 2, 6, Screen, 1, Comparison.Initial), new FronteraPageEvidence(90, 1600, 3, 5, Screen, 1, Comparison.Initial),
@@ -466,7 +542,7 @@ internal static class FronteraConsoleObserverTests
         }
 
         // The comparison has to go on by itself, whatever else is fresh.
-        foreach (var gap in new[] { 250, 251 })
+        foreach (var gap in new[] { 250, 1000, 1001 })
         {
             rig = new Rig();
             rig.Settle();
@@ -474,9 +550,9 @@ internal static class FronteraConsoleObserverTests
             var made = rig.Now;
             FronteraPageEvidence At(long sequence, long time, uint revision, Comparison comparison) => new FronteraPageEvidence(sequence, time, 2, 5, Screen, revision, comparison);
             Reason Raw(int after, FronteraPageEvidence page) { rig.Now += after; return rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), page).Reason; }
-            Check(Raw(100, At(1, made, 1, Comparison.Initial)) == Reason.None && Raw(100, At(1, made, 1, Comparison.Initial)) == Reason.None, "a report may be repeated while it is fresh");
-            Check(Raw(gap - 200, At(2, made + gap, 1, Comparison.Same)) == (gap == 250 ? Reason.None : Reason.Page), "the next one must follow within 250 ms, also after " + gap);
-            Check(gap == 250 || (Raw(100, At(3, rig.Now + 100, 1, Comparison.Same)) == Reason.Page && Raw(100, At(4, rig.Now + 100, 2, Comparison.Initial)) == Reason.Settling), "or the page starts again");
+            for (var passed = 100; passed < gap; passed += 100) Check(Raw(100, At(1, made, 1, Comparison.Initial)) == Reason.None, "a report may be repeated while it is fresh");
+            Check(Raw((int)(made + gap - rig.Now), At(2, made + gap, 1, Comparison.Same)) == (gap <= 1000 ? Reason.None : Reason.Page), "the next one must follow within a second, also after " + gap);
+            Check(gap <= 1000 || (Raw(100, At(3, rig.Now + 100, 1, Comparison.Same)) == Reason.Page && Raw(100, At(4, rig.Now + 100, 2, Comparison.Initial)) == Reason.Settling), "or the page starts again");
         }
 
         // The same report may be used again while it is fresh. It cannot change its story.
@@ -500,8 +576,14 @@ internal static class FronteraConsoleObserverTests
             Check(rig.Sample().Disposition == (fine ? Disposition.Current : Disposition.Suspend), "the same number with " + (fine ? "the same report" : "another report"));
             rig.Page = original;
             Check(rig.Sample().Disposition == (fine ? Disposition.Current : Disposition.Suspend), "and a contradiction cannot be taken back");
-            rig.Now += 51; // 251 ms after the report was made
-            Check(rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), original).Reason == Reason.Page, "repeating an old report does not make it fresh");
+            var latest = rig.Page; // The one that counts by now.
+            while (rig.Now - latest.Time < 1000)
+            {
+                rig.Now = Math.Min(rig.Now + 100, latest.Time + 1000);
+                Check((rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), latest).Reason == Reason.None) == fine, "it may be repeated for a second");
+            }
+            rig.Now += 1;
+            Check(rig.Observer.Observe(rig.Now, rig.Facts(), 5, rig.Surface(), latest).Reason == Reason.Page, "repeating an old report does not make it fresh");
             rig.Page = null;
             rig.Report(2, Comparison.Changed);
             Check(fine || rig.Settle().Reason == Reason.Page, "a change says nothing after a contradiction");

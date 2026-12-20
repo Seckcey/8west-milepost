@@ -25,6 +25,8 @@ namespace EightWest.Agent
         private readonly long _authentication;
 
         internal uint Session => _session;
+        internal bool SameAuthentication(FronteraLogonIdentity other) => _authentication == other._authentication;
+        internal bool SameLogonSid(FronteraLogonIdentity other) => _logon == other._logon;
         internal string LogonSid => _logon; // Who may open a helper's pipe.
         internal ulong Number => unchecked((ulong)_authentication); // Windows' own number for this sign-in. It names nobody.
 
@@ -260,6 +262,7 @@ namespace EightWest.Agent
     internal sealed class FronteraConsoleObserver
     {
         internal const long SampleMs = 100, StaleMs = 250;
+        internal const long PageStaleMs = 1000; // Comparing the sign-in page takes a slow PC longer than any look. A page that has changed counts at once all the same.
 
         private readonly Confirmation<FronteraSessionFacts> _identity = new Confirmation<FronteraSessionFacts>();
         private readonly Confirmation<Surface> _surface = new Confirmation<Surface>();
@@ -425,15 +428,15 @@ namespace EightWest.Agent
             if (last != null && page.Sequence == last.Sequence)
             {
                 // One number, one story. Repeating it makes it no younger.
-                if (!page.Equals(last) || !Fresh(last.Time) || !Fits(page, surface)) _pageBroken = true;
+                if (!page.Equals(last) || !Fresh(last.Time, PageStaleMs) || !Fits(page, surface)) _pageBroken = true;
                 _pageRevision = Math.Max(_pageRevision, page.Revision);
                 return !_pageBroken;
             }
 
             var first = last == null;
-            if (!first && (page.Time < last.Time || page.Time - last.Time > StaleMs)) _pageBroken = true;
+            if (!first && (page.Time < last.Time || page.Time - last.Time > PageStaleMs)) _pageBroken = true;
             var next = page.Revision > _pageRevision;
-            var fine = Fresh(page.Time) && Fits(page, surface)
+            var fine = Fresh(page.Time, PageStaleMs) && Fits(page, surface)
                 && (page.Comparison == FronteraPageComparison.Initial ? next && (first || _pageBroken)
                     : !first && !_pageBroken && (page.Comparison == FronteraPageComparison.Same ? page.Revision == last.Revision
                         : page.Comparison == FronteraPageComparison.Changed && next));
@@ -445,7 +448,7 @@ namespace EightWest.Agent
 
         private static bool Fits(FronteraPageEvidence page, FronteraSurfaceFacts surface) => page.Session == surface.Session && surface.Layout.Equals(page.Layout);
 
-        private bool Fresh(long time) => time <= _now && _now - time <= StaleMs;
+        private bool Fresh(long time, long limit = StaleMs) => time <= _now && _now - time <= limit;
 
         private void Retire()
         {

@@ -119,6 +119,8 @@ namespace EightWest.Agent
         ulong KeysAccountedAt { get; }
         // Why they have ended the attempt, in one fixed word, or null when they have not. The first reason stays.
         string Why { get; }
+        // What Windows said last before the end, whoever has ended it, see FronteraEndReport.Windows.
+        string Windows { get; }
     }
 
     // The Agent's half of one attempt that follows the Windows screen. The run keeps its own steps and limits, and this answers
@@ -188,7 +190,8 @@ namespace EightWest.Agent
         internal string Report { get; private set; } // One line for the log, see FronteraEndReport. Read after Completion.
         private void MakeReport()
         {
-            lock (_gate) Report = FronteraEndReport.Line(_trigger ?? (_relayEnded ? "remote_stop" : null), _trigger != null ? _origin : _relayEnded ? "relay" : null, _terminal, Confirmed, _numbers, _recovery?.Open > 0);
+            var windows = _screens.Windows;
+            lock (_gate) Report = FronteraEndReport.Line(_trigger ?? (_relayEnded ? "remote_stop" : null), _trigger != null ? _origin : _relayEnded ? "relay" : null, _terminal, Confirmed, _numbers, _recovery?.Open > 0, windows);
         }
         private string _trigger, _origin; // The first reason for the end, and who had it. Nothing that comes later changes it.
         private string _terminal, _numbers; // The end that the relay has signed, and what the peer has counted.

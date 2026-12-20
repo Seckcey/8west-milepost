@@ -97,6 +97,12 @@ namespace EightWest.Agent
         private bool _keysOpen; // One went with the screen that it served, before it could say what it held. The next one looks whether anything is down.
         private Helper _missed; // That one, until it is certain that its screen has gone.
         private string _why;
+        // For the line about the end: what Windows said last, and whether it has ever named another sign-in than the attempt's own.
+        private FronteraSessionEvidence _evidence;
+        private FronteraObservationReason _observed;
+        private FronteraLogonIdentity _person;
+        private bool _otherAuthentication, _otherLogon;
+        private string _windows; // As it was at the end.
         private readonly TaskCompletionSource<bool> _allGone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         private long _sequence, _startAfter, _settleBy = long.MaxValue; // After that, no word about keys makes a Stop clean.
         private ulong _keysAccountedAt;
@@ -308,6 +314,7 @@ namespace EightWest.Agent
         {
             lock (_gate)
             {
+                Remember();
                 _settling = true; // From here on nothing is allowed, and no other helper is started.
                 if (_helper != null) Quietly(() => _helper.Process?.CancelWake());
                 if (_helper != null) Quietly(() => _helper.Process?.CancelInput());
@@ -385,7 +392,17 @@ namespace EightWest.Agent
             long changes;
             lock (_gate) changes = _changes;
             var began = _now();
-            var facts = FronteraSessionFacts.Classify(Interlocked.Increment(ref _sequence), began, _session());
+            var evidence = _session();
+            var facts = FronteraSessionFacts.Classify(Interlocked.Increment(ref _sequence), began, evidence);
+            lock (_gate)
+            {
+                _evidence = evidence;
+                if (_person != null && evidence?.Logon != null)
+                {
+                    _otherAuthentication |= !evidence.Logon.SameAuthentication(_person);
+                    _otherLogon |= !evidence.Logon.SameLogonSid(_person);
+                }
+            }
             var shown = _display();
             if (Turned(shown, facts, Apart())) { _doubt(); _wake.Signal(); return true; }
             FronteraObservationResult result;
@@ -407,7 +424,10 @@ namespace EightWest.Agent
                 }
                 result = _observer.Observe(_now(), facts, usable?.Number ?? 0, usable?.Surface, usable?.Page);
                 var seen = result.Observation;
+                _observed = result.Reason;
+                if (result.Disposition == FronteraObservationDisposition.End) Remember();
                 var proven = seen.Session != 0 && seen.Verified && result.Disposition != FronteraObservationDisposition.End;
+                if (proven && seen.Logon != 0 && _person == null) _person = facts.Logon;
                 var locked = proven && (seen.Prelogon || seen.Lock == FronteraConsoleLock.Locked);
                 var known = usable == null ? facts.Time : Math.Min(facts.Time, usable.Surface.Time);
                 if (seen.Coverage == FronteraStopCoverage.LocalVerified) known = Math.Min(known, usable.Surface.PanelTime);
@@ -417,7 +437,8 @@ namespace EightWest.Agent
                 var basis = usable == null ? null : new Basis { Changes = _changes, Helper = usable.Number, Surface = usable.Surface, Page = page?.Revision ?? 0 };
                 var mixed = seen.Kind == FronteraScreenKind.Ordinary && _apart != true; // An approval could be asked for right there.
                 var disposition = (_asleep || mixed) && result.Disposition == FronteraObservationDisposition.Current ? FronteraObservationDisposition.Suspend : result.Disposition;
-                if (page != null) known = Math.Min(known, page.Time); // The page is the oldest part as a rule.
+                // The page may be older than everything else, see PageStaleMs. Whoever uses this look goes on counting 250 ms.
+                if (page != null) known = Math.Min(known, page.Time + FronteraConsoleObserver.PageStaleMs - FronteraConsoleObserver.StaleMs);
                 var clear = usable?.Keys.Clear(_now()) == true;
                 if (clear && _keysOpen)
                 {
@@ -680,6 +701,7 @@ namespace EightWest.Agent
         private bool End(Helper helper, string why)
         {
             if (_over) return false;
+            Remember();
             _over = true;
             _why = why;
             Forget();
@@ -821,7 +843,7 @@ namespace EightWest.Agent
                 // can say what is left of that. So no other helper follows, and the result above stays as it is.
                 var complete = finished && !helper.Doubted && !helper.KeysDoubted && (!helper.EverActive || (answered && Back(helper, account)));
                 lost = helper.Ordinary && helper.Ready && !complete && !_over && !_settling;
-                if (lost) { _over = true; _why = "helper_unsettled"; Note("Helper " + helper.Number + " left the open desktop without a complete account."); }
+                if (lost) { Remember(); _over = true; _why = "helper_unsettled"; Note("Helper " + helper.Number + " left the open desktop without a complete account."); }
                 if (ReferenceEquals(_helper, helper)) _helper = null;
                 if (ReferenceEquals(_offered, helper)) _offered = null;
                 // Only one that the peer can have heard of. Another one follows only when this one has said itself that it left nothing. On
@@ -865,6 +887,10 @@ namespace EightWest.Agent
         public Task<bool> Gone => _allGone.Task;
         public ulong KeysAccountedAt { get { lock (_gate) return _keysAccountedAt; } }
         public string Why { get { lock (_gate) return _why; } }
+        public string Windows { get { lock (_gate) return _windows ?? Said(); } }
+        // Under the lock, at whatever ends the attempt first. Windows goes on changing after that.
+        private void Remember() => _windows = _windows ?? Said();
+        private string Said() => FronteraEndReport.Windows(_observed, _evidence, _otherAuthentication, _otherLogon);
 
         public void Dispose()
         {

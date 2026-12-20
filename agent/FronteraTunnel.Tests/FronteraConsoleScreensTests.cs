@@ -40,6 +40,7 @@ internal static class FronteraConsoleScreensTests
             ("approvals move", ApprovalsMove), ("a short break", ShortBreak), ("hangs at the lock", HangsAtTheLock),
             ("typing and ten unlocks", TypingAndTenUnlocks), ("gone with the page", GoneWithThePage), ("gone with the first sign-in", GoneWithTheFirstSignIn), ("gone while asked", GoneWhileAsked), ("gone with nothing owed", GoneWithNothingOwed),
             ("gone and nothing follows", GoneAndNothingFollows), ("gone and a Stop", GoneAndAStop), ("a question that hangs", QuestionThatHangs), ("a covered Stop", CoveredStop), ("keys in the look", KeysInTheLook),
+            ("a slow page", SlowPage), ("an unclear sign-in", UnclearSignIn), ("what Windows said", WhatWindowsSaid),
         };
         var failures = new List<string>();
         Task.WhenAll(cases.Select(it => Task.Run(async () =>
@@ -322,14 +323,14 @@ internal static class FronteraConsoleScreensTests
                         }
                         _world.BendLook?.Invoke(this, look);
                         lock (_gate)
-                            if (MayLookNow() && _world.Desktop == Desktop.Winlogon)
+                            if (MayLookNow() && _world.Desktop == Desktop.Winlogon && _looks % (ulong)_world.PageEvery == 0)
                             {
                                 var front = _world.Front;
                                 var comparison = _first == 0 ? Comparison.Initial : _first == front ? Comparison.Same : Comparison.Changed;
                                 if (comparison != Comparison.Same) _pageRevision++;
                                 _first = front;
                                 _captures++;
-                                page = new Message(Op.Page) { Sequence = ++_pages, Look = _looks, At = at, PageRevision = _pageRevision, Comparison = comparison };
+                                page = new Message(Op.Page) { Sequence = ++_pages, Look = _looks, At = at - (ulong)_world.PageAge * 1000, PageRevision = _pageRevision, Comparison = comparison };
                             }
                         await SayAsync(look).ConfigureAwait(false);
                         if (page != null) { Pages += "?ISC"[(int)page.Comparison]; await SayAsync(page).ConfigureAwait(false); }
@@ -365,6 +366,8 @@ internal static class FronteraConsoleScreensTests
         private int _panel = (int)FronteraPanelState.Visible;
         internal FronteraPanelState Panel { get => (FronteraPanelState)Volatile.Read(ref _panel); set => Volatile.Write(ref _panel, (int)value); }
         internal volatile FronteraKeysDown Keys = FronteraKeysDown.None; // What the keyboard of this session looks like.
+        internal volatile int PageEvery = 1, PageAge; // The page is compared with every so many looks, and that takes so many milliseconds.
+        internal volatile bool NoToken, ListsDiffer, NoConsole, Twin, OtherNumber, OtherLogon; // What Windows can say while somebody signs in.
         internal volatile bool PanelHangs;
         internal volatile bool Mixed, MixedBreaks; // Windows asks for approvals on the open desktop itself, or nobody can tell.
         internal TaskCompletionSource<bool> FinishGate; // A helper says its last word only then.
@@ -399,10 +402,13 @@ internal static class FronteraConsoleScreensTests
             while (Hangs && !_over.IsCancellationRequested) Thread.Sleep(5);
             var session = (uint)Volatile.Read(ref Session);
             var list = new[] { new FronteraSessionEntry(session, User ? FronteraSessionEntry.Active : FronteraSessionEntry.Connected, User) };
+            if (Twin) list = list.Concat(new[] { new FronteraSessionEntry(session + 5, FronteraSessionEntry.Active, true) }).ToArray();
+            var known = User && !NoToken;
             return new FronteraSessionEvidence
             {
-                ConsoleBefore = session, ConsoleAfter = session, InfoSession = session, Protocol = Protocol, State = list[0].State, LockFlag = !User ? -1 : Locked ? 0 : 1, InfoHasUser = User, Before = list, After = list,
-                Token = User ? FronteraTokenStatus.Present : FronteraTokenStatus.None, Logon = User ? new FronteraLogonIdentity(session, "S-1-5-21-" + Person, "logon" + Person, 100 + Person) : null,
+                ConsoleBefore = session, ConsoleAfter = NoConsole ? uint.MaxValue : session, InfoSession = session, Protocol = Protocol, State = list[0].State, LockFlag = !User ? -1 : Locked ? 0 : 1, InfoHasUser = User, Before = list,
+                After = ListsDiffer ? list.Concat(new[] { new FronteraSessionEntry(session + 6, 4, false) }).ToArray() : list,
+                Token = known ? FronteraTokenStatus.Present : FronteraTokenStatus.None, Logon = known ? new FronteraLogonIdentity(session, "S-1-5-21-" + Person, "logon" + Person + (OtherLogon ? "x" : ""), 100 + Person + (OtherNumber ? 50 : 0)) : null,
             };
         }
 
@@ -1229,6 +1235,116 @@ internal static class FronteraConsoleScreensTests
         }
     }
 
+    // A slow PC with a large display needs 250 ms and more for one comparison of the page. Nobody's typing is interrupted by that. A page
+    // that has changed still ends its screen with the first look that says so, and one that is not compared any more is hidden.
+    private static async Task SlowPage()
+    {
+        using (var world = new World { Input = MayType, PageEvery = 3, PageAge = 260 }.Start())
+        {
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            await world.Until(() => world.Helper.Typed && world.Helper.MayType, "somebody types").ConfigureAwait(false);
+            var helper = world.Helper;
+            var context = world.Screens.Look().Seen.Context;
+            var revokes = helper.All(Op.Revoke).Length;
+            var clock = Stopwatch.StartNew();
+            while (clock.ElapsedMilliseconds < 3000) { Check(helper.MayType && helper.All(Op.Revoke).Length == revokes, "typing is never interrupted: " + world.Screens.Look()?.Reason + ", pages " + helper.Pages + ", longest wait " + helper.Longest + " ms"); await Task.Delay(10).ConfigureAwait(false); }
+            Check(world.Screens.Look()?.Seen.Context == context && helper.Pages.Length >= 6, "it is one page all the time: " + helper.Pages);
+            world.Front = 2;
+            await world.Until(() => helper.Pages.Contains("C"), "another page").ConfigureAwait(false);
+            await world.Until(() => !helper.Shows(context) && !helper.MayType, "ends that at once", 150).ConfigureAwait(false);
+            await world.Until(() => world.Screens.Look()?.Disposition == Disposition.Current && world.Screens.Look().Seen.Context > context && helper.MayType, "and gets its own number").ConfigureAwait(false);
+            world.PageEvery = int.MaxValue;
+            clock.Restart();
+            await world.Until(() => !helper.MayType, "a page that nobody compares any more is hidden", 2500).ConfigureAwait(false);
+            Check(clock.ElapsedMilliseconds > 400 && clock.ElapsedMilliseconds < 1800 && world.Ends == 0 && world.LocalStops == 0, "after about a second, and it ends nothing: " + clock.ElapsedMilliseconds);
+            world.PageEvery = 3;
+            await world.Until(() => helper.MayType, "and it comes back").ConfigureAwait(false);
+            await world.Settled(true, "a session on a slow PC").ConfigureAwait(false);
+        }
+    }
+
+    // While somebody signs in, Windows gives no token, lists that do not agree, or no console. Everything is taken away meanwhile, and the
+    // session goes on with the same helper, or with the next one when the desktop has come in between.
+    private static Task UnclearSignIn() => Task.WhenAll(new (string What, Action<World, bool> Set)[]
+    {
+        ("no token", (it, on) => it.NoToken = on), ("lists that do not agree", (it, on) => it.ListsDiffer = on), ("no console", (it, on) => it.NoConsole = on),
+    }.Select(async unclear =>
+    {
+        using (var world = new World { Input = MayType }.Start())
+        {
+            async Task Typing(Kind kind)
+            {
+                await world.Showing(kind).ConfigureAwait(false);
+                await world.Until(() => world.Helper.Typed && world.Helper.MayType, unclear.What + ": somebody types").ConfigureAwait(false);
+            }
+            async Task Nothing(int milliseconds)
+            {
+                await world.Until(() => !world.Helper.MayLook && !world.Helper.MayType, unclear.What + " takes everything away", 600).ConfigureAwait(false);
+                var leave = world.Helpers.Sum(it => it.All(Op.Permit).Length);
+                for (var clock = Stopwatch.StartNew(); clock.ElapsedMilliseconds < milliseconds; await Task.Delay(10).ConfigureAwait(false))
+                    Check(world.Helpers.Sum(it => it.All(Op.Permit).Length) == leave && world.Ends == 0 && world.LocalStops == 0, unclear.What + " allows nothing and ends nothing");
+            }
+            foreach (var long_ in new[] { 0, 250, 1500 })
+            {
+                await Typing(Kind.SignIn).ConfigureAwait(false);
+                var context = world.Screens.Look().Seen.Context;
+                unclear.Set(world, true);
+                await Nothing(long_).ConfigureAwait(false);
+                unclear.Set(world, false);
+                await Typing(Kind.SignIn).ConfigureAwait(false);
+                Check(world.Screens.Look().Seen.Context > context && world.Screens.Look().Seen.Logon == 1 && world.Helpers.Count == 1, "then it goes on as the same person, on a page of its own");
+            }
+            unclear.Set(world, true);
+            await Nothing(50).ConfigureAwait(false);
+            Unlock(world);
+            await Nothing(300).ConfigureAwait(false);
+            unclear.Set(world, false);
+            await Typing(Kind.Ordinary).ConfigureAwait(false);
+            Check(world.Helpers.Count == 2 && world.Planned.SequenceEqual(new[] { true }) && world.Screens.Look().Seen.Logon == 1, "and on the desktop of the same person");
+            await world.Settled(true, "a sign-in that was unclear for a moment").ConfigureAwait(false);
+        }
+    }));
+
+    // For the next time that this happens on somebody's PC. What Windows said at the end, as comparisons only, and nothing later.
+    private static async Task WhatWindowsSaid()
+    {
+        Check(new World().Screens.Windows == "observation=none token=unavailable active_sessions=unavailable authentication_changed=false logon_changed=false", "nobody has looked yet");
+        await Task.WhenAll(new (string What, Action<World> Change, string Said)[]
+        {
+            ("another number", it => it.OtherNumber = true, "observation=identity_changed token=present active_sessions=1 authentication_changed=true logon_changed=false"),
+            ("another logon", it => it.OtherLogon = true, "observation=identity_changed token=present active_sessions=1 authentication_changed=false logon_changed=true"),
+            ("another person", it => it.Person = 2, "observation=identity_changed token=present active_sessions=1 authentication_changed=true logon_changed=true"),
+            ("two active sessions", it => it.Twin = true, "observation=competing token=present active_sessions=2 authentication_changed=false logon_changed=false"),
+            ("a sign-out", it => it.User = false, "observation=signed_out token=none active_sessions=0 authentication_changed=false logon_changed=false"),
+            ("a Stop while there is no token", async it => { it.NoToken = true; await Task.Delay(500).ConfigureAwait(false); it.Screens.End(); Interlocked.Increment(ref it.Ends); }, "observation=unverified token=none active_sessions=1 authentication_changed=false logon_changed=false"),
+        }.Select(async end =>
+        {
+            using (var world = new World().Start())
+            {
+                await world.Showing(Kind.SignIn).ConfigureAwait(false);
+                Check(world.Screens.Windows == "observation=none token=present active_sessions=1 authentication_changed=false logon_changed=false", "before it nothing is odd: " + world.Screens.Windows);
+                end.Change(world);
+                await world.Until(() => world.Ends > 0, end.What + " ends it").ConfigureAwait(false);
+                Check(world.Screens.Windows == end.Said, end.What + " should say " + end.Said + ", not " + world.Screens.Windows);
+                world.NoToken = world.OtherNumber = world.OtherLogon = world.Twin = true;
+                world.Person = 3;
+                await Task.Delay(300).ConfigureAwait(false);
+                Check(world.Screens.Windows == end.Said, "and nothing that comes later changes it");
+            }
+        })).ConfigureAwait(false);
+        using (var world = new World().Start()) // It had another number for a moment only, and something else ended it.
+        {
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            var looked = world.Looked;
+            world.OtherNumber = true;
+            await world.Until(() => world.Looked > looked + 1 || world.Ends > 0, "one look").ConfigureAwait(false);
+            world.OtherNumber = false;
+            await Task.Delay(400).ConfigureAwait(false);
+            world.Screens.End();
+            Check(world.Screens.Windows.EndsWith("authentication_changed=true logon_changed=false", StringComparison.Ordinal), "that is told as well: " + world.Screens.Windows);
+        }
+    }
+
     // ---- the sign-in page turns into the desktop
 
     // Windows goes from the sign-in page to the desktop.
@@ -1417,14 +1533,21 @@ internal static class FronteraConsoleScreensTests
                 world.Bend = null;
                 await world.Settled(false, "a question that hangs, and " + what).ConfigureAwait(false);
             }
-        using (var world = new World { Input = MayType }.Start())
+        await Task.WhenAll(new (string What, Action<Message> Also)[]
         {
-            await world.Showing(Kind.SignIn).ConfigureAwait(false);
-            await world.Until(() => world.Helper.Typed && world.Helper.MayType, "somebody types").ConfigureAwait(false);
-            world.Bend = account => { account.WorkSettled = false; account.Ended--; account.DeliveryDoubted = true; };
-            world.Front = 2;
-            await EndsInDoubt(world, "a call to Windows that has not come back").ConfigureAwait(false);
-        }
+            ("a call to Windows that has not come back", it => { it.Ended--; it.DeliveryDoubted = true; }), ("a key that is held", it => it.Held = 1), ("keys that were not let go", it => it.InputsReleased = false),
+            ("a doubt", it => it.DeliveryDoubted = true), ("counts that do not fit", it => it.Ended--),
+        }.Select(async key =>
+        {
+            using (var world = new World { Input = MayType }.Start())
+            {
+                await world.Showing(Kind.SignIn).ConfigureAwait(false);
+                await world.Until(() => world.Helper.Typed && world.Helper.MayType, "somebody types").ConfigureAwait(false);
+                world.Bend = account => { account.WorkSettled = false; key.Also(account); };
+                world.Front = 2;
+                await EndsInDoubt(world, "a question that hangs, and " + key.What).ConfigureAwait(false);
+            }
+        })).ConfigureAwait(false);
         using (var world = new World { Input = MayType, NeverFinishes = true, Bend = it => it.WorkSettled = false }.Start())
         {
             await world.Showing(Kind.SignIn).ConfigureAwait(false);

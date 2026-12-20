@@ -59,7 +59,8 @@ namespace EightWest.Agent
         /// <param name="terminal">What the relay's authority has signed as the end, or null.</param>
         /// <param name="numbers">What the media peer has counted.</param>
         /// <param name="pending">It is still open whether a key is down.</param>
-        internal static string Line(string trigger, string origin, string terminal, bool confirmed, string numbers, bool pending)
+        /// <param name="windows">What Windows said before the end, see Windows. Null when nobody had looked.</param>
+        internal static string Line(string trigger, string origin, string terminal, bool confirmed, string numbers, bool pending, string windows = null)
         {
             string Bit(bool value) => value ? "true" : "false";
             var line = new StringBuilder("ended, trigger=" + Trigger(trigger) + " origin=" + (origin != null && Origins.Contains(origin) ? origin : "agent") + " terminal=" + Terminal(terminal) + " confirmed=" + Bit(confirmed));
@@ -70,8 +71,21 @@ namespace EightWest.Agent
                 if (at <= 0 || !Name.IsMatch(pair.Substring(0, at)) || Own.Contains(pair.Substring(0, at)) || !Fixed(pair.Substring(at + 1)) || (left -= pair.Length + 1) < 0) continue;
                 line.Append(' ').Append(pair);
             }
-            return line.Append(" input_recovery_pending=").Append(Bit(pending)).ToString();
+            return line.Append(" input_recovery_pending=").Append(Bit(pending)).Append(windows == null ? "" : " " + windows).ToString();
         }
+
+        // What Windows said last about who is signed in, and how that was judged. Only comparisons with the sign-in that the attempt
+        // belongs to, and never who that is.
+        internal static string Windows(FronteraObservationReason observed, FronteraSessionEvidence evidence, bool authenticationChanged, bool logonChanged)
+        {
+            var sessions = evidence?.After ?? evidence?.Before;
+            return "observation=" + Word(observed) + " token=" + (evidence == null ? Unavailable : Word(evidence.Token))
+                + " active_sessions=" + (sessions == null ? Unavailable : sessions.Count(it => it.State == FronteraSessionEntry.Active).ToString(System.Globalization.CultureInfo.InvariantCulture))
+                + " authentication_changed=" + (authenticationChanged ? "true" : "false") + " logon_changed=" + (logonChanged ? "true" : "false");
+        }
+
+        // IdentityChanged to identity_changed.
+        private static string Word(Enum value) => string.Concat(value.ToString().Select((letter, at) => char.IsUpper(letter) ? (at == 0 ? "" : "_") + char.ToLowerInvariant(letter) : letter.ToString()));
 
         private static bool Fixed(string value) => Number.IsMatch(value) || value == "true" || value == "false" || value == Unavailable || Triggers.Contains(value) || Origins.Contains(value) || Terminals.Contains(value);
     }
