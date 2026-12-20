@@ -5,7 +5,7 @@ const MP_JOB_COMMAND_TEXT_TYPES = ['powershell', 'cmd'];
 const MP_JOB_COMMAND_MAX_CHARS = 20000;
 
 // Describe the job and include only the command text available to this viewer.
-function mp_job_command_view(array $job, array $viewer, ?array $scriptRun, ?string $toolActionName, ?string $runBodyForViewer): array
+function mp_job_command_view(array $job, array $viewer, ?array $scriptRun, ?string $toolActionName, ?string $frozenRunText): array
 {
     $type = (string)$job['job_type'];
     if (!in_array($type, MP_JOB_COMMAND_TEXT_TYPES, true)) {
@@ -20,7 +20,7 @@ function mp_job_command_view(array $job, array $viewer, ?array $scriptRun, ?stri
         $kind = 'script';
         $label = $scriptRun['script_name'] ?? 'Saved script';
         $risk = $scriptRun['script_risk'] ?? null;
-        $text = $runBodyForViewer;
+        $text = $frozenRunText;
     } else {
         $action = isset($job['tool_action_id']);
         $kind = $action ? 'action' : 'command';
