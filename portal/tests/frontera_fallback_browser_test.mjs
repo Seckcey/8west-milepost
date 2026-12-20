@@ -128,6 +128,19 @@ try {
       assert.equal(await refresh.getAttribute('href'), 'agent.php?id=7&frontera_check=1');
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'no sideways scroll with a long reason at ' + width);
     });
+    const factor = 'Sign in through 8 West ID with a second factor, or ask your administrator to enable it for your account.';
+    const switches = { pc: { revision: 2, disabled: false }, client: { revision: 3, disabled: true }, global: { revision: 5, disabled: false } };
+    await withPage(render('running', { state: 'unavailable', target: null, notice: factor, mfa_required: true, switches }), width, async (page) => {
+      assert.equal(await page.locator('#cp-frontera-state').textContent(), factor);
+      assert.equal(await page.locator('form[action="/frontera-v2.php"]').count(), 0);
+      await page.getByText('Frontera access', { exact: true }).click();
+      const forms = page.locator('form[action="/frontera-policy.php"]');
+      assert.equal(await forms.count(), 3);
+      assert.equal(await forms.getByRole('button', { name: 'Turn off for this PC' }).getAttribute('value'), '1');
+      assert.equal(await forms.getByRole('button', { name: 'Turn on for this client' }).getAttribute('value'), '0');
+      assert.equal(await forms.getByRole('button', { name: 'Retry shutdown for this client' }).getAttribute('value'), '1');
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'the switch menu fits');
+    });
     for (const rustDesk of ['stopped', 'running']) {
       await withPage(render(rustDesk, { requires_id: true, notice: 'Windows is locked. You unlock it in the viewer.' }), width, async (page, state) => {
         const button = page.locator('.cp-actions').getByRole('button', { name: 'Connect with Frontera (8 West ID sign-in)' });

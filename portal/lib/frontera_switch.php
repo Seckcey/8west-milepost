@@ -2,7 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/frontera_tunnel.php';
 
-// Caller verified CSRF and current ID authentication. Re-read the actor and the
+// Caller verified CSRF and, for On, recent ID authentication. Re-read the actor and the
 // target under the same lifecycle lock as ordinary update policy changes.
 function mp_fleet_change(PDO $pdo, array $config, array $actor, int $client, int $agent, string $scope,
     int $revision, bool $off, ?callable $transport = null): bool
@@ -17,19 +17,20 @@ function mp_fleet_change(PDO $pdo, array $config, array $actor, int $client, int
     $c = $scope === 'client' ? $client : 0;
     $a = $scope === 'pc' ? $agent : 0;
     mp_active_tenant_write($pdo, $tenant, static function (PDO $p) use ($tenant, $user, $client, $agent, $c, $a, $scope, $revision, $off): void {
-        $q = $p->prepare("SELECT a.id FROM agents a JOIN clients c ON c.tenant_id=a.tenant_id AND c.id=a.client_id
+        $q = tenant_prepare($p, "SELECT a.id FROM agents a JOIN clients c ON c.tenant_id=a.tenant_id AND c.id=a.client_id
             JOIN users u ON u.tenant_id=a.tenant_id AND u.id=? AND u.role='admin' AND u.is_active=1 AND u.removed_at IS NULL
             WHERE a.tenant_id=? AND a.client_id=? AND a.id=? AND a.is_archived=0 FOR UPDATE");
         $q->execute([$user, $tenant, $client, $agent]);
         if (!$q->fetchColumn()) throw new RuntimeException('Target changed.');
         $q = $p->prepare('SELECT revision FROM frontera_switches WHERE tenant_id=? AND client_id=? AND agent_id=? FOR UPDATE');
         $q->execute([$tenant, $c, $a]);
-        if ((int)$q->fetchColumn() !== $revision) throw new RuntimeException('Reload policy.');
+        $current = (int)$q->fetchColumn();
+        if (!$off && $current !== $revision) throw new RuntimeException('Reload policy.');
         $p->prepare('INSERT INTO frontera_switches (tenant_id,client_id,agent_id,disabled,revision,changed_by,changed_at)
             VALUES (?,?,?,?,1,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE disabled=?,revision=revision+1,changed_by=?,changed_at=UTC_TIMESTAMP()')
             ->execute([$tenant, $c, $a, (int)$off, $user, (int)$off, $user]);
         mp_audit_write($p, $tenant, $user, $a ?: null, $off ? 'frontera_disabled' : 'frontera_enabled',
-            "scope=$scope client=$c revision=" . ($revision + 1), null, true);
+            "scope=$scope client=$c revision=" . ($current + 1), null, true);
     });
     if (!$off) return true;
     $fields = ['tenant_id' => $tenant] + ($c || $a ? ['client_id' => $client] : []) + ($a ? ['agent_id' => $a] : []);

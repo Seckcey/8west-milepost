@@ -60,6 +60,7 @@ function mp_computer_head(array $c): void
     $fronteraBusy = !empty($frontera['request_open']);
     // On a computer whose Frontera sessions follow the Windows screen, this says what that screen allows.
     $fronteraNotice = is_string($frontera['notice'] ?? null) ? $frontera['notice'] : null;
+    $fronteraMessage = null;
     $fronteraWhyNot = ($frontera['state'] ?? null) === 'ready' ? null : $fronteraNotice;
     // The existing recovery callout stays available whenever RustDesk needs work.
     $fronteraFallback = !$canConnect && $canConnectFrontera && !$fronteraBusy;
@@ -117,7 +118,7 @@ function mp_computer_head(array $c): void
         <?php endif; ?>
         <a class="ep-button<?= $canConnect && (!$canConnectFrontera || $fronteraBusy) ? ' btn-primary ep-button-primary' : '' ?>" href="remote.php?id=<?= $id ?>"><?= $canConnect ? 'Connect with RustDesk' : 'RustDesk setup' ?></a>
         <?php if (!$fronteraFallback):
-            $message = match (true) {
+            $fronteraMessage = match (true) {
                 !$online => 'Computer offline',
                 $fronteraWhyNot !== null => $fronteraWhyNot,
                 $fronteraBusy => 'A Frontera request is still open. Use Stop in its tab, or wait for it to expire.',
@@ -128,12 +129,10 @@ function mp_computer_head(array $c): void
                 ($frontera['state'] ?? '') === 'waiting' => 'Waiting for Frontera to check in',
                 default => 'Frontera is not available on this computer right now.',
             };
-            if ($online && $canConnect && ($frontera['state'] ?? '') === 'unavailable') $message .= ' Use RustDesk.';
-            if ($message !== null): ?>
-              <span class="muted small" id="cp-frontera-state"><?= e($message) ?></span>
-              <a href="<?= $fronteraRefresh ?>" aria-describedby="cp-frontera-state">Refresh status</a>
-            <?php endif; ?>
-        <?php endif; ?>
+            if ($online && $canConnect && ($frontera['state'] ?? '') === 'unavailable' && empty($frontera['mfa_required'])) {
+                $fronteraMessage .= ' Use RustDesk.';
+            }
+        endif; ?>
         <?php if ($isAdmin && isset($frontera['switches'])): ?>
           <details class="ep-actions-menu cp-menu">
             <summary class="ep-button">Frontera access <?= mp_endpoint_icon('chevron') ?></summary>
@@ -320,6 +319,11 @@ function mp_computer_head(array $c): void
       <?php if ($canFiles): ?><a class="ep-button" href="file_transfer.php?id=<?= $id ?>">Files</a><?php endif; ?>
     <?php endif; ?>
   </div>
+  <?php if ($fronteraMessage !== null): ?>
+    <p class="cp-head-note cp-frontera-note"><span id="cp-frontera-state"><?= e($fronteraMessage) ?></span>
+      <a href="<?= $fronteraRefresh ?>" aria-describedby="cp-frontera-state">Refresh status</a>
+    </p>
+  <?php endif; ?>
   <?php if ($native && $agentPlatform === 'linux' && $isAdmin && !$neverSeen && !$canTerminal && !empty($c['terminalWhy'])): ?>
     <p class="cp-head-note"><?= e($c['terminalWhy']) ?></p>
   <?php endif; ?>

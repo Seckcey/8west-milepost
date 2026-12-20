@@ -715,9 +715,12 @@ if ($isWindows && in_array($user['role'] ?? '', ['admin', 'tech'], true)
                 if ($isAdmin) $agent['frontera']['switches'] = $switches;
                 if (in_array(true, array_column($switches, 'disabled'), true)) {
                     $agent['frontera']['notice'] = 'Frontera is turned off.';
-                } elseif (isset($status['fleet_policy']) && auth_session_origin($_SESSION) === 'sso' && mp_fleet_fresh_claims() === null) {
+                } elseif (auth_session_origin($_SESSION) === 'sso'
+                    && mp_fleet_launch_claims($selection['config']['fleet'], $notice) === null) {
                     $agent['frontera']['state'] = 'unavailable';
-                    $agent['frontera']['notice'] = 'Sign in to 8 West ID again to start a new session.';
+                    $agent['frontera']['target'] = null;
+                    $agent['frontera']['mfa_required'] = $notice !== null;
+                    $agent['frontera']['notice'] = $notice ?? 'Sign in to 8 West ID again to start a new session.';
                 }
             }
         }

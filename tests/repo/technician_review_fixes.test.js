@@ -509,9 +509,11 @@ test('Computer page: an action bar by state, a facts strip, and five tabs over t
   assert.ok(workspace.includes("if (type) { type.value = 'restart'; type.dispatchEvent(new Event('change', { bubbles: true })); type.focus(); }"), 'Restart chooses the option; the form is what sends it');
   const fronteraOpen = `<form id="cp-frontera-open"<?= $class !== '' ? ' class="cp-connect"' : '' ?> method="post" action="<?= $v2 ? '/frontera-v2.php' : 'frontera.php' ?>">`;
   assert.deepEqual(head.split('\n').map((line) => line.trim()).filter((line) => line.startsWith('<form')), [
+    '<form method="post" action="/frontera-policy.php">',
     '<form method="post" class="inline-form cp-wake">',
     fronteraOpen,
-  ], 'the head only offers the Frontera and Wake forms');
+  ], 'the head only offers Wake, the admin switch and Frontera launch');
+  assert.match(head, /if \(\$isAdmin && isset\(\$frontera\['switches'\]\)\):[\s\S]{0,600}action="\/frontera-policy\.php">[\s\S]{0,120}name="csrf"/);
   const fronteraForm = head.match(/function mp_computer_head_frontera_form\([\s\S]*?\?>\s*(<form\b[\s\S]*?<\/form>)/)?.[1];
   assert.deepEqual(fronteraForm?.split('\n').map((line) => line.trim()), [
     fronteraOpen,

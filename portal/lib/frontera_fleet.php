@@ -6,7 +6,8 @@ declare(strict_types=1);
 function mp_fleet_valid_profile(mixed $fleet): bool
 {
     if (!is_array($fleet) || !mp_frontera_tunnel_require_exact_fields($fleet,
-        ['approval_ref', 'source', 'valid_from', 'releases'])
+        ['approval_ref', 'source', 'valid_from', 'releases', ...(array_key_exists('require_mfa', $fleet) ? ['require_mfa'] : [])])
+        || (array_key_exists('require_mfa', $fleet) && !is_bool($fleet['require_mfa']))
         || $fleet['source'] !== 'owner' || !is_string($fleet['approval_ref'])
         || !preg_match('/\A[a-zA-Z0-9][a-zA-Z0-9_.-]{0,95}\z/', $fleet['approval_ref'])
         || !mp_frontera_tunnel_positive_id($fleet['valid_from']) || $fleet['valid_from'] >= MP_FRONTERA_V1_TIME_CEILING
@@ -85,7 +86,7 @@ function mp_fleet_snapshot(PDO $pdo, array $config, string $revision, array $row
         // Only the exact previously approved installation retains the old wire
         // contract. A withdrawal or a newer, unlisted build cannot fall back.
         if (!mp_frontera_tunnel_console_chosen($config, $device['agent_id'])
-            || !in_array($row['agent_version'], ['1.33.10', '1.34.0'], true)
+            || !in_array($row['agent_version'], ['1.33.10', '1.34.0', '1.35.0'], true)
             || ($who !== null && $who !== $config['pilot_user_id'])) return null;
         $who = $config['pilot_user_id'];
         $config['staff_user_id'] = $who;
@@ -112,21 +113,51 @@ function mp_fleet_snapshot(PDO $pdo, array $config, string $revision, array $row
 }
 
 const MP_FLEET_AUTH_AGE_SECONDS = 900;
+const MP_FLEET_MFA_NOTICE = 'Sign in through 8 West ID with a second factor, or ask your administrator to enable it for your account.';
 
+// Only the protected switch-on operation requires a new sign-in. Every launch
+// (including the nominated pilot under a fleet profile) needs a current version.
 function mp_fleet_fresh_claims(): ?array
 {
+    return mp_fleet_verified_claims(true);
+}
+
+function mp_fleet_launch_claims(array $fleet, ?string &$notice = null): ?array
+{
+    $notice = null;
+    $claims = mp_fleet_verified_claims(false);
+    if (($fleet['require_mfa'] ?? true) !== false && !mp_fleet_second_factor($claims)) {
+        $notice = MP_FLEET_MFA_NOTICE;
+        return null;
+    }
+    return $claims;
+}
+
+function mp_fleet_second_factor(?array $claims): bool
+{
+    // This accepts only ID's verified completion event, never a local session
+    // hint, an enrollment flag, a role or a policy/grace decision.
+    return $claims !== null && suite_mfa_policy_evaluate($claims, time(), SUITE_MFA_POLICY_MAX_AGE)['compliant'];
+}
+
+function mp_fleet_verified_claims(bool $requireRecent): ?array
+{
+    // Milepost password sign-in has no local second factor or ID session version.
     if (auth_session_origin($_SESSION) !== 'sso') return null;
     [$claims] = suite_sso_current_claims_reason();
-    $now = time();
-    if (!is_int($claims['auth_time'] ?? null) || $claims['auth_time'] > $now + 120
-        || $now - $claims['auth_time'] > MP_FLEET_AUTH_AGE_SECONDS
-        || !is_int($claims['exp'] ?? null) || $claims['exp'] <= $now
-        || !is_string($claims['sub'] ?? null) || $claims['sub'] !== ($_SESSION['suite_subject'] ?? null)
-        || !suite_session_version_valid($_SESSION['suite_session_version'] ?? null)
-        || ($claims['8west:session_version'] ?? null) !== $_SESSION['suite_session_version']) return null;
+    if (!$claims || !mp_fleet_claims_bound($claims, $_SESSION, time(), $requireRecent)) return null;
     $feed = suite_revocation_current(cfg('suite_sso', []));
-    if (!mp_fleet_session_current($feed, $claims['sub'], $claims['8west:session_version'])) return null;
-    return $claims;
+    return mp_fleet_session_current($feed, $claims['sub'], $claims['8west:session_version']) ? $claims : null;
+}
+
+function mp_fleet_claims_bound(array $claims, array $session, int $now, bool $requireRecent): bool
+{
+    return (!$requireRecent || (is_int($claims['auth_time'] ?? null) && $claims['auth_time'] <= $now + 120
+            && $now - $claims['auth_time'] <= MP_FLEET_AUTH_AGE_SECONDS))
+        && is_int($claims['exp'] ?? null) && $claims['exp'] > $now
+        && is_string($claims['sub'] ?? null) && $claims['sub'] === ($session['suite_subject'] ?? null)
+        && suite_session_version_valid($session['suite_session_version'] ?? null)
+        && ($claims['8west:session_version'] ?? null) === $session['suite_session_version'];
 }
 
 function mp_fleet_session_current(array $feed, string $subject, string $version): bool
@@ -142,22 +173,23 @@ function mp_fleet_bind_attempt(PDO $pdo, array $staff, string $attempt, array $c
     $tenant = $staff['tenant_id'];
     if (tenant_require() !== $tenant || !mp_frontera_attempt($attempt)) throw new RuntimeException('Invalid attempt.');
     mp_active_tenant_write($pdo, $tenant, static function (PDO $p) use ($tenant, $staff, $attempt, $claims): void {
-        $check = $p->prepare('SELECT u.suite_subject FROM users u JOIN agents a ON a.tenant_id=u.tenant_id
+        $check = tenant_prepare($p, 'SELECT u.suite_subject FROM users u JOIN agents a ON a.tenant_id=u.tenant_id
             WHERE u.tenant_id=? AND u.id=? AND u.role=? AND u.is_active=1 AND u.removed_at IS NULL
             AND a.id=? AND a.client_id=? AND a.is_archived=0 AND a.isolated=0 FOR UPDATE');
         $check->execute([$tenant, $staff['user_id'], $staff['role'], $staff['agent_id'], $staff['client_id']]);
         if ($check->fetchColumn() !== $claims['sub']) throw new RuntimeException('Authority changed.');
-        $p->prepare('DELETE FROM frontera_attempts WHERE tenant_id=? AND expires_at<=UTC_TIMESTAMP() LIMIT 100')->execute([$tenant]);
+        $p->prepare('DELETE FROM frontera_attempts WHERE tenant_id=? AND last_verified_at<UTC_TIMESTAMP()-INTERVAL 1 DAY LIMIT 100')->execute([$tenant]);
         $p->prepare('INSERT INTO frontera_attempts
-            (tenant_id,client_id,agent_id,generation,attempt_hash,user_id,staff_role,subject,session_version,expires_at,created_at)
-            VALUES (?,?,?,?,UNHEX(?),?,?,?,?,?,UTC_TIMESTAMP())')
+            (tenant_id,client_id,agent_id,generation,attempt_hash,user_id,staff_role,subject,session_version,last_verified_at,created_at)
+            VALUES (?,?,?,?,UNHEX(?),?,?,?,?,UTC_TIMESTAMP(),UTC_TIMESTAMP())')
             ->execute([$tenant, $staff['client_id'], $staff['agent_id'], $staff['generation'], hash('sha256', $attempt),
-                $staff['user_id'], $staff['role'], $claims['sub'], $claims['8west:session_version'], gmdate('Y-m-d H:i:s', min($claims['exp'], time() + 1800))]);
+                $staff['user_id'], $staff['role'], $claims['sub'], $claims['8west:session_version']]);
         $q = $p->prepare('SELECT COUNT(DISTINCT agent_id) FROM frontera_attempts
             WHERE tenant_id=? AND user_id=? AND created_at>=UTC_TIMESTAMP()-INTERVAL 5 MINUTE');
         $q->execute([$tenant, $staff['user_id']]);
-        $action = (int)$q->fetchColumn() >= 5 ? 'frontera_rapid_access' : 'frontera_fleet_launch';
-        mp_audit_write($p, $tenant, $staff['user_id'], $staff['agent_id'], $action,
+        $rapid = (int)$q->fetchColumn() >= 5;
+        mp_audit_write($p, $tenant, $staff['user_id'], $staff['agent_id'],
+            $rapid ? 'frontera_rapid_access' : 'frontera_fleet_launch',
             'client=' . $staff['client_id'] . ' role=' . $staff['role'] . ' correlation=' . substr(hash('sha256', $attempt), 0, 24), null, true);
     });
 }
@@ -165,15 +197,22 @@ function mp_fleet_bind_attempt(PDO $pdo, array $staff, string $attempt, array $c
 function mp_fleet_attempt_actor(PDO $pdo, array $device, string $attempt, ?callable $feedReader = null): ?array
 {
     if ($pdo->inTransaction() || tenant_require() !== $device['tenant_id'] || !mp_frontera_attempt($attempt)) return null;
-    $q = $pdo->prepare('SELECT f.user_id,f.staff_role,f.subject,f.session_version FROM frontera_attempts f
+    $q = tenant_prepare($pdo, 'SELECT f.user_id,f.staff_role,f.subject,f.session_version,
+            f.last_verified_at < UTC_TIMESTAMP()-INTERVAL 5 MINUTE AS touch_due FROM frontera_attempts f
         JOIN users u ON u.tenant_id=f.tenant_id AND u.id=f.user_id AND u.role=f.staff_role AND BINARY u.suite_subject=BINARY f.subject
         WHERE f.tenant_id=? AND f.client_id=? AND f.agent_id=? AND f.generation=? AND f.attempt_hash=UNHEX(?)
-          AND f.expires_at>UTC_TIMESTAMP() AND u.is_active=1 AND u.removed_at IS NULL');
+          AND u.is_active=1 AND u.removed_at IS NULL');
     $q->execute([$device['tenant_id'], $device['client_id'], $device['agent_id'], $device['generation'], hash('sha256', $attempt)]);
     $actor = $q->fetch(PDO::FETCH_ASSOC);
     if (!$actor || !in_array($actor['staff_role'], ['tech', 'admin'], true)) return null;
     $feed = $feedReader ? $feedReader() : suite_revocation_current(cfg('suite_sso', []));
     if (!mp_fleet_session_current($feed, $actor['subject'], $actor['session_version'])) return null;
+    // Idle-row housekeeping only. Live grants require revalidation every minute.
+    if ($actor['touch_due']) {
+        $pdo->prepare('UPDATE frontera_attempts SET last_verified_at=UTC_TIMESTAMP()
+            WHERE tenant_id=? AND agent_id=? AND attempt_hash=UNHEX(?)')
+            ->execute([$device['tenant_id'], $device['agent_id'], hash('sha256', $attempt)]);
+    }
     return ['user_id' => (int)$actor['user_id'], 'role' => $actor['staff_role']];
 }
 
@@ -192,6 +231,7 @@ function mp_fleet_launch(PDO $pdo, array $snapshot, array $reply, array $fields,
             mp_frontera_tunnel_public_key_binding($fields['public_key']), $reply['attempt'], $transport);
         return mp_frontera_tunnel_unavailable();
     }
+    if (!isset($snapshot['fleet_policy'])) return $reply;
     $fleet = $snapshot['config']['fleet'];
     $enrollment = mp_frontera_device_identity(['id' => $staff['agent_id']] + $staff + $snapshot['enrollment_marker']);
     $reply['support'] = ['scope' => 'screen_and_control', 'enrollment_generation' => $enrollment['generation'],

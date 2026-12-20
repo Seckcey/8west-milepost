@@ -600,6 +600,15 @@ function mp_frontera_tunnel_test_run(): void
         'hostOrigin' => 'https://frontera-host.invalid',
         'hostSocketTarget' => 'wss://host-tunnel.example.com',
     ];
+    $kind = 'frontera_console_v2';
+    $renewable = ['payload' => $kind, 'admission_revision' => 1, 'hardExpiryMs' => MP_FRONTERA_TUNNEL_RENEWABLE_MS] + $validReg;
+    $wrongLifetime = ['hardExpiryMs' => MP_FRONTERA_TUNNEL_RENEWABLE_MS - 1] + $renewable;
+    mp_frontera_tunnel_test_assert(
+        mp_frontera_tunnel_validate_registration($renewable, $cfg, $enrolledBinding, $nowMs, $kind, true) !== null
+        && mp_frontera_tunnel_validate_registration($renewable, $cfg, $enrolledBinding, $nowMs, $kind, false) === null
+        && mp_frontera_tunnel_validate_registration($wrongLifetime, $cfg, $enrolledBinding, $nowMs, $kind, true) === null,
+        'Only the exact fleet console marker removes the fixed end'
+    );
     $proveReply = [
         'protocol' => MP_FRONTERA_TUNNEL_PROTOCOL,
         'state' => 'register_required',

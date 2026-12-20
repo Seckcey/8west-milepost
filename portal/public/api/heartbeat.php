@@ -103,12 +103,9 @@ $storedCaps  = $agent['capabilities_json'] ?? null;
 $rotated     = mp_heartbeat_rotated($storedCaps, $ver, $heartbeatPlatform);
 $revokeMarker = mp_token_rotated($storedCaps) && !$rotated;
 if (isset($in['capabilities']) && is_array($in['capabilities'])) {
-    $capSet = mp_capabilities_sanitize($in['capabilities']);
-    // Inventory only. Admission still requires a protected release or the exact pilot.
-    $reportConsole = $heartbeatPlatform === 'windows' && array_intersect(MP_FRONTERA_CONSOLE_PAYLOADS, $capSet) !== [];
-    if (!$reportConsole && array_intersect(MP_FRONTERA_CONSOLE_PAYLOADS, $capSet) !== []) {
-        $capSet = mp_capabilities_sanitize_without($in['capabilities'], MP_FRONTERA_CONSOLE_PAYLOADS);
-    }
+    // Console inventory has its own two slots outside the ordinary budget.
+    $capSet = mp_capabilities_sanitize_without($in['capabilities'], MP_FRONTERA_CONSOLE_PAYLOADS);
+    $console = $heartbeatPlatform === 'windows' ? mp_frontera_console_inventory($in['capabilities']) : [];
     // The terminal key for grant v2 (docs/TERMINAL_USER_SHELL_DESIGN.md §5): 'terminal_v2' is
     // stored only while the agent reports the id of its current term_key; otherwise it is stripped
     // and the key goes back in THIS response (HTTPS, bearer-authenticated, never the realtime
@@ -118,7 +115,8 @@ if (isset($in['capabilities']) && is_array($in['capabilities'])) {
     [$capSet, $termKeyToSend] = mp_term_heartbeat_key($capSet, $in['terminal_key_id'] ?? null,
         $rotated ? mp_term_agent_key($agent) : '', $heartbeatPlatform);
     $capSet = mp_heartbeat_keep_rotation($capSet, $rotated);
-    if ($reportConsole) {
+    if ($console !== []) {
+        array_push($capSet, ...$console);
         $capSet = mp_frontera_candidate_add($capSet, $in['frontera_candidate_sha256'] ?? null);
         $marker = mp_frontera_release_marker($in['frontera_helper_version'] ?? null, $in['frontera_installer_sha256'] ?? null);
         if ($marker !== null) $capSet[] = $marker;
@@ -218,21 +216,6 @@ try {
                 throw new TenantLifecycleInvalid('heartbeat agent ownership changed');
             }
             $priorMacCredential = (string)($ownerRow['rustdesk_pass'] ?? '');
-            if ($heartbeatPlatform === 'windows' && (cfg('rustdesk_storage_key') !== null || str_starts_with($priorMacCredential, '!rd-v1:'))) {
-                try {
-                    require_once __DIR__ . '/../../lib/rustdesk_storage.php';
-                    $rdPass = mp_rd_store($transactionPdo, $heartbeatTenantId, (int)$agent['id'], $rdPass,
-                        $priorMacCredential, cfg('rustdesk_storage_key'));
-                } catch (Throwable) {
-                    // No cleartext fallback. Preserve the existing value and the check-in.
-                    $rdPass = '';
-                    // The retained credential may predate a rotation. Do not pair
-                    // it with a new device ID or advertise a fresh handoff.
-                    $rdId = '';
-                    $rdStatus = mp_remote_status_sanitize([], '', null, false, 'windows');
-                    error_log('[milepost] Windows credential storage unavailable');
-                }
-            }
             // The marker decision above used the row read before this lock. A raw-token hello may
             // have revoked the marker since (verify_agent.php). Decide again from the locked row: if
             // it no longer counts as rotated, this heartbeat must not put the marker back, keep a v2

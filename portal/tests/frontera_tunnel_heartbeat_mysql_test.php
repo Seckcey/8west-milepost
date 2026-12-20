@@ -31,9 +31,9 @@ function frt_heartbeat(string $upstream, string $bearer, bool $support = false, 
 }
 
 /** Issue only synthetic, same-origin requests to the disposable portal. Never follow the ID redirect. */
-function frt_local_page(string $upstream, string $cookie, array $fields, bool $json = false): array
+function frt_local_page(string $upstream, string $cookie, array $fields, bool $json = false, bool $policy = false): array
 {
-    $curl = curl_init($upstream . '/frontera-v2.php');
+    $curl = curl_init($upstream . ($policy ? '/frontera-policy.php' : '/frontera-v2.php'));
     try {
         curl_setopt_array($curl, [
             CURLOPT_POST => true, CURLOPT_POSTFIELDS => http_build_query($fields), CURLOPT_COOKIE => $cookie,
@@ -150,8 +150,16 @@ try {
     frt_check(array_keys($ordinary) === ['contract', 'generation', 'ttl_seconds'] && str_contains($stored, 'frontera_candidate:' . $parts)
         && str_contains($stored, 'frontera_console_v1'), 'Inventory does not grant console access');
     $others = array_slice(array_values(array_diff(array_keys(mp_capabilities_registry()), MP_FRONTERA_CONSOLE_PAYLOADS)), 0, 32);
-    $full = json_decode($beat(['capabilities' => ['frontera_console_v1', ...$others]])[1], true);
-    frt_check(count($full) > 20 && in_array('frontera_console_v1', $full, true), 'Bounded full capability list keeps the report');
+    $full = mp_capabilities_from_stored($beat(['capabilities' => $others])[1]);
+    frt_check(count($full) > 20, 'Exercise a full list of ordinary capabilities');
+    foreach ([['frontera_console_v1', ...$others], [...MP_FRONTERA_CONSOLE_PAYLOADS, ...$others],
+              [...$others, 'frontera_console_v2']] as $input) {
+        $storedCaps = $beat(['agent_version' => '1.33.10', 'capabilities' => $input])[1];
+        $decoded = mp_capabilities_from_stored($storedCaps);
+        frt_check(array_values(array_diff($decoded, MP_FRONTERA_CONSOLE_PAYLOADS)) === $full
+            && array_values(array_intersect($decoded, MP_FRONTERA_CONSOLE_PAYLOADS)) === mp_frontera_console_inventory($input),
+            'A full list loses nothing to an entry that does not count');
+    }
     frt_config($root, $config, ['console_pilot' => ['agent_id' => 32] + $pilot] + $chosen);
     frt_check($beat()[0] === $ordinary && str_contains($beat()[1], 'frontera_candidate:'), 'A different nomination still grants nothing');
     frt_config($root, $config, $chosen);

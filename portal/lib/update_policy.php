@@ -50,17 +50,22 @@ function agent_update_resolve_current(PDO $pdo, array $identity, bool $consumeTa
                     ->execute([$tenantId, $agentId, (string)$row['target_version']]);
                 $row['target_version'] = '';
             }
-            $release = null;
+            $release = $fleet = null;
             $settings = cfg('frontera', []);
             if (isset($settings['staff_tunnel_v2']['fleet']) && mp_agent_platform($row) === 'windows') {
                 require_once __DIR__ . '/frontera_offers.php';
                 $profile = mp_frontera_tunnel_config();
-                $target = cfg('agent_update', [])['core_target_version'] ?? '';
-                if ($profile === null || $profile['tenant_id'] !== $tenantId) return null;
-                foreach ($profile['fleet']['releases'] as $r) {
-                    if ($target === $r['agent_version']) $release = $r;
+                if (isset($profile['fleet']) && $profile['tenant_id'] === $tenantId) {
+                    $fleet = $profile['fleet'];
+                    $target = cfg('agent_update', [])['core_target_version'] ?? '';
+                    foreach ($fleet['releases'] as $r) {
+                        if ($target === $r['agent_version']) $release = $r;
+                        if ($consumeTarget && ($target === $r['agent_version']
+                            || (is_array($fleetReport) && ($fleetReport['installer_sha256'] ?? null) === $r['installer_sha256']))) {
+                            mp_fleet_report($p, $row, $r, $fleet, $fleetReport);
+                        }
+                    }
                 }
-                if ($release && $consumeTarget) mp_fleet_report($p, $row, $release, $profile['fleet'], $fleetReport);
             }
             if (agent_update_policy_state($row)['held']) return null;
             // Never clear or replay a job to make a computer eligible. A running operation,
@@ -69,7 +74,7 @@ function agent_update_resolve_current(PDO $pdo, array $identity, bool $consumeTa
             $busy->execute([$tenantId, $agentId]);
             if ($busy->fetchColumn() !== false) return null;
             $offer = resolve_agent_update($row);
-            if (($offer['variant'] ?? '') === 'core' && isset($settings['staff_tunnel_v2']['fleet'])) {
+            if (($offer['variant'] ?? '') === 'core' && $fleet !== null) {
                 if (!$release || $offer['sha256'] !== $release['installer_sha256']
                     || $offer['target_version'] !== $release['agent_version'] || !mp_fleet_offer($p, $row, $release)) return null;
             }

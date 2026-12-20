@@ -21,6 +21,11 @@ check(is_array($reg) && count($reg) >= 10, 'A1 registry has the v1 capability se
 check(count($reg) === 55, 'the merged registry has exactly 55 capabilities');
 check($reg['frontera_support_v1']['platforms'] === ['windows']
     && $reg['frontera_support_v1']['min_version'] === '1.33.4', 'Windows support approval requires a capable build');
+$full = array_slice(array_values(array_diff(array_keys($reg), MP_FRONTERA_CONSOLE_PAYLOADS)), 0, 32);
+foreach ([[...MP_FRONTERA_CONSOLE_PAYLOADS, ...$full], [...$full, ...MP_FRONTERA_CONSOLE_PAYLOADS]] as $inventory) {
+    check(mp_capabilities_from_stored(json_encode($inventory)) === [...$full, ...MP_FRONTERA_CONSOLE_PAYLOADS],
+        'Both console payloads leave all 32 ordinary capability slots intact in either order');
+}
 $consoleRow = ['os_name' => 'Windows 11 Pro', 'agent_version' => '1.33.8', 'capabilities_json' => '["frontera_console_v1"]'];
 check($reg['frontera_console_v1']['platforms'] === ['windows'] && mp_agent_supports_capability($consoleRow, 'frontera_console_v1'),
     'Frontera on the Windows sign-in and lock screen is for Windows only');

@@ -39,3 +39,4 @@ westy_workflow|60|* * * * *|docs/WESTY_WORKFLOW_SCHEDULER.md; verified live 2026
 # westy_eval_export is an on-demand, read-only export of scrubbed case facts.
 # bitdefender_backfill is an on-demand operator tool: --plan is read-only; --apply queues setup for a named administrator.
 # cron_heartbeat_check is the independent 15-minute watchdog; it does not watch itself.
+# publish_rustdesk and clear_frontera_stop are manual operator tools only.

@@ -112,8 +112,11 @@ html[data-theme="dark"] .ep-meter meter::-webkit-meter-bar{background:var(--mp-c
 .mp-crumbs:has(+ .cp-head) li:last-child{flex:0 1 auto;min-width:0}
 .mp-crumbs:has(+ .cp-head) li:last-child a{display:block;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;line-height:36px}
 @media(max-width:780px){.mp-crumbs:has(+ .cp-head) li:last-child a{line-height:44px}}
-.cp-actions{flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:10px}
+.cp-actions{max-width:100%;min-width:0;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:10px}
 .cp-actions .ep-actions-menu{margin-left:0}
+.cp-frontera-note{min-width:0;overflow-wrap:anywhere}
+.cp-frontera-note a{display:inline-block;margin-inline-start:.35em}
+.cp-actions .cp-connect,.cp-actions .cp-connect button{max-width:100%;white-space:normal;text-align:center}
 .cp-actions .cp-wake,.cp-actions .cp-connect{display:inline-flex;margin:0}
 .cp-actions .ep-button svg{transition:transform .15s ease}
 .cp-menu[open]>summary svg{transform:rotate(180deg)}

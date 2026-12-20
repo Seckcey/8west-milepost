@@ -658,9 +658,10 @@ function mp_frontera_tunnel_device_snapshot(
         $row = mp_frontera_device_enrollment($pdo, $config['tenant_id'], $authenticated, true);
         if (!$row || !mp_frontera_tunnel_config_current($rawFrontera, $rawBaseUrl, $revision)) return null;
         $snapshot = mp_fleet_snapshot($pdo, $config, $revision, $row, $requireOnline);
-        if ($attempt !== null && isset($snapshot['fleet_policy'])) {
+        if ($attempt !== null && $snapshot !== null) {
             $actor = mp_fleet_attempt_actor($pdo, $snapshot['staff'], $attempt);
-            if ($actor === null) return null;
+            if ($actor === null || (isset($snapshot['staff']['user_id'])
+                && ($snapshot['staff']['user_id'] !== $actor['user_id'] || $snapshot['staff']['role'] !== $actor['role']))) return null;
             $snapshot['staff'] += $actor;
             $snapshot['config']['staff_user_id'] = $actor['user_id'];
         }
@@ -703,7 +704,7 @@ function mp_frontera_tunnel_heartbeat_offer(PDO $pdo, array $authenticated): ?ar
         'generation' => $snapshot['staff']['generation'],
         'ttl_seconds' => 90,
     ] + ($snapshot['console'] ?? []) + (isset($snapshot['fleet_policy']) ? [
-        'fleet_policy' => $snapshot['fleet_policy'], 'idle_seconds' => 20,
+        'fleet_policy' => $snapshot['fleet_policy'], 'idle_seconds' => 60,
     ] : []);
 }
 
@@ -800,6 +801,8 @@ function mp_frontera_tunnel_guarded_call(
         }
     }
 
+    // Private registration metadata only. The public device parser rejects it.
+    if ($operation === 'registration_open' && isset($before['fleet_policy'])) $bridgeFields['fleet'] = true;
     if (mp_frontera_tunnel_build_request($operation, $bridgeFields) === null) {
         return $unavailable;
     }
@@ -899,8 +902,11 @@ function mp_frontera_tunnel_device_call(
     if ($operation !== 'poll' || $reply['state'] !== 'launch') {
         return $reply;
     }
-    if (isset($snapshot['fleet_policy'])) {
-        return mp_fleet_launch($pdo, $snapshot, $reply, $operationFields, $supportV1, $transport);
+    if (isset($snapshot['config']['fleet'])) {
+        // The pilot retains its original receipt, but under the fleet profile
+        // it must wait for the same checked launch record as any other PC.
+        $reply = mp_fleet_launch($pdo, $snapshot, $reply, $operationFields, $supportV1, $transport);
+        if ($reply['state'] !== 'launch' || isset($snapshot['fleet_policy'])) return $reply;
     }
     if ($console !== null && !$supportV1) {
         // Nobody at a sign-in screen can be asked. Without the receipt there is no session.

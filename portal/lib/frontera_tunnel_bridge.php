@@ -12,6 +12,8 @@ const MP_FRONTERA_TUNNEL_BODY_LIMIT = 4096;
 const MP_FRONTERA_TUNNEL_MAX_FIELDS = 15; // register_host with its payload.
 const MP_FRONTERA_TUNNEL_REGISTER_WINDOW_MS = 12_000;
 const MP_FRONTERA_TUNNEL_MAX_LIFETIME_MS = 1_800_000;
+// Exact signed v2 marker for a grant-renewed fleet console, never a grant itself.
+const MP_FRONTERA_TUNNEL_RENEWABLE_MS = 253_402_300_799_000;
 const MP_FRONTERA_TUNNEL_CONNECT_TIMEOUT_MS = 500;
 const MP_FRONTERA_TUNNEL_CALL_TIMEOUT_MS = 1500;
 const MP_FRONTERA_TUNNEL_STOP_TIMEOUT_MS = 5000;
@@ -471,6 +473,7 @@ function mp_frontera_tunnel_validate_request(array $request): ?array
             return null;
         }
         array_push($expected, ...$consoleFields);
+        if ($op === 'registration_open' && ($request['fleet'] ?? null) === true) $expected[] = 'fleet';
     }
 
     if (!mp_frontera_tunnel_require_exact_fields($request, $expected)) {
@@ -657,7 +660,8 @@ function mp_frontera_tunnel_validate_response(
             $enrolledBinding = mp_frontera_tunnel_public_key_binding($validatedReq['public_key']);
             $registration = $enrolledBinding === null
                 ? null
-                : mp_frontera_tunnel_validate_registration($reply['registration'], $endpoints, $enrolledBinding, $now, $payload);
+                : mp_frontera_tunnel_validate_registration($reply['registration'], $endpoints, $enrolledBinding, $now, $payload,
+                    isset($profileConfig['fleet']));
             if ($registration === null) {
                 return null;
             }
@@ -688,7 +692,8 @@ function mp_frontera_tunnel_validate_response(
                     $endpoints,
                     $enrolledBinding,
                     $now,
-                    $payload
+                    $payload,
+                    isset($profileConfig['fleet'])
                 );
             if ($bootstrap === null
                 || ($operation === 'register_host' && !hash_equals($validatedReq['session'], $bootstrap['sid']))) {
@@ -753,7 +758,8 @@ function mp_frontera_tunnel_validate_registration(
     array $endpoints,
     string $enrolledBindingHex,
     int $nowMs,
-    ?string $payload = null
+    ?string $payload = null,
+    bool $fleet = false
 ): ?array {
     $expected = [
         'binding',
@@ -778,7 +784,8 @@ function mp_frontera_tunnel_validate_registration(
         || $reg['registerByMs'] <= $nowMs
         || $reg['registerByMs'] > $nowMs + MP_FRONTERA_TUNNEL_REGISTER_WINDOW_MS
         || $reg['hardExpiryMs'] <= $nowMs
-        || $reg['hardExpiryMs'] > $nowMs + MP_FRONTERA_TUNNEL_MAX_LIFETIME_MS
+        || ($reg['hardExpiryMs'] > $nowMs + MP_FRONTERA_TUNNEL_MAX_LIFETIME_MS
+            && !($fleet && $payload !== null && $reg['hardExpiryMs'] === MP_FRONTERA_TUNNEL_RENEWABLE_MS))
         || $reg['registerByMs'] > $reg['hardExpiryMs']
         || $reg['viewerOrigin'] !== $endpoints['viewer_origin']
         || $reg['hostOrigin'] !== $endpoints['host_origin']
@@ -798,7 +805,8 @@ function mp_frontera_tunnel_validate_bootstrap(
     array $endpoints,
     string $enrolledBindingHex,
     int $nowMs,
-    ?string $payload = null
+    ?string $payload = null,
+    bool $fleet = false
 ): ?array {
     $expected = [
         'role',
@@ -826,7 +834,8 @@ function mp_frontera_tunnel_validate_bootstrap(
         || !mp_frontera_tunnel_base64url_nonzero($boot['authorityPublicKey'], 32)
         || !is_int($boot['hardExpiryMs'])
         || $boot['hardExpiryMs'] <= $nowMs
-        || $boot['hardExpiryMs'] > $nowMs + MP_FRONTERA_TUNNEL_MAX_LIFETIME_MS
+        || ($boot['hardExpiryMs'] > $nowMs + MP_FRONTERA_TUNNEL_MAX_LIFETIME_MS
+            && !($fleet && $payload !== null && $boot['hardExpiryMs'] === MP_FRONTERA_TUNNEL_RENEWABLE_MS))
         || !is_array($boot['tickets'])
         || !mp_frontera_tunnel_require_exact_fields($boot['tickets'], ['control', 'media'])
         || !mp_frontera_tunnel_distinct_keypair($boot['tickets']['control'], $boot['tickets']['media'])) {

@@ -23,7 +23,9 @@ function mp_frontera_tunnel_staff_reply(
     header("Content-Security-Policy: default-src 'none'; style-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action $forms");
     header('Content-Type: text/html; charset=utf-8');
     $message = match ($reply['state']) {
-        'sign_in_required' => 'You signed in with a Milepost password. This computer requires 8 West ID for Frontera.',
+        'second_factor_required' => MP_FLEET_MFA_NOTICE,
+        'sign_in_required' => !empty($reply['needs_factor']) ? MP_FLEET_MFA_NOTICE
+            : 'You signed in with a Milepost password. This computer requires 8 West ID for Frontera.',
         // Only a refused start comes here. The reason alone can read as if it were starting now.
         'not_ready' => 'Frontera did not start. ' . $reply['notice'],
         // The viewer says the same about a Stop.
@@ -148,8 +150,8 @@ function mp_frontera_tunnel_staff_open(
         mp_frontera_tunnel_staff_reply(503, $unavailable, $json, $agentId);
     }
     $before = $read();
-    if (isset($before['fleet_policy']) && mp_fleet_fresh_claims() === null) {
-        mp_frontera_tunnel_staff_reply(403, $unavailable, $json, $agentId);
+    if (isset($config['fleet']) && mp_fleet_launch_claims($config['fleet'], $notice) === null) {
+        mp_frontera_tunnel_staff_reply(403, $notice === null ? $unavailable : ['state' => 'second_factor_required'], $json, $agentId);
     }
     if ($before === null || $before['config'] !== $config || mp_frontera_tunnel_viewer($config, $before['console']['payload'] ?? null) === null) {
         mp_frontera_tunnel_staff_reply(503, $unavailable, $json, $agentId);
@@ -260,6 +262,9 @@ function mp_frontera_tunnel_staff_run(
         $assetsReady = $op !== 'connect' || ($config !== null && mp_frontera_tunnel_viewer($config, $console['payload'] ?? null) !== null);
         $before = $read();
         $valid = $assetsReady && $before !== null && hash_equals($record['snapshot'], mp_frontera_tunnel_staff_snapshot_pin($before, $console));
+        if ($valid && $op === 'connect' && isset($before['config']['fleet'])) {
+            $valid = mp_fleet_launch_claims($before['config']['fleet']) !== null;
+        }
         if ($valid && $op === 'connect') {
             $target = mp_frontera_tunnel_staff_target($staff, $before['config'], $record['binding'], $console);
             $valid = $target !== null
@@ -298,10 +303,10 @@ function mp_frontera_tunnel_staff_run(
     $now = mp_frontera_tunnel_now_ms();
     if ($ownsReservation && $currentAuthority && $now < $reservation['operation_expires']) {
         $accepted = mp_frontera_tunnel_staff_accept($reservation, $reply, $now);
-        if ($accepted !== null && $op === 'connect' && isset($before['fleet_policy'])) {
+        if ($accepted !== null && $op === 'connect' && isset($before['config']['fleet'])) {
             try {
-                $claims = mp_fleet_fresh_claims();
-                if ($claims === null) throw new RuntimeException('Fresh sign-in required.');
+                $claims = mp_fleet_launch_claims($before['config']['fleet']);
+                if ($claims === null) throw new RuntimeException('Launch authorization changed.');
                 mp_fleet_bind_attempt($pdo, $staff, $reply['attempt'], $claims);
             } catch (Throwable) {
                 $accepted = null; // Run the ordinary exact-attempt cancellation below.
@@ -380,7 +385,11 @@ try {
     }
 
     if (current_user() === null) {
-        mp_frontera_tunnel_staff_reply(403, $unavailable, $json);
+        // Global ID enforcement can refuse the login before the fleet check.
+        // Give the same next step without admitting the session or the target.
+        $profile = mp_frontera_tunnel_config();
+        $needsFactor = $input['action'] === 'open' && isset($profile['fleet']) && ($profile['fleet']['require_mfa'] ?? true);
+        mp_frontera_tunnel_staff_reply(403, $needsFactor ? ['state' => 'second_factor_required'] : $unavailable, $json);
     }
     $actor = mp_frontera_tunnel_staff_actor(require_login('clients.php'));
     $sessionId = session_id();
@@ -413,7 +422,8 @@ try {
                 mp_frontera_tunnel_staff_reply(403, $unavailable, false);
             }
             if ($input['action'] === 'open') {
-                mp_frontera_tunnel_staff_reply(200, ['state' => 'sign_in_required'], false, $input['id'], $input['csrf']);
+                mp_frontera_tunnel_staff_reply(200, ['state' => 'sign_in_required',
+                    'needs_factor' => isset($config['fleet']) && ($config['fleet']['require_mfa'] ?? true)], false, $input['id'], $input['csrf']);
             }
             $destination = suite_login_handoff_url(client_dashboard_return_path($selected['client_id']));
             logout();

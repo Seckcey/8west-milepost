@@ -253,6 +253,11 @@ function mp_capabilities_sanitize_without($value, array $without): array
     return $out;
 }
 
+function mp_frontera_console_inventory(array $value): array
+{
+    return mp_capabilities_sanitize_without($value, array_diff(array_keys(mp_capabilities_registry()), MP_FRONTERA_CONSOLE_PAYLOADS));
+}
+
 /**
  * Decode a stored agents.capabilities_json cell into a sanitized set. '' / NULL / invalid JSON → [].
  * Use mp_capabilities_stored_reported() when the caller must distinguish an explicit [] report
@@ -266,7 +271,8 @@ function mp_capabilities_from_stored($json): array
     $j = trim((string)$json);
     if ($j === '') return [];
     $d = json_decode($j, true);
-    return is_array($d) && array_is_list($d) ? mp_capabilities_sanitize($d) : [];
+    if (!is_array($d) || !array_is_list($d)) return [];
+    return [...mp_capabilities_sanitize_without($d, MP_FRONTERA_CONSOLE_PAYLOADS), ...mp_frontera_console_inventory($d)];
 }
 
 /** True when storage contains a valid JSON list, including the meaningful explicit empty list. */
