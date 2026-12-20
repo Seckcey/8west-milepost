@@ -20,7 +20,11 @@ function mp_frontera_tunnel_console_pilot(mixed $pilot, array $clients): ?array
 {
     return is_array($pilot) && mp_frontera_tunnel_require_exact_fields($pilot, [
         'enabled', 'client_id', 'agent_id', 'enrollment_generation', 'candidate_sha256',
+        ...(array_key_exists('direct_browser', $pilot) ? ['direct_browser', 'direct_pair_sha256'] : []),
     ]) && $pilot['enabled'] === true
+        && (!array_key_exists('direct_browser', $pilot)
+            || (is_string($pilot['direct_browser']) && preg_match('~^(Chrome|Edge)/[0-9]{1,4}(?:\.[0-9]{1,6}){3}$~D', $pilot['direct_browser'])
+                && mp_frontera_tunnel_sha256_hex($pilot['direct_pair_sha256'])))
         && mp_frontera_tunnel_positive_id($pilot['agent_id'])
         && mp_frontera_tunnel_positive_id($pilot['client_id'])
         && ($clients[$pilot['agent_id']] ?? null) === $pilot['client_id']

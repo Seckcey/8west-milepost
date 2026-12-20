@@ -148,6 +148,28 @@ function console_run(string $root, string $kind): void
 
     require_once "$root/lib/render.php";
     require_once "$root/lib/frontera_tunnel_assets.php";
+    if ($direct) {
+        $live = ['phase' => 'connected', 'console' => ['payload' => $kind], 'version' => 3,
+            'operation' => null, 'retain_until' => 90000, 'attempt' => 'fixture'];
+        $pending = mp_frontera_tunnel_staff_cancel($live, 1000);
+        console_check($pending['phase'] === 'stopping' && $pending['version'] === 4
+            && mp_frontera_tunnel_staff_cancel($pending, 8999) === $pending, 'duplicate Stop keeps the first reservation');
+        $expired = mp_frontera_tunnel_staff_cancel($pending, 9000);
+        console_check($expired['phase'] === 'stop_unconfirmed' && $expired['version'] === 5
+            && $expired['attempt'] === $live['attempt'], 'a missing collector expires at the original boundary and preserves revocation scope');
+        console_check(mp_frontera_tunnel_staff_cancel($expired, 9010) === $expired
+            && mp_frontera_tunnel_staff_finish_stop($expired, 'stop_confirmed') === $expired, 'no late upgrade from a negative');
+        $connecting = ['attempt' => null, 'operation' => 'connect', 'operation_expires' => 60000] + $live;
+        $canceling = mp_frontera_tunnel_staff_cancel($connecting, 1000);
+        console_check($canceling['operation'] === 'connect' && $canceling['operation_expires'] === 1000
+            && mp_frontera_tunnel_staff_record_blocks_open($canceling, 8999)
+            && !mp_frontera_tunnel_staff_record_blocks_open($canceling, 9000)
+            && mp_frontera_tunnel_staff_cancel($canceling, 9000)['phase'] === 'stop_unconfirmed',
+            'cancellation during Connect keeps the original Stop window instead of the Connect timeout');
+        console_check(mp_frontera_tunnel_staff_stop_expired($pending, 999), 'clock reversal cannot open a fresh window');
+        $positive = mp_frontera_tunnel_staff_finish_stop($pending, 'stop_confirmed');
+        console_check(mp_frontera_tunnel_staff_cancel($positive, 9001) === $positive, 'an on-time resolution stays resolved');
+    }
     $stored = static fn(array $claims, mixed $digest) => mp_frontera_candidate_stored(json_encode(
         mp_frontera_tunnel_heartbeat_inventory(mp_capabilities_sanitize($claims), $claims, $digest)));
     console_check($stored($both, CONSOLE_PARTS) === CONSOLE_PARTS, 'the exact claim and digest survive the heartbeat');
@@ -196,6 +218,12 @@ function console_run(string $root, string $kind): void
         $pilot + ['tenant_id' => 11], ...array_map(static fn(string $name): array => array_diff_key($pilot, [$name => true]), array_keys($pilot)),
     ] as $index => $wrong) {
         console_check($read($wrong) === $off, "wrong object $index is the same as no object");
+    }
+    $qualified = ['direct_browser' => 'Edge/120.0.1.2', 'direct_pair_sha256' => str_repeat('ad', 32)] + $pilot;
+    console_check(($read($qualified)['config']['console_pilot'] ?? null) === $qualified, 'the pilot may name one exact qualified browser and pair');
+    foreach ([['direct_browser' => 'Edge/*'] + $qualified, ['direct_pair_sha256' => 'wrong'] + $qualified,
+        ['direct_browser' => 'Chrome/120.0.1.2'] + $pilot, ['direct_pair_sha256' => str_repeat('ad', 32)] + $pilot] as $wrong) {
+        console_check($read($wrong) === $off, 'an incomplete or ambiguous pilot cannot qualify');
     }
     $second = ['client_id' => 24, 'agent_id' => 32] + $pilot;
     console_check(!isset(mp_frontera_tunnel_for_agent($read($second)['config'], 31)['console_pilot'])

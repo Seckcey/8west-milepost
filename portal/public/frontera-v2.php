@@ -27,6 +27,7 @@ function mp_frontera_tunnel_staff_reply(
         // Only a refused start comes here. The reason alone can read as if it were starting now.
         'not_ready' => 'Frontera did not start. ' . $reply['notice'],
         // The viewer says the same about a Stop.
+        'stopping' => 'Stop is in progress. Refresh status to check the result.',
         'stopped' => 'Request canceled. No connection was opened.',
         'stop_confirmed' => 'Session ended. The computer confirmed that it stopped.',
         'stop_unconfirmed' => 'Not confirmed: this computer may still be connected. Go back to the computer and choose Refresh status.',
@@ -80,6 +81,15 @@ function mp_frontera_tunnel_staff_page(array $config, array $record, string $csr
         . "connect-src {$https}{$endpoint} {$wss}/frontera/v2/control {$wss}/frontera/v2/media; "
         . "frame-ancestors 'none'; base-uri 'none'; form-action {$https}{$endpoint}");
     header('Content-Type: text/html; charset=utf-8');
+    // An operator records a packet-qualified browser version only on the
+    // one approved v3 installation. Never send route addresses to the portal.
+    $browser = $config['console_pilot']['direct_browser'] ?? null;
+    $pair = $config['console_pilot']['direct_pair_sha256'] ?? null;
+    $eligible = mp_frontera_tunnel_sha256_hex($pair) && ($record['console']['payload'] ?? null) === 'frontera_console_v3'
+        && mp_frontera_tunnel_console_chosen($config, $record['staff']['agent_id'])
+        && $config['staff_user_id'] === $record['staff']['user_id']
+        && ($record['console']['candidate_sha256'] ?? null) === $config['console_pilot']['candidate_sha256']
+        && is_string($browser) && preg_match('~^(Chrome|Edge)/[0-9]{1,4}(?:\.[0-9]{1,6}){3}$~D', $browser);
     $jsSri = 'sha256-' . base64_encode(hex2bin($config['asset_js_sha256']));
     $cssSri = 'sha256-' . base64_encode(hex2bin($config['asset_css_sha256']));
     ?>
@@ -93,7 +103,7 @@ function mp_frontera_tunnel_staff_page(array $config, array $record, string $csr
   <script src="<?= $script ?>" integrity="<?= e($jsSri) ?>" defer></script>
 </head>
 <body>
-<main id="ft-root"<?= ($record['console']['payload'] ?? null) === 'frontera_console_v3'
+<main id="ft-root"<?= $eligible ? ' data-direct-browser="' . e($browser) . '" data-direct-pair="' . e($pair) . '"' : '' ?><?= ($record['console']['payload'] ?? null) === 'frontera_console_v3'
     ? ' data-payload="frontera_console_v3"' : (isset($record['console']) ? ' data-payload="console"' : '') ?>>
   <header>
     <div>
@@ -180,8 +190,9 @@ function mp_frontera_tunnel_staff_save_stop(Closure $reopen, array $record, stri
 {
     try {
         if ($reopen() && mp_frontera_tunnel_staff_same_reservation($_SESSION[MP_FRONTERA_TUNNEL_STAFF_SLOT] ?? null, $record)) {
-            $_SESSION[MP_FRONTERA_TUNNEL_STAFF_SLOT] = mp_frontera_tunnel_staff_finish_stop($record, $state);
-            return session_write_close();
+            $expired = mp_frontera_tunnel_staff_stop_expired($record, mp_frontera_tunnel_now_ms());
+            $_SESSION[MP_FRONTERA_TUNNEL_STAFF_SLOT] = mp_frontera_tunnel_staff_finish_stop($record, $expired ? 'stop_unconfirmed' : $state);
+            return session_write_close() && !$expired;
         }
     } catch (Throwable) {
         return false;
@@ -208,6 +219,15 @@ function mp_frontera_tunnel_staff_stop(array $record, ?array $config, Closure $r
     $_SESSION[MP_FRONTERA_TUNNEL_STAFF_SLOT] = $canceled;
     $saved = session_write_close();
     $state = $canceled['phase'];
+    $direct = ($record['console']['payload'] ?? null) === 'frontera_console_v3';
+    if ($direct && $saved && $state === 'stopping' && ($record['version'] === $canceled['version'] || $canceled['operation'] !== null)) {
+        mp_frontera_tunnel_staff_reply(202, ['state' => 'stopping'], $json, $record['staff']['agent_id']);
+    }
+    if ($direct && $state === 'stop_unconfirmed' && $config !== null && mp_frontera_tunnel_now_ms() < $record['retain_until']) {
+        // Scoped revocation may be retried, but its outcome cannot upgrade
+        // a negative. stop_exact verifies the original transport and binding.
+        mp_frontera_tunnel_staff_stop_exact($config, $record);
+    }
     if ($state === 'stopping' && $record['version'] !== $canceled['version'] && $canceled['operation'] === null) {
         $settings = cfg('frontera', []);
         $baseUrl = cfg('base_url', '');
@@ -313,9 +333,18 @@ function mp_frontera_tunnel_staff_run(
     if ($op === 'connect' && mp_frontera_attempt($reply['attempt'] ?? null)) {
         $reservation['attempt'] = $reply['attempt'];
     }
+    $directConnect = $op === 'connect' && ($console['payload'] ?? null) === 'frontera_console_v3';
+    $lateConnect = $directConnect && $current !== null && $current['handle'] === $reservation['handle']
+        && $current['phase'] === 'stop_unconfirmed' && $current['attempt'] === null && $reservation['attempt'] !== null;
+    // The canceled Connect worker alone may know the returned attempt. Preserve
+    // that revocation target without replacing the negative or a newer slot.
+    if ($lateConnect && session_status() === PHP_SESSION_ACTIVE && $now < $current['retain_until']) {
+        $_SESSION[MP_FRONTERA_TUNNEL_STAFF_SLOT]['attempt'] = $reservation['attempt'];
+    }
     $cleanupRecord = null;
     if (($ownsReservation || $canceledConnect) && session_status() === PHP_SESSION_ACTIVE) {
-        $cleanupRecord = mp_frontera_tunnel_staff_begin_stop($reservation, $now);
+        $started = $directConnect && $canceledConnect ? $current['operation_expires'] : $now;
+        $cleanupRecord = mp_frontera_tunnel_staff_begin_stop($reservation, $started);
         $cleanupRecord['version'] = $current['version'] + 1;
         $_SESSION[MP_FRONTERA_TUNNEL_STAFF_SLOT] = $cleanupRecord;
     }
@@ -324,14 +353,14 @@ function mp_frontera_tunnel_staff_run(
     }
     // An explicit Stop owns cleanup when it cancels a known attempt. A lost browser or
     // cancellation during connect can leave only this worker with the returned attempt.
-    if ($ownsReservation || $canceledConnect || $current === null || $current['handle'] !== $reservation['handle']) {
+    if ($ownsReservation || $canceledConnect || $lateConnect || $current === null || $current['handle'] !== $reservation['handle']) {
         $cleanupConfig = $before['config'] ?? $config;
         $state = $op === 'connect' && !$connectSent ? 'stopped' : 'stop_unconfirmed';
         if ($reservation['attempt'] !== null && $cleanupConfig !== null) {
             $state = mp_frontera_tunnel_staff_stop_exact($cleanupConfig, $reservation);
         }
-        if ($cleanupRecord !== null) {
-            mp_frontera_tunnel_staff_save_stop($reopen, $cleanupRecord, $state);
+        if ($lateConnect || ($cleanupRecord !== null && !mp_frontera_tunnel_staff_save_stop($reopen, $cleanupRecord, $state))) {
+            $state = 'stop_unconfirmed';
         }
         if ($cleanupRecord !== null || $reservation['attempt'] !== null) {
             mp_frontera_tunnel_staff_audit_action($staff, 'frontera_tunnel_' . $state);

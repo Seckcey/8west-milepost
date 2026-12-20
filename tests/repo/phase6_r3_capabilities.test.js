@@ -49,7 +49,7 @@ test('the hermetic capability suite passes', (t) => {
   assert.match(stdout, /PHASE 6 R3 CAPABILITY TESTS PASSED/, stdout);
 });
 
-test('the registry is the closed universe: 54 rows, one planned zero-support row, exactly 42 recorded minimums', () => {
+test('the registry is the closed universe: 56 rows, one planned zero-support row, exactly 42 recorded minimums', () => {
   const rows = LIB.match(/=> \['label' =>/g) || [];
   // 6.1b b1: count moved 14 -> 15 (sensor_rw_canary); b2 moved its min null -> 1.12.0.
   // 6.2b: count moved 15 -> 16 (sensor_usb_storage); min moved 5 -> 6 (1.15.0 recorded).
@@ -75,7 +75,7 @@ test('the registry is the closed universe: 54 rows, one planned zero-support row
   // The Windows inbound watch adds a release-owned version floor.
   // All five Linux terminal capabilities record a 0.3.0 minimum.
   // The first Windows file transfer handlers ship in 1.32.0.
-  assert.equal(rows.length, 55, `registry must hold exactly 55 capability rows (found ${rows.length})`);
+  assert.equal(rows.length, 56, `registry must hold exactly 56 capability rows (found ${rows.length})`);
   assert.match(LIB, /'frontera_support_v1' => \['label' => 'Frontera support approval verification', 'platforms' => \['windows'\], 'min_version' => '1\.33\.4'\]/);
   assert.match(LIB, /'file_transfer' => \['label' => 'Administrator file transfer', 'platforms' => \['windows'\], 'min_version' => '1\.32\.0'\]/);
   assert.match(LIB, /'linux_realtime_ws' => \['label' => 'Linux real-time channel', 'platforms' => \['linux'\], 'min_version' => '0\.3\.0'\]/);
