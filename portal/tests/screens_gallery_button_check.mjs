@@ -15,8 +15,9 @@
  */
 import { readFile } from 'node:fs/promises';
 
-/** Screens with a text box and a button on one no-wrap row (tenants, Team, Policies), plus Clients. */
-export const ONE_LINE_BUTTON_SCREENS = ['tenants.php', 'users.php', 'policies.php', 'clients.php'];
+/** Screens with a no-wrap form row, the client list and the standalone map controls. */
+export const ONE_LINE_BUTTON_SCREENS = ['tenants.php', 'users.php', 'policies.php', 'clients.php',
+  'network_map_designer.php', 'network_map_view.php'];
 
 /** Runs in the page: every visible button in the page content whose label takes more than one line. */
 export function scanWrappedButtons() {

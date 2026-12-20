@@ -219,7 +219,8 @@
     inspector.append(button('Hide device', () => saveEdit('hide', { node })));
     if (manual) {
       inspector.append(button('Remove device', async () => {
-        if (await window.mpConfirm({ title: 'Remove device?', body: 'This removes the device and its manual links from the map.',
+        if (await window.mpConfirm({ title: 'Remove device?',
+          body: 'This removes the device, its manual links and its saved connection types from the map.',
           ok: 'Remove device', danger: true })) saveEdit('remove_node', { node });
       }));
     }

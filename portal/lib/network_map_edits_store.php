@@ -36,7 +36,7 @@ function network_map_edits_for_page(PDO $pdo, int $tenantId, int $clientId): arr
 }
 
 /** Decoded edits for one client. A value that is not a JSON object is ignored, never trusted. */
-function network_map_edits_load(PDO $pdo, int $tenantId, int $clientId): array
+function network_map_edits_load(PDO $pdo, int $tenantId, int $clientId, bool $forWrite = false): array
 {
     $out = [];
     // One extra row detects an over-limit restore before any caller can use a truncated list.
@@ -44,7 +44,9 @@ function network_map_edits_load(PDO $pdo, int $tenantId, int $clientId): array
             FROM network_map_edits e WHERE e.tenant_id = ? AND e.client_id = ? ORDER BY e.id LIMIT ' . (MP_NETWORK_MAP_EDIT_LOAD_MAX + 1),
         [$tenantId, $clientId], $tenantId)->fetchAll();
     if (count($rows) > MP_NETWORK_MAP_EDIT_LOAD_MAX) {
-        throw new NetworkMapEditRefused('This map cannot be displayed because it has too many saved changes.');
+        throw new NetworkMapEditRefused($forWrite
+            ? 'This map has too many saved changes to accept edits.'
+            : 'This map cannot be displayed because it has too many saved changes.');
     }
     foreach ($rows as $row) {
         try { $value = json_decode((string)$row['value_json'], true, 4, JSON_THROW_ON_ERROR); }
@@ -72,7 +74,7 @@ function network_map_edits_store(PDO $pdo, int $tenantId, int $clientId, int $us
         if ((int)$current !== $mapVersion) throw new NetworkMapEditRefused('The map changed while you were looking at it. Reload and try again.', 409);
         // The current edits are read only now, under the map row's lock, so two people changing the
         // same map at once are checked one after the other (the manual-link cap, duplicate pairs).
-        $ops = $plan(network_map_edits_load($pdo, $tenantId, $clientId));
+        $ops = $plan(network_map_edits_load($pdo, $tenantId, $clientId, forWrite: true));
         $at = network_map_db_time($now);
         $upsert = tenant_prepare($pdo, 'INSERT INTO network_map_edits
             (tenant_id, client_id, edit_kind, subject_key, value_json, revision, created_by, updated_by, created_at, updated_at)

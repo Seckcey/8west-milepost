@@ -391,6 +391,9 @@ const SCREEN_STATES = {
   // Device scan (administrators only): one client's page, which the gallery otherwise opened with no client (404).
   'network_device_scan.php': [{ state: 'default', query: 'id=10' }],
   'network_topology.php': [{ state: 'default', query: 'id=30' }],
+  // The clinic's saved edits belong only to these two captures. Probe both roles as usual.
+  'network_map_designer.php': [{ state: 'default', query: 'id=40' }],
+  'network_map_view.php': [{ state: 'default', query: 'id=40' }],
   // The automatic network map: LLDP links, agents and scans (default); LLDP and UniFi together; UniFi
   // uplinks where the saved switches report LLDP unsupported; neither UniFi nor LLDP links (only
   // inferred ones from the network scan's gateway); and the legend's "Show all" opened.

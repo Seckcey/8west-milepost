@@ -420,6 +420,14 @@ try {
         };
         nmdb_t('restored edits beyond the load bound are reported instead of silently truncated',
             $overLimit($rows) && $overLimit(fn() => network_map_edits_for_page($pdo, 1, 14)) && count($snapshot()) === 2001);
+        $restored = $snapshot();
+        $blocked = false;
+        try { $save('rename', ['node' => 'snmp:501', 'label' => 'After restore']); }
+        catch (NetworkMapEditRefused $e) {
+            $blocked = $e->status === 422 && $e->getMessage() === 'This map has too many saved changes to accept edits.';
+        }
+        nmdb_t('a save over the restored limit reports a save refusal and changes no rows',
+            $blocked && !$pdo->inTransaction() && $snapshot() === $restored);
     });
 
     nmdb_t('a rebuild with no bound tenant is refused', nmdb_throws(fn() => network_map_rebuild($pdo, 1, 11, $now)));

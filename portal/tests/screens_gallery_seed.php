@@ -595,6 +595,27 @@ foreach ([[10, 2, 'Main Street Office', [[11, 'crd-switch', 'Netgear', 'GS308T',
     }
 }
 
+// Only the two standalone map pages use the clinic's map. Let the regular builder discover its
+// computers from the fleet above, then the pages apply these saved edits to the discovered keys.
+if ($dataset === 'full' && !$reviewSet && $approvalsSet === '') {
+    $switchKey = 'man:0000000000000040';
+    $frontKey = 'agent:' . $agentIds['PAC-FRONT'];
+    $pair = ['from' => $frontKey, 'to' => $switchKey];
+    // network_map_media_subject() hashes the two keys in lexical order (agent before man).
+    $mediaKey = 'p' . substr(hash('sha256', $frontKey . '|' . $switchKey), 0, 16);
+    foreach ([
+        ['manual_node', $switchKey, ['type' => 'switch', 'label' => 'Clinic switch']],
+        ['manual_link', 'm0000000000000041', $pair + ['note' => 'Front desk']],
+        ['link_media', $mediaKey, $pair + ['media' => 'copper']],
+        ['manual_link', 'm0000000000000042', ['from' => 'agent:' . $agentIds['PAC-EXAM-1'], 'to' => $switchKey, 'note' => '']],
+        ['manual_link', 'm0000000000000043', ['from' => 'agent:' . $agentIds['PAC-EXAM-2'], 'to' => $switchKey, 'note' => '']],
+    ] as [$kind, $subject, $value]) {
+        put($pdo, 'network_map_edits', ['tenant_id' => 1, 'client_id' => 40, 'edit_kind' => $kind,
+            'subject_key' => $subject, 'value_json' => $value, 'revision' => 1, 'created_by' => 1,
+            'updated_by' => 1, 'created_at' => at(900), 'updated_at' => at(900)]);
+    }
+}
+
 // ───────────────────────── phones and tablets ─────────────────────────
 put($pdo, 'android_enterprise_mappings', ['id' => 1, 'tenant_id' => 1, 'client_id' => 40, 'suite_customer_id' => uuid(40), 'binding_ref' => 'amb_' . substr(token(), 0, 20), 'enterprise_name' => 'enterprises/LC0gallery40', 'connection_ref' => 'conn_' . substr(token(), 0, 16), 'provider_verified_at' => at(86400 * 30), 'last_sync_status' => 'succeeded', 'last_sync_started_at' => at(3600), 'last_sync_finished_at' => at(3590), 'sync_revision' => 12, 'created_by' => 1, 'created_at' => at(86400 * 30), 'updated_at' => at(3590)]);
 foreach ([[1, 'Exam tablet 1', 'Samsung', 'Galaxy Tab Active5', 'ACTIVE', 1], [2, 'Exam tablet 2', 'Samsung', 'Galaxy Tab Active5', 'ACTIVE', 1], [3, 'Front desk phone', 'Google', 'Pixel 9a', 'ACTIVE', 0], [4, 'Surgery tablet', 'Lenovo', 'Tab M11', 'DISABLED', 1]] as [$did, $name, $mfr, $model, $state, $ok]) {

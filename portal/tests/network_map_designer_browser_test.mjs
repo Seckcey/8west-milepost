@@ -434,7 +434,12 @@ try {
     await page.locator(device(key)).click();
     const post = await structural(page, state, 'remove_node', async () => {
       await page.locator('#nm-inspector').getByRole('button', { name: /remove/i }).click();
-      await page.locator('#mp-confirm[open]').getByRole('button', { name: 'Remove device' }).click();
+      const dialog = page.locator('#mp-confirm[open]');
+      await dialog.waitFor();
+      assert.equal(await dialog.locator('h2').textContent(), 'Remove device?');
+      assert.equal(await dialog.locator('.mp-confirm-body').textContent(),
+        'This removes the device, its manual links and its saved connection types from the map.');
+      await dialog.getByRole('button', { name: 'Remove device' }).click();
     });
     assert.equal(post.node, key);
     assert.equal(await page.locator(device(key)).count(), 0);
