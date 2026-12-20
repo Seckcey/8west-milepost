@@ -9,19 +9,25 @@ using EightWest.Agent;
 internal static class FronteraConsoleContractTests
 {
     // Frontera's web tests check the same hash, so the three versions cannot drift apart.
-    private const string SharedSha256 = "52214cfa3182e8695a56aa2e11e7641f84c433d8ae163ad75b05de9318ff7625";
+    private const string SharedSha256 = "4200e166e9e30162ea6d17a1b60f5767a7ad414ea2beb8b2fbebc9a078cd653f";
     private static int _checks;
 
     internal static int Run()
     {
         _checks = 0;
-        var text = File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fixtures", "console-v1.txt"), Encoding.UTF8).Replace("\r\n", "\n");
+        var text = File.ReadAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "fixtures", "console-v2.txt"), Encoding.UTF8).Replace("\r\n", "\n");
         using (var sha = SHA256.Create())
             Check(BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(text))).Replace("-", "").ToLowerInvariant() == SharedSha256,
                 "the shared console cases are the agreed copy");
         var lines = text.Split('\n').Where(line => line.Length != 0 && line[0] != '#').ToArray();
-        Messages(lines);
-        Traces(lines);
+        // The state machine has the traces and everything that happens in them. All other cases are about the messages.
+        var traces = lines.Where(line => line.StartsWith("trace ", StringComparison.Ordinal) || char.IsDigit(line[0])).ToArray();
+        var cases = lines.Except(traces).ToArray();
+        Check(cases.All(line => new[] { "message", "fits", "grid", "control", "payload", "time" }.Contains(line.Split(' ')[0])), "no other cases");
+        Messages(cases);
+        Tiles(cases);
+        Fixed(cases);
+        Traces(traces);
         QuietScreen();
         EveryScopeFieldCounts();
         return _checks;
@@ -33,11 +39,10 @@ internal static class FronteraConsoleContractTests
         foreach (var line in lines.Where(line => line.StartsWith("message ", StringComparison.Ordinal)))
         {
             var words = line.Split(' ');
-            var hex = words[4] == "-" ? "" : words[4];
-            var bytes = Enumerable.Range(0, hex.Length / 2).Select(at => Convert.ToByte(hex.Substring(at * 2, 2), 16)).ToArray();
+            var bytes = Unhex(words[4]);
             var fromHost = words[2] == "host";
-            // A valid picture or typed input is still refused by the Agent.
-            var content = bytes.Length > 4 && (bytes[4] == 3 || bytes[4] == 5);
+            // A valid picture, valid tiles and typed input are still refused by the Agent.
+            var content = bytes.Length > 4 && (bytes[4] == 3 || bytes[4] == 5 || bytes[4] == 7);
             var read = FronteraConsoleContract.TryDecode(bytes, fromHost, out var message);
             Check(read == (words[3] == "ok" && !content), words[1] + (content ? " never reaches the Agent" : " should be " + words[3]));
             if (content && words[3] == "ok") kept++;
@@ -48,8 +53,55 @@ internal static class FronteraConsoleContractTests
             }
             else refused++;
         }
-        Check(accepted >= 9 && refused >= 60 && kept >= 13, "the shared message cases were read");
+        Check(accepted >= 18 && refused >= 155 && kept >= 22, "the shared message cases were read");
         Check(!FronteraConsoleContract.TryDecode(null, true, out _) && FronteraConsoleContract.Encode(null, true) == null, "nothing is refused");
+    }
+
+    private static byte[] Unhex(string hex)
+        => hex == "-" ? new byte[0] : Enumerable.Range(0, hex.Length / 2).Select(at => Convert.ToByte(hex.Substring(at * 2, 2), 16)).ToArray();
+
+    private static IEnumerable<string[]> Cases(IEnumerable<string> lines, string type)
+        => lines.Where(line => line.StartsWith(type + " ", StringComparison.Ordinal)).Select(line => line.Split(' ').Skip(1).ToArray());
+
+    // The Agent never gets tiles. It knows the grid, and reads the screens that they would be laid on.
+    private static void Tiles(string[] lines)
+    {
+        var fits = Cases(lines, "fits").ToArray();
+        foreach (var words in fits)
+            Check(FronteraConsoleContract.TryDecode(Unhex(words[2]), true, out var screen) && screen.Op == FronteraConsoleOp.Screen
+                && !FronteraConsoleContract.TryDecode(Unhex(words[4]), true, out _), words[0] + ": the screen reaches the Agent and the tiles never do");
+        var grids = Cases(lines, "grid").ToArray();
+        Check(fits.Length >= 14 && grids.Length >= 15, "the shared cases of tiles were read");
+        foreach (var words in grids)
+        {
+            uint width = uint.Parse(words[0]), height = uint.Parse(words[1]);
+            Check(FronteraConsoleContract.TileCount(width, height) == uint.Parse(words[2]), width + " x " + height + " has its number of tiles");
+            foreach (var place in words.Skip(3).Select(word => word.Split(':')))
+            {
+                var found = FronteraConsoleContract.TryTileRect(width, height, uint.Parse(place[0]), out var rect);
+                var where = found ? string.Join(",", rect.Left, rect.Top, rect.Width, rect.Height) : "-";
+                Check(where == place[1], width + " x " + height + " has tile " + place[0] + " at " + place[1] + ", not " + where);
+            }
+        }
+    }
+
+    private static void Fixed(string[] lines)
+    {
+        var control = Cases(lines, "control").ToArray();
+        Check(control.Length == 10 && control.All(words => FronteraConsoleContract.TakesInput((FronteraScreenKind)byte.Parse(words[0]), words[1] == "1") == (words[2] == "yes")),
+            "who may type is the agreed answer");
+        Check(Cases(lines, "payload").Single().Single() == FronteraConsoleContract.Payload, "the name of this kind of session");
+        Check(FronteraConsoleContract.Encode(new FronteraConsoleMessage { Op = FronteraConsoleOp.Switch, Generation = 1 }, true).Take(4).SequenceEqual(Encoding.ASCII.GetBytes(FronteraConsoleContract.Records)),
+            "and of its records");
+        var times = new Dictionary<string, int>
+        {
+            ["lease"] = FronteraConsoleTiming.LeaseMs, ["outstanding"] = FronteraConsoleTiming.OutstandingMs, ["visible"] = FronteraConsoleTiming.VisibleMs,
+            ["first-picture"] = FronteraConsoleTiming.FirstPictureMs, ["viewer-settlement"] = FronteraConsoleTiming.ViewerSettleMs,
+            ["local-settlement"] = FronteraConsoleTiming.LocalSettleMs, ["slow"] = FronteraConsoleTiming.SlowMs, ["covered"] = FronteraConsoleTiming.CoveredMs,
+            ["recovery"] = FronteraConsoleTiming.RecoveryMs, ["refresh"] = FronteraConsoleTiming.RefreshMs,
+        };
+        var agreed = Cases(lines, "time").ToArray();
+        Check(agreed.Length == times.Count && agreed.All(words => times[words[0]] == int.Parse(words[1])), "the agreed times");
     }
 
     private static void Traces(IEnumerable<string> lines)
@@ -58,7 +110,7 @@ internal static class FronteraConsoleContractTests
         FronteraConsoleScope scope = null;
         var trace = "";
         var traces = 0;
-        foreach (var line in lines.Where(line => !line.StartsWith("message ", StringComparison.Ordinal)))
+        foreach (var line in lines)
         {
             if (line.StartsWith("trace ", StringComparison.Ordinal))
             {

@@ -146,8 +146,8 @@ namespace EightWest.Agent
     internal sealed class FronteraConsoleState
     {
         // What this computer does by itself stays short. Whatever has to come back from the technician may take as long as a slow line.
-        private const long AcquireMs = 1000, RefreshMs = 1000, FreshMs = 2000, SettleMs = 2500, ConfirmMs = 3000, ObserveMs = 8000,
-            FirstFrameMs = 12_000, OutstandingMs = 12_000, VisibleMs = 12_000, ViewerMs = 12_000;
+        private const long AcquireMs = 1000, RefreshMs = FronteraConsoleTiming.RefreshMs, FreshMs = 2000, SettleMs = FronteraConsoleTiming.LocalSettleMs, ConfirmMs = 3000, ObserveMs = 8000,
+            FirstFrameMs = FronteraConsoleTiming.FirstPictureMs, OutstandingMs = FronteraConsoleTiming.OutstandingMs, VisibleMs = FronteraConsoleTiming.VisibleMs, ViewerMs = FronteraConsoleTiming.ViewerSettleMs;
         private const int MaxDispatches = 64;
 
         private readonly FronteraConsoleScope _scope;

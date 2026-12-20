@@ -320,6 +320,12 @@ internal static partial class Program
                 const ulong shared = 900_000_000;
                 var grant = new FronteraControlMessage(FronteraControlOp.Granted) { Sequence = 1, Until = shared + 2_900_000, Wall = (ulong)started + 2900, Envelope = Get("host_lease"), Other = Get("viewer_lease") };
                 Check(leases.TryGrant(grant, started, shared, out var left) == (console == of) && (left > 0) == (console == of), "and its leases grant only that");
+                // For as long as the relay has really signed, and not longer, whatever the peer says about it.
+                var whole = new FronteraLeaseCheck(begin, Get("host_kx"), Get("host_sign"), verifier, console);
+                whole.TryManifest(Get("manifest"));
+                grant.Until = shared + 60_000_000;
+                grant.Wall = (ulong)started + 60_000;
+                Check(!whole.TryGrant(grant, started, shared, out left) ? console != of : console == of && left == (console ? 10_000 : 3000), "for " + left + " ms");
 
                 // The second reader judges the Stop. Its scope is made from the same verified objects as in a real run.
                 var offer = console ? ConsoleOffer() : Offer();

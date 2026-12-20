@@ -22,7 +22,7 @@ function Get-MpFronteraConsoleManifest([string]$Agent, [string]$Peer, [string]$H
     return (@'
 {
   "contract": "frontera-console-components-v1",
-  "payload": "frontera_console_v1",
+  "payload": "frontera_console_v2",
   "components": {
     "agent": { "file": "EightWestAgent.exe", "sha256": "{agent}" },
     "peer": { "file": "Frontera.Peer.exe", "sha256": "{peer}" },
@@ -34,7 +34,7 @@ function Get-MpFronteraConsoleManifest([string]$Agent, [string]$Peer, [string]$H
     "peer_link": "FPL1",
     "peer_control": "FPC1",
     "helper_control": "FHC1",
-    "records": "FC01"
+    "records": "FC02"
   }
 }
 '@).Replace("`r`n", "`n").Replace('{agent}', $Agent).Replace('{peer}', $Peer).Replace('{helper}', $Helper) + "`n"

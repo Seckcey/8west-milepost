@@ -15,7 +15,7 @@ namespace EightWest.Agent
     {
         // The longest that the authority signs a lease for. A session that follows the Windows screen has to outlive a line that is
         // silent for a few seconds. Any other keeps what it always had.
-        internal static long Maximum(bool console) => console ? 10_000 : 3000;
+        internal static long Maximum(bool console) => console ? FronteraConsoleTiming.LeaseMs : 3000;
         // Both sides renew every 260 ms at most, for at most thirty minutes. Each grant has two leases.
         private const int MaximumNonces = 2 * (30 * 60 * 1000 / 250);
 

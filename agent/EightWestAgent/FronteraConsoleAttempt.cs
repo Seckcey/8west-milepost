@@ -126,7 +126,7 @@ namespace EightWest.Agent
     // every grant, and after a Stop collects who gave back what. No picture and nothing typed ever comes here.
     internal sealed class FronteraConsoleAttempt : IFronteraTunnelRunMediaObserver
     {
-        internal const int SettleMs = 2500, ObserveMs = 8000, PaceMs = 100, FinishMs = 1500;
+        internal const int SettleMs = FronteraConsoleTiming.LocalSettleMs, ObserveMs = 8000, PaceMs = 100, FinishMs = 1500;
 
         private readonly object _gate = new object();
         // Taken first. Deciding that a helper may look and telling it are one step, and so are taking it back and telling it. Without

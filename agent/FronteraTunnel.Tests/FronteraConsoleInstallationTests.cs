@@ -44,7 +44,7 @@ internal static class FronteraConsoleInstallationTests
         {
             ["agent"] = Part("EightWestAgent.exe", digest), ["peer"] = Part("Frontera.Peer.exe", digest), ["helper"] = Part("Frontera.Console.exe", digest), ["verifier"] = Part("BouncyCastle.Cryptography.dll", digest),
         },
-        ["protocols"] = new Dictionary<string, object> { ["tunnel"] = "frontera-staff-tunnel-v2", ["peer_link"] = "FPL1", ["peer_control"] = "FPC1", ["helper_control"] = "FHC1", ["records"] = "FC01" },
+        ["protocols"] = new Dictionary<string, object> { ["tunnel"] = "frontera-staff-tunnel-v2", ["peer_link"] = "FPL1", ["peer_control"] = "FPC1", ["helper_control"] = "FHC1", ["records"] = "FC02" },
     };
     private static Dictionary<string, object> Part(string file, Func<string, string> digest) => new Dictionary<string, object> { ["file"] = file, ["sha256"] = digest(file) };
 
