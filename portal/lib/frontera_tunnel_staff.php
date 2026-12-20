@@ -223,10 +223,23 @@ function mp_frontera_tunnel_staff_same_reservation(?array $current, array $expec
         && $current['phase'] === $expected['phase'] && $current['operation'] === $expected['operation'];
 }
 
+/** A v3 Stop owns one observation window, even if Connect is still in flight. */
+function mp_frontera_tunnel_staff_stop_expired(array $record, int $now): bool
+{
+    if (($record['console']['payload'] ?? null) !== 'frontera_console_v3' || $record['phase'] !== 'stopping') {
+        return false;
+    }
+    $started = $record['operation_expires'] ?? 0;
+    return $now < $started || $now >= min($record['retain_until'], $started + 8000);
+}
+
 function mp_frontera_tunnel_staff_record_blocks_open(?array $record, int $now): bool
 {
     if ($record === null || in_array($record['phase'], ['stopped', 'stop_confirmed', 'stop_unconfirmed'], true)) {
         return false;
+    }
+    if (($record['console']['payload'] ?? null) === 'frontera_console_v3' && $record['phase'] === 'stopping') {
+        return !mp_frontera_tunnel_staff_stop_expired($record, $now);
     }
     if ($record['operation'] !== null || $record['phase'] === 'stopping') {
         return $now < ($record['operation_expires'] ?? $record['expires']) + MP_FRONTERA_TUNNEL_CLEANUP_GRACE_MS;
@@ -301,6 +314,15 @@ function mp_frontera_tunnel_staff_begin_stop(array $record, int $now): array
 
 function mp_frontera_tunnel_staff_cancel(array $record, int $now): array
 {
+    if (($record['console']['payload'] ?? null) === 'frontera_console_v3') {
+        if ($record['phase'] === 'stop_unconfirmed') return $record;
+        // A vanished collector cannot leave a pending verdict forever. Invalidate
+        // its reservation before retrying revocation, never its original scope.
+        if (mp_frontera_tunnel_staff_stop_expired($record, $now)) {
+            $record['version']++;
+            return mp_frontera_tunnel_staff_finish_stop($record, 'stop_unconfirmed');
+        }
+    }
     if (in_array($record['phase'], ['stopped', 'stopping', 'stop_confirmed'], true)
         || ($now >= $record['retain_until'] && $record['phase'] !== 'prepared')) {
         return $record;
@@ -308,6 +330,9 @@ function mp_frontera_tunnel_staff_cancel(array $record, int $now): array
     $record['version']++;
     if ($record['operation'] === 'connect') {
         // This worker may still receive a broker attempt. Leave cleanup to that worker.
+        if (($record['console']['payload'] ?? null) === 'frontera_console_v3') {
+            $record['operation_expires'] = $now;
+        }
         $record['phase'] = 'stopping';
         return $record;
     }
@@ -317,6 +342,7 @@ function mp_frontera_tunnel_staff_cancel(array $record, int $now): array
 
 function mp_frontera_tunnel_staff_finish_stop(array $record, string $state): array
 {
+    if (($record['console']['payload'] ?? null) === 'frontera_console_v3' && $record['phase'] === 'stop_unconfirmed') return $record;
     $record['phase'] = in_array($state, ['stopped', 'stop_confirmed'], true) ? $state : 'stop_unconfirmed';
     $record['operation'] = null;
     $record['operation_expires'] = null;

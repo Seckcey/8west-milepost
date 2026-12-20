@@ -125,7 +125,9 @@ if (isset($in['capabilities']) && is_array($in['capabilities'])) {
     [$capSet, $termKeyToSend] = mp_term_heartbeat_key($capSet, $in['terminal_key_id'] ?? null,
         $rotated ? mp_term_agent_key($agent) : '', $heartbeatPlatform);
     $capSet = mp_heartbeat_keep_rotation($capSet, $rotated);
-    if ($consoleChosen) $capSet = mp_frontera_candidate_add($capSet, $in['frontera_candidate_sha256'] ?? null);
+    if ($consoleChosen) {
+        $capSet = mp_frontera_tunnel_heartbeat_inventory($capSet, $in['capabilities'], $in['frontera_candidate_sha256'] ?? null);
+    }
     // An explicit [] is meaningful: this build reports no execution surface, so clear any
     // capability set retained from an older installation. Only an ABSENT key preserves storage.
     $enc = json_encode(array_values($capSet), JSON_UNESCAPED_SLASHES);

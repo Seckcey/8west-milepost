@@ -28,7 +28,7 @@ const MP_KEY_CHANGED_MARKER = 'key_changed';
  * What the installed Frontera parts of a computer can speak for sessions that follow the Windows screen. The Agent reports the one
  * that its parts have, as a capability. Every request and reply of such a session names it.
  */
-const MP_FRONTERA_CONSOLE_PAYLOADS = ['frontera_console_v1', 'frontera_console_v2'];
+const MP_FRONTERA_CONSOLE_PAYLOADS = ['frontera_console_v1', 'frontera_console_v2', 'frontera_console_v3'];
 
 /** Server-only too: the installed Frontera parts this computer reported, stored beside its capabilities. */
 const MP_FRONTERA_CANDIDATE_RECEIPT = 'frontera_candidate:';
@@ -105,6 +105,7 @@ function mp_capabilities_registry(): array
         'frontera_console_v1' => ['label' => 'Frontera on the Windows sign-in and lock screen', 'platforms' => ['windows'], 'min_version' => '1.33.8'],
         // The same over a line that may fall silent for some seconds, with sharper pictures. 1.33.10 is the first that has it.
         'frontera_console_v2' => ['label' => 'Frontera on the Windows sign-in and lock screen (steadier connection)', 'platforms' => ['windows'], 'min_version' => '1.33.10'],
+        'frontera_console_v3' => ['label' => 'Frontera with direct desktop pictures', 'platforms' => ['windows'], 'min_version' => '1.40.0'],
         'inventory'          => ['label' => 'Hardware/software inventory',   'platforms' => ['windows', 'macos', 'linux'], 'min_version' => null],
         // 0.1.0 = the first Linux build shipping the bounded, read-only host-health inventory.
         'linux_host_health'  => ['label' => 'Linux host health inventory',   'platforms' => ['linux'],          'min_version' => '0.1.0'],

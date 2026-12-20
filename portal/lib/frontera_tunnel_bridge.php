@@ -754,7 +754,8 @@ function mp_frontera_tunnel_validate_registration(
         'hostSocketTarget',
         ...($payload !== null ? ['payload', 'admission_revision'] : []),
     ];
-    if (!mp_frontera_tunnel_require_exact_fields($reg, $expected)
+    if (($payload !== null && !in_array($payload, MP_FRONTERA_CONSOLE_PAYLOADS, true))
+        || !mp_frontera_tunnel_require_exact_fields($reg, $expected)
         || ($payload !== null && ($reg['payload'] !== $payload
             || !mp_frontera_tunnel_positive_id($reg['admission_revision'])))
         || !mp_frontera_tunnel_base64url_nonzero($reg['binding'], 32)
@@ -802,7 +803,8 @@ function mp_frontera_tunnel_validate_bootstrap(
         'tickets',
         ...($payload !== null ? ['payload'] : []),
     ];
-    if (!mp_frontera_tunnel_require_exact_fields($boot, $expected)
+    if (($payload !== null && !in_array($payload, MP_FRONTERA_CONSOLE_PAYLOADS, true))
+        || !mp_frontera_tunnel_require_exact_fields($boot, $expected)
         || ($payload !== null && $boot['payload'] !== $payload)
         || $boot['role'] !== $expectedSide
         || !mp_frontera_tunnel_base64url_nonzero($boot['sid'], 16)
