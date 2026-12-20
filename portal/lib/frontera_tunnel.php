@@ -245,7 +245,8 @@ function mp_frontera_tunnel_row_approval(array $config, array $row, array $staff
 /**
  * Whether sessions on this computer follow its Windows screen. Null when nobody chose it for that, or its Agent cannot do it.
  * 'withdrawn' when the standing approval or the enrollment no longer fits. Both leave everything as it is without the pilot.
- * 'mismatch' when other parts are installed than the approved ones. Then there is no Frontera session of any kind.
+ * 'mismatch' when other parts are installed than the approved ones, or parts that claim to speak both payloads. Then there is no
+ * Frontera session of any kind.
  *
  * @param array $staff The identity with the enrollment's own generation.
  * @return array{payload:string,candidate_sha256:string}|'withdrawn'|'mismatch'|null
@@ -253,7 +254,8 @@ function mp_frontera_tunnel_row_approval(array $config, array $row, array $staff
 function mp_frontera_tunnel_console_standing(array $config, array $row, array $staff): array|string|null
 {
     $pilot = $config['console_pilot'] ?? null;
-    if ($pilot === null || !mp_agent_supports_capability($row, MP_FRONTERA_CONSOLE_PAYLOAD)) {
+    $reported = array_values(array_filter(MP_FRONTERA_CONSOLE_PAYLOADS, static fn(string $payload): bool => mp_agent_has_capability($row, $payload)));
+    if ($pilot === null || array_filter($reported, static fn(string $payload): bool => mp_agent_supports_capability($row, $payload)) === []) {
         return null;
     }
     $approval = mp_frontera_tunnel_row_approval($config, $row, $staff);
@@ -261,8 +263,8 @@ function mp_frontera_tunnel_console_standing(array $config, array $row, array $s
         || $pilot['enrollment_generation'] !== $staff['generation']) {
         return 'withdrawn';
     }
-    return mp_frontera_candidate_stored($row['capabilities_json'] ?? null) === $pilot['candidate_sha256']
-        ? ['payload' => MP_FRONTERA_CONSOLE_PAYLOAD, 'candidate_sha256' => $pilot['candidate_sha256']] : 'mismatch';
+    return count($reported) === 1 && mp_frontera_candidate_stored($row['capabilities_json'] ?? null) === $pilot['candidate_sha256']
+        ? ['payload' => $reported[0], 'candidate_sha256' => $pilot['candidate_sha256']] : 'mismatch';
 }
 
 /** Whether somebody chose this computer for sessions on its Windows screen. The computer itself has no say in it. */
@@ -892,9 +894,10 @@ function mp_frontera_tunnel_device_call(
 /**
  * Evaluate staff-side v2 readiness for the nominated computer page.
  * Returns null when v2 is disabled, not nominated for this actor/device, or fails preflight/eligibility.
- * On the computer chosen for it, 'console' says what its Windows screen allows. The number behind that stays here.
+ * On the computer chosen for it, 'console' says what its Windows screen allows, and when it is ready 'payload' says what its viewer
+ * has to speak. The number behind that stays here.
  *
- * @return array{state:'ready'|'waiting'|'locked'|'offline'|'unavailable',target:?string,binding:?string,console?:string}|null
+ * @return array{state:'ready'|'waiting'|'locked'|'offline'|'unavailable',target:?string,binding:?string,console?:string,payload?:string}|null
  */
 function mp_frontera_tunnel_staff_status(
     PDO $pdo,
@@ -1016,13 +1019,16 @@ function mp_frontera_tunnel_console_status(array $snapshot, array $reply): array
             default => ['state' => 'unavailable'] + $nothing + ['console' => 'withdrawn'],
         };
     }
+    if ($reply['payload'] !== $snapshot['console']['payload']) { // Its registration is of other parts than it has now.
+        return ['state' => 'unavailable'] + $nothing + ['console' => 'update'];
+    }
     if ($reply['state'] !== 'ready') {
         return ['state' => 'waiting'] + $nothing + ['console' => $reply['console_state']];
     }
     $target = mp_frontera_tunnel_staff_target($snapshot['staff'], $snapshot['config'],
         $reply['binding'], $snapshot['console'] + ['admission_revision' => $reply['admission_revision']]);
     return $target === null ? ['state' => 'unavailable'] + $nothing + ['console' => 'withdrawn']
-        : ['state' => 'ready', 'target' => $target, 'binding' => $reply['binding'], 'console' => $reply['console_state']];
+        : ['state' => 'ready', 'target' => $target, 'binding' => $reply['binding'], 'console' => $reply['console_state'], 'payload' => $reply['payload']];
 }
 
 /**
@@ -1031,9 +1037,8 @@ function mp_frontera_tunnel_console_status(array $snapshot, array $reply): array
  */
 function mp_frontera_tunnel_console_text(string $state): string
 {
-    // A key that Frontera pressed may still be down. The Agent remembers that over its own restart, and only a full restart of
-    // Windows ends it. Shut down can keep what Windows had loaded.
-    $clear = ' Refresh status in a minute. If this stays, restart Windows on it. Choose Restart, not Shut down. If that does not help, report it.';
+    // The computer is still putting away what the last session has used. That ends by itself.
+    $clear = ' Refresh status in a minute. If this stays, report it.';
     return match ($state) {
         'prelogon' => 'Windows is at the sign-in screen. You sign in to Windows in the viewer.',
         'locked' => 'Windows is locked. You unlock it in the viewer.',
@@ -1048,6 +1053,7 @@ function mp_frontera_tunnel_console_text(string $state): string
         'cleanup' => 'The last Frontera session has not finished on this computer.' . $clear,
         'unavailable' => 'The Frontera parts on this computer are not confirmed as the approved ones. After a start or an update that can take a few minutes. Refresh status. If this stays, report it.',
         'update' => 'Frontera needs an update before it can connect to this computer.',
+        'viewer' => 'This computer needs an updated Frontera viewer. Refresh the page and try again.',
         'withdrawn' => MP_FRONTERA_TUNNEL_NOT_AVAILABLE,
         'stop_waiting' => 'Milepost could not confirm that your last Frontera session here ended. It is waiting for this computer to report again. Refresh status in a moment.',
         'stop_unfinished' => 'Milepost could not confirm that your last Frontera session here ended, and this computer has not finished it.' . $clear,

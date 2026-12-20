@@ -149,9 +149,10 @@ try {
     [$ordinary, $stored] = $beat();
     frt_check(array_keys($ordinary) === ['contract', 'generation', 'ttl_seconds'] && !str_contains($stored, 'frontera_candidate:')
         && json_decode($stored, true) === ['heartbeat_presence', 'inventory', 'frontera_support_v1'], 'Nothing is offered that nobody chose, and nothing is stored about it');
-    $others = array_slice(array_values(array_diff(array_keys(mp_capabilities_registry()), ['frontera_console_v1'])), 0, 32);
+    $others = array_slice(array_values(array_diff(array_keys(mp_capabilities_registry()), MP_FRONTERA_CONSOLE_PAYLOADS)), 0, 32);
     $full = $beat(['capabilities' => $others])[1];
-    frt_check(count(json_decode($full, true)) > 20 && $beat(['capabilities' => ['frontera_console_v1', ...$others]])[1] === $full,
+    frt_check(count(json_decode($full, true)) > 20 && $beat(['capabilities' => ['frontera_console_v1', ...$others]])[1] === $full
+        && $beat(['agent_version' => '1.33.10', 'capabilities' => [...MP_FRONTERA_CONSOLE_PAYLOADS, ...$others]])[1] === $full,
         'A full list loses nothing to an entry that does not count');
     frt_config($root, $config, ['console_pilot' => ['agent_id' => 32] + $pilot] + $chosen);
     frt_check(!str_contains($beat()[1], 'frontera_co') && !str_contains($beat()[1], 'frontera_candidate:'), 'Also not while another computer is named');
@@ -169,8 +170,21 @@ try {
         && str_contains($stored, 'frontera_support_v1') && str_contains($stored, 'inventory'), 'A check-in without its list no longer speaks for the parts');
     frt_check($beat(['agent_version' => '1.33.7'])[0] === $ordinary, 'An older version keeps the ordinary offer');
     frt_check($beat(['capabilities' => ['frontera_support_v1', 'frontera_candidate:' . $parts]])[0] === $ordinary, 'The list itself cannot name parts');
+    // An Agent whose parts speak the second payload gets that one offered, under a generation of its own.
+    $second = ['agent_version' => '1.33.10', 'capabilities' => ['heartbeat_presence', 'inventory', 'frontera_support_v1', 'frontera_console_v2']];
+    [$newer, $stored] = $beat($second);
+    frt_check($newer === array_replace($console, ['payload' => 'frontera_console_v2', 'generation' => $newer['generation']]),
+        'The second payload is offered with the same five fields');
+    frt_check(!in_array($newer['generation'], [$generation, $ordinary['generation'], $console['generation']], true) && $beat($second)[0] === $newer
+        && str_contains($stored, 'frontera_console_v2') && !str_contains($stored, 'frontera_console_v1') && str_contains($stored, 'frontera_candidate:' . $parts), 'and nothing is left of the first one');
+    frt_check($beat(['agent_version' => '1.33.9'] + $second)[0] === $ordinary, 'An Agent that says it too early keeps the ordinary offer');
+    frt_check($beat(['capabilities' => [...MP_FRONTERA_CONSOLE_PAYLOADS, 'frontera_support_v1']] + $second)[0] === null, 'One that claims both gets no offer at all');
+    frt_check($beat($second)[0] === $newer, 'With one of them again it does');
+    [$silent, $stored] = $beat(array_diff_key($second, ['capabilities' => true]), ['capabilities']);
+    frt_check($silent === $ordinary && !str_contains($stored, 'frontera_co') && !str_contains($stored, 'frontera_candidate:'), 'A check-in without its list takes this one away too');
+    frt_check($beat()[0] === $console, 'And the first payload is offered as before');
     frt_config($root, $config, ['console_pilot' => ['enabled' => false] + $pilot] + $chosen);
-    frt_check($beat()[0] === $ordinary, 'Switching it off restores the ordinary offer');
+    frt_check($beat()[0] === $ordinary && $beat($second)[0] === $ordinary, 'Switching it off restores the ordinary offer');
     frt_config($root, $config, $profile);
     echo "PASS sessions on the Windows screen are offered to one computer with the approved parts\n";
 

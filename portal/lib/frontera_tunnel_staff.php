@@ -37,7 +37,7 @@ function mp_frontera_tunnel_staff_form(string $body): ?array
     };
     // Only a viewer that can follow the Windows screen says so. Its record decides whether the session is of that kind.
     if (array_key_exists('payload', $input)) {
-        $required = $input['payload'] === MP_FRONTERA_CONSOLE_PAYLOAD
+        $required = in_array($input['payload'], MP_FRONTERA_CONSOLE_PAYLOADS, true)
             && in_array($input['action'] ?? null, ['connect', 'progress', 'viewer'], true) ? [...$required, 'payload'] : null;
     }
     if ($required === null || !mp_frontera_tunnel_require_exact_fields($input, $required)

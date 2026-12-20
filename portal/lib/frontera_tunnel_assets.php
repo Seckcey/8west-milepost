@@ -49,11 +49,11 @@ function mp_frontera_tunnel_assets(array $config, string $portalRoot = APP_ROOT)
     return ['js' => $js, 'css' => $css];
 }
 
-/** The approved viewer. One that cannot follow the Windows screen does not contain the payload that it would have to send. */
-function mp_frontera_tunnel_viewer(array $config, bool $console, string $portalRoot = APP_ROOT): ?array
+/** The approved viewer. One that cannot show this kind of session does not contain the payload that it would have to send. */
+function mp_frontera_tunnel_viewer(array $config, ?string $payload, string $portalRoot = APP_ROOT): ?array
 {
     $assets = mp_frontera_tunnel_assets($config, $portalRoot);
-    return $assets !== null && $console && !str_contains($assets['js'], MP_FRONTERA_CONSOLE_PAYLOAD) ? null : $assets;
+    return $assets !== null && $payload !== null && !str_contains($assets['js'], $payload) ? null : $assets;
 }
 
 /**
@@ -64,9 +64,14 @@ function mp_frontera_tunnel_page_state(
     array $status, array $config, ?string $origin, ?array $record, int $now, string $portalRoot = APP_ROOT
 ): array {
     $console = $status['console'] ?? null;
-    if ($status['state'] === 'ready' && mp_frontera_tunnel_viewer($config, $console !== null, $portalRoot) === null) {
+    $payload = $status['payload'] ?? null;
+    if ($status['state'] === 'ready' && mp_frontera_tunnel_viewer($config, $payload, $portalRoot) === null) {
         $status = ['state' => 'unavailable', 'target' => null];
-        $console = $console === null ? null : 'update';
+        $console = match ($payload) {
+            null => null,
+            'frontera_console_v1' => 'update',
+            default => 'viewer',
+        };
     }
     // Whoever could not confirm the last Stop here reads that, until the computer has registered again.
     if ($console !== null && ($record['phase'] ?? null) === 'stop_unconfirmed'
