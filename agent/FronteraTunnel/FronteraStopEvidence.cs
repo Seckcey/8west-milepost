@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using System.Threading;
 using Proof = EightWest.Agent.FronteraTunnelProof;
 using Wire = EightWest.Agent.FronteraTunnelWire;
+using D = EightWest.Agent.FronteraDirectContract;
 
 namespace EightWest.Agent
 {
@@ -42,7 +43,7 @@ namespace EightWest.Agent
     internal sealed class FronteraStopEvidence
     {
         internal const int MaxEnvelopeBytes = Wire.MaxBytes;
-        private const int StopBudget = 3000, UnconfirmedBudget = 8000;
+        private const int StopBudget = FronteraStopLimits.Confirm, UnconfirmedBudget = FronteraStopLimits.Observe;
         private readonly object _gate = new object();
         private readonly FronteraStopProofScope _scope;
         private readonly IFronteraStopSignatureVerifier _verifier;
@@ -51,7 +52,9 @@ namespace EightWest.Agent
         private readonly long _stopUntil, _observeUntil;
         private FronteraSignedStop _stop;
         private FronteraSignedEnded _ended;
-        private byte[] _manifest;
+        private byte[] _manifest, _directNotice;
+        private readonly FronteraTunnelRunTime _first;
+        private bool _contradiction;
         private bool _clockClosed, _checkingStop, _checkingEnded, _recordedStop;
 
         internal FronteraStopEvidence(FronteraStopProofScope scope, IFronteraStopSignatureVerifier verifier,
@@ -63,6 +66,7 @@ namespace EightWest.Agent
             if (stoppedAt.Elapsed < scope.BeginElapsed || stoppedAt.Unix < scope.BeginUnix
                 || stoppedAt.Unix > FronteraStopProofScope.MaxUnix || !_clock.Read(stoppedAt))
                 throw new ArgumentOutOfRangeException(nameof(stoppedAt));
+            _first = stoppedAt;
             _stopUntil = Math.Min(FronteraTunnelRunClock.Add(stoppedAt.Elapsed, StopBudget), scope.HardUntil);
             _observeUntil = Math.Min(FronteraTunnelRunClock.Add(stoppedAt.Elapsed, UnconfirmedBudget), scope.HardUntil);
         }
@@ -79,6 +83,7 @@ namespace EightWest.Agent
             try
             {
                 var manifestSnapshot = (byte[])manifest.Clone();
+                if (_scope.Direct) return DirectStop(manifestSnapshot, (byte[])notice.Clone(), cancellation);
                 if (!TryManifest(manifestSnapshot, out var digest) || !TrySignedObject((byte[])notice.Clone(), out var fields)
                     || !Wire.Exact(fields, "type", "digest", "challenge", "deadlineMs")
                     || !Equals(fields["type"], "frontera-stop-v2") || !Equals(fields["digest"], digest)
@@ -122,6 +127,7 @@ namespace EightWest.Agent
             try
             {
                 var manifestSnapshot = (byte[])manifest.Clone();
+                if (_scope.Direct) return DirectEnded(manifestSnapshot, (byte[])notice.Clone(), cancellation);
                 if (!TryManifest(manifestSnapshot, out var digest) || !TrySignedObject((byte[])notice.Clone(), out var fields)
                     || !Wire.Exact(fields, "type", "digest", "reason", "confirmed", "endedMs")
                     || !Equals(fields["type"], "frontera-ended-v2") || !Equals(fields["digest"], digest)
@@ -140,6 +146,66 @@ namespace EightWest.Agent
             finally { lock (_gate) _checkingEnded = false; }
         }
 
+        private bool DirectObject(byte[] manifest, byte[] envelope, D.Op op, out byte[] wire, out D.Record record, out D.Verify verify)
+        {
+            wire = null;
+            record = null;
+            verify = null;
+            if (manifest.Length > FronteraStopEvidenceFrame.MaxEnvelopeBytes || !TryManifest(manifest, out var digest, out var fields)
+                || !Wire.TryBase64Url(digest, 32, out var hash) || !Wire.TryBase64Url(_scope.Authority, 32, out var authority)
+                || !Wire.TryBase64Url(_scope.HostSign, 32, out var host) || !Wire.TryBase64Url((string)fields["viewerSign"], 32, out var viewer)
+                || !FronteraStopEvidenceFrame.DirectWire(envelope, op, out wire)) return false;
+            record = D.DecodeScoped(wire, D.Sender.Authority, D.Lane.Control, hash, 0, 0, 0);
+            verify = (role, bytes, signature) =>
+            {
+                try { return _verifier.VerifyEd25519(role == D.Sender.Host ? host : role == D.Sender.Viewer ? viewer : authority, bytes, signature); }
+                catch (CryptographicException) { return false; }
+                catch (NotSupportedException) { return false; }
+            };
+            return record?.Code == op && verify(D.Sender.Authority, wire.Take(wire.Length - 64).ToArray(), record.Signature);
+        }
+
+        private FronteraSignedStop DirectStop(byte[] manifest, byte[] envelope, CancellationToken cancellation)
+        {
+            var valid = DirectObject(manifest, envelope, D.Op.Stop, out var wire, out var r, out _);
+            lock (_gate)
+            {
+                if (!valid || _contradiction || _ended != null || !ReadTime(cancellation) || _clock.Now >= _stopUntil
+                    || r.Started < (ulong)_scope.BeginUnix || r.Started > (ulong)_clock.Unix || r.Deadline > (ulong)_scope.HardUnix
+                    || (ulong)_clock.Unix >= r.Deadline || _clock.Unix >= _first.Unix + StopBudget)
+                { _contradiction = true; return null; }
+                _manifest = manifest;
+                _directNotice = wire;
+                return _stop = new FronteraSignedStop(_scope.Identity, Wire.Base64Url(r.Challenge), (long)r.Deadline,
+                    Math.Min(_stopUntil, _clock.Project((long)r.Deadline)));
+            }
+        }
+
+        private FronteraSignedEnded DirectEnded(byte[] manifest, byte[] envelope, CancellationToken cancellation)
+        {
+            if (!DirectObject(manifest, envelope, D.Op.Ended, out var wire, out var r, out var verify))
+            { lock (_gate) _contradiction = true; return null; }
+            long now, elapsed;
+            lock (_gate)
+            {
+                if (_contradiction || _stop == null || !manifest.SequenceEqual(_manifest) || _stop.Challenge != Wire.Base64Url(r.Challenge)
+                    || !ReadTime(cancellation) || r.Ended > (ulong)_clock.Unix || r.Ended < D.Decode(_directNotice, D.Sender.Authority).Started)
+                { _contradiction = true; return null; }
+                now = _clock.Unix;
+                elapsed = _clock.Now - _first.Elapsed;
+            }
+            // Do not wait for signature checks under the run/settlement lock.
+            bool proved = r.Reason == 1 && D.Confirmed(r.Digest, _directNotice, wire, now, elapsed, true, verify);
+            lock (_gate)
+            {
+                if (!ReadTime(cancellation)) { _contradiction = true; return null; }
+                bool clean = proved && !_contradiction && _clock.Now < _stop.Until && _clock.Unix < _stop.DeadlineUnix
+                    && _clock.Unix < _first.Unix + StopBudget;
+                return _ended = new FronteraSignedEnded(_scope.Identity,
+                    clean ? FronteraStopOutcome.Confirmed : FronteraStopOutcome.Unconfirmed, (long)r.Ended);
+            }
+        }
+
         private bool EndedWithinBounds(bool confirmed, long ended)
         {
             if (_stop == null) return confirmed && _clock.Now < _stopUntil && ended < _scope.HardUnix;
@@ -155,7 +221,8 @@ namespace EightWest.Agent
             if (_clockClosed || cancellation.IsCancellationRequested) return false;
             var sample = _readTime();
             _clockClosed = sample.Unix > FronteraStopProofScope.MaxUnix || !_clock.Read(sample)
-                || _clock.Unix >= _scope.HardUnix || _clock.Now >= _observeUntil;
+                || _clock.Unix >= _scope.HardUnix || _clock.Now >= _observeUntil
+                || (_scope.Direct && _clock.Unix - _first.Unix >= UnconfirmedBudget);
             return !_clockClosed;
         }
 
@@ -167,10 +234,11 @@ namespace EightWest.Agent
 
         private static bool Bounded(byte[] value) => value != null && value.Length > 0 && value.Length <= MaxEnvelopeBytes;
 
-        private bool TryManifest(byte[] raw, out string digest)
+        private bool TryManifest(byte[] raw, out string digest) => TryManifest(raw, out digest, out _);
+        private bool TryManifest(byte[] raw, out string digest, out Dictionary<string, object> manifest)
         {
             digest = null;
-            if (!TrySignedObject(raw, out var manifest, out var body)
+            if (!TrySignedObject(raw, out manifest, out var body)
                 || !IsManifest(manifest, _scope.Console)
                 || !Equals(manifest["type"], "frontera-manifest-v2") || !Equals(manifest["purpose"], "staff")
                 || !Equals(manifest["sid"], _scope.Session) || !Equals(manifest["binding"], _scope.Binding)

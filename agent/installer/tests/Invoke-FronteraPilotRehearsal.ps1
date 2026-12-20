@@ -27,7 +27,10 @@ $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 [IO.File]::WriteAllText("$root\service.cs", $service)
 & $compiler /nologo /platform:x64 /r:System.ServiceProcess.dll "/out:$root\console\Frontera.Peer.exe" "$root\service.cs"
 if ($LASTEXITCODE -ne 0) { throw 'The stand-in did not build.' }
-Copy-Item "$root\console\Frontera.Peer.exe" "$root\console\Frontera.Console.exe"
+[IO.File]::WriteAllText("$root\helper.cs", '[assembly:System.Reflection.AssemblyInformationalVersion("0.1.26")] class StandIn { static int Main() { return 1; } }')
+& $compiler /nologo /platform:x64 "/out:$root\console\Frontera.Console.exe" "$root\helper.cs"
+if ($LASTEXITCODE -ne 0) { throw 'The helper stand-in did not build.' }
+[IO.File]::WriteAllText("$root\console\Frontera-RTC-NOTICES.txt", "libdatachannel 0.25.0 | OpenSSL 3.5.10 (stand-in)")
 [IO.File]::WriteAllText("$root\console\libsodium-LICENSE.txt", "ISC License`nFrank Denis (stand-in)")
 
 . (Join-Path $agent 'Invoke-MilepostHttpsDownload.ps1')
@@ -72,11 +75,11 @@ function Assert-Installed([string]$Version, [bool]$Console) {
     Check ((Get-Service EightWestAgent).StartType -eq 'Automatic') "$Version keeps the Agent's service"
     Check ((Get-ItemProperty 'HKLM:\SOFTWARE\8WestIT\Agent').EnrollKey -ceq $key) "$Version keeps the enrollment"
     Check ((Get-Content -Raw "$frontera\Frontera.exe") -ceq 'helper') "$Version leaves the Frontera helper's own files alone"
-    $parts = 'Frontera.Peer.exe', 'Frontera.Console.exe', 'frontera-console.json', 'frontera-console.cat', 'libsodium-LICENSE.txt'
+    $parts = 'Frontera.Peer.exe', 'Frontera.Console.exe', 'frontera-console.json', 'frontera-console.cat', 'libsodium-LICENSE.txt', 'Frontera-RTC-NOTICES.txt'
     $present = @($parts | Where-Object { Test-Path -LiteralPath (Join-Path $frontera $_) })
     $registered = Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\EightWestFronteraPeer'
-    if ($Console) { Check ($present.Count -eq 5 -and $registered) "$Version has the five files and the media service" }
-    else { Check ($present.Count -eq 0 -and !$registered) "$Version has none of the five files and no media service" }
+    if ($Console) { Check ($present.Count -eq 6 -and $registered) "$Version has the six files and the media service" }
+    else { Check ($present.Count -eq 0 -and !$registered) "$Version has none of the six files and no media service" }
 }
 
 Check ((Invoke-Installer 'accepted' "/i `"$($accepted.msi)`" ENROLLKEY=$key PORTAL=https://127.0.0.1:9") -eq 0) 'the accepted pilot installs'

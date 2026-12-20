@@ -2,7 +2,7 @@
   Builds the private Frontera pilot, or the package that goes back from it, unsigned and outside the repository.
 
   The pilot:     ./Build-FronteraPilot.ps1 -OutputDirectory D:\out\pilot -RustDeskInstaller <file> -ConsoleDirectory <folder>
-                 The folder holds Frontera.Peer.exe, Frontera.Console.exe and libsodium-LICENSE.txt from Frontera's native build.
+                 The folder holds Frontera.Peer.exe, Frontera.Console.exe, Frontera-RTC-NOTICES.txt and libsodium-LICENSE.txt from Frontera's native build.
   The way back:  ./New-FronteraRecoverySource.ps1 -OutputDirectory D:\out\recovery-source
                  ./Build-FronteraPilot.ps1 -OutputDirectory D:\out\recovery -RustDeskInstaller <file> -SourceRoot D:\out\recovery-source
 
@@ -57,9 +57,19 @@ $version = ((Get-Item -LiteralPath "$out\bind\EightWestAgent.exe").VersionInfo.P
 $defines = @('-d', "AgentVersion=$version.0", '-d', "WestyBin=$out\bind")
 $check = @{ ExpectedVersion = "$version.0" }
 $candidate = $null
+$companion = ((Get-Item -LiteralPath "$out\bind\WestyDesktop.exe").VersionInfo.ProductVersion -split '\+')[0]
+# Use this checkout's rules even when building the older accepted recovery code.
+. "$PSScriptRoot\installer\CorePackage.ps1"
+if ($ConsoleDirectory) {
+  $helper = (Get-Item -LiteralPath (Join-Path $ConsoleDirectory 'Frontera.Console.exe')).VersionInfo.ProductVersion
+  Assert-MpFronteraVersion $version $companion $helper $true
+} elseif ($commit -cne '7437e772b40e556651220b9d52059dfbd369d81a') {
+  Assert-MpFronteraVersion $version $companion '' $false
+}
+. "$agent\installer\CorePackage.ps1"
 if ($ConsoleDirectory) {
   $null = New-Item -ItemType Directory -Path "$out\inputs\console", "$out\bind\console"
-  foreach ($file in 'Frontera.Peer.exe', 'Frontera.Console.exe', 'libsodium-LICENSE.txt') {
+  foreach ($file in 'Frontera.Peer.exe', 'Frontera.Console.exe', 'libsodium-LICENSE.txt', 'Frontera-RTC-NOTICES.txt') {
     Copy-Item -LiteralPath (Join-Path $ConsoleDirectory $file) -Destination "$out\inputs\console"
     Copy-Item -LiteralPath (Join-Path $ConsoleDirectory $file) -Destination "$out\bind\console"
   }
@@ -71,6 +81,7 @@ if ($ConsoleDirectory) {
 $msi = "$out\agent-template-core.msi"
 & wix build -arch x64 "$agent\installer\Product.wxs" -ext WixToolset.Util.wixext @defines -b "$out\bind" -intermediatefolder "$out\wix" -pdbtype none -o $msi | Out-Host
 if ($LASTEXITCODE -ne 0) { throw 'The installer did not build.' }
+if ((Get-Item -LiteralPath $msi).Length -ge 30000000) { throw 'The pilot and recovery must each be under 30,000,000 bytes.' }
 $null = Set-MpCoreSeal -MsiPath $msi -AgentExe "$out\bind\EightWestAgent.exe" -CompanionExe "$out\bind\WestyDesktop.exe"
 $null = & "$agent\Test-MilepostMsi.ps1" -MsiPath $msi @check
 [pscustomobject]@{

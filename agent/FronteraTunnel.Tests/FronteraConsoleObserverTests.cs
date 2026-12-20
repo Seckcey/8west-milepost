@@ -24,7 +24,7 @@ internal static class FronteraConsoleObserverTests
     private const string SharedSha256 = "0992c69103139328de4e4524413e0a5396274c1c6f4a45090fb9d46ce37572c9";
     private static int _checks;
 
-    internal static int Run()
+    internal static int RunPlayed()
     {
         _checks = 0;
         SharedCases();
@@ -37,6 +37,12 @@ internal static class FronteraConsoleObserverTests
         Timing();
         Panels();
         Machine();
+        return _checks;
+    }
+
+    internal static int Run()
+    {
+        RunPlayed();
         Sampling().GetAwaiter().GetResult();
         ThisPc();
         return _checks;
@@ -854,7 +860,7 @@ internal static class FronteraConsoleObserverTests
             Check(overtaken && !fresh.IsCurrent(1000), "a change between the check and the publication counts");
             hang.Set();
             for (var round = 0; round < 400 && !fresh.IsCurrent(1000); round++) await Task.Delay(5).ConfigureAwait(false);
-            Check(fresh.IsCurrent(1000) && fresh.IsCurrent(1250) && !fresh.IsCurrent(1251) && !fresh.IsCurrent(999), "facts count for 250 ms from the start of the look");
+            Check(fresh.IsCurrent(1000) && fresh.IsCurrent(1249) && !fresh.IsCurrent(1250) && !fresh.IsCurrent(1251) && !fresh.IsCurrent(999), "facts count for 250 ms from the start of the look");
             stop.Cancel();
             await run.ConfigureAwait(false);
             Check(!fresh.IsCurrent(1000), "and not after sampling ended");

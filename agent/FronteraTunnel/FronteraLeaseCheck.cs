@@ -82,8 +82,21 @@ namespace EightWest.Agent
         // The word for the end that the authority has signed for exactly this connection, or null. It is for the log only. Whether a
         // Stop was clean is judged elsewhere.
         internal string Terminal(string envelope)
-            => _digest != null && TryOpen(envelope, out var fields, out _) && Wire.Exact(fields, "type", "digest", "reason", "confirmed", "endedMs")
+        {
+            if (_console)
+            {
+                // Log only an authenticated reason. A successful verdict is reported
+                // exclusively by the independent two-receipt result collector.
+                if (_digest == null || envelope == null || !FronteraStopEvidenceFrame.DirectWire(Encoding.ASCII.GetBytes(envelope),
+                    FronteraDirectContract.Op.Ended, out var data)) return null;
+                var end = FronteraDirectContract.DecodeScoped(data, FronteraDirectContract.Sender.Authority,
+                    FronteraDirectContract.Lane.Control, _digestBytes, 0, 0, 0);
+                if (end?.Code != FronteraDirectContract.Op.Ended || !_verifier.VerifyEd25519(_authority, data.Take(data.Length - 64).ToArray(), end.Signature)) return null;
+                return new[] { "", "stop_evidence", "stop_unconfirmed", "join_timeout", "progress_timeout", "lease_expired", "hard_expiry", "lane_dropped" }[end.Reason];
+            }
+            return _digest != null && TryOpen(envelope, out var fields, out _) && Wire.Exact(fields, "type", "digest", "reason", "confirmed", "endedMs")
                 && Equals(fields["type"], "frontera-ended-v2") && Equals(fields["digest"], _digest) ? fields["reason"] as string : null;
+        }
 
         private bool TryLease(string envelope, string role,
  long after, long unix, out long sequence, out long left)

@@ -22,6 +22,7 @@ namespace EightWest.Agent
         internal readonly FronteraStopProofIdentity Identity;
         internal readonly string Session, Binding, ViewerOrigin, Authority, HostKx, HostSign;
         internal readonly long BeginElapsed, BeginUnix, HardUnix, HardUntil;
+        internal bool Direct => Console && Wire.ConsolePayload == FronteraDirectContract.Payload;
         internal readonly bool Console; // The session follows the Windows screen. The signed manifest has to say so as well.
 
         private FronteraStopProofScope(FronteraStopProofIdentity identity, Foreground.BeginAuthorization begin, long hardUntil, bool console)

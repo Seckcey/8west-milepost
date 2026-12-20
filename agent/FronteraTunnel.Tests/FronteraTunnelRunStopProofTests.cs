@@ -387,6 +387,13 @@ internal static partial class Program
         if (console) fields["payload"] = Payload;
         var manifest = Encode(fields);
         var digest = Wire.Base64Url(Proof.Hash(manifest));
+        if (console)
+        {
+            var pair = DirectPair(digest, f.Unix, f.Unix, Key(214), deadline: signedUntil);
+            FronteraStopEvidenceFrame Direct(FronteraStopEvidenceKind kind, string value)
+                => FronteraStopEvidenceFrame.FromPeer(f.AttemptId, f.PrepareNonce, begin ?? f.BeginNonce, kind, value);
+            return (Frame("MANIFEST", manifest), Direct(FronteraStopEvidenceKind.Stop, pair.Stop), Direct(FronteraStopEvidenceKind.Ended, pair.Ended));
+        }
         return (Frame("MANIFEST", manifest), Frame("STOP", Encode(Object("type", "frontera-stop-v2", "digest", digest,
             "challenge", Key(220), "deadlineMs", signedUntil ?? f.Unix + 2000))),
             Frame("ENDED", Encode(Object("type", "frontera-ended-v2", "digest", digest, "confirmed", true,
@@ -406,6 +413,8 @@ internal static partial class Program
         public bool VerifyEd25519(byte[] key, byte[] body, byte[] signature)
         {
             if (Encoding.UTF8.GetString(body).Contains("\"type\":\"frontera-stop-v2\"")) OnStop?.Invoke();
+            if (body.Length >= 6 && Encoding.ASCII.GetString(body, 0, 4) == "FC03")
+                return signature.SequenceEqual(TestSignature(key.Concat(body).ToArray()));
             return Wire.Base64Url(key) == Text("authority") && signature.SequenceEqual(TestSignature(body));
         }
     }

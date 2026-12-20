@@ -51,7 +51,7 @@ namespace EightWest.Agent
     {
         private const long PollInterval = 10_000, ConsolePollInterval = 1_000, PollLifetime = 45_000;
         private const long OpenRetry = 1_000, PendingLeaseLifetime = 15_000;
-        private const long NativeLifetime = 30_000, JoinLifetime = 12_000, StopLifetime = 3_000;
+        private const long NativeLifetime = 30_000, JoinLifetime = 12_000, StopLifetime = FronteraStopLimits.Confirm;
         private const int AttemptLimit = 4096;
 
         private enum Stage { Present, Prepare, Repoll, SignLaunch, Prove, SignRegistration, Register, Begin, Active, Stopped }
@@ -954,7 +954,8 @@ namespace EightWest.Agent
             {
                 run.DrainStarted = true;
                 _drain = NewWork(Kind.Drain, run);
-                _drain.Until = _clock.Now < run.DrainUntil ? run.DrainUntil : Add(_clock.Now, StopLifetime);
+                // Cleanup I/O cannot extend FC03 confirmation after the first Stop.
+                _drain.Until = Console || _clock.Now < run.DrainUntil ? run.DrainUntil : Add(_clock.Now, StopLifetime);
                 return _drain;
             }
             return null;

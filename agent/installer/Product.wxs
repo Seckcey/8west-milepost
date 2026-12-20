@@ -35,7 +35,7 @@
        SAME version. MSI compares only the first three components; future code releases must advance
        one of those, never only the fourth. This setting does not establish source identity. -->
   <?ifndef AgentVersion ?>
-  <?define AgentVersion = "1.35.0.0" ?>
+  <?define AgentVersion = "1.40.0.0" ?>
   <?endif?>
 
   <?ifndef WestyBin ?>
@@ -317,6 +317,9 @@
       </Component>
       <Component Id="cmpFronteraConsoleCatalog" Guid="FE3D3447-5927-4331-86E5-4C86F30A64FE" Bitness="always64">
         <File Id="FronteraConsoleCatalog" Source="$(var.FronteraConsoleBin)\frontera-console.cat" KeyPath="yes" />
+      </Component>
+      <Component Id="cmpFronteraRtcNotices" Guid="F6300B94-840E-47D5-94A5-45C570866821" Bitness="always64">
+        <File Id="FronteraRtcNotices" Source="$(var.FronteraConsoleBin)\Frontera-RTC-NOTICES.txt" KeyPath="yes" />
       </Component>
       <Component Id="cmpFronteraSodiumLicense" Guid="FED70815-AF64-46B4-9B85-C2B5FAAB69D0" Bitness="always64">
         <File Id="FronteraSodiumLicense" Source="$(var.FronteraConsoleBin)\libsodium-LICENSE.txt" KeyPath="yes" />

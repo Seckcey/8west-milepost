@@ -225,7 +225,7 @@ namespace EightWest.Agent
             {
                 var follow = _follow();
                 if (follow != null && !Stopping && _readOffer() is FronteraTunnelOffer offer && offer.Console)
-                    return offer.Candidate == follow.Candidate && follow.Host.TrustedHelperInstalled ? offer : null;
+                    return offer.MatchesInstalled(follow.Candidate) && follow.Host.TrustedHelperInstalled ? offer : null;
                 var desktop = !Stopping && _host.TrustedHelperInstalled && _host.StopVisible && _host.SignedCleanupSupported
                     ? _readOffer() : null;
                 return desktop?.Console == true ? null : desktop;

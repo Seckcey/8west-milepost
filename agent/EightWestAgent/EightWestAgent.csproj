@@ -11,7 +11,7 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>EightWestAgent</AssemblyName>
     <RootNamespace>EightWest.Agent</RootNamespace>
-    <Version>1.35.0</Version>
+    <Version>1.40.0</Version>
     <Company>8 West Ventures, LLC</Company>
     <Product>Milepost Agent</Product>
     <UseWindowsForms>false</UseWindowsForms>
@@ -39,6 +39,7 @@
     <Compile Include="../FronteraTunnel/FronteraStopSignatureVerifier.cs" Link="FronteraTunnel/FronteraStopSignatureVerifier.cs" />
     <Compile Include="../FronteraTunnel/FronteraMediaProtocol.cs" Link="FronteraTunnel/FronteraMediaProtocol.cs" />
     <Compile Include="../FronteraTunnel/FronteraConsoleContract.cs" Link="FronteraTunnel/FronteraConsoleContract.cs" />
+    <Compile Include="../FronteraTunnel/FronteraDirectContract.cs" Link="FronteraTunnel/FronteraDirectContract.cs" />
     <Compile Include="../FronteraTunnel/FronteraConsoleState.cs" Link="FronteraTunnel/FronteraConsoleState.cs" />
     <Compile Include="../FronteraTunnel/FronteraPeerLink.cs" Link="FronteraTunnel/FronteraPeerLink.cs" />
     <Compile Include="../FronteraTunnel/FronteraPeerControl.cs" Link="FronteraTunnel/FronteraPeerControl.cs" />

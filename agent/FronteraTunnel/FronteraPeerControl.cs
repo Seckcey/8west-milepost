@@ -73,7 +73,7 @@ namespace EightWest.Agent
 
     internal static class FronteraControlRecord
     {
-        internal const int HeaderBytes = 44, MaximumBytes = 4608, MaximumEnvelope = 2048, IdBytes = 16, MaximumTrigger = 32, MaximumSummary = 1024;
+        internal const int HeaderBytes = 44, MaximumBytes = 4608, MaximumEnvelope = FronteraStopEvidenceFrame.MaxEnvelopeBytes, IdBytes = 16, MaximumTrigger = 32, MaximumSummary = 1024;
         private const ulong MaximumSafe = (1UL << 53) - 1, MaximumEnrollment = 1UL << 60; // The second is FronteraTunnelOffer.MaxGeneration.
 
         private static bool Walk(FronteraRecordFields f, FronteraControlMessage m)

@@ -61,7 +61,11 @@ namespace EightWest.Agent
     // TypeScript versions run the same fixtures/console-v2.txt.
     internal static class FronteraConsoleContract
     {
-        internal const string Payload = "frontera_console_v2"; // The bootstrap and the signed manifest both name a session by it.
+        // FC02 remains the inner screen, proof and input format. One matched
+        // product build has one outer protocol. No fallback on a rejected grant.
+        internal const string InstalledPayload = FronteraDirectContract.Payload;
+        internal const string InstalledRecords = "FC03";
+        internal const string Payload = "frontera_console_v2"; // Frozen legacy fixture. InstalledPayload selects the new admission.
         internal const string Records = "FC02";
         // The grid of an ordinary desktop: 512 x 64 pixels from the top left, row after row. At the right and at the bottom a tile has
         // what is left of the screen, without padding. A desktop that is wider or higher than this has no tiles, only whole pictures.

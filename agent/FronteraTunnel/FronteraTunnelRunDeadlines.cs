@@ -13,6 +13,13 @@ namespace EightWest.Agent
         }
     }
 
+    // The owner, independent verifier and local cleanup share one set of
+    // exclusive cutoffs. Another challenge cannot extend an existing Stop.
+    internal static class FronteraStopLimits
+    {
+        internal const int Settle = FronteraConsoleTiming.LocalSettleMs, Confirm = 3000, Observe = 8000;
+    }
+
     internal sealed class FronteraTunnelRunClock
     {
         internal long Now { get; private set; } = -1;

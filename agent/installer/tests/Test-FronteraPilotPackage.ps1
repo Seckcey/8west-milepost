@@ -40,6 +40,7 @@ function New-Mutant([string]$Sql) {
 try {
     $first = Test-MilepostMsi -Path $pilot -FronteraConsole
     $back = Test-MilepostMsi -Path $recovery
+    Check (([version]$first.ProductVersion).ToString(3) -ceq '1.40.0' -and ([version]$back.ProductVersion).ToString(3) -ceq '1.40.1') 'the reserved upgrade pair'
     Check ([version]$back.ProductVersion -gt [version]$first.ProductVersion) 'the way back has the higher version'
     Check (([version]$back.ProductVersion).ToString(3) -cne ([version]$first.ProductVersion).ToString(3)) 'Windows Installer sees that, it ignores the fourth number'
     Check ((Read-Property $pilot 'UpgradeCode') -ceq (Read-Property $recovery 'UpgradeCode')) 'both are the same product to Windows'
@@ -63,7 +64,7 @@ try {
     Check ($named['agent'] -ceq (& $digest (Join-Path $PilotDirectory 'bind/EightWestAgent.exe')) -and $named['peer'] -ceq (& $digest (Join-Path $console 'Frontera.Peer.exe')) -and
         $named['helper'] -ceq (& $digest (Join-Path $console 'Frontera.Console.exe')) -and $named['verifier'] -cmatch '\A[0-9a-f]{64}\z') 'the Agent reads the digests of the packaged programs'
     $text = [Text.Encoding]::UTF8.GetString($written)
-    foreach ($change in @('"FPC1"', '"FPC2"'), @('Frontera.Peer.exe', 'frontera_console_peer.exe'), @('"payload"', '"other"')) {
+    foreach ($change in @('FC03','FC02'), @('frontera_console_v3','frontera_console_v2'), @('"FPC1"', '"FPC2"'), @('Frontera.Peer.exe', 'frontera_console_peer.exe'), @('"payload"', '"other"')) {
         $other = $text.Replace($change[0], $change[1])
         Check ($other -cne $text -and $null -eq (Read-ByAgent ([Text.Encoding]::UTF8.GetBytes($other)))) "the Agent refuses $($change[1])"
     }
@@ -80,7 +81,7 @@ try {
         @("INSERT INTO ``Wix4ServiceConfig`` (``ServiceName``, ``Component_``, ``NewService``, ``FirstFailureActionType``, ``SecondFailureActionType``, ``ThirdFailureActionType``) VALUES ('EightWestFronteraPeer', 'cmpFronteraPeer', 1, 'restart', 'restart', 'restart')", 'recovery actions', 'recovery actions for the media service'),
         @("UPDATE ``Directory`` SET ``DefaultDir``='Elsewhere' WHERE ``Directory``='FRONTERAFOLDER'", 'folder name changed', 'another folder'),
         @("UPDATE ``File`` SET ``FileName``='other.exe' WHERE ``File``='FronteraConsoleExe'", 'exact file', 'another file name'),
-        @("DELETE FROM ``File`` WHERE ``File``='FronteraConsoleCatalog'", 'exactly 17 files', 'a missing catalog')
+        @("DELETE FROM ``File`` WHERE ``File``='FronteraConsoleCatalog'", 'exactly 18 files', 'a missing catalog')
     )) { Refuse $case[1] "$($case[2]) is refused" { Test-MilepostMsi -Path (New-Mutant $case[0]) -FronteraConsole } }
 
     # A program that was changed after the manifest was written.

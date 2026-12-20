@@ -17,6 +17,7 @@
     <Compile Include="../FronteraTunnel/FronteraTunnelOffer.cs" Link="FronteraTunnelOffer.cs" />
     <Compile Include="../FronteraTunnel/FronteraTunnelWire.cs" Link="FronteraTunnelWire.cs" />
     <Compile Include="../FronteraTunnel/FronteraConsoleContract.cs" Link="FronteraConsoleContract.cs" />
+    <Compile Include="../FronteraTunnel/FronteraDirectContract.cs" Link="FronteraDirectContract.cs" />
     <Compile Include="../FronteraTunnel/FronteraTunnelProof.cs" Link="FronteraTunnelProof.cs" />
     <Compile Include="../FronteraTunnel/FronteraTunnelForeground.cs" Link="FronteraTunnelForeground.cs" />
     <InternalsVisibleTo Include="FronteraTunnel.StopProof.Checks" />

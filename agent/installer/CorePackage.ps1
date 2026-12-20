@@ -15,14 +15,25 @@ function Test-MpCoreIncludedFeatures($Value) {
     return $true
 }
 
+# The console build and the recovery use different Windows upgrade identities.
+function Assert-MpFronteraVersion([string]$Agent, [string]$Companion, [string]$Helper, [bool]$Console) {
+    if ($Console) {
+        if ($Agent -cne '1.40.0' -or $Companion -cne '0.1.43' -or $Helper -cne '0.1.26') { throw 'Mismatched FC03 component versions.' }
+    } elseif ($Agent -cne '1.40.1' -or $Companion -cne '0.1.44' -or $Helper) {
+        throw 'Mismatched recovery component versions.'
+    }
+}
+
 # The file that names the programs of a connection that follows the Windows screen. The Agent accepts exactly this content, see
 # FronteraConsoleInstallation.cs. The verifier is the reviewed library in the Frontera helper's own package.
 function Get-MpFronteraConsoleManifest([string]$Agent, [string]$Peer, [string]$Helper) {
-    foreach ($digest in $Agent, $Peer, $Helper) { if ($digest -cnotmatch '\A[a-f0-9]{64}\z') { throw 'The Frontera component manifest needs lowercase SHA-256 digests.' } }
+    $parts = $Agent, $Peer, $Helper, '4f96977e9c67334742c683410b3a361258219f0d3084a5e0bc10fba96cf23a0d'
+    if (@($parts | Sort-Object -Unique).Count -ne 4) { throw 'The four component digests must differ.' }
+    foreach ($digest in $parts) { if ($digest -eq ('0' * 64) -or $digest -cnotmatch '\A[a-f0-9]{64}\z') { throw 'The Frontera component manifest needs lowercase SHA-256 digests.' } }
     return (@'
 {
   "contract": "frontera-console-components-v1",
-  "payload": "frontera_console_v2",
+  "payload": "frontera_console_v3",
   "components": {
     "agent": { "file": "EightWestAgent.exe", "sha256": "{agent}" },
     "peer": { "file": "Frontera.Peer.exe", "sha256": "{peer}" },
@@ -34,7 +45,7 @@ function Get-MpFronteraConsoleManifest([string]$Agent, [string]$Peer, [string]$H
     "peer_link": "FPL1",
     "peer_control": "FPC1",
     "helper_control": "FHC1",
-    "records": "FC02"
+    "records": "FC03"
   }
 }
 '@).Replace("`r`n", "`n").Replace('{agent}', $Agent).Replace('{peer}', $Peer).Replace('{helper}', $Helper) + "`n"

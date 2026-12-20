@@ -130,7 +130,7 @@ namespace EightWest.Agent
     // every grant, and after a Stop collects who gave back what. No picture and nothing typed ever comes here.
     internal sealed class FronteraConsoleAttempt : IFronteraTunnelRunMediaObserver
     {
-        internal const int SettleMs = FronteraConsoleTiming.LocalSettleMs, ObserveMs = 8000, PaceMs = 100, FinishMs = 1500;
+        internal const int SettleMs = FronteraStopLimits.Settle, ObserveMs = FronteraStopLimits.Observe, PaceMs = 100, FinishMs = 1500;
 
         private readonly object _gate = new object();
         // Taken first. Deciding that a helper may look and telling it are one step, and so are taking it back and telling it. Without
@@ -463,13 +463,15 @@ namespace EightWest.Agent
             if (kind == FronteraStopEvidenceKind.Manifest) { if (!_leases.TryManifest(message.Envelope)) { Because("invalid_manifest"); Stop(); return; } }
             else
             {
-                // The relay has ended it, and the peer's own word about why is on its way.
+                // Revoke before doing any verification or formatting for the event log.
+                lock (_gate) _relayEnded = true;
+                Stop();
                 var terminal = kind == FronteraStopEvidenceKind.Ended ? _leases.Terminal(message.Envelope) : null;
-                lock (_gate) { _relayEnded = true; _terminal = terminal ?? _terminal; }
-                Stop(); // The run has to know that before it can weigh the proof.
+                lock (_gate) _terminal = terminal ?? _terminal;
             }
             var frame = FronteraStopEvidenceFrame.FromPeer(_attempt, _run, _begin, kind, message.Envelope);
             var taken = frame != null && _binding.Run.ReceiveStopProofEvidence(Identity, frame);
+            if (!taken && kind != FronteraStopEvidenceKind.Manifest) { lock (_gate) _contradicted = true; }
             if (!taken && kind == FronteraStopEvidenceKind.Manifest) { Because("invalid_manifest"); Stop(); } // Without it no later Stop could be confirmed.
         }
 
@@ -734,7 +736,7 @@ namespace EightWest.Agent
 
         // The helpers had to answer within our own limit. But the peer can have stopped before us and have said so only after they had
         // answered, and everything counts from the first Stop. By now its word is here, or it never comes.
-        private bool InTime(ulong accounted) { lock (_gate) return _peerStoppedAt == 0 || accounted <= _peerStoppedAt + SettleMs * 1000UL; }
+        private bool InTime(ulong accounted) { lock (_gate) return _peerStoppedAt == 0 || accounted < _peerStoppedAt + SettleMs * 1000UL; }
 
         // What is left of a limit that began with the Stop. Never asks the run's clock, which may be the thing that failed.
         private int Left(int budget)
@@ -763,7 +765,7 @@ namespace EightWest.Agent
                 clean = peer.Status == TaskStatus.RanToCompletion && peer.Result;
             }
             catch (Exception) { /* Whatever did not answer did not settle. */ }
-            var drain = new FronteraTunnelRunDrain(helpers.WorkSettled && clean, helpers.HeldInputsReleased, helpers.BuffersReturned);
+            var drain = helpers.WithPeerAccount(clean && Left(SettleMs) > 0);
             uint generation;
             lock (_gate) generation = _generation;
             if (hadMedia)

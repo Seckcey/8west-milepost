@@ -244,7 +244,11 @@ namespace EightWest.Agent
                 if (basis.Page != 0 && (helper.Page?.Revision != basis.Page || helper.Pages.Any(news => news.Comparison != FronteraPageComparison.Same))) return; // The page has changed meanwhile.
                 if (helper.Ordinary && !Apart()) { Forget(); _wake.Signal(); return; } // The setting can change while somebody is looking.
                 if (input.Control && _keysOpen) return; // See FronteraScreenLook.KeysOpen. Whoever asks for that has not looked at it.
-                if (!Until(Math.Min(authority, look.At + FronteraConsoleObserver.StaleMs), out var end)) return;
+                if (_now() < look.At || !Until(Math.Min(authority, look.At + FronteraConsoleObserver.StaleMs), out var end))
+                {
+                    if (helper.Viewing) Withdraw(helper);
+                    return;
+                }
                 helper.Viewing = helper.Active = helper.EverActive = true;
                 if (input.Control && !helper.InputOpen) // Nothing is owed from before, see Usable. Without the leave below it still types nothing.
                 {
@@ -268,7 +272,11 @@ namespace EightWest.Agent
                 var helper = _helper;
                 var secure = _secure;
                 if (_settling || secure == null || !Usable(helper) || helper.Number != secure.Helper || secure.Changes != _changes || _display() != _shown || !Same(helper.Surface, secure.Surface)) return;
-                if (!Until(Math.Min(authority, secure.At + FronteraConsoleObserver.StaleMs), out var end)) return;
+                if (_now() < secure.At || !Until(Math.Min(authority, secure.At + FronteraConsoleObserver.StaleMs), out var end))
+                {
+                    if (helper.Viewing) Withdraw(helper);
+                    return;
+                }
                 if (_shown == FronteraDisplayState.Off) { Wake(helper, secure, end); return; }
                 if (_asleep) return; // Dimmed or unknown after it was off. Only a display that is certainly on counts.
                 KeepOn(helper, true);

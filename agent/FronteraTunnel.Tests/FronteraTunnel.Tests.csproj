@@ -5,6 +5,7 @@
     <LangVersion>latest</LangVersion>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../FronteraTunnel.StopProof.Tests/GoSignatureVerifier.cs" Link="GoSignatureVerifier.cs" />
     <Compile Include="../FronteraTunnel/*.cs" Link="Stage1/%(Filename)%(Extension)" />
     <Compile Include="../EightWestAgent/FronteraForegroundChannel.cs" Link="Stage1/FronteraForegroundChannel.cs" />
     <Compile Include="../EightWestAgent/FronteraForegroundMedia.cs" Link="Stage1/FronteraForegroundMedia.cs" />

@@ -32,6 +32,8 @@ namespace EightWest.Agent
         }
 
         internal bool Confirmed => WorkSettled && HeldInputsReleased && BuffersReturned;
+        internal FronteraTunnelRunDrain WithPeerAccount(bool complete)
+            => new FronteraTunnelRunDrain(WorkSettled && complete, HeldInputsReleased, BuffersReturned);
     }
 
     internal interface IFronteraTunnelRunSigner

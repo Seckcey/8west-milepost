@@ -431,13 +431,16 @@ internal static partial class Program
             await SayAsync(new Control(Op.Closing) { Until = (ulong)((long)FronteraSharedClock.Now - StoppedBefore), Trigger = Trigger, Summary = Summary }).ConfigureAwait(false);
             await SayAsync(new Control(Op.Account) { Generation = WrongAccount ? _told + 1 : _told, Complete = Clean }).ConfigureAwait(false);
             if (!RelayAnswers) return;
-            await SayAsync(new Control(Op.Evidence) { Kind = 2, Envelope = Sign(Object("type", "frontera-stop-v2", "digest", _digest, "challenge", Key(220), "deadlineMs", _world.Unix + 2500)) }).ConfigureAwait(false);
+            var firstStop = _world.Unix;
+            await SayAsync(new Control(Op.Evidence) { Kind = 2, Envelope = _world.Console != null
+                ? DirectPair(_digest, firstStop, firstStop, Key(214)).Stop : Sign(Object("type", "frontera-stop-v2", "digest", _digest, "challenge", Key(220), "deadlineMs", _world.Unix + 2500)) }).ConfigureAwait(false);
             // The real peer signs only after this, and the relay confirms only what the peer has signed.
             await Task.WhenAny(_release.Task, Task.Delay(2600)).ConfigureAwait(false);
             var confirmed = Clean && RelayConfirms && _release.Task.IsCompleted && _release.Task.Result.Complete;
             RelayHeard = confirmed ? "clean" : "not clean";
             var ended = _world.Unix;
-            await SayAsync(new Control(Op.Evidence) { Kind = 3, Envelope = Sign(Object("type", "frontera-ended-v2", "digest", _digest, "confirmed", confirmed, "reason", confirmed ? "stop_confirmed" : "stop_unconfirmed", "endedMs", ended)) }).ConfigureAwait(false);
+            await SayAsync(new Control(Op.Evidence) { Kind = 3, Envelope = _world.Console != null
+                ? DirectPair(_digest, firstStop, ended, Key(214), confirmed).Ended : Sign(Object("type", "frontera-ended-v2", "digest", _digest, "confirmed", confirmed, "reason", confirmed ? "stop_confirmed" : "stop_unconfirmed", "endedMs", ended)) }).ConfigureAwait(false);
             await SayAsync(new Control(Op.Ended) { Signed = true, Confirmed = confirmed && !Contradicts, Wall = (ulong)(OtherTime ? ended - 1 : ended), Why = OtherReason ? "local_stop" : confirmed ? "stop_confirmed" : "stop_unconfirmed" }).ConfigureAwait(false);
         }
     }

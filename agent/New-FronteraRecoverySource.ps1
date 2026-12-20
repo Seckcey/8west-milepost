@@ -24,6 +24,8 @@ function Get-NextVersion([string]$Project) {
 }
 $old = @{ agent = '1.33.7'; companion = '0.1.32' }
 $new = @{ agent = Get-NextVersion 'EightWestAgent\EightWestAgent.csproj'; companion = Get-NextVersion 'WestyDesktop\WestyDesktop.csproj' }
+. "$PSScriptRoot\installer\CorePackage.ps1"
+Assert-MpFronteraVersion $new.agent $new.companion '' $false
 foreach ($part in 'agent', 'companion') { if ([version]$new[$part] -le [version]$old[$part]) { throw 'The way back needs a higher version than the last accepted one.' } }
 
 $out = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
@@ -34,6 +36,10 @@ if (Test-Path -LiteralPath $out) { throw 'The output folder already exists.' }
 if ($LASTEXITCODE -eq 0) { & git -C $out -c advice.detachedHead=false checkout --quiet --detach $accepted }
 if ($LASTEXITCODE -ne 0) { throw 'The source of the accepted pilot is not available.' }
 
+if ((& git -C $out rev-parse HEAD) -cne $accepted -or
+    (Test-Path -LiteralPath (Join-Path $out 'agent/EightWestAgent/FronteraConsoleInstallation.cs'))) {
+    throw 'Recovery must restore the pinned pre-console source without v3 admission.'
+}
 foreach ($file in $files.Keys) {
   $part, $form = $files[$file]
   $path = Join-Path $out $file

@@ -279,7 +279,7 @@ namespace EightWest.Agent
         /// digest is what it always was.</param>
         internal static byte[] BuildScopeBinding(byte[] launch, byte role, byte[] attempt, byte[] session,
             byte[] authority, long hard, string viewerOrigin, string hostOrigin, string socketTarget,
-            byte[] candidate = null, long admissionRevision = 0)
+            byte[] candidate = null, long admissionRevision = 0, string payload = FronteraTunnelWire.ConsolePayload)
         {
             using (var bytes = new MemoryStream())
             {
@@ -297,7 +297,7 @@ namespace EightWest.Agent
                 WriteTarget(bytes, socketTarget);
                 if (candidate != null)
                 {
-                    WriteTarget(bytes, FronteraTunnelWire.ConsolePayload);
+                    WriteTarget(bytes, payload);
                     Write(bytes, candidate);
                     WriteUInt64(bytes, (ulong)admissionRevision);
                 }
@@ -500,13 +500,13 @@ namespace EightWest.Agent
             // What the approval says, in the order that Milepost hashes it. One for a session that follows the Windows screen also
             // names that and the installed parts, so it is another approval with another generation.
             internal static byte[] PolicyTranscript(long tenant, long client, long agent, long enrolled, object staff, object role,
-                string reference, long from, long expires, string candidate = null)
+                string reference, long from, long expires, string candidate = null, string payload = FronteraTunnelWire.ConsolePayload)
             {
                 var transcript = string.Format(CultureInfo.InvariantCulture,
                     "frontera-staff-policy-{9}v1\n{0}\n{1}\n{2}\n{3}\n{4}\n{5}\nscreen_and_control\n{6}\n{7}\n{8}",
                     tenant, client, agent, enrolled, staff, role, reference, from, expires, candidate == null ? "" : "console-");
                 return Encoding.ASCII.GetBytes(candidate == null ? transcript
-                    : transcript + "\n" + FronteraTunnelWire.ConsolePayload + "\n" + candidate);
+                    : transcript + "\n" + payload + "\n" + candidate);
             }
 
             internal static long GenerationOf(byte[] digest) => (long)(ReadUInt64(digest, 0) >> 4) + 1;

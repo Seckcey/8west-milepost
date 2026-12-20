@@ -25,12 +25,18 @@ internal static class FronteraConsoleScreensTests
     private const string SharedSha256 = "11c4a8de6379050fdbc996c39b49f6d511c5a8f746f0f98a8c63158c35b36bd0";
     private static int _checks;
 
-    internal static int Run()
+    internal static int RunPlayed()
     {
         _checks = 0;
-        ThreadPool.SetMinThreads(128, 128);
         Shared();
         NothingIsDown();
+        return _checks;
+    }
+
+    internal static int Run()
+    {
+        ThreadPool.SetMinThreads(128, 128);
+        RunPlayed();
         var cases = new (string Name, Func<Task> Run)[]
         {
             ("sign-in page", SignInPage), ("lock screen", LockScreen), ("first sign-in", FirstSignIn), ("approval prompt", ApprovalPrompt), ("somebody else", SomebodyElse), ("silent helper", SilentHelper),

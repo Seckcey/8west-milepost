@@ -82,8 +82,10 @@ internal static class IntegratedPlan
                 using (var client = new WebClient())
                 {
                     var heartbeat = (Dictionary<string, object>)new JavaScriptSerializer().DeserializeObject(client.DownloadString(origin + "/offer"));
-                    if (FronteraTunnelOffer.TryRead(heartbeat, origin, bearer, agent, Now, out var next)) lock (Gate) offer = next.BindEpoch(offer);
-                    else Write("offer refused");
+                    var matches = FronteraTunnelOffer.TryRead(heartbeat, origin, bearer, agent, Now, out var next)
+                        && next.MatchesInstalled(candidate);
+                    lock (Gate) offer = matches ? next.BindEpoch(offer) : null;
+                    if (!matches) Write("offer refused");
                 }
             }
             catch (WebException error) { Write("no offer: " + error.Status); lock (Gate) asked = Now - 19_000; }

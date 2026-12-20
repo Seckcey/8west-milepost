@@ -96,7 +96,7 @@ internal static partial class Program
             Hex((string)Get("launch_nonce")).CopyTo(launch, 122);
             return Proof.Hex(Proof.BuildScopeBinding(launch, (string)Get("role") == "admin" ? (byte)1 : (byte)2, Hex((string)Get("attempt")), Hex((string)Get("session")), Hex((string)Get("authority")),
                 Convert.ToInt64(Get("hard_deadline_ms")), (string)Get("viewer_origin"), (string)Get("host_origin"), (string)Get("socket_target"),
-                Get("candidate_sha256") is string candidate ? Hex(candidate) : null, Convert.ToInt64(Get("admission_revision") ?? 0L)));
+                Get("candidate_sha256") is string candidate ? Hex(candidate) : null, Convert.ToInt64(Get("admission_revision") ?? 0L), FronteraConsoleContract.Payload));
         }
         foreach (var v in scopes)
         {
@@ -111,7 +111,7 @@ internal static partial class Program
         foreach (var v in ((object[])file["policy"]).Cast<Dictionary<string, object>>())
         {
             var transcript = Proof.SupportReceipt.PolicyTranscript(Convert.ToInt64(v["tenant_id"]), Convert.ToInt64(v["client_id"]), Convert.ToInt64(v["agent_id"]), Convert.ToInt64(v["enrollment_generation"]),
-                v["staff_user_id"], v["role"], (string)v["reference_hash"], Convert.ToInt64(v["valid_from"]), Convert.ToInt64(v["expires_at"]), v.TryGetValue("candidate_sha256", out var candidate) ? (string)candidate : null);
+                v["staff_user_id"], v["role"], (string)v["reference_hash"], Convert.ToInt64(v["valid_from"]), Convert.ToInt64(v["expires_at"]), v.TryGetValue("candidate_sha256", out var candidate) ? (string)candidate : null, FronteraConsoleContract.Payload);
             var digest = Proof.Hash(transcript);
             Check(Encoding.ASCII.GetString(transcript) == (string)v["transcript"] && Proof.Hex(digest) == (string)v["digest"]
                 && Proof.SupportReceipt.GenerationOf(digest) == Convert.ToInt64(v["generation"]), "shared policy: " + v["name"]);
@@ -120,8 +120,8 @@ internal static partial class Program
                 "valid_from", Convert.ToInt64(v["valid_from"]), "expires_at", Convert.ToInt64(v["expires_at"]), "binding", v["support_binding"]);
             if (candidate != null) { receipt["payload"] = v["payload"]; receipt["candidate_sha256"] = candidate; }
             reply["support"] = receipt;
-            Check(Proof.SupportReceipt.TryRead(reply, 1797264000500L, 1, out var read, (string)candidate) && read.Matches(Convert.ToInt64(v["tenant_id"]), Convert.ToInt64(v["client_id"]), Convert.ToInt64(v["agent_id"]),
-                Convert.ToInt64(v["enrollment_generation"]), Convert.ToInt64(v["generation"])), "and its receipt");
+            Check((Proof.SupportReceipt.TryRead(reply, 1797264000500L, 1, out var read, (string)candidate) && read.Matches(Convert.ToInt64(v["tenant_id"]), Convert.ToInt64(v["client_id"]), Convert.ToInt64(v["agent_id"]),
+                Convert.ToInt64(v["enrollment_generation"]), Convert.ToInt64(v["generation"]))) == (candidate == null), "installed parser refuses a legacy console receipt");
             Check(!Proof.SupportReceipt.TryRead(reply, 1797264000500L, 1, out _, candidate == null ? ConsoleCandidate : null), "which is none for the other kind");
         }
     }
@@ -130,11 +130,13 @@ internal static partial class Program
     {
         var offer = ConsoleOffer();
         Check(offer.Console && offer.Candidate == ConsoleCandidate && !Offer().Console && Offer().Candidate == null, "an offer says which kind it is");
+        Check(offer.MatchesInstalled(ConsoleCandidate) && !offer.MatchesInstalled(null) && !offer.MatchesInstalled(new string('a',64))
+            && !Offer().MatchesInstalled(null), "only the matched installed candidate starts the peer");
         var fields = (Dictionary<string, object>)ConsoleHeartbeat()["frontera"];
         bool Reads(Dictionary<string, object> changed) => FronteraTunnelOffer.TryRead(With(ConsoleHeartbeat(), "frontera", changed), Text("viewer"), Text("bearer"), Int("agent"), 1, out _);
         Check(Reads(fields), "the exact offer");
         foreach (var name in fields.Keys) Check(!Reads(Without(fields, name)), "an offer without " + name + " is none");
-        foreach (var change in new (string Name, object Value)[] { ("payload", "frontera_console_v1"), ("payload", null), ("payload", ""), ("candidate_sha256", ConsoleCandidate.ToUpperInvariant()),
+        foreach (var change in new (string Name, object Value)[] { ("payload", FronteraConsoleContract.Payload), ("payload", "frontera_console_v1"), ("payload", null), ("payload", ""), ("candidate_sha256", ConsoleCandidate.ToUpperInvariant()),
             ("candidate_sha256", new string('0', 64)), ("candidate_sha256", "ab"), ("candidate_sha256", null), ("ttl_seconds", 91), ("generation", 0), ("extra", 1) })
             Check(!Reads(With(fields, change.Name, change.Value)), "an offer with another " + change.Name + " is none");
 
@@ -306,26 +308,27 @@ internal static partial class Program
         var sessions = ((object[])file["sessions"]).Cast<Dictionary<string, object>>().ToArray();
         var verifier = new Ed25519Reference();
         Check(verifier.SelfTest(), "the signature check is the one of RFC 8032");
-        Check(sessions.Count(it => (string)it["payload"] == Payload) == 1 && sessions.Count(it => (string)it["payload"] == "") == 1, "one of each kind");
+        Check(sessions.Count(it => (string)it["payload"] == FronteraConsoleContract.Payload) == 1 && sessions.Count(it => (string)it["payload"] == "") == 1, "one of each kind");
         foreach (var signed in sessions)
         {
             string Get(string name) => (string)signed[name];
             long started = (long)signed["started_ms"], hard = (long)signed["hard_expiry_ms"], stopped = (long)signed["stopped_ms"];
-            var of = Get("payload") == Payload;
+            var of = Get("payload") == FronteraConsoleContract.Payload;
             var begin = new Foreground.BeginData(Text("attempt"), Get("session"), Get("binding"), Get("authority"), hard, Text("viewer"), Text("socket"), Text("control"), Text("media"));
             foreach (var console in new[] { true, false })
             {
+                var matches = !console && !of;
                 var leases = new FronteraLeaseCheck(begin, Get("host_kx"), Get("host_sign"), verifier, console);
-                Check(leases.TryManifest(Get("manifest")) == (console == of), "the relay's manifest opens a session of its own kind only, at the first reader");
+                Check(leases.TryManifest(Get("manifest")) == (matches), "the relay's manifest opens a session of its own kind only, at the first reader");
                 const ulong shared = 900_000_000;
                 var grant = new FronteraControlMessage(FronteraControlOp.Granted) { Sequence = 1, Until = shared + 2_900_000, Wall = (ulong)started + 2900, Envelope = Get("host_lease"), Other = Get("viewer_lease") };
-                Check(leases.TryGrant(grant, started, shared, out var left) == (console == of) && (left > 0) == (console == of), "and its leases grant only that");
+                Check(leases.TryGrant(grant, started, shared, out var left) == (matches) && (left > 0) == (matches), "and its leases grant only that");
                 // For as long as the relay has really signed, and not longer, whatever the peer says about it.
                 var whole = new FronteraLeaseCheck(begin, Get("host_kx"), Get("host_sign"), verifier, console);
                 whole.TryManifest(Get("manifest"));
                 grant.Until = shared + 60_000_000;
                 grant.Wall = (ulong)started + 60_000;
-                Check(!whole.TryGrant(grant, started, shared, out left) ? console != of : console == of && left == (console ? 10_000 : 3000), "for " + left + " ms");
+                Check(!whole.TryGrant(grant, started, shared, out left) ? !matches : matches && left == (console ? 10_000 : 3000), "for " + left + " ms");
 
                 // The second reader judges the Stop. Its scope is made from the same verified objects as in a real run.
                 var offer = console ? ConsoleOffer() : Offer();
@@ -339,9 +342,9 @@ internal static partial class Program
                 Check(FronteraStopProofScope.TryCreate(offer, bootstrap, authorization, new string('5', 32), 1 + hard - started, out var scope) && scope.Console == console, "the scope knows the kind from the offer");
                 var evidence = new FronteraStopEvidence(scope, verifier, new FronteraTunnelRunTime(1 + stopped - started, stopped), () => new FronteraTunnelRunTime(201 + stopped - started, stopped + 200));
                 var manifest = Encoding.ASCII.GetBytes(Get("manifest"));
-                Check((evidence.VerifyStop(scope.Identity, manifest, Encoding.ASCII.GetBytes(Get("stop")), default) != null) == (console == of), "the relay's Stop counts only for its own kind");
+                Check((evidence.VerifyStop(scope.Identity, manifest, Encoding.ASCII.GetBytes(Get("stop")), default) != null) == (matches), "the relay's Stop counts only for its own kind");
                 var ended = evidence.VerifyEnded(scope.Identity, manifest, Encoding.ASCII.GetBytes(Get("ended")), default);
-                Check(console == of ? ended?.Outcome == FronteraStopOutcome.Confirmed : ended == null, "and so does its signed end");
+                Check(matches ? ended?.Outcome == FronteraStopOutcome.Confirmed : ended == null, "and so does its signed end");
             }
             // The signature covers the kind. Nobody can add it or take it away afterwards.
             var outer = Decode(Encoding.ASCII.GetBytes(Get("manifest")));

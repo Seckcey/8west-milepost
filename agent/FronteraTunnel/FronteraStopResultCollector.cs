@@ -45,7 +45,7 @@ namespace EightWest.Agent
     // Receives authenticated foreground IPC and independently signed proof for one frozen run.
     internal sealed class FronteraStopResultCollector : IDisposable
     {
-        private const long DrainBudget = 2500, ConfirmBudget = 3000, ObserveBudget = 8000;
+        private const long DrainBudget = FronteraStopLimits.Settle, ConfirmBudget = FronteraStopLimits.Confirm, ObserveBudget = FronteraStopLimits.Observe;
         private readonly object _gate = new object();
         private readonly FronteraStopProofScope _scope;
         private readonly string _beginNonce;
@@ -63,6 +63,7 @@ namespace EightWest.Agent
         private FronteraStopEvidence _evidence;
         private byte[] _manifest, _stop, _ended;
         private bool _manifestSeen, _stopSeen, _endedSeen, _workerScheduled, _closed, _disposed;
+        private byte[] _firstNotice, _firstEnd;
         private bool _localObserved, _workSettled, _inputsReleased, _buffersReturned, _recorded, _confirmed, _uncertain;
         private bool _revoked, _clockFault, _cancellationCompleted;
         private FronteraTunnelRunTime _stoppedAt, _settledAt;
@@ -117,6 +118,17 @@ namespace EightWest.Agent
             lock (_gate)
             {
                 if (_closed || _confirmed) return false;
+                if (_scope.Direct)
+                {
+                    var prior = frame.Kind == FronteraStopEvidenceKind.Stop ? _firstNotice :
+                        frame.Kind == FronteraStopEvidenceKind.Ended ? _firstEnd : null;
+                    if (prior != null)
+                    {
+                        if (System.Linq.Enumerable.SequenceEqual(prior, frame.CopyEnvelope())) return true;
+                        _uncertain = true;
+                        return false;
+                    }
+                }
                 switch (frame.Kind)
                 {
                     case FronteraStopEvidenceKind.Manifest:
@@ -127,11 +139,13 @@ namespace EightWest.Agent
                     case FronteraStopEvidenceKind.Stop:
                         if (!_revoked || !_manifestSeen || _stopSeen || _endedSeen) return false;
                         _stop = frame.CopyEnvelope();
+                        if (_scope.Direct) _firstNotice = _stop;
                         _stopSeen = true;
                         break;
                     case FronteraStopEvidenceKind.Ended:
                         if (!_revoked || !_manifestSeen || _endedSeen) return false;
                         _ended = frame.CopyEnvelope();
+                        if (_scope.Direct) _firstEnd = _ended;
                         _endedSeen = true;
                         break;
                     default: return false;

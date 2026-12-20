@@ -1,5 +1,6 @@
 using System;
 using System.Text;
+using System.Linq;
 using Wire = EightWest.Agent.FronteraTunnelWire;
 
 namespace EightWest.Agent
@@ -22,7 +23,19 @@ namespace EightWest.Agent
         // From the verified media peer, which sends the authority's own bytes. They are checked like any others.
         internal static FronteraStopEvidenceFrame FromPeer(string attempt, string run, string beginNonce, FronteraStopEvidenceKind kind, string envelope)
             => IsIdentity(attempt) && IsIdentity(run) && IsIdentity(beginNonce) && !string.IsNullOrEmpty(envelope) && envelope.Length <= MaxEnvelopeBytes
+                && kind >= FronteraStopEvidenceKind.Manifest && kind <= FronteraStopEvidenceKind.Ended && envelope.All(c => c >= 0x20 && c <= 0x7e)
                 ? new FronteraStopEvidenceFrame(attempt, run, beginNonce, kind, Encoding.ASCII.GetBytes(envelope)) : null;
+
+        // The extra base64url layer is inside the evidence envelope. The
+        // manifest and all non-FC03 evidence keep their existing encodings.
+        internal static bool DirectWire(byte[] envelope, FronteraDirectContract.Op op, out byte[] wire)
+        {
+            wire = null;
+            if (envelope == null || envelope.Length > MaxEnvelopeBytes || envelope.Any(b => b > 127)) return false;
+            int n = envelope.Length * 6 / 8;
+            if (!(op == FronteraDirectContract.Op.Stop ? n == 162 : op == FronteraDirectContract.Op.Ended && (n == 155 || n == 453))) return false;
+            return Wire.TryBase64Url(Encoding.ASCII.GetString(envelope), n, out wire);
+        }
 
         internal byte[] CopyEnvelope() => (byte[])_envelope.Clone();
 

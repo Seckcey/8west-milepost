@@ -19,6 +19,13 @@ internal static class FronteraPeerControlTests
     private static byte[] _launch, _attempt;
     private static int _checks;
 
+    internal static int RunPlayed()
+    {
+        _checks = 0;
+        Shared();
+        return _checks;
+    }
+
     internal static int Run()
     {
         _checks = 0;

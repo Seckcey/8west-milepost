@@ -133,10 +133,11 @@ function Test-MpFronteraConsoleBytes {
     $cab = Join-Path $taskRoot 'payload.cab'
     try {
         Write-MpMsiStream -Database $Database -Query "SELECT ``Data`` FROM ``_Streams`` WHERE ``Name``='core.cab'" -Destination $cab
-        foreach ($name in 'EightWestAgentExe','FronteraPeerExe','FronteraConsoleExe','FronteraConsoleManifest','FronteraConsoleCatalog','FronteraSodiumLicense') {
+        foreach ($name in 'EightWestAgentExe','FronteraPeerExe','FronteraConsoleExe','FronteraConsoleManifest','FronteraConsoleCatalog','FronteraSodiumLicense','FronteraRtcNotices') {
             & (Join-Path $env:SystemRoot 'System32\expand.exe') "-F:$name" $cab $taskRoot | Out-Null
             if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $taskRoot $name) -PathType Leaf)) { throw "REFUSED: cannot extract $name." }
         }
+        if ([IO.File]::ReadAllText((Join-Path $taskRoot 'FronteraRtcNotices')) -notmatch 'libdatachannel 0\.25\.0.*OpenSSL 3\.5\.10') { throw 'REFUSED: RTC notices missing.' }
         $manifest = Join-Path $taskRoot 'manifest\frontera-console.json'
         Move-Item -LiteralPath (Join-Path $taskRoot 'FronteraConsoleManifest') -Destination $manifest
         $digests = @{}
@@ -337,6 +338,7 @@ function Test-MilepostMsi {
             $coreFiles.cmpFronteraConsole = @('FronteraConsoleExe', 'Frontera.Console.exe')
             $coreFiles.cmpFronteraConsoleManifest = @('FronteraConsoleManifest', 'frontera-console.json')
             $coreFiles.cmpFronteraConsoleCatalog = @('FronteraConsoleCatalog', 'frontera-console.cat')
+            $coreFiles.cmpFronteraRtcNotices = @('FronteraRtcNotices', 'Frontera-RTC-NOTICES.txt')
             $coreFiles.cmpFronteraSodiumLicense = @('FronteraSodiumLicense', 'libsodium-LICENSE.txt')
             if ($parents['FRONTERAFOLDER'] -cne 'INSTALLFOLDER') { throw 'REFUSED: Frontera must use the protected agent directory.' }
             $fronteraDirectory = Get-MpMsiScalar -Database $database -Query "SELECT ``DefaultDir`` FROM ``Directory`` WHERE ``Directory``='FRONTERAFOLDER'"
@@ -458,8 +460,8 @@ function Test-MilepostMsi {
         $media = @(Get-MpMsiRows $database 'SELECT `DiskId`,`LastSequence`,`Cabinet` FROM `Media`')
         if ($media.Count -ne 1 -or ($media[0].Values -join '|') -cne "1|$($coreFiles.Count)|#core.cab") { throw 'REFUSED: expected one embedded core cabinet.' }
         $length = (Get-Item -LiteralPath $resolved).Length
-        # Agent 1.28 updates itself only to a package below 30,000,000 bytes, later ones to one below 60,000,000. The pilot goes to no other computer.
-        if ($length -ge $(if ($FronteraConsole) { 60000000 } else { 30000000 })) { throw "REFUSED: core MSI is $length bytes, limit is under 30,000,000." }
+        # Both directions of the private pilot must fit the original core package size limit.
+        if ($length -ge 30000000) { throw "REFUSED: core MSI is $length bytes, limit is under 30,000,000." }
         $seal = @{}
         foreach ($name in 'MP_PACKAGE_SOURCE','MP_PACKAGE_LAYOUT','MP_PACKAGE_FEATURES','MP_PACKAGE_VERSIONS','MP_PACKAGE_MODULES','MP_PACKAGE_PAYLOADS','MSIFASTINSTALL') {
             $seal[$name] = Get-MpMsiScalar $database "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='$name'"

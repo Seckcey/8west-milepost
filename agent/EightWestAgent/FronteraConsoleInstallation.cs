@@ -28,7 +28,7 @@ namespace EightWest.Agent
         };
         private static readonly Dictionary<string, string> Protocols = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["tunnel"] = Wire.Protocol, ["peer_link"] = "FPL1", ["peer_control"] = "FPC1", ["helper_control"] = "FHC1", ["records"] = FronteraConsoleContract.Records,
+            ["tunnel"] = Wire.Protocol, ["peer_link"] = "FPL1", ["peer_control"] = "FPC1", ["helper_control"] = "FHC1", ["records"] = FronteraConsoleContract.InstalledRecords,
         };
 
         // The questions to Windows. Tests have their own answers.
@@ -220,6 +220,7 @@ namespace EightWest.Agent
                     || !Equals(part["file"], name.Value) || !Wire.IsDigest(part["sha256"] as string)) return false;
                 read.Add(name.Key, (string)part["sha256"]);
             }
+            if (read.Values.Distinct(StringComparer.Ordinal).Count() != Files.Count) return false;
             digests = read;
             return true;
         }

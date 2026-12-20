@@ -20,6 +20,9 @@ namespace EightWest.Agent
         // older kind. Neither kind ever stands in for the other.
         internal string Candidate { get; }
         internal bool Console => Candidate != null;
+        internal string Payload => Console ? FronteraTunnelWire.ConsolePayload : null;
+        internal bool MatchesInstalled(string candidate) => Payload == FronteraConsoleContract.InstalledPayload
+            && Candidate != null && string.Equals(Candidate, candidate, StringComparison.Ordinal);
         private readonly string _bearer;
         private readonly object _epoch;
 

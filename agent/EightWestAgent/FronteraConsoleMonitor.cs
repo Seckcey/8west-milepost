@@ -51,7 +51,7 @@ namespace EightWest.Agent
         internal bool IsCurrent(long now)
         {
             var accepted = Volatile.Read(ref _accepted);
-            return accepted != null && accepted.Changes == Interlocked.Read(ref _changes) && now >= accepted.Time && now - accepted.Time <= _staleMs;
+            return accepted != null && accepted.Changes == Interlocked.Read(ref _changes) && now >= accepted.Time && now - accepted.Time < _staleMs;
         }
 
         // Accepts null when there are no facts to rely on: a failed look, or changes that never leave one intact.
@@ -69,8 +69,9 @@ namespace EightWest.Agent
                     try { facts = read(); }
                     catch (Exception) { failed = true; }
                     if (cancellation.IsCancellationRequested) return;
-                    var intact = Interlocked.Read(ref _changes) == changes;
-                    if (failed || intact || now() - last > _staleMs)
+                    var finished = now();
+                    var intact = Interlocked.Read(ref _changes) == changes && finished >= began && finished - began < _staleMs;
+                    if (failed || intact || finished < last || finished - last >= _staleMs)
                     {
                         last = now();
                         accept(intact ? facts : null);

@@ -17,6 +17,15 @@ internal static class FronteraConsoleInstallationTests
 {
     private static int _checks;
 
+    internal static int RunPlayed()
+    {
+        _checks = 0;
+        Contents();
+        Parts(true);
+        Service();
+        return _checks;
+    }
+
     internal static int Run()
     {
         _checks = 0;
@@ -39,12 +48,12 @@ internal static class FronteraConsoleInstallationTests
     private static Dictionary<string, object> Manifest(Func<string, string> digest) => new Dictionary<string, object>
     {
         ["contract"] = "frontera-console-components-v1",
-        ["payload"] = "frontera_console_v2",
+        ["payload"] = "frontera_console_v3",
         ["components"] = new Dictionary<string, object>
         {
             ["agent"] = Part("EightWestAgent.exe", digest), ["peer"] = Part("Frontera.Peer.exe", digest), ["helper"] = Part("Frontera.Console.exe", digest), ["verifier"] = Part("BouncyCastle.Cryptography.dll", digest),
         },
-        ["protocols"] = new Dictionary<string, object> { ["tunnel"] = "frontera-staff-tunnel-v2", ["peer_link"] = "FPL1", ["peer_control"] = "FPC1", ["helper_control"] = "FHC1", ["records"] = "FC02" },
+        ["protocols"] = new Dictionary<string, object> { ["tunnel"] = "frontera-staff-tunnel-v2", ["peer_link"] = "FPL1", ["peer_control"] = "FPC1", ["helper_control"] = "FHC1", ["records"] = "FC03" },
     };
     private static Dictionary<string, object> Part(string file, Func<string, string> digest) => new Dictionary<string, object> { ["file"] = file, ["sha256"] = digest(file) };
 
@@ -53,6 +62,12 @@ internal static class FronteraConsoleInstallationTests
         string Any(string file) => Digest(Encoding.ASCII.GetBytes(file));
         bool Reads(object manifest) => FronteraConsoleInstallation.TryReadManifest(Encode(manifest), out _);
         Check(FronteraConsoleInstallation.TryReadManifest(Encode(Manifest(Any)), out var digests) && digests.Count == 4 && digests["peer"] == Any("Frontera.Peer.exe"), "the exact manifest");
+        var legacy = Manifest(Any);
+        legacy["payload"] = "frontera_console_v2";
+        Check(!Reads(legacy), "mixed console payload");
+        ((Dictionary<string, object>)legacy["protocols"])["records"] = "FC02";
+        Check(!Reads(legacy), "legacy console set");
+        Check(!Reads(Manifest(_ => Any("same"))), "no component alias");
         foreach (var name in Manifest(Any).Keys)
         {
             var less = Manifest(Any);
@@ -110,7 +125,7 @@ internal static class FronteraConsoleInstallationTests
         public bool ServiceReady(string image) => Service && image.EndsWith(@"\Frontera\Frontera.Peer.exe", StringComparison.Ordinal);
     }
 
-    private static void Parts()
+    private static void Parts(bool offline = false)
     {
         var root = Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), "frontera-parts-" + Guid.NewGuid().ToString("N"))).FullName;
         try
@@ -190,6 +205,7 @@ internal static class FronteraConsoleInstallationTests
                 }
             }
 
+            if (offline) return;
             // Everything is being read again, which takes a while. What does not fit meanwhile still ends it at once, and what was read
             // before that never brings it back.
             foreach (var what in new[] { "the service", "the signature check", "a file" })

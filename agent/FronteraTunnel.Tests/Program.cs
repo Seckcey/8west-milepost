@@ -21,6 +21,22 @@ internal static partial class Program
     {
         try
         {
+            if (args.Length == 3 && args[0] == "--direct-peer")
+            {
+                Console.WriteLine($"Native and Agent agreed on five signed traces in {VerifyPeer(args[1], args[2])} checks");
+                return 0;
+            }
+            if (args.Length == 1 && args[0] == "--direct-offline")
+            {
+                Console.WriteLine($"Played observations passed {FronteraConsoleObserverTests.RunPlayed()} checks");
+                Console.WriteLine($"Played screens and key accounting passed {FronteraConsoleScreensTests.RunPlayed()} checks");
+                Console.WriteLine($"Played safety passed {FronteraConsoleSafetyTests.Run()} checks");
+                Console.WriteLine($"Played pages passed {FronteraConsoleCaptureTests.Run()} checks");
+                Console.WriteLine($"Peer control records passed {FronteraPeerControlTests.RunPlayed()} checks");
+                Console.WriteLine($"FC03 admission and evidence passed {PlayedDirect()} checks");
+                Console.WriteLine($"Played installation and service passed {FronteraConsoleInstallationTests.RunPlayed()} checks");
+                return 0;
+            }
             if (args.Length == 1 && args[0] == "--console-idle")
             {
                 TestConsoleIdle();
