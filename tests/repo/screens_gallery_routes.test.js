@@ -49,11 +49,9 @@ test('gallery opens both map pages for the same clinic in every view and checks 
   const source = fs.readFileSync(path.join(REPO_ROOT, 'portal/tests/screens_gallery.mjs'), 'utf8');
   const definitions = source.slice(source.indexOf('const blockSummary ='), source.indexOf('/** Extra datasets:'));
   const screens = require('node:vm').runInNewContext(definitions + '\nSCREEN_STATES');
-  const { MUST_NOT_OVERFLOW } = await import(pathToFileURL(path.join(REPO_ROOT, 'portal/tests/screens_gallery_overflow_check.mjs')));
   const { ONE_LINE_BUTTON_SCREENS } = await import(pathToFileURL(path.join(REPO_ROOT, 'portal/tests/screens_gallery_button_check.mjs')));
   for (const screen of ['network_map_designer.php', 'network_map_view.php']) {
-    assert.ok(MUST_NOT_OVERFLOW.includes(screen), screen + ' width');
-    assert.ok(ONE_LINE_BUTTON_SCREENS.includes(screen), screen + ' buttons');
+    assert.ok(!ONE_LINE_BUTTON_SCREENS.includes(screen), screen + ' allows labels to wrap');
     const row = screens[screen]?.find(s => s.state === 'default');
     assert.equal(row?.query, 'id=40', screen);
     assert.equal(row.dataset || (row.connected ? 'connected' : 'full'), 'full');

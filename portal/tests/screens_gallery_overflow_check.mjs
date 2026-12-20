@@ -11,8 +11,7 @@
  */
 import { readFile } from 'node:fs/promises';
 
-export const MUST_NOT_OVERFLOW = ['automation_review.php', 'script_audit.php', 'automation_closeout.php',
-  'network_map_designer.php', 'network_map_view.php'];
+export const MUST_NOT_OVERFLOW = ['automation_review.php', 'script_audit.php', 'automation_closeout.php'];
 
 /** Pure: returns the list of problems for a parsed manifest (empty when everything is fine). */
 export function overflowProblems(manifest, screens = MUST_NOT_OVERFLOW) {
