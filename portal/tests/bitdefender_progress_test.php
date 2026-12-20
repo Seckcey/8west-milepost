@@ -3,6 +3,13 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/../lib/bitdefender_deploy.php';
 require_once __DIR__ . '/../lib/bitdefender_progress.php';
+define('MP_BOOTSTRAP_THROW_ON_MISSING_CONFIG', true);
+try {
+    require_once __DIR__ . '/../lib/tenancy.php';
+} catch (RuntimeException $e) {
+    if ($e->getMessage() !== 'configuration unavailable') throw $e;
+}
+require_once __DIR__ . '/../lib/bitdefender_deploy_store.php';
 
 $pass = $fail = 0;
 function progress_case(string $name, callable $check): void
@@ -38,8 +45,17 @@ foreach (array_merge(bd_deploy_outcome_codes(), bd_deploy_reconcile_reasons(), [
             && !str_contains($sentence, '_');
     });
 }
-progress_case('unsupported agent names the enforced version', static fn() =>
-    str_contains(bd_deploy_outcome_text('agent_version_unsupported'), '1.25.0'));
+foreach (array_merge(bd_deploy_refusal_codes(), bd_deploy_outcome_codes()) as $code) {
+    progress_case("panel and window agree for $code", static function () use ($code) {
+        $sentence = bd_deploy_outcome_text($code);
+        return $sentence !== bd_deploy_outcome_text('unrecognized')
+            && $sentence === bd_deploy_reason_text($code) && !str_contains($sentence, '1.25.0');
+    });
+}
+foreach (['agent_version_unsupported', 'capability_missing'] as $code) {
+    progress_case("$code names the supported version", static fn() =>
+        str_contains(bd_deploy_outcome_text($code), 'needs agent 1.25.2 or newer'));
+}
 
 $labels = [
     'requested' => 'Requested', 'picked_up' => 'Picked up by the computer',
@@ -111,6 +127,14 @@ progress_case('no deployment and last seen over two minutes ago', static functio
 progress_case('package display text cannot expose an installer address', static function () use ($deployment, $agent, $now) {
     $view = bd_progress_view(['state' => 'installing', 'package_name' => 'Sample https://example.invalid/private'] + $deployment, [], $agent, $now);
     return !str_contains(json_encode($view, JSON_THROW_ON_ERROR), 'example.invalid');
+});
+progress_case('ordinary words in package names stay visible', static function () use ($deployment, $agent, $now) {
+    $view = bd_progress_view(['state' => 'installing', 'package_name' => 'Ticketing desk'] + $deployment, [], $agent, $now);
+    return $view['deployment']['package_name'] === 'Ticketing desk';
+});
+progress_case('package names with a web address are hidden', static function () use ($deployment, $agent, $now) {
+    $view = bd_progress_view(['state' => 'installing', 'package_name' => 'Visit WWW.example.invalid'] + $deployment, [], $agent, $now);
+    return $view['deployment']['package_name'] === '';
 });
 
 echo "\n$pass passed, $fail failed\n";

@@ -45,3 +45,21 @@ ft_same(77, $data['disk_c'], 'legacy disk reading preserved');
 [$status] = ft_test_request('agent_live.php?id=2', 'GET', null, $cookies[3]);
 ft_same(404, $status, 'other tenant computer is hidden');
 echo "PASS  live endpoint returns volumes and preserves tenant isolation\n";
+
+$inventory = $db->prepare('INSERT INTO inventory(agent_id,data_json) VALUES(?,?)');
+foreach ([1, 2] as $agentId) {
+    $inventory->execute([$agentId, json_encode(['disks' => [['drive' => 'E:', 'label' => 'Backup']]], JSON_THROW_ON_ERROR)]);
+}
+$db->exec('UPDATE agents SET client_id = NULL WHERE id IN (1, 2)');
+ft_same($rows, mp_agent_volume_samples($db, 1, $now), 'unassigned computer retains fresh samples');
+[$volumes] = mp_agent_volume_readings($db, 1, 'windows');
+ft_same(['C:', 'D:', 'E:'], array_column($volumes, 'drive'), 'unassigned computer retains samples and inventory');
+ft_same('Backup', $volumes[2]['label'], 'inventory metadata on unassigned computer');
+ft_same([], mp_agent_volume_samples($db, 2, $now), 'foreign unassigned computer has no visible samples');
+ft_same([], mp_agent_volume_readings($db, 2, 'windows')[0], 'foreign unassigned inventory stays hidden');
+$db->exec('UPDATE agents SET client_id = 2 WHERE id = 1');
+$db->exec('UPDATE agents SET client_id = 1 WHERE id = 2');
+foreach ([1, 2] as $agentId) {
+    ft_same([], mp_agent_volume_readings($db, $agentId, 'windows')[0], 'mismatched computer and client tenants hide both sources');
+}
+echo "PASS  disk ownership follows the computer and checks any assigned client\n";

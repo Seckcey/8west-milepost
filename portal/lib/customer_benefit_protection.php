@@ -680,14 +680,14 @@ function mp_cbp_record_outcome(PDO $pdo, array $intent, array $result, int $now)
  * The benefit-backed branch of bd_deploy_handle_request, after the exact package and review
  * checks: record the intent, ask the Gateway for the original allocation once, report truthfully.
  * The job, if any, was created by the Gateway's typed start during that call.
- * @return array{0:string,1:string,2:?string} [flash level, message, intent id]
+ * @return array{0:string,1:string,2:?string,3?:string} [flash level, message, intent id, optional refusal code]
  */
 function mp_cbp_handle_request(PDO $pdo, array $ctx, array $agentRow, array $user, array $customer, array $package, array $review, ?callable $transport = null): array
 {
     try {
         $intent = mp_cbp_record_intent($pdo, $ctx, $agentRow, $user, $customer, $package, $review, time());
     } catch (MpCbpRefused $e) {
-        return ['err', mp_cbp_reason_text($e->reason), null];
+        return ['err', mp_cbp_reason_text($e->reason), null, $e->reason];
     }
     $result = mp_cbp_gateway_allocate($ctx['config'], $intent, $transport);
     try {

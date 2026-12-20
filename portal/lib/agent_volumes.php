@@ -7,17 +7,19 @@ const MP_AGENT_VOLUME_MAX = 32;
 // Read the newest fresh sample of each disk metric per volume for this tenant's computer.
 function mp_agent_volume_samples(PDO $pdo, int $agentId, int $now): array
 {
+    $tenant = tenant_require();
     $latest = tenant_query($pdo, "
         SELECT metric_key, instance, value, sampled_at FROM (
             SELECT s.metric_key, s.instance, s.value, s.sampled_at,
                    ROW_NUMBER() OVER (PARTITION BY s.metric_key, s.instance ORDER BY s.sampled_at DESC) AS seq
             FROM agent_metric_samples s
             JOIN agents a ON a.id = s.agent_id
-            JOIN clients c ON c.id = a.client_id AND c.tenant_id = ?
-            WHERE s.agent_id = ? AND a.is_archived = 0 AND s.sampled_at >= ?
+            LEFT JOIN clients c ON c.id = a.client_id AND c.tenant_id = ?
+            WHERE s.agent_id = ? AND a.tenant_id = ? AND a.is_archived = 0
+              AND (a.client_id IS NULL OR c.id IS NOT NULL) AND s.sampled_at >= ?
               AND s.metric_key IN ('disk_pct', 'disk_free_gb', 'disk_size_gb')
         ) ranked WHERE seq = 1 ORDER BY sampled_at DESC",
-        [tenant_require(), $agentId, gmdate('Y-m-d H:i:s', $now - MP_AGENT_VOLUME_FRESH_SECS)]);
+        [$tenant, $agentId, $tenant, gmdate('Y-m-d H:i:s', $now - MP_AGENT_VOLUME_FRESH_SECS)]);
     $samples = [];
     foreach ($latest as $row) {
         $drive = $row['instance'];
@@ -31,11 +33,13 @@ function mp_agent_volume_samples(PDO $pdo, int $agentId, int $now): array
 // Read only the disk portion of the inventory for the tile and its live refresh.
 function mp_agent_volume_readings(PDO $pdo, int $agentId, string $platform): array
 {
+    $tenant = tenant_require();
     $inventory = tenant_query($pdo, "SELECT i.updated_at,
             CASE WHEN JSON_VALID(i.data_json) THEN JSON_EXTRACT(i.data_json, '$.disks') END AS disks
         FROM inventory i JOIN agents a ON a.id = i.agent_id
-        JOIN clients c ON c.id = a.client_id AND c.tenant_id = ?
-        WHERE i.agent_id = ? AND a.is_archived = 0", [tenant_require(), $agentId])->fetch();
+        LEFT JOIN clients c ON c.id = a.client_id AND c.tenant_id = ?
+        WHERE i.agent_id = ? AND a.tenant_id = ? AND a.is_archived = 0
+          AND (a.client_id IS NULL OR c.id IS NOT NULL)", [$tenant, $agentId, $tenant])->fetch();
     $disks = json_decode($inventory['disks'] ?? '[]', true);
     return mp_agent_volumes(mp_agent_volume_samples($pdo, $agentId, time()),
         is_array($disks) ? $disks : [], $inventory['updated_at'] ?? null, $platform);

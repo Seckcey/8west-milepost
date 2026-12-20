@@ -29,9 +29,9 @@ function bd_deploy_confirmation(): string
 }
 
 /** Only these install refusal codes may be written to the audit log. */
-function bd_deploy_refusal_code(string $reason): string
+function bd_deploy_refusal_codes(): array
 {
-    return in_array($reason, [
+    return [
         'role_not_allowed', 'confirmation_mismatch', 'package_ref_invalid', 'tenant_not_enabled', 'form_invalid',
         'endpoint_archived', 'unknown_job_type', 'unknown_platform', 'platform_not_allowed', 'capability_missing',
         'agent_version_unsupported', 'deployment_in_flight', 'already_protected', 'provider_evidence_stale',
@@ -40,7 +40,12 @@ function bd_deploy_refusal_code(string $reason): string
         'review_expired', 'review_changed', 'benefit_refused', 'replacement_requires_preparation', 'replacement_not_included',
         'customer_authorization_changed', 'customer_ownership_changed', 'customer_request_changed', 'customer_package_changed',
         'customer_deployment_not_connected', 'create_failed',
-    ], true) ? $reason : 'other';
+    ];
+}
+
+function bd_deploy_refusal_code(string $reason): string
+{
+    return in_array($reason, bd_deploy_refusal_codes(), true) ? $reason : 'other';
 }
 
 /**

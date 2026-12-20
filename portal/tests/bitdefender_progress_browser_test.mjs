@@ -57,12 +57,15 @@ try {
   await index.close();
 
   // Exercise the computer's real delegated confirmation with a local, inert POST target.
-  for (const mode of ['opened', 'blocked', 'throws']) {
+  for (const mode of ['opened', 'blocked', 'throws', 'missing', 'invalid']) {
     const page = await context.newPage();
     page.on('pageerror', error => errors.push(error.message));
-    await page.goto(base + '/agent.php?id=' + id + '&tab=actions');
+    await page.clock.setFixedTime(new Date(Date.now() + 3600000));
+    const response = await page.goto(base + '/agent.php?id=' + id + '&tab=actions');
+    const serverTime = Math.floor(Date.parse(response.headers().date) / 1000);
+    assert.ok(Number.isSafeInteger(serverTime) && serverTime > 0);
     await page.route('**/__install_probe', route => route.fulfill({ status: 204 }));
-    await page.evaluate(({ mode, id }) => {
+    await page.evaluate(({ mode, id, serverTime }) => {
       window.calls = [];
       window.open = (...args) => {
         window.calls.push(args);
@@ -73,24 +76,25 @@ try {
       form.method = 'post';
       form.action = '__install_probe';
       form.dataset.bdInstallForm = id;
+      if (mode !== 'missing') form.dataset.bdSince = mode === 'invalid' ? '123bad' : String(serverTime);
       form.dataset.cpConfirm = 'Install Bitdefender on this computer?';
       const button = document.createElement('button');
       button.textContent = 'Test installation';
       form.append(button);
       document.body.append(form);
-    }, { mode, id });
+    }, { mode, id, serverTime });
     await page.getByText('Test installation', { exact: true }).click();
     await page.locator('#cp-confirm[open]').waitFor();
     assert.deepEqual(await page.evaluate(() => window.calls), [], 'no popup before confirmation');
-    const before = Math.floor(Date.now() / 1000);
+    const rendered = await page.locator('form[action="__install_probe"]').getAttribute('data-bd-since');
     const submitted = page.waitForRequest(r => r.url() === base + '/__install_probe' && r.method() === 'POST');
     await page.locator('#cp-confirm [data-cp-confirm-ok]').click();
     await submitted;
     const calls = await page.evaluate(() => window.calls);
     assert.equal(calls.length, 1, mode);
-    const since = Number(new URL(calls[0][0], base).searchParams.get('since'));
-    assert.ok(since >= before && since <= Math.floor(Date.now() / 1000));
-    assert.deepEqual(calls[0], ['bitdefender_progress_view.php?id=' + id + '&since=' + since,
+    const since = mode === 'missing' || mode === 'invalid' ? null : rendered;
+    assert.equal(new URL(calls[0][0], base).searchParams.get('since'), since, 'server time wins over a fast browser clock');
+    assert.deepEqual(calls[0], ['bitdefender_progress_view.php?id=' + id + (since === null ? '' : '&since=' + since),
       'mp-bd-progress-' + id, 'width=520,height=680']);
     await page.close();
   }

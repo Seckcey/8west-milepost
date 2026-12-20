@@ -143,6 +143,20 @@ test('multiline paste sends exactly once on confirmation and never on cancel', a
   }
 });
 
+test('a trailing Enter sends its original bytes without adding a phantom line', async () => {
+  for (const [text, count] of [['dir\n', '1 line'], ['dir\r', '1 line'], ['dir\r\n', '1 line'],
+    ['one\r\ntwo\r\n', '2 lines'], ['one\n\ntwo\n', '3 lines'], ['one\n\n', '2 lines']]) {
+    const s = await session();
+    assert.equal(s.fire('paste', text), true);
+    assert.equal(s.dialogs.length, 1);
+    assert.equal(s.dialogs[0].options.title, 'Paste ' + count + ' into the terminal?');
+    assert.deepEqual(s.pastes, []);
+    s.dialogs[0].resolve(true);
+    await flush();
+    assert.deepEqual(s.pastes, [text]);
+  }
+});
+
 test('a single line over 2,000 characters needs confirmation', async () => {
   const s = await session();
   assert.equal(s.fire('paste', 'x'.repeat(2001)), true);

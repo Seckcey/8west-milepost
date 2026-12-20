@@ -37,8 +37,9 @@ if ($jobId > 0) {
     $admin = ($viewer['role'] ?? null) === 'admin';
     $runIdColumn = script_runs_job_column(db()) ? 'j.script_run_id' : 'NULL';
     // Do not fetch ticket-bearing payloads or script bodies. One extra character detects truncation.
-    $payload = $admin
-        ? 'CASE WHEN j.job_type IN (?, ?) AND ' . $runIdColumn . ' IS NULL
+    $textTypes = $admin ? MP_JOB_COMMAND_TEXT_TYPES : [];
+    $payload = $textTypes !== []
+        ? 'CASE WHEN j.job_type IN (' . implode(', ', array_fill(0, count($textTypes), '?')) . ') AND ' . $runIdColumn . ' IS NULL
                 THEN SUBSTR(j.payload, 1, ' . (MP_JOB_COMMAND_MAX_CHARS + 1) . ') END'
         : 'NULL';
     $tenant = tenant_require();
@@ -52,7 +53,7 @@ if ($jobId > 0) {
           WHERE j.id=? AND j.agent_id=? AND j.job_type NOT IN ("file_push","file_pull")
             AND ' . $nativeVisibility . ' AND ' . $runHistory['sql']
     );
-    $j->execute(array_merge($admin ? MP_JOB_COMMAND_TEXT_TYPES : [],
+    $j->execute(array_merge($textTypes,
         [$tenant, $tenant, $tenant, $jobId, $id], $runHistory['params']));
     $row = $j->fetch();
     if (!$row) json_err('Not found', 404);

@@ -5,8 +5,10 @@
   document.addEventListener('submit', function (event) {
     const id = event.target.dataset.bdInstallForm;
     if (event.defaultPrevented || !id || !/^[1-9][0-9]*$/.test(id)) return;
+    const since = event.target.dataset.bdSince;
+    const start = /^[1-9][0-9]*$/.test(since) && Number.isSafeInteger(Number(since)) ? '&since=' + since : '';
     try {
-      window.open('bitdefender_progress_view.php?id=' + id + '&since=' + Math.floor(Date.now() / 1000),
+      window.open('bitdefender_progress_view.php?id=' + id + start,
         'mp-bd-progress-' + id, 'width=520,height=680');
     } catch {
       // The installation still submits when the browser blocks new windows.

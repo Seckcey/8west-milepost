@@ -52,10 +52,7 @@ if (isset($query['agent_id'])) {
         FROM agents WHERE id = :agent AND client_id = :client AND tenant_id = :tenant AND is_archived = 0');
     $st->execute(['agent' => $query['agent_id'], 'client' => $clientId, 'tenant' => $tenantId]);
     $installationAgent = $st->fetch() ?: null;
-    if ($installationAgent === null) {
-        if ($installationPost) {
-            $installationRedirect((int)$query['agent_id'], ['err', 'This computer is unavailable. Choose a computer from this client and review the installation again.']);
-        }
+    if ($installationAgent === null && !$installationPost) {
         $missingNotice = $_SESSION['bd_install_notice'] ?? [];
         if ($method !== 'GET' || ($missingNotice['tenant'] ?? null) !== $tenantId
             || ($missingNotice['client'] ?? null) !== $clientId || ($missingNotice['agent'] ?? null) !== (int)$query['agent_id']
@@ -76,7 +73,7 @@ if ($method === 'POST') {
     if ((!$installationPost && !$retryProvision && !$setEdrChoice && !mp_bd_customer_form_valid($_POST, $_SESSION))
         || ($setEdrChoice && !mp_bd_edr_form_valid($_POST, $_SESSION))
         || ($retryProvision && !mp_bd_auto_retry_form_valid($_POST, $_SESSION))
-        || ($installationPost && ($installationAgent === null
+        || ($installationPost && (!isset($query['agent_id'])
             || !($replacementPost ? mp_cprp_form_valid($_POST, $_SESSION) : bd_customer_install_form_valid($_POST, $_SESSION))))) {
         if ($installationPost && $installationAgent !== null) {
             bd_deploy_refuse($user, $installationAgent, 'form_invalid', 'Unavailable');
@@ -88,6 +85,9 @@ if ($method === 'POST') {
         exit('The form could not be verified.');
     }
     csrf_check();
+    if ($installationPost && $installationAgent === null) {
+        $installationRedirect((int)$query['agent_id'], ['err', 'This computer is unavailable. Choose a computer from this client and review the installation again.']);
+    }
 }
 $agents = mp_bd_workspace_agents(db(), $clientId);
 $agentLimitReached = count($agents) > 1000;

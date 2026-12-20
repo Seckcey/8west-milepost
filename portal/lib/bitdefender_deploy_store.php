@@ -762,7 +762,7 @@ function bd_deploy_handle_request(
 
     $context = bd_deploy_page_context($pdo, $agentRow, $user, $rawConfig);
     if ($context === null) {
-        return bd_deploy_refuse($user, $agentRow, 'tenant_not_enabled', 'Bitdefender deployment is not available for this tenant.');
+        return bd_deploy_refuse($user, $agentRow, 'tenant_not_enabled');
     }
     if (!$context['eligibility']['ok'] && !($context['customer'] !== null && $context['eligibility']['reason'] === 'deployment_in_flight')) {
         return bd_deploy_refuse($user, $agentRow, $context['eligibility']['reason'], bd_deploy_reason_text($context['eligibility']['reason']));
@@ -805,11 +805,12 @@ function bd_deploy_handle_request(
             if ($replaces !== null && ($post['action'] ?? null) !== 'replacement_propose') {
                 return bd_deploy_refuse($user, $agentRow, 'replacement_requires_preparation', mp_cpr_reason_text('replacement_requires_preparation'));
             }
-            [$level, $message, $intentId] = $replaces === null
+            $result = $replaces === null
                 ? mp_cbp_handle_request($pdo, $benefit, $agentRow, $user, $context['customer'], $chosen, $review)
                 : mp_cprp_handle_propose($pdo, $benefit, $agentRow, $user, $context['customer'], $chosen, $review, $replaces);
+            [$level, $message, $intentId] = $result;
             if ($level === 'err' && $intentId === null) {
-                return bd_deploy_refuse($user, $agentRow, 'benefit_refused', $message);
+                return bd_deploy_refuse($user, $agentRow, 'benefit_refused', $message, $result[3] ?? null);
             }
             if ($intentId !== null) {
                 audit((int)$user['id'], (int)$agentRow['id'], $replaces === null ? 'bitdefender_benefit_request' : 'bitdefender_benefit_replacement_proposal',
@@ -919,25 +920,7 @@ function bd_deploy_handle_match_confirmation(
 /** Plain-language text for a refusal reason. Never provider or agent text. */
 function bd_deploy_reason_text(string $reason): string
 {
-    return match ($reason) {
-        'already_protected' => 'Bitdefender is already installed, so Milepost will not install it again.',
-        'provider_evidence_stale' => 'Bitdefender information about this computer is out of date, so Milepost cannot tell whether it is already protected. Wait for the next sync.',
-        'provider_evidence_unknown' => 'Bitdefender has not reported on this computer yet, so Milepost cannot tell whether it is already protected.',
-        'deployment_in_flight' => 'A Bitdefender deployment is already running on this computer. Wait for it to finish.',
-        'capability_missing' => 'This computer has not reported Bitdefender installation support. It needs agent 1.25.2 or newer for a supported installation.',
-        'no_package_available' => 'Bitdefender has no installation package for this client yet. Create one in GravityZone or in Protection, then refresh.',
-        'customer_company_not_linked' => 'This client is not linked to a Bitdefender company, or the link needs review. An admin links it in Protection.',
-        'customer_gateway_unavailable' => 'Milepost could not reach Bitdefender for this client right now. Try again shortly.',
-        'customer_deployment_not_connected' => 'Client deployment is not connected yet. The existing account package cannot be used for this client.',
-        'customer_evidence_unavailable' => 'Current client packages and computer evidence are unavailable. Verify the client connection and deployment storage, then refresh.',
-        'customer_ownership_changed' => 'This computer was moved or archived. Review its current client before starting another installation.',
-        'customer_mapping_changed', 'customer_package_changed', 'customer_request_changed' => 'The client connection or selected package changed. Review a fresh installation request.',
-        'customer_authorization_changed' => 'The requesting operator no longer has permission to install.',
-        'agent_version_unsupported' => 'This computer needs agent 1.25.2 or newer for a supported Bitdefender installation. Update the Milepost agent first.',
-        'platform_not_allowed', 'unknown_platform' => 'Bitdefender deployment from Milepost is for Windows computers only.',
-        'endpoint_archived' => 'This computer is archived.',
-        default => 'This computer cannot receive a Bitdefender deployment right now.',
-    };
+    return bd_deploy_outcome_text($reason);
 }
 
 /** Plain-language text for a deployment state. */

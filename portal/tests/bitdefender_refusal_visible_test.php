@@ -37,6 +37,7 @@ $sentence = mp_cbp_reason_text('benefit_member_unresolved');
 header('X-Expected-Message: ' . rawurlencode($sentence));
 bd_customer_install_render(['installationAgent' => ['id' => 7, 'display_name' => 'Sample', 'os_name' => 'Windows'],
     'installationContext' => $context, 'installationReview' => 'sample', 'client' => ['name' => 'Sample'],
+    'installationReplacement' => ['enabled' => true, 'step' => ['state' => 'prepared', 'step_ref' => str_repeat('e', 32)]],
     'installationFlash' => $_SESSION['bd_install_notice']['flash']]);
 PHP);
 core_test_put("$app/fixture.php", <<<'PHP'
@@ -66,8 +67,9 @@ function audit($user, $agent, $action, $detail = ''): void
 {
     if ($action === 'bitdefender_deploy_refused') file_put_contents(__DIR__ . '/refusal', $detail);
 }
-function mp_cbp_context(): never
+function mp_cbp_context(): array
 {
+    if (!empty($_SESSION['test_benefit_context'])) return [];
     throw new MpCbpRefused('benefit_member_unresolved');
 }
 function bd_deploy_page_context(): array
@@ -124,6 +126,11 @@ function refusal_check(bool $ok, string $case): void
 }
 $cookie = ["Cookie: EIGHTWEST_RMM=$sid"];
 $headers = ['Content-Type: application/x-www-form-urlencoded', ...$cookie];
+core_test_put($session, serialize(['csrf' => $csrf]));
+[$status] = ft_test_request(explode('#', bd_customer_install_url(1, 99))[0], 'POST',
+    http_build_query(['csrf' => 'wrong'] + $post), $headers);
+refusal_check($status === 403 && !isset(unserialize(file_get_contents($session), ['allowed_classes' => false])['bd_install_notice']),
+    'an invalid form for a missing computer does not set a session notice');
 $customer = '00000000-0000-4000-8000-000000000001';
 core_test_put($session, serialize(['csrf' => $csrf, 'bd_customer_reviews' => [$token => [
     'expires' => time() + 900, 'owner' => ['id' => 7, 'tenant_id' => 1, 'client_id' => 1, 'suite_customer_id' => $customer],
@@ -133,12 +140,28 @@ core_test_put($session, serialize(['csrf' => $csrf, 'bd_customer_reviews' => [$t
 [$status] = ft_test_request(explode('#', bd_customer_install_url(1, 7))[0], 'POST', http_build_query($post), $headers);
 refusal_check($status === 303 && file_get_contents("$app/refusal") === 'reason=benefit_refused sub=benefit_member_unresolved',
     'benefit refusal records its precise sub-reason');
+$before = time();
 [$status, $html, $response] = ft_test_request('install-view.php', 'GET', null, $cookie);
 $sentence = rawurldecode($response['x-expected-message'] ?? '');
 refusal_check($status === 200 && $sentence !== '' && preg_match('/<p role="alert" class="alert">([^<]+)<\/p>/', $html, $match)
     && html_entity_decode($match[1], ENT_QUOTES) === $sentence && strpos($html, 'role="alert"') < strpos($html, '<dl'),
     'installation starts with the full benefit refusal in an error alert');
 refusal_check(str_contains($html, 'data-bd-install-form="7"'), 'client installation form opens progress');
+refusal_check(preg_match_all('/<form[^>]*data-bd-install-form="7"[^>]*data-bd-since="(\d+)"/', $html, $times) === 2
+    && min($times[1]) >= $before && max($times[1]) <= time(), 'client and replacement forms carry the server render time');
+
+// Pass the context gate and reach the real intent check. The review has no confirmation receipt key.
+$state = unserialize(file_get_contents($session), ['allowed_classes' => false]);
+$state['test_benefit_context'] = true;
+core_test_put($session, serialize($state));
+$installUrl = explode('#', bd_customer_install_url(1, 7))[0];
+[$status] = ft_test_request($installUrl, 'POST', http_build_query($post), $headers);
+refusal_check($status === 303 && file_get_contents("$app/refusal") === 'reason=benefit_refused sub=customer_request_changed',
+    'benefit refusal inside the request preserves the specific reason');
+$proposal = ['action' => 'replacement_propose', 'replaces_agent_id' => '6'] + $post;
+[$status] = ft_test_request($installUrl, 'POST', http_build_query($proposal), $headers);
+refusal_check($status === 303 && file_get_contents("$app/refusal") === 'reason=benefit_refused sub=replacement_not_admitted',
+    'a disabled replacement proposal preserves the specific reason');
 
 $post = ['csrf' => $csrf, 'action' => 'bitdefender_deploy', 'confirm' => 'wrong'];
 [$status, , $response] = ft_test_request('agent.php?id=7', 'POST', http_build_query($post), $headers);
@@ -148,7 +171,10 @@ refusal_check(in_array($status, [302, 303], true) && ($response['location'] ?? '
     && str_contains(json_encode($notice), $sentence) && file_get_contents("$app/refusal") === 'reason=confirmation_mismatch',
     'computer refusal returns to the panel and preserves the ordinary audit detail');
 foreach ([1, 0] as $count) {
+    $before = time();
     [$status, $html] = ft_test_request('agent_bitdefender.php?id=7', 'GET', null, $cookie);
+    refusal_check(preg_match('/<form[^>]*data-bd-install-form="7"[^>]*data-bd-since="(\d+)"/', $html, $time)
+        && $time[1] >= $before && $time[1] <= time(), 'computer installation form carries the server render time');
     refusal_check($status === 200 && substr_count($html, $sentence) === $count
         && (!$count || preg_match('/id="bitdefender-deploy".*role="status"[^>]*>' . preg_quote($sentence, '/') . '/s', $html)),
         "panel renders the refusal $count times");

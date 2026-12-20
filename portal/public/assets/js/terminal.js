@@ -178,8 +178,8 @@
   function guardedPaste(term, text) {
     if (!text || !S || !S.sid || S.closed) return;
     if (!needsPasteConfirmation(text)) { term.paste(text); return; }
-    // Count CRLF once without splitting the entire clipboard into an array.
-    var session = S, lines = 1, breaks = /\r\n?|\n/g;
+    // Each break ends a line. Only count another line if text follows the last break.
+    var session = S, lines = /[\r\n]$/.test(text) ? 0 : 1, breaks = /\r\n?|\n/g;
     while (breaks.test(text)) lines++;
     var preview = text.slice(0, 500).split(/\r\n?|\n/, 5).join('\n');
     window.mpConfirm({
