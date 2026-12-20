@@ -273,12 +273,18 @@ if ($query['tab'] === 'deployments') {
     }
 }
 $installationContext = null; $installationReview = null; $installationFlash = null; $installationReplacement = null;
+$basis = null;
 if ($installationAgent !== null) {
     $installationContext = bd_deploy_page_context(db(), $installationAgent, $user, $rawConfig,
         clientRead: $clientRead, protection: $protection[(int)$installationAgent['id']] ?? null);
     if (($installationContext['may_request'] ?? false) && ($installationContext['customer'] ?? null) !== null) {
-        $installationReview = bd_customer_review($_SESSION, $installationContext['customer']['owner'],
-            $installationContext['customer']['binding'], $installationContext['packages']);
+        try {
+            $basis = mp_cbp_install_basis(db(), $installationAgent, $installationContext['customer']);
+            $installationReview = bd_customer_review($_SESSION, $installationContext['customer']['owner'],
+                $installationContext['customer']['binding'], $installationContext['packages'], basis: $basis);
+        } catch (MpCbpRefused $e) {
+            $installationFlash = ['err', mp_cbp_reason_text($e->reason)];
+        }
     }
     // Store reads only: no Gateway or provider call happens while rendering the replacement section.
     if (($installationContext['customer'] ?? null) !== null) $installationReplacement = mp_cprp_view(db(), $installationAgent);
@@ -295,7 +301,7 @@ $model = compact('user', 'clientLead', 'query', 'clientId', 'client', 'clients',
     'visibleEndpoints', 'summary', 'connected', 'packages', 'deployEnabled', 'deployments',
     'ledgerAvailable', 'agentLimitReached', 'customerVisible', 'customerCanMap', 'customerCatalogue',
     'customerError', 'customerNotice', 'customerInventory', 'installationAgent', 'installationContext', 'installationReview', 'installationFlash',
-    'installationReplacement', 'canProvision','provisionNotice','provisionOperations','autoRequests','autoOfferCompanySetup',
+    'installationReplacement', 'basis', 'canProvision','provisionNotice','provisionOperations','autoRequests','autoOfferCompanySetup',
     'autoVisible', 'edrChoice', 'clientSubscription', 'waitingRequests', 'protection', 'reportState');
 // While an install review is open, its one-time review_token is in the page's forms
 // (lib/bitdefender_customer_install_view.php prints them exactly when it is set), so the page draws the

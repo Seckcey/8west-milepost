@@ -53,6 +53,9 @@ function bd_customer_install_render(array $m): void
               </div>
             <?php endforeach; ?></fieldset>
             <p>This review is valid for 15 minutes. Installation runs with full system rights at the next agent check-in. It may take several minutes and may require a restart. The receipt remains pending until Bitdefender confirms enrollment, policy and the selected modules.</p>
+            <?php if (($m['basis'] ?? null) === 'staff_direct'): ?>
+              <p role="note" data-bd-basis="staff_direct"><?= e("This client uses 8 West ID, and the customer has not asked for included protection on this computer. This is a staff installation. It does not use the customer's included protection.") ?></p>
+            <?php endif; ?>
             <label for="bd-customer-confirm">Type <strong>INSTALL BITDEFENDER</strong> to confirm installation on this computer.</label>
             <input id="bd-customer-confirm" name="confirm" autocomplete="off" required>
             <button type="submit" class="btn-primary">Confirm installation</button>

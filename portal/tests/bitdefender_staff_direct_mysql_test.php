@@ -1,0 +1,188 @@
+<?php
+/** Real handler, customer requests, ledgers, jobs and audits in a disposable two-tenant portal. */
+declare(strict_types=1);
+require_once __DIR__ . '/computer_read_mysql_fixture.php';
+$gateway = ['enabled' => true, 'base_url' => 'https://gateway.example.invalid', 'tenant_slugs' => ['8west'],
+    'key_id' => 'reader', 'hmac_secret' => bin2hex(random_bytes(32)), 'customer_companies_enabled' => true,
+    'customer_tenant_slugs' => ['8west'], 'deploy_enabled' => true, 'deploy_key_id' => 'deployer',
+    'deploy_hmac_secret' => bin2hex(random_bytes(32))];
+[$pdo, $app] = computer_test_portal([], ['security_gateway' => $gateway, 'customer_protection' => [
+    'enabled' => true, 'bridge_key' => bin2hex(random_bytes(32)), 'gateway' => ['origin' => $gateway['base_url'],
+        'key_id' => 'milepost-customer-allocations', 'secret' => bin2hex(random_bytes(32))]]]);
+foreach (['2026-09-11_bitdefender_deployments.sql', '2026-09-14_bitdefender_customer_deployments.sql',
+    '2026-10-15_customer_benefit_protection.sql'] as $migration) {
+    mp_test_execute_sql_file($pdo, mp_test_migration($migration));
+}
+$customerId = '01234567-89ab-4def-8123-456789abcdef';
+$pdo->exec('ALTER TABLE clients ADD suite_customer_id CHAR(36)');
+$pdo->prepare('UPDATE clients SET suite_customer_id=? WHERE id=1')->execute([$customerId]);
+$pdo->exec('CREATE TABLE managed_customer_identity_bindings(tenant_id INT, suite_customer_id CHAR(36), identity_tenant_slug VARCHAR(63))');
+$pdo->prepare("INSERT INTO managed_customer_identity_bindings VALUES(1,?,'sample-id')")->execute([$customerId]);
+$pdo->exec('CREATE TABLE agent_metric_samples(agent_id INT, metric_key VARCHAR(64), instance VARCHAR(64), value DOUBLE, sampled_at DATETIME)');
+$pdo->exec('CREATE TABLE customer_security_orders(id INT, tenant_id INT, agent_id INT, device_identity_sha256 CHAR(64),
+    superseded_by_id INT, state VARCHAR(32))');
+$insert = $pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,agent_uid,auth_token_hash,hostname,os_name,agent_version,capabilities_json,last_seen_at)
+    VALUES(?,1,1,UUID(),?,?,'Windows 11','1.32.0',JSON_ARRAY('bitdefender_install'),UTC_TIMESTAMP())");
+foreach (range(10, 18) as $id) $insert->execute([$id, bin2hex(random_bytes(32)), "Sample-$id"]);
+
+// Only replace the remote dependencies. Serve normal package and endpoint reads, count even caught outages.
+foreach (['customer_portal.php' => 'mp_cp_authorized', 'security_gateway.php' => 'mp_security_gateway_transport'] as $file => $fn) {
+    $path = "$app/lib/$file";
+    core_test_put($path, str_replace("function $fn(", "function unused_$fn(", file_get_contents($path), $count));
+    ft_same(1, $count, "fixture boundary $fn");
+}
+$feedCalls = $allocationCalls = 0;
+$memberActive = false;
+function mp_cp_authorized(array $principal): void
+{
+    global $feedCalls, $memberActive;
+    $feedCalls++;
+    if (!$memberActive) throw new CustomerPortalRefused('identity_unavailable', 403);
+}
+function mp_security_gateway_transport(string $url, array $headers, int $timeout, int $max, string $method, string $body): array
+{
+    global $allocationCalls, $binding, $package;
+    if ($method !== 'GET' || str_ends_with($url, '/allocations')) {
+        $allocationCalls++;
+        throw new RuntimeException('Allocation transport unavailable');
+    }
+    if (!in_array(basename($url), ['packages', 'endpoints'], true)) throw new RuntimeException('Unexpected read');
+    return ['status' => 200, 'error' => '', 'body' => json_encode(['binding' => $binding, 'source_mode' => 'live',
+        'observed_at' => gmdate('c'), 'items' => str_ends_with($url, '/packages') ? [$package] : []], JSON_THROW_ON_ERROR)];
+}
+require_once "$app/lib/bitdefender_deploy_store.php";
+require_once "$app/lib/bitdefender_workspace.php";
+require_once "$app/lib/customer_portal.php";
+require_once "$app/lib/customer_device_operations.php";
+$binding = ['tenant' => '8west', 'customer_id' => $customerId, 'company_ref' => 'cmp_' . str_repeat('a', 32), 'mapping_revision' => 1];
+$modules = array_fill_keys(array_keys(mp_bd_workspace_module_labels()), 'disabled');
+$modules['antimalware'] = 'enabled';
+$package = bd_customer_package(['package_ref' => 'pkg_' . str_repeat('a', 32), 'name' => 'Sample AV',
+    'description' => 'Fixture', 'platform' => 'windows', 'modules' => $modules, 'removes_competitors' => 'unknown',
+    'warnings' => [], 'observed_at' => gmdate('c'), 'facts_hash' => str_repeat('a', 64)]);
+$admin = ['id' => 1, 'role' => 'admin'];
+$tech = ['id' => 3, 'role' => 'tech'];
+$_SESSION = [];
+$agent = static fn(int $id) => li_test_row($pdo, 'SELECT * FROM agents WHERE tenant_id=1 AND id=?', [$id]);
+$review = static function (int $id, string $basis, ?int $now = null) use ($pdo, $binding, $package): array {
+    $owner = bd_customer_agent_owner($pdo, $id);
+    $token = bd_customer_review($_SESSION, $owner, $binding, [$package], $now, $basis);
+    return ['action' => 'install_computer', 'review_token' => $token, 'package_ref' => $package['package_ref'],
+        'confirm' => 'INSTALL BITDEFENDER'];
+};
+$request = static function (int $id) use ($pdo, $customerId): void {
+    $scope = ['provider_slug' => '8west', 'customer_id' => $customerId, 'identity_tenant_slug' => 'sample-id',
+        'role' => 'client_owner', 'subject' => 't1u42', 'session_version' => '1.1'];
+    $secret = bin2hex(random_bytes(32));
+    tenant_unbind();
+    try {
+        $result = mp_cbp_owner_request($pdo, ['secret' => $secret, 'provider_slugs' => ['8west']], $scope,
+            ['device_reference' => mp_cp_device_reference($id, ['tenant_id' => 1] + $scope, $secret),
+                'computer' => 'new_computer', 'same_as_device_reference' => null, 'request_key' => bin2hex(random_bytes(16))],
+            time(), static function (): void {});
+        ft_same('recorded', $result['state'], "owner request $id");
+    } finally { tenant_bind(1); }
+};
+$install = static fn(int $id, array $user, array $post) => bd_deploy_handle_request($pdo, $agent($id), $user, $post);
+$audit = static fn(int $id) => li_test_row($pdo, 'SELECT action,detail,user_id FROM audit_log
+    WHERE tenant_id=1 AND agent_id=? ORDER BY id DESC LIMIT 1', [$id]);
+$counts = static fn() => array_map(static fn(string $table) => (int)$pdo->query("SELECT COUNT(*) FROM $table")->fetchColumn(),
+    ['bitdefender_deployments', 'jobs', 'bitdefender_customer_deployments', 'customer_benefit_protection_intents',
+        'customer_physical_bindings', 'customer_physical_binding_aliases']);
+$refuse = static function (int $id, array $user, array $post, string $reason) use ($counts, $install, $audit): void {
+    $before = $counts();
+    ft_same('err', $install($id, $user, $post)[0], $reason);
+    $row = $audit($id);
+    ft_same('bitdefender_deploy_refused', $row['action'], "refusal audit $id");
+    ft_same("reason=$reason", $row['detail'], "refusal reason $id");
+    ft_same($before, $counts(), "no writes to either install path on $reason");
+    echo "PASS  $reason on computer $id\n";
+};
+tenant_bind(1);
+foreach ([10 => $admin, 11 => $tech] as $id => $user) {
+    $post = $review($id, 'staff_direct');
+    // Simulate stale session authority in both directions. The live role must win in the audit.
+    $sessionUser = ['role' => $id === 10 ? 'tech' : 'admin'] + $user;
+    ft_same('ok', $install($id, $sessionUser, $post)[0], "install $id");
+    $row = li_test_row($pdo, "SELECT d.id,d.job_id FROM bitdefender_deployments d
+        JOIN jobs j ON j.id=d.job_id AND j.agent_id=d.agent_id AND j.job_type='bitdefender_install'
+        JOIN bitdefender_customer_deployments c ON c.deployment_id=d.id AND c.tenant_id=d.tenant_id AND c.job_id=j.id
+        WHERE d.tenant_id=1 AND d.agent_id=? AND d.requested_by=? AND c.customer_id=?", [$id, $user['id'], $customerId]);
+    ft_check(is_array($row), "linked deployment, job and receipt $id");
+    $entry = $audit($id);
+    ft_same('bitdefender_deploy_request', $entry['action'], 'success audit');
+    ft_same($user['id'], (int)$entry['user_id'], 'requester');
+    ft_same("deployment={$row['id']} job={$row['job_id']} package={$package['package_ref']} removes_competitors=unknown basis=staff_direct role={$user['role']}",
+        $entry['detail'], 'live role');
+    ft_same(['ok', 'This installation request is already recorded. No second job was created.'],
+        $install($id, $user, $post), 'exact retry');
+    $n = $id - 9;
+    ft_same([$n, $n, $n, 0, 0, 0], $counts(), 'one ordinary seat per computer, no intent, binding or alias');
+    ft_same([0, 0], [$feedCalls, $allocationCalls], 'staff install and retry never call feed or allocation');
+    echo "PASS  staff install and retry as {$user['role']}\n";
+}
+$post = $review(12, 'staff_direct');
+foreach (['viewer', 'client'] as $role) $refuse(12, ['role' => $role] + $tech, $post, 'role_not_allowed');
+$refuse(12, $admin, ['confirm' => 'install bitdefender'] + $post, 'confirmation_mismatch');
+$refuse(12, $tech, $review(12, 'staff_direct', time() - 901), 'review_expired');
+$refuse(12, $tech, ['action' => 'replacement_propose', 'replaces_agent_id' => '10'] + $post, 'replacement_not_included');
+$pdo->exec('UPDATE users SET is_active=0 WHERE tenant_id=1 AND id=3');
+$refuse(12, $tech, $post, 'customer_authorization_changed');
+$pdo->exec('UPDATE users SET is_active=1 WHERE tenant_id=1 AND id=3');
+$settings = $CONFIG['customer_protection'];
+unset($CONFIG['customer_protection']['gateway']);
+$refuse(12, $tech, $post, 'benefit_refused sub=protection_unavailable');
+$CONFIG['customer_protection'] = $settings;
+$post = $review(13, 'staff_direct');
+$request(13);
+$refuse(13, $tech, $post, 'review_changed');
+$request(14);
+$post = $review(14, 'included');
+$pdo->exec('UPDATE customer_benefit_owner_requests SET superseded_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND agent_id=14');
+$refuse(14, $admin, $post, 'review_changed');
+
+$customer = ['binding' => $binding, 'client_id' => 1, 'owner' => bd_customer_agent_owner($pdo, 15)];
+ft_same('staff_direct', mp_cbp_install_basis($pdo, $agent(15), $customer), 'initial check');
+$snapshot = bd_customer_live_review($_SESSION, $review(15, 'staff_direct')['review_token'], null);
+// Keep an earlier snapshot on the staff connection while the owner commits on the other one.
+$staff = db();
+$staff->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+$staff->beginTransaction();
+try {
+    ft_same(0, (int)$staff->query('SELECT COUNT(*) FROM customer_benefit_owner_requests WHERE tenant_id=1 AND agent_id=15')->fetchColumn(),
+        'before the customer request');
+    $request(15);
+    bd_deploy_create($staff, 15, $package, 3, $snapshot['idempotency_key'], $snapshot['correlation_id'], $customer);
+    throw new RuntimeException('late request was ignored');
+} catch (MpBitdefenderDeployRefused $e) {
+    ft_same('customer_request_changed', $e->getMessage(), 'insert recheck');
+    ft_same(0, (int)$staff->query('SELECT COUNT(*) FROM bitdefender_deployments WHERE tenant_id=1 AND agent_id=15')->fetchColumn(),
+        'no insert even before the caller rolls back');
+} finally {
+    $staff->rollBack();
+}
+ft_same([2, 2, 2, 0, 0, 0], $counts(), 'late request wrote no deployment or intent');
+echo "PASS  request between confirm and insert\n";
+$request(10);
+$refuse(10, $tech, $review(10, 'included'), 'deployment_in_flight');
+ft_same([0, 0], [$feedCalls, $allocationCalls], 'later request cannot allocate over a staff install');
+$request(16);
+$refuse(16, $tech, $review(16, 'included'), 'benefit_refused sub=benefit_member_unresolved');
+ft_same([1, 0], [$feedCalls, $allocationCalls], 'revoked member never downgraded');
+$memberActive = true;
+$request(17);
+$result = $install(17, $tech, $review(17, 'included'));
+ft_same([2, 1], [$feedCalls, $allocationCalls], 'included path checked member and tried allocation once');
+ft_same([2, 2, 2, 1, 1, 1], $counts(), 'allocation outage leaves only included intent, binding and alias');
+ft_same('bitdefender_benefit_request', $audit(17)['action'], 'included audit');
+$intent = $pdo->query('SELECT intent_id FROM customer_benefit_protection_intents WHERE tenant_id=1 AND agent_id=17')->fetchColumn();
+ft_same("intent=$intent package={$package['package_ref']} removes_competitors=unknown", $audit(17)['detail'], 'unchanged included audit');
+ft_same('err', $result[0], 'unknown allocation remains unresolved');
+echo "PASS  included protection stays included through a Gateway outage\n";
+
+$CONFIG['customer_protection']['enabled'] = false;
+ft_same('ok', $install(18, $admin, $review(18, 'ordinary'))[0], 'ordinary install');
+$row = bd_deploy_latest_for_agent($pdo, 18);
+ft_same("deployment={$row['id']} job={$row['job_id']} package={$package['package_ref']} removes_competitors=unknown",
+    $audit(18)['detail'], 'unchanged ordinary audit');
+echo "PASS  ordinary audit unchanged\n";

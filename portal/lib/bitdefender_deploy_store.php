@@ -107,7 +107,7 @@ function bd_deploy_history(PDO $pdo, int $deploymentId, int $limit = 50): array
  * @param array{package_ref:string,name:string,removes_competitors:string} $package
  * @param ?array{intent_id:string,intent_revision:string,allocation_id:string,protection_resource_id:string,lease_expires_at:int} $benefit
  *        The Gateway's typed bridge start for one recorded benefit intent (customer receipt path only).
- * @return array{deployment_id:int,job_id:int,ticket:string}
+ * @return array{deployment_id:int,job_id:int,ticket:string,duplicate?:bool,staff_role?:string}
  */
 function bd_deploy_create(
     PDO $pdo,
@@ -162,7 +162,21 @@ function bd_deploy_create(
                 return ['deployment_id' => (int)$previous['id'], 'job_id' => (int)$previous['job_id'], 'ticket' => '', 'duplicate' => true];
             }
         }
-        if (bd_deploy_current_actor($pdo, $userId, true) === null) throw new MpBitdefenderDeployRefused('customer_authorization_changed');
+        $actor = bd_deploy_current_actor($pdo, $userId, true);
+        if ($actor === null) throw new MpBitdefenderDeployRefused('customer_authorization_changed');
+        // bd_customer_agent_owner locked the same agent as mp_co_agent in both customer request paths.
+        // Recheck before writing anything, without calling the member feed or the allocation service.
+        $basis = null;
+        if ($customer !== null && $benefit === null) {
+            try {
+                $basis = mp_cbp_install_basis($pdo, $owner, $customer);
+            } catch (MpCbpRefused $e) {
+                throw new MpBitdefenderDeployRefused('customer_request_changed');
+            }
+            if ($basis === 'included' || (isset($customer['basis']) && $basis !== $customer['basis'])) {
+                throw new MpBitdefenderDeployRefused('customer_request_changed');
+            }
+        }
         // Last check before the deployment and job: intent, physical alias, review window and the Gateway's committing lease.
         if ($benefit !== null) mp_cbp_start_guard($pdo, $benefit, $agentId, $userId, $idempotencyKey, time());
         $insert = tenant_prepare($pdo, 'INSERT INTO bitdefender_deployments
@@ -224,7 +238,9 @@ function bd_deploy_create(
         if ($ownTransaction && !$pdo->commit()) {
             throw new RuntimeException('bd_deploy_create: commit failed');
         }
-        return ['deployment_id' => $deploymentId, 'job_id' => $jobId, 'ticket' => $ticket];
+        $created = ['deployment_id' => $deploymentId, 'job_id' => $jobId, 'ticket' => $ticket];
+        if ($basis === 'staff_direct') $created['staff_role'] = $actor['role'];
+        return $created;
     } catch (Throwable $e) {
         if ($ownTransaction && $pdo->inTransaction()) $pdo->rollBack();
         // A duplicate on the active-agent unique key is the containment rule firing, not a bug.
@@ -788,14 +804,17 @@ function bd_deploy_handle_request(
             && ($context['deployment']['idempotency_key'] ?? '') !== $review['idempotency_key']) {
             return bd_deploy_refuse($user, $agentRow, 'deployment_in_flight', bd_deploy_reason_text('deployment_in_flight'));
         }
-        // A benefit-backed install never creates its job here: it records the reviewed intent and
-        // asks the Gateway for the original allocation once; only the Gateway's typed start for
-        // that intent creates the one canonical job, through bd_deploy_create. Feature off, another
-        // provider tenant or a customer without an ID tenant binding: null, and the path below is unchanged.
+        // Only a staff install without a request skips the existing benefit context check.
+        // An included request must never fall through to an ordinary job if its member cannot be verified.
         try {
-            $benefit = mp_cbp_context($pdo, $agentRow, $context['customer']);
+            $basis = mp_cbp_install_basis($pdo, $agentRow, $context['customer']);
+            if ($basis !== $review['basis']) return bd_deploy_refuse($user, $agentRow, 'review_changed');
+            $context['customer']['basis'] = $basis;
+            $benefit = $basis === 'staff_direct' ? null : mp_cbp_context($pdo, $agentRow, $context['customer'], null, $basis);
         } catch (MpCbpRefused $e) {
             return bd_deploy_refuse($user, $agentRow, 'benefit_refused', mp_cbp_reason_text($e->reason), $e->reason);
+        } catch (MpBitdefenderDeployRefused $e) {
+            return bd_deploy_refuse($user, $agentRow, $e->getMessage());
         }
         if ($benefit !== null) {
             // A replacement is only ever the staff proposal of the replacement section: it names the
@@ -851,6 +870,7 @@ function bd_deploy_handle_request(
         'bitdefender_deploy_request',
         'deployment=' . $created['deployment_id'] . ' job=' . $created['job_id']
             . ' package=' . $packageRef . ' removes_competitors=' . (string)$chosen['removes_competitors']
+            . (isset($created['staff_role']) ? ' basis=staff_direct role=' . $created['staff_role'] : '')
     );
     return ['ok', 'Bitdefender deployment started. It runs on this computer at the next agent check-in.'];
 }
