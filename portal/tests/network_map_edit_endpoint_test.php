@@ -46,7 +46,11 @@ function require_admin(?string $returnTo = null): array {
     return $u;
 }
 function csrf_check(): void {
-    if (!hash_equals('good-token', (string)($_POST['csrf'] ?? ''))) { http_response_code(403); exit('Invalid CSRF token.'); }
+    $sent = $_POST['csrf'] ?? '';
+    $expected = $_SESSION['csrf'] ?? '';
+    if (!is_string($sent) || !is_string($expected) || $expected === '' || !hash_equals($expected, $sent)) {
+        http_response_code(403); exit('Invalid CSRF token.');
+    }
 }
 function json_out($data, int $code = 200): void { http_response_code($code); echo json_encode($data); exit; }
 function json_err(string $msg, int $code = 400): void { json_out(['ok' => false, 'error' => $msg], $code); }
@@ -80,7 +84,7 @@ function network_map_edit_handle(PDO $pdo, int $tenantId, int $clientId, int $us
 PHP);
 file_put_contents($root . '/lib/network_map_presentation.php', <<<'PHP'
 <?php
-const MP_TOPOLOGY_VIEW_WIDE = ['columns' => 4];
+const MP_NETWORK_MAP_VIEW_WIDE = ['columns' => 4];
 function network_map_layout_positions(array $map, array $view): array { return []; }
 function network_map_edit_done(string $action): string { return 'Done: ' . $action; }
 PHP);
@@ -122,11 +126,17 @@ foreach (['tech', 'client', 'customer', '', 'Admin'] as $role) {
     $denied = nmee_call($root, ['id' => 5, 'tenant_id' => 7, 'role' => $role], $good);
     nmee_check("role '$role' is 403 and nothing is read", $denied['status'] === 403 && $denied['handled'] === [] && $denied['audits'] === []);
 }
-foreach (['' , 'wrong', null] as $token) {
+$csrfAudit = [['audit', 3, 'security_action_denied', 'client#30 reason=csrf page=network_map_edit']];
+foreach (['' , 'wrong', null, ['good-token']] as $token) {
     $post = $good; if ($token === null) unset($post['csrf']); else $post['csrf'] = $token;
     $bad = nmee_call($root, $admin, $post);
     nmee_check('a missing or wrong CSRF token is 403 and nothing is read', $bad['status'] === 403 && $bad['handled'] === []);
+    nmee_check('a refused rename audits only the client and CSRF reason once', $bad['audits'] === $csrfAudit);
 }
+$malformed = nmee_call($root, $admin, ['client_id' => '30-SECRET', 'csrf' => 'wrong', 'action' => 'SECRET'] + $good);
+nmee_check('an invalid client and arbitrary action never enter a CSRF audit',
+    $malformed['status'] === 403 && !$malformed['handled']
+    && $malformed['audits'] === [['audit', 3, 'security_action_denied', 'client#unknown reason=csrf page=network_map_edit']]);
 foreach (['0', 'abc', '30x', '030', '-30', '', null] as $id) {
     $post = $good; if ($id === null) unset($post['client_id']); else $post['client_id'] = $id;
     $r = nmee_call($root, $admin, $post);
@@ -185,6 +195,7 @@ nmee_check('a Westy suggestion gets no way around the role, CSRF or client check
     $westyTech['status'] === 403 && $westyForeign['status'] === 404 && $westyCsrf['status'] === 403
     && $westyTech['handled'] === [] && $westyForeign['handled'] === [] && $westyCsrf['handled'] === []);
 $realEdits = (string)file_get_contents(dirname(__DIR__) . '/lib/network_map_edits.php');
+nmee_check('a bad CSRF token on a Westy submission leaves exactly the same refusal audit', $westyCsrf['audits'] === $csrfAudit);
 nmee_check('the stand-in list of suggestable actions is the real one',
     str_contains($realEdits, "const MP_NETWORK_MAP_SUGGESTABLE_ACTIONS = ['confirm_link', 'reject_link', 'add_link'];"));
 
@@ -210,6 +221,7 @@ foreach (['add_node' => ['type' => 'camera', 'label' => 'SECRET-LABEL', 'x' => '
     $bad = nmee_call($root, $admin, ['csrf' => 'wrong'] + $post);
     nmee_check("$action refuses bad CSRF before editing", $bad['status'] === 403 && !$bad['handled']);
     nmee_check("$action audits the CSRF refusal without posting the fields", count($bad['audits']) === 1
+        && $bad['audits'] === $csrfAudit
         && preg_match('/csrf/i', json_encode($bad['audits'])) && !preg_match('/SECRET|wrong|man:|agent:/', json_encode($bad['audits'])));
     $foreign = nmee_call($root, $admin, ['client_id' => '31'] + $post);
     nmee_check("$action hides another tenant's client", $foreign['status'] === 404 && !$foreign['handled']);

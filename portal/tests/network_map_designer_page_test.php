@@ -3,6 +3,7 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 require_once __DIR__ . '/network_map_page_fixture.php';
+require_once __DIR__ . '/../lib/network_map_types.php';
 $passed = 0; $failed = 0;
 $page = 'network_map_designer.php';
 foreach ([false, true] as $fragment) {
@@ -23,8 +24,18 @@ foreach ([false, true] as $fragment) {
             && !$x->query('/html/body/text()[normalize-space()]')->length
             && !preg_match('/<!doctype|<(?:html|head|body|main|nav|script)\b|nm-palette|nm-inspector|nm-designer-status/i', $r['body']));
     } else {
+        foreach (['Back' => 'network_integrations.php?id=30#network-diagram', 'View map' => 'network_map_view.php?id=30'] as $label => $href) {
+            nmp_check("$label links to this client", $x->query('//a[@href="' . $href . '" and normalize-space(.)="' . $label . '"]')->length === 1);
+        }
+        foreach (['Lock layout', 'Reset layout', 'Mark reviewed', 'Zoom in', 'Zoom out', 'Fit', 'Connect'] as $label) {
+            nmp_check("top bar offers $label", $x->query('//button[normalize-space(.)="' . $label . '" and not(@disabled)]')->length === 1);
+        }
         $types = [];
-        foreach ($x->query('//*[@id="nm-palette"]//button[@data-nm-palette-type]') as $button) $types[] = $button->getAttribute('data-nm-palette-type');
+        foreach ($x->query('//*[@id="nm-palette"]//button[@data-nm-palette-type]') as $button) {
+            $type = $button->getAttribute('data-nm-palette-type');
+            $types[] = $type;
+            nmp_check("palette shows the name for $type", trim($button->textContent) === (MP_NETWORK_MAP_NODE_TYPES[$type]['label'] ?? null));
+        }
         sort($types); sort($r['types']);
         nmp_check('palette has one button per device type', $types === $r['types']);
         nmp_check('inspector and save status are present', $x->query('//*[@id="nm-inspector"]')->length === 1

@@ -15,6 +15,22 @@ nmp_check('the map, legend and device list render together', str_contains($body,
     && str_contains($body, 'nm-list') && str_contains($body, 'Office 1'));
 nmp_check('the read-only page contains no form, CSRF token or editor script', $view['status'] === 200
     && !preg_match('/<form\b|csrf|map-test-token|network_map\.js/i', $body));
+// Inspect the stylesheet actually linked by the page, including the shared shell's three chrome regions.
+$document = nmp_xpath($body);
+$print = '';
+foreach ($document->query('//link[@rel="stylesheet"]') as $sheet) {
+    $path = parse_url($sheet->getAttribute('href'), PHP_URL_PATH);
+    if (!is_string($path) || !preg_match('~^/?assets/css/[a-z0-9_-]+\.css$~iD', $path)) continue;
+    $css = file_get_contents(dirname(__DIR__) . '/public/' . ltrim($path, '/'));
+    if ($sheet->getAttribute('media') === 'print') $print .= $css;
+    elseif (preg_match_all('/@media\s+print\s*\{((?:[^{}]++|\{[^{}]*\})*)\}/i', $css, $blocks)) {
+        $print .= implode("\n", $blocks[1]);
+    }
+}
+foreach (['topbar', 'workspace-bar', 'foot'] as $region) {
+    nmp_check("print hides the $region on the map page", $document->query('//*[contains(concat(" ",@class," ")," nm-view ")]')->length === 1
+        && preg_match('/[^{}]*\.nm-view\b[^{}]*\.' . $region . '\b[^{}]*\{[^{}]*display\s*:\s*none\b/i', $print) === 1);
+}
 $card = nmp_xpath(nmp_call('card')['body']);
 nmp_check('the Network tab links to Design this map',
     $card->query('//a[@href="network_map_designer.php?id=30" and normalize-space(.)="Design this map"]')->length === 1);

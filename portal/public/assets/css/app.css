@@ -592,7 +592,7 @@ tr.mp-focus td{background:rgba(31,143,214,.14)}
      selector list if any selector in it fails to parse — so pairing this universally
      supported selector with `.card:has(> .grid)` (as the earlier attempt did) meant a
      browser without :has() silently lost this rule too. Nothing essential here depends on
-     :has(); the stylesheet no longer uses it at all. */
+     :has(). */
   .folder details{overflow-x:auto;-webkit-overflow-scrolling:touch}
   .mp-chart-card h3{flex-wrap:wrap}
   .mp-next{flex-direction:column;align-items:flex-start}
@@ -1025,14 +1025,32 @@ a.network-topology-node:focus-visible .network-topology-node-box{stroke:var(--mp
 .network-topology-seen{display:block;flex-basis:100%;color:var(--slate);font-size:.8125rem}
 /* Automatic network map. Line types differ by dash pattern (set from network_map_types.php) as well as colour. */
 .nm-symbols{position:absolute;width:0;height:0;overflow:hidden}
+.nm-card-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.nm-picture-tile{fill:#fff}
+.nm-node.is-not-seen image{opacity:.65}
+.nm-media-bg{fill:var(--surface)}
 .nm-link{fill:none;stroke-linecap:butt;stroke-linejoin:round}
 .nm-link-confirmed{stroke:var(--mp-accent);stroke-width:3}
 .nm-link-reported{stroke:var(--mp-accent);stroke-width:2.25}
 .nm-link-manual{stroke:var(--mp-info-ink);stroke-width:2.25}
 .nm-link-inferred{stroke:var(--slate);stroke-width:2}
+.nm-link.nm-media-fiber{stroke:var(--mp-good-ink)}
+.nm-link.nm-media-copper{stroke:var(--mp-caution-ink)}
+.nm-link.nm-media-wireless{stroke:var(--mp-accent-ink)}
+.nm-link.nm-media-unknown{stroke:var(--slate)}
 .nm-link.nm-state-stale{opacity:.45}
 .nm-link-state{font-size:10.5px;font-weight:600;fill:var(--mp-caution-ink);paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round}
 .nm-scroll{max-height:70vh;overflow:auto;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface)}
+.nm-scroll .nm-svg{min-width:calc(var(--nm-width) * .8)}
+.experience-shell main.container:has(>.nm-view){max-width:none}
+@media print{
+  body:has(.nm-view) .topbar,body:has(.nm-view) .workspace-bar,body:has(.nm-view) .foot,body:has(.nm-view) .skip-link{display:none!important}
+  .nm-view .page-head-actions,.nm-view .nm-card-actions,.nm-view .nm-legend-all{display:none!important}
+  .nm-view .nm-scroll{overflow:visible;max-height:none;border:0}
+  .nm-view .nm-scroll .nm-svg.is-wide{display:block;min-width:0;max-width:100%;max-height:80vh}
+  .nm-view .nm-scroll .nm-svg.is-narrow{display:none}
+  .nm-view .nm-list li,.nm-view .nm-legend-group{break-inside:avoid}
+}
 .nm-scroll:focus-visible{outline:3px solid var(--mp-focus);outline-offset:2px}
 .nm-figure .nm-legend{margin:0 0 12px}
 .nm-link.nm-state-missing{stroke:var(--slate);opacity:.6}

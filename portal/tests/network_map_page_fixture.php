@@ -75,7 +75,7 @@ function require_admin(?string $returnTo = null): array {
     return current_user();
 }
 function layout_header(string $title, ?array $user, ...$options): void {
-    echo '<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">',
+    echo '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">',
         '<link rel="stylesheet" href="assets/css/app.css"></head><body><main>';
 }
 function layout_footer(...$options): void { echo '</main></body></html>'; }
@@ -98,6 +98,11 @@ function network_map_for_page(PDO $pdo, int $tenantId, int $clientId): array {
         'first_seen_at' => '2026-11-01T08:00:00Z', 'last_seen_at' => '2026-11-12T08:00:00Z', 'clients' => null];
     $link = ['key' => 'k0000000000000001', 'from' => 'agent:1', 'to' => 'agent:2', 'class' => 'reported', 'state' => 'present',
         'medium' => 'wired', 'sources' => ['lldp'], 'from_port' => '', 'to_port' => '', 'parent' => '', 'basis' => '', 'last_seen_at' => null];
+    if (!empty($GLOBALS['input']['inferred'])) {
+        $link['class'] = 'inferred';
+        $link['sources'] = ['subnet'];
+        $link['basis'] = 'Same subnet as the gateway.';
+    }
     return ['state' => 'ready', 'map_version' => $GLOBALS['input']['version'] ?? 4, 'built_at' => '2026-11-12 08:00:00',
         'created_at' => '2026-11-01 08:00:00', 'map' => ['version' => 1, 'state' => 'links', 'nodes' => [$node(1), $node(2)],
         'links' => [$link], 'counts' => ['nodes' => 2, 'not_seen' => 0, 'links' => 1, 'inferred' => 0],
@@ -111,7 +116,9 @@ function network_map_edits_for_page(PDO $pdo, int $tenantId, int $clientId): arr
 // Playwright uses the real edit planner, with an in-memory stand-in for the database.
 if (isset($input['post'])) {
     $post = $input['post'];
-    $ops = network_map_edit_plan(network_map_for_page(db(), 7, 30)['map'], $input['edits'], $post['action'], $post, time());
+    $map = network_map_for_page(db(), 7, 30)['map'];
+    $positions = $post['action'] === 'lock' ? network_map_layout_positions(network_map_apply_edits($map, $input['edits']), MP_NETWORK_MAP_VIEW_WIDE) : [];
+    $ops = network_map_edit_plan($map, $input['edits'], $post['action'], $post, time(), $positions);
     echo json_encode($ops, JSON_THROW_ON_ERROR);
     exit;
 }

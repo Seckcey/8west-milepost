@@ -19,11 +19,11 @@ const palette = '#nm-palette button[data-nm-palette-type="switch"]';
 const device = key => svg + ' [data-nm-key="' + key + '"]';
 const link = svg + ' path[data-nm-from="agent:1"][data-nm-to="agent:2"]';
 const browser = await chromium.launch({ headless: true });
-let failed = 0;
+let passed = 0, failed = 0;
 const fixture = input => JSON.parse(execFileSync('php', [join(here, 'network_map_page_fixture.php'),
   Buffer.from(JSON.stringify({ page: designer.slice(1), id: 30, role: 'admin', ...input })).toString('base64')], { encoding: 'utf8' }));
 
-async function check(name, run, width = 1440) {
+async function check(name, run, width = 1440, inferred = false) {
   const context = await browser.newContext({ viewport: { width, height: 900 } });
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
@@ -40,7 +40,7 @@ async function check(name, run, width = 1440) {
       if (url.pathname === designer && request.method() === 'GET') {
         assert.equal(url.searchParams.get('id'), '30');
         const fragment = url.searchParams.get('part') === 'canvas';
-        const result = fixture({ fragment, version: state.version, edits: state.edits });
+        const result = fixture({ fragment, version: state.version, edits: state.edits, inferred });
         return await route.fulfill({ status: result.status, contentType: 'text/html', body: result.body });
       }
       if (url.pathname === endpoint && request.method() === 'POST') {
@@ -54,7 +54,12 @@ async function check(name, run, width = 1440) {
         if (Number(post.map_version) !== state.version) {
           return await route.fulfill({ status: 409, json: { ok: false, error: 'Reload and try again.' } });
         }
-        const ops = fixture({ post, edits: state.edits });
+        if (state.refusal) {
+          const error = state.refusal;
+          state.refusal = null;
+          return await route.fulfill({ status: 422, json: { ok: false, error } });
+        }
+        const ops = fixture({ post, edits: state.edits, inferred });
         const result = { ok: true, written: ops.length, message: 'Saved.' };
         for (const op of ops) {
           state.edits = state.edits.filter(row => row.kind !== op.kind || row.subject !== op.subject);
@@ -82,6 +87,7 @@ async function check(name, run, width = 1440) {
     await page.locator(svg).waitFor();
     await run(page, state);
     assert.deepEqual(errors, []);
+    passed++;
     console.log('ok ' + name);
   } catch (error) {
     failed++;
@@ -132,6 +138,16 @@ async function dragDevice(page) {
 }
 
 const viewBox = page => page.locator(svg).getAttribute('viewBox');
+const control = (page, name) => page.getByRole('button', { name, exact: true });
+const inspector = page => page.locator('#nm-inspector');
+
+async function clickLine(page, selector) {
+  const point = await page.locator(selector).evaluate(path => {
+    const p = path.getPointAtLength(path.getTotalLength() / 2).matrixTransform(path.getScreenCTM());
+    return { x: p.x, y: p.y };
+  });
+  await page.mouse.click(point.x, point.y);
+}
 
 try {
   await check('palette drop places one switch at the drop point', async (page, state) => {
@@ -153,6 +169,139 @@ try {
   });
 
   await check('Enter adds a palette device', addByKey);
+
+  await check('arrows move 10 or 40, clamp, and save just the selection 600 ms after the last key', async (page, state) => {
+    const node = page.locator(device('agent:1'));
+    await node.click();
+    const position = () => node.evaluate(el => {
+      const rect = el.querySelector('.nm-node-box');
+      const p = new DOMPoint(rect.x.baseVal.value, rect.y.baseVal.value).matrixTransform(el.getScreenCTM())
+        .matrixTransform(el.ownerSVGElement.getScreenCTM().inverse());
+      return [Math.round(p.x), Math.round(p.y)];
+    });
+    const [x, y] = await position();
+    assert.ok(y < 40, 'first row is within one Shift step of the top');
+    const now = new Date('2026-12-20T12:00:00Z');
+    await page.clock.install({ time: now });
+    await page.clock.pauseAt(new Date(+now + 10000));
+    await page.keyboard.press('ArrowRight');
+    assert.deepEqual(await position(), [x + 10, y]);
+    await page.clock.runFor(400);
+    await page.keyboard.press('Shift+ArrowRight');
+    assert.deepEqual(await position(), [x + 50, y]);
+    await page.clock.runFor(400);
+    await page.keyboard.press('Shift+ArrowUp');
+    assert.deepEqual(await position(), [x + 50, 0]);
+    await page.clock.runFor(599);
+    assert.equal(state.posts.length, 0);
+    const saved = page.waitForResponse(r => new URL(r.url()).pathname === endpoint);
+    await page.clock.runFor(1);
+    assert.equal((await saved).status(), 200);
+    await page.clock.runFor(1000);
+    assert.equal(state.posts.length, 1);
+    assert.equal(state.posts[0].action, 'save_positions');
+    assert.deepEqual(JSON.parse(state.posts[0].positions), { 'agent:1': [x + 50, 0] });
+  });
+
+  await check('rename saves the selected device and redraws its name', async (page, state) => {
+    await page.locator(device('agent:1')).click();
+    const field = inspector(page).getByRole('textbox', { name: 'Name' });
+    await field.fill('North office');
+    const post = await structural(page, state, 'rename', () => field.press('Enter'));
+    assert.equal(post.node, 'agent:1');
+    assert.equal(post.label, 'North office');
+    assert.match(await page.locator(device('agent:1')).textContent(), /North office/);
+    assert.equal(await field.inputValue(), 'North office', 'selection survives refresh');
+  });
+
+  await check('changing type saves the selected device and redraws its type', async (page, state) => {
+    await page.locator(device('agent:2')).click();
+    const post = await structural(page, state, 'set_type', () =>
+      inspector(page).getByRole('combobox', { name: 'Type' }).selectOption('printer'));
+    assert.equal(post.node, 'agent:2');
+    assert.equal(post.type, 'printer');
+    assert.equal(await page.locator(device('agent:2')).getAttribute('data-nm-type'), 'printer');
+  });
+
+  await check('hide removes the selected discovered device from the canvas', async (page, state) => {
+    await page.locator(device('agent:1')).click();
+    assert.equal(await inspector(page).getByRole('button', { name: /remove/i }).count(), 0);
+    const post = await structural(page, state, 'hide', () => inspector(page).getByRole('button', { name: /hide/i }).click());
+    assert.equal(post.node, 'agent:1');
+    assert.equal(await page.locator(device('agent:1')).count(), 0);
+    assert.equal(await page.locator(device('agent:2')).count(), 1);
+  });
+
+  await check('remove a manual link without removing its devices', async (page, state) => {
+    const key = await addByKey(page, state);
+    await connect(page, state, key);
+    const id = state.edits.find(row => row.kind === 'manual_link').subject;
+    const manual = svg + ' path[data-link="' + id + '"]';
+    await clickLine(page, manual);
+    const post = await structural(page, state, 'remove_link', () => inspector(page).getByRole('button', { name: /remove/i }).click());
+    assert.equal(post.link, id);
+    assert.equal(await page.locator(manual).count(), 0);
+    assert.equal(await page.locator(device(key)).count(), 1);
+    assert.equal(await page.locator(link).count(), 1);
+  });
+
+  for (const [name, action] of [['Confirm', 'confirm_link'], ['Reject', 'reject_link']]) {
+    await check(name + ' an inferred link', async (page, state) => {
+      await clickLine(page, link);
+      const post = await structural(page, state, action, () => inspector(page).getByRole('button', { name: new RegExp(name, 'i') }).click());
+      assert.equal(post.link, 'k0000000000000001');
+      if (name === 'Confirm') assert.match(await page.locator(link).getAttribute('class'), /nm-link-manual/);
+      else assert.equal(await page.locator(link).count(), 0);
+    }, 1440, true);
+  }
+
+  await check('Lock and Unlock each save once and update the control', async (page, state) => {
+    await structural(page, state, 'lock', () => control(page, 'Lock layout').click());
+    assert.equal(state.edits.filter(row => row.kind === 'node_position').length, 2);
+    await structural(page, state, 'unlock', () => control(page, 'Unlock layout').click());
+    await control(page, 'Lock layout').waitFor();
+  });
+  await check('Reset layout clears saved positions', async (page, state) => {
+    await addByKey(page, state);
+    assert.ok(state.edits.some(row => row.kind === 'node_position'));
+    await structural(page, state, 'reset_positions', () => control(page, 'Reset layout').click());
+    assert.ok(!state.edits.some(row => row.kind === 'node_position'));
+  });
+  await check('Mark reviewed saves once', async (page, state) => {
+    await structural(page, state, 'mark_reviewed', () => control(page, 'Mark reviewed').click());
+    assert.ok(state.edits.some(row => row.kind === 'reviewed'));
+  });
+  await check('Fit restores the original viewBox without saving', async (page, state) => {
+    const start = await viewBox(page);
+    await control(page, 'Zoom out').click();
+    assert.ok(+((await viewBox(page)).split(/\s+/)[2]) > +start.split(/\s+/)[2]);
+    await control(page, 'Fit').click();
+    assert.equal(await viewBox(page), start);
+    assert.equal(state.posts.length, 0);
+  });
+
+  await check('save progress, success, a 422 and recovery are announced', async (page, state) => {
+    const status = page.locator('#nm-designer-status');
+    let release;
+    state.hold = new Promise(resolve => { release = resolve; });
+    const request = page.waitForRequest(r => new URL(r.url()).pathname === endpoint);
+    try {
+      await control(page, 'Mark reviewed').click();
+      await request;
+      assert.equal(await status.textContent(), 'Saving…');
+    } finally { release(); }
+    await status.filter({ hasText: 'All changes saved' }).waitFor();
+    const message = 'This test map has too many saved changes.';
+    state.refusal = message;
+    const refused = page.waitForResponse(r => r.status() === 422);
+    await control(page, 'Lock layout').click();
+    await refused;
+    await status.filter({ hasText: message }).waitFor();
+    assert.equal(await status.getAttribute('data-state'), 'error');
+    await structural(page, state, 'lock', () => control(page, 'Lock layout').click());
+    await status.filter({ hasText: 'All changes saved' }).waitFor();
+    assert.deepEqual(state.posts.map(post => post.action), ['mark_reviewed', 'lock', 'lock']);
+  });
 
   await check('a link follows a drag before one position is posted on drop', async (page, state) => {
     const path = page.locator(link);
@@ -194,6 +343,35 @@ try {
 
   await check('Connect adds one link between the chosen devices', async (page, state) => {
     await connect(page, state, await addByKey(page, state));
+    await inspector(page).getByRole('combobox', { name: 'Media' }).waitFor();
+  });
+
+  await check('a refused media choice restores the saved value and permits a retry', async (page, state) => {
+    await clickLine(page, link);
+    const picker = inspector(page).getByRole('combobox', { name: 'Media' });
+    state.refusal = 'The link could not be changed.';
+    await picker.selectOption('fiber');
+    await page.locator('#nm-designer-status').filter({ hasText: 'The link could not be changed.' }).waitFor();
+    assert.equal(await picker.inputValue(), 'unknown');
+    await structural(page, state, 'set_link_media', () => picker.selectOption('fiber'));
+    assert.equal(await picker.inputValue(), 'fiber');
+    assert.equal(state.posts.length, 2);
+  });
+
+  await check('two additions in quick succession are saved in order with one request in flight', async (page, state) => {
+    let release;
+    state.hold = new Promise(resolve => { release = resolve; });
+    const request = page.waitForRequest(r => new URL(r.url()).pathname === endpoint);
+    try {
+      await page.locator(palette).press('Enter');
+      await request;
+      await page.locator('#nm-palette [data-nm-palette-type="printer"]').press('Enter');
+      await page.waitForTimeout(200);
+      assert.equal(state.posts.length, 1);
+    } finally { release(); }
+    await page.locator('#nm-designer-status').filter({ hasText: 'All changes saved' }).waitFor();
+    assert.deepEqual(state.posts.map(post => post.type), ['switch', 'printer']);
+    assert.equal(await page.locator(svg + ' [data-nm-key^="man:"]').count(), 2);
   });
 
   await check('removing a manual device removes its links', async (page, state) => {
@@ -266,5 +444,5 @@ try {
 } finally {
   await browser.close();
 }
-console.log('Network map designer: ' + (9 - failed) + ' passed, ' + failed + ' failed');
+console.log('Network map designer: ' + passed + ' passed, ' + failed + ' failed');
 if (failed) process.exitCode = 1;

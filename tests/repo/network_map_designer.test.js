@@ -3,10 +3,13 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const js = fs.readFileSync(path.resolve(__dirname, '../../portal/public/assets/js/network_map_designer.js'), 'utf8')
+const { Script } = require('node:vm');
+const source = fs.readFileSync(path.resolve(__dirname, '../../portal/public/assets/js/network_map_designer.js'), 'utf8');
+const js = source
   .replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
 
 test('network_map_designer swaps only parsed fragments and uses no unsafe markup, dialogs, storage or console', () => {
+  assert.doesNotThrow(() => new Script(source, { filename: 'network_map_designer.js' }));
   assert.doesNotMatch(js, /\b(?:innerHTML|insertAdjacentHTML|outerHTML|localStorage|sessionStorage|cookie)\b/);
   assert.doesNotMatch(js, /\b(?:confirm|alert|prompt)\s*\(|\bconsole\s*(?:\.|\[)/);
   assert.match(js, /new\s+DOMParser\s*\(/);

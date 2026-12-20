@@ -365,6 +365,9 @@ try {
         } catch (RuntimeException $e) {
             nmdb_t('designer edits across a rebuild: ' . $e->getMessage(), false);
         }
+        // Keep two real, editable rows among the historical changes for the at-cap checks.
+        $save('rename', ['node' => 'snmp:501', 'label' => 'Core before']);
+        $save('hide', ['node' => 'snmp:501']);
         $fill = $pdo->prepare("INSERT INTO network_map_edits(tenant_id,client_id,edit_kind,subject_key,value_json,created_at,updated_at)
             VALUES(1,14,'node_label',?,JSON_OBJECT('label','Saved'),UTC_TIMESTAMP(),UTC_TIMESTAMP())");
         for ($i = count($snapshot()); $i < 2000; $i++) $fill->execute(["agent:" . (10000 + $i)]);
@@ -376,6 +379,34 @@ try {
             $blocked = $e->status === 422 && $e->getMessage() === 'This map has too many changes saved. Remove some before adding more.';
         }
         nmdb_t('an extra change is refused at the cap without losing a row', $blocked && $snapshot() === $atCap);
+        $otherRows = static fn(array $raw): array => array_values(array_filter($raw, fn($r) => $r['subject_key'] !== 'snmp:501'));
+        $save('rename', ['node' => 'snmp:501', 'label' => 'Core after']);
+        $afterRename = $snapshot();
+        $labels = array_column(array_filter($rows(), fn($r) => $r['kind'] === 'node_label'), 'value', 'subject');
+        nmdb_t('overwriting a label at 2,000 preserves every other device and the count',
+            count($afterRename) === 2000 && ($labels['snmp:501']['label'] ?? '') === 'Core after'
+            && $otherRows($afterRename) === $otherRows($atCap));
+        $save('unhide', ['node' => 'snmp:501']);
+        $afterDelete = $snapshot();
+        nmdb_t('a delete-only change at 2,000 removes just the hidden row',
+            count($afterDelete) === 1999 && $afterDelete === array_values(array_filter($afterRename,
+                fn($r) => $r['edit_kind'] !== 'node_hidden' || $r['subject_key'] !== 'snmp:501')));
+        $blocked = false;
+        try { $save('add_node', ['type' => 'switch', 'label' => 'Overflow', 'x' => '0', 'y' => '4000']); }
+        catch (NetworkMapEditRefused $e) {
+            $blocked = $e->status === 422 && $e->getMessage() === 'This map has too many changes saved. Remove some before adding more.';
+        }
+        nmdb_t('a two-row add at 1,999 saves neither the node nor its position', $blocked && $snapshot() === $afterDelete);
+        $save('mark_reviewed', []);
+        nmdb_t('one new change fits after freeing a row', count($rows()) === 2000 && in_array('reviewed', array_column($rows(), 'kind'), true));
+        // Simulate a restore from outside the fenced writer. No caller may mistake a prefix for the full map.
+        $fill->execute(['agent:99999']);
+        $overLimit = static function (callable $load): bool {
+            try { $load(); return false; }
+            catch (NetworkMapEditRefused $e) { return $e->status === 422; }
+        };
+        nmdb_t('restored edits beyond the load bound are reported instead of silently truncated',
+            $overLimit($rows) && $overLimit(fn() => network_map_edits_for_page($pdo, 1, 14)) && count($snapshot()) === 2001);
     });
 
     nmdb_t('a rebuild with no bound tenant is refused', nmdb_throws(fn() => network_map_rebuild($pdo, 1, 11, $now)));

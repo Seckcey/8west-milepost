@@ -263,6 +263,9 @@ foreach (['rename' => ['label' => 'Barn'], 'set_type' => ['type' => 'server'], '
 }
 $other = $manualRows[1]['subject'];
 nme_case('add_link accepts two manual endpoints', fn() => $plan('add_link', ['from' => $manualKey, 'to' => $other], $manualRows)[0]['kind'] === 'manual_link');
+$aliasedLink = $edit('manual_link', 'm0000000000000004', ['from' => 'snmp:1000', 'to' => $manualKey, 'note' => '']);
+nme_t('a manual link cannot be duplicated after the other endpoint gains a new key',
+    nme_refused(fn() => $plan('add_link', ['from' => $manualKey, 'to' => 'unifi:ap'], [$manualNode, $aliasedLink]), 422));
 $touching = [$manualNode, $hidden, $edit('node_position', $manualKey, ['x' => 7, 'y' => 8]),
     $edit('node_label', $manualKey, ['label' => 'Rack']), $edit('node_type', $manualKey, ['type' => 'gateway']),
     $edit('manual_link', 'm0000000000000002', ['from' => $manualKey, 'to' => 'agent:8', 'note' => '']),
@@ -276,6 +279,18 @@ nme_case('remove_node deletes exactly its own rows and both directions of touchi
 nme_t('remove_node refuses a discovered device with 422', nme_refused(fn() => $plan('remove_node', ['node' => 'agent:7']), 422));
 
 $pair = static fn(string $a, string $b): string => 'p' . substr(hash('sha256', strcmp($a, $b) < 0 ? "$a|$b" : "$b|$a"), 0, 16);
+nme_case('a manual link accepts media through an alias and keeps the discovery field empty',
+    static function () use ($plan, $map, $manualKey, $manualNode, $aliasedLink, $pair): bool {
+        $ops = $plan('set_link_media', ['from' => $manualKey, 'to' => 'snmp:1000', 'media' => 'fiber'], [$manualNode, $aliasedLink]);
+        $saved = $ops[0] ?? [];
+        $result = network_map_apply_edits($map, [$saved, $aliasedLink, $manualNode]);
+        $line = array_column($result['links'], null, 'key')[$aliasedLink['subject']] ?? [];
+        return count($ops) === 1 && ($saved['subject'] ?? '') === $pair($manualKey, 'unifi:ap')
+            && ($saved['value']['to'] ?? '') === 'unifi:ap' && ($line['medium'] ?? null) === ''
+            && ($line['media'] ?? '') === 'fiber' && ($line['media_by_person'] ?? null) === true;
+    });
+nme_t('a link without a reported or selected medium has unknown media',
+    ($links['kUp']['media'] ?? '') === 'unknown' && ($links['kUp']['media_by_person'] ?? null) === false);
 nme_case('media subject is the same ordered pair hash in either direction', fn() =>
     network_map_media_subject('agent:8', 'agent:10') === $pair('agent:8', 'agent:10')
     && network_map_media_subject('agent:10', 'agent:8') === $pair('agent:8', 'agent:10'));
@@ -309,6 +324,58 @@ foreach (range(1, 20) as $a) foreach (range($a + 1, 40) as $b) {
 $saveMedia = static fn(array $rows) => network_map_edit_plan($full, $rows, 'set_link_media', ['from' => 'agent:60', 'to' => 'agent:61', 'media' => 'fiber'], $now);
 nme_case('384 media choices fit but the 385th is refused', fn() => count($saveMedia(array_slice($mediaRows, 1))) > 0
     && nme_refused(fn() => $saveMedia($mediaRows), 422));
+nme_case('changing an existing pair at 384 keeps all other choices and the count', static function () use ($full, $mediaRows, $now, $pair): bool {
+    $input = ['from' => 'agent:2', 'to' => 'agent:1', 'media' => 'copper'];
+    $ops = network_map_edit_plan($full, $mediaRows, 'set_link_media', $input, $now);
+    $values = array_column($mediaRows, 'value', 'subject');
+    $subject = $pair('agent:1', 'agent:2');
+    foreach ($ops as $op) {
+        if ($op['kind'] !== 'link_media' || $op['subject'] !== $subject) return false;
+        if ($op['op'] === 'delete') unset($values[$subject]);
+        elseif ($op['op'] === 'set') $values[$subject] = $op['value'];
+        else return false;
+    }
+    return count($values) === 384 && ($values[$subject]['media'] ?? '') === 'copper'
+        && !array_diff(['agent:1', 'agent:2'], [$values[$subject]['from'] ?? '', $values[$subject]['to'] ?? '']);
+});
+
+// Restored rows and devices no longer observed must not damage a valid map.
+set_error_handler(static function (int $level, string $message): never { throw new RuntimeException($message); });
+try {
+    nme_case('an absent media endpoint leaves every link and its stored choice alone',
+        static function () use ($map, $edit, $pair, $choice, $plan): bool {
+            $gone = $edit('link_media', $pair('agent:404', 'agent:8'), ['to' => 'agent:404'] + $choice);
+            $rows = [$gone];
+            $before = network_map_apply_edits($map, []);
+            $after = network_map_apply_edits($map, $rows);
+            $ops = $plan('set_link_media', $choice, $rows);
+            return $before['links'] === $after['links'] && $rows === [$gone]
+                && !in_array($gone['subject'], array_column($ops, 'subject'), true);
+        });
+    foreach ([['type' => 'switch'], ['label' => 'Rack', 'type' => 'not_a_type'], ['label' => [], 'type' => 'switch']] as $bad) {
+        nme_case('a malformed manual node cannot break the other devices: ' . json_encode($bad),
+            static function () use ($map, $bad, $manualRows): bool {
+                $good = $manualRows[0]; $broken = ['value' => $bad] + $manualRows[1];
+                $expected = network_map_apply_edits($map, [$good]);
+                $actual = network_map_apply_edits($map, [$broken, $good]);
+                $nodes = array_column($actual['nodes'], null, 'key');
+                if (isset($nodes[$broken['subject']]) && $nodes[$broken['subject']]['type'] !== 'unknown') return false;
+                unset($nodes[$broken['subject']]);
+                return isset($nodes[$good['subject']]) && $nodes === array_column($expected['nodes'], null, 'key')
+                    && $actual['links'] === $expected['links'];
+            });
+    }
+    $restored = $manualRows;
+    $restored[] = ['subject' => 'man:ffffffffffffffff'] + $manualNode;
+    nme_case('all 65 restored manual devices are shown without truncation', static function () use ($map, $restored): bool {
+        $shown = network_map_apply_edits($map, $restored);
+        return count($shown['nodes']) === count($map['nodes']) + 65
+            && !array_diff(array_column($restored, 'subject'), array_column($shown['nodes'], 'key'));
+    });
+    nme_t('a restored map over the manual device cap refuses another add', nme_refused(fn() => $plan('add_node', $add, $restored), 422));
+} finally {
+    restore_error_handler();
+}
 
 echo "\nnetwork map edits: $pass passed, $fail failed\n";
 exit($fail === 0 ? 0 : 1);
