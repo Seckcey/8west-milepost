@@ -31,12 +31,18 @@ shared with ID only (never with Safeharbor), and it may not reuse the customer p
 bridge/Gateway, Security Gateway or customer-order material.
 
 ## What starts an installation
+
+An **ordinary** install applies when included protection is disabled, the provider is outside 8west
+or the client has no 8 West ID binding. Otherwise, a **staff_direct** install with no current customer
+request for this computer uses an ordinary seat and leaves the customer's included protection unused.
+A current request always selects **included** protection and requires the checks below.
+
 1. The customer's own signed-in ID owner or administrator asks, in the customer portal, for one
    computer's included protection and states which computer it is: a different computer from the
    ones listed, or the same computer as one of them. That request is the member attribution and
    the physical resolution basis. It installs nothing and grants nothing.
 2. A current tenant admin or technician uses the existing endpoint review and types
-   `INSTALL BITDEFENDER`. For an 8west customer bound to an ID tenant, that records an immutable
+   `INSTALL BITDEFENDER`. For an included installation, that records an immutable
    intent (customer, ID tenant, member, the owner request, original allocation key, request
    digest, physical binding and its alias revision, requester and role, company mapping, package
    facts, review expiry and confirmation reference). It creates no job.

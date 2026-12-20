@@ -480,7 +480,7 @@ function mp_cprp_record_step(PDO $pdo, array $ctx, array $leaf, array $new, arra
  * The replacement proposal branch of bd_deploy_handle_request, after the exact package and review
  * checks and the benefit context of the NEW computer: record the NEW intent with the unchanged seam,
  * then the step. Never calls the Gateway and creates no job.
- * @return array{0:string,1:string,2:?string} [flash level, message, intent id]
+ * @return array{0:string,1:string,2:?string,3?:string} [flash level, message, intent id, optional refusal code]
  */
 function mp_cprp_handle_propose(PDO $pdo, array $ctx, array $agentRow, array $user, array $customer, array $package, array $review, mixed $replaces): array
 {
@@ -491,9 +491,9 @@ function mp_cprp_handle_propose(PDO $pdo, array $ctx, array $agentRow, array $us
         $new = mp_cbp_record_intent($pdo, $ctx, $agentRow, $user, $customer, $package, $review, time());
         mp_cprp_record_step($pdo, $ctx, $leaf, $new, $user, time());
     } catch (MpCbpRefused $e) {
-        return ['err', mp_cprp_reason_text($e->reason), null];
+        return ['err', mp_cprp_reason_text($e->reason), null, $e->reason];
     } catch (MpBitdefenderDeployRefused $e) {
-        return ['err', mp_cprp_reason_text($e->getMessage()), null];
+        return ['err', mp_cprp_reason_text($e->getMessage()), null, $e->getMessage()];
     } catch (Throwable) {
         return ['err', 'The replacement could not be recorded. Nothing was sent to either computer.', null];
     }

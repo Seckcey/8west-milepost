@@ -34,6 +34,7 @@ const ALERTS_LIB = read('portal/lib/alerts.php');
 
 /** Pages that draw their own document and no rail, on purpose. Keep this list short and explained. */
 const STANDALONE = {
+  'bitdefender_progress_view.php': 'small installation progress window opened alongside the installation form',
   'frontera-v2.php': 'attended viewer with a dedicated content security policy and Stop control',
   'login.php': 'sign-in: nobody is signed in yet',
   'password_reset.php': 'password reset: nobody is signed in yet',

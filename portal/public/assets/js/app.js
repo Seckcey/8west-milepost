@@ -550,6 +550,40 @@
     if (s < 86400) return Math.floor(s / 3600) + 'h ago';
     return Math.floor(s / 86400) + 'd ago';
   }
+  function renderVolumes(box, d) {
+    var list = box.querySelector('[data-volumes]');
+    if (!list || !Array.isArray(d.volumes)) return;
+    function add(parent, tag, cls, text) {
+      var el = document.createElement(tag);
+      el.className = cls;
+      if (text) el.textContent = text;
+      parent.appendChild(el);
+      return el;
+    }
+    function gb(value) { return Math.round(value * 10) / 10 + ' GB'; }
+    list.textContent = d.volumes.length ? '' : 'No disk information yet.';
+    d.volumes.forEach(function (v) {
+      var row = add(list, 'div', 'mp-vol');
+      add(row, 'strong', '', (v.drive + ' ' + (v.label || '')).trim());
+      if (Number.isFinite(v.used_pct)) {
+        var pct = Math.max(0, Math.min(100, v.used_pct));
+        var bar = add(row, 'div', 'mp-bar');
+        bar.setAttribute('role', 'img');
+        bar.setAttribute('aria-label', Math.round(pct * 10) / 10 + '% used');
+        var fill = add(bar, 'span', 'mp-bar-fill' + (pct >= 90 ? ' is-full' : pct >= 75 ? ' is-high' : ''));
+        fill.setAttribute('data-bar', 'volume');
+        fill.style.width = pct + '%';
+      }
+      var details = [];
+      if (Number.isFinite(v.free_gb)) {
+        details.push(gb(v.free_gb) + ' free' + (Number.isFinite(v.size_gb) ? ' of ' + gb(v.size_gb) : ''));
+      } else if (Number.isFinite(v.size_gb)) details.push(gb(v.size_gb));
+      if (v.filesystem) details.push(v.filesystem);
+      if (!v.live && v.as_of) details.push('as of ' + v.as_of + ' UTC');
+      add(row, 'div', 'muted', details.join(' · '));
+    });
+    if (d.volumes_more > 0) add(list, 'div', '', 'and ' + d.volumes_more + ' more');
+  }
   function renderLive(box, d) {
     // The tile grid is always present; just toggle the "no metrics yet" hint so a fresh
     // agent's card becomes live in place (no reload) once data starts flowing.
@@ -640,8 +674,9 @@
       ((liveVisible && liveBox.getClientRects().length > 0) || (versionVisible && versionBox && versionBox.getClientRects().length > 0)); }
     function showReading(d) {
       lastLive = d; lastAt = Date.now(); renderLive(liveBox, d);
+      renderVolumes(liveBox, d);
       if (d.stale || d.source !== 'realtime' || !d.received_at) return;
-      var values = Object.assign({ cpu: d.cpu, mem: d.mem, disk_c: d.disk_c }, d.rates || {});
+      var values = Object.assign({ cpu: d.cpu, mem: d.mem }, d.rates || {});
       Object.keys(values).forEach(function (key) {
         var value = values[key], svg = liveBox.querySelector('[data-spark="' + key + '"]');
         if (!svg || typeof value !== 'number' || !isFinite(value)) return;
@@ -649,7 +684,7 @@
         if (points.length && points[points.length - 1][0] >= d.received_at) return;
         points.push([d.received_at, value]);
         while (points.length > 90 || (points.length && d.received_at - points[0][0] > 180)) points.shift();
-        var max = key === 'cpu' || key === 'mem' || key === 'disk_c' ? 100 : Math.max(1, Math.max.apply(null, points.map(function (p) { return p[1]; })));
+        var max = key === 'cpu' || key === 'mem' ? 100 : Math.max(1, Math.max.apply(null, points.map(function (p) { return p[1]; })));
         var from = d.received_at - 180, lines = [], line = [];
         points.forEach(function (p, i) {
           if (i && p[0] - points[i - 1][0] > Math.max(10, (d.metrics_interval || 60) * 2.5)) { if (line.length) lines.push(line); line = []; }

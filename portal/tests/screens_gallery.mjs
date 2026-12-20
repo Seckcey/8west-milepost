@@ -120,6 +120,7 @@ const SKIP = {
   'script_run_export.php': 'private CSV download; exercised from script run results',
   'agent_bitdefender.php': 'HTML fragment for the Bitdefender panel on the computer page',
   'bitdefender_status.php': 'JSON read by the Protection computer list, exercised through that page',
+  'bitdefender_progress.php': 'JSON read by the installation progress window, exercised through that window',
   'agent_jobs.php': 'JSON endpoint (job list for the device page)',
   'agent_live.php': 'JSON endpoint (live device status)',
   'agent_timeline.php': 'JSON endpoint (device timeline)',
@@ -351,6 +352,10 @@ const SCREEN_STATES = {
     { state: 'new-plan', click: '#ro-add', roles: ['admin'] },
     { state: 'new-plan-safety-settings', steps: [{ click: '#ro-add' }, { click: '.upd-safety > summary' }], roles: ['admin'] },
     { state: 'plan-more-menu', query: 'tab=plans', waitFor: 'button.upd-more', click: 'button.upd-more', roles: ['admin'] }],
+  'bitdefender_progress_view.php': [
+    { state: 'installing', query: 'id={agent.bd_sophos}', dataset: 'progress', waitFor: '#bd-steps li.current' },
+    { state: 'failed', query: 'id={agent.bd_consumer}', dataset: 'progress', waitFor: '#bd-steps li.failed' },
+  ],
   // Exercise the production queue and rendered fragment with the gallery's synthetic reader.
   'bitdefender.php': [{ state: 'default' }, { state: 'connected', connected: true },
     { state: 'connected-mid-load', connected: true, holdTimers: true, waitFor: '[data-bd-state="protected"]', roles: ['tech'] },
@@ -585,7 +590,7 @@ function db(): PDO
 {
     static $pdo = [];
     $set = (string)($_COOKIE['mp_gallery_dataset'] ?? 'full');
-    if (!in_array($set, ['full', 'connected', 'empty', 'first_run', 'fresh_install', 'approvals_three', 'approvals_done', 'review'], true)) $set = 'full';
+    if (!in_array($set, ['full', 'connected', 'empty', 'first_run', 'fresh_install', 'approvals_three', 'approvals_done', 'review', 'progress'], true)) $set = 'full';
     return $pdo[$set] ??= mp_gallery_pdo(APP_ROOT . '/data/' . $set . '.sqlite', APP_ROOT . '/data/information_schema.sqlite');
 }
 `);
@@ -717,7 +722,7 @@ async function buildData() {
   const report = JSON.parse(runPhp([path.join(root, 'gallery', 'db.php'), 'build', PORTAL, path.join(root, 'data', 'schema.sqlite'), path.join(root, 'data', 'information_schema.sqlite')]));
   log(`schema: ${report.tables} tables${report.notes.length ? `, notes: ${report.notes.join('; ')}` : ''}`);
   const seeds = {};
-  for (const set of ['full', 'connected', 'empty', 'first_run', 'fresh_install', 'approvals_three', 'approvals_done', 'review']) {
+  for (const set of ['full', 'connected', 'empty', 'first_run', 'fresh_install', 'approvals_three', 'approvals_done', 'review', 'progress']) {
     seeds[set] = JSON.parse(runPhp([path.join(PORTAL, 'tests', 'screens_gallery_seed.php'), path.join(root, 'data', 'schema.sqlite'), path.join(root, 'data', `${set}.sqlite`), set]).trim().split('\n').pop());
   }
   return { schema: report, seeds };

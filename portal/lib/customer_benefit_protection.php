@@ -204,6 +204,33 @@ function mp_cbp_storage_ready(PDO $pdo): bool
     return $ready = (bool)$found->fetchColumn();
 }
 
+/** Local facts only. A current request selects included protection before any member checks. */
+function mp_cbp_install_facts(PDO $pdo, array $agentRow, array $customer): array
+{
+    $tenantId = tenant_require();
+    if (bd_deploy_tenant_slug($pdo, $tenantId) !== '8west'
+        || (((array)cfg('customer_protection', []))['enabled'] ?? false) !== true) return ['basis' => 'ordinary'];
+    $customerId = (string)$customer['binding']['customer_id'];
+    // A locking read sees a request committed while the deployment waited for the agent lock,
+    // even if its caller's transaction already has an older consistent-read snapshot.
+    $lock = $pdo->inTransaction() && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+    $identity = tenant_query($pdo, 'SELECT identity_tenant_slug FROM managed_customer_identity_bindings
+        WHERE tenant_id = ? AND suite_customer_id = ?' . $lock, [$tenantId, $customerId])->fetchColumn();
+    if (!is_string($identity)) return ['basis' => 'ordinary'];
+    $config = mp_cbp_config();
+    if (!mp_cbp_storage_ready($pdo)) throw new MpCbpRefused('protection_unavailable', 503);
+    $request = tenant_query($pdo, 'SELECT * FROM customer_benefit_owner_requests
+        WHERE tenant_id = ? AND client_id = ? AND customer_id = ? AND agent_id = ? AND superseded_at IS NULL' . $lock,
+        [$tenantId, (int)$customer['client_id'], $customerId, (int)$agentRow['id']])->fetch(PDO::FETCH_ASSOC);
+    return ['basis' => is_array($request) ? 'included' : 'staff_direct', 'identity' => $identity,
+        'request' => $request, 'config' => $config];
+}
+
+function mp_cbp_install_basis(PDO $pdo, array $agentRow, array $customer): string
+{
+    return mp_cbp_install_facts($pdo, $agentRow, $customer)['basis'];
+}
+
 /**
  * The benefit context of one reviewed install, or null when this path does not apply (another
  * provider tenant, admission off, or a customer without an ID tenant binding): the existing path
@@ -223,18 +250,11 @@ function mp_cbp_storage_ready(PDO $pdo): bool
  */
 function mp_cbp_context(PDO $pdo, array $agentRow, array $customer, ?callable $authorized = null): ?array
 {
+    $facts = mp_cbp_install_facts($pdo, $agentRow, $customer);
+    if ($facts['basis'] === 'ordinary') return null;
     $tenantId = tenant_require();
-    if (bd_deploy_tenant_slug($pdo, $tenantId) !== '8west') return null;
-    if ((((array)cfg('customer_protection', []))['enabled'] ?? false) !== true) return null;
     $customerId = (string)$customer['binding']['customer_id'];
-    $identity = tenant_query($pdo, 'SELECT identity_tenant_slug FROM managed_customer_identity_bindings
-        WHERE tenant_id = ? AND suite_customer_id = ?', [$tenantId, $customerId])->fetchColumn();
-    if (!is_string($identity)) return null;
-    $config = mp_cbp_config();
-    if (!mp_cbp_storage_ready($pdo)) throw new MpCbpRefused('protection_unavailable', 503);
-    $request = tenant_query($pdo, 'SELECT * FROM customer_benefit_owner_requests
-        WHERE tenant_id = ? AND client_id = ? AND customer_id = ? AND agent_id = ? AND superseded_at IS NULL',
-        [$tenantId, (int)$customer['client_id'], $customerId, (int)$agentRow['id']])->fetch(PDO::FETCH_ASSOC);
+    ['request' => $request, 'identity' => $identity, 'config' => $config] = $facts;
     if (!is_array($request) || $request['identity_tenant'] !== $identity) throw new MpCbpRefused('benefit_member_unresolved');
     $beneficiary = mp_cbea_beneficiary($pdo, $tenantId, (int)$request['id']);
     if ($authorized === null) {
@@ -680,14 +700,14 @@ function mp_cbp_record_outcome(PDO $pdo, array $intent, array $result, int $now)
  * The benefit-backed branch of bd_deploy_handle_request, after the exact package and review
  * checks: record the intent, ask the Gateway for the original allocation once, report truthfully.
  * The job, if any, was created by the Gateway's typed start during that call.
- * @return array{0:string,1:string,2:?string} [flash level, message, intent id]
+ * @return array{0:string,1:string,2:?string,3?:string} [flash level, message, intent id, optional refusal code]
  */
 function mp_cbp_handle_request(PDO $pdo, array $ctx, array $agentRow, array $user, array $customer, array $package, array $review, ?callable $transport = null): array
 {
     try {
         $intent = mp_cbp_record_intent($pdo, $ctx, $agentRow, $user, $customer, $package, $review, time());
     } catch (MpCbpRefused $e) {
-        return ['err', mp_cbp_reason_text($e->reason), null];
+        return ['err', mp_cbp_reason_text($e->reason), null, $e->reason];
     }
     $result = mp_cbp_gateway_allocate($ctx['config'], $intent, $transport);
     try {

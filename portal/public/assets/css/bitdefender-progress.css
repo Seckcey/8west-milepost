@@ -1,0 +1,16 @@
+/* Standalone Bitdefender installation progress window. */
+body{margin:0;background:#f4f7fb;color:#192e47;font:15px/1.5 system-ui,sans-serif}
+main{max-width:34rem;margin:auto;padding:clamp(16px,5vw,32px);overflow-wrap:anywhere}
+h1{font-size:1.45rem;margin:0}
+#bd-status{font-weight:650;margin:12px 0 4px}
+#bd-detail{white-space:pre-line;margin:0 0 18px;color:#435771}
+ol{padding:0;list-style:none;background:white;border-radius:12px}
+ol li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 14px}
+ol li+li{border-top:1px solid #dee5ee}
+li span{font-size:.82rem;flex-shrink:0}
+.pending{color:#596b81}
+.done span{color:#12614b}
+.current{background:#e1edff;color:#144994;font-weight:650}
+.failed{color:#9d2433;font-weight:650}
+summary{cursor:pointer;font-weight:600}
+ul{padding-left:20px;font-size:.9rem}

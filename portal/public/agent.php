@@ -144,7 +144,9 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         // Admin, typed confirmation, live catalogue re-check and eligibility all live in the lib,
         // so the page and any future caller cannot drift apart on what is allowed.
         [$level, $message] = bd_deploy_handle_request(db(), $agent, $user, $_POST);
-        $_SESSION['mp_flash'] = [$level, $message];
+        $_SESSION['bd_deploy_notice'] = ['tenant' => tenant_require(), 'agent' => $id, 'flash' => [$level, $message]];
+        header('Location: agent.php?id=' . $id . '&tab=actions#bitdefender-deploy', true, 303);
+        exit;
     } elseif ($action === 'bitdefender_confirm_match') {
         // Founder ruling: Milepost guesses and asks when unsure. This is the answer to the ask —
         // admin-only, and only a choice the rule itself offers at this moment is accepted.
@@ -761,17 +763,50 @@ $render_live = function () use ($id, $agent, $liveStale, $liveSrc, $fmtAge, $liv
     // live viewer can fill them in place, including for a computer that has not reported yet. Each
     // carries a (possibly hidden) unit span the poller reconciles. Uptime and the signed-in person are
     // in the facts under the computer's name (the page head), with the same hooks.
-    $tiles = [['cpu', 'Processor used', $liveCpu], ['mem', 'Memory used', $liveMem], ['disk_c', 'Main disk used (C:)', $liveDisk]];
+    require_once __DIR__ . '/../lib/agent_volumes.php';
+    [$volumes, $overflow] = mp_agent_volume_readings(db(), $id, mp_agent_platform($agent));
+    $tiles = [['cpu', 'Processor used', $liveCpu], ['mem', 'Memory used', $liveMem]];
+    $renderBar = static function (string $key, ?float $val): void {
+        $width = max(0, min(100, $val ?? 0));
+        ?>
+        <div class="mp-bar"<?= $key === 'volume' ? ' role="img" aria-label="' . round($width, 1) . '% used"' : '' ?>><span class="mp-bar-fill<?= $val !== null && $val >= 90 ? ' is-full' : ($val !== null && $val >= 75 ? ' is-high' : '') ?>" data-bar="<?= e($key) ?>" style="width:<?= $width ?>%"></span></div>
+        <?php
+    };
   ?>
   <div class="mp-live-grid cp-now">
     <?php foreach ($tiles as [$k, $lbl, $val]): ?>
       <div class="mp-tile">
         <div class="mp-tile-label"><?= $lbl ?></div>
         <div class="mp-tile-val"><span data-metric="<?= $k ?>"><?= e($fmtPct($val)) ?></span><span class="mp-unit" data-unit="<?= $k ?>"<?= $val === null ? ' hidden' : '' ?>>%</span></div>
-        <div class="mp-bar"><span class="mp-bar-fill<?= $val !== null && $val >= 90 ? ' is-full' : ($val !== null && $val >= 75 ? ' is-high' : '') ?>" data-bar="<?= $k ?>" style="width:<?= $val !== null ? max(0, min(100, $val)) : 0 ?>%"></span></div>
+        <?php $renderBar($k, $val); ?>
         <svg class="mp-spark" data-spark="<?= $k ?>" viewBox="0 0 160 32" role="img" aria-label="<?= e($lbl) ?> recent readings"></svg>
       </div>
     <?php endforeach; ?>
+    <div class="mp-tile" data-tile="disks">
+      <div class="mp-tile-label">Disks</div>
+      <div data-volumes>
+        <?php if (!$volumes): ?>No disk information yet.<?php endif; ?>
+        <?php foreach ($volumes as $volume):
+            $pct = $volume['used_pct'];
+            $details = [];
+            if ($volume['free_gb'] !== null) {
+                $details[] = round($volume['free_gb'], 1) . ' GB free'
+                    . ($volume['size_gb'] !== null ? ' of ' . round($volume['size_gb'], 1) . ' GB' : '');
+            } elseif ($volume['size_gb'] !== null) {
+                $details[] = round($volume['size_gb'], 1) . ' GB';
+            }
+            if ($volume['filesystem'] !== '') $details[] = $volume['filesystem'];
+            if (!$volume['live'] && $volume['as_of']) $details[] = 'as of ' . $volume['as_of'] . ' UTC';
+        ?>
+          <div class="mp-vol">
+            <strong><?= e(trim($volume['drive'] . ' ' . $volume['label'])) ?></strong>
+            <?php if ($pct !== null) $renderBar('volume', $pct); ?>
+            <div class="muted"><?= e(implode(' · ', $details)) ?></div>
+          </div>
+        <?php endforeach; ?>
+        <?php if ($overflow['more']): ?><div>and <?= $overflow['more'] ?> more</div><?php endif; ?>
+      </div>
+    </div>
   </div>
   <?php // Disk and network rates are empty until a live stream connects, so they wait behind one line. ?>
   <details class="mp-adv cp-rates">

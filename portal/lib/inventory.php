@@ -369,7 +369,7 @@ function mp_inventory_normalize(
         'cpu' => $cpu,
         'disks' => mp_inventory_rows(
             $data['disks'] ?? [],
-            ['drive' => 256, 'filesystem' => 64],
+            ['drive' => 256, 'filesystem' => 64, 'label' => 64, 'kind' => 16],
             MP_INVENTORY_MAX_DISKS,
             'disks'
         ),
