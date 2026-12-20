@@ -59,8 +59,8 @@ The computer keeps its place in Milepost. You do not enroll it again, and you do
 - Milepost shows the computer online with version 1.35.0 after about a minute.
 - RustDesk works as before.
 - During a session, drag the tab on the right edge up or down, or fold it to a slim handle. Open the handle to reach **Stop**. A blue glow around the open desktop shows that somebody is connected.
-- In the updated viewer, use the **Stop tab** arrows with a click or Tab and Enter. They move the tab vertically on a desktop with control. Only the person at the PC can fold it. A local gesture or held Stop wins. Otherwise the last completed move wins. Typing pauses while the tab moves.
-- Hover over or focus the connection label for the latest viewer renewal delay and recent gaps. A slow reply can have several causes. On a slow connection the keyboard and mouse pause. Wait for a fresh desktop or click again when asked on a sign-in screen.
+- In the updated viewer, use the **Stop tab** arrows with a click or Tab and Enter. They move the tab vertically on a desktop with control. Only the person at the PC can fold it. Hold Enter and verify that only one step is requested. Confirm that local input, including a finger or pen resting on the tab, wins. Check the old Stop position during a move over a harmless button. Confirm the viewer reports a declined step and resumes control after fresh pictures.
+- Hover over or focus the connection label for the round trip from the viewer to the Frontera service and recent gaps while the tab was visible. This excludes the connection to the computer. A slow reply can have several causes. On a slow connection the keyboard and mouse pause. Wait for a fresh desktop or click again when asked on a sign-in screen.
 - Start **Milepost - Westy** from the Start menu if its icon is missing. In its tray menu, choose **Allow Frontera sessions again**.
 
 A locked computer offers **Connect with Frontera** only after this pilot has also been switched on in Milepost for exactly this
