@@ -26,6 +26,8 @@ namespace EightWest.Agent
 
         internal uint Session => _session;
         internal string LogonSid => _logon; // Who may open a helper's pipe.
+        internal ulong Number => unchecked((ulong)_authentication); // Windows' own number for this sign-in. It names nobody.
+
 
         internal FronteraLogonIdentity(uint session, string user, string logon, long authentication)
         {

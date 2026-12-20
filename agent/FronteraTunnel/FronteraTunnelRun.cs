@@ -456,8 +456,9 @@ namespace EightWest.Agent
 
         // Installed foreground reports this only after the exact helper has exited,
         // its pipe and monitor have settled, and its transport has been disposed.
-        /// <param name="everythingGone">Every process that held anything has ended for certain, and none of them held a key. That says
-        /// nothing about whether the Stop was clean. It only lets somebody connect again.</param>
+        /// <param name="everythingGone">Every process that held anything has ended for certain. That says nothing about whether the Stop
+        /// was clean, nor about keys. It only lets somebody connect again.</param>
+
         internal void RecordHostExit(long generation, string attempt, bool hadMedia, bool everythingGone = false) => Change(() =>
         {
             var run = _attempt;
