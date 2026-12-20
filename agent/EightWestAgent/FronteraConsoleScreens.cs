@@ -447,7 +447,7 @@ namespace EightWest.Agent
                     Note("Helper " + usable.Number + " has seen that no key is down.");
                 }
                 after = _look = new FronteraScreenLook(disposition, seen, known, basis, mixed && result.Reason == FronteraObservationReason.None ? FronteraObservationReason.LocalApproval : result.Reason,
-                    facts.Logon?.Number ?? 0, clear, _keysOpen);
+                    facts.Logon?.Number ?? 0, clear, _keysOpen, proven ? evidence.After : null);
                 if (helper?.KeysOwed == true && !helper.KeysDoubted && helper.Awaiting != 0 && TooLate(helper)) DoubtKeys(helper);
                 if (_missed != null && !_settling && IsOpen(facts)) WentWithItsPage(_missed);
                 if (proven) Tend(seen, facts);

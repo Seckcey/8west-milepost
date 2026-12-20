@@ -35,7 +35,8 @@ namespace EightWest.Agent
     internal enum FronteraPanelState : byte { None, Starting, Visible, Lost }
 
     // Whether anything is down in the session, whoever holds it: a key or a mouse button. Unknown is also what Windows would not say.
-    internal enum FronteraKeysDown : byte { Unknown, Some, None }
+    // NotRead: nobody asked Windows for this look, because the last time is too short ago.
+    internal enum FronteraKeysDown : byte { Unknown, Some, None, NotRead }
 
     internal enum FronteraPanelEnd : byte { None, Stop, Closed, Covered, Broken, Hung, Destroyed }
 
@@ -169,7 +170,7 @@ namespace EightWest.Agent
         private static bool WalkKeys(FronteraRecordFields f, FronteraHelperMessage m)
         {
             var keys = (byte)m.Keys;
-            if (!f.Choice(ref keys, 2)) return false;
+            if (!f.Choice(ref keys, 3)) return false;
             m.Keys = (FronteraKeysDown)keys;
             return true;
         }

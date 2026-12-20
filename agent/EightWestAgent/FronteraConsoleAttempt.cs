@@ -18,12 +18,14 @@ namespace EightWest.Agent
         internal readonly FronteraObservationReason Reason; // Why it allows nothing.
         internal readonly object Basis; // Exactly what it rests on. Only whoever made it knows that.
         internal readonly ulong Logon; // Windows' own number for the sign-in, or zero when nobody has signed in. Never a name.
+        internal readonly IReadOnlyList<FronteraSessionEntry> Sessions; // All that Windows has, or null when that is not certain.
         internal readonly bool KeysClear; // This helper has seen twice, with nothing else in between, that no key or button is down.
         internal readonly bool KeysOpen; // An earlier helper of this attempt is gone and has not said whether it let go of everything.
 
         internal FronteraScreenLook(FronteraObservationDisposition disposition, FronteraConsoleObservation seen, long at, object basis = null, FronteraObservationReason reason = FronteraObservationReason.None,
-            ulong logon = 0, bool keysClear = false, bool keysOpen = false)
+            ulong logon = 0, bool keysClear = false, bool keysOpen = false, IReadOnlyList<FronteraSessionEntry> sessions = null)
         {
+            Sessions = sessions;
             Logon = logon;
             KeysClear = keysClear;
             KeysOpen = keysOpen;
@@ -149,7 +151,8 @@ namespace EightWest.Agent
         private readonly TaskCompletionSource<FronteraTunnelRunDrain> _drained = new TaskCompletionSource<FronteraTunnelRunDrain>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         private readonly FronteraInputRecovery _recovery; // Null when nothing can be written down. Then nobody may type.
-        private readonly long _openBefore; // What an earlier attempt has left open, or zero.
+        private readonly bool _damagedBefore; // Nobody could say what an earlier attempt has left open.
+        private long _openBefore; // What an earlier attempt has left open, see FronteraInputRecovery.Open.
         private bool _mayType; // Written down before anybody may. Only the watch asks this.
         private FronteraLeaseCheck _leases;
         private Task<FronteraPeerResult> _link;
@@ -174,6 +177,7 @@ namespace EightWest.Agent
         {
             _recovery = recovery;
             _openBefore = recovery?.Open ?? 0;
+            _damagedBefore = recovery?.Damaged == true;
             _attempt = attempt;
             _binding = binding;
             _screens = screens;
@@ -191,7 +195,8 @@ namespace EightWest.Agent
         private void MakeReport()
         {
             var windows = _screens.Windows;
-            lock (_gate) Report = FronteraEndReport.Line(_trigger ?? (_relayEnded ? "remote_stop" : null), _trigger != null ? _origin : _relayEnded ? "relay" : null, _terminal, Confirmed, _numbers, _recovery?.Open > 0, windows);
+            lock (_gate) Report = FronteraEndReport.Line(_trigger ?? (_relayEnded ? "remote_stop" : null), _trigger != null ? _origin : _relayEnded ? "relay" : null, _terminal, Confirmed, _numbers, _recovery != null && _recovery.Open != 0, windows,
+                _recovery?.Damaged == true ? "damaged" : _damagedBefore ? "was_damaged" : null);
         }
         private string _trigger, _origin; // The first reason for the end, and who had it. Nothing that comes later changes it.
         private string _terminal, _numbers; // The end that the relay has signed, and what the peer has counted.
@@ -639,8 +644,16 @@ namespace EightWest.Agent
         {
             if (_recovery == null || look.KeysOpen) return false;
             if (_mayType) return true;
-            if (_recovery.Open != 0 && (!look.KeysClear || !_recovery.Recover(_openBefore))) return false;
+            if (_recovery.Open != 0 && (!look.KeysClear || !Settle(look))) return false;
             return _mayType = _recovery.Begin(_attempt, look.Seen.Session, look.Logon);
+        }
+
+        private bool Settle(FronteraScreenLook look)
+        {
+            if (!_recovery.Damaged) return _recovery.Recover(_openBefore, look.Seen.Session, look.Logon, look.Sessions);
+            var replaced = _recovery.Replace(_attempt, look.Seen.Session, look.Logon, look.Sessions);
+            _openBefore = _recovery.Open; // When the file could be read after all, the next look is about what it says.
+            return replaced;
         }
 
         private void Withdraw()
