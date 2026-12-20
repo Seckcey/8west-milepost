@@ -4,7 +4,7 @@ namespace EightWest.Agent
 {
     internal enum FronteraScreenKind : byte { Locked, SignIn, Ordinary, Uac, Unknown }
     internal enum FronteraStopCoverage : byte { None, LocalVerified, MilepostOnly }
-    internal enum FronteraConsoleOp : byte { Switch = 1, Screen = 2, Ack = 4, Cleared = 6, Resync = 8 }
+    internal enum FronteraConsoleOp : byte { Switch = 1, Screen = 2, Ack = 4, Cleared = 6, Resync = 8, Paused = 9 }
 
     internal sealed class FronteraConsoleMessage
     {
@@ -13,6 +13,7 @@ namespace EightWest.Agent
         internal FronteraScreenKind Kind;
         internal FronteraStopCoverage Coverage;
         internal bool Control; // Of a screen, see TakesInput.
+        internal bool Paused; // Of that message: the host refuses what is typed on this desktop now, or no longer. It allows nothing.
         internal byte[] Frame; // The 24-byte picture number in an ACK, a cleared receipt or a resync. Never picture content.
     }
 
@@ -35,6 +36,10 @@ namespace EightWest.Agent
     // viewer sent it. When this one is acknowledged as well, both leases hold and everything was let go of, the viewer uncovers and
     // takes input again. Otherwise it goes on with the next one. Lock, sign-in and UAC screens need a resync instead, and a click
     // before anything is typed.
+    //
+    // The host can notice a silence that the viewer does not: pictures go on, and only the viewer's renewals are missing. So it says on
+    // the desktop that it has paused, as soon as it refuses what is typed, and says so again when that is over. Until then the viewer
+    // sends nothing, and keeps nothing for later.
     internal static class FronteraConsoleTiming
     {
         internal const int LeaseMs = 10000; // The longest signed lease.
@@ -51,7 +56,7 @@ namespace EightWest.Agent
 
     // The Agent's part of frontera_console_v2: ASCII "FC02", opcode (1 byte), generation and mapping
     // (4 bytes each), then the fields of that message, in network byte order. The Agent handles screen
-    // changes, acknowledgments, cleared receipts and resyncs only. Pictures (3), tiles (7) and typed input (5) are refused here on
+    // changes, acknowledgments, cleared receipts, resyncs and pauses only. Pictures (3), tiles (7) and typed input (5) are refused here on
     // purpose, so this service never holds a screen or a password. Frontera's C++ and
     // TypeScript versions run the same fixtures/console-v2.txt.
     internal static class FronteraConsoleContract
@@ -125,6 +130,10 @@ namespace EightWest.Agent
                     read.Height = Read(bytes, HeaderBytes + 6);
                     read.Control = bytes[HeaderBytes + 10] == 1;
                     break;
+                case FronteraConsoleOp.Paused:
+                    if (rest != 1 || bytes[HeaderBytes] > 1) return false;
+                    read.Paused = bytes[HeaderBytes] == 1;
+                    break;
                 case FronteraConsoleOp.Ack:
                 case FronteraConsoleOp.Cleared:
                 case FronteraConsoleOp.Resync:
@@ -144,7 +153,7 @@ namespace EightWest.Agent
         {
             if (message == null || !IsValid(message, fromHost)) return null;
             var framed = message.Op == FronteraConsoleOp.Ack || message.Op == FronteraConsoleOp.Cleared || message.Op == FronteraConsoleOp.Resync;
-            var body = message.Op == FronteraConsoleOp.Screen ? ScreenBytes : framed ? FrameBytes : 0;
+            var body = message.Op == FronteraConsoleOp.Screen ? ScreenBytes : framed ? FrameBytes : message.Op == FronteraConsoleOp.Paused ? 1 : 0;
             var bytes = new byte[HeaderBytes + body];
             bytes[0] = (byte)'F';
             bytes[1] = (byte)'C';
@@ -154,6 +163,7 @@ namespace EightWest.Agent
             Write(bytes, 5, message.Generation);
             Write(bytes, 9, message.Mapping);
             if (framed) Buffer.BlockCopy(message.Frame, 0, bytes, HeaderBytes, FrameBytes);
+            if (message.Op == FronteraConsoleOp.Paused) bytes[HeaderBytes] = message.Paused ? (byte)1 : (byte)0;
             if (message.Op == FronteraConsoleOp.Screen)
             {
                 bytes[HeaderBytes] = (byte)message.Kind;
@@ -171,6 +181,7 @@ namespace EightWest.Agent
             switch (message.Op)
             {
                 case FronteraConsoleOp.Switch:
+                case FronteraConsoleOp.Paused:
                     return fromHost;
                 case FronteraConsoleOp.Screen:
                     return fromHost && CoverageAllows(message.Kind, message.Coverage) && ValidScreen(message.Width, message.Height);
