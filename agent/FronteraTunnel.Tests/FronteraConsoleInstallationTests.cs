@@ -39,7 +39,7 @@ internal static class FronteraConsoleInstallationTests
     private static Dictionary<string, object> Manifest(Func<string, string> digest) => new Dictionary<string, object>
     {
         ["contract"] = "frontera-console-components-v1",
-        ["payload"] = "frontera_console_v1",
+        ["payload"] = "frontera_console_v2",
         ["components"] = new Dictionary<string, object>
         {
             ["agent"] = Part("EightWestAgent.exe", digest), ["peer"] = Part("Frontera.Peer.exe", digest), ["helper"] = Part("Frontera.Console.exe", digest), ["verifier"] = Part("BouncyCastle.Cryptography.dll", digest),

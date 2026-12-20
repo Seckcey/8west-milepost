@@ -134,7 +134,7 @@ internal static partial class Program
         bool Reads(Dictionary<string, object> changed) => FronteraTunnelOffer.TryRead(With(ConsoleHeartbeat(), "frontera", changed), Text("viewer"), Text("bearer"), Int("agent"), 1, out _);
         Check(Reads(fields), "the exact offer");
         foreach (var name in fields.Keys) Check(!Reads(Without(fields, name)), "an offer without " + name + " is none");
-        foreach (var change in new (string Name, object Value)[] { ("payload", "frontera_console_v2"), ("payload", null), ("payload", ""), ("candidate_sha256", ConsoleCandidate.ToUpperInvariant()),
+        foreach (var change in new (string Name, object Value)[] { ("payload", "frontera_console_v1"), ("payload", null), ("payload", ""), ("candidate_sha256", ConsoleCandidate.ToUpperInvariant()),
             ("candidate_sha256", new string('0', 64)), ("candidate_sha256", "ab"), ("candidate_sha256", null), ("ttl_seconds", 91), ("generation", 0), ("extra", 1) })
             Check(!Reads(With(fields, change.Name, change.Value)), "an offer with another " + change.Name + " is none");
 
@@ -526,7 +526,6 @@ internal static partial class Program
     }
 
     // Everything that happens between the poll and BEGIN has another number, also when it all looks the same again.
-
     private static void ConsoleCancelled()
     {
         foreach (var step in new[] { "Poll", "PRESENT", "HELLO", "CHECK", "PREPARE", "REPOLL", "Prove", "RegisterHost", "BEGIN" })
