@@ -51,6 +51,9 @@ foreach ([1, 2] as $agentId) {
     $inventory->execute([$agentId, json_encode(['disks' => [['drive' => 'E:', 'label' => 'Backup']]], JSON_THROW_ON_ERROR)]);
 }
 $db->exec('UPDATE agents SET client_id = NULL WHERE id IN (1, 2)');
+[$status, $wire] = ft_test_request('agent_live.php?id=1&watch=1&stream=1', 'GET', null, $cookies[3]);
+ft_same(404, $status, 'a live watch needs a client even when the page has disk readings');
+ft_check(!array_key_exists('volumes', json_decode($wire, true, 16, JSON_THROW_ON_ERROR)), 'no replacement readings on 404');
 ft_same($rows, mp_agent_volume_samples($db, 1, $now), 'unassigned computer retains fresh samples');
 [$volumes] = mp_agent_volume_readings($db, 1, 'windows');
 ft_same(['C:', 'D:', 'E:'], array_column($volumes, 'drive'), 'unassigned computer retains samples and inventory');

@@ -55,18 +55,32 @@ command_case('quick action shows name to both roles and body to admin', static f
 
 $run = ['script_name' => 'Drive report', 'script_risk' => 'low'];
 foreach (['creator' => $admin, 'other admin' => ['id' => 3, 'role' => 'admin'], 'tech' => $tech] as $who => $viewer) {
-    command_case("script run takes precedence over action and payload for $who", static function () use ($who, $viewer, $run, $action) {
+    command_case("script run takes precedence over action and payload for $who", static function () use ($viewer, $run, $action) {
         $job = ['script_run_id' => 7] + $action;
-        $body = $who === 'creator' ? $job['payload'] : null;
+        $body = "Write-Output 'frozen script'\n";
         $view = mp_job_command_view($job, $viewer, $run, 'Disk space', $body);
         return $view['kind'] === 'script' && $view['label'] === 'Drive report' && $view['risk'] === 'low'
-            && $view['text'] === $body;
+            && $view['text'] === $body && !$view['truncated'];
     });
 }
-command_case('technician never gets script text even when a body is supplied', static function () use ($tech, $run, $raw) {
-    $view = mp_job_command_view(['script_run_id' => 7] + $raw, $tech, $run, null, $raw['payload']);
-    return $view['kind'] === 'script' && $view['label'] === $run['script_name'] && $view['risk'] === $run['script_risk']
-        && array_key_exists('text', $view) && $view['text'] === null;
+foreach ([$admin, $tech] as $viewer) {
+    command_case("missing frozen body never falls back to payload for {$viewer['role']}", static function () use ($viewer, $run, $raw) {
+        $view = mp_job_command_view(['script_run_id' => 7] + $raw, $viewer, $run, null, null);
+        return $view['kind'] === 'script' && $view['label'] === $run['script_name'] && $view['risk'] === $run['script_risk']
+            && array_key_exists('text', $view) && $view['text'] === null;
+    });
+}
+command_case('technician sees the first 20,000 complete characters of a saved run', static function () use ($tech, $run, $raw) {
+    $expected = str_repeat('é', 19999) . '界';
+    $view = mp_job_command_view(['script_run_id' => 7] + $raw, $tech, $run, null, $expected . 'x');
+    return $view['text'] === $expected && $view['truncated'] === true;
+});
+command_case('Westy repair text is only available to admins', static function () use ($raw, $admin, $tech) {
+    $job = ['created_by' => null] + $raw;
+    $full = mp_job_command_view($job, $admin, null, null, null);
+    $limited = mp_job_command_view($job, $tech, null, null, null);
+    return $full['kind'] === 'command' && $full['text'] === $job['payload']
+        && $limited['label'] === 'PowerShell command' && $limited['text'] === null;
 });
 command_case('automation exposes text to admin and a label only to tech', static function () use ($raw, $admin, $tech) {
     $job = ['automation_id' => 41] + $raw;

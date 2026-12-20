@@ -4,7 +4,7 @@
  *
  * Served by the screens gallery's own server (portal/tests/screens_gallery.mjs --serve) over its seeded
  * SQLite data. Nothing is stubbed in the page; no outside host is contacted. Names in the data are made
- * up. Two cases rewrite responses to check a known live reading and the return of the empty disk
+ * up. Live response cases cover a known reading, a refused watch and the return of the empty disk
  * message after refresh.
  *
  * What it proves:
@@ -255,6 +255,27 @@ try {
     assert.match(partial, /as of /i);
     assert.doesNotMatch(partial, /NaN|undefined|null|free of/);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'many disks fit the page');
+    await page.unroute('**/agent_live.php*');
+
+    // An unassigned computer has disk readings on the page but its first live watch returns 404.
+    // Wait for that viewer's release so a pagehide from the previous visit cannot satisfy the check.
+    let refusedViewer;
+    await page.route('**/agent_live.php*', (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      if (params.get('watch') === '1') refusedViewer = params.get('viewer');
+      return route.fulfill({ status: 404, json: { ok: false, error: 'Not found' } });
+    });
+    const released = page.waitForRequest((req) => {
+      const u = new URL(req.url());
+      return refusedViewer && u.pathname.endsWith('/agent_live.php') && u.searchParams.get('watch') === '0'
+        && u.searchParams.get('viewer') === refusedViewer && u.searchParams.get('id') === String(front);
+    });
+    const initialPage = await page.goto(url);
+    await released;
+    const renderedDisks = await page.evaluate((html) => new DOMParser().parseFromString(html, 'text/html')
+      .querySelector('[data-tile="disks"]').textContent.trim(), await initialPage.text());
+    assert.match(renderedDisks, /C:/);
+    assert.equal((await disks.textContent()).trim(), renderedDisks, 'a refused watch keeps the server-rendered disks');
     await page.unroute('**/agent_live.php*');
 
     // remote access ready: Connect is the one filled button, and there is no callout

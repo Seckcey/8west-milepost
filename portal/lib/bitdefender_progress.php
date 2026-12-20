@@ -2,8 +2,14 @@
 declare(strict_types=1);
 require_once __DIR__ . '/bitdefender_deploy.php';
 
-// Explain an installation outcome or refusal in plain language.
+// Progress can lack detail without the installation being refused.
 function bd_deploy_outcome_text(string $code): string
+{
+    return bd_deploy_known_text($code) ?? 'No further installation details are available.';
+}
+
+// Share one sentence for every known installation outcome or refusal.
+function bd_deploy_known_text(string $code): ?string
 {
     return match ($code) {
         'ok' => 'The installer finished without reporting an error.',
@@ -57,7 +63,7 @@ function bd_deploy_outcome_text(string $code): string
         'replacement_requires_preparation' => 'Record the replacement computer before installing its protection.',
         'replacement_not_included' => 'This replacement does not qualify for included protection.',
         'create_failed' => 'Milepost could not start the installation.',
-        default => 'No further installation details are available.',
+        default => null,
     };
 }
 

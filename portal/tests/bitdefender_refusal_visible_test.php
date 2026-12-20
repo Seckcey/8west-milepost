@@ -90,6 +90,10 @@ core_test_put("$app/public/panel.php", <<<'PHP'
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/bitdefender_deploy_panel.php';
 require_login();
+if (isset($_GET['unknown_refusal'])) {
+    echo bd_deploy_refuse(['id' => 3], ['id' => 7], 'unrecognized')[1];
+    exit;
+}
 echo bd_deploy_render_panel(['customer' => null] + bd_deploy_page_context(), csrf_token(), ['id' => 7, 'os_name' => 'Windows']);
 PHP);
 putenv('MILEPOST_TEST_HTTP_BIND=127.0.0.1');
@@ -184,6 +188,9 @@ foreach (['', 'installing', 'failed', 'succeeded', 'unknown', 'canceled'] as $st
     refusal_check($status === 200 && str_contains($html, 'data-bd-install-form="7"')
         && str_contains($html, 'Watch progress') === ($state === 'installing'), "install form and watch link for state '$state'");
 }
+[$status, $html] = ft_test_request('panel.php?unknown_refusal=1', 'GET', null, $cookie);
+refusal_check($status === 200 && $html === 'This computer cannot receive a Bitdefender deployment right now.',
+    'an unmapped refusal still reports the refusal');
 foreach (ft_test_errors($app) as $error) { $fail++; echo "FAIL  fixture: $error\n"; }
 echo "\n$pass passed, $fail failed\n";
 exit($fail ? 1 : 0);

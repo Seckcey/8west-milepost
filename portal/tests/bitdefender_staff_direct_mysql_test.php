@@ -6,7 +6,7 @@ $gateway = ['enabled' => true, 'base_url' => 'https://gateway.example.invalid', 
     'key_id' => 'reader', 'hmac_secret' => bin2hex(random_bytes(32)), 'customer_companies_enabled' => true,
     'customer_tenant_slugs' => ['8west'], 'deploy_enabled' => true, 'deploy_key_id' => 'deployer',
     'deploy_hmac_secret' => bin2hex(random_bytes(32))];
-[$pdo, $app] = computer_test_portal([], ['security_gateway' => $gateway, 'customer_protection' => [
+[$pdo, $app] = computer_test_portal(['bitdefender'], ['security_gateway' => $gateway, 'customer_protection' => [
     'enabled' => true, 'bridge_key' => bin2hex(random_bytes(32)), 'gateway' => ['origin' => $gateway['base_url'],
         'key_id' => 'milepost-customer-allocations', 'secret' => bin2hex(random_bytes(32))]]]);
 foreach (['2026-09-11_bitdefender_deployments.sql', '2026-09-14_bitdefender_customer_deployments.sql',
@@ -23,7 +23,7 @@ $pdo->exec('CREATE TABLE customer_security_orders(id INT, tenant_id INT, agent_i
     superseded_by_id INT, state VARCHAR(32))');
 $insert = $pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,agent_uid,auth_token_hash,hostname,os_name,agent_version,capabilities_json,last_seen_at)
     VALUES(?,1,1,UUID(),?,?,'Windows 11','1.32.0',JSON_ARRAY('bitdefender_install'),UTC_TIMESTAMP())");
-foreach (range(10, 18) as $id) $insert->execute([$id, bin2hex(random_bytes(32)), "Sample-$id"]);
+foreach (range(10, 22) as $id) $insert->execute([$id, bin2hex(random_bytes(32)), "Sample-$id"]);
 
 // Only replace the remote dependencies. Serve normal package and endpoint reads, count even caught outages.
 foreach (['customer_portal.php' => 'mp_cp_authorized', 'security_gateway.php' => 'mp_security_gateway_transport'] as $file => $fn) {
@@ -89,14 +89,19 @@ $audit = static fn(int $id) => li_test_row($pdo, 'SELECT action,detail,user_id F
 $counts = static fn() => array_map(static fn(string $table) => (int)$pdo->query("SELECT COUNT(*) FROM $table")->fetchColumn(),
     ['bitdefender_deployments', 'jobs', 'bitdefender_customer_deployments', 'customer_benefit_protection_intents',
         'customer_physical_bindings', 'customer_physical_binding_aliases']);
-$refuse = static function (int $id, array $user, array $post, string $reason) use ($counts, $install, $audit): void {
+$cases = 0;
+$passed = static function (string $label) use (&$cases): void {
+    $cases++;
+    echo "PASS  $label\n";
+};
+$refuse = static function (int $id, array $user, array $post, string $reason) use ($counts, $install, $audit, $passed): void {
     $before = $counts();
     ft_same('err', $install($id, $user, $post)[0], $reason);
     $row = $audit($id);
     ft_same('bitdefender_deploy_refused', $row['action'], "refusal audit $id");
     ft_same("reason=$reason", $row['detail'], "refusal reason $id");
     ft_same($before, $counts(), "no writes to either install path on $reason");
-    echo "PASS  $reason on computer $id\n";
+    $passed("$reason on computer $id");
 };
 tenant_bind(1);
 foreach ([10 => $admin, 11 => $tech] as $id => $user) {
@@ -119,7 +124,7 @@ foreach ([10 => $admin, 11 => $tech] as $id => $user) {
     $n = $id - 9;
     ft_same([$n, $n, $n, 0, 0, 0], $counts(), 'one ordinary seat per computer, no intent, binding or alias');
     ft_same([0, 0], [$feedCalls, $allocationCalls], 'staff install and retry never call feed or allocation');
-    echo "PASS  staff install and retry as {$user['role']}\n";
+    $passed("staff install and retry as {$user['role']}");
 }
 $post = $review(12, 'staff_direct');
 foreach (['viewer', 'client'] as $role) $refuse(12, ['role' => $role] + $tech, $post, 'role_not_allowed');
@@ -141,9 +146,11 @@ $post = $review(14, 'included');
 $pdo->exec('UPDATE customer_benefit_owner_requests SET superseded_at=UTC_TIMESTAMP() WHERE tenant_id=1 AND agent_id=14');
 $refuse(14, $admin, $post, 'review_changed');
 
-$customer = ['binding' => $binding, 'client_id' => 1, 'owner' => bd_customer_agent_owner($pdo, 15)];
+$customer = ['binding' => $binding, 'client_id' => 1, 'owner' => bd_customer_agent_owner($pdo, 15), 'basis' => 'staff_direct'];
 ft_same('staff_direct', mp_cbp_install_basis($pdo, $agent(15), $customer), 'initial check');
-$snapshot = bd_customer_live_review($_SESSION, $review(15, 'staff_direct')['review_token'], null);
+$post = $review(15, 'staff_direct');
+$snapshot = bd_customer_live_review($_SESSION, $post['review_token'], null);
+ft_check(is_array($snapshot) && ($snapshot['basis'] ?? null) === 'staff_direct', 'staff review exists before the late request');
 // Keep an earlier snapshot on the staff connection while the owner commits on the other one.
 $staff = db();
 $staff->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
@@ -162,7 +169,7 @@ try {
     $staff->rollBack();
 }
 ft_same([2, 2, 2, 0, 0, 0], $counts(), 'late request wrote no deployment or intent');
-echo "PASS  request between confirm and insert\n";
+$passed('request between confirm and insert');
 $request(10);
 $refuse(10, $tech, $review(10, 'included'), 'deployment_in_flight');
 ft_same([0, 0], [$feedCalls, $allocationCalls], 'later request cannot allocate over a staff install');
@@ -178,11 +185,94 @@ ft_same('bitdefender_benefit_request', $audit(17)['action'], 'included audit');
 $intent = $pdo->query('SELECT intent_id FROM customer_benefit_protection_intents WHERE tenant_id=1 AND agent_id=17')->fetchColumn();
 ft_same("intent=$intent package={$package['package_ref']} removes_competitors=unknown", $audit(17)['detail'], 'unchanged included audit');
 ft_same('err', $result[0], 'unknown allocation remains unresolved');
-echo "PASS  included protection stays included through a Gateway outage\n";
+$passed('included protection stays included through a Gateway outage');
 
 $CONFIG['customer_protection']['enabled'] = false;
 ft_same('ok', $install(18, $admin, $review(18, 'ordinary'))[0], 'ordinary install');
 $row = bd_deploy_latest_for_agent($pdo, 18);
 ft_same("deployment={$row['id']} job={$row['job_id']} package={$package['package_ref']} removes_competitors=unknown",
     $audit(18)['detail'], 'unchanged ordinary audit');
-echo "PASS  ordinary audit unchanged\n";
+$passed('ordinary audit unchanged');
+
+// The HTTP process loads its own enabled settings. Exercise the real workspace, session review,
+// form validation and install handler. Only the remote catalogue and identity services are local.
+$CONFIG['customer_protection'] = $settings;
+$request(20);
+$pdo->exec("INSERT INTO clients(id,tenant_id,name,suite_customer_id)
+    VALUES(3,1,'Unbound','11234567-89ab-4def-8123-456789abcdef')");
+$pdo->exec('UPDATE agents SET client_id=3 WHERE tenant_id=1 AND id=21');
+core_test_put("$app/catalogue.json", json_encode([$binding, $package], JSON_THROW_ON_ERROR));
+core_test_put("$app/page-fixture.php", <<<'PHP'
+<?php
+require_once __DIR__ . '/lib/bootstrap.php';
+if (is_file(__DIR__ . '/missing-settings')) unset($CONFIG['customer_protection']['gateway']);
+function unexpected_service(): never
+{
+    file_put_contents(__DIR__ . '/unexpected-service', 'called');
+    throw new RuntimeException('Unexpected allocation or member check');
+}
+function mp_cp_authorized(): void { unexpected_service(); }
+function mp_security_gateway_transport(string $url, array $headers, int $timeout, int $max, string $method, string $body): array
+{
+    if ($method !== 'GET') unexpected_service();
+    if (!preg_match('~/customers/([a-f0-9-]{36})/(packages|endpoints)$~D', $url, $match)) {
+        return ['status' => 503, 'error' => '', 'body' => ''];
+    }
+    [$binding, $package] = json_decode(file_get_contents(__DIR__ . '/catalogue.json'), true, 16, JSON_THROW_ON_ERROR);
+    $binding['customer_id'] = $match[1];
+    return ['status' => 200, 'error' => '', 'body' => json_encode(['binding' => $binding, 'source_mode' => 'live',
+        'observed_at' => gmdate('c'), 'items' => $match[2] === 'packages' ? [$package] : []], JSON_THROW_ON_ERROR)];
+}
+PHP);
+$address = ft_test_http_start($app, ['-d', "auto_prepend_file=$app/page-fixture.php", '-d', 'session.serialize_handler=php_serialize']);
+$notice = "This client uses 8 West ID and has not asked for included protection on this computer. This is a staff installation. It does not use the client's included protection.";
+foreach ([19 => 'staff_direct', 20 => 'included', 21 => 'ordinary', 22 => null] as $id => $expected) {
+    if ($expected === null) core_test_put("$app/missing-settings", '1');
+    $sid = bin2hex(random_bytes(16));
+    $session = "$app/sess_$sid";
+    core_test_put($session, serialize(['uid' => 3, 'auth_origin' => 'local']));
+    $cookie = ["Cookie: EIGHTWEST_RMM=$sid"];
+    $url = bd_customer_install_url($id === 21 ? 3 : 1, $id);
+    $route = explode('#', $url)[0];
+    $before = $counts();
+    [$status, $html] = ft_test_request($route, 'GET', null, $cookie);
+    ft_same(200, $status, "installation page $id");
+    ft_same($before, $counts(), 'review alone never installs');
+    $state = unserialize(file_get_contents($session), ['allowed_classes' => false]);
+    ft_check(is_array($state) && ($state['uid'] ?? null) === 3, 'read the signed-in technician session');
+    ft_check(str_contains($html, 'id="client-installation"'), "installation section rendered for $id");
+    $notes = $expected === 'staff_direct' ? 1 : 0;
+    ft_same($notes, substr_count($html, 'data-bd-basis="staff_direct"'), "notice count $id");
+    ft_same($notes, substr_count(html_entity_decode($html, ENT_QUOTES), $notice), "notice text $id");
+    if ($expected === null) {
+        $reason = e(mp_cbp_reason_text('protection_unavailable'));
+        ft_check(str_contains($html, '<p role="alert" class="alert">' . $reason . '</p>'), 'missing settings show the plain reason');
+        ft_check(!str_contains($html, 'data-bd-install-form') && !str_contains($html, 'name="confirm"')
+            && !str_contains($html, 'name="review_token"') && empty($state['bd_customer_reviews']), 'no form or review issued');
+        $passed('settings unavailable while drawing the installation page');
+        continue;
+    }
+    ft_check(str_contains($html, 'data-bd-install-form="' . $id . '"'), "confirmation form for $id");
+    ft_same(1, preg_match('/name="review_token" value="([a-f0-9]{48})"/', $html, $token), "review token on page $id");
+    ft_same($expected, $state['bd_customer_reviews'][$token[1]]['basis'] ?? null, "explicit basis in session for $id");
+    $issued = bd_customer_live_review($state, $token[1], null);
+    ft_same($expected, $issued['basis'] ?? null, "page issued the right basis for $id");
+    ft_same($id, (int)$issued['owner']['id'], 'review is for the selected computer');
+    if ($expected === 'staff_direct') {
+        ft_same(1, preg_match('/name="csrf" value="([a-f0-9]{64})"/', $html, $csrf), 'page CSRF');
+        ft_same(1, preg_match('/name="package_ref" value="([^"]+)"/', $html, $ref), 'offered package');
+        $body = http_build_query(['action' => 'install_computer', 'csrf' => $csrf[1], 'review_token' => $token[1],
+            'package_ref' => $ref[1], 'confirm' => 'INSTALL BITDEFENDER']);
+        [$status, , $headers] = ft_test_request($route, 'POST', $body, ['Content-Type: application/x-www-form-urlencoded', ...$cookie]);
+        ft_same(303, $status, 'review confirmation redirects');
+        ft_same($url, $headers['location'], 'return to selected computer');
+        $entry = $audit($id);
+        ft_same('bitdefender_deploy_request', $entry['action'], 'page token starts the reviewed install');
+        ft_check(str_ends_with($entry['detail'], ' basis=staff_direct role=tech'), 'staff installation from the page');
+        ft_same([4, 4, 4, 1, 1, 1], $counts(), 'one job and receipt, no new included protection records');
+    }
+    $passed("installation page and issued review for $expected");
+}
+ft_check(!file_exists("$app/unexpected-service"), 'page reviews and staff confirmation need no member check or allocation');
+ft_same(20, $cases, 'all staff install cases ran');
+echo "$cases staff install cases ran and passed\n";

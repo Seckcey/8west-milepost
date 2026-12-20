@@ -52,6 +52,11 @@ foreach (array_merge(bd_deploy_refusal_codes(), bd_deploy_outcome_codes()) as $c
             && $sentence === bd_deploy_reason_text($code) && !str_contains($sentence, '1.25.0');
     });
 }
+progress_case('an unknown refusal still tells staff the installation was refused', static function () {
+    $message = 'This computer cannot receive a Bitdefender deployment right now.';
+    return bd_deploy_reason_text('unrecognized') === $message
+        && bd_deploy_outcome_text('unrecognized') === 'No further installation details are available.';
+});
 foreach (['agent_version_unsupported', 'capability_missing'] as $code) {
     progress_case("$code names the supported version", static fn() =>
         str_contains(bd_deploy_outcome_text($code), 'needs agent 1.25.2 or newer'));

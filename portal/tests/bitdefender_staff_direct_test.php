@@ -80,7 +80,7 @@ unset($CONFIG['customer_protection']['gateway']);
 direct_case('invalid settings refuse', $unavailable);
 direct_case('no feed or Gateway calls', fn() => $remoteCalls === 0);
 
-$notice = "This client uses 8 West ID, and the customer has not asked for included protection on this computer. This is a staff installation. It does not use the customer's included protection.";
+$notice = "This client uses 8 West ID and has not asked for included protection on this computer. This is a staff installation. It does not use the client's included protection.";
 foreach (['ordinary', 'staff_direct', 'included'] as $kind) {
     direct_case("$kind review and notice", static function () use ($kind, $notice): bool {
         $session = [];

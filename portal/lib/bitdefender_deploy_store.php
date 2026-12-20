@@ -741,7 +741,7 @@ function bd_deploy_refuse(array $user, array $agentRow, string $code, ?string $m
     } catch (Throwable) {
         // The request is still refused.
     }
-    return ['err', $message ?? bd_deploy_outcome_text($code)];
+    return ['err', $message ?? bd_deploy_reason_text($code)];
 }
 
 /**
@@ -810,11 +810,9 @@ function bd_deploy_handle_request(
             $basis = mp_cbp_install_basis($pdo, $agentRow, $context['customer']);
             if ($basis !== $review['basis']) return bd_deploy_refuse($user, $agentRow, 'review_changed');
             $context['customer']['basis'] = $basis;
-            $benefit = $basis === 'staff_direct' ? null : mp_cbp_context($pdo, $agentRow, $context['customer'], null, $basis);
+            $benefit = $basis === 'staff_direct' ? null : mp_cbp_context($pdo, $agentRow, $context['customer']);
         } catch (MpCbpRefused $e) {
             return bd_deploy_refuse($user, $agentRow, 'benefit_refused', mp_cbp_reason_text($e->reason), $e->reason);
-        } catch (MpBitdefenderDeployRefused $e) {
-            return bd_deploy_refuse($user, $agentRow, $e->getMessage());
         }
         if ($benefit !== null) {
             // A replacement is only ever the staff proposal of the replacement section: it names the
@@ -940,7 +938,7 @@ function bd_deploy_handle_match_confirmation(
 /** Plain-language text for a refusal reason. Never provider or agent text. */
 function bd_deploy_reason_text(string $reason): string
 {
-    return bd_deploy_outcome_text($reason);
+    return bd_deploy_known_text($reason) ?? 'This computer cannot receive a Bitdefender deployment right now.';
 }
 
 /** Plain-language text for a deployment state. */

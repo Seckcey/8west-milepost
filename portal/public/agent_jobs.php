@@ -36,7 +36,7 @@ if ($jobId > 0) {
     $viewer = current_user();
     $admin = ($viewer['role'] ?? null) === 'admin';
     $runIdColumn = script_runs_job_column(db()) ? 'j.script_run_id' : 'NULL';
-    // Do not fetch ticket-bearing payloads or script bodies. One extra character detects truncation.
+    // Never read a ticket or a saved script from jobs.payload. One extra character detects truncation.
     $textTypes = $admin ? MP_JOB_COMMAND_TEXT_TYPES : [];
     $payload = $textTypes !== []
         ? 'CASE WHEN j.job_type IN (' . implode(', ', array_fill(0, count($textTypes), '?')) . ') AND ' . $runIdColumn . ' IS NULL
@@ -57,21 +57,15 @@ if ($jobId > 0) {
         [$tenant, $tenant, $tenant, $jobId, $id], $runHistory['params']));
     $row = $j->fetch();
     if (!$row) json_err('Not found', 404);
-    $run = $body = null;
+    $run = null;
     if ($row['script_run_id'] !== null && in_array($row['job_type'], MP_JOB_COMMAND_TEXT_TYPES, true)) {
         require_once __DIR__ . '/../lib/script_run_view.php';
-        $runId = (int)$row['script_run_id'];
-        // Keep only display metadata from the run snapshot. Body access is a separate decision.
-        try {
-            $run = array_intersect_key(script_run_snapshot(db(), $runId)['run'], ['script_name' => true, 'script_risk' => true]);
-        } catch (ScriptRunNotFound) {
-            json_err('Not found', 404);
-        }
-        if ($admin) $body = script_run_admin_body(db(), $runId, (int)$viewer['id']);
+        $run = script_run_job_command(db(), (int)$row['script_run_id'], MP_JOB_COMMAND_MAX_CHARS);
+        if ($run === null) json_err('Not found', 404);
     }
     json_out(['ok' => true, 'job' => [
         'id'           => (int)$row['id'],
-        'command'      => mp_job_command_view($row, $viewer, $run, $row['action_name'], $body),
+        'command'      => mp_job_command_view($row, $viewer, $run, $row['action_name'], $run['script_body'] ?? null),
         'job_type'     => (string)$row['job_type'],
         'status'       => (string)$row['status'],
         'exit_code'    => $row['exit_code'] !== null ? (int)$row['exit_code'] : null,

@@ -248,10 +248,9 @@ function mp_cbp_install_basis(PDO $pdo, array $agentRow, array $customer): strin
  *
  * @param ?callable(array):void $authorized test seam; defaults to mp_cp_authorized
  */
-function mp_cbp_context(PDO $pdo, array $agentRow, array $customer, ?callable $authorized = null, ?string $reviewedBasis = null): ?array
+function mp_cbp_context(PDO $pdo, array $agentRow, array $customer, ?callable $authorized = null): ?array
 {
     $facts = mp_cbp_install_facts($pdo, $agentRow, $customer);
-    if ($reviewedBasis !== null && $facts['basis'] !== $reviewedBasis) throw new MpBitdefenderDeployRefused('review_changed');
     if ($facts['basis'] === 'ordinary') return null;
     $tenantId = tenant_require();
     $customerId = (string)$customer['binding']['customer_id'];

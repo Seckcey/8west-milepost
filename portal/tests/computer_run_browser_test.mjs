@@ -381,6 +381,20 @@ try {
     await page.locator('#qa-out-when:not(:empty)').waitFor();
     for (const b of await page.locator('#qa-output-card .qa-panel-buttons button').all()) assert.ok((await b.boundingBox()).height >= 44);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'no sideways scrolling');
+    const history = page.locator('.jobs-table [data-job-result]').first();
+    const runJob = Number(await history.getAttribute('data-job-result'));
+    const frozen = "Write-Output 'frozen script'\n";
+    await pretendRun(page, runJob, [{
+      status: 'queued', exit_code: null, output: '', created_at: utc(new Date()), finished_at: null,
+      command: { kind: 'script', label: 'Drive report', risk: 'low', text: frozen, truncated: false },
+    }]);
+    await history.click();
+    await page.locator('#qa-out-cmd-label', { hasText: 'Drive report' }).waitFor();
+    assert.equal(await page.locator('#qa-out-cmd-head').textContent(), 'Waiting to run');
+    assert.equal(await page.locator('#qa-out-cmd-risk').textContent(), ' · Risk: low');
+    assert.ok(await page.locator('#qa-out-cmd-text').isVisible());
+    assert.equal(await page.locator('#qa-out-cmd-text').textContent(), frozen, 'a technician sees the frozen script');
+    await stopPretending(page, runJob);
     await context.close();
   }
 

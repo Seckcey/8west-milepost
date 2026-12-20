@@ -114,6 +114,13 @@ function script_run_snapshot(PDO $pdo, int $id): array
     return script_run_retry_transaction($pdo, static fn(): array => script_run_read($pdo, $id));
 }
 
+/** The caller has verified the job and target with script_runs_history_filter. Read only its frozen command. */
+function script_run_job_command(PDO $pdo, int $id, int $maxChars): ?array
+{
+    return tenant_query($pdo, 'SELECT script_name, script_risk, SUBSTR(script_body, 1, ?) AS script_body
+        FROM script_runs WHERE tenant_id = ? AND id = ?', [$maxChars + 1, tenant_require(), $id])->fetch(PDO::FETCH_ASSOC) ?: null;
+}
+
 function script_run_output(PDO $pdo, int $id, int $agentId): array
 {
     if (!script_runs_storage_available($pdo)) throw new ScriptRunUnavailable('Output is currently unavailable.');

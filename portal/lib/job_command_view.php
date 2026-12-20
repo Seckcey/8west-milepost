@@ -16,11 +16,11 @@ function mp_job_command_view(array $job, array $viewer, ?array $scriptRun, ?stri
     $admin = ($viewer['role'] ?? null) === 'admin';
     $risk = null;
     if (isset($job['script_run_id'])) {
-        // The job payload duplicates the frozen script. Only the run's own reader may supply it.
+        // All viewers of this job may read the frozen run. Never substitute a job payload.
         $kind = 'script';
         $label = $scriptRun['script_name'] ?? 'Saved script';
         $risk = $scriptRun['script_risk'] ?? null;
-        $text = $admin ? $runBodyForViewer : null;
+        $text = $runBodyForViewer;
     } else {
         $action = isset($job['tool_action_id']);
         $kind = $action ? 'action' : 'command';
