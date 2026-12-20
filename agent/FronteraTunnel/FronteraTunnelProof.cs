@@ -17,9 +17,11 @@ namespace EightWest.Agent
         private const int ChallengeBytes = NonceOffset + 32;
         private const long RegisterWindow = 12_000;
         private const long HardWindow = 30 * 60 * 1000;
-        private const int RenewalInterval = 20_000;
-        internal const int MaxRunRenewals = (int)(HardWindow / RenewalInterval);
+        internal const int MaxRunRenewals = (int)(HardWindow / 20_000);
         internal const int FullRunProofs = 2 + MaxRunRenewals;
+        // A session that follows the Windows screen renews earlier, so that a slow answer still comes in time.
+        internal static long RenewalInterval(bool console) => console ? 15_000 : 20_000;
+        internal static int Renewals(bool console) => (int)(HardWindow / RenewalInterval(console));
         private const int MaxConsumedProofs = 4096;
         private static readonly byte[] DeviceDomain = Encoding.ASCII.GetBytes("frontera-managed-device-proof-v1\0");
         private static readonly byte[] ScopeDomain = Encoding.ASCII.GetBytes("frontera-staff-scope-v2\0");
@@ -44,7 +46,7 @@ namespace EightWest.Agent
         {
             _wire = wire ?? throw new ArgumentNullException(nameof(wire));
             _unixMilliseconds = unixMilliseconds ?? (() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-            if (proofLimit < FullRunProofs || proofLimit > MaxConsumedProofs)
+            if (proofLimit < 2 + Renewals(wire.Offer.Console) || proofLimit > MaxConsumedProofs)
                 throw new ArgumentOutOfRangeException(nameof(proofLimit));
             _proofLimit = proofLimit;
             using (var key = CngKey.Create(CngAlgorithm.ECDsaP256, null, new CngKeyCreationParameters
@@ -116,13 +118,13 @@ namespace EightWest.Agent
             }
         }
 
-        internal static bool HasFullRunCapacity(int consumed, int limit)
-            => consumed >= 0 && limit >= FullRunProofs && consumed <= limit - FullRunProofs;
+        internal static bool HasFullRunCapacity(int consumed, int limit, bool console = false)
+            => consumed >= 0 && limit >= 2 + Renewals(console) && consumed <= limit - 2 - Renewals(console);
 
         private bool CanBeginLaunch()
         {
             if (_signer == null || _activeLaunch != null || !_wire.IsCurrent()) return false;
-            if (HasFullRunCapacity(_consumed.Count, _proofLimit)) return true;
+            if (HasFullRunCapacity(_consumed.Count, _proofLimit, _wire.Offer.Console)) return true;
             _wire.Retire(FronteraTunnelRetirement.ProofCapacityExhausted);
             return false;
         }
@@ -243,7 +245,8 @@ namespace EightWest.Agent
             {
                 if (!ReferenceEquals(registration.Launch, _activeLaunch) || !RenewalOpen() || _consumed.ContainsKey(proofId))
                     return false;
-                if (_activeRenewals >= MaxRunRenewals)
+                if (_activeRenewals >= Renewals(_wire.Offer.Console))
+
                 {
                     _wire.Retire(FronteraTunnelRetirement.ProofCapacityExhausted);
                     return false;

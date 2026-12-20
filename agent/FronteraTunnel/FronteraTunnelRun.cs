@@ -47,9 +47,9 @@ namespace EightWest.Agent
     // step is awaiting I/O. All state changes and result acceptance are serialized.
     internal sealed class FronteraTunnelRun
     {
-        private const long PollInterval = 10_000, ConsolePollInterval = 1_000, PollLifetime = 45_000, RenewInterval = 20_000;
+        private const long PollInterval = 10_000, ConsolePollInterval = 1_000, PollLifetime = 45_000;
         private const long OpenRetry = 1_000, PendingLeaseLifetime = 15_000;
-        private const long NativeLifetime = 30_000, JoinLifetime = 12_000, MaxTransportLifetime = 3_000;
+        private const long NativeLifetime = 30_000, JoinLifetime = 12_000, StopLifetime = 3_000;
         private const int AttemptLimit = 4096;
 
         private enum Stage { Present, Prepare, Repoll, SignLaunch, Prove, SignRegistration, Register, Begin, Active, Stopped }
@@ -214,6 +214,8 @@ namespace EightWest.Agent
         private FronteraConsoleReport _reported;
         private long _reports;
         private bool Console => _wire.Offer.Console;
+        private long RenewInterval => Proof.RenewalInterval(Console);
+
         private FronteraConsoleReport ReadReport()
         {
             FronteraConsoleReport now = default;
@@ -344,7 +346,7 @@ namespace EightWest.Agent
             StopAttempt();
             if (_signedStopObserved) return false;
             _signedStopObserved = true;
-            if (_clockFaulted || _clock.Now >= _stopUntil || until <= _clock.Now || until - _clock.Now > MaxTransportLifetime)
+            if (_clockFaulted || _clock.Now >= _stopUntil || until <= _clock.Now || until - _clock.Now > StopLifetime)
                 return false;
             _stopReceipt = true;
             _signedStopUntil = Math.Min(until, _stopUntil);
@@ -533,7 +535,7 @@ namespace EightWest.Agent
             if (nonce != run.PrepareNonce || run.TransportSequence == long.MaxValue || sequence != run.TransportSequence + 1)
                 return false;
             if (elapsed < run.TransportElapsed || elapsed > _clock.Now - run.PrepareAt || ttl <= 0
-                || ttl > MaxTransportLifetime || untilUnix <= _clock.Unix)
+                || ttl > FronteraLeaseCheck.Maximum(Console) || untilUnix <= _clock.Unix)
             {
                 StopAttempt();
                 return false;
@@ -789,7 +791,7 @@ namespace EightWest.Agent
             run.Signature = null;
             run.Renewal = null;
             run.StopAck = ack;
-            run.DrainUntil = Add(_clockFaulted ? _clock.Now : stoppedAt.Elapsed, MaxTransportLifetime);
+            run.DrainUntil = Add(_clockFaulted ? _clock.Now : stoppedAt.Elapsed, StopLifetime);
             _stoppedNonce = run.PrepareNonce;
             _stopUntil = run.DrainUntil;
             var hardUntil = _stopProof != null ? _stopProof.Scope.HardUntil
@@ -921,7 +923,7 @@ namespace EightWest.Agent
             {
                 run.DrainStarted = true;
                 _drain = NewWork(Kind.Drain, run);
-                _drain.Until = _clock.Now < run.DrainUntil ? run.DrainUntil : Add(_clock.Now, MaxTransportLifetime);
+                _drain.Until = _clock.Now < run.DrainUntil ? run.DrainUntil : Add(_clock.Now, StopLifetime);
                 return _drain;
             }
             return null;

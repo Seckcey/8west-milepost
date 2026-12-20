@@ -667,6 +667,9 @@ internal static partial class Program
         Check(FronteraTunnelProof.HasFullRunCapacity(4004, 4096) && !FronteraTunnelProof.HasFullRunCapacity(4005, 4096)
             && !FronteraTunnelProof.HasFullRunCapacity(4096, 4096) && !FronteraTunnelProof.HasFullRunCapacity(-1, 4096),
             "exact replay capacity and one below at production limit");
+        Check(FronteraTunnelProof.HasFullRunCapacity(3974, 4096, console: true) && !FronteraTunnelProof.HasFullRunCapacity(3975, 4096, console: true),
+            "a session that follows the Windows screen renews every fifteen seconds and keeps more in reserve");
+
 
         var now = Int("now");
         long elapsed = 10;

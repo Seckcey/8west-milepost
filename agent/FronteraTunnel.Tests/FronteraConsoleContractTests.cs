@@ -9,7 +9,7 @@ using EightWest.Agent;
 internal static class FronteraConsoleContractTests
 {
     // Frontera's web tests check the same hash, so the three versions cannot drift apart.
-    private const string SharedSha256 = "114c26c799cca8ac0b1e3b54784bae1b742ef8050aec02a04bc41bbb76bfa05b";
+    private const string SharedSha256 = "52214cfa3182e8695a56aa2e11e7641f84c433d8ae163ad75b05de9318ff7625";
     private static int _checks;
 
     internal static int Run()
@@ -75,7 +75,7 @@ internal static class FronteraConsoleContractTests
                 Name(state.Reason), state.Confirmed ? "1" : "0");
             Check(actual == line.Substring(split + 4), trace + ": " + line + " but got " + actual);
         }
-        Check(traces >= 95, "the shared traces were read");
+        Check(traces >= 101, "the shared traces were read");
     }
 
     private static FronteraConsoleScope ScopeUntil(long hard) => new FronteraConsoleScope("attempt-a", "connection-a", "binding-a", 7, hard);
@@ -159,8 +159,9 @@ internal static class FronteraConsoleContractTests
             }
             Check(state.Control, "control never lapses on a healthy quiet screen");
         }
-        Check(state.Phase == FronteraConsolePhase.Controlling && state.Stamp.Generation == 1 && pictures >= 80 && pictures <= 91
-            && captures >= 170 && captures <= 181, "three quiet minutes stay on one screen");
+        Check(state.Phase == FronteraConsolePhase.Controlling && state.Stamp.Generation == 1 && pictures >= 160 && pictures <= 181
+            && captures >= 170 && captures <= 181, "three quiet minutes stay on one screen, with a picture every second: " + pictures + " of " + captures);
+
     }
 
     private static void EveryScopeFieldCounts()

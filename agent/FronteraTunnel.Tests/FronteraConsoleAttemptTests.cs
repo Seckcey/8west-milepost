@@ -35,6 +35,7 @@ internal static partial class Program
         _attemptChecks = 0;
         ThreadPool.SetMinThreads(128, 128); // The worlds only wait, but each needs its threads at the same moment.
         LeaseRules();
+        ConsoleLeaseRules();
         RecoveryRules();
         var cases = new (string Name, Func<Task> Run)[]
         {
@@ -1108,4 +1109,28 @@ internal static partial class Program
         }
         Hold(!Check().TryGrant(Grant(1, FakePeer.Sign(Lease("host", 1, 21), forge: true), Viewer()), unix, shared, out _) && !Check().TryGrant(Grant(1, Host(), FakePeer.Sign(Lease("viewer", 1, 41), forge: true)), unix, shared, out _), "both signatures count");
     }
+
+    // A session that follows the Windows screen may have ten seconds in each lease. The older kind keeps its three, see above.
+    private static void ConsoleLeaseRules()
+    {
+        const long unix = 1_800_000_000_000, hard = unix + 1_900_000;
+        const ulong shared = 900_000_000;
+        var begin = new FronteraTunnelForeground.BeginData(new string('1', 32), Text("session"), Key(1), Text("authority"), hard, Text("viewer"), Text("socket"), Key(3), Key(4));
+        var manifest = Object("type", "frontera-manifest-v2", "sid", begin.Session, "binding", begin.Binding, "purpose", "staff", "viewerOrigin", begin.ViewerOrigin, "hostOrigin", Wire.HostOrigin,
+            "viewerKx", Key(5), "hostKx", Key(6), "viewerSign", Key(7), "hostSign", Key(8), "hardExpiryMs", hard, "payload", Payload);
+        var digest = Wire.Base64Url(Proof.Hash(Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(manifest))));
+        long Left(long host, long viewer, long reported, long wall)
+        {
+            var leases = new FronteraLeaseCheck(begin, Key(6), Key(8), new OwnerProofProvider(), console: true);
+            Hold(leases.TryManifest(FakePeer.Sign(manifest)), "the right manifest is accepted");
+            string Lease(string role, long life, byte nonce) => FakePeer.Sign(Object("type", "frontera-lease-v2", "digest", digest, "role", role, "seq", 1L, "nonce", Key(nonce), "ttlMs", life, "expiresMs", unix + 12_000));
+            var grant = new Control(Op.Granted) { Sequence = 1, Until = (ulong)((long)shared + reported * 1000), Wall = (ulong)(unix + wall), Envelope = Lease("host", host, 21), Other = Lease("viewer", viewer, 41) };
+            return leases.TryGrant(grant, unix, shared, out var left) ? left : 0;
+        }
+        Hold(Left(10_000, 10_000, 10_000, 10_000) == 10_000, "ten seconds in both leases");
+        Hold(Left(10_001, 10_000, 9000, 9000) == 0 && Left(10_000, 10_001, 9000, 9000) == 0, "and not a millisecond more in either of them, whatever the peer says");
+        Hold(Left(4000, 10_000, 10_000, 10_000) == 4000 && Left(10_000, 4000, 10_000, 10_000) == 4000, "the shorter of the two counts");
+        Hold(Left(10_000, 10_000, 60_000, 60_000) == 10_000 && Left(10_000, 10_000, 700, 10_000) == 700 && Left(10_000, 10_000, 10_000, 700) == 700, "and what the peer says can only make it less");
+    }
+
 }
