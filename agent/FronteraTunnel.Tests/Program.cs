@@ -670,7 +670,6 @@ internal static partial class Program
         Check(FronteraTunnelProof.HasFullRunCapacity(3974, 4096, console: true) && !FronteraTunnelProof.HasFullRunCapacity(3975, 4096, console: true),
             "a session that follows the Windows screen renews every fifteen seconds and keeps more in reserve");
 
-
         var now = Int("now");
         long elapsed = 10;
         var latest = Offer();

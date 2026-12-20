@@ -525,7 +525,6 @@ namespace EightWest.Agent
                 _owedFrame = _outstanding;
                 _owedBy = at + SettleMs;
                 _viewerBy = at + ViewerMs;
-
             }
             _capture = 0;
             _outstanding = _acknowledged = null;

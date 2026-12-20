@@ -190,7 +190,6 @@ namespace EightWest.Agent
                 || !f.U32(ref rotation) || !f.U32(ref dpi)) return false;
             m.Display = new FronteraLayoutIdentity(adapter, source, target, monitor, left, top, width, height, rotation, dpi);
             return m.Display.IsValid && WalkPanel(f, m) && WalkKeys(f, m);
-
         }
 
         // The whole size of the record that begins with these 8 bytes, or zero.

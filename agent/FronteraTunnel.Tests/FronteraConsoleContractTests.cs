@@ -161,7 +161,6 @@ internal static class FronteraConsoleContractTests
         }
         Check(state.Phase == FronteraConsolePhase.Controlling && state.Stamp.Generation == 1 && pictures >= 160 && pictures <= 181
             && captures >= 170 && captures <= 181, "three quiet minutes stay on one screen, with a picture every second: " + pictures + " of " + captures);
-
     }
 
     private static void EveryScopeFieldCounts()

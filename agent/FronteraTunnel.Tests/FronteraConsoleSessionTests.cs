@@ -76,7 +76,6 @@ internal static partial class Program
         {
             _world.OnAsked?.Invoke(request.Operation);
             lock (_gate)
-
             {
                 Wire.TryDecode(request.CopyBody(), out var fields);
                 lock (_world.Asked) _world.Asked.Add(request.Operation.ToString());
@@ -400,7 +399,6 @@ internal static partial class Program
             Hold(world.Console.Registrations == 10 && world.Console.Desktop.Used == 0, "ten sessions, and Windows was never restarted");
         }
     }
-
 
     // One offer is for one kind of session. The other kind has no part in it, whatever is installed.
     private static async Task ConsoleKinds()

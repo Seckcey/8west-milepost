@@ -269,7 +269,6 @@ namespace EightWest.Agent
                         epoch.Run.Admission = follow == null ? _admission : follow.Admission;
                         if (follow != null) { epoch.Run.Report = follow.Report; epoch.Run.Commit = follow.Commit; }
                         epoch.Run.Withdrawal = () => Stopping ? "shutdown" : null;
-
                         Volatile.Write(ref _activeEpoch, epoch);
                     }
                     catch (Exception ex)

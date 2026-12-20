@@ -148,6 +148,5 @@ namespace EightWest.Agent
         }
         private static bool Printable(string text) => text.All(letter => letter > 0x20 && letter < 0x7F);
         private static bool OneLine(string text) => text.All(letter => letter >= 0x20 && letter < 0x7F);
-
     }
 }

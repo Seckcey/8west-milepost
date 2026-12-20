@@ -96,7 +96,6 @@ namespace EightWest.Agent
         private bool _allClean = true, _allReleased = true, _keysDoubted; // Over all helpers of this attempt.
         private bool _keysOpen; // One went with the screen that it served, before it could say what it held. The next one looks whether anything is down.
         private Helper _missed; // That one, until it is certain that its screen has gone.
-        private long _missedAt;
         private string _why;
         private readonly TaskCompletionSource<bool> _allGone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         private long _sequence, _startAfter, _settleBy = long.MaxValue; // After that, no word about keys makes a Stop clean.
@@ -429,7 +428,7 @@ namespace EightWest.Agent
                 after = _look = new FronteraScreenLook(disposition, seen, known, basis, mixed && result.Reason == FronteraObservationReason.None ? FronteraObservationReason.LocalApproval : result.Reason,
                     facts.Logon?.Number ?? 0, clear, _keysOpen);
                 if (helper?.KeysOwed == true && !helper.KeysDoubted && helper.Awaiting != 0 && TooLate(helper)) DoubtKeys(helper);
-                if (_missed != null) FollowMissed(facts);
+                if (_missed != null && !_settling && IsOpen(facts)) WentWithItsPage(_missed);
                 if (proven) Tend(seen, facts);
                 if (usable != null && result.Reason == FronteraObservationReason.Page) StartPageAgain(usable);
                 if (usable != null && usable.Active && disposition != FronteraObservationDisposition.Current && (_secure == null || !_secure.Page || _asleep)) Withdraw(usable); // Not even to be compared.
@@ -523,18 +522,25 @@ namespace EightWest.Agent
         // Somebody has signed in, and the PC is not locked.
         private static bool IsOpen(FronteraSessionFacts facts) => facts.Status == FronteraLogonStatus.VerifiedInteractive && facts.Lock == FronteraConsoleLock.Unlocked && facts.Logon != null;
 
-        // Under the lock. The helper of the sign-in page went without a word. When Windows has gone on to the desktop, it went with its
-        // page, and that is a change like any other. Otherwise it was lost, and nobody can say what it held.
-        private void FollowMissed(FronteraSessionFacts facts)
+        // Under the lock. The helper of the sign-in page went without a word. When Windows goes on to the desktop, it went with its page,
+        // and that is a change like any other. Otherwise it was lost, and nobody can say what it held. That is decided in time also
+        // when Windows does not answer.
+        private void Miss(Helper helper)
         {
-            var missed = _missed;
-            if (_settling || _over) _missed = null;
-            else if (IsOpen(facts)) WentWithItsPage(missed);
-            else if (_now() - _missedAt > MissedMs)
+            Forget(); // Whatever it was allowed ends now, and not only when this is decided.
+            _keysOpen = true;
+            _missed = helper;
+            if (helper.Planned) { WentWithItsPage(helper); return; } // Windows has said so already.
+            _ = Task.Run(async () =>
             {
-                _missed = null;
-                DoubtKeys(missed);
-            }
+                await Task.Delay(MissedMs).ConfigureAwait(false);
+                lock (_gate)
+                {
+                    if (!ReferenceEquals(_missed, helper)) return;
+                    _missed = null;
+                    DoubtKeys(helper);
+                }
+            });
         }
 
         private void WentWithItsPage(Helper helper)
@@ -732,10 +738,16 @@ namespace EightWest.Agent
             helper.RestartedPage = helper.HeardPage;
             if (keys && helper.KeysOwed) { helper.KeysOwed = false; _keysAccountedAt = heard; }
             if (fits && keys && account.EverythingBack) return;
-            helper.Doubted = true;
+            if (!(fits && keys && Back(helper, account))) helper.Doubted = true;
             Leave(helper);
             if (!keys) DoubtKeys(helper);
         }
+
+        // What this helper had is back, as far as it counts after its end. One that may type on the sign-in page asks Windows what has the
+        // keyboard, and that question can hang. It is of no more use then and is replaced, but it holds no key, no picture and no memory
+        // of anybody else, and the question ends with its process. Nothing else may be missing.
+        private static bool Back(Helper helper, FronteraHelperMessage account)
+            => account.EverythingBack || (helper.MayType && !helper.Ordinary && account.InputsReleased && account.PrivateWiped && account.SharedReturned);
 
         // Saying that everything is released is not enough. The helper's own numbers have to say the same, and in time: nothing is
         // held, every event that Windows was asked for has an end, and nothing counts backwards. One that was never allowed to type
@@ -794,20 +806,12 @@ namespace EightWest.Agent
                 // One that goes by itself cannot say its last word. Without anything new to do since its account, nothing is missing.
                 var finished = helper.Finished || (alone && !helper.Ordinary && !helper.Busy);
                 var answered = finished && helper.Awaiting == 0 && account != null && account.Revision == helper.Withdrawn;
-                if (helper.Doubted || (helper.EverActive && !(answered && account.EverythingBack))) _allClean = false;
+                if (helper.Doubted || (helper.EverActive && !(answered && Back(helper, account)))) _allClean = false;
                 // Its end says nothing about keys, because Windows keeps one down for a program that is gone.
                 if (helper.KeysOwed && !helper.KeysDoubted)
                 {
                     if (helper.Ordinary || finished || _settling || _over || !(alone || helper.Planned)) DoubtKeys(helper);
-                    else
-                    {
-                        Forget(); // Whatever it was allowed ends now, and not only when this is decided.
-                        _keysOpen = true;
-                        _missed = helper;
-
-                        _missedAt = _now();
-                        if (helper.Planned) WentWithItsPage(helper); // Windows has said so already.
-                    }
+                    else Miss(helper);
                 }
                 if (helper.EverActive && !(answered && account.InputsReleased)) _allReleased = false;
                 if (_look?.Seen.Helper == helper.Number) _look = null;
@@ -815,13 +819,14 @@ namespace EightWest.Agent
                 if (!helper.Ready && !helper.Overtaken && !helper.Planned) _startAfter = _now() + RetryMs; // It never worked. Trying again at once would only do the same.
                 // The helper of an open desktop that leaves without a complete account ends the attempt. Somebody's desktop was shown, and nobody
                 // can say what is left of that. So no other helper follows, and the result above stays as it is.
-                var complete = finished && !helper.Doubted && !helper.KeysDoubted && (!helper.EverActive || (answered && account.EverythingBack));
+                var complete = finished && !helper.Doubted && !helper.KeysDoubted && (!helper.EverActive || (answered && Back(helper, account)));
                 lost = helper.Ordinary && helper.Ready && !complete && !_over && !_settling;
                 if (lost) { _over = true; _why = "helper_unsettled"; Note("Helper " + helper.Number + " left the open desktop without a complete account."); }
                 if (ReferenceEquals(_helper, helper)) _helper = null;
                 if (ReferenceEquals(_offered, helper)) _offered = null;
-                // Only one that the peer can have heard of. Another one follows only when this one has said itself that it left nothing.
-                if (helper.Given) _gone = new FronteraGoneHelper(helper.Number, (helper.Planned || alone) && !_over && complete);
+                // Only one that the peer can have heard of. Another one follows only when this one has said itself that it left nothing. On
+                // the lock and sign-in screens that is enough. An open desktop has to be left for a reason, because its Stop goes as well.
+                if (helper.Given) _gone = new FronteraGoneHelper(helper.Number, (helper.Planned || !helper.Ordinary) && !_over && complete);
                 helper.Over.TrySetResult(true);
                 if (_disposed) _allGone.TrySetResult(!_keysDoubted && !_keysOpen);
             }
@@ -869,7 +874,6 @@ namespace EightWest.Agent
                 _settling = _disposed = true;
                 last = _helper;
                 if (last == null) _allGone.TrySetResult(!_keysDoubted && !_keysOpen); // No other one is started any more.
-
             }
             _wake.Signal();
             Quietly(() => last?.Process?.Terminate()); // LiveAsync follows it to its end.

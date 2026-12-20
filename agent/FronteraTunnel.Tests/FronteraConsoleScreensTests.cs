@@ -22,7 +22,7 @@ using Record = EightWest.Agent.FronteraHelperRecord;
 // and they all run at the same time.
 internal static class FronteraConsoleScreensTests
 {
-    private const string SharedSha256 = "d4737b7414a5fb629f70744c88b5cd0fdbd6cf099307e0f862543b8069695227";
+    private const string SharedSha256 = "bf19dc60dc330b8d37bd53f814b384245526994d87c31a5055ab8ca47093ea93";
     private static int _checks;
 
     internal static int Run()
@@ -114,8 +114,7 @@ internal static class FronteraConsoleScreensTests
             Check(Record.Encode(read, link, sequence)?.SequenceEqual(bytes) == true, words[2] + " is written the same way");
             good++;
         }
-        Check(good == 57 && bad == 121 && orders == 23, "the shared cases were read");
-
+        Check(good == 55 && bad == 125 && orders == 23, "the shared cases were read");
     }
 
     // ---- the played Windows
@@ -828,7 +827,7 @@ internal static class FronteraConsoleScreensTests
     private static async Task SettleAtOnce()
     {
         using (var world = new World()) await world.Settled(true, "an attempt that never had a helper").ConfigureAwait(false);
-        using (var world = new World().Start())
+        using (var world = new World { Driving = false }.Start()) // Nobody gives it any leave, however busy this PC is.
         {
             await world.Until(() => world.Helpers.Count == 1, "a helper has just been started").ConfigureAwait(false);
             await world.Settled(true, "one that had no leave yet").ConfigureAwait(false);
@@ -1280,6 +1279,14 @@ internal static class FronteraConsoleScreensTests
                 Check(world.Planned.SequenceEqual(new[] { false }), "the peer hears that the last one has accounted for nothing");
                 await Task.Delay(400).ConfigureAwait(false);
                 Check(world.Screens.Look()?.KeysOpen == true && !world.Helper.Typed && world.Helper.InputAllowed == 0, "somebody can look, and nobody can type while a key is down");
+                world.Driving = false;
+                await Task.Delay(120).ConfigureAwait(false); // Nobody else gives leave any more.
+                await world.Until(() => world.Screens.Look()?.Disposition == Disposition.Current, "a good look").ConfigureAwait(false);
+                world.Screens.Permit(new FronteraScreenStamp(900, 900), world.Screens.Look(), world.Now + 3000, MayType);
+                await Task.Delay(40).ConfigureAwait(false);
+                Check(world.Helper.InputAllowed == 0 && world.Helper.All(Op.Permit).All(it => !it.Control), "not even when the attempt asks for it");
+                world.Driving = true;
+                await world.Showing(Kind.Ordinary).ConfigureAwait(false);
                 if (later == 300)
                 {
                     await world.Settled(false, "an end in between").ConfigureAwait(false);
@@ -1325,7 +1332,6 @@ internal static class FronteraConsoleScreensTests
                 first.Kill();
                 world.NoAccount = world.NeverFinishes = false;
                 if (notice) Unlock(world);
-
                 await world.Showing(Kind.Ordinary).ConfigureAwait(false);
                 await world.Until(() => world.Helper.Typed && world.Helper.MayType, "the session goes on").ConfigureAwait(false);
                 Check(world.LocalStops == 0 && world.Ends == 0 && world.Helpers.Count == 2, "with the next helper");
@@ -1392,24 +1398,67 @@ internal static class FronteraConsoleScreensTests
         }
     }
 
-    // Windows does not answer a question of the helper any more. It has let go of every key and says that its work goes on. Another one
-    // takes its place.
+    // Windows does not answer a question of the helper any more. It has let go of every key and given everything back, and says only that
+    // its work goes on. Another one takes its place. That question ends with its process, so the end of the session is still a clean one.
+    // Anything else next to it is not.
     private static async Task QuestionThatHangs()
     {
+        foreach (var (what, also) in new (string, Action<Message>)[]
+        {
+            ("a picture that did not come back", it => it.SharedReturned = false), ("a copy that was kept", it => it.PrivateWiped = false), ("a name that does not fit", it => it.Generation += 1),
+        })
+            using (var world = new World { Input = MayType }.Start())
+            {
+                await world.Showing(Kind.SignIn).ConfigureAwait(false);
+                await world.Until(() => world.Helper.Typed && world.Helper.MayType, "somebody types").ConfigureAwait(false);
+                world.Bend = account => { account.WorkSettled = false; also(account); };
+                world.Front = 2;
+                await world.Until(() => world.Helpers[0].Disposed == 1, "it is replaced").ConfigureAwait(false);
+                world.Bend = null;
+                await world.Settled(false, "a question that hangs, and " + what).ConfigureAwait(false);
+            }
+        using (var world = new World { Input = MayType }.Start())
+        {
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            await world.Until(() => world.Helper.Typed && world.Helper.MayType, "somebody types").ConfigureAwait(false);
+            world.Bend = account => { account.WorkSettled = false; account.Ended--; account.DeliveryDoubted = true; };
+            world.Front = 2;
+            await EndsInDoubt(world, "a call to Windows that has not come back").ConfigureAwait(false);
+        }
+        using (var world = new World { Input = MayType, NeverFinishes = true, Bend = it => it.WorkSettled = false }.Start())
+        {
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            await world.Until(() => world.Helper.Typed && world.Helper.MayType, "somebody types").ConfigureAwait(false);
+            await world.Settled(false, "a helper that has to be ended by force").ConfigureAwait(false);
+        }
+        using (var world = new World { Input = MayType, Bend = it => it.WorkSettled = false }.Start()) // The Stop itself finds it like that.
+        {
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            await world.Until(() => world.Helper.Typed && world.Helper.MayType, "somebody types").ConfigureAwait(false);
+            await world.Settled(true, "a Stop while a question hangs").ConfigureAwait(false);
+        }
+        using (var world = new World { Desktop = Desktop.Default, Locked = false, Input = MayType }.Start()) // On the desktop nobody asks such a question.
+        {
+            await world.Showing(Kind.Ordinary).ConfigureAwait(false);
+            await world.Until(() => world.Helper.Typed && world.Helper.MayType, "somebody types").ConfigureAwait(false);
+            world.Bend = account => account.WorkSettled = false;
+            world.Screens.Invalidate();
+            await world.Until(() => world.LocalStops == 1, "so there it ends the session").ConfigureAwait(false);
+            await world.Settled(false, "which is no clean end").ConfigureAwait(false);
+        }
         foreach (var unlocks in new[] { true, false })
             using (var world = new World { Input = MayType }.Start())
             {
                 await world.Showing(Kind.SignIn).ConfigureAwait(false);
                 await world.Until(() => world.Helper.Typed && world.Helper.MayType, "somebody types").ConfigureAwait(false);
                 var first = world.Helper;
-                var bent = 0;
-                world.Bend = account => { if (Interlocked.Exchange(ref bent, 1) == 0) account.WorkSettled = false; };
+                world.Bend = account => { if (first.Disposed == 0) account.WorkSettled = false; }; // As often as it is asked.
                 if (unlocks) Unlock(world); else world.Front = 2;
                 await world.Until(() => world.Helpers.Count == 2 && first.Disposed == 1, "it is replaced").ConfigureAwait(false);
                 await world.Showing(unlocks ? Kind.Ordinary : Kind.SignIn).ConfigureAwait(false);
                 await world.Until(() => world.Helper.Typed && world.Helper.MayType, "and the session goes on, with typing").ConfigureAwait(false);
-                Check(world.LocalStops == 0 && world.Screens.Look()?.KeysOpen != true, "because no key was ever in doubt");
-                await world.Settled(false, "although not everything came back").ConfigureAwait(false);
+                Check(world.LocalStops == 0 && world.Screens.Look()?.KeysOpen != true && world.Planned.SequenceEqual(new[] { true }), "because no key was ever in doubt");
+                await world.Settled(true, "a session in which a question hung").ConfigureAwait(false);
                 Check(await world.Screens.Gone.ConfigureAwait(false), "and nothing is held");
             }
     }
@@ -1456,7 +1505,6 @@ internal static class FronteraConsoleScreensTests
     }
 
     private static async Task PanelComesAndGoes()
-
     {
         using (var world = new World { Desktop = Desktop.Default, Locked = false }.Start())
         {

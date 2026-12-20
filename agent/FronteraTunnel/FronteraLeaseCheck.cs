@@ -92,7 +92,6 @@ namespace EightWest.Agent
             if (!TryOpen(envelope, out var fields, out _) || !Wire.Exact(fields, "type", "digest", "role", "seq", "nonce", "ttlMs", "expiresMs")
                 || !Equals(fields["type"], "frontera-lease-v2") || !Equals(fields["digest"], _digest) || !Equals(fields["role"], role)
                 || !(fields["seq"] is long number) || number <= after || !(fields["ttlMs"] is long life) || life < 1 || life > _maximum
-
                 || !(fields["expiresMs"] is long expires) || expires <= unix || expires > _begin.HardExpiryUnixMilliseconds
                 || !(fields["nonce"] is string nonce) || !Wire.TryBase64Url(nonce, 32, out _) || _nonces.Count >= MaximumNonces || !_nonces.Add(nonce)) return false;
             sequence = number;

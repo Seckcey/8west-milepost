@@ -121,7 +121,6 @@ namespace EightWest.Agent
         string Why { get; }
     }
 
-
     // The Agent's half of one attempt that follows the Windows screen. The run keeps its own steps and limits, and this answers
     // them: it starts the media peer, hands over the bootstrap, says what is allowed for a quarter of a second at a time, checks
     // every grant, and after a Stop collects who gave back what. No picture and nothing typed ever comes here.
@@ -186,13 +185,10 @@ namespace EightWest.Agent
         internal FronteraOccupancy Occupancy { get { lock (_gate) return _revoked ? FronteraOccupancy.Cleanup : _committed ? FronteraOccupancy.Active : FronteraOccupancy.Starting; } }
         internal bool Confirmed { get; private set; } // Read after Completion.
         internal string End { get; private set; } = "not observed"; // For the tests: who agreed and who did not. Never anything about the session itself.
-        // One line for the log, see FronteraEndReport. Read after Completion.
-        internal string Report
+        internal string Report { get; private set; } // One line for the log, see FronteraEndReport. Read after Completion.
+        private void MakeReport()
         {
-            get
-            {
-                lock (_gate) return FronteraEndReport.Line(_trigger ?? (_relayEnded ? "remote_stop" : null), _trigger != null ? _origin : _relayEnded ? "relay" : null, _terminal, Confirmed, _numbers, _recovery?.Open > 0);
-            }
+            lock (_gate) Report = FronteraEndReport.Line(_trigger ?? (_relayEnded ? "remote_stop" : null), _trigger != null ? _origin : _relayEnded ? "relay" : null, _terminal, Confirmed, _numbers, _recovery?.Open > 0);
         }
         private string _trigger, _origin; // The first reason for the end, and who had it. Nothing that comes later changes it.
         private string _terminal, _numbers; // The end that the relay has signed, and what the peer has counted.
@@ -712,7 +708,6 @@ namespace EightWest.Agent
             _ready.TrySetResult(false);
             _begun.TrySetResult(false);
             Stop(); // The run hears it here when the peer went first.
-
             await _owner.Gone.ConfigureAwait(false); // However long Windows takes. The next attempt waits for this too.
             await Task.WhenAny(_revokedSignal.Task, Task.Delay(FinishMs)).ConfigureAwait(false);
             if (_revokedSignal.Task.IsCompleted) await _drained.Task.ConfigureAwait(false);
@@ -814,7 +809,7 @@ namespace EightWest.Agent
             if (hadMedia) _binding.Run.DisposeStopProof(Identity, _begin);
             _binding.Run.DetachMediaObserver(this);
             _binding.Run.RecordHostExit(_binding.Generation, _attempt, hadMedia, everythingGone: true); // See where this is called: every process has ended.
-
+            MakeReport(); // Before another session can begin, because that writes down its own keys.
             _completed.TrySetResult(true);
             Quietly(_binding.WakeScheduler);
         }
@@ -824,6 +819,7 @@ namespace EightWest.Agent
             _abandoned = true;
             Quietly(_port.Dispose);
             Quietly(_screens.Dispose);
+            MakeReport();
             _completed.TrySetResult(true);
         }
 

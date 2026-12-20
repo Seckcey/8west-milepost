@@ -100,7 +100,6 @@ internal static class FronteraPeerControlTests
         Enrollment = 5, Connection = Fill(1, 16), Run = Fill(2, 16), BeginNonce = Fill(3, 16), Session = "t", Binding = "t", Authority = "t", ControlTicket = "t", MediaTicket = "m",
         ViewerOrigin = "https://viewer.example.com", SocketTarget = "wss://relay.example.net", HardExpiry = 1800000000000, Version = 1, Reason = 1, Link = Fill(6, 16), ExchangeKey = Fill(4, 32), SigningKey = Fill(5, 32),
         Kind = 1, Envelope = "a", Other = "b", Sequence = 1, Wall = 1, Generation = 1, Kinds = 1, SeenAt = 1, Until = 1, Why = "stopped", Trigger = "viewer_stop",
-
     };
     private static byte[] Fill(byte value, int size) => Enumerable.Repeat(value, size).ToArray();
 

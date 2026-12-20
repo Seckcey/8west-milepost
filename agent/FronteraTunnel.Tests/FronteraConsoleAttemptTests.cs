@@ -52,7 +52,7 @@ internal static partial class Program
             ("helper not clean", () => AttemptUnclean("a helper that kept something", world => world.Screens.Settles = new FronteraTunnelRunDrain(true, true, false))),
             ("helper crashed before", () => AttemptUnclean("a session with a helper that crashed", world => world.Screens.Settles = new FronteraTunnelRunDrain(false, false, false))),
             ("key held", () => AttemptUnclean("a helper that may hold a key", world => { world.Screens.Settles = new FronteraTunnelRunDrain(false, false, false); world.Screens.Gone = Task.FromResult(false); })),
-            ("recovery", AttemptRecovers), ("recovery refused", AttemptStaysViewing), ("reasons", AttemptReasons), ("a silent line", AttemptSilentLine),
+            ("recovery", AttemptRecovers), ("recovery refused", AttemptStaysViewing), ("reasons", AttemptReasons), ("a silent line", AttemptSilentLine), ("a silent relay", AttemptSilentRelayGoesOn),
             ("helper silent", () => AttemptUnclean("a helper that never answers", world => world.Screens.Silent = true)),
             ("peer not clean", () => AttemptUnclean("a peer that kept something", world => world.Configure = peer => peer.Clean = false)),
             ("wrong account", () => AttemptUnclean("a peer whose account is about another screen", world => world.Configure = peer => peer.WrongAccount = true)),
@@ -149,7 +149,6 @@ internal static partial class Program
         internal int AnswersAfter; // Milliseconds after it was asked. Then the helper says that every key was let go.
         public ulong KeysAccountedAt { get; private set; }
         public string Why { get; internal set; }
-
         public void Invalidate() => Interlocked.Increment(ref Invalidated);
         internal bool Ended;
         public void End() { lock (_gate) { Allowed = default; Ended = true; } }
@@ -197,7 +196,6 @@ internal static partial class Program
         internal bool StaleScreen, WrongAccount, Contradicts, HoldsBegun, OtherTime, OtherReason;
         internal int SaysSoAfter; // Its word about its own Stop takes so many milliseconds to arrive.
         internal string Trigger = "remote_stop", Summary = "origin=peer lease_remaining_ms=1200"; // What it says about why.
-
         internal long StoppedBefore; // In microseconds. Below zero it claims a moment that has not come yet.
         internal int Suspended;
         internal ulong SuspendedUntil;
@@ -209,6 +207,7 @@ internal static partial class Program
         internal string RelayHeard;
         internal bool Clean = true, RelayConfirms = true, RelayAnswers = true, Exits = true;
         internal volatile bool StopsGranting;
+        internal volatile Task Quiet = Task.CompletedTask; // Nothing comes through from the relay until then.
         internal readonly List<Control> Heard = new List<Control>();
         internal int Grants, Terminated, Disposed;
         internal uint Generation = 1, Mapping;
@@ -398,7 +397,8 @@ internal static partial class Program
             return Sign(payload);
         }
         private string Lease(string role, int number, bool forge)
-            => Sign(Object("type", "frontera-lease-v2", "digest", _digest, "role", role, "seq", (long)number, "nonce", Key((byte)(role == "host" ? 31 : 32), (byte)number), "ttlMs", 3000L, "expiresMs", _world.Unix + 3000), forge);
+            => Sign(Object("type", "frontera-lease-v2", "digest", _digest, "role", role, "seq", (long)number, "nonce", Key((byte)(role == "host" ? 31 : 32), (byte)number), "ttlMs", LeaseMs, "expiresMs", _world.Unix + LeaseMs), forge);
+        private long LeaseMs => _world.Console != null ? 10_000 : 3000; // Each kind has what its relay signs at most.
 
         private async Task GrantsAsync()
         {
@@ -406,13 +406,13 @@ internal static partial class Program
             {
                 string viewer = null;
                 for (var number = 1; !_world.Over.IsCancellationRequested && Volatile.Read(ref _ended) == 0 && !StopsGranting; number++)
-
                 {
                     var bad = number == 2; // The first one is always right, so every fault meets a running session.
                     if (!(RepeatLease && bad)) viewer = Lease("viewer", number, Forge && bad);
-                    await SayAsync(new Control(Op.Granted) { Sequence = (ulong)(SkipGrant && bad ? number + 1 : number), Until = FronteraSharedClock.Now + 2_900_000, Wall = (ulong)(_world.Unix + 2900), Envelope = Lease("host", number, false), Other = viewer }).ConfigureAwait(false);
+                    await SayAsync(new Control(Op.Granted) { Sequence = (ulong)(SkipGrant && bad ? number + 1 : number), Until = FronteraSharedClock.Now + (ulong)(LeaseMs - 100) * 1000, Wall = (ulong)(_world.Unix + LeaseMs - 100), Envelope = Lease("host", number, false), Other = viewer }).ConfigureAwait(false);
                     Interlocked.Increment(ref Grants);
                     await Task.Delay(700, _world.Over).ConfigureAwait(false);
+                    await Quiet.ConfigureAwait(false);
                 }
             }
             catch (Exception) { /* The link is over. */ }
@@ -470,7 +470,7 @@ internal static partial class Program
 
         internal readonly PlayedConsole Console; // Null for the cases that speak the older kind.
 
-        /// <param name="console">Speaks frontera_console_v1 from end to end, with the Agent's own readiness loop.</param>
+        /// <param name="console">Speaks frontera_console_v2 from end to end, with the Agent's own readiness loop.</param>
         /// <param name="marker">What an earlier session has left written down.</param>
         internal AttemptWorld(bool policy = true, bool console = false, string marker = null)
         {
@@ -1058,7 +1058,6 @@ internal static partial class Program
         }
     }
 
-
     // A screen on which nobody could stop the technician is never one for typing, whatever else is right.
     private static async Task AttemptNoStop()
     {
@@ -1254,7 +1253,27 @@ internal static partial class Program
             Ends("a manifest for other keys", "trigger=invalid_manifest origin=agent", it => { }, peer => peer.WrongManifest = true, running: false),
             Ends("a screen for a permit that was never given", "trigger=protocol_error origin=agent", it => { }, peer => peer.UnknownPermit = true, running: false),
             Ends("a broken clock", "trigger=clock_error origin=agent terminal=stop_unconfirmed confirmed=false", it => it.Broken = true)).ConfigureAwait(false); // The relay has signed that end, whatever this clock says.
+    }
 
+    // Nothing new comes from the relay for eight seconds, as on a bad Wi-Fi. The leases of this kind outlive that, and nothing that this
+    // computer does by itself slows down meanwhile. After twelve seconds they do not.
+    private static async Task AttemptSilentRelayGoesOn()
+    {
+        using (var world = new AttemptWorld(console: true))
+        {
+            await ConsoleBegun(world).ConfigureAwait(false);
+            var grants = world.Peer.Grants;
+            world.Peer.Quiet = Task.Delay(8000);
+            while (!world.Peer.Quiet.IsCompleted) { Hold(world.Screens.MayLook && !world.Peer.Has(Op.Stop), "somebody still looks"); await Task.Delay(20).ConfigureAwait(false); }
+            await world.Until(() => world.Peer.Grants > grants + 2 && world.Screens.MayLook, "and it goes on").ConfigureAwait(false);
+            var clock = Stopwatch.StartNew();
+            world.Peer.Quiet = Task.Delay(12_000);
+            await world.Until(() => world.Peer.Has(Op.Stop), "the leases run out").ConfigureAwait(false);
+            Hold(clock.ElapsedMilliseconds > 8500 && clock.ElapsedMilliseconds < 11_500 && !world.Screens.MayLook, "after ten seconds, not " + clock.ElapsedMilliseconds);
+            await world.Stopped(true, "a session whose leases ran out").ConfigureAwait(false);
+            await world.Until(() => world.LastEnded != null, "its end is told").ConfigureAwait(false);
+            Hold(world.LastEnded.StartsWith("ended, trigger=lease_expired origin=agent terminal=stop_confirmed confirmed=true", StringComparison.Ordinal), "with its first reason, although the Stop was confirmed: " + world.LastEnded);
+        }
     }
 
     // The line to the broker is silent for longer than the older kind would have borne. The renewal waits for it, and the session goes on.
@@ -1371,5 +1390,4 @@ internal static partial class Program
         Hold(Left(4000, 10_000, 10_000, 10_000) == 4000 && Left(10_000, 4000, 10_000, 10_000) == 4000, "the shorter of the two counts");
         Hold(Left(10_000, 10_000, 60_000, 60_000) == 10_000 && Left(10_000, 10_000, 700, 10_000) == 700 && Left(10_000, 10_000, 10_000, 700) == 700, "and what the peer says can only make it less");
     }
-
 }

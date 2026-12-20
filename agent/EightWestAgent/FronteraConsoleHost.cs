@@ -28,7 +28,6 @@ namespace EightWest.Agent
         /// <param name="port">A new peer for this launch ID, of exactly the approved installation.</param>
         /// <param name="qualify">Checks all of that again and says which installation it is, or null. It takes a moment.</param>
         /// <param name="recovery">Where it is written down that a session may have left a key down. Without it nobody can type.</param>
-
         /// <param name="note">One line for the log about each attempt that is over, see FronteraEndReport.</param>
         internal FronteraConsoleHost(Func<bool> installed, Func<byte[], string, IFronteraPeerPort> port, Func<FronteraForegroundEpochBinding, IFronteraConsoleScreens> screens, Func<string> qualify = null, FronteraInputRecovery recovery = null, Action<string> note = null)
         {
@@ -146,7 +145,6 @@ namespace EightWest.Agent
             try { _note?.Invoke(attempt.Report); }
             catch (Exception) { /* Only a log line. */ }
             try { attempt.Binding.WakeScheduler(); }
-
             catch (Exception) { /* The scheduler looks again by itself. */ }
         }
 

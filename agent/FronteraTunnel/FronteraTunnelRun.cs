@@ -219,7 +219,6 @@ namespace EightWest.Agent
         private long _reports;
         private bool Console => _wire.Offer.Console;
         private long RenewInterval => Proof.RenewalInterval(Console);
-
         private FronteraConsoleReport ReadReport()
         {
             FronteraConsoleReport now = default;
@@ -462,7 +461,6 @@ namespace EightWest.Agent
         // its pipe and monitor have settled, and its transport has been disposed.
         /// <param name="everythingGone">Every process that held anything has ended for certain. That says nothing about whether the Stop
         /// was clean, nor about keys. It only lets somebody connect again.</param>
-
         internal void RecordHostExit(long generation, string attempt, bool hadMedia, bool everythingGone = false) => Change(() =>
         {
             var run = _attempt;
@@ -1248,7 +1246,6 @@ namespace EightWest.Agent
                 || (Console && run.Stage != Stage.Active && !Equals(reply["admission_revision"], original.AdmissionRevision)))
             {
                 StopAttempt(why: "revoked");
-
                 return;
             }
             if (work.Repoll && run.Stage == Stage.Repoll && work.Started >= run.RepollAt) run.Stage = Stage.SignLaunch;

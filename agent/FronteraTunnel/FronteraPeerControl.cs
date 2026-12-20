@@ -93,7 +93,6 @@ namespace EightWest.Agent
                 case FronteraControlOp.HelperGone: return f.U32(ref m.Helper) && m.Helper != 0 && f.Yes(ref m.Planned);
                 case FronteraControlOp.Stop: return f.Choice(ref m.Reason, 2) && m.Reason != 0;
                 case FronteraControlOp.Closing: return Moment(f, ref m.Until) && f.Word(ref m.Trigger, MaximumTrigger) && f.Line(ref m.Summary, MaximumSummary); // When it stopped, and why.
-
                 case FronteraControlOp.Finish:
                 case FronteraControlOp.Finished: return true;
                 case FronteraControlOp.Keys: return f.Raw(ref m.ExchangeKey, 32) && f.Raw(ref m.SigningKey, 32) && !m.ExchangeKey.SequenceEqual(m.SigningKey);

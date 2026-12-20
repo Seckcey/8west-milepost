@@ -246,7 +246,6 @@ namespace EightWest.Agent
                 if (!ReferenceEquals(registration.Launch, _activeLaunch) || !RenewalOpen() || _consumed.ContainsKey(proofId))
                     return false;
                 if (_activeRenewals >= Renewals(_wire.Offer.Console))
-
                 {
                     _wire.Retire(FronteraTunnelRetirement.ProofCapacityExhausted);
                     return false;
