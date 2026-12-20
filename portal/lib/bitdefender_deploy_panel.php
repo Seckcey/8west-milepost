@@ -10,10 +10,12 @@ function bd_deploy_panel_gate_open(PDO $pdo, ?array $rawConfig = null): bool
     return bd_deploy_allowed_tenant_slug($pdo, $rawConfig) !== null;
 }
 
-function bd_deploy_render_panel(?array $context, string $csrf, array $agent): string
+function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?array $flash = null): string
 {
     if ($context === null) {
+        $notice = $flash === null ? '' : '<p role="status" class="alert' . ($flash[0] === 'ok' ? ' alert-ok' : '') . '">' . e($flash[1]) . '</p>';
         return '<section class="card" id="bitdefender-deploy"><h3>Bitdefender protection</h3>'
+            . $notice
             . '<p>Deployment is not available for this computer right now. '
             . 'An administrator can review the connection and deployment requirements in '
             . '<a href="bitdefender.php">Protection</a>.</p></section>';
@@ -30,6 +32,9 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent): st
   <section class="card" id="bitdefender-deploy">
     <div data-bd-protection>
       <h3>Bitdefender protection</h3>
+      <?php if ($flash !== null): ?>
+        <p role="status" class="<?= e($flash[0] === 'ok' ? 'alert alert-ok' : 'alert') ?>"><?= e($flash[1]) ?></p>
+      <?php endif; ?>
       <span class="<?= e(trim('tag ' . MP_BD_STATE_TAGS[$status['key']])) ?>"><?= e($status['label']) ?></span>
       <p data-bd-why><?= e($why) ?></p>
       <?php if ($status['av_status'] === 'none_seen'): ?><strong class="tag tag-st-open"><?= e(MP_BD_NO_AV) ?></strong><?php endif; ?>
@@ -39,13 +44,17 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent): st
     <p class="muted small"><a href="bitdefender.php">Open Protection</a></p>
 
     <?php if (is_array($deployment)): ?>
+      <?php if (bd_deploy_state_in_flight((string)$deployment['state'])): ?>
+        <a class="btn" target="mp-bd-progress-<?= e((string)(int)$agent['id']) ?>" rel="noopener"
+           href="bitdefender_progress_view.php?id=<?= e((string)(int)$agent['id']) ?>">Watch progress</a>
+      <?php endif; ?>
       <p>
         <b><?= e(bd_deploy_state_text((string)$deployment['state'])) ?></b><br>
         <span class="muted small">
           Package <?= e((string)$deployment['package_name']) ?> ·
           started <?= e((string)$deployment['created_at']) ?>
           <?php if ((string)$deployment['state_reason'] !== ''): ?>
-            · reason <?= e((string)$deployment['state_reason']) ?>
+            · <?= e(bd_deploy_outcome_text((string)$deployment['state_reason'])) ?>
           <?php endif; ?>
         </span>
       </p>
@@ -111,7 +120,7 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent): st
       <p><a class="btn" href="<?= e(bd_customer_install_url((int)$agent['client_id'], (int)$agent['id'])) ?>">Review client installation in Protection</a></p>
       <?php endif; ?>
     <?php else: ?>
-      <form method="post" action="<?= e($action) ?>" data-cp-confirm="Install Bitdefender on this computer?" data-cp-confirm-body="It installs the package chosen on the page on this one computer." data-cp-confirm-ok="Install Bitdefender">
+      <form method="post" action="<?= e($action) ?>" data-bd-install-form="<?= e((string)(int)$agent['id']) ?>" data-bd-since="<?= e((string)time()) ?>" data-cp-confirm="Install Bitdefender on this computer?" data-cp-confirm-body="It installs the package chosen on the page on this one computer." data-cp-confirm-ok="Install Bitdefender">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
         <input type="hidden" name="action" value="bitdefender_deploy">
         <label class="lbl" for="bd-package">Installation package</label>
@@ -157,7 +166,7 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent): st
             <tr>
               <td><?= e((string)$event['occurred_at']) ?></td>
               <td><?= e((string)$event['from_state']) ?> &rarr; <?= e((string)$event['to_state']) ?></td>
-              <td><?= e((string)$event['reason_code']) ?></td>
+              <td><?= e($event['reason_code'] ? bd_deploy_outcome_text((string)$event['reason_code']) : '') ?></td>
               <td><?= e((string)$event['source']) ?></td>
             </tr>
           <?php endforeach; ?>

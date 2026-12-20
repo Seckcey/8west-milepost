@@ -31,13 +31,19 @@ if (!$agent || mp_agent_platform($agent) !== 'windows') {
 }
 
 $csrf = csrf_token();
+$notice = $_SESSION['bd_deploy_notice'] ?? [];
+$flash = null;
+if (($notice['tenant'] ?? null) === $tenantId && ($notice['agent'] ?? null) === $id) {
+    $flash = $notice['flash'];
+    unset($_SESSION['bd_deploy_notice']);
+}
 if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
 header('Content-Type: text/html; charset=utf-8');
 header('X-Milepost-Fragment: bitdefender-panel');
 try {
     // Reuse the authenticated scope so tenant_require() cannot reopen the session during reconciliation.
     $context = tenant_scope($tenantId, static fn(): ?array => bd_deploy_page_context(db(), $agent, $user));
-    echo bd_deploy_render_panel($context, $csrf, $agent);
+    echo bd_deploy_render_panel($context, $csrf, $agent, $flash);
 } catch (Throwable $e) {
     http_response_code(503);
     echo bd_deploy_render_panel_error();

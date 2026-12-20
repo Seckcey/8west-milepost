@@ -78,6 +78,48 @@ test('gallery map pages require a populated drawing and the exact technician ref
   }
 });
 
+test('gallery skips the progress JSON and captures both installation states for both roles in every view', () => {
+  const source = fs.readFileSync(path.join(REPO_ROOT, 'portal/tests/screens_gallery.mjs'), 'utf8');
+  const skipped = source.slice(source.indexOf('const SKIP ='), source.indexOf('const NEEDS ='));
+  assert.match(skipped, /'bitdefender_progress\.php':\s*'JSON [^']+progress window[^']*'/);
+  assert.ok(!skipped.includes('bitdefender_progress_view.php'));
+  const definitions = source.slice(source.indexOf('const blockSummary ='), source.indexOf('/** Extra datasets:'));
+  const states = require('node:vm').runInNewContext(definitions + "\nSCREEN_STATES['bitdefender_progress_view.php']");
+  for (const [state, agent] of [['installing', 'bd_sophos'], ['failed', 'bd_consumer']]) {
+    const row = states.find(s => s.state === state);
+    assert.equal(row?.query, 'id={agent.' + agent + '}');
+    assert.equal(row.dataset, 'progress');
+    assert.deepEqual(Array.from(row.roles || ['admin', 'tech']), ['admin', 'tech']);
+    const views = ['desktop-light', 'desktop-dark', 'mobile-light'];
+    assert.deepEqual(Array.from(row.views || views), views);
+  }
+});
+
+test('progress captures require the selected computer and its rendered installation result', async () => {
+  const screen = 'bitdefender_progress_view.php';
+  const page = (id, status, details) => ({ locator: selector => ({
+    getAttribute: async name => name === 'data-progress-url' ? 'bitdefender_progress.php?id=' + id : null,
+    innerText: async () => ({ '#bd-status': status, '#bd-detail': details })[selector],
+  }) });
+  for (const [state, id, name, status, sentence] of [
+    ['installing', 1002, 'Front desk 2', 'Installing', 'Installing can take up to 30 minutes.'],
+    ['failed', 1004, 'X-ray imaging', 'Installation failed', 'The computer could not download the installer.'],
+  ]) {
+    const details = 'Protection for ' + name + '\n' + sentence;
+    const valid = page(id, status, details);
+    for (const role of ['admin', 'tech']) {
+      const visit = (code, window) => check(screen, response(code, ''), { state, role }, window);
+      assert.equal(await visit(200, valid), null);
+      for (const code of [400, 404]) await assert.rejects(visit(code, valid));
+      await assert.rejects(visit(200, page(id, '', '')));
+      await assert.rejects(visit(200, page(999, status, details)));
+      await assert.rejects(visit(200, page(id, status, sentence)));
+      await assert.rejects(visit(200, page(id, status, 'Protection for ' + name)));
+      await assert.rejects(visit(200, page(id, 'Checking installation progress…', details)));
+    }
+  }
+});
+
 test('gallery accepts only the exact map-action method refusal', async () => {
   for (const role of ['admin', 'tech']) {
     assert.equal((await check('network_map_edit.php', response(405, 'POST required.', {allow:'POST'}), {role})).status, 405);

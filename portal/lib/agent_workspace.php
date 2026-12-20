@@ -276,6 +276,13 @@ function render_agent_workspace(array $ctx): void
   </div>
   <div class="cp-tile-body" id="qa-out-body" data-tile-body>
     <p class="qa-state"><span id="qa-out-when"></span></p>
+    <div id="qa-out-cmd" hidden>
+      <strong id="qa-out-cmd-head"></strong> · <span id="qa-out-cmd-label"></span><span id="qa-out-cmd-risk"></span>
+      <details hidden>
+        <summary>Command <span id="qa-out-cmd-note" class="muted small" hidden>Shortened</span></summary>
+        <pre id="qa-out-cmd-text" class="mp-code" hidden></pre>
+      </details>
+    </div>
     <pre id="qa-output" class="mp-code"></pre>
     <p class="qa-late muted small" id="qa-out-late" hidden>This is taking longer than usual. The result will appear under <a href="agent.php?id=<?= $id ?>&amp;tab=timeline" data-ep-tab="timeline">Activity</a>.</p>
   </div>
@@ -447,6 +454,12 @@ function render_agent_workspace(array $ctx): void
   var outTag  = document.getElementById('qa-out-tag');
   var outWhen = document.getElementById('qa-out-when');
   var outLate = document.getElementById('qa-out-late');
+  var outCmd = document.getElementById('qa-out-cmd');
+  var cmdHead = document.getElementById('qa-out-cmd-head');
+  var cmdLabel = document.getElementById('qa-out-cmd-label');
+  var cmdRisk = document.getElementById('qa-out-cmd-risk');
+  var cmdText = document.getElementById('qa-out-cmd-text');
+  var cmdNote = document.getElementById('qa-out-cmd-note');
   var hideBtn = document.getElementById('qa-panel-hide');
   var copyBtn = document.getElementById('qa-panel-copy');
   var runLayout = document.querySelector('[data-run-layout]');
@@ -460,6 +473,7 @@ function render_agent_workspace(array $ctx): void
   // The panel sits beside the list while the Run tab is open and the panel has something to show.
   function dock() { if (runLayout) runLayout.classList.toggle('is-docked', shownTab === 'actions' && !!outCard && !outCard.hidden); }
   if (hideBtn) hideBtn.addEventListener('click', function () { if (outCard) outCard.hidden = true;
+    showCommand(null, '');
     if (timer) { clearTimeout(timer); timer = null; } activeJob = null; if (tile) tile.reset(); dock(); });
   /* The other jobs on this computer still waiting or running, as Recent commands shows them (app.js keeps its
      rows current; no read of its own). */
@@ -498,6 +512,27 @@ function render_agent_workspace(array $ctx): void
     var hours = Math.round(minutes / 60);
     return hours === 1 ? '1 hour' : hours + ' hours';
   }
+  function showCommand(job, title) {
+    var command = job && job.command;
+    var details = cmdText.parentElement;
+    outCmd.hidden = !command;
+    if (!command) {
+      details.hidden = cmdText.hidden = cmdNote.hidden = true;
+      cmdHead.textContent = cmdLabel.textContent = cmdRisk.textContent = cmdText.textContent = '';
+      return;
+    }
+    var hasText = typeof command.text === 'string';
+    var pending = job.status === 'queued' || job.status === 'running';
+    // Open on the first live read, preserve a manual fold on polls, and fold at completion.
+    if (!pending || details.hidden) details.open = pending && hasText;
+    details.hidden = cmdText.hidden = !hasText;
+    var body = hasText ? command.text : '';
+    if (cmdText.textContent !== body) cmdText.textContent = body;
+    cmdNote.hidden = !hasText || !command.truncated;
+    cmdHead.textContent = job.status === 'queued' ? 'Waiting to run' : pending ? 'Running' : 'What ran';
+    cmdLabel.textContent = command.kind === 'command' && title ? title : command.label;
+    cmdRisk.textContent = command.risk ? ' · Risk: ' + command.risk : '';
+  }
   // Fills the panel: what ran, its state, when it started and how long it took, and what came back.
   // `state` is a key of RESULT; `job` is the job as agent_jobs.php sends it, when there is one.
   // Deliberately does NOT scroll: see revealOutput().
@@ -511,6 +546,7 @@ function render_agent_workspace(array $ctx): void
     outTag.textContent = failedWith ? 'Failed (exit code ' + Number(job.exit_code) + ')' : look[0];
     var started = job ? jobTime(job.created_at) : null, ended = job ? jobTime(job.finished_at) : null;
     outWhen.textContent = !started ? '' : whenWords(started) + (ended ? ', took ' + tookWords((ended - started) / 1000) : '');
+    showCommand(job, title);
     outPre.textContent = text;
     outPre.className = 'mp-code' + (state === 'error' || state === 'expired' ? ' qa-err' : '');
     if (outLate) outLate.hidden = state !== 'late';

@@ -4,8 +4,8 @@
  *
  * Served by the screens gallery's own server (portal/tests/screens_gallery.mjs --serve) over its seeded
  * SQLite data. Nothing is stubbed in the page; no outside host is contacted. Names in the data are made
- * up. One case rewrites one response on its way to the page (a live reading with a known uptime and
- * signed-in name) and says so.
+ * up. Live response cases cover a known reading, a refused watch and the return of the empty disk
+ * message after refresh.
  *
  * What it proves:
  *   - five tabs, named Overview, Updates and software, Run, Activity, Details; Run shows tools, a command,
@@ -129,7 +129,7 @@ try {
 
     // Right now: three readings; rates behind one line
     assert.equal(await page.locator('.mp-live h3').evaluate((h) => h.firstChild.textContent.trim()), 'Right now');
-    assert.deepEqual(await texts(page.locator('.cp-now .mp-tile-label')), ['Processor used', 'Memory used', 'Main disk used (C:)']);
+    assert.deepEqual(await texts(page.locator('.cp-now .mp-tile-label')), ['Processor used', 'Memory used', 'Disks']);
     assert.equal(await page.locator('.cp-rates [data-rate]').first().isVisible(), false);
     await page.locator('.cp-rates > summary').click();
     assert.deepEqual(await texts(page.locator('.cp-rates .mp-tile-label')), ['Disk read', 'Disk write', 'Download', 'Upload']);
@@ -230,11 +230,52 @@ try {
       const real = await route.fetch(); let data;
       try { data = await real.json(); } catch { return route.fulfill({ response: real }); }
       data.uptime_secs = 90061; data.logged_user = 'test.person';
+      const volume = { drive: 'C:', label: '<img id=volume-marker>', filesystem: 'NTFS', kind: 'fixed',
+        used_pct: 100, free_gb: 0, size_gb: 128, live: true, as_of: '2026-12-19 12:00:00' };
+      data.volumes = [volume, { ...volume, drive: '/Volumes/My Data é', label: '', filesystem: 'APFS',
+        free_gb: 12, size_gb: null, used_pct: null, live: false },
+        ...Array.from({ length: 30 }, (_, i) => ({ ...volume, drive: '/disk' + i, label: '', used_pct: 75, free_gb: 32 }))];
+      data.volumes_more = 8;
       await route.fulfill({ response: real, json: data });
     });
     await page.goto(url);
     await page.locator('.cp-facts [data-metric="uptime"]', { hasText: '1d 1h' }).waitFor({ timeout: 30000 });
     assert.equal(await page.locator('.cp-facts [data-metric="user"]').innerText(), 'test.person');
+    const disks = page.locator('[data-tile="disks"]');
+    const volumes = disks.locator('.mp-vol');
+    assert.equal(await volumes.count(), 32);
+    assert.match(await disks.innerText(), /and 8 more/i);
+    assert.match(await volumes.first().innerText(), /<img id=volume-marker>/);
+    assert.equal(await disks.locator('img').count(), 0);
+    assert.ok(await volumes.first().locator('.is-full').isVisible());
+    assert.ok(await volumes.nth(2).locator('.is-high').isVisible());
+    const partial = await volumes.nth(1).innerText();
+    assert.match(partial, /\/Volumes\/My Data é/);
+    assert.match(partial, /12(?:\.0+)? GB free/);
+    assert.match(partial, /as of /i);
+    assert.doesNotMatch(partial, /NaN|undefined|null|free of/);
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), 'many disks fit the page');
+    await page.unroute('**/agent_live.php*');
+
+    // An unassigned computer has disk readings on the page but its first live watch returns 404.
+    // Wait for that viewer's release so a pagehide from the previous visit cannot satisfy the check.
+    let refusedViewer;
+    await page.route('**/agent_live.php*', (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      if (params.get('watch') === '1') refusedViewer = params.get('viewer');
+      return route.fulfill({ status: 404, json: { ok: false, error: 'Not found' } });
+    });
+    const released = page.waitForRequest((req) => {
+      const u = new URL(req.url());
+      return refusedViewer && u.pathname.endsWith('/agent_live.php') && u.searchParams.get('watch') === '0'
+        && u.searchParams.get('viewer') === refusedViewer && u.searchParams.get('id') === String(front);
+    });
+    const initialPage = await page.goto(url);
+    await released;
+    const renderedDisks = await page.evaluate((html) => new DOMParser().parseFromString(html, 'text/html')
+      .querySelector('[data-tile="disks"]').textContent.trim(), await initialPage.text());
+    assert.match(renderedDisks, /C:/);
+    assert.equal((await disks.textContent()).trim(), renderedDisks, 'a refused watch keeps the server-rendered disks');
     await page.unroute('**/agent_live.php*');
 
     // remote access ready: Connect is the one filled button, and there is no callout
@@ -285,7 +326,22 @@ try {
     assert.equal(await selected(page), 'Run'); assert.ok(await inView(page, '#recent-commands'));
 
     // has not reported yet
-    await page.goto(base + '/agent.php?id=' + never);
+    const spareUrl = base + '/agent.php?id=' + never;
+    await page.route(spareUrl, async (route) => {
+      const real = await route.fetch();
+      // Clear the initial message so only a refresh can restore it.
+      await route.fulfill({ response: real, body: (await real.text()).replace('No disk information yet.', 'Waiting') });
+    });
+    const serverPage = await page.request.get(spareUrl);
+    const initialDiskText = await page.evaluate((html) => {
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      return doc.querySelector('[data-tile="disks"]').textContent.trim().replace(/^Disks\s*/, '');
+    }, await serverPage.text());
+    assert.equal(initialDiskText, 'No disk information yet.');
+    await page.goto(spareUrl);
+    await disks.getByText('No disk information yet.', { exact: true }).waitFor({ timeout: 30000 });
+    assert.equal(await volumes.count(), 0);
+    await page.unroute(spareUrl);
     assert.deepEqual(await bar(page), ['More actions']);
     assert.equal(await page.locator('.cp-head-note').first().innerText(), 'This computer has not reported yet.');
     assert.equal((await facts(page))['Last seen'], 'Never');

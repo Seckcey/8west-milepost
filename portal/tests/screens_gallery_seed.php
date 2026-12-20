@@ -17,6 +17,7 @@
  *  fresh_install  the house tenant and no people at all (what setup.php shows).
  *  connected  full, plus the integrations whose data lives in Milepost's own tables (UniFi account and
  *             site inventory). Used with the gallery's "connected" stand-ins (screens_gallery_stubs.php).
+ *  progress   a separate connected workspace with two installation histories for the progress window.
  */
 declare(strict_types=1);
 
@@ -27,6 +28,8 @@ declare(strict_types=1);
 //   approvals_done   everything is approved, so nothing is waiting.
 $approvalsSet = in_array($dataset, ['approvals_three', 'approvals_done'], true) ? $dataset : '';
 $reviewSet = $dataset === 'review';
+$progressSet = $dataset === 'progress';
+if ($progressSet) $dataset = 'connected';
 if ($reviewSet) $dataset = 'full';
 if ($approvalsSet !== '') $dataset = 'full';
 if (!$schemaFile || !$outFile || !in_array($dataset, ['full', 'connected', 'empty', 'first_run', 'fresh_install'], true)) {
@@ -431,6 +434,40 @@ $job('LRK-RENDER', 'script', ['script_id' => 3, 'name' => 'Disk usage report', '
 $job('BAG-PARTNER-02', 'powershell', ['command' => 'Get-MpComputerStatus | Select RealTimeProtectionEnabled,AntivirusSignatureAge'], 'done', 0, "RealTimeProtectionEnabled AntivirusSignatureAge\n------------------------- ---------------------\n                    False                     0", 3600);
 $job('CRD-OP2', 'script', ['script_id' => 4, 'name' => 'Flush DNS and renew IP', 'language' => 'cmd'], 'expired', null, '', 86400 * 3 + 600);
 $job('LRK-MBP-JUNE', 'script', ['script_id' => 5, 'name' => 'Check FileVault status', 'language' => 'bash'], 'done', 0, 'FileVault is On.', 86400);
+
+// Keep these deployments out of the computer and Protection screenshots. The window displays
+// the package label, so name each synthetic package for its computer using the actual seeded name.
+if ($progressSet) {
+    foreach (['CRD-FRONT-02' => 'installing', 'CRD-XRAY-01' => 'failed'] as $host => $state) {
+        $agentId = $agentIds[$host];
+        $failed = $state === 'failed';
+        $reason = $failed ? 'download_failed' : '';
+        $installJob = $job($host, 'bitdefender_install', [], $failed ? 'error' : 'running', $failed ? 1 : null, '', 120);
+        $deployment = put($pdo, 'bitdefender_deployments', [
+            'tenant_id' => 1, 'agent_id' => $agentId, 'job_id' => $installJob, 'requested_by' => 2,
+            'package_ref' => 'pkg_' . substr(token(), 0, 32), 'package_name' => 'Protection for ' . $agentRows[$agentId]['display'],
+            'correlation_id' => uuid($installJob), 'idempotency_key' => uuid($agentId), 'ticket_hash' => token(),
+            'link_issued_at' => at(117), 'link_delivered_at' => at(115),
+            'state' => $state, 'state_reason' => $reason, 'created_at' => at(120), 'updated_at' => at(80),
+        ]);
+        $steps = ['requested' => 120, 'authorized' => 119, 'link_acquired' => 117, 'delivered' => 115, 'downloading' => 110];
+        if (!$failed) $steps['verified'] = 85;
+        $steps[$state] = 80;
+        $from = '';
+        foreach ($steps as $to => $age) {
+            put($pdo, 'bitdefender_deployment_events', [
+                'tenant_id' => 1, 'deployment_id' => $deployment, 'from_state' => $from, 'to_state' => $to,
+                'reason_code' => $to === 'failed' ? $reason : '', 'occurred_at' => at($age),
+                'source' => match ($to) {
+                    'requested', 'authorized' => 'portal',
+                    'link_acquired' => 'gateway',
+                    default => 'agent',
+                },
+            ]);
+            $from = $to;
+        }
+    }
+}
 
 // Only the isolated old-command gallery copy has these synthetic histories.
 if ($reviewSet) {

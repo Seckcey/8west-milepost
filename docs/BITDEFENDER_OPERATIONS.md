@@ -225,6 +225,12 @@ shows the reason supplied by the gateway when it recognizes the code.
 
 ## Install and verify one computer
 
+The review uses **ordinary** when included protection is off, the provider is outside 8west or the
+client has no 8 West ID binding. Otherwise, **staff_direct** means staff can install without a current
+customer request for this computer. It uses an ordinary seat and leaves the customer's included
+protection unused. A current request selects **included** and requires a verified member. If the
+basis changes, review the installation again.
+
 1. An admin or tech opens the selected client's computer and reviews its offered packages.
    Use the accepted signed agent 1.25.2 or newer, active on Windows and advertising
    `bitdefender_install`. The technical capability floor remains 1.25.0; the earlier

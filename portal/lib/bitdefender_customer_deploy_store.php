@@ -121,14 +121,14 @@ function bd_customer_validate_job(PDO $pdo, array $deployment, array $raw, bool 
 }
 
 /** Server-side review snapshot binds the confirmation to what the operator saw. */
-function bd_customer_review(array &$session, array $owner, array $binding, array $packages, ?int $now = null): string
+function bd_customer_review(array &$session, array $owner, array $binding, array $packages, ?int $now = null, string $basis = 'ordinary'): string
 {
     $now ??= time();
     $bucket = is_array($session['bd_customer_reviews'] ?? null) ? $session['bd_customer_reviews'] : [];
     foreach ($bucket as $key => $value) if (!is_array($value) || ($value['expires'] ?? 0) < $now) unset($bucket[$key]);
     while (count($bucket) >= 8) array_shift($bucket);
     $token = bin2hex(random_bytes(24));
-    $bucket[$token] = ['owner' => $owner, 'binding' => $binding, 'packages' => $packages, 'expires' => $now + 900,
+    $bucket[$token] = ['owner' => $owner, 'binding' => $binding, 'packages' => $packages, 'basis' => $basis, 'expires' => $now + 900,
         'idempotency_key' => 'bdc-' . bin2hex(random_bytes(16)), 'correlation_id' => mp_security_gateway_intent_id('corr')];
     $session['bd_customer_reviews'] = $bucket; return $token;
 }
@@ -137,7 +137,7 @@ function bd_customer_live_review(array $session, mixed $token, ?int $now): ?arra
 {
     if (!is_string($token) || preg_match('/^[a-f0-9]{48}$/D', $token) !== 1) return null;
     $review = $session['bd_customer_reviews'][$token] ?? null;
-    return is_array($review) && ($review['expires'] ?? 0) >= ($now ?? time()) ? $review : null;
+    return is_array($review) && ($review['expires'] ?? 0) >= ($now ?? time()) ? $review + ['basis' => 'ordinary'] : null;
 }
 
 function bd_customer_review_refusal(array $session, mixed $token, ?int $now = null): string
