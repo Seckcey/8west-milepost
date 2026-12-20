@@ -180,6 +180,16 @@ wm_t('an administrator with Network map on gets the saved map and its edits for 
 $shownAp = array_values(array_filter($tool['map']['nodes'], static fn(array $n): bool => $n['key'] === $apKey))[0] ?? [];
 wm_t('the map the model sees has the administrators\' edits applied', ($shownAp['name'] ?? '') === 'Shop AP (barn)' && $tool['saved_map'] === $v3);
 $calls = [];
+$blocked = $loaders($current, $edits);
+$blocked['edits'] = static function (PDO $p, int $tenant, int $client) use (&$calls): array {
+    $calls[] = ['edits', $tenant, $client];
+    throw new NetworkMapEditRefused('This map cannot be displayed because it has too many saved changes.');
+};
+try { $refused = westy_tool_get_network_topology($pdo, 7, 30, 'admin', $blocked); }
+catch (NetworkMapEditRefused $e) { $refused = null; }
+wm_t('over-limit edits return map unavailable without unedited data or an SNMP fallback',
+    $refused === ['ok' => false, 'reason' => 'unavailable'] && $calls === [['map', 7, 30], ['edits', 7, 30]]);
+$calls = [];
 $fallback = westy_tool_get_network_topology($pdo, 7, 30, 'admin', $loaders(['state' => 'unavailable'], $edits));
 wm_t('until the map tables exist the tool reads the SNMP diagram model instead, like the page',
     $fallback['source'] === 'snmp' && $calls === [['map', 7, 30], ['snmp', 7, 30]] && is_array($fallback['topology']) && !isset($fallback['map']));
@@ -589,6 +599,28 @@ wm_t('network_map_link is one more kind in the existing proposal object, with no
     && count($schema['properties']['proposal']['properties']) === 16);
 wm_t('it costs the schema exactly one enum value, and the schema stays under the measured grammar cliff',
     $bytes - $before === strlen(',"network_map_link"') && $bytes < 1800);
+
+$manualNodes = [];
+for ($i = 1; $i <= 64; $i++) {
+    $manualNodes[] = $edit('manual_node', sprintf('man:%016x', $i), ['type' => 'switch', 'label' => "Attic $i"])
+        + ['created_at' => '2026-11-11 09:00:00'];
+}
+$pairKeys = [$apKey, $swKey]; sort($pairKeys, SORT_STRING);
+$fiber = $edit('link_media', 'p' . substr(hash('sha256', implode('|', $pairKeys)), 0, 16),
+    ['from' => $apKey, 'to' => $swKey, 'media' => 'fiber']);
+$designed = westy_tool_get_network_topology($pdo, 7, 30, 'admin', $loaders($current, [$manualNodes[0], $fiber]));
+$promptMap = westy_network_map_for_prompt($designed);
+$attic = array_column($promptMap['devices'], null, 'key')[$manualNodes[0]['subject']] ?? [];
+$line = array_column($promptMap['links'], null, 'key')[$uplink['key']] ?? [];
+wm_t('Westy identifies a device added by a person without marking it new',
+    ($attic['name'] ?? '') === 'Attic 1' && ($attic['seen_by'] ?? []) === ['Added by a person'] && empty($attic['markers']));
+wm_t('Westy names the person-selected link media', str_contains(strtolower(json_encode($line)), 'fiber'));
+wm_t('Westy still refuses a proposed link to a device no longer seen',
+    westy_network_map_proposal($propose(['action' => 'add_link', 'from' => 'agent:7', 'to' => 'agent:55']), $designed, $thu)['ok'] === false);
+$largest = westy_tool_get_network_topology($pdo, 7, 30, 'admin', $loaders(['map' => $hugeMap] + $current, array_merge($manualMany, $manualNodes)));
+$capped = westy_network_encode_capped(westy_network_map_for_prompt($largest));
+wm_t('all 272 devices feed a valid Westy model capped at 48 KB', count($largest['map']['nodes']) === 272
+    && strlen($capped) <= 48 * 1024 && is_array(json_decode($capped, true)));
 
 echo "ALL $pass CHECKS PASSED; FAIL=$fail\n";
 exit($fail === 0 ? 0 : 1);

@@ -29,6 +29,17 @@ $rawClient = $_POST['client_id'] ?? '';
 $clientId = is_string($rawClient) && preg_match('/^[1-9][0-9]{0,9}$/D', $rawClient) === 1 ? (int)$rawClient : null;
 $json = ($_POST['format'] ?? '') === 'json';
 $user = require_admin($clientId === null ? null : network_integrations_return_path($clientId));
+// The shared check exits on failure. Log the reason with a fixed page name and a canonical id only.
+$sentCsrf = $_POST['csrf'] ?? '';
+$issuedCsrf = $_SESSION['csrf'] ?? '';
+if (!is_string($sentCsrf) || !is_string($issuedCsrf) || $issuedCsrf === '' || !hash_equals($issuedCsrf, $sentCsrf)) {
+    try {
+        audit((int)$user['id'], null, 'security_action_denied', 'client#' . ($clientId ?? 'unknown') . ' reason=csrf page=network_map_edit');
+    } catch (Throwable $e) {
+        // A logging outage must not prevent the shared 403 response.
+        error_log('[milepost] network map CSRF audit failed: ' . get_class($e));
+    }
+}
 csrf_check();
 
 $back = static fn(int $id): string => network_integrations_return_path($id) . '#network-diagram';
@@ -45,12 +56,16 @@ $fromWesty = ($_POST['source'] ?? null) === 'westy';
 if ($fromWesty && !in_array($action, MP_NETWORK_MAP_SUGGESTABLE_ACTIONS, true)) $refuse('That change cannot come from a Westy suggestion.', 422);
 try {
     $result = network_map_edit_handle(db(), tenant_require(), $clientId, (int)$user['id'], $action, $_POST, null,
-        static fn(array $map): array => network_map_layout_positions($map, MP_TOPOLOGY_VIEW_WIDE));
+        static fn(array $map): array => network_map_layout_positions($map, MP_NETWORK_MAP_VIEW_WIDE));
 } catch (NetworkMapEditRefused $e) {
     $refuse($e->getMessage(), $e->status);
 }
 audit((int)$user['id'], null, 'network_map.edit', 'client#' . $clientId . ' action=' . $result['action'] . ' edits=' . (int)$result['written'] . ($fromWesty ? ' source=westy' : ''));
-if ($json) json_out(['ok' => true, 'written' => (int)$result['written'], 'message' => network_map_edit_done($result['action'])]);
+if ($json) {
+    $response = ['ok' => true, 'written' => (int)$result['written'], 'message' => network_map_edit_done($result['action'])];
+    if ($result['action'] === 'add_node') $response['node'] = $result['node'];
+    json_out($response);
+}
 $_SESSION['mp_flash'] = ['ok', network_map_edit_done($result['action'])];
 header('Location: ' . $back($clientId));
 exit;

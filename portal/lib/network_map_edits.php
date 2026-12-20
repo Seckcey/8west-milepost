@@ -1,15 +1,16 @@
 <?php
 /**
  * Administrators' adjustments to a client's automatic network map: positions, labels, types,
- * hidden devices, decisions on inferred links, manual links, the layout lock and "reviewed".
+ * hidden devices, decisions on inferred links, manual devices and links, link media, the layout
+ * lock and "reviewed".
  *
  * Edits live in network_map_edits, keyed to the stable node identity (a managed record's id, or
- * a MAC) or to the stable link key, so the map builder can rebuild as often as it likes without
+ * a MAC), to a link key or to the two devices a link joins. The builder can rebuild without
  * wiping one: the builder never writes this table. Edits are applied when a map is shown
  * (network_map_apply_edits), never written into the saved map.
  *
- * Every action is validated against the saved map before anything is stored. Node and link keys
- * must exist on that map, text is cleaned and capped, and counts are bounded. This file is pure;
+ * Every action is validated against the saved map and its edits before anything is stored.
+ * Text is cleaned and capped, and counts are bounded. This file is pure;
  * storage (fenced on the map version the person saw, through the tenancy seam) is in
  * network_map_edits_store.php, and the caller audits with bounded detail only.
  */
@@ -19,16 +20,72 @@ require_once __DIR__ . '/network_map_build.php';
 const MP_NETWORK_MAP_LABEL_MAX = 64;
 const MP_NETWORK_MAP_NOTE_MAX = 200;
 const MP_NETWORK_MAP_MAX_MANUAL_LINKS = 64;
+const MP_NETWORK_MAP_MAX_MANUAL_NODES = 64;
+const MP_NETWORK_MAP_MAX_LINK_MEDIA = 384;
+const MP_NETWORK_MAP_EDIT_LOAD_MAX = 2000;
 const MP_NETWORK_MAP_CANVAS_MAX = 4000;
 /** The actions a person (or an accepted Westy proposal) can take, and nothing else. */
 const MP_NETWORK_MAP_EDIT_ACTIONS = ['rename', 'set_type', 'hide', 'unhide', 'confirm_link', 'reject_link', 'undo_link',
-    'add_link', 'remove_link', 'save_positions', 'reset_positions', 'lock', 'unlock', 'mark_reviewed'];
+    'add_link', 'remove_link', 'save_positions', 'reset_positions', 'lock', 'unlock', 'mark_reviewed',
+    'add_node', 'remove_node', 'set_link_media'];
 /** The only actions Westy may suggest. An administrator accepts each one; Westy never edits a map itself. */
 const MP_NETWORK_MAP_SUGGESTABLE_ACTIONS = ['confirm_link', 'reject_link', 'add_link'];
 
 final class NetworkMapEditRefused extends RuntimeException
 {
     public function __construct(string $message, public readonly int $status = 422) { parent::__construct($message); }
+}
+
+/** Make a fresh key for a device added by a person. */
+function network_map_manual_node_key(): string
+{
+    return 'man:' . bin2hex(random_bytes(8));
+}
+
+/** Identify a media choice by its unordered pair of device keys. */
+function network_map_media_subject(string $a, string $b): string
+{
+    $pair = strcmp($a, $b) < 0 ? $a . '|' . $b : $b . '|' . $a;
+    return 'p' . substr(hash('sha256', $pair), 0, 16);
+}
+
+/** Resolve both stored ends before comparing pairs. A vanished end leaves the edit dormant. */
+function network_map_stored_pair_subject(array $index, array $value): ?string
+{
+    $from = $value['from'] ?? null;
+    $to = $value['to'] ?? null;
+    if (!is_string($from) || !is_string($to) || !isset($index[$from], $index[$to]) || $index[$from] === $index[$to]) return null;
+    return network_map_media_subject($index[$from], $index[$to]);
+}
+
+/** Include valid manual devices before resolving any other edits, regardless of storage order. */
+function network_map_with_manual_nodes(array $map, array $edits): array
+{
+    foreach ($edits as $edit) {
+        if (($edit['kind'] ?? '') !== 'manual_node') continue;
+        $key = $edit['subject'] ?? null;
+        $value = $edit['value'] ?? null;
+        if (!is_string($key) || !preg_match('/^man:[0-9a-f]{16}$/D', $key) || !is_array($value)
+            || !network_map_node_type_valid($value['type'] ?? null) || !is_string($value['label'] ?? null)) continue;
+        $label = snmp_topology_text($value['label'], MP_NETWORK_MAP_LABEL_MAX);
+        if ($label === '') continue;
+        // The limit applies to new writes only. A restored map may already contain more devices.
+        $map['nodes'][] = ['key' => $key, 'aliases' => [], 'type' => $value['type'], 'name' => $label,
+            'detail' => '', 'ip' => '', 'mac' => '', 'status' => '', 'sources' => ['manual'], 'refs' => [],
+            'state' => 'present', 'first_seen_at' => $edit['created_at'] ?? null, 'last_seen_at' => null,
+            'clients' => [], 'manual' => true];
+    }
+    return $map;
+}
+
+/** Form posts send decimal strings. Reject fractions, signs and non-numeric values before casting. */
+function network_map_edit_coordinate(mixed $raw): int
+{
+    if (is_string($raw) && preg_match('/^[0-9]{1,4}$/D', $raw)) $raw = (int)$raw;
+    if (!is_int($raw) || $raw < 0 || $raw > MP_NETWORK_MAP_CANVAS_MAX) {
+        throw new NetworkMapEditRefused('Choose a position inside the map.');
+    }
+    return $raw;
 }
 
 /** Alias or key → the node's current key, for every node on the saved map. */
@@ -72,6 +129,13 @@ function network_map_edit_text(mixed $raw, int $max, string $what): string
     return $clean;
 }
 
+/** Strip invisible formatting inside a device name without inserting spaces between letters. */
+function network_map_edit_label(mixed $raw): string
+{
+    if (is_string($raw)) $raw = preg_replace('/\p{Cf}/u', '', $raw);
+    return network_map_edit_text($raw, MP_NETWORK_MAP_LABEL_MAX, 'a name');
+}
+
 /**
  * Validate one action against the saved map and the current edits, and return the writes it makes:
  * a list of ['op' => 'set'|'delete', 'kind' => edit kind, 'subject' => key, 'value' => array|null].
@@ -79,14 +143,68 @@ function network_map_edit_text(mixed $raw, int $max, string $what): string
  */
 function network_map_edit_plan(array $map, array $edits, string $action, array $input, int $now, array $positions = [], ?callable $random = null): array
 {
+    $map = network_map_with_manual_nodes($map, $edits);
     $byKind = [];
     foreach ($edits as $edit) $byKind[$edit['kind']][$edit['subject']] = $edit;
     $set = static fn(string $kind, string $subject, array $value): array => ['op' => 'set', 'kind' => $kind, 'subject' => $subject, 'value' => $value];
     $delete = static fn(string $kind, string $subject): array => ['op' => 'delete', 'kind' => $kind, 'subject' => $subject, 'value' => null];
     switch ($action) {
+        case 'add_node':
+            if (count($byKind['manual_node'] ?? []) >= MP_NETWORK_MAP_MAX_MANUAL_NODES) {
+                throw new NetworkMapEditRefused('This map already has ' . MP_NETWORK_MAP_MAX_MANUAL_NODES . ' manually added devices.');
+            }
+            $type = $input['type'] ?? null;
+            if (!network_map_node_type_valid($type)) throw new NetworkMapEditRefused('Choose a device type from the list.');
+            $label = network_map_edit_label($input['label'] ?? null);
+            if ($label === '') throw new NetworkMapEditRefused('Enter a device name.');
+            $x = network_map_edit_coordinate($input['x'] ?? null);
+            $y = network_map_edit_coordinate($input['y'] ?? null);
+            $key = network_map_manual_node_key();
+            return [$set('manual_node', $key, ['type' => $type, 'label' => $label]),
+                $set('node_position', $key, ['x' => $x, 'y' => $y])];
+        case 'remove_node':
+            $node = $input['node'] ?? null;
+            if (!is_string($node) || !preg_match('/^man:[0-9a-f]{16}$/D', $node) || !isset($byKind['manual_node'][$node])) {
+                throw new NetworkMapEditRefused('Only a device added by a person can be removed.');
+            }
+            $ops = [$delete('manual_node', $node)];
+            foreach (['node_position', 'node_label', 'node_type', 'node_hidden'] as $kind) {
+                if (isset($byKind[$kind][$node])) $ops[] = $delete($kind, $node);
+            }
+            foreach (['manual_link', 'link_media'] as $kind) {
+                foreach ($byKind[$kind] ?? [] as $link) {
+                    if (($link['value']['from'] ?? null) === $node || ($link['value']['to'] ?? null) === $node) {
+                        $ops[] = $delete($kind, $link['subject']);
+                    }
+                }
+            }
+            return $ops;
+        case 'set_link_media':
+            $from = network_map_edit_node($map, $input['from'] ?? null);
+            $to = network_map_edit_node($map, $input['to'] ?? null);
+            if ($from === $to) throw new NetworkMapEditRefused('Choose two different devices.');
+            $media = $input['media'] ?? null;
+            if (!is_string($media) || !isset(MP_NETWORK_MAP_MEDIA_KINDS[$media])) {
+                throw new NetworkMapEditRefused('Choose link media from the list.');
+            }
+            $index = network_map_node_index($map);
+            $subject = network_map_media_subject($from, $to);
+            $choices = $byKind['link_media'] ?? [];
+            $ops = [];
+            foreach ($choices as $choice) {
+                if (network_map_stored_pair_subject($index, $choice['value']) === $subject) {
+                    $ops[] = $delete('link_media', $choice['subject']);
+                }
+            }
+            if ($media === 'unknown') return $ops;
+            if (count($choices) - count($ops) >= MP_NETWORK_MAP_MAX_LINK_MEDIA) {
+                throw new NetworkMapEditRefused('This map already has ' . MP_NETWORK_MAP_MAX_LINK_MEDIA . ' saved media choices.');
+            }
+            $ops[] = $set('link_media', $subject, ['from' => $from, 'to' => $to, 'media' => $media]);
+            return $ops;
         case 'rename':
             $node = network_map_edit_node($map, $input['node'] ?? null);
-            $label = network_map_edit_text($input['label'] ?? null, MP_NETWORK_MAP_LABEL_MAX, 'a name');
+            $label = network_map_edit_label($input['label'] ?? null);
             return [$label === '' ? $delete('node_label', $node) : $set('node_label', $node, ['label' => $label])];
         case 'set_type':
             $node = network_map_edit_node($map, $input['node'] ?? null);
@@ -115,10 +233,10 @@ function network_map_edit_plan(array $map, array $edits, string $action, array $
             $note = network_map_edit_text($input['note'] ?? '', MP_NETWORK_MAP_NOTE_MAX, 'a note');
             $manual = $byKind['manual_link'] ?? [];
             if (count($manual) >= MP_NETWORK_MAP_MAX_MANUAL_LINKS) throw new NetworkMapEditRefused('This map already has ' . MP_NETWORK_MAP_MAX_MANUAL_LINKS . ' manual links.');
+            $index = network_map_node_index($map);
+            $want = network_map_media_subject($from, $to);
             foreach ($manual as $edit) {
-                $pair = [$edit['value']['from'] ?? '', $edit['value']['to'] ?? '']; sort($pair);
-                $want = [$from, $to]; sort($want);
-                if ($pair === $want) throw new NetworkMapEditRefused('These two devices already have a manual link.');
+                if (network_map_stored_pair_subject($index, $edit['value']) === $want) throw new NetworkMapEditRefused('These two devices already have a manual link.');
             }
             $id = 'm' . bin2hex(($random ?? static fn(int $n): string => random_bytes($n))(8));
             return [$set('manual_link', $id, ['from' => $from, 'to' => $to, 'note' => $note])];
@@ -133,7 +251,8 @@ function network_map_edit_plan(array $map, array $edits, string $action, array $
                 try { $raw = json_decode($raw, true, 4, JSON_THROW_ON_ERROR); }
                 catch (Throwable $e) { throw new NetworkMapEditRefused('The layout could not be read.'); }
             }
-            if (!is_array($raw) || $raw === [] || count($raw) > MP_NETWORK_MAP_MAX_NODES + MP_NETWORK_MAP_MAX_GHOSTS) throw new NetworkMapEditRefused('The layout could not be read.');
+            $max = MP_NETWORK_MAP_MAX_NODES + MP_NETWORK_MAP_MAX_GHOSTS + MP_NETWORK_MAP_MAX_MANUAL_NODES;
+            if (!is_array($raw) || $raw === [] || count($raw) > $max) throw new NetworkMapEditRefused('The layout could not be read.');
             $ops = [];
             foreach ($raw as $key => $point) {
                 $node = network_map_edit_node($map, (string)$key);
@@ -165,12 +284,14 @@ function network_map_edit_plan(array $map, array $edits, string $action, array $
 }
 
 /**
- * Apply stored edits to a saved map for showing it. Pure. Edits whose device or link is no longer on
- * the map are kept in storage but have no effect; nothing here can add a device the map lacks.
+ * Apply stored edits for display only. A missing endpoint leaves its edits in storage for a later
+ * build. Only explicit manual devices may supplement the discovered devices.
  */
 function network_map_apply_edits(array $map, array $edits): array
 {
+    $map = network_map_with_manual_nodes($map, $edits);
     $index = network_map_node_index($map);
+    $mediaByPair = [];
     $labels = []; $types = []; $hidden = []; $positions = []; $decisions = []; $manual = []; $locked = false; $reviewed = null;
     foreach ($edits as $edit) {
         $value = is_array($edit['value'] ?? null) ? $edit['value'] : [];
@@ -196,6 +317,17 @@ function network_map_apply_edits(array $map, array $edits): array
                 break;
             case 'manual_link':
                 if (preg_match('/^m[0-9a-f]{16}$/D', $subject) === 1 && count($manual) < MP_NETWORK_MAP_MAX_MANUAL_LINKS) $manual[$subject] = $value;
+                break;
+            case 'link_media':
+                $media = $value['media'] ?? null;
+                if (!is_string($media) || !isset(MP_NETWORK_MAP_MEDIA_KINDS[$media]) || $media === 'unknown') break;
+                $pair = network_map_stored_pair_subject($index, $value);
+                if ($pair === null) break;
+                // A rebuild can make previously distinct pairs refer to the same devices.
+                $updated = $edit['updated_at'] ?? '';
+                if (!isset($mediaByPair[$pair]) || $updated >= $mediaByPair[$pair]['updated_at']) {
+                    $mediaByPair[$pair] = ['media' => $media, 'updated_at' => $updated];
+                }
                 break;
             case 'layout_lock':
                 $locked = $locked || ($value['locked'] ?? false) === true;
@@ -234,7 +366,8 @@ function network_map_apply_edits(array $map, array $edits): array
     }
     $manualLinks = [];
     foreach ($manual as $subject => $value) {
-        $from = $index[$value['from'] ?? ''] ?? null; $to = $index[$value['to'] ?? ''] ?? null;
+        $from = is_string($value['from'] ?? null) ? ($index[$value['from']] ?? null) : null;
+        $to = is_string($value['to'] ?? null) ? ($index[$value['to']] ?? null) : null;
         $note = snmp_topology_text($value['note'] ?? '', MP_NETWORK_MAP_NOTE_MAX);
         $manualLinks[] = ['key' => $subject, 'from' => $from, 'to' => $to, 'note' => $note, 'shown' => $from !== null && $to !== null && $from !== $to && isset($nodes[$from], $nodes[$to])];
         if ($from === null || $to === null || $from === $to || !isset($nodes[$from], $nodes[$to])) continue;
@@ -243,9 +376,17 @@ function network_map_apply_edits(array $map, array $edits): array
             'medium' => '', 'from_port' => '', 'to_port' => '', 'parent' => '', 'basis' => $note, 'last_seen_at' => null,
             'confirmed_by_person' => false, 'manual' => true];
     }
+    // Discovery's medium is evidence. Keep it intact even when a person chooses something else.
+    foreach ($links as $i => $link) {
+        $pair = network_map_media_subject($link['from'], $link['to']);
+        $links[$i]['media'] = $mediaByPair[$pair]['media'] ?? (($link['medium'] ?? '') === 'wireless' ? 'wireless' : 'unknown');
+        $links[$i]['media_by_person'] = isset($mediaByPair[$pair]);
+    }
     $map['nodes'] = array_values($nodes);
     $map['links'] = $links;
     $map['state'] = $map['nodes'] === [] ? 'no_nodes' : ($links === [] ? 'no_links' : 'links');
+    $map['counts']['not_seen'] = count(array_filter($nodes, static fn(array $n): bool => $n['state'] === 'not_seen'));
+    $map['counts']['nodes'] = count($nodes) - $map['counts']['not_seen'];
     $map['counts']['inferred'] = count(array_filter($links, static fn(array $l): bool => $l['class'] === 'inferred'));
     $map['counts']['links'] = count($links);
     $map['edits'] = ['locked' => $locked, 'reviewed_at' => $reviewed, 'hidden' => $hiddenNodes, 'rejected' => $rejected,

@@ -21,6 +21,7 @@ register_shutdown_function(static function () use ($fixture): void {
 });
 file_put_contents($fixture . '/lib/bootstrap.php', "<?php\nfunction cfg(string \$key, \$fallback=null){return \$fallback;}\n");
 $portal = dirname(__DIR__);
+require_once $portal . '/lib/asset_version.php';
 foreach (['snmp_foundation.php','tenancy.php','capabilities.php','snmp_collector_contract.php','snmp_polling.php',
     'snmp_network_alerts.php','snmp_health_monitoring.php','snmp_health_pilot_stop.php','snmp_health_pilot.php',
     'snmp_health_assignment.php','snmp_interface_history.php','snmp_network_rules.php','snmp_interfaces.php',
@@ -107,7 +108,10 @@ foreach ($allKeys as $group => $keys) {
             $good = $line !== null && str_contains(' ' . $line->getAttribute('class') . ' ', ' nm-link-' . $class . ' ')
                 && str_contains(' ' . $line->getAttribute('class') . ' ', ' nm-state-' . $state . ' ')
                 && $line->getAttribute('stroke-dasharray') === network_map_link_dash($class, $state);
-            if ($group === 'media') $good = $good && $x->query('.//use[@href="#nm-medium-' . $key . '"]', $dd->item(0))->length === 1;
+            if ($group === 'media') {
+                $good = $good && str_contains($line->getAttribute('class'), MP_NETWORK_MAP_MEDIA_KINDS[$key]['class'])
+                    && $x->query('.//use[@href="#nm-medium-' . $key . '"]', $dd->item(0))->length === 1;
+            }
         } elseif ($good && $group === 'markers') {
             $good = $x->query('.//rect[contains(@class,"nm-marker-' . $key . '")]', $dd->item(0))->length === 1
                 && str_contains($dd->item(0)->textContent, MP_NETWORK_MAP_MARKERS[$key]['badge']);
@@ -116,7 +120,13 @@ foreach ($allKeys as $group => $keys) {
     }
 }
 nmv_t('"Show all" covers every type, marker, class, drawn state and drawn medium in the definition',
-    $entryCount === count(MP_NETWORK_MAP_NODE_TYPES) + count(MP_NETWORK_MAP_MARKERS) + count(MP_NETWORK_MAP_LINK_CLASSES) + 2 + 1);
+    $allKeys['media'] === ['fiber', 'copper', 'wireless']
+    && $entryCount === count(MP_NETWORK_MAP_NODE_TYPES) + count(MP_NETWORK_MAP_MARKERS) + count(MP_NETWORK_MAP_LINK_CLASSES) + 2 + 3
+    && $x->query('//dd[@data-legend="media:unknown"]')->length === 0);
+nmv_t('a wired UniFi link still says Wired without a media label and wireless discovery has no personal attribution',
+    $x->query('//li[@data-link="l8"]/span[normalize-space(.)="Wired"]')->length === 1
+    && !$x->query('//li[@data-link="l8" and contains(.,"Media:")]')->length
+    && $x->query('//li[@data-link="l7"]/span[normalize-space(.)="Media: Wireless"]')->length === 1);
 
 // ── every drawn element matches its legend entry ──
 $drawn = $x->query('//svg[contains(@class,"nm-svg") and contains(@class,"is-wide")]//path[contains(@class,"nm-link")]');
@@ -268,6 +278,157 @@ nmv_t('the map keeps each saved device\'s LLDP check in the new words',
     str_contains($withChecks, 'Link mapping on each device') && str_contains($withChecks, 'Doesn’t report its LLDP neighbours over SNMP'));
 nmv_t('the map card keeps the anchor Westy links to, and offers the map data download',
     str_contains($html, 'id="network-diagram"') && str_contains($html, 'href="network_topology.php?id=30"'));
+
+// Simulate a single installed picture in a private copy. No binary files are needed.
+$source = file_get_contents($fixture . '/lib/network_map_presentation.php');
+$pictureSource = str_replace('declare(strict_types=1);', <<<'PHP'
+declare(strict_types=1);
+namespace MapPictureFixture;
+use RuntimeException;
+function is_file(string $path): bool {
+    return str_ends_with(str_replace('\\', '/', $path), '/public/assets/img/network-devices/gateway.webp');
+}
+function file_exists(string $path): bool { return is_file($path); }
+PHP, $source);
+file_put_contents($fixture . '/lib/picture.php', $pictureSource);
+require $fixture . '/lib/picture.php';
+$sample = $everyMap;
+$sample['nodes'] = [$node('a', 'gateway', 'Gateway'), $node('b', 'switch', 'Switch')];
+$sample['links'] = [$link('ab', 'a', 'b', 'confirmed')];
+$sample['counts'] = ['nodes' => 2, 'not_seen' => 0, 'links' => 1, 'inferred' => 0];
+$picture = 'assets/img/network-devices/gateway.webp';
+$pictureUrl = $picture . '?v=' . rawurlencode(MP_ASSET_VER);
+foreach (['gateway' => $picture, 'switch' => null] as $type => $path) {
+    try { nmv_t("picture lookup for $type", MapPictureFixture\network_map_device_image($type) === $path); }
+    catch (RuntimeException $e) { nmv_t("picture lookup for $type: " . $e->getMessage(), false); }
+}
+ob_start();
+MapPictureFixture\render_network_map_svg(network_map_apply_edits($sample, []), MP_NETWORK_MAP_VIEW_WIDE, 'wide', 'Devices', null);
+$defaults = nmv_xpath((string)ob_get_clean());
+nmv_t('pictures are on by default and designer attributes stay off the read-only map',
+    $defaults->query('//image[@href="' . $pictureUrl . '"]')->length === 1
+    && !$defaults->query('//*[@data-nm-type or @data-nm-manual or @data-nm-from or @data-nm-to]')->length);
+foreach ([true, false] as $images) {
+    ob_start();
+    MapPictureFixture\render_network_map_svg(network_map_apply_edits($sample, []), MP_NETWORK_MAP_VIEW_WIDE,
+        'wide', 'Devices', null, true, ['images' => $images, 'designer' => true]);
+    $drawing = nmv_xpath((string)ob_get_clean());
+    $a = '//a[@data-nm-key="a"]'; $b = '//a[@data-nm-key="b"]';
+    if ($images) {
+        nmv_t('a pictured gateway draws one 48px picture in place of its glyph',
+            $drawing->query($a . '/image[@href="' . $pictureUrl . '" and @width="48" and @height="48"]')->length === 1
+            && $drawing->query($a . '/rect[@class="nm-picture-tile" and @rx > 0]')->length === 1
+            && !$drawing->query($a . '/use')->length);
+        nmv_t('a missing switch picture falls back to the glyph',
+            $drawing->query($b . '/use[@href="#nm-icon-switch"]')->length === 1 && !$drawing->query($b . '/image')->length);
+        // data-nm-manual is "0" for discovered devices and "1" for devices added by a person.
+        nmv_t('designer mode exposes node types and both link ends',
+            $drawing->query($a . '[@data-nm-type="gateway" and @data-nm-manual="0"]')->length === 1
+            && $drawing->query('//path[@data-nm-from="a" and @data-nm-to="b"]')->length === 1);
+    } else {
+        nmv_t('images disabled keeps glyphs even with a picture available',
+            !$drawing->query('//image')->length && $drawing->query($a . '/use[@href="#nm-icon-gateway"]')->length === 1);
+    }
+}
+
+$long = $sample;
+$long['nodes'][0] = $node('a', 'gateway', 'Main office equipment room gateway',
+    ['detail' => 'Gateway next to the equipment cabinet', 'state' => 'not_seen']);
+foreach (['wide' => [MP_NETWORK_MAP_VIEW_WIDE, 16, 20], 'narrow' => [MP_NETWORK_MAP_VIEW_NARROW, 11, 14]] as $variant => [$view, $nameMax, $lineMax]) {
+    ob_start();
+    MapPictureFixture\render_network_map_svg($long, $view, $variant, 'Devices', null, true);
+    $drawing = nmv_xpath((string)ob_get_clean());
+    $linkNode = $drawing->query('//a[@data-nm-key="a" and image]')->item(0);
+    $full = $long['nodes'][0];
+    $note = network_map_node_note($full, ['not_seen']);
+    $fits = $linkNode && str_contains($linkNode->getAttribute('aria-label'), $full['name'])
+        && str_contains($linkNode->getAttribute('aria-label'), $full['detail']) && str_contains($linkNode->getAttribute('aria-label'), $note);
+    foreach (['name' => $full['name'], 'sub' => $full['detail'], 'note' => $note] as $class => $text) {
+        $fits = $fits && $drawing->query('./text[@class="network-topology-node-' . $class . '"]', $linkNode)->item(0)?->textContent
+            === snmp_topology_clip($text, $class === 'name' ? $nameMax : $lineMax);
+    }
+    nmv_t("$variant clips all three lines beside a picture and keeps the full accessible label", $fits);
+}
+
+$card = static function (array $map, array $rows) use ($ready): string {
+    ob_start();
+    try { render_network_map_card($ready($map), null, 30, $rows); return (string)ob_get_contents(); }
+    finally { ob_end_clean(); }
+};
+foreach (['fiber' => 'Fiber', 'copper' => 'Copper', 'wireless' => 'Wireless', 'unknown' => 'Unknown'] as $kind => $word) {
+    $choices = $kind === 'unknown' ? [] : [['kind' => 'link_media', 'subject' => 'p' . substr(hash('sha256', 'a|b'), 0, 16),
+        'value' => ['from' => 'a', 'to' => 'b', 'media' => $kind], 'updated_at' => '2026-11-12 12:00:00']];
+    $out = nmv_xpath($card($sample, $choices));
+    $marks = $out->query('//svg[contains(@class,"is-wide")]//g[contains(@class,"nm-link-marks")]//use');
+    $glyph = MP_NETWORK_MAP_MEDIA_KINDS[$kind]['glyph'];
+    $symbol = $marks->length ? $out->query('//symbol[@id="' . substr($marks->item(0)->getAttribute('href'), 1) . '"]/path')->item(0) : null;
+    nmv_t("$kind line class and midpoint glyph (none for unknown)",
+        $out->query('//path[@data-link="ab" and contains(@class,"nm-media-' . $kind . '")]')->length === 2
+        && ($kind === 'unknown' ? $marks->length === 0 : $marks->length === 1 && $symbol?->getAttribute('d') === $glyph));
+    $entries = $out->query('//dl[contains(@class,"is-shown")]//dd[starts-with(@data-legend,"media:")]');
+    $words = (string)$out->query('//li[@data-link="ab"]')->item(0)?->textContent;
+    if ($kind === 'unknown') {
+        nmv_t('unknown media adds no legend entry', $entries->length === 0);
+        nmv_t('unknown media adds no label or personal attribution to the list',
+            $words !== '' && !preg_match('/Media:|Unknown|person/i', $words));
+    } else {
+        nmv_t("only $word appears in the drawn media legend", $entries->length === 1
+            && $entries->item(0)->getAttribute('data-legend') === "media:$kind" && str_contains($entries->item(0)->textContent, $word));
+        nmv_t("$word in the list with personal choices identified", str_contains($words, "Media: $word (set by a person)"));
+    }
+}
+$wired = $sample;
+$wired['links'][0]['medium'] = 'wired';
+$chosen = nmv_xpath($card($wired, [['kind' => 'link_media', 'subject' => network_map_media_subject('a', 'b'),
+    'value' => ['from' => 'a', 'to' => 'b', 'media' => 'fiber'], 'updated_at' => '2026-11-12 12:00:00']]));
+nmv_t('a personal media choice takes precedence over Wired in the list',
+    $chosen->query('//li[@data-link="ab" and contains(.,"Media: Fiber (set by a person)") and not(contains(.,"Wired"))]')->length === 1);
+foreach ([null, 'unrecognized'] as $medium) {
+    $bad = $sample;
+    if ($medium === null) unset($bad['links'][0]['medium']); else $bad['links'][0]['medium'] = $medium;
+    set_error_handler(static function (int $level, string $message): never { throw new ErrorException($message); });
+    try { nmv_t('unrecognized or absent medium renders without warnings', str_contains($card($bad, []), 'data-link="ab"')); }
+    catch (Throwable $e) { nmv_t('safe medium fallback: ' . $e->getMessage(), false); }
+    finally { restore_error_handler(); }
+}
+
+$big = $sample; $big['nodes'] = []; $big['links'] = []; $big['state'] = 'no_links';
+$big['counts'] = ['nodes' => 160, 'not_seen' => 48, 'links' => 0, 'inferred' => 0];
+foreach (range(1, 208) as $i) $big['nodes'][] = $node("agent:$i", 'computer', "PC $i", ['state' => $i > 160 ? 'not_seen' : 'present']);
+$manual = [];
+foreach (range(1, 64) as $i) $manual[] = ['kind' => 'manual_node', 'subject' => sprintf('man:%016x', $i),
+    'value' => ['type' => 'switch', 'label' => $i === 1 ? '<script>bad()</script>' : "Rack $i"],
+    'created_at' => '2026-11-11 08:00:00', 'updated_at' => '2026-11-11 08:00:00'];
+$fullHtml = $card($big, $manual);
+ob_start();
+render_network_map_svg(network_map_apply_edits($sample, [$manual[0]]), MP_NETWORK_MAP_VIEW_WIDE, 'wide', 'Devices', null, true, ['designer' => true]);
+$designer = nmv_xpath((string)ob_get_clean());
+nmv_t('only the manually added switch carries the manual flag',
+    $designer->query('//a[@data-nm-manual="1" and @data-nm-key="' . $manual[0]['subject'] . '"]')->length === 1
+    && $designer->query('//a[@data-nm-manual="0"]')->length === 2);
+$full = nmv_xpath($fullHtml);
+nmv_t('the list includes all 272 devices', $full->query('//li[starts-with(@id,"nm-node-")]')->length === 272);
+nmv_t('a hostile manual label is escaped', str_contains($fullHtml, '&lt;script&gt;bad()&lt;/script&gt;') && !str_contains($fullHtml, '<script>bad()'));
+foreach (['wide' => MP_NETWORK_MAP_VIEW_WIDE, 'narrow' => MP_NETWORK_MAP_VIEW_NARROW] as $variant => $view) {
+    $svg = $full->query('//svg[contains(@class,"is-' . $variant . '")]')->item(0);
+    $bounds = explode(' ', (string)$svg?->getAttribute('viewbox'));
+    $boxes = $full->query('//svg[contains(@class,"is-' . $variant . '")]//rect[@class="nm-node-box"]');
+    $inside = count($bounds) === 4 && $bounds[2] <= MP_NETWORK_MAP_CANVAS_MAX + $view['node_w'] + $view['pad']
+        && $bounds[3] <= MP_NETWORK_MAP_CANVAS_MAX + $view['node_h'] + $view['pad'];
+    foreach ($boxes as $box) {
+        $x0 = (int)$box->getAttribute('x'); $y0 = (int)$box->getAttribute('y');
+        $inside = $inside && min($x0, $y0) >= 0 && $x0 + (int)$box->getAttribute('width') <= $bounds[2]
+            && $y0 + (int)$box->getAttribute('height') <= $bounds[3];
+    }
+    nmv_t("$variant drawing fits all 272 devices inside the bounded canvas", $boxes->length === 272 && $inside);
+}
+$locked = network_map_apply_edits($big, $manual);
+$locked['edits']['locked'] = true;
+$locked['nodes'][0]['pos'] = [4000, 4000];
+$positions = network_map_layout_positions($locked, MP_NETWORK_MAP_VIEW_WIDE);
+nmv_t('a locked device at the bottom stays put and the other 271 get distinct in-bounds positions',
+    $positions['agent:1'] === [4000, 4000] && count(array_unique(array_map('json_encode', $positions))) === 272
+    && !array_filter($positions, static fn(array $point): bool => min($point) < 0 || max($point) > MP_NETWORK_MAP_CANVAS_MAX));
 
 echo "\nnetwork map presentation: $pass passed, $fail failed\n";
 exit($fail === 0 ? 0 : 1);

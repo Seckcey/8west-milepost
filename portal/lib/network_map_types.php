@@ -10,8 +10,8 @@ declare(strict_types=1);
 const MP_NETWORK_MAP_MODEL_VERSION = 1;
 
 /**
- * Device types, in drawing priority order (rank). A type comes only from an explicit field, never a
- * name. `icon` is the 16x16 stroke drawing (SVG path data) used in the map and in its legend.
+ * Device types, in drawing priority order (rank). Discovery uses explicit fields, never a name.
+ * The additional types after unknown are chosen by a person. Icons are 16x16 stroke paths.
  */
 const MP_NETWORK_MAP_NODE_TYPES = [
     'gateway'      => ['label' => 'Gateway or router', 'rank' => 0,
@@ -32,6 +32,24 @@ const MP_NETWORK_MAP_NODE_TYPES = [
         'icon' => 'M4.5 1h7v14h-7zM7.2 12.6h1.6'],
     'unknown'      => ['label' => 'Unmanaged or unknown device', 'rank' => 8,
         'icon' => 'M8 1.5a6.5 6.5 0 1 0 0 13a6.5 6.5 0 1 0 0-13M6 6.1a2 2 0 1 1 2.8 1.8c-.6.3-.8.7-.8 1.3M8 11.3v.1'],
+    'internet'     => ['label' => 'Internet', 'rank' => 9,
+        'icon' => 'M4 12.5a3 3 0 0 1-.5-6A4.5 4.5 0 0 1 12.3 6a3.3 3.3 0 0 1-.6 6.5H4z'],
+    'modem'        => ['label' => 'Modem', 'rank' => 10,
+        'icon' => 'M2 8.5l2-5h8l2 5v4H2zM2 8.5h12M4.5 10.5h.2M7 10.5h.2M10 10.5h2'],
+    'nas'          => ['label' => 'Network storage (NAS)', 'rank' => 11,
+        'icon' => 'M2 2h12v12H2zM5 2v12M8 2v12M11 2v12M3.5 4v1M6.5 4v1M9.5 4v1M12.5 4v1'],
+    'laptop'       => ['label' => 'Laptop', 'rank' => 12,
+        'icon' => 'M3 2.5h10V11H3zM3 11l-2 2.5h14L13 11'],
+    'camera'       => ['label' => 'Camera', 'rank' => 13,
+        'icon' => 'M1.5 5h3l1-2h5l1 2h3v8h-13zM11 8.8a3 3 0 1 1-6 0a3 3 0 1 1 6 0'],
+    'voip_phone'   => ['label' => 'VoIP phone', 'rank' => 14,
+        'icon' => 'M2 2.5h3V6L3.8 7a11 11 0 0 0 5.2 5.2l1-1.2h3.5v3C7 15 1 9 2 2.5zM8 2h6v5H8z'],
+    'ups'          => ['label' => 'Battery backup (UPS)', 'rank' => 15,
+        'icon' => 'M3 3h10v11H3zM6 3V1h4v2M9 5L6 9h4l-3 3'],
+    'tv_display'   => ['label' => 'TV or display', 'rank' => 16,
+        'icon' => 'M1.5 3h13v9h-13zM5 12l-2 2M11 12l2 2M4 7l2-2'],
+    'iot'          => ['label' => 'IoT device', 'rank' => 17,
+        'icon' => 'M3.5 3.5h9v9h-9zM6 6h4v4H6zM6 1v2.5M10 1v2.5M6 12.5V15M10 12.5V15M1 6h2.5M1 10h2.5M12.5 6H15M12.5 10H15'],
 ];
 
 /** Markers drawn on a device as well as its type: a text badge, and the words in its note. */
@@ -80,6 +98,14 @@ const MP_NETWORK_MAP_LINK_SOURCES = [
     'manual'          => 'Added by a person',
 ];
 
+/** Media shown in the designer, separate from the discovery source's medium. */
+const MP_NETWORK_MAP_MEDIA_KINDS = [
+    'fiber' => ['label' => 'Fiber', 'glyph' => 'M1 8h6l5-5M7 8h8M7 8l5 5', 'class' => 'nm-media-fiber'],
+    'copper' => ['label' => 'Copper', 'glyph' => 'M1 6h14M1 10h14M4 4v8M12 4v8', 'class' => 'nm-media-copper'],
+    'wireless' => ['label' => 'Wireless', 'glyph' => MP_NETWORK_MAP_MEDIA['wireless']['glyph'], 'class' => 'nm-media-wireless'],
+    'unknown' => ['label' => 'Unknown', 'glyph' => null, 'class' => 'nm-media-unknown'],
+];
+
 /** What each node source is called on the page. */
 const MP_NETWORK_MAP_NODE_SOURCES = [
     'unifi' => 'UniFi',
@@ -87,6 +113,7 @@ const MP_NETWORK_MAP_NODE_SOURCES = [
     'agent' => 'Milepost agent',
     'lldp'  => 'Seen over LLDP',
     'lan'   => 'Network scan',
+    'manual' => 'Added by a person',
 ];
 
 /**

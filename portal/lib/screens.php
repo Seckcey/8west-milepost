@@ -95,6 +95,8 @@ function mp_screens(): array
         ['network_integrations.php', '', 'client.php'],
         ['network_device_scan.php', '', 'network_integrations.php'],
         ['network_inventory.php', '', 'network_integrations.php'],
+        ['network_map_view.php', '', 'network_integrations.php'],
+        ['network_map_designer.php', '', 'network_integrations.php'],
         ['unifi_network.php', '', 'network_integrations.php'],
         ['unifi_account.php', '', 'clients.php'],
         ['suite_customer_metadata.php', '', 'clients.php'],

@@ -1,5 +1,6 @@
 /** Real-route checks for gallery fixtures whose role, query or refusal is part of the screen. */
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 
 export async function galleryRouteContracts(page, { screen, state, role, response }) {
   const status = response?.status();
@@ -115,6 +116,25 @@ export async function galleryRouteContracts(page, { screen, state, role, respons
       assert.equal(await page.locator('#customer-more-options').count(), 0, 'MSP owner choice stays in the main form');
       assert.equal(await page.locator('#customer-invite-owner').isVisible(), true, 'MSP owner choice is visible without a disclosure');
     }
+  }
+  if (screen === 'network_map_designer.php' || screen === 'network_map_view.php') {
+    if (role === 'tech') {
+      assert.equal(status, 403);
+      assert.equal(await response.text(), 'This page is for administrators only.');
+      return { status, reason: 'The network map pages are administrator-only.' };
+    }
+    assert.equal(status, 200, 'the clinic map must open for an administrator');
+    const designer = screen === 'network_map_designer.php';
+    const root = designer ? '#nm-designer-canvas[data-client-id="40"]' : '.nm-view';
+    const svg = root + ' svg.nm-svg:visible';
+    const device = svg + ' a.nm-type-switch[aria-label^="Clinic switch,"]' + (designer ? '[data-nm-manual="1"]' : '');
+    const icon = existsSync(new URL('../public/assets/img/network-devices/switch.webp', import.meta.url))
+      ? 'image[href^="assets/img/network-devices/switch.webp?v="]' : 'use[href="#nm-icon-switch"]';
+    assert.equal(await page.locator(svg + ' a.nm-type-computer[aria-label^="Front desk kiosk,"]').count(), 1, 'discovered kiosk');
+    assert.equal(await page.locator(device + ' ' + icon).count(), 1, 'manual switch with its installed picture or fallback glyph');
+    assert.equal(await page.locator(svg + ' path.nm-link-manual.nm-media-copper[data-link="m0000000000000041"]').count(), 1,
+      'manual link with the saved connection type');
+    assert.equal(await page.locator(svg + ' use.nm-medium[href="#nm-medium-copper"]').count(), 1, 'copper marker on the drawing');
   }
   if (screen === 'network_map_edit.php') {
     // This is a POST action, not a GET form. Keep its existing screenshots and prove the refusal.

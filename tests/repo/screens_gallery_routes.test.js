@@ -45,6 +45,39 @@ test('Updates gallery keeps stop, block and open form pictures in separate conte
   }
 });
 
+test('gallery opens both map pages for the same clinic in every view and checks both roles', async () => {
+  const source = fs.readFileSync(path.join(REPO_ROOT, 'portal/tests/screens_gallery.mjs'), 'utf8');
+  const definitions = source.slice(source.indexOf('const blockSummary ='), source.indexOf('/** Extra datasets:'));
+  const screens = require('node:vm').runInNewContext(definitions + '\nSCREEN_STATES');
+  const { ONE_LINE_BUTTON_SCREENS } = await import(pathToFileURL(path.join(REPO_ROOT, 'portal/tests/screens_gallery_button_check.mjs')));
+  for (const screen of ['network_map_designer.php', 'network_map_view.php']) {
+    assert.ok(!ONE_LINE_BUTTON_SCREENS.includes(screen), screen + ' allows labels to wrap');
+    const row = screens[screen]?.find(s => s.state === 'default');
+    assert.equal(row?.query, 'id=40', screen);
+    assert.equal(row.dataset || (row.connected ? 'connected' : 'full'), 'full');
+    assert.deepEqual(Array.from(row.roles || ['admin', 'tech']), ['admin', 'tech']);
+    assert.deepEqual(Array.from(row.views || ['desktop-light', 'desktop-dark', 'mobile-light']),
+      ['desktop-light', 'desktop-dark', 'mobile-light']);
+  }
+});
+
+test('gallery map pages require a populated drawing and the exact technician refusal', async () => {
+  const drawing = missing => ({ locator: selector => ({
+    count: async () => selector.includes(missing) ? 0 : 1,
+  }) });
+  for (const screen of ['network_map_designer.php', 'network_map_view.php']) {
+    assert.equal(await check(screen, response(200, ''), {}, drawing('nothing-missing')), null);
+    for (const missing of ['nm-type-computer', 'nm-type-switch', 'nm-link-manual', 'nm-media-copper', 'nm-medium-copper']) {
+      await assert.rejects(check(screen, response(200, ''), {}, drawing(missing)));
+    }
+    await assert.rejects(check(screen, response(404, 'Not found.'), {}, drawing('nothing-missing')));
+    const tech = {role: 'tech'};
+    assert.equal((await check(screen, response(403, 'This page is for administrators only.'), tech)).status, 403);
+    await assert.rejects(check(screen, response(403, 'Unexpected error'), tech));
+    await assert.rejects(check(screen, response(200, ''), tech, drawing('nothing-missing')));
+  }
+});
+
 test('gallery skips the progress JSON and captures both installation states for both roles in every view', () => {
   const source = fs.readFileSync(path.join(REPO_ROOT, 'portal/tests/screens_gallery.mjs'), 'utf8');
   const skipped = source.slice(source.indexOf('const SKIP ='), source.indexOf('const NEEDS ='));
@@ -138,7 +171,7 @@ test('gallery finished setup must show the disabled setup page with no creation 
 test('gallery keeps affected screenshots and fails unexpected renders after writing evidence', () => {
   const source = fs.readFileSync(path.join(REPO_ROOT, 'portal/tests/screens_gallery.mjs'), 'utf8');
   const skipped = source.slice(source.indexOf('const SKIP ='), source.indexOf('const NEEDS ='));
-  for (const route of ['network_map_edit.php','network_topology.php','setup.php','setup_status.php','install_report.php']) assert.ok(!skipped.includes(route), route);
+  for (const route of ['network_map_edit.php','network_map_designer.php','network_map_view.php','network_topology.php','setup.php','setup_status.php','install_report.php']) assert.ok(!skipped.includes(route), route);
   assert.ok(/'installer_stage\.php':\s*'[^']+'/.test(skipped), 'the POST-only installer stage endpoint needs a gallery skip reason');
   assert.match(skipped, /'patch_stop_action\.php':\s*'POST-only/);
   assert.match(source, /state: 'add-client-more-options', query: 'add=1&onboarding=1', sso: 'house-admin'/);

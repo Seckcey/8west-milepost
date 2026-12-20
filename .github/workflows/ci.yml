@@ -391,6 +391,8 @@ jobs:
           php portal/tests/network_map_presentation_test.php
           php portal/tests/network_map_edits_test.php
           php portal/tests/network_map_edit_endpoint_test.php
+          php portal/tests/network_map_view_page_test.php
+          php portal/tests/network_map_designer_page_test.php
           php portal/tests/snmp_network_rules_test.php
           php portal/tests/lan_deploy_test.php
           php portal/tests/lan_install_test.php
@@ -660,6 +662,7 @@ jobs:
           php portal/tests/snmp_interfaces_db_test.php
           php portal/tests/snmp_lldp_topology_db_test.php
           php portal/tests/network_map_db_test.php
+          php portal/tests/network_map_designer_migration_mysql_test.php
           php portal/tests/network_inventory_db_test.php
           php portal/tests/linux_inventory_db_test.php
       - name: Hardware cleanup evidence on MySQL

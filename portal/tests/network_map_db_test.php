@@ -303,6 +303,133 @@ try {
         nmdb_t('the next good build replaces the placeholder in place', $first['saved'] === true && network_map_load($pdo, 1, 13) !== null
             && (int)$failures(13)['rebuild_failures'] === 0 && (int)$pdo->query('SELECT COUNT(*) FROM network_maps WHERE client_id = 13')->fetchColumn() === 1);
     });
+    mp_test_execute_sql_file($pdo, mp_test_migration('2026-12-21_network_map_designer.sql'));
+    tenant_scope(1, function () use ($pdo, $now): void {
+        $pdo->exec("INSERT INTO clients(id,tenant_id,name) VALUES(14,1,'Design studio')");
+        $snmp = static fn(int $port, int $extra): array => ['nodes' => [
+            ['kind' => 'managed', 'id' => 'd501', 'device_id' => 501, 'name' => 'Core'],
+            ['kind' => 'managed', 'id' => "d$extra", 'device_id' => $extra, 'name' => "Printer $extra"],
+            ['kind' => 'unmanaged', 'id' => 'uabcdef123456', 'name' => 'Office', 'chassis_mac' => 'bc:00:00:00:00:14']],
+            'edges' => [['from' => 'd501', 'to' => 'uabcdef123456', 'from_port' => ['label' => "Port $port"]]]];
+        $first = network_map_rebuild($pdo, 1, 14, $now, fn() => $snmp(1, 502));
+        $version = $first['map_version'];
+        $save = static function (string $action, array $fields) use ($pdo, &$version, $now): array {
+            return network_map_edit_handle($pdo, 1, 14, 1, $action, $fields + ['map_version' => (string)$version], $now);
+        };
+        $rows = static fn() => network_map_edits_load($pdo, 1, 14);
+        $snapshot = static fn() => $pdo->query('SELECT * FROM network_map_edits WHERE tenant_id=1 AND client_id=14 ORDER BY id')->fetchAll();
+        $shown = static fn() => network_map_apply_edits(network_map_load($pdo, 1, 14)['map'], $rows());
+        $old = 'mac:bc:00:00:00:00:14';
+        try {
+            $added = $save('add_node', ['type' => 'switch', 'label' => 'Desk', 'x' => '40', 'y' => '90']);
+            $key = $added['node'] ?? '';
+            nmdb_t('add_node returns the key of the stored manual node', preg_match('/^man:[0-9a-f]{16}$/D', $key) === 1 && count($rows()) === 2);
+            $save('add_link', ['from' => $key, 'to' => $old, 'note' => 'Desk cable']);
+            $save('set_link_media', ['from' => $old, 'to' => 'snmp:501', 'media' => 'fiber']);
+            $save('save_positions', ['positions' => [$old => [140, 220], $key => [100, 40]]]);
+            $before = $snapshot();
+            $pdo->exec("INSERT INTO agents(id,tenant_id,client_id,hostname) VALUES(114,1,14,'OFFICE')");
+            $pdo->prepare('INSERT INTO inventory(agent_id,data_json) VALUES(114,?)')->execute([json_encode(['network' => [
+                ['name' => 'Ethernet', 'mac' => 'bc:00:00:00:00:14', 'ipv4' => '10.1.1.14']]])]);
+            $next = network_map_rebuild($pdo, 1, 14, $now + 600, fn() => $snmp(7, 503));
+            $stale = false;
+            try { $save('save_positions', ['positions' => [$key => [333, 444]]]); }
+            catch (NetworkMapEditRefused $e) { $stale = $e->status === 409; }
+            nmdb_t('rebuild fences a stale drop and leaves all edits byte-for-byte intact', $stale && $before === $snapshot());
+            $version = $next['map_version'];
+            $map = $shown(); $nodes = array_column($map['nodes'], null, 'key');
+            $byClass = array_column($map['links'], null, 'class');
+            $line = $byClass['reported'] ?? []; $manual = $byClass['manual'] ?? [];
+            nmdb_t('a new device, a gone device and a new port preserve both positions, the manual link and the media',
+                isset($nodes['snmp:503']) && ($nodes['snmp:502']['state'] ?? '') === 'not_seen'
+                && ($nodes[$key]['name'] ?? '') === 'Desk' && ($nodes[$key]['pos'] ?? []) === [100, 40]
+                && ($nodes['agent:114']['pos'] ?? []) === [140, 220]
+                && ($manual['from'] ?? '') === 'agent:114' && ($manual['to'] ?? '') === $key
+                && ($line['to_port'] ?? '') === 'Port 7' && ($line['media'] ?? '') === 'fiber'
+                && ($line['key'] ?? '') !== $first['map']['links'][0]['key']);
+            $save('set_link_media', ['from' => 'snmp:501', 'to' => $old, 'media' => 'copper']);
+            $choices = array_values(array_filter($rows(), fn($r) => $r['kind'] === 'link_media'));
+            $ends = $choices[0]['value'] ?? [];
+            nmdb_t('saving through the old alias replaces the old choice with exactly one current pair',
+                count($choices) === 1 && $choices[0]['subject'] === network_map_media_subject('agent:114', 'snmp:501')
+                && !array_diff(['agent:114', 'snmp:501'], [$ends['from'] ?? '', $ends['to'] ?? ''])
+                && (array_column($shown()['links'], 'media', 'class')['reported'] ?? '') === 'copper');
+            $save('set_link_media', ['from' => 'agent:114', 'to' => 'snmp:501', 'media' => 'unknown']);
+            nmdb_t('unknown removes the stored choice', !in_array('link_media', array_column($rows(), 'kind'), true));
+            $save('rename', ['node' => $key, 'label' => 'Corner']);
+            $save('set_type', ['node' => $key, 'type' => 'server']);
+            $save('hide', ['node' => $key]);
+            $remaining = array_values(array_filter($snapshot(), fn($r) => $r['subject_key'] === $old));
+            $save('remove_node', ['node' => $key]);
+            nmdb_t('removing a hidden manual device keeps just the other device position', count($remaining) === 1 && $snapshot() === $remaining);
+            $save('set_link_media', ['from' => 'agent:114', 'to' => 'snmp:501', 'media' => 'copper']);
+            $unrelated = $snapshot();
+            $other = $save('add_node', ['type' => 'switch', 'label' => 'Roof', 'x' => '120', 'y' => '30'])['node'];
+            $save('set_link_media', ['from' => $other, 'to' => 'agent:114', 'media' => 'fiber']);
+            $save('set_link_media', ['from' => 'snmp:501', 'to' => $other, 'media' => 'wireless']);
+            $mediaCount = static fn() => count(array_filter($rows(), static fn($row) => $row['kind'] === 'link_media'));
+            $beforeRemoval = $mediaCount();
+            $save('remove_node', ['node' => $other]);
+            nmdb_t('removing a device frees both touching media choices and preserves the unrelated row unchanged',
+                $beforeRemoval === 3 && $mediaCount() === 1 && $snapshot() === $unrelated);
+            $save('set_link_media', ['from' => 'agent:114', 'to' => 'snmp:501', 'media' => 'unknown']);
+        } catch (RuntimeException $e) {
+            nmdb_t('designer edits across a rebuild: ' . $e->getMessage(), false);
+        }
+        // Keep two real, editable rows among the historical changes for the at-cap checks.
+        $save('rename', ['node' => 'snmp:501', 'label' => 'Core before']);
+        $save('hide', ['node' => 'snmp:501']);
+        $fill = $pdo->prepare("INSERT INTO network_map_edits(tenant_id,client_id,edit_kind,subject_key,value_json,created_at,updated_at)
+            VALUES(1,14,'node_label',?,JSON_OBJECT('label','Saved'),UTC_TIMESTAMP(),UTC_TIMESTAMP())");
+        for ($i = count($snapshot()); $i < 2000; $i++) $fill->execute(["agent:" . (10000 + $i)]);
+        $atCap = $snapshot();
+        nmdb_t('the loader reads all 2,000 saved changes', count($rows()) === 2000);
+        $blocked = false;
+        try { $save('mark_reviewed', []); }
+        catch (NetworkMapEditRefused $e) {
+            $blocked = $e->status === 422 && $e->getMessage() === 'This map has too many changes saved. Remove some before adding more.';
+        }
+        nmdb_t('an extra change is refused at the cap without losing a row', $blocked && $snapshot() === $atCap);
+        $otherRows = static fn(array $raw): array => array_values(array_filter($raw, fn($r) => $r['subject_key'] !== 'snmp:501'));
+        $save('rename', ['node' => 'snmp:501', 'label' => 'Core after']);
+        $afterRename = $snapshot();
+        $labels = array_column(array_filter($rows(), fn($r) => $r['kind'] === 'node_label'), 'value', 'subject');
+        nmdb_t('overwriting a label at 2,000 preserves every other device and the count',
+            count($afterRename) === 2000 && ($labels['snmp:501']['label'] ?? '') === 'Core after'
+            && $otherRows($afterRename) === $otherRows($atCap));
+        $save('unhide', ['node' => 'snmp:501']);
+        $afterDelete = $snapshot();
+        nmdb_t('a delete-only change at 2,000 removes just the hidden row',
+            count($afterDelete) === 1999 && $afterDelete === array_values(array_filter($afterRename,
+                fn($r) => $r['edit_kind'] !== 'node_hidden' || $r['subject_key'] !== 'snmp:501')));
+        $blocked = false;
+        try { $save('add_node', ['type' => 'switch', 'label' => 'Overflow', 'x' => '0', 'y' => '4000']); }
+        catch (NetworkMapEditRefused $e) {
+            $blocked = $e->status === 422 && $e->getMessage() === 'This map has too many changes saved. Remove some before adding more.';
+        }
+        nmdb_t('a two-row add at 1,999 saves neither the node nor its position', $blocked && $snapshot() === $afterDelete);
+        $save('mark_reviewed', []);
+        nmdb_t('one new change fits after freeing a row', count($rows()) === 2000 && in_array('reviewed', array_column($rows(), 'kind'), true));
+        // Simulate a restore from outside the fenced writer. No caller may mistake a prefix for the full map.
+        $fill->execute(['agent:99999']);
+        $overLimit = static function (callable $load): bool {
+            try { $load(); return false; }
+            catch (NetworkMapEditRefused $e) {
+                return $e->status === 422 && $e->getMessage() === 'This map cannot be displayed because it has too many saved changes.';
+            }
+        };
+        nmdb_t('restored edits beyond the load bound are reported instead of silently truncated',
+            $overLimit($rows) && $overLimit(fn() => network_map_edits_for_page($pdo, 1, 14)) && count($snapshot()) === 2001);
+        $restored = $snapshot();
+        $blocked = false;
+        try { $save('rename', ['node' => 'snmp:501', 'label' => 'After restore']); }
+        catch (NetworkMapEditRefused $e) {
+            $blocked = $e->status === 422 && $e->getMessage() === 'This map has too many saved changes to accept edits.';
+        }
+        nmdb_t('a save over the restored limit reports a save refusal and changes no rows',
+            $blocked && !$pdo->inTransaction() && $snapshot() === $restored);
+    });
+
     nmdb_t('a rebuild with no bound tenant is refused', nmdb_throws(fn() => network_map_rebuild($pdo, 1, 11, $now)));
     nmdb_t('a duplicate map row for one client is refused by the schema',
         nmdb_throws(fn() => $pdo->exec("INSERT INTO network_maps(tenant_id,client_id,model_version,content_sha256,map_json,created_at,built_at,changed_at)
