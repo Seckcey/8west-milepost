@@ -449,7 +449,7 @@ function console_run(string $root, string $kind): void
     $page = static function (?array $reply, ?array $record = null) use ($ask, $root): array {
         return mp_frontera_tunnel_page_state($ask($reply), mp_frontera_tunnel_for_agent(mp_frontera_tunnel_config(), 31), 'sso', $record, 1_000_000, $root);
     };
-    $clear = ' Refresh status in a minute. If this stays, restart Windows on it. Choose Restart, not Shut down. If that does not help, report it.';
+    $clear = ' Refresh status in a minute. If this stays, report it.';
     $parts = 'The Frontera parts on this computer are not confirmed as the approved ones. After a start or an update that can take a few minutes. Refresh status. If this stays, report it.';
     $update = 'Frontera needs an update before it can connect to this computer.';
     $none = 'Frontera is not available on this computer right now.';
