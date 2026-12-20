@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/frontera_bridge.php';
+require_once __DIR__ . '/capabilities.php'; // The payloads of sessions on the Windows screen.
 
 const MP_FRONTERA_TUNNEL_PROTOCOL = 'frontera-staff-tunnel-v2';
 const MP_FRONTERA_TUNNEL_PATH = '/v2/milepost';
@@ -14,9 +15,8 @@ const MP_FRONTERA_TUNNEL_MAX_LIFETIME_MS = 1_800_000;
 const MP_FRONTERA_TUNNEL_CONNECT_TIMEOUT_MS = 500;
 const MP_FRONTERA_TUNNEL_CALL_TIMEOUT_MS = 1500;
 const MP_FRONTERA_TUNNEL_STOP_TIMEOUT_MS = 5000;
-// Sessions that follow the Windows screen, also while it is locked and before anybody has signed in. Their requests and
-// replies name this payload. The older kind never does, and neither kind is ever taken for the other.
-const MP_FRONTERA_CONSOLE_PAYLOAD = 'frontera_console_v1';
+// Sessions that follow the Windows screen, also while it is locked and before anybody has signed in, name their payload in
+// requests and replies. The older kind names none, and no kind is ever taken for another.
 // An open desktop that may be shown is 'desktop'. One that may not, because of how Windows asks for approvals there, is 'ordinary'.
 const MP_FRONTERA_CONSOLE_READY = ['prelogon', 'locked', 'desktop'];
 const MP_FRONTERA_CONSOLE_STATES = ['checking', 'paused', 'prelogon', 'locked', 'desktop', 'ordinary', 'unverified', 'remote',
@@ -322,7 +322,7 @@ function mp_frontera_tunnel_console_fields(string $operation, array $request = [
 
 function mp_frontera_tunnel_validate_console_fields(array $input, array $fields): bool
 {
-    return ($input['payload'] ?? null) === MP_FRONTERA_CONSOLE_PAYLOAD
+    return in_array($input['payload'] ?? null, MP_FRONTERA_CONSOLE_PAYLOADS, true)
         && (!in_array('candidate_sha256', $fields, true) || mp_frontera_tunnel_sha256_hex($input['candidate_sha256'] ?? null))
         && (!in_array('console_state', $fields, true)
             || in_array($input['console_state'] ?? null, MP_FRONTERA_CONSOLE_STATES, true))
@@ -523,9 +523,9 @@ function mp_frontera_tunnel_validate_response(
             : null;
     }
 
-    $console = isset($validatedReq['payload']);
+    $payload = $validatedReq['payload'] ?? null;
     // These replies repeat what their request said. A request of the older kind has nothing to repeat.
-    $echo = $console ? array_intersect_key($validatedReq, array_flip(match ($operation) {
+    $echo = $payload !== null ? array_intersect_key($validatedReq, array_flip(match ($operation) {
         'registration_open' => ['payload', 'candidate_sha256'],
         'poll' => ['payload', 'admission_revision', 'report_seq'],
         default => [],
@@ -645,7 +645,7 @@ function mp_frontera_tunnel_validate_response(
             $enrolledBinding = mp_frontera_tunnel_public_key_binding($validatedReq['public_key']);
             $registration = $enrolledBinding === null
                 ? null
-                : mp_frontera_tunnel_validate_registration($reply['registration'], $endpoints, $enrolledBinding, $now, $console);
+                : mp_frontera_tunnel_validate_registration($reply['registration'], $endpoints, $enrolledBinding, $now, $payload);
             if ($registration === null) {
                 return null;
             }
@@ -676,7 +676,7 @@ function mp_frontera_tunnel_validate_response(
                     $endpoints,
                     $enrolledBinding,
                     $now,
-                    $console
+                    $payload
                 );
             if ($bootstrap === null
                 || ($operation === 'register_host' && !hash_equals($validatedReq['session'], $bootstrap['sid']))) {
@@ -741,7 +741,7 @@ function mp_frontera_tunnel_validate_registration(
     array $endpoints,
     string $enrolledBindingHex,
     int $nowMs,
-    bool $console = false
+    ?string $payload = null
 ): ?array {
     $expected = [
         'binding',
@@ -752,10 +752,10 @@ function mp_frontera_tunnel_validate_registration(
         'viewerOrigin',
         'hostOrigin',
         'hostSocketTarget',
-        ...($console ? ['payload', 'admission_revision'] : []),
+        ...($payload !== null ? ['payload', 'admission_revision'] : []),
     ];
     if (!mp_frontera_tunnel_require_exact_fields($reg, $expected)
-        || ($console && ($reg['payload'] !== MP_FRONTERA_CONSOLE_PAYLOAD
+        || ($payload !== null && ($reg['payload'] !== $payload
             || !mp_frontera_tunnel_positive_id($reg['admission_revision'])))
         || !mp_frontera_tunnel_base64url_nonzero($reg['binding'], 32)
         || !mp_frontera_tunnel_scope_differs_from_enrollment($reg['binding'], $enrolledBindingHex)
@@ -786,7 +786,7 @@ function mp_frontera_tunnel_validate_bootstrap(
     array $endpoints,
     string $enrolledBindingHex,
     int $nowMs,
-    bool $console = false
+    ?string $payload = null
 ): ?array {
     $expected = [
         'role',
@@ -800,10 +800,10 @@ function mp_frontera_tunnel_validate_bootstrap(
         'authorityPublicKey',
         'hardExpiryMs',
         'tickets',
-        ...($console ? ['payload'] : []),
+        ...($payload !== null ? ['payload'] : []),
     ];
     if (!mp_frontera_tunnel_require_exact_fields($boot, $expected)
-        || ($console && $boot['payload'] !== MP_FRONTERA_CONSOLE_PAYLOAD)
+        || ($payload !== null && $boot['payload'] !== $payload)
         || $boot['role'] !== $expectedSide
         || !mp_frontera_tunnel_base64url_nonzero($boot['sid'], 16)
         || !mp_frontera_tunnel_base64url_nonzero($boot['binding'], 32)
@@ -852,7 +852,7 @@ function mp_frontera_tunnel_validate_bootstrap(
             'control' => $boot['tickets']['control'],
             'media' => $boot['tickets']['media'],
         ],
-        ...($console ? ['payload' => MP_FRONTERA_CONSOLE_PAYLOAD] : []),
+        ...($payload !== null ? ['payload' => $payload] : []),
     ];
 }
 

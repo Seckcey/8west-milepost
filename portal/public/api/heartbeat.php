@@ -107,14 +107,14 @@ if (isset($in['capabilities']) && is_array($in['capabilities'])) {
     // Sessions on the Windows screen are stored only for the computer that was chosen for them. For every other one the list is
     // what it was before they existed, also when it is full. Nothing that goes wrong here may cost a check-in.
     $consoleChosen = false;
-    if (in_array('frontera_console_v1', $capSet, true)) {
+    if (array_intersect(MP_FRONTERA_CONSOLE_PAYLOADS, $capSet) !== []) {
         try {
             require_once __DIR__ . '/../../lib/frontera_tunnel.php';
             $consoleChosen = mp_frontera_tunnel_console_chosen(mp_frontera_tunnel_config(), (int)$agent['id']);
         } catch (Throwable) {
             // Not chosen.
         }
-        if (!$consoleChosen) $capSet = mp_capabilities_sanitize_without($in['capabilities'], ['frontera_console_v1']);
+        if (!$consoleChosen) $capSet = mp_capabilities_sanitize_without($in['capabilities'], MP_FRONTERA_CONSOLE_PAYLOADS);
     }
     // The terminal key for grant v2 (docs/TERMINAL_USER_SHELL_DESIGN.md §5): 'terminal_v2' is
     // stored only while the agent reports the id of its current term_key; otherwise it is stripped
