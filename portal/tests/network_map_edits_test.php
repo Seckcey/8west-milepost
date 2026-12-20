@@ -209,6 +209,13 @@ function nme_case(string $name, callable $check): void
 $manualKey = 'man:0000000000000001';
 $manualNode = $edit('manual_node', $manualKey, ['type' => 'switch', 'label' => 'Loft']) + ['created_at' => '2026-11-10 09:00:00'];
 $add = ['type' => 'switch', 'label' => "  Lof\u{202E}t\x07 ", 'x' => 0, 'y' => 4000];
+nme_case('add and rename strip invisible formatting inside a name before applying the same length limit',
+    static function () use ($plan, $add): bool {
+        $label = str_repeat('A', 60) . "Lof\u{202E}t";
+        $expected = str_repeat('A', 60) . 'Loft';
+        return $plan('add_node', ['label' => $label] + $add)[0]['value']['label'] === $expected
+            && $plan('rename', ['node' => 'agent:7', 'label' => $label])[0]['value']['label'] === $expected;
+    });
 nme_case('manual keys are fresh and use 16 lowercase hex digits', static function (): bool {
     $a = network_map_manual_node_key();
     return preg_match('/^man:[0-9a-f]{16}$/D', $a) === 1 && $a !== network_map_manual_node_key();
@@ -279,6 +286,18 @@ nme_case('remove_node deletes exactly its own rows and both directions of touchi
 nme_t('remove_node refuses a discovered device with 422', nme_refused(fn() => $plan('remove_node', ['node' => 'agent:7']), 422));
 
 $pair = static fn(string $a, string $b): string => 'p' . substr(hash('sha256', strcmp($a, $b) < 0 ? "$a|$b" : "$b|$a"), 0, 16);
+nme_case('one removal deletes both directions of touching media and leaves the unrelated choice alone',
+    static function () use ($manualNode, $manualKey, $plan, $edit, $pair): bool {
+        $choices = [];
+        foreach ([[$manualKey, 'agent:7'], ['agent:8', $manualKey], ['agent:7', 'agent:8']] as [$from, $to]) {
+            $choices[] = $edit('link_media', $pair($from, $to), ['from' => $from, 'to' => $to, 'media' => 'fiber']);
+        }
+        $ops = $plan('remove_node', ['node' => $manualKey], array_merge([$manualNode], $choices));
+        $deleted = array_column(array_filter($ops, static fn($op) => $op['kind'] === 'link_media'), 'subject');
+        $left = array_values(array_filter($choices, static fn($row) => !in_array($row['subject'], $deleted, true)));
+        return count($ops) === 3 && array_unique(array_column($ops, 'op')) === ['delete']
+            && count($deleted) === 2 && $left === [$choices[2]];
+    });
 nme_case('a manual link accepts media through an alias and keeps the discovery field empty',
     static function () use ($plan, $map, $manualKey, $manualNode, $aliasedLink, $pair): bool {
         $ops = $plan('set_link_media', ['from' => $manualKey, 'to' => 'snmp:1000', 'media' => 'fiber'], [$manualNode, $aliasedLink]);

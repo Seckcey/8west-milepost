@@ -36,5 +36,12 @@ nmp_check('the Network tab links to Design this map',
     $card->query('//a[@href="network_map_designer.php?id=30" and normalize-space(.)="Design this map"]')->length === 1);
 nmp_check('View network map opens this client in a separate tab',
     $card->query('//a[@href="network_map_view.php?id=30" and @target="_blank" and contains(concat(" ",@rel," ")," noopener ") and normalize-space(.)="View network map"]')->length === 1);
+$restored = nmp_call('card', overLimit: true);
+$tab = nmp_xpath($restored['body']);
+nmp_check('a restored map over the edit limit leaves the rest of the Network tab available',
+    $restored['status'] === 200 && $tab->query('//*[@id="network-devices-title" and normalize-space(.)="Saved network devices"]')->length === 1
+    && $tab->query('//*[@id="network-diagram"]//*[@role="status" and normalize-space(.)="This map cannot be displayed because it has too many saved changes."]')->length === 1
+    && !$tab->query('//*[@id="network-diagram"]//svg | //*[@id="network-diagram"]//form')->length
+    && !str_contains($restored['body'], 'Remove some before adding more.'));
 echo "ALL $passed CHECKS PASSED; FAIL=$failed\n";
 exit($failed === 0 ? 0 : 1);

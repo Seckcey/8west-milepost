@@ -3,9 +3,9 @@
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
 
-function nmp_call(string $page, string $role = 'admin', int $id = 30, bool $fragment = false): array
+function nmp_call(string $page, string $role = 'admin', int $id = 30, bool $fragment = false, bool $overLimit = false): array
 {
-    $payload = base64_encode(json_encode(compact('page', 'role', 'id', 'fragment'), JSON_THROW_ON_ERROR));
+    $payload = base64_encode(json_encode(compact('page', 'role', 'id', 'fragment', 'overLimit'), JSON_THROW_ON_ERROR));
     $raw = shell_exec(escapeshellarg(PHP_BINARY) . ' -d display_errors=stderr ' . escapeshellarg(__FILE__) . ' ' . escapeshellarg($payload));
     return json_decode((string)$raw, true, 16, JSON_THROW_ON_ERROR);
 }
@@ -76,12 +76,23 @@ function require_admin(?string $returnTo = null): array {
 }
 function layout_header(string $title, ?array $user, ...$options): void {
     echo '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">',
-        '<link rel="stylesheet" href="assets/css/app.css"></head><body><main>';
+        '<link rel="stylesheet" href="assets/css/app.css"><link rel="stylesheet" href="assets/css/experience.css">',
+        '<script src="assets/js/confirm.js"></script></head><body class="experience-shell">',
+        '<a class="skip-link" href="#main-content">Skip to main content</a>',
+        '<header class="topbar"></header><div class="workspace-bar"></div>',
+        '<main class="container" id="main-content" tabindex="-1">';
 }
-function layout_footer(...$options): void { echo '</main></body></html>'; }
+function layout_footer(...$options): void { echo '</main><footer class="foot"></footer></body></html>'; }
 function mp_page_head(string $title, array $options = []): void {
-    echo '<h1>', e($title), '</h1>';
-    if (is_callable($options['actions'] ?? null)) $options['actions']();
+    echo '<div class="page-head"><div class="page-head-copy"><h1>', e($title), '</h1>';
+    if (!empty($options['summary'])) echo '<p class="page-sub">', e($options['summary']), '</p>';
+    echo '</div>';
+    if (is_callable($options['actions'] ?? null)) {
+        echo '<div class="page-head-actions">';
+        $options['actions']();
+        echo '</div>';
+    }
+    echo '</div>';
 }
 function db(): PDO {
     static $db;
@@ -108,9 +119,21 @@ function network_map_for_page(PDO $pdo, int $tenantId, int $clientId): array {
         'links' => [$link], 'counts' => ['nodes' => 2, 'not_seen' => 0, 'links' => 1, 'inferred' => 0],
         'sources' => [], 'truncated' => false, 'changes' => []]];
 }
-function network_map_edits_for_page(PDO $pdo, int $tenantId, int $clientId): array {
-    if ([$tenantId, $clientId] !== [7, 30]) throw new LogicException('Edits read outside client scope');
-    return $GLOBALS['input']['edits'] ?? [];
+if ($page === 'card') {
+    // Exercise the Network tab's real bounded loader against a restored set of edits.
+    if (!copy("$portal/lib/network_map_edits_store.php", "$root/lib/network_map_edits_store.php")) exit(2);
+    require_once "$root/lib/network_map_edits_store.php";
+    db()->exec('CREATE TABLE network_map_edits (id INTEGER PRIMARY KEY, tenant_id INTEGER, client_id INTEGER,
+        edit_kind TEXT, subject_key TEXT, value_json TEXT, revision INTEGER, updated_by INTEGER, created_at TEXT, updated_at TEXT)');
+    if (!empty($input['overLimit'])) {
+        db()->exec('WITH RECURSIVE ids(id) AS (SELECT 1 UNION ALL SELECT id+1 FROM ids WHERE id<2001)
+            INSERT INTO network_map_edits (id, tenant_id, client_id) SELECT id, 7, 30 FROM ids');
+    }
+} else {
+    function network_map_edits_for_page(PDO $pdo, int $tenantId, int $clientId): array {
+        if ([$tenantId, $clientId] !== [7, 30]) throw new LogicException('Edits read outside client scope');
+        return $GLOBALS['input']['edits'] ?? [];
+    }
 }
 
 // Playwright uses the real edit planner, with an in-memory stand-in for the database.
@@ -129,7 +152,7 @@ register_shutdown_function(static function (): void {
 });
 if ($page === 'card') {
     require_once "$root/lib/snmp_client_presentation.php";
-    render_snmp_client_page(['id' => 30, 'name' => 'Studio'], 30, ['network_map' => network_map_for_page(db(), 7, 30)], csrf_token(), false, null);
+    render_snmp_client_page(['id' => 30, 'name' => 'Studio'], 30, network_map_card_data(db(), 7, 30), csrf_token(), false, null);
 } else {
     require "$root/public/$page";
 }

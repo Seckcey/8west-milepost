@@ -362,6 +362,17 @@ try {
             $remaining = array_values(array_filter($snapshot(), fn($r) => $r['subject_key'] === $old));
             $save('remove_node', ['node' => $key]);
             nmdb_t('removing a hidden manual device keeps just the other device position', count($remaining) === 1 && $snapshot() === $remaining);
+            $save('set_link_media', ['from' => 'agent:114', 'to' => 'snmp:501', 'media' => 'copper']);
+            $unrelated = $snapshot();
+            $other = $save('add_node', ['type' => 'switch', 'label' => 'Roof', 'x' => '120', 'y' => '30'])['node'];
+            $save('set_link_media', ['from' => $other, 'to' => 'agent:114', 'media' => 'fiber']);
+            $save('set_link_media', ['from' => 'snmp:501', 'to' => $other, 'media' => 'wireless']);
+            $mediaCount = static fn() => count(array_filter($rows(), static fn($row) => $row['kind'] === 'link_media'));
+            $beforeRemoval = $mediaCount();
+            $save('remove_node', ['node' => $other]);
+            nmdb_t('removing a device frees both touching media choices and preserves the unrelated row unchanged',
+                $beforeRemoval === 3 && $mediaCount() === 1 && $snapshot() === $unrelated);
+            $save('set_link_media', ['from' => 'agent:114', 'to' => 'snmp:501', 'media' => 'unknown']);
         } catch (RuntimeException $e) {
             nmdb_t('designer edits across a rebuild: ' . $e->getMessage(), false);
         }
@@ -403,7 +414,9 @@ try {
         $fill->execute(['agent:99999']);
         $overLimit = static function (callable $load): bool {
             try { $load(); return false; }
-            catch (NetworkMapEditRefused $e) { return $e->status === 422; }
+            catch (NetworkMapEditRefused $e) {
+                return $e->status === 422 && $e->getMessage() === 'This map cannot be displayed because it has too many saved changes.';
+            }
         };
         nmdb_t('restored edits beyond the load bound are reported instead of silently truncated',
             $overLimit($rows) && $overLimit(fn() => network_map_edits_for_page($pdo, 1, 14)) && count($snapshot()) === 2001);

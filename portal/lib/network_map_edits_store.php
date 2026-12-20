@@ -9,6 +9,19 @@ require_once __DIR__ . '/network_map_store.php';
 
 const MP_NETWORK_MAP_EDIT_LIMIT_MESSAGE = 'This map has too many changes saved. Remove some before adding more.';
 
+/** Keep a refused edit load local to the map card. Never show the unedited map in its place. */
+function network_map_card_data(PDO $pdo, int $tenantId, int $clientId): array
+{
+    $current = network_map_for_page($pdo, $tenantId, $clientId);
+    if ($current['state'] !== 'ready') return ['network_map' => $current];
+    try {
+        $edits = network_map_edits_for_page($pdo, $tenantId, $clientId);
+    } catch (NetworkMapEditRefused $e) {
+        return ['network_map' => ['state' => 'edits_unavailable', 'message' => $e->getMessage()]];
+    }
+    return ['network_map' => $current, 'network_map_edits' => $edits];
+}
+
 /** The page's edits: none before migration. Never present a partial set as a complete map. */
 function network_map_edits_for_page(PDO $pdo, int $tenantId, int $clientId): array
 {
@@ -30,7 +43,9 @@ function network_map_edits_load(PDO $pdo, int $tenantId, int $clientId): array
     $rows = tenant_query($pdo, 'SELECT e.edit_kind, e.subject_key, e.value_json, e.revision, e.updated_by, e.created_at, e.updated_at
             FROM network_map_edits e WHERE e.tenant_id = ? AND e.client_id = ? ORDER BY e.id LIMIT ' . (MP_NETWORK_MAP_EDIT_LOAD_MAX + 1),
         [$tenantId, $clientId], $tenantId)->fetchAll();
-    if (count($rows) > MP_NETWORK_MAP_EDIT_LOAD_MAX) throw new NetworkMapEditRefused(MP_NETWORK_MAP_EDIT_LIMIT_MESSAGE);
+    if (count($rows) > MP_NETWORK_MAP_EDIT_LOAD_MAX) {
+        throw new NetworkMapEditRefused('This map cannot be displayed because it has too many saved changes.');
+    }
     foreach ($rows as $row) {
         try { $value = json_decode((string)$row['value_json'], true, 4, JSON_THROW_ON_ERROR); }
         catch (Throwable $e) { continue; }

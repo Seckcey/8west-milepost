@@ -91,7 +91,11 @@ function westy_tool_get_network_topology(PDO $pdo, int $tenantId, int $clientId,
     $state = is_array($current) ? (string)($current['state'] ?? 'unavailable') : 'unavailable';
     $saved = is_array($current) && is_array($current['map'] ?? null) ? $current['map'] : null;
     if ($state === 'ready' && $saved !== null && is_array($saved['nodes'] ?? null) && is_array($saved['links'] ?? null)) {
-        $edits = ($loaders['edits'] ?? 'network_map_edits_load')($pdo, $tenantId, $clientId);
+        try {
+            $edits = ($loaders['edits'] ?? 'network_map_edits_load')($pdo, $tenantId, $clientId);
+        } catch (NetworkMapEditRefused $e) {
+            return ['ok' => false, 'reason' => 'unavailable'];
+        }
         return $out + ['source' => 'map', 'saved_map' => $saved, 'edits' => $edits, 'map' => network_map_apply_edits($saved, $edits),
             'map_version' => (int)($current['map_version'] ?? 0),
             'built_at' => is_string($current['built_at'] ?? null) ? $current['built_at'] : null,

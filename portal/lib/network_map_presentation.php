@@ -31,6 +31,13 @@ function network_map_device_image(string $type): ?string
     return is_file(__DIR__ . '/../public/' . $path) ? $path : null;
 }
 
+/** Use the same cache version for pictures in the palette and the drawing. */
+function network_map_device_image_url(string $type): ?string
+{
+    $path = network_map_device_image($type);
+    return $path === null ? null : $path . '?v=' . rawurlencode(defined('MP_ASSET_VER') ? (string)MP_ASSET_VER : '1');
+}
+
 /** The displayed connection, including the wireless default for older discovery data. */
 function network_map_display_media(array $link): string
 {
@@ -99,7 +106,7 @@ function network_map_node_note(array $node, array $markers): string
     return '';
 }
 
-/** Which definition entries this map draws, in definition order. Only these appear in the legend. */
+/** Definition keys on this map, in definition order, shared with Westy's drawing. */
 function network_map_legend_keys(array $map, ?int $newSince): array
 {
     $seen = ['types' => [], 'markers' => [], 'classes' => [], 'states' => [], 'media' => []];
@@ -132,7 +139,7 @@ function network_map_legend_all(): array
         'classes' => array_keys(MP_NETWORK_MAP_LINK_CLASSES),
         'states' => array_values(array_filter(array_keys(MP_NETWORK_MAP_LINK_STATES), static fn(string $k): bool =>
             MP_NETWORK_MAP_LINK_STATES[$k]['dash'] !== null || isset(MP_NETWORK_MAP_LINK_STATES[$k]['marker']))),
-        'media' => array_keys(MP_NETWORK_MAP_MEDIA_KINDS),
+        'media' => array_keys(array_filter(MP_NETWORK_MAP_MEDIA_KINDS, static fn(array $kind): bool => $kind['glyph'] !== null)),
     ];
 }
 
@@ -364,11 +371,15 @@ function render_network_map_legend_list(array $keys, string $variant): void
 
 function render_network_map_legend(array $map, ?int $newSince): void
 {
+    $all = network_map_legend_all();
+    $shown = network_map_legend_keys($map, $newSince);
+    // On the page a connection has a legend entry only when it draws a midpoint glyph.
+    $shown['media'] = array_intersect($shown['media'], $all['media']);
     ?>
     <figcaption class="nm-legend">
       <h4 class="nm-legend-title">Legend</h4>
-      <?php render_network_map_legend_list(network_map_legend_keys($map, $newSince), 'shown'); ?>
-      <details class="nm-legend-all"><summary>Show all map symbols</summary><?php render_network_map_legend_list(network_map_legend_all(), 'all'); ?></details>
+      <?php render_network_map_legend_list($shown, 'shown'); ?>
+      <details class="nm-legend-all"><summary>Show all map symbols</summary><?php render_network_map_legend_list($all, 'all'); ?></details>
     </figcaption>
     <?php
 }
@@ -384,6 +395,8 @@ function render_network_map_svg(array $map, array $view, string $variant, string
 {
     $images = $opts['images'] ?? true;
     $designer = $opts['designer'] ?? false;
+    // All three lines beside a picture start at x + 68. The glyph layout keeps its full text widths.
+    $pictureView = ($variant === 'wide' ? ['name_chars' => 18, 'line_chars' => 20] : ['name_chars' => 13, 'line_chars' => 14]) + $view;
     // People's positions apply to the wide drawing; the narrow one always uses the automatic layout.
     $layout = network_map_view_layout($map, $view, $variant === 'wide');
     if ($layout['nodes'] === []) return;
@@ -410,9 +423,9 @@ function render_network_map_svg(array $map, array $view, string $variant, string
         if ($node === null) continue;
         $markers = network_map_node_markers($node, $newSince);
         $note = network_map_node_note($node, $markers);
-        $text = network_map_box_text($node, $view, $newSince);
+        $picture = $images ? network_map_device_image_url($node['type']) : null;
+        $text = network_map_box_text($node, $picture === null ? $view : $pictureView, $newSince);
         $typeLabel = MP_NETWORK_MAP_NODE_TYPES[$node['type']]['label'];
-        $picture = $images ? network_map_device_image($node['type']) : null;
         $sub = (string)$node['ip'] !== '' ? (string)$node['ip'] : (string)$node['detail'];
         $classes = 'nm-node nm-type-' . $node['type'] . ($node['state'] === 'stale' ? ' is-stale' : '');
         foreach ($markers as $marker) $classes .= ' is-' . str_replace('_', '-', $marker);
@@ -502,6 +515,15 @@ function network_map_messages(array $map): array
 function render_network_map_card(array $current, ?array $snmpModel, int $clientId, array $edits = [], ?string $csrf = null): void
 {
     $state = (string)($current['state'] ?? 'unavailable');
+    if ($state === 'edits_unavailable') {
+        ?>
+        <section class="card network-topology-card nm-card" id="network-diagram" aria-labelledby="nm-title" data-network-map-state="edits_unavailable">
+          <h3 id="nm-title">Network map</h3>
+          <p role="status"><?= e($current['message']) ?></p>
+        </section>
+        <?php
+        return;
+    }
     if ($state === 'unavailable') {
         if (is_array($snmpModel) && ($snmpModel['nodes'] ?? []) !== [] && function_exists('render_snmp_client_topology')) render_snmp_client_topology($snmpModel, $clientId);
         return;
@@ -555,13 +577,18 @@ function render_network_map_card(array $current, ?array $snmpModel, int $clientI
             <h4>Links</h4>
             <ul>
             <?php foreach ($links as $link):
+              $media = network_map_display_media($link);
               $sources = implode(' · ', array_map(static fn(string $s): string => MP_NETWORK_MAP_LINK_SOURCES[$s] ?? '', $link['sources']));
               $ports = trim((string)$link['from_port'] . ((string)$link['from_port'] !== '' || (string)$link['to_port'] !== '' ? ' ↔ ' : '') . (string)$link['to_port']); ?>
               <li data-link="<?= e($link['key']) ?>"><span class="network-topology-end"><?= $nodeLink($link['from']) ?></span><span aria-hidden="true">↔</span><span class="sr-only">linked to</span><span class="network-topology-end"><?= $nodeLink($link['to']) ?></span>
                 <span class="nm-class nm-class-<?= e($link['class']) ?>"><?= e(MP_NETWORK_MAP_LINK_CLASSES[$link['class']]['label']) ?></span>
                 <?php if ($link['state'] !== 'present'): ?><span class="network-status-warn"><?= e(MP_NETWORK_MAP_LINK_STATES[$link['state']]['label']) ?></span><?php endif; ?>
                 <span class="muted small"><?= e($sources) ?><?= $ports !== '' ? ' · ' . e($ports) : '' ?></span>
-                <span class="small">Media: <?= e(MP_NETWORK_MAP_MEDIA_KINDS[network_map_display_media($link)]['label']) ?><?= !empty($link['media_by_person']) ? ' (set by a person)' : '' ?></span>
+                <?php if ($media !== 'unknown'): ?>
+                  <span class="small">Media: <?= e(MP_NETWORK_MAP_MEDIA_KINDS[$media]['label']) ?><?= !empty($link['media_by_person']) ? ' (set by a person)' : '' ?></span>
+                <?php elseif (empty($link['media_by_person']) && ($link['medium'] ?? '') === 'wired'): ?>
+                  <span class="small"><?= e(MP_NETWORK_MAP_MEDIA['wired']['label']) ?></span>
+                <?php endif; ?>
                 <?php if ((string)$link['basis'] !== ''): ?><span class="network-topology-seen"><?= e((string)$link['basis']) ?></span><?php endif; ?>
                 <?php if ($editing && $link['class'] === 'inferred'): ?><span class="nm-edit-actions">
                   <form method="post" action="network_map_edit.php"><?php render_network_map_edit_fields($csrf, $clientId, $mapVersion, 'confirm_link'); ?><input type="hidden" name="link" value="<?= e($link['key']) ?>"><button class="btn-sm btn-ghost">Confirm link</button></form>

@@ -199,8 +199,36 @@ nmee_check('a bad CSRF token on a Westy submission leaves exactly the same refus
 nmee_check('the stand-in list of suggestable actions is the real one',
     str_contains($realEdits, "const MP_NETWORK_MAP_SUGGESTABLE_ACTIONS = ['confirm_link', 'reject_link', 'add_link'];"));
 
-// The order of the gates is read from the source: role, then CSRF, then the client, then the change.
 $src = (string)file_get_contents(dirname(__DIR__) . '/public/network_map_edit.php');
+// The audit has to predict the shared check before it exits. Compare the inputs and refusal
+// condition in all three places, ignoring formatting and comments but preserving string literals.
+$code = static function (string $source): string {
+    $text = '';
+    foreach (token_get_all($source) as $token) {
+        if (is_array($token) && in_array($token[0], [T_WHITESPACE, T_COMMENT, T_DOC_COMMENT, T_OPEN_TAG], true)) continue;
+        $text .= is_array($token) ? $token[1] : $token;
+    }
+    return $text;
+};
+$csrfRule = $code(<<<'PHP'
+<?php
+$sent = $_POST['csrf'] ?? '';
+$expected = $_SESSION['csrf'] ?? '';
+if (!is_string($sent) || !is_string($expected) || $expected === '' || !hash_equals($expected, $sent)) {
+PHP);
+$auth = $code((string)file_get_contents(dirname(__DIR__) . '/lib/auth.php'));
+$mock = $code((string)file_get_contents($root . '/lib/render.php'));
+$auditCheck = strtr($code($src), ['$sentCsrf' => '$sent', '$issuedCsrf' => '$expected']);
+$matchesRule = static function (string $source, string $setup) use ($csrfRule): bool {
+    $prefix = 'functioncsrf_check():void{' . $setup . $csrfRule . 'http_response_code(403);exit(';
+    // The refusal sentence may vary. Any additional acceptance or refusal branch must be reviewed.
+    return preg_match('~' . preg_quote($prefix, '~') . "'[^']*'\);\}\}~", $source) === 1;
+};
+nmee_check('the CSRF refusal audit and stand-in accept exactly the inputs allowed by the real csrf_check',
+    $matchesRule($auth, 'session_start_secure();') && $matchesRule($mock, '')
+    && str_contains($auditCheck, $csrfRule . 'try{audit('));
+
+// The order of the gates is read from the source: role, then CSRF, then the client, then the change.
 $at = static fn(string $needle): int => (int)strpos($src, $needle);
 nmee_check('the endpoint checks the role, then CSRF, then the client, before any change',
     $at('require_admin(') < $at('csrf_check()') && $at('csrf_check()') < $at('client_dashboard_find_client(') && $at('client_dashboard_find_client(') < $at('network_map_edit_handle('));

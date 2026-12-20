@@ -180,6 +180,16 @@ wm_t('an administrator with Network map on gets the saved map and its edits for 
 $shownAp = array_values(array_filter($tool['map']['nodes'], static fn(array $n): bool => $n['key'] === $apKey))[0] ?? [];
 wm_t('the map the model sees has the administrators\' edits applied', ($shownAp['name'] ?? '') === 'Shop AP (barn)' && $tool['saved_map'] === $v3);
 $calls = [];
+$blocked = $loaders($current, $edits);
+$blocked['edits'] = static function (PDO $p, int $tenant, int $client) use (&$calls): array {
+    $calls[] = ['edits', $tenant, $client];
+    throw new NetworkMapEditRefused('This map cannot be displayed because it has too many saved changes.');
+};
+try { $refused = westy_tool_get_network_topology($pdo, 7, 30, 'admin', $blocked); }
+catch (NetworkMapEditRefused $e) { $refused = null; }
+wm_t('over-limit edits return map unavailable without unedited data or an SNMP fallback',
+    $refused === ['ok' => false, 'reason' => 'unavailable'] && $calls === [['map', 7, 30], ['edits', 7, 30]]);
+$calls = [];
 $fallback = westy_tool_get_network_topology($pdo, 7, 30, 'admin', $loaders(['state' => 'unavailable'], $edits));
 wm_t('until the map tables exist the tool reads the SNMP diagram model instead, like the page',
     $fallback['source'] === 'snmp' && $calls === [['map', 7, 30], ['snmp', 7, 30]] && is_array($fallback['topology']) && !isset($fallback['map']));

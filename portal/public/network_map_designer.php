@@ -97,7 +97,7 @@ layout_header('Network map designer', $user, false);
       <h2 id="nm-palette-title">Add a device</h2>
       <p>Drag onto the map or press Enter to add at the centre.</p>
       <div class="nm-palette-items">
-      <?php foreach (MP_NETWORK_MAP_NODE_TYPES as $type => $definition): $picture = network_map_device_image($type); ?>
+      <?php foreach (MP_NETWORK_MAP_NODE_TYPES as $type => $definition): $picture = network_map_device_image_url($type); ?>
         <button type="button" draggable="true" data-nm-palette-type="<?= e($type) ?>">
           <?php if ($picture !== null): ?>
             <img src="<?= e($picture) ?>" width="36" height="36" alt="" draggable="false">

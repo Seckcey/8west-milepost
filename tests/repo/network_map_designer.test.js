@@ -8,6 +8,14 @@ const source = fs.readFileSync(path.resolve(__dirname, '../../portal/public/asse
 const js = source
   .replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/[^\n]*/g, '$1');
 
+test('unknown media leaves the link colour to its class and state', () => {
+  const css = fs.readFileSync(path.resolve(__dirname, '../../portal/public/assets/css/app.css'), 'utf8');
+  for (const kind of ['confirmed', 'reported', 'manual', 'inferred']) {
+    assert.match(css, new RegExp('\\.nm-link-' + kind + '\\s*\\{[^}]*\\bstroke\\s*:'));
+  }
+  assert.doesNotMatch(css, /\.nm-media-unknown\b[^{}]*\{[^}]*\bstroke\s*:/);
+});
+
 test('network_map_designer swaps only parsed fragments and uses no unsafe markup, dialogs, storage or console', () => {
   assert.doesNotThrow(() => new Script(source, { filename: 'network_map_designer.js' }));
   assert.doesNotMatch(js, /\b(?:innerHTML|insertAdjacentHTML|outerHTML|localStorage|sessionStorage|cookie)\b/);

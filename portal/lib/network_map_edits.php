@@ -129,6 +129,13 @@ function network_map_edit_text(mixed $raw, int $max, string $what): string
     return $clean;
 }
 
+/** Strip invisible formatting inside a device name without inserting spaces between letters. */
+function network_map_edit_label(mixed $raw): string
+{
+    if (is_string($raw)) $raw = preg_replace('/\p{Cf}/u', '', $raw);
+    return network_map_edit_text($raw, MP_NETWORK_MAP_LABEL_MAX, 'a name');
+}
+
 /**
  * Validate one action against the saved map and the current edits, and return the writes it makes:
  * a list of ['op' => 'set'|'delete', 'kind' => edit kind, 'subject' => key, 'value' => array|null].
@@ -148,10 +155,7 @@ function network_map_edit_plan(array $map, array $edits, string $action, array $
             }
             $type = $input['type'] ?? null;
             if (!network_map_node_type_valid($type)) throw new NetworkMapEditRefused('Choose a device type from the list.');
-            $raw = $input['label'] ?? null;
-            // Remove invisible formatting inside a name without inserting spaces between letters.
-            if (is_string($raw)) $raw = preg_replace('/\p{Cf}/u', '', $raw);
-            $label = network_map_edit_text($raw, MP_NETWORK_MAP_LABEL_MAX, 'a name');
+            $label = network_map_edit_label($input['label'] ?? null);
             if ($label === '') throw new NetworkMapEditRefused('Enter a device name.');
             $x = network_map_edit_coordinate($input['x'] ?? null);
             $y = network_map_edit_coordinate($input['y'] ?? null);
@@ -167,9 +171,11 @@ function network_map_edit_plan(array $map, array $edits, string $action, array $
             foreach (['node_position', 'node_label', 'node_type', 'node_hidden'] as $kind) {
                 if (isset($byKind[$kind][$node])) $ops[] = $delete($kind, $node);
             }
-            foreach ($byKind['manual_link'] ?? [] as $link) {
-                if (($link['value']['from'] ?? null) === $node || ($link['value']['to'] ?? null) === $node) {
-                    $ops[] = $delete('manual_link', $link['subject']);
+            foreach (['manual_link', 'link_media'] as $kind) {
+                foreach ($byKind[$kind] ?? [] as $link) {
+                    if (($link['value']['from'] ?? null) === $node || ($link['value']['to'] ?? null) === $node) {
+                        $ops[] = $delete($kind, $link['subject']);
+                    }
                 }
             }
             return $ops;
@@ -198,7 +204,7 @@ function network_map_edit_plan(array $map, array $edits, string $action, array $
             return $ops;
         case 'rename':
             $node = network_map_edit_node($map, $input['node'] ?? null);
-            $label = network_map_edit_text($input['label'] ?? null, MP_NETWORK_MAP_LABEL_MAX, 'a name');
+            $label = network_map_edit_label($input['label'] ?? null);
             return [$label === '' ? $delete('node_label', $node) : $set('node_label', $node, ['label' => $label])];
         case 'set_type':
             $node = network_map_edit_node($map, $input['node'] ?? null);

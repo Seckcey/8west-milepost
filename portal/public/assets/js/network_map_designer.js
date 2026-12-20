@@ -60,6 +60,7 @@
     queue = queue.then(async () => {
       if (stopped) { pending--; return; }
       let written = false;
+      let failure = 'Could not save. Check the connection and try again.';
       try {
         const response = await fetch('network_map_edit.php', {
           method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json' },
@@ -67,11 +68,14 @@
             map_version: mapVersion, action, format: 'json' })
         });
         if (response.status === 409) return conflict();
+        failure = 'Reload the page and try again. You may be asked to sign in.';
         const result = await response.json();
-        if (!response.ok || result.ok !== true) {
-          throw new Error(result.error || 'The change could not be saved.');
+        if (!response.ok || result?.ok !== true) {
+          if (typeof result?.error === 'string' && result.error.trim()) failure = result.error;
+          throw new Error('Edit refused');
         }
         written = true;
+        failure = 'Change saved. Reload to see the updated map. You may be asked to sign in.';
         if (selection === selected && result.node) selected = { node: result.node };
         await refreshCanvas();
         if (!stopped && action === 'add_link' && selection === selected) {
@@ -89,11 +93,10 @@
         }
         if (!stopped && pending === 1 && !keyboard) setStatus('saved', 'All changes saved');
         return true;
-      } catch (error) {
+      } catch {
         if (!stopped) {
           if (!written && selection === selected && action !== 'save_positions') showSelection();
-          setStatus('error', written ? 'Change saved. Reload to see the updated map.'
-            : error.message || 'Could not save. Check the connection and try again.');
+          setStatus('error', failure);
         }
         return written ? null : false;
       } finally {
@@ -168,7 +171,10 @@
     svg.addEventListener('click', choose);
     svg.addEventListener('dragstart', event => event.preventDefault());
     svg.addEventListener('dragover', event => {
-      if (paletteType && !stopped) event.preventDefault();
+      if (paletteType && !stopped) {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'copy';
+      }
     });
     svg.addEventListener('drop', event => {
       event.preventDefault();
@@ -281,7 +287,12 @@
     showSelection();
   });
   lock.addEventListener('click', () => saveEdit(canvas.dataset.locked === '1' ? 'unlock' : 'lock'));
-  root.querySelector('#nm-reset').addEventListener('click', () => saveEdit('reset_positions'));
+  root.querySelector('#nm-reset').addEventListener('click', async () => {
+    if (stopped) return;
+    if (await window.mpConfirm({ title: 'Reset layout?',
+      body: 'This discards every saved position on this map and restores the automatic layout.',
+      ok: 'Reset layout', danger: true })) saveEdit('reset_positions');
+  });
   root.querySelector('#nm-review').addEventListener('click', () => saveEdit('mark_reviewed'));
 
   function point(event, inverse = svg.getScreenCTM().inverse()) {
@@ -304,9 +315,30 @@
 
   const clamp = n => Math.max(0, Math.min(4000, Math.round(n)));
   let paletteType = null;
+  const pendingAdds = new Set();
+
+  // Reserve the centre until its new device arrives in the refreshed drawing, even on a rapid second click.
+  function centrePosition(w, h) {
+    const box = svg.viewBox.baseVal;
+    const x = clamp(box.x + (box.width - w) / 2), y = clamp(box.y + (box.height - h) / 2);
+    const occupied = [...Array.from(nodes.values(), position), ...pendingAdds];
+    const free = (u, v) => !occupied.some(([a, b]) => Math.abs(a - u) < w && Math.abs(b - v) < h);
+    if (free(x, y)) return [x, y];
+    for (let step = 1; step <= 4000 / h; step++) {
+      const dx = step * (w + 12), dy = step * (h + 12);
+      for (const [u, v] of [[x + dx, y], [x - dx, y], [x, y + dy], [x, y - dy]]) {
+        if (u === clamp(u) && v === clamp(v) && free(u, v)) return [u, v];
+      }
+    }
+    return [x, y];
+  }
+
   function addNode(type, at) {
-    saveEdit('add_node', { type, label: types.get(type),
-      x: clamp(at.x - Number(svg.dataset.nmNodeW) / 2), y: clamp(at.y - Number(svg.dataset.nmNodeH) / 2) });
+    const w = Number(svg.dataset.nmNodeW), h = Number(svg.dataset.nmNodeH);
+    const xy = at ? [clamp(at.x - w / 2), clamp(at.y - h / 2)] : centrePosition(w, h);
+    pendingAdds.add(xy);
+    saveEdit('add_node', { type, label: types.get(type), x: xy[0], y: xy[1] })
+      .finally(() => pendingAdds.delete(xy));
   }
   palette.addEventListener('dragstart', event => {
     paletteType = event.target.closest('[data-nm-palette-type]')?.dataset.nmPaletteType;
@@ -318,8 +350,7 @@
   palette.addEventListener('click', event => {
     const item = event.target.closest('[data-nm-palette-type]');
     if (!item) return;
-    const box = svg.viewBox.baseVal;
-    addNode(item.dataset.nmPaletteType, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
+    addNode(item.dataset.nmPaletteType);
   });
 
   function position(node) {
@@ -366,6 +397,7 @@
     skipClick = false;
     const node = event.target.closest('[data-nm-key]');
     if (event.target !== svg && (!node || connecting || stopped)) return;
+    if (node) event.preventDefault(); // Keep the SVG anchor's native link drag from taking the pointer.
     const inverse = svg.getScreenCTM().inverse();
     const box = svg.viewBox.baseVal;
     drag = { node, inverse, start: point(event, inverse), id: event.pointerId, moved: false,

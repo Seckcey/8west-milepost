@@ -1037,7 +1037,6 @@ a.network-topology-node:focus-visible .network-topology-node-box{stroke:var(--mp
 .nm-link.nm-media-fiber{stroke:var(--mp-good-ink)}
 .nm-link.nm-media-copper{stroke:var(--mp-caution-ink)}
 .nm-link.nm-media-wireless{stroke:var(--mp-accent-ink)}
-.nm-link.nm-media-unknown{stroke:var(--slate)}
 .nm-link.nm-state-stale{opacity:.45}
 .nm-link-state{font-size:10.5px;font-weight:600;fill:var(--mp-caution-ink);paint-order:stroke;stroke:var(--surface);stroke-width:4px;stroke-linejoin:round}
 .nm-scroll{max-height:70vh;overflow:auto;border:1px solid var(--line);border-radius:var(--r-sm);background:var(--surface)}

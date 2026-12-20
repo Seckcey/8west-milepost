@@ -30,8 +30,6 @@ async function check(name, run, width = 1440, inferred = false) {
   const errors = [];
   const state = { posts: [], edits: [], version: 4, hold: null };
   page.on('pageerror', error => errors.push(error.message));
-  // Accept the shared dialog if the inspector asks before removing a device.
-  await page.addInitScript(() => { window.mpConfirm = async () => true; });
   await page.route('**/*', async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -53,6 +51,11 @@ async function check(name, run, width = 1440, inferred = false) {
         if (state.hold) await state.hold;
         if (Number(post.map_version) !== state.version) {
           return await route.fulfill({ status: 409, json: { ok: false, error: 'Reload and try again.' } });
+        }
+        if (state.failure) {
+          const failure = state.failure;
+          state.failure = null;
+          return failure === 'abort' ? await route.abort('failed') : await route.fulfill(failure);
         }
         if (state.refusal) {
           const error = state.refusal;
@@ -84,6 +87,8 @@ async function check(name, run, width = 1440, inferred = false) {
   try {
     const response = await page.goto(origin + designer + '?id=30');
     assert.equal(response.status(), 200, 'designer must be implemented (HTTP ' + response.status() + ')');
+    await page.locator('body.experience-shell > header.topbar').waitFor({ state: 'attached' });
+    await page.locator('main.container#main-content > #nm-designer').waitFor();
     await page.locator(svg).waitFor();
     await run(page, state);
     assert.deepEqual(errors, []);
@@ -169,6 +174,15 @@ try {
   });
 
   await check('Enter adds a palette device', addByKey);
+
+  await check('a palette click after Enter places the second device beside the first', async (page, state) => {
+    await addByKey(page, state);
+    const next = await structural(page, state, 'add_node', () => page.locator(palette).click());
+    const first = state.posts[0];
+    const size = await page.locator(svg).evaluate(el => [+el.dataset.nmNodeW, +el.dataset.nmNodeH]);
+    assert.ok(Math.abs(next.x - first.x) >= size[0] || Math.abs(next.y - first.y) >= size[1]);
+    assert.equal(await page.locator(svg + ' [data-nm-key^="man:"]').count(), 2);
+  });
 
   await check('arrows move 10 or 40, clamp, and save just the selection 600 ms after the last key', async (page, state) => {
     const node = page.locator(device('agent:1'));
@@ -261,11 +275,29 @@ try {
     await structural(page, state, 'unlock', () => control(page, 'Unlock layout').click());
     await control(page, 'Lock layout').waitFor();
   });
-  await check('Reset layout clears saved positions', async (page, state) => {
+  await check('Reset layout asks before clearing saved positions and only confirmation sends a change', async (page, state) => {
     await addByKey(page, state);
     assert.ok(state.edits.some(row => row.kind === 'node_position'));
-    await structural(page, state, 'reset_positions', () => control(page, 'Reset layout').click());
+    const previous = structuredClone(state.edits);
+    const count = state.posts.length;
+    const dialog = page.locator('#mp-confirm[open]');
+    const ask = () => control(page, 'Reset layout').click();
+    await ask();
+    await dialog.waitFor();
+    assert.equal(await dialog.locator('h2').textContent(), 'Reset layout?');
+    assert.equal(await dialog.locator('.mp-confirm-body').textContent(),
+      'This discards every saved position on this map and restores the automatic layout.');
+    assert.equal(await dialog.locator('.btn-danger').textContent(), 'Reset layout');
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await dialog.waitFor({ state: 'hidden' });
+    assert.equal(state.posts.length, count);
+    assert.deepEqual(state.edits, previous);
+    await structural(page, state, 'reset_positions', async () => {
+      await ask();
+      await dialog.getByRole('button', { name: 'Reset layout' }).click();
+    });
     assert.ok(!state.edits.some(row => row.kind === 'node_position'));
+    assert.deepEqual(state.posts.map(post => post.action), ['add_node', 'reset_positions']);
   });
   await check('Mark reviewed saves once', async (page, state) => {
     await structural(page, state, 'mark_reviewed', () => control(page, 'Mark reviewed').click());
@@ -302,6 +334,27 @@ try {
     await status.filter({ hasText: 'All changes saved' }).waitFor();
     assert.deepEqual(state.posts.map(post => post.action), ['mark_reviewed', 'lock', 'lock']);
   });
+
+  const reload = 'Reload the page and try again. You may be asked to sign in.';
+  for (const [reason, failure, message] of [
+    ['a plain-text 403', { status: 403, contentType: 'text/plain', body: 'Invalid CSRF token.' }, reload],
+    ['a sign-in page', { status: 200, contentType: 'text/html', body: '<html><body>Sign in</body></html>' }, reload],
+    ['an aborted request', 'abort', 'Could not save. Check the connection and try again.']
+  ]) {
+    await check(reason + ' shows a plain message and the next edit saves', async (page, state) => {
+      state.failure = failure;
+      const status = page.locator('#nm-designer-status');
+      await control(page, 'Lock layout').click();
+      await page.locator('#nm-designer-status[data-state="error"]').waitFor();
+      assert.equal(await status.textContent(), message);
+      assert.equal(state.edits.length, 0);
+      await structural(page, state, 'lock', () => control(page, 'Lock layout').click());
+      await control(page, 'Unlock layout').waitFor();
+      await status.filter({ hasText: 'All changes saved' }).waitFor();
+      assert.deepEqual(state.posts.map(post => post.action), ['lock', 'lock']);
+      assert.equal(state.edits.filter(row => row.kind === 'node_position').length, 2);
+    });
+  }
 
   await check('a link follows a drag before one position is posted on drop', async (page, state) => {
     const path = page.locator(link);
@@ -371,6 +424,7 @@ try {
     } finally { release(); }
     await page.locator('#nm-designer-status').filter({ hasText: 'All changes saved' }).waitFor();
     assert.deepEqual(state.posts.map(post => post.type), ['switch', 'printer']);
+    assert.notDeepEqual([state.posts[0].x, state.posts[0].y], [state.posts[1].x, state.posts[1].y]);
     assert.equal(await page.locator(svg + ' [data-nm-key^="man:"]').count(), 2);
   });
 
@@ -378,8 +432,10 @@ try {
     const key = await addByKey(page, state);
     await connect(page, state, key);
     await page.locator(device(key)).click();
-    const post = await structural(page, state, 'remove_node', () =>
-      page.locator('#nm-inspector').getByRole('button', { name: /remove/i }).click());
+    const post = await structural(page, state, 'remove_node', async () => {
+      await page.locator('#nm-inspector').getByRole('button', { name: /remove/i }).click();
+      await page.locator('#mp-confirm[open]').getByRole('button', { name: 'Remove device' }).click();
+    });
     assert.equal(post.node, key);
     assert.equal(await page.locator(device(key)).count(), 0);
     assert.equal(await page.locator(canvas + ' [data-nm-from="' + key + '"], ' + canvas + ' [data-nm-to="' + key + '"]').count(), 0);
