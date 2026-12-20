@@ -23,6 +23,7 @@ internal static partial class Program
         var start = _checks;
         ConsoleVectors();
         ConsoleOffers();
+        FleetProof();
         ConsoleRequests();
         ConsoleReplies();
         ConsoleProof();
@@ -209,6 +210,63 @@ internal static partial class Program
             "a broker that does not know this kind is refused, and one that says no is heard");
         var status = Reply("expired", "binding", hex, "nonce", hex, "generation", 5L, "lease", hex, "retired_generation", 4L);
         Check(Reads(Operation.RegistrationStatus, status, true) && Reads(Operation.RegistrationStatus, status, false), "cleaning up is the same for both");
+    }
+
+    private static void FleetProof()
+    {
+        var set = new FronteraTunnelOffer.FleetInstallation("1.35.2", "0.1.25", new string('b', 64));
+        const long revision = 9007199254740993;
+        string Digest(string text) => Proof.Hex(Proof.Hash(Encoding.UTF8.GetBytes(text)));
+        var policy = Digest("frontera-fleet-v1\n" + Int("generation") + "\nscreen_and_control\n" + ConsoleReference +
+            "\n1797264000\n1.35.2\n0.1.25\n" + Payload + "\n" + ConsoleCandidate + "\n" + set.Installer + "\n0\n" + revision + "\n2");
+        long generation = Convert.ToInt64(policy.Substring(0, 15), 16) + 1;
+        var heartbeat = ConsoleHeartbeat(generation: generation);
+        var discovery = (Dictionary<string, object>)heartbeat["frontera"];
+        discovery["fleet_policy"] = policy;
+        discovery["idle_seconds"] = 60;
+        bool Read(out FronteraTunnelOffer result) => FronteraTunnelOffer.TryRead(heartbeat, Text("viewer"), Text("bearer"), Int("agent"), 1, out result, set);
+        Check(!FronteraTunnelOffer.TryRead(heartbeat, Text("viewer"), Text("bearer"), Int("agent"), 1, out _), "no fleet without installed media");
+        Check(Read(out var offer) && offer.Fleet && offer.Console && offer.Generation == generation, "exact fleet discovery");
+        discovery["idle_seconds"] = 1;
+        Check(!Read(out _), "no fast fallback from discovery");
+        discovery["idle_seconds"] = 60;
+        discovery["generation"] = generation - 1;
+        Check(!Read(out _), "the entire policy generation counts");
+        using (var proof = new Proof(new Wire(offer, () => offer, () => 10), () => Int("now")))
+        {
+            var challenge = ConsoleChallenge("launch", proof.PublicKey);
+            for (var i = 0; i < 8; ++i) challenge[73 - i] = (byte)(generation >> (i * 8));
+            var message = ConsoleLaunch(challenge, Text("attempt"), 4, 9);
+            var support = (Dictionary<string, object>)message["support"];
+            support["fleet_policy"] = policy;
+            support["fleet_revisions"] = new long[] { 0, revision, 2 };
+            support["expires_at"] = 253402300799L;
+            support["binding"] = Digest("frontera-fleet-launch-v1\n" + policy + "\n" + Int("staff") + "\ntech\n" + Text("attempt") + "\n" + message["challenge"]);
+            var decoded = RoundTrip(message);
+            Check(proof.TryReadLaunch(decoded, out var launch) && launch.SameSupport(decoded), "fleet receipt including 64-bit switch revisions");
+            Check(!proof.TryReadLaunch(With(decoded, "role", "admin"), out _), "no actor substitution");
+            support["fleet_revisions"] = new long[] { 0, revision - 1, 2 };
+            Check(!proof.TryReadLaunch(RoundTrip(message), out _), "no rounded revisions");
+            support["fleet_revisions"] = new long[] { 0, 2 };
+            Check(!Wire.TryDecode(Bytes(message), out _), "no missing revision");
+            Check(proof.TrySignLaunch(launch, out _), "one fleet proof");
+            Dictionary<string, object> Registration(long expiry)
+            {
+                var binding = Wire.Base64Url(Proof.BuildScopeBinding(challenge, 2, Hex(Text("attempt")), Hex(Text("raw_session")), Base64(Text("authority")),
+                    expiry, Text("viewer"), Text("host"), Text("socket"), Hex(ConsoleCandidate), 4));
+                return Reply("register_required", "attempt", Text("attempt"), "session", Text("session"), "registration",
+                    Object("binding", binding, "nonce", Text("registration_nonce"), "registerByMs", Int("register_by"),
+                    "authorityPublicKey", Text("authority"), "hardExpiryMs", expiry, "viewerOrigin", Text("viewer"),
+                    "hostOrigin", Text("host"), "hostSocketTarget", Text("socket"), "payload", Payload, "admission_revision", 4L));
+            }
+            Check(!proof.TryReadRegistration(Registration(253402300798999L), launch, out _), "no near marker");
+            Check(proof.TryReadRegistration(Registration(253402300799000L), launch, out _), "renewable marker bound to the signed console scope");
+        }
+        for (var i = 0; i < 64; i++)
+        {
+            var delay = FronteraTunnelRun.IdleDelay();
+            Check(delay >= 45000 && delay <= 55000, "failed wake stays inside launch ticket");
+        }
     }
 
     private static void ConsoleProof()

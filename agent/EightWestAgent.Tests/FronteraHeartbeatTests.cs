@@ -17,12 +17,43 @@ namespace EightWest.Agent.Tests
 
         internal static void Run(Action<bool, string> check)
         {
+            var frame = FronteraFleetWake.Subscription(0x0102030405060708L, new string('a', 64));
+            check(FronteraTunnelProof.Hex(frame) == "010203040506070838b0048bfbacb5cb92d41cc6d240f24074bf43cd0453a3cb2a050e8e43e315e8",
+                "the wake frame has an eight byte network-order id and the domain separated lease hash");
+            var invalidLease = false;
+            try { FronteraFleetWake.Subscription(1, new string('A', 64)); }
+            catch (ArgumentException) { invalidLease = true; }
+            check(invalidLease, "wake only accepts a canonical registration lease");
+            FailureAcknowledgement(check);
             ServiceConsoleChanges(check);
             RequestsAndExpiry(check);
             InFlightAndWithdrawal(check);
             EnrollmentIsolationAndStop(check);
             IdentityWhileSuppressed(check);
             ConsoleOfferWithoutParts(check);
+        }
+
+        private static void FailureAcknowledgement(Action<bool, string> check)
+        {
+            var rig = new Rig();
+            string hash = new string('b', 64), newer = new string('c', 64);
+            rig.State.FailedInstallerSha256 = hash;
+            rig.Hooks.HeartbeatSend = (_, body) =>
+            {
+                var fields = (Dictionary<string, object>)body;
+                var report = (Dictionary<string, string>)fields["frontera_update"];
+                check(report.Count == 2 && report["installer_sha256"] == hash && report["state"] == "failed",
+                    "failure report carries the offered installer and no local diagnostics");
+                return new Dictionary<string, object> { ["ok"] = false };
+            };
+            rig.QuietHeartbeat();
+            check(rig.State.FailedInstallerSha256 == hash, "a rejected heartbeat retains the report");
+            rig.Hooks.HeartbeatSend = (_, __) => { rig.State.FailedInstallerSha256 = newer; return Reply(); };
+            rig.QuietHeartbeat();
+            check(rig.State.FailedInstallerSha256 == newer, "an old reply cannot clear a later failure");
+            rig.Respond(Reply());
+            rig.QuietHeartbeat();
+            check(rig.State.FailedInstallerSha256 == "", "an accepted heartbeat acknowledges exactly the sent report");
         }
 
         // Milepost offers sessions that follow the Windows screen, and this computer does not have the verified parts for them.

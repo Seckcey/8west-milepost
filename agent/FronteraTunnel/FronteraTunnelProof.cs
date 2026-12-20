@@ -77,7 +77,7 @@ namespace EightWest.Agent
                 || !(_wire.Offer.Console ? FronteraTunnelWire.IsConsoleLaunch(reply) : FronteraTunnelWire.IsLaunch(reply))
                 || !TryHex(reply["attempt"] as string, 16, out var attempt) || !Nonzero(attempt)
                 || !(reply["user_id"] is long staff) || staff <= 0 || RoleCode(reply["role"] as string) == 0
-                || !SupportReceipt.TryRead(reply, _unixMilliseconds(), _wire.ElapsedMilliseconds, out var support, _wire.Offer.Candidate)
+                || !SupportReceipt.TryRead(reply, _unixMilliseconds(), _wire.ElapsedMilliseconds, out var support, _wire.Offer.Candidate, _wire.Offer)
                 || !TryReadChallenge(reply["challenge"] as string, 1, staff, _wire.Offer, _fingerprint, new byte[16],
                     out var challenge, support)) return false;
             long revision = 0;
@@ -144,7 +144,8 @@ namespace EightWest.Agent
                 || Equal(binding, 0, _fingerprint) || !FronteraTunnelWire.TryBase64Url(fields["nonce"] as string, 32, out _)
                 || !FronteraTunnelWire.TryBase64Url(fields["authorityPublicKey"] as string, 32, out var authority)
                 || !(fields["registerByMs"] is long registerBy) || !(fields["hardExpiryMs"] is long hard)
-                || !Future(unix, registerBy, RegisterWindow) || !Future(unix, hard, HardWindow) || registerBy > hard
+                || !Future(unix, registerBy, RegisterWindow) || (_wire.Offer.Fleet
+                    ? hard != FronteraTunnelOffer.RenewableExpiry : !Future(unix, hard, HardWindow)) || registerBy > hard
                 || !Equals(fields["viewerOrigin"], _wire.Offer.Origin)
                 || !Equals(fields["hostOrigin"], FronteraTunnelWire.HostOrigin)
                 || !ValidSocketTarget(_wire.Offer.Origin, fields["hostSocketTarget"] as string)) return false;
@@ -245,7 +246,7 @@ namespace EightWest.Agent
             {
                 if (!ReferenceEquals(registration.Launch, _activeLaunch) || !RenewalOpen() || _consumed.ContainsKey(proofId))
                     return false;
-                if (_activeRenewals >= Renewals(_wire.Offer.Console))
+                if (!_wire.Offer.Fleet && _activeRenewals >= Renewals(_wire.Offer.Console))
                 {
                     _wire.Retire(FronteraTunnelRetirement.ProofCapacityExhausted);
                     return false;
@@ -346,7 +347,9 @@ namespace EightWest.Agent
         {
             signature = null;
             if (_signer == null || !open() || _consumed.ContainsKey(proofId)) return false;
-            if (_consumed.Count >= _proofLimit)
+            // Retain every single-use proof identity until this key retires. The pilot budget
+            // still fences the next launch after a long fleet session.
+            if (_consumed.Count >= _proofLimit && !(_wire.Offer.Fleet && context is Registration && proofId.StartsWith("renewal:", StringComparison.Ordinal)))
             {
                 _wire.Retire(FronteraTunnelRetirement.ProofCapacityExhausted);
                 return false;
@@ -471,12 +474,16 @@ namespace EightWest.Agent
         internal sealed class SupportReceipt
         {
             private readonly long _tenant, _client, _agent, _enrolled, _generation, _from;
-            private readonly string _reference, _binding, _candidate;
+            private readonly string _reference, _binding, _candidate, _policy;
+            private readonly long[] _revisions;
             internal readonly long ExpiresUnix, Until;
 
             private SupportReceipt(long tenant, long client, long agent, long enrolled, long generation,
-                long from, long expires, long until, string reference, string binding, string candidate)
+                long from, long expires, long until, string reference, string binding, string candidate,
+                string policy = null, long[] revisions = null)
             {
+                _policy = policy;
+                _revisions = revisions == null ? null : (long[])revisions.Clone();
                 _candidate = candidate;
                 _tenant = tenant; _client = client; _agent = agent; _enrolled = enrolled; _generation = generation;
                 _from = from; ExpiresUnix = expires; Until = until; _reference = reference; _binding = binding;
@@ -491,7 +498,10 @@ namespace EightWest.Agent
                 => Equals(fields["scope"], "screen_and_control") && Equals(fields["enrollment_generation"], _enrolled)
                     && Equals(fields["reference_hash"], _reference) && Equals(fields["binding"], _binding)
                     && Equals(fields["valid_from"], _from / 1000) && Equals(fields["expires_at"], ExpiresUnix / 1000)
-                    && IsFor(fields, _candidate);
+                    && IsFor(fields, _candidate) && (_policy == null ? !fields.ContainsKey("fleet_policy")
+                        : fields.TryGetValue("fleet_policy", out var p) && Equals(p, _policy)
+                            && fields.TryGetValue("fleet_revisions", out var r) && r is long[] a && a.Length == 3
+                            && a[0] == _revisions[0] && a[1] == _revisions[1] && a[2] == _revisions[2]);
 
             private static bool IsFor(Dictionary<string, object> fields, string candidate)
                 => candidate == null || (fields.TryGetValue("payload", out var payload) && Equals(payload, FronteraTunnelWire.ConsolePayload)
@@ -511,7 +521,7 @@ namespace EightWest.Agent
 
             internal static long GenerationOf(byte[] digest) => (long)(ReadUInt64(digest, 0) >> 4) + 1;
 
-            internal static bool TryRead(Dictionary<string, object> reply, long unix, long elapsed, out SupportReceipt receipt, string candidate = null)
+            internal static bool TryRead(Dictionary<string, object> reply, long unix, long elapsed, out SupportReceipt receipt, string candidate = null, FronteraTunnelOffer offer = null)
             {
                 receipt = null;
                 // Nobody can agree at a lock screen. Without an approval that was given in advance there is no such session.
@@ -527,6 +537,28 @@ namespace EightWest.Agent
                 var tenant = (long)ReadUInt64(bytes, StaffOffset + 8);
                 var client = (long)ReadUInt64(bytes, StaffOffset + 16);
                 var agent = (long)ReadUInt64(bytes, StaffOffset + 24);
+                if (offer?.Fleet == true)
+                {
+                    var set = offer.Installation;
+                    if (expires != FronteraTunnelOffer.RenewableExpiry / 1000 || candidate != offer.Candidate
+                        || !fields.TryGetValue("fleet_policy", out var policy) || !Equals(policy, offer.FleetPolicy)
+                        || !fields.TryGetValue("fleet_revisions", out var rawRevisions) || !(rawRevisions is long[] revisions)
+                        || revisions.Length != 3 || Array.Exists(revisions, n => n < 0)) return false;
+                    var transcript = string.Format(CultureInfo.InvariantCulture,
+                        "frontera-fleet-v1\n{0}\nscreen_and_control\n{1}\n{2}\n{3}\n{4}\n{5}\n{6}\n{7}\n{8}\n{9}\n{10}",
+                        enrolled, reference, from, set.Agent, set.Helper, FronteraTunnelWire.ConsolePayload,
+                        candidate, set.Installer, revisions[0], revisions[1], revisions[2]);
+                    var hash = Hash(Encoding.UTF8.GetBytes(transcript));
+                    if (Hex(hash) != offer.FleetPolicy || GenerationOf(hash) != offer.Generation) return false;
+                    var launch = string.Format(CultureInfo.InvariantCulture, "frontera-fleet-launch-v1\n{0}\n{1}\n{2}\n{3}\n{4}",
+                        offer.FleetPolicy, reply["user_id"], reply["role"], reply["attempt"], reply["challenge"]);
+                    var bound = Hex(Hash(Encoding.UTF8.GetBytes(launch)));
+                    if (!Equals(fields["binding"], bound)) return false;
+                    receipt = new SupportReceipt(tenant, client, agent, enrolled, offer.Generation, from * 1000, expires * 1000,
+                        FronteraTunnelRunClock.Add(elapsed, expires * 1000 - unix), reference, bound, candidate, offer.FleetPolicy, revisions);
+                    return true;
+                }
+                if (fields.ContainsKey("fleet_policy") || fields.ContainsKey("fleet_revisions")) return false;
                 var digest = Hash(PolicyTranscript(tenant, client, agent, enrolled, reply["user_id"], reply["role"], reference, from, expires, candidate));
                 var generation = GenerationOf(digest);
                 var binding = Hex(Hash(Encoding.ASCII.GetBytes("frontera-staff-launch-v1\n" + Hex(digest)

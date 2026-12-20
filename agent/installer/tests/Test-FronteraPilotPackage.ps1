@@ -44,8 +44,8 @@ try {
     Check (([version]$back.ProductVersion).ToString(3) -cne ([version]$first.ProductVersion).ToString(3)) 'Windows Installer sees that, it ignores the fourth number'
     Check ((Read-Property $pilot 'UpgradeCode') -ceq (Read-Property $recovery 'UpgradeCode')) 'both are the same product to Windows'
     Check ((Read-Property $pilot 'ProductCode') -cne (Read-Property $recovery 'ProductCode')) 'one replaces the other'
-    Refuse 'exactly 12 files' 'a pilot is refused wherever an ordinary package is expected' { Test-MilepostMsi -Path $pilot }
-    Refuse 'protected agent directory' 'an ordinary package is refused as a pilot' { Test-MilepostMsi -Path $recovery -FronteraConsole }
+    Refuse 'exactly 16 files' 'a pilot is refused wherever an ordinary package is expected' { Test-MilepostMsi -Path $pilot }
+    Refuse 'exactly 21 files' 'an ordinary package is refused as a pilot' { Test-MilepostMsi -Path $recovery -FronteraConsole }
 
     # The packaged Agent itself reads the manifest, with the rules that it has on the computer.
     $packaged = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Join-Path $PilotDirectory 'bind/EightWestAgent.exe')))
@@ -59,7 +59,7 @@ try {
     $written = [IO.File]::ReadAllBytes((Join-Path $console 'frontera-console.json'))
     $named = Read-ByAgent $written
     $digest = { param($path) (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() }
-    Check ($null -ne $named -and $named.Count -eq 4) 'the Agent accepts the manifest'
+    Check ($null -ne $named -and $named.Count -eq 8) 'the Agent accepts the manifest'
     Check ($named['agent'] -ceq (& $digest (Join-Path $PilotDirectory 'bind/EightWestAgent.exe')) -and $named['peer'] -ceq (& $digest (Join-Path $console 'Frontera.Peer.exe')) -and
         $named['helper'] -ceq (& $digest (Join-Path $console 'Frontera.Console.exe')) -and $named['verifier'] -cmatch '\A[0-9a-f]{64}\z') 'the Agent reads the digests of the packaged programs'
     $text = [Text.Encoding]::UTF8.GetString($written)
@@ -80,7 +80,7 @@ try {
         @("INSERT INTO ``Wix4ServiceConfig`` (``ServiceName``, ``Component_``, ``NewService``, ``FirstFailureActionType``, ``SecondFailureActionType``, ``ThirdFailureActionType``) VALUES ('EightWestFronteraPeer', 'cmpFronteraPeer', 1, 'restart', 'restart', 'restart')", 'recovery actions', 'recovery actions for the media service'),
         @("UPDATE ``Directory`` SET ``DefaultDir``='Elsewhere' WHERE ``Directory``='FRONTERAFOLDER'", 'folder name changed', 'another folder'),
         @("UPDATE ``File`` SET ``FileName``='other.exe' WHERE ``File``='FronteraConsoleExe'", 'exact file', 'another file name'),
-        @("DELETE FROM ``File`` WHERE ``File``='FronteraConsoleCatalog'", 'exactly 17 files', 'a missing catalog')
+        @("DELETE FROM ``File`` WHERE ``File``='FronteraConsoleCatalog'", 'exactly 21 files', 'a missing catalog')
     )) { Refuse $case[1] "$($case[2]) is refused" { Test-MilepostMsi -Path (New-Mutant $case[0]) -FronteraConsole } }
 
     # A program that was changed after the manifest was written.
@@ -89,10 +89,11 @@ try {
     [IO.File]::AppendAllText((Join-Path $bind 'console/Frontera.Peer.exe'), 'x')
     $changed = Join-Path $scratch 'changed.msi'
     & wix build -arch x64 (Join-Path $agent 'installer/Product.wxs') -ext WixToolset.Util.wixext -d "AgentVersion=$($first.ProductVersion)" -d "WestyBin=$bind" `
+        -d "FronteraDesktopBin=$(Join-Path $bind 'desktop')" -d "FronteraWakeTarget=wss://wake.example.test" `
         -d "FronteraConsoleBin=$(Join-Path $bind 'console')" -b $bind -pdbtype none -o $changed | Out-Null
     Check ($LASTEXITCODE -eq 0) 'the changed package builds'
     $null = Set-MpCoreSeal -MsiPath $changed -AgentExe (Join-Path $bind 'EightWestAgent.exe') -CompanionExe (Join-Path $bind 'WestyDesktop.exe')
     Refuse 'does not describe the packaged programs' 'a program that differs from the manifest is refused' { Test-MilepostMsi -Path $changed -FronteraConsole }
-    Refuse 'already holds' 'a manifest is never replaced' { New-MpFronteraConsoleManifest -AgentExe (Join-Path $bind 'EightWestAgent.exe') -ConsoleDirectory (Join-Path $bind 'console') }
+    Refuse 'already holds' 'a manifest is never replaced' { New-MpFronteraConsoleManifest -AgentExe (Join-Path $bind 'EightWestAgent.exe') -ConsoleDirectory (Join-Path $bind 'console') -DesktopDirectory (Join-Path $bind 'desktop') }
 } finally { Remove-Item -LiteralPath $scratch -Recurse -Force }
 Write-Output "PASS $script:passed pilot package checks."

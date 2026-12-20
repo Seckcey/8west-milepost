@@ -53,7 +53,7 @@ namespace EightWest.Agent
             private readonly Func<bool> enabled;
             private readonly Func<string, TaskInfo> query;
             private readonly Func<TimeSpan> elapsed;
-            private string lastMissingTarget;
+            private string lastMissingTarget, preparedDigest;
             private TimeSpan nextMissingLog;
             private DateTime nextSweep;
             private bool previousPending;
@@ -131,18 +131,31 @@ namespace EightWest.Agent
                     || (modules != null && modules.Ready(offer.Modules));
             }
 
-            public string Prepare(UpdateOffer offer, CancellationToken stop, Action<string> created) =>
-                WindowsPackageUpdate.Prepare(offer.Directive, cfg.PortalUrl, state.AuthToken, stop, created);
+            public string Prepare(UpdateOffer offer, CancellationToken stop, Action<string> created)
+            {
+                preparedDigest = offer.Directive["sha256"] as string;
+                return WindowsPackageUpdate.Prepare(offer.Directive, cfg.PortalUrl, state.AuthToken, stop, created);
+            }
             public bool Enter() => JobRunner.ExecGate.Wait(0);
             public void Leave() => JobRunner.ExecGate.Release();
             public void Verify(UpdateOffer offer, string msi, Action launch) => WindowsPackageUpdate.WithVerifiedMedia(offer.Directive, msi, launch);
-            public bool RestartsHeld() => state.HasPendingTokenSave();
+            private bool sessionDeferred;
+            public bool RestartsHeld() => state.HasPendingTokenSave() || state.FronteraBusy?.Invoke() == true
+                || !FleetInstaller.RemoteIdle();
             public void Record(UpdateOffer offer, string directory)
             {
+                state.OfferedInstallerSha256 = preparedDigest;
                 state.RecordUpdateAttempt(offer.Target, directory);
             }
             public TaskStart RunTask(string msi, Func<bool> expired)
             {
+                // Record closed admission to new attempts. Check once more for a launch
+                // that entered the broker between verification and recording the task.
+                if (RestartsHeld())
+                {
+                    sessionDeferred = true;
+                    return TaskStart.NotStarted;
+                }
                 var result = SystemTask.TryRegisterAndRun(SystemTask.Update, BuildUpgradeTaskXml(msi), out var error, expired);
                 if (expired()) return TaskStart.Unknown;
                 if (result == TaskStart.Started)
@@ -159,7 +172,12 @@ namespace EightWest.Agent
                 try { Delete(directory); }
                 finally { state.FinishUpdate(false); }
             }
-            public void Failed() => state.RecordVerifyFailure();
+            public void Failed()
+            {
+                if (sessionDeferred) { sessionDeferred = false; return; }
+                if (FronteraTunnelWire.IsDigest(preparedDigest)) state.FailedInstallerSha256 = preparedDigest;
+                state.RecordVerifyFailure();
+            }
             public void Delete(string directory) => PackageCache.DeleteAttempt(directory);
         }
 
@@ -235,6 +253,10 @@ namespace EightWest.Agent
                 }
                 catch { Log.Warn("The installer receipt could not be saved. Installer exit code " + code + "."); }
                 bool promoted = Version.Parse(Worker.Version) >= version;
+                if (promoted) state.FailedInstallerSha256 = "";
+                else if (code != 0 && code != 3010 && code != 1618 && FronteraTunnelWire.IsDigest(state.OfferedInstallerSha256)
+                    && !FleetInstaller.WasDeferred(target, when))
+                    state.FailedInstallerSha256 = state.OfferedInstallerSha256;
                 try { state.FinishUpdate(promoted, promoted ? (DateTime?)null : now); }
                 catch
                 {

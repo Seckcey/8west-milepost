@@ -1,4 +1,5 @@
 """Loopback HTTPS fixture for the installed Windows service. Never issues a device action."""
+import hashlib
 import http.server
 import json
 import os
@@ -160,6 +161,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(404, {})
         query = urllib.parse.parse_qs(uri.query)
         name = query.get("name", [""])[0]
+        if name == "rustdesk" and name not in pins:
+            media = root / "rustdesk-trust" / "rustdesk-setup.exe"
+            if not media.is_file():
+                return self.reply(404, {})
+            pins[name] = media, hashlib.sha256(media.read_bytes()).hexdigest()
         if name not in pins or query != {"name": [name], "sha256": [pins[name][1]]}:
             return self.reply(404, {})
         path = pins[name][0]

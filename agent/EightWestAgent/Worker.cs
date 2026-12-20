@@ -65,7 +65,7 @@ namespace EightWest.Agent
                     return v.Major + "." + v.Minor + "." + (v.Build < 0 ? 0 : v.Build);
             }
             catch { /* fall through to the literal */ }
-            return "1.35.0";
+            return "1.35.2";
         }
 
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);
@@ -1526,9 +1526,23 @@ namespace EightWest.Agent
         private RustDeskManager NewRustDeskManager()
             => new RustDeskManager(
                 _state?.RustDeskRelayHost ?? "",
-                _state?.RustDeskRelayKey ?? "",
-                _cfg?.RustDeskUrl ?? "",
-                _cfg?.RustDeskSha256 ?? "");
+                _state?.RustDeskRelayKey ?? "") { PackageSource = FetchRustDeskPackage };
+
+        private string FetchRustDeskPackage()
+        {
+            var pin = RustDeskManager.Package;
+            var store = new EightWest.Endpoint.ModuleStore(AppDomain.CurrentDomain.BaseDirectory);
+            var transfer = new ModuleTransfer(store, compiled: p => ReferenceEquals(p, pin));
+            var state = _state;
+            var token = state.AuthToken;
+            var portal = _cfg.PortalUrl;
+            bool Stopped() => _stop.WaitOne(0) || state != _state || !state.IsEnrolled
+                || state.AuthToken != token || _cfg.PortalUrl != portal;
+            if (Stopped()) return null;
+            RuntimeDiagnostics.Phase("rustdesk_package_downloading");
+            return transfer.Ensure(pin, offset => ModuleResponse.Request(portal, token, pin, offset),
+                (phase, percent) => { }, Stopped) && !Stopped() ? pin.StorePath(store.Install) : null;
+        }
 
         private void ReplaceRustDeskManager(RustDeskManager manager)
         {
@@ -1715,6 +1729,18 @@ namespace EightWest.Agent
             };
             // Only with the verified parts for it, and next to their digest. Milepost has to have approved exactly those.
             var fronteraCandidate = ReadFronteraCandidate();
+            var installed = fronteraCandidate == null || _fronteraInstallation?.FleetSet != true
+                ? null : FleetInstaller.ReadInstallation(_fronteraInstallation.Helper);
+            Volatile.Write(ref _fleetInstallation, installed);
+            if (installed != null)
+            {
+                body["frontera_helper_version"] = installed.Helper;
+                body["frontera_installer_sha256"] = installed.Installer;
+            }
+            var failed = _state.FailedInstallerSha256;
+            if (FronteraTunnelWire.IsDigest(failed))
+                body["frontera_update"] = new Dictionary<string, string>
+                    { ["installer_sha256"] = failed, ["state"] = "failed" };
             if (fronteraCandidate != null)
             {
                 body["capabilities"] = ((string[])body["capabilities"]).Concat(new[] { FronteraTunnelWire.ConsolePayload }).ToArray();
@@ -2903,6 +2929,11 @@ namespace EightWest.Agent
                 BackgroundWork.Start("RustDeskSetup",
                     () =>
                     {
+                        if (_runtimeTestHooks == null && !rust.IsInstalled && !FleetInstaller.WaitForCommit(_stop))
+                        {
+                            RuntimeDiagnostics.Phase("rustdesk_waiting_for_core_commit");
+                            return;
+                        }
                         string detail;
                         var ok = SetupRustDeskCore(rust, generation, out detail);
                         if (!IsCurrentRustDeskManager(rust, generation))
@@ -2996,9 +3027,21 @@ namespace EightWest.Agent
                         ? "test_setup_no_detail" : testResult.Value;
                     return testResult.Key;
                 }
-                // EnsureInstalled also repairs the incomplete manual-install shape where
-                // rustdesk.exe exists but the SCM service does not, and recovers a stopped
-                // service. It remains bounded, pinned, trusted, and wholly optional.
+                var state = _state;
+                bool existing = rust.IsInstalled;
+                if (!existing && (state.RustDeskInstallUnconfirmed || state.RustDeskFirstConfiguration))
+                {
+                    outcomeDetail = "installer_unconfirmed_repair_required";
+                    return false;
+                }
+                rust.CanInstall = () => !_stop.WaitOne(0) && _coreHealthy && state == _state && state.IsEnrolled
+                    && IsCurrentRustDeskManager(rust, generation);
+                rust.BeforePackageLaunch = () =>
+                {
+                    state.RustDeskInstallUnconfirmed = true;
+                    state.Save();
+                    RuntimeDiagnostics.Phase("rustdesk_package_installing");
+                };
                 var funnel = _installFunnel;
                 var installStarted = funnel == null ? null : System.Diagnostics.Stopwatch.StartNew();
                 bool installed = false;
@@ -3006,6 +3049,15 @@ namespace EightWest.Agent
                 {
                     if (!rust.EnsureInstalled())
                     {
+                        // Retry a definite non-start or bad exit on the ordinary backoff.
+                        // Silence after launch is not evidence that it is safe to run again.
+                        var code = rust.LastInstallResult?.OutcomeCode;
+                        if (state.RustDeskInstallUnconfirmed && (code == "launch_failed"
+                            || code == "launch_denied_or_failed" || code == "installer_bad_exit"))
+                        {
+                            state.RustDeskInstallUnconfirmed = false;
+                            state.Save();
+                        }
                         outcomeDetail = rust.LastInstallResult == null
                             ? "install_failed" : rust.LastInstallResult.SafeSummary();
                         return false;
@@ -3022,6 +3074,21 @@ namespace EightWest.Agent
                             result?.Process?.ExitCode ?? (installed ? 0 : -1), installStarted.ElapsedMilliseconds);
                     }
                 }
+                if (!existing && state.RustDeskInstallUnconfirmed)
+                {
+                    state.RustDeskInstallUnconfirmed = false;
+                    state.RustDeskFirstConfiguration = true;
+                    state.Save();
+                }
+                if (!IsCurrentRustDeskManager(rust, generation) || state != _state) return false;
+                if (!state.RustDeskFirstConfiguration || state.HasVerifiedRustDeskCredential())
+                {
+                    var verified = rust.VerifyProvisioningReadiness(rust.ReadExistingRelay(),
+                        state.HasVerifiedRustDeskCredential(), recoverMissingId: false);
+                    outcomeDetail = verified.SafeSummary();
+                    return verified.Success;
+                }
+                RuntimeDiagnostics.Phase("rustdesk_package_configuring");
                 var relay = rust.ApplyRelayConfig();
                 if (relay == null || !relay.Success)
                 {
@@ -3080,6 +3147,7 @@ namespace EightWest.Agent
                 {
                     // The credential itself is now verified. Persist it even if the final ID
                     // gate is temporarily degraded so retries never rotate a working password.
+                    _state.RustDeskFirstConfiguration = false;
                     _state.RustDeskPassword = pw;
                     _state.RustDeskPasswordApplied = true;
                     var readiness = rust.VerifyProvisioningReadiness(relay, credentialReady: true);

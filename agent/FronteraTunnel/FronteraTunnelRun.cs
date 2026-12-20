@@ -199,6 +199,8 @@ namespace EightWest.Agent
         /// and everything once it has stopped, ends here together with this registration.</param>
         // Whether new sessions are wanted, as a number that changes with every change of that, or null while they are paused. It is
         // asked again in the very step that makes a session active, so a pause that was acknowledged before is never too late.
+        internal Func<bool> Maintenance;
+        internal bool HasOpenAttempt { get { lock (_gate) return _attempt != null; } }
         internal Func<long?> Admission;
         // Begins under that setting in one step with it, or refuses. Without it, the setting is only read once more.
         internal Func<long, Func<bool>, bool> Commit;
@@ -882,7 +884,7 @@ namespace EightWest.Agent
                 var open = NewWork(Kind.Broker, null);
                 open.Operation = FronteraTunnelOperation.RegistrationOpen;
                 open.BrokerRequest = _wire.Prepare(open.Operation, nonce: _openNonce);
-                _pollAt = Add(_clock.Now, OpenRetry);
+                _pollAt = Add(_clock.Now, _offer.Fleet ? IdleDelay() : OpenRetry);
                 return _poll = open;
             }
             var run = _attempt;
@@ -896,7 +898,7 @@ namespace EightWest.Agent
             {
                 var poll = Broker(run, FronteraTunnelOperation.Poll);
                 poll.Repoll = run?.Stage == Stage.Repoll;
-                _pollAt = Add(_clock.Now, Console ? ConsolePollInterval : PollInterval);
+                SchedulePoll(run == null);
                 return _poll = poll;
             }
             if (_control != null || run == null) return null;
@@ -928,6 +930,39 @@ namespace EightWest.Agent
             return null;
         }
 
+        // Idle registration and authority for an active session have different lifetimes.
+        // A wake can only advance this poll. Never extend a grant or an offer from a socket.
+        private long _wakeReport;
+        internal long WakeReport => Change(() => !_retired && _attempt == null && _poll == null ? _wakeReport : 0L);
+        internal bool OnWake(long report, bool? demand) => Change(() =>
+        {
+            if (!Refresh() || !_offer.Fleet || report <= 0 || report != _wakeReport || _attempt != null || _poll != null)
+                return false;
+            if (demand == true)
+            {
+                _pollAt = _clock.Now;
+                _demandUntil = Add(_clock.Now, 3000);
+            }
+            else _pollAt = Add(_idleStart, demand == false ? 60_000 : IdleDelay());
+            _wakeReport = 0;
+            return true;
+        });
+
+        private long _idleStart, _demandUntil;
+        internal static long IdleDelay() => 45_000L + (uint)Guid.NewGuid().GetHashCode() % 10001;
+        private void SchedulePoll(bool idle)
+        {
+            _wakeReport = 0;
+            _idleStart = _clock.Now;
+            _pollAt = Add(_clock.Now, idle && _offer.Fleet && _clock.Now >= _demandUntil ? IdleDelay() : Console ? ConsolePollInterval : PollInterval);
+        }
+
+        private void ConfirmPoll(Work work)
+        {
+            _registrationUntil = Add(work.Started, _offer.Fleet ? 150_000 : PollLifetime);
+            _onlineUntil = Add(work.Started, PollLifetime);
+        }
+
         private bool PollDue() => _clock.Now >= _pollAt || (Console && !ReadReport().Same(_reported));
 
         // The broker goes on hearing how the PC is doing, also while nothing can begin yet.
@@ -936,7 +971,7 @@ namespace EightWest.Agent
             if (!Console || _retired || _poll != null || _wire.RegistrationLease == null || !PollDue()) return null;
             var poll = Broker(null, FronteraTunnelOperation.Poll);
             poll.ReportOnly = true;
-            _pollAt = Add(_clock.Now, ConsolePollInterval);
+            SchedulePoll(true);
             return _poll = poll;
         }
 
@@ -1189,7 +1224,7 @@ namespace EightWest.Agent
         {
             if (_clock.Now >= Add(work.Started, PollLifetime) || !TryReadPoll(work, bytes, out var reply)) return;
             if (Equals(reply["state"], "unavailable")) Retire(FronteraTunnelRetirement.RegistrationLost);
-            else _registrationUntil = _onlineUntil = Add(work.Started, PollLifetime);
+            else ConfirmPoll(work);
         }
 
         private void OnPoll(Work work, byte[] bytes)
@@ -1206,17 +1241,22 @@ namespace EightWest.Agent
                 Retire(FronteraTunnelRetirement.RegistrationLost);
                 return;
             }
-            _registrationUntil = _onlineUntil = Add(work.Started, PollLifetime);
+            ConfirmPoll(work);
             if (Equals(reply["state"], "registered"))
             {
                 _discoveryNeedsIdle = false;
+                if (run == null && _offer.Fleet && _clock.Now >= _demandUntil)
+                {
+                    _pollAt = Add(work.Started, 60_000);
+                    _wakeReport = _reports;
+                }
                 if (run != null && run.JoinUntil == 0) StopAttempt(why: "revoked");
                 else if (run?.Stage == Stage.Active) QueueDeadlineNotify(run);
                 return;
             }
             if (run == null)
             {
-                if (_discoveryNeedsIdle || IsHoldingHostCompletionLocked || !_signer.TryReadLaunch(reply, out var launch) || !RememberAttempt(launch.Attempt)) return;
+                if (_discoveryNeedsIdle || Maintenance?.Invoke() == true || IsHoldingHostCompletionLocked || !_signer.TryReadLaunch(reply, out var launch) || !RememberAttempt(launch.Attempt)) return;
                 DetachStopProof();
                 _stopReceipt = _stopDrained = _signedStopObserved = false;
                 _stopUntil = _drainedAt = _signedStopUntil = 0;
@@ -1230,6 +1270,7 @@ namespace EightWest.Agent
                 // It was asked for under the number that was sent with this poll. Whatever has happened since then has another one.
                 if (Console && (!(work.BrokerRequest.Report is FronteraConsoleReport said) || !said.Admits || admission != said.Revision
                     || launch.AdmissionRevision != said.Revision)) return;
+                if (_offer.Fleet) _pollAt = Add(_clock.Now, ConsolePollInterval);
                 _attempt = new Attempt(launch)
                 {
                     Admission = admission,

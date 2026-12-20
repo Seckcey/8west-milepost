@@ -105,15 +105,28 @@ function Assert-PrivateExactNames($Actual, $Expected) {
 
 function Assert-PrivateMsiModel($Model, [System.Collections.IDictionary]$BuildFiles) {
     # Measured from the core MSI, including persistent tables with zero rows.
-    Assert-PrivateExactNames $Model.Tables @('Property','Upgrade','LaunchCondition','Media','RegLocator','AppSearch','Signature','CustomAction','Binary','Feature','Icon',
+    $tables = @('Property','Upgrade','LaunchCondition','Media','RegLocator','AppSearch','Signature','CustomAction','Binary','Feature','Icon',
         'Directory','File','CreateFolder','Wix4RemoveFolderEx','RemoveFile','Wix4ServiceConfig','ServiceInstall','ServiceControl','Component',
         'MsiLockPermissionsEx','Registry','Shortcut','FeatureComponents','AdminUISequence','AdminExecuteSequence','AdvtExecuteSequence',
         'InstallUISequence','InstallExecuteSequence','MsiFileHash','_Validation')
     $order=@('EightWestAgentExe','SharpSnmpLibDll','RustDeskSetup','CuaRuntimeLicense','CuaRuntimeNotice',
         'CodexRuntimeLicense','CodexRuntimeNotice','WestyWebViewCore','WestyWebViewForms','WestyWebViewLoader','WestyDesktopExe','WestyDesktopConfig')
-    if ($Model.WordCount -cne '2' -or @($Model.Files).Count -ne 12) { throw 'Core MSI table inventory changed.' }
+    if ($BuildFiles.Contains('FronteraExe')) {
+        # Retain the exact old order for the frozen acceptance policy. A fleet bind
+        # also has a closed inventory, with contiguous WiX-assigned file sequences.
+        $names = @($order | Where-Object { $_ -cne 'RustDeskSetup' }) + @(
+            'FronteraExe','FronteraDll','FronteraIndex','FronteraMain','FronteraStyle')
+        if ($BuildFiles.Contains('FronteraPeerExe')) {
+            $tables += 'MsiServiceConfig'
+            $names += 'FronteraConsoleExe','FronteraPeerExe','FronteraConsoleManifest','FronteraConsoleCatalog','FronteraSodiumLicense'
+        }
+        $order = @($Model.Files | ForEach-Object { $_.Values[0] })
+        Assert-PrivateExactNames $order $names
+    }
+    Assert-PrivateExactNames $Model.Tables $tables
+    if ($Model.WordCount -cne '2' -or @($Model.Files).Count -ne $order.Count) { throw 'Core MSI table inventory changed.' }
     Assert-PrivateExactNames @($BuildFiles.Keys) $order
-    if (@($Model.Media).Count -ne 1 -or $Model.Media[0].Values.Count -ne 5 -or ($Model.Media[0].Values -join '|') -cne '1|12|#core.cab||') {
+    if (@($Model.Media).Count -ne 1 -or $Model.Media[0].Values.Count -ne 5 -or ($Model.Media[0].Values -join '|') -cne "1|$($order.Count)|#core.cab||") {
         throw 'Core MSI embedded media changed.'
     }
     for ($i=0; $i -lt $order.Count; $i++) {
@@ -203,6 +216,7 @@ function Get-PrivateMsiPayload([string]$Msi, [System.Collections.IDictionary]$Pa
         '!Property','!RegLocator','!Directory','!Component','!AppSearch','!_StringData','!_StringPool','!_Validation',
         '!MsiFileHash','!CustomAction','!ServiceControl','!ServiceInstall','!LaunchCondition','!AdminUISequence',
         '!CreateFolder','!Wix4RemoveFolderEx','!MsiLockPermissionsEx','!FeatureComponents','!Wix4ServiceConfig','!InstallUISequence','!AdminExecuteSequence','!AdvtExecuteSequence','!InstallExecuteSequence')
+    if ($Payload.Contains('FronteraPeerExe')) { $outerNames += '!MsiServiceConfig' }
     $outerNames += @($model.Streams | ForEach-Object { $_.Values[0].Replace([string][char]5,'[5]') })
     $outerExpected=@{}; foreach ($name in $outerNames) { $outerExpected[$name]=$null }
     Assert-PrivateArchiveFiles $outer $outerExpected $false
@@ -239,7 +253,7 @@ function Get-PrivateMsiPayload([string]$Msi, [System.Collections.IDictionary]$Pa
         $result += @(Assert-PrivateExtractedFiles $directory $expected)
         $previous=$last
     }
-    if ($result.Count -ne 12) { throw 'Core MSI payload inventory changed.' }
+    if ($result.Count -ne $Payload.Count) { throw 'Core MSI payload inventory changed.' }
     Assert-PrivateExactNames @($result.Name) @($Payload.Keys)
     if ((Get-FileHash -LiteralPath $Msi -Algorithm SHA256).Hash -cne $before) { throw 'MSI changed during extraction.' }
     return $result
@@ -262,8 +276,26 @@ function Get-PrivateCoreBuildFiles([string]$CandidateRoot) {
     }
 }
 
+function Get-FleetCoreBuildFiles([string]$CandidateRoot, [string]$FronteraRoot, [switch]$Recovery) {
+    $files = Get-PrivateCoreBuildFiles $CandidateRoot
+    $files.Remove('RustDeskSetup')
+    $inventory = [ordered]@{
+        FronteraExe='Frontera.exe'; FronteraDll='BouncyCastle.Cryptography.dll'
+        FronteraIndex='ui/index.html'; FronteraMain='ui/main.js'; FronteraStyle='ui/style.css'
+    }
+    if (!$Recovery) {
+        $inventory.FronteraPeerExe='Frontera.Peer.exe'
+        $inventory.FronteraConsoleExe='Frontera.Console.exe'
+        $inventory.FronteraConsoleManifest='frontera-console.json'
+        $inventory.FronteraConsoleCatalog='frontera-console.cat'
+        $inventory.FronteraSodiumLicense='libsodium-LICENSE.txt'
+    }
+    foreach ($entry in $inventory.GetEnumerator()) { $files[$entry.Key] = Join-Path $FronteraRoot $entry.Value }
+    return $files
+}
+
 function Get-PrivatePackagedProof([System.Collections.IDictionary]$Payload, $Extracted) {
-    if (@($Extracted).Count -ne 12) { throw 'Core MSI payload inventory changed.' }
+    if (@($Extracted).Count -ne $Payload.Count) { throw 'Core MSI payload inventory changed.' }
     Assert-PrivateExactNames @($Extracted.Name) @($Payload.Keys)
     foreach ($entry in $Payload.GetEnumerator()) {
         $packaged = @($Extracted | Where-Object Name -CEQ $entry.Key)

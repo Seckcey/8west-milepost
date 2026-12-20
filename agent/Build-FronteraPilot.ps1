@@ -1,18 +1,14 @@
 <#
-  Builds the private Frontera pilot, or the package that goes back from it, unsigned and outside the repository.
-
-  The pilot:     ./Build-FronteraPilot.ps1 -OutputDirectory D:\out\pilot -RustDeskInstaller <file> -ConsoleDirectory <folder>
-                 The folder holds Frontera.Peer.exe, Frontera.Console.exe and libsodium-LICENSE.txt from Frontera's native build.
-  The way back:  ./New-FronteraRecoverySource.ps1 -OutputDirectory D:\out\recovery-source
-                 ./Build-FronteraPilot.ps1 -OutputDirectory D:\out\recovery -RustDeskInstaller <file> -SourceRoot D:\out\recovery-source
-
+  Assemble the unsigned core and the inputs for the existing private signing review.
+  Supply the reviewed desktop directory, the WSS authority and the console directory.
+  For the numbered recovery source omit the console directory.
   Nothing is signed, installed or published. `inputs` holds the files that are signed next, see docs/frontera/SIGNING.md.
 #>
 [CmdletBinding()]
 param(
   [Parameter(Mandatory)][string]$OutputDirectory,
-  # The pinned RustDesk installer, see signing/signing-manifest.json. This script downloads nothing.
-  [Parameter(Mandatory)][string]$RustDeskInstaller,
+  [Parameter(Mandatory)][string]$DesktopDirectory,
+  [Parameter(Mandatory)][string]$FronteraWakeTarget,
   [string]$ConsoleDirectory,
   [string]$SourceRoot
 )
@@ -29,10 +25,6 @@ $commit = (& git -C $SourceRoot rev-parse HEAD).Trim()
 $agent = Join-Path $SourceRoot 'agent'
 
 $null = New-Item -ItemType Directory -Path $out, "$out\inputs\Westy", "$out\bind\runtimes\win-x64\native"
-$pin = (Get-Content -LiteralPath "$agent\signing\signing-manifest.json" -Raw | ConvertFrom-Json).artifacts | Where-Object logicalName -eq 'rustdesk-bundled-installer'
-Copy-Item -LiteralPath $RustDeskInstaller -Destination "$out\bind\rustdesk-setup.exe"
-$null = & "$agent\Test-RustDeskInstaller.ps1" -Path "$out\bind\rustdesk-setup.exe" -ExpectedSha256 $pin.pinnedSha256
-
 foreach ($project in 'EightWestAgent', 'WestyDesktop') {
   & dotnet build "$agent\$project\$project.csproj" -c Release --nologo --verbosity quiet | Out-Host
   if ($LASTEXITCODE -ne 0) { throw "$project did not build." }
@@ -55,6 +47,14 @@ Copy-Item -LiteralPath "$westyBin\$loader" -Destination "$out\bind\$loader"
 Assert-MpSharpSnmpPublisher "$out\bind\SharpSnmpLib.dll"
 $version = ((Get-Item -LiteralPath "$out\bind\EightWestAgent.exe").VersionInfo.ProductVersion -split '\+')[0]
 $defines = @('-d', "AgentVersion=$version.0", '-d', "WestyBin=$out\bind")
+$null = New-Item -ItemType Directory -Path "$out\bind\desktop\ui" -Force
+foreach ($file in 'Frontera.exe','BouncyCastle.Cryptography.dll','ui/index.html','ui/main.js','ui/style.css') {
+  Copy-Item -LiteralPath (Join-Path $DesktopDirectory $file) -Destination (Join-Path "$out\bind\desktop" $file)
+}
+$DesktopDirectory = "$out\bind\desktop"
+$null = Get-MpDesktopDigests $DesktopDirectory
+Assert-MpFleetInputs $version $FronteraWakeTarget $ConsoleDirectory
+$defines += '-d', "FronteraDesktopBin=$DesktopDirectory", '-d', "FronteraWakeTarget=$FronteraWakeTarget"
 $check = @{ ExpectedVersion = "$version.0" }
 $candidate = $null
 if ($ConsoleDirectory) {
@@ -64,7 +64,7 @@ if ($ConsoleDirectory) {
     Copy-Item -LiteralPath (Join-Path $ConsoleDirectory $file) -Destination "$out\bind\console"
   }
   # Only for this unsigned package. The real manifest is made from the signed programs.
-  $candidate = New-MpFronteraConsoleManifest -AgentExe "$out\bind\EightWestAgent.exe" -ConsoleDirectory "$out\bind\console"
+  $candidate = New-MpFronteraConsoleManifest -DesktopDirectory $DesktopDirectory -AgentExe "$out\bind\EightWestAgent.exe" -ConsoleDirectory "$out\bind\console"
   $defines += '-d', "FronteraConsoleBin=$out\bind\console"
   $check.FronteraConsole = $true
 }

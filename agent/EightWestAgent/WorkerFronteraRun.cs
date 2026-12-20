@@ -118,6 +118,9 @@ namespace EightWest.Agent
         private readonly Func<long?> _admission;
         private readonly Func<FronteraConsoleService> _follow;
         private readonly CancellationTokenSource _observerStop = new CancellationTokenSource();
+        internal Func<long, string, CancellationToken, Task<bool?>> ReadWake { get; set; }
+        internal Func<bool> Maintenance { get; set; }
+        internal bool HasOpenAttempt => Volatile.Read(ref _activeEpoch)?.Run.HasOpenAttempt == true;
         private Epoch _activeEpoch;
         private int _stopping;
         private int _lastStopHadMedia;
@@ -266,6 +269,7 @@ namespace EightWest.Agent
                         if (follow != null && stopVerifier == null) throw new InvalidOperationException(); // Nothing that the relay signs could be checked.
                         epoch = new Epoch(latest, host, LiveOffer, BrokerAuthority, _readTime, _exchange,
                             _expirySource, stopVerifier, _wake.Signal);
+                        epoch.Run.Maintenance = Maintenance;
                         epoch.Run.Admission = follow == null ? _admission : follow.Admission;
                         if (follow != null) { epoch.Run.Report = follow.Report; epoch.Run.Commit = follow.Commit; }
                         epoch.Run.Withdrawal = () => Stopping ? "shutdown" : null;
@@ -280,6 +284,7 @@ namespace EightWest.Agent
                 if (epoch != null)
                 {
                     epoch.Run.ObserveOffer(latest, admitting);
+                    if (epoch.Offer.Fleet && ReadWake != null) epoch.RefreshWake(ReadWake);
                     var idle = epoch.ReapCompletedSteps();
                     epoch.CheckBrokerExpiry(_readTime().Elapsed, Stopping);
                     if (epoch.Pending == 0 && !epoch.ObservingStopProof && epoch.Run.CanReleaseEpoch(epoch.BrokerReleased))
@@ -288,7 +293,9 @@ namespace EightWest.Agent
                         // An explicit wire rejection stays fenced for this offer. A transient
                         // local readiness loss may run again after settlement and broker expiry.
                         if (epoch.Run.Retirement != FronteraTunnelRetirement.OfferLost
-                            && epoch.Run.Retirement != FronteraTunnelRetirement.RegistrationLost) rejected = epoch.Offer;
+                            && epoch.Run.Retirement != FronteraTunnelRetirement.RegistrationLost
+                            && !(epoch.Offer.Fleet && epoch.Run.Retirement == FronteraTunnelRetirement.ProofCapacityExhausted))
+                            rejected = epoch.Offer;
                         Volatile.Write(ref _activeEpoch, null);
                         epoch.Dispose();
                         epoch = null;
@@ -397,6 +404,44 @@ namespace EightWest.Agent
 
             internal FronteraTunnelOffer Offer { get; }
             internal FronteraTunnelRun Run { get; }
+            private long _wakeReport;
+            private CancellationTokenSource _subscription;
+
+            internal void RefreshWake(Func<long, string, CancellationToken, Task<bool?>> readWake)
+            {
+                var report = Run.WakeReport;
+                if (_wakeReport == report) return;
+                _wakeReport = report;
+                CancelWake();
+                if (report == 0) return;
+                var lease = Run.RegistrationWire.RegistrationLease;
+                _subscription = new CancellationTokenSource(TimeSpan.FromSeconds(66));
+                var token = _subscription.Token;
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        var hint = await readWake(Offer.AgentId, lease, token).ConfigureAwait(false);
+                        if (!token.IsCancellationRequested && Run.OnWake(report, hint)) _wakeScheduler();
+                    }
+                    catch (Exception)
+                    {
+                        if (!token.IsCancellationRequested && Run.OnWake(report, null)) _wakeScheduler();
+                    }
+                });
+            }
+
+            private void CancelWake()
+            {
+                var previous = _subscription;
+                _subscription = null;
+                if (previous != null) _ = Task.Run(() =>
+                {
+                    FronteraTunnelRun.CancelQuietly(previous);
+                    previous.Dispose();
+                });
+            }
+
             internal int StepCount => _steps.Count;
             internal int Pending => _steps.Count + (_expiry != null ? 1 : 0);
             internal bool BrokerReleased => Interlocked.Read(ref _dispatches) == _expiredThrough;
@@ -504,6 +549,7 @@ namespace EightWest.Agent
 
             public void Dispose()
             {
+                CancelWake();
                 if (_binding != null) _installed?.DetachEpoch(_binding);
                 _proof?.Dispose();
             }
