@@ -4,7 +4,7 @@ namespace EightWest.Agent
 {
     internal enum FronteraScreenKind : byte { Locked, SignIn, Ordinary, Uac, Unknown }
     internal enum FronteraStopCoverage : byte { None, LocalVerified, MilepostOnly }
-    internal enum FronteraConsoleOp : byte { Switch = 1, Screen = 2, Ack = 4, Cleared = 6 }
+    internal enum FronteraConsoleOp : byte { Switch = 1, Screen = 2, Ack = 4, Cleared = 6, Resync = 8 }
 
     internal sealed class FronteraConsoleMessage
     {
@@ -12,17 +12,56 @@ namespace EightWest.Agent
         internal uint Generation, Mapping, Width, Height;
         internal FronteraScreenKind Kind;
         internal FronteraStopCoverage Coverage;
-        internal byte[] Frame; // The 24-byte picture number in an ACK or a cleared receipt. Never picture content.
+        internal bool Control; // Of a screen, see TakesInput.
+        internal byte[] Frame; // The 24-byte picture number in an ACK, a cleared receipt or a resync. Never picture content.
     }
 
-    // The Agent's part of frontera_console_v1: ASCII "FC01", opcode (1 byte), generation and mapping
+    internal readonly struct FronteraTileRect
+    {
+        internal readonly uint Left, Top, Width, Height;
+        internal FronteraTileRect(uint left, uint top, uint width, uint height) { Left = left; Top = top; Width = width; Height = height; }
+    }
+
+    // Times that more than one part keeps, in milliseconds. Other kinds of session have their own.
+    //
+    // Suspended input is a state of its own. Each end suspends it by itself. The viewer does after SlowMs without a newly painted
+    // picture, or without any since the screen was announced. The host does after SlowMs without an acknowledged picture or without a
+    // renewal from the viewer, whichever comes first. The viewer forgets what is held, the host lets go of it, and nothing is ever
+    // typed later. Generation, mapping, the numbers of the events and the picture under the tiles all stay. So it is not withdrawn
+    // permission: permission that ends, a covered Stop and another screen still end the generation.
+    //
+    // On the ordinary desktop input comes back by itself. The late picture is painted, behind the cover if there is one, and
+    // acknowledged. The next one has to be begun after the host got that acknowledgment, and painted less than RecoveryMs after the
+    // viewer sent it. When this one is acknowledged as well, both leases hold and everything was let go of, the viewer uncovers and
+    // takes input again. Otherwise it goes on with the next one. Lock, sign-in and UAC screens need a resync instead, and a click
+    // before anything is typed.
+    internal static class FronteraConsoleTiming
+    {
+        internal const int LeaseMs = 10000; // The longest signed lease.
+        internal const int OutstandingMs = 12000; // A picture without its acknowledgment ends the attempt after this,
+        internal const int VisibleMs = 12000; // a painted picture that no other one follows does,
+        internal const int FirstPictureMs = 12000; // and a screen without any, from its announcement.
+        internal const int ViewerSettleMs = 12000; // After a screen has ended, for the viewer's cleared receipt.
+        internal const int LocalSettleMs = 2500; // And for input, helper and peer, which do not need the line.
+        internal const int SlowMs = 1500; // Input is suspended.
+        internal const int CoveredMs = 3000; // The viewer covers the old picture.
+        internal const int RecoveryMs = 1000; // See above.
+        internal const int RefreshMs = 1000; // A desktop at rest still gets a new picture this often.
+    }
+
+    // The Agent's part of frontera_console_v2: ASCII "FC02", opcode (1 byte), generation and mapping
     // (4 bytes each), then the fields of that message, in network byte order. The Agent handles screen
-    // changes, acknowledgments and cleared receipts only. Pictures (3) and typed input (5) are refused here on purpose, so
-    // this service never holds a screen or a password. Nothing uses this yet. Frontera's C++ and
-    // TypeScript versions run the same fixtures/console-v1.txt.
+    // changes, acknowledgments, cleared receipts and resyncs only. Pictures (3), tiles (7) and typed input (5) are refused here on
+    // purpose, so this service never holds a screen or a password. Frontera's C++ and
+    // TypeScript versions run the same fixtures/console-v2.txt.
     internal static class FronteraConsoleContract
     {
-        private const int HeaderBytes = 13, FrameBytes = 24, ScreenBytes = 10;
+        internal const string Payload = "frontera_console_v2"; // The bootstrap and the signed manifest both name a session by it.
+        internal const string Records = "FC02";
+        // The grid of an ordinary desktop: 512 x 64 pixels from the top left, row after row. At the right and at the bottom a tile has
+        // what is left of the screen, without padding. A desktop that is wider or higher than this has no tiles, only whole pictures.
+        internal const uint TileWidth = 512, TileHeight = 64, MaxTiledWidth = 3840, MaxTiledHeight = 2160;
+        private const int HeaderBytes = 13, FrameBytes = 24, ScreenBytes = 11;
         private const uint MaxDimension = 16384;
         private const ulong MaxPixels = 16777216; // 64 MiB uncompressed, the existing capture limit.
 
@@ -45,10 +84,31 @@ namespace EightWest.Agent
             }
         }
 
+        // Whether a screen takes keys and clicks. The control byte is what the host has announced with it, and a change needs a new
+        // screen. A UAC prompt can only be answered at the computer, whatever was announced.
+        internal static bool TakesInput(FronteraScreenKind kind, bool control)
+            => control && (kind == FronteraScreenKind.Locked || kind == FronteraScreenKind.SignIn || kind == FronteraScreenKind.Ordinary);
+
+        // How many tiles a desktop of this size has. Zero when it gets whole pictures only.
+        internal static uint TileCount(uint width, uint height)
+            => width == 0 || height == 0 || width > MaxTiledWidth || height > MaxTiledHeight ? 0
+                : ((width - 1) / TileWidth + 1) * ((height - 1) / TileHeight + 1);
+
+        // Where a tile is on such a desktop. False when there is no such tile.
+        internal static bool TryTileRect(uint width, uint height, uint index, out FronteraTileRect rect)
+        {
+            rect = default;
+            if (index >= TileCount(width, height)) return false;
+            var columns = (width - 1) / TileWidth + 1;
+            uint left = index % columns * TileWidth, top = index / columns * TileHeight;
+            rect = new FronteraTileRect(left, top, Math.Min(TileWidth, width - left), Math.Min(TileHeight, height - top));
+            return true;
+        }
+
         internal static bool TryDecode(byte[] bytes, bool fromHost, out FronteraConsoleMessage message)
         {
             message = null;
-            if (bytes == null || bytes.Length < HeaderBytes || bytes[0] != 'F' || bytes[1] != 'C' || bytes[2] != '0' || bytes[3] != '1')
+            if (bytes == null || bytes.Length < HeaderBytes || bytes[0] != 'F' || bytes[1] != 'C' || bytes[2] != '0' || bytes[3] != '2')
                 return false;
             var read = new FronteraConsoleMessage { Op = (FronteraConsoleOp)bytes[4], Generation = Read(bytes, 5), Mapping = Read(bytes, 9) };
             var rest = bytes.Length - HeaderBytes;
@@ -58,14 +118,16 @@ namespace EightWest.Agent
                     if (rest != 0) return false;
                     break;
                 case FronteraConsoleOp.Screen:
-                    if (rest != ScreenBytes) return false;
+                    if (rest != ScreenBytes || bytes[HeaderBytes + 10] > 1) return false;
                     read.Kind = (FronteraScreenKind)bytes[HeaderBytes];
                     read.Coverage = (FronteraStopCoverage)bytes[HeaderBytes + 1];
                     read.Width = Read(bytes, HeaderBytes + 2);
                     read.Height = Read(bytes, HeaderBytes + 6);
+                    read.Control = bytes[HeaderBytes + 10] == 1;
                     break;
                 case FronteraConsoleOp.Ack:
                 case FronteraConsoleOp.Cleared:
+                case FronteraConsoleOp.Resync:
                     if (rest != FrameBytes) return false;
                     read.Frame = new byte[FrameBytes];
                     Buffer.BlockCopy(bytes, HeaderBytes, read.Frame, 0, FrameBytes);
@@ -81,13 +143,13 @@ namespace EightWest.Agent
         internal static byte[] Encode(FronteraConsoleMessage message, bool fromHost)
         {
             if (message == null || !IsValid(message, fromHost)) return null;
-            var framed = message.Op == FronteraConsoleOp.Ack || message.Op == FronteraConsoleOp.Cleared;
+            var framed = message.Op == FronteraConsoleOp.Ack || message.Op == FronteraConsoleOp.Cleared || message.Op == FronteraConsoleOp.Resync;
             var body = message.Op == FronteraConsoleOp.Screen ? ScreenBytes : framed ? FrameBytes : 0;
             var bytes = new byte[HeaderBytes + body];
             bytes[0] = (byte)'F';
             bytes[1] = (byte)'C';
             bytes[2] = (byte)'0';
-            bytes[3] = (byte)'1';
+            bytes[3] = (byte)'2';
             bytes[4] = (byte)message.Op;
             Write(bytes, 5, message.Generation);
             Write(bytes, 9, message.Mapping);
@@ -98,6 +160,7 @@ namespace EightWest.Agent
                 bytes[HeaderBytes + 1] = (byte)message.Coverage;
                 Write(bytes, HeaderBytes + 2, message.Width);
                 Write(bytes, HeaderBytes + 6, message.Height);
+                bytes[HeaderBytes + 10] = message.Control ? (byte)1 : (byte)0;
             }
             return bytes;
         }
@@ -113,6 +176,7 @@ namespace EightWest.Agent
                     return fromHost && CoverageAllows(message.Kind, message.Coverage) && ValidScreen(message.Width, message.Height);
                 case FronteraConsoleOp.Ack:
                 case FronteraConsoleOp.Cleared: // The viewer dropped this picture after a switch. Never proof that it was seen.
+                case FronteraConsoleOp.Resync: // The viewer asks for a new screen that begins with a whole picture. It allows nothing.
                     return !fromHost && FrameSequence(message.Frame) != 0;
                 default:
                     return false;

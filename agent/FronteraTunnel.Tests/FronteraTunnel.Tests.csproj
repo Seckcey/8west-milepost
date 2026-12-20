@@ -28,7 +28,7 @@
     <Compile Include="../EightWestAgent/FronteraTunnelWindowsInterop.cs" Link="Stage1/FronteraTunnelWindowsInterop.cs" />
     <None Update="fixtures/wire.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="fixtures/foreground-v2.txt" CopyToOutputDirectory="PreserveNewest" />
-    <None Update="fixtures/console-v1.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="fixtures/console-v2.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Update="fixtures/observation-v1.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Update="fixtures/helper-v1.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Update="fixtures/control-v1.txt" CopyToOutputDirectory="PreserveNewest" />
