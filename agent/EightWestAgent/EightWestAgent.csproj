@@ -45,6 +45,8 @@
     <Compile Include="../FronteraTunnel/FronteraRecordFields.cs" Link="FronteraTunnel/FronteraRecordFields.cs" />
     <Compile Include="../FronteraTunnel/FronteraHelperControl.cs" Link="FronteraTunnel/FronteraHelperControl.cs" />
     <Compile Include="../FronteraTunnel/FronteraLeaseCheck.cs" Link="FronteraTunnel/FronteraLeaseCheck.cs" />
+    <Compile Include="../FronteraTunnel/FronteraEndReport.cs" Link="FronteraTunnel/FronteraEndReport.cs" />
+
     <Compile Include="../FronteraTunnel/FronteraConsoleObserver.cs" Link="FronteraTunnel/FronteraConsoleObserver.cs" />
     <Reference Include="System.ServiceProcess" />
     <Reference Include="System.Management" />

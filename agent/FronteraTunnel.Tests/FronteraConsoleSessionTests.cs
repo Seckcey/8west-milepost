@@ -74,6 +74,7 @@ internal static partial class Program
 
         internal Wire.ExchangeReply Broker(Wire.Request request, CancellationToken cancellation)
         {
+            _world.OnAsked?.Invoke(request.Operation);
             lock (_gate)
             {
                 Wire.TryDecode(request.CopyBody(), out var fields);
@@ -347,19 +348,55 @@ internal static partial class Program
         }
     }
 
+    // A session ends while somebody types, and nobody can say whether a key is still down. The PC goes on asking Milepost for work, the
+    // next session can look at once, and it may type as soon as a helper has seen that nothing is down.
     private static async Task ConsoleKeyHeld()
     {
         using (var world = new AttemptWorld(console: true))
         {
             await ConsoleBegun(world).ConfigureAwait(false);
+            await world.Until(() => world.Screens.Input.Control, "somebody types").ConfigureAwait(false);
+            var first = world.Binding;
             world.Screens.Settles = default;
             world.Screens.Gone = Task.FromResult(false);
-            world.Console.Expired = true;
             world.Binding.Run.Stop();
             await world.Stopped(false, "a session that may have left a key down").ConfigureAwait(false);
             world.Console.Ask();
-            await Task.Delay(4000).ConfigureAwait(false);
-            Hold(world.Console.Registrations == 1 && world.Peers.Count == 1, "nobody connects after that, also when the broker has long forgotten it");
+            await world.Until(() => { lock (world.Asked) return world.Asked.Count(it => it == "RegistrationStatus") >= 2; }, "the broker is asked whether the registration has expired").ConfigureAwait(false);
+            Hold(world.Console.Registrations == 1 && world.Peers.Count == 1 && world.Host.Occupancy == FronteraOccupancy.None, "which is all that the next session waits for");
+            var said = world.Console.Heard.Length;
+            world.Console.Expired = true;
+            await world.Until(() => world.Peers.Count == 2 && world.Screens.MayLook, "then it begins").ConfigureAwait(false);
+            Hold(world.Console.Heard[said].State != Report.Cleanup && world.Console.Registrations == 2, "under a new registration that says at once that this PC is ready: " + world.Console.Story);
+            await world.Until(() => world.Screens.Permits > 5, "somebody can look").ConfigureAwait(false);
+            Hold(!world.Screens.Input.Control && world.Recovery.Open != 0, "and not type yet");
+            world.Screens.KeysClear = true;
+            await world.Until(() => world.Screens.Input.Control && world.Screens.MayLook, "until nothing is down").ConfigureAwait(false);
+            Hold(!ReferenceEquals(first, world.Binding) && world.Worker.HadUnconfirmedStopCleanup, "and the first Stop stays what it was");
+            world.Binding.Run.Stop();
+            await world.Stopped(true, "the second session").ConfigureAwait(false);
+            Hold(world.Recovery.Open == 0, "with nothing left open");
+        }
+    }
+
+    // The same again and again, without any restart.
+    private static async Task ConsoleTenRecoveries()
+    {
+        using (var world = new AttemptWorld(console: true))
+        {
+            world.Console.Expired = true;
+            world.OnScreens = screens => { screens.KeysClear = true; screens.Settles = new FronteraTunnelRunDrain(true, false, true); screens.Gone = Task.FromResult(false); };
+            world.Worker.Start();
+            for (var round = 1; round <= 10; round++)
+            {
+                world.Console.Ask();
+                await world.Until(() => world.Peers.Count == round && world.Screens.MayLook && world.Screens.Input.Control, "session " + round + " can look and type", 20_000).ConfigureAwait(false);
+                Hold(Marked(world.Marker, world.AttemptId), "which is written down for it");
+                world.Binding.Run.Stop();
+                await world.Stopped(false, "session " + round + ", which leaves something open").ConfigureAwait(false);
+                Hold(Written(world.Marker).StartsWith("FRONTERA-INPUT-2 2 ", StringComparison.Ordinal), "again");
+            }
+            Hold(world.Console.Registrations == 10 && world.Console.Desktop.Used == 0, "ten sessions, and Windows was never restarted");
         }
     }
 

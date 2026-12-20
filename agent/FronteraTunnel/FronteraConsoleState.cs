@@ -145,15 +145,16 @@ namespace EightWest.Agent
     // and input for good. Kept in step with Frontera's native/staff_console_state.hpp by the shared cases.
     internal sealed class FronteraConsoleState
     {
-        private const long AcquireMs = 1000, FreshMs = 2000, SettleMs = 2500, ConfirmMs = 3000, OutstandingMs = 3500, VisibleMs = 4000,
-            FirstFrameMs = 8000, ObserveMs = 8000;
+        // What this computer does by itself stays short. Whatever has to come back from the technician may take as long as a slow line.
+        private const long AcquireMs = 1000, RefreshMs = FronteraConsoleTiming.RefreshMs, FreshMs = 2000, SettleMs = FronteraConsoleTiming.LocalSettleMs, ConfirmMs = 3000, ObserveMs = 8000,
+            FirstFrameMs = FronteraConsoleTiming.FirstPictureMs, OutstandingMs = FronteraConsoleTiming.OutstandingMs, VisibleMs = FronteraConsoleTiming.VisibleMs, ViewerMs = FronteraConsoleTiming.ViewerSettleMs;
         private const int MaxDispatches = 64;
 
         private readonly FronteraConsoleScope _scope;
         private readonly HashSet<uint> _prelogonHelpers = new HashSet<uint>(), _exited = new HashSet<uint>(), _held = new HashSet<uint>();
         private readonly Dictionary<uint, KeyValuePair<FronteraInputEffect, uint>> _dispatches
             = new Dictionary<uint, KeyValuePair<FronteraInputEffect, uint>>();
-        private long _now, _grant, _announcedAt, _acquiredAt, _sentAt, _acknowledgedAt, _stoppedAt, _owedBy, _captureBegun;
+        private long _now, _grant, _announcedAt, _acquiredAt, _sentAt, _acknowledgedAt, _stoppedAt, _owedBy, _viewerBy, _captureBegun;
         private FronteraConsoleObservation? _seen;
         private FronteraFrameRef _outstanding, _acknowledged, _owedFrame;
         private FronteraConsoleOwed _owed;
@@ -179,7 +180,7 @@ namespace EightWest.Agent
             }
         }
         internal bool NeedsFrame => Phase == FronteraConsolePhase.AwaitFrame
-            || (Phase == FronteraConsolePhase.Controlling && _outstanding == null && _now - _sentAt >= FreshMs);
+            || (Phase == FronteraConsolePhase.Controlling && _outstanding == null && _now - _sentAt >= RefreshMs);
 
         private bool Showing => Phase == FronteraConsolePhase.AwaitFrame || Phase == FronteraConsolePhase.AwaitAck
             || Phase == FronteraConsolePhase.Controlling;
@@ -494,7 +495,8 @@ namespace EightWest.Agent
                     first = at;
                     reason = why;
                 }
-                Due(_owed != FronteraConsoleOwed.None, _owedBy, FronteraConsoleEnd.Unsettled);
+                Due((_owed & ~FronteraConsoleOwed.Viewer) != 0, _owedBy, FronteraConsoleEnd.Unsettled);
+                Due((_owed & FronteraConsoleOwed.Viewer) != 0, _viewerBy, FronteraConsoleEnd.Unsettled);
                 Due(true, Math.Min(_grant, _scope.HardExpiry), FronteraConsoleEnd.Expired);
                 Due(_outstanding != null, _sentAt + OutstandingMs, FronteraConsoleEnd.FrameTimeout);
                 Due(Phase == FronteraConsolePhase.Controlling, _acknowledgedAt + VisibleMs, FronteraConsoleEnd.PictureStale);
@@ -502,12 +504,12 @@ namespace EightWest.Agent
                 if (reason == FronteraConsoleEnd.None) return true;
                 Finish(reason, first);
             }
-            if (_owed != FronteraConsoleOwed.None && _now >= _owedBy) _lost = true;
+            if (((_owed & ~FronteraConsoleOwed.Viewer) != 0 && _now >= _owedBy) || ((_owed & FronteraConsoleOwed.Viewer) != 0 && _now >= _viewerBy)) _lost = true;
             if (_now - _stoppedAt >= ObserveMs) Phase = FronteraConsolePhase.Ended;
             return false;
         }
 
-        // An older debt keeps its own deadline. No screen opens until it is paid, so there is never a second one.
+        // An older debt keeps its own deadlines. No screen opens until it is paid, so there is never a second one.
         private void Leave(long at)
         {
             var owed = FronteraConsoleOwed.None;
@@ -522,6 +524,7 @@ namespace EightWest.Agent
                 _owedHelper = _seen?.Helper ?? 0;
                 _owedFrame = _outstanding;
                 _owedBy = at + SettleMs;
+                _viewerBy = at + ViewerMs;
             }
             _capture = 0;
             _outstanding = _acknowledged = null;

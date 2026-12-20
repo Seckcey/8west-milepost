@@ -17,9 +17,16 @@ namespace EightWest.Agent
         internal readonly long At; // When the oldest part of it was looked at. Saying it again makes nothing younger.
         internal readonly FronteraObservationReason Reason; // Why it allows nothing.
         internal readonly object Basis; // Exactly what it rests on. Only whoever made it knows that.
+        internal readonly ulong Logon; // Windows' own number for the sign-in, or zero when nobody has signed in. Never a name.
+        internal readonly bool KeysClear; // This helper has seen twice, with nothing else in between, that no key or button is down.
+        internal readonly bool KeysOpen; // An earlier helper of this attempt is gone and has not said whether it let go of everything.
 
-        internal FronteraScreenLook(FronteraObservationDisposition disposition, FronteraConsoleObservation seen, long at, object basis = null, FronteraObservationReason reason = FronteraObservationReason.None)
+        internal FronteraScreenLook(FronteraObservationDisposition disposition, FronteraConsoleObservation seen, long at, object basis = null, FronteraObservationReason reason = FronteraObservationReason.None,
+            ulong logon = 0, bool keysClear = false, bool keysOpen = false)
         {
+            Logon = logon;
+            KeysClear = keysClear;
+            KeysOpen = keysOpen;
             Reason = reason;
             Basis = basis;
             Disposition = disposition;
@@ -105,11 +112,15 @@ namespace EightWest.Agent
         // What the helpers themselves say after the last revocation: keys released and memory given back. Not what the peer says.
         Task<FronteraTunnelRunDrain> SettleAsync(long until);
         // Completes once every helper of this attempt has ended for certain, however long that takes. False when one of them may
-        // have left a key down. It says nothing about whether the end was clean.
+        // have left a key down. Then everything else is gone all the same. It says nothing about whether the end was clean.
         Task<bool> Gone { get; }
         // When the last word arrived that everything a technician had pressed was let go, on the shared clock. Zero when nobody ever
         // owed one. Whoever hears only later when the Stop really was can still tell whether that word came in time.
         ulong KeysAccountedAt { get; }
+        // Why they have ended the attempt, in one fixed word, or null when they have not. The first reason stays.
+        string Why { get; }
+        // What Windows said last before the end, whoever has ended it, see FronteraEndReport.Windows.
+        string Windows { get; }
     }
 
     // The Agent's half of one attempt that follows the Windows screen. The run keeps its own steps and limits, and this answers
@@ -117,7 +128,7 @@ namespace EightWest.Agent
     // every grant, and after a Stop collects who gave back what. No picture and nothing typed ever comes here.
     internal sealed class FronteraConsoleAttempt : IFronteraTunnelRunMediaObserver
     {
-        internal const int SettleMs = 2500, ObserveMs = 8000, PaceMs = 100, FinishMs = 1500;
+        internal const int SettleMs = FronteraConsoleTiming.LocalSettleMs, ObserveMs = 8000, PaceMs = 100, FinishMs = 1500;
 
         private readonly object _gate = new object();
         // Taken first. Deciding that a helper may look and telling it are one step, and so are taking it back and telling it. Without
@@ -138,6 +149,7 @@ namespace EightWest.Agent
         private readonly TaskCompletionSource<FronteraTunnelRunDrain> _drained = new TaskCompletionSource<FronteraTunnelRunDrain>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         private readonly FronteraInputRecovery _recovery; // Null when nothing can be written down. Then nobody may type.
+        private readonly long _openBefore; // What an earlier attempt has left open, or zero.
         private bool _mayType; // Written down before anybody may. Only the watch asks this.
         private FronteraLeaseCheck _leases;
         private Task<FronteraPeerResult> _link;
@@ -145,6 +157,7 @@ namespace EightWest.Agent
         private long _dispatchedAt, _connectedAt, _authenticatedAt, _preparedAt, _grant;
         private FronteraTunnelRunTime _stoppedAt;
         private bool _alive, _approved, _committed, _revoked, _finishing, _faulted, _hadMedia;
+        private bool _controlled; // The last permit was for typing as well.
         private ulong _version, _permitted; // The last one sent, and the one that holds now or zero.
         private ulong _since; // The first permit since when the same screen was allowed without any gap. Only what the peer says about these counts.
         private FronteraConsoleObservation _seen;
@@ -160,6 +173,7 @@ namespace EightWest.Agent
         internal FronteraConsoleAttempt(string attempt, FronteraForegroundEpochBinding binding, Func<byte[], IFronteraPeerPort> port, IFronteraConsoleScreens screens, FronteraPeerGate gate, FronteraInputRecovery recovery = null)
         {
             _recovery = recovery;
+            _openBefore = recovery?.Open ?? 0;
             _attempt = attempt;
             _binding = binding;
             _screens = screens;
@@ -172,7 +186,16 @@ namespace EightWest.Agent
         internal bool HadMedia { get { lock (_gate) return _hadMedia; } }
         internal FronteraOccupancy Occupancy { get { lock (_gate) return _revoked ? FronteraOccupancy.Cleanup : _committed ? FronteraOccupancy.Active : FronteraOccupancy.Starting; } }
         internal bool Confirmed { get; private set; } // Read after Completion.
-        internal string End { get; private set; } = "not observed"; // For the log: who agreed and who did not. Never anything about the session itself.
+        internal string End { get; private set; } = "not observed"; // For the tests: who agreed and who did not. Never anything about the session itself.
+        internal string Report { get; private set; } // One line for the log, see FronteraEndReport. Read after Completion.
+        private void MakeReport()
+        {
+            var windows = _screens.Windows;
+            lock (_gate) Report = FronteraEndReport.Line(_trigger ?? (_relayEnded ? "remote_stop" : null), _trigger != null ? _origin : _relayEnded ? "relay" : null, _terminal, Confirmed, _numbers, _recovery?.Open > 0, windows);
+        }
+        private string _trigger, _origin; // The first reason for the end, and who had it. Nothing that comes later changes it.
+        private string _terminal, _numbers; // The end that the relay has signed, and what the peer has counted.
+        private bool _relayEnded;
         // What came back, for whoever asks after Completion. An attempt that never started anything has nothing to give back.
         internal FronteraTunnelRunDrain Drain => _drained.Task.IsCompleted ? _drained.Task.Result : _abandoned ? new FronteraTunnelRunDrain(true, true, true) : default;
         private void Note(string what) { lock (_gate) _trouble += "; " + what; }
@@ -208,7 +231,7 @@ namespace EightWest.Agent
             lock (_gate) _link = _owner.RunLentAsync(_port, TalkAsync, _abort.Token);
             _ = Task.Run(FollowLinkAsync);
             using (cancellation.Register(() => _ready.TrySetResult(false)))
-                if (!await _ready.Task.ConfigureAwait(false) || cancellation.IsCancellationRequested || Now >= presentBy) { Stop(); return null; }
+                if (!await _ready.Task.ConfigureAwait(false) || cancellation.IsCancellationRequested || Now >= presentBy) { if (Now >= presentBy) Because("join_timeout"); Stop(); return null; }
             return Foreground.Launch.ForConsole(_attempt, _port.ProcessId, dispatched, launchUntil);
         }
 
@@ -286,6 +309,7 @@ namespace EightWest.Agent
         public void OnAttemptRevoked(FronteraTunnelRunRevocation revocation)
         {
             if (revocation.Attempt != _attempt || (revocation.Connection != null && revocation.Connection != _connection)) return;
+            if (revocation.Why != null) Because(revocation.Why);
             lock (_leave)
             {
                 lock (_gate)
@@ -334,7 +358,11 @@ namespace EightWest.Agent
             catch (Exception error) { Note("listening: " + error.GetType().Name + " " + error.Message); throw; }
             finally
             {
-                lock (_gate) _alive = false;
+                lock (_gate)
+                {
+                    if (!_revoked) Because("internal_error", "peer"); // It has gone while nobody had asked for an end.
+                    _alive = false;
+                }
                 _outgoing.Signal();
                 _peerEnded.TrySetResult(false);
                 _peerAccount.TrySetResult(false);
@@ -375,6 +403,7 @@ namespace EightWest.Agent
                 catch (Exception error)
                 {
                     Note("sending " + next.Op + ": " + error.GetType().Name);
+                    Because("internal_error", "peer");
                     Stop();
                     FronteraTunnelRun.CancelQuietly(_abort); // Also when only this side is wrong. Then the reader would wait for ever.
                     return;
@@ -398,8 +427,10 @@ namespace EightWest.Agent
                 case Op.Screen: HearScreen(message); return;
                 case Op.Settled: return; // One earlier screen's. The peer keeps that order by itself.
                 case Op.Closing:
+                    Because(FronteraEndReport.Trigger(message.Trigger), FronteraEndReport.Origin(message.Summary));
                     lock (_gate)
                     {
+                        _numbers = message.Summary;
                         _peerStoppedAt = message.Until;
                         if (message.Until > FronteraSharedClock.Now) _contradicted = true;
                     }
@@ -424,11 +455,17 @@ namespace EightWest.Agent
         private void HearEvidence(FronteraControlMessage message)
         {
             var kind = (FronteraStopEvidenceKind)(message.Kind - 1);
-            if (kind == FronteraStopEvidenceKind.Manifest) { if (!_leases.TryManifest(message.Envelope)) { Stop(); return; } }
-            else Stop(); // The relay has ended it. The run has to know that before it can weigh the proof.
+            if (kind == FronteraStopEvidenceKind.Manifest) { if (!_leases.TryManifest(message.Envelope)) { Because("invalid_manifest"); Stop(); return; } }
+            else
+            {
+                // The relay has ended it, and the peer's own word about why is on its way.
+                var terminal = kind == FronteraStopEvidenceKind.Ended ? _leases.Terminal(message.Envelope) : null;
+                lock (_gate) { _relayEnded = true; _terminal = terminal ?? _terminal; }
+                Stop(); // The run has to know that before it can weigh the proof.
+            }
             var frame = FronteraStopEvidenceFrame.FromPeer(_attempt, _run, _begin, kind, message.Envelope);
             var taken = frame != null && _binding.Run.ReceiveStopProofEvidence(Identity, frame);
-            if (!taken && kind == FronteraStopEvidenceKind.Manifest) Stop(); // Without it no later Stop could be confirmed.
+            if (!taken && kind == FronteraStopEvidenceKind.Manifest) { Because("invalid_manifest"); Stop(); } // Without it no later Stop could be confirmed.
         }
 
         private FronteraStopProofIdentity Identity => new FronteraStopProofIdentity(_binding.Generation, _attempt, _run, _connection);
@@ -442,7 +479,7 @@ namespace EightWest.Agent
                 else _faulted = true;
             }
             // The watch takes them in order. The peer can be faster than the run's own answer to BEGIN, and that one comes first.
-            if (_faulted) Stop(); else _watch.Signal();
+            if (_faulted) { Because("protocol_error"); Stop(); } else _watch.Signal();
         }
 
         private bool Grant(FronteraControlMessage message)
@@ -477,7 +514,7 @@ namespace EightWest.Agent
                 }
                 Quietly(_screens.Revoke);
             }
-            if (faulted) { Stop(); return; }
+            if (faulted) { Because("protocol_error"); Stop(); return; }
             _watch.Signal(); // Lets the helper look, if the screen is still the one that Windows shows.
         }
 
@@ -496,10 +533,10 @@ namespace EightWest.Agent
                         if (_grants.Count == 0) break;
                         grant = _grants.Dequeue();
                     }
-                    if (!Grant(grant)) { Stop(); return; }
+                    if (!Grant(grant)) { Because("invalid_lease"); Stop(); return; }
                 }
                 try { if (!Watch()) { Stop(); return; } }
-                catch (Exception) { Stop(); return; }
+                catch (Exception) { Because("internal_error"); Stop(); return; }
                 await _watch.WaitAsync(PaceMs).ConfigureAwait(false);
             }
         }
@@ -514,7 +551,11 @@ namespace EightWest.Agent
 
             var changes = Interlocked.Read(ref _changes);
             var look = _screens.Look();
-            if (look?.Disposition == FronteraObservationDisposition.End) return false;
+            if (look?.Disposition == FronteraObservationDisposition.End)
+            {
+                BecauseOfTheScreens(FronteraEndReport.Trigger(look.Reason));
+                return false;
+            }
             var shared = FronteraSharedClock.Now; // Before the other clock, see At.
             var now = Now;
             long grant;
@@ -549,8 +590,18 @@ namespace EightWest.Agent
             // Typing comes with the same approval as looking, for as long as both signed leases last, on a screen where Stop works. The
             // helper hears from here who the technician is, and never from the media peer.
             var input = default(FronteraInputAuthority);
-            if (look.Seen.Kind <= FronteraScreenKind.Ordinary && FronteraConsoleContract.CoverageAllows(look.Seen.Kind, look.Seen.Coverage) && (_mayType || (_mayType = _recovery?.Begin(_attempt) == true)))
+            if (look.Seen.Kind <= FronteraScreenKind.Ordinary && FronteraConsoleContract.CoverageAllows(look.Seen.Kind, look.Seen.Coverage) && MayType(look))
                 input = new FronteraInputAuthority(true, _leases.ManifestDigest, _leases.ViewerSign);
+            bool more;
+            lock (_gate) more = _permitted != 0 && !_controlled && input.Control && look.Seen.Equals(_seen);
+            if (more)
+            {
+                // Nobody types on a screen that was only for looking. It ends, and the same one begins anew with a picture that the
+                // technician has to see first.
+                Withdraw();
+                _watch.Signal();
+                return true;
+            }
 
             FronteraControlMessage permit;
             FronteraScreenStamp stamp;
@@ -561,6 +612,7 @@ namespace EightWest.Agent
                     if (_revoked || Interlocked.Read(ref _changes) != changes) return true; // The next look is already on its way.
                     var unbroken = _permitted != 0 && look.Seen.Equals(_seen);
                     _permitted = ++_version;
+                    _controlled = input.Control;
                     if (!unbroken) _since = _version;
                     if (!unbroken) _stamp = default; // Another screen, or the same one after a gap. The peer has to announce it first.
                     _seen = look.Seen;
@@ -581,6 +633,16 @@ namespace EightWest.Agent
             return true;
         }
 
+        // Whether anybody may type now. Something that is still open, from an earlier attempt or from an earlier helper of this one,
+        // takes only that away. It is over once a helper has seen that nothing is down. That is written down before anybody types.
+        private bool MayType(FronteraScreenLook look)
+        {
+            if (_recovery == null || look.KeysOpen) return false;
+            if (_mayType) return true;
+            if (_recovery.Open != 0 && (!look.KeysClear || !_recovery.Recover(_openBefore))) return false;
+            return _mayType = _recovery.Begin(_attempt, look.Seen.Session, look.Logon);
+        }
+
         private void Withdraw()
         {
             lock (_leave)
@@ -599,6 +661,30 @@ namespace EightWest.Agent
 
         // ---- the end
 
+        // Right before whatever ends the attempt. Only the first one counts.
+        private void Because(string trigger, string origin = "agent")
+        {
+            lock (_gate)
+            {
+                if (_trigger != null) return;
+                _trigger = trigger;
+                _origin = origin;
+            }
+        }
+
+        // What the panel says comes from the helper. Everything else about Windows is what this Agent has seen itself.
+        private void BecauseOfTheScreens(string otherwise)
+        {
+            var why = _screens.Why ?? otherwise;
+            Because(why, why.StartsWith("panel_", StringComparison.Ordinal) ? "helper" : "agent");
+        }
+
+        private void LocalStop()
+        {
+            BecauseOfTheScreens(FronteraEndReport.Unknown);
+            Stop();
+        }
+
         // Ends the run's attempt, which answers with OnAttemptRevoked.
         private void Stop()
         {
@@ -611,13 +697,17 @@ namespace EightWest.Agent
         {
             try
             {
-                if (await _ready.Task.ConfigureAwait(false)) _screens.Start(_port.ProcessId, _watch.Signal, Doubted, Stop);
+                if (await _ready.Task.ConfigureAwait(false)) _screens.Start(_port.ProcessId, _watch.Signal, Doubted, LocalStop);
             }
-            catch (Exception) { Stop(); }
+            catch (Exception) { Because("internal_error"); Stop(); }
             FronteraPeerResult result = null;
             try { result = await _link.ConfigureAwait(false); }
             catch (Exception) { /* It is followed to its end below. */ }
-            lock (_gate) _alive = false;
+            lock (_gate)
+            {
+                _alive = false;
+                if (!_revoked) Because("internal_error", "peer"); // It never came as far as talking.
+            }
             _ready.TrySetResult(false);
             _begun.TrySetResult(false);
             Stop(); // The run hears it here when the peer went first.
@@ -717,10 +807,12 @@ namespace EightWest.Agent
             bool hadMedia;
             lock (_gate) hadMedia = _hadMedia;
             if (nothingHeld) _recovery?.End(_attempt); // Every helper has accounted for what it typed. Nothing less counts.
+            else _recovery?.Leave(_attempt); // The next attempt has to see for itself that nothing is down. It holds up nothing else.
             if (hadMedia && !Confirmed) _binding.Run.RetireUnconfirmed(_binding.Generation, _attempt); // While the run still waits for this attempt.
             if (hadMedia) _binding.Run.DisposeStopProof(Identity, _begin);
             _binding.Run.DetachMediaObserver(this);
-            _binding.Run.RecordHostExit(_binding.Generation, _attempt, hadMedia, everythingGone: nothingHeld);
+            _binding.Run.RecordHostExit(_binding.Generation, _attempt, hadMedia, everythingGone: true); // See where this is called: every process has ended.
+            MakeReport(); // Before another session can begin, because that writes down its own keys.
             _completed.TrySetResult(true);
             Quietly(_binding.WakeScheduler);
         }
@@ -730,6 +822,7 @@ namespace EightWest.Agent
             _abandoned = true;
             Quietly(_port.Dispose);
             Quietly(_screens.Dispose);
+            MakeReport();
             _completed.TrySetResult(true);
         }
 

@@ -1,5 +1,5 @@
 {
-  "about": "What the broker, Milepost and the Agent have to agree on for frontera_console_v1. Synthetic. Every entry has a digest of its own, so an entry never fits the fields of another one.",
+  "about": "What the broker, Milepost and the Agent have to agree on for frontera_console_v2. Synthetic. Every entry has a digest of its own, so an entry never fits the fields of another one.",
   "scope": [
     {
       "name": "the older kind",
@@ -38,11 +38,11 @@
       "viewer_origin": "https://viewer.frontera.test",
       "host_origin": "https://frontera-host.invalid",
       "socket_target": "wss://relay.frontera.test:8443",
-      "payload": "frontera_console_v1",
+      "payload": "frontera_console_v2",
       "candidate_sha256": "5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a",
       "admission_revision": 5,
-      "digest": "a0c69c0567903d1cacbcf7f290783750f12c8bfa48545453555c45cb15ee18e8",
-      "binding": "oMacBWeQPRysvPfykHg3UPEsi_pIVFRTVVxFyxXuGOg"
+      "digest": "bf71f7be6cea4656e6bb8e188d864db27e5af9f3849cf157dbb49a5a390dd58e",
+      "binding": "v3H3vmzqRlbmu44YjYZNsn5a-fOEnPFX27SaWjkN1Y4"
     },
     {
       "name": "console, another number",
@@ -61,11 +61,11 @@
       "viewer_origin": "https://viewer.frontera.test",
       "host_origin": "https://frontera-host.invalid",
       "socket_target": "wss://relay.frontera.test:8443",
-      "payload": "frontera_console_v1",
+      "payload": "frontera_console_v2",
       "candidate_sha256": "5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a",
       "admission_revision": 6,
-      "digest": "79705c4cab271312112880f70c1e61070ecfb38060ebea37a431220f7ba99082",
-      "binding": "eXBcTKsnExIRKID3DB5hBw7Ps4Bg6-o3pDEiD3upkII"
+      "digest": "ff18e5b332556ae2ba3020afb9a37d97ea632e15fc8539357c630c471a6b1122",
+      "binding": "_xjlszJVauK6MCCvuaN9l-pjLhX8hTk1fGMMRxprESI"
     },
     {
       "name": "console, the largest numbers",
@@ -84,11 +84,11 @@
       "viewer_origin": "https://viewer.frontera.test",
       "host_origin": "https://frontera-host.invalid",
       "socket_target": "wss://relay.frontera.test:8443",
-      "payload": "frontera_console_v1",
+      "payload": "frontera_console_v2",
       "candidate_sha256": "5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a",
       "admission_revision": 9223372036854775807,
-      "digest": "326c3e44b9ada5e8e9366d9a5c139f17df2de0daa1c5c52bd60cc469d29aff1d",
-      "binding": "Mmw-RLmtpejpNm2aXBOfF98t4NqhxcUr1gzEadKa_x0"
+      "digest": "710893668e930597f63629093a88877b7d2602daaa860093bd79120b9f03d82f",
+      "binding": "cQiTZo6TBZf2NikJOoiHe30mAtqqhgCTvXkSC58D2C8"
     },
     {
       "name": "console, other parts",
@@ -107,11 +107,11 @@
       "viewer_origin": "https://viewer.frontera.test",
       "host_origin": "https://frontera-host.invalid",
       "socket_target": "wss://relay.frontera.test:8443",
-      "payload": "frontera_console_v1",
+      "payload": "frontera_console_v2",
       "candidate_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
       "admission_revision": 5,
-      "digest": "f7a6cf2834372c55c8f53541d54a01737c14353c80080614b53f3b4c54760b53",
-      "binding": "96bPKDQ3LFXI9TVB1UoBc3wUNTyACAYUtT87TFR2C1M"
+      "digest": "5743d84e27f9d8f0f40c794df8dcb262d2783ccf4945aeb5e86a6fcb2bdc8b82",
+      "binding": "V0PYTif52PD0DHlN-NyyYtJ4PM9JRa616Gpvyyvci4I"
     },
     {
       "name": "console, another role",
@@ -130,11 +130,11 @@
       "viewer_origin": "https://viewer.frontera.test",
       "host_origin": "https://frontera-host.invalid",
       "socket_target": "wss://relay.frontera.test:8443",
-      "payload": "frontera_console_v1",
+      "payload": "frontera_console_v2",
       "candidate_sha256": "5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a",
       "admission_revision": 5,
-      "digest": "110f4d78d50c8e7f3e1097d2185790b6af456486427217c44b4c4195ad70c1d8",
-      "binding": "EQ9NeNUMjn8-EJfSGFeQtq9FZIZCchfES0xBla1wwdg"
+      "digest": "151864b889884e24cbf251cd9adb6dddcff179c8a6195f56536dc8d65c0b6a9f",
+      "binding": "FRhkuImITiTL8lHNmttt3c_xecimGV9WU23I1lwLap8"
     }
   ],
   "policy": [
@@ -170,15 +170,15 @@
       "approval_ref": "synthetic-approval-1",
       "valid_from": 1797264000,
       "expires_at": 1797264120,
-      "payload": "frontera_console_v1",
+      "payload": "frontera_console_v2",
       "candidate_sha256": "5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a",
       "reference_hash": "6071a08c2c0233281c5f9064ef8a1c9da2b984516b423799fcda28112567b5d0",
-      "transcript": "frontera-staff-policy-console-v1\n7\n19\n42\n123456789012345678\n23\ntech\nscreen_and_control\n6071a08c2c0233281c5f9064ef8a1c9da2b984516b423799fcda28112567b5d0\n1797264000\n1797264120\nfrontera_console_v1\n5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a",
-      "digest": "ea3625f5978c46f8a6abe40a8ef73250f4c5abb1b0a7f70d178612abd628d716",
-      "generation": 1054794899397330032,
+      "transcript": "frontera-staff-policy-console-v1\n7\n19\n42\n123456789012345678\n23\ntech\nscreen_and_control\n6071a08c2c0233281c5f9064ef8a1c9da2b984516b423799fcda28112567b5d0\n1797264000\n1797264120\nfrontera_console_v2\n5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a",
+      "digest": "66f7511aa4f432b90e8dd33935c0aefaa186f23aa9d84bd13fdfbfe5c1087833",
+      "generation": 463718005374665516,
       "attempt": "101112131415161718191a1b1c1d1e1f",
-      "challenge": "66726f6e746572612d6d616e616765642d6465766963652d70726f6f662d76310001000000000000001700000000000000070000000000000013000000000000002a0ea3625f5978c470263a4dbe41488fb87214b0032339dbb9f0c8da14c16dfcf13084bf3c2552eca50000000000000000000000000000000078377b525757b494427f89014f97d79928f3938d14eb51e20fb5dec9834eb304",
-      "support_binding": "4c6d952634fe75ec6ee16fb7ece63dda6dcc98db833d4b4c3879efe51ff940bf"
+      "challenge": "66726f6e746572612d6d616e616765642d6465766963652d70726f6f662d76310001000000000000001700000000000000070000000000000013000000000000002a066f7511aa4f432c263a4dbe41488fb87214b0032339dbb9f0c8da14c16dfcf13084bf3c2552eca50000000000000000000000000000000078377b525757b494427f89014f97d79928f3938d14eb51e20fb5dec9834eb304",
+      "support_binding": "225469ce8f2f6f90873d7504d316f15c9c9dc3ecd4ea8e71f9875d4e30c079ba"
     },
     {
       "name": "console, other parts",
@@ -192,15 +192,15 @@
       "approval_ref": "synthetic-approval-1",
       "valid_from": 1797264000,
       "expires_at": 1797264120,
-      "payload": "frontera_console_v1",
+      "payload": "frontera_console_v2",
       "candidate_sha256": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
       "reference_hash": "6071a08c2c0233281c5f9064ef8a1c9da2b984516b423799fcda28112567b5d0",
-      "transcript": "frontera-staff-policy-console-v1\n7\n19\n42\n123456789012345678\n23\ntech\nscreen_and_control\n6071a08c2c0233281c5f9064ef8a1c9da2b984516b423799fcda28112567b5d0\n1797264000\n1797264120\nfrontera_console_v1\na1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
-      "digest": "581c86d1b6ea5c45a9f78c5abaa7150591d2866afde514b733d75ecbf223e971",
-      "generation": 396818613122540997,
+      "transcript": "frontera-staff-policy-console-v1\n7\n19\n42\n123456789012345678\n23\ntech\nscreen_and_control\n6071a08c2c0233281c5f9064ef8a1c9da2b984516b423799fcda28112567b5d0\n1797264000\n1797264120\nfrontera_console_v2\na1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+      "digest": "9ddf6b3fb2ea43498c556656af94fb87d499eabd643b5aebd5b0cc97d4833a8d",
+      "generation": 710995569068123189,
       "attempt": "101112131415161718191a1b1c1d1e1f",
-      "challenge": "66726f6e746572612d6d616e616765642d6465766963652d70726f6f662d76310001000000000000001700000000000000070000000000000013000000000000002a0581c86d1b6ea5c5263a4dbe41488fb87214b0032339dbb9f0c8da14c16dfcf13084bf3c2552eca50000000000000000000000000000000078377b525757b494427f89014f97d79928f3938d14eb51e20fb5dec9834eb304",
-      "support_binding": "ae1975c05d911dad844c41171d2f6d2562a40827bf36c5b2d9a5946f684aa505"
+      "challenge": "66726f6e746572612d6d616e616765642d6465766963652d70726f6f662d76310001000000000000001700000000000000070000000000000013000000000000002a09ddf6b3fb2ea435263a4dbe41488fb87214b0032339dbb9f0c8da14c16dfcf13084bf3c2552eca50000000000000000000000000000000078377b525757b494427f89014f97d79928f3938d14eb51e20fb5dec9834eb304",
+      "support_binding": "287e066a940e3cf52382d99878fa391f0119b1098832592332ea76a4f035a81d"
     },
     {
       "name": "console, until revoked",
@@ -214,15 +214,15 @@
       "approval_ref": "synthetic-approval-1",
       "valid_from": 1797264000,
       "expires_at": 253402300799,
-      "payload": "frontera_console_v1",
+      "payload": "frontera_console_v2",
       "candidate_sha256": "5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a",
       "reference_hash": "6071a08c2c0233281c5f9064ef8a1c9da2b984516b423799fcda28112567b5d0",
-      "transcript": "frontera-staff-policy-console-v1\n7\n19\n42\n123456789012345678\n23\ntech\nscreen_and_control\n6071a08c2c0233281c5f9064ef8a1c9da2b984516b423799fcda28112567b5d0\n1797264000\n253402300799\nfrontera_console_v1\n5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a",
-      "digest": "02e1dc3fbc21dbef9cd1f5d35749eb3137d7f9c43e85afb9043f2d803850e647",
-      "generation": 12980576508321215,
+      "transcript": "frontera-staff-policy-console-v1\n7\n19\n42\n123456789012345678\n23\ntech\nscreen_and_control\n6071a08c2c0233281c5f9064ef8a1c9da2b984516b423799fcda28112567b5d0\n1797264000\n253402300799\nfrontera_console_v2\n5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a",
+      "digest": "5084eef7e9d0d21331205a991c371af3ea6fe32e21779ea6ad7d3c98e80efc72",
+      "generation": 362626560531696930,
       "attempt": "101112131415161718191a1b1c1d1e1f",
-      "challenge": "66726f6e746572612d6d616e616765642d6465766963652d70726f6f662d76310001000000000000001700000000000000070000000000000013000000000000002a002e1dc3fbc21dbf263a4dbe41488fb87214b0032339dbb9f0c8da14c16dfcf13084bf3c2552eca50000000000000000000000000000000078377b525757b494427f89014f97d79928f3938d14eb51e20fb5dec9834eb304",
-      "support_binding": "7e235440e0379d3cc93aec140bb04415652fd81f39854696ff9dca3751086a35"
+      "challenge": "66726f6e746572612d6d616e616765642d6465766963652d70726f6f662d76310001000000000000001700000000000000070000000000000013000000000000002a05084eef7e9d0d22263a4dbe41488fb87214b0032339dbb9f0c8da14c16dfcf13084bf3c2552eca50000000000000000000000000000000078377b525757b494427f89014f97d79928f3938d14eb51e20fb5dec9834eb304",
+      "support_binding": "5c8c6a5f10201bf4a38df6bedc82a20928f426216e5a00683593341b5dd80373"
     },
     {
       "name": "console, another enrollment",
@@ -236,15 +236,15 @@
       "approval_ref": "synthetic-approval-1",
       "valid_from": 1797264000,
       "expires_at": 1797264120,
-      "payload": "frontera_console_v1",
+      "payload": "frontera_console_v2",
       "candidate_sha256": "5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a",
       "reference_hash": "6071a08c2c0233281c5f9064ef8a1c9da2b984516b423799fcda28112567b5d0",
-      "transcript": "frontera-staff-policy-console-v1\n7\n19\n42\n123456789012345679\n23\ntech\nscreen_and_control\n6071a08c2c0233281c5f9064ef8a1c9da2b984516b423799fcda28112567b5d0\n1797264000\n1797264120\nfrontera_console_v1\n5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a",
-      "digest": "85302cca1e07fccc0ae78ffe52d31386810c51c096cc9818662b2cefc0b40e24",
-      "generation": 599826253282836429,
+      "transcript": "frontera-staff-policy-console-v1\n7\n19\n42\n123456789012345679\n23\ntech\nscreen_and_control\n6071a08c2c0233281c5f9064ef8a1c9da2b984516b423799fcda28112567b5d0\n1797264000\n1797264120\nfrontera_console_v2\n5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a5c0f9d1a",
+      "digest": "9544f976f55cdbdb04a50076ca32f1a22db9e251b53278fd6cf101f5610a0ff8",
+      "generation": 672249756211596734,
       "attempt": "101112131415161718191a1b1c1d1e1f",
-      "challenge": "66726f6e746572612d6d616e616765642d6465766963652d70726f6f662d76310001000000000000001700000000000000070000000000000013000000000000002a085302cca1e07fcd263a4dbe41488fb87214b0032339dbb9f0c8da14c16dfcf13084bf3c2552eca50000000000000000000000000000000078377b525757b494427f89014f97d79928f3938d14eb51e20fb5dec9834eb304",
-      "support_binding": "c49a04886a667bc42a0345055846b21449e41f1b94d18bdcac603263c1415e7f"
+      "challenge": "66726f6e746572612d6d616e616765642d6465766963652d70726f6f662d76310001000000000000001700000000000000070000000000000013000000000000002a09544f976f55cdbe263a4dbe41488fb87214b0032339dbb9f0c8da14c16dfcf13084bf3c2552eca50000000000000000000000000000000078377b525757b494427f89014f97d79928f3938d14eb51e20fb5dec9834eb304",
+      "support_binding": "086742fc7906e1ae24d3159009276c451048c7e217cde5687d1be2edab265d92"
     },
     {
       "name": "Milepost's own example",
@@ -258,15 +258,15 @@
       "approval_ref": "synthetic-reference-42",
       "valid_from": 1797264000,
       "expires_at": 253402300799,
-      "payload": "frontera_console_v1",
+      "payload": "frontera_console_v2",
       "candidate_sha256": "abababababababababababababababababababababababababababababababab",
       "reference_hash": "ad5336e02a39bdebd009bf4a73c54ff49bc54f6920b72a6bd037410efdf82686",
-      "transcript": "frontera-staff-policy-console-v1\n7\n19\n42\n312141942454933788\n23\ntech\nscreen_and_control\nad5336e02a39bdebd009bf4a73c54ff49bc54f6920b72a6bd037410efdf82686\n1797264000\n253402300799\nfrontera_console_v1\nabababababababababababababababababababababababababababababababab",
-      "digest": "b45845e38fb357525b6d8fead1a76b06d3bf8ab77d2ac2f1d68d9954816c5cff",
-      "generation": 812200848028022134,
+      "transcript": "frontera-staff-policy-console-v1\n7\n19\n42\n312141942454933788\n23\ntech\nscreen_and_control\nad5336e02a39bdebd009bf4a73c54ff49bc54f6920b72a6bd037410efdf82686\n1797264000\n253402300799\nfrontera_console_v2\nabababababababababababababababababababababababababababababababab",
+      "digest": "54d8f3a8a4eb0182bc07417fa516143ace5b1e9bcae62dae7b243450bc351982",
+      "generation": 382119024987648025,
       "attempt": "101112131415161718191a1b1c1d1e1f",
-      "challenge": "66726f6e746572612d6d616e616765642d6465766963652d70726f6f662d76310001000000000000001700000000000000070000000000000013000000000000002a0b45845e38fb3576263a4dbe41488fb87214b0032339dbb9f0c8da14c16dfcf13084bf3c2552eca50000000000000000000000000000000078377b525757b494427f89014f97d79928f3938d14eb51e20fb5dec9834eb304",
-      "support_binding": "1ecda52a5ecbcc7dfe9aa0a025bf5be02c7389ed2ec6b0b1eaff92a48de96327"
+      "challenge": "66726f6e746572612d6d616e616765642d6465766963652d70726f6f662d76310001000000000000001700000000000000070000000000000013000000000000002a054d8f3a8a4eb019263a4dbe41488fb87214b0032339dbb9f0c8da14c16dfcf13084bf3c2552eca50000000000000000000000000000000078377b525757b494427f89014f97d79928f3938d14eb51e20fb5dec9834eb304",
+      "support_binding": "ae900b9e93e0572f56d6c37c66810a03b2b10597d9bb09661fdf9688a57b27d5"
     }
   ]
 }

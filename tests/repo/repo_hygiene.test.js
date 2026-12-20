@@ -173,7 +173,7 @@ const SECRET_PATTERNS = [
 const CONTENT_SCAN_SKIP = [/(^|\/)tests\/repo\/repo_hygiene\.test\.js$/];
 
 const CONSOLE_BINDING = 'agent/FronteraTunnel.Tests/fixtures/console-binding-v1.json';
-const CONSOLE_BINDING_SHA256 = 'eaa198a1385cabc7351e7d3fb8e149c752aafd224ab09e53c437d203f582a1cf';
+const CONSOLE_BINDING_SHA256 = '94cc9654ba318b7e176fca1717ca921e55fa796115e920566cc775445c85d814';
 
 // This shared PHP/Go contract fixture contains a public SHA-256 quote digest, not a
 // credential. Admit only its exact field after recomputing it from the public quote;

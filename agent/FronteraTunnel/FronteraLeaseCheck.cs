@@ -13,7 +13,9 @@ namespace EightWest.Agent
     // thread.
     internal sealed class FronteraLeaseCheck
     {
-        internal const long MaximumMs = 3000;
+        // The longest that the authority signs a lease for. A session that follows the Windows screen has to outlive a line that is
+        // silent for a few seconds. Any other keeps what it always had.
+        internal static long Maximum(bool console) => console ? FronteraConsoleTiming.LeaseMs : 3000;
         // Both sides renew every 260 ms at most, for at most thirty minutes. Each grant has two leases.
         private const int MaximumNonces = 2 * (30 * 60 * 1000 / 250);
 
@@ -23,6 +25,7 @@ namespace EightWest.Agent
         private readonly IFronteraStopSignatureVerifier _verifier;
         private readonly HashSet<string> _nonces = new HashSet<string>(StringComparer.Ordinal);
         private readonly bool _console;
+        private readonly long _maximum;
         private string _digest;
         private byte[] _digestBytes, _viewerSign;
         private long _sequence, _host, _viewer;
@@ -31,6 +34,7 @@ namespace EightWest.Agent
         internal FronteraLeaseCheck(Foreground.BeginData begin, string exchangeKey, string signingKey, IFronteraStopSignatureVerifier verifier, bool console = false)
         {
             _console = console;
+            _maximum = Maximum(console);
             _begin = begin ?? throw new ArgumentNullException(nameof(begin));
             _exchangeKey = exchangeKey;
             _signingKey = signingKey;
@@ -66,7 +70,7 @@ namespace EightWest.Agent
             left = 0;
             if (_digest == null || grant.Sequence != (ulong)_sequence + 1 || !TryLease(grant.Envelope, "host", _host, unix, out var host, out var hostLeft)
                 || !TryLease(grant.Other, "viewer", _viewer, unix, out var viewer, out var viewerLeft)) return false;
-            var reported = grant.Until > shared ? (long)Math.Min((grant.Until - shared) / 1000, MaximumMs) : 0;
+            var reported = grant.Until > shared ? (long)Math.Min((grant.Until - shared) / 1000, (ulong)_maximum) : 0;
             left = Math.Min(Math.Min(reported, Math.Min((long)grant.Wall, long.MaxValue) - unix), Math.Min(hostLeft, viewerLeft));
             if (left <= 0) return false;
             _sequence++;
@@ -75,12 +79,19 @@ namespace EightWest.Agent
             return true;
         }
 
-        private bool TryLease(string envelope, string role, long after, long unix, out long sequence, out long left)
+        // The word for the end that the authority has signed for exactly this connection, or null. It is for the log only. Whether a
+        // Stop was clean is judged elsewhere.
+        internal string Terminal(string envelope)
+            => _digest != null && TryOpen(envelope, out var fields, out _) && Wire.Exact(fields, "type", "digest", "reason", "confirmed", "endedMs")
+                && Equals(fields["type"], "frontera-ended-v2") && Equals(fields["digest"], _digest) ? fields["reason"] as string : null;
+
+        private bool TryLease(string envelope, string role,
+ long after, long unix, out long sequence, out long left)
         {
             sequence = left = 0;
             if (!TryOpen(envelope, out var fields, out _) || !Wire.Exact(fields, "type", "digest", "role", "seq", "nonce", "ttlMs", "expiresMs")
                 || !Equals(fields["type"], "frontera-lease-v2") || !Equals(fields["digest"], _digest) || !Equals(fields["role"], role)
-                || !(fields["seq"] is long number) || number <= after || !(fields["ttlMs"] is long life) || life < 1 || life > MaximumMs
+                || !(fields["seq"] is long number) || number <= after || !(fields["ttlMs"] is long life) || life < 1 || life > _maximum
                 || !(fields["expiresMs"] is long expires) || expires <= unix || expires > _begin.HardExpiryUnixMilliseconds
                 || !(fields["nonce"] is string nonce) || !Wire.TryBase64Url(nonce, 32, out _) || _nonces.Count >= MaximumNonces || !_nonces.Add(nonce)) return false;
             sequence = number;

@@ -28,7 +28,7 @@ namespace EightWest.Agent
         };
         private static readonly Dictionary<string, string> Protocols = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["tunnel"] = Wire.Protocol, ["peer_link"] = "FPL1", ["peer_control"] = "FPC1", ["helper_control"] = "FHC1", ["records"] = "FC01",
+            ["tunnel"] = Wire.Protocol, ["peer_link"] = "FPL1", ["peer_control"] = "FPC1", ["helper_control"] = "FHC1", ["records"] = FronteraConsoleContract.Records,
         };
 
         // The questions to Windows. Tests have their own answers.

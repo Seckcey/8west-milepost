@@ -49,12 +49,12 @@ namespace EightWest.Agent
     internal sealed class FronteraTunnelWire
     {
         // Sessions that follow the Windows screen. Everything without this word is the older kind.
-        internal const string ConsolePayload = "frontera_console_v1";
+        internal const string ConsolePayload = FronteraConsoleContract.Payload;
         internal const string Protocol = "frontera-staff-tunnel-v2";
         internal const string HostOrigin = "https://frontera-host.invalid";
         internal const string DevicePath = "/api/frontera-v2.php";
         internal const int MaxBytes = 4096;
-        private const int RequestMilliseconds = 5000;
+        private const int RequestMilliseconds = 5000, RenewalMilliseconds = 12_000;
         private static readonly UTF8Encoding Utf8 = new UTF8Encoding(false, true);
         private static readonly Regex DnsLabel = new Regex(@"\A[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\z",
             RegexOptions.CultureInvariant);
@@ -82,6 +82,12 @@ namespace EightWest.Agent
             _latestOffer = latestOffer ?? throw new ArgumentNullException(nameof(latestOffer));
             _elapsedMilliseconds = elapsedMilliseconds ?? throw new ArgumentNullException(nameof(elapsedMilliseconds));
         }
+
+        // How long one request may take. The renewal of a session that follows the Windows screen has to survive a line that is silent
+        // for a few seconds. Everything else is asked again soon, or is not worth waiting for.
+        internal int Patience(FronteraTunnelOperation operation)
+            => Offer.Console && (operation == FronteraTunnelOperation.ChallengeMedia || operation == FronteraTunnelOperation.RenewMedia)
+                ? RenewalMilliseconds : RequestMilliseconds;
 
         internal bool IsCurrent()
         {
@@ -214,7 +220,7 @@ namespace EightWest.Agent
                 && authority.IsCurrent(current(), ElapsedMilliseconds);
             if (command == null || !Open()) return false;
             var received = exchange != null ? exchange(command, cancellation)
-                : Send(command, authority, cancellation, Open, null);
+                : Send(command, authority, RequestMilliseconds, cancellation, Open, null);
             return received.Status == HttpStatusCode.OK && Open()
                 && TryReadResponse(command.Operation, received.Body, out var parsed)
                 && Equals(parsed["state"], "expired") && MatchesRegistrationReply(command, authority.Generation, parsed)
@@ -242,7 +248,8 @@ namespace EightWest.Agent
             try
             {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
-                bool Open() => !cancellation.IsCancellationRequested && clock.ElapsedMilliseconds < RequestMilliseconds && IsCurrent();
+                var patience = command == null ? 0 : Patience(command.Operation);
+                bool Open() => !cancellation.IsCancellationRequested && clock.ElapsedMilliseconds < patience && IsCurrent();
                 if (command?.BelongsTo(this) != true || command.Operation == FronteraTunnelOperation.RegistrationStatus
                     || !Open()) return false;
                 ExchangeReply received;
@@ -251,7 +258,7 @@ namespace EightWest.Agent
                     dispatched?.Invoke();
                     received = exchange(command, cancellation);
                 }
-                else received = Send(command, Offer, cancellation, Open, dispatched);
+                else received = Send(command, Offer, patience, cancellation, Open, dispatched);
                 if (received.Status == HttpStatusCode.Unauthorized || received.Status == HttpStatusCode.Forbidden)
                     Retire(FronteraTunnelRetirement.AuthorizationRejected);
                 if (received.Status != HttpStatusCode.OK || !Open()
@@ -266,11 +273,11 @@ namespace EightWest.Agent
         internal static void ReportLocked(FronteraTunnelOffer authority, CancellationToken cancellation, Func<bool> current)
         {
             if (!cancellation.IsCancellationRequested && current())
-                Send(Request.Locked(authority), authority, cancellation,
+                Send(Request.Locked(authority), authority, RequestMilliseconds, cancellation,
                     () => !cancellation.IsCancellationRequested && current(), null);
         }
 
-        private static ExchangeReply Send(Request command, FronteraTunnelOffer authority, CancellationToken cancellation,
+        private static ExchangeReply Send(Request command, FronteraTunnelOffer authority, int patience, CancellationToken cancellation,
             Func<bool> open, Action dispatched)
         {
             var request = (HttpWebRequest)WebRequest.Create(authority.Origin + DevicePath);
@@ -287,14 +294,14 @@ namespace EightWest.Agent
             request.KeepAlive = false;
             request.Pipelined = false;
             request.ContentLength = command.Length;
-            request.Timeout = RequestMilliseconds;
-            request.ReadWriteTimeout = RequestMilliseconds;
+            request.Timeout = patience;
+            request.ReadWriteTimeout = patience;
             request.MaximumResponseHeadersLength = 8;
             if (command.Operation == FronteraTunnelOperation.Poll) request.Headers["X-Frontera-Support"] = "v1";
             if (!authority.TryAuthorize(request)) return default;
 
             using (cancellation.Register(() => Abort(request)))
-            using (var timeout = new Timer(_ => Abort(request), null, RequestMilliseconds, Timeout.Infinite))
+            using (var timeout = new Timer(_ => Abort(request), null, patience, Timeout.Infinite))
             {
                 try
                 {

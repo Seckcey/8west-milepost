@@ -12,7 +12,7 @@ using Rig = FronteraConsoleObserverTests.Rig;
 // makes the same answers from drawn pages.
 internal static class FronteraConsoleCaptureTests
 {
-    private const string SharedSha256 = "6a7bed7914708d1a7f95e41588f804a8d787ce6ea7ce7cf65265ba3511798d6f";
+    private const string SharedSha256 = "925c4608fccd80e80574dcc11b6ae408b243bfc98c72ec0d0576480091e03785";
     private static int _checks;
 
     internal static int Run()
@@ -31,6 +31,11 @@ internal static class FronteraConsoleCaptureTests
             Check(state.Authority(rig.Now, scope, true, true), "authority");
             FronteraObservationResult Look(int after, uint revision, Comparison comparison)
             {
+                for (; after > 100; after -= 100) // Everything else is looked at as ever while the next comparison takes its time.
+                {
+                    rig.Now += 100;
+                    state.Observe(rig.Now, scope, rig.Observer.Observe(rig.Now, rig.Facts(), rig.Helper, rig.Surface(), rig.Page).Observation);
+                }
                 rig.Now += after;
                 rig.Page = null;
                 if (revision != 0 || comparison == Comparison.Indeterminate) rig.Report(revision, comparison, 0);

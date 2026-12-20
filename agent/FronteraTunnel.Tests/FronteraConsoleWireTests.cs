@@ -29,6 +29,7 @@ internal static partial class Program
         ConsoleManifests();
         ConsoleSignedByTheRelay();
         ConsoleRun();
+        ConsoleLimits();
         ConsoleCancelled();
         return _checks - start;
     }
@@ -133,7 +134,7 @@ internal static partial class Program
         bool Reads(Dictionary<string, object> changed) => FronteraTunnelOffer.TryRead(With(ConsoleHeartbeat(), "frontera", changed), Text("viewer"), Text("bearer"), Int("agent"), 1, out _);
         Check(Reads(fields), "the exact offer");
         foreach (var name in fields.Keys) Check(!Reads(Without(fields, name)), "an offer without " + name + " is none");
-        foreach (var change in new (string Name, object Value)[] { ("payload", "frontera_console_v2"), ("payload", null), ("payload", ""), ("candidate_sha256", ConsoleCandidate.ToUpperInvariant()),
+        foreach (var change in new (string Name, object Value)[] { ("payload", "frontera_console_v1"), ("payload", null), ("payload", ""), ("candidate_sha256", ConsoleCandidate.ToUpperInvariant()),
             ("candidate_sha256", new string('0', 64)), ("candidate_sha256", "ab"), ("candidate_sha256", null), ("ttl_seconds", 91), ("generation", 0), ("extra", 1) })
             Check(!Reads(With(fields, change.Name, change.Value)), "an offer with another " + change.Name + " is none");
 
@@ -319,6 +320,12 @@ internal static partial class Program
                 const ulong shared = 900_000_000;
                 var grant = new FronteraControlMessage(FronteraControlOp.Granted) { Sequence = 1, Until = shared + 2_900_000, Wall = (ulong)started + 2900, Envelope = Get("host_lease"), Other = Get("viewer_lease") };
                 Check(leases.TryGrant(grant, started, shared, out var left) == (console == of) && (left > 0) == (console == of), "and its leases grant only that");
+                // For as long as the relay has really signed, and not longer, whatever the peer says about it.
+                var whole = new FronteraLeaseCheck(begin, Get("host_kx"), Get("host_sign"), verifier, console);
+                whole.TryManifest(Get("manifest"));
+                grant.Until = shared + 60_000_000;
+                grant.Wall = (ulong)started + 60_000;
+                Check(!whole.TryGrant(grant, started, shared, out left) ? console != of : console == of && left == (console ? 10_000 : 3000), "for " + left + " ms");
 
                 // The second reader judges the Stop. Its scope is made from the same verified objects as in a real run.
                 var offer = console ? ConsoleOffer() : Offer();
@@ -442,6 +449,86 @@ internal static partial class Program
             f.Activate();
             Check(!f.Run.ObserveOffer(ConsoleOffer(f.Now, new string('a', 64))) && f.Run.Retired, "other parts retire everything");
         }
+    }
+
+    // A technician's line may be silent for longer than for the older kind. Everything local, and everything after a Stop, is as before.
+    private static void ConsoleLimits()
+    {
+        foreach (var console in new[] { true, false })
+        {
+            var lease = console ? 10_000 : 3000;
+            using (var f = new RunFixture(console: console))
+            {
+                f.Activate();
+                var run = f.Run.ReadNativeDeadlines().Value.Run;
+                Check(f.Grant(run, ttl: lease) && f.Run.ReadTransportDeadlines(run, f.GrantSequence)?.TransportUntil == f.Now + lease, "a lease of " + lease + " ms counts in full");
+                for (var moment = 0; moment < (lease - 1) / 500; moment++) { f.Advance(500); f.Drive(); Check(f.Run.CanUseMedia(run, f.GrantSequence), "for as long as it lasts"); }
+                f.Advance(lease - (lease - 1) / 500 * 500 - 1);
+                Check(f.Run.CanUseMedia(run, f.GrantSequence), "to its last millisecond");
+                f.Advance(1);
+                f.Drive();
+                Check(!f.Run.CanUseMedia(run, f.GrantSequence) && f.Finished == 1, "and then the session is over");
+            }
+            using (var f = new RunFixture(console: console))
+            {
+                f.Activate();
+                var run = f.Run.ReadNativeDeadlines().Value.Run;
+                Check(!f.Grant(run, ttl: lease + 1) && !f.Run.ReadNativeDeadlines().HasValue, "a longer one is refused, and it ends the session");
+            }
+            using (var f = new RunFixture(console: console))
+            {
+                long until = 0;
+                var observer = new RecordingMediaObserver(revoked => until = revoked.DrainUntil);
+                f.Activate();
+                Check(f.Grant(f.Run.ReadNativeDeadlines().Value.Run, ttl: lease), "a running session");
+                Check(f.Run.TryAttachMediaObserver(f.AttemptId, observer), "that somebody follows");
+                f.Run.Stop();
+                Check(until == f.Now + 3000, "has three seconds for its Stop, whatever its leases were");
+                f.Run.DetachMediaObserver(observer);
+            }
+            using (var f = new RunFixture(console: console))
+            {
+                f.HardDuration = 40_000;
+                f.Activate();
+                var run = f.Run.ReadNativeDeadlines().Value.Run;
+                var every = console ? 15_000 : 20_000;
+                Check(f.Grant(run), "grants");
+                while (f.Now < f.ProvedAt + every - 1000) { f.Advance(1000); f.Drive(); Check(f.Grant(run), "go on"); }
+                f.Advance((int)(f.ProvedAt + every - 1 - f.Now));
+                f.Drive();
+                Check(f.Count("ChallengeMedia") == 0, "nothing is renewed before its time");
+                f.Advance(1);
+                f.Drive();
+                Check(f.Count("RenewMedia") == 1 && f.RenewedAt == f.ProvedAt + every && f.Run.ReadNativeDeadlines().Value.NativeUntil == f.RenewedAt + 30_000, "the first renewal comes after " + every + " ms, for thirty seconds from then on");
+            }
+        }
+
+        // How long one question to the broker may take. Only the renewal of a running session of this kind has more than before.
+        foreach (var offer in new[] { ConsoleOffer(), Offer() })
+        {
+            var wire = new Wire(offer, () => offer, () => 1);
+            wire.BindPublicKey(Text("public_key"));
+            foreach (Operation operation in Enum.GetValues(typeof(Operation)))
+                Check(wire.Patience(operation) == (offer.Console && (operation == Operation.ChallengeMedia || operation == Operation.RenewMedia) ? 12_000 : 5000), operation + " of the " + (offer.Console ? "new" : "older") + " kind");
+        }
+
+        // Half an hour with a renewal every fifteen seconds.
+        using (var f = new RunFixture(console: true))
+        {
+            f.HardDuration = Foreground.MaximumRunMilliseconds;
+            f.Activate();
+            var nonce = f.Run.ReadNativeDeadlines().Value.Run;
+            Check(f.Grant(nonce), "a whole session begins");
+            for (var second = 1; second < 115; second++) // As long as the approval in the fixture lasts.
+            {
+                f.Advance(1000);
+                if (second % 40 == 0) Check(f.Run.ObserveOffer(ConsoleOffer(f.Now)), "with an offer that is renewed");
+                f.Drive();
+                Check(f.Grant(nonce), "and goes on");
+            }
+            Check(f.Count("RenewMedia") == 7, "seven renewals in less than two minutes, not " + f.Count("RenewMedia"));
+        }
+        Check(Proof.Renewals(console: true) == 120 && Proof.Renewals(console: false) == 90, "and the signing key has enough for all thirty minutes of either kind");
     }
 
     // Everything that happens between the poll and BEGIN has another number, also when it all looks the same again.

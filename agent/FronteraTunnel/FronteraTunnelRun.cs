@@ -19,11 +19,13 @@ namespace EightWest.Agent
         internal readonly long HardUnix;
         internal readonly bool ClockFaulted;
         internal readonly bool FromHelperStop;
+        internal readonly string Why; // One of the words in FronteraEndReport, or null when somebody else knows better.
 
         internal FronteraTunnelRunRevocation(string attempt, string prepareNonce, string connection,
             FronteraTunnelRunTime stoppedAt, long drainUntil, long hardUntil, long hardUnix,
-            bool clockFaulted, bool fromHelperStop)
+            bool clockFaulted, bool fromHelperStop, string why = null)
         {
+            Why = why;
             Attempt = attempt;
             PrepareNonce = prepareNonce;
             Connection = connection;
@@ -47,9 +49,9 @@ namespace EightWest.Agent
     // step is awaiting I/O. All state changes and result acceptance are serialized.
     internal sealed class FronteraTunnelRun
     {
-        private const long PollInterval = 10_000, ConsolePollInterval = 1_000, PollLifetime = 45_000, RenewInterval = 20_000;
+        private const long PollInterval = 10_000, ConsolePollInterval = 1_000, PollLifetime = 45_000;
         private const long OpenRetry = 1_000, PendingLeaseLifetime = 15_000;
-        private const long NativeLifetime = 30_000, JoinLifetime = 12_000, MaxTransportLifetime = 3_000;
+        private const long NativeLifetime = 30_000, JoinLifetime = 12_000, StopLifetime = 3_000;
         private const int AttemptLimit = 4096;
 
         private enum Stage { Present, Prepare, Repoll, SignLaunch, Prove, SignRegistration, Register, Begin, Active, Stopped }
@@ -211,9 +213,12 @@ namespace EightWest.Agent
         // Only for sessions that follow the Windows screen: how this PC is doing, and the number under which a new session may begin.
         // It goes along with every poll. The broker has to say it back, and nothing begins under any other number.
         internal Func<FronteraConsoleReport> Report;
+        // Why the offer has gone, when whoever reads it knows that. Null for the usual reason, that it was taken back.
+        internal Func<string> Withdrawal;
         private FronteraConsoleReport _reported;
         private long _reports;
         private bool Console => _wire.Offer.Console;
+        private long RenewInterval => Proof.RenewalInterval(Console);
         private FronteraConsoleReport ReadReport()
         {
             FronteraConsoleReport now = default;
@@ -344,7 +349,7 @@ namespace EightWest.Agent
             StopAttempt();
             if (_signedStopObserved) return false;
             _signedStopObserved = true;
-            if (_clockFaulted || _clock.Now >= _stopUntil || until <= _clock.Now || until - _clock.Now > MaxTransportLifetime)
+            if (_clockFaulted || _clock.Now >= _stopUntil || until <= _clock.Now || until - _clock.Now > StopLifetime)
                 return false;
             _stopReceipt = true;
             _signedStopUntil = Math.Min(until, _stopUntil);
@@ -454,8 +459,8 @@ namespace EightWest.Agent
 
         // Installed foreground reports this only after the exact helper has exited,
         // its pipe and monitor have settled, and its transport has been disposed.
-        /// <param name="everythingGone">Every process that held anything has ended for certain, and none of them held a key. That says
-        /// nothing about whether the Stop was clean. It only lets somebody connect again.</param>
+        /// <param name="everythingGone">Every process that held anything has ended for certain. That says nothing about whether the Stop
+        /// was clean, nor about keys. It only lets somebody connect again.</param>
         internal void RecordHostExit(long generation, string attempt, bool hadMedia, bool everythingGone = false) => Change(() =>
         {
             var run = _attempt;
@@ -533,16 +538,16 @@ namespace EightWest.Agent
             if (nonce != run.PrepareNonce || run.TransportSequence == long.MaxValue || sequence != run.TransportSequence + 1)
                 return false;
             if (elapsed < run.TransportElapsed || elapsed > _clock.Now - run.PrepareAt || ttl <= 0
-                || ttl > MaxTransportLifetime || untilUnix <= _clock.Unix)
+                || ttl > FronteraLeaseCheck.Maximum(Console) || untilUnix <= _clock.Unix)
             {
-                StopAttempt();
+                StopAttempt(why: "invalid_lease");
                 return false;
             }
             var until = Math.Min(Add(Add(run.PrepareAt, elapsed), ttl),
                 Math.Min(_clock.Project(untilUnix), Add(_clock.Now, ttl)));
             if (until <= _clock.Now)
             {
-                StopAttempt();
+                StopAttempt(why: "lease_expired");
                 return false;
             }
             run.TransportElapsed = elapsed;
@@ -680,17 +685,45 @@ namespace EightWest.Agent
                 StopAttempt(stage: _clock.Now >= _onlineUntil ? "PollExpired"
                     : run.NativeUntil != 0 && _clock.Now >= run.NativeUntil ? "NativeExpired"
                     : run.TransportUntil != 0 && (_clock.Now >= run.TransportUntil || _clock.Unix >= run.TransportUnix)
-                        ? "TransportExpired" : "VisibilityOrDeadline");
+                        ? "TransportExpired" : "VisibilityOrDeadline", why: WhyOver(run));
             return true;
         }
 
-        private void Retire(FronteraTunnelRetirement reason = FronteraTunnelRetirement.OfferLost)
+        // Which of its limits has ended it. Null when none has: then its media is gone, and whoever follows that says why.
+        private string WhyOver(Attempt run)
+        {
+            if (run.TransportUntil != 0 && (_clock.Now >= run.TransportUntil || _clock.Unix >= run.TransportUnix)) return "lease_expired";
+            if (run.HardUnix != 0 && (_clock.Now >= run.HardUntil || _clock.Unix >= run.HardUnix)) return "hard_expiry";
+            if (run.NativeUntil != 0 && _clock.Now >= run.NativeUntil) return "grant_expired";
+            if (_clock.Now >= _onlineUntil) return "registration_lost";
+            if (!run.Launch.Current(_clock.Unix, _clock.Now)) return "authority_expired";
+            if (PendingJoinUntil(run) is long joinUntil && _clock.Now >= joinUntil) return "join_timeout";
+            return run.Stage == Stage.Active ? null : Admitted(run) ? "join_timeout" : "revoked";
+        }
+
+        private string WhyRetired()
+        {
+            if (_clockFaulted) return "clock_error";
+            switch (_wire.Retirement)
+            {
+                case FronteraTunnelRetirement.RegistrationLost: return "registration_lost";
+                case FronteraTunnelRetirement.SigningFailed: return "internal_error";
+                case FronteraTunnelRetirement.ProofCapacityExhausted: return "sequence_exhausted";
+                case FronteraTunnelRetirement.Disposed: return "shutdown";
+                case FronteraTunnelRetirement.OfferLost:
+                    try { return Withdrawal?.Invoke() ?? "revoked"; }
+                    catch (Exception) { return "revoked"; }
+                default: return "revoked";
+            }
+        }
+
+        private void Retire(FronteraTunnelRetirement reason = FronteraTunnelRetirement.OfferLost, string why = null)
         {
             if (_retired) return;
             _retired = true;
             _wire.Retire(reason);
             if (_poll != null && (_attempt == null || _poll.ReportOnly)) InvalidateDiscovery();
-            StopAttempt();
+            StopAttempt(why: why ?? WhyRetired());
         }
 
         private void InvalidateDiscovery()
@@ -772,7 +805,7 @@ namespace EightWest.Agent
         }
 
         private void StopAttempt(byte[] ack = null, bool fromHelperStop = false, FronteraTunnelRunTime? terminalAt = null,
-            [System.Runtime.CompilerServices.CallerMemberName] string stage = null)
+            [System.Runtime.CompilerServices.CallerMemberName] string stage = null, string why = null)
         {
             var run = _attempt;
             if (run == null || run.Stage == Stage.Stopped) return;
@@ -789,7 +822,7 @@ namespace EightWest.Agent
             run.Signature = null;
             run.Renewal = null;
             run.StopAck = ack;
-            run.DrainUntil = Add(_clockFaulted ? _clock.Now : stoppedAt.Elapsed, MaxTransportLifetime);
+            run.DrainUntil = Add(_clockFaulted ? _clock.Now : stoppedAt.Elapsed, StopLifetime);
             _stoppedNonce = run.PrepareNonce;
             _stopUntil = run.DrainUntil;
             var hardUntil = _stopProof != null ? _stopProof.Scope.HardUntil
@@ -805,7 +838,7 @@ namespace EightWest.Agent
             {
                 QueueRevokeNotification(_mediaObserver.Observer, new FronteraTunnelRunRevocation(
                     run.Launch.Attempt, run.PrepareNonce, run.PeerConnection, stoppedAt, run.DrainUntil,
-                    hardUntil, hardUnix, _clockFaulted, fromHelperStop));
+                    hardUntil, hardUnix, _clockFaulted, fromHelperStop, why));
             }
             QueueCancellation(run.Cancellation);
         }
@@ -921,7 +954,7 @@ namespace EightWest.Agent
             {
                 run.DrainStarted = true;
                 _drain = NewWork(Kind.Drain, run);
-                _drain.Until = _clock.Now < run.DrainUntil ? run.DrainUntil : Add(_clock.Now, MaxTransportLifetime);
+                _drain.Until = _clock.Now < run.DrainUntil ? run.DrainUntil : Add(_clock.Now, StopLifetime);
                 return _drain;
             }
             return null;
@@ -1111,7 +1144,7 @@ namespace EightWest.Agent
                         else if (!work.Invalidated) OnPoll(work, result as byte[]);
                         else RecordAbandonedDiscovery(work, result as byte[]);
                     }
-                    catch (Exception) { Retire(); }
+                    catch (Exception) { Retire(why: "internal_error"); }
                 }
             }
             else
@@ -1124,12 +1157,24 @@ namespace EightWest.Agent
                     try
                     {
                         if (!Accept(work, result)) StopAttempt(stage: work.Kind == Kind.Broker
-                            ? work.Operation.ToString() : work.Kind.ToString());
+                            ? work.Operation.ToString() : work.Kind.ToString(), why: WhyRefused(work));
                     }
-                    catch (Exception) { Retire(); }
+                    catch (Exception) { Retire(why: "internal_error"); }
                 }
             }
             FinishStoppedAttempt();
+        }
+
+        // No answer that counts, to a question that the session needs one for.
+        private static string WhyRefused(Work work)
+        {
+            switch (work.Kind)
+            {
+                case Kind.Present:
+                case Kind.Foreground: return null; // The media's side knows that better.
+                case Kind.Broker: return work.Operation == FronteraTunnelOperation.ChallengeMedia || work.Operation == FronteraTunnelOperation.RenewMedia ? "progress_request_timeout" : "registration_lost";
+                default: return "internal_error";
+            }
         }
 
         // An answer to exactly this poll. Both kinds of it say the number and the place in the order back.
@@ -1153,7 +1198,7 @@ namespace EightWest.Agent
             if (_clock.Now >= Add(work.Started, PollLifetime)
                 || !TryReadPoll(work, bytes, out var reply))
             {
-                if (run != null && work.Repoll) StopAttempt();
+                if (run != null && work.Repoll) StopAttempt(why: "registration_lost");
                 return;
             }
             if (Equals(reply["state"], "unavailable"))
@@ -1165,7 +1210,7 @@ namespace EightWest.Agent
             if (Equals(reply["state"], "registered"))
             {
                 _discoveryNeedsIdle = false;
-                if (run != null && run.JoinUntil == 0) StopAttempt();
+                if (run != null && run.JoinUntil == 0) StopAttempt(why: "revoked");
                 else if (run?.Stage == Stage.Active) QueueDeadlineNotify(run);
                 return;
             }
@@ -1200,7 +1245,7 @@ namespace EightWest.Agent
                 || !Equals(reply["challenge"], Proof.Hex(original.Challenge)) || !original.SameSupport(reply)
                 || (Console && run.Stage != Stage.Active && !Equals(reply["admission_revision"], original.AdmissionRevision)))
             {
-                StopAttempt();
+                StopAttempt(why: "revoked");
                 return;
             }
             if (work.Repoll && run.Stage == Stage.Repoll && work.Started >= run.RepollAt) run.Stage = Stage.SignLaunch;
