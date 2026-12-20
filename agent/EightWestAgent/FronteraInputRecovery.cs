@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using System.Text;
@@ -7,14 +8,15 @@ namespace EightWest.Agent
 {
     // Whether a key or button may still be down that Frontera has pressed. Windows keeps it down for a program that is gone, so this
     // has to outlive the Agent. It is written down before anybody may type, and taken back when a helper has accounted for
-    // everything, when somebody has seen that nothing is down any more, or when Windows has started anew. What is open holds up
-    // nobody who only looks. It names the state, this Windows start, the session, its sign-in as a number, and the attempt. Never
-    // what was typed, where, or by whom.
+    // everything, when somebody has seen in that session that nothing is down any more, when that session has ended, or when Windows
+    // has started anew. What is open holds up nobody who only looks. It names the state, this Windows start, the session, its sign-in
+    // as a number, and the attempt. Never what was typed, where, or by whom.
     internal sealed class FronteraInputRecovery
     {
         private const string Format = "FRONTERA-INPUT-2", Older = "FRONTERA-INPUT-1";
         private const int MaximumBytes = 256, IdLetters = 32, LogonLetters = 16;
         private const int Clear = 0, Armed = 1, Unresolved = 2;
+        internal const long Anything = -1; // See Open.
         private readonly object _gate = new object();
         private readonly IFronteraPauseStore _store;
         private readonly Func<string> _readBoot;
@@ -25,8 +27,8 @@ namespace EightWest.Agent
         {
             internal int State;
             internal string Boot, Attempt;
-            internal uint Session;
-            internal ulong Logon;
+            internal uint Session; // Zero when the version before has written it. That one did not say.
+            internal ulong Logon; // Zero when nobody had signed in yet.
             internal long Number; // Goes up with every change.
         }
 
@@ -38,17 +40,17 @@ namespace EightWest.Agent
             Read();
         }
 
-        // The file is there, and nobody can say what is in it. That counts as open.
+        // The file is there, and nobody can say what is in it. Then anything may be open, and only Replace ends that.
         internal bool Damaged { get; private set; }
 
-        // The number of what is open, or zero. Whoever says that nothing is down any more has to name it.
+        // The number of what is open, zero when nothing is, or Anything. Whoever says that nothing is down any more has to name it.
         internal long Open
         {
             get
             {
                 lock (_gate)
                 {
-                    if (Damaged) return 1;
+                    if (Damaged) return Anything;
                     return _last == null || _last.State == Clear || (KnowsBoot() && _last.Boot != _boot) ? 0 : _last.Number; // What was before this start of Windows is over.
                 }
             }
@@ -61,7 +63,7 @@ namespace EightWest.Agent
             lock (_gate)
             {
                 if (Open != 0) return !Damaged && _last.State == Armed && _last.Attempt == attempt && _begun;
-                return _begun = KnowsBoot() && IsId(attempt) && Write(Armed, attempt, session, logon);
+                return _begun = KnowsBoot() && IsId(attempt) && session != 0 && Write(Armed, attempt, session, logon);
             }
         }
         private bool _begun; // The open record was made in here, by the attempt that it names.
@@ -82,15 +84,42 @@ namespace EightWest.Agent
             }
         }
 
-        // Somebody has seen that nothing is down any more. It counts only for what was open when they began to look.
-        internal bool Recover(long number)
+        /// <summary>Somebody has seen that nothing is down any more. It counts only for what was open when they began to look, and only
+        /// in the same session with the same sign-in. Keys of another session are none of theirs, unless that one has ended.</summary>
+        /// <param name="sessions">Every session that Windows has now, or null when it did not name them all.</param>
+        internal bool Recover(long number, uint session, ulong logon, IReadOnlyList<FronteraSessionEntry> sessions)
         {
             lock (_gate)
             {
-                if (number <= 0 || Open != number || _begun || !KnowsBoot()) return false;
-                return Write(Clear, _last?.Attempt ?? new string('0', IdLetters), _last?.Session ?? 0, _last?.Logon ?? 0);
+                if (number <= 0 || Open != number || _begun || session == 0 || !KnowsBoot()) return false;
+                var older = _last.Session == 0; // Nobody knows more about it than that somebody has typed.
+                var same = _last.Session == session && (_last.Logon == 0 || _last.Logon == logon);
+                if (!older && !same && !Ended(_last.Session, session, sessions)) return false;
+                return Write(Clear, _last.Attempt, older ? session : _last.Session, older ? logon : _last.Logon);
             }
         }
+
+        /// <summary>Somebody has seen that nothing is down, and nobody can say what the file was about. It may be any session in which
+        /// Frontera can have typed. So this one has to be the only one that is left, and the disk has to keep what is written now.</summary>
+        internal bool Replace(string attempt, uint session, ulong logon, IReadOnlyList<FronteraSessionEntry> sessions)
+        {
+            lock (_gate)
+            {
+                if (!Damaged) return false;
+                Read();
+                if (!Damaged) return Open == 0; // It can be read after all, and says by itself what is open.
+                return !_begun && KnowsBoot() && IsId(attempt) && Alone(session, sessions) && Write(Clear, attempt, session, logon);
+            }
+        }
+
+        // Windows takes every key and button of a session with it.
+        private static bool Ended(uint before, uint session, IReadOnlyList<FronteraSessionEntry> sessions)
+            => sessions != null && sessions.Any(it => it.Session == session) && sessions.All(it => it.Session != before);
+
+        // Nobody can have typed in the session of the services, nor in one that only waits for somebody to connect.
+        private static bool Alone(uint session, IReadOnlyList<FronteraSessionEntry> sessions)
+            => session != 0 && sessions != null && sessions.Any(it => it.Session == session)
+                && sessions.All(it => it.Session == session || it.Session == 0 || it.State == FronteraSessionEntry.Listening);
 
         // ---- under the lock
 
@@ -144,7 +173,8 @@ namespace EightWest.Agent
             }
             if (parts.Length != 7 || parts[0] != Format || !int.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var state) || state > Unresolved || !IsId(parts[2])
                 || !uint.TryParse(parts[3], NumberStyles.None, CultureInfo.InvariantCulture, out var session) || parts[4].Length != LogonLetters || !FronteraTunnelProof.TryHex(parts[4], LogonLetters / 2, out var logon)
-                || !IsId(parts[5]) || !long.TryParse(parts[6], NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number == 0) return false;
+                || !IsId(parts[5]) || !long.TryParse(parts[6], NumberStyles.None, CultureInfo.InvariantCulture, out var number) || number == 0
+                || (session == 0 && state != Clear)) return false; // Nobody types without a session.
             var read = new Record { State = state, Boot = parts[2], Session = session, Logon = FronteraTunnelProof.ReadUInt64(logon, 0), Attempt = parts[5], Number = number };
             if (!Encode(read).SequenceEqual(content)) return false; // One record, one way to write it.
             record = read;

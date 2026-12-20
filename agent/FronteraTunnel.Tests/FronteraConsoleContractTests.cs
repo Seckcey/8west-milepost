@@ -9,7 +9,7 @@ using EightWest.Agent;
 internal static class FronteraConsoleContractTests
 {
     // Frontera's web tests check the same hash, so the three versions cannot drift apart.
-    private const string SharedSha256 = "4200e166e9e30162ea6d17a1b60f5767a7ad414ea2beb8b2fbebc9a078cd653f";
+    private const string SharedSha256 = "37a282fbbadeb9395d8068bc7035498720ae25e483dbcb5e3e8c89eb68e02ba0";
     private static int _checks;
 
     internal static int Run()
@@ -53,7 +53,9 @@ internal static class FronteraConsoleContractTests
             }
             else refused++;
         }
-        Check(accepted >= 18 && refused >= 155 && kept >= 22, "the shared message cases were read");
+        Check(accepted >= 21 && refused >= 169 && kept >= 22, "the shared message cases were read");
+        foreach (var paused in new[] { true, false })
+            Check(FronteraConsoleContract.TryDecode(FronteraConsoleContract.Encode(new FronteraConsoleMessage { Op = FronteraConsoleOp.Paused, Generation = 3, Mapping = 2, Paused = paused }, true), true, out var said) && said.Paused == paused && !said.Control, "whether it is paused, and nothing else");
         Check(!FronteraConsoleContract.TryDecode(null, true, out _) && FronteraConsoleContract.Encode(null, true) == null, "nothing is refused");
     }
 

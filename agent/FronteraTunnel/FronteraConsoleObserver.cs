@@ -47,7 +47,7 @@ namespace EightWest.Agent
 
     internal readonly struct FronteraSessionEntry : IEquatable<FronteraSessionEntry>
     {
-        internal const int Active = 0, Connected = 1;
+        internal const int Active = 0, Connected = 1, Listening = 6;
         internal readonly uint Session;
         internal readonly int State;
         internal readonly bool HasUser;
@@ -194,23 +194,29 @@ namespace EightWest.Agent
     }
 
     // Whether a helper has seen that no key or button is down in its session. Two looks say so together, at least 100 ms apart, of the
-    // same desktop, session and display, and every look in between says the same. Anything else begins it again.
+    // same desktop, session and display, and no look in between says anything else. Whatever does begins it again.
     internal sealed class FronteraKeysWatch
     {
-        private FronteraSurfaceFacts _first, _last;
+        private FronteraSurfaceFacts _last; // Of any kind. It says only that the screen has stayed the same.
+        private FronteraSurfaceFacts _first, _clear; // The first and the latest one with a scan that found nothing down.
 
+        // The helper scans at most every 100 ms, and looks more often. A look without a scan says nothing about the keys.
         internal void Hear(FronteraSurfaceFacts look, FronteraKeysDown keys)
         {
-            var known = keys == FronteraKeysDown.None && look.Desktop != FronteraConsoleDesktop.Other && look.Session != 0 && look.Layout?.IsValid == true;
+            var known = (keys == FronteraKeysDown.None || keys == FronteraKeysDown.NotRead) && look.Desktop != FronteraConsoleDesktop.Other && look.Session != 0 && look.Layout?.IsValid == true;
             if (!known || _last == null || look.Desktop != _last.Desktop || look.Session != _last.Session || !look.Layout.Equals(_last.Layout) || look.Time - _last.Time > FronteraConsoleObserver.StaleMs)
-                _first = known ? look : null;
-            _last = _first == null ? null : look;
+                Forget();
+            if (!known) return;
+            _last = look;
+            if (keys == FronteraKeysDown.NotRead) return;
+            _first = _first ?? look;
+            _clear = look;
         }
 
         // Windows reported a change. Nothing from before it counts.
-        internal void Forget() => _first = _last = null;
+        internal void Forget() => _first = _clear = _last = null;
 
-        internal bool Clear(long now) => _last != null && _last.Time - _first.Time >= FronteraConsoleObserver.SampleMs && now - _last.Time <= FronteraConsoleObserver.StaleMs;
+        internal bool Clear(long now) => _clear != null && _clear.Time - _first.Time >= FronteraConsoleObserver.SampleMs && now - _clear.Time <= FronteraConsoleObserver.StaleMs;
     }
 
     // The helper's own comparison of the sign-in page with its last picture. The comparison stays in the helper: no account

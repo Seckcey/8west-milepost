@@ -22,7 +22,7 @@ using Record = EightWest.Agent.FronteraHelperRecord;
 // and they all run at the same time.
 internal static class FronteraConsoleScreensTests
 {
-    private const string SharedSha256 = "250288bc7e89f034c04e4609629eaafc30eb199d5c1f4ff1a3f122d26a4e5327";
+    private const string SharedSha256 = "11c4a8de6379050fdbc996c39b49f6d511c5a8f746f0f98a8c63158c35b36bd0";
     private static int _checks;
 
     internal static int Run()
@@ -115,7 +115,7 @@ internal static class FronteraConsoleScreensTests
             Check(Record.Encode(read, link, sequence)?.SequenceEqual(bytes) == true, words[2] + " is written the same way");
             good++;
         }
-        Check(good == 55 && bad == 125 && orders == 23, "the shared cases were read");
+        Check(good == 57 && bad == 126 && orders == 23, "the shared cases were read");
     }
 
     // ---- the played Windows
@@ -311,7 +311,7 @@ internal static class FronteraConsoleScreensTests
                     {
                         var at = FronteraSharedClock.Now;
                         Message page = null;
-                        var look = new Message(Op.Look) { Look = ++_looks, At = at + (_world.Future ? 5_000_000UL : 0), Session = Session, Desktop = _world.Desktop, Display = World.Layout, Keys = _world.Keys };
+                        var look = new Message(Op.Look) { Look = ++_looks, At = at + (_world.Future ? 5_000_000UL : 0), Session = Session, Desktop = _world.Desktop, Display = World.Layout, Keys = _looks % (ulong)_world.ReadsKeysEvery == 0 ? _world.Keys : FronteraKeysDown.NotRead };
                         if (Ordinary)
                         {
                             if (_world.Desktop != Desktop.Default) look.Desktop = Desktop.Other; // Windows keeps every other one from it.
@@ -366,6 +366,7 @@ internal static class FronteraConsoleScreensTests
         private int _panel = (int)FronteraPanelState.Visible;
         internal FronteraPanelState Panel { get => (FronteraPanelState)Volatile.Read(ref _panel); set => Volatile.Write(ref _panel, (int)value); }
         internal volatile FronteraKeysDown Keys = FronteraKeysDown.None; // What the keyboard of this session looks like.
+        internal volatile int ReadsKeysEvery = 1; // It asks for the keys with every so many looks.
         internal volatile int PageEvery = 1, PageAge; // The page is compared with every so many looks, and that takes so many milliseconds.
         internal volatile bool NoToken, ListsDiffer, NoConsole, Twin, OtherNumber, OtherLogon; // What Windows can say while somebody signs in.
         internal volatile bool PanelHangs;
@@ -1172,7 +1173,7 @@ internal static class FronteraConsoleScreensTests
     // made-up clock.
     private static void NothingIsDown()
     {
-        const FronteraKeysDown none = FronteraKeysDown.None, some = FronteraKeysDown.Some, unknown = FronteraKeysDown.Unknown;
+        const FronteraKeysDown none = FronteraKeysDown.None, some = FronteraKeysDown.Some, unknown = FronteraKeysDown.Unknown, unread = FronteraKeysDown.NotRead;
         var other = new FronteraLayoutIdentity(1, 0, 2, "monitor", 0, 0, 1280, 800, 1, 96);
         long sequence = 0;
         FronteraSurfaceFacts Look(long at, Desktop desktop = Desktop.Winlogon, uint session = 2, FronteraLayoutIdentity layout = null, bool display = true)
@@ -1205,6 +1206,22 @@ internal static class FronteraConsoleScreensTests
             watch.Hear(nowhere(1100), none);
             Check(!watch.Clear(1100), "nobody can say that of a desktop that nobody can name");
         }
+        // The helper looks more often than it asks for the keys.
+        Check(!After((1000, unread), (1100, unread), (1200, unread)).Clear(1200) && !After((1000, unread), (1100, none)).Clear(1100) && !After((1000, none), (1100, unread), (1200, unread)).Clear(1200), "a look without a scan is no answer");
+        Check(After((1000, none), (1050, unread), (1100, none)).Clear(1100) && After((1000, none), (1150, unread), (1300, none)).Clear(1300) && After((1000, unread), (1050, none), (1150, none)).Clear(1150), "and it takes none back");
+        Check(!After((1000, none), (1060, unread), (1090, none)).Clear(1150), "the two scans are still 100 ms apart");
+        foreach (var between in new[] { some, unknown })
+            Check(!After((1000, none), (1050, unread), (1100, between), (1150, unread), (1200, none)).Clear(1200), "what was down in between begins it again: " + between);
+        Check(After((1000, none), (1100, none), (1200, unread), (1300, unread)).Clear(1350) && !After((1000, none), (1100, none), (1200, unread), (1300, unread)).Clear(1351), "nor does it make an old answer younger");
+        Check(!After((1000, none), (1300, unread), (1400, none)).Clear(1400) && !After((1000, none), (1100, unread), (1351, none)).Clear(1351), "nor does it fill a gap in which nobody looked");
+        foreach (var (what, change) in new (string, FronteraSurfaceFacts)[] { ("desktop", Look(1100, Desktop.Default)), ("session", Look(1100, session: 3)), ("display", Look(1100, layout: other)), ("desktop without a name", Look(1100, Desktop.Other)) })
+        {
+            var moved = new FronteraKeysWatch();
+            moved.Hear(Look(1000), none);
+            moved.Hear(change, unread);
+            moved.Hear(Look(1200), none);
+            Check(!moved.Clear(1200), "another " + what + " in between begins it again, also without a scan");
+        }
         var told = After((1000, none), (1100, none));
         told.Forget();
         Check(!told.Clear(1100), "a change that Windows reports begins it again");
@@ -1220,7 +1237,7 @@ internal static class FronteraConsoleScreensTests
         using (var world = new World { Keys = FronteraKeysDown.Some }.Start())
         {
             await world.Showing(Kind.SignIn).ConfigureAwait(false);
-            foreach (var down in new[] { FronteraKeysDown.Some, FronteraKeysDown.Unknown })
+            foreach (var down in new[] { FronteraKeysDown.Some, FronteraKeysDown.Unknown, FronteraKeysDown.NotRead })
             {
                 world.Keys = down;
                 await world.Until(() => world.Screens.Look()?.KeysClear == false, "something is down, or nobody can say").ConfigureAwait(false);
@@ -1229,6 +1246,10 @@ internal static class FronteraConsoleScreensTests
                 await world.Until(() => world.Screens.Look()?.KeysClear == true, "then nothing is").ConfigureAwait(false);
             }
             Check(!world.Screens.Look().KeysOpen && world.Screens.Look().Logon == 101, "and no helper has left anything open");
+            Check(world.Screens.Look().Sessions?.Any(it => it.Session == world.Screens.Look().Seen.Session) == true, "with all the sessions that Windows has");
+            world.ReadsKeysEvery = 2;
+            await Task.Delay(400).ConfigureAwait(false);
+            await world.Until(() => world.Screens.Look()?.KeysClear == true, "also when only every second look asks for the keys").ConfigureAwait(false);
             world.Desktop = Desktop.Default;
             await world.Until(() => world.Screens.Look()?.Seen.Kind == Kind.Locked, "another desktop").ConfigureAwait(false);
             await world.Until(() => world.Screens.Look()?.KeysClear == true, "is looked at anew").ConfigureAwait(false);
