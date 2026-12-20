@@ -417,6 +417,12 @@ function mp_inventory_normalize(
     return $out;
 }
 
+// Sync a validated reported hostname, preserving custom display names and auditing changes.
+function mp_inventory_hostname_sync(PDO $pdo, array $agentRow, array $system): bool
+{
+    throw new RuntimeException('not implemented: mp_inventory_hostname_sync');
+}
+
 /**
  * Store inventory only while the tenant, endpoint ownership, archive state, and presented bearer
  * credential are still current. The lock order matches enrollment/heartbeat and tenant reclaim.

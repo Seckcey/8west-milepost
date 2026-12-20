@@ -73,6 +73,12 @@ namespace EightWest.Agent
             return d;
         }
 
+        // Map supplied logical disk rows without querying the host.
+        internal static List<object> Disks(IEnumerable<Dictionary<string, object>> rows)
+        {
+            throw new NotImplementedException("Disks");
+        }
+
         private static List<object> Disks()
         {
             var list = new List<object>();

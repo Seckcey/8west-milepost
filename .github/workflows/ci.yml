@@ -165,6 +165,7 @@ jobs:
           php portal/tests/customer_benefit_request_notify_test.php
           php portal/tests/bitdefender_workspace_store_test.php
           php portal/tests/capabilities_test.php
+          php portal/tests/computer_rename_test.php
           php portal/tests/agent_modules_test.php
           php portal/tests/inventory_test.php
           php portal/tests/agent_volumes_test.php
@@ -472,6 +473,8 @@ jobs:
           php portal/tests/file_transfer_migration_mysql_test.php
           php portal/tests/file_transfer_mysql_test.php
           php portal/tests/file_transfer_session_mysql_test.php
+          php portal/tests/computer_rename_migration_mysql_test.php
+          php portal/tests/computer_rename_mysql_test.php
           php portal/tests/lan_install_page_mysql_test.php
           php portal/tests/script_dispatch_mysql_test.php
           php portal/tests/queue_expiry_mysql_test.php

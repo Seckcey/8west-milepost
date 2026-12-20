@@ -18,7 +18,7 @@ function check(bool $cond, string $name): void {
 /* ── A. registry shape ─────────────────────────────────────────────────────────────── */
 $reg = mp_capabilities_registry();
 check(is_array($reg) && count($reg) >= 10, 'A1 registry has the v1 capability set');
-check(count($reg) === 55, 'the merged registry has exactly 55 capabilities');
+check(count($reg) === 56, 'the registry including computer_rename has exactly 56 capabilities');
 check($reg['frontera_support_v1']['platforms'] === ['windows']
     && $reg['frontera_support_v1']['min_version'] === '1.33.4', 'Windows support approval requires a capable build');
 $consoleRow = ['os_name' => 'Windows 11 Pro', 'agent_version' => '1.33.8', 'capabilities_json' => '["frontera_console_v1"]'];
@@ -58,7 +58,7 @@ check(($reg['macos_rustdesk_remote_in']['min_version'] ?? null) === '0.3.0'
       'A3b Mac remote-in has its independent 0.3.0 capability contract');
 check($reg['lan_scan']['min_version'] === '1.7.0', 'A4 lan_scan min matches the heartbeat 1.7.0+ comment');
 $mins = array_filter(array_column($reg, 'min_version'));
-check(count($mins) === 43, 'A5 the 43 recorded minimums include the three Frontera capabilities');
+check(count($mins) === 44, 'A5 the 44 recorded minimums include computer_rename and the three Frontera capabilities');
 foreach (['linux_realtime_ws', 'linux_terminal', 'linux_terminal_key', 'linux_terminal_off', 'linux_terminal_blocked'] as $cap) {
     check($reg[$cap]['platforms'] === ['linux'] && $reg[$cap]['min_version'] === '0.3.0', "$cap has its own Linux version line");
     $row = ['os_name'=>'Linux', 'agent_version'=>'0.3.0', 'capabilities_json'=>json_encode([$cap])];
@@ -302,7 +302,11 @@ $expectedJobs = [
     'lan_scan', 'wol_send', 'lan_deploy', 'host_isolate', 'host_isolate_lift',
     'bitdefender_install',
 ];
-check(array_keys($requirements) === array_merge($expectedJobs, ['linux_operation', 'macos_operation', 'lan_install', 'file_push', 'file_pull']), 'F1 every current jobs enum type is covered exactly once');
+check(array_keys($requirements) === array_merge($expectedJobs, ['linux_operation', 'macos_operation', 'lan_install', 'file_push', 'file_pull', 'computer_rename']), 'F1 every current jobs enum type is covered exactly once');
+check(($reg['computer_rename'] ?? null) === ['label'=>'Rename this PC', 'platforms'=>['windows'], 'min_version'=>'1.36.0'],
+      'computer_rename is registered for Windows 1.36.0');
+check(($requirements['computer_rename'] ?? null) === ['platforms'=>['windows'], 'capability'=>'computer_rename', 'min_agent_version'=>'1.36.0'],
+      'computer_rename requires its own advertisement and version floor');
 $contractShapeOk = true;
 foreach ($requirements as $type => $requirement) {
     $contractShapeOk = $contractShapeOk
@@ -318,14 +322,20 @@ $windowsAll = [
     'os_name' => 'Microsoft Windows 11 Pro',
     // Must satisfy the highest job floor in the contract, otherwise this
     // "has everything" fixture silently stops covering the newest job type.
-    'agent_version' => '1.32.0',
+    'agent_version' => '1.36.0',
     'capabilities_json' => json_encode($allJobCaps),
 ];
 $allAllowed = true;
-foreach ([...$expectedJobs, 'lan_install', 'file_push', 'file_pull'] as $jobType) {
+foreach ([...$expectedJobs, 'lan_install', 'file_push', 'file_pull', 'computer_rename'] as $jobType) {
     $allAllowed = $allAllowed && mp_agent_job_decision($windowsAll, $jobType)['ok'];
 }
 check($allAllowed, 'F3 Windows with every required advertised capability may receive every current job type');
+$renameAgent = ['capabilities_json'=>'["computer_rename"]'] + $windowsAll;
+check(mp_agent_allowed_job_types($renameAgent) === ['computer_rename'], 'Windows 1.36.0 can claim a rename');
+foreach ([['agent_version'=>'1.35.9'], ['capabilities_json'=>'[]'], ['os_name'=>'macOS'], ['os_name'=>'Linux']] as $without) {
+    check(!mp_agent_job_decision($without + $renameAgent, 'computer_rename')['ok'],
+          'refuse unsupported computer_rename: ' . json_encode($without));
+}
 foreach (['file_push', 'file_pull'] as $type) {
     check(!mp_agent_job_decision(['agent_version'=>'1.31.0'] + $windowsAll, $type)['ok']
           && !mp_agent_job_decision(['capabilities_json'=>'[]'] + $windowsAll, $type)['ok'],

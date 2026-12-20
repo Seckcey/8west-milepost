@@ -302,6 +302,13 @@ namespace EightWest.Agent
             return _loggedUser;
         }
 
+        // Append metrics for one ready fixed volume from a drive snapshot.
+        internal static void AddDiskSeries(List<Dictionary<string, object>> series, string name,
+            DriveType type, bool ready, long size, long free)
+        {
+            throw new NotImplementedException("AddDiskSeries");
+        }
+
         // Per-volume disk: usage % + free GB for every fixed, ready drive (instance = "C:", "D:", …).
         private static void AddDiskSeries(List<Dictionary<string, object>> series)
         {

@@ -381,6 +381,15 @@ namespace EightWest.Agent.Tests
             AgentState.StorageDirectoryOverrideForTests = testState;
             ProtectedRuntimeStaging.RootDirectoryOverrideForTests = testStaging;
             Log.SinkForTests = testLog;
+            if (args.Length == 0 || (args.Length == 1 && args[0] == "--computer-rename-only"))
+            {
+                ComputerRenameTests.Run(Assert);
+                if (args.Length != 0)
+                {
+                    Console.WriteLine(SummaryLine(_passed, _failed, _skipped));
+                    return _failed == 0 ? 0 : 1;
+                }
+            }
             if (args.Length == 0 || (args.Length == 1 && args[0] == "--file-transfer-only"))
             {
                 FileTransferTests.Run(Assert);
@@ -3204,7 +3213,7 @@ namespace EightWest.Agent.Tests
             if (discoveryV2Arguments[3] is SnmpCollector.Credential parsedDiscoveryV2Credential)
                 parsedDiscoveryV2Credential.Clear();
 
-            Assert(Worker.Version == "1.33.0", "the agent reports candidate version 1.33.0");
+            Assert(Worker.Version == "1.36.0", "the agent reports candidate version 1.36.0");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;

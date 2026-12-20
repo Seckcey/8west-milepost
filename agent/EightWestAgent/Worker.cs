@@ -2604,6 +2604,12 @@ namespace EightWest.Agent
             }
         }
 
+        // Exchange the ticket before reporting the download stage.
+        internal static string FetchBitdefenderLink(Func<string> fetch, Action<string> report)
+        {
+            throw new NotImplementedException("FetchBitdefenderLink");
+        }
+
         /// <summary>Exchange the one-shot ticket for the private link. Returns null on any refusal.</summary>
         private string FetchBitdefenderLink(int jobId, string ticket)
         {
