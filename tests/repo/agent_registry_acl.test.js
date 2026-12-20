@@ -57,8 +57,10 @@ test('the legacy-file marker is reset and decided only in the execute sequence',
 
 test('the service restricts the key before loading configuration, and warns when it cannot', () => {
   const applyAt = WORKER.indexOf('AgentRegistryAcl.Apply()');
-  const loadAt = WORKER.indexOf('_cfg = Config.Load();');
+  const loadAt = WORKER.indexOf('SetWorkerConfig(Config.Load());');
   assert.ok(applyAt > 0 && loadAt > applyAt, 'the ACL step runs before Config.Load');
+  assert.match(read('agent/EightWestAgent/WorkerFrontera.cs'), /private void SetWorkerConfig\(Config config\)\s*\{[\s\S]{0,400}_cfg = config;/,
+    'what was loaded becomes the configuration of this run');
   assert.match(WORKER, /if \(AgentRegistryAcl\.NeedsAttention\(registryAcl\)\)\s*Log\.Warn\(/, 'a failed or unverified result is logged as a warning');
   assert.match(ACL, /r\.Inheritance != InheritanceFlags\.ContainerInherit \|\| r\.Propagation != PropagationFlags\.None/,
     'both rules must be ContainerInherit with no propagation flags');
@@ -73,7 +75,7 @@ test('the enrollment key is remembered in the machine-only state file and restor
   const loadAt = WORKER.indexOf('_state = AgentState.Load();');
   const guardAt = WORKER.indexOf('EnrollKeyGuard.Apply(_state)');
   assert.ok(loadAt > 0 && guardAt > loadAt, 'the guard runs after the state file is loaded');
-  assert.match(WORKER, /if \(enrollKeyGuard == "restored"\)\s*\{[\s\S]{0,400}_cfg = Config\.Load\(\);/, 'a restored key is picked up for this run');
+  assert.match(WORKER, /if \(enrollKeyGuard == "restored"\)\s*\{[\s\S]{0,400}SetWorkerConfig\([^;]*Config\.Load\(\)[^;]*\);/, 'a restored key is picked up for this run');
   assert.match(GUARD, /public const string Placeholder = "8WESTIT-ENROLLKEY-PLACEHOLDER-0000000000000000000000000000000000";/,
     'the placeholder matches Product.wxs EnrollDefault');
   assert.match(read('agent/installer/Product.wxs'), /EnrollDefault = "8WESTIT-ENROLLKEY-PLACEHOLDER-0000000000000000000000000000000000"/);

@@ -315,7 +315,7 @@ test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists
   assert.match(WORKER, /"action_host_isolate",/, 'the advertised set carries the i2 capability');
   assert.ok(WORKER.indexOf('"action_host_isolate",') > WORKER.indexOf('"sensor_av_posture",'),
     'the capability appends after the existing set (additive, ordered)');
-  assert.match(CSPROJ, /<Version>1\.33\.0<\/Version>/, 'the build is 1.33.0; the isolation registry minimum stays 1.11.0 because the capability shipped there');
+  assert.match(CSPROJ, /<Version>1\.33\.10<\/Version>/, 'the build is 1.33.10; the isolation registry minimum stays 1.11.0 because the capability shipped there');
   // The ONLY agent-initiated firewall changes are lifts: the dead-man self-lift, the i4
   // report-or-rollback self-lift, the wedged-apply watchdog, and the orphan fail-open sweep.
   assert.match(WORKER, /_state\.IsolationEvent = "self_lift_deadman";/, 'the dead-man self-lift event kind');
@@ -330,10 +330,13 @@ test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists
   assert.equal((WORKER.match(/IsolationManager\.Remove\(out oreceipt, ocaptured\)/g) || []).length, 1, 'the orphan fail-open sweep lifts through Remove(out oreceipt, ocaptured)');
   // i4 ARM-BEFORE-APPLY: the in-memory watchdog arms BEFORE the first firewall call and disarms
   // when the apply returns — a wedged apply can never leave live rules without a watchdog.
-  assert.ok(WORKER.indexOf('_isolationApplyInFlight = true;') > 0
-    && WORKER.indexOf('_isolationApplyInFlight = true;') < WORKER.indexOf('IsolationManager.Apply(ManagementPlaneEndpoints(), captured, out receipt)'),
+  // Arming also closes the door for Frontera, in the same lock, so it has a method of its own.
+  assert.ok(WORKER.indexOf('            BeginIsolationApply();') > 0
+    && WORKER.indexOf('            BeginIsolationApply();') < WORKER.indexOf('IsolationManager.Apply(ManagementPlaneEndpoints(), captured, out receipt)'),
     'the watchdog arms BEFORE IsolationManager.Apply runs');
-  assert.match(WORKER, /finally \{ _isolationApplyInFlight = false; \}/, 'the watchdog disarms when the apply returns, success or not');
+  assert.match(readN('agent/EightWestAgent/WorkerFrontera.cs'), /private void BeginIsolationApply\(\)\s*\{\s*lock \(_fronteraGate\)\s*\{\s*_isolationApplyInFlight = true;/,
+    'arming sets the watchdog first');
+  assert.match(WORKER, /finally\s*\{\s*if \(ok\) _state\.Isolated = true;\s*_isolationApplyInFlight = false;\s*\}/, 'the watchdog disarms when the apply returns, success or not');
   // i4 REPORT-OR-ROLLBACK: an unreportable isolation gets one bounded confirm, then self-lifts.
   assert.match(WORKER, /private void ConfirmIsolationOrLift\(\)/, 'the report-or-rollback helper exists');
   assert.match(WORKER, /if \(itype == "host_isolate" && ir\.Success\)/, 'only a successful isolate reports-or-rolls-back (a refused apply changed nothing)');
@@ -345,7 +348,7 @@ test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists
   // BEFORE the watchdog arms and BEFORE Apply runs — a kill mid-apply still has a receipt.
   assert.match(WORKER, /IsolationManager\.CaptureDefaultOutboundActions\(\)/, 'the Worker captures the live profile actions');
   assert.ok(WORKER.indexOf('SaveStateQuiet();   // the receipt survives even a kill mid-apply') > 0
-    && WORKER.indexOf('SaveStateQuiet();   // the receipt survives even a kill mid-apply') < WORKER.indexOf('_isolationApplyInFlight = true;'),
+    && WORKER.indexOf('SaveStateQuiet();   // the receipt survives even a kill mid-apply') < WORKER.indexOf('            BeginIsolationApply();'),
     'the captured profile state is persisted BEFORE the apply arms the watchdog');
   assert.match(WORKER, /_state\.IsolationCapturedOutbound = IsolationManager\.SerializeOutboundActions\(captured\);/, 'the capture rides AgentState');
   assert.match(WORKER, /_state\.IsolationCapturedOutbound\.Length > 0/, 'the orphan sweep also fires on a lingering profile flip (rules or not)');
@@ -356,8 +359,8 @@ test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists
   assert.match(STATE, /public bool Isolated \{ get; set; \} = false;/, 'the isolated flag persists in AgentState');
   assert.match(STATE, /public string IsolationEvent \{ get; set; \} = "";/, 'the pending event persists (survives a crash before the next heartbeat)');
   assert.match(STATE, /public string IsolationCapturedOutbound \{ get; set; \} = "";/, 'the captured profile actions persist (i5 — restorable after any crash)');
-  assert.match(HARNESS, /caps\.Length == 29 && caps\.Contains\("rustdesk_inbound_watch_v1"\)/,
-    'the harness pins exactly 29 Windows capabilities including rustdesk_inbound_watch_v1');
+  assert.match(HARNESS, /caps\.Length == 30 && caps\.Contains\("rustdesk_inbound_watch_v1"\)/,
+    'the harness pins exactly 30 Windows capabilities including rustdesk_inbound_watch_v1');
   assertWindowsCapabilityBaseline(WORKER, HARNESS);
   assert.match(HARNESS, /IsolationManager\.BuildRuleSet\(/, 'the harness exercises the rule-set builder');
   assert.match(HARNESS, /IsolationManager\.DeadManDue\(/, 'the harness exercises the dead-man boundary');

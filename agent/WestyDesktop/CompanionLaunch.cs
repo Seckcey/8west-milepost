@@ -82,6 +82,10 @@ namespace EightWest.Desktop
         // persistent device-wide pause. Windows/session loss cancels local work.
         public static bool PausesNewWork(string reason)
             => reason == "native_stop";
+
+        // In the menu of the tray icon. It stops what Westy does here and nothing else, so it says so: a Frontera session has its own Stop.
+        // The Agent also knows this menu by these words when it closes Westy for an update, see CompanionUpdateTray.StopNames.
+        internal const string StopWesty = "Stop Westy computer control";
         public static bool ReportsNativeStop(string reason)
             => reason != "stopped" && reason != "task_expired";
         public static bool StopsAllWork(string reason)

@@ -204,7 +204,11 @@ namespace EightWest.Agent.Tests
                 return !result.Success && result.Output == "{\"v\":1,\"targets\":[]}";
             });
             test("missing bearer fails before network access and returns all target rows", () => {
-                LanInstaller.Init(Portal, () => null);
+                // Frontera's Worker.Stop tests stop the shared delivery coordinator.
+                // Model a running service here, as in the isolated LAN suite.
+                using var serviceStop = new ManualResetEvent(false);
+                LanInstaller.Init(Portal, () => null, serviceStop);
+                if (LanInstaller.Delivery.StopToken.IsCancellationRequested) return false;
                 var result = LanInstaller.Run(Claim(2), Job);
                 var output = (Dictionary<string, object>)new JavaScriptSerializer().DeserializeObject(result.Output);
                 var targets = ((object[])output["targets"]).Cast<Dictionary<string, object>>().ToArray();

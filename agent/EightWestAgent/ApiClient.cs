@@ -22,10 +22,18 @@ namespace EightWest.Agent
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11;
         }
 
-        public void SetToken(string token) => _token = token;
+        public void SetToken(string token) => System.Threading.Volatile.Write(ref _token, token);
 
         public Dictionary<string, object> Post(string path, object body, bool auth = true)
             => Send("POST", path, body, auth);
+
+        internal const string HeartbeatPath = "/api/heartbeat.php";
+
+        internal HttpWebRequest PrepareHeartbeat()
+            => CreateRequest("POST", HeartbeatPath, true, 30000, false);
+
+        internal Dictionary<string, object> SendHeartbeat(HttpWebRequest request, object body, out bool successful)
+            => SendPrepared(request, body, out successful);
 
         internal void PostInstallStage(string token, Dictionary<string,object> body)
         {
@@ -100,8 +108,9 @@ namespace EightWest.Agent
             // serves responses directly; never let framework redirects replay either credential
             // or body to another endpoint.
             req.AllowAutoRedirect = false;
-            if (auth && !string.IsNullOrEmpty(_token))
-                req.Headers["Authorization"] = "Bearer " + _token;
+            var bearer = auth ? System.Threading.Volatile.Read(ref _token) : null;
+            if (!string.IsNullOrEmpty(bearer))
+                req.Headers["Authorization"] = "Bearer " + bearer;
             return req;
         }
 
@@ -110,7 +119,16 @@ namespace EightWest.Agent
             object body,
             Func<bool> cancelled = null,
             Func<int> remainingMilliseconds = null)
+            => SendPrepared(req, body, out _, cancelled, remainingMilliseconds);
+
+        private Dictionary<string, object> SendPrepared(
+            HttpWebRequest req,
+            object body,
+            out bool successful,
+            Func<bool> cancelled = null,
+            Func<int> remainingMilliseconds = null)
         {
+            successful = false;
             RequireBudget(cancelled, remainingMilliseconds);
             if (body != null) WriteJson(req, body, cancelled, remainingMilliseconds);
 
@@ -128,6 +146,7 @@ namespace EightWest.Agent
                     RequireBudget(cancelled, remainingMilliseconds);
                     var parsed = Parse(raw);
                     RequireBudget(cancelled, remainingMilliseconds);
+                    successful = statusCode >= 200 && statusCode < 300;
                     return parsed;
                 }
             }

@@ -90,10 +90,45 @@ internal static class Program
                 Console.WriteLine("PASS existing caption/restore focused methods on the isolated desktop.");
                 return 0;
             }
-            Geometry(); Glow(); Chat(); ChatSize(); Bar(); GlowLifecycle(); GlowStops(); GlowRenderCost();
+            if (args.Length == 2 && args[1] == "--frontera-panel")
+            {
+                FronteraPanel();
+                Console.WriteLine("PASS " + assertions + " Frontera panel assertions on an isolated desktop.");
+                return 0;
+            }
+            Geometry(); Glow(); Chat(); ChatSize(); Bar(); GlowLifecycle(); FronteraPanel(); GlowStops(); GlowRenderCost();
             Console.WriteLine("PASS " + assertions + " focused UI assertions on an isolated desktop; no physical-input acceptance claim.");
             return 0;
     }
+
+    // The menu names the panel of a Frontera session only while that window is there to be seen.
+    private static void FronteraPanel()
+    {
+        var look = production.GetType("EightWest.Desktop.FronteraAvailabilityWindows").GetMethod("ConsolePanelVisible", Static);
+        bool Visible() => (bool)look.Invoke(null, null);
+        var type = new WindowClass { Size = Marshal.SizeOf(typeof(WindowClass)), Procedure = Marshal.GetFunctionPointerForDelegate(plain), Name = "Frontera.ConsolePanel" };
+        Check(RegisterClassEx(ref type) != 0, "a window class with the panel's name");
+        Check(!Visible(), "no panel, no session");
+        var first = CreateWindowEx(0, type.Name, "", unchecked((int)0x80000000), 0, 0, 10, 10, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+        var second = CreateWindowEx(0, type.Name, "", unchecked((int)0x80000000), 0, 0, 10, 10, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero);
+        Check(first != IntPtr.Zero && second != IntPtr.Zero && !Visible(), "one that is not shown yet, or not any more, does not count");
+        ShowWindow(first, 4);
+        Check(Visible(), "one that is shown does, also behind another one");
+        ShowWindow(first, 0);
+        Check(!Visible(), "until it is gone");
+        DestroyWindow(first); DestroyWindow(second);
+    }
+
+    private delegate IntPtr Procedure(IntPtr window, uint message, IntPtr wide, IntPtr wider);
+    private static readonly Procedure plain = DefWindowProc;
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct WindowClass { internal int Size; internal uint Style; internal IntPtr Procedure; internal int Extra, WindowExtra; internal IntPtr Instance, Icon, Cursor, Background; internal string Menu, Name; internal IntPtr SmallIcon; }
+    [DllImport("user32.dll", EntryPoint = "RegisterClassExW", CharSet = CharSet.Unicode, SetLastError = true)] private static extern ushort RegisterClassEx(ref WindowClass type);
+    [DllImport("user32.dll", EntryPoint = "CreateWindowExW", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern IntPtr CreateWindowEx(int extended, string type, string title, int style, int x, int y, int width, int height, IntPtr parent, IntPtr menu, IntPtr instance, IntPtr data);
+    [DllImport("user32.dll", EntryPoint = "DefWindowProcW")] private static extern IntPtr DefWindowProc(IntPtr window, uint message, IntPtr wide, IntPtr wider);
+    [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr window, int how);
+    [DllImport("user32.dll")] private static extern bool DestroyWindow(IntPtr window);
 
     private static Rectangle Reach(Rectangle bounds, int caption, Size minimum, Rectangle[] areas, Rectangle nearest, int frame = 0)
         => (Rectangle)production.GetType("EightWest.Desktop.CompanionWindow").GetMethod("Reachable", Static)

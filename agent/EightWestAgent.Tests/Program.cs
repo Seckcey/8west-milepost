@@ -343,11 +343,11 @@ namespace EightWest.Agent.Tests
 
         private static void AssertBaselineCapabilities(string[] caps)
         {
-            Assert(caps.Length == 29 && caps.Contains("rustdesk_inbound_watch_v1") && caps.Contains("file_transfer"),
-                "exactly 29 baseline capabilities advertised including rustdesk_inbound_watch_v1 and file_transfer");
+            Assert(caps.Length == 30 && caps.Contains("rustdesk_inbound_watch_v1") && caps.Contains("file_transfer")
+                && caps.Contains("frontera_support_v1"), "exactly 30 baseline capabilities including Frontera support");
             var expected = new[]
             {
-                "heartbeat_presence", "terminal", "terminal_v2_capable", "inventory", "powershell_jobs", "metrics_stream",
+                "heartbeat_presence", "terminal", "terminal_v2_capable", "frontera_support_v1", "inventory", "powershell_jobs", "metrics_stream",
                 "rustdesk_remote_in", "rustdesk_inbound_watch_v1", "service_monitoring", "patch_scan",
                 "action_patch_install", "action_patch_reboot", "winget_scan", "action_winget_install", "lan_scan",
                 "lan_agent_install", "lan_agent_install_v2", "snmp_collector", "snmp_interface_polling",
@@ -381,6 +381,16 @@ namespace EightWest.Agent.Tests
             AgentState.StorageDirectoryOverrideForTests = testState;
             ProtectedRuntimeStaging.RootDirectoryOverrideForTests = testStaging;
             Log.SinkForTests = testLog;
+            if (args.Length == 0 || (args.Length == 1 && args[0] == "--frontera-heartbeat-only"))
+            {
+                FronteraHeartbeatTests.Run(Assert);
+                FronteraSchedulerTests.Run(Assert);
+                if (args.Length != 0)
+                {
+                    Console.WriteLine(SummaryLine(_passed, _failed, _skipped));
+                    return _failed == 0 ? 0 : 1;
+                }
+            }
             if (args.Length == 0 || (args.Length == 1 && args[0] == "--file-transfer-only"))
             {
                 FileTransferTests.Run(Assert);
@@ -3204,7 +3214,7 @@ namespace EightWest.Agent.Tests
             if (discoveryV2Arguments[3] is SnmpCollector.Credential parsedDiscoveryV2Credential)
                 parsedDiscoveryV2Credential.Clear();
 
-            Assert(Worker.Version == "1.33.0", "the agent reports candidate version 1.33.0");
+            Assert(Worker.Version == "1.33.10", "the agent reports candidate version 1.33.10");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
