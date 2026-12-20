@@ -74,7 +74,9 @@ internal static partial class Program
 
         internal Wire.ExchangeReply Broker(Wire.Request request, CancellationToken cancellation)
         {
+            _world.OnAsked?.Invoke(request.Operation);
             lock (_gate)
+
             {
                 Wire.TryDecode(request.CopyBody(), out var fields);
                 lock (_world.Asked) _world.Asked.Add(request.Operation.ToString());

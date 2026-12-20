@@ -117,7 +117,10 @@ namespace EightWest.Agent
         // When the last word arrived that everything a technician had pressed was let go, on the shared clock. Zero when nobody ever
         // owed one. Whoever hears only later when the Stop really was can still tell whether that word came in time.
         ulong KeysAccountedAt { get; }
+        // Why they have ended the attempt, in one fixed word, or null when they have not. The first reason stays.
+        string Why { get; }
     }
+
 
     // The Agent's half of one attempt that follows the Windows screen. The run keeps its own steps and limits, and this answers
     // them: it starts the media peer, hands over the bootstrap, says what is allowed for a quarter of a second at a time, checks
@@ -182,7 +185,18 @@ namespace EightWest.Agent
         internal bool HadMedia { get { lock (_gate) return _hadMedia; } }
         internal FronteraOccupancy Occupancy { get { lock (_gate) return _revoked ? FronteraOccupancy.Cleanup : _committed ? FronteraOccupancy.Active : FronteraOccupancy.Starting; } }
         internal bool Confirmed { get; private set; } // Read after Completion.
-        internal string End { get; private set; } = "not observed"; // For the log: who agreed and who did not. Never anything about the session itself.
+        internal string End { get; private set; } = "not observed"; // For the tests: who agreed and who did not. Never anything about the session itself.
+        // One line for the log, see FronteraEndReport. Read after Completion.
+        internal string Report
+        {
+            get
+            {
+                lock (_gate) return FronteraEndReport.Line(_trigger ?? (_relayEnded ? "remote_stop" : null), _trigger != null ? _origin : _relayEnded ? "relay" : null, _terminal, Confirmed, _numbers, _recovery?.Open > 0);
+            }
+        }
+        private string _trigger, _origin; // The first reason for the end, and who had it. Nothing that comes later changes it.
+        private string _terminal, _numbers; // The end that the relay has signed, and what the peer has counted.
+        private bool _relayEnded;
         // What came back, for whoever asks after Completion. An attempt that never started anything has nothing to give back.
         internal FronteraTunnelRunDrain Drain => _drained.Task.IsCompleted ? _drained.Task.Result : _abandoned ? new FronteraTunnelRunDrain(true, true, true) : default;
         private void Note(string what) { lock (_gate) _trouble += "; " + what; }
@@ -218,7 +232,7 @@ namespace EightWest.Agent
             lock (_gate) _link = _owner.RunLentAsync(_port, TalkAsync, _abort.Token);
             _ = Task.Run(FollowLinkAsync);
             using (cancellation.Register(() => _ready.TrySetResult(false)))
-                if (!await _ready.Task.ConfigureAwait(false) || cancellation.IsCancellationRequested || Now >= presentBy) { Stop(); return null; }
+                if (!await _ready.Task.ConfigureAwait(false) || cancellation.IsCancellationRequested || Now >= presentBy) { if (Now >= presentBy) Because("join_timeout"); Stop(); return null; }
             return Foreground.Launch.ForConsole(_attempt, _port.ProcessId, dispatched, launchUntil);
         }
 
@@ -296,6 +310,7 @@ namespace EightWest.Agent
         public void OnAttemptRevoked(FronteraTunnelRunRevocation revocation)
         {
             if (revocation.Attempt != _attempt || (revocation.Connection != null && revocation.Connection != _connection)) return;
+            if (revocation.Why != null) Because(revocation.Why);
             lock (_leave)
             {
                 lock (_gate)
@@ -344,7 +359,11 @@ namespace EightWest.Agent
             catch (Exception error) { Note("listening: " + error.GetType().Name + " " + error.Message); throw; }
             finally
             {
-                lock (_gate) _alive = false;
+                lock (_gate)
+                {
+                    if (!_revoked) Because("internal_error", "peer"); // It has gone while nobody had asked for an end.
+                    _alive = false;
+                }
                 _outgoing.Signal();
                 _peerEnded.TrySetResult(false);
                 _peerAccount.TrySetResult(false);
@@ -385,6 +404,7 @@ namespace EightWest.Agent
                 catch (Exception error)
                 {
                     Note("sending " + next.Op + ": " + error.GetType().Name);
+                    Because("internal_error", "peer");
                     Stop();
                     FronteraTunnelRun.CancelQuietly(_abort); // Also when only this side is wrong. Then the reader would wait for ever.
                     return;
@@ -408,8 +428,10 @@ namespace EightWest.Agent
                 case Op.Screen: HearScreen(message); return;
                 case Op.Settled: return; // One earlier screen's. The peer keeps that order by itself.
                 case Op.Closing:
+                    Because(FronteraEndReport.Trigger(message.Trigger), FronteraEndReport.Origin(message.Summary));
                     lock (_gate)
                     {
+                        _numbers = message.Summary;
                         _peerStoppedAt = message.Until;
                         if (message.Until > FronteraSharedClock.Now) _contradicted = true;
                     }
@@ -434,11 +456,17 @@ namespace EightWest.Agent
         private void HearEvidence(FronteraControlMessage message)
         {
             var kind = (FronteraStopEvidenceKind)(message.Kind - 1);
-            if (kind == FronteraStopEvidenceKind.Manifest) { if (!_leases.TryManifest(message.Envelope)) { Stop(); return; } }
-            else Stop(); // The relay has ended it. The run has to know that before it can weigh the proof.
+            if (kind == FronteraStopEvidenceKind.Manifest) { if (!_leases.TryManifest(message.Envelope)) { Because("invalid_manifest"); Stop(); return; } }
+            else
+            {
+                // The relay has ended it, and the peer's own word about why is on its way.
+                var terminal = kind == FronteraStopEvidenceKind.Ended ? _leases.Terminal(message.Envelope) : null;
+                lock (_gate) { _relayEnded = true; _terminal = terminal ?? _terminal; }
+                Stop(); // The run has to know that before it can weigh the proof.
+            }
             var frame = FronteraStopEvidenceFrame.FromPeer(_attempt, _run, _begin, kind, message.Envelope);
             var taken = frame != null && _binding.Run.ReceiveStopProofEvidence(Identity, frame);
-            if (!taken && kind == FronteraStopEvidenceKind.Manifest) Stop(); // Without it no later Stop could be confirmed.
+            if (!taken && kind == FronteraStopEvidenceKind.Manifest) { Because("invalid_manifest"); Stop(); } // Without it no later Stop could be confirmed.
         }
 
         private FronteraStopProofIdentity Identity => new FronteraStopProofIdentity(_binding.Generation, _attempt, _run, _connection);
@@ -452,7 +480,7 @@ namespace EightWest.Agent
                 else _faulted = true;
             }
             // The watch takes them in order. The peer can be faster than the run's own answer to BEGIN, and that one comes first.
-            if (_faulted) Stop(); else _watch.Signal();
+            if (_faulted) { Because("protocol_error"); Stop(); } else _watch.Signal();
         }
 
         private bool Grant(FronteraControlMessage message)
@@ -487,7 +515,7 @@ namespace EightWest.Agent
                 }
                 Quietly(_screens.Revoke);
             }
-            if (faulted) { Stop(); return; }
+            if (faulted) { Because("protocol_error"); Stop(); return; }
             _watch.Signal(); // Lets the helper look, if the screen is still the one that Windows shows.
         }
 
@@ -506,10 +534,10 @@ namespace EightWest.Agent
                         if (_grants.Count == 0) break;
                         grant = _grants.Dequeue();
                     }
-                    if (!Grant(grant)) { Stop(); return; }
+                    if (!Grant(grant)) { Because("invalid_lease"); Stop(); return; }
                 }
                 try { if (!Watch()) { Stop(); return; } }
-                catch (Exception) { Stop(); return; }
+                catch (Exception) { Because("internal_error"); Stop(); return; }
                 await _watch.WaitAsync(PaceMs).ConfigureAwait(false);
             }
         }
@@ -524,7 +552,11 @@ namespace EightWest.Agent
 
             var changes = Interlocked.Read(ref _changes);
             var look = _screens.Look();
-            if (look?.Disposition == FronteraObservationDisposition.End) return false;
+            if (look?.Disposition == FronteraObservationDisposition.End)
+            {
+                BecauseOfTheScreens(FronteraEndReport.Trigger(look.Reason));
+                return false;
+            }
             var shared = FronteraSharedClock.Now; // Before the other clock, see At.
             var now = Now;
             long grant;
@@ -630,6 +662,30 @@ namespace EightWest.Agent
 
         // ---- the end
 
+        // Right before whatever ends the attempt. Only the first one counts.
+        private void Because(string trigger, string origin = "agent")
+        {
+            lock (_gate)
+            {
+                if (_trigger != null) return;
+                _trigger = trigger;
+                _origin = origin;
+            }
+        }
+
+        // What the panel says comes from the helper. Everything else about Windows is what this Agent has seen itself.
+        private void BecauseOfTheScreens(string otherwise)
+        {
+            var why = _screens.Why ?? otherwise;
+            Because(why, why.StartsWith("panel_", StringComparison.Ordinal) ? "helper" : "agent");
+        }
+
+        private void LocalStop()
+        {
+            BecauseOfTheScreens(FronteraEndReport.Unknown);
+            Stop();
+        }
+
         // Ends the run's attempt, which answers with OnAttemptRevoked.
         private void Stop()
         {
@@ -642,16 +698,21 @@ namespace EightWest.Agent
         {
             try
             {
-                if (await _ready.Task.ConfigureAwait(false)) _screens.Start(_port.ProcessId, _watch.Signal, Doubted, Stop);
+                if (await _ready.Task.ConfigureAwait(false)) _screens.Start(_port.ProcessId, _watch.Signal, Doubted, LocalStop);
             }
-            catch (Exception) { Stop(); }
+            catch (Exception) { Because("internal_error"); Stop(); }
             FronteraPeerResult result = null;
             try { result = await _link.ConfigureAwait(false); }
             catch (Exception) { /* It is followed to its end below. */ }
-            lock (_gate) _alive = false;
+            lock (_gate)
+            {
+                _alive = false;
+                if (!_revoked) Because("internal_error", "peer"); // It never came as far as talking.
+            }
             _ready.TrySetResult(false);
             _begun.TrySetResult(false);
             Stop(); // The run hears it here when the peer went first.
+
             await _owner.Gone.ConfigureAwait(false); // However long Windows takes. The next attempt waits for this too.
             await Task.WhenAny(_revokedSignal.Task, Task.Delay(FinishMs)).ConfigureAwait(false);
             if (_revokedSignal.Task.IsCompleted) await _drained.Task.ConfigureAwait(false);

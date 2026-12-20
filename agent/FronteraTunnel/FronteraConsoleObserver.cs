@@ -192,6 +192,26 @@ namespace EightWest.Agent
         }
     }
 
+    // Whether a helper has seen that no key or button is down in its session. Two looks say so together, at least 100 ms apart, of the
+    // same desktop, session and display, and every look in between says the same. Anything else begins it again.
+    internal sealed class FronteraKeysWatch
+    {
+        private FronteraSurfaceFacts _first, _last;
+
+        internal void Hear(FronteraSurfaceFacts look, FronteraKeysDown keys)
+        {
+            var known = keys == FronteraKeysDown.None && look.Desktop != FronteraConsoleDesktop.Other && look.Session != 0 && look.Layout?.IsValid == true;
+            if (!known || _last == null || look.Desktop != _last.Desktop || look.Session != _last.Session || !look.Layout.Equals(_last.Layout) || look.Time - _last.Time > FronteraConsoleObserver.StaleMs)
+                _first = known ? look : null;
+            _last = _first == null ? null : look;
+        }
+
+        // Windows reported a change. Nothing from before it counts.
+        internal void Forget() => _first = _last = null;
+
+        internal bool Clear(long now) => _last != null && _last.Time - _first.Time >= FronteraConsoleObserver.SampleMs && now - _last.Time <= FronteraConsoleObserver.StaleMs;
+    }
+
     // The helper's own comparison of the sign-in page with its last picture. The comparison stays in the helper: no account
     // name, no picture and nothing typed is in here. The revision goes up with every change and with every new first picture.
     internal sealed class FronteraPageEvidence : IEquatable<FronteraPageEvidence>

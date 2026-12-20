@@ -30,6 +30,7 @@ internal static class FronteraConsoleScreensTests
         _checks = 0;
         ThreadPool.SetMinThreads(128, 128);
         Shared();
+        NothingIsDown();
         var cases = new (string Name, Func<Task> Run)[]
         {
             ("sign-in page", SignInPage), ("lock screen", LockScreen), ("first sign-in", FirstSignIn), ("approval prompt", ApprovalPrompt), ("somebody else", SomebodyElse), ("silent helper", SilentHelper),
@@ -37,6 +38,8 @@ internal static class FronteraConsoleScreensTests
             ("sleeping display", SleepingDisplay), ("display that stays off", DisplayStaysOff), ("bent accounts", BentAccounts), ("hanging session", HangingSession), ("old look", OldLook), ("peer refused", PeerRefused), ("slow log", SlowLog), ("unlocked", Unlocked), ("overtaken wake", OvertakenWake), ("dies waking", DiesWaking), ("half awake", HalfAwake), ("ten unlocks", TenUnlocks), ("the panel comes and goes", PanelComesAndGoes), ("the panel ends", PanelEnds), ("a lock meets a Stop", LockMeetsStop), ("desktop helper lost", DesktopHelperLost), ("late desktop helper", LateDesktopHelper), ("somebody else's desktop", SomebodyElsesDesktop), ("wrong part", WrongPart), ("an account at the lock", AccountAtTheLock), ("no authority", NoAuthority), ("nothing left", NothingLeft),
             ("typing", Typing), ("typing in doubt", TypingInDoubt), ("typing and a crash", TypingAndACrash), ("never typed", NeverTyped), ("typing and a late account", TypingAndALateAccount),
             ("approvals move", ApprovalsMove), ("a short break", ShortBreak), ("hangs at the lock", HangsAtTheLock),
+            ("typing and ten unlocks", TypingAndTenUnlocks), ("gone with the page", GoneWithThePage), ("gone with the first sign-in", GoneWithTheFirstSignIn), ("gone while asked", GoneWhileAsked), ("gone with nothing owed", GoneWithNothingOwed),
+            ("gone and nothing follows", GoneAndNothingFollows), ("gone and a Stop", GoneAndAStop), ("a question that hangs", QuestionThatHangs), ("a covered Stop", CoveredStop), ("keys in the look", KeysInTheLook),
         };
         var failures = new List<string>();
         Task.WhenAll(cases.Select(it => Task.Run(async () =>
@@ -248,7 +251,7 @@ internal static class FronteraConsoleScreensTests
                                 if (message.Mapping != 0)
                                 {
                                     if (_world.Desktop == Desktop.Winlogon && message.PageRevision != _pageRevision) message.Mapping = 0; // Another page by now, or none named. The real one shows nothing then.
-                                    Check(message.Control == (_world.Input.Control) && (!message.Control || message.ViewerSign.SequenceEqual(_world.Input.ViewerSign) && message.ManifestDigest.SequenceEqual(_world.Input.ManifestDigest)),
+                                    Check((message.Control == _world.Input.Control || _world.SomethingOpen) && (!message.Control || message.ViewerSign.SequenceEqual(_world.Input.ViewerSign) && message.ManifestDigest.SequenceEqual(_world.Input.ManifestDigest)),
                                         "it may type only when the attempt says so, and only for this technician");
                                     if (message.Control && message.Mapping != 0) Typed = true;
                                     if (message.Mapping != 0) { _stampGeneration = message.Generation; _stampMapping = message.Mapping; _shown = true; }
@@ -308,7 +311,7 @@ internal static class FronteraConsoleScreensTests
                     {
                         var at = FronteraSharedClock.Now;
                         Message page = null;
-                        var look = new Message(Op.Look) { Look = ++_looks, At = at + (_world.Future ? 5_000_000UL : 0), Session = Session, Desktop = _world.Desktop, Display = World.Layout };
+                        var look = new Message(Op.Look) { Look = ++_looks, At = at + (_world.Future ? 5_000_000UL : 0), Session = Session, Desktop = _world.Desktop, Display = World.Layout, Keys = _world.Keys };
                         if (Ordinary)
                         {
                             if (_world.Desktop != Desktop.Default) look.Desktop = Desktop.Other; // Windows keeps every other one from it.
@@ -362,6 +365,7 @@ internal static class FronteraConsoleScreensTests
         internal Action<Played, Message> BendLook;
         private int _panel = (int)FronteraPanelState.Visible;
         internal FronteraPanelState Panel { get => (FronteraPanelState)Volatile.Read(ref _panel); set => Volatile.Write(ref _panel, (int)value); }
+        internal volatile FronteraKeysDown Keys = FronteraKeysDown.None; // What the keyboard of this session looks like.
         internal volatile bool PanelHangs;
         internal volatile bool Mixed, MixedBreaks; // Windows asks for approvals on the open desktop itself, or nobody can tell.
         internal TaskCompletionSource<bool> FinishGate; // A helper says its last word only then.
@@ -370,6 +374,7 @@ internal static class FronteraConsoleScreensTests
         internal TaskCompletionSource<bool> SlowStart; // A helper is ready only then.
         internal readonly List<bool> Planned = new List<bool>(); // Of each helper that has gone.
         internal FronteraInputAuthority Input; // What the attempt says about typing.
+        internal volatile bool SomethingOpen; // A helper has gone without a word, so the next one may not type at first.
         internal volatile int AccountAfter = 15; // Milliseconds after the withdrawal.
         internal ManualResetEventSlim Log; // The log waits for this one.
         internal readonly List<string> Notes = new List<string>();
@@ -440,7 +445,7 @@ internal static class FronteraConsoleScreensTests
                             {
                                 if (generation == 0 || context != look.Seen.Context) { context = look.Seen.Context; lock (_contexts) _contexts.Add(context); }
                                 if (generation == 0 || !look.Seen.Equals(last)) { generation++; last = look.Seen; }
-                                Screens.Permit(new FronteraScreenStamp(generation, generation), look, Now + Authority, Input);
+                                Screens.Permit(new FronteraScreenStamp(generation, generation), look, Now + Authority, look.KeysOpen ? default : Input);
                             }
                             else { last = default; Screens.Revoke(); Screens.Compare(Now + Authority); } // After a gap it is another screen, also when it looks the same.
                         }
@@ -1156,7 +1161,302 @@ internal static class FronteraConsoleScreensTests
         }
     }
 
+    // ---- nothing is down
+
+    // Two looks in a row have to say so, at least 100 ms apart, of the same desktop, session and display. The rule alone, with a
+    // made-up clock.
+    private static void NothingIsDown()
+    {
+        const FronteraKeysDown none = FronteraKeysDown.None, some = FronteraKeysDown.Some, unknown = FronteraKeysDown.Unknown;
+        var other = new FronteraLayoutIdentity(1, 0, 2, "monitor", 0, 0, 1280, 800, 1, 96);
+        long sequence = 0;
+        FronteraSurfaceFacts Look(long at, Desktop desktop = Desktop.Winlogon, uint session = 2, FronteraLayoutIdentity layout = null, bool display = true)
+            => new FronteraSurfaceFacts(++sequence, at, session, 5, desktop, display ? layout ?? World.Layout : null, false);
+        FronteraKeysWatch After(params (long At, FronteraKeysDown Keys)[] looks)
+        {
+            var watch = new FronteraKeysWatch();
+            foreach (var look in looks) watch.Hear(Look(look.At), look.Keys);
+            return watch;
+        }
+        Check(!new FronteraKeysWatch().Clear(0) && !After((1000, none)).Clear(1000), "one look is not enough");
+        Check(!After((1000, none), (1099, none)).Clear(1099) && After((1000, none), (1100, none)).Clear(1100), "two looks have to be 100 ms apart");
+        Check(After((1000, none), (1080, none), (1160, none)).Clear(1160), "and everything in between says the same");
+        Check(!After((1000, none), (1080, some), (1160, none)).Clear(1160) && !After((1000, none), (1100, none), (1200, some)).Clear(1200), "a key that is down begins it again");
+        Check(!After((1000, some), (1100, some)).Clear(1100) && !After((1000, unknown), (1100, unknown), (1200, unknown)).Clear(1200), "and what Windows would not say is never a yes");
+        Check(!After((1000, none), (1080, unknown), (1160, none)).Clear(1160) && After((1000, none), (1080, unknown), (1160, none), (1260, none)).Clear(1260), "also in the middle");
+        Check(!After((1000, none), (1300, none)).Clear(1300), "anything could have happened in a gap");
+        Check(After((1000, none), (1200, none)).Clear(1450) && !After((1000, none), (1200, none)).Clear(1451), "an old answer is none");
+        foreach (var (what, change) in new (string, FronteraSurfaceFacts)[] { ("desktop", Look(1100, Desktop.Default)), ("session", Look(1100, session: 3)), ("display", Look(1100, layout: other)) })
+        {
+            var moved = new FronteraKeysWatch();
+            moved.Hear(Look(1000), none);
+            moved.Hear(change, none);
+            Check(!moved.Clear(1100), "another " + what + " begins it again");
+        }
+        foreach (var nowhere in new Func<long, FronteraSurfaceFacts>[] { at => Look(at, Desktop.Other), at => Look(at, display: false), at => Look(at, session: 0) })
+        {
+            var watch = new FronteraKeysWatch();
+            watch.Hear(nowhere(1000), none);
+            watch.Hear(nowhere(1100), none);
+            Check(!watch.Clear(1100), "nobody can say that of a desktop that nobody can name");
+        }
+        var told = After((1000, none), (1100, none));
+        told.Forget();
+        Check(!told.Clear(1100), "a change that Windows reports begins it again");
+        told.Hear(Look(1150), none);
+        Check(!told.Clear(1150), "from the first look after it");
+        told.Hear(Look(1250), none);
+        Check(told.Clear(1250), "on");
+    }
+
+    // The same from a helper's looks.
+    private static async Task KeysInTheLook()
+    {
+        using (var world = new World { Keys = FronteraKeysDown.Some }.Start())
+        {
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            foreach (var down in new[] { FronteraKeysDown.Some, FronteraKeysDown.Unknown })
+            {
+                world.Keys = down;
+                await world.Until(() => world.Screens.Look()?.KeysClear == false, "something is down, or nobody can say").ConfigureAwait(false);
+                for (var moment = 0; moment < 80; moment++) { Check(world.Screens.Look()?.KeysClear != true, "for as long as that is so: " + down); await Task.Delay(5).ConfigureAwait(false); }
+                world.Keys = FronteraKeysDown.None;
+                await world.Until(() => world.Screens.Look()?.KeysClear == true, "then nothing is").ConfigureAwait(false);
+            }
+            Check(!world.Screens.Look().KeysOpen && world.Screens.Look().Logon == 101, "and no helper has left anything open");
+            world.Desktop = Desktop.Default;
+            await world.Until(() => world.Screens.Look()?.Seen.Kind == Kind.Locked, "another desktop").ConfigureAwait(false);
+            await world.Until(() => world.Screens.Look()?.KeysClear == true, "is looked at anew").ConfigureAwait(false);
+        }
+    }
+
+    // ---- the sign-in page turns into the desktop
+
+    // Windows goes from the sign-in page to the desktop.
+    private static void Unlock(World world)
+    {
+        world.Locked = false;
+        world.Desktop = Desktop.Default;
+        world.User = true;
+    }
+
+    // Somebody types a PIN, and Windows takes the page away with the last digit. A whole tap leaves nothing down, wherever it ended up.
+    private static async Task TypingAndTenUnlocks()
+    {
+        using (var world = new World { Desktop = Desktop.Winlogon, Input = MayType }.Start())
+        {
+            for (var round = 0; round < 10; round++)
+            {
+                world.Locked = true;
+                world.Desktop = Desktop.Winlogon;
+                await world.Showing(Kind.SignIn).ConfigureAwait(false);
+                await world.Until(() => world.Helper.Typed && world.Helper.MayType, "somebody types").ConfigureAwait(false);
+                Unlock(world);
+                await world.Showing(Kind.Ordinary).ConfigureAwait(false);
+                await world.Until(() => world.Helper.Typed && world.Helper.MayType, "and goes on on the desktop").ConfigureAwait(false);
+                Check(world.Screens.Look()?.KeysOpen != true, "with nothing open");
+            }
+            Check(world.LocalStops == 0 && world.Ends == 0 && world.Planned.Count == 19 && world.Planned.All(it => it) && world.Helpers.Take(19).All(it => it.Terminated == 0), "every change was planned");
+            await world.Settled(true, "ten unlocks with typing").ConfigureAwait(false);
+            Check(await world.Screens.Gone.ConfigureAwait(false), "and nothing is held");
+        }
+    }
+
+    // The helper of the sign-in page is gone, and only a moment later Windows says that the PC is unlocked. The session goes on. Nobody
+    // has said what became of the keys, so nobody types before the next helper has seen that nothing is down.
+    private static async Task GoneWithThePage()
+    {
+        foreach (var later in new[] { 0, 34, 300 })
+            using (var world = new World { Input = MayType, SomethingOpen = true, Keys = FronteraKeysDown.Some }.Start())
+            {
+                await world.Showing(Kind.SignIn).ConfigureAwait(false);
+                await world.Until(() => world.Helper.Typed && world.Helper.MayType, "somebody types").ConfigureAwait(false);
+                var first = world.Helper;
+                first.Kill();
+                if (later != 0) await Task.Delay(later).ConfigureAwait(false);
+                Unlock(world);
+                await world.Showing(Kind.Ordinary).ConfigureAwait(false);
+                Check(world.LocalStops == 0 && world.Ends == 0 && world.Helpers.Count == 2 && world.Helper.Ordinary, "gone " + later + " ms before: the next helper takes over");
+                Check(world.Planned.SequenceEqual(new[] { false }), "the peer hears that the last one has accounted for nothing");
+                await Task.Delay(400).ConfigureAwait(false);
+                Check(world.Screens.Look()?.KeysOpen == true && !world.Helper.Typed && world.Helper.InputAllowed == 0, "somebody can look, and nobody can type while a key is down");
+                if (later == 300)
+                {
+                    await world.Settled(false, "an end in between").ConfigureAwait(false);
+                    Check(!await world.Screens.Gone.ConfigureAwait(false), "leaves that question open");
+                    continue;
+                }
+                world.Keys = FronteraKeysDown.None;
+                await world.Until(() => world.Helper.Typed && world.Helper.MayType, "until nothing is down").ConfigureAwait(false);
+                Check(world.Screens.Look()?.KeysOpen != true, "which closes the question");
+                await world.Settled(false, "a helper that has never accounted for its pictures").ConfigureAwait(false);
+                Check(await world.Screens.Gone.ConfigureAwait(false), "but no key is held");
+            }
+    }
+
+    private static async Task GoneWithTheFirstSignIn()
+    {
+        using (var world = new World { User = false, Session = 1, Input = MayType, SomethingOpen = true }.Start())
+        {
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            await world.Until(() => world.Helper.Typed && world.Helper.MayType, "somebody types before anybody has signed in").ConfigureAwait(false);
+            world.Helper.Kill();
+            await Task.Delay(34).ConfigureAwait(false);
+            Unlock(world);
+            await world.Showing(Kind.Ordinary).ConfigureAwait(false);
+            await world.Until(() => world.Helper.Typed && world.Helper.MayType, "and goes on on the desktop").ConfigureAwait(false);
+            Check(world.LocalStops == 0 && world.Ends == 0 && world.Helpers.Count == 2, "in the same session");
+        }
+    }
+
+    // The Agent has seen the change and has asked for the account, and the helper goes without giving it.
+    private static async Task GoneWhileAsked()
+    {
+        foreach (var notice in new[] { false, true })
+            using (var world = new World { Input = MayType, SomethingOpen = true }.Start())
+            {
+                await world.Showing(Kind.SignIn).ConfigureAwait(false);
+                await world.Until(() => world.Helper.Typed && world.Helper.MayType, "somebody types").ConfigureAwait(false);
+                var first = world.Helper;
+                world.NoAccount = world.NeverFinishes = true;
+                if (notice) world.Screens.Invalidate(); // Windows has reported something, and nobody knows yet what.
+                else Unlock(world);
+                await world.Until(() => first.All(notice ? Op.Revoke : Op.Finish).Length != 0, "the helper is asked").ConfigureAwait(false);
+                first.Kill();
+                world.NoAccount = world.NeverFinishes = false;
+                if (notice) Unlock(world);
+
+                await world.Showing(Kind.Ordinary).ConfigureAwait(false);
+                await world.Until(() => world.Helper.Typed && world.Helper.MayType, "the session goes on").ConfigureAwait(false);
+                Check(world.LocalStops == 0 && world.Ends == 0 && world.Helpers.Count == 2, "with the next helper");
+            }
+    }
+
+    // It has accounted for everything, and it goes before it gets anything new to do. Nothing is owed, so nothing is missing.
+    private static async Task GoneWithNothingOwed()
+    {
+        foreach (var unlocks in new[] { true, false })
+            using (var world = new World { Input = MayType }.Start())
+            {
+                await world.Showing(Kind.SignIn).ConfigureAwait(false);
+                await world.Until(() => world.Helper.Typed && world.Helper.MayType, "somebody types").ConfigureAwait(false);
+                var first = world.Helper;
+                world.Driving = false;
+                world.Screens.Invalidate();
+                await world.Until(() => world.Screens.KeysAccountedAt != 0, "everything is accounted for").ConfigureAwait(false);
+                first.Kill();
+                if (unlocks) Unlock(world);
+                world.Driving = true;
+                await world.Showing(unlocks ? Kind.Ordinary : Kind.SignIn).ConfigureAwait(false);
+                await world.Until(() => world.Helper.Typed && world.Helper.MayType, "the next one goes on at once").ConfigureAwait(false);
+                Check(world.LocalStops == 0 && world.Planned.SequenceEqual(new[] { true }) && world.Helpers.Count == 2, "and the end before it was no loss");
+                await world.Settled(true, "that session").ConfigureAwait(false);
+                Check(await world.Screens.Gone.ConfigureAwait(false), "with nothing held");
+            }
+    }
+
+    // The page stays, so this was no change of Windows. The helper is lost, as before. Nothing else begins while that is decided.
+    private static async Task GoneAndNothingFollows()
+    {
+        using (var world = new World { Input = MayType }.Start())
+        {
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            await world.Until(() => world.Helper.Typed && world.Helper.MayType, "somebody types").ConfigureAwait(false);
+            var clock = Stopwatch.StartNew();
+            world.Helper.Kill();
+            await world.Until(() => world.LocalStops == 1, "the session ends", 2500).ConfigureAwait(false);
+            Check(clock.ElapsedMilliseconds >= 900 && world.Starts == 1 && world.Screens.Why == "input_unsettled", "after Windows had a moment to say why: " + clock.ElapsedMilliseconds + " ms, " + world.Screens.Why);
+            Unlock(world); // Too late.
+            await Task.Delay(600).ConfigureAwait(false);
+            Check(world.Starts == 1 && world.LocalStops == 1, "and nothing begins again");
+            await world.Settled(false, "a helper that was lost").ConfigureAwait(false);
+            Check(!await world.Screens.Gone.ConfigureAwait(false), "and nobody can say what it held");
+        }
+    }
+
+    // Somebody stops while it is not decided yet. That is a Stop like any other, and the question stays open.
+    private static async Task GoneAndAStop()
+    {
+        using (var world = new World { Input = MayType }.Start())
+        {
+            await world.Showing(Kind.SignIn).ConfigureAwait(false);
+            await world.Until(() => world.Helper.Typed && world.Helper.MayType, "somebody types").ConfigureAwait(false);
+            world.Helper.Kill();
+            await world.Until(() => world.Gone.Count == 1, "the peer hears that it is gone").ConfigureAwait(false);
+            world.Screens.End();
+            Unlock(world);
+            await Task.Delay(1300).ConfigureAwait(false);
+            Check(world.Starts == 1 && world.LocalStops == 0, "nothing begins after a Stop, and nobody ends it a second time");
+            await world.Settled(false, "which").ConfigureAwait(false);
+            Check(!await world.Screens.Gone.ConfigureAwait(false), "and nobody can say what that helper held");
+        }
+    }
+
+    // Windows does not answer a question of the helper any more. It has let go of every key and says that its work goes on. Another one
+    // takes its place.
+    private static async Task QuestionThatHangs()
+    {
+        foreach (var unlocks in new[] { true, false })
+            using (var world = new World { Input = MayType }.Start())
+            {
+                await world.Showing(Kind.SignIn).ConfigureAwait(false);
+                await world.Until(() => world.Helper.Typed && world.Helper.MayType, "somebody types").ConfigureAwait(false);
+                var first = world.Helper;
+                var bent = 0;
+                world.Bend = account => { if (Interlocked.Exchange(ref bent, 1) == 0) account.WorkSettled = false; };
+                if (unlocks) Unlock(world); else world.Front = 2;
+                await world.Until(() => world.Helpers.Count == 2 && first.Disposed == 1, "it is replaced").ConfigureAwait(false);
+                await world.Showing(unlocks ? Kind.Ordinary : Kind.SignIn).ConfigureAwait(false);
+                await world.Until(() => world.Helper.Typed && world.Helper.MayType, "and the session goes on, with typing").ConfigureAwait(false);
+                Check(world.LocalStops == 0 && world.Screens.Look()?.KeysOpen != true, "because no key was ever in doubt");
+                await world.Settled(false, "although not everything came back").ConfigureAwait(false);
+                Check(await world.Screens.Gone.ConfigureAwait(false), "and nothing is held");
+            }
+    }
+
+    // Something covers the tab with the Stop button. Nobody sees or types anything meanwhile, and the session waits, for longer than
+    // anything else may take. Only when the helper gives up on it the session ends.
+    private static async Task CoveredStop()
+    {
+        using (var world = new World { Desktop = Desktop.Default, Locked = false, Input = MayType }.Start())
+        {
+            await world.Showing(Kind.Ordinary).ConfigureAwait(false);
+            var helper = world.Helper;
+            foreach (var flickers in new[] { false, true })
+            {
+                await world.Until(() => helper.Typed && helper.MayType, "somebody types").ConfigureAwait(false);
+                var generation = helper.All(Op.Permit).Last().Generation;
+                world.Panel = FronteraPanelState.Starting;
+                await world.Until(() => !helper.MayLook && !helper.MayType, "a covered tab takes both away", 600).ConfigureAwait(false);
+                var clock = Stopwatch.StartNew();
+                var leave = helper.All(Op.Permit).Length;
+                while (clock.ElapsedMilliseconds < 3500)
+                {
+                    if (flickers) // Proven for one look, and covered again.
+                    {
+                        world.Panel = FronteraPanelState.Visible;
+                        await Task.Delay(60).ConfigureAwait(false);
+                        world.Panel = FronteraPanelState.Starting;
+                    }
+                    Check(world.LocalStops == 0 && world.Ends == 0 && world.Helpers.Count == 1, "it ends nothing");
+                    if (!flickers) Check(!helper.MayLook && helper.All(Op.Permit).Length == leave, "and nobody sees anything");
+                    await Task.Delay(120).ConfigureAwait(false);
+                }
+                world.Panel = FronteraPanelState.Visible;
+                await world.Showing(Kind.Ordinary).ConfigureAwait(false);
+                await world.Until(() => helper.AllowedAgain && helper.MayType, "and then it goes on, with typing").ConfigureAwait(false);
+                Check(helper.All(Op.Permit).Last().Generation > generation && world.Screens.Look()?.KeysOpen != true && ReferenceEquals(helper, world.Helper), "on a new screen of the same helper");
+            }
+            world.Panel = FronteraPanelState.Lost;
+            await helper.EndPanel(FronteraPanelEnd.Covered).ConfigureAwait(false);
+            await world.Until(() => (world.LocalStops == 1 || world.Ends > 0) && !helper.MayLook, "a tab that stays covered ends it").ConfigureAwait(false);
+            await world.Until(() => world.Screens.Why == "panel_covered_timeout", "and says why").ConfigureAwait(false);
+            await world.Settled(true, "which is a clean end").ConfigureAwait(false);
+        }
+    }
+
     private static async Task PanelComesAndGoes()
+
     {
         using (var world = new World { Desktop = Desktop.Default, Locked = false }.Start())
         {

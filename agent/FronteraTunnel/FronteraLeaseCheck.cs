@@ -79,7 +79,14 @@ namespace EightWest.Agent
             return true;
         }
 
-        private bool TryLease(string envelope, string role, long after, long unix, out long sequence, out long left)
+        // The word for the end that the authority has signed for exactly this connection, or null. It is for the log only. Whether a
+        // Stop was clean is judged elsewhere.
+        internal string Terminal(string envelope)
+            => _digest != null && TryOpen(envelope, out var fields, out _) && Wire.Exact(fields, "type", "digest", "reason", "confirmed", "endedMs")
+                && Equals(fields["type"], "frontera-ended-v2") && Equals(fields["digest"], _digest) ? fields["reason"] as string : null;
+
+        private bool TryLease(string envelope, string role,
+ long after, long unix, out long sequence, out long left)
         {
             sequence = left = 0;
             if (!TryOpen(envelope, out var fields, out _) || !Wire.Exact(fields, "type", "digest", "role", "seq", "nonce", "ttlMs", "expiresMs")

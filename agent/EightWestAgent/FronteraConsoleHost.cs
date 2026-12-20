@@ -16,6 +16,7 @@ namespace EightWest.Agent
         private readonly Func<byte[], string, IFronteraPeerPort> _port;
         private readonly Func<FronteraForegroundEpochBinding, IFronteraConsoleScreens> _screens;
         private readonly FronteraInputRecovery _recovery;
+        private readonly Action<string> _note;
         private FronteraForegroundEpochBinding _epoch, _leaving, _lastBinding;
         private FronteraConsoleAttempt _attempt;
         private readonly Func<string> _qualify;
@@ -28,8 +29,10 @@ namespace EightWest.Agent
         /// <param name="qualify">Checks all of that again and says which installation it is, or null. It takes a moment.</param>
         /// <param name="recovery">Where it is written down that a session may have left a key down. Without it nobody can type.</param>
 
-        internal FronteraConsoleHost(Func<bool> installed, Func<byte[], string, IFronteraPeerPort> port, Func<FronteraForegroundEpochBinding, IFronteraConsoleScreens> screens, Func<string> qualify = null, FronteraInputRecovery recovery = null)
+        /// <param name="note">One line for the log about each attempt that is over, see FronteraEndReport.</param>
+        internal FronteraConsoleHost(Func<bool> installed, Func<byte[], string, IFronteraPeerPort> port, Func<FronteraForegroundEpochBinding, IFronteraConsoleScreens> screens, Func<string> qualify = null, FronteraInputRecovery recovery = null, Action<string> note = null)
         {
+            _note = note;
             _qualify = qualify;
             _recovery = recovery;
             _installed = installed;
@@ -140,7 +143,10 @@ namespace EightWest.Agent
                 if (_leaving != null && ReferenceEquals(_epoch, _leaving)) _epoch = null;
                 _leaving = null;
             }
+            try { _note?.Invoke(attempt.Report); }
+            catch (Exception) { /* Only a log line. */ }
             try { attempt.Binding.WakeScheduler(); }
+
             catch (Exception) { /* The scheduler looks again by itself. */ }
         }
 
