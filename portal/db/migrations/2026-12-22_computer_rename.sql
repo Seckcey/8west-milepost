@@ -31,7 +31,7 @@ DROP PROCEDURE mp_add_computer_rename;
 CREATE TABLE IF NOT EXISTS computer_rename_secrets (
     job_id     INT UNSIGNED NOT NULL,
     tenant_id  INT UNSIGNED NOT NULL,
-    secret_enc VARBINARY(1024) NOT NULL,
+    secret_enc VARBINARY(4096) NOT NULL,
     created_at DATETIME NOT NULL,
     PRIMARY KEY (job_id),
     KEY idx_computer_rename_secrets_expiry (tenant_id, created_at),

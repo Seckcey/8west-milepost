@@ -248,6 +248,7 @@ function mp_computer_head(array $c): void
       <?php // Opens the Run a command form with Restart chosen. Nothing restarts until that form is sent. ?>
       <a class="ep-button" href="agent.php?id=<?= $id ?>&amp;tab=console" data-cp-go="console" data-cp-restart>Restart</a>
     <?php endif; ?>
+    <?php if (!empty($c['canRename'])) cr_render_form($c); ?>
     <?php if ($canWakeNow): ?>
       <form method="post" class="inline-form cp-wake">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">

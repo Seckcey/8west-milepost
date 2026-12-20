@@ -166,6 +166,8 @@ test('THE NO-AUTONOMY PIN: the host_isolate namespace is confined to whitelisted
     'portal/db/migrations/2026-12-04_lan_install_v2.sql',
     // ENUM parity only. The transfer migration appends its two types after every shipped type.
     'portal/db/migrations/2026-12-10_file_transfers.sql',
+    // ENUM parity only. Appending computer_rename repeats the isolation values, never a firing path.
+    'portal/db/migrations/2026-12-22_computer_rename.sql',
     'portal/lib/isolation.php',
     'portal/lib/tools.php',
     'portal/lib/capabilities.php',
@@ -315,7 +317,7 @@ test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists
   assert.match(WORKER, /"action_host_isolate",/, 'the advertised set carries the i2 capability');
   assert.ok(WORKER.indexOf('"action_host_isolate",') > WORKER.indexOf('"sensor_av_posture",'),
     'the capability appends after the existing set (additive, ordered)');
-  assert.match(CSPROJ, /<Version>1\.33\.0<\/Version>/, 'the build is 1.33.0; the isolation registry minimum stays 1.11.0 because the capability shipped there');
+  assert.match(CSPROJ, /<Version>1\.36\.0<\/Version>/, 'the build is 1.36.0; the isolation registry minimum stays 1.11.0 because the capability shipped there');
   // The ONLY agent-initiated firewall changes are lifts: the dead-man self-lift, the i4
   // report-or-rollback self-lift, the wedged-apply watchdog, and the orphan fail-open sweep.
   assert.match(WORKER, /_state\.IsolationEvent = "self_lift_deadman";/, 'the dead-man self-lift event kind');

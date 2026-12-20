@@ -347,7 +347,15 @@ function mp_inventory_normalize(
         'uptime' => 64,
         'architecture' => 32,
         'kernel' => 128,
+        'domain' => 255,
     ], 'system');
+    // Check the complete report before any trimming or truncation could manufacture a valid name.
+    foreach (['hostname', 'pending_hostname'] as $field) {
+        $value = $data['system'][$field] ?? null;
+        if (is_string($value) && preg_match('/\A[A-Za-z0-9-]{1,63}\z/', $value)) $system[$field] = $value;
+    }
+    $join = $data['system']['join'] ?? null;
+    if (in_array($join, ['workgroup','domain','entra','hybrid'], true)) $system['join'] = $join;
     if (array_key_exists('ram_gb', (array)($data['system'] ?? []))) {
         $ram = mp_inventory_number($data['system']['ram_gb']);
         if ($ram !== null) $system['ram_gb'] = $ram;
@@ -420,7 +428,26 @@ function mp_inventory_normalize(
 // Sync a validated reported hostname, preserving custom display names and auditing changes.
 function mp_inventory_hostname_sync(PDO $pdo, array $agentRow, array $system): bool
 {
-    throw new RuntimeException('not implemented: mp_inventory_hostname_sync');
+    $name = $system['hostname'] ?? null;
+    if (!is_string($name) || !preg_match('/\A[A-Za-z0-9-]{1,63}\z/', $name)) return false;
+    $id = (int)$agentRow['id'];
+    $tenant = tenant_require();
+    return mp_active_tenant_write($pdo, $tenant, static function (PDO $pdo) use ($tenant, $id, $name): bool {
+        $select = $pdo->prepare("SELECT a.hostname, a.display_name, COALESCE(k.name_prefix,'') AS prefix
+            FROM agents a LEFT JOIN enrollment_keys k ON k.id=a.enroll_key_id AND k.client_id=a.client_id
+            WHERE a.id=? AND a.tenant_id=? AND a.is_archived=0 FOR UPDATE");
+        $select->execute([$id, $tenant]);
+        $row = $select->fetch(PDO::FETCH_ASSOC);
+        if (!$row || strcasecmp($name, $row['hostname']) === 0) return false;
+        $display = $row['display_name'];
+        if ($display === $row['prefix'] . $row['hostname']) $display = $row['prefix'] . $name;
+        $update = $pdo->prepare('UPDATE agents SET hostname=?, display_name=? WHERE id=? AND tenant_id=? AND is_archived=0');
+        $update->execute([$name, $display, $id, $tenant]);
+        if ($update->rowCount() !== 1) throw new TenantLifecycleInvalid('inventory agent ownership changed');
+        mp_audit_write($pdo, $tenant, null, $id, 'computer_hostname_changed',
+            "from={$row['hostname']} to=$name", client_ip(), true);
+        return true;
+    });
 }
 
 /**
@@ -443,7 +470,7 @@ function mp_inventory_store(PDO $pdo, array $agent, int $tenantId, array $normal
     $containsNativeTelemetry = array_key_exists('native_telemetry', $normalized);
 
     mp_active_tenant_write($pdo, $tenantId, static function (PDO $transactionPdo) use (
-        $agentId, $tenantId, $tokenHash, $cleanJson, $containsLinuxHealth, $containsMacosHealth, $containsNativeTelemetry
+        $agentId, $tenantId, $tokenHash, $cleanJson, $containsLinuxHealth, $containsMacosHealth, $containsNativeTelemetry, $normalized
     ): void {
         // Minimum authorization projection only. Inventory never needs remote credentials or any other
         // secret-bearing agent columns in memory; current schema derives platform from os_name.
@@ -487,6 +514,9 @@ function mp_inventory_store(PDO $pdo, array $agent, int $tenantId, array $normal
         }
         if (!$store instanceof PDOStatement || $store->execute([$agentId, $cleanJson]) !== true) {
             throw new RuntimeException('inventory write failed');
+        }
+        if (isset($normalized['system']['hostname'])) {
+            mp_inventory_hostname_sync($transactionPdo, $currentAgent, $normalized['system']);
         }
     });
 }

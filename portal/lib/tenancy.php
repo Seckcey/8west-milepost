@@ -161,6 +161,7 @@ function tenant_scoped_tables(): array
         'client_autonomy_consents',
         'client_autonomy_policies',
         'clients',
+        'computer_rename_secrets',
         'customer_benefit_employee_attributions',
         'customer_benefit_owner_requests',
         'customer_benefit_protection_events',

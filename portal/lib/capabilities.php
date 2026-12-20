@@ -149,6 +149,7 @@ function mp_capabilities_registry(): array
         'lan_agent_install'  => ['label' => 'Signed agent install over the network', 'platforms' => ['windows'], 'min_version' => null],
         'lan_agent_install_v2' => ['label' => 'Install over the network (signed core installer)', 'platforms' => ['windows'], 'min_version' => null],
         'file_transfer' => ['label' => 'Administrator file transfer', 'platforms' => ['windows'], 'min_version' => '1.32.0'],
+        'computer_rename' => ['label' => 'Rename this PC', 'platforms' => ['windows'], 'min_version' => '1.36.0'],
         // 1.17.0 = the first build containing the fenced, read-only Phase 7.3 SNMP collector.
         'snmp_collector'     => ['label' => 'SNMP network collector (7.3)', 'platforms' => ['windows'], 'min_version' => '1.17.0'],
         // 1.19.0 = the first build containing the bounded IF-MIB/IF-X-MIB snapshot operation.
@@ -400,6 +401,7 @@ function mp_job_requirements(): array
         'lan_install' => ['platforms' => ['windows'], 'capability' => 'lan_agent_install_v2'],
         'file_push' => ['platforms' => ['windows'], 'capability' => 'file_transfer', 'min_agent_version' => '1.32.0'],
         'file_pull' => ['platforms' => ['windows'], 'capability' => 'file_transfer', 'min_agent_version' => '1.32.0'],
+        'computer_rename' => ['platforms' => ['windows'], 'capability' => 'computer_rename', 'min_agent_version' => '1.36.0'],
     ];
 }
 

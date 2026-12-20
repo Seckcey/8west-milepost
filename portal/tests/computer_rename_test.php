@@ -11,12 +11,14 @@ function cfg(string $key, mixed $default = null): mixed
 require_once __DIR__ . '/../lib/computer_rename.php';
 require_once __DIR__ . '/../lib/computer_rename_view.php';
 require_once __DIR__ . '/../lib/capabilities.php';
+require_once __DIR__ . '/../lib/audit_trail.php';
 require_once __DIR__ . '/../lib/computer_head.php';
 require_once __DIR__ . '/page_head_standin.php';
 function e($value): string { return htmlspecialchars((string)$value, ENT_QUOTES, 'UTF-8'); }
 function workspace_enabled(): bool { return true; }
 function scripts_list(): array { return []; }
 eval(page_head_source());
+eval(render_functions_source(['mp_job_type_label']));
 
 $pass = $fail = 0;
 function cr_test(string $label, callable $test): void
@@ -48,6 +50,12 @@ cr_test('dedicated rename key', fn() => hash_equals(
 $account = 'EXAMPLE\rename';
 $password = random_bytes(32) . "\0\xff";
 $seal = fn() => cr_seal(21, $account, $password);
+cr_test('maximum credential fits the 4096-byte envelope', function () {
+    $account = str_repeat("\u{1F600}", 256);
+    $password = random_bytes(256);
+    $blob = cr_seal(4294967295, $account, $password);
+    return strlen($blob) <= 4096 && cr_open($blob, 4294967295) === compact('account', 'password');
+});
 cr_test('credential round trip including binary password', fn() =>
     cr_open($seal(), 21) === ['account' => $account, 'password' => $password]);
 cr_test('authenticated envelope binds account and password to job', function () use ($seal, $account, $password) {
@@ -64,6 +72,23 @@ cr_test('reject flipped ciphertext byte', function () use ($seal) {
     return cr_open($blob, 21) === null;
 });
 cr_test('reject another job id', fn() => cr_open($seal(), 22) === null);
+cr_test('a second seal uses a fresh IV and different ciphertext', function () use ($seal) {
+    $first = $seal();
+    $second = $seal();
+    return substr($first, 0, 12) !== substr($second, 0, 12) && substr($first, 28) !== substr($second, 28);
+});
+foreach (['IV'=>0, 'tag'=>12, 'short'=>null, 'empty'=>null] as $kind=>$offset) {
+    cr_test("invalid $kind rejected without warnings", function () use ($seal, $kind, $offset) {
+        set_error_handler(static function () { throw new RuntimeException('unexpected warning'); });
+        try {
+            $blob = $offset === null ? str_repeat('x', $kind === 'short' ? 27 : 0) : $seal();
+            if ($offset !== null) $blob[$offset] = chr(ord($blob[$offset]) ^ 1);
+            return cr_open($blob, 21) === null;
+        } finally {
+            restore_error_handler();
+        }
+    });
+}
 
 $done = ['status' => 'done', 'payload' => '{"new_name":"DESK","domain":false}'];
 cr_test('restart note while old name reported', fn() => cr_pending_note(['hostname' => 'OLD'], $done)
@@ -71,6 +96,13 @@ cr_test('restart note while old name reported', fn() => cr_pending_note(['hostna
 cr_test('restart note clears after inventory catches up', fn() => cr_pending_note(['hostname' => 'desk'], $done) === null);
 cr_test('no restart note for an unfinished job', fn() =>
     cr_pending_note(['hostname' => 'OLD'], ['status' => 'running'] + $done) === null);
+cr_test('no restart note without history', fn() => cr_pending_note(['hostname'=>'OLD'], null) === null);
+cr_test('no restart note for failed rename', fn() =>
+    cr_pending_note(['hostname'=>'OLD'], ['status'=>'error'] + $done) === null);
+cr_test('plain job type label', fn() => mp_job_type_label('computer_rename') === 'Rename this PC');
+foreach (['computer_rename', 'computer_hostname_changed'] as $action) {
+    cr_test("plain audit words for $action", fn() => preg_match('/^[A-Z][a-zA-Z ]+$/D', mp_audit_action_label($action)) === 1);
+}
 
 function cr_test_head(array $overrides, bool $admin = false): string
 {
@@ -100,6 +132,19 @@ cr_test('old agent hides rename form', fn() =>
     !str_contains(cr_test_head(['agent_version'=>'1.35.9']), 'value="computer_rename"'));
 cr_test('missing capability hides rename form', fn() =>
     !str_contains(cr_test_head(['capabilities_json'=>'[]']), 'value="computer_rename"'));
+foreach (['domain', 'hybrid', 'workgroup', 'entra', null] as $join) {
+    cr_test('domain checkbox follows ' . ($join ?? 'missing inventory'), function () use ($join) {
+        $html = cr_test_head($join === null ? [] : ['rename_join'=>$join]);
+        return preg_match('/<input\b[^>]*\bname="domain"[^>]*>/i', $html, $field)
+            && str_contains($field[0], 'type="checkbox"')
+            && (preg_match('/\schecked\b/i', $field[0]) === 1) === in_array($join, ['domain','hybrid'], true);
+    });
+}
+cr_test('head shows a completed rename until inventory catches up', function () use ($done) {
+    $text = 'Renamed to DESK. Restart this computer to finish.';
+    return str_contains(cr_test_head(['last_rename'=>$done]), $text)
+        && !str_contains(cr_test_head(['last_rename'=>$done, 'hostname'=>'DESK']), $text);
+});
 
 echo "\nComputer rename: $pass passed, $fail failed\n";
 exit($fail === 0 ? 0 : 1);

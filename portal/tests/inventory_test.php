@@ -122,6 +122,8 @@ foreach (['workgroup', 'domain', 'entra', 'hybrid'] as $join) {
     if (in_array($join, ['domain', 'hybrid'], true)) $report['domain'] = str_repeat('a', 255);
     inv_check(array_intersect_key($renameSystem($report), $report) == $report, "Windows system names and join survive: $join");
 }
+$longDomain = $renameSystem(['domain'=>str_repeat('a', 256)]);
+inv_check(strlen($longDomain['domain'] ?? '') <= 255, 'overlong domain is dropped or limited to 255 characters');
 foreach (['pc.example', 'pc 1', 'pc_1', str_repeat('a', 64)] as $badName) {
     $clean = $renameSystem(['hostname' => $badName, 'pending_hostname' => $badName, 'join' => 'unknown']);
     inv_check(!array_intersect_key($clean, array_flip(['hostname', 'pending_hostname', 'join'])),

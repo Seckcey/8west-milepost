@@ -361,6 +361,14 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
                 }
             }
         }
+    } elseif ($action === 'computer_rename') {
+        require_once __DIR__ . '/../lib/computer_rename.php';
+        [$kind, $message] = cr_request(db(), $agent, $user,
+            is_string($_POST['new_name'] ?? null) ? $_POST['new_name'] : '', isset($_POST['domain']),
+            is_string($_POST['account'] ?? null) ? $_POST['account'] : null,
+            is_string($_POST['password'] ?? null) ? $_POST['password'] : null, time());
+        unset($_POST['account'], $_POST['password'], $_REQUEST['account'], $_REQUEST['password']);
+        $_SESSION['mp_flash'] = [$kind, $message];
     } elseif ($action === 'wol_send') {
         // Wake this OFFLINE computer: a magic packet broadcast by an online job-capable agent on
         // the same /24 (the >1-node rule). MAC (from the agent's reported NIC inventory) and the
@@ -448,6 +456,18 @@ $inv = db()->prepare('SELECT data_json, updated_at FROM inventory WHERE agent_id
 $inv->execute([$id]);
 $invRow = $inv->fetch();
 $inventory = $invRow ? json_decode($invRow['data_json'], true) : null;
+
+$agent['can_rename'] = in_array($user['role'] ?? '', ['admin','tech'], true)
+    && mp_agent_job_decision($agent, 'computer_rename')['ok'];
+if ($agent['can_rename']) {
+    require_once __DIR__ . '/../lib/computer_rename.php';
+    require_once __DIR__ . '/../lib/computer_rename_view.php';
+    $agent['rename_join'] = $inventory['system']['join'] ?? null;
+    $rename = db()->prepare("SELECT j.status, j.payload FROM jobs j JOIN agents a ON a.id=j.agent_id
+        WHERE j.agent_id=? AND a.tenant_id=? AND j.job_type='computer_rename' ORDER BY j.id DESC LIMIT 1");
+    $rename->execute([$id, tenant_require()]);
+    $agent['last_rename'] = $rename->fetch() ?: null;
+}
 
 $patch = patch_status($id);   // Phase 3: latest Windows Update scan (null if none / feature off)
 
@@ -712,6 +732,7 @@ $render_pagehead = function () use ($online, $agent, $wolMac, $wolSender, $wolVe
         'isAdmin' => $isAdmin, 'remoteDecision' => $remoteDecision, 'liveUser' => $liveUser, 'liveUptime' => $liveUptime,
         'curVer' => $curVer, 'csrf' => $csrf, 'isoBadge' => $isoBadge, 'canWake' => $canWake, 'wolMac' => $wolMac,
         'wolSender' => $wolSender, 'wolVerdict' => $wolVerdict, 'toolsOn' => $toolsOn, 'rdRepairAgentOk' => $rdRepairAgentOk,
+        'canRename' => !empty($agent['can_rename']),
         'canFiles' => $isAdmin && $agentPlatform === 'windows'
             && $agent['client_name'] !== null && ft_enabled(),
         'canTerminal' => $canTerminal]);

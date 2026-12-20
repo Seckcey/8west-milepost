@@ -200,6 +200,8 @@ $ddl = [
     "CREATE TABLE unifi_connections (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
         tenant_id INT NOT NULL, is_enabled TINYINT NOT NULL DEFAULT 0,
         revision INT NOT NULL DEFAULT 1, next_sync_at DATETIME NULL) ENGINE=InnoDB",
+    "CREATE TABLE computer_rename_secrets (job_id INT UNSIGNED PRIMARY KEY, tenant_id INT UNSIGNED NOT NULL,
+        secret_enc VARBINARY(4096) NOT NULL, created_at DATETIME NOT NULL) ENGINE=InnoDB",
     // Automatic network maps: registered in tenant_scoped_tables(), so the owner-table sweep needs them.
     "CREATE TABLE network_maps (id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
         tenant_id INT NOT NULL DEFAULT 1, client_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
