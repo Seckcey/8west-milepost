@@ -60,7 +60,7 @@ Any change to the Agent, the peer or the console helper needs a new manifest, a 
 
 ## Version numbers
 
-Numbers from 1.33.1 to 1.33.7 were private pilots. The pilot is 1.33.8 and its way back is always the next number. The next pilot takes
+Numbers from 1.33.1 to 1.33.7 were private pilots. The pilot is 1.33.10 and its way back is always the next number. The next pilot takes
 the number after that, and so do the numbers of Westy. A normal release must be higher than all of them before it can reach the pilot computer.
 
 ## Rehearsal

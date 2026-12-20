@@ -4,7 +4,9 @@
 
 In the private pilot, Frontera can show the real Windows lock and sign-in screens, including after a restart before anyone signs in. The technician enters the Windows password or PIN. Windows checks it. The same connection continues on the desktop and through another lock and unlock.
 
-The pilot uses Agent 1.33.8 and Frontera Helper 0.1.21 on computers enabled for it. It has been tested on one Windows 11 virtual machine. It has not been released to customers. Agent 1.33.9 is the way back.
+The private pilot uses Agent 1.33.10, Westy 0.1.35 and Frontera Helper 0.1.22. Agent 1.33.11 with Westy 0.1.36 is the way back. Update the relay and viewer before the computer. Agent 1.33.8 cannot use the Windows screen part with the new viewer. RustDesk is not affected.
+
+Agent 1.33.8 advertises `frontera_console_v1`. Agent 1.33.10 and later advertise `frontera_console_v2`. A silent line for some seconds no longer ends a session. The desktop resumes by itself; on the sign-in screen, click to resume. Text becomes as sharp as on the computer after a moment. The viewer shows the computer at its actual size when it fits.
 
 For computers without the lock screen pilot, Windows must be unlocked first. Frontera cannot show Windows sign-in on these computers. With a compatible Agent and relay, the computer page reports when Windows is locked. Unlock Windows, then refresh the status. A request from an older computer page also checks the current status before opening the viewer. Earlier installations can show a recent registration or **Waiting for Frontera to check in**.
 
@@ -22,9 +24,9 @@ The report runs separately from media renewal and Stop. Withdrawal of the offer,
 
 Milepost and the Agent check who may connect. A connection to a locked computer requires approval given in advance. Frontera has no password of its own. It does not save or log typed keys or screen images.
 
-In the lock screen pilot, the desktop panel says **IT support connected** with the time and **Can see and control this PC**. It has one button, **Stop**. Windows does not show the panel on the lock screen. There, only the technician can stop the session; the page says so. On computers without the pilot, the desktop panel has **Pause** and **Stop**.
+In the pilot, the desktop has a folded **Stop** tab on the right edge; select its arrow to open it. The tab is not visible on lock and sign-in screens, where only the technician can stop the session. On computers without the pilot, the desktop panel has **Pause** and **Stop**.
 
-In Westy's tray menu, **Stop Westy computer control** stops Westy's computer control. It does not end a Frontera session. Use **Stop** on the Frontera panel or in its viewer to end that session. To allow new Frontera sessions after pausing them, choose **Allow Frontera sessions again** in Westy's tray menu.
+In Westy's tray menu, **Stop Westy computer control** stops Westy's computer control. It does not end a Frontera session. Use **Stop** on the Frontera tab or in its viewer to end that session. To allow new Frontera sessions after pausing them, choose **Allow Frontera sessions again** in Westy's tray menu.
 
 Administrator prompts pause the view until someone answers at the computer. AltGr and dead keys are refused with a message. Ctrl+Alt+Del cannot be sent. The name under **Other user** cannot be typed in this pilot.
 
@@ -34,7 +36,7 @@ RustDesk is the normal way to connect. When RustDesk is not ready and Frontera i
 
 Use **Refresh status** to check the computer again. Start a request when Frontera is ready. Only one Frontera request can be open at a time. If one is still open, use **Stop** in its tab or wait for it to expire. If a request is still waiting, its **Refresh status** checks that request without starting another. Check the status on the page, or select **Stop** to cancel.
 
-If the page says the last Frontera session did not finish, it usually clears by itself within about a minute. Choose **Refresh status**. If it stays, restart Windows on that computer. Choose **Restart**, not **Shut down**. If it still stays, use RustDesk and report it.
+After an unconfirmed end, the computer accepts connections again without restarting Windows. Viewing works at once. Typing works once no key is held down. Each end writes `Frontera: ended, trigger=` followed by one word to `C:\ProgramData\8WestIT\Agent\agent.log`. The reason line contains no typed text, names or window titles.
 
 On an explicit managed launch, a supported browser checks viewer reachability when managed preview is enabled. If the viewer is known to be unavailable, open Milepost in a browser connected to the private network and try again. An inconclusive check continues the normal protected request. A viewer that fails or takes too long to load reports that condition. RustDesk remains available under its existing readiness rules.
 
@@ -44,7 +46,7 @@ Assigned employee access is a separate optional flow with its own current assign
 
 ## Staff support on Windows (v2)
 
-Sign in through [8 West ID](https://id.8westit.com) and open the Windows computer in Milepost. Use the Frontera fallback described above. Standing approval lets the nominated technician connect whenever needed without anyone clicking **Allow** on the computer. The desktop sharing panel offers **Stop**. In the lock screen pilot, it is not visible on the lock screen; only the technician can stop the session there. The viewer offers **Fullscreen** and **Stop**. If Stop is unconfirmed, check the computer before treating the session as ended. RustDesk keeps its existing action and availability checks.
+Sign in through [8 West ID](https://id.8westit.com) and open the Windows computer in Milepost. Use the Frontera fallback described above. Standing approval lets the nominated technician connect whenever needed without anyone clicking **Allow** on the computer. The viewer offers **Fullscreen** and **Stop**. If Stop is unconfirmed, check the computer before treating the session as ended. RustDesk keeps its existing action and availability checks.
 
 The portal reads one `frontera.staff_tunnel_v2` profile. It nominates one tenant, staff user and primary client and agent pair. The optional `additional_devices` list accepts up to 63 more distinct enrolled agents, each with its own `client_id` and `agent_id` in that tenant. Each request rechecks current staff access and enrollment. Adding a computer does not approve sharing.
 
