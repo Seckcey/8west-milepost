@@ -89,7 +89,7 @@ internal static class DirectVectors
                     Check(D.Encode(r) == null, name);
                 }
             }
-            Check(covered.Count == 27 && rejected >= 92 && verdicts >= 13 && nonces >= 4, "incomplete coverage");
+            Check(covered.Count == 28 && rejected >= 108 && verdicts >= 16 && nonces >= 4, "incomplete coverage");
             var barrier = wires["barrier"];
             var clear = wires["clear"];
             Check(D.Cleared(barrier, clear, Verify) && !D.Cleared(wires["empty_barrier"], clear, Verify), "clear debt");

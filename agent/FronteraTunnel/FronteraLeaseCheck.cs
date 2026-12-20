@@ -91,7 +91,12 @@ namespace EightWest.Agent
                     FronteraDirectContract.Op.Ended, out var data)) return null;
                 var end = FronteraDirectContract.DecodeScoped(data, FronteraDirectContract.Sender.Authority,
                     FronteraDirectContract.Lane.Control, _digestBytes, 0, 0, 0);
-                if (end?.Code != FronteraDirectContract.Op.Ended || !_verifier.VerifyEd25519(_authority, data.Take(data.Length - 64).ToArray(), end.Signature)) return null;
+                if (end?.Code != FronteraDirectContract.Op.Ended) return null;
+                try
+                {
+                    if (!_verifier.VerifyEd25519(_authority, data.Take(data.Length - 64).ToArray(), end.Signature)) return null;
+                }
+                catch (Exception) { return null; } // Logging must never prevent forwarding the original evidence.
                 return new[] { "", "stop_evidence", "stop_unconfirmed", "join_timeout", "progress_timeout", "lease_expired", "hard_expiry", "lane_dropped" }[end.Reason];
             }
             return _digest != null && TryOpen(envelope, out var fields, out _) && Wire.Exact(fields, "type", "digest", "reason", "confirmed", "endedMs")

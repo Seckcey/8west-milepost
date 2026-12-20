@@ -139,13 +139,13 @@ namespace EightWest.Agent
                     case FronteraStopEvidenceKind.Stop:
                         if (!_revoked || !_manifestSeen || _stopSeen || _endedSeen) return false;
                         _stop = frame.CopyEnvelope();
-                        if (_scope.Direct) _firstNotice = _stop;
+                        if (_scope.Direct) _firstNotice = (byte[])_stop.Clone();
                         _stopSeen = true;
                         break;
                     case FronteraStopEvidenceKind.Ended:
                         if (!_revoked || !_manifestSeen || _endedSeen) return false;
                         _ended = frame.CopyEnvelope();
-                        if (_scope.Direct) _firstEnd = _ended;
+                        if (_scope.Direct) _firstEnd = (byte[])_ended.Clone();
                         _endedSeen = true;
                         break;
                     default: return false;
@@ -396,7 +396,7 @@ namespace EightWest.Agent
 
         private bool Within(FronteraTunnelRunTime time, long interval, bool signed = true)
             => Valid(time) && time.Elapsed >= _stoppedAt.Elapsed && time.Elapsed < Add(_stoppedAt.Elapsed, interval)
-                && time.Unix >= _stoppedAt.Unix && time.Unix < Add(_stoppedAt.Unix, interval)
+                && time.Unix >= _stoppedAt.Unix && ((_scope.Direct && interval == ConfirmBudget) || time.Unix < Add(_stoppedAt.Unix, interval))
                 && time.Elapsed < _scope.HardUntil && time.Unix < _scope.HardUnix
                 && (!signed || _signedUntil == 0 || (time.Elapsed < _signedUntil && time.Unix < _signedUnix));
 
@@ -429,6 +429,8 @@ namespace EightWest.Agent
             Clear(ref _manifest);
             Clear(ref _stop);
             Clear(ref _ended);
+            Clear(ref _firstNotice);
+            Clear(ref _firstEnd);
             _evidence = null;
             return true;
         }

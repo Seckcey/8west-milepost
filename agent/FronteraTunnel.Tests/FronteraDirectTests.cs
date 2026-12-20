@@ -95,6 +95,17 @@ internal static partial class Program
         return _checks - first;
     }
 
+    private sealed class ThrowOnEnd : IFronteraStopSignatureVerifier
+    {
+        private readonly OwnerProofProvider _valid = new OwnerProofProvider();
+        public bool VerifyEd25519(byte[] key, byte[] body, byte[] signature)
+        {
+            if (body.Length >= 6 && body[4] == (byte)D.Op.Ended)
+                throw new InvalidOperationException("played verifier failure");
+            return _valid.VerifyEd25519(key, body, signature);
+        }
+    }
+
     private static int PlayedDirect()
     {
         int first = _checks;
@@ -145,6 +156,45 @@ internal static partial class Program
         }
         sample = initial;
         var good = DirectPair(digest, start, start, Key(214));
+        var logger = new FronteraLeaseCheck(begin, Text("kx"), Text("sign"), new ThrowOnEnd(), true);
+        Check(logger.TryManifest(Encoding.ASCII.GetString(manifest)) && logger.Terminal(good.Ended) == null,
+            "a logging verifier failure leaves terminal evidence for the collector");
+        var pinned = fields.ToDictionary(k => k.Key, k => k.Value);
+        pinned.Add("directPair", new string('a', 64));
+        Check(FronteraStopEvidence.IsManifest(pinned, true) && !FronteraStopEvidence.IsManifest(pinned, false),
+            "signed pin belongs to console v3 only");
+        pinned["directPair"] = new string('A', 64);
+        Check(!FronteraStopEvidence.IsManifest(pinned, true), "reject noncanonical pilot pin");
+        foreach (var skew in new[] { -3000, -2001, -2000, -500, 500, 2000, 3000 })
+        {
+            var at = new FronteraTunnelRunTime(4101, start + 4000 + skew);
+            var signed = DirectPair(digest, start + 4000, start + 4000, Key(214));
+            var clocked = new FronteraStopEvidence(scope, provider, at, () => at);
+            var notice = clocked.VerifyStop(scope.Identity, manifest, Ascii(signed.Stop), default);
+            var end = clocked.VerifyEnded(scope.Identity, manifest, Ascii(signed.Ended), default);
+            Check((notice != null && end?.Outcome == FronteraStopOutcome.Confirmed) == (skew >= -2000 && skew < 3000),
+                "clock skew never extends the signed deadline");
+        }
+        var nonce = new string('6',32);
+        FronteraStopEvidenceFrame Frame(FronteraStopEvidenceKind kind, string body) =>
+            FronteraStopEvidenceFrame.FromPeer(scope.Identity.Attempt, scope.Identity.Run, nonce, kind, body);
+        using (var collector = new FronteraStopResultCollector(scope, nonce, provider, () => sample,
+            (a,b,c,t) => new FronteraStopNoticeReservation(true, sample)))
+        {
+            var id = scope.Identity;
+            Check(collector.TryAccept(id, Frame(FronteraStopEvidenceKind.Manifest, Encoding.ASCII.GetString(manifest)))
+                && collector.Revoke(initial), "duplicate fixture bound");
+            var stopFrame = Frame(FronteraStopEvidenceKind.Stop, good.Stop);
+            var endFrame = Frame(FronteraStopEvidenceKind.Ended, good.Ended);
+            Check(collector.TryAccept(id, stopFrame) && collector.TryAccept(id, endFrame) &&
+                System.Threading.SpinWait.SpinUntil(() => collector.ReadSnapshot(id).SignedTerminal.HasValue, 5000),
+                "both worker verifications finished");
+            Check(collector.TryAccept(id, stopFrame) && collector.TryAccept(id, endFrame)
+                && !collector.ReadSnapshot(id).Uncertain, "worker wipes do not change duplicate identities");
+            Check(!collector.TryAccept(id, Frame(FronteraStopEvidenceKind.Ended,
+                DirectPair(digest, start, start + 1, Key(214)).Ended)) && collector.ReadSnapshot(id).Uncertain,
+                "different repeated signed verdict invalidates settlement");
+        }
         var wrong = new FronteraStopProofIdentity(1, new string('7', 32), new string('5', 32), new string('4', 32));
         Check(Reader().VerifyStop(wrong, manifest, Ascii(good.Stop), default) == null, "wrong attempt");
         Check(Reader().VerifyStop(scope.Identity, manifest, Ascii(good.Stop + "="), default) == null, "noncanonical");

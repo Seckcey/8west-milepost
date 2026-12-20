@@ -171,8 +171,8 @@ namespace EightWest.Agent
             lock (_gate)
             {
                 if (!valid || _contradiction || _ended != null || !ReadTime(cancellation) || _clock.Now >= _stopUntil
-                    || r.Started < (ulong)_scope.BeginUnix || r.Started > (ulong)_clock.Unix || r.Deadline > (ulong)_scope.HardUnix
-                    || (ulong)_clock.Unix >= r.Deadline || _clock.Unix >= _first.Unix + StopBudget)
+                    || r.Started + D.ClockSkew < (ulong)_scope.BeginUnix || r.Started > (ulong)_clock.Unix + D.ClockSkew || r.Deadline > (ulong)_scope.HardUnix
+                    || (ulong)_clock.Unix >= r.Deadline)
                 { _contradiction = true; return null; }
                 _manifest = manifest;
                 _directNotice = wire;
@@ -191,10 +191,10 @@ namespace EightWest.Agent
                 // Loss before a bilateral challenge can still carry an authenticated
                 // negative for this manifest. It can never satisfy either receipt.
                 if (_stop == null && r.Reason != 1 && !_contradiction && !_checkingStop
-                    && ReadTime(cancellation) && r.Ended >= (ulong)_scope.BeginUnix && r.Ended <= (ulong)_clock.Unix)
+                    && ReadTime(cancellation) && r.Ended + D.ClockSkew >= (ulong)_scope.BeginUnix && r.Ended <= (ulong)_clock.Unix + D.ClockSkew)
                     return _ended = new FronteraSignedEnded(_scope.Identity, FronteraStopOutcome.Unconfirmed, (long)r.Ended);
                 if (_contradiction || _stop == null || !manifest.SequenceEqual(_manifest) || _stop.Challenge != Wire.Base64Url(r.Challenge)
-                    || !ReadTime(cancellation) || r.Ended > (ulong)_clock.Unix || r.Ended < D.Decode(_directNotice, D.Sender.Authority).Started)
+                    || !ReadTime(cancellation) || r.Ended > (ulong)_clock.Unix + D.ClockSkew || r.Ended < D.Decode(_directNotice, D.Sender.Authority).Started)
                 { _contradiction = true; return null; }
                 now = _clock.Unix;
                 elapsed = _clock.Now - _first.Elapsed;
@@ -204,8 +204,7 @@ namespace EightWest.Agent
             lock (_gate)
             {
                 if (!ReadTime(cancellation)) { _contradiction = true; return null; }
-                bool clean = proved && !_contradiction && _clock.Now < _stop.Until && _clock.Unix < _stop.DeadlineUnix
-                    && _clock.Unix < _first.Unix + StopBudget;
+                bool clean = proved && !_contradiction && _clock.Now < _stop.Until && _clock.Unix < _stop.DeadlineUnix;
                 return _ended = new FronteraSignedEnded(_scope.Identity,
                     clean ? FronteraStopOutcome.Confirmed : FronteraStopOutcome.Unconfirmed, (long)r.Ended);
             }
@@ -259,11 +258,15 @@ namespace EightWest.Agent
 
         // Exactly the fields of a manifest. One for a session that follows the Windows screen says so, and no other may.
         internal static bool IsManifest(Dictionary<string, object> fields, bool console)
-            => console
-                ? Wire.Exact(fields, "type", "sid", "binding", "purpose", "viewerOrigin", "hostOrigin",
-                    "viewerKx", "hostKx", "viewerSign", "hostSign", "hardExpiryMs", "payload") && Equals(fields["payload"], Wire.ConsolePayload)
-                : Wire.Exact(fields, "type", "sid", "binding", "purpose", "viewerOrigin", "hostOrigin",
-                    "viewerKx", "hostKx", "viewerSign", "hostSign", "hardExpiryMs");
+        {
+            var required = new[] { "type", "sid", "binding", "purpose", "viewerOrigin", "hostOrigin",
+                "viewerKx", "hostKx", "viewerSign", "hostSign", "hardExpiryMs" };
+            if (!console) return Wire.Exact(fields, required);
+            if (!fields.TryGetValue("payload", out var payload) || !Equals(payload, Wire.ConsolePayload)) return false;
+            bool paired = fields.TryGetValue("directPair", out var pair);
+            if (paired && (!Equals(payload, "frontera_console_v3") || !Wire.IsDigest(pair as string))) return false;
+            return Wire.Exact(fields, required.Concat(paired ? new[] { "payload", "directPair" } : new[] { "payload" }).ToArray());
+        }
 
         private bool TrySignedObject(byte[] envelope, out Dictionary<string, object> fields)
             => TrySignedObject(envelope, out fields, out _);

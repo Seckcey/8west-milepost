@@ -43,6 +43,7 @@ namespace EightWest.Agent
             HostStopped = 25,
             ViewerStopped = 26,
             Ended = 27,
+            Visibility = 28,
         }
         // Only the fields named by Layout for this opcode go on the wire.
         internal sealed class Record
@@ -216,6 +217,7 @@ namespace EightWest.Agent
                 case Op.LeaseSeen:
                     return r.Role == Sender.Viewer &&
                         c.Number(ref r.Lease);
+                case Op.Visibility: return r.Role == Sender.Viewer && c.Number(ref r.Flags);
                 case Op.PauseRequest:
                     return r.Role == Sender.Viewer &&
                         c.Number(ref r.Request);
@@ -311,6 +313,22 @@ namespace EightWest.Agent
                 Read(b, 5, 4) != r.Generation || Read(b, 9, 4) != r.Mapping) return false;
             if (op == 2) return b.Length == 24 && b[13] <= 3 && (b[14] == 1 || (b[13] < 2 && b[14] == 2))
                 && b[23] <= 1 && (b[13] != 3 || b[23] == 0) && Geometry(Read(b, 15, 4), Read(b, 19, 4));
+            if (op == 7)
+            {
+                if (r.Pause != 0 || b.Length < 63 || !Frame(Slice(b, 13, 24)) ||
+                    !Frame(r.Echo) || !r.Echo.SequenceEqual(Slice(b, 37, 24))) return false;
+                int count = (int)Read(b, 61, 2), at = 63, last = -1;
+                for (int i = 0; i < count; ++i)
+                {
+                    if (at > b.Length - 7 || b[at + 2] < 1 || b[at + 2] > 2) return false;
+                    int index = (int)Read(b, at, 2);
+                    ulong size = Read(b, at + 3, 4);
+                    if (index <= last || index >= 272 || size == 0 || size > (ulong)(b.Length - at - 7)) return false;
+                    last = index;
+                    at += 7 + (int)size;
+                }
+                return count > 0 && at == b.Length;
+            }
             return (op == 3 ? b.Length > 37 : op == 4 && b.Length == 37) && Frame(Slice(b, 13, 24));
         }
         private static bool Signal(byte[] b, bool sdp)
@@ -354,11 +372,12 @@ namespace EightWest.Agent
                 case Op.Barrier: case Op.Clear: return route && r.NextEpoch > r.Epoch && Frame(r.Highest, true);
                 case Op.CopyFrom: return r.Index > 0 && r.Index < MaxNumber;
                 case Op.LeaseSeen: return r.Lease > 0;
+                case Op.Visibility: return r.Flags <= 1;
                 case Op.PauseRequest: return r.Request > 0;
                 case Op.Pause: return r.Pause > 0;
                 case Op.Resume: return r.Pause > 0 && Frame(r.Frame) && Frame(r.Echo) && Earlier(r.Echo, r.Frame);
                 case Op.InputRefused: return r.Request > 0;
-                case Op.WssFrame: return Inner(r, r.Picture, 3) && Earlier(r.Echo, Slice(r.Picture, 13, 24));
+                case Op.WssFrame: return (Inner(r, r.Picture, 3) || Inner(r, r.Picture, 7)) && Earlier(r.Echo, Slice(r.Picture, 13, 24));
                 case Op.Ack:
                     return r.Lease > 0 && (r.Recovery == 0 || (r.Recovery == 1 && r.Pause > 0))
                         && Prefix(r.Proof, "FVI2") && Read(r.Proof, 4, 4) == 0
@@ -447,7 +466,7 @@ namespace EightWest.Agent
         internal enum Lane { Media, Probe, Picture, Control }
         internal static Lane Channel(Op code)
         {
-            if (code >= Op.Stop) return Lane.Control;
+            if (code >= Op.Stop && code <= Op.Ended) return Lane.Control;
             if (code == Op.Piece) return Lane.Picture;
             if (code == Op.Probe || code == Op.EchoProbe || code == Op.Hint) return Lane.Probe;
             return Lane.Media;
@@ -469,6 +488,7 @@ namespace EightWest.Agent
                 c.Highest.SequenceEqual(b.Highest) && verify(Sender.Viewer, Slice(clear, 0, clear.Length - 64), c.Signature);
         }
 
+        internal const ulong ClockSkew = 2000;
         // First Stop starts the clock. Clean includes prior debt, settlement and no contradiction.
         internal static bool Confirmed(byte[] digest, byte[] stop, byte[] ended, long nowMs, long elapsedMs, bool clean, Verify verify)
         {
@@ -477,7 +497,7 @@ namespace EightWest.Agent
             var e = Decode(ended, Sender.Authority);
             if (s?.Code != Op.Stop || e?.Code != Op.Ended || e.Reason != 1 ||
                 !s.Digest.SequenceEqual(digest) || !e.Digest.SequenceEqual(digest) || !s.Challenge.SequenceEqual(e.Challenge) ||
-                e.Ended < s.Started || e.Ended > (ulong)nowMs || (ulong)nowMs >= s.Deadline) return false;
+                e.Ended < s.Started || e.Ended >= s.Deadline || (ulong)nowMs >= s.Deadline || e.Ended > (ulong)nowMs + ClockSkew) return false;
             bool Check(Sender role, byte[] b) => verify(role, Slice(b, 0, b.Length - 64), Slice(b, b.Length - 64, 64));
             return Check(Sender.Authority, stop) && Check(Sender.Authority, ended) &&
                 Check(Sender.Host, Slice(e.Evidence, 0, ReceiptBytes)) &&
