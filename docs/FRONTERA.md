@@ -1,6 +1,18 @@
 # Frontera portal integration
 
-## 1.34.0 candidate
+## 1.35.0 pilot candidate
+
+Install Agent 1.35.0 with Westy 0.1.39, Helper 0.1.24 and the matching console helper and media peer. The [pilot instructions](frontera/INSTALL-PILOT.md) start from Agent 1.34.0.0 and Helper 0.1.23. Reserve Agent 1.35.1 and Westy 0.1.40 for recovery. The previous recovery numbers 1.34.1 and 0.1.38 belong to 1.34.0.
+
+No change to the portal or relay protocol is required. Deploy the viewer assets together. The viewer and Windows set can be upgraded in either order with 1.33.10 or 1.34.0. Old viewers skip the extra JPEG comment. The new viewer enables **Stop tab** arrows only after acknowledging this controllable desktop's first picture with both the quality and movement offers. A 1.34.0 desktop offers quality alone. A 1.33.10 desktop offers neither.
+
+Click either arrow or use Tab and Enter or Space. Only the person at the PC can fold or expand the tab. Local contact and a held Stop take priority, then the last completed move wins. A blocked step is discarded. The helper verifies the signed direction against this session and picture and withdraws proof before moving. Control needs new proof, permission and a painted picture.
+
+The viewer reports **Good**, **Unsteady** or **Interrupted**. Hover or focus for the latest viewer renewal round trip and distinct gaps of at least 1.5 seconds in the last five minutes. A late picture with recent replies is identified separately. Browser scheduling and service time contribute to these readings. They cannot locate a fault or measure packet loss.
+
+Desktop recovery limits new picture work during delayed renewals, keeps one outstanding picture and uncovers immediately when the replacement qualifies. Input still pauses at 1.5 seconds. A picture stale for 3 seconds stays covered until fresh. Sign-in still requires a fresh screen and click after interruption.
+
+## 1.34.0 compatibility
 
 The viewer can be updated before the PCs or rolled back independently with 1.33.10. Use Agent 1.34.0 with Westy 0.1.37, Frontera Helper 0.1.23 and its matching console helper and media peer. The viewer sends a quality preference only if the first ordinary desktop JPEG advertises support and the viewer has acknowledged that picture. On 1.33.10 the selector stays disabled and quality stays Automatic. The previous viewer ignores the JPEG comment. The portal and relay still use `frontera_console_v2`.
 
@@ -10,7 +22,7 @@ The person at the PC can move the Stop tab and fold it into a small connected in
 
 In the private pilot, Frontera can show the real Windows lock and sign-in screens, including after a restart before anyone signs in. The technician enters the Windows password or PIN. Windows checks it. The same connection continues on the desktop and through another lock and unlock.
 
-The private pilot uses Agent 1.33.10, Westy 0.1.35 and Frontera Helper 0.1.22. Agent 1.33.11 with Westy 0.1.36 is the way back. Update the relay and viewer before the computer. Agent 1.33.8 cannot use the Windows screen part with the new viewer. RustDesk is not affected.
+The earlier private pilot used Agent 1.33.10, Westy 0.1.35 and Frontera Helper 0.1.22. Agent 1.33.11 with Westy 0.1.36 was its recovery set. That transition from v1 required updating the relay and viewer before the computer. Agent 1.33.8 cannot use the Windows screen part with the new viewer. RustDesk is not affected.
 
 Agent 1.33.8 advertises `frontera_console_v1`. Agent 1.33.10 and later advertise `frontera_console_v2`. A silent line for some seconds no longer ends a session. The desktop resumes by itself; on the sign-in screen, click to resume. Text becomes as sharp as on the computer after a moment. The viewer shows the computer at its actual size when it fits.
 
