@@ -148,7 +148,7 @@ function mp_frontera_tunnel_staff_open(
         mp_frontera_tunnel_staff_reply(503, $unavailable, $json, $agentId);
     }
     $before = $read();
-    if ($before === null || $before['config'] !== $config || mp_frontera_tunnel_viewer($config, isset($before['console'])) === null) {
+    if ($before === null || $before['config'] !== $config || mp_frontera_tunnel_viewer($config, $before['console']['payload'] ?? null) === null) {
         mp_frontera_tunnel_staff_reply(503, $unavailable, $json, $agentId);
     }
     $ready = mp_frontera_tunnel_staff_ready($before, $input['target'], $why);
@@ -237,7 +237,7 @@ function mp_frontera_tunnel_staff_run(
     $staff = $record['staff'];
     $console = $record['console'] ?? null;
     if (($console['payload'] ?? null) !== ($input['payload'] ?? null)) {
-        // This viewer and this session are not of the same kind. Stop still works for both.
+        // This viewer does not speak what this session is. Stop still works for every kind.
         mp_frontera_tunnel_staff_reply(409, $unavailable, true);
     }
     $reservation = mp_frontera_tunnel_staff_reserve($record, $op, mp_frontera_tunnel_now_ms());
@@ -254,7 +254,7 @@ function mp_frontera_tunnel_staff_run(
     $connectSent = false;
     $before = null;
     try {
-        $assetsReady = $op !== 'connect' || ($config !== null && mp_frontera_tunnel_viewer($config, $console !== null) !== null);
+        $assetsReady = $op !== 'connect' || ($config !== null && mp_frontera_tunnel_viewer($config, $console['payload'] ?? null) !== null);
         $before = $read();
         $valid = $assetsReady && $before !== null && hash_equals($record['snapshot'], mp_frontera_tunnel_staff_snapshot_pin($before, $console));
         if ($valid && $op === 'connect') {
