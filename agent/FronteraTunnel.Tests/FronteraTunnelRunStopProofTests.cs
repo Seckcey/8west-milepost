@@ -396,6 +396,7 @@ internal static partial class Program
     private sealed class OwnerProofProvider : IFronteraStopSignatureVerifier
     {
         internal Action OnStop;
+        internal Action OnEnded;
 
         internal static byte[] TestSignature(byte[] body)
         {
@@ -406,6 +407,7 @@ internal static partial class Program
         public bool VerifyEd25519(byte[] key, byte[] body, byte[] signature)
         {
             if (Encoding.UTF8.GetString(body).Contains("\"type\":\"frontera-stop-v2\"")) OnStop?.Invoke();
+            if (Encoding.UTF8.GetString(body).Contains("\"type\":\"frontera-ended-v2\"")) OnEnded?.Invoke();
             return Wire.Base64Url(key) == Text("authority") && signature.SequenceEqual(TestSignature(body));
         }
     }

@@ -1508,6 +1508,13 @@ internal static partial class Program
         Hold(!Check(false).TryManifest(FakePeer.Sign(Manifest(), forge: true)) && !Check(false).TryManifest("{}") && !Check(false).TryManifest(null) && !Check().TryManifest(FakePeer.Sign(Manifest())), "so is one that is not signed, and a second one");
 
         var digest = Wire.Base64Url(Proof.Hash(Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(Manifest()))));
+        var provider = new OwnerProofProvider { OnEnded = () => throw new InvalidOperationException("diagnostic unavailable") };
+        var diagnostic = new FronteraLeaseCheck(begin, Key(6), Key(8), provider);
+        var ended = FakePeer.Sign(Object("type", "frontera-ended-v2", "digest", digest, "reason", "stop_confirmed", "confirmed", true, "endedMs", unix));
+        Hold(diagnostic.TryManifest(FakePeer.Sign(Manifest())) && diagnostic.Terminal(ended) == null,
+            "an exception reading the diagnostic reason cannot interrupt Stop");
+        provider.OnEnded = null;
+        Hold(diagnostic.Terminal(ended) == "stop_confirmed", "the original signed envelope is still readable");
         Dictionary<string, object> Lease(string role, long number, byte nonce) => Object("type", "frontera-lease-v2", "digest", digest, "role", role, "seq", number, "nonce", Key(nonce), "ttlMs", 3000L, "expiresMs", unix + 2000);
         const ulong shared = 900_000_000;
         Control Grant(ulong number, string host, string viewer, long left = 2500, long wall = 2500) => new Control(Op.Granted) { Sequence = number, Until = (ulong)((long)shared + left * 1000), Wall = (ulong)(unix + wall), Envelope = host, Other = viewer };

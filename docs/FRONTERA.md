@@ -1,16 +1,18 @@
 # Frontera portal integration
 
-## 1.35.0 pilot candidate
+## 1.40.0 pilot candidate
 
-Install Agent 1.35.0 with Westy 0.1.39, Helper 0.1.24 and the matching console helper and media peer. The [pilot instructions](frontera/INSTALL-PILOT.md) start from Agent 1.34.0.0 and Helper 0.1.23. Reserve Agent 1.35.1 and Westy 0.1.40 for recovery. The previous recovery numbers 1.34.1 and 0.1.38 belong to 1.34.0.
+The [pilot instructions](frontera/INSTALL-PILOT.md) start from Agent 1.35.0.0 and Helper 0.1.24. Use Agent 1.40.0, Westy 0.1.43 and Helper 0.1.26 as a matching set. Reserve Agent 1.40.1 and Westy 0.1.44 for recovery.
 
-No change to the portal or relay protocol is required. Deploy the viewer assets together. The viewer and Windows set can be upgraded in either order with 1.33.10 or 1.34.0. Old viewers skip the extra JPEG comment. The new viewer enables **Stop tab** arrows only after acknowledging this controllable desktop's first picture with both the quality and movement offers. A 1.34.0 desktop offers quality alone. A 1.33.10 desktop offers neither.
+Deploy the viewer assets together. Both versions use `frontera_console_v2` with the existing portal and relay. The viewer only enables movement after a controllable desktop offers it in its first acknowledged picture.
 
-Click either arrow or use Tab and Enter or Space. Only the person at the PC can fold or expand the tab. The PC discards steps during local input or contact, near either tab position, or within one second of a viewer move. The previous Stop target stays clickable for about 400 ms to catch a press already on its way. The helper verifies the signed direction against this session and picture and withdraws proof before moving. A move requires new proof, permission and a painted picture before control resumes. After two more pictures on the same screen, the viewer reports that the tab did not move.
+With control active, move the pointer away from the right edge and press **Alt+Up** or **Alt+Down**. This requests one step without driving the shared pointer back towards Stop. Click either arrow or use Tab and Enter or Space. Only the person at the PC can fold or expand the tab. The PC discards steps during local input or contact, near either tab position, or within one second of a viewer move. The previous Stop target stays clickable for about 400 ms to catch a press already on its way. The helper verifies the signed direction against this session and picture and withdraws proof before moving. A move requires new proof, permission and a painted picture before control resumes. After two more pictures on the same screen, the viewer reports that the tab did not move.
 
 The viewer reports **Good**, **Unsteady** or **Interrupted**. Hover or focus for the latest round trip from the viewer to the Frontera service and distinct gaps of at least 1.5 seconds while visible in the last five minutes. This timing excludes the computer's connection. A late picture with recent replies is identified separately. Browser scheduling and service time contribute to these readings. They cannot locate a fault or measure packet loss.
 
-The peer keeps one outstanding picture and preserves the selected quality during follow-up pictures. Only line recovery uses the smaller budget. The viewer uncovers a qualifying replacement immediately. Input still pauses at 1.5 seconds. A picture stale for 3 seconds stays covered until fresh. Sign-in still requires a fresh screen and click after interruption.
+The peer sends one picture at a time and refreshes a resting desktop about twice a second. Two consecutive picture receipts over 400 ms reduce the target to 16 KiB and defer sharpening. Three consecutive receipts within 400 ms restore normal sizing. Recovery can still use 8 KiB.
+
+After 1.5 seconds without a fresh desktop, input pauses. The status bar reports blocked actions. At five seconds the viewer covers the stale desktop until fresh pictures return. Losing permission or changing screens clears it immediately. Lock, sign-in and approval keep their previous timing. A hidden desktop waits for presentation within the existing v2 lease and picture deadlines. An unavailable diagnostic end reason does not interrupt independent Stop verification.
 
 ## 1.34.0 compatibility
 
