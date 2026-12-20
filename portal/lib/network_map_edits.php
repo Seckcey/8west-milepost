@@ -19,6 +19,9 @@ require_once __DIR__ . '/network_map_build.php';
 const MP_NETWORK_MAP_LABEL_MAX = 64;
 const MP_NETWORK_MAP_NOTE_MAX = 200;
 const MP_NETWORK_MAP_MAX_MANUAL_LINKS = 64;
+const MP_NETWORK_MAP_MAX_MANUAL_NODES = 64;
+const MP_NETWORK_MAP_MAX_LINK_MEDIA = 384;
+const MP_NETWORK_MAP_EDIT_LOAD_MAX = 2000;
 const MP_NETWORK_MAP_CANVAS_MAX = 4000;
 /** The actions a person (or an accepted Westy proposal) can take, and nothing else. */
 const MP_NETWORK_MAP_EDIT_ACTIONS = ['rename', 'set_type', 'hide', 'unhide', 'confirm_link', 'reject_link', 'undo_link',
@@ -29,6 +32,18 @@ const MP_NETWORK_MAP_SUGGESTABLE_ACTIONS = ['confirm_link', 'reject_link', 'add_
 final class NetworkMapEditRefused extends RuntimeException
 {
     public function __construct(string $message, public readonly int $status = 422) { parent::__construct($message); }
+}
+
+/** Make a fresh key for a device added by a person. */
+function network_map_manual_node_key(): string
+{
+    throw new RuntimeException('not implemented: network_map_manual_node_key');
+}
+
+/** Identify a media choice by its unordered pair of device keys. */
+function network_map_media_subject(string $a, string $b): string
+{
+    throw new RuntimeException('not implemented: network_map_media_subject');
 }
 
 /** Alias or key → the node's current key, for every node on the saved map. */

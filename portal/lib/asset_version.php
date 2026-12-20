@@ -6,4 +6,4 @@
  */
 declare(strict_types=1);
 
-if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261219-frontera-fallback');
+if (!defined('MP_ASSET_VER')) define('MP_ASSET_VER', '20261221-network-map-designer');

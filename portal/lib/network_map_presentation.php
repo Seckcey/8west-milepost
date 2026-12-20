@@ -18,6 +18,17 @@ require_once __DIR__ . '/network_map_build.php';
 require_once __DIR__ . '/snmp_topology_presentation.php';
 require_once __DIR__ . '/network_map_edits.php';
 
+const MP_NETWORK_MAP_VIEW_WIDE = ['columns' => 4, 'node_w' => 224, 'node_h' => 72, 'gap_x' => 44, 'gap_y' => 86,
+    'pad' => 24, 'name_chars' => 22, 'line_chars' => 26, 'port_chars' => 16];
+const MP_NETWORK_MAP_VIEW_NARROW = ['columns' => 2, 'node_w' => 184, 'node_h' => 72, 'gap_x' => 20, 'gap_y' => 86,
+    'pad' => 24, 'name_chars' => 16, 'line_chars' => 19, 'port_chars' => 12];
+
+/** Return the public device picture path when installed, otherwise null for the glyph. */
+function network_map_device_image(string $type): ?string
+{
+    throw new RuntimeException('not implemented: network_map_device_image');
+}
+
 /** A stable, markup-safe anchor for one node's entry in the text list. */
 function network_map_dom_id(string $key): string
 {

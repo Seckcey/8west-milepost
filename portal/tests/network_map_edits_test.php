@@ -200,5 +200,115 @@ nme_t('marking reviewed is a validated edit, stored per client with its time', $
     === [['op' => 'set', 'kind' => 'reviewed', 'subject' => '', 'value' => ['at' => gmdate('Y-m-d\TH:i:s\Z', $now)]]]);
 nme_t('every action has a plain done message', array_filter(MP_NETWORK_MAP_EDIT_ACTIONS, static fn(string $a): bool => network_map_edit_done($a) === 'Saved.') === []);
 
+// Keep the other cases running when a valid request is unexpectedly refused.
+function nme_case(string $name, callable $check): void
+{
+    try { nme_t($name, $check()); }
+    catch (RuntimeException $e) { nme_t($name . ' (' . $e->getMessage() . ')', false); }
+}
+$manualKey = 'man:0000000000000001';
+$manualNode = $edit('manual_node', $manualKey, ['type' => 'switch', 'label' => 'Loft']) + ['created_at' => '2026-11-10 09:00:00'];
+$add = ['type' => 'switch', 'label' => "  Lof\u{202E}t\x07 ", 'x' => 0, 'y' => 4000];
+nme_case('manual keys are fresh and use 16 lowercase hex digits', static function (): bool {
+    $a = network_map_manual_node_key();
+    return preg_match('/^man:[0-9a-f]{16}$/D', $a) === 1 && $a !== network_map_manual_node_key();
+});
+nme_case('add_node cleans a label and saves the position at both canvas limits', static function () use ($plan, $add): bool {
+    $ops = $plan('add_node', $add);
+    $byKind = array_column($ops, null, 'kind');
+    $key = $byKind['manual_node']['subject'] ?? '';
+    return count($ops) === 2 && preg_match('/^man:[0-9a-f]{16}$/D', $key) === 1
+        && array_column($ops, 'op') === ['set', 'set'] && ($byKind['node_position']['subject'] ?? '') === $key
+        && $byKind['manual_node']['value'] == ['type' => 'switch', 'label' => 'Loft']
+        && $byKind['node_position']['value'] === ['x' => 0, 'y' => 4000];
+});
+foreach (['internet','modem','nas','laptop','camera','voip_phone','ups','tv_display','iot'] as $type) {
+    nme_case("add_node accepts $type", fn() => network_map_node_type_valid($type)
+        && count($plan('add_node', ['type' => $type] + $add)) === 2);
+}
+foreach ([1, 64] as $size) {
+    nme_case("add_node accepts $size characters", fn() => count($plan('add_node', ['label' => str_repeat('a', $size)] + $add)) === 2);
+}
+foreach ([['type' => 'toaster'], ['label' => " \x07 "], ['label' => str_repeat('a', 65)], ['x' => -1], ['y' => 4001],
+    ['x' => 0.5], ['y' => '2.5'], ['x' => []], ['y' => null]] as $bad) {
+    nme_t('add_node rejects ' . json_encode($bad), nme_refused(fn() => $plan('add_node', $bad + $add), 422));
+}
+$full = $map; $full['nodes'] = []; $full['links'] = [];
+$positions = []; $manualRows = [];
+for ($i = 1; $i <= 208; $i++) {
+    $full['nodes'][] = $node("agent:$i", 'computer', "PC $i", ['state' => $i > 160 ? 'not_seen' : 'present']);
+    $positions["agent:$i"] = [$i, $i];
+}
+for ($i = 1; $i <= 64; $i++) {
+    $key = sprintf('man:%016x', $i);
+    $manualRows[] = ['subject' => $key] + $manualNode;
+    $positions[$key] = [$i, 10];
+}
+nme_case('the 64th manual node fits and the 65th is refused', fn() => count($plan('add_node', $add, array_slice($manualRows, 1))) === 2
+    && nme_refused(fn() => $plan('add_node', $add, $manualRows), 422));
+nme_case('save_positions accepts 160 present, 48 gone and 64 manual devices together',
+    fn() => count(network_map_edit_plan($full, $manualRows, 'save_positions', ['positions' => $positions], $now)) === 272);
+$shownManual = array_column(network_map_apply_edits($map, [$manualNode])['nodes'], null, 'key')[$manualKey] ?? [];
+$expected = ['aliases' => [], 'type' => 'switch', 'auto_type' => 'switch', 'name' => 'Loft', 'auto_name' => 'Loft',
+    'detail' => '', 'ip' => '', 'mac' => '', 'status' => '', 'sources' => ['manual'], 'refs' => [], 'state' => 'present',
+    'last_seen_at' => null, 'clients' => [], 'manual' => true];
+nme_t('a manual device has its own creation time, no discovery facts and no NEW or GONE badge',
+    array_replace($shownManual, $expected) === $shownManual
+    && network_map_ts($shownManual['first_seen_at'] ?? null) === strtotime($manualNode['created_at'] . ' UTC')
+    && network_map_node_markers($shownManual, 1) === [] && (MP_NETWORK_MAP_NODE_SOURCES['manual'] ?? '') === 'Added by a person');
+$hidden = $edit('node_hidden', $manualKey, ['hidden' => true]);
+foreach (['rename' => ['label' => 'Barn'], 'set_type' => ['type' => 'server'], 'hide' => [], 'unhide' => []] as $action => $fields) {
+    nme_case("$action accepts a manual device", fn() => $plan($action, ['node' => $manualKey] + $fields,
+        $action === 'unhide' ? [$manualNode, $hidden] : [$manualNode])[0]['subject'] === $manualKey);
+}
+$other = $manualRows[1]['subject'];
+nme_case('add_link accepts two manual endpoints', fn() => $plan('add_link', ['from' => $manualKey, 'to' => $other], $manualRows)[0]['kind'] === 'manual_link');
+$touching = [$manualNode, $hidden, $edit('node_position', $manualKey, ['x' => 7, 'y' => 8]),
+    $edit('node_label', $manualKey, ['label' => 'Rack']), $edit('node_type', $manualKey, ['type' => 'gateway']),
+    $edit('manual_link', 'm0000000000000002', ['from' => $manualKey, 'to' => 'agent:8', 'note' => '']),
+    $edit('manual_link', 'm0000000000000003', ['from' => $other, 'to' => $manualKey, 'note' => ''])];
+nme_case('remove_node deletes exactly its own rows and both directions of touching links', static function () use ($touching, $manualRows, $manualEdit, $plan, $manualKey): bool {
+    $ops = $plan('remove_node', ['node' => $manualKey], array_merge($touching, [$manualRows[1], $manualEdit]));
+    $keys = static fn(array $rows): array => array_map(static fn($r) => $r['kind'] . ':' . $r['subject'], $rows);
+    $actual = $keys($ops); $wanted = $keys($touching); sort($actual); sort($wanted);
+    return $actual === $wanted && array_unique(array_column($ops, 'op')) === ['delete'];
+});
+nme_t('remove_node refuses a discovered device with 422', nme_refused(fn() => $plan('remove_node', ['node' => 'agent:7']), 422));
+
+$pair = static fn(string $a, string $b): string => 'p' . substr(hash('sha256', strcmp($a, $b) < 0 ? "$a|$b" : "$b|$a"), 0, 16);
+nme_case('media subject is the same ordered pair hash in either direction', fn() =>
+    network_map_media_subject('agent:8', 'agent:10') === $pair('agent:8', 'agent:10')
+    && network_map_media_subject('agent:10', 'agent:8') === $pair('agent:8', 'agent:10'));
+$choice = ['from' => 'agent:8', 'to' => 'snmp:1000', 'media' => 'copper'];
+foreach ([['to' => 'agent:404'], ['from' => 'unifi:ap'], ['media' => 'wired']] as $bad) {
+    nme_t('set_link_media rejects ' . json_encode($bad), nme_refused(fn() => $plan('set_link_media', $bad + $choice), 422));
+}
+$old = $edit('link_media', $pair('agent:8', 'snmp:1000'), $choice);
+$currentPair = $pair('agent:8', 'unifi:ap');
+$wireless = $map;
+$wireless['links'] = [$link('kPortChanged', 'unifi:ap', 'agent:8', 'reported', ['medium' => 'wireless', 'from_port' => 'New port'])];
+$display = static fn(array $rows) => network_map_apply_edits($wireless, $rows)['links'][0];
+$auto = $display([]); $override = $display([$old]);
+nme_t('wireless discovery defaults to wireless without a person', ($auto['media'] ?? '') === 'wireless' && ($auto['media_by_person'] ?? null) === false);
+nme_t('a changed port and key still show copper via the alias without changing wireless discovery',
+    ($override['media'] ?? '') === 'copper' && ($override['media_by_person'] ?? false) && $override['medium'] === 'wireless');
+$newer = ['updated_at' => '2026-11-12 11:00:00'] + $edit('link_media', $currentPair, ['to' => 'unifi:ap', 'media' => 'fiber'] + $choice);
+nme_t('newest matching edit wins regardless of row order', ($display([$newer, $old])['media'] ?? '') === 'fiber'
+    && ($display([$old, $newer])['media'] ?? '') === 'fiber');
+nme_case('unknown removes every saved choice for this pair', static function () use ($plan, $choice, $old, $newer): bool {
+    $ops = $plan('set_link_media', ['media' => 'unknown'] + $choice, [$old, $newer]);
+    return count($ops) === 2 && array_unique(array_column($ops, 'op')) === ['delete']
+        && array_unique(array_column($ops, 'kind')) === ['link_media']
+        && !array_diff([$old['subject'], $newer['subject']], array_column($ops, 'subject'));
+});
+$mediaRows = [];
+foreach (range(1, 20) as $a) foreach (range($a + 1, 40) as $b) {
+    $mediaRows[] = $edit('link_media', $pair("agent:$a", "agent:$b"), ['from' => "agent:$a", 'to' => "agent:$b", 'media' => 'fiber']);
+    if (count($mediaRows) === 384) break 2;
+}
+$saveMedia = static fn(array $rows) => network_map_edit_plan($full, $rows, 'set_link_media', ['from' => 'agent:60', 'to' => 'agent:61', 'media' => 'fiber'], $now);
+nme_case('384 media choices fit but the 385th is refused', fn() => count($saveMedia(array_slice($mediaRows, 1))) > 0
+    && nme_refused(fn() => $saveMedia($mediaRows), 422));
+
 echo "\nnetwork map edits: $pass passed, $fail failed\n";
 exit($fail === 0 ? 0 : 1);

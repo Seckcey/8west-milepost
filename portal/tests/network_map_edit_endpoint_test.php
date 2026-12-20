@@ -35,7 +35,8 @@ register_shutdown_function(static function () use ($root, $real, $standIns): voi
 
 file_put_contents($root . '/lib/render.php', <<<'PHP'
 <?php
-$_SESSION = [];
+$_SESSION = ['csrf' => 'good-token'];
+function session_start_secure(): void {}
 function enforce_https(): void {}
 function current_user(): ?array { return $GLOBALS['test_user']; }
 function require_admin(?string $returnTo = null): array {
@@ -74,7 +75,7 @@ function network_map_edit_handle(PDO $pdo, int $tenantId, int $clientId, int $us
     if (($input['map_version'] ?? '') === 'stale') throw new NetworkMapEditRefused('The map changed while you were looking at it. Reload and try again.', 409);
     if (($input['label'] ?? '') === 'too-long') throw new NetworkMapEditRefused('A name can be at most 64 characters.');
     if (($input['map_version'] ?? '') === 'gone') throw new NetworkMapEditRefused('This map is not available.', 404);
-    return ['action' => $action, 'written' => 2];
+    return ['action' => $action, 'written' => 2] + ($action === 'add_node' ? ['node' => 'man:1234567890abcdef'] : []);
 }
 PHP);
 file_put_contents($root . '/lib/network_map_presentation.php', <<<'PHP'
@@ -198,6 +199,29 @@ nmee_check('the audit detail is built only from the validated action, the count 
 nmee_check('the source is checked against the suggestable actions before the change is handled',
     $at("\$fromWesty && !in_array(\$action, MP_NETWORK_MAP_SUGGESTABLE_ACTIONS, true)") > $at('client_dashboard_find_client(')
     && $at("\$fromWesty && !in_array(\$action, MP_NETWORK_MAP_SUGGESTABLE_ACTIONS, true)") < $at('network_map_edit_handle('));
+
+$designer = ['csrf' => 'good-token', 'client_id' => '30', 'map_version' => '4', 'format' => 'json'];
+foreach (['add_node' => ['type' => 'camera', 'label' => 'SECRET-LABEL', 'x' => '0', 'y' => '4000'],
+    'remove_node' => ['node' => 'man:1234567890abcdef'],
+    'set_link_media' => ['from' => 'agent:7', 'to' => 'agent:8', 'media' => 'fiber']] as $action => $fields) {
+    $post = $designer + ['action' => $action] + $fields;
+    $tech = nmee_call($root, ['role' => 'tech'] + $admin, $post);
+    nmee_check("$action refuses a technician", $tech['status'] === 403 && !$tech['handled']);
+    $bad = nmee_call($root, $admin, ['csrf' => 'wrong'] + $post);
+    nmee_check("$action refuses bad CSRF before editing", $bad['status'] === 403 && !$bad['handled']);
+    nmee_check("$action audits the CSRF refusal without posting the fields", count($bad['audits']) === 1
+        && preg_match('/csrf/i', json_encode($bad['audits'])) && !preg_match('/SECRET|wrong|man:|agent:/', json_encode($bad['audits'])));
+    $foreign = nmee_call($root, $admin, ['client_id' => '31'] + $post);
+    nmee_check("$action hides another tenant's client", $foreign['status'] === 404 && !$foreign['handled']);
+    $stale = nmee_call($root, $admin, ['map_version' => 'stale'] + $post);
+    nmee_check("$action reports a stale map", $stale['status'] === 409 && ($stale['json']['ok'] ?? null) === false && !$stale['audits']);
+    $refused = nmee_call($root, $admin, ['source' => 'westy'] + $post);
+    nmee_check("$action cannot come from Westy", $refused['status'] === 422 && !$refused['handled'] && !$refused['audits']);
+    $saved = nmee_call($root, $admin, $post);
+    nmee_check("$action audits only the client, action and count", $saved['status'] === 200 && ($saved['json']['ok'] ?? false)
+        && $saved['audits'] === [['audit', 3, 'network_map.edit', "client#30 action=$action edits=2"]]);
+    if ($action === 'add_node') nmee_check('add_node returns the newly stored key', ($saved['json']['node'] ?? '') === 'man:1234567890abcdef');
+}
 
 echo "ALL $passed CHECKS PASSED; FAIL=$failed\n";
 exit($failed === 0 ? 0 : 1);

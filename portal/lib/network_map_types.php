@@ -80,6 +80,14 @@ const MP_NETWORK_MAP_LINK_SOURCES = [
     'manual'          => 'Added by a person',
 ];
 
+/** Media shown in the designer, separate from the discovery source's medium. */
+const MP_NETWORK_MAP_MEDIA_KINDS = [
+    'fiber' => ['label' => 'Fiber', 'glyph' => 'M1 8h6l5-5M7 8h8M7 8l5 5', 'class' => 'nm-media-fiber'],
+    'copper' => ['label' => 'Copper', 'glyph' => 'M1 6h14M1 10h14M4 4v8M12 4v8', 'class' => 'nm-media-copper'],
+    'wireless' => ['label' => 'Wireless', 'glyph' => MP_NETWORK_MAP_MEDIA['wireless']['glyph'], 'class' => 'nm-media-wireless'],
+    'unknown' => ['label' => 'Unknown', 'glyph' => null, 'class' => 'nm-media-unknown'],
+];
+
 /** What each node source is called on the page. */
 const MP_NETWORK_MAP_NODE_SOURCES = [
     'unifi' => 'UniFi',

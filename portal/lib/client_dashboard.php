@@ -119,10 +119,11 @@ function safe_login_return_path($candidate): ?string
             : client_dashboard_customer_return_path($customer['provider'], $customer['customer_id']);
     }
     if (strlen($candidate) > 64) return null;
-    if (!preg_match('/^(client|network_integrations)\.php\?id=([1-9][0-9]*)$/D', $candidate, $match)) return null;
+    if (!preg_match('/^(client|network_integrations|network_map_view|network_map_designer)\.php\?id=([1-9][0-9]*)$/D', $candidate, $match)) return null;
 
     $id = client_dashboard_positive_id($match[2]);
     if ($id === null) return null;
+    if (in_array($match[1], ['network_map_view', 'network_map_designer'], true)) return $match[1] . '.php?id=' . $id;
     return $match[1] === 'client' ? client_dashboard_return_path($id) : network_integrations_return_path($id);
 }
 
