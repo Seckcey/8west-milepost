@@ -42,6 +42,50 @@ namespace EightWest.Agent.Tests
             var other = "k1z141z3-" + new string('x', 26);
             var key = new string('a', 64);
             var source = @"C:\Downloads\Milepost-Client-" + token + ".msi";
+            // WriteRegistryValues, deferred staging, StartServices (including
+            // credential intake), then commit. No reset between the two processes.
+            FakeKey StartService(string media)
+            {
+                var machine = new FakeKey("", media, EnrollKeyGuard.Placeholder);
+                machine.Values["ReceiptSource"] = machine.Values["VerifiedInstaller"] = "pending";
+                FleetInstaller.StageReceiptSource(machine);
+                InstallIntake.Apply(() => machine, p => p);
+                check(machine.Read("InstallSource") == "" && machine.Read("ReceiptSource") == media,
+                    "service consumes only its own installer input");
+                return machine;
+            }
+            var installed = StartService(source);
+            var hash = new string('b', 64);
+            FleetInstaller.SaveInstallation(installed, path =>
+                path == source && installed.Read("ReceiptSource") == "" ? hash : null);
+            check(installed.Read("VerifiedInstaller") == Worker.Version + "/" + hash
+                && installed.Read("EnrollKey") == token && installed.Read("ReceiptSource") == "",
+                "commit verifies the original named download after enrollment and erases its copy first");
+            FleetInstaller.StageReceiptSource(installed);
+            FleetInstaller.SaveInstallation(installed, _ => throw new Exception("stale media"));
+            check(installed.Read("VerifiedInstaller") == Worker.Version + "/" + hash,
+                "maintenance without a new registry write preserves the receipt");
+            foreach (var media in new[] { @"\\share\folder\test.msi", "relative.msi", "", "pending", @"C:\test.txt" })
+            {
+                var machine = StartService(media);
+                FleetInstaller.SaveInstallation(machine, _ => throw new Exception("unexpected media access"));
+                check(machine.Read("ReceiptSource") == "" && machine.Read("VerifiedInstaller") == "pending",
+                    "unusable receipt source cleared without verification");
+            }
+            foreach (var failure in new[] { "read ReceiptSource", "gone", "refused", "write VerifiedInstaller" })
+            {
+                var machine = StartService(source);
+                machine.FailAt = failure;
+                try
+                {
+                    FleetInstaller.SaveInstallation(machine, _ => failure == "gone" ? throw new FileNotFoundException()
+                        : failure == "refused" ? null : hash);
+                }
+                catch (IOException) when (failure != "refused") { }
+                machine.FailAt = null;
+                check(machine.Read("ReceiptSource") == "" && machine.Read("VerifiedInstaller") == "pending",
+                    "commit leaves no path or false receipt on " + failure);
+            }
             foreach (var noToken in new[] { null, "renamed.msi", @"C:\Downloads\" + token + @"\renamed.msi",
                 "Milepost-" + token.Substring(1) + ".msi", "x" + token + ".msi", token + "y.msi" })
                 check(EnrollToken.FromFileName(noToken) == null, "row 18 tokenless, broken or directory-only name");

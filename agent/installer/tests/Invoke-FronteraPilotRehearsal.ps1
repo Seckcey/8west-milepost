@@ -14,6 +14,7 @@ $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:ImageOS -ne 'win22' -or !$env:RUNNER_TEMP -or (Get-Service EightWestAgent -ErrorAction SilentlyContinue)) {
     throw 'This rehearsal installs and removes services. It only runs on a disposable GitHub runner.'
 }
+. "$PSScriptRoot/InstallerReceipt.ps1"
 $agent = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $root = Join-Path $env:RUNNER_TEMP 'frontera-pilot'
 $null = New-Item -ItemType Directory -Path $root, "$root\console"
@@ -103,7 +104,9 @@ $installer = New-Object -ComObject WindowsInstaller.Installer
 $legacyCode = '{F53D597C-7D26-49FF-ABFE-8F630B069BDB}'
 Check (@($installer.RelatedProducts($legacyCode)).Count -eq 1) 'the separate product owns the existing helper'
 
+$before = Get-ReceiptRefusalCount $pilot.version
 Check ((Invoke-Installer 'pilot' "/i `"$($pilot.msi)`"") -eq 0) 'the pilot installs over it'
+Assert-InstallerReceipt $pilot.msi $pilot.version $before
 Assert-Installed $pilot.version $true
 # The same five settings that the Agent asks for before it offers a connection, see FronteraConsoleInstallation.IsServiceReady.
 $settings = Get-Item 'HKLM:\SYSTEM\CurrentControlSet\Services\EightWestFronteraPeer'
@@ -131,7 +134,9 @@ Check ((Invoke-Installer 'busy-recovery' "/i `"$($recovery.msi)`"") -ne 0) 'an a
 Check ((Get-Service EightWestFronteraPeer).Status -eq 'Running') 'maintenance left the live session alone'
 Assert-Installed $pilot.version $true
 Stop-Service EightWestFronteraPeer
+$before = Get-ReceiptRefusalCount $recovery.version
 Check ((Invoke-Installer 'recovery' "/i `"$($recovery.msi)`"") -eq 0) 'the recovery package installs over the pilot'
+Assert-InstallerReceipt $recovery.msi $recovery.version $before
 Assert-Installed $recovery.version $false
 Check (@(Get-Process 'Frontera.Peer' -ErrorAction SilentlyContinue).Count -eq 0) 'the media service has ended'
 Check ((Invoke-Installer 'pilot-again' "/i `"$($pilot.msi)`"") -ne 0) 'the pilot is refused as an older version'

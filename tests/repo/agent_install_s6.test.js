@@ -59,7 +59,7 @@ test('S6 installs packages only through the compiled signer policy', () => {
     && !/^(bin|obj)[\\/]/.test(name) && name !== 'PackageSignerPolicy.cs' && /PackageSignerPolicy\b/.test(read(name)))
     .map(name => name.split(path.sep).join('/')).sort();
   assert.deepEqual(callers, ['FleetInstaller.cs', lanPath, 'WindowsPackageUpdate.cs']);
-  assert.match(read('FleetInstaller.cs'), /PackageSignerPolicy\.VerifyFile\(source, null\) == SignerRoute\.None[\s\S]*?"ProductVersion"[\s\S]*?"MP_PACKAGE_LAYOUT"[\s\S]*?return;/);
+  assert.match(read('FleetInstaller.cs'), /PackageSignerPolicy\.VerifyFile\(source, null\) == SignerRoute\.None\) return null;[\s\S]*?"ProductVersion"[\s\S]*?"MP_PACKAGE_LAYOUT"[\s\S]*?return null;/);
   assert.equal((media.match(/PackageSignerPolicy\./g) || []).length, 1);
 
   const lan = read(lanPath);

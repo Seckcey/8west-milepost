@@ -933,7 +933,10 @@ try {
     if ($x86Identity.AgentUid -cne $fakeAgentUid) { throw 'A12 x86 predecessor persisted device UID matches=False.' }
     if ($x86Identity.TerminalAgentId -ne 73) { throw 'A12 x86 predecessor terminal ID differs from its seeded portal identity.' }
     [IO.File]::WriteAllText("$testRoot/mode",'x86-core')
+    . "$PSScriptRoot/InstallerReceipt.ps1"
+    $refusals = Get-ReceiptRefusalCount $agentVersion
     Invoke-MsiInstall -Path $cachedMsi
+    Assert-InstallerReceipt $cachedMsi $agentVersion $refusals
     $null = Wait-EightWestServiceRunning
     # The field crash occurred about 11 seconds after install. Stay beyond that
     # window and prove the service did not merely report a transient Running state.
@@ -1022,7 +1025,9 @@ try {
     if (Test-Path -LiteralPath $repairProbePath) {
         throw 'The packaged repair-probe file could not be removed before source recovery.'
     }
+    $refusals = Get-ReceiptRefusalCount $agentVersion
     Invoke-MsiProductAction -Action Repair -ProductCode $newProductCode
+    Assert-InstallerReceipt $cachedMsi $agentVersion $refusals
     $null = Wait-EightWestServiceRunning
     Start-Sleep -Seconds 3
     Assert-OneAutomaticRunningService -ExpectedExe $newExe
@@ -1185,7 +1190,9 @@ try {
     $predecessorId = Wait-LegacyPredecessor 'legacy-predecessor' $predecessorAgentVersion ([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()/1000) $predecessorToken
     if ($predecessorId -ne $x86Identity.TerminalAgentId) { throw "A12 1.26.3 heartbeat returned a different terminal agent ID [$predecessorId]." }
     [IO.File]::WriteAllText("$testRoot/mode",'legacy-core')
+    $refusals = Get-ReceiptRefusalCount $agentVersion
     Invoke-MsiInstall -Path $cachedMsi
+    Assert-InstallerReceipt $cachedMsi $agentVersion $refusals
     $null = Wait-EightWestServiceRunning
     Start-Sleep -Seconds 15
     Assert-OneAutomaticRunningService -ExpectedExe $newExe

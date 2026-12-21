@@ -164,6 +164,9 @@ function Msi([string[]]$Arguments) {
 function Install-Fixture([string]$Media) {
     Msi @('/i',('"{0}"' -f (Join-Path $root $Media)),'/qn','/norestart',"PORTAL=https://127.0.0.1:$port","ENROLLKEY=$enrollment")
     $script:installed = $true
+    if ($Media -eq 'baseline/agent-template-core.msi') {
+        Assert-InstallerReceipt (Join-Path $root $Media) $versionB
+    }
 }
 function Remove-Product([switch]$AllowAbsent) {
     if (!$script:installed -and !$AllowAbsent) { return }

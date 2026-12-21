@@ -16,6 +16,7 @@ $exe = Join-Path $install 'EightWestAgent.exe'
 $reg = 'HKLM:\SOFTWARE\8WestIT\Agent'
 $rule = 'Milepost-Updater-' + [guid]::NewGuid().ToString('N')
 . (Join-Path $PSScriptRoot 'UpdaterTestEvidence.ps1')
+. (Join-Path $PSScriptRoot 'InstallerReceipt.ps1')
 . (Join-Path $PSScriptRoot 'New-UpdaterTestMedia.ps1')
 . (Join-Path $PSScriptRoot 'HistoricalUpdaterProof.ps1')
 . (Join-Path $PSScriptRoot 'UpdaterInstalledProofs.ps1')
