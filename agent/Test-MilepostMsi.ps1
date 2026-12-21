@@ -243,7 +243,8 @@ function Test-MilepostMsi {
         }
         $orderedActions = @('CloseCompanionBeforeCost','CostInitialize','FileCost','CostFinalize','InstallValidate',
             'InstallInitialize','CheckRemoteMaintenance','CloseCompanionBeforeMaintenance','InstallExecute','RemoveExistingProducts',
-            'ProcessComponents','StopServices','DeleteServices','RemoveFiles','InstallFiles','StartServices','ConfirmAgentStart','InstallFinalize')
+            'ProcessComponents','StopServices','DeleteServices','RemoveFiles','InstallFiles','WriteRegistryValues',
+            'StageReceiptSource','StartServices','ConfirmAgentStart','MarkInstallCommitted','InstallFinalize')
         $previousSequence = -1
         $uninstallOnly = 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE'
         $propertyAction = 'SetMpModuleStorePath'
@@ -425,7 +426,13 @@ function Test-MilepostMsi {
                 throw "REFUSED: Core payload $component must have its exact file, unconditional keypath and MainFeature membership."
             }
         }
-        foreach ($entry in @(@('EnrollToken','[ENROLLTOKEN]'), @('InstallSource','[OriginalDatabase]'))) {
+        $stage = @(Get-MpMsiRows $database "SELECT ``Type``,``Source``,``Target`` FROM ``CustomAction`` WHERE ``Action``='StageReceiptSource'")
+        if ($stage.Count -ne 1 -or ($stage[0].Values -join '|') -cne '3074|CompanionUpdateHelper|--stage-receipt-source' -or
+            $sequenceByName.StageReceiptSource.Values[1] -cne 'NOT (REMOVE~="ALL") AND NOT UPGRADINGPRODUCTCODE') {
+            throw 'REFUSED: installer must stage the private receipt source before service startup.'
+        }
+        foreach ($entry in @(@('EnrollToken','[ENROLLTOKEN]'), @('InstallSource','[OriginalDatabase]'),
+                @('ReceiptSource','pending'), @('VerifiedInstaller','pending'))) {
             $name, $expectedValue = $entry
             $intakeRows = @(Get-MpMsiRows $database "SELECT ``Root``,``Key``,``Value``,``Component_`` FROM ``Registry`` WHERE ``Name``='$name'")
             if ($intakeRows.Count -ne 1 -or $intakeRows[0].Values[0] -cne '2' -or

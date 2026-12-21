@@ -92,6 +92,7 @@ function Test-OldUpdater {
         $done = !$task -or ($task.State -in 1,3 -and $task.LastRunTime -ge $since.AddSeconds(-1) -and $task.LastTaskResult -ne 0x41303)
         $done -and (Beat old_update $versionB) -and (IsRunning) -and @(ReceiptFiles $versionB).Count -gt 0
     } 480
+    Assert-InstallerReceipt (Join-Path $root 'baseline/agent-template-core.msi') $versionB
     $first = Read-OldReceipt
     $attempt = ([datetime](Field (State) LastUpdateAttemptAtUtc)).ToUniversalTime()
     if ($first.Name -cne "msi-$versionB-$($attempt.Ticks).exit") { throw "P0 $($first.Name) does not match the old install attempt at $($attempt.ToString('o'))." }

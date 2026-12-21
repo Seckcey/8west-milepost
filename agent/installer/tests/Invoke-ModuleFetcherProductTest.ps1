@@ -344,9 +344,13 @@ function Assert-NoPendingCanaryRemoval([string]$LinkPath) {
         }
     } finally { $sessionManager.Close() }
 }
+. "$PSScriptRoot/InstallerReceipt.ps1"
 function Install-ProductFixture {
+    # Upgrade scenarios start here with a historical, pre-receipt Agent.
+    if (!$upgradeScenario) { $refusals = Get-ReceiptRefusalCount $coreVersion }
     Msi /i $msi @("PORTAL=https://127.0.0.1:$port",('ENROLLKEY=' + $fixtureEnrollment))
     $script:installed = $true
+    if (!$upgradeScenario) { Assert-InstallerReceipt $msi $coreVersion $refusals }
 }
 function Assert-UninstalledTree([string]$LinkPath) {
     $remaining = @(Get-ModuleFixtureTree $install)

@@ -95,6 +95,7 @@ function Test-NewUpdater($oldReceipt) {
     Pass-Proof P2 'B removed the partial download and completed the retry into C.'
     try {
         Wait-For 'one C exit-0 receipt and update task cleanup' { (ZeroReceipt $versionC) -and !(Lookup $update) } 120
+        Assert-InstallerReceipt (Join-Path $root 'good/agent-template-core.msi') $versionC
     } catch { Fail-Proof P1 $_.Exception.Message }
     if ($oldReceipt) {
         try {
@@ -212,6 +213,7 @@ function Test-Rollback {
         (Beat rollback $versionB) -and (IsRunning) -and $code -is [long] -and $code -notin 0,3010 -and
             !(Lookup $update) -and @(Dirs).Count -eq 0
     } 420
+    Assert-InstallerReceipt (Join-Path $root 'baseline/agent-template-core.msi') $versionB
     $before = @(Events rollback heartbeat).Count
     Start-Sleep -Seconds 600
     if (@(Events rollback heartbeat).Count -le $before -or @(Events rollback download).Count -ne 1 -or

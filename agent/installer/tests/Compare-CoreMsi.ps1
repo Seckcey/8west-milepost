@@ -57,6 +57,7 @@ ServiceInstall svcFronteraPeer|EightWestFronteraPeer|Milepost Frontera Media|16|
 ServiceControl svcFronteraPeerControl|EightWestFronteraPeer|162||1|cmpFronteraPeer
 Registry regWakeTarget|2|SOFTWARE\8WestIT\Agent|FronteraWakeTarget|wss://wake.example.test|cmpRegConfig
 Registry regInstallReceipt|2|SOFTWARE\8WestIT\Agent|VerifiedInstaller|pending|cmpRegConfig
+Registry regReceiptSource|2|SOFTWARE\8WestIT\Agent|ReceiptSource|pending|cmpRegConfig
 Upgrade {F53D597C-7D26-49FF-ABFE-8F630B069BDB}|0.0.0|0.1.27||768||MP_LEGACY_HELPER
 Upgrade {F53D597C-7D26-49FF-ABFE-8F630B069BDB}|0.1.27|||2||MP_NEWER_HELPER
 '@

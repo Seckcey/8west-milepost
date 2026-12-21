@@ -29,6 +29,10 @@ function Check-LogCase([string]$Name, [string]$Phase, [string[]]$Lines, [string[
 }
 
 try {
+    Check-LogCase 'receipt staging logs only the placeholder' named @(
+        'Executing op: RegAddValue(Name=ReceiptSource,Value=pending,)') @() $true
+    Check-LogCase 'receipt path never repeated in diagnostics' named @(
+        "Executing op: RegAddValue(Name=ReceiptSource,Value=Milepost-$instruction.msi,)") @('Receipt source leaked') $false
     Check-LogCase 'property positive controls and named public digest' property @($command,$property,$write,"seal=$digest") @(
         'Row 14 token at line 3','64-hex at line 4 = fixture public digest','1 masked command line(s), 1 masked ENROLLTOKEN property dump line(s)') $true
     Check-LogCase 'all token leaks and unknown digests are reported together and masked' property @(

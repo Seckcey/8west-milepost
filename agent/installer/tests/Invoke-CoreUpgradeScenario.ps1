@@ -389,6 +389,10 @@ function Invoke-CoreUpgradeScenario {
     if (@(Events '' | Where-Object kind -eq module).Count) { throw "$Scenario N downloaded a bundled module." }
     if ($Scenario -ceq 'Lite' -and (Test-Path "$install/rustdesk-setup.exe")) { throw 'A10: Lite unexpectedly contains RustDesk setup.' }
     Set-Phase 'upgrade'
+    $refusals = -1
+    if ($Scenario -eq 'Lite' -or ($Scenario -eq 'Manual' -and !$PredecessorMsi)) {
+        $refusals = Get-ReceiptRefusalCount $coreVersion
+    }
     if ($Scenario -in 'Updater','BadSeal') {
         Set-FixtureStep 'stage and publish the offered core directive'
         $delivery = Join-Path $root 'update.msi'
@@ -453,6 +457,12 @@ function Invoke-CoreUpgradeScenario {
         & "$repo/agent/Test-MilepostMsi.ps1" -MsiPath $rollback -ExpectedVersion "$coreVersion.0" -FronteraConsole
         $log = Join-Path $root 'rollback.log'
         Msi /i $rollback -LogPath $log -ExpectedExit 1603
+        $restored = Get-Item -LiteralPath 'HKLM:\SOFTWARE\8WestIT\Agent'
+        try {
+            if ($restored.GetValue('ReceiptSource') -or $restored.GetValue('VerifiedInstaller')) {
+                throw 'Rollback left receipt data on the pre-fleet Agent.'
+            }
+        } finally { $restored.Close() }
         if (!(Select-String -LiteralPath $log -Pattern '^Action start .*: ForceRollbackAfterRemove\.\s*$' -Quiet)) {
             throw "A11 Rollback: installer exited 1603 but ForceRollbackAfterRemove start count=0. $(Get-ModuleMsiFailureExcerpt $log (Get-FixtureMsiSecrets))"
         }
@@ -477,6 +487,7 @@ function Invoke-CoreUpgradeScenario {
         $expected = [Convert]::ToBase64String($expectedBytes)
         if ($observed -cne $expected) { throw "A9 Manual: [$partial] bytes (base64) [$observed], expected [$expected]." }
     } else { Msi /i $coreMsi }
+    Assert-InstallerReceipt $coreMsi $coreVersion $refusals
     Wait-Proof "$Scenario installed core and sent a new-version heartbeat" {
         Ready upgrade $coreVersion
     }

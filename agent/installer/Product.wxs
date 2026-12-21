@@ -130,6 +130,10 @@
          property is Secure). The reset below also discards any value passed on the command line. -->
     <CustomAction Id="ResetPortalDefaultedForLegacyFile"
                   Property="PORTALDEFAULTEDFORLEGACYFILE" Value="0" />
+    <!-- Copy inside the elevated action, not via another verbose RegAddValue containing
+         the enrollment filename. No path travels on the command line or in CustomActionData. -->
+    <CustomAction Id="StageReceiptSource" BinaryRef="CompanionUpdateHelper"
+                  ExeCommand="--stage-receipt-source" Execute="deferred" Impersonate="no" Return="check" />
     <!-- Commit custom actions are queued before InstallFinalize but execute only after the
          transaction commits. The agent uses this non-secret marker as the deletion gate for
          legacy config.json/Registry32 data; failure is fail-safe (the old source is retained). -->
@@ -171,6 +175,7 @@
               Condition='EXISTINGPORTAL32 AND NOT EXISTINGPORTAL64 AND PORTAL = "https://support.8westit.com"' />
       <Custom Action="PreservePortal64" After="PreservePortal32"
               Condition='EXISTINGPORTAL64 AND PORTAL = "https://support.8westit.com"' />
+      <Custom Action="StageReceiptSource" After="WriteRegistryValues" Condition='NOT (REMOVE~="ALL") AND NOT UPGRADINGPRODUCTCODE' />
       <Custom Action="ConfirmAgentStart" After="StartServices" Condition='NOT (REMOVE~="ALL") AND NOT UPGRADINGPRODUCTCODE' />
       <Custom Action="MarkInstallCommitted" Before="InstallFinalize"
               Condition='NOT (REMOVE~="ALL")' />
@@ -272,6 +277,8 @@
           <RegistryValue Id="regEnrollToken" Type="string" Name="EnrollToken" Value="[ENROLLTOKEN]" />
           <RegistryValue Id="regWakeTarget" Type="string" Name="FronteraWakeTarget" Value="$(var.FronteraWakeTarget)" />
           <RegistryValue Id="regInstallReceipt" Type="string" Name="VerifiedInstaller" Value="pending" />
+          <!-- Give MSI ownership of rollback and removal before StageReceiptSource fills this slot. -->
+          <RegistryValue Id="regReceiptSource" Type="string" Name="ReceiptSource" Value="pending" />
           <RegistryValue Id="regInstallSource" Type="string" Name="InstallSource" Value="[OriginalDatabase]" />
           <RegistryValue Type="string" Name="PortalDefaultedForLegacyFile"
                          Value="[PORTALDEFAULTEDFORLEGACYFILE]" />

@@ -14,6 +14,11 @@ namespace EightWest.Agent
 
         private static void Main(string[] args)
         {
+            if (args.Length == 1 && args[0] == "--stage-receipt-source")
+            {
+                FleetInstaller.StageReceiptSource();
+                return;
+            }
             if (args.Length == 1 && args[0] == "--confirm-agent-start")
             {
                 Environment.ExitCode = FleetInstaller.StableService() ? 0 : 1;
