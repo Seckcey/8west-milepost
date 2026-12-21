@@ -14,7 +14,7 @@ namespace EightWest.Agent.Tests
             var worker = new Worker();
             var state = new AgentState { RustDeskInstallUnconfirmed = true };
             int applies = 0, restarts = 0, starts = 0;
-            bool installed = false, running = true;
+            bool installed = false, running = true, startWorks = false;
             var manager = new RustDeskManager("relay.example.test", "PUBLIC_KEY_FIXTURE")
             {
                 ServiceConfigDirectoryOverrideForTests = root,
@@ -25,6 +25,7 @@ namespace EightWest.Agent.Tests
                 ServiceRecoveryForTests = timeout =>
                 {
                     if (!running) starts++;
+                    running |= startWorks;
                     return new KeyValuePair<bool, string>(running, "");
                 },
                 DeviceIdProbeForTests = () => "fixture-id",
@@ -90,7 +91,8 @@ namespace EightWest.Agent.Tests
             {
                 ports.Clear();
                 idReadable = hasId;
-                int before = restarts, priorWrites = writes, priorRecoveries = recoveries;
+                int before = restarts, priorWrites = writes, priorRecoveries = recoveries, priorStarts = starts;
+                bool wasStopped = !running;
                 var saved = new AgentState
                 {
                     RustDeskPassword = prior == "" ? "" : state.RustDeskPassword,
@@ -138,7 +140,7 @@ namespace EightWest.Agent.Tests
                     : ports.Count == 0 && summary.Contains("endpoints_checked=false"),
                     "Both endpoints checked only after local proof for " + detail);
                 check(restarts - before == (repairRelay ? 1 : 0) && writes - priorWrites == (repairRelay ? 1 : 0)
-                    && recoveries - priorRecoveries == (recoverId ? 1 : 0) && starts == 0 && applies == applied
+                    && recoveries - priorRecoveries == (recoverId ? 1 : 0) && (starts > priorStarts) == wasStopped && applies == applied
                     && saved.RustDeskPassword == (prior == "" ? "" : state.RustDeskPassword),
                     "Only the expected repair runs and the credential is retained for " + detail);
             }
@@ -157,7 +159,13 @@ namespace EightWest.Agent.Tests
             ReviewOnly(false);
             running = false;
             ReviewOnly(true);
-            running = true;
+            startWorks = true;
+            Existing("legacy", "degraded", "legacy_password_unverified ", true, false);
+            check(running, "A stopped service is started without a known password, as before");
+            running = false;
+            Existing("", "degraded", "unmanaged_password_unknown ", true, false);
+            check(running, "A stopped unmanaged service is started, nothing else changes");
+            startWorks = false;
             Existing("ok", "ok", "outcome=remote_support_ready", false, true, recoverId: true);
             typeof(RustDeskManager).GetField("_relayHost", flags).SetValue(manager, "changed.example.test");
             ReviewOnly(true);

@@ -3093,8 +3093,8 @@ namespace EightWest.Agent
                 bool installed = false;
                 try
                 {
-                    // EnsureInstalled can start a stopped service, even during a routine check.
-                    if ((!existing || CanConfigure()) && !rust.EnsureInstalled())
+                    // This may start a stopped service, as it always did. It never installs over an existing one.
+                    if (!rust.EnsureInstalled())
                     {
                         // Retry a definite non-start or bad exit on the ordinary backoff.
                         // Silence after launch is not evidence that it is safe to run again.
@@ -3105,11 +3105,15 @@ namespace EightWest.Agent
                             state.RustDeskInstallUnconfirmed = false;
                             state.Save();
                         }
-                        outcomeDetail = state.RustDeskInstallUnconfirmed ? "installer_unconfirmed_repair_required"
-                            : rust.LastInstallResult == null ? "install_failed" : rust.LastInstallResult.SafeSummary();
-                        return false;
+                        // Without a known password the read-only check below still reports the reason.
+                        if (!existing || CanConfigure())
+                        {
+                            outcomeDetail = state.RustDeskInstallUnconfirmed ? "installer_unconfirmed_repair_required"
+                                : rust.LastInstallResult == null ? "install_failed" : rust.LastInstallResult.SafeSummary();
+                            return false;
+                        }
                     }
-                    installed = true;
+                    else installed = true;
                 }
                 finally
                 {
