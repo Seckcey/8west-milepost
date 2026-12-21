@@ -494,7 +494,9 @@ function mp_remote_windows_password_review(array $agent): ?string
 {
     $status = json_decode((string)($agent['rustdesk_status_json'] ?? ''), true);
     if (empty($status['installed']) || ($status['service'] ?? '') === 'updating') return null;
-    if (($status['provision_status'] ?? '') === 'legacy') return 'legacy';
+    if (($status['provision_status'] ?? '') === 'legacy'
+        || (($status['provision_status'] ?? '') === 'degraded'
+            && str_starts_with((string)($status['provision_detail'] ?? ''), 'legacy_password_unverified '))) return 'legacy';
     if (str_starts_with((string)($status['provision_detail'] ?? ''), 'unmanaged_password_unknown')
         || !($status['credential_present_current_heartbeat'] ?? mp_remote_credential_present($agent))) return 'unknown';
     return null;
