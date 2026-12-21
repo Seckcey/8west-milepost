@@ -12,6 +12,10 @@ tenant_bind(1);
 $migration = mp_test_migration('2026-12-20_frontera_fleet.sql');
 mp_test_execute_sql_file($pdo, $migration);
 mp_test_execute_sql_file($pdo, $migration);
+// Upgraded installations can have different defaults for the old users table
+// and the newer attempts table. A binary database default masks this case.
+$pdo->exec('ALTER TABLE users MODIFY role VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL');
+$pdo->exec('ALTER TABLE frontera_attempts MODIFY staff_role VARCHAR(8) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL');
 $pdo->exec("INSERT INTO users (id,tenant_id,username,password_hash,role) VALUES (44,1,'fixture-admin','unusable','admin')");
 $release = ['agent_version' => '8.2.1', 'helper_version' => '2.0.0', 'payload' => 'frontera_console_v2',
     'installer_sha256' => hash('sha256', 'synthetic-installer'), 'candidate_sha256' => hash('sha256', 'synthetic-components')];
@@ -88,8 +92,9 @@ foreach (['1.33.10', '1.34.0', '1.35.0', '1.40.0'] as $version) {
     $register($legacyOffer, false);
     $checkEcho($legacyOffer, false);
     $legacyAttempt = bin2hex(random_bytes(16));
-    frt_check($poll($legacyOffer, $legacyAttempt)['state'] === 'registered', 'Wait for attempt attribution');
-    mp_fleet_bind_attempt($pdo, $legacyStaff['staff'], $legacyAttempt, ['sub' => 't1u42', '8west:session_version' => '1.2']);
+    frt_check($poll($legacyOffer, $legacyAttempt, 44)['state'] === 'unavailable', 'Pilot still requires its nominated actor');
+    frt_check(mp_frontera_tunnel_device_snapshot($pdo, $authenticated, true, $legacyAttempt)['staff'] === $legacyStaff['staff'],
+        'Pilot proof and renewal read the current nomination without the fleet actor lookup');
     $launched = $poll($legacyOffer, $legacyAttempt);
     frt_check($launched['state'] === 'launch' && $launched['support']['candidate_sha256'] === $parts
         && $launched['support']['enrollment_generation'] === $generation && !isset($launched['support']['fleet_policy']),
@@ -157,7 +162,12 @@ frt_check(!mp_fleet_session_current(['status' => 'ok', 'snapshot' => ['mode' => 
     && !mp_fleet_session_current(['status' => 'unavailable'], 't1u42', '1.2')
     && mp_fleet_session_current($active(), 't1u42', '1.2'), 'Require a current, versioned authorization');
 $staff = $staffSnapshot(42)['staff'];
+frt_check($poll(['generation' => $staff['generation']] + $discovery, $attempt)['state'] === 'registered'
+    && mp_frontera_tunnel_device_snapshot($pdo, $authenticated, true, $attempt) === null,
+    'A renewable PC cannot use the pilot path even on the nominated enrollment');
 mp_fleet_bind_attempt($pdo, $staff, $attempt, $claims);
+frt_check(mp_fleet_attempt_actor($pdo, $staff, $attempt, $active) === ['user_id' => 42, 'role' => 'tech'],
+    'Different role collations must not break launch or renewal');
 $pdo->exec("UPDATE frontera_attempts SET created_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR,last_verified_at=UTC_TIMESTAMP()-INTERVAL 151 SECOND");
 frt_check(mp_fleet_attempt_actor($pdo, $staff, $attempt, $active) === null
     && !mp_fleet_progress($pdo, $staff, $attempt, $claims), 'No renewal or revival without recent signed-in progress');

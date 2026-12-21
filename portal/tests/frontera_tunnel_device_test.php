@@ -257,8 +257,15 @@ $otherReceipt = mp_frontera_tunnel_device_call($pdo, $authenticated, 'poll', $po
 $check($otherReceipt['support']['binding'] !== $support['binding'], 'An approval receipt is bound to one attempt');
 $check(mp_frontera_tunnel_device_call($pdo, $authenticated, 'poll', $policyPoll + ['support' => $support],
     $sendLaunch, true) === mp_frontera_tunnel_unavailable(), 'The host cannot supply an approval');
+foreach (['relay_refused' => $encode(mp_frontera_tunnel_unavailable()), 'relay_invalid' => '{}'] as $code => $wire) {
+    $diagnostic = new FronteraTunnelDiagnostic();
+    $refused = mp_frontera_tunnel_device_call($pdo, $authenticated, 'poll', $policyPoll, static fn() => $wire, true, $diagnostic);
+    $check($refused === mp_frontera_tunnel_unavailable() && $diagnostic->code === $code,
+        'Distinguish relay refusal from invalid data without changing the device response');
+}
 foreach (['remove', 'replace', 'actor'] as $drift) {
     $calls = [];
+    $diagnostic = new FronteraTunnelDiagnostic();
     $changed = mp_frontera_tunnel_device_call($pdo, $authenticated, 'poll', $policyPoll,
         static function (array $config, string $body, string $op) use (
             $check, $encode, $withApproval, $approval, $drift, $launch, $policyPoll, &$calls
@@ -273,7 +280,9 @@ foreach (['remove', 'replace', 'actor'] as $drift) {
             if ($drift === 'actor') return $encode(array_replace($launch, ['role' => 'tech']));
             $withApproval($drift === 'remove' ? [] : [array_replace($approval, ['approval_ref' => 'replacement'])]);
             return $encode($launch);
-        }, true);
+        }, true, $diagnostic);
+    $check($diagnostic->attempt === $attempt && $diagnostic->code === ($drift === 'actor' ? 'launch_actor' : 'snapshot_changed'),
+        'A rejected launch retains the exact attempt for log suppression');
     $check($changed === mp_frontera_tunnel_unavailable() && $calls === ['poll', 'stop'],
         "Policy drift ($drift) during a launch cancels the original attempt");
     $withApproval([$approval]);

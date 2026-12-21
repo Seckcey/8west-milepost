@@ -193,6 +193,46 @@ try {
     }
     $ops = file("$root/broker/operations", FILE_IGNORE_NEW_LINES);
     frt_check(end($ops) === "stop $fixedAttempt" && count(array_keys($ops, 'connect -', true)) === 2, 'Cancel the exact failed attempt');
+
+    $stage = 'deliver the browser-bound launch through the device route and diagnose retries';
+    $refreshFeed();
+    $gen = mp_frontera_tunnel_staff_snapshot($pdo, 42, 1, 23, 31)['staff']['generation'];
+    $echo = ['payload' => 'frontera_console_v2', 'admission_revision' => 5, 'report_seq' => 2];
+    $response = ['state' => 'launch', 'user_id' => 42, 'role' => 'tech',
+        'challenge' => bin2hex("frontera-managed-device-proof-v1\0\x01" . pack('J5', 42, 1, 23, 31, $gen)
+            . hex2bin($binding) . str_repeat("\0", 16) . random_bytes(32))] + $echo;
+    $curl = curl_init($upstream . '/api/frontera-v2.php');
+    curl_setopt_array($curl, [
+        CURLOPT_POST => true, CURLOPT_RETURNTRANSFER => true, CURLOPT_PROXY => '', CURLOPT_TIMEOUT_MS => 5000,
+        CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-Forwarded-Proto: https', 'X-Frontera-Support: v1',
+            'Authorization: Bearer ' . $tokens[31]['bearer']],
+        CURLOPT_POSTFIELDS => json_encode(['protocol' => FRONTERA_TEST_PROTOCOL, 'op' => 'poll', 'generation' => $gen,
+            'public_key' => $publicKey, 'lease' => bin2hex(random_bytes(32)), 'console_state' => 'locked'] + $echo),
+    ]);
+    $attempts = [$fixedAttempt, bin2hex(random_bytes(16))];
+    $markerDir = sys_get_temp_dir() . '/mp-frontera-refused-' . hash('sha256', realpath("$root/public/api"));
+    $pdo->exec('RENAME TABLE frontera_attempts TO fixture_hidden_attempts');
+    try {
+        foreach ($attempts as $id) {
+            frontera_fixture_write("$root/broker/replies.json", json_encode(['poll' => ['attempt' => $id] + $response]));
+            for ($retry = 0; $retry < 3; ++$retry) {
+                frt_check(curl_exec($curl) === json_encode(mp_frontera_tunnel_unavailable())
+                    && curl_getinfo($curl, CURLINFO_RESPONSE_CODE) === 503, 'SQL failure keeps the generic 503');
+            }
+        }
+        $log = file_get_contents("$root/http.log");
+        preg_match_all('/Frontera device: ([^\r\n]+)/', $log, $matches);
+        frt_check($matches[1] === array_fill(0, 2, 'fleet_attempt_sql_1146'), 'One code only per attempt, no exception text');
+    } finally {
+        $pdo->exec('RENAME TABLE fixture_hidden_attempts TO frontera_attempts');
+        foreach ($attempts as $id) @rmdir($markerDir . '/' . hash('sha256', $id));
+        @rmdir($markerDir);
+    }
+    frontera_fixture_write("$root/broker/replies.json", json_encode(['poll' => ['attempt' => $fixedAttempt] + $response]));
+    $delivered = json_decode(curl_exec($curl), true, 16, JSON_THROW_ON_ERROR);
+    frt_check(curl_getinfo($curl, CURLINFO_RESPONSE_CODE) === 200 && $delivered['state'] === 'launch'
+        && isset($delivered['support']['fleet_policy']), 'The bound launch succeeds after recovery');
+    curl_close($curl);
 } finally {
     frt_stop_portal($broker);
 }
