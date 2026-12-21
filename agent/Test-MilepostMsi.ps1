@@ -9,7 +9,7 @@
 param(
     [Parameter(Mandatory)][string]$MsiPath,
     [string]$ExpectedVersion = '',
-    # The private Frontera pilot carries the programs for the Windows screen. Any other package with them is refused.
+    # Recovery keeps the desktop payload but removes the Windows screen service.
     [switch]$FronteraConsole
 )
 
@@ -133,7 +133,7 @@ function Test-MpFronteraConsoleBytes {
     $cab = Join-Path $taskRoot 'payload.cab'
     try {
         Write-MpMsiStream -Database $Database -Query "SELECT ``Data`` FROM ``_Streams`` WHERE ``Name``='core.cab'" -Destination $cab
-        foreach ($name in 'EightWestAgentExe','FronteraPeerExe','FronteraConsoleExe','FronteraConsoleManifest','FronteraConsoleCatalog','FronteraSodiumLicense') {
+        foreach ($name in 'EightWestAgentExe','FronteraPeerExe','FronteraConsoleExe','FronteraConsoleManifest','FronteraConsoleCatalog','FronteraSodiumLicense','FronteraDll','FronteraExe','FronteraIndex','FronteraMain','FronteraStyle') {
             & (Join-Path $env:SystemRoot 'System32\expand.exe') "-F:$name" $cab $taskRoot | Out-Null
             if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $taskRoot $name) -PathType Leaf)) { throw "REFUSED: cannot extract $name." }
         }
@@ -143,7 +143,12 @@ function Test-MpFronteraConsoleBytes {
         foreach ($part in @('agent','EightWestAgentExe'), @('peer','FronteraPeerExe'), @('helper','FronteraConsoleExe')) {
             $digests[$part[0]] = (Get-FileHash -LiteralPath (Join-Path $taskRoot $part[1]) -Algorithm SHA256).Hash.ToLowerInvariant()
         }
-        $expected = Get-MpFronteraConsoleManifest -Agent $digests.agent -Peer $digests.peer -Helper $digests.helper
+        $desktop = @{}
+        foreach ($part in @('desktop','FronteraExe'), @('index','FronteraIndex'), @('main','FronteraMain'), @('style','FronteraStyle')) {
+            $desktop[$part[0]] = (Get-FileHash -LiteralPath (Join-Path $taskRoot $part[1]) -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
+        Assert-MpVerifier (Join-Path $taskRoot 'FronteraDll')
+        $expected = Get-MpFronteraConsoleManifest -Agent $digests.agent -Peer $digests.peer -Helper $digests.helper -Desktop $desktop
         if ([IO.File]::ReadAllText($manifest) -cne $expected -or (Get-Item -LiteralPath $manifest).Length -ne $expected.Length) {
             throw 'REFUSED: the Frontera component manifest does not describe the packaged programs.'
         }
@@ -237,8 +242,8 @@ function Test-MilepostMsi {
             $sequenceByName[$row.Values[0]] = $row
         }
         $orderedActions = @('CloseCompanionBeforeCost','CostInitialize','FileCost','CostFinalize','InstallValidate',
-            'InstallInitialize','CloseCompanionBeforeMaintenance','InstallExecute','RemoveExistingProducts',
-            'ProcessComponents','StopServices','DeleteServices','RemoveFiles','InstallFiles','InstallFinalize')
+            'InstallInitialize','CheckRemoteMaintenance','CloseCompanionBeforeMaintenance','InstallExecute','RemoveExistingProducts',
+            'ProcessComponents','StopServices','DeleteServices','RemoveFiles','InstallFiles','StartServices','ConfirmAgentStart','InstallFinalize')
         $previousSequence = -1
         $uninstallOnly = 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE'
         $propertyAction = 'SetMpModuleStorePath'
@@ -318,9 +323,20 @@ function Test-MilepostMsi {
         foreach ($row in $westyComponents) {
             if (([int]$row.Values[1] -band 256) -eq 0) { throw 'REFUSED: a Westy component is not 64-bit.' }
         }
+        $takeover = @(Get-MpMsiRows $database "SELECT ``UpgradeCode``,``VersionMax``,``Attributes`` FROM ``Upgrade`` WHERE ``ActionProperty``='MP_LEGACY_HELPER'")
+        if ($takeover.Count -ne 1 -or $takeover[0].Values[0] -ine '{F53D597C-7D26-49FF-ABFE-8F630B069BDB}' -or
+            $takeover[0].Values[1] -cne '0.1.25' -or ([int]$takeover[0].Values[2] -band 514) -ne 512) { throw 'REFUSED: helper takeover missing.' }
+        $guard = @(Get-MpMsiRows $database "SELECT ``Type``,``Source``,``Target`` FROM ``CustomAction`` WHERE ``Action``='CheckRemoteMaintenance'")
+        if ($guard.Count -ne 1 -or ($guard[0].Values -join '|') -cne '3074|CompanionUpdateHelper|--check-remote-maintenance' -or
+            (Get-MpMsiScalar $database "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='REBOOT'") -cne 'ReallySuppress') { throw 'REFUSED: unsafe maintenance.' }
+        if ($parents['FRONTERAFOLDER'] -cne 'INSTALLFOLDER' -or $parents['FRONTERAUI'] -cne 'FRONTERAFOLDER') { throw 'REFUSED: wrong Frontera directories.' }
         $coreFiles = [ordered]@{
             cmpAgentExe = @('EightWestAgentExe','EightWestAgent.exe')
-            cmpRustDeskSetup = @('RustDeskSetup','rustdesk-setup.exe')
+            cmpFronteraHost = @('FronteraExe','Frontera.exe')
+            cmpFronteraDll = @('FronteraDll','BouncyCastle.Cryptography.dll')
+            cmpFronteraUiIndex = @('FronteraIndex','index.html')
+            cmpFronteraUiMain = @('FronteraMain','main.js')
+            cmpFronteraUiStyle = @('FronteraStyle','style.css')
             cmpSharpSnmpLib = @('SharpSnmpLibDll','SharpSnmpLib.dll')
             cmpWestyDesktop = @('WestyDesktopExe', 'WestyDesktop.exe')
             cmpWestyConfig = @('WestyDesktopConfig', 'WestyDesktop.exe.config')
@@ -384,7 +400,8 @@ function Test-MilepostMsi {
                 '^cmpWesty' { 'WESTYFOLDER' }
                 '^cmpCodex' { 'RUNTIMEFOLDER' }
                 '^cmpCua'   { 'CUAFOLDER' }
-                '^cmpFrontera' { 'FRONTERAFOLDER' }
+                '^cmpFronteraUi' { 'FRONTERAUI' }
+                '^cmpFrontera(?!Ui)' { 'FRONTERAFOLDER' }
                 default     { 'INSTALLFOLDER' }
             }
             if ($row.Values[1] -cne $expectedDirectory) { throw "REFUSED: wrong directory for $($row.Values[0])." }
@@ -458,8 +475,8 @@ function Test-MilepostMsi {
         $media = @(Get-MpMsiRows $database 'SELECT `DiskId`,`LastSequence`,`Cabinet` FROM `Media`')
         if ($media.Count -ne 1 -or ($media[0].Values -join '|') -cne "1|$($coreFiles.Count)|#core.cab") { throw 'REFUSED: expected one embedded core cabinet.' }
         $length = (Get-Item -LiteralPath $resolved).Length
-        # Agent 1.28 updates itself only to a package below 30,000,000 bytes, later ones to one below 60,000,000. The pilot goes to no other computer.
-        if ($length -ge $(if ($FronteraConsole) { 60000000 } else { 30000000 })) { throw "REFUSED: core MSI is $length bytes, limit is under 30,000,000." }
+        # Every bridge and both releases must fit the oldest supported core limit.
+        if ($length -ge 30000000) { throw "REFUSED: core MSI is $length bytes, limit is under 30,000,000." }
         $seal = @{}
         foreach ($name in 'MP_PACKAGE_SOURCE','MP_PACKAGE_LAYOUT','MP_PACKAGE_FEATURES','MP_PACKAGE_VERSIONS','MP_PACKAGE_MODULES','MP_PACKAGE_PAYLOADS','MSIFASTINSTALL') {
             $seal[$name] = Get-MpMsiScalar $database "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='$name'"

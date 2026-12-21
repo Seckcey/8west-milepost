@@ -115,7 +115,8 @@ function Build-UpdaterMedia {
     $source = (git -C $repo rev-parse HEAD).Trim()
     if ($source -cnotmatch '^[0-9a-f]{40}$') { throw 'Missing source commit.' }
     $inventoryHash = Get-MpPackageSourceHash $repo
-    $media = @{ module_files=@{ execution=$deps.Execution; computer_use=$deps.Cua } }
+    if (!$env:MP_FRONTERA_INPUT) { throw 'Supply the approved test desktop and console directory in MP_FRONTERA_INPUT.' }
+    $media = @{ module_files=@{ execution=$deps.Execution; computer_use=$deps.Cua; rustdesk=$setup } }
     $kinds = @('baseline')
     if ($Group -in 'chain','direct','refusals') { $kinds += 'good' }
     if ($Group -eq 'rollback') { $kinds += 'rollback' }
@@ -125,11 +126,14 @@ function Build-UpdaterMedia {
         $wxs = if ($kind -eq 'rollback') { $rollback } else { $product }
         $directory = [IO.Directory]::CreateDirectory((Join-Path $root $kind))
         $msi = Join-Path $directory.FullName 'agent-template-core.msi'
+        $fleet = Join-Path $root "frontera-$kind"
+        $defines = @(New-MpFleetLayout -InputRoot $env:MP_FRONTERA_INPUT -Destination $fleet -Agent (Join-Path $bin 'EightWestAgent.exe') -Version $version -Wake 'wss://wake.example.test')
+        Sign-Fixture (Join-Path $fleet 'frontera-console.cat') $goodSigner
         & wix build -arch x64 $wxs -ext WixToolset.Util.wixext -d "AgentVersion=$version.0" -d "WestyBin=$($deps.Westy)" `
-            -b $bin -b $root -intermediateFolder (Join-Path $root "wix-$kind") -o $msi
+            @defines -b $bin -b $root -intermediateFolder (Join-Path $root "wix-$kind") -o $msi
         if ($LASTEXITCODE) { throw "WiX build for $kind returned $LASTEXITCODE." }
         $seal = Set-MpCoreSeal $msi (Join-Path $bin 'EightWestAgent.exe') $deps.Companion $source $inventoryHash
-        & (Join-Path $repo 'agent/Test-MilepostMsi.ps1') -MsiPath $msi -ExpectedVersion "$version.0"
+        & (Join-Path $repo 'agent/Test-MilepostMsi.ps1') -MsiPath $msi -ExpectedVersion "$version.0" -FronteraConsole
         $signatureTrials = $kind -eq 'good' -and $Group -eq 'refusals'
         if ($signatureTrials) {
             foreach ($variant in 'unsigned','other') {
@@ -140,7 +144,7 @@ function Build-UpdaterMedia {
             if ((Get-AuthenticodeSignature -LiteralPath (Join-Path $root 'unsigned/agent-template-core.msi')).Status -ne 'NotSigned') { throw 'Unsigned fixture has a signature.' }
         }
         Sign-Fixture $msi $goodSigner
-        & (Join-Path $repo 'agent/Test-MilepostMsi.ps1') -MsiPath $msi -ExpectedVersion "$version.0"
+        & (Join-Path $repo 'agent/Test-MilepostMsi.ps1') -MsiPath $msi -ExpectedVersion "$version.0" -FronteraConsole
         $variants = if ($signatureTrials) { 'good','unsigned','other' } else { $kind }
         foreach ($variant in $variants) {
             $relative = "$variant/agent-template-core.msi"

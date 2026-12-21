@@ -551,7 +551,9 @@ namespace EightWest.Agent
         internal static bool IsConsoleLaunch(Dictionary<string, object> reply)
             => HasState(reply, "launch", "protocol", "state", "attempt", "user_id", "role", "challenge", "support", "payload", "admission_revision", "report_seq")
                 && Equals(reply["payload"], ConsolePayload) && reply["support"] is Dictionary<string, object> support
-                && Exact(support, "scope", "enrollment_generation", "reference_hash", "valid_from", "expires_at", "binding", "payload", "candidate_sha256");
+                && (Exact(support, "scope", "enrollment_generation", "reference_hash", "valid_from", "expires_at", "binding", "payload", "candidate_sha256")
+                    || Exact(support, "scope", "enrollment_generation", "reference_hash", "valid_from", "expires_at", "binding", "payload", "candidate_sha256",
+                        "fleet_policy", "fleet_revisions"));
 
         internal static bool IsDigest(string value) => IsRegistrationHex(value);
 
@@ -648,11 +650,29 @@ namespace EightWest.Agent
                     if (member.IndexOf('\0') >= 0 || value.ContainsKey(member)) throw new FormatException();
                     SkipWhitespace();
                     Require(':');
-                    value.Add(member, ReadValue(level));
+                    SkipWhitespace();
+                    value.Add(member, member == "fleet_revisions" && Peek == '[' ? ReadRevisions() : ReadValue(level));
                     SkipWhitespace();
                 } while (Take(','));
                 Require('}');
                 return value;
+            }
+
+            // The only array in this protocol is the ordered global, client and PC revision triple.
+            private long[] ReadRevisions()
+            {
+                Require('[');
+                var revisions = new long[3];
+                for (int i = 0; i < revisions.Length; i++)
+                {
+                    if (i != 0) Require(',');
+                    SkipWhitespace();
+                    if (Peek == '-') throw new FormatException();
+                    revisions[i] = ReadInteger();
+                    SkipWhitespace();
+                }
+                Require(']');
+                return revisions;
             }
 
             private object ReadValue(int level)

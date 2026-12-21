@@ -19,8 +19,7 @@
   <!-- Default value baked into the ENROLLKEY property.
        Direct build (build-agent.ps1): a 64-char placeholder; the real key is
        supplied at install via msiexec ENROLLKEY=... (WiX 5 forbids an empty Value).
-       Template build (build-templates.ps1): passes its own matching placeholder
-       that the portal byte-patches with the real key on per-client download. -->
+       Signed templates stay immutable. Supply the actual enrollment at installation. -->
   <?ifndef EnrollDefault ?>
     <?define EnrollDefault = "8WESTIT-ENROLLKEY-PLACEHOLDER-0000000000000000000000000000000000" ?>
   <?endif?>
@@ -36,10 +35,14 @@
        one of those, never only the fourth. This setting does not establish source identity. -->
   <?ifndef AgentVersion ?>
 <<<<<<< HEAD
+<<<<<<< HEAD
   <?define AgentVersion = "1.36.0.0" ?>
 =======
   <?define AgentVersion = "1.40.0.0" ?>
 >>>>>>> claude/frontera-140s-agent-78442df3
+=======
+  <?define AgentVersion = "1.35.2.0" ?>
+>>>>>>> claude/frontera-fleet-agent-78442df3
   <?endif?>
 
   <?ifndef WestyBin ?>
@@ -70,6 +73,17 @@
          The automatic updater still accepts strictly newer versions only. -->
     <MajorUpgrade Schedule="afterInstallExecute" AllowSameVersionUpgrades="yes"
                   DowngradeErrorMessage="A newer version of the Milepost Agent is already installed." />
+    <!-- Remove the legacy product at the same transactional point as the old Agent.
+         Never take ownership of a newer helper or touch the review-only UpgradeCode. -->
+    <Upgrade Id="F53D597C-7D26-49FF-ABFE-8F630B069BDB">
+      <UpgradeVersion Minimum="0.0.0" IncludeMinimum="yes" Maximum="0.1.25" IncludeMaximum="yes"
+                      Property="MP_LEGACY_HELPER" MigrateFeatures="no" />
+      <UpgradeVersion Minimum="0.1.25" IncludeMinimum="no" OnlyDetect="yes" Property="MP_NEWER_HELPER" />
+    </Upgrade>
+    <Launch Condition="Installed OR NOT MP_NEWER_HELPER" Message="A newer Frontera helper is installed." />
+    <Property Id="REBOOT" Value="ReallySuppress" />
+    <!-- Leave running applications alone while the session checks run. -->
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
     <Media Id="1" Cabinet="core.cab" EmbedCab="yes" CompressionLevel="high" />
     <Property Id="MP_PACKAGE_LAYOUT" Value="core-v2" />
     <Property Id="MSIFASTINSTALL" Value="7" />
@@ -136,6 +150,10 @@
     <Binary Id="CompanionUpdateHelper" SourceFile="EightWestAgent.exe" />
     <CustomAction Id="CloseCompanionBeforeCost" BinaryRef="CompanionUpdateHelper"
                   ExeCommand="--close-companion-before-cost" Execute="immediate" Return="check" />
+    <CustomAction Id="ConfirmAgentStart" BinaryRef="CompanionUpdateHelper"
+                  ExeCommand="--confirm-agent-start" Execute="deferred" Impersonate="no" Return="check" />
+    <CustomAction Id="CheckRemoteMaintenance" BinaryRef="CompanionUpdateHelper"
+                  ExeCommand="--check-remote-maintenance" Execute="deferred" Impersonate="no" Return="check" />
     <CustomAction Id="CloseCompanionBeforeMaintenance" BinaryRef="CompanionUpdateHelper"
                   ExeCommand="--close-companion-for-update" Execute="deferred"
                   Impersonate="no" Return="check" />
@@ -145,6 +163,8 @@
       <Custom Action="CloseCompanionBeforeCost" Sequence="790" Condition="NOT UPGRADINGPRODUCTCODE" />
       <!-- Deferred actions are queued. Flush only the lifecycle action here,
            before old-product removal and any component/service/file script. -->
+      <Custom Action="CheckRemoteMaintenance" Sequence="1505"
+              Condition='NOT UPGRADINGPRODUCTCODE AND NOT (REMOVE~="ALL") AND (Installed OR WIX_UPGRADE_DETECTED OR MP_LEGACY_HELPER)' />
       <Custom Action="CloseCompanionBeforeMaintenance" Sequence="1510"
               Condition="NOT UPGRADINGPRODUCTCODE" />
       <InstallExecute After="CloseCompanionBeforeMaintenance" />
@@ -159,6 +179,7 @@
               Condition='EXISTINGPORTAL32 AND NOT EXISTINGPORTAL64 AND PORTAL = "https://support.8westit.com"' />
       <Custom Action="PreservePortal64" After="PreservePortal32"
               Condition='EXISTINGPORTAL64 AND PORTAL = "https://support.8westit.com"' />
+      <Custom Action="ConfirmAgentStart" After="StartServices" Condition='NOT (REMOVE~="ALL") AND NOT UPGRADINGPRODUCTCODE' />
       <Custom Action="MarkInstallCommitted" Before="InstallFinalize"
               Condition='NOT (REMOVE~="ALL")' />
     </InstallExecuteSequence>
@@ -179,6 +200,7 @@
       <ComponentGroupRef Id="WestyComponents" />
       <ComponentGroupRef Id="EndpointRuntimeComponents" />
       <ComponentGroupRef Id="CuaRuntimeComponents" />
+      <ComponentGroupRef Id="FronteraDesktopComponents" />
       <?ifdef FronteraConsoleBin ?>
       <ComponentGroupRef Id="FronteraConsoleComponents" />
       <?endif ?>
@@ -195,9 +217,9 @@
           <Directory Id="WESTYFOLDER" Name="Westy" />
           <Directory Id="RUNTIMEFOLDER" Name="Runtime" />
           <Directory Id="CUAFOLDER" Name="Cua" />
-          <?ifdef FronteraConsoleBin ?>
-          <Directory Id="FRONTERAFOLDER" Name="Frontera" />
-          <?endif ?>
+          <Directory Id="FRONTERAFOLDER" Name="Frontera">
+            <Directory Id="FRONTERAUI" Name="ui" />
+          </Directory>
         </Directory>
       </Directory>
     </StandardDirectory>
@@ -256,6 +278,8 @@
           <RegistryValue Type="string" Name="PortalUrl" Value="[PORTAL]" KeyPath="yes" />
           <RegistryValue Type="string" Name="EnrollKey" Value="[ENROLLKEY]" />
           <RegistryValue Id="regEnrollToken" Type="string" Name="EnrollToken" Value="[ENROLLTOKEN]" />
+          <RegistryValue Id="regWakeTarget" Type="string" Name="FronteraWakeTarget" Value="$(var.FronteraWakeTarget)" />
+          <RegistryValue Id="regInstallReceipt" Type="string" Name="VerifiedInstaller" Value="pending" />
           <RegistryValue Id="regInstallSource" Type="string" Name="InstallSource" Value="[OriginalDatabase]" />
           <RegistryValue Type="string" Name="PortalDefaultedForLegacyFile"
                          Value="[PORTALDEFAULTEDFORLEGACYFILE]" />
@@ -263,10 +287,6 @@
                version, so cleanup remains fail-closed until the commit action overwrites it. -->
           <RegistryValue Type="string" Name="InstallCommitVersion" Value="pending" />
         </RegistryKey>
-      </Component>
-
-      <Component Id="cmpRustDeskSetup" Guid="97CE959D-5121-47A0-9E0B-C3D380960FB8" Bitness="always64">
-        <File Id="RustDeskSetup" Source="rustdesk-setup.exe" KeyPath="yes" />
       </Component>
 
     </ComponentGroup>
@@ -291,9 +311,25 @@
         <File Id="CuaRuntimeNotice" Source="$(sys.SOURCEFILEDIR)..\CuaRuntime\upstream\CUA-NOTICE.txt" KeyPath="yes" />
       </Component>
     </ComponentGroup>
+    <!-- Reuse the production component identities and key paths after transactional removal. -->
+    <ComponentGroup Id="FronteraDesktopComponents">
+      <Component Id="cmpFronteraHost" Guid="B2CC9718-0C8A-4655-B344-8DEF65C5A6F1" Directory="FRONTERAFOLDER" Bitness="always64">
+        <File Id="FronteraExe" Source="$(var.FronteraDesktopBin)\Frontera.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="cmpFronteraDll" Guid="BEC469AC-A056-4783-9178-3D7612D330AC" Directory="FRONTERAFOLDER" Bitness="always64">
+        <File Id="FronteraDll" Source="$(var.FronteraDesktopBin)\BouncyCastle.Cryptography.dll" ShortName="BCCRYPT.DLL" KeyPath="yes" />
+      </Component>
+      <Component Id="cmpFronteraUiIndex" Guid="C1E602A4-2590-4C33-A8CB-E34A8BE65D2C" Directory="FRONTERAUI" Bitness="always64">
+        <File Id="FronteraIndex" Source="$(var.FronteraDesktopBin)\ui\index.html" KeyPath="yes" />
+      </Component>
+      <Component Id="cmpFronteraUiMain" Guid="C5013022-3762-491C-9BBB-1EAAE5A21A3E" Directory="FRONTERAUI" Bitness="always64">
+        <File Id="FronteraMain" Source="$(var.FronteraDesktopBin)\ui\main.js" KeyPath="yes" />
+      </Component>
+      <Component Id="cmpFronteraUiStyle" Guid="F9BF5009-94BB-4AD0-87D9-A5C3BD1885B2" Directory="FRONTERAUI" Bitness="always64">
+        <File Id="FronteraStyle" Source="$(var.FronteraDesktopBin)\ui\style.css" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
     <?ifdef FronteraConsoleBin ?>
-    <!-- Only in the private Frontera pilot, see Build-FronteraPilot.ps1. Every other package has none of this. The folder is the
-         one of the Frontera helper's own package and keeps the rights that it inherits from Program Files. -->
     <ComponentGroup Id="FronteraConsoleComponents" Directory="FRONTERAFOLDER">
       <Component Id="cmpFronteraPeer" Guid="2BB4182F-1878-4AFD-8015-C7C3142964DA" Bitness="always64">
         <File Id="FronteraPeerExe" Source="$(var.FronteraConsoleBin)\Frontera.Peer.exe" KeyPath="yes" />

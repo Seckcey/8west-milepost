@@ -185,7 +185,7 @@ namespace EightWest.Agent
                     if (active != null && (activeRevision != seen || !active.SameInputs(offer) || expired))
                     {
                         Log.Info(expired ? "The prepared update expired after 24 hours." : UpdateFailure.Cancelled);
-                        Discard();
+                        Discard(false);
                         if (activeRevision == seen) continue;
                     }
                     if (stopping) continue;
@@ -194,7 +194,7 @@ namespace EightWest.Agent
                     if (!ops.Enabled())
                     {
                         if (active != null) Log.Info("The update was cancelled because automatic updates were turned off.");
-                        Discard();
+                        Discard(false);
                         continue;
                     }
                     if (!ops.Allowed(offer)) { Discard(false); continue; }
@@ -234,7 +234,7 @@ namespace EightWest.Agent
                     bool cancelled;
                     lock (sync) cancelled = stopped || revision != seen;
                     Log.Warn(cancelled ? UpdateFailure.Cancelled : UpdateFailure.Explain(ex));
-                    try { Discard(); } catch { Log.Warn("The agent could not remove the unfinished update files."); }
+                    try { Discard(!cancelled); } catch { Log.Warn("The agent could not remove the unfinished update files."); }
                 }
             }
         }

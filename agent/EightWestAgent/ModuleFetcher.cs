@@ -382,7 +382,7 @@ namespace EightWest.Agent
             var keepDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var keepFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             Exception incomplete = null;
-            foreach (var pin in want)
+            foreach (var pin in want.Concat(new[] { RustDeskManager.Package }))
             {
                 string file = pin.StorePath(store.Install), dir = Path.GetDirectoryName(file);
                 keepFiles.Add(file); keepFiles.Add(file + ".part"); keepDirs.Add(dir); keepDirs.Add(Path.GetDirectoryName(dir));

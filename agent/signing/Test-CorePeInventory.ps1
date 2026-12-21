@@ -1,12 +1,12 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$Path)
+param([Parameter(Mandatory)][string]$Path, [switch]$FronteraConsole)
 $ErrorActionPreference = 'Stop'
-. "$PSScriptRoot/../Test-MilepostMsi.ps1" -MsiPath $Path
+. "$PSScriptRoot/../Test-MilepostMsi.ps1" -MsiPath $Path -FronteraConsole:$FronteraConsole
 $Path = (Resolve-Path -LiteralPath $Path).Path
-$null = Test-MilepostMsi $Path
+$null = Test-MilepostMsi $Path -FronteraConsole:$FronteraConsole
 $root = [IO.Directory]::CreateDirectory((Join-Path ([IO.Path]::GetTempPath()) ('core-pe-' + [guid]::NewGuid().ToString('N')))).FullName
 $installer = $db = $null
-$firstParty = @('File/EightWestAgentExe','File/WestyDesktopExe','Binary/CompanionUpdateHelper')
+$firstParty = @('File/EightWestAgentExe','File/WestyDesktopExe','Binary/CompanionUpdateHelper','File/FronteraExe','File/FronteraPeerExe','File/FronteraConsoleExe')
 function Write-PeStatus([string]$Entry,[string]$File,[string]$Name) {
     $stream = [IO.File]::OpenRead($File)
     $reader = [IO.BinaryReader]::new($stream)
@@ -26,6 +26,7 @@ function Write-PeStatus([string]$Entry,[string]$File,[string]$Name) {
     $sig = Get-AuthenticodeSignature -LiteralPath $File
     $signer = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { '(none)' }
     Write-Host "$Entry | $Name | $((Get-Item $File).Length) bytes | $($sig.Status) | $signer"
+    if ($Entry -ceq 'File/FronteraDll') { Assert-MpVerifier $File; return }
     if ($Entry -ceq 'File/SharpSnmpLibDll') { Assert-MpSharpSnmpPublisher $File }
     if ($sig.Status -ne 'Valid' -and !($Entry -cin $firstParty -and $sig.Status -eq 'NotSigned')) {
         throw "A15: $Entry has signature status $($sig.Status)."

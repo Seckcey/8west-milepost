@@ -15,6 +15,7 @@ namespace EightWest.Agent
         private int _fronteraEnrollmentInFlight;
         private bool _fronteraStopped;
         private FronteraTunnelOffer _fronteraOffer;
+        private FronteraTunnelOffer.FleetInstallation _fleetInstallation;
         private WorkerFronteraRun _fronteraRun;
         private FronteraInstalledForeground _fronteraForeground;
         private FronteraPauseSetting _fronteraPause;
@@ -54,7 +55,17 @@ namespace EightWest.Agent
             {
                 bool successful = true;
                 var response = testSend != null ? testSend(request, body) : client.SendHeartbeat(request, body, out successful);
-                if (successful) ApplyFronteraHeartbeat(heartbeat, response);
+                if (successful)
+                {
+                    ApplyFronteraHeartbeat(heartbeat, response);
+                    var state = _state;
+                    if (heartbeat.Order != 0 && state != null && heartbeat.Bearer == state.AuthToken
+                        && heartbeat.Origin == FronteraOrigin(_cfg) && response != null
+                        && response.TryGetValue("ok", out var accepted) && Equals(accepted, true)
+                        && body is Dictionary<string, object> sent && sent.TryGetValue("frontera_update", out var report)
+                        && report is Dictionary<string, string> failure && failure.TryGetValue("installer_sha256", out var hash))
+                        state.AcknowledgeInstallerFailure(hash);
+                }
                 return response;
             }
             catch (ApiException ex) when (ex.StatusCode == 401 || ex.StatusCode == 403)
@@ -95,7 +106,7 @@ namespace EightWest.Agent
                 if (_fronteraAgentId == 0) _fronteraAgentId = FronteraTunnelOffer.ReadAgentId(response);
                 _fronteraOffer = heartbeat.CanPublish && !FronteraIsolated
                     && FronteraTunnelOffer.TryRead(response, heartbeat.Origin, heartbeat.Bearer,
-                    _fronteraAgentId, FronteraElapsedMilliseconds, out var next)
+                    _fronteraAgentId, FronteraElapsedMilliseconds, out var next, Volatile.Read(ref _fleetInstallation))
                     && (!next.Console || next.Candidate == Volatile.Read(ref _fronteraConsole)?.Candidate) ? next.BindEpoch(_fronteraOffer) : null;
             }
             NotifyFronteraRun();
@@ -266,6 +277,12 @@ namespace EightWest.Agent
                         exchange, hooks?.FronteraBrokerExpiry, readConsole: hooks == null && host is FronteraInstalledForeground
                             ? FronteraTunnelWindows.ReadConsoleState : null,
                         admission: hooks == null ? ReadFronteraAdmission : (Func<long?>)null, follow: () => Volatile.Read(ref _fronteraConsole));
+                    if (hooks == null)
+                    {
+                        existing.ReadWake = FronteraFleetWake.ReadAsync;
+                        existing.Maintenance = () => !string.IsNullOrEmpty(_state?.LaunchedUpdateDirectory);
+                        _state.FronteraBusy = () => existing.HasOpenAttempt;
+                    }
                     Volatile.Write(ref _fronteraRun, existing);
                 }
             }

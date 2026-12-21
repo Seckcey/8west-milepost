@@ -14,6 +14,16 @@ namespace EightWest.Agent
 
         private static void Main(string[] args)
         {
+            if (args.Length == 1 && args[0] == "--confirm-agent-start")
+            {
+                Environment.ExitCode = FleetInstaller.StableService() ? 0 : 1;
+                return;
+            }
+            if (args.Length == 1 && args[0] == "--check-remote-maintenance")
+            {
+                Environment.ExitCode = FleetInstaller.CheckMaintenance() ? 0 : 1;
+                return;
+            }
             if (args.Length == 1 && args[0] == "--close-companion-before-cost")
             {
                 Environment.ExitCode = CompanionUpdatePreflight.Run();
@@ -46,6 +56,7 @@ namespace EightWest.Agent
             if (args.Length > 0 && args[0].Equals(
                     "--mark-install-committed", StringComparison.OrdinalIgnoreCase))
             {
+                FleetInstaller.SaveInstallation();
                 var marked = LegacyConfigFileMigration.TryWriteInstallCommitMarker(Worker.Version);
                 RuntimeDiagnostics.Phase("install_commit_marker_completed",
                     "success=" + (marked ? "true" : "false"));

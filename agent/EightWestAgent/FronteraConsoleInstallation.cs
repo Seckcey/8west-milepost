@@ -26,6 +26,11 @@ namespace EightWest.Agent
         {
             ["agent"] = "EightWestAgent.exe", ["peer"] = "Frontera.Peer.exe", ["helper"] = "Frontera.Console.exe", ["verifier"] = "BouncyCastle.Cryptography.dll",
         };
+        private static readonly Dictionary<string, string> FleetFiles = new Dictionary<string, string>(Files, StringComparer.Ordinal)
+        {
+            ["desktop"] = "Frontera.exe", ["index"] = "ui/index.html", ["main"] = "ui/main.js", ["style"] = "ui/style.css",
+        };
+        internal bool FleetSet => Volatile.Read(ref _verified)?.Digests.Count == FleetFiles.Count;
         private static readonly Dictionary<string, string> Protocols = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["tunnel"] = Wire.Protocol, ["peer_link"] = "FPL1", ["peer_control"] = "FPC1", ["helper_control"] = "FHC1", ["records"] = FronteraConsoleContract.Records,
@@ -85,7 +90,7 @@ namespace EightWest.Agent
         internal bool IsPeer(string approved, Stream image) => Fits("peer", approved, image);
         internal bool IsHelper(string approved, Stream image) => Fits("helper", approved, image);
 
-        private string PathOf(string part) => part == "agent" ? _agent : Path.Combine(_folder, Files[part]);
+        private string PathOf(string part) => part == "agent" ? _agent : Path.Combine(_folder, FleetFiles[part].Replace('/', Path.DirectorySeparatorChar));
 
         private bool Fits(string part, string approved, Stream image)
             => Volatile.Read(ref _verified) is Verified now && now.Candidate == approved && DigestOf(image) == now.Digests[part]
@@ -164,7 +169,8 @@ namespace EightWest.Agent
         private string Stamp()
         {
             var lines = new List<string>();
-            foreach (var path in Files.Keys.Select(PathOf).Concat(new[] { Path.Combine(_folder, ManifestName), Path.Combine(_folder, CatalogName) }))
+            var names = _system is WindowsSystem ? FleetFiles.Keys : Files.Keys;
+            foreach (var path in names.Select(PathOf).Concat(new[] { Path.Combine(_folder, ManifestName), Path.Combine(_folder, CatalogName) }))
             {
                 var file = new FileInfo(path);
                 if (!file.Exists) return null;
@@ -182,6 +188,7 @@ namespace EightWest.Agent
             using (var manifest = _system.Pin(path, stream => (content = ReadAll(stream)) != null))
             {
                 if (manifest == null || !TryReadManifest(content, out var named)) return null;
+                if (_system is WindowsSystem && named.Count != FleetFiles.Count) return null;
                 var digest = FronteraTunnelProof.Hash(content);
                 if (!_system.Vouched(Path.Combine(_folder, CatalogName), path, manifest, digest)) return null;
                 foreach (var part in named)
@@ -209,12 +216,15 @@ namespace EightWest.Agent
         {
             digests = null;
             if (!Wire.TryDecode(content, out var all) || !Wire.Exact(all, "contract", "payload", "components", "protocols")
-                || !Equals(all["contract"], Contract) || !Equals(all["payload"], Wire.ConsolePayload)
-                || !(all["components"] is Dictionary<string, object> components) || !Wire.Exact(components, Files.Keys.ToArray())
+                || !Equals(all["payload"], Wire.ConsolePayload)) return false;
+            var parts = Equals(all["contract"], Contract) ? Files :
+                Equals(all["contract"], "frontera-console-components-v2") ? FleetFiles : null;
+            if (parts == null
+                || !(all["components"] is Dictionary<string, object> components) || !Wire.Exact(components, parts.Keys.ToArray())
                 || !(all["protocols"] is Dictionary<string, object> protocols) || !Wire.Exact(protocols, Protocols.Keys.ToArray())
                 || Protocols.Any(it => !Equals(protocols[it.Key], it.Value))) return false;
             var read = new Dictionary<string, string>(StringComparer.Ordinal);
-            foreach (var name in Files)
+            foreach (var name in parts)
             {
                 if (!(components[name.Key] is Dictionary<string, object> part) || !Wire.Exact(part, "file", "sha256")
                     || !Equals(part["file"], name.Value) || !Wire.IsDigest(part["sha256"] as string)) return false;

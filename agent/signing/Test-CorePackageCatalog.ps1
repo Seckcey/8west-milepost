@@ -6,7 +6,8 @@ param([Parameter(Mandatory)]$Catalog, [Parameter(Mandatory)][string]$MsiPath,
       [Parameter(Mandatory)][string]$InventoryHash)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-. "$PSScriptRoot/../Test-MilepostMsi.ps1" -MsiPath $MsiPath -ExpectedVersion $ExpectedVersion
+$withConsole = $ExpectedVersion -notin '1.35.3','1.35.3.0'
+. "$PSScriptRoot/../Test-MilepostMsi.ps1" -MsiPath $MsiPath -ExpectedVersion $ExpectedVersion -FronteraConsole:$withConsole
 function Assert-Fields($Object,[string[]]$Names) {
     if ($Object -isnot [pscustomobject] -or (Compare-Object -CaseSensitive $Names @($Object.PSObject.Properties.Name))) { throw 'REFUSED: unexpected catalog fields.' }
 }
@@ -38,7 +39,7 @@ for ($i=0; $i -lt $pins.Count; $i++) {
     if ($m.name -cne $pin.name -or $m.version -cne $pin.version -or $m.sha256 -cne $pin.sha256 -or
         ($m.bytes -isnot [int] -and $m.bytes -isnot [long]) -or $m.bytes -ne $pin.bytes) { throw "REFUSED: catalog module differs from $($pin.name) pin." }
 }
-$result = Test-MilepostMsi -Path $MsiPath -Version $ExpectedVersion
+$result = Test-MilepostMsi -Path $MsiPath -Version $ExpectedVersion -FronteraConsole:$withConsole
 # The validator independently compares both sealed modules with the same runtime.json pins and checks the empty payload array.
 $versions = ConvertFrom-Json $result.Seal.MP_PACKAGE_VERSIONS
 $features = ConvertFrom-Json $result.Seal.MP_PACKAGE_FEATURES

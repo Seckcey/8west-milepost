@@ -325,7 +325,7 @@ function Assert-UpgradeImageBytes([string]$File,$Pin) {
 function Invoke-CoreUpgradeScenario {
     param([string]$PredecessorMsi,[string]$PredecessorSha256)
     Set-FixtureStep 'prepare the 1.28.0 predecessor'
-    . "$repo/agent/Test-MilepostMsi.ps1" -MsiPath $coreMsi
+    . "$repo/agent/Test-MilepostMsi.ps1" -MsiPath $coreMsi -FronteraConsole
     if ($Scenario -ceq 'Updater') {
         $portalBase = "https://127.0.0.1:$port"
         $phpDirectivePath = New-PortalCoreDirectiveFile $portalBase
@@ -480,12 +480,15 @@ function Invoke-CoreUpgradeScenario {
     foreach ($file in $executionBundle,$cuaBundle) {
         if (Test-Path -LiteralPath $file) { throw "$Scenario retained old bundled executable [$file]." }
     }
-    foreach ($path in 'Runtime/LICENSE','Runtime/NOTICE','Cua/CUA-LICENSE.txt','Cua/CUA-NOTICE.txt','rustdesk-setup.exe') {
+    if (Test-Path -LiteralPath "$install/rustdesk-setup.exe") { throw 'The fleet upgrade left an installed vendor setup file.' }
+    foreach ($path in 'Runtime/LICENSE','Runtime/NOTICE','Cua/CUA-LICENSE.txt','Cua/CUA-NOTICE.txt',
+        'Frontera/Frontera.exe','Frontera/Frontera.Console.exe','Frontera/Frontera.Peer.exe',
+        'Frontera/ui/index.html','Frontera/ui/main.js','Frontera/ui/style.css','Frontera/frontera-console.cat') {
         if (!(Test-Path -LiteralPath "$install/$path" -PathType Leaf)) { throw "$Scenario missing $path." }
     }
     if ($Scenario -ceq 'Lite') {
         & "$build/bin/EightWestAgent.Tests/release/EightWestAgent.Tests.exe" --core-healthy-rustdesk
-        if ($LASTEXITCODE) { throw 'A10: the new bundle did not preserve a healthy Lite-installed RustDesk.' }
+        if ($LASTEXITCODE) { throw 'A10: the upgrade did not preserve a healthy Lite-installed RustDesk.' }
     }
     $index=0
     foreach ($pair in @(@($executionStore,$executionPin),@($cuaStore,$cuaPin))) {

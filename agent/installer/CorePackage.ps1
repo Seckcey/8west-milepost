@@ -16,17 +16,85 @@ function Test-MpCoreIncludedFeatures($Value) {
 }
 
 # The file that names the programs of a connection that follows the Windows screen. The Agent accepts exactly this content, see
-# FronteraConsoleInstallation.cs. The verifier is the reviewed library in the Frontera helper's own package.
-function Get-MpFronteraConsoleManifest([string]$Agent, [string]$Peer, [string]$Helper) {
+# FronteraConsoleInstallation.cs. The signed manifest covers the desktop helper, UI and console together.
+function Assert-MpFleetInputs([string]$Version, [string]$Wake, [string]$Console) {
+    if ($Wake -cnotmatch '\Awss://(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,63}(?::[1-9][0-9]{0,4})?\z' -or
+        !$Wake -or ([uri]$Wake).Authority -cne $Wake.Substring(6)) { throw 'Supply the exact approved WSS authority, without a path.' }
+    if (($Version -eq '1.35.3') -ne [string]::IsNullOrEmpty($Console)) { throw 'Only the numbered recovery omits the Windows screen.' }
+    if ($Console -and (Get-Item -LiteralPath (Join-Path $Console 'Frontera.Console.exe')).VersionInfo.ProductVersion -cne '0.1.25') {
+        throw 'Expected Frontera console 0.1.25.'
+    }
+}
+
+# The input directory belongs to the reviewed native build. Copy only the fixed inventory.
+# Pin the approved bytes again after copying. The vendor verifier is never signed here.
+function New-MpFleetLayout {
+    param([string]$InputRoot, [string]$Destination, [string]$Agent, [string]$Version, [string]$Wake,
+          [hashtable]$Approved, [switch]$Signed)
+    $console = $Version -ne '1.35.3'
+    $folder = if ($console) { $InputRoot } else { '' }
+    Assert-MpFleetInputs $Version $Wake $folder
+    $files = @('Frontera.exe','BouncyCastle.Cryptography.dll','ui/index.html','ui/main.js','ui/style.css')
+    if ($console) { $files += 'Frontera.Console.exe','Frontera.Peer.exe','libsodium-LICENSE.txt' }
+    if ($Signed -and (!$Approved -or $Approved.Count -ne $files.Count)) { throw 'Supply the reviewed native input hashes.' }
+    if (Test-Path -LiteralPath $Destination) { throw 'Use a clean Frontera staging directory.' }
+    $null = New-Item -ItemType Directory -Path (Join-Path $Destination 'ui') -Force
+    foreach ($file in $files) {
+        $path = Join-Path $Destination $file
+        Copy-Item -LiteralPath (Join-Path $InputRoot $file) -Destination $path -ErrorAction Stop
+        if (!$Signed) { continue }
+        if ($Approved[$file] -cnotmatch '\A[a-f0-9]{64}\z' -or (Get-FileHash -LiteralPath $path).Hash -ine $Approved[$file]) {
+            throw "Unexpected reviewed input $file."
+        }
+        if ($file.EndsWith('.exe')) {
+            $sig = Get-AuthenticodeSignature -LiteralPath $path
+            if ($sig.Status -ne 'Valid' -or !$sig.TimeStamperCertificate -or
+                $sig.SignerCertificate.Subject -cne (Get-AuthenticodeSignature -LiteralPath $Agent).SignerCertificate.Subject) {
+                throw "Unverified Frontera publisher on $file."
+            }
+        }
+    }
+    $null = Get-MpDesktopDigests $Destination
+    $flags = @('-d', "FronteraDesktopBin=$Destination", '-d', "FronteraWakeTarget=$Wake")
+    if ($console) {
+        $null = New-MpFronteraConsoleManifest $Agent $Destination $Destination
+        $flags += '-d', "FronteraConsoleBin=$Destination"
+    }
+    return $flags
+}
+
+function Get-MpDesktopDigests([string]$Directory) {
+    $result = @{}
+    foreach ($part in @('desktop','Frontera.exe'), @('index','ui/index.html'), @('main','ui/main.js'), @('style','ui/style.css')) {
+        $result[$part[0]] = (Get-FileHash -LiteralPath (Join-Path $Directory $part[1]) -Algorithm SHA256 -ErrorAction Stop).Hash.ToLowerInvariant()
+    }
+    Assert-MpVerifier (Join-Path $Directory 'BouncyCastle.Cryptography.dll')
+    return $result
+}
+
+function Assert-MpVerifier([string]$File) {
+    if ((Get-FileHash -LiteralPath $File -Algorithm SHA256 -ErrorAction Stop).Hash -ine '4f96977e9c67334742c683410b3a361258219f0d3084a5e0bc10fba96cf23a0d') {
+        throw 'The desktop verifier differs from the reviewed provider.'
+    }
+}
+
+function Get-MpFronteraConsoleManifest([string]$Agent, [string]$Peer, [string]$Helper, [hashtable]$Desktop) {
+    foreach ($name in 'desktop','index','main','style') {
+        if (!$Desktop -or $Desktop[$name] -cnotmatch '\A[a-f0-9]{64}\z') { throw "Missing desktop digest for $name." }
+    }
     foreach ($digest in $Agent, $Peer, $Helper) { if ($digest -cnotmatch '\A[a-f0-9]{64}\z') { throw 'The Frontera component manifest needs lowercase SHA-256 digests.' } }
     return (@'
 {
-  "contract": "frontera-console-components-v1",
+  "contract": "frontera-console-components-v2",
   "payload": "frontera_console_v2",
   "components": {
     "agent": { "file": "EightWestAgent.exe", "sha256": "{agent}" },
     "peer": { "file": "Frontera.Peer.exe", "sha256": "{peer}" },
     "helper": { "file": "Frontera.Console.exe", "sha256": "{helper}" },
+    "desktop": { "file": "Frontera.exe", "sha256": "{desktop}" },
+    "index": { "file": "ui/index.html", "sha256": "{index}" },
+    "main": { "file": "ui/main.js", "sha256": "{main}" },
+    "style": { "file": "ui/style.css", "sha256": "{style}" },
     "verifier": { "file": "BouncyCastle.Cryptography.dll", "sha256": "4f96977e9c67334742c683410b3a361258219f0d3084a5e0bc10fba96cf23a0d" }
   },
   "protocols": {
@@ -37,12 +105,12 @@ function Get-MpFronteraConsoleManifest([string]$Agent, [string]$Peer, [string]$H
     "records": "FC02"
   }
 }
-'@).Replace("`r`n", "`n").Replace('{agent}', $Agent).Replace('{peer}', $Peer).Replace('{helper}', $Helper) + "`n"
+'@).Replace("`r`n", "`n").Replace('{agent}', $Agent).Replace('{peer}', $Peer).Replace('{helper}', $Helper).Replace('{desktop}', $Desktop.desktop).Replace('{index}', $Desktop.index).Replace('{main}', $Desktop.main).Replace('{style}', $Desktop.style) + "`n"
 }
 
 # Writes the manifest and its catalog next to the two programs. For a signed package, sign all programs first, call this, and then
 # sign the catalog. Returns the digest by which Milepost knows this candidate.
-function New-MpFronteraConsoleManifest([string]$AgentExe, [string]$ConsoleDirectory) {
+function New-MpFronteraConsoleManifest([string]$AgentExe, [string]$ConsoleDirectory, [string]$DesktopDirectory) {
     $ConsoleDirectory = (Resolve-Path -LiteralPath $ConsoleDirectory).Path
     $manifest = Join-Path $ConsoleDirectory 'frontera-console.json'
     $catalog = Join-Path $ConsoleDirectory 'frontera-console.cat'
@@ -54,7 +122,7 @@ function New-MpFronteraConsoleManifest([string]$AgentExe, [string]$ConsoleDirect
     $null = New-Item -ItemType Directory -Path $alone
     try {
         $source = Join-Path $alone 'frontera-console.json'
-        [IO.File]::WriteAllText($source, (Get-MpFronteraConsoleManifest -Agent $digests[0] -Peer $digests[1] -Helper $digests[2]), [Text.UTF8Encoding]::new($false))
+        [IO.File]::WriteAllText($source, (Get-MpFronteraConsoleManifest -Agent $digests[0] -Peer $digests[1] -Helper $digests[2] -Desktop (Get-MpDesktopDigests $DesktopDirectory)), [Text.UTF8Encoding]::new($false))
         $null = New-FileCatalog -Path $alone -CatalogFilePath $catalog -CatalogVersion 2.0 -ErrorAction Stop
         Move-Item -LiteralPath $source -Destination $manifest
     } finally { Remove-Item -LiteralPath $alone -Recurse -Force }

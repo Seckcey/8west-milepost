@@ -3226,10 +3226,14 @@ namespace EightWest.Agent.Tests
                 parsedDiscoveryV2Credential.Clear();
 
 <<<<<<< HEAD
+<<<<<<< HEAD
             Assert(Worker.Version == "1.36.0", "the agent reports candidate version 1.36.0");
 =======
             Assert(Worker.Version == "1.40.0", "the agent reports candidate version 1.40.0");
 >>>>>>> claude/frontera-140s-agent-78442df3
+=======
+            Assert(Worker.Version == "1.35.2", "the agent reports candidate version 1.35.2");
+>>>>>>> claude/frontera-fleet-agent-78442df3
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
@@ -4045,6 +4049,36 @@ namespace EightWest.Agent.Tests
             try
             {
                 var repairInstallerHash = ComputeSha(repairInstaller);
+
+                var package = RustDeskManager.Package;
+                Assert(package.Name == "rustdesk" && package.Size == 24464752 && package.Version == "1.4.8"
+                    && package.Sha256 == RustDeskManager.DefaultInstallerSha256.ToLowerInvariant()
+                    && EightWest.Endpoint.ModulePins.Current.Count == 2,
+                    "the optional RustDesk package uses the vendor digest and leaves both runtime pins alone");
+                var sources = new List<string>();
+                var absent = new RustDeskManager("", "")
+                {
+                    InstalledProbeForTests = () => false,
+                    SessionProbe = () => false,
+                    PackageSource = () => { sources.Add("package"); return null; },
+                    DownloadFunc = (url, hash, path) =>
+                    {
+                        sources.Add(url == RustDeskManager.DefaultInstallerUrl && hash == RustDeskManager.DefaultInstallerSha256
+                            ? "vendor" : "wrong");
+                        return false;
+                    },
+                };
+                Assert(!absent.EnsureInstalled() && string.Join(",", sources) == "package,vendor",
+                    "an unavailable package immediately tries the same pinned vendor source");
+                sources.Clear();
+                absent.InstalledProbeForTests = () => true;
+                absent.ServiceProbeForTests = () => new RustDeskServiceStatus { Discovered = false };
+                Assert(!absent.EnsureInstalled() && sources.Count == 0
+                    && absent.LastInstallResult.OutcomeCode == "existing_install_requires_repair",
+                    "a partial existing client asks for repair instead of replacing the installation");
+                absent.ServiceProbeForTests = () => new RustDeskServiceStatus { Discovered = true, Running = true };
+                Assert(absent.EnsureInstalled() && sources.Count == 0,
+                    "neither package source is contacted for a running client");
 
                 var freshActiveTrustChecks = 0;
                 var freshActiveLaunches = 0;

@@ -161,7 +161,7 @@
       "expectedPublisher": "8 West Ventures, LLC",
       "timestampMandatory": true,
       "redistributableUnchanged": false,
-      "notes": "Core template: bundles the vendor-signed RustDesk installer (see rustdesk-bundled-installer). The MSI is signed by 8 West IT; the RustDesk payload inside keeps its own vendor signature and is NOT re-signed."
+      "notes": "One immutable core includes Westy and the Frontera set. RustDesk is delivered after enrollment."
     },
     {
       "logicalName": "installer-core-msi-versioned",
@@ -179,8 +179,23 @@
       "notes": "Copy of the signed core MSI. Carries the embedded signature; never re-signed or mutated."
     },
     {
+      "logicalName": "frontera-console-catalog",
+      "pathTemplate": "agent/dist/frontera/frontera-console.cat",
+      "type": "cat",
+      "producer": "New-MpFronteraConsoleManifest",
+      "expectedPublisher": "8 West Ventures, LLC",
+      "party": "first-party",
+      "signBeforePackaging": true,
+      "signAfterPackaging": false,
+      "requiredForRelease": true,
+      "timestampMandatory": true,
+      "redistributableUnchanged": false,
+      "expectedVerificationPolicy": "signtool verify /pa /all /v"
+    },
+    {
       "logicalName": "rustdesk-bundled-installer",
-      "pathTemplate": "agent/installer/rustdesk-setup.exe",
+      "pinnedBytes": 24464752,
+      "pathTemplate": "agent/dist/modules/rustdesk/rustdesk-setup.exe",
       "type": "exe",
       "producer": "RustDesk (third-party vendor)",
       "party": "third-party",
@@ -195,7 +210,7 @@
       "pinnedVersion": "1.4.8",
       "timestampMandatory": false,
       "redistributableUnchanged": true,
-      "notes": "Third-party. 8 West IT must NEVER re-sign it — doing so would strip the vendor's signature and misrepresent authorship. Integrity is guaranteed by the existing pinned SHA-256 gate in build-templates.ps1 (kept in place). The core MSI that bundles it is signed by 8 West IT as a container; the RustDesk payload keeps its own signature."
+      "notes": "The legacy logical name is retained for pin lookups. Separate after-enrollment download. Preserve the original vendor signature and enforce the digest and size before use."
     },
     {
       "logicalName": "cua-driver-exe",

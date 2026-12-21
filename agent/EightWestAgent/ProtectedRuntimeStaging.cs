@@ -153,7 +153,7 @@ namespace EightWest.Agent
                 return TryValidateRegularFile(fullPath, requireMachinePolicy: true, out reason);
             }
 
-            // The MSI-bundled installer lives beside the agent rather than under staging. Check
+            // The downloaded module lives below the protected Agent directory. Check
             // the complete drive-root -> parent chain so a safe file below a replaceable ancestor
             // can never be executed as SYSTEM.
             var parent = Path.GetDirectoryName(fullPath);

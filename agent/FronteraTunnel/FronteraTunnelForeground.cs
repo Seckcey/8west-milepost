@@ -159,6 +159,7 @@ namespace EightWest.Agent
         private readonly Launch _launch;
         private readonly Peer _peer;
         private readonly int _nonceLimit;
+        private bool _renewable;
         private readonly HashSet<string> _used = new HashSet<string>(StringComparer.Ordinal);
         private long _last, _visibleUntil, _preparedAt, _hardUntil, _replyBy;
         private string _outstanding;
@@ -239,7 +240,7 @@ namespace EightWest.Agent
                     approved.Attempt, approved.Staff, approved.Role, approved.Support.ExpiresUnix);
             }
             if (!TryEncode(kind, nonce, payload, out wire)) return false;
-            if (_used.Count >= _nonceLimit || !_used.Add(nonce))
+            if ((!_renewable && _used.Count >= _nonceLimit) || !_used.Add(nonce))
             {
                 wire = null;
                 Close();
@@ -252,6 +253,7 @@ namespace EightWest.Agent
             if (isBegin)
             {
                 _hardUntil = hardUntil;
+                _renewable = _launch.Console && authorization.Data.HardExpiryUnixMilliseconds == FronteraTunnelOffer.RenewableExpiry;
                 _replyBy = Math.Min(Horizon(authorization.VerifiedAt), Math.Min(authorization.ValidUntil, _hardUntil));
             }
             return true;
@@ -267,7 +269,9 @@ namespace EightWest.Agent
                 || authorization.VerifiedUnixMilliseconds <= 0
                 || authorization.Data.HardExpiryUnixMilliseconds <= authorization.VerifiedUnixMilliseconds) return false;
             var lifetime = authorization.Data.HardExpiryUnixMilliseconds - authorization.VerifiedUnixMilliseconds;
-            if (lifetime > MaximumRunMilliseconds || authorization.VerifiedAt > long.MaxValue - lifetime) return false;
+            if ((lifetime > MaximumRunMilliseconds && !(_launch.Console
+                && authorization.Data.HardExpiryUnixMilliseconds == FronteraTunnelOffer.RenewableExpiry))
+                || authorization.VerifiedAt > long.MaxValue - lifetime) return false;
             hardUntil = authorization.VerifiedAt + lifetime;
             return now < hardUntil;
         }

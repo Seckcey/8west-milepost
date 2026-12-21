@@ -1,8 +1,19 @@
 <#
+<<<<<<< HEAD
   Installs the pinned non-console recovery source (1.33.7), upgrades it to the Frontera pilot, goes back with the recovery package and uninstalls, on a
   throwaway GitHub runner. All packages are unsigned. The two programs for the Windows screen are stand-ins: what counts here is
   what Windows Installer does with them, with the service and with the enrollment.
+=======
+  Rehearse a pre-fleet MSI, the standalone helper, takeover, busy deferral and forward recovery.
+  Use the accepted test media and matching reviewed Frontera desktop files on a disposable runner.
+>>>>>>> claude/frontera-fleet-agent-78442df3
 #>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string]$PreviousMsi,
+    [Parameter(Mandatory)][string]$LegacyHelperMsi,
+    [Parameter(Mandatory)][string]$DesktopDirectory
+)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:ImageOS -ne 'win22' -or !$env:RUNNER_TEMP -or (Get-Service EightWestAgent -ErrorAction SilentlyContinue)) {
@@ -19,6 +30,7 @@ function Check([bool]$Good, [string]$Name) { if (!$Good) { throw "Rehearsal: $Na
 
 # Stand-ins. The first one is a real service, so its account, its identity and its access to its own file are used for real.
 $service = @'
+[assembly: System.Reflection.AssemblyInformationalVersion("0.1.25")]
 public sealed class StandIn : System.ServiceProcess.ServiceBase {
     public static void Main() { Run(new StandIn()); }
 }
@@ -30,20 +42,21 @@ if ($LASTEXITCODE -ne 0) { throw 'The stand-in did not build.' }
 Copy-Item "$root\console\Frontera.Peer.exe" "$root\console\Frontera.Console.exe"
 [IO.File]::WriteAllText("$root\console\libsodium-LICENSE.txt", "ISC License`nFrank Denis (stand-in)")
 
-. (Join-Path $agent 'Invoke-MilepostHttpsDownload.ps1')
-$pin = (Get-Content -LiteralPath "$agent\signing\signing-manifest.json" -Raw | ConvertFrom-Json).artifacts | Where-Object logicalName -eq 'rustdesk-bundled-installer'
-$rustDesk = "$root\rustdesk-setup.exe"
-$null = Invoke-MilepostHttpsDownload -Url $pin.downloadUrl -OutFile $rustDesk
-
+$build = @{ DesktopDirectory = $DesktopDirectory; FronteraWakeTarget = 'wss://wake.example.test' }
 $back = & "$agent\New-FronteraRecoverySource.ps1" -OutputDirectory "$root\recovery-source"
 $again = & "$agent\New-FronteraRecoverySource.ps1" -OutputDirectory "$root\recovery-source-2"
 Check ($back.commit -ceq $again.commit) 'the recovery source is the same every time'
+<<<<<<< HEAD
 & git clone --quiet --shared --no-checkout "$root\recovery-source" "$root\accepted-source"
 & git -C "$root\accepted-source" -c advice.detachedHead=false checkout --quiet --detach $back.accepted
 if ($LASTEXITCODE -ne 0) { throw 'The pinned non-console recovery source is not available.' }
 $accepted = & "$agent\Build-FronteraPilot.ps1" -OutputDirectory "$root\accepted" -RustDeskInstaller $rustDesk -SourceRoot "$root\accepted-source"
 $pilot = & "$agent\Build-FronteraPilot.ps1" -OutputDirectory "$root\pilot" -RustDeskInstaller $rustDesk -ConsoleDirectory "$root\console"
 $recovery = & "$agent\Build-FronteraPilot.ps1" -OutputDirectory "$root\recovery" -RustDeskInstaller $rustDesk -SourceRoot $back.source
+=======
+$pilot = & "$agent\Build-FronteraPilot.ps1" @build -OutputDirectory "$root\pilot" -ConsoleDirectory "$root\console"
+$recovery = & "$agent\Build-FronteraPilot.ps1" @build -OutputDirectory "$root\recovery" -SourceRoot $back.source
+>>>>>>> claude/frontera-fleet-agent-78442df3
 & "$PSScriptRoot\Test-FronteraPilotPackage.ps1" -PilotDirectory "$root\pilot" -RecoveryDirectory "$root\recovery"
 
 function Invoke-Installer([string]$Name, [string]$Arguments) {
@@ -65,13 +78,17 @@ function Invoke-Installer([string]$Name, [string]$Arguments) {
 function Assert-Installed([string]$Version, [bool]$Console) {
     $entries = @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' | Where-Object { $_.PSObject.Properties['DisplayName'] -and $_.DisplayName -ceq 'Milepost Agent' })
     Check ($entries.Count -eq 1 -and $entries[0].DisplayVersion -ceq $Version) "Windows lists one Milepost Agent, $Version"
-    foreach ($file in @('EightWestAgent.exe', 'Westy\WestyDesktop.exe', 'SharpSnmpLib.dll', 'rustdesk-setup.exe', 'Westy\WebView2Loader.dll', 'Runtime\LICENSE')) {
+    foreach ($file in @('EightWestAgent.exe', 'Westy\WestyDesktop.exe', 'SharpSnmpLib.dll', 'Westy\WebView2Loader.dll', 'Runtime\LICENSE')) {
         Check (Test-Path -LiteralPath (Join-Path $home64 $file) -PathType Leaf) "$Version has $file"
     }
     Check ((Get-Item "$home64\EightWestAgent.exe").VersionInfo.FileVersion -ceq $Version) "the Agent itself is $Version"
     Check ((Get-Service EightWestAgent).StartType -eq 'Automatic') "$Version keeps the Agent's service"
     Check ((Get-ItemProperty 'HKLM:\SOFTWARE\8WestIT\Agent').EnrollKey -ceq $key) "$Version keeps the enrollment"
-    Check ((Get-Content -Raw "$frontera\Frontera.exe") -ceq 'helper') "$Version leaves the Frontera helper's own files alone"
+    Check (!(Test-Path -LiteralPath "$home64\rustdesk-setup.exe")) "$Version leaves the vendor installer out"
+    foreach ($file in 'Frontera.exe','BouncyCastle.Cryptography.dll','ui/index.html','ui/main.js','ui/style.css') {
+        Check ((Get-FileHash (Join-Path $frontera $file)).Hash -ceq (Get-FileHash (Join-Path $DesktopDirectory $file)).Hash) "$Version owns $file"
+    }
+    Check (@($installer.RelatedProducts($legacyCode)).Count -eq 0) "$Version removed the separate product"
     $parts = 'Frontera.Peer.exe', 'Frontera.Console.exe', 'frontera-console.json', 'frontera-console.cat', 'libsodium-LICENSE.txt'
     $present = @($parts | Where-Object { Test-Path -LiteralPath (Join-Path $frontera $_) })
     $registered = Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\EightWestFronteraPeer'
@@ -79,10 +96,18 @@ function Assert-Installed([string]$Version, [bool]$Console) {
     else { Check ($present.Count -eq 0 -and !$registered) "$Version has none of the five files and no media service" }
 }
 
+<<<<<<< HEAD
 Check ((Invoke-Installer 'accepted' "/i `"$($accepted.msi)`" ENROLLKEY=$key PORTAL=https://127.0.0.1:9") -eq 0) 'the pinned non-console package installs'
 $null = New-Item -ItemType Directory -Force -Path $frontera
 [IO.File]::WriteAllText("$frontera\Frontera.exe", 'helper') # Belongs to the helper's own package.
 Assert-Installed $accepted.version $false
+=======
+Check ((Invoke-Installer 'accepted' "/i `"$PreviousMsi`" ENROLLKEY=$key PORTAL=https://127.0.0.1:9") -eq 0) 'the accepted Agent installs'
+Check ((Invoke-Installer 'legacy' "/i `"$LegacyHelperMsi`"") -eq 0) 'the independent helper installs'
+$installer = New-Object -ComObject WindowsInstaller.Installer
+$legacyCode = '{F53D597C-7D26-49FF-ABFE-8F630B069BDB}'
+Check (@($installer.RelatedProducts($legacyCode)).Count -eq 1) 'the separate product owns the existing helper'
+>>>>>>> claude/frontera-fleet-agent-78442df3
 
 Check ((Invoke-Installer 'pilot' "/i `"$($pilot.msi)`"") -eq 0) 'the pilot installs over it'
 Assert-Installed $pilot.version $true
@@ -101,14 +126,17 @@ Check ((& $digest "$frontera\frontera-console.json") -ceq $pilot.unsigned_candid
 $named = (Get-Content -Raw "$frontera\frontera-console.json" | ConvertFrom-Json).components
 Check ((& $digest "$home64\EightWestAgent.exe") -ceq $named.agent.sha256 -and (& $digest $image) -ceq $named.peer.sha256 -and
     (& $digest "$frontera\Frontera.Console.exe") -ceq $named.helper.sha256) 'it names the installed programs'
-# The folder was made by this test, so only its owner may differ.
+# Only the folder owner may differ.
 $rights = { param($path) (Get-Acl -LiteralPath $path).GetSecurityDescriptorSddlForm('Access') }
 Check ((& $rights $frontera) -ceq (& $rights "$home64\Westy")) "the folder has the rights of the Agent's other folders: $(& $rights $frontera) / $(& $rights "$home64\Westy")"
 Check ((Get-Acl -LiteralPath $image).Sddl -ceq (Get-Acl -LiteralPath "$home64\EightWestAgent.exe").Sddl) "the programs have the rights and the owner of the Agent: $((Get-Acl -LiteralPath $image).Sddl)"
 Start-Service EightWestFronteraPeer
 Check ((Get-Service EightWestFronteraPeer).Status -eq 'Running') 'it can start from this folder'
 
-# It still runs here. The way back has to stop it first.
+Check ((Invoke-Installer 'busy-recovery' "/i `"$($recovery.msi)`"") -ne 0) 'an active media service defers replacement'
+Check ((Get-Service EightWestFronteraPeer).Status -eq 'Running') 'maintenance left the live session alone'
+Assert-Installed $pilot.version $true
+Stop-Service EightWestFronteraPeer
 Check ((Invoke-Installer 'recovery' "/i `"$($recovery.msi)`"") -eq 0) 'the recovery package installs over the pilot'
 Assert-Installed $recovery.version $false
 Check (@(Get-Process 'Frontera.Peer' -ErrorAction SilentlyContinue).Count -eq 0) 'the media service has ended'
@@ -117,5 +145,6 @@ Assert-Installed $recovery.version $false
 
 Check ((Invoke-Installer 'uninstall' "/x `"$($recovery.msi)`"") -eq 0) 'the recovery package uninstalls'
 Check (!(Get-Service EightWestAgent -ErrorAction SilentlyContinue) -and !(Test-Path "$home64\EightWestAgent.exe")) 'nothing of the Agent stays behind'
-Check ((Get-Content -Raw "$frontera\Frontera.exe") -ceq 'helper') "the helper's own files are still there"
+Check (!(Test-Path -LiteralPath "$frontera\Frontera.exe")) 'uninstall removed the desktop helper'
+Check (@($installer.RelatedProducts($legacyCode)).Count -eq 0) 'no second file owner remains'
 Write-Host "PASS $script:passed rehearsal checks."

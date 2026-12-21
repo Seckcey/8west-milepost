@@ -19,12 +19,27 @@ namespace EightWest.Agent
         // For sessions that follow the Windows screen: the digest of the installed parts that Milepost has approved. Null for the
         // older kind. Neither kind ever stands in for the other.
         internal string Candidate { get; }
+        internal const long RenewableExpiry = 253402300799000L;
+        internal string FleetPolicy { get; }
+        internal FleetInstallation Installation { get; }
+        internal bool Fleet => FleetPolicy != null;
+        internal sealed class FleetInstallation
+        {
+            internal readonly string Agent, Helper, Installer;
+            internal FleetInstallation(string agent, string helper, string installer)
+            {
+                Agent = agent;
+                Helper = helper;
+                Installer = installer;
+            }
+        }
+
         internal bool Console => Candidate != null;
         private readonly string _bearer;
         private readonly object _epoch;
 
         private FronteraTunnelOffer(string origin, string bearer, long agentId, long generation, long receivedAt,
-            string candidate, object epoch = null)
+            string candidate, string policy, FleetInstallation installation, object epoch = null)
         {
             Origin = origin;
             _bearer = bearer;
@@ -32,13 +47,15 @@ namespace EightWest.Agent
             Generation = generation;
             ReceivedAt = receivedAt;
             Candidate = candidate;
+            FleetPolicy = policy;
+            Installation = installation;
             _epoch = epoch;
         }
 
         // The caller captures these values from the request that produced the authenticated heartbeat.
         // Current offer publication remains the caller's responsibility after bearer rotation.
         internal static bool TryRead(IDictionary<string, object> heartbeat, string requestBaseUrl,
-            string respondingBearer, long knownAgentId, long receivedAt, out FronteraTunnelOffer offer)
+            string respondingBearer, long knownAgentId, long receivedAt, out FronteraTunnelOffer offer, FleetInstallation installation = null)
         {
             offer = null;
             if (heartbeat == null || knownAgentId <= 0 || receivedAt < 0
@@ -48,22 +65,32 @@ namespace EightWest.Agent
                 || !heartbeat.TryGetValue("ok", out var ok) || !Equals(ok, true)
                 || ReadAgentId(heartbeat) != knownAgentId
                 || !heartbeat.TryGetValue("frontera", out var value) || !(value is IDictionary<string, object> fields)
-                || !TryReadKind(fields, out var candidate)
+                || !TryReadKind(fields, out var candidate, out var policy)
                 || !Equals(fields["contract"], FronteraTunnelWire.Protocol)
                 || Integer(fields["ttl_seconds"]) != LifetimeMilliseconds / 1000)
                 return false;
 
             var generation = Integer(fields["generation"]);
             if (generation <= 0 || generation > MaxGeneration) return false;
-            offer = new FronteraTunnelOffer(origin, respondingBearer, knownAgentId, generation, receivedAt, candidate);
+            if (policy != null && (installation == null || !FronteraTunnelWire.IsDigest(installation.Installer)
+                || string.IsNullOrEmpty(installation.Agent) || string.IsNullOrEmpty(installation.Helper)
+                || generation != 1 + long.Parse(policy.Substring(0, 15), NumberStyles.HexNumber, CultureInfo.InvariantCulture))) return false;
+            offer = new FronteraTunnelOffer(origin, respondingBearer, knownAgentId, generation, receivedAt, candidate, policy,
+                policy == null ? null : installation);
             return true;
         }
 
-        private static bool TryReadKind(IDictionary<string, object> fields, out string candidate)
+        private static bool TryReadKind(IDictionary<string, object> fields, out string candidate, out string policy)
         {
+            policy = null;
             candidate = null;
             if (FronteraTunnelWire.Exact(fields, "contract", "generation", "ttl_seconds")) return true;
-            if (!FronteraTunnelWire.Exact(fields, "contract", "generation", "ttl_seconds", "payload", "candidate_sha256")
+            if (FronteraTunnelWire.Exact(fields, "contract", "generation", "ttl_seconds", "payload", "candidate_sha256", "fleet_policy", "idle_seconds"))
+            {
+                policy = fields["fleet_policy"] as string;
+                if (Integer(fields["idle_seconds"]) != 60 || !FronteraTunnelWire.IsDigest(policy)) return false;
+            }
+            if (policy == null && !FronteraTunnelWire.Exact(fields, "contract", "generation", "ttl_seconds", "payload", "candidate_sha256")
                 || !Equals(fields["payload"], FronteraTunnelWire.ConsolePayload)
                 || !FronteraTunnelWire.IsDigest(fields["candidate_sha256"] as string)) return false;
             candidate = (string)fields["candidate_sha256"];
@@ -88,11 +115,12 @@ namespace EightWest.Agent
         {
             var epoch = previous != null && previous.IsFreshAt(ReceivedAt) && SameBinding(previous)
                 ? previous._epoch : null;
-            return new FronteraTunnelOffer(Origin, _bearer, AgentId, Generation, ReceivedAt, Candidate, epoch ?? new object());
+            return new FronteraTunnelOffer(Origin, _bearer, AgentId, Generation, ReceivedAt, Candidate, FleetPolicy, Installation, epoch ?? new object());
         }
 
         private bool SameBinding(FronteraTunnelOffer offer)
             => offer.Generation == Generation && offer.AgentId == AgentId && offer.Origin == Origin && offer.Candidate == Candidate
+                && offer.FleetPolicy == FleetPolicy && offer.Installation?.Installer == Installation?.Installer
                 && string.Equals(offer._bearer, _bearer, StringComparison.Ordinal);
 
         internal static long ReadAgentId(IDictionary<string, object> heartbeat)

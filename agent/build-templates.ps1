@@ -4,6 +4,9 @@
 #>
 [CmdletBinding()]
 param(
+  [Parameter(Mandatory)][string]$FronteraDirectory,
+  [Parameter(Mandatory)][string]$FronteraWakeTarget,
+  [hashtable]$FronteraSha256,
   [string]$Configuration = "Release",
   [ValidateSet('None', 'Test', 'Production')] [string]$SigningMode = 'None',
   [ValidateSet('CertificateStore', 'ArtifactSigning')] [string]$Provider = 'CertificateStore',
@@ -27,15 +30,6 @@ $instDir = Join-Path $root "installer"
 $outDir  = Join-Path $root "dist\templates"
 $signer  = Join-Path $root "signing\Invoke-MilepostAuthenticode.ps1"
 $validator = Join-Path $root "Test-MilepostMsi.ps1"
-$rustDeskValidator = Join-Path $root "Test-RustDeskInstaller.ps1"
-$httpsDownloader = Join-Path $root "Invoke-MilepostHttpsDownload.ps1"
-$manifest = Get-Content -LiteralPath (Join-Path $root 'signing/signing-manifest.json') -Raw | ConvertFrom-Json
-$rustDeskPin = $manifest.artifacts | Where-Object logicalName -eq 'rustdesk-bundled-installer'
-$rdUrl = $rustDeskPin.downloadUrl
-$rdSha = $rustDeskPin.pinnedSha256
-. $httpsDownloader
-$null = Assert-MilepostHttpsDownloadUri -Url $rdUrl
-
 # 64-char placeholder - MUST stay identical to PLACEHOLDER in portal/public/download.php.
 $placeholder = "8WESTIT-ENROLLKEY-PLACEHOLDER-" + ("0" * (64 - "8WESTIT-ENROLLKEY-PLACEHOLDER-".Length))
 if ($placeholder.Length -ne 64) { throw "Placeholder must be 64 chars (is $($placeholder.Length))." }
@@ -121,44 +115,28 @@ if ($signing) {
 }
 
 Assert-MpSharpSnmpPublisher (Join-Path $binDir 'SharpSnmpLib.dll')
-$rdLocal = Join-Path $instDir "rustdesk-setup.exe"
-$rdUrlVer = ([regex]::Match($rdUrl, '/download/([0-9][0-9.]*)/')).Groups[1].Value
-if ((Test-Path $rdLocal) -and $rdUrlVer -ne "") {
-  $haveVer = (Get-Item $rdLocal).VersionInfo.ProductVersion
-  if ($haveVer -ne $rdUrlVer) {
-    Write-Host "==> Cached RustDesk is $haveVer but URL pins $rdUrlVer - re-downloading" -ForegroundColor Yellow
-    Remove-Item $rdLocal -Force
-  }
+$fleet = Join-Path $root 'dist/frontera'
+$withConsole = $ver -ne '1.35.3'
+$flags = @(New-MpFleetLayout -InputRoot $FronteraDirectory -Destination $fleet -Agent $agentExe -Version $ver -Wake $FronteraWakeTarget `
+    -Approved $FronteraSha256 -Signed:($SigningMode -eq 'Production'))
+if ($withConsole -and $signing) {
+  Invoke-MilepostSigner -ArtifactPath (Join-Path $fleet 'frontera-console.cat') -ReceiptName 'receipt-frontera-catalog.json'
 }
-if (-not (Test-Path $rdLocal)) {
-  Write-Host "==> Downloading RustDesk client to bundle (~24 MB)" -ForegroundColor Cyan
-  $null = Invoke-MilepostHttpsDownload -Url $rdUrl -OutFile $rdLocal
-}
-# HARD integrity + publisher gate: require the exact pinned upstream bytes AND PURSLANE's trusted
-# Authenticode signature. RustDesk keeps that signature and is NEVER re-signed by 8 West IT.
-try {
-  $rdValidation = & $rustDeskValidator -Path $rdLocal -ExpectedSha256 $rdSha
-} catch {
-  Remove-Item $rdLocal -Force
-  throw "rustdesk-setup.exe failed pinned hash/vendor-signature validation; file deleted; NOT bundling. $($_.Exception.Message)"
-}
-Write-Host ("==> Bundling RustDesk {0}  SHA-256 {1} (verified, vendor-signed, not re-signed)" -f `
-  (Get-Item $rdLocal).VersionInfo.ProductVersion, $rdValidation.Sha256) -ForegroundColor Gray
 $packageRoot = Join-Path $root ('dist/packages/' + $packageSource)
 $destination = Join-Path $packageRoot 'core'
 if (Test-Path -LiteralPath $destination) { throw 'Core archive already exists for this source.' }
 $msi = Join-Path $outDir 'agent-template-core.msi'
-wix build -arch x64 $wxs -ext WixToolset.Util.wixext "-d" "EnrollDefault=$placeholder" "-d" "AgentVersion=$msiVer" "-d" "WestyBin=$westyBin" -b $binDir -b $instDir -o $msi
+wix build -arch x64 $wxs -ext WixToolset.Util.wixext "-d" "EnrollDefault=$placeholder" "-d" "AgentVersion=$msiVer" "-d" "WestyBin=$westyBin" @flags -b $binDir -b $instDir -o $msi
 if ($LASTEXITCODE -ne 0) { throw "Core WiX build failed (exit $LASTEXITCODE)." }
 $seal = Set-MpCoreSeal -MsiPath $msi -AgentExe $agentExe -CompanionExe (Join-Path $westyBin 'WestyDesktop.exe') -SourceCommit $packageSource -InventoryHash $inventoryHash
-& $validator -MsiPath $msi -ExpectedVersion $msiVer
+& $validator -MsiPath $msi -ExpectedVersion $msiVer -FronteraConsole:$withConsole
 $bytes = [IO.File]::ReadAllText($msi, [Text.Encoding]::GetEncoding(28591))
 if ($bytes.IndexOf($placeholder) -lt 0) { throw 'Enrollment placeholder missing before signing.' }
 if ($signing) {
   Invoke-MilepostSigner -ArtifactPath $msi -ReceiptName 'receipt-agent-template-core.json'
   & $signer -Mode Verify -Artifact $msi
   if ($LASTEXITCODE -ne 0) { throw 'Core MSI signature verification failed.' }
-  & $validator -MsiPath $msi -ExpectedVersion $msiVer
+  & $validator -MsiPath $msi -ExpectedVersion $msiVer -FronteraConsole:$withConsole
 }
 $file = Get-Item -LiteralPath $msi
 if ($file.Length -ge 30000000) { throw "Core MSI must be below 30,000,000 bytes (got $($file.Length))." }
