@@ -74,8 +74,8 @@ function mp_fleet_alerts_sweep(PDO $pdo, string $now): array
                 $conditions = ['update_silent' => $row['update_held'] ? false : ($online ? $overdue : ($silent ?: null))];
                 if ($online) {
                     $status = json_decode((string)$row['rustdesk_status_json'], true);
-                    $passwordReview = mp_remote_windows_password_review($row);
-                    $conditions['rustdesk_repair'] = $passwordReview !== null || ($status['provision_detail'] ?? '') === 'installer_unconfirmed_repair_required';
+                    $conditions['rustdesk_repair'] = in_array($status['provision_status'] ?? '', ['failed', 'repair_required'], true)
+                        || ($status['provision_detail'] ?? '') === 'installer_unconfirmed_repair_required';
                     $conditions['frontera_receipt'] = false;
                     foreach ($config['fleet']['releases'] as $release) {
                         if (!empty($release['recovery']) || $release['agent_version'] !== $row['agent_version']) continue;
@@ -103,11 +103,7 @@ function mp_fleet_alerts_sweep(PDO $pdo, string $now): array
                             'update_silent' => $overdue ? 'Windows Agent update still pending after 24 hours'
                                 : 'Heartbeat stopped during a Windows Agent update',
                             'frontera_receipt' => 'No matching Frontera installation receipt. Check the signed local MSI source and helper.',
-                            'rustdesk_repair' => match ($passwordReview) {
-                                'legacy' => 'RustDesk has a legacy password. Verify access before rollout.',
-                                'unknown' => 'RustDesk is installed without a known password. Verify access before rollout.',
-                                default => 'RustDesk setup is unconfirmed. Check the service and repair the installation.',
-                            },
+                            'rustdesk_repair' => 'RustDesk setup failed or is unconfirmed. Check the service and repair the installation.',
                             'remote_access_lost' => 'Neither Frontera nor RustDesk reports ready on this online PC',
                         };
                         $active = alert_insert($tx, $id, $key, $key, '', $key === 'remote_access_lost' ? 'critical' : 'warning', 'gt', 0, 1, $message, $now);

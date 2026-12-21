@@ -59,14 +59,22 @@ function agent_update_resolve_current(PDO $pdo, array $identity, bool $consumeTa
             $release = $fleet = null;
             $settings = cfg('frontera', []);
             $raw = $settings['staff_tunnel_v2'] ?? null;
-            if (is_array($raw) && array_key_exists('fleet', $raw) && mp_agent_platform($row) === 'windows') {
-                require_once __DIR__ . '/frontera_offers.php';
-                $profile = mp_frontera_tunnel_config();
-                if (!isset($profile['fleet'])) {
-                    error_log('Invalid Frontera fleet configuration. Windows Agent updates are on hold.');
-                    return null;
+            if (mp_agent_platform($row) === 'windows') {
+                // Atomic, empty marker shared by PHP workers. It never decides eligibility.
+                $hold = sys_get_temp_dir() . '/mp-update-hold-' . hash('sha256', __DIR__);
+                $profile = null;
+                if (is_array($raw) && array_key_exists('fleet', $raw)) {
+                    require_once __DIR__ . '/frontera_offers.php';
+                    $profile = mp_frontera_tunnel_config();
+                    if (!isset($profile['fleet'])) {
+                        if (@mkdir($hold, 0700)) {
+                            error_log('Invalid Frontera configuration. Windows Agent updates are on hold.');
+                        }
+                        return null;
+                    }
                 }
-                if ($profile['tenant_id'] === $tenantId) {
+                if (is_dir($hold)) @rmdir($hold);
+                if ($profile !== null && $profile['tenant_id'] === $tenantId) {
                     if ($profile['fleet']['valid_from'] > time()) return null;
                     $fleet = $profile['fleet'];
                     $target = cfg('agent_update', [])['core_target_version'] ?? '';

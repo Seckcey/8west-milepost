@@ -5639,7 +5639,8 @@ namespace EightWest.Agent.Tests
                                    && legacyWorkerState.RustDeskPassword == retainedLegacyPassword
                                    && !legacyWorkerState.HasVerifiedRustDeskCredential()
                                    && legacyWorkerState.ReportablePassword() == "",
-                                (seeded ? "legacy + verified relay/service/current ID" : "legacy without relay") + " stays unverified and never rotates or promotes the retained credential");
+                                (seeded ? "legacy + verified relay/service/current ID stays unverified" : "legacy without relay stays unverified")
+                                + " and never rotates or promotes the retained credential");
                         }
                         finally
                         {

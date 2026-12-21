@@ -1190,7 +1190,11 @@ $westyTools = mp_agent_modules_view($isWindows, $agent['modules_json'] ?? null);
               <span class="muted small">not recorded</span>
             <?php endif; ?>
           <?php elseif ($isWindows && ($review = mp_remote_windows_password_review($agent)) !== null): ?>
-            <span class="tag tag-error"><?= $review === 'legacy' ? 'Legacy password, unverified' : 'No known RustDesk password' ?></span>
+            <?php if ($review === 'legacy'): ?>
+              <span class="tag tag-error">Legacy password, unverified</span>
+            <?php else: ?>
+              <span class="tag tag-error">No known RustDesk password</span>
+            <?php endif; ?>
             <span class="muted small">Verify access before rollout. The Agent leaves the existing password unchanged.</span>
           <?php elseif ($rdProv === 'ok' && (!$isWindows || $rdCredentialCurrent)): ?>
             verified applied <span class="muted small"><?= e((string)($rdStatus['provision_at'] ?? '')) ?></span>

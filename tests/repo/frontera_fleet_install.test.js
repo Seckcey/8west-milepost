@@ -40,6 +40,7 @@ test('rehearsal builds its media from verified 1.36.0 and the helper source', ()
   assert.match(job, /gh run download[\s\S]*Get-VerifiedPredecessor[\s\S]*1\.36\.0\.0/);
   assert.match(job, /New-FronteraFixture[\s\S]*FronteraHelper\.wxs[\s\S]*Invoke-FronteraPilotRehearsal/);
   assert.doesNotMatch(job, /media_run|frontera-rehearsal/);
+  assert.match(job, /\/frontera\r?\n\s+ref: 3e739a467e73023c71fd39c1b41da1d7d52675e6\b/);
 });
 test('the disposable runner checks both final wake targets and the installed predecessor helper', () => {
   const script = fixture('Invoke-FronteraPilotRehearsal');
@@ -56,6 +57,7 @@ for (const [label, rule] of [
   ['rollback blind spot', /1\.36\.0 .*cannot report.*rollback/],
   ['manual watcher coverage', /no fleet delivery/i],
   ['safe clear order', /hold.*multiple_bad_reports.*before/i],
+  ['offer timing', /start offers while PCs are in use.*ten minutes/i],
   ['helper inventory', /Test-FronteraHelperTakeover/],
   ['profile spelling', /profile's/],
 ]) test('Fleet runbook explains ' + label, () => assert.match(guide, rule));

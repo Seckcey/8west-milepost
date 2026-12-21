@@ -14,7 +14,7 @@ frt_check(mp_fleet_claims_bound(['auth_time' => $now - 900] + $testClaims, $sess
 frt_check(!mp_fleet_valid_profile(['require_mfa' => 'false'] + $fleet)
     && !mp_fleet_second_factor(['8west:mfa_authenticated' => true] + $testClaims), 'No string switches or incomplete claims');
 
-$fixtureLogin = static function (int $uid, ?bool $factor, int $age = 60) use ($root, $csrf): string {
+$fixtureLogin = static function (int $uid, ?bool $factor, int $age = 60, int $checks = 0) use ($root, $csrf): string {
     global $CONFIG;
     $sso = $CONFIG['suite_sso'];
     $role = $uid === 44 ? 'admin' : 'tech';
@@ -22,6 +22,7 @@ $fixtureLogin = static function (int $uid, ?bool $factor, int $age = 60) use ($r
     $session = ['uid' => $uid, 'csrf' => $csrf, 'auth_origin' => $factor === null ? 'local' : 'sso'];
     if ($factor !== null) $session += ['suite_subject' => "t1u$uid", 'suite_tenant_slug' => '8west',
         'suite_role' => $role, 'suite_session_version' => '1.2'];
+    if ($checks) $session['frontera_checks'] = array_fill(0, $checks, time());
     $encoded = '';
     foreach ($session as $key => $value) $encoded .= $key . '|' . serialize($value);
     frontera_fixture_write("$root/sessions/sess_$sid", $encoded);
@@ -121,6 +122,11 @@ try {
     frt_check(!isset(mp_frontera_tunnel_page_state($stale, $badAssets, 'sso', null, mp_frontera_tunnel_now_ms())['wait_target']),
         'A waiting computer still requires a verified viewer');
     $check = ['action' => 'check', 'id' => 31, 'csrf' => $csrf, 'target' => $stale['wait_target']];
+    $busy = $fixtureLogin(42, false, checks: 95);
+    frt_check(frt_local_page($upstream, $busy, $check, true)[0] === 200, 'Allow a full waiting loop');
+    $beforeLimit = file_get_contents("$root/broker/operations");
+    frt_check(frt_local_page($upstream, $busy, $check, true)[0] === 429
+        && file_get_contents("$root/broker/operations") === $beforeLimit, 'Limit repeated checks before relay demand');
     [$code, $body] = frt_local_page($upstream, $browser, $check, true);
     frt_check($code === 200 && json_decode($body, true) === ['state' => 'waiting'], 'Click waits while wake is blocked');
     frontera_fixture_write("$root/broker/replies.json", $savedReplies);

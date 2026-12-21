@@ -416,6 +416,13 @@ try {
             || mp_frontera_tunnel_staff_record_blocks_open($_SESSION[MP_FRONTERA_TUNNEL_STAFF_SLOT] ?? null, mp_frontera_tunnel_now_ms())) {
             mp_frontera_tunnel_staff_reply(403, $unavailable, true);
         }
+        // One 65-second wait at 750 ms intervals fits with room for retries.
+        // Charge before releasing the session lock or requesting another wake.
+        $now = time();
+        $checks = array_filter($_SESSION['frontera_checks'] ?? [], static fn(int $at): bool => $at > $now - 120);
+        if (count($checks) >= 96) mp_frontera_tunnel_staff_reply(429, $unavailable, true);
+        $checks[] = $now;
+        $_SESSION['frontera_checks'] = array_values($checks);
         session_write_close();
         $row = mp_frontera_staff_enrollment(db(), $actor['user_id'], $actor['tenant_id'], $input['id'], liveFields: true);
         $status = !$row ? null : mp_frontera_tunnel_staff_status(db(), $actor['user_id'], $actor['tenant_id'], (int)$row['client_id'], $input['id']);

@@ -39,7 +39,7 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
           repository: ${{ github.repository_owner }}/frontera
-          ref: a128b7bcbf4c3ba2456a3b46d44f4a6f6228504c
+          ref: 3e739a467e73023c71fd39c1b41da1d7d52675e6
           persist-credentials: false
           path: frontera
           sparse-checkout: |

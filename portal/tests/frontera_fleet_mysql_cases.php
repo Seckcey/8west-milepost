@@ -301,9 +301,13 @@ frt_check($sweep()['resolved'] === 1, 'Cleared installer state resolves the repa
 foreach (['degraded', 'legacy'] as $state) {
     $pdo->prepare('UPDATE agents SET rustdesk_status_json=? WHERE id=31')
         ->execute([json_encode(['installed' => true, 'provision_status' => $state])]);
-    frt_check($sweep()['opened'] === 1 && $sweep()['opened'] === 0, "Unverified RustDesk $state warns once");
-    $pdo->exec("UPDATE agents SET rustdesk_status_json='{}' WHERE id=31");
-    frt_check($sweep()['resolved'] === 1, 'Removal resolves unverified password warning');
+    frt_check($sweep()['opened'] === 0 && $sweep()['opened'] === 0, "Unverified RustDesk $state is inventory only");
+    $pdo->prepare('UPDATE agents SET rustdesk_status_json=? WHERE id=31')
+        ->execute([json_encode(['installed' => true, 'provision_status' => 'failed'])]);
+    frt_check($sweep()['opened'] === 1 && $sweep()['opened'] === 0, 'Failed setup still warns once');
+    $pdo->prepare('UPDATE agents SET rustdesk_status_json=? WHERE id=31')
+        ->execute([json_encode(['installed' => true, 'provision_status' => $state])]);
+    frt_check($sweep()['resolved'] === 1, 'Inventory alone does not keep a setup incident open');
 }
 $pdo->exec('UPDATE frontera_health SET generation=generation+1 WHERE agent_id=31');
 frt_check($sweep()['opened'] === 1, 'A different policy generation cannot prove access');
@@ -396,10 +400,16 @@ foreach ([['fleet' => null], ['fleet' => ['broken' => true]], ['enabled' => fals
     frt_check(agent_update_resolve_current($pdo, $row) === null, 'An unusable fleet profile cannot bypass offer tracking');
 }
 ini_set('error_log', $priorLog);
-frt_check(is_file("$root/fleet-errors.log") && str_contains(file_get_contents("$root/fleet-errors.log"), 'Invalid Frontera fleet'),
-    'Broken fleet block logs the Windows update hold');
+frt_check(is_file("$root/fleet-errors.log") && substr_count(file_get_contents("$root/fleet-errors.log"), 'Windows Agent updates are on hold') === 1,
+    'Broken configuration logs once across repeated Windows update checks');
 unset($CONFIG['frontera']['staff_tunnel_v2']['fleet']);
 frt_check((agent_update_resolve_current($pdo, $row)['target_version'] ?? null) === '9.0.0', 'Omitting fleet preserves ordinary updates');
+$CONFIG['frontera']['staff_tunnel_v2'] = ['fleet' => null] + $settings;
+ini_set('error_log', "$root/fleet-errors.log");
+frt_check(agent_update_resolve_current($pdo, $row) === null
+    && substr_count(file_get_contents("$root/fleet-errors.log"), 'Windows Agent updates are on hold') === 2,
+    'A later hold logs again');
+ini_set('error_log', $priorLog);
 $CONFIG['frontera']['staff_tunnel_v2'] = $settings;
 unset($CONFIG['agent_update']);
 require __DIR__ . '/frontera_fleet_http_cases.php';
