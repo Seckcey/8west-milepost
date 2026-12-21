@@ -1585,6 +1585,7 @@ namespace EightWest.Agent
             "bitdefender_install",
             "modules_v1",
             "file_transfer",
+            "computer_rename",
         };
 
         /// <summary>terminal_v2_capable always requests bootstrap key delivery. terminal_v2 is
@@ -1789,7 +1790,10 @@ namespace EightWest.Agent
             for (int i = 0; i < 25; i++) // safety cap per cycle
             {
                 if (_stop.WaitOne(0)) return;
-                var resp = _api.Get("/api/jobs.php");
+                Dictionary<string, object> resp;
+                try { resp = _api.Get("/api/jobs.php"); }
+                catch (ApiException) { throw; } // Preserve authentication failures and retry status.
+                catch { throw new ApiException(0, "job_claim_unreadable"); } // Never propagate parser text from a claim.
                 var job = resp.ContainsKey("job") ? resp["job"] as Dictionary<string, object> : null;
                 if (job == null) return;
 
@@ -1825,6 +1829,28 @@ namespace EightWest.Agent
                         // the RT path owns delivery. Do NOT execute or fabricate a result.
                         Log.Info($"Job {id} is owned by the realtime path; skipping poll execution.");
                     }
+                    continue;
+                }
+
+                if (type == "computer_rename")
+                {
+                    var credential = job.GetValueOrDefaultSafe("credential") as Dictionary<string, object>;
+                    job.Remove("credential");
+                    JobResult renameResult;
+                    JobRunner.ExecGate.Wait();
+                    try
+                    {
+                        renameResult = ComputerRename.Run(payload,
+                            credential.GetValueOrDefaultSafe("account") as string,
+                            credential.GetValueOrDefaultSafe("password") as string,
+                            ComputerRename.WmiRename, () => Environment.MachineName);
+                    }
+                    finally
+                    {
+                        credential?.Clear();
+                        JobRunner.ExecGate.Release();
+                    }
+                    CompletePolledJob(id, renameResult, type);
                     continue;
                 }
 
@@ -2556,13 +2582,13 @@ namespace EightWest.Agent
             var competing = SecurityProductPreflight.Detect();
             Log.Info("Bitdefender preflight: " + SecurityProductPreflight.Describe(competing));
 
-            ReportBitdefenderStage(jobId, "downloading");
             var scratch = BitdefenderInstaller.ScratchDirectory(plan.DeploymentId);
             try
             {
                 System.IO.Directory.CreateDirectory(scratch);
 
-                string link = FetchBitdefenderLink(jobId, plan.Ticket);
+                string link = FetchBitdefenderLink(() => FetchBitdefenderLink(jobId, plan.Ticket),
+                    stage => ReportBitdefenderStage(jobId, stage));
                 if (string.IsNullOrEmpty(link))
                     return BitdefenderOutcome(jobId, "link_unavailable", null, false,
                         "The portal did not provide an authorized installation link.");
@@ -2607,7 +2633,9 @@ namespace EightWest.Agent
         // Exchange the ticket before reporting the download stage.
         internal static string FetchBitdefenderLink(Func<string> fetch, Action<string> report)
         {
-            throw new NotImplementedException("FetchBitdefenderLink");
+            var link = fetch();
+            if (!string.IsNullOrEmpty(link)) report("downloading");
+            return link;
         }
 
         /// <summary>Exchange the one-shot ticket for the private link. Returns null on any refusal.</summary>

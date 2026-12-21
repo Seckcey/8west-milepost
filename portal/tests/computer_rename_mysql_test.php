@@ -8,11 +8,11 @@ $app = core_test_root();
 foreach (glob(__DIR__ . '/../lib/*.php') as $file) {
     core_test_put("$app/lib/" . basename($file), file_get_contents($file));
 }
-foreach (['agent', 'api/jobs', 'api/inventory'] as $page) {
+foreach (['agent', 'api/jobs', 'api/inventory', 'api/svc/job_result'] as $page) {
     core_test_put("$app/public/$page.php", file_get_contents(__DIR__ . "/../public/$page.php"));
 }
 $settings = ['db'=>$config, 'tenancy'=>['mode'=>'pool'], 'force_https'=>true,
-    'app_secret'=>bin2hex(random_bytes(32)), 'base_url'=>'https://fixture.invalid'];
+    'app_secret'=>bin2hex(random_bytes(32)), 'service_secret'=>bin2hex(random_bytes(32)), 'base_url'=>'https://fixture.invalid'];
 core_test_put("$app/config/config.php", '<?php return ' . var_export($settings, true) . ';');
 ini_set('error_log', "$app/php-errors");
 require_once "$app/lib/render.php";
@@ -27,7 +27,7 @@ foreach (['2026-07-01_phase2_alerting.sql', '2026-07-01_phase2_telemetry.sql', '
     mp_test_execute_sql_file($db, mp_test_migration($file));
 }
 foreach (mp_test_sql_statements(file_get_contents(mp_test_migration('2026-06-30_phase1_realtime.sql'))) as $sql) {
-    if (preg_match('/^CREATE TABLE IF NOT EXISTS agent_metrics_latest\b/im', $sql)) $db->exec($sql);
+    if (preg_match('/^CREATE TABLE IF NOT EXISTS (agent_metrics_latest|service_nonces)\b/im', $sql)) $db->exec($sql);
 }
 $db->exec('CREATE TABLE native_job_requests(job_id INT, agent_id INT, client_id INT, tenant_id INT)');
 foreach (['users','clients','automations','audit_log','scripts'] as $table) {
@@ -48,7 +48,7 @@ $insert = $db->prepare("INSERT INTO agents(id,tenant_id,client_id,agent_uid,auth
     os_name,agent_version,capabilities_json,last_seen_at) VALUES(?,?,?,UUID(),?,'OLD','OLD',
     'Windows 11','1.36.0','[\"computer_rename\"]',UTC_TIMESTAMP())");
 $tokens = [];
-foreach (range(1, 36) as $id) {
+foreach (range(1, 48) as $id) {
     $tenant = $id === 2 ? 2 : 1;
     $tokens[$id] = bin2hex(random_bytes(32));
     $insert->execute([$id, $tenant, $tenant, hash('sha256', $tokens[$id])]);
@@ -145,7 +145,8 @@ function rename_post(int $id, int $uid, bool $foreign = false): array
     if ($foreign) ft_check($status === 404, 'foreign computer is not found');
     else ft_check(in_array($status, [302,303], true) && str_contains($headers['location'] ?? '', "agent.php?id=$id"),
         'return to computer page');
-    $response = [$body, $headers, file_get_contents($session), "Cookie: EIGHTWEST_RMM=$sid"];
+    clearstatcache(true, $session);
+    $response = [$body, $headers, is_file($session) ? file_get_contents($session) : '', "Cookie: EIGHTWEST_RMM=$sid"];
     ft_check(rename_clean($response), 'private POST response');
     return $response;
 }
@@ -385,7 +386,8 @@ rename_case('owner by-id wake cannot consume or start polling-only rename', func
     $id = rename_queue(25);
     [$code, $wire, $headers] = ft_test_http("jobs.php?job_id=$id", 25);
     $reply = json_decode($wire, true, 16, JSON_THROW_ON_ERROR);
-    return $code === 200 && array_key_exists('job', $reply) && $reply['job'] === null && rename_clean([$wire, $headers])
+    return $code === 200 && array_key_exists('job', $reply) && $reply['job'] === null && $reply['reason'] === 'polling_required'
+        && rename_clean([$wire, $headers])
         && rename_job(25)['status'] === 'queued' && rename_secret($id)
         && rename_poll(25)['credential'] === ['account'=>$account, 'password'=>$marker]
         && !rename_secret($id) && rename_poll(25) === null;
@@ -465,9 +467,70 @@ rename_case('non-staff role cannot request a rename', function () use ($admin, $
         true, $account, $marker, time());
     return $state === 'err' && $job === null && rename_job(33) === null;
 });
+function rename_both_counts(): array
+{
+    return array_map(static fn(int $owner) => (int)tenant_query(db(),
+        'SELECT COUNT(*) FROM computer_rename_secrets WHERE tenant_id=?', [$owner], $owner)->fetchColumn(), [1,2]);
+}
 rename_case('foreign administrator receives 404 and no job', function () {
-    $response = rename_post(34, 2, true);
-    return rename_job(34) === null && rename_private($response);
+    $before = rename_both_counts();
+    $response = rename_post(2, 1, true);
+    return rename_job(2) === null && rename_both_counts() === $before && rename_private($response);
+});
+rename_case('direct foreign computer request is refused', function () {
+    $before = rename_both_counts();
+    [$state, , $id] = rename_request(2);
+    return $state === 'err' && $id === null && rename_job(2) === null && rename_both_counts() === $before;
+});
+rename_case('invalid UTF-8 cannot enter a claim', function () use ($admin, $account) {
+    $before = rename_both_counts();
+    [$state, , $id] = cr_request(db(), rename_agent(34, true), $admin, 'FRONT-2', true, $account, "\xff", time());
+    return $state === 'err' && $id === null && rename_job(34) === null && rename_both_counts() === $before;
+});
+rename_case('inventory does not wait on the shared enrollment key', function () use ($db) {
+    $db->exec("INSERT INTO enrollment_keys(id,client_id,key_value,name_prefix) VALUES(1,1,REPEAT('a',64),'LAB-')");
+    $db->exec("UPDATE agents SET enroll_key_id=1, display_name='LAB-OLD' WHERE id=37");
+    $db->beginTransaction();
+    try {
+        $db->query('SELECT id FROM enrollment_keys WHERE id=1 FOR UPDATE')->fetch();
+        db()->exec('SET SESSION innodb_lock_wait_timeout=1');
+        foreach (['OLD','NEW'] as $name) {
+            mp_inventory_store(db(), rename_agent(37), 1, ['system'=>['hostname'=>$name]]);
+            if (rename_agent(37)['display_name'] !== 'LAB-' . $name) return false;
+        }
+        return true;
+    } finally {
+        $db->rollBack();
+        db()->exec('SET SESSION innodb_lock_wait_timeout=DEFAULT');
+    }
+});
+rename_case('realtime receipts and by-id claims never handle a rename', function () use ($settings, $account, $marker) {
+    $id = rename_queue(38);
+    $path = 'api/svc/job_result.php';
+    $key = $settings['service_secret'];
+    foreach (['queued','running','done','error','expired'] as $state) {
+        if ($state !== 'queued') db()->prepare("UPDATE jobs SET status=?, delivered_via='realtime', picked_at=NOW() WHERE id=?")
+            ->execute([$state, $id]);
+        $before = rename_job(38);
+        $secret = static fn() => tenant_query(db(), 'SELECT * FROM computer_rename_secrets WHERE tenant_id=? AND job_id=?',
+            [1, $id])->fetch(PDO::FETCH_ASSOC);
+        $row = $secret();
+        [$code, $wire, $headers] = ft_test_http("jobs.php?job_id=$id", 38);
+        $claim = json_decode($wire, true, 16, JSON_THROW_ON_ERROR);
+        if ($code !== 200 || !array_key_exists('job', $claim) || $claim['job'] !== null
+            || $claim['reason'] !== 'polling_required' || !rename_clean([$wire, $headers])
+            || !$row || $secret() !== $row || rename_job(38) !== $before) return false;
+        $body = json_encode(['agent_id'=>38, 'tenant_id'=>1, 'job_id'=>$id, 'status'=>'done',
+            'exit_code'=>0, 'output'=>$account . ' ' . $marker], JSON_THROW_ON_ERROR);
+        $now = time();
+        $nonce = bin2hex(random_bytes(18));
+        $sig = hash_hmac('sha256', "POST\n/$path\n$now\n$nonce\n" . hash('sha256', $body), $key);
+        [$status, $reply, $headers] = ft_test_request($path, 'POST', $body, ['Content-Type: application/json',
+            "X-Milepost-Service: $key", "X-Milepost-Timestamp: $now", "X-Milepost-Nonce: $nonce", "X-Milepost-Sign: $sig"]);
+        if ($status !== 409 || (json_decode($reply, true)['error'] ?? '') !== 'Polling result required'
+            || $secret() !== $row || rename_job(38) !== $before || !rename_private([$reply, $headers])) return false;
+    }
+    return true;
 });
 rename_case('withdrawn capability refuses the poll and erases the secret', function () {
     $id = rename_queue(35);
@@ -485,6 +548,38 @@ rename_case('a faulty agent cannot echo credentials into a rename receipt', func
         && $job['output'] === 'The domain account or password was not accepted.'
         && rename_private([$body, $headers]);
 });
+foreach ([
+    [0, 'Renamed to FRONT-2. It takes effect at the next restart.'],
+    [5, 'Access was denied. The account may not be allowed to rename computers in this domain.'],
+    [1326, 'The domain account or password was not accepted.'],
+    [52, 'That computer name is already in use. Windows code 52.'],
+    [2224, 'That computer name is already in use. Windows code 2224.'],
+    [1355, 'The domain controller could not be reached. Windows code 1355.'],
+    [98765, 'The computer could not be renamed. Windows code 98765.'],
+    [0, 'The computer could not be renamed.'],
+    [null, 'The computer could not be renamed.'],
+    [0, null],
+] as $index=>[$exit, $sentence]) {
+    $agentId = 39 + $index;
+    $status = $index === 0 || $sentence === null ? 'done' : 'error';
+    rename_case("poll receipt $status " . ($exit ?? 'absent') . ($sentence === null ? ' malformed name' : ''),
+        function () use ($agentId, $account, $marker, $status, $exit, $sentence) {
+            $id = rename_queue($agentId);
+            if (rename_poll($agentId)['id'] != $id) return false;
+            if ($sentence === null) db()->prepare('UPDATE jobs SET payload=? WHERE id=?')
+                ->execute(['{"new_name":"bad.name","domain":true}', $id]);
+            $before = rename_job($agentId);
+            $receipt = ['job_id'=>$id, 'status'=>$status, 'output'=>$marker . ' ' . $account];
+            if ($exit !== null) $receipt['exit_code'] = $exit;
+            [$code, $body, $headers] = ft_test_http('jobs.php', $agentId, json_encode($receipt, JSON_THROW_ON_ERROR),
+                ['Content-Type: application/json']);
+            $job = rename_job($agentId);
+            if (!rename_private([$body,$headers])) return false;
+            if ($sentence === null) return $code === 503 && $job === $before;
+            return $code === 200 && (json_decode($body, true)['ok'] ?? false)
+                && $job['status'] === $status && $job['output'] === $sentence;
+        });
+}
 rename_case('no password in retained data, sessions or captured logs after claims and refusals', fn() => rename_private());
 rename_case('no raw or base64 credential in any stored column', fn() => rename_all_tables_private());
 echo "\nComputer rename MySQL: $pass passed, $fail failed\n";

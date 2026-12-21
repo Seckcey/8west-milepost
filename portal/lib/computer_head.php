@@ -277,6 +277,9 @@ function mp_computer_head(array $c): void
       <?php if ($canFiles): ?><a class="ep-button" href="file_transfer.php?id=<?= $id ?>">Files</a><?php endif; ?>
     <?php endif; ?>
   </div>
+  <?php if (!empty($c['canRename']) && ($note = cr_pending_note($agent, $agent['last_rename'] ?? null)) !== null): ?>
+    <p class="cp-head-note" role="status"><?= e($note) ?></p>
+  <?php endif; ?>
   <?php if ($native && $agentPlatform === 'linux' && $isAdmin && !$neverSeen && !$canTerminal && !empty($c['terminalWhy'])): ?>
     <p class="cp-head-note"><?= e($c['terminalWhy']) ?></p>
   <?php endif; ?>

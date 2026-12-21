@@ -343,8 +343,8 @@ namespace EightWest.Agent.Tests
 
         private static void AssertBaselineCapabilities(string[] caps)
         {
-            Assert(caps.Length == 29 && caps.Contains("rustdesk_inbound_watch_v1") && caps.Contains("file_transfer"),
-                "exactly 29 baseline capabilities advertised including rustdesk_inbound_watch_v1 and file_transfer");
+            Assert(caps.Length == 30 && caps.Contains("rustdesk_inbound_watch_v1") && caps.Contains("file_transfer") && caps.Contains("computer_rename"),
+                "exactly 30 baseline capabilities advertised including rustdesk_inbound_watch_v1, file_transfer and computer_rename");
             var expected = new[]
             {
                 "heartbeat_presence", "terminal", "terminal_v2_capable", "inventory", "powershell_jobs", "metrics_stream",
@@ -352,7 +352,7 @@ namespace EightWest.Agent.Tests
                 "action_patch_install", "action_patch_reboot", "winget_scan", "action_winget_install", "lan_scan",
                 "lan_agent_install", "lan_agent_install_v2", "snmp_collector", "snmp_interface_polling",
                 "snmp_lldp_topology", "self_update_signed", "realtime_ws", "sensor_av_posture", "action_host_isolate",
-                "sensor_rw_canary", "sensor_usb_storage", "bitdefender_install", "modules_v1", "file_transfer",
+                "sensor_rw_canary", "sensor_usb_storage", "bitdefender_install", "modules_v1", "file_transfer", "computer_rename",
             };
             Assert(new HashSet<string>(caps, StringComparer.Ordinal).SetEquals(expected),
                 "the baseline contains every shipped Windows capability by name");

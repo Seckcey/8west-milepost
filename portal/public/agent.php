@@ -457,17 +457,8 @@ $inv->execute([$id]);
 $invRow = $inv->fetch();
 $inventory = $invRow ? json_decode($invRow['data_json'], true) : null;
 
-$agent['can_rename'] = in_array($user['role'] ?? '', ['admin','tech'], true)
-    && mp_agent_job_decision($agent, 'computer_rename')['ok'];
-if ($agent['can_rename']) {
-    require_once __DIR__ . '/../lib/computer_rename.php';
-    require_once __DIR__ . '/../lib/computer_rename_view.php';
-    $agent['rename_join'] = $inventory['system']['join'] ?? null;
-    $rename = db()->prepare("SELECT j.status, j.payload FROM jobs j JOIN agents a ON a.id=j.agent_id
-        WHERE j.agent_id=? AND a.tenant_id=? AND j.job_type='computer_rename' ORDER BY j.id DESC LIMIT 1");
-    $rename->execute([$id, tenant_require()]);
-    $agent['last_rename'] = $rename->fetch() ?: null;
-}
+require_once __DIR__ . '/../lib/computer_rename_view.php';
+$agent += cr_head_fields(db(), $agent, $user, $inventory);
 
 $patch = patch_status($id);   // Phase 3: latest Windows Update scan (null if none / feature off)
 

@@ -358,8 +358,8 @@ test('i2 AGENT: the Worker wires the governed path and nothing autonomous exists
   assert.match(STATE, /public bool Isolated \{ get; set; \} = false;/, 'the isolated flag persists in AgentState');
   assert.match(STATE, /public string IsolationEvent \{ get; set; \} = "";/, 'the pending event persists (survives a crash before the next heartbeat)');
   assert.match(STATE, /public string IsolationCapturedOutbound \{ get; set; \} = "";/, 'the captured profile actions persist (i5 — restorable after any crash)');
-  assert.match(HARNESS, /caps\.Length == 29 && caps\.Contains\("rustdesk_inbound_watch_v1"\)/,
-    'the harness pins exactly 29 Windows capabilities including rustdesk_inbound_watch_v1');
+  assert.match(HARNESS, /caps\.Length == 30 && caps\.Contains\("rustdesk_inbound_watch_v1"\)/,
+    'the harness pins exactly 30 Windows capabilities including rustdesk_inbound_watch_v1');
   assertWindowsCapabilityBaseline(WORKER, HARNESS);
   assert.match(HARNESS, /IsolationManager\.BuildRuleSet\(/, 'the harness exercises the rule-set builder');
   assert.match(HARNESS, /IsolationManager\.DeadManDue\(/, 'the harness exercises the dead-man boundary');

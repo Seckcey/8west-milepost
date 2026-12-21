@@ -10,7 +10,8 @@ namespace EightWest.Agent.Tests
     {
         private const string Domain = "{\"new_name\":\"FRONT-2\",\"domain\":true}";
         private const string Local = "{\"new_name\":\"FRONT-2\",\"domain\":false}";
-        private static readonly string Account = "EXAMPLE\\" + Guid.NewGuid().ToString("N");
+        private static readonly string UserPart = Guid.NewGuid().ToString("N");
+        private static readonly string Account = "EXAMPLE\\" + UserPart;
         private static readonly string Password = Guid.NewGuid().ToString("N");
 
         internal static void Run(Action<bool, string> check)
@@ -23,7 +24,7 @@ namespace EightWest.Agent.Tests
                 Log.SinkForTests = (level, message) =>
                 {
                     var line = level + " " + message;
-                    disclosed |= line.Contains(Account) || line.Contains(Password);
+                    disclosed |= line.Contains(Account) || line.Contains(UserPart) || line.Contains(Password);
                 };
                 try { check(test() && !disclosed, label); }
                 catch (NotImplementedException) { check(false, label + " (not implemented)"); }
@@ -44,6 +45,9 @@ namespace EightWest.Agent.Tests
             Case("domain logon refused", () =>
                 Result(1326, "The domain account or password was not accepted."));
             Case("unknown return code ends the sentence", () => Result(98765, null));
+            Case("duplicate computer name", () => Result(52, "That computer name is already in use. Windows code 52."));
+            Case("existing domain name", () => Result(2224, "That computer name is already in use. Windows code 2224."));
+            Case("domain controller unavailable", () => Result(1355, "The domain controller could not be reached. Windows code 1355."));
             Case("exception reveals only its type", () =>
             {
                 string Output(string message) => ComputerRename.Run(Domain, Account, Password,
@@ -54,6 +58,14 @@ namespace EightWest.Agent.Tests
             Case("exception is a failure", () => !ComputerRename.Run(Domain, Account, Password,
                 (name, password, account) => throw new InvalidOperationException(Account + Password), () => "OLD").Success);
             Case("missing domain credential never calls WMI", () => Refused(Domain, null, null, "OLD"));
+            foreach (string missing in new[] { null, "" })
+            {
+                Case("incomplete domain account never calls WMI", () => Refused(Domain, missing, Password, "OLD"));
+                Case("incomplete domain password never calls WMI", () => Refused(Domain, Account, missing, "OLD"));
+            }
+            foreach (var invalid in new[] { "pc_1", "abcdefghijklmnop", "12345" })
+                Case("invalid payload name " + invalid, () => Refused(Domain.Replace("FRONT-2", invalid), Account, Password, "OLD"));
+            Case("malformed payload never calls WMI", () => Refused("not JSON", Account, Password, "OLD"));
             Case("unchanged name never calls WMI", () => Refused(Domain, Account, Password, "front-2"));
             Case("workgroup never supplies credentials", () =>
             {
@@ -69,6 +81,8 @@ namespace EightWest.Agent.Tests
             Case("fixed inventory disk in decimal GB", () => Disk(3, 4000000000L, "fixed"));
             Case("removable inventory disk with media", () => Disk(2, 4000000000L, "removable"));
             Case("removable inventory disk without media", () => Disk(2, null, null));
+            Case("network disk excluded", () => Disk(4, 4000000000L, null));
+            Case("optical disk excluded", () => Disk(5, 4000000000L, null));
             Case("only ready fixed drives emit size in GiB", () =>
             {
                 var series = new List<Dictionary<string, object>>();
@@ -93,7 +107,7 @@ namespace EightWest.Agent.Tests
         }
 
         private static bool Safe(string text) =>
-            !string.IsNullOrWhiteSpace(text) && !text.Contains(Account) && !text.Contains(Password);
+            !string.IsNullOrWhiteSpace(text) && !text.Contains(Account) && !text.Contains(UserPart) && !text.Contains(Password);
 
         private static bool Result(uint code, string expected)
         {
@@ -105,7 +119,7 @@ namespace EightWest.Agent.Tests
                 exact = name == "FRONT-2" && password == Password && account == Account;
                 return code;
             }, () => "OLD");
-            return calls == 1 && exact && result.Success == (code == 0) && Safe(result.Output)
+            return calls == 1 && exact && result.ExitCode == unchecked((int)code) && result.Success == (code == 0) && Safe(result.Output)
                 && (expected == null ? Regex.IsMatch(result.Output, @"^[A-Za-z].*\b98765\)?\.?\z") : result.Output == expected);
         }
 
@@ -113,7 +127,7 @@ namespace EightWest.Agent.Tests
         {
             int calls = 0;
             var result = ComputerRename.Run(payload, account, password, (n, p, a) => { calls++; return 0; }, () => current);
-            return calls == 0 && !result.Success && Safe(result.Output);
+            return calls == 0 && !result.Success && Safe(result.Output) && Regex.IsMatch(result.Output, @"^[A-Z].+[.]\z");
         }
 
         private static bool Disk(int type, long? size, string kind)

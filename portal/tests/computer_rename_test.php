@@ -142,7 +142,9 @@ foreach (['domain', 'hybrid', 'workgroup', 'entra', null] as $join) {
 }
 cr_test('head shows a completed rename until inventory catches up', function () use ($done) {
     $text = 'Renamed to DESK. Restart this computer to finish.';
-    return str_contains(cr_test_head(['last_rename'=>$done]), $text)
+    $html = cr_test_head(['last_rename'=>$done]);
+    return str_contains($html, $text)
+        && preg_match('~</div>\s*<p class="cp-head-note" role="status">' . preg_quote($text, '~') . '</p>\s*<dl class="cp-facts">~', $html)
         && !str_contains(cr_test_head(['last_rename'=>$done, 'hostname'=>'DESK']), $text);
 });
 

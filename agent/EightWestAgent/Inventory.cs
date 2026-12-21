@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Management;
+using System.Runtime.InteropServices;
 using Microsoft.Win32;
 
 namespace EightWest.Agent
@@ -35,11 +36,47 @@ namespace EightWest.Agent
             try { return o[p]?.ToString()?.Trim() ?? ""; } catch { return ""; }
         }
 
+        [DllImport("netapi32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        private static extern int NetGetAadJoinInformation(string tenantId, out IntPtr info);
+
+        [DllImport("netapi32.dll", ExactSpelling = true)]
+        private static extern void NetFreeAadJoinInformation(IntPtr info);
+
+        private static bool EntraJoined()
+        {
+            IntPtr info = IntPtr.Zero;
+            try
+            {
+                // DSREG_JOIN_INFO begins with joinType. A user workplace registration is not a device join.
+                return NetGetAadJoinInformation(null, out info) == 0 && info != IntPtr.Zero && Marshal.ReadInt32(info) == 1;
+            }
+            catch (EntryPointNotFoundException) { return false; } // Older Windows versions.
+            finally { if (info != IntPtr.Zero) NetFreeAadJoinInformation(info); }
+        }
+
         private static Dictionary<string, object> System()
         {
             var d = new Dictionary<string, object>();
+            string hostname = Environment.MachineName;
+            d["hostname"] = hostname;
+            try
+            {
+                using (var key = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\ComputerName\ComputerName"))
+                {
+                    var pending = key?.GetValue("ComputerName") as string;
+                    if (!string.IsNullOrEmpty(pending) && !string.Equals(pending, hostname, StringComparison.OrdinalIgnoreCase))
+                        d["pending_hostname"] = pending;
+                }
+            }
+            catch (Exception) { /* A missing optional name must not prevent the inventory report. */ }
+            bool entra = EntraJoined();
             foreach (var cs in Query("SELECT * FROM Win32_ComputerSystem"))
             {
+                if (bool.TryParse(S(cs, "PartOfDomain"), out var joined))
+                {
+                    d["join"] = joined ? (entra ? "hybrid" : "domain") : (entra ? "entra" : "workgroup");
+                    if (joined) d["domain"] = S(cs, "Domain");
+                }
                 d["manufacturer"] = S(cs, "Manufacturer");
                 d["model"] = S(cs, "Model");
                 ulong ram = 0; ulong.TryParse(S(cs, "TotalPhysicalMemory"), out ram);
@@ -76,25 +113,37 @@ namespace EightWest.Agent
         // Map supplied logical disk rows without querying the host.
         internal static List<object> Disks(IEnumerable<Dictionary<string, object>> rows)
         {
-            throw new NotImplementedException("Disks");
-        }
-
-        private static List<object> Disks()
-        {
             var list = new List<object>();
-            foreach (var ld in Query("SELECT DeviceID, Size, FreeSpace FROM Win32_LogicalDisk WHERE DriveType=3"))
+            foreach (var row in rows)
             {
-                double size = 0, free = 0;
-                double.TryParse(S(ld, "Size"), out size);
-                double.TryParse(S(ld, "FreeSpace"), out free);
+                string Field(string key) => row.TryGetValue(key, out var value) ? value?.ToString() ?? "" : "";
+                string type = Field("DriveType");
+                if (type != "2" && type != "3") continue;
+                double.TryParse(Field("Size"), out var size);
+                if (type == "2" && size <= 0) continue;
+                double.TryParse(Field("FreeSpace"), out var free);
                 list.Add(new Dictionary<string, object>
                 {
-                    ["drive"] = S(ld, "DeviceID"),
+                    ["drive"] = Field("DeviceID"),
+                    ["filesystem"] = Field("FileSystem"),
+                    ["label"] = Field("VolumeName"),
+                    ["kind"] = type == "2" ? "removable" : "fixed",
                     ["size_gb"] = Math.Round(size / 1e9, 1),
                     ["free_gb"] = Math.Round(free / 1e9, 1),
                 });
             }
             return list;
+        }
+
+        private static List<object> Disks()
+        {
+            return Disks(Query("SELECT DeviceID, DriveType, Size, FreeSpace, FileSystem, VolumeName FROM Win32_LogicalDisk WHERE DriveType=2 OR DriveType=3").Select(ld =>
+                new Dictionary<string, object>
+                {
+                    ["DeviceID"] = S(ld, "DeviceID"), ["DriveType"] = S(ld, "DriveType"),
+                    ["Size"] = S(ld, "Size"), ["FreeSpace"] = S(ld, "FreeSpace"),
+                    ["FileSystem"] = S(ld, "FileSystem"), ["VolumeName"] = S(ld, "VolumeName")
+                }));
         }
 
         private static List<object> Network()

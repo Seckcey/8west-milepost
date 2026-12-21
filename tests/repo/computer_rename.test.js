@@ -108,3 +108,70 @@ test('computer_rename migration preserves the previous job types and default', (
   assert.deepEqual(types('2026-12-22_computer_rename.sql'),
     [...types('2026-12-10_file_transfers.sql'), "'computer_rename'"]);
 });
+
+const agentSource = file => read('../agent/EightWestAgent/' + file + '.cs');
+const worker = agentSource('Worker');
+const rename = agentSource('ComputerRename');
+const method = (source, signature) => {
+  const start = source.indexOf(signature);
+  assert.notEqual(start, -1, signature);
+  const end = source.indexOf('\n        }', start);
+  assert.ok(end > start);
+  return source.slice(start, end);
+};
+
+test('computer_rename consumes only the claim credential in process and posts a safe polling receipt', () => {
+  const drain = method(worker, 'private void DrainJobs()');
+  assert.match(drain, /resp = _api\.Get\("\/api\/jobs\.php"\)[^]*?var job = resp\.ContainsKey\("job"\) \? resp\["job"\]/);
+  const start = drain.indexOf('if (type == "computer_rename")');
+  assert.ok(start > drain.indexOf('_state.TryMarkJobSeen(id)') && start > 0);
+  const branch = drain.slice(start, drain.indexOf('\n                }', start));
+  assert.match(branch, /var credential = job\.GetValueOrDefaultSafe\("credential"\) as Dictionary<string, object>/);
+  assert.match(branch, /renameResult = ComputerRename\.Run\(payload,\s*credential\.GetValueOrDefaultSafe\("account"\) as string,\s*credential\.GetValueOrDefaultSafe\("password"\) as string,\s*ComputerRename\.WmiRename, \(\) => Environment\.MachineName\)/);
+  assert.match(branch, /finally[^]*?credential\?\.Clear\(\);[^]*?CompletePolledJob\(id, renameResult, type\);\s*continue;/);
+  assert.doesNotMatch(branch, /Log\.|_state\.|File\.|\.Output\b|SaveState|_rt\b/);
+  assert.doesNotMatch(drain, /(?:Log\.\w+|_state\.\w+|File\.\w+|new \w*Exception)\s*\([^;]*\b(?:resp|credential|password|account)\b/i);
+  assert.doesNotMatch(rename, /\b(?:Process|ProcessStartInfo|PowerShell|Log|File|AgentState)\b|\.Message\b|\.ToString\(\)/i);
+  assert.match(rename, /InvokeMethod\("Rename",/);
+  assert.match(method(worker, 'private void CompletePolledJob('), /ExitCode = result.ExitCode[^]*?TryWriteResultViaRest\(pending\)/);
+  assert.match(method(worker, 'private bool TryWriteResultViaRest('), /Post\("\/api\/jobs.php"/);
+  assert.match(method(worker, 'private bool TryWriteResultViaRest('), /\["exit_code"\] = result\.ExitCode/);
+  const realtime = agentSource('RealtimeClient');
+  assert.match(method(realtime, 'private void SweepOutboxFallback('), /RtResultFallbackSecs[^]*?TryRestWriteResult\(r\)/);
+  assert.match(method(realtime, 'private bool TryRestWriteResult('), /Post\("\/api\/jobs\.php"[^]*?\["exit_code"\] = r\.ExitCode/);
+  const client = agentSource('ApiClient');
+  assert.doesNotMatch(method(client, 'private Dictionary<string, object> SendPrepared('), /Log\.|File\.|_state\.|throw [^;]*\braw\b/);
+  assert.doesNotMatch(method(client, 'private Dictionary<string, object> Parse(string s)'), /Log\.|File\.|_state\.|throw [^;]*\bs\b/);
+});
+
+test('computer_rename WMI codes and receipt sentences agree with the portal', () => {
+  const portal = read('lib/computer_rename.php').split('function cr_result_text(')[1].split('\n}')[0];
+  const describe = method(rename, 'internal static string Describe(uint code)');
+  const codes = [...describe.matchAll(/case (\d+):/g)].map(m => Number(m[1])).sort((a,b) => a-b);
+  assert.deepEqual(codes, [5, 52, 1326, 1355, 2224]);
+  for (const code of codes) {
+    const row = portal.split('\n').find(line => line.includes(' => ') &&
+      line.split(' => ')[0].trim().split(', ').includes(String(code)));
+    assert.ok(row, 'missing portal receipt for ' + code);
+    const expected = row.match(/=> ['"](.+)['"],/)[1].replace('$exit', '{code}');
+    const actual = describe.split('case ' + code + ':')[1].match(/^(?:\s*case \d+:)*\s*return \$?"([^"]+)";/);
+    assert.equal(actual?.[1], expected);
+  }
+  assert.match(rename, /ExitCode = unchecked\(\(int\)code\)/);
+});
+
+test('Windows inventory and drive metrics run the tested mappings', () => {
+  const inventory = agentSource('Inventory');
+  const disks = method(inventory, 'private static List<object> Disks()');
+  assert.match(disks, /return Disks\(Query\("[^"]+Win32_LogicalDisk WHERE DriveType=2 OR DriveType=3"\)\.Select/);
+  for (const key of ['hostname','pending_hostname','join','domain']) assert.ok(inventory.includes('["' + key + '"]'));
+  const series = method(agentSource('MetricsCollector'), 'private static void AddDiskSeries(');
+  assert.match(series, /foreach \(var di in DriveInfo\.GetDrives\(\)\)[^]*?AddDiskSeries\(series, di\.Name, di\.DriveType, di\.IsReady, di\.TotalSize, di\.TotalFreeSpace\)/);
+});
+
+test('Bitdefender exchanges its ticket before reporting a download', () => {
+  const install = method(worker, 'private JobResult RunBitdefenderInstall(');
+  assert.match(install, /FetchBitdefenderLink\(\(\) => FetchBitdefenderLink\(jobId, plan\.Ticket\),\s*stage => ReportBitdefenderStage\(jobId, stage\)\)/);
+  assert.doesNotMatch(install, /"downloading"/);
+  assert.equal((worker.match(/"downloading"/g) || []).length, 1);
+});

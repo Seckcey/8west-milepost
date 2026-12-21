@@ -432,22 +432,32 @@ function mp_inventory_hostname_sync(PDO $pdo, array $agentRow, array $system): b
     if (!is_string($name) || !preg_match('/\A[A-Za-z0-9-]{1,63}\z/', $name)) return false;
     $id = (int)$agentRow['id'];
     $tenant = tenant_require();
-    return mp_active_tenant_write($pdo, $tenant, static function (PDO $pdo) use ($tenant, $id, $name): bool {
-        $select = $pdo->prepare("SELECT a.hostname, a.display_name, COALESCE(k.name_prefix,'') AS prefix
-            FROM agents a LEFT JOIN enrollment_keys k ON k.id=a.enroll_key_id AND k.client_id=a.client_id
-            WHERE a.id=? AND a.tenant_id=? AND a.is_archived=0 FOR UPDATE");
+    // Ingest already holds the agent lock. Standalone callers lock only the agent.
+    $standalone = !$pdo->inTransaction();
+    $sync = static function (PDO $pdo) use ($tenant, $id, $name, $standalone): bool {
+        $lock = $standalone && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+        $select = $pdo->prepare('SELECT hostname, display_name, enroll_key_id, client_id
+            FROM agents WHERE id=? AND tenant_id=? AND is_archived=0' . $lock);
         $select->execute([$id, $tenant]);
         $row = $select->fetch(PDO::FETCH_ASSOC);
         if (!$row || strcasecmp($name, $row['hostname']) === 0) return false;
         $display = $row['display_name'];
-        if ($display === $row['prefix'] . $row['hostname']) $display = $row['prefix'] . $name;
+        $prefix = '';
+        if ($row['enroll_key_id'] !== null) {
+            // Enrollment takes key then agent. A consistent read here avoids the reverse lock order.
+            $key = $pdo->prepare('SELECT name_prefix FROM enrollment_keys WHERE id=? AND client_id=?');
+            $key->execute([$row['enroll_key_id'], $row['client_id']]);
+            $prefix = (string)$key->fetchColumn();
+        }
+        if ($display === $prefix . $row['hostname']) $display = $prefix . $name;
         $update = $pdo->prepare('UPDATE agents SET hostname=?, display_name=? WHERE id=? AND tenant_id=? AND is_archived=0');
         $update->execute([$name, $display, $id, $tenant]);
         if ($update->rowCount() !== 1) throw new TenantLifecycleInvalid('inventory agent ownership changed');
         mp_audit_write($pdo, $tenant, null, $id, 'computer_hostname_changed',
             "from={$row['hostname']} to=$name", client_ip(), true);
         return true;
-    });
+    };
+    return $standalone ? mp_active_tenant_write($pdo, $tenant, $sync) : $sync($pdo);
 }
 
 /**
