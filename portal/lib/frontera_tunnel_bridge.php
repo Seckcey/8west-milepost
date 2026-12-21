@@ -46,6 +46,28 @@ function mp_frontera_tunnel_unavailable(): array
 final class FronteraTunnelDiagnostic
 {
     public string $code = 'agent';
+    public ?int $relayMs = null;
+    private bool $sawTime = false;
+
+    // Only the authenticated private response can supply this sample. Never use
+    // the caller's headers, the forwarder's Date, or a second copy.
+    public function readHeader(string $line): int
+    {
+        if (str_starts_with($line, 'HTTP/')) {
+            $this->sawTime = false;
+            $this->relayMs = null;
+        } elseif (strncasecmp($line, 'X-Frontera-Time-Ms:', 19) === 0) {
+            $this->relayMs = !$this->sawTime && preg_match('/\AX-Frontera-Time-Ms: *([1-9][0-9]{12})\r\n\z/i', $line, $match)
+                ? (int)$match[1] : null;
+            $this->sawTime = true;
+        }
+        return strlen($line);
+    }
+
+    public function sendTime(): void
+    {
+        if ($this->relayMs !== null) header('X-Frontera-Time-Ms: ' . $this->relayMs);
+    }
 
     public function refuse(string $code): array
     {
@@ -966,6 +988,7 @@ function mp_frontera_tunnel_bridge_call(
                 CURLOPT_NOPROXY => '*',
                 CURLOPT_PROTOCOLS => CURLPROTO_HTTP,
                 CURLOPT_REDIR_PROTOCOLS => 0,
+                CURLOPT_HEADERFUNCTION => static fn($ch, string $line): int => $diagnostic->readHeader($line),
                 CURLOPT_WRITEFUNCTION => static function ($ch, string $chunk) use (&$responseBody): int {
                     $size = strlen($chunk);
                     if (strlen($responseBody) + $size > MP_FRONTERA_TUNNEL_BODY_LIMIT) {

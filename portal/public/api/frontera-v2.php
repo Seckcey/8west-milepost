@@ -78,6 +78,7 @@ try {
         $diagnostic->code = 'registration_audit';
         mp_frontera_tunnel_audit($pdo, $tenantId, null, (int)$agent['id'], 'frontera_tunnel_host_registered');
     }
+    if ($reply['state'] === 'launch') $diagnostic->sendTime();
     mp_frontera_tunnel_device_reply($reply);
 } catch (Throwable $e) {
     // Never log exception messages, SQL, request data, identity or keys.

@@ -278,8 +278,9 @@ function mp_frontera_tunnel_staff_run(
         }
         if ($valid && mp_frontera_tunnel_now_ms() < $reservation['operation_expires']) {
             $connectSent = $op === 'connect';
+            $diagnostic = new FronteraTunnelDiagnostic();
             $reply = mp_frontera_tunnel_bridge_call($before['config'], $op, mp_frontera_tunnel_staff_request($record, $op, $input),
-                fleetDevice: isset($before['fleet_policy']));
+                fleetDevice: isset($before['fleet_policy']), diagnostic: $diagnostic);
             if ($op === 'connect' && $reply['state'] === 'pending') {
                 mp_frontera_tunnel_staff_audit_action($staff, 'frontera_tunnel_connect_pending');
             } elseif ($op === 'viewer' && $reply['state'] === 'connected') {
@@ -327,6 +328,7 @@ function mp_frontera_tunnel_staff_run(
                 $body = ['state' => $reply['state']];
                 if ($op === 'viewer') {
                     $body['bootstrap'] = $reply['bootstrap'];
+                    $diagnostic->sendTime();
                 }
                 mp_frontera_tunnel_staff_reply($reply['state'] === 'pending' ? 202 : 200, $body, true);
             }

@@ -28,6 +28,57 @@ internal static partial class Program
         Check(bound.Read().Unix == utc, "maximum supported UTC is accepted");
         elapsed++;
         Check(bound.Read().Unix == 0, "a projection beyond supported UTC is invalid");
+
+        const long server = 1800000000000;
+        var warnings = new System.Collections.Generic.List<string>();
+        Log.Warning = warnings.Add;
+        try
+        {
+            foreach (var offset in new[] { -900, -2, 2, 350, 900 })
+            {
+                var trial = new WorkerFronteraRun.EpochClock(() => new FronteraTunnelRunTime(5000, server + offset * 1000), true);
+                Check(!trial.AcceptTime(4900, null, 1) && !trial.AcceptTime(4900, "bad", 1)
+                    && !trial.AcceptTime(4900, server + ", " + server, 1)
+                    && !trial.AcceptTime(4900, server.ToString(), server / 1000 + 1)
+                    && !trial.AcceptTime(0, server.ToString(), 1), "refused samples");
+            }
+            Check(string.Join("|", warnings) == "Frontera: time_missing|Frontera: time_malformed|Frontera: time_duplicate|Frontera: time_approval_not_started|Frontera: time_late",
+                "one fixed warning per reason across epochs");
+        }
+        finally { Log.Warning = null; }
+        foreach (var offset in new[] { -900, -2, 2, 350, 900 })
+        {
+            elapsed = 10_000;
+            var trial = new WorkerFronteraRun.EpochClock(() => new FronteraTunnelRunTime(elapsed, server + offset * 1000), true);
+            var run = new FronteraTunnelRunClock();
+            Check(trial.Read().RelayStamp == 0, "no BEGIN time before a launch");
+            Check(!trial.AcceptTime(elapsed - 2001, server.ToString(), 1) && trial.Read().RelayStamp == 0, "slow first launch at " + offset);
+            Check(trial.AcceptTime(elapsed - 2000, server.ToString(), 1) && run.Read(trial.Read())
+                && trial.Read().RelayStamp == server && run.Unix == server + 2001, "bad line at bound still connects");
+            foreach (var trip in new[] { 100, 15 })
+            {
+                elapsed += 5000;
+                Check(trial.AcceptTime(elapsed - trip, (server + elapsed - 10000).ToString(), 1)
+                    && run.Read(trial.Read()) && run.Unix == server + elapsed - 10000 + trip + 1,
+                    "next admission has only its own delay at " + offset);
+            }
+        }
+        elapsed = 5_000;
+        var console = new WorkerFronteraRun.EpochClock(() => new FronteraTunnelRunTime(elapsed, utc), console: true);
+        var stamp = server.ToString();
+        foreach (var invalid in new[] { null, "", "0", stamp + ", " + stamp, " " + stamp, "0000000000001", stamp + "x" })
+            Check(!console.AcceptTime(4900, invalid, 1), "malformed or duplicate server clock");
+        Check(!console.AcceptTime(0, stamp, 1) && !console.AcceptTime(5001, stamp, 1), "late or backwards clock exchange");
+        Check(!console.AcceptTime(4000, stamp, server / 1000 + 1), "uncertainty cannot start a future approval");
+        Check(console.AcceptTime(4900, stamp, 1) && console.Read().Unix == server + 101, "whole trip charged including rounding");
+        elapsed += 40;
+        utc = 1;
+        Check(console.Read().Unix == server + 141, "no time back on a wall correction");
+        utc = long.MaxValue;
+        Check(!console.AcceptTime(elapsed, (server - 1).ToString(), 1), "a backwards stamp is refused");
+        Check(console.AcceptTime(elapsed, stamp, 1) && console.Read().Unix == server + 141, "later samples never rewind the projection");
+        elapsed--;
+        Check(console.Read().Unix == 0 && !console.AcceptTime(elapsed, stamp, 1), "monotonic reversal still fails closed");
     }
 
     private static void TestConsoleRetryAndExpiry()

@@ -67,7 +67,7 @@ internal static partial class Program
             ("judged too late", () => AttemptUnclean("a Stop that its own judge calls late", world => world.Screens.InSettle = () => Interlocked.Exchange(ref world.Jump, 2600))),
             ("long wait", AttemptLongWait), ("same registration", AttemptRegistration),
             ("stale name", AttemptStaleName), ("clock fault", AttemptClockFault), ("pause", AttemptPause),
-            ("console whole", ConsoleWhole), ("console not ready", ConsoleNotReady), ("console called off", ConsoleCalledOff), ("console pause and heartbeats", ConsoleUndisturbed),
+            ("console clock", ConsoleClock), ("console whole", ConsoleWhole), ("console not ready", ConsoleNotReady), ("console called off", ConsoleCalledOff), ("console pause and heartbeats", ConsoleUndisturbed),
             ("console manifest", ConsoleWrongManifest), ("console parts changed", ConsolePartsChanged), ("console unconfirmed", ConsoleUnconfirmed), ("console key held", ConsoleKeyHeld), ("ten recoveries", ConsoleTenRecoveries), ("console kinds", ConsoleKinds),
             ("relay refuses", () => AttemptUnclean("a relay that does not confirm", world => world.Configure = peer => peer.RelayConfirms = false)),
         };
@@ -315,6 +315,9 @@ internal static partial class Program
                     await SayAsync(new Control(Op.Keys) { ExchangeKey = kx, SigningKey = sign }).ConfigureAwait(false);
                     return;
                 case Op.Begin:
+                    if (_world.Console != null)
+                        Hold(message.SampledUs <= FronteraSharedClock.Now && Math.Abs((long)message.RelayMs - _world.Unix) < 5000,
+                            "BEGIN carries relay time with the shared sample");
                     Hold(message.Session == Text("session") && message.ControlTicket == Text("control") && message.MediaTicket == Text("media") && message.HardExpiry == (ulong)_world.Hard, "the bootstrap is the broker's own");
                     if (HoldsBegun) { _ = Task.Run(async () => { await LetBegin.Task.ConfigureAwait(false); await StartMediaAsync(message).ConfigureAwait(false); }); return; }
                     await StartMediaAsync(message).ConfigureAwait(false);
@@ -489,7 +492,7 @@ internal static partial class Program
                 Host = new FronteraConsoleHost(() => Console.Candidate != null, (launch, approved) => { var peer = new FakePeer(this, launch) { Approved = approved }; Configure?.Invoke(peer); lock (Peers) Peers.Add(peer); return peer; },
                     binding => { Binding = binding; if (Screens.Ended) Screens = new FakeScreens(() => Now); OnScreens?.Invoke(Screens); return Screens; }, () => Console.Found(), Recovery, Note);
                 Console = new PlayedConsole(this);
-                Worker = new WorkerFronteraRun(Console.Desktop, () => Withdrawn ? null : Console.Offer(), () => new FronteraTunnelRunTime(Now, Unix), Console.Broker, expirySource: null, stopVerifier: new OwnerProofProvider(),
+                Worker = new WorkerFronteraRun(Console.Desktop, () => Withdrawn ? null : Console.Offer(), () => new FronteraTunnelRunTime(Now, Unix + Interlocked.Read(ref PcOffset)), Console.Broker, expirySource: null, stopVerifier: new OwnerProofProvider(),
                     readConsole: () => FronteraTunnelWindows.ConsoleState.Locked, reportLocked: (offer, token, current) => Interlocked.Increment(ref Console.LockReports),
                     admission: () => { var now = Pause.Read(); return now.Paused ? (long?)null : now.Revision; }, follow: () => Console.Service);
                 Console.Start();
@@ -503,6 +506,7 @@ internal static partial class Program
 
         internal long Now => 10 + _clock.ElapsedMilliseconds;
         internal long Unix => Int("now") + Now + Interlocked.Read(ref Jump);
+        internal long PcOffset; // Independent of the relay and the synthetic peer.
         internal long Jump; // What somebody has set the PC's clock forward by.
         internal CancellationToken Over => _over.Token;
         internal FakePeer Peer { get { lock (Peers) return Peers.LastOrDefault(); } }

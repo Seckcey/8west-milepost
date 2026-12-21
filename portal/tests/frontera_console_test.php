@@ -68,7 +68,7 @@ function console_post(string $base, array $fields, ?string &$cookie): array
     $context = stream_context_create(['http' => ['method' => 'POST', 'ignore_errors' => true, 'follow_location' => 0, 'timeout' => 15,
         'content' => http_build_query(['csrf' => CONSOLE_CSRF] + $fields),
         'header' => implode("\r\n", ['Host: portal.example.com', 'X-Forwarded-Proto: https', 'Origin: ' . CONSOLE_ORIGIN,
-            'Content-Type: application/x-www-form-urlencoded', 'Accept: ' . ($json ? 'application/json' : 'text/html'),
+            'X-Frontera-Time-Ms: 1797264999999', 'Content-Type: application/x-www-form-urlencoded', 'Accept: ' . ($json ? 'application/json' : 'text/html'),
             ...($cookie === null ? [] : ['Cookie: ' . $cookie])])]]);
     $body = file_get_contents($base . '/frontera-v2.php', false, $context);
     preg_match('/^HTTP\/\S+\s+(\d{3})/', $http_response_header[0] ?? '', $status);
@@ -76,6 +76,10 @@ function console_post(string $base, array $fields, ?string &$cookie): array
         if (preg_match('/^Set-Cookie:\s*([^;]+)/i', $line, $set) === 1) {
             $cookie = $set[1];
         }
+    }
+    if ($fields['action'] === 'viewer' && (int)$status[1] === 200) {
+        console_check(in_array('X-Frontera-Time-Ms: 1797264000000', $http_response_header, true),
+            'the authenticated viewer receives the exact relay sample, not the browser supplied header');
     }
     return [(int)$status[1], (string)$body];
 }
@@ -134,6 +138,7 @@ function console_run(string $root): void
         file_put_contents(dirname(__DIR__) . '/asked.log', $body . "\n", FILE_APPEND);
         $replies = json_decode(file_get_contents(dirname(__DIR__) . '/replies.json'), true);
         header('Content-Type: application/json');
+        header('X-Frontera-Time-Ms: 1797264000000');
         echo json_encode(['protocol' => 'frontera-staff-tunnel-v2'] + ($replies[$asked['op']] ?? ['state' => 'unavailable']));
         PHP);
     [$GLOBALS['consoleBroker'], $admin] = frontera_fixture_start("$root/broker");

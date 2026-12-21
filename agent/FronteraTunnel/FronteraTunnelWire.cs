@@ -130,6 +130,7 @@ namespace EightWest.Agent
             private readonly FronteraTunnelWire _owner;
             private readonly byte[] _body;
             internal readonly string Nonce, PublicKey, Lease;
+            internal bool TimeRefused { get; set; }
             internal readonly FronteraConsoleReport? Report; // Only of a poll for sessions that follow the Windows screen.
 
             private Request(FronteraTunnelWire owner, FronteraTunnelOperation operation, byte[] body,
@@ -181,7 +182,8 @@ namespace EightWest.Agent
 
         internal readonly struct ExchangeReply
         {
-            internal ExchangeReply(HttpStatusCode status, byte[] body) { Status = status; Body = body; }
+            internal ExchangeReply(HttpStatusCode status, byte[] body, string relayTime = null) { Status = status; Body = body; RelayTime = relayTime; }
+            internal string RelayTime { get; }
             internal HttpStatusCode Status { get; }
             internal byte[] Body { get; }
         }
@@ -240,7 +242,8 @@ namespace EightWest.Agent
 
         internal bool TryPost(Request command, CancellationToken cancellation, out byte[] body,
             out Dictionary<string, object> reply, Action dispatched = null,
-            Func<Request, CancellationToken, ExchangeReply> exchange = null)
+            Func<Request, CancellationToken, ExchangeReply> exchange = null,
+            Func<long, string, long, bool> acceptTime = null)
         {
             body = null;
             reply = null;
@@ -252,6 +255,7 @@ namespace EightWest.Agent
                 bool Open() => !cancellation.IsCancellationRequested && clock.ElapsedMilliseconds < patience && IsCurrent();
                 if (command?.BelongsTo(this) != true || command.Operation == FronteraTunnelOperation.RegistrationStatus
                     || !Open()) return false;
+                var sent = ElapsedMilliseconds;
                 ExchangeReply received;
                 if (exchange != null)
                 {
@@ -263,6 +267,17 @@ namespace EightWest.Agent
                     Retire(FronteraTunnelRetirement.AuthorizationRejected);
                 if (received.Status != HttpStatusCode.OK || !Open()
                     || !TryReadResponse(command.Operation, received.Body, out var parsed, Offer.Console, Offer.Fleet) || !Open()) return false;
+                if (Offer.Console && acceptTime != null && command.Operation == FronteraTunnelOperation.Poll
+                    && Equals(parsed["state"], "launch"))
+                {
+                    // Authenticate the matching reply before using either time bound.
+                    if (!(command.Report is FronteraConsoleReport said) || !Equals(parsed["report_seq"], said.Sequence)
+                        || !Equals(parsed["admission_revision"], said.Revision)
+                        || !(((Dictionary<string, object>)parsed["support"])["valid_from"] is long from)) return false;
+                    // An echo during preparation or media cannot move this run's deadlines.
+                    command.TimeRefused = said.Admits && !acceptTime(sent, received.RelayTime, from);
+                    if (command.TimeRefused || !Open()) return false;
+                }
                 body = received.Body;
                 reply = parsed;
                 return true;
@@ -323,7 +338,7 @@ namespace EightWest.Agent
                         using (var stream = response.GetResponseStream())
                         {
                             return TryReadBody(stream, response.ContentLength, open, out var bytes)
-                                ? new ExchangeReply(response.StatusCode, bytes) : default;
+                                ? new ExchangeReply(response.StatusCode, bytes, response.Headers["X-Frontera-Time-Ms"]) : default;
                         }
                     }
                 }

@@ -3299,6 +3299,7 @@ namespace EightWest.Agent
 {
     internal static class Log
     {
-        internal static void Warn(string message) { }
+        internal static Action<string> Warning;
+        internal static void Warn(string message) => Warning?.Invoke(message);
     }
 }

@@ -333,29 +333,71 @@ namespace EightWest.Agent
             }
         }
 
-        // Windows may advance the elapsed clock before the next UTC tick.
-        // The run already projects UTC forward by elapsed time. Use that same
-        // clock for its local observer and cleanup receipts, or a later raw
-        // sample can appear to precede Stop. Reject genuine raw clock reversals.
+        // The observer, proof signer, leases and signed Stop must all see the
+        // same time. Before a console launch only elapsed intervals are used.
         internal sealed class EpochClock
         {
             private readonly Func<FronteraTunnelRunTime> _read;
             private readonly FronteraTunnelRunClock _clock = new FronteraTunnelRunClock();
+            private readonly bool _console;
+            private long _origin = 1, _stamp;
+            private static readonly Dictionary<string, long> LastWarning = new Dictionary<string, long>();
+            private static readonly System.Diagnostics.Stopwatch LogClock = System.Diagnostics.Stopwatch.StartNew();
+
+            private static bool Refuse(string reason)
+            {
+                lock (LastWarning)
+                {
+                    var now = LogClock.ElapsedMilliseconds;
+                    if (LastWarning.TryGetValue(reason, out var last) && now - last < 60_000) return false;
+                    LastWarning[reason] = now;
+                    Log.Warn("Frontera: " + reason);
+                }
+                return false;
+            }
             private bool _faulted;
 
-            internal EpochClock(Func<FronteraTunnelRunTime> read) { _read = read; }
+            internal EpochClock(Func<FronteraTunnelRunTime> read, bool console = false) { _read = read; _console = console; }
+
+            // The relay stamped this reply between send and receipt. The stamp
+            // itself must cover valid_from. For expiry charge the full trip,
+            // plus one tick for flooring. Only idle, admitting polls reach here.
+            internal bool AcceptTime(long sent, string value, long validFrom)
+            {
+                if (value == null) return Refuse("time_missing");
+                if (value.Contains(",")) return Refuse("time_duplicate");
+                if (value.Length != 13 || value[0] == '0' || value.IndexOf('\0') >= 0
+                    || !long.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var stamp))
+                    return Refuse("time_malformed");
+                if (validFrom <= 0 || validFrom > stamp / 1000) return Refuse("time_approval_not_started");
+                lock (_clock)
+                {
+                    var received = Read();
+                    if (!_console || _faulted || sent < 0 || sent > received.Elapsed || stamp <= sent)
+                        return Refuse("time_clock_error");
+                    // Allow slow lines, but leave about a second of the 3 s Stop window.
+                    if (received.Elapsed - sent > 2000) return Refuse("time_late");
+                    if (stamp < _stamp) return Refuse("time_regressed");
+                    if (stamp > _stamp) _origin = stamp - sent + 1;
+                    _stamp = stamp;
+                    return true;
+                }
+            }
 
             internal FronteraTunnelRunTime Read()
             {
                 lock (_clock)
                 {
                     if (_faulted) return default;
-                    if (!_clock.Read(_read()) || _clock.Unix > FronteraStopProofScope.MaxUnix)
+                    var sample = _read();
+                    if (_console && sample.Elapsed >= 0)
+                        sample = new FronteraTunnelRunTime(sample.Elapsed, FronteraTunnelRunClock.Add(_origin, sample.Elapsed), _stamp);
+                    if (!_clock.Read(sample) || _clock.Unix > FronteraStopProofScope.MaxUnix)
                     {
                         _faulted = true;
                         return default;
                     }
-                    return new FronteraTunnelRunTime(_clock.Now, _clock.Unix);
+                    return new FronteraTunnelRunTime(_clock.Now, _clock.Unix, _stamp);
                 }
             }
         }
@@ -387,12 +429,15 @@ namespace EightWest.Agent
                 _wakeScheduler = wakeScheduler;
                 _readAuthority = readAuthority;
                 _exchange = exchange;
-                var clock = new EpochClock(readTime);
+                var clock = new EpochClock(readTime, offer.Console);
                 Run = new FronteraTunnelRun(offer, clock.Read, () => ReadPeer(host), () => Guid.NewGuid().ToString("N"), host,
-                    (wire, unix) => new FronteraTunnelRunProofSigner(_proof = new FronteraTunnelProof(wire, unix)),
+                    (wire, unix) => new FronteraTunnelRunProofSigner(_proof = new FronteraTunnelProof(wire, unix)
+                    {
+                        RegistrationRefused = reason => Log.Warn("Frontera registration refused: " + reason)
+                    }),
                     (wire, request, token) => Task.FromResult(wire.TryPost(request, token, out var body, out _,
                         CountsAsMutation(request.Operation) ? (Action)(() => Interlocked.Increment(ref _dispatches)) : null,
-                        exchange) ? body : null),
+                        exchange, clock.AcceptTime) ? body : null),
                     readOffer, CancelOutsideScheduler, stopVerifier);
                 _installed = host as IFronteraEpochHost;
                 if (_installed != null)
