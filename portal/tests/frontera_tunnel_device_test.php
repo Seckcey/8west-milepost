@@ -8,7 +8,7 @@ $fixture = sys_get_temp_dir() . '/mp-frontera-tunnel-device-' . bin2hex(random_b
 if (!mkdir($fixture, 0700)) {
     throw new RuntimeException('Could not create the device fixture');
 }
-$libraries = ['frontera_tunnel.php', 'frontera_tunnel_bridge.php', 'frontera_access.php',
+$libraries = ['frontera_tunnel.php', 'frontera_fleet.php', 'frontera_tunnel_bridge.php', 'frontera_access.php',
     'frontera_bridge.php', 'tenancy.php', 'capabilities.php'];
 $configPath = $fixture . '/config/config.php';
 register_shutdown_function(static function () use ($fixture, $libraries, $configPath): void {

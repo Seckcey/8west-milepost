@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/frontera_access.php';
 require_once __DIR__ . '/frontera_tunnel_bridge.php';
+require_once __DIR__ . '/frontera_fleet.php';
 
 const MP_FRONTERA_TUNNEL_PROFILE_KEY = 'staff_tunnel_v2';
 const MP_FRONTERA_TUNNEL_NOT_AVAILABLE = 'Frontera is not available on this computer right now.';
@@ -67,6 +68,7 @@ function mp_frontera_tunnel_validate_profile(mixed $fronteraSettings, mixed $bas
         'additional_devices' => true,
         'support_approvals' => true,
         'console_pilot' => true,
+        'fleet' => true,
         'viewer_origin' => true,
         'host_origin' => true,
         'host_socket_target' => true,
@@ -85,6 +87,9 @@ function mp_frontera_tunnel_validate_profile(mixed $fronteraSettings, mixed $bas
         return ['status' => 'disabled', 'config' => null];
     }
 
+    if (array_key_exists('fleet', $v2) && !mp_fleet_valid_profile($v2['fleet'])) {
+        return ['status' => 'invalid', 'config' => null];
+    }
     $nomination = [
         'tenant_id' => $v2['tenant_id'] ?? null,
         'client_id' => $v2['client_id'] ?? null,
@@ -181,6 +186,7 @@ function mp_frontera_tunnel_validate_profile(mixed $fronteraSettings, mixed $bas
             'asset_css_sha256' => $assetCss,
             ...($devices === [] ? [] : ['additional_devices' => $devices]),
             ...($approvals === [] ? [] : ['support_approvals' => $approvals]),
+            ...(isset($v2['fleet']) ? ['fleet' => $v2['fleet']] : []),
             ...($pilot === null ? [] : ['console_pilot' => $pilot]),
         ],
     ];
@@ -309,6 +315,12 @@ function mp_frontera_tunnel_for_agent(?array $config, int $agentId): ?array
 function mp_frontera_tunnel_record_config(?array $config, ?array $actor, mixed $record): ?array
 {
     $staff = is_array($record) ? ($record['staff'] ?? null) : null;
+    if (isset($config['fleet'])) {
+        if (!is_array($staff) || !mp_frontera_tunnel_valid_staff_identity($staff)
+            || $staff['tenant_id'] !== $config['tenant_id'] || $staff['tenant_id'] !== ($actor['tenant_id'] ?? null)
+            || $staff['user_id'] !== ($actor['user_id'] ?? null)) return null;
+        return mp_fleet_target($config, $staff['client_id'], $staff['agent_id'], $staff['user_id']);
+    }
     if ($config === null || $actor === null || !is_array($staff)
         || ($staff['user_id'] ?? null) !== $config['staff_user_id']
         || ($staff['tenant_id'] ?? null) !== $config['tenant_id']
@@ -380,7 +392,8 @@ function mp_frontera_tunnel_select_staff(
             return ['selected' => false, 'blocked' => true, 'config' => null];
         }
     }
-    $config = mp_frontera_tunnel_for_agent($config, $agentId);
+    $config = isset($config['fleet']) ? mp_fleet_target($config, $clientId, $agentId, $userId)
+        : mp_frontera_tunnel_for_agent($config, $agentId);
     $matches = $config !== null && mp_frontera_staff_nomination_matches(
         mp_frontera_tunnel_nomination($config),
         ['tenant_id' => $tenantId, 'client_id' => $clientId, 'agent_id' => $agentId, 'user_id' => $userId]
@@ -406,7 +419,9 @@ function mp_frontera_tunnel_select_device(array $authenticated, ?array $profile 
     if ($status !== 'enabled' || !is_array($config)) {
         return ['selected' => true, 'blocked' => true, 'config' => null];
     }
-    $config = mp_frontera_tunnel_for_agent($config, (int)($authenticated['id'] ?? 0));
+    $config = isset($config['fleet'])
+        ? mp_fleet_target($config, (int)($authenticated['client_id'] ?? 0), (int)($authenticated['id'] ?? 0), null)
+        : mp_frontera_tunnel_for_agent($config, (int)($authenticated['id'] ?? 0));
     $matches = $config !== null && (int)($authenticated['tenant_id'] ?? 0) === $config['tenant_id']
         && (int)($authenticated['client_id'] ?? 0) === $config['client_id']
         && (int)($authenticated['id'] ?? 0) === $config['agent_id']
@@ -523,15 +538,22 @@ function mp_frontera_tunnel_build_snapshot(
 
 function mp_frontera_tunnel_valid_snapshot(?array $snapshot, bool $requireOnline = true): bool
 {
+    $fleet = isset($snapshot['fleet_policy']);
+    $lease = $fleet && ($snapshot['config']['staff_user_id'] ?? null) === null;
     if (!is_array($snapshot)
+        || ($fleet && (!isset($snapshot['config']['fleet'], $snapshot['console'])
+            || !is_array($snapshot['fleet_revisions'] ?? null) || count($snapshot['fleet_revisions']) !== 3
+            || !mp_frontera_tunnel_sha256_hex($snapshot['fleet_policy'])))
         || !mp_frontera_tunnel_require_exact_fields(
             $snapshot,
-            ['config', 'revision', 'staff', 'enrollment_marker', 'online', ...(isset($snapshot['console']) ? ['console'] : [])]
+            ['config', 'revision', 'staff', 'enrollment_marker', 'online', ...(isset($snapshot['console']) ? ['console'] : []), ...($fleet ? ['fleet_policy', 'fleet_revisions'] : [])]
         )
         || !is_array($snapshot['config'])
         || !mp_frontera_tunnel_sha256_hex($snapshot['revision'])
         || !is_array($snapshot['staff'])
-        || !mp_frontera_tunnel_valid_staff_identity($snapshot['staff'])
+        || ($lease ? (!mp_frontera_tunnel_require_exact_fields($snapshot['staff'], ['tenant_id', 'client_id', 'agent_id', 'generation'])
+            || count(array_filter($snapshot['staff'], 'mp_frontera_tunnel_positive_id')) !== 4)
+            : !mp_frontera_tunnel_valid_staff_identity($snapshot['staff']))
         || !is_array($snapshot['enrollment_marker'])
         || !mp_frontera_tunnel_require_exact_fields(
             $snapshot['enrollment_marker'],
@@ -551,7 +573,7 @@ function mp_frontera_tunnel_valid_snapshot(?array $snapshot, bool $requireOnline
         && ($snapshot['config']['tenant_id'] ?? null) === $snapshot['staff']['tenant_id']
         && ($snapshot['config']['client_id'] ?? null) === $snapshot['staff']['client_id']
         && ($snapshot['config']['agent_id'] ?? null) === $snapshot['staff']['agent_id']
-        && ($snapshot['config']['staff_user_id'] ?? null) === $snapshot['staff']['user_id'];
+        && ($snapshot['config']['staff_user_id'] ?? null) === ($snapshot['staff']['user_id'] ?? null);
 }
 
 function mp_frontera_tunnel_snapshots_match(?array $before, ?array $after, bool $requireOnline = true): bool
@@ -562,6 +584,8 @@ function mp_frontera_tunnel_snapshots_match(?array $before, ?array $after, bool 
     }
     return hash_equals($before['revision'], $after['revision'])
         && $before['config'] === $after['config']
+        && ($before['fleet_revisions'] ?? null) === ($after['fleet_revisions'] ?? null)
+        && ($before['fleet_policy'] ?? null) === ($after['fleet_policy'] ?? null)
         && $before['staff'] === $after['staff']
         && ($before['console'] ?? null) === ($after['console'] ?? null)
         && $before['enrollment_marker'] === $after['enrollment_marker'];
@@ -591,12 +615,15 @@ function mp_frontera_tunnel_staff_snapshot(
     }
     try {
         $row = mp_frontera_staff_enrollment($pdo, $userId, $tenantId, $agentId, $clientId, liveFields: true,
-            supportFields: isset($selection['config']['support_approvals']));
+            supportFields: isset($selection['config']['fleet']) || isset($selection['config']['support_approvals']));
     } catch (PDOException | TenantScopeMissing) {
         return null;
     }
     if ($row === null || !mp_frontera_tunnel_config_current($rawFrontera, $rawBaseUrl, $revision)) {
         return null;
+    }
+    if (isset($selection['config']['fleet'])) {
+        return mp_fleet_snapshot($pdo, $selection['config'], $revision, $row, $requireOnline);
     }
     return mp_frontera_tunnel_build_snapshot(
         $selection['config'],
@@ -615,7 +642,8 @@ function mp_frontera_tunnel_staff_snapshot(
 function mp_frontera_tunnel_device_snapshot(
     PDO $pdo,
     array $authenticated,
-    bool $requireOnline = true
+    bool $requireOnline = true,
+    ?string $attempt = null
 ): ?array {
     if ($pdo->inTransaction() || !function_exists('cfg')) {
         return null;
@@ -628,6 +656,19 @@ function mp_frontera_tunnel_device_snapshot(
     $config = $selection['config'];
     if (!$selection['selected'] || $selection['blocked'] || $config === null || $revision === null) {
         return null;
+    }
+    if (isset($config['fleet'])) {
+        $row = mp_frontera_device_enrollment($pdo, $config['tenant_id'], $authenticated, true);
+        if (!$row || !mp_frontera_tunnel_config_current($rawFrontera, $rawBaseUrl, $revision)) return null;
+        $snapshot = mp_fleet_snapshot($pdo, $config, $revision, $row, $requireOnline);
+        if ($attempt !== null && $snapshot !== null) {
+            $actor = mp_fleet_attempt_actor($pdo, $snapshot['staff'], $attempt);
+            if ($actor === null || (isset($snapshot['staff']['user_id'])
+                && ($snapshot['staff']['user_id'] !== $actor['user_id'] || $snapshot['staff']['role'] !== $actor['role']))) return null;
+            $snapshot['staff'] += $actor;
+            $snapshot['config']['staff_user_id'] = $actor['user_id'];
+        }
+        return $snapshot;
     }
     try {
         $row = mp_frontera_staff_enrollment(
@@ -665,7 +706,9 @@ function mp_frontera_tunnel_heartbeat_offer(PDO $pdo, array $authenticated): ?ar
         'contract' => MP_FRONTERA_TUNNEL_PROTOCOL,
         'generation' => $snapshot['staff']['generation'],
         'ttl_seconds' => 90,
-    ] + ($snapshot['console'] ?? []);
+    ] + ($snapshot['console'] ?? []) + (isset($snapshot['fleet_policy']) ? [
+        'fleet_policy' => $snapshot['fleet_policy'], 'idle_seconds' => 60,
+    ] : []);
 }
 
 function mp_frontera_tunnel_best_effort_revoke(
@@ -761,6 +804,8 @@ function mp_frontera_tunnel_guarded_call(
         }
     }
 
+    // Private registration metadata only. The public device parser rejects it.
+    if ($operation === 'registration_open' && isset($before['fleet_policy'])) $bridgeFields['fleet'] = true;
     if (mp_frontera_tunnel_build_request($operation, $bridgeFields) === null) {
         return $unavailable;
     }
@@ -779,12 +824,15 @@ function mp_frontera_tunnel_guarded_call(
     }
 
     $isLaunch = $operation === 'poll' && $reply['state'] === 'launch';
-    $actorMatches = !$isLaunch || ($reply['user_id'] === $staff['user_id'] && $reply['role'] === $staff['role']);
+    // Fleet polls have no nominated technician. The reply's actor is checked
+    // against the portal's exact attempt before any launch leaves the portal.
+    $fleetLaunch = $isLaunch && isset($before['fleet_policy']) && !isset($staff['user_id']);
+    $actorMatches = !$isLaunch || $fleetLaunch || ($reply['user_id'] === $staff['user_id'] && $reply['role'] === $staff['role']);
 
     $after = $snapshotReader($requireOnline);
     if (!$actorMatches || !mp_frontera_tunnel_snapshots_match($before, $after, $requireOnline)) {
         if ($operation !== 'stop' && $knownBinding !== null && $knownAttempt !== null) {
-            $revokeStaff = $staff;
+            $revokeStaff = $fleetLaunch ? $staff + ['user_id' => $reply['user_id'], 'role' => $reply['role']] : $staff;
             if ($isLaunch && !$actorMatches && $reply['user_id'] === $staff['user_id']) {
                 // The broker binds Stop to the role on this validated launch. Use that
                 // role for this exact cancellation only, leaving current staff authority intact.
@@ -814,9 +862,10 @@ function mp_frontera_tunnel_device_call(
     bool $supportV1 = false
 ): array {
     $snapshot = null;
+    $attempt = mp_frontera_tunnel_lease_device_op($operation) ? null : ($operationFields['attempt'] ?? null);
     $reply = mp_frontera_tunnel_guarded_call(
-        static function (bool $requireOnline) use ($pdo, $authenticated, &$snapshot): ?array {
-            return $snapshot = mp_frontera_tunnel_device_snapshot($pdo, $authenticated, $requireOnline);
+        static function (bool $requireOnline) use ($pdo, $authenticated, &$snapshot, $attempt): ?array {
+            return $snapshot = mp_frontera_tunnel_device_snapshot($pdo, $authenticated, $requireOnline, $attempt);
         },
         $operation,
         $operationFields,
@@ -828,6 +877,12 @@ function mp_frontera_tunnel_device_call(
     $console = $snapshot['console'] ?? null;
     if ($operation !== 'poll' || $reply['state'] !== 'launch') {
         return $reply;
+    }
+    if (isset($snapshot['config']['fleet'])) {
+        // The pilot retains its original receipt, but under the fleet profile
+        // it must wait for the same checked launch record as any other PC.
+        $reply = mp_fleet_launch($pdo, $snapshot, $reply, $operationFields, $supportV1, $transport);
+        if ($reply['state'] !== 'launch' || isset($snapshot['fleet_policy'])) return $reply;
     }
     if ($console !== null && !$supportV1) {
         // Nobody at a sign-in screen can be asked. Without the receipt there is no session.
@@ -902,7 +957,7 @@ function mp_frontera_tunnel_staff_status(
 
     try {
         $row = mp_frontera_staff_enrollment($pdo, $userId, $tenantId, $agentId, $clientId, liveFields: true,
-            supportFields: isset($selection['config']['support_approvals']) || isset($selection['config']['console_pilot']));
+            supportFields: isset($selection['config']['fleet']) || isset($selection['config']['support_approvals']) || isset($selection['config']['console_pilot']));
     } catch (PDOException | TenantScopeMissing) {
         return $unavailable;
     }
@@ -910,21 +965,22 @@ function mp_frontera_tunnel_staff_status(
         return null;
     }
     $enrolled = mp_frontera_staff_identity($row, $userId);
-    $standing = $enrolled === null ? null : mp_frontera_tunnel_console_standing($selection['config'], $row, $enrolled);
+    $standing = $enrolled === null || isset($selection['config']['fleet']) ? null : mp_frontera_tunnel_console_standing($selection['config'], $row, $enrolled);
     if ($standing === 'mismatch') {
         return mp_frontera_agent_online($row) ? $unavailable + ['console' => 'unavailable']
             : ['state' => 'offline', 'target' => null, 'binding' => null];
     }
-    $initial = mp_frontera_tunnel_build_snapshot(
-        $selection['config'],
-        $revision,
-        $row,
-        $userId,
-        mp_frontera_agent_online($row),
-        requireOnline: false
-    );
+    $initial = isset($selection['config']['fleet']) ? mp_fleet_snapshot($pdo, $selection['config'], $revision, $row, false)
+        : mp_frontera_tunnel_build_snapshot(
+            $selection['config'],
+            $revision,
+            $row,
+            $userId,
+            mp_frontera_agent_online($row),
+            requireOnline: false
+        );
     if ($initial === null) {
-        return null;
+        return isset($selection['config']['fleet']) ? $unavailable : null;
     }
     if (!$initial['online']) {
         return ['state' => 'offline', 'target' => null, 'binding' => null];
@@ -966,7 +1022,8 @@ function mp_frontera_tunnel_staff_status(
         return null;
     }
     if (isset($initial['console'])) {
-        return mp_frontera_tunnel_console_status($afterSnapshot, $reply);
+        return mp_frontera_tunnel_console_status($afterSnapshot, $reply)
+            + (isset($initial['fleet_policy']) ? ['fleet_policy' => true] : []);
     }
     if ($reply['state'] === 'ready') {
         $target = mp_frontera_tunnel_staff_target($afterSnapshot['staff'], $afterSnapshot['config'], $reply['binding']);

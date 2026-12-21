@@ -107,7 +107,7 @@ function mp_frontera_tunnel_staff_actor(?array $user): ?array
 // A local Milepost login must never start a session on a profile with advance approvals.
 function mp_frontera_tunnel_staff_origin_allowed(?array $config, ?string $origin): bool
 {
-    return !isset($config['support_approvals']) || $origin === 'sso';
+    return (!isset($config['support_approvals']) && !isset($config['fleet'])) || $origin === 'sso';
 }
 
 /** Only the password-signed-in owner can choose the ID handoff for a nominated computer. */
@@ -345,10 +345,19 @@ function mp_frontera_tunnel_staff_accept(array $record, array $reply, int $now):
                 return null;
             }
             $record['expires'] = $reply['bootstrap']['hardExpiryMs'];
+            if ($record['expires'] === MP_FRONTERA_TUNNEL_RENEWABLE_MS) {
+                // Keep the browser slot only while progress is received. A closed
+                // tab must not reserve it for the rest of this login.
+                $record['renewable'] = true;
+            }
             $record['retain_until'] = $record['expires'] + MP_FRONTERA_TUNNEL_CLEANUP_GRACE_MS;
             break;
         default:
             return null;
+    }
+    if ($state === 'connected' && !empty($record['renewable'])) {
+        $record['expires'] = $now + 60_000;
+        $record['retain_until'] = $record['expires'] + MP_FRONTERA_TUNNEL_CLEANUP_GRACE_MS;
     }
     $record['phase'] = $state;
     $record['operation'] = null;

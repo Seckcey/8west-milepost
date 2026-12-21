@@ -31,9 +31,9 @@ function frt_heartbeat(string $upstream, string $bearer, bool $support = false, 
 }
 
 /** Issue only synthetic, same-origin requests to the disposable portal. Never follow the ID redirect. */
-function frt_local_page(string $upstream, string $cookie, array $fields, bool $json = false): array
+function frt_local_page(string $upstream, string $cookie, array $fields, bool $json = false, bool $policy = false): array
 {
-    $curl = curl_init($upstream . '/frontera-v2.php');
+    $curl = curl_init($upstream . ($policy ? '/frontera-policy.php' : '/frontera-v2.php'));
     try {
         curl_setopt_array($curl, [
             CURLOPT_POST => true, CURLOPT_POSTFIELDS => http_build_query($fields), CURLOPT_COOKIE => $cookie,
@@ -147,15 +147,28 @@ try {
     };
     frt_config($root, $config, ['support_approvals' => [$approval]] + $profile);
     [$ordinary, $stored] = $beat();
-    frt_check(array_keys($ordinary) === ['contract', 'generation', 'ttl_seconds'] && !str_contains($stored, 'frontera_candidate:')
-        && json_decode($stored, true) === ['heartbeat_presence', 'inventory', 'frontera_support_v1'], 'Nothing is offered that nobody chose, and nothing is stored about it');
+    frt_check(array_keys($ordinary) === ['contract', 'generation', 'ttl_seconds'] && str_contains($stored, 'frontera_candidate:' . $parts)
+        && str_contains($stored, 'frontera_console_v1'), 'Inventory does not grant console access');
     $others = array_slice(array_values(array_diff(array_keys(mp_capabilities_registry()), MP_FRONTERA_CONSOLE_PAYLOADS)), 0, 32);
+<<<<<<< HEAD
     $full = $beat(['capabilities' => $others])[1];
     frt_check(count(json_decode($full, true)) > 20 && $beat(['capabilities' => ['frontera_console_v1', ...$others]])[1] === $full
         && $beat(['capabilities' => [...MP_FRONTERA_CONSOLE_PAYLOADS, ...$others]])[1] === $full,
         'A full list loses nothing to an entry that does not count');
+=======
+    $full = mp_capabilities_from_stored($beat(['capabilities' => $others])[1]);
+    frt_check(count($full) > 20, 'Exercise a full list of ordinary capabilities');
+    foreach ([['frontera_console_v1', ...$others], [...MP_FRONTERA_CONSOLE_PAYLOADS, ...$others],
+              [...$others, 'frontera_console_v2']] as $input) {
+        $storedCaps = $beat(['agent_version' => '1.33.10', 'capabilities' => $input])[1];
+        $decoded = mp_capabilities_from_stored($storedCaps);
+        frt_check(array_values(array_diff($decoded, MP_FRONTERA_CONSOLE_PAYLOADS)) === $full
+            && array_values(array_intersect($decoded, MP_FRONTERA_CONSOLE_PAYLOADS)) === mp_frontera_console_inventory($input),
+            'A full list loses nothing to an entry that does not count');
+    }
+>>>>>>> claude/frontera-fleet-portal-78442df3
     frt_config($root, $config, ['console_pilot' => ['agent_id' => 32] + $pilot] + $chosen);
-    frt_check(!str_contains($beat()[1], 'frontera_co') && !str_contains($beat()[1], 'frontera_candidate:'), 'Also not while another computer is named');
+    frt_check($beat()[0] === $ordinary && str_contains($beat()[1], 'frontera_candidate:'), 'A different nomination still grants nothing');
     frt_config($root, $config, $chosen);
     [$console] = $beat();
     frt_check(is_int($console['generation'] ?? null) && !in_array($console['generation'], [$generation, $ordinary['generation']], true)
@@ -192,7 +205,10 @@ try {
     frt_config($root, $config, ['console_pilot' => ['enabled' => false] + $pilot] + $chosen);
     frt_check($beat()[0] === $ordinary && $beat(['capabilities' => [...$current, $old]])[0] === $ordinary, 'Switching it off restores the ordinary offer');
     frt_config($root, $config, $profile);
-    echo "PASS sessions on the Windows screen are offered to one computer with the approved parts\n";
+    echo "PASS pilot offer stays nominated while all Windows computers can report inventory\n";
+    $stage = 'verify additive fleet schema, switches, releases and update stops';
+    require __DIR__ . '/frontera_fleet_mysql_cases.php';
+    frt_config($root, $config, $profile);
 
     $stage = 'reject v2 discovery for the foreign enrolled device and invalid bearer';
     [$status, $other] = frt_heartbeat($upstream, $tokens[32]['bearer']);

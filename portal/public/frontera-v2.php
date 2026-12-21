@@ -23,7 +23,9 @@ function mp_frontera_tunnel_staff_reply(
     header("Content-Security-Policy: default-src 'none'; style-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action $forms");
     header('Content-Type: text/html; charset=utf-8');
     $message = match ($reply['state']) {
-        'sign_in_required' => 'You signed in with a Milepost password. This computer requires 8 West ID for Frontera.',
+        'second_factor_required' => MP_FLEET_MFA_NOTICE,
+        'sign_in_required' => !empty($reply['needs_factor']) ? MP_FLEET_MFA_NOTICE
+            : 'You signed in with a Milepost password. This computer requires 8 West ID for Frontera.',
         // Only a refused start comes here. The reason alone can read as if it were starting now.
         'not_ready' => 'Frontera did not start. ' . $reply['notice'],
         // The viewer says the same about a Stop.
@@ -131,7 +133,7 @@ function mp_frontera_tunnel_staff_open(
 ): never {
     $unavailable = ['state' => 'unavailable'];
     $agentId = $input['id'];
-    $config = mp_frontera_tunnel_for_agent($config, $agentId);
+    if (!isset($config['fleet'])) $config = mp_frontera_tunnel_for_agent($config, $agentId);
     if ($config === null || $agentId !== $config['agent_id'] || $actor['user_id'] !== $config['staff_user_id']
         || $actor['tenant_id'] !== $config['tenant_id']) {
         mp_frontera_tunnel_staff_reply(403, $unavailable, $json);
@@ -148,6 +150,9 @@ function mp_frontera_tunnel_staff_open(
         mp_frontera_tunnel_staff_reply(503, $unavailable, $json, $agentId);
     }
     $before = $read();
+    if (isset($config['fleet']) && mp_fleet_launch_claims($config['fleet'], $notice) === null) {
+        mp_frontera_tunnel_staff_reply(403, $notice === null ? $unavailable : ['state' => 'second_factor_required'], $json, $agentId);
+    }
     if ($before === null || $before['config'] !== $config || mp_frontera_tunnel_viewer($config, $before['console']['payload'] ?? null) === null) {
         mp_frontera_tunnel_staff_reply(503, $unavailable, $json, $agentId);
     }
@@ -257,6 +262,9 @@ function mp_frontera_tunnel_staff_run(
         $assetsReady = $op !== 'connect' || ($config !== null && mp_frontera_tunnel_viewer($config, $console['payload'] ?? null) !== null);
         $before = $read();
         $valid = $assetsReady && $before !== null && hash_equals($record['snapshot'], mp_frontera_tunnel_staff_snapshot_pin($before, $console));
+        if ($valid && $op === 'connect' && isset($before['config']['fleet'])) {
+            $valid = mp_fleet_launch_claims($before['config']['fleet']) !== null;
+        }
         if ($valid && $op === 'connect') {
             $target = mp_frontera_tunnel_staff_target($staff, $before['config'], $record['binding'], $console);
             $valid = $target !== null
@@ -295,6 +303,15 @@ function mp_frontera_tunnel_staff_run(
     $now = mp_frontera_tunnel_now_ms();
     if ($ownsReservation && $currentAuthority && $now < $reservation['operation_expires']) {
         $accepted = mp_frontera_tunnel_staff_accept($reservation, $reply, $now);
+        if ($accepted !== null && $op === 'connect' && isset($before['config']['fleet'])) {
+            try {
+                $claims = mp_fleet_launch_claims($before['config']['fleet']);
+                if ($claims === null) throw new RuntimeException('Launch authorization changed.');
+                mp_fleet_bind_attempt($pdo, $staff, $reply['attempt'], $claims);
+            } catch (Throwable) {
+                $accepted = null; // Run the ordinary exact-attempt cancellation below.
+            }
+        }
         if ($accepted !== null) {
             $_SESSION[MP_FRONTERA_TUNNEL_STAFF_SLOT] = $accepted;
             if (session_write_close()) {
@@ -368,7 +385,11 @@ try {
     }
 
     if (current_user() === null) {
-        mp_frontera_tunnel_staff_reply(403, $unavailable, $json);
+        // Global ID enforcement can refuse the login before the fleet check.
+        // Give the same next step without admitting the session or the target.
+        $profile = mp_frontera_tunnel_config();
+        $needsFactor = $input['action'] === 'open' && isset($profile['fleet']) && ($profile['fleet']['require_mfa'] ?? true);
+        mp_frontera_tunnel_staff_reply(403, $needsFactor ? ['state' => 'second_factor_required'] : $unavailable, $json);
     }
     $actor = mp_frontera_tunnel_staff_actor(require_login('clients.php'));
     $sessionId = session_id();
@@ -381,7 +402,13 @@ try {
     // Never promote a password login or replay a launch. Only the explicit second POST
     // ends the local login. ID handles sign-in and Milepost checks the new user afresh.
     if (!$json && in_array($input['action'], ['open', 'sign_in'], true)) {
-        $selected = mp_frontera_tunnel_for_agent($config, $input['id']);
+        if (isset($config['fleet'])) {
+            $enrollment = mp_frontera_staff_enrollment(db(), $actor['user_id'], $actor['tenant_id'], $input['id'], liveFields: true);
+            $config = $enrollment === null ? null : mp_fleet_target($config, (int)$enrollment['client_id'], $input['id'], $actor['user_id']);
+            $selected = $config;
+        } else {
+            $selected = mp_frontera_tunnel_for_agent($config, $input['id']);
+        }
         if (mp_frontera_tunnel_signin_required($selected, $actor, auth_session_origin($_SESSION))) {
             if (empty(cfg('suite_sso', [])['enabled'])) {
                 mp_frontera_tunnel_staff_reply(503, $unavailable, false, $input['id']);
@@ -395,7 +422,8 @@ try {
                 mp_frontera_tunnel_staff_reply(403, $unavailable, false);
             }
             if ($input['action'] === 'open') {
-                mp_frontera_tunnel_staff_reply(200, ['state' => 'sign_in_required'], false, $input['id'], $input['csrf']);
+                mp_frontera_tunnel_staff_reply(200, ['state' => 'sign_in_required',
+                    'needs_factor' => isset($config['fleet']) && ($config['fleet']['require_mfa'] ?? true)], false, $input['id'], $input['csrf']);
             }
             $destination = suite_login_handoff_url(client_dashboard_return_path($selected['client_id']));
             logout();

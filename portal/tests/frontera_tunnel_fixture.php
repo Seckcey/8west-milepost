@@ -86,7 +86,7 @@ function frt_stage_portal(string $root): void
     foreach (glob(__DIR__ . '/../lib/*.php') ?: [] as $file) {
         frt_check(copy($file, "$root/lib/" . basename($file)), 'Could not stage the real portal libraries');
     }
-    foreach (['api/heartbeat.php', 'api/enroll.php', 'api/frontera-v2.php', 'frontera-v2.php', 'frontera-v2-js.php', 'frontera-v2-css.php'] as $file) {
+    foreach (['api/heartbeat.php', 'api/enroll.php', 'api/frontera-v2.php', 'frontera-policy.php', 'frontera-v2.php', 'frontera-v2-js.php', 'frontera-v2-css.php'] as $file) {
         frt_check(copy(__DIR__ . "/../public/$file", "$root/public/$file"), 'Could not stage an exact portal route');
     }
 }

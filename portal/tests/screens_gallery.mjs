@@ -134,6 +134,7 @@ const SKIP = {
   'compliance_export.php': 'file download (compliance export)',
   'download.php': 'file download (agent installer)',
   'frontera.php': 'POST-only connection status reached from the computer page',
+  'frontera-policy.php': 'POST-only administrator action on the computer page, redirects after a switch change',
   'frontera-v2.php': 'POST-only attended viewer opened from the computer page',
   'frontera-v2-css.php': 'private stylesheet loaded by the attended viewer',
   'frontera-v2-js.php': 'private script loaded by the attended viewer',

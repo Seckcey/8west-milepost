@@ -151,7 +151,7 @@ test('lib/capabilities.php is pure and carries the tested signatures', () => {
 test('heartbeat receipt: registry-whitelist sanitize, CASE-guard store, 42S22 tolerance retained', () => {
   assert.match(HB, /require_once __DIR__ \. '\/\.\.\/\.\.\/lib\/capabilities\.php';/,
     'heartbeat must load the capability lib');
-  assert.match(HB, /mp_capabilities_sanitize\(\$in\['capabilities'\]\)/,
+  assert.match(HB, /mp_capabilities_sanitize_without\(\$in\['capabilities'\], MP_FRONTERA_CONSOLE_PAYLOADS\)/,
     'receipt must whitelist-sanitize the agent-supplied set against the registry');
   assert.match(HB, /strlen\(\$enc\) <= 4000/, 'the stored blob must be size-capped');
   assert.match(HB, /capabilities_json\s+= CASE WHEN \? <> \\'\\' THEN \? ELSE capabilities_json\s+END/,

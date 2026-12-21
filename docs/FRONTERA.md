@@ -78,6 +78,18 @@ php portal/tests/frontera_tunnel_staff_test.php
 php portal/tests/frontera_tunnel_heartbeat_mysql_test.php
 ```
 
+## Optional fleet profile and withdrawal
+
+The proposed fleet profile is inactive until configured. Retain the nominated pilot through each step. The tower path for 1.33.10, 1.34.0 and 1.35.0 keeps its original discovery and receipt. Verify the pilot, recovery media, compatible pinned viewer, Agent, gateway and helper before enabling any new release. Apply the four-table fleet migration first in a disposable test database. There is no password conversion, audit trigger or separate evidence store. Existing RustDesk handling stays in place.
+
+The protected `frontera.staff_tunnel_v2.fleet` block contains `source` set to `owner`, the private `approval_ref`, Unix `valid_from` and `releases`. Each entry pins `agent_version`, `helper_version`, `payload`, `candidate_sha256` and `installer_sha256`. Only a valid profile for this tenant adds the core offer checks. Each new launch under the profile, including the pilot, checks current ID claims, role, session version and revocation. A completed second factor is required by default for admins and technicians. Only a protected boolean `require_mfa` set to `false` switches off this additional check. Global sign-in policy still applies. Verify that technicians actually receive the prompt. A local password sign-in has no second factor or ID version and must switch to 8 West ID.
+
+Use **Frontera access** on a computer to turn off that PC, its client or all clients. Off accepts an existing tenant administrator session with CSRF, including password logins and old sessions, without contacting ID. On also checks the current revision, origin and a versioned ID sign-in within 15 minutes. That age limit applies only to On. A wider restriction still wins. A PC restriction follows a client transfer.
+
+If the relay does not acknowledge withdrawal, leave access off, choose **Retry shutdown** and verify termination. The normal audit log distinguishes a withdrawal acknowledgment from a signed Stop. A removed or demoted user, or an unconfirmed withdrawal, can leave an existing grant valid for up to 60 seconds once Milepost knows of the change. Allow separately for ID feed refresh and cache delay. The next renewal checks current authorization. Dynamic sessions have no fixed duration.
+
+An explicit failed report for an offered enrollment stops that installer for the tenant immediately. Otherwise three distinct current PCs must each report two consecutive bad heartbeats. Silence cannot trigger a stop. A gap beyond 2.5 heartbeat intervals restarts observation, and changed enrollments do not count. After reviewing the cause, run `php portal/cron/clear_frontera_stop.php <tenant-id> <installer-sha256> <review-reference>` on the protected portal host under the responsible operator account. Check for `frontera_offers_resumed` in the tenant audit log. The clear resets outstanding observations. Other digests stay independent. A stop cannot recall an installer already downloaded.
+
 ## Focused checks
 
 The following PHP CLI tests use disposable synthetic fixtures in this checkout. They require PHP with SQLite support. The heartbeat, launch and assigned-access tests also require `mbstring`. The launch test needs DOM, and the assigned-access test requires 64-bit PHP. Review each test's output and prerequisites for the revision under test.

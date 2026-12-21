@@ -103,6 +103,7 @@ $storedCaps  = $agent['capabilities_json'] ?? null;
 $rotated     = mp_heartbeat_rotated($storedCaps, $ver, $heartbeatPlatform);
 $revokeMarker = mp_token_rotated($storedCaps) && !$rotated;
 if (isset($in['capabilities']) && is_array($in['capabilities'])) {
+<<<<<<< HEAD
     $retiredConsole = mp_frontera_console_retired($in['capabilities']);
     $capSet = mp_capabilities_sanitize($in['capabilities']);
     // Sessions on the Windows screen are stored only for the computer that was chosen for them. For every other one the list is
@@ -117,6 +118,11 @@ if (isset($in['capabilities']) && is_array($in['capabilities'])) {
         }
         if (!$consoleChosen) $capSet = mp_capabilities_sanitize_without($in['capabilities'], MP_FRONTERA_CONSOLE_PAYLOADS);
     }
+=======
+    // Console inventory has its own two slots outside the ordinary budget.
+    $capSet = mp_capabilities_sanitize_without($in['capabilities'], MP_FRONTERA_CONSOLE_PAYLOADS);
+    $console = $heartbeatPlatform === 'windows' ? mp_frontera_console_inventory($in['capabilities']) : [];
+>>>>>>> claude/frontera-fleet-portal-78442df3
     // The terminal key for grant v2 (docs/TERMINAL_USER_SHELL_DESIGN.md §5): 'terminal_v2' is
     // stored only while the agent reports the id of its current term_key; otherwise it is stripped
     // and the key goes back in THIS response (HTTPS, bearer-authenticated, never the realtime
@@ -126,9 +132,17 @@ if (isset($in['capabilities']) && is_array($in['capabilities'])) {
     [$capSet, $termKeyToSend] = mp_term_heartbeat_key($capSet, $in['terminal_key_id'] ?? null,
         $rotated ? mp_term_agent_key($agent) : '', $heartbeatPlatform);
     $capSet = mp_heartbeat_keep_rotation($capSet, $rotated);
+<<<<<<< HEAD
     if ($consoleChosen) {
         if ($retiredConsole) $capSet[] = MP_FRONTERA_CONSOLE_REJECTED;
         else $capSet = mp_frontera_candidate_add($capSet, $in['frontera_candidate_sha256'] ?? null);
+=======
+    if ($console !== []) {
+        array_push($capSet, ...$console);
+        $capSet = mp_frontera_candidate_add($capSet, $in['frontera_candidate_sha256'] ?? null);
+        $marker = mp_frontera_release_marker($in['frontera_helper_version'] ?? null, $in['frontera_installer_sha256'] ?? null);
+        if ($marker !== null) $capSet[] = $marker;
+>>>>>>> claude/frontera-fleet-portal-78442df3
     }
     // An explicit [] is meaningful: this build reports no execution surface, so clear any
     // capability set retained from an older installation. Only an ABSENT key preserves storage.
@@ -426,7 +440,7 @@ if (array_key_exists('enroll_refresh', $in)) {
 
 // Resolve from the committed current row under the same lock used by hold/resume.
 // Old clients ignore the unchanged directive format; current version prevents repeat offers.
-$upd = agent_update_resolve_current(db(), $agent, true);
+$upd = agent_update_resolve_current(db(), $agent, true, $in['frontera_update'] ?? null);
 if ($upd !== null) $resp['update'] = $upd;
 
 // Patch management directive (Phase 3, off by default). Its presence tells the agent to run

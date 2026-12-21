@@ -60,8 +60,9 @@ function mp_computer_head(array $c): void
     $fronteraBusy = !empty($frontera['request_open']);
     // On a computer whose Frontera sessions follow the Windows screen, this says what that screen allows.
     $fronteraNotice = is_string($frontera['notice'] ?? null) ? $frontera['notice'] : null;
+    $fronteraMessage = null;
     $fronteraWhyNot = ($frontera['state'] ?? null) === 'ready' ? null : $fronteraNotice;
-    // RustDesk is the normal way in. Frontera takes its place only when RustDesk is not ready here.
+    // The existing recovery callout stays available whenever RustDesk needs work.
     $fronteraFallback = !$canConnect && $canConnectFrontera && !$fronteraBusy;
     $checkFronteraViewer = !$fronteraV2 && $canConnectFrontera && function_exists('mp_frontera_bridge_config')
         && (mp_frontera_bridge_config()['managed_preview'] ?? false) === true;
@@ -105,15 +106,57 @@ function mp_computer_head(array $c): void
       <?php
       $fronteraLabel = $fronteraSignIn ? 'Connect with Frontera (8 West ID sign-in)' : 'Connect with Frontera';
       $fronteraRefresh = 'agent.php?id=' . $id . '&amp;frontera_check=1';
-      // The older viewer check needs its menu. The current one can be a single button.
-      $fronteraButton = $fronteraFallback && $fronteraV2;
+      // Keep the legacy viewer preflight in its existing menu.
       $showFronteraStatus = ($_SERVER['REQUEST_METHOD'] ?? null) === 'GET'
           && count($_GET) === 2 && ($_GET['id'] ?? null) === (string)$id && ($_GET['frontera_check'] ?? null) === '1';
       ?>
+      <?php if ($fronteraV2): ?>
+        <?php if ($canConnectFrontera && !$fronteraBusy): ?>
+          <?php mp_computer_head_frontera_form($id, $csrf, $fronteraTarget, true, $fronteraLabel, 'btn-primary ep-button ep-button-primary'); ?>
+        <?php else: ?>
+          <button class="ep-button" type="button" disabled aria-describedby="cp-frontera-state">Connect with Frontera</button>
+        <?php endif; ?>
+        <a class="ep-button<?= $canConnect && (!$canConnectFrontera || $fronteraBusy) ? ' btn-primary ep-button-primary' : '' ?>" href="remote.php?id=<?= $id ?>"><?= $canConnect ? 'Connect with RustDesk' : 'RustDesk setup' ?></a>
+        <?php if (!$fronteraFallback):
+            $fronteraMessage = match (true) {
+                !$online => 'Computer offline',
+                $fronteraWhyNot !== null => $fronteraWhyNot,
+                $fronteraBusy => 'A Frontera request is still open. Use Stop in its tab, or wait for it to expire.',
+                $fronteraNoSignIn => 'Frontera needs an 8 West ID sign-in, which is not turned on here.',
+                $fronteraSignIn => 'Frontera needs your 8 West ID sign-in.',
+                $canConnectFrontera => $fronteraNotice,
+                ($frontera['state'] ?? '') === 'locked' => 'Windows is locked. Frontera on this computer needs it unlocked first.',
+                ($frontera['state'] ?? '') === 'waiting' => 'Waiting for Frontera to check in',
+                default => 'Frontera is not available on this computer right now.',
+            };
+            if ($online && $canConnect && ($frontera['state'] ?? '') === 'unavailable' && empty($frontera['mfa_required'])) {
+                $fronteraMessage .= ' Use RustDesk.';
+            }
+        endif; ?>
+        <?php if ($isAdmin && isset($frontera['switches'])): ?>
+          <details class="ep-actions-menu cp-menu">
+            <summary class="ep-button">Frontera access <?= mp_endpoint_icon('chevron') ?></summary>
+            <div>
+              <?php foreach (['pc' => 'this PC', 'client' => 'this client', 'global' => 'all clients'] as $scope => $label):
+                  $switch = $frontera['switches'][$scope]; ?>
+                <form method="post" action="/frontera-policy.php">
+                  <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+                  <input type="hidden" name="agent_id" value="<?= $id ?>">
+                  <input type="hidden" name="client_id" value="<?= (int)$agent['client_id'] ?>">
+                  <input type="hidden" name="scope" value="<?= e($scope) ?>">
+                  <input type="hidden" name="revision" value="<?= (int)$switch['revision'] ?>">
+                  <button type="submit" name="disabled" value="<?= $switch['disabled'] ? '0' : '1' ?>"><?= $switch['disabled'] ? 'Turn on' : 'Turn off' ?> for <?= e($label) ?></button>
+                  <?php if ($switch['disabled']): ?><button type="submit" name="disabled" value="1">Retry shutdown for <?= e($label) ?></button><?php endif; ?>
+                </form>
+              <?php endforeach; ?>
+              <span class="cp-menu-why">Turning off ends sessions. A wider restriction still applies when you turn access back on.</span>
+            </div>
+          </details>
+        <?php endif; ?>
+      <?php else: ?>
       <?php if ($canConnect): ?>
       <a class="btn-primary ep-button ep-button-primary" href="remote.php?id=<?= $id ?>" title="Connect to this computer's screen.">Connect</a>
       <?php endif; ?>
-      <?php if ($fronteraButton): mp_computer_head_frontera_form($id, $csrf, $fronteraTarget, true, $fronteraLabel, 'btn-primary ep-button ep-button-primary'); else: ?>
       <details class="ep-actions-menu cp-menu"<?= $tabbed ? ' data-cp-menu' : '' ?><?= $showFronteraStatus ? ' open' : '' ?>>
         <summary class="<?= $fronteraFallback ? 'btn-primary ep-button ep-button-primary' : ($tabbed ? 'ep-button' : 'btn-ghost ep-button') ?>"><?= $canConnect ? "RustDesk didn't connect?" : ($fronteraFallback ? 'Connect with Frontera' : 'Remote access') ?> <?= mp_endpoint_icon('chevron') ?></summary>
         <div>
@@ -277,8 +320,15 @@ function mp_computer_head(array $c): void
       <?php if ($canFiles): ?><a class="ep-button" href="file_transfer.php?id=<?= $id ?>">Files</a><?php endif; ?>
     <?php endif; ?>
   </div>
+<<<<<<< HEAD
   <?php if (!empty($c['canRename']) && ($note = cr_pending_note($agent, $agent['last_rename'] ?? null)) !== null): ?>
     <p class="cp-head-note" role="status"><?= e($note) ?></p>
+=======
+  <?php if ($fronteraMessage !== null): ?>
+    <p class="cp-head-note cp-frontera-note"><span id="cp-frontera-state"><?= e($fronteraMessage) ?></span>
+      <a href="<?= $fronteraRefresh ?>" aria-describedby="cp-frontera-state">Refresh status</a>
+    </p>
+>>>>>>> claude/frontera-fleet-portal-78442df3
   <?php endif; ?>
   <?php if ($native && $agentPlatform === 'linux' && $isAdmin && !$neverSeen && !$canTerminal && !empty($c['terminalWhy'])): ?>
     <p class="cp-head-note"><?= e($c['terminalWhy']) ?></p>

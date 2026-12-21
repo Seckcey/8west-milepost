@@ -296,6 +296,13 @@ try {
     $p->prepare('UPDATE agents SET auth_token_hash=? WHERE id=5 AND tenant_id=1')->execute([hash('sha256', $renewed)]);
     cp_check(array_slice($get($url, 5), 0, 2) === $unauthorized
         && module_request($address, $url, $renewed)[1] === $data, 'rotation refuses the previous token and admits the current one');
+    require_once __DIR__ . '/../lib/agent_modules.php';
+    $rustDesk = str_replace('execution', 'rustdesk', $url);
+    mp_publish_rustdesk($moduleRoot, $publishDir . '/codex.exe', $hash, strlen($data));
+    cp_check($get($rustDesk, 1, 'bytes=7-')[1] === substr($data, 7), 'RustDesk resume');
+    cp_check($get($rustDesk)[1] === $data && array_slice($get($rustDesk, 5), 0, 2) === $unauthorized, 'RustDesk requires current enrollment');
+    $p->exec("UPDATE agents SET os_name='Linux' WHERE id=1");
+    cp_check($get($rustDesk)[0] === 404, 'No Windows package for Linux');
 } finally {
     foreach ($paused as [$socket, $marker]) {
         touch($marker . '.release');

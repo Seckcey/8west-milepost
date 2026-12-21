@@ -91,7 +91,7 @@ function console_run(string $root): void
     $stranger = 'frontera_console_v1';
     frontera_fixture_install($root);
     $source = dirname(__DIR__);
-    foreach (['lib/frontera_tunnel.php', 'lib/frontera_tunnel_bridge.php', 'lib/frontera_tunnel_staff.php',
+    foreach (['lib/frontera_tunnel.php', 'lib/frontera_fleet.php', 'lib/frontera_tunnel_bridge.php', 'lib/frontera_tunnel_staff.php',
         'lib/frontera_tunnel_assets.php', 'public/frontera-v2.php'] as $file) {
         copy("$source/$file", "$root/$file");
     }

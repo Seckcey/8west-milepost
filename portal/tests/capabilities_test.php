@@ -21,6 +21,7 @@ check(is_array($reg) && count($reg) >= 10, 'A1 registry has the v1 capability se
 check(count($reg) === 55, 'the registry including computer_rename has exactly 55 capabilities');
 check($reg['frontera_support_v1']['platforms'] === ['windows']
     && $reg['frontera_support_v1']['min_version'] === '1.33.4', 'Windows support approval requires a capable build');
+<<<<<<< HEAD
 $payload = 'frontera_console_v2';
 $retired = 'frontera_console_v1';
 $consoleRow = ['os_name' => 'Windows 11 Pro', 'agent_version' => '1.33.10', 'capabilities_json' => json_encode([$payload])];
@@ -28,6 +29,23 @@ check(MP_FRONTERA_CONSOLE_PAYLOADS === [$payload] && $reg[$payload]['platforms']
     && mp_agent_supports_capability($consoleRow, $payload) && !isset($reg[$retired])
     && !mp_agent_supports_capability(['capabilities_json' => json_encode([$retired])] + $consoleRow, $retired),
     'Only FC02 qualifies for the Windows sign-in and lock screen');
+=======
+$full = array_slice(array_values(array_diff(array_keys($reg), MP_FRONTERA_CONSOLE_PAYLOADS)), 0, 32);
+foreach ([[...MP_FRONTERA_CONSOLE_PAYLOADS, ...$full], [...$full, ...MP_FRONTERA_CONSOLE_PAYLOADS]] as $inventory) {
+    check(mp_capabilities_from_stored(json_encode($inventory)) === [...$full, ...MP_FRONTERA_CONSOLE_PAYLOADS],
+        'Both console payloads leave all 32 ordinary capability slots intact in either order');
+}
+$consoleRow = ['os_name' => 'Windows 11 Pro', 'agent_version' => '1.33.8', 'capabilities_json' => '["frontera_console_v1"]'];
+check($reg['frontera_console_v1']['platforms'] === ['windows'] && mp_agent_supports_capability($consoleRow, 'frontera_console_v1'),
+    'Frontera on the Windows sign-in and lock screen is for Windows only');
+foreach ([['agent_version' => '1.33.7'], ['agent_version' => ''], ['agent_version' => '1.33.8-rc1'], ['os_name' => 'Ubuntu 24.04'], ['capabilities_json' => '[]']] as $without) {
+    check(!mp_agent_supports_capability($without + $consoleRow, 'frontera_console_v1'), 'and needs a stable supported build that says so: ' . json_encode($without));
+}
+$secondRow = ['agent_version' => '1.33.10', 'capabilities_json' => '["frontera_console_v2"]'] + $consoleRow;
+check(MP_FRONTERA_CONSOLE_PAYLOADS === ['frontera_console_v1', 'frontera_console_v2'] && $reg['frontera_console_v2']['platforms'] === ['windows']
+    && mp_agent_supports_capability($secondRow, 'frontera_console_v2') && !mp_agent_supports_capability($secondRow, 'frontera_console_v1')
+    && !mp_agent_supports_capability(['agent_version' => '1.33.10'] + $consoleRow, 'frontera_console_v2'), 'its second payload is a capability of its own, and neither stands for the other');
+>>>>>>> claude/frontera-fleet-portal-78442df3
 foreach ([['agent_version' => '1.33.9'], ['agent_version' => ''], ['agent_version' => '1.33.10-rc1'], ['os_name' => 'Ubuntu 24.04'], ['capabilities_json' => '[]']] as $without) {
     check(!mp_agent_supports_capability($without + $consoleRow, $payload), 'and needs a stable supported build that says so: ' . json_encode($without));
 }
