@@ -112,13 +112,17 @@ function cr_test_head(array $overrides, bool $admin = false): string
     ob_start();
     try {
         mp_computer_head(['agent'=>$agent, 'platform'=>'windows', 'online'=>true, 'isAdmin'=>$admin,
-            'csrf'=>'fixture', 'canRename'=>mp_agent_job_decision($agent, 'computer_rename')['ok']]);
+            'user'=>['role'=>$admin ? 'admin' : 'tech'], 'csrf'=>'fixture', 'canRename'=>mp_agent_job_decision($agent, 'computer_rename')['ok']]);
         return ob_get_contents();
     } finally {
         ob_end_clean();
     }
 }
 foreach ([false=>'technician', true=>'admin'] as $admin=>$role) {
+    cr_test("$role can open rename help without leaving the form", function () use ($admin) {
+        return str_contains(cr_test_head([], (bool)$admin),
+            '<p class="muted small" id="rename-help"><a class="mp-help-link" target="_blank" rel="noopener" href="help.php#mp-rename-computer"');
+    });
     cr_test("$role sees the rename form and a blank password field", function () use ($admin) {
         $html = cr_test_head([], (bool)$admin);
         return str_contains($html, 'value="computer_rename"') && str_contains($html, 'name="new_name"')

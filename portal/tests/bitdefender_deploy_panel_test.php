@@ -69,6 +69,16 @@ $noControls = static fn(string $html): bool => !str_contains($html, '<form')
 $formTarget = 'action="agent.php?id=17"';
 $token = 'name="csrf" value="token&lt;&amp;&quot;"';
 
+$tech = ['role' => 'tech'];
+foreach ([
+    bd_deploy_render_panel(null, $csrf, $agent, null, $tech),
+    bd_deploy_render_panel($context, $csrf, $agent, null, $tech),
+    bd_deploy_render_panel_placeholder($agent, null, $tech),
+    bd_deploy_render_panel_error($tech),
+] as $card) {
+    panel_check(str_contains($card, '<h3>Bitdefender protection</h3><a class="mp-help-link" target="_blank" rel="noopener" href="help.php#mp-bitdefender-install"'),
+        'installation guide follows the protection heading outside the controls');
+}
 $html = bd_deploy_render_panel(null, $csrf, $agent);
 panel_check(str_contains($html, 'Deployment is not available for this computer')
     && str_contains($html, 'href="bitdefender.php"') && $noControls($html), 'closed gate explains where to review the connection');

@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/help_page.php';
 require_once __DIR__ . '/computer_rename.php';
 
 function cr_head_fields(PDO $pdo, array $agent, array $user, ?array $inventory): array
@@ -28,7 +29,7 @@ function cr_render_form(array $c): void
         <label>New computer name
           <input type="text" name="new_name" maxlength="15" required aria-describedby="rename-help">
         </label>
-        <p class="muted small" id="rename-help">Use up to 15 letters, numbers or hyphens. The name cannot be all numbers or start or end with a hyphen.</p>
+        <p class="muted small" id="rename-help"><?= mp_help_link($c['user'], 'mp-rename-computer', newTab: true) ?> Use up to 15 letters, numbers or hyphens. The name cannot be all numbers or start or end with a hyphen.</p>
         <label><input type="checkbox" name="domain" value="1"<?= $joined ? ' checked' : '' ?>> This PC is joined to a domain</label>
         <fieldset<?= $joined ? '' : ' hidden disabled' ?>>
           <legend>Domain credentials</legend>

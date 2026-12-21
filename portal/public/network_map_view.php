@@ -2,6 +2,7 @@
 /** Printable, read-only network map for one client in the administrator's workspace. */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/help_page.php';
 require_once __DIR__ . '/../lib/client_dashboard.php';
 require_once __DIR__ . '/../lib/network_map_store.php';
 require_once __DIR__ . '/../lib/network_map_edits_store.php';
@@ -23,7 +24,8 @@ $tenantId = tenant_require();
 $current = network_map_for_page(db(), $tenantId, $clientId);
 ?>
 <div class="nm-view">
-  <?php mp_page_head('Network map', ['summary' => $client['name'], 'actions' => static function () use ($clientId): void { ?>
+  <?php mp_page_head('Network map', ['summary' => $client['name'], 'actions' => static function () use ($clientId, $user): void { ?>
+    <?= mp_help_link($user, 'mp-network-map', newTab: true) ?>
     <a class="btn-ghost" href="<?= e(network_integrations_return_path($clientId)) ?>#network-diagram">Back to Network</a>
   <?php }]); ?>
   <?php if ($current['state'] === 'unavailable'): ?>
