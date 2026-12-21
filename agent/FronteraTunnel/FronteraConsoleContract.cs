@@ -49,9 +49,9 @@ namespace EightWest.Agent
         internal const int ViewerSettleMs = 12000; // After a screen has ended, for the viewer's cleared receipt.
         internal const int LocalSettleMs = 2500; // And for input, helper and peer, which do not need the line.
         internal const int SlowMs = 1500; // Input is suspended.
-        internal const int CoveredMs = 3000; // The viewer covers the old picture.
+        internal const int CoveredMs = 3000; // Protected screens. The ordinary desktop cover is at five seconds.
         internal const int RecoveryMs = 1000; // See above.
-        internal const int RefreshMs = 1000; // A desktop at rest still gets a new picture this often.
+        internal const int RefreshMs = 1000; // Baseline and protected screens. The ordinary desktop targets 500 ms at rest.
     }
 
     // The Agent's part of frontera_console_v2: ASCII "FC02", opcode (1 byte), generation and mapping

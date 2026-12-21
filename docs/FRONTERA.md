@@ -2,7 +2,7 @@
 
 ## 1.40.0 pilot candidate
 
-The [pilot instructions](frontera/INSTALL-PILOT.md) start from Agent 1.35.0.0 and Helper 0.1.24. Use Agent 1.40.0, Westy 0.1.43 and Helper 0.1.26 as a matching set. Reserve Agent 1.40.1 and Westy 0.1.44 for recovery.
+The [pilot instructions](frontera/INSTALL-PILOT.md) start from Agent 1.35.0.0, Westy 0.1.39 and Helper 0.1.24. Use Agent 1.40.0, Westy 0.1.43, the matching console helper and media peer and separate Helper 0.1.26 as a set. Reserve Agent 1.40.1 and Westy 0.1.44 for recovery.
 
 Deploy the viewer assets together. Both versions use `frontera_console_v2` with the existing portal and relay. The viewer only enables movement after a controllable desktop offers it in its first acknowledged picture.
 
@@ -10,23 +10,17 @@ With control active, move the pointer away from the right edge and press **Alt+U
 
 The viewer reports **Good**, **Unsteady** or **Interrupted**. Hover or focus for the latest round trip from the viewer to the Frontera service and distinct gaps of at least 1.5 seconds while visible in the last five minutes. This timing excludes the computer's connection. A late picture with recent replies is identified separately. Browser scheduling and service time contribute to these readings. They cannot locate a fault or measure packet loss.
 
-The peer sends one picture at a time and refreshes a resting desktop about twice a second. Two consecutive picture receipts over 400 ms reduce the target to 16 KiB and defer sharpening. Three consecutive receipts within 400 ms restore normal sizing. Recovery can still use 8 KiB.
+The peer sends one picture at a time. On the ordinary desktop, a resting picture gets a real update about every 500 ms. During recovery, the peer can reduce the budget to 16 KiB and then 8 KiB. Every update sends all changes together or a whole overview.
 
-After 1.5 seconds without a fresh desktop, input pauses. The status bar reports blocked actions. At five seconds the viewer covers the stale desktop until fresh pictures return. Losing permission or changing screens clears it immediately. Lock, sign-in and approval keep their previous timing. A hidden desktop waits for presentation within the existing v2 lease and picture deadlines. An unavailable diagnostic end reason does not interrupt independent Stop verification.
+After 1.5 seconds without a fresh desktop, input pauses. The status bar reports blocked actions and warns if a pause follows a recent key or click. Check the screen before repeating an action. A hidden or minimized viewer continues to acknowledge pictures. Keyboard and mouse input stay paused until a picture received after the viewer becomes visible has been displayed. At five seconds the viewer covers the stale desktop until fresh pictures return. Losing permission or changing screens clears it immediately. Lock, sign-in and approval keep their previous timing. The existing v2 lease and picture deadlines still apply. An unavailable diagnostic end reason does not interrupt independent Stop verification.
 
-## 1.34.0 compatibility
-
-The viewer can be updated before the PCs or rolled back independently with 1.33.10. Use Agent 1.34.0 with Westy 0.1.37, Frontera Helper 0.1.23 and its matching console helper and media peer. The viewer sends a quality preference only if the first ordinary desktop JPEG advertises support and the viewer has acknowledged that picture. On 1.33.10 the selector stays disabled and quality stays Automatic. The previous viewer ignores the JPEG comment. The portal and relay still use `frontera_console_v2`.
-
-The person at the PC can move the Stop tab and fold it into a small connected indicator. Click the indicator once to reveal Stop. The Agent keeps the last verified height in memory for the same connection and Windows sign-in. Unlocking starts a fresh tab at that height and requires new proof before control resumes. The Agent asks for position only when the pinned helper advertises resource 42003. The helper omits the position from replies unless asked, so older Agents can still read them.
+The viewer and PC can move from 1.35.0 to 1.40.0 in either order. The viewer sends a quality preference only after acknowledging the first ordinary desktop JPEG with a quality offer. With no offer, quality stays Automatic. The 1.33.10 protocol floor for FC02 is independent of the approved installer.
 
 ## When Windows is locked
 
 In the private pilot, Frontera can show the real Windows lock and sign-in screens, including after a restart before anyone signs in. The technician enters the Windows password or PIN. Windows checks it. The same connection continues on the desktop and through another lock and unlock.
 
-The earlier private pilot used Agent 1.33.10, Westy 0.1.35 and Frontera Helper 0.1.22. Agent 1.33.11 with Westy 0.1.36 was its recovery set. That transition from v1 required updating the relay and viewer before the computer. Agent 1.33.8 cannot use the Windows screen part with the new viewer. RustDesk is not affected.
-
-Agent 1.33.8 advertises `frontera_console_v1`. Agent 1.33.10 and later advertise `frontera_console_v2`. A silent line for some seconds no longer ends a session. The desktop resumes by itself; on the sign-in screen, click to resume. Text becomes as sharp as on the computer after a moment. The viewer shows the computer at its actual size when it fits.
+On the ordinary desktop, control resumes automatically after fresh pictures and verified release of held input. On sign-in, click to resume when prompted. Protected screens keep their three-second cover. A screen change, loss of permission or Stop clears the picture immediately.
 
 For computers without the lock screen pilot, Windows must be unlocked first. Frontera cannot show Windows sign-in on these computers. With a compatible Agent and relay, the computer page reports when Windows is locked. Unlock Windows, then refresh the status. A request from an older computer page also checks the current status before opening the viewer. Earlier installations can show a recent registration or **Waiting for Frontera to check in**.
 
@@ -40,11 +34,13 @@ For computers without the new lock screen pilot, the installed Windows service c
 
 The report runs separately from media renewal and Stop. Withdrawal of the offer, isolation, expiry, or shutdown prevents a new report. A missing acknowledgment has no bearing on the local cleanup result. There is no remote unlock command. The relay requires a fresh authenticated device poll after the lock report expires. To enable reporting, update the relay and portal in either order before updating the Agent. During rollback, restore the Agent first.
 
-## What the lock screen pilot does not do yet
+## Approval and local controls
 
 Milepost and the Agent check who may connect. A connection to a locked computer requires approval given in advance. Frontera has no password of its own. It does not save or log typed keys or screen images.
 
-In the pilot, the desktop has a folded **Stop** tab on the right edge; select its arrow to open it. The tab is not visible on lock and sign-in screens, where only the technician can stop the session. On computers without the pilot, the desktop panel has **Pause** and **Stop**.
+The compact right-edge tab starts with **Stop** visible on the desktop. Drag it vertically, fold it into a connected indicator or click the handle to show Stop again. On lock and sign-in screens only the technician can stop the session. Ordinary support outside the console pilot retains **Pause** and **Stop**.
+
+Choose **Pause new Frontera sessions** in Westy to block new connections while an existing session continues.
 
 In Westy's tray menu, **Stop Westy computer control** stops Westy's computer control. It does not end a Frontera session. Use **Stop** on the Frontera tab or in its viewer to end that session. To allow new Frontera sessions after pausing them, choose **Allow Frontera sessions again** in Westy's tray menu.
 
@@ -56,7 +52,7 @@ RustDesk is the normal way to connect. When RustDesk is not ready and Frontera i
 
 Use **Refresh status** to check the computer again. Start a request when Frontera is ready. Only one Frontera request can be open at a time. If one is still open, use **Stop** in its tab or wait for it to expire. If a request is still waiting, its **Refresh status** checks that request without starting another. Check the status on the page, or select **Stop** to cancel.
 
-After an unconfirmed end, the computer accepts connections again without restarting Windows. Viewing works at once. Typing works once no key is held down. Each end writes `Frontera: ended, trigger=` followed by one word to `C:\ProgramData\8WestIT\Agent\agent.log`. The reason line contains no typed text, names or window titles.
+If Stop is unconfirmed, the session may still be connected. Choose **Refresh status**. Allow about a minute for cleanup and report a persistent problem. Reconnect when Ready. Viewing can resume while control waits for verified release of held input. No routine Windows restart is needed. Each end writes `Frontera: ended, trigger=` followed by one word to `C:\ProgramData\8WestIT\Agent\agent.log`. The reason line contains no typed text, names or window titles.
 
 On an explicit managed launch, a supported browser checks viewer reachability when managed preview is enabled. If the viewer is known to be unavailable, open Milepost in a browser connected to the private network and try again. An inconclusive check continues the normal protected request. A viewer that fails or takes too long to load reports that condition. RustDesk remains available under its existing readiness rules.
 

@@ -4,9 +4,9 @@ Use this procedure only for an approved private pilot on one test computer. Wait
 
 | Installer | Version | When |
 |---|---|---|
-| `Milepost-Agent-1.40.0.msi` | Agent 1.40.0, Westy 0.1.43 | First. It updates the Windows screen part. |
+| `Milepost-Agent-1.40.0.msi` | Agent 1.40.0, Westy 0.1.43 | First. It includes the matching console helper and media peer. |
 | `FronteraHelper-0.1.26.msi` | Frontera helper 0.1.26 | Right after it. |
-| `Milepost-Agent-1.40.1-go-back.msi` | Agent 1.40.1, Westy 0.1.44 | Only to go back. Keep it on the computer. |
+| `Milepost-Agent-1.40.1-go-back.msi` | Agent 1.40.1, Westy 0.1.44 | Only to go back. Keep all three signed installers available. |
 
 The Agent, Westy and the helper only work together when the same
 certificate signed them, and the signing certificate can change. So always use installers from one set.
@@ -26,7 +26,7 @@ Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
   Where-Object DisplayName -in 'Milepost Agent', '8 West Frontera Helper' | Select-Object DisplayName, DisplayVersion
 ```
 
-You should see Milepost Agent **1.35.0.0** and 8 West Frontera Helper **0.1.24**. If you see anything else, stop and ask.
+Verify Milepost Agent **1.35.0.0** and 8 West Frontera Helper **0.1.24**. Check that the installed Westy version is **0.1.39**. If you see anything else, stop and ask.
 
 6. Check the signatures. Every line must say `Valid` and name 8 West Ventures, LLC:
 
@@ -36,8 +36,7 @@ Get-AuthenticodeSignature C:\Frontera\Milepost-Agent-1.40.0.msi, C:\Frontera\Fro
 
 ## Install
 
-Run these lines one by one. After each installer, the number must be **0**. A **3010** means it worked and Windows wants a restart:
-save your work, restart, and go on. With any other number, stop and go to [If something goes wrong](#if-something-goes-wrong).
+Keep updates on hold, new sessions paused and the computer idle throughout installation and verification. Run the lines one at a time. Install the separate Helper while the Agent service is stopped. Continue after **0**. If Windows Installer returns **3010**, save work, restart Windows manually and verify the installed files and service state before continuing. For any other installer result, stop and follow [If something goes wrong](#if-something-goes-wrong).
 
 ```powershell
 (Start-Process msiexec -Wait -PassThru -ArgumentList '/i C:\Frontera\Milepost-Agent-1.40.0.msi /passive /norestart /l*v C:\Frontera\agent.log').ExitCode
@@ -48,20 +47,24 @@ Start-Service EightWestAgent
 
 The computer keeps its place in Milepost. You do not enroll it again, and you do not need a key.
 
-## What you should see
+## Verify the installation while paused
 
 - The version check from above now says Milepost Agent **1.40.0.0** and 8 West Frontera Helper **0.1.26**.
 - `Get-Service EightWestAgent, EightWestFronteraPeer` shows the Agent **Running** and **Milepost Frontera Media** **Stopped**. Stopped is
   right. The Agent starts it only for a connection, and it stops again afterwards.
 - Milepost shows the computer online with version 1.40.0 after about a minute.
-- RustDesk works as before.
-- During a session, drag the tab on the right edge up or down, or fold it to a slim handle. Open the handle to reach **Stop**. A blue glow around the open desktop shows that somebody is connected.
-- On the ordinary desktop with control, point well away from the right edge and press **Alt+Up** or **Alt+Down** to move the Stop tab one step. This also works when nobody is at the PC. The viewer never moves the shared pointer automatically. You can also click the **Stop tab** arrows or use Tab and Enter. Only the person at the PC can fold it. Hold Enter and verify that only one step is requested. Confirm that local input, including a finger or pen resting on the tab, wins. Check the old Stop position during a move over a harmless button. Confirm the viewer reports a declined step and resumes control after fresh pictures.
-- Hover over or focus the connection label for the round trip from the viewer to the Frontera service and recent gaps while the tab was visible. This excludes the connection to the computer. A slow reply can have several causes. After 1.5 seconds without a fresh desktop, keyboard and mouse pause. A blocked action is reported in the status bar and never replayed. At five seconds the stale desktop is covered. Check the screen after it recovers before typing again. On sign-in, click again when asked.
-- Start **Milepost - Westy** from the Start menu if its icon is missing. In its tray menu, choose **Allow Frontera sessions again**.
+- Verify the same enrollment and working RustDesk access. Confirm Westy **0.1.43**, the matching console helper and media peer, and the approved candidate digest for this exact computer and enrollment in Milepost. Check current staff access and standing approval. Keep normal Agent updates on hold.
 
-A locked computer offers **Connect with Frontera** only after this pilot has also been switched on in Milepost for exactly this
-computer and this installer. Until then Frontera behaves as it did before.
+## Allow sessions and check the pilot
+
+Start **Milepost - Westy** from the Start menu if its icon is missing. In the tray menu, choose **Allow Frontera sessions again**. Wait for Ready. Use RustDesk normally. For this check, choose **RustDesk didn't connect?** then **Connect with Frontera**, or **Connect with Frontera** directly when offered.
+
+- Check that the compact right-edge tab opens with **Stop** visible. Drag it up or down, fold it to a connected indicator and select the handle to show Stop again. The blue edge appears only when capture exclusion is available.
+- On the ordinary desktop with control, point well away from the right edge and press **Alt+Up** or **Alt+Down** to move the Stop tab one step. With nobody at the PC, verify that the tab moves one step and remains reachable. The viewer never moves the shared pointer automatically. You can also click the **Stop tab** arrows or use Tab and Enter. Only the person at the PC can fold it. Hold Enter and verify that only one step is requested. Confirm that local input, including a finger or pen resting on the tab, wins. Check the old Stop position during a move over a harmless button. Confirm the viewer reports a declined step and resumes control after fresh pictures.
+- Hide or minimize the viewer for more than 12 seconds and come back. Check that the session stays connected, no key is sent while hidden, and control waits for a picture received after the viewer is visible again.
+- Hover over or focus the connection label for the round trip from the viewer to the Frontera service and recent gaps while the tab was visible. This excludes the connection to the computer. A slow reply can have several causes. After 1.5 seconds without a fresh desktop, keyboard and mouse pause. A blocked action is reported in the status bar and never replayed. At five seconds the stale desktop is covered. Check the screen after it recovers before typing again. On sign-in, click again when asked.
+- Check lock and sign-in, where only the technician can stop. Protected screens keep the three-second cover. A screen change, Stop or loss of permission clears the picture immediately.
+- Check viewer Stop and local desktop Stop. If unconfirmed, the session may still be connected. Choose **Refresh status**, allow about a minute for cleanup and report a persistent problem. Reconnect when Ready. Viewing can resume while control waits for verified release of held input.
 
 ## Go back
 
@@ -69,7 +72,7 @@ You can go back at any time. Windows does not install an older version over a ne
 **1.40.1**, with Westy **0.1.44**. It is built from the Agent without the Windows screen part and removes its two programs and media service. Helper 0.1.26 stays; it fits both versions.
 
 1. Ask for the pilot to be switched off in Milepost, or choose **Pause new Frontera sessions** in Westy. Wait until no Frontera session is open before going back.
-2. Run this in PowerShell as administrator. The number must be **0**, or **3010** for a restart.
+2. Run this in PowerShell as administrator. Continue after **0**. Only if Installer returns **3010**, save work and restart Windows manually before checking the result.
 
 ```powershell
 (Start-Process msiexec -Wait -PassThru -ArgumentList '/i C:\Frontera\Milepost-Agent-1.40.1-go-back.msi /passive /norestart /l*v C:\Frontera\back.log').ExitCode
@@ -85,7 +88,7 @@ Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
   Where-Object DisplayName -in 'Milepost Agent', '8 West Frontera Helper' | Select-Object DisplayName, DisplayVersion
 ```
 
-The version check now says Milepost Agent **1.40.1.0** and helper **0.1.26**. The computer stays enrolled.
+The version check now says Milepost Agent **1.40.1.0** and Helper **0.1.26**. Verify Westy **0.1.44**, unchanged enrollment and RustDesk.
 You cannot put 1.40.0 back over 1.40.1. Another try gets a new number.
 
 To read the reason for the last end, open PowerShell as administrator:

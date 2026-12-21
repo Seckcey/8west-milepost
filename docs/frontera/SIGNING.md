@@ -49,7 +49,7 @@ signing folder accessible only to the signer, Windows and administrators; the ki
 
    It prints the candidate digest for `console_pilot.candidate_sha256` in Milepost's settings.
 3. Sign `frontera-console.cat` in that folder.
-4. Build the helper MSI with Frontera's `Build-FronteraPackage.ps1 -Candidate`. Build both Agent MSIs with
+4. Build the helper MSI with Frontera's `Build-FronteraPackage.ps1 -Candidate -ProductVersion 0.1.26`. Build both Agent MSIs with
    `Build-FronteraCoreCandidate.ps1`, the pilot with its three console options, the way back without them and with
    `-MilepostRoot <recovery source>`. These scripts check every signed file first.
 5. Sign the three MSIs. Check them with `Test-FronteraSignedSet.ps1` and `Test-FronteraCoreSignedMsi.ps1`, with `-Console` for the pilot.
@@ -60,10 +60,14 @@ Any change to the Agent, the peer or the console helper needs a new manifest, a 
 
 ## Version numbers
 
-Numbers from 1.33.1 to 1.33.7 were private pilots. The pilot is 1.33.10 and its way back is always the next number. The next pilot takes
-the number after that, and so do the numbers of Westy. A normal release must be higher than all of them before it can reach the pilot computer.
+| Stage | Agent | Westy | Separate Helper |
+|---|---|---|---|
+| Installed | 1.35.0.0 | 0.1.39 | 0.1.24 |
+| Pilot | 1.40.0.0 | 0.1.43 | 0.1.26 |
+| Recovery | 1.40.1.0 | 0.1.44 | 0.1.26 stays installed |
+
+Recovery removes the Windows screen programs and media service. The next normal update must have a higher version than the installed set.
 
 ## Rehearsal
 
-`.github/workflows/frontera-pilot.yml` installs the accepted pilot, the new one and the way back on a throwaway Windows runner, with
-unsigned packages and stand-ins for the two console programs, refuses the older version, and uninstalls. It runs when anything of the Agent changes on a `claude/frontera-**` branch.
+`.github/workflows/frontera-pilot.yml` starts with the pinned non-console recovery source (Agent 1.33.7 and Westy 0.1.32), upgrades to the candidate, installs recovery, checks downgrade refusal and uninstalls on a disposable runner. The packages are unsigned and the two console programs are stand-ins. The signed upgrade from 1.35.0 still requires a separate check on the approved PC.

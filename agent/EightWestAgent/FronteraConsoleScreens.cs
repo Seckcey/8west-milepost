@@ -76,7 +76,6 @@ namespace EightWest.Agent
         private readonly Action<string> _note;
         private readonly FronteraConsoleObserver _observer = new FronteraConsoleObserver();
         private readonly FronteraWake _wake = new FronteraWake();
-        private readonly TaskCompletionSource<bool> _stopped = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         private Action _fresh = () => { }, _doubt = () => { }, _localStop = () => { };
         private uint _peer, _lastNumber;
         private Helper _helper; // The one in use, or on its way in or out.

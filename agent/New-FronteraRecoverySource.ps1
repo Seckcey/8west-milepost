@@ -1,8 +1,8 @@
 <#
   Makes the source of the package that takes a computer back from the private Frontera pilot.
 
-  Windows Installer refuses an older version, so the way back is the source of the last accepted pilot, 1.33.7, with a version
-  one above the pilot of this checkout. Nothing but the version differs from what was installed and accepted before. It has no
+  Use the pinned non-console recovery source (Agent 1.33.7), with versions one above this checkout's pilot so Windows
+  Installer accepts the upgrade. Only version fields change. The recovery source has no
   programs, service or manifest for the Windows screen, so the upgrade removes them.
 
   The commit made here is the same on every computer. It stays in the new folder and is never pushed.
@@ -10,7 +10,7 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
-$accepted = '7437e772b40e556651220b9d52059dfbd369d81a' # Agent 1.33.7 with Companion 0.1.32
+$accepted = '7437e772b40e556651220b9d52059dfbd369d81a' # Pinned non-console recovery source, Agent 1.33.7 with Companion 0.1.32
 $files = [ordered]@{
   'agent/EightWestAgent/EightWestAgent.csproj' = 'agent', '<Version>{0}</Version>'
   'agent/EightWestAgent/Worker.cs'             = 'agent', 'return "{0}";'
@@ -24,7 +24,7 @@ function Get-NextVersion([string]$Project) {
 }
 $old = @{ agent = '1.33.7'; companion = '0.1.32' }
 $new = @{ agent = Get-NextVersion 'EightWestAgent\EightWestAgent.csproj'; companion = Get-NextVersion 'WestyDesktop\WestyDesktop.csproj' }
-foreach ($part in 'agent', 'companion') { if ([version]$new[$part] -le [version]$old[$part]) { throw 'The way back needs a higher version than the last accepted one.' } }
+foreach ($part in 'agent', 'companion') { if ([version]$new[$part] -le [version]$old[$part]) { throw 'The way back needs a higher version than the pinned recovery source.' } }
 
 $out = [IO.Path]::GetFullPath($OutputDirectory).TrimEnd('\')
 $repository = (& git -C $PSScriptRoot rev-parse --show-toplevel).Trim().Replace('/', '\')
@@ -32,7 +32,7 @@ if (($out + '\').StartsWith($repository + '\', [StringComparison]::OrdinalIgnore
 if (Test-Path -LiteralPath $out) { throw 'The output folder already exists.' }
 & git clone --quiet --shared --no-checkout (& git -C $PSScriptRoot rev-parse --path-format=absolute --git-common-dir).Trim() $out
 if ($LASTEXITCODE -eq 0) { & git -C $out -c advice.detachedHead=false checkout --quiet --detach $accepted }
-if ($LASTEXITCODE -ne 0) { throw 'The source of the accepted pilot is not available.' }
+if ($LASTEXITCODE -ne 0) { throw 'The pinned non-console recovery source is not available.' }
 
 foreach ($file in $files.Keys) {
   $part, $form = $files[$file]
@@ -49,7 +49,7 @@ $identity.GIT_COMMITTER_NAME = $identity.GIT_AUTHOR_NAME; $identity.GIT_COMMITTE
 $before = @{}
 try {
   foreach ($name in $identity.Keys) { $before[$name] = [Environment]::GetEnvironmentVariable($name); [Environment]::SetEnvironmentVariable($name, $identity[$name]) }
-  & git -C $out -c commit.gpgsign=false -c core.safecrlf=false commit --quiet --all --message "Go back to the accepted pilot as Agent $($new.agent) and Companion $($new.companion)"
+  & git -C $out -c commit.gpgsign=false -c core.safecrlf=false commit --quiet --all --message "Package the pinned non-console recovery source as Agent $($new.agent) and Companion $($new.companion)"
   if ($LASTEXITCODE -ne 0) { throw 'The recovery source could not be recorded.' }
 } finally { foreach ($name in $before.Keys) { [Environment]::SetEnvironmentVariable($name, $before[$name]) } }
 $changed = @(& git -C $out diff --numstat $accepted HEAD)

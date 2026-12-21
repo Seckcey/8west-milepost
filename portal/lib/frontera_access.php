@@ -5,35 +5,6 @@ require_once __DIR__ . '/tenancy.php';
 require_once __DIR__ . '/capabilities.php';
 
 /**
- * Read managed support eligibility on the primary connection outside a caller transaction.
- * Supply the actor and tenant from the authenticated scope. This result is not a grant.
- *
- * @return array{tenant_id:int,client_id:int,agent_id:int,user_id:int,role:'admin'|'tech'}|null
- */
-function mp_frontera_managed_access_eligibility(
-    PDO $pdo,
-    mixed $userId,
-    mixed $tenantId,
-    mixed $clientId,
-    mixed $agentId
-): ?array {
-    foreach ([$userId, $tenantId, $clientId, $agentId] as $id) {
-        if (!is_int($id) || $id < 1) {
-            return null;
-        }
-    }
-
-    $row = mp_frontera_staff_enrollment($pdo, $userId, $tenantId, $agentId, $clientId);
-    return $row === null ? null : [
-        'tenant_id' => $tenantId,
-        'client_id' => $clientId,
-        'agent_id' => $agentId,
-        'user_id' => $userId,
-        'role' => $row['staff_role'],
-    ];
-}
-
-/**
  * Read the current staff and enrollment together. A null client asks the primary to resolve it
  * from the scoped computer. The returned row is server-side only.
  */

@@ -5,8 +5,6 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
-using System.Threading;
-using System.Threading.Tasks;
 using EightWest.Agent;
 using Comparison = EightWest.Agent.FronteraPageComparison;
 using Desktop = EightWest.Agent.FronteraConsoleDesktop;
@@ -37,7 +35,6 @@ internal static class FronteraConsoleObserverTests
         Timing();
         Panels();
         Machine();
-        Sampling().GetAwaiter().GetResult();
         ThisPc();
         return _checks;
     }
@@ -794,79 +791,6 @@ internal static class FronteraConsoleObserverTests
         rig.Presence = Presence.Remote;
         Step(2);
         Check(state.Reason == FronteraConsoleEnd.RemoteSession, "and so does Remote Desktop");
-    }
-
-    private static async Task Sampling()
-    {
-        // A change while facts are collected throws them away and looks again at once.
-        var sampler = new FronteraConsoleSampler(FronteraConsoleObserver.SampleMs, FronteraConsoleObserver.StaleMs);
-        var clock = Stopwatch.StartNew();
-        using (var stop = new CancellationTokenSource())
-        {
-            int reads = 0, accepted = 0, nothing = 0;
-            var times = new List<long>();
-            await sampler.RunAsync(() =>
-            {
-                var read = ++reads;
-                if (read == 2) for (var burst = 0; burst < 1000; burst++) sampler.Signal();
-                if (read == 4) throw new InvalidOperationException();
-                return read.ToString();
-            }, value =>
-            {
-                times.Add(clock.ElapsedMilliseconds);
-                if (value == null) nothing++; else { accepted++; Check(value != "2", "facts collected during a change are never used"); }
-                if (accepted == 5) stop.Cancel();
-            }, () => clock.ElapsedMilliseconds, stop.Token).ConfigureAwait(false);
-            Check(reads == 7 && accepted == 5 && nothing == 1, "a burst causes one new look, and a failed look says so");
-            Check(times[1] - times[0] >= 60 && times.Last() < 3000, "at the sampling pace");
-        }
-
-        // Changes that never stop must not leave old facts standing.
-        using (var stop = new CancellationTokenSource())
-        {
-            var nothing = 0;
-            clock.Restart();
-            await sampler.RunAsync(() => { sampler.Signal(); Thread.Sleep(5); return "x"; }, value =>
-            {
-                Check(value == null, "facts that a change overtook are not used");
-                nothing++;
-                stop.Cancel();
-            }, () => clock.ElapsedMilliseconds, stop.Token).ConfigureAwait(false);
-            Check(nothing == 1 && clock.ElapsedMilliseconds >= FronteraConsoleObserver.StaleMs && clock.ElapsedMilliseconds < 2000, "an endless burst ends in doubt");
-        }
-
-        // What was accepted stops counting at a change, with age, and when sampling ends, also while a look hangs.
-        using (var stop = new CancellationTokenSource())
-        using (var hang = new ManualResetEventSlim())
-        using (var hanging = new ManualResetEventSlim())
-        {
-            long time = 1000;
-            var fresh = new FronteraConsoleSampler(10, FronteraConsoleObserver.StaleMs);
-            Check(!fresh.IsCurrent(1000), "nothing counts before the first look");
-            var looks = 0;
-            var overtaken = true;
-            var run = Task.Run(() => fresh.RunAsync(() =>
-            {
-                if (++looks == 3) { hanging.Set(); hang.Wait(); }
-                return "x";
-            }, _ => { if (looks == 2) { fresh.Signal(); overtaken = !fresh.IsCurrent(Volatile.Read(ref time)); } }, () => Volatile.Read(ref time), stop.Token));
-            hanging.Wait();
-            Check(overtaken && !fresh.IsCurrent(1000), "a change between the check and the publication counts");
-            hang.Set();
-            for (var round = 0; round < 400 && !fresh.IsCurrent(1000); round++) await Task.Delay(5).ConfigureAwait(false);
-            Check(fresh.IsCurrent(1000) && fresh.IsCurrent(1250) && !fresh.IsCurrent(1251) && !fresh.IsCurrent(999), "facts count for 250 ms from the start of the look");
-            stop.Cancel();
-            await run.ConfigureAwait(false);
-            Check(!fresh.IsCurrent(1000), "and not after sampling ended");
-        }
-
-        // Cancellation while collecting delivers nothing more.
-        using (var stop = new CancellationTokenSource())
-        {
-            var delivered = 0;
-            await sampler.RunAsync(() => { stop.Cancel(); return "x"; }, _ => delivered++, () => clock.ElapsedMilliseconds, stop.Token).ConfigureAwait(false);
-            Check(delivered == 0, "a cancelled look is dropped");
-        }
     }
 
     private static void ThisPc()

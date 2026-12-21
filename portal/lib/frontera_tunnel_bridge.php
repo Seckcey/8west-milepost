@@ -239,19 +239,6 @@ function mp_frontera_tunnel_canonical_admin_origin(mixed $origin): ?string
     return ($port >= 1024 && $port <= 65535) ? $origin : null;
 }
 
-function mp_frontera_tunnel_endpoint_authority(string $url): ?string
-{
-    foreach (['https://' => 443, 'wss://' => 443] as $prefix => $defaultPort) {
-        if (str_starts_with($url, $prefix)) {
-            return mp_frontera_tunnel_canonical_endpoint(substr($url, strlen($prefix)), $defaultPort);
-        }
-    }
-    if (mp_frontera_tunnel_canonical_admin_origin($url) !== null) {
-        return substr($url, 7);
-    }
-    return null;
-}
-
 /**
  * Validate and extract the pairwise-distinct canonical endpoints required for a v2 profile.
  *

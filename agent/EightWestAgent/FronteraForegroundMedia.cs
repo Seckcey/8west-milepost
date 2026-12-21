@@ -264,7 +264,6 @@ namespace EightWest.Agent
         internal bool ObservationFinished { get { lock (_gate) return _observationFinished; } }
         internal bool IsObserving { get { lock (_gate) return _observationStarted && !_observationFinished; } }
         internal bool PipeSettled { get { lock (_gate) return _pipeSettled; } }
-        internal FronteraStopResultSnapshot? SignedStopProof { get { lock (_gate) return _signedStopProof; } }
         internal bool SignedStopConfirmed { get { lock (_gate) return _signedStopProof?.Confirmed == true; } }
         internal FronteraStopResultSnapshot? FinalStopProof { get { lock (_gate) return _finalStopProof; } }
         internal bool StopProofConfirmed { get { lock (_gate) return _finalStopProof?.Confirmed == true; } }

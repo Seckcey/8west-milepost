@@ -1,5 +1,5 @@
 <#
-  Installs the last accepted pilot, upgrades it to the Frontera pilot, goes back with the recovery package and uninstalls, on a
+  Installs the pinned non-console recovery source (1.33.7), upgrades it to the Frontera pilot, goes back with the recovery package and uninstalls, on a
   throwaway GitHub runner. All packages are unsigned. The two programs for the Windows screen are stand-ins: what counts here is
   what Windows Installer does with them, with the service and with the enrollment.
 #>
@@ -40,7 +40,7 @@ $again = & "$agent\New-FronteraRecoverySource.ps1" -OutputDirectory "$root\recov
 Check ($back.commit -ceq $again.commit) 'the recovery source is the same every time'
 & git clone --quiet --shared --no-checkout "$root\recovery-source" "$root\accepted-source"
 & git -C "$root\accepted-source" -c advice.detachedHead=false checkout --quiet --detach $back.accepted
-if ($LASTEXITCODE -ne 0) { throw 'The accepted source is not available.' }
+if ($LASTEXITCODE -ne 0) { throw 'The pinned non-console recovery source is not available.' }
 $accepted = & "$agent\Build-FronteraPilot.ps1" -OutputDirectory "$root\accepted" -RustDeskInstaller $rustDesk -SourceRoot "$root\accepted-source"
 $pilot = & "$agent\Build-FronteraPilot.ps1" -OutputDirectory "$root\pilot" -RustDeskInstaller $rustDesk -ConsoleDirectory "$root\console"
 $recovery = & "$agent\Build-FronteraPilot.ps1" -OutputDirectory "$root\recovery" -RustDeskInstaller $rustDesk -SourceRoot $back.source
@@ -79,7 +79,7 @@ function Assert-Installed([string]$Version, [bool]$Console) {
     else { Check ($present.Count -eq 0 -and !$registered) "$Version has none of the five files and no media service" }
 }
 
-Check ((Invoke-Installer 'accepted' "/i `"$($accepted.msi)`" ENROLLKEY=$key PORTAL=https://127.0.0.1:9") -eq 0) 'the accepted pilot installs'
+Check ((Invoke-Installer 'accepted' "/i `"$($accepted.msi)`" ENROLLKEY=$key PORTAL=https://127.0.0.1:9") -eq 0) 'the pinned non-console package installs'
 $null = New-Item -ItemType Directory -Force -Path $frontera
 [IO.File]::WriteAllText("$frontera\Frontera.exe", 'helper') # Belongs to the helper's own package.
 Assert-Installed $accepted.version $false
