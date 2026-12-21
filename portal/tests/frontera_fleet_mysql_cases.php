@@ -275,6 +275,13 @@ $pdo->beginTransaction();
 $pdo->exec('UPDATE agents SET is_archived=1 WHERE id>=33');
 $pdo->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP(),enrolled_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE id=31');
 frt_check($sweep()['opened'] === 0, 'Frontera alone keeps an online PC reachable');
+$pdo->prepare('UPDATE agents SET rustdesk_status_json=? WHERE id=31')
+    ->execute([json_encode(['provision_detail' => 'installer_unconfirmed_repair_required'])]);
+frt_check($sweep()['opened'] === 1 && $sweep()['opened'] === 0
+    && (int)$pdo->query("SELECT COUNT(*) FROM alerts WHERE rule_key='rustdesk_repair' AND severity='warning' AND agent_id=31")->fetchColumn() === 1,
+    'Unconfirmed RustDesk alerts even with working Frontera');
+$pdo->exec("UPDATE agents SET rustdesk_status_json='{}' WHERE id=31");
+frt_check($sweep()['resolved'] === 1, 'Cleared installer state resolves the repair incident');
 $pdo->exec('UPDATE frontera_health SET generation=generation+1 WHERE agent_id=31');
 frt_check($sweep()['opened'] === 1, 'A different policy generation cannot prove access');
 $pdo->exec('UPDATE frontera_health SET generation=generation-1 WHERE agent_id=31');
@@ -288,12 +295,25 @@ $rd = ['status_received_at' => gmdate('Y-m-d H:i:s'), 'id_present' => true,
 $pdo->prepare("UPDATE agents SET rustdesk_id='100000000',rustdesk_pass='synthetic',rustdesk_status_json=? WHERE id=31")
     ->execute([json_encode($rd)]);
 frt_check($sweep()['resolved'] === 1, 'RustDesk alone resolves lost access');
+$pdo->exec('SAVEPOINT fresh_install');
+$pdo->exec('DELETE FROM frontera_offers WHERE agent_id=31');
+$priorCaps = $pdo->query('SELECT capabilities_json FROM agents WHERE id=31')->fetchColumn();
+$pdo->exec("UPDATE agents SET capabilities_json='[]' WHERE id=31");
+frt_check($sweep()['opened'] === 1 && $sweep()['opened'] === 0
+    && (int)$pdo->query("SELECT COUNT(*) FROM alerts WHERE rule_key='frontera_receipt' AND severity='warning' AND agent_id=31")->fetchColumn() === 1,
+    'Fresh installation missing its release receipt alerts independently of offers and RustDesk');
+$pdo->prepare('UPDATE agents SET capabilities_json=? WHERE id=31')->execute([$priorCaps]);
+frt_check($sweep()['resolved'] === 1, 'Verified receipt clears the incident');
+$pdo->exec('ROLLBACK TO SAVEPOINT fresh_install');
 $pdo->exec("UPDATE agents SET last_seen_at=UTC_TIMESTAMP()-INTERVAL 5 MINUTE,update_held=1 WHERE id=31");
 $pdo->exec('UPDATE frontera_offers SET last_heartbeat=UTC_TIMESTAMP()-INTERVAL 5 MINUTE,offered_at=UTC_TIMESTAMP()-INTERVAL 6 MINUTE');
 frt_check($sweep()['opened'] === 0, 'No update alarm on hold');
 $pdo->exec('UPDATE agents SET update_held=0 WHERE id=31');
+$pdo->exec('UPDATE frontera_offers SET installed_at=NULL, reported_at=NULL WHERE agent_id=31');
+frt_check($sweep()['opened'] === 0, 'A sleeping PC with only a pending offer waits for the normal offline policy');
+$pdo->exec('UPDATE frontera_offers SET installed_at=UTC_TIMESTAMP()-INTERVAL 5 MINUTE WHERE agent_id=31');
 frt_check($sweep()['opened'] === 1 && $sweep()['opened'] === 0
-    && (int)$pdo->query("SELECT COUNT(*) FROM alerts WHERE rule_key='update_silent' AND agent_id=31")->fetchColumn() === 1
+    && (int)$pdo->query("SELECT COUNT(*) FROM alerts WHERE rule_key='update_silent' AND severity='warning' AND agent_id=31")->fetchColumn() === 1
     && !(int)$pdo->query('SELECT COUNT(*) FROM frontera_offer_stops')->fetchColumn(), 'Silence alerts once and never votes');
 $pdo->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP() WHERE id=31');
 frt_check($sweep()['resolved'] === 1, 'Return resolves the missed check-in alarm');
@@ -313,7 +333,12 @@ frt_check((agent_update_resolve_current($pdo, $other)['target_version'] ?? null)
 tenant_unbind();
 tenant_bind(1);
 $CONFIG['frontera']['staff_tunnel_v2']['fleet'] = ['broken' => true];
-frt_check((agent_update_resolve_current($pdo, $row)['target_version'] ?? null) === '9.0.0', 'Invalid profile leaves updates alone');
+foreach ([['fleet' => null], ['fleet' => ['broken' => true]], ['enabled' => false], ['fleet' => ['valid_from' => time()+3600] + $fleet]] as $invalid) {
+    $CONFIG['frontera']['staff_tunnel_v2'] = $invalid + $settings;
+    frt_check(agent_update_resolve_current($pdo, $row) === null, 'An unusable fleet profile cannot bypass offer tracking');
+}
+unset($CONFIG['frontera']['staff_tunnel_v2']['fleet']);
+frt_check((agent_update_resolve_current($pdo, $row)['target_version'] ?? null) === '9.0.0', 'Omitting fleet preserves ordinary updates');
 $CONFIG['frontera']['staff_tunnel_v2'] = $settings;
 unset($CONFIG['agent_update']);
 require __DIR__ . '/frontera_fleet_http_cases.php';

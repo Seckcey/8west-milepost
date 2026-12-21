@@ -262,7 +262,7 @@ namespace EightWest.Agent
                 if (received.Status == HttpStatusCode.Unauthorized || received.Status == HttpStatusCode.Forbidden)
                     Retire(FronteraTunnelRetirement.AuthorizationRejected);
                 if (received.Status != HttpStatusCode.OK || !Open()
-                    || !TryReadResponse(command.Operation, received.Body, out var parsed, Offer.Console) || !Open()) return false;
+                    || !TryReadResponse(command.Operation, received.Body, out var parsed, Offer.Console, Offer.Fleet) || !Open()) return false;
                 body = received.Body;
                 reply = parsed;
                 return true;
@@ -482,10 +482,10 @@ namespace EightWest.Agent
 
         /// <param name="console">Asked for with the payload above. Then the answer has to say so as well, and otherwise it must not.</param>
         internal static bool TryReadResponse(FronteraTunnelOperation operation, byte[] bytes,
-            out Dictionary<string, object> reply, bool console = false)
+            out Dictionary<string, object> reply, bool console = false, bool fleet = false)
         {
             reply = null;
-            if (!TryDecode(bytes, out var parsed) || !(console ? AcceptsConsole(operation, parsed) : Accepts(operation, parsed))) return false;
+            if (!TryDecode(bytes, out var parsed) || !(console ? AcceptsConsole(operation, parsed, fleet) : Accepts(operation, parsed))) return false;
             reply = parsed;
             return true;
         }
@@ -520,13 +520,16 @@ namespace EightWest.Agent
 
         // The answers that are different for a session that follows the Windows screen. What is inside a registration or a bootstrap is
         // checked where that is read.
-        private static bool AcceptsConsole(FronteraTunnelOperation operation, Dictionary<string, object> reply)
+        private static bool AcceptsConsole(FronteraTunnelOperation operation, Dictionary<string, object> reply, bool fleet)
         {
             switch (operation)
             {
                 case FronteraTunnelOperation.Poll:
                     if (HasState(reply, "unavailable", "protocol", "state")) return true;
-                    return (HasState(reply, "registered", "protocol", "state", "payload", "admission_revision", "report_seq") || IsConsoleLaunch(reply))
+                    return (HasState(reply, "registered", "protocol", "state", "payload", "admission_revision", "report_seq")
+                        || (fleet && HasState(reply, "registered", "protocol", "state", "payload", "admission_revision", "report_seq", "wake_pending")
+                            && reply["wake_pending"] is bool)
+                        || IsConsoleLaunch(reply))
                         && Equals(reply["payload"], ConsolePayload) && reply["admission_revision"] is long revision && revision > 0
                         && reply["report_seq"] is long sequence && sequence > 0;
                 case FronteraTunnelOperation.RegistrationOpen:

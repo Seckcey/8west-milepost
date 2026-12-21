@@ -121,6 +121,12 @@ if ($null -eq $versionNode -or [string]::IsNullOrWhiteSpace($versionNode.Node.In
 $msiVersion = $versionNode.Node.InnerText.Trim()
 if (($msiVersion -split '\.').Count -eq 3) { $msiVersion += '.0' }
 
+. "$PSScriptRoot/../Test-FronteraHelperTakeover.ps1"
+foreach ($v in 'absent','0.1.26','0.1.27','0.1.27.0','0.1.28','1.0.0','unknown','') {
+    if ((Test-FronteraHelperVersion $v) -ne ($v -in 'absent','0.1.26','0.1.27','0.1.27.0')) {
+        throw "Unexpected helper eligibility for [$v]."
+    }
+}
 $wix = Get-Command wix -ErrorAction Stop
 $wixVersion = (& $wix.Source --version | Out-String).Trim()
 if ($LASTEXITCODE -ne 0 -or $wixVersion -notmatch '^5\.0\.2(?:\+|$)') {
@@ -227,7 +233,7 @@ try {
         }
         if (-not $rejected) { throw "Companion package negative control $mutationIndex was accepted." }
     }
-    Write-Host 'PASS: nine compiled-MSI negative controls refuse missing, disabled or undiscoverable Westy and runtime components.'
+    Write-Host "PASS: $($mutations.Count) compiled-MSI negative controls refuse missing, disabled or undiscoverable Westy and runtime components."
 
     # Inspect the compiled tables, not just Product.wxs: destructive legacy cleanup
     # is authorized only by an elevated commit custom action. The MSI-owned pending

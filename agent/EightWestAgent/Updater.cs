@@ -175,7 +175,7 @@ namespace EightWest.Agent
             public void Failed()
             {
                 if (sessionDeferred) { sessionDeferred = false; return; }
-                if (FronteraTunnelWire.IsDigest(preparedDigest)) state.FailedInstallerSha256 = preparedDigest;
+                // Pre-launch failures only affect local retry. Reconcile owns finished MSI results.
                 state.RecordVerifyFailure();
             }
             public void Delete(string directory) => PackageCache.DeleteAttempt(directory);

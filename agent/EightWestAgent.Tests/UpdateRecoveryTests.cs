@@ -24,7 +24,7 @@ namespace EightWest.Agent.Tests
                 bool expired = scenario.StartsWith("expired");
                 var when = expired ? now.AddDays(-1) : now.AddDays(-1).AddTicks(1);
                 var state = new AgentState { LastUpdateAttemptVersion = Worker.Version, LastUpdateAttemptAtUtc = when.ToString("o"),
-                    LaunchedUpdateDirectory = dir, RepairSourceDirectory = "previous" };
+                    OfferedInstallerSha256 = new string('a', 64), LaunchedUpdateDirectory = dir, RepairSourceDirectory = "previous" };
                 int writes = 0, removed = 0, queried = 0, mediaRemoved = 0;
                 var info = new TaskInfo { Exists = true, State = SchedulerState.Ready, LastRunUtc = when, Definition = definition };
                 switch (scenario)
@@ -77,6 +77,8 @@ namespace EightWest.Agent.Tests
                     });
                 }
                 finally { Log.SinkForTests = sink; }
+                check(scenario == "rollback" ? state.FailedInstallerSha256 == new string('a', 64)
+                    : string.IsNullOrEmpty(state.FailedInstallerSha256), "Only a matching finished rollback votes: " + scenario);
                 bool wait = scenario == "queued" || scenario == "running" || scenario == "query error" || scenario == "clock back queued";
                 bool finished = scenario == "receipt unavailable" || scenario == "different receipt" || scenario == "rollback"
                     || scenario == "requires restart" || scenario == "zero without promotion" || scenario == "cannot delete task" || scenario == "clock back finished";

@@ -227,6 +227,8 @@ internal static partial class Program
         bool Read(out FronteraTunnelOffer result) => FronteraTunnelOffer.TryRead(heartbeat, Text("viewer"), Text("bearer"), Int("agent"), 1, out result, set);
         Check(!FronteraTunnelOffer.TryRead(heartbeat, Text("viewer"), Text("bearer"), Int("agent"), 1, out _), "no fleet without installed media");
         Check(Read(out var offer) && offer.Fleet && offer.Console && offer.Generation == generation, "exact fleet discovery");
+        ConnectWithWakeBlocked(offer, revision);
+        CheckWakeCadence(offer);
         discovery["idle_seconds"] = 1;
         Check(!Read(out _), "no fast fallback from discovery");
         discovery["idle_seconds"] = 60;
@@ -265,7 +267,79 @@ internal static partial class Program
         for (var i = 0; i < 64; i++)
         {
             var delay = FronteraTunnelRun.IdleDelay();
-            Check(delay >= 45000 && delay <= 55000, "failed wake stays inside launch ticket");
+            Check(delay >= 45000 && delay <= 55000, "failed wake retries registration after 45 to 55 seconds");
+        }
+    }
+
+    private static void ConnectWithWakeBlocked(FronteraTunnelOffer offer, long revision)
+    {
+        foreach (bool negotiated in new[] { false, true })
+        using (var f = new RunFixture(console: true, fleet: offer))
+        {
+            bool connected = false;
+            f.FleetReply = said =>
+            {
+                if (!connected)
+                {
+                    var response = Reply("registered", "payload", Payload, "admission_revision", said.Revision, "report_seq", said.Sequence);
+                    if (negotiated) response["wake_pending"] = said.Sequence == 2;
+                    return response;
+                }
+                var challenge = ConsoleChallenge("launch", f.PublicKey);
+                for (var i = 0; i < 8; ++i) challenge[73 - i] = (byte)(offer.Generation >> (i * 8));
+                var message = ConsoleLaunch(challenge, f.AttemptId, said.Revision, said.Sequence);
+                var support = (Dictionary<string, object>)message["support"];
+                support["fleet_policy"] = offer.FleetPolicy;
+                support["fleet_revisions"] = new long[] { 0, revision, 2 };
+                support["expires_at"] = 253402300799L;
+                var input = "frontera-fleet-launch-v1\n" + offer.FleetPolicy + "\n" + Int("staff") + "\ntech\n" + f.AttemptId + "\n" + message["challenge"];
+                support["binding"] = Proof.Hex(Proof.Hash(Encoding.UTF8.GetBytes(input)));
+                return message;
+            };
+            f.Drive();
+            Check(f.Run.OnWake(f.Run.WakeReport, null), "blocked socket schedules fallback");
+            f.Advance(44999);
+            f.Drive();
+            Check(f.Said.Count == 1, "no idle spin");
+            f.Advance(10001);
+            f.Drive();
+            Check(f.Said.Count == 2, "fallback registration");
+            f.Advance(999);
+            f.Drive();
+            Check(f.Said.Count == 2, "bounded demand cadence");
+            connected = true;
+            f.Hold = "PRESENT";
+            f.Advance(1);
+            f.Drive();
+            Check(f.Said.Count >= 3 && f.Count("PRESENT") == 1, "connect with wake blocked, negotiated=" + negotiated);
+        }
+    }
+
+    private static void CheckWakeCadence(FronteraTunnelOffer offer)
+    {
+        var echo = Reply("registered", "payload", Payload, "admission_revision", 7L, "report_seq", 1L);
+        var extended = With(echo, "wake_pending", true);
+        Check(!Wire.TryReadResponse(Operation.Poll, Bytes(extended), out _, true)
+            && Wire.TryReadResponse(Operation.Poll, Bytes(echo), out _, true), "fixed pilot accepts only the original echo");
+        Check(!Wire.TryReadResponse(Operation.Poll, Bytes(With(extended, "wake_pending", 1L)), out _, true, true)
+            && !Wire.TryReadResponse(Operation.Poll, Bytes(With(extended, "extra", true)), out _, true, true), "strict fleet hint");
+        foreach (bool pending in new[] { false, true })
+        using (var f = new RunFixture(console: true, fleet: offer))
+        {
+            f.FleetReply = said => With(With(echo, "report_seq", said.Sequence), "wake_pending", pending && said.Sequence == 2);
+            f.Drive();
+            var first = f.Run.WakeReport;
+            Check(f.Run.OnWake(first, null), "wake lost");
+            f.Advance(55000);
+            f.Drive();
+            Check(!f.Run.OnWake(first, true), "late hint ignored");
+            for (int i = 1; i <= 4; ++i)
+            {
+                f.Advance(1000);
+                f.Drive();
+                Check(f.Said.Count == 2 + (pending ? Math.Min(i, 3) : 0), "only three fast polls on demand");
+            }
+            Check(f.Run.WakeReport == f.Said.Count, "idle subscription resumes");
         }
     }
 

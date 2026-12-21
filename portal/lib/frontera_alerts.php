@@ -36,11 +36,11 @@ function mp_fleet_alerts_sweep(PDO $pdo, string $now): array
             $cursor = $range[2];
             $q = $tx->prepare("SELECT s.agent_id,s.rule_key,s.id FROM alerts s JOIN agents a ON a.id=s.agent_id
                 WHERE a.tenant_id=? AND a.id>? AND a.id<=? AND s.status IN ('open','acked')
-                AND s.rule_key IN ('remote_access_lost','update_silent')");
+                AND s.rule_key IN ('remote_access_lost','update_silent','rustdesk_repair','frontera_receipt')");
             $q->execute($range);
             $open = [];
             foreach ($q as $s) $open[$s['agent_id']][$s['rule_key']] = (int)$s['id'];
-            $q = tenant_prepare($tx, 'SELECT agent_id,enrollment_generation,offered_at,last_heartbeat,reported_at
+            $q = tenant_prepare($tx, 'SELECT agent_id,enrollment_generation,offered_at,last_heartbeat,installed_at,reported_at
                 FROM frontera_offers WHERE tenant_id=? AND agent_id>? AND agent_id<=?
                 AND (reported_at IS NULL OR reported_at>=UTC_TIMESTAMP()-INTERVAL 30 MINUTE)');
             $q->execute($range);
@@ -54,7 +54,9 @@ function mp_fleet_alerts_sweep(PDO $pdo, string $now): array
                 $ttl = mp_remote_heartbeat_ttl($row);
                 $silent = false;
                 foreach ($offers[$id][$device['generation']] ?? [] as $offer) {
-                    // End the special watch after the initial observation window.
+                    // An offer alone does not distinguish sleep from an install.
+                    // Ordinary offline monitoring covers those PCs until a matching heartbeat.
+                    if ($offer['installed_at'] === null) continue;
                     $last = strtotime(max($offer['offered_at'], $offer['last_heartbeat']) . ' UTC');
                     $seen = strtotime($row['last_seen_at'] . ' UTC');
                     if (!$online && !$row['update_held'] && $at - $last > $ttl
@@ -62,6 +64,16 @@ function mp_fleet_alerts_sweep(PDO $pdo, string $now): array
                 }
                 $conditions = ['update_silent' => $online ? false : ($silent ? true : null)];
                 if ($online) {
+                    $status = json_decode((string)$row['rustdesk_status_json'], true);
+                    $conditions['rustdesk_repair'] = ($status['provision_detail'] ?? '') === 'installer_unconfirmed_repair_required';
+                    $conditions['frontera_receipt'] = false;
+                    foreach ($config['fleet']['releases'] as $release) {
+                        if (!empty($release['recovery']) || $release['agent_version'] !== $row['agent_version']) continue;
+                        $marker = mp_frontera_release_marker($release['helper_version'], $release['installer_sha256']);
+                        $caps = json_decode((string)$row['capabilities_json'], true);
+                        $conditions['frontera_receipt'] = !is_array($caps) || !in_array($marker, $caps, true);
+                        break;
+                    }
                     $ready = mp_remote_access_decision($row, null, true, $at)['launch_allowed'];
                     if (!$ready && !$row['isolated'] && $row['available'] && $at - strtotime($row['polled_at'] . ' UTC') <= 150) {
                         $target = mp_fleet_target($config, $device['client_id'], $id, null);
@@ -77,9 +89,13 @@ function mp_fleet_alerts_sweep(PDO $pdo, string $now): array
                     if ($alarm === null || $alarm === (bool)$active || maintenance_active_for_agent($id, $at)) continue;
                     if ($alarm) {
                         if (function_exists('alert_ignore_blocks_open') && alert_ignore_blocks_open($tx, $id, $key, $key)) continue;
-                        $message = $key === 'update_silent' ? 'No heartbeat after a Windows Agent update offer'
-                            : 'Neither Frontera nor RustDesk reports ready on this online PC';
-                        $active = alert_insert($tx, $id, $key, $key, '', 'critical', 'gt', 0, 1, $message, $now);
+                        $message = match ($key) {
+                            'update_silent' => 'Heartbeat stopped after a Windows Agent installation report',
+                            'frontera_receipt' => 'No matching Frontera installation receipt. Check the signed local MSI source and helper.',
+                            'rustdesk_repair' => 'RustDesk setup is unconfirmed. Check the service and repair the installation.',
+                            'remote_access_lost' => 'Neither Frontera nor RustDesk reports ready on this online PC',
+                        };
+                        $active = alert_insert($tx, $id, $key, $key, '', $key === 'remote_access_lost' ? 'critical' : 'warning', 'gt', 0, 1, $message, $now);
                         $totals['opened']++;
                     } else {
                         alert_resolve($tx, $active, null, $now);

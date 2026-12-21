@@ -1189,7 +1189,7 @@ try {
     $null = Wait-EightWestServiceRunning
     Start-Sleep -Seconds 15
     Assert-OneAutomaticRunningService -ExpectedExe $newExe
-    Assert-InstalledPayload -Path $newExe -Source (Join-Path $agentBin 'EightWestAgent.exe') -ExpectedVersion $msiVersion -FronteraConsole
+    Assert-InstalledPayload -Path $newExe -Source (Join-Path $agentBin 'EightWestAgent.exe') -ExpectedVersion $msiVersion
     $currentCompanionVersion = (Select-Xml -LiteralPath (Join-Path $repoRoot 'agent\WestyDesktop\WestyDesktop.csproj') -XPath '/Project/PropertyGroup/Version').Node.InnerText + '.0'
     Assert-InstalledPayload -Path $installedCompanion -Source (Join-Path $westyBin 'WestyDesktop.exe') -ExpectedVersion $currentCompanionVersion
     foreach ($runtimeFile in @('LICENSE','NOTICE')) {

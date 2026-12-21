@@ -74,9 +74,10 @@ try {
     if ($LASTEXITCODE) { throw 'Task Scheduler history is required.' }
     $project = [xml](Get-Content -Raw (Join-Path $repo 'agent/EightWestAgent/EightWestAgent.csproj'))
     $baseVersion = [version]$project.SelectSingleNode('/Project/PropertyGroup/Version').InnerText
-    $versionB = "$($baseVersion.Major).$($baseVersion.Minor).$($baseVersion.Build+1)"
-    $versionC = "$($baseVersion.Major).$($baseVersion.Minor).$($baseVersion.Build+2)"
-    $legacyVersion = "$($baseVersion.Major).$($baseVersion.Minor).$($baseVersion.Build+3)"
+    # Skip the next patch reserved for the console-free recovery build.
+    $versionB = "$($baseVersion.Major).$($baseVersion.Minor).$($baseVersion.Build+2)"
+    $versionC = "$($baseVersion.Major).$($baseVersion.Minor).$($baseVersion.Build+3)"
+    $legacyVersion = "$($baseVersion.Major).$($baseVersion.Minor).$($baseVersion.Build+4)"
     $blockedAddresses = @('0.0.0.0-127.0.0.0','127.0.0.2-255.255.255.255','::2-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff')
     $signerParameters = @{ CertStoreLocation='Cert:\CurrentUser\My'; KeyExportPolicy='NonExportable'; NotAfter=(Get-Date).AddDays(2) }
     $kits = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Windows Kits/10/bin'

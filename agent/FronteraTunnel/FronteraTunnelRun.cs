@@ -933,6 +933,7 @@ namespace EightWest.Agent
         // Idle registration and authority for an active session have different lifetimes.
         // A wake can only advance this poll. Never extend a grant or an offer from a socket.
         private long _wakeReport;
+        private bool _wakeFailed;
         internal long WakeReport => Change(() => !_retired && _attempt == null && _poll == null ? _wakeReport : 0L);
         internal bool OnWake(long report, bool? demand) => Change(() =>
         {
@@ -943,7 +944,11 @@ namespace EightWest.Agent
                 _pollAt = _clock.Now;
                 _demandUntil = Add(_clock.Now, 3000);
             }
-            else _pollAt = Add(_idleStart, demand == false ? 60_000 : IdleDelay());
+            else
+            {
+                _wakeFailed = !demand.HasValue;
+                _pollAt = Add(_idleStart, _wakeFailed ? IdleDelay() : 60_000);
+            }
             _wakeReport = 0;
             return true;
         });
@@ -952,6 +957,8 @@ namespace EightWest.Agent
         internal static long IdleDelay() => 45_000L + (uint)Guid.NewGuid().GetHashCode() % 10001;
         private void SchedulePoll(bool idle)
         {
+            // A subscription may still be silent when the independent poll falls due.
+            _wakeFailed |= _wakeReport != 0;
             _wakeReport = 0;
             _idleStart = _clock.Now;
             _pollAt = Add(_clock.Now, idle && _offer.Fleet && _clock.Now >= _demandUntil ? IdleDelay() : Console ? ConsolePollInterval : PollInterval);
@@ -1215,7 +1222,7 @@ namespace EightWest.Agent
         // An answer to exactly this poll. Both kinds of it say the number and the place in the order back.
         private bool TryReadPoll(Work work, byte[] bytes, out Dictionary<string, object> reply)
         {
-            if (!FronteraTunnelWire.TryReadResponse(FronteraTunnelOperation.Poll, bytes, out reply, Console)) return false;
+            if (!FronteraTunnelWire.TryReadResponse(FronteraTunnelOperation.Poll, bytes, out reply, Console, _offer.Fleet)) return false;
             return !Console || Equals(reply["state"], "unavailable")
                 || (work.BrokerRequest?.Report is FronteraConsoleReport said && Equals(reply["admission_revision"], said.Revision) && Equals(reply["report_seq"], said.Sequence));
         }
@@ -1245,10 +1252,20 @@ namespace EightWest.Agent
             if (Equals(reply["state"], "registered"))
             {
                 _discoveryNeedsIdle = false;
-                if (run == null && _offer.Fleet && _clock.Now >= _demandUntil)
+                if (run == null && _offer.Fleet)
                 {
-                    _pollAt = Add(work.Started, 60_000);
-                    _wakeReport = _reports;
+                    // The original bridge forwards only the exact registered echo.
+                    // After a lost socket, give that bridge one bounded launch window too.
+                    bool demand = reply.TryGetValue("wake_pending", out var pending) ? (bool)pending : _wakeFailed;
+                    _wakeFailed = false;
+                    if (demand) _demandUntil = Add(_clock.Now, 3000);
+                    if (_clock.Now < _demandUntil)
+                        _pollAt = Add(work.Started, ConsolePollInterval);
+                    else
+                    {
+                        _pollAt = Add(work.Started, 60_000);
+                        _wakeReport = _reports;
+                    }
                 }
                 if (run != null && run.JoinUntil == 0) StopAttempt(why: "revoked");
                 else if (run?.Stage == Stage.Active) QueueDeadlineNotify(run);

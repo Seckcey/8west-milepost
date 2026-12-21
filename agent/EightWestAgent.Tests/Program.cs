@@ -485,6 +485,15 @@ namespace EightWest.Agent.Tests
                     return _failed == 0 ? 0 : 1;
                 }
             }
+            if (args.Length == 0 || (args.Length == 1 && args[0] == "--fleet-setup-only"))
+            {
+                FleetSetupTests.Run(Assert, scratchRoot.CreateSubdirectory("relay").FullName);
+                if (args.Length != 0)
+                {
+                    Console.WriteLine(SummaryLine(_passed, _failed, _skipped));
+                    return _failed == 0 ? 0 : 1;
+                }
+            }
             if (args.Length == 0 || (args.Length == 1 && args[0] == "--s6-only"))
             {
                 var oldSink = Log.SinkForTests;
@@ -4289,11 +4298,42 @@ namespace EightWest.Agent.Tests
                         };
                     },
                 };
-                Assert(incompleteInstall.EnsureInstalled()
+                Assert(incompleteInstall.EnsureInstalled() && repairProcessCalls == 1
+                       && incompleteInstall.LastInstallResult.Success
+                       && incompleteInstall.LastInstallResult.OutcomeCode == "installed_running",
+                    "Pinned non-fleet repair still verifies the running service");
+                repairCompleted = false;
+                repairProcessCalls = 0;
+                incompleteInstall.PackageSource = () => repairInstaller;
+                incompleteInstall.CanInstall = () => true;
+                Assert(!incompleteInstall.EnsureInstalled() && repairProcessCalls == 0,
+                    "Routine setup cannot reinstall an existing fleet client");
+                var serviceRepairWorker = new Worker();
+                var serviceRepairState = new AgentState { RustDeskPassword = "retained", RustDeskPasswordApplied = true,
+                    RustDeskProvisionStatus = AgentState.RustDeskProvisionOkStatus };
+                const BindingFlags repairFlags = BindingFlags.Instance | BindingFlags.NonPublic;
+                typeof(Worker).GetField("_state", repairFlags).SetValue(serviceRepairWorker, serviceRepairState);
+                typeof(Worker).GetField("_rust", repairFlags).SetValue(serviceRepairWorker, incompleteInstall);
+                var repairRelay = scratchRoot.CreateSubdirectory("service-repair").FullName;
+                incompleteInstall.ServiceConfigDirectoryOverrideForTests = repairRelay;
+                incompleteInstall.RelayConfigDirectoriesOverrideForTests = new[] { repairRelay };
+                incompleteInstall.ServiceRestartWithMutationPhaseForTests = (phase, timeout) =>
+                    new KeyValuePair<bool, string>(true, "");
+                incompleteInstall.DeviceIdProbeForTests = () => "fixture-id";
+                incompleteInstall.EndpointReachabilityProbeForTests = (host, port, timeout) => true;
+                int rotations = 0;
+                incompleteInstall.PasswordApplyForTests = password =>
+                {
+                    rotations++;
+                    return new RustDeskPasswordApplyResult { Success = false };
+                };
+                var repaired = (JobResult)typeof(Worker).GetMethod("RepairRustDeskCredentials", repairFlags)
+                    .Invoke(serviceRepairWorker, null);
+                Assert(repaired.Success && rotations == 0 && serviceRepairState.ReportablePassword() == "retained"
                        && repairProcessCalls == 1
                        && incompleteInstall.LastInstallResult.Success
                        && incompleteInstall.LastInstallResult.OutcomeCode == "installed_running",
-                    "executable-present/service-missing is repaired through the pinned trusted installer and verified Running");
+                    "Explicit fleet repair restores the missing service through the trusted installer without password rotation");
 
                 Assert(HealthyRustDeskSurvivesNewBundle(),
                     "A10: a healthy Lite installation keeps its running RustDesk when the core bundle appears");
@@ -5565,6 +5605,8 @@ namespace EightWest.Agent.Tests
                         return new KeyValuePair<bool, string>(true, "");
                     },
                 };
+                Assert(legacyManager.ApplyRelayConfig().Success && legacyRestartCalls == 1,
+                    "Legacy fixture has a verified relay before adoption");
                 var legacyWorker = new Worker();
                 workerType.GetField("_state", BindingFlags.Instance | BindingFlags.NonPublic)
                     .SetValue(legacyWorker, legacyWorkerState);
@@ -5642,6 +5684,7 @@ namespace EightWest.Agent.Tests
                 };
                 var intentWorkerState = new AgentState
                 {
+                    RustDeskFirstConfiguration = true,
                     RustDeskProvisionStatus = "prior-unconfigured",
                     RustDeskProvisionDetail = "prior detail",
                     RustDeskProvisionAtUtc = "prior time",
@@ -6445,9 +6488,9 @@ namespace EightWest.Agent.Tests
                 };
                 var runInstaller = typeof(RustDeskManager).GetMethod(
                     "RunInstaller", BindingFlags.Instance | BindingFlags.NonPublic,
-                    null, new[] { typeof(string), typeof(bool) }, null);
+                    null, new[] { typeof(string), typeof(bool), typeof(bool) }, null);
                 var launchAccepted = (bool)runInstaller.Invoke(
-                    launchManager, new object[] { launchFile, false });
+                    launchManager, new object[] { launchFile, false, false });
                 Assert(!launchAccepted && launchTrustCalls == 1 && launchCalls == 0,
                     "RunInstaller revalidates vendor trust at its own launch boundary before Process.Start");
                 Assert(launchManager.LastInstallResult.OutcomeCode == "signer_not_allowed",
@@ -6460,7 +6503,7 @@ namespace EightWest.Agent.Tests
                         true, "PURSLANE", purslaneSubject);
                 };
                 var unsafePathAccepted = (bool)runInstaller.Invoke(
-                    launchManager, new object[] { outsideLaunchFile, false });
+                    launchManager, new object[] { outsideLaunchFile, false, false });
                 Assert(!unsafePathAccepted && launchTrustCalls == 2 && launchCalls == 0,
                     "a valid pinned hash and vendor signature cannot bypass immediate launch-path validation");
                 Assert(launchManager.LastInstallResult.ValidationSucceeded
@@ -6495,7 +6538,7 @@ namespace EightWest.Agent.Tests
                     };
 
                     var orderedInitialLaunchAccepted = (bool)runInstaller.Invoke(
-                        launchManager, new object[] { launchFile, false });
+                        launchManager, new object[] { launchFile, false, false });
                     Assert(!orderedInitialLaunchAccepted && launchTrustCalls == 3
                            && launchCalls == 1
                            && launchBoundaryOrder.SequenceEqual(

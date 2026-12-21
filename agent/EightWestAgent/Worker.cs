@@ -1526,7 +1526,7 @@ namespace EightWest.Agent
         private RustDeskManager NewRustDeskManager()
             => new RustDeskManager(
                 _state?.RustDeskRelayHost ?? "",
-                _state?.RustDeskRelayKey ?? "") { PackageSource = FetchRustDeskPackage };
+                _state?.RustDeskRelayKey ?? "", _cfg?.RustDeskUrl, _cfg?.RustDeskSha256) { PackageSource = FetchRustDeskPackage };
 
         private string FetchRustDeskPackage()
         {
@@ -3072,6 +3072,7 @@ namespace EightWest.Agent
                     && IsCurrentRustDeskManager(rust, generation);
                 rust.BeforePackageLaunch = () =>
                 {
+                    if (existing || rust.IsInstalled) return; // A service repair never claims a fresh install.
                     state.RustDeskInstallUnconfirmed = true;
                     state.Save();
                     RuntimeDiagnostics.Phase("rustdesk_package_installing");
@@ -3092,8 +3093,8 @@ namespace EightWest.Agent
                             state.RustDeskInstallUnconfirmed = false;
                             state.Save();
                         }
-                        outcomeDetail = rust.LastInstallResult == null
-                            ? "install_failed" : rust.LastInstallResult.SafeSummary();
+                        outcomeDetail = state.RustDeskInstallUnconfirmed ? "installer_unconfirmed_repair_required"
+                            : rust.LastInstallResult == null ? "install_failed" : rust.LastInstallResult.SafeSummary();
                         return false;
                     }
                     installed = true;
@@ -3108,17 +3109,20 @@ namespace EightWest.Agent
                             result?.Process?.ExitCode ?? (installed ? 0 : -1), installStarted.ElapsedMilliseconds);
                     }
                 }
-                if (!existing && state.RustDeskInstallUnconfirmed)
+                if (state.RustDeskInstallUnconfirmed)
                 {
                     state.RustDeskInstallUnconfirmed = false;
-                    state.RustDeskFirstConfiguration = true;
+                    state.RustDeskFirstConfiguration = string.IsNullOrEmpty(state.RustDeskPassword)
+                        && !state.RustDeskCredentialNeedsExplicitRepair();
                     state.Save();
                 }
                 if (!IsCurrentRustDeskManager(rust, generation) || state != _state) return false;
                 if (!state.RustDeskFirstConfiguration || state.HasVerifiedRustDeskCredential())
                 {
-                    var verified = rust.VerifyProvisioningReadiness(rust.ReadExistingRelay(),
-                        state.HasVerifiedRustDeskCredential(), recoverMissingId: false);
+                    var current = rust.ReadExistingRelay();
+                    var credential = state.HasVerifiedRustDeskCredential();
+                    if (credential && !current.Success) current = rust.ApplyRelayConfig();
+                    var verified = rust.VerifyProvisioningReadiness(current, credential, recoverMissingId: false);
                     outcomeDetail = verified.SafeSummary();
                     return verified.Success;
                 }
@@ -3351,12 +3355,23 @@ namespace EightWest.Agent
             EnsureRustDeskManager();
             long generation;
             var rust = SnapshotRustDeskManager(out generation);
-            if (rust == null || !rust.EnsureInstalled())
+            bool existing = rust != null && rust.IsInstalled;
+            if (rust == null || !rust.EnsureInstalled(repairMissingService: true))
                 return new JobResult
                 {
                     Success = false,
                     ExitCode = 1,
                     Output = "RustDesk is not ready on this endpoint; optional repair remains retryable."
+                };
+
+            // A repair that had to restore a missing service stops there. Do not
+            // replace the existing password as a side effect of service recovery.
+            if (existing && rust.LastInstallResult?.OutcomeCode == "installed_running")
+                return new JobResult
+                {
+                    Success = true,
+                    ExitCode = 0,
+                    Output = "RustDesk service restored and running. Credentials were left unchanged."
                 };
 
             var relay = rust.ApplyRelayConfig();

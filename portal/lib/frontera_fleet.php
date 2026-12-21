@@ -23,6 +23,8 @@ function mp_fleet_valid_profile(mixed $fleet): bool
         foreach ($recovery ? ['agent_version'] : ['agent_version', 'helper_version'] as $key) {
             if (!is_string($release[$key]) || !preg_match('/\A\d{1,8}\.\d{1,8}\.\d{1,8}\z/', $release[$key])) return false;
         }
+        // The private pilot. Its reader refuses renewable fleet sessions.
+        if ($release['agent_version'] === '1.40.0') return false;
         if (isset($seen[$release['agent_version']]) || !is_string($release['installer_sha256']) || isset($seen[$release['installer_sha256']])
             || !mp_frontera_tunnel_sha256_hex($release['installer_sha256'])) return false;
         if (!$recovery && (!in_array($release['payload'], MP_FRONTERA_CONSOLE_PAYLOADS, true)

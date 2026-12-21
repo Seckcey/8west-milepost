@@ -782,17 +782,18 @@ internal static partial class Program
         internal FronteraConsoleReport Windows = new FronteraConsoleReport("locked", 7);
         internal readonly List<FronteraConsoleReport> Said = new List<FronteraConsoleReport>();
         internal bool LaunchAnyway, ReportFails;
+        internal Func<FronteraConsoleReport, Dictionary<string, object>> FleetReply;
         internal string PollChange;
         private long _askedUnder;
         private bool _ended;
 
         private readonly bool _policy, _console;
         internal long Generation { get; }
-        internal RunFixture(IFronteraStopSignatureVerifier stopVerifier = null, bool policy = false, bool console = false)
+        internal RunFixture(IFronteraStopSignatureVerifier stopVerifier = null, bool policy = false, bool console = false, FronteraTunnelOffer fleet = null)
         {
             _policy = policy;
             _console = console;
-            var offer = console ? ConsoleOffer() : Offer();
+            var offer = fleet ?? (console ? ConsoleOffer() : Offer());
             if (policy) Check(FronteraTunnelOffer.TryRead(Heartbeat(PolicyGeneration, 90), Text("viewer"), Text("bearer"),
                 Int("agent"), 1, out offer), "scoped fixture offer");
             Run = new FronteraTunnelRun(offer, () => ReadTimeOverride?.Invoke() ?? CurrentTime, Peer, () => Nonce(++_nonce), this,
@@ -832,6 +833,7 @@ internal static partial class Program
             Check(said.Valid && fields.Count == (said.Attempt == null ? 9 : 10) && (Said.Count == 0 || (said.Sequence > Said.Last().Sequence && said.Revision >= Said.Last().Revision)), "reports are exact and in order");
             Check(said.Attempt == null || said.Attempt == AttemptId, "and name the session that was launched");
             Said.Add(said);
+            if (FleetReply != null) return FleetReply(said);
             _ended |= _askedUnder != 0 && said.Revision != _askedUnder && !_proven;
             var launches = !_proven && !_ended && (LaunchAnyway || said.Admits || said.State == "starting");
             if (launches) _askedUnder = said.Revision;

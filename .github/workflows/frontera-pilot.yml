@@ -1,15 +1,19 @@
-# Rehearses the private Frontera pilot on a throwaway Windows runner: install, upgrade, go back, uninstall. Everything is unsigned
-# and stays on the runner. Only branches of that work run it.
+# Manual only. Use synthetic test media from a reviewed run of this repository.
 name: Frontera pilot rehearsal
 on:
-  push:
-    branches:
-      - claude/frontera-**
-    paths:
-      - agent/**
-      - .github/workflows/frontera-pilot.yml
+  workflow_dispatch:
+    inputs:
+      media_run:
+        description: Run ID containing the frontera-rehearsal artifact
+        type: string
+        required: true
+      media_sha256:
+        description: Reviewed SHA-256 of media.zip inside that artifact
+        type: string
+        required: true
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -33,6 +37,24 @@ jobs:
           if ($LASTEXITCODE) { throw 'WiX did not install.' }
           wix extension add -g WixToolset.Util.wixext/5.0.2
           if ($LASTEXITCODE) { throw 'The WiX extension did not install.' }
+      - name: Download rehearsal media
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MEDIA_RUN: ${{ inputs.media_run }}
+        run: |
+          if ($env:MEDIA_RUN -notmatch '\A[1-9][0-9]*\z') { throw 'Expected a run ID.' }
+          gh run download $env:MEDIA_RUN --repo $env:GITHUB_REPOSITORY --name frontera-rehearsal --dir "$env:RUNNER_TEMP\input"
+          if ($LASTEXITCODE) { throw 'Missing rehearsal media.' }
       - name: Rehearse
         shell: powershell
-        run: ./agent/installer/tests/Invoke-FronteraPilotRehearsal.ps1
+        env:
+          EXPECTED: ${{ inputs.media_sha256 }}
+        run: |
+          $archive = "$env:RUNNER_TEMP\input\media.zip"
+          if ($env:EXPECTED -notmatch '\A[a-f0-9]{64}\z' -or (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ine $env:EXPECTED) {
+            throw 'Rehearsal media digest mismatch.'
+          }
+          $media = "$env:RUNNER_TEMP\reviewed"
+          Expand-Archive -LiteralPath $archive -DestinationPath $media
+          ./agent/installer/tests/Invoke-FronteraPilotRehearsal.ps1 -PreviousMsi "$media\previous.msi" -LegacyHelperMsi "$media\helper.msi" -DesktopDirectory "$media\desktop"

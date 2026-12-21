@@ -66,6 +66,13 @@ namespace EightWest.Agent.Tests
             var directive = ModuleTests.CoreDirective(ModulePins.Current);
             var offer = Updater.Offer(directive, cfg);
             var clock = DateTime.UtcNow;
+            var interrupted = new AgentState();
+            var transfer = new Updater.Operations(cfg, interrupted);
+            typeof(Updater.Operations).GetField("preparedDigest", System.Reflection.BindingFlags.Instance |
+                System.Reflection.BindingFlags.NonPublic).SetValue(transfer, new string('a', 64));
+            transfer.Failed();
+            check(interrupted.VerifyFailCount == 1 && string.IsNullOrEmpty(interrupted.FailedInstallerSha256),
+                "A failed transfer backs off locally without reporting an installer result");
             var previous = new TaskInfo { Exists = true, State = SchedulerState.Queued, Definition = SelfHeal.BuildTaskXml() };
             var admission = new Updater.Operations(cfg, new AgentState(), query: _ => previous);
             var guarded = new Fake { Gate = true, MayPrepare = admission.Allowed };
@@ -193,7 +200,8 @@ namespace EightWest.Agent.Tests
                     session.Stop();
                     if (scenario == "new signer list during verify")
                         check(quiet && fake.Events.Count(x => x == "verify") == 1 && !fake.Events.Contains("record")
-                            && !fake.Events.Contains("run") && fake.Events.Contains("failed") && fake.Events.Contains("delete attempt"), "H2 " + scenario);
+                            && !fake.Events.Contains("run") && !fake.Events.Contains("failed") && fake.Downloads == 1
+                            && fake.Events.Count(e => e == "delete attempt") == 1, "H2 " + scenario);
                     else check(scenario == "repeat during verify"
                         ? quiet && fake.Events.Contains("run") && fake.Downloads == 1
                         : !fake.Events.Contains("record") && !fake.Events.Contains("run") && fake.Events.Contains("delete attempt"), "H2 " + scenario);
@@ -248,7 +256,7 @@ namespace EightWest.Agent.Tests
                         if (scenario == "expired") { clock = clock.AddDays(1); session.Answer(offer, false); }
                     }
                     Idle();
-                    check(fake.Events.Contains("delete attempt") && fake.Events.Count(e => e == "failed") == (scenario == "stop" ? 0 : 1)
+                    check(fake.Events.Count(e => e == "delete attempt") == 1 && fake.Events.Count(e => e == "failed") == (scenario == "failure" ? 1 : 0)
                         && !fake.Events.Contains("run") && fake.Downloads == 1, "H2 " + scenario + " cleans and records the expected failures");
                 }
                 finally { fake.Release.Set(); session.Stop(); }

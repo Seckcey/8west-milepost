@@ -195,7 +195,8 @@ function mp_frontera_tunnel_test_run(): void
     }
     mp_frontera_tunnel_test_assert(mp_frontera_tunnel_select_staff(106, 8, 20, 500, $profile)['blocked'], 'Wrong MSP');
     foreach ([['source' => 'agent'], ['valid_from' => 0], ['releases' => [$release, $release]],
-        ['releases' => [['installer_sha256' => []] + $release]], ['releases' => [['payload' => 'unknown'] + $release]]] as $invalid) {
+        ['releases' => [['installer_sha256' => []] + $release]], ['releases' => [['payload' => 'unknown'] + $release]],
+        ['releases' => [['agent_version' => '1.40.0'] + $release]]] as $invalid) {
         mp_frontera_tunnel_test_assert(!mp_fleet_valid_profile($invalid + $fleet), 'Reject malformed approval or release');
     }
     foreach ([['tenant_id' => 7], ['tenant_id' => 7, 'client_id' => 2], ['tenant_id' => 7, 'client_id' => 2, 'agent_id' => 3]] as $scope) {

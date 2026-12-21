@@ -34,7 +34,7 @@ $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 & $compiler /nologo /platform:x64 /r:System.ServiceProcess.dll "/out:$root\console\Frontera.Peer.exe" "$root\service.cs"
 if ($LASTEXITCODE -ne 0) { throw 'The stand-in did not build.' }
 Copy-Item "$root\console\Frontera.Peer.exe" "$root\console\Frontera.Console.exe"
-[IO.File]::WriteAllText("$root\console\libsodium-LICENSE.txt", "ISC License`nFrank Denis (stand-in)")
+& "$PSScriptRoot/New-FronteraTestLicense.ps1" -Directory "$root\console"
 
 $build = @{ DesktopDirectory = $DesktopDirectory; FronteraWakeTarget = 'wss://wake.example.test' }
 $back = & "$agent\New-FronteraRecoverySource.ps1" -OutputDirectory "$root\recovery-source"

@@ -356,7 +356,7 @@ namespace EightWest.Agent
         /// rustdesk.exe and a Running service are verified. Fleet provisioning leaves a partial
         /// installation for explicit repair and recovers a stopped service in place.
         /// </summary>
-        public bool EnsureInstalled()
+        public bool EnsureInstalled(bool repairMissingService = false)
         {
             var incompleteInstallRepair = false;
             if (IsInstalled)
@@ -398,7 +398,7 @@ namespace EightWest.Agent
                 RuntimeDiagnostics.Phase("rustdesk_incomplete_install_detected",
                     PackageSource == null ? "exe=present service=missing repair=pinned_trusted_installer"
                         : "exe=present service=missing repair=required");
-                if (PackageSource != null)
+                if (PackageSource != null && !repairMissingService)
                 {
                     LastInstallResult = new RustDeskInstallResult { OutcomeCode = "existing_install_requires_repair" };
                     return false;
@@ -437,7 +437,7 @@ namespace EightWest.Agent
                     // bad exit, or missing postcondition is recorded and retried with backoff;
                     // it must not immediately download and execute a second installer.
                     bundledExecutionAttempted = true;
-                    return RunInstaller(bundled, deleteAfter: false);
+                    return RunInstaller(bundled, deleteAfter: false, incompleteInstallRepair);
                 }
                 else
                 {
@@ -483,7 +483,7 @@ namespace EightWest.Agent
                 }
                 RuntimeDiagnostics.Phase("rustdesk_installer_validation_succeeded",
                     "source=download vendor=" + validation.Authenticode.SignerCode);
-                return RunInstaller(tmp, deleteAfter: true);
+                return RunInstaller(tmp, deleteAfter: true, incompleteInstallRepair);
             }
             catch (Exception ex)
             {
@@ -726,7 +726,7 @@ namespace EightWest.Agent
                 (validation ?? new RustDeskInstallerValidationResult()).SafeSummary());
         }
 
-        private bool RunInstaller(string installerPath, bool deleteAfter)
+        private bool RunInstaller(string installerPath, bool deleteAfter, bool incompleteInstallRepair)
         {
             var validationSucceeded = false;
             try
@@ -775,7 +775,8 @@ namespace EightWest.Agent
                         + RuntimeDiagnostics.SafeToken(launchPathReason, 80));
                     return false;
                 }
-                if (CanInstall != null && (!CanInstall() || IsInstalled || ProbeService().Discovered))
+                if ((CanInstall != null && !CanInstall()) || ((CanInstall != null || PackageSource != null) &&
+                    (IsInstalled != incompleteInstallRepair || ProbeService().Discovered)))
                 {
                     LastInstallResult = new RustDeskInstallResult { OutcomeCode = "install_conditions_changed" };
                     return false;
@@ -1026,8 +1027,6 @@ namespace EightWest.Agent
         /// service. Result/log text contains booleans and outcome codes only, never values.
         /// A config-changing restart is deferred while a remote session is active.
         /// </summary>
-        // Routine fleet adoption only observes settings. A different or incomplete local
-        // setup needs intentional repair, including when this enrollment has no credential.
         internal RustDeskRelayApplyResult ReadExistingRelay()
         {
             if (!IsSafeRelayHost(_relayHost) || !IsSafeRelayKey(_relayKey))

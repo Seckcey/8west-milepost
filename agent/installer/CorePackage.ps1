@@ -73,7 +73,8 @@ function Get-MpDesktopDigests([string]$Directory) {
 }
 
 function Assert-MpVerifier([string]$File) {
-    if ((Get-FileHash -LiteralPath $File -Algorithm SHA256 -ErrorAction Stop).Hash -ine '4f96977e9c67334742c683410b3a361258219f0d3084a5e0bc10fba96cf23a0d') {
+    $actual = (Get-FileHash -LiteralPath $File -Algorithm SHA256 -ErrorAction Stop).Hash
+    if ($actual -ine '4f96977e9c67334742c683410b3a361258219f0d3084a5e0bc10fba96cf23a0d') {
         throw 'The desktop verifier differs from the reviewed provider.'
     }
 }

@@ -58,10 +58,13 @@ function agent_update_resolve_current(PDO $pdo, array $identity, bool $consumeTa
             if ($busy->fetchColumn() !== false) return null;
             $release = $fleet = null;
             $settings = cfg('frontera', []);
-            if (isset($settings['staff_tunnel_v2']['fleet']) && mp_agent_platform($row) === 'windows') {
+            $raw = $settings['staff_tunnel_v2'] ?? null;
+            if (is_array($raw) && array_key_exists('fleet', $raw) && mp_agent_platform($row) === 'windows') {
                 require_once __DIR__ . '/frontera_offers.php';
                 $profile = mp_frontera_tunnel_config();
-                if (isset($profile['fleet']) && $profile['tenant_id'] === $tenantId) {
+                if (!isset($profile['fleet'])) return null;
+                if ($profile['tenant_id'] === $tenantId) {
+                    if ($profile['fleet']['valid_from'] > time()) return null;
                     $fleet = $profile['fleet'];
                     $target = cfg('agent_update', [])['core_target_version'] ?? '';
                     foreach ($fleet['releases'] as $r) {

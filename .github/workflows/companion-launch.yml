@@ -103,6 +103,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'WiX setup failed' }
           wix extension add -g WixToolset.Util.wixext/5.0.2
           if ($LASTEXITCODE -ne 0) { throw 'WiX extension setup failed' }
+      - name: Prepare inert Frontera installer test inputs
+        shell: powershell
+        run: ./agent/installer/tests/New-FronteraFixture.ps1
       - name: Inspect unsigned MSI launch and payload wiring
         shell: pwsh
         run: |
