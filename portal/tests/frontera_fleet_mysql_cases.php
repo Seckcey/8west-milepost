@@ -303,8 +303,10 @@ foreach (['degraded', 'legacy'] as $state) {
         ->execute([json_encode(['installed' => true, 'provision_status' => $state])]);
     frt_check($sweep()['opened'] === 0 && $sweep()['opened'] === 0, "Unverified RustDesk $state is inventory only");
     $pdo->prepare('UPDATE agents SET rustdesk_status_json=? WHERE id=31')
-        ->execute([json_encode(['installed' => true, 'provision_status' => 'failed'])]);
-    frt_check($sweep()['opened'] === 1 && $sweep()['opened'] === 0, 'Failed setup still warns once');
+        ->execute([json_encode(['installed' => true, 'provision_status' => 'repair_required'])]);
+    frt_check($sweep()['opened'] === 1 && $sweep()['opened'] === 0, 'Repair required warns once');
+    frt_check(str_contains((string)$pdo->query("SELECT message FROM alerts WHERE rule_key='rustdesk_repair'
+        AND agent_id=31 AND status='open'")->fetchColumn(), 'requires repair'), 'Warning describes required repair');
     $pdo->prepare('UPDATE agents SET rustdesk_status_json=? WHERE id=31')
         ->execute([json_encode(['installed' => true, 'provision_status' => $state])]);
     frt_check($sweep()['resolved'] === 1, 'Inventory alone does not keep a setup incident open');
@@ -409,6 +411,15 @@ ini_set('error_log', "$root/fleet-errors.log");
 frt_check(agent_update_resolve_current($pdo, $row) === null
     && substr_count(file_get_contents("$root/fleet-errors.log"), 'Windows Agent updates are on hold') === 2,
     'A later hold logs again');
+$marker = sys_get_temp_dir() . '/mp-update-hold-' . hash('sha256', dirname((new ReflectionFunction('agent_update_resolve_current'))->getFileName()));
+frt_check(rmdir($marker) && touch($marker), 'Simulate a blocked marker directory');
+try {
+    frt_check(agent_update_resolve_current($pdo, $row) === null
+        && substr_count(file_get_contents("$root/fleet-errors.log"), 'Windows Agent updates are on hold') === 3,
+        'A blocked marker directory cannot silence the hold');
+} finally {
+    unlink($marker);
+}
 ini_set('error_log', $priorLog);
 $CONFIG['frontera']['staff_tunnel_v2'] = $settings;
 unset($CONFIG['agent_update']);

@@ -14,7 +14,7 @@ frt_check(mp_fleet_claims_bound(['auth_time' => $now - 900] + $testClaims, $sess
 frt_check(!mp_fleet_valid_profile(['require_mfa' => 'false'] + $fleet)
     && !mp_fleet_second_factor(['8west:mfa_authenticated' => true] + $testClaims), 'No string switches or incomplete claims');
 
-$fixtureLogin = static function (int $uid, ?bool $factor, int $age = 60, int $checks = 0) use ($root, $csrf): string {
+$fixtureLogin = static function (int $uid, ?bool $factor, int $age = 60) use ($root, $csrf): string {
     global $CONFIG;
     $sso = $CONFIG['suite_sso'];
     $role = $uid === 44 ? 'admin' : 'tech';
@@ -22,7 +22,6 @@ $fixtureLogin = static function (int $uid, ?bool $factor, int $age = 60, int $ch
     $session = ['uid' => $uid, 'csrf' => $csrf, 'auth_origin' => $factor === null ? 'local' : 'sso'];
     if ($factor !== null) $session += ['suite_subject' => "t1u$uid", 'suite_tenant_slug' => '8west',
         'suite_role' => $role, 'suite_session_version' => '1.2'];
-    if ($checks) $session['frontera_checks'] = array_fill(0, $checks, time());
     $encoded = '';
     foreach ($session as $key => $value) $encoded .= $key . '|' . serialize($value);
     frontera_fixture_write("$root/sessions/sess_$sid", $encoded);
@@ -48,6 +47,7 @@ frontera_fixture_write("$root/broker/public/index.php", <<<'PHP'
     $req = json_decode(file_get_contents('php://input'), true, 16, JSON_THROW_ON_ERROR);
     $dir = dirname(__DIR__);
     file_put_contents("$dir/operations", $req['op'] . ' ' . ($req['attempt'] ?? '-') . "\n", FILE_APPEND);
+    if ($req['op'] === 'status') file_put_contents("$dir/preparing", ($req['prepare'] ?? false) === true ? 'yes' : 'no');
     $replies = json_decode(file_get_contents("$dir/replies.json"), true);
     header('Content-Type: application/json');
     echo json_encode(['protocol' => 'frontera-staff-tunnel-v2'] + ($replies[$req['op']] ?? ['state' => 'unavailable']));
@@ -105,6 +105,7 @@ try {
     unset($waiting['status']['binding']);
     frontera_fixture_write("$root/broker/replies.json", json_encode($waiting));
     $stale = mp_frontera_tunnel_staff_status($pdo, 42, 1, 23, 31);
+    frt_check(file_get_contents("$root/broker/preparing") === 'no', 'Page status does not prepare a viewer');
     frt_check(isset($stale['wait_target']) && $stale['target'] === null, 'Stale fleet page can request a check but has no launch target');
     require_once "$root/lib/frontera_tunnel_assets.php";
     require_once "$root/lib/computer_head.php";
@@ -122,11 +123,19 @@ try {
     frt_check(!isset(mp_frontera_tunnel_page_state($stale, $badAssets, 'sso', null, mp_frontera_tunnel_now_ms())['wait_target']),
         'A waiting computer still requires a verified viewer');
     $check = ['action' => 'check', 'id' => 31, 'csrf' => $csrf, 'target' => $stale['wait_target']];
-    $busy = $fixtureLogin(42, false, checks: 95);
-    frt_check(frt_local_page($upstream, $busy, $check, true)[0] === 200, 'Allow a full waiting loop');
+    $busy = $fixtureLogin(42, false);
+    for ($i = 0; $i < 96; $i++) {
+        frt_check(frt_local_page($upstream, $busy, $check, true)[0] === 200, 'Allow a full waiting loop');
+    }
+    frt_check(file_get_contents("$root/broker/preparing") === 'yes', 'Check requests viewer preparation');
     $beforeLimit = file_get_contents("$root/broker/operations");
     frt_check(frt_local_page($upstream, $busy, $check, true)[0] === 429
         && file_get_contents("$root/broker/operations") === $beforeLimit, 'Limit repeated checks before relay demand');
+    $pdo->prepare('UPDATE agents SET capabilities_json=? WHERE id=33')->execute([$computer['capabilities_json']]);
+    $second = mp_frontera_tunnel_staff_status($pdo, 42, 1, 23, 33);
+    $secondCheck = ['id' => 33, 'target' => $second['wait_target']] + $check;
+    frt_check(frt_local_page($upstream, $busy, $secondCheck, true)[0] === 200,
+        'Checking another computer has its own allowance');
     [$code, $body] = frt_local_page($upstream, $browser, $check, true);
     frt_check($code === 200 && json_decode($body, true) === ['state' => 'waiting'], 'Click waits while wake is blocked');
     frontera_fixture_write("$root/broker/replies.json", $savedReplies);
@@ -135,7 +144,9 @@ try {
     [$code, $body] = frt_local_page($upstream, $browser, $check, true);
     $fresh = json_decode($body, true);
     frt_check($code === 200 && $fresh['state'] === 'ready', 'Scheduled poll releases waiting page');
+    unlink("$root/broker/preparing");
     [$code, $page] = frt_local_page($upstream, $browser, ['action' => 'open', 'target' => $fresh['target']] + $check);
+    frt_check(file_get_contents("$root/broker/preparing") === 'yes', 'Open requests viewer preparation');
     frt_check($code === 200 && str_contains($page, 'name="handle"'), 'Waiting click opens a viewer after a fresh report');
     [$code, $page] = $openFleet(42, $fixtureLogin(42, false));
     frt_check($code === 200 && str_contains($page, 'name="handle"'), 'A current technician needs ID but no extra factor');

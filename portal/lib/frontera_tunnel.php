@@ -947,7 +947,8 @@ function mp_frontera_tunnel_staff_status(
     int $tenantId,
     int $clientId,
     int $agentId,
-    ?callable $transport = null
+    ?callable $transport = null,
+    bool $prepare = false
 ): ?array {
     if ($pdo->inTransaction() || !function_exists('cfg')) {
         return null;
@@ -1025,7 +1026,7 @@ function mp_frontera_tunnel_staff_status(
             return $afterSnapshot;
         },
         'status',
-        [],
+        $prepare && isset($initial['fleet_policy']) ? ['prepare' => true] : [],
         deviceSide: false,
         transport: $transport
     );

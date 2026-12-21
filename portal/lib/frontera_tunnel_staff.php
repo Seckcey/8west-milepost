@@ -187,13 +187,15 @@ function mp_frontera_tunnel_staff_request(array $record, string $action, array $
  *
  * @return array{binding:string,console:?array}|null
  */
-function mp_frontera_tunnel_staff_ready(?array $snapshot, string $target, ?string &$why = null, ?callable $transport = null): ?array
+function mp_frontera_tunnel_staff_ready(?array $snapshot, string $target, ?string &$why = null, ?callable $transport = null, bool $prepare = false): ?array
 {
     $why = null;
     if ($snapshot === null) {
         return null;
     }
-    $reply = mp_frontera_tunnel_bridge_call($snapshot['config'], 'status', $snapshot['staff'], $transport);
+    $fields = $snapshot['staff'];
+    if ($prepare && isset($snapshot['fleet_policy'])) $fields['prepare'] = true;
+    $reply = mp_frontera_tunnel_bridge_call($snapshot['config'], 'status', $fields, $transport);
     $console = null;
     if (isset($snapshot['console'])) {
         $status = mp_frontera_tunnel_console_status($snapshot, $reply);

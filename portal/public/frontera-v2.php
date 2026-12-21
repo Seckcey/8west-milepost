@@ -156,7 +156,7 @@ function mp_frontera_tunnel_staff_open(
     if ($before === null || $before['config'] !== $config || mp_frontera_tunnel_viewer($config, $before['console']['payload'] ?? null) === null) {
         mp_frontera_tunnel_staff_reply(503, $unavailable, $json, $agentId);
     }
-    $ready = mp_frontera_tunnel_staff_ready($before, $input['target'], $why);
+    $ready = mp_frontera_tunnel_staff_ready($before, $input['target'], $why, prepare: true);
     if (($ready === null && $why === null) || !$reopen() || !mp_frontera_tunnel_snapshots_match($before, $read())) {
         mp_frontera_tunnel_staff_reply(503, $unavailable, $json, $agentId);
     }
@@ -419,13 +419,20 @@ try {
         // One 65-second wait at 750 ms intervals fits with room for retries.
         // Charge before releasing the session lock or requesting another wake.
         $now = time();
-        $checks = array_filter($_SESSION['frontera_checks'] ?? [], static fn(int $at): bool => $at > $now - 120);
+        $byComputer = [];
+        foreach ($_SESSION['frontera_checks'] ?? [] as $id => $times) {
+            if (!is_array($times)) continue; // Old sessions stored a single list.
+            $recent = array_filter($times, static fn(int $at): bool => $at > $now - 120);
+            if ($recent) $byComputer[$id] = $recent;
+        }
+        $checks = $byComputer[$input['id']] ?? [];
         if (count($checks) >= 96) mp_frontera_tunnel_staff_reply(429, $unavailable, true);
         $checks[] = $now;
-        $_SESSION['frontera_checks'] = array_values($checks);
+        $byComputer[$input['id']] = array_values($checks);
+        $_SESSION['frontera_checks'] = $byComputer;
         session_write_close();
         $row = mp_frontera_staff_enrollment(db(), $actor['user_id'], $actor['tenant_id'], $input['id'], liveFields: true);
-        $status = !$row ? null : mp_frontera_tunnel_staff_status(db(), $actor['user_id'], $actor['tenant_id'], (int)$row['client_id'], $input['id']);
+        $status = !$row ? null : mp_frontera_tunnel_staff_status(db(), $actor['user_id'], $actor['tenant_id'], (int)$row['client_id'], $input['id'], prepare: true);
         if (isset($status['wait_target'])) {
             if ($status['state'] === 'waiting') mp_frontera_tunnel_staff_reply(200, ['state' => 'waiting'], true);
             if ($status['state'] === 'ready' && (hash_equals($status['target'], $input['target'])

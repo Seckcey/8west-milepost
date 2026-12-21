@@ -67,7 +67,7 @@ function agent_update_resolve_current(PDO $pdo, array $identity, bool $consumeTa
                     require_once __DIR__ . '/frontera_offers.php';
                     $profile = mp_frontera_tunnel_config();
                     if (!isset($profile['fleet'])) {
-                        if (@mkdir($hold, 0700)) {
+                        if (@mkdir($hold, 0700) || !is_dir($hold)) {
                             error_log('Invalid Frontera configuration. Windows Agent updates are on hold.');
                         }
                         return null;

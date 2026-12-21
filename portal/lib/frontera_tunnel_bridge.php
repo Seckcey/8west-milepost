@@ -440,7 +440,7 @@ function mp_frontera_tunnel_validate_request(array $request): ?array
         array_push($expected, ...$deviceFields);
     } else {
         $staffFields = match ($op) {
-            'status' => [],
+            'status' => ($request['prepare'] ?? null) === true ? ['prepare'] : [],
             'connect' => ['binding'],
             'progress', 'stop' => ['binding', 'attempt'],
             'viewer' => ['binding', 'attempt', 'kx', 'sign'],

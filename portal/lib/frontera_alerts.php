@@ -74,7 +74,7 @@ function mp_fleet_alerts_sweep(PDO $pdo, string $now): array
                 $conditions = ['update_silent' => $row['update_held'] ? false : ($online ? $overdue : ($silent ?: null))];
                 if ($online) {
                     $status = json_decode((string)$row['rustdesk_status_json'], true);
-                    $conditions['rustdesk_repair'] = in_array($status['provision_status'] ?? '', ['failed', 'repair_required'], true)
+                    $conditions['rustdesk_repair'] = ($status['provision_status'] ?? '') === 'repair_required'
                         || ($status['provision_detail'] ?? '') === 'installer_unconfirmed_repair_required';
                     $conditions['frontera_receipt'] = false;
                     foreach ($config['fleet']['releases'] as $release) {
@@ -103,7 +103,7 @@ function mp_fleet_alerts_sweep(PDO $pdo, string $now): array
                             'update_silent' => $overdue ? 'Windows Agent update still pending after 24 hours'
                                 : 'Heartbeat stopped during a Windows Agent update',
                             'frontera_receipt' => 'No matching Frontera installation receipt. Check the signed local MSI source and helper.',
-                            'rustdesk_repair' => 'RustDesk setup failed or is unconfirmed. Check the service and repair the installation.',
+                            'rustdesk_repair' => 'RustDesk setup requires repair or is unconfirmed. Check the service and repair the installation.',
                             'remote_access_lost' => 'Neither Frontera nor RustDesk reports ready on this online PC',
                         };
                         $active = alert_insert($tx, $id, $key, $key, '', $key === 'remote_access_lost' ? 'critical' : 'warning', 'gt', 0, 1, $message, $now);
