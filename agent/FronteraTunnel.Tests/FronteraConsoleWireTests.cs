@@ -228,7 +228,11 @@ internal static partial class Program
         Check(!FronteraTunnelOffer.TryRead(heartbeat, Text("viewer"), Text("bearer"), Int("agent"), 1, out _), "no fleet without installed media");
         Check(Read(out var offer) && offer.Fleet && offer.Console && offer.Generation == generation, "exact fleet discovery");
         ConnectWithWakeBlocked(offer, revision);
-        CheckWakeCadence(offer);
+        CheckWakeCadence(offer, now =>
+        {
+            Check(FronteraTunnelOffer.TryRead(heartbeat, Text("viewer"), Text("bearer"), Int("agent"), now, out var renewed, set), "heartbeat renewal");
+            return renewed;
+        });
         discovery["idle_seconds"] = 1;
         Check(!Read(out _), "no fast fallback from discovery");
         discovery["idle_seconds"] = 60;
@@ -315,7 +319,7 @@ internal static partial class Program
         }
     }
 
-    private static void CheckWakeCadence(FronteraTunnelOffer offer)
+    private static void CheckWakeCadence(FronteraTunnelOffer offer, Func<long, FronteraTunnelOffer> renew)
     {
         var echo = Reply("registered", "payload", Payload, "admission_revision", 7L, "report_seq", 1L);
         var extended = With(echo, "wake_pending", true);
@@ -323,6 +327,20 @@ internal static partial class Program
             && Wire.TryReadResponse(Operation.Poll, Bytes(echo), out _, true), "fixed pilot accepts only the original echo");
         Check(!Wire.TryReadResponse(Operation.Poll, Bytes(With(extended, "wake_pending", 1L)), out _, true, true)
             && !Wire.TryReadResponse(Operation.Poll, Bytes(With(extended, "extra", true)), out _, true, true), "strict fleet hint");
+        foreach (bool hints in new[] { false, true })
+        using (var f = new RunFixture(console: true, fleet: offer))
+        {
+            f.FleetReply = said => With(hints ? With(echo, "wake_pending", false) : echo, "report_seq", said.Sequence);
+            f.Drive();
+            // A healthy subscription starts after the poll. Its idle frame loses the race.
+            for (int second = 1; second <= 245; second++)
+            {
+                f.Advance(1000);
+                if (second % 60 == 0) Check(f.Run.ObserveOffer(renew(f.Now)), "healthy heartbeat");
+                f.Drive();
+                Check(f.Said.Count == 1 + second / 60, "healthy poll count " + f.Said.Count + " at " + second + ", hints=" + hints);
+            }
+        }
         foreach (bool pending in new[] { false, true })
         using (var f = new RunFixture(console: true, fleet: offer))
         {

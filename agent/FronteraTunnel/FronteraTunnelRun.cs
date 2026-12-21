@@ -958,7 +958,7 @@ namespace EightWest.Agent
         private void SchedulePoll(bool idle)
         {
             // A subscription may still be silent when the independent poll falls due.
-            _wakeFailed |= _wakeReport != 0;
+            // Only OnWake(null) is evidence of failure.
             _wakeReport = 0;
             _idleStart = _clock.Now;
             _pollAt = Add(_clock.Now, idle && _offer.Fleet && _clock.Now >= _demandUntil ? IdleDelay() : Console ? ConsolePollInterval : PollInterval);

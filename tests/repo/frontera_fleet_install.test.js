@@ -27,6 +27,25 @@ test('Installed payload assertions take only their declared parameters', () => {
 test('Fresh proves ID after a runtime transfer even when RustDesk arrives first', () => {
   assert.match(fixture('Invoke-ModuleFetcherProductTest'), /\$firstModule = .*name -in 'execution','computer_use'/);
 });
+test('every current rollback derivative carries the fleet layout', () => {
+  for (const file of ['Invoke-CoreUpgradeScenario', 'Invoke-CrossArchitectureUpgradeTest', 'Test-InstallerArchitecture']) {
+    const builds = fixture(file).replace(/[\x60]\r?\n/g, ' ').split('\n')
+      .filter(line => /build .*?\$(?:rollbackWxs|wxs)\b/i.test(line));
+    assert.ok(builds.length && builds.every(line => line.includes('@fleet')), file);
+    assert.match(fixture(file), /\$fleet = @\(New-MpFleetLayout/);
+  }
+});
+test('rehearsal builds its media from verified 1.36.0 and the helper source', () => {
+  const job = read('.github/workflows/frontera-pilot.yml');
+  assert.match(job, /gh run download[\s\S]*Get-VerifiedPredecessor[\s\S]*1\.36\.0\.0/);
+  assert.match(job, /New-FronteraFixture[\s\S]*FronteraHelper\.wxs[\s\S]*Invoke-FronteraPilotRehearsal/);
+  assert.doesNotMatch(job, /media_run|frontera-rehearsal/);
+});
+test('the disposable runner checks both final wake targets and the installed predecessor helper', () => {
+  const script = fixture('Invoke-FronteraPilotRehearsal');
+  assert.match(script, /foreach .*?\$pilot\.msi, \$recovery\.msi[\s\S]*check_fleet_build\.py/);
+  assert.match(script, /Invoke-Installer 'legacy'[\s\S]*Test-FronteraHelperTakeover\.ps1[\s\S]*Invoke-Installer 'pilot'/);
+});
 test('Manual rehearsal verifies media and binds all three inputs', () => {
   const job = read('.github/workflows/frontera-pilot.yml');
   assert.match(job, /workflow_dispatch:/);

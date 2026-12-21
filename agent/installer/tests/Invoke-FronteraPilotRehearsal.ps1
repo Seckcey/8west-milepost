@@ -6,7 +6,8 @@
 param(
     [Parameter(Mandatory)][string]$PreviousMsi,
     [Parameter(Mandatory)][string]$LegacyHelperMsi,
-    [Parameter(Mandatory)][string]$DesktopDirectory
+    [Parameter(Mandatory)][string]$DesktopDirectory,
+    [Parameter(Mandatory)][string]$LinksDirectory
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -26,6 +27,7 @@ function Check([bool]$Good, [string]$Name) { if (!$Good) { throw "Rehearsal: $Na
 $service = @'
 [assembly: System.Reflection.AssemblyInformationalVersion("0.1.27")]
 public sealed class StandIn : System.ServiceProcess.ServiceBase {
+    public StandIn() { ServiceName = "EightWestFronteraPeer"; }
     public static void Main() { Run(new StandIn()); }
 }
 '@
@@ -43,6 +45,19 @@ Check ($back.commit -ceq $again.commit) 'the recovery source is the same every t
 $pilot = & "$agent\Build-FronteraPilot.ps1" @build -OutputDirectory "$root\pilot" -ConsoleDirectory "$root\console"
 $recovery = & "$agent\Build-FronteraPilot.ps1" @build -OutputDirectory "$root\recovery" -SourceRoot $back.source
 & "$PSScriptRoot\Test-FronteraPilotPackage.ps1" -PilotDirectory "$root\pilot" -RecoveryDirectory "$root\recovery"
+
+# Separate synthetic gateway input, checked against each finished MSI.
+$gateway = Join-Path $root 'gateway.json'
+@{
+    admin_listen = '127.0.0.1:17001'; viewer_listen = '127.0.0.1:17002'; host_listen = '127.0.0.1:17003'
+    viewer_origin = 'https://viewer.example.test'; host_socket_target = 'wss://wake.example.test'
+    secret_file = '/fixture/unused'; tenant_id = 1; client_id = 2; agent_id = 3; staff_user_id = 4
+    dynamic_fleet = $true
+} | ConvertTo-Json | Set-Content -LiteralPath $gateway -Encoding ascii
+foreach ($package in $pilot.msi, $recovery.msi) {
+    & python -IB "$LinksDirectory\check_fleet_build.py" $gateway $package
+    if ($LASTEXITCODE) { throw 'The fleet MSI and gateway disagree.' }
+}
 
 function Invoke-Installer([string]$Name, [string]$Arguments) {
     $log = "$root\$Name.log"
@@ -83,6 +98,7 @@ function Assert-Installed([string]$Version, [bool]$Console) {
 
 Check ((Invoke-Installer 'accepted' "/i `"$PreviousMsi`" ENROLLKEY=$key PORTAL=https://127.0.0.1:9") -eq 0) 'the accepted Agent installs'
 Check ((Invoke-Installer 'legacy' "/i `"$LegacyHelperMsi`"") -eq 0) 'the independent helper installs'
+& "$agent\installer\Test-FronteraHelperTakeover.ps1"
 $installer = New-Object -ComObject WindowsInstaller.Installer
 $legacyCode = '{F53D597C-7D26-49FF-ABFE-8F630B069BDB}'
 Check (@($installer.RelatedProducts($legacyCode)).Count -eq 1) 'the separate product owns the existing helper'

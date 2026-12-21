@@ -65,7 +65,7 @@ function mp_frontera_tunnel_page_state(
 ): array {
     $console = $status['console'] ?? null;
     $payload = $status['payload'] ?? null;
-    if ($status['state'] === 'ready' && mp_frontera_tunnel_viewer($config, $payload, $portalRoot) === null) {
+    if (($status['state'] === 'ready' || isset($status['wait_target'])) && mp_frontera_tunnel_viewer($config, $payload, $portalRoot) === null) {
         $status = ['state' => 'unavailable', 'target' => null];
         $console = $payload === null ? null : 'viewer';
     }
@@ -79,6 +79,8 @@ function mp_frontera_tunnel_page_state(
         };
     }
     return ['version' => 2, 'state' => $status['state'], 'target' => $status['target'],
+        ...($status['state'] === 'waiting' && isset($status['wait_target']) ? ['wait_target' => $status['wait_target']] : []),
+        ...(isset($status['wait_target']) ? ['check_before_open' => true] : []),
         'requires_id' => !mp_frontera_tunnel_staff_origin_allowed($config, $origin),
         'sign_in_ready' => !empty(cfg('suite_sso', [])['enabled']),
         'request_open' => mp_frontera_tunnel_staff_record_blocks_open($record, $now),

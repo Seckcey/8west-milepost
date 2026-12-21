@@ -96,6 +96,41 @@ try {
         $target = mp_frontera_tunnel_staff_target($s['staff'], $s['config'], $binding, $s['console'] + ['admission_revision' => 5]);
         return frt_local_page($upstream, $cookie, ['action' => 'open', 'csrf' => $csrf, 'id' => 31, 'target' => $target]);
     };
+    $browser = $fixtureLogin(42, false);
+    $savedReplies = file_get_contents("$root/broker/replies.json");
+    $waiting = json_decode($savedReplies, true);
+    $waiting['status']['state'] = 'waiting';
+    $waiting['status']['console_state'] = 'checking';
+    unset($waiting['status']['binding']);
+    frontera_fixture_write("$root/broker/replies.json", json_encode($waiting));
+    $stale = mp_frontera_tunnel_staff_status($pdo, 42, 1, 23, 31);
+    frt_check(isset($stale['wait_target']) && $stale['target'] === null, 'Stale fleet page can request a check but has no launch target');
+    require_once "$root/lib/frontera_tunnel_assets.php";
+    require_once "$root/lib/computer_head.php";
+    require_once "$root/lib/scripts.php";
+    $computer = $pdo->query('SELECT * FROM agents WHERE id=31')->fetch();
+    $targetConfig = mp_frontera_tunnel_staff_snapshot($pdo, 42, 1, 23, 31)['config'];
+    $computer['frontera'] = mp_frontera_tunnel_page_state($stale, $targetConfig, 'sso', null, mp_frontera_tunnel_now_ms());
+    ob_start();
+    mp_computer_head(['agent' => $computer, 'platform' => 'windows', 'online' => true, 'isAdmin' => false,
+        'remoteDecision' => ['launch_allowed' => true], 'csrf' => $csrf]);
+    $head = ob_get_clean();
+    frt_check(str_contains($head, 'id="cp-frontera-open"') && str_contains($head, $stale['wait_target'])
+        && str_contains($head, 'Waiting for Frontera to check in'), 'Computer page offers one click while checking');
+    $badAssets = ['asset_js_sha256' => str_repeat('0', 64)] + $targetConfig;
+    frt_check(!isset(mp_frontera_tunnel_page_state($stale, $badAssets, 'sso', null, mp_frontera_tunnel_now_ms())['wait_target']),
+        'A waiting computer still requires a verified viewer');
+    $check = ['action' => 'check', 'id' => 31, 'csrf' => $csrf, 'target' => $stale['wait_target']];
+    [$code, $body] = frt_local_page($upstream, $browser, $check, true);
+    frt_check($code === 200 && json_decode($body, true) === ['state' => 'waiting'], 'Click waits while wake is blocked');
+    frontera_fixture_write("$root/broker/replies.json", $savedReplies);
+    frt_check(frt_local_page($upstream, $browser, ['target' => str_repeat('a', 64)] + $check, true)[0] === 409,
+        'Wait cannot cross a changed selection');
+    [$code, $body] = frt_local_page($upstream, $browser, $check, true);
+    $fresh = json_decode($body, true);
+    frt_check($code === 200 && $fresh['state'] === 'ready', 'Scheduled poll releases waiting page');
+    [$code, $page] = frt_local_page($upstream, $browser, ['action' => 'open', 'target' => $fresh['target']] + $check);
+    frt_check($code === 200 && str_contains($page, 'name="handle"'), 'Waiting click opens a viewer after a fresh report');
     [$code, $page] = $openFleet(42, $fixtureLogin(42, false));
     frt_check($code === 200 && str_contains($page, 'name="handle"'), 'A current technician needs ID but no extra factor');
     [$code, $page] = $openFleet(44, $fixtureLogin(44, false));

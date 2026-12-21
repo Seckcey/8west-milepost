@@ -40,32 +40,42 @@ function mp_fleet_alerts_sweep(PDO $pdo, string $now): array
             $q->execute($range);
             $open = [];
             foreach ($q as $s) $open[$s['agent_id']][$s['rule_key']] = (int)$s['id'];
-            $q = tenant_prepare($tx, 'SELECT agent_id,enrollment_generation,offered_at,last_heartbeat,installed_at,reported_at
+            $q = tenant_prepare($tx, 'SELECT agent_id,enrollment_generation,offered_at,last_heartbeat,installed_at,reported_at,failed_at
                 FROM frontera_offers WHERE tenant_id=? AND agent_id>? AND agent_id<=?
-                AND (reported_at IS NULL OR reported_at>=UTC_TIMESTAMP()-INTERVAL 30 MINUTE)');
+                ORDER BY offered_at DESC, installed_at DESC, last_heartbeat DESC');
             $q->execute($range);
             $offers = [];
-            foreach ($q as $offer) $offers[$offer['agent_id']][$offer['enrollment_generation']][] = $offer;
+            // A later recovery or replacement supersedes an unfinished offer.
+            foreach ($q as $offer) $offers[$offer['agent_id']][$offer['enrollment_generation']] ??= $offer;
 
             foreach ($rows as $row) {
                 $id = (int)$row['id'];
                 if (!mp_frontera_enrolled_windows($row) || !($device = mp_frontera_device_identity($row))) continue;
                 $online = mp_remote_agent_online($row, $at);
                 $ttl = mp_remote_heartbeat_ttl($row);
-                $silent = false;
-                foreach ($offers[$id][$device['generation']] ?? [] as $offer) {
-                    // An offer alone does not distinguish sleep from an install.
-                    // Ordinary offline monitoring covers those PCs until a matching heartbeat.
-                    if ($offer['installed_at'] === null) continue;
-                    $last = strtotime(max($offer['offered_at'], $offer['last_heartbeat']) . ' UTC');
-                    $seen = strtotime($row['last_seen_at'] . ' UTC');
-                    if (!$online && !$row['update_held'] && $at - $last > $ttl
-                        && $seen <= $last + $ttl + 1800) $silent = true;
+                $silent = $overdue = false;
+                $seen = strtotime($row['last_seen_at'] . ' UTC');
+                $offer = $offers[$id][$device['generation']] ?? null;
+                if ($offer !== null) {
+                    $start = strtotime($offer['offered_at'] . ' UTC');
+                    $last = max($start, strtotime($offer['last_heartbeat'] . ' UTC'), $seen);
+                    if ($offer['installed_at'] === null && $offer['failed_at'] === null && $offer['reported_at'] === null) {
+                        // Limit silence to the initial install window. A PC which
+                        // continued checking in and slept later is not evidence.
+                        if ($last - $start <= 600 && $at - $last >= 3600) $silent = true;
+                        if ($online && $at - $start >= 86400) $overdue = true;
+                    } elseif ($offer['installed_at'] !== null && !$online && $at - $last > $ttl
+                        && ($offer['reported_at'] === null || strtotime($offer['reported_at'] . ' UTC') >= $at - 1800)
+                        && $seen <= strtotime($offer['last_heartbeat'] . ' UTC') + $ttl + 1800) {
+                        $silent = true;
+                    }
                 }
-                $conditions = ['update_silent' => $online ? false : ($silent ? true : null)];
+                // Sleep alone neither resolves an existing incident nor sends a new one.
+                $conditions = ['update_silent' => $row['update_held'] ? false : ($online ? $overdue : ($silent ?: null))];
                 if ($online) {
                     $status = json_decode((string)$row['rustdesk_status_json'], true);
-                    $conditions['rustdesk_repair'] = ($status['provision_detail'] ?? '') === 'installer_unconfirmed_repair_required';
+                    $passwordReview = mp_remote_windows_password_review($row);
+                    $conditions['rustdesk_repair'] = $passwordReview !== null || ($status['provision_detail'] ?? '') === 'installer_unconfirmed_repair_required';
                     $conditions['frontera_receipt'] = false;
                     foreach ($config['fleet']['releases'] as $release) {
                         if (!empty($release['recovery']) || $release['agent_version'] !== $row['agent_version']) continue;
@@ -90,9 +100,14 @@ function mp_fleet_alerts_sweep(PDO $pdo, string $now): array
                     if ($alarm) {
                         if (function_exists('alert_ignore_blocks_open') && alert_ignore_blocks_open($tx, $id, $key, $key)) continue;
                         $message = match ($key) {
-                            'update_silent' => 'Heartbeat stopped after a Windows Agent installation report',
+                            'update_silent' => $overdue ? 'Windows Agent update still pending after 24 hours'
+                                : 'Heartbeat stopped during a Windows Agent update',
                             'frontera_receipt' => 'No matching Frontera installation receipt. Check the signed local MSI source and helper.',
-                            'rustdesk_repair' => 'RustDesk setup is unconfirmed. Check the service and repair the installation.',
+                            'rustdesk_repair' => match ($passwordReview) {
+                                'legacy' => 'RustDesk has a legacy password. Verify access before rollout.',
+                                'unknown' => 'RustDesk is installed without a known password. Verify access before rollout.',
+                                default => 'RustDesk setup is unconfirmed. Check the service and repair the installation.',
+                            },
                             'remote_access_lost' => 'Neither Frontera nor RustDesk reports ready on this online PC',
                         };
                         $active = alert_insert($tx, $id, $key, $key, '', $key === 'remote_access_lost' ? 'critical' : 'warning', 'gt', 0, 1, $message, $now);

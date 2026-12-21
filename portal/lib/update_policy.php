@@ -62,7 +62,10 @@ function agent_update_resolve_current(PDO $pdo, array $identity, bool $consumeTa
             if (is_array($raw) && array_key_exists('fleet', $raw) && mp_agent_platform($row) === 'windows') {
                 require_once __DIR__ . '/frontera_offers.php';
                 $profile = mp_frontera_tunnel_config();
-                if (!isset($profile['fleet'])) return null;
+                if (!isset($profile['fleet'])) {
+                    error_log('Invalid Frontera fleet configuration. Windows Agent updates are on hold.');
+                    return null;
+                }
                 if ($profile['tenant_id'] === $tenantId) {
                     if ($profile['fleet']['valid_from'] > time()) return null;
                     $fleet = $profile['fleet'];

@@ -15,7 +15,8 @@ function Assert-FixtureIdentity([object[]]$Before) {
         if ($current[$index] -cne $Before[$index]) { throw "$Scenario changed $($fields[$index])." }
     }
 }
-function Get-VerifiedPredecessor([string]$Path,[string]$ExpectedSha256) {
+function Get-VerifiedPredecessor([string]$Path,[string]$ExpectedSha256,
+    [ValidateSet('1.28.0.0','1.36.0.0')][string]$ExpectedVersion = '1.28.0.0') {
     $Path = Resolve-FixtureFile $Path "$Scenario signed predecessor"
     $digest = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
     if ($digest -ine $ExpectedSha256) { throw "${Scenario}: predecessor [$Path] SHA-256 [$digest], expected [$ExpectedSha256]." }
@@ -30,7 +31,7 @@ function Get-VerifiedPredecessor([string]$Path,[string]$ExpectedSha256) {
         throw "${Scenario}: predecessor [$Path] signer [$subject], expected publisher [$publisher]."
     }
     $version = Get-FixtureMsiProperty $Path ProductVersion
-    if ($version -cne '1.28.0.0') { throw "${Scenario}: predecessor [$Path] ProductVersion [$version], expected [1.28.0.0]." }
+    if ($version -cne $ExpectedVersion) { throw "${Scenario}: predecessor [$Path] ProductVersion [$version], expected [$ExpectedVersion]." }
     # Modular N installs from adjacent cabinets. Their hashes and lengths are sealed inside this signed MSI.
     $payloads = Get-FixtureMsiProperty $Path MP_PACKAGE_PAYLOADS | ConvertFrom-Json
     foreach ($cab in $payloads) {
@@ -444,10 +445,12 @@ function Invoke-CoreUpgradeScenario {
         $wxs = Join-Path $root 'Rollback.wxs'; $rollback = Join-Path $root 'rollback.msi'
         & "$PSScriptRoot/New-ForcedRollbackProduct.ps1" -InputWxs "$repo/agent/installer/Product.wxs" -OutputWxs $wxs
         $bin = "$repo/agent/EightWestAgent/bin/Release/net48"; $westy = "$repo/agent/WestyDesktop/bin/Release/net48"
-        wix build -arch x64 $wxs -ext WixToolset.Util.wixext -d "WestyBin=$westy" -b $bin -b "$repo/agent/installer" -o $rollback
+        $fleet = @(New-MpFleetLayout $env:MP_FRONTERA_INPUT (Join-Path $root 'rollback-fleet') "$bin/EightWestAgent.exe" $coreVersion 'wss://wake.example.test')
+        wix build -arch x64 $wxs -ext WixToolset.Util.wixext -d "AgentVersion=$coreVersion.0" -d "WestyBin=$westy" @fleet -b $bin -b "$repo/agent/installer" -o $rollback
         if ($LASTEXITCODE) { throw 'A11: forced rollback build failed.' }
         $rollback = Resolve-FixtureFile $rollback 'A11 forced rollback MSI'
         $null = Set-MpCoreSeal $rollback "$bin/EightWestAgent.exe" "$westy/WestyDesktop.exe"
+        & "$repo/agent/Test-MilepostMsi.ps1" -MsiPath $rollback -ExpectedVersion "$coreVersion.0" -FronteraConsole
         $log = Join-Path $root 'rollback.log'
         Msi /i $rollback -LogPath $log -ExpectedExit 1603
         if (!(Select-String -LiteralPath $log -Pattern '^Action start .*: ForceRollbackAfterRemove\.\s*$' -Quiet)) {

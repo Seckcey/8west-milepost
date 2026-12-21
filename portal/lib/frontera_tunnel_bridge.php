@@ -460,6 +460,7 @@ function mp_frontera_tunnel_validate_request(array $request): ?array
             return null;
         }
         array_push($expected, ...$consoleFields);
+        if ($op === 'poll' && ($request['wake_hint'] ?? null) === true) $expected[] = 'wake_hint';
         if ($op === 'registration_open' && ($request['fleet'] ?? null) === true) $expected[] = 'fleet';
     }
 
@@ -566,6 +567,11 @@ function mp_frontera_tunnel_validate_response(
 
         case 'poll':
             if ($state === 'registered') {
+                if (array_key_exists('wake_pending', $reply)) {
+                    if (!$fleetDevice || !isset($profileConfig['fleet']) || empty($validatedReq['wake_hint'])
+                        || !is_bool($reply['wake_pending'])) return null;
+                    $echo['wake_pending'] = $reply['wake_pending'];
+                }
                 return mp_frontera_tunnel_require_exact_fields($reply, ['protocol', 'state', ...array_keys($echo)])
                     ? ['protocol' => MP_FRONTERA_TUNNEL_PROTOCOL, 'state' => 'registered'] + $echo
                     : null;

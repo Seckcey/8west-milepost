@@ -452,6 +452,23 @@ function mp_frontera_tunnel_test_run(): void
         ) === ['protocol' => MP_FRONTERA_TUNNEL_PROTOCOL, 'state' => 'registered'],
         'poll registered response must validate'
     );
+    $echo = ['payload' => 'frontera_console_v2', 'admission_revision' => 5, 'report_seq' => 2];
+    $consolePoll = $pollReq + $echo + ['console_state' => 'desktop'];
+    $hinted = $consolePoll + ['wake_hint' => true];
+    $registered = ['protocol' => MP_FRONTERA_TUNNEL_PROTOCOL, 'state' => 'registered'] + $echo;
+    $answer = static fn($request, $extra, $dynamic = true) => mp_frontera_tunnel_validate_response(
+        'poll', $request, json_encode($registered + $extra), $cfg + ['fleet' => []], $nowMs, $dynamic);
+    foreach ([true, false] as $pending) {
+        $extra = ['wake_pending' => $pending];
+        mp_frontera_tunnel_test_assert($answer($hinted, $extra) === $registered + $extra, 'fleet hint forwarded');
+        mp_frontera_tunnel_test_assert($answer($consolePoll, $extra) === null && $answer($hinted, $extra, false) === null,
+            'no unsolicited hint or pilot extension');
+    }
+    mp_frontera_tunnel_test_assert($answer($hinted, []) === $registered && $answer($consolePoll, [], false) === $registered
+        && $answer($hinted, ['wake_pending' => 1]) === null && $answer($hinted, ['wake_pending' => null]) === null
+        && mp_frontera_tunnel_validate_request(['wake_hint' => 1] + $consolePoll) === null
+        && mp_frontera_tunnel_validate_request(['wake_hint' => true] + $pollReq) === null, 'exact old echo and strict opt-in');
+
     $launchChallenge = mp_frontera_tunnel_test_challenge(105, $pollReq);
     $launchJson = json_encode([
         'protocol' => MP_FRONTERA_TUNNEL_PROTOCOL,

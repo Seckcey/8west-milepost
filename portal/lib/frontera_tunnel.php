@@ -805,6 +805,7 @@ function mp_frontera_tunnel_guarded_call(
     }
 
     // Private registration metadata only. The public device parser rejects it.
+    if ($operation === 'poll' && isset($before['fleet_policy'], $bridgeFields['payload'])) $bridgeFields['wake_hint'] = true;
     if ($operation === 'registration_open' && isset($before['fleet_policy'])) $bridgeFields['fleet'] = true;
     if (mp_frontera_tunnel_build_request($operation, $bridgeFields) === null) {
         return $unavailable;
@@ -1032,8 +1033,19 @@ function mp_frontera_tunnel_staff_status(
         return null;
     }
     if (isset($initial['console'])) {
-        return mp_frontera_tunnel_console_status($afterSnapshot, $reply)
-            + (isset($initial['fleet_policy']) ? ['fleet_policy' => true] : []);
+        $status = mp_frontera_tunnel_console_status($afterSnapshot, $reply);
+        if (isset($initial['fleet_policy'])) {
+            $status['fleet_policy'] = true;
+            if ($status['state'] === 'ready' || ($status['console'] ?? '') === 'checking') {
+                // Bind a wait to this technician, enrollment, policy and admission.
+                // Only a subsequent ready response supplies a real key and launch target.
+                $status['payload'] = $initial['console']['payload'];
+                $status['wait_target'] = hash('sha256', serialize(['fleet-wait-v1', $initial['revision'],
+                    $initial['staff'], $initial['enrollment_marker'], $initial['fleet_policy'],
+                    $initial['console'], $reply['admission_revision']]));
+            }
+        }
+        return $status;
     }
     if ($reply['state'] === 'ready') {
         $target = mp_frontera_tunnel_staff_target($afterSnapshot['staff'], $afterSnapshot['config'], $reply['binding']);

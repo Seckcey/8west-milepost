@@ -410,6 +410,24 @@ try {
     $config = mp_frontera_tunnel_config();
     // Never promote a password login or replay a launch. Only the explicit second POST
     // ends the local login. ID handles sign-in and Milepost checks the new user afresh.
+    if ($input['action'] === 'check') {
+        if (!isset($config['fleet']) || !mp_frontera_tunnel_staff_origin_allowed($config, auth_session_origin($_SESSION))
+            || mp_fleet_launch_claims($config['fleet'], $actor['role']) === null
+            || mp_frontera_tunnel_staff_record_blocks_open($_SESSION[MP_FRONTERA_TUNNEL_STAFF_SLOT] ?? null, mp_frontera_tunnel_now_ms())) {
+            mp_frontera_tunnel_staff_reply(403, $unavailable, true);
+        }
+        session_write_close();
+        $row = mp_frontera_staff_enrollment(db(), $actor['user_id'], $actor['tenant_id'], $input['id'], liveFields: true);
+        $status = !$row ? null : mp_frontera_tunnel_staff_status(db(), $actor['user_id'], $actor['tenant_id'], (int)$row['client_id'], $input['id']);
+        if (isset($status['wait_target'])) {
+            if ($status['state'] === 'waiting') mp_frontera_tunnel_staff_reply(200, ['state' => 'waiting'], true);
+            if ($status['state'] === 'ready' && (hash_equals($status['target'], $input['target'])
+                || hash_equals($status['wait_target'], $input['target']))) {
+                mp_frontera_tunnel_staff_reply(200, ['state' => 'ready', 'target' => $status['target']], true);
+            }
+        }
+        mp_frontera_tunnel_staff_reply(409, $unavailable, true);
+    }
     if (!$json && in_array($input['action'], ['open', 'sign_in'], true)) {
         if (isset($config['fleet'])) {
             $enrollment = mp_frontera_staff_enrollment(db(), $actor['user_id'], $actor['tenant_id'], $input['id'], liveFields: true);

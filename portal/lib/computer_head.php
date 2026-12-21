@@ -50,11 +50,12 @@ function mp_computer_head(array $c): void
     $canConnect  = !empty($remoteDecision['launch_allowed']);
     $frontera = !$native && $isWindows && is_array($agent['frontera'] ?? null) ? $agent['frontera'] : null;
     $fronteraV2 = ($frontera['version'] ?? null) === 2;
-    $fronteraTarget = $frontera['target'] ?? null;
+    $waitingForPoll = $fronteraV2 && ($frontera['state'] ?? null) === 'waiting' && isset($frontera['wait_target']);
+    $fronteraTarget = $waitingForPoll ? $frontera['wait_target'] : ($frontera['target'] ?? null);
     $fronteraSignIn = $fronteraV2 && !empty($frontera['requires_id']);
     // Never offer a sign-in that the launch page would refuse.
     $fronteraNoSignIn = $fronteraSignIn && empty($frontera['sign_in_ready']);
-    $canConnectFrontera = $online && ($frontera['state'] ?? null) === 'ready' && is_string($fronteraTarget)
+    $canConnectFrontera = $online && ($waitingForPoll || ($frontera['state'] ?? null) === 'ready') && is_string($fronteraTarget)
         && preg_match('/\A[0-9a-f]{64}\z/', $fronteraTarget) === 1 && !$fronteraNoSignIn;
     // The page applies the same admission rule as the launch: one Frontera request at a time.
     $fronteraBusy = !empty($frontera['request_open']);
@@ -112,7 +113,8 @@ function mp_computer_head(array $c): void
       ?>
       <?php if ($fronteraV2): ?>
         <?php if ($canConnectFrontera && !$fronteraBusy): ?>
-          <?php mp_computer_head_frontera_form($id, $csrf, $fronteraTarget, true, $fronteraLabel, 'btn-primary ep-button ep-button-primary'); ?>
+          <?php mp_computer_head_frontera_form($id, $csrf, $fronteraTarget, true, $fronteraLabel, 'btn-primary ep-button ep-button-primary',
+              !$fronteraSignIn && !empty($frontera['check_before_open'])); ?>
         <?php else: ?>
           <button class="ep-button" type="button" disabled aria-describedby="cp-frontera-state">Connect with Frontera</button>
         <?php endif; ?>
@@ -389,7 +391,7 @@ function mp_computer_head(array $c): void
 
 /** The one form that starts Frontera. The launch page checks the person, the computer and the target again. */
 function mp_computer_head_frontera_form(
-    int $id, string $csrf, string $target, bool $v2, string $label, string $class = ''
+    int $id, string $csrf, string $target, bool $v2, string $label, string $class = '', bool $check = false
 ): void {
     ?>
             <form id="cp-frontera-open"<?= $class !== '' ? ' class="cp-connect"' : '' ?> method="post" action="<?= $v2 ? '/frontera-v2.php' : 'frontera.php' ?>">
@@ -402,15 +404,61 @@ function mp_computer_head_frontera_form(
     <?php if ($v2): ?>
             <script>
             (() => {
-              // One press, one request. A second would replace the page that holds Stop. The browser does not
-              // say when someone cancels the load, so Escape or ten seconds here makes the button work again.
+              // Allow one launch at a time. Escape cancels a pending check.
+              // Release the navigation guard after ten seconds if the browser stays here.
               const form = document.getElementById('cp-frontera-open');
               let timer = 0;
+              <?php if ($check): ?>
+              const button = form.querySelector('button');
+              const label = button.textContent;
+              let pending = null;
+              const reset = () => {
+                clearTimeout(timer);
+                timer = 0;
+                pending?.abort();
+                pending = null;
+                button.textContent = label;
+              };
+              form.addEventListener('submit', async event => {
+                event.preventDefault();
+                if (pending || timer) return;
+                const request = pending = new AbortController();
+                const body = new URLSearchParams(new FormData(form));
+                body.set('action', 'check');
+                button.textContent = 'Waiting for Frontera to check in';
+                const retry = () => {
+                  reset();
+                  button.textContent = 'Refresh status and try again';
+                };
+                timer = setTimeout(retry, 65000);
+                try {
+                  while (pending === request) {
+                    const response = await fetch(form.getAttribute('action'), { method: 'POST', body, signal: request.signal,
+                      headers: { Accept: 'application/json' }, mode: 'same-origin', redirect: 'error' });
+                    if (!response.ok) break;
+                    const result = await response.json();
+                    if (pending !== request) return;
+                    if (result.state === 'ready' && /^[a-f0-9]{64}$/.test(result.target)) {
+                      reset();
+                      form.elements.namedItem('target').value = result.target;
+                      timer = setTimeout(reset, 10000);
+                      form.submit();
+                      return;
+                    }
+                    if (result.state !== 'waiting') break;
+                    await new Promise(resolve => setTimeout(resolve, 750));
+                  }
+                } catch { /* Cancellation and transport errors leave the viewer closed. */ }
+                if (pending === request) retry();
+              });
+              window.addEventListener('pagehide', reset);
+              <?php else: ?>
               const reset = () => { clearTimeout(timer); timer = 0; };
               form.addEventListener('submit', event => {
                 if (timer) event.preventDefault();
                 else if (!event.defaultPrevented) timer = setTimeout(reset, 10000);
               });
+              <?php endif; ?>
               document.addEventListener('keydown', event => { if (event.key === 'Escape') reset(); });
               window.addEventListener('pageshow', event => { if (event.persisted) reset(); });
             })();

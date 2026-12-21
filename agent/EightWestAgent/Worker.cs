@@ -3123,7 +3123,11 @@ namespace EightWest.Agent
                     var credential = state.HasVerifiedRustDeskCredential();
                     if (credential && !current.Success) current = rust.ApplyRelayConfig();
                     var verified = rust.VerifyProvisioningReadiness(current, credential, recoverMissingId: false);
-                    outcomeDetail = verified.SafeSummary();
+                    // Report an unverified existing installation even when the relay
+                    // check fails first. Never write the relay or password to test it.
+                    var review = credential ? "" : state.RustDeskProvisionStatus == AgentState.RustDeskProvisionLegacyStatus
+                        ? "legacy_password_unverified " : "unmanaged_password_unknown ";
+                    outcomeDetail = review + verified.SafeSummary();
                     return verified.Success;
                 }
                 RuntimeDiagnostics.Phase("rustdesk_package_configuring");

@@ -29,7 +29,7 @@ function mp_frontera_tunnel_staff_form(string $body): ?array
     }
 
     $required = match ($input['action'] ?? null) {
-        'open' => ['action', 'csrf', 'id', 'target'],
+        'open', 'check' => ['action', 'csrf', 'id', 'target'],
         'sign_in' => ['action', 'csrf', 'id'],
         'connect', 'progress', 'stop' => ['action', 'csrf', 'handle'],
         'viewer' => ['action', 'csrf', 'handle', 'kx', 'sign'],
@@ -44,9 +44,9 @@ function mp_frontera_tunnel_staff_form(string $body): ?array
         || !mp_frontera_tunnel_sha256_hex($input['csrf'])) {
         return null;
     }
-    if (in_array($input['action'], ['open', 'sign_in'], true)) {
+    if (in_array($input['action'], ['open', 'check', 'sign_in'], true)) {
         if (!ctype_digit($input['id']) || (int)$input['id'] < 1 || (string)(int)$input['id'] !== $input['id']
-            || ($input['action'] === 'open' && !mp_frontera_tunnel_sha256_hex($input['target']))) {
+            || ($input['action'] !== 'sign_in' && !mp_frontera_tunnel_sha256_hex($input['target']))) {
             return null;
         }
         $input['id'] = (int)$input['id'];

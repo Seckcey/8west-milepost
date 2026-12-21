@@ -70,4 +70,4 @@ Recovery removes the Windows screen programs and media service. The next normal 
 
 ## Rehearsal
 
-`.github/workflows/frontera-pilot.yml` starts with the pinned non-console recovery source (Agent 1.33.7 and Westy 0.1.32), upgrades to the candidate, installs recovery, checks downgrade refusal and uninstalls on a disposable runner. The packages are unsigned and the two console programs are stand-ins. The signed upgrade from 1.35.0 still requires a separate check on the approved PC.
+For the current disposable upgrade rehearsal, use the signed 1.36.0 predecessor and workflow inputs in [FLEET.md](FLEET.md#disposable-windows-rehearsal). The runner builds unsigned candidate and recovery packages with stand-ins. Signed real-PC checks remain separate.
