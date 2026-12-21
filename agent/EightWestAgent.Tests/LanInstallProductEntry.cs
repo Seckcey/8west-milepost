@@ -217,7 +217,7 @@ namespace EightWest.Agent.Tests
                 var credSecret = args.ContainsKey("cred_pass") ? args["cred_pass"] as string : null;
                 if (!LanDeployer.TryNormalizeTarget(address, out var canonical) || address != canonical ||
                     !LanDeployer.SenderAddresses().Contains(address) || (level != "full" && level != "starter-only") ||
-                    (variant != "ok" && variant != "fail") || !Guid.TryParseExact(nonce, "N", out _) ||
+                    (variant != "ok" && variant != "fail" && variant != "core") || !Guid.TryParseExact(nonce, "N", out _) ||
                     (accountMode != "machine" && accountMode != "once" && accountMode != "stored") ||
                     !(args["job_id"] is int jobId) || jobId <= 0)
                     throw new InvalidDataException("Invalid runner fixture selection.");
@@ -226,10 +226,17 @@ namespace EightWest.Agent.Tests
                 using (var held = WindowsPackageUpdate.HoldFile(path))
                 {
                     string product = variant == "ok" ? "{A65E3C2B-3857-4398-A9FC-C288BEC20756}" : "{C66BD9C7-604B-437D-A859-F1BD1073A258}";
-                    if (WindowsPackageUpdate.Property(path, "ProductName") != "Milepost LAN install test fixture" ||
+                    string hash = LanDeployer.Sha256Of(held);
+                    if (variant == "core")
+                    {
+                        if (expiry || accountMode != "machine" || hash != (string)args["core_sha256"] ||
+                            WindowsPackageUpdate.Property(path, "ProductName") != "Milepost Agent" ||
+                            WindowsPackageUpdate.Property(path, "MP_PACKAGE_LAYOUT") != "core-v2")
+                            throw new InvalidDataException("Unexpected core fixture.");
+                    }
+                    else if (WindowsPackageUpdate.Property(path, "ProductName") != "Milepost LAN install test fixture" ||
                         !string.Equals(WindowsPackageUpdate.Property(path, "ProductCode"), product, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidDataException("Unexpected fixture product.");
-                    string hash = LanDeployer.Sha256Of(held);
                     string token = "k1-" + Guid.NewGuid().ToString("N").Substring(0, 26);
                     var claim = new Dictionary<string, object>
                     {

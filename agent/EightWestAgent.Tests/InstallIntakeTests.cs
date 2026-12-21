@@ -54,13 +54,20 @@ namespace EightWest.Agent.Tests
                     "service consumes only its own installer input");
                 return machine;
             }
+            var expired = StartService(source);
+            expired.Values["InstallCommitVersion"] = "pending";
+            check(FleetInstaller.ClearExpiredSource(expired) && expired.Read("ReceiptSource") == ""
+                && expired.Read("VerifiedInstaller") == "pending" && expired.Read("EnrollKey") == token,
+                "a missing commit clears only the staged path");
             var installed = StartService(source);
             var hash = new string('b', 64);
-            FleetInstaller.SaveInstallation(installed, path =>
+            var outcome = FleetInstaller.SaveInstallation(installed, path =>
                 path == source && installed.Read("ReceiptSource") == "" ? hash : null);
-            check(installed.Read("VerifiedInstaller") == Worker.Version + "/" + hash
+            check(outcome == "verified" && installed.Read("VerifiedInstaller") == Worker.Version + "/" + hash
                 && installed.Read("EnrollKey") == token && installed.Read("ReceiptSource") == "",
                 "commit verifies the original named download after enrollment and erases its copy first");
+            installed.Values["InstallCommitVersion"] = Worker.Version;
+            check(!FleetInstaller.ClearExpiredSource(installed), "the service leaves a completed receipt alone");
             FleetInstaller.StageReceiptSource(installed);
             FleetInstaller.SaveInstallation(installed, _ => throw new Exception("stale media"));
             check(installed.Read("VerifiedInstaller") == Worker.Version + "/" + hash,
@@ -68,7 +75,9 @@ namespace EightWest.Agent.Tests
             foreach (var media in new[] { @"\\share\folder\test.msi", "relative.msi", "", "pending", @"C:\test.txt" })
             {
                 var machine = StartService(media);
-                FleetInstaller.SaveInstallation(machine, _ => throw new Exception("unexpected media access"));
+                var reason = FleetInstaller.SaveInstallation(machine, _ => throw new Exception("unexpected media access"));
+                check(reason == (media == "" || media == "pending" ? "no_source" : media.StartsWith(@"\\") ? "unc" : "invalid_source"),
+                    "receipt diagnostics use fixed reasons");
                 check(machine.Read("ReceiptSource") == "" && machine.Read("VerifiedInstaller") == "pending",
                     "unusable receipt source cleared without verification");
             }

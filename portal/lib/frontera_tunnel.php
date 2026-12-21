@@ -762,7 +762,6 @@ function mp_frontera_tunnel_guarded_call(
     $diagnostic ??= new FronteraTunnelDiagnostic();
     $unavailable = mp_frontera_tunnel_unavailable();
     if ($deviceSide) {
-        $diagnostic->attempt = mp_frontera_attempt($operationFields['attempt'] ?? null) ? $operationFields['attempt'] : null;
         $deviceFields = mp_frontera_tunnel_device_fields($operation, $operationFields);
         if ($deviceFields === null) {
             return $diagnostic->refuse('device_operation');
@@ -828,7 +827,6 @@ function mp_frontera_tunnel_guarded_call(
     if ($knownAttempt === null && mp_frontera_attempt($reply['attempt'] ?? null)) {
         $knownAttempt = $reply['attempt'];
     }
-    $diagnostic->attempt = $knownAttempt;
 
     $isLaunch = $operation === 'poll' && $reply['state'] === 'launch';
     // Fleet polls have no nominated technician. The reply's actor is checked

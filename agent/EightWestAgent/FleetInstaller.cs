@@ -68,6 +68,26 @@ namespace EightWest.Agent
             return false;
         }
 
+        // Service startup can precede commit even on PCs with RustDesk already installed.
+        // A stopped service leaves rollback and the next install in charge of their rows.
+        internal static void WatchReceipt(System.Threading.WaitHandle stop)
+        {
+            using (var key = InstallIntake.OpenRegistry())
+                if (string.IsNullOrEmpty(key.Read("ReceiptSource"))) return;
+            if (stop.WaitOne(TimeSpan.FromSeconds(60))) return;
+            using (var key = InstallIntake.OpenRegistry())
+                if (ClearExpiredSource(key))
+                    RuntimeDiagnostics.Phase("installer_receipt", "outcome=commit_timeout");
+        }
+
+        internal static bool ClearExpiredSource(IInstallIntakeKey key)
+        {
+            if (key.Read("InstallCommitVersion") == Worker.Version || string.IsNullOrEmpty(key.Read("ReceiptSource")))
+                return false;
+            key.Write("ReceiptSource", "");
+            return true;
+        }
+
         internal static bool CheckMaintenance()
         {
             if (RemoteIdle()) return true;
@@ -116,14 +136,19 @@ namespace EightWest.Agent
 
         internal static void SaveInstallation()
         {
+            string outcome;
             try
             {
-                using (var key = InstallIntake.OpenRegistry()) SaveInstallation(key, VerifiedDigest);
+                using (var key = InstallIntake.OpenRegistry()) outcome = SaveInstallation(key, VerifiedDigest);
             }
-            catch { Log.Warn("Could not verify the signed installer source. Fleet discovery will wait for a valid receipt."); }
+            catch (UpdateFailure) { outcome = "signature_refused"; }
+            catch (FileNotFoundException) { outcome = "missing"; }
+            catch (DirectoryNotFoundException) { outcome = "missing"; }
+            catch { outcome = "error"; }
+            RuntimeDiagnostics.Phase("installer_receipt", "version=" + Worker.Version + " outcome=" + outcome);
         }
 
-        internal static void SaveInstallation(IInstallIntakeKey key, Func<string, string> verify)
+        internal static string SaveInstallation(IInstallIntakeKey key, Func<string, string> verify)
         {
             // Consume before any file or publisher check. Even a malformed registry
             // value or a disappearing download must not leave a credential on disk.
@@ -131,10 +156,14 @@ namespace EightWest.Agent
             try { source = key.Read("ReceiptSource"); }
             finally { key.Write("ReceiptSource", ""); }
 
-            if (string.IsNullOrEmpty(source) || !Path.IsPathRooted(source) || source.StartsWith(@"\\", StringComparison.Ordinal)
-                || !string.Equals(Path.GetExtension(source), ".msi", StringComparison.OrdinalIgnoreCase)) return;
+            if (string.IsNullOrEmpty(source) || source == "pending") return "no_source";
+            if (source.StartsWith(@"\\", StringComparison.Ordinal)) return "unc";
+            if (!Path.IsPathRooted(source) || !string.Equals(Path.GetExtension(source), ".msi", StringComparison.OrdinalIgnoreCase))
+                return "invalid_source";
             var digest = verify(source);
-            if (digest != null) key.Write("VerifiedInstaller", Worker.Version + "/" + digest);
+            if (digest == null) return "rejected";
+            key.Write("VerifiedInstaller", Worker.Version + "/" + digest);
+            return "verified";
         }
 
         // The final MSI cannot contain its own hash. Hash the immutable signed source while
@@ -145,16 +174,7 @@ namespace EightWest.Agent
             using (var agent = File.OpenRead(typeof(Worker).Assembly.Location))
             {
                 if (file.Length >= 30000000) return null;
-                try
-                {
-                    if (PackageSignerPolicy.VerifyFile(source, null) == SignerRoute.None) return null;
-                }
-                catch (UpdateFailure)
-                {
-                    // Distinguish a refused publisher from a missing source without logging the filename.
-                    RuntimeDiagnostics.Phase("installer_signature_refused", "version=" + Worker.Version);
-                    return null;
-                }
+                if (PackageSignerPolicy.VerifyFile(source, null) == SignerRoute.None) return null;
                 if (WindowsPackageUpdate.Property(source, "ProductVersion") != Worker.Version + ".0"
                     || WindowsPackageUpdate.Property(source, "MP_PACKAGE_LAYOUT") != "core-v2") return null;
                 var seal = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(

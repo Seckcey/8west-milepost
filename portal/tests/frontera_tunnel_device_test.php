@@ -281,8 +281,8 @@ foreach (['remove', 'replace', 'actor'] as $drift) {
             $withApproval($drift === 'remove' ? [] : [array_replace($approval, ['approval_ref' => 'replacement'])]);
             return $encode($launch);
         }, true, $diagnostic);
-    $check($diagnostic->attempt === $attempt && $diagnostic->code === ($drift === 'actor' ? 'launch_actor' : 'snapshot_changed'),
-        'A rejected launch retains the exact attempt for log suppression');
+    $check($diagnostic->code === ($drift === 'actor' ? 'launch_actor' : 'snapshot_changed'),
+        'A rejected launch identifies only the refusal site');
     $check($changed === mp_frontera_tunnel_unavailable() && $calls === ['poll', 'stop'],
         "Policy drift ($drift) during a launch cancels the original attempt");
     $withApproval([$approval]);

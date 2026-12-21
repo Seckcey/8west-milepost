@@ -141,8 +141,8 @@ function mp_fleet_snapshot(PDO $pdo, array $config, string $revision, array $row
 const MP_FLEET_AUTH_AGE_SECONDS = 900;
 const MP_FLEET_MFA_NOTICE = 'Sign in through 8 West ID with a second factor, or ask your administrator to enable it for your account.';
 
-// Only the protected switch-on operation requires a new sign-in. Every launch
-// (including the nominated pilot under a fleet profile) needs a current version.
+// Only switch-on requires a recent sign-in. Staff launches, including the pilot,
+// require a current session version. The pilot PC uses its original device checks.
 function mp_fleet_fresh_claims(): ?array
 {
     $claims = mp_fleet_verified_claims(true);

@@ -12,10 +12,13 @@ tenant_bind(1);
 $migration = mp_test_migration('2026-12-20_frontera_fleet.sql');
 mp_test_execute_sql_file($pdo, $migration);
 mp_test_execute_sql_file($pdo, $migration);
-// Upgraded installations can have different defaults for the old users table
-// and the newer attempts table. A binary database default masks this case.
-$pdo->exec('ALTER TABLE users MODIFY role VARCHAR(20) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NOT NULL');
-$pdo->exec('ALTER TABLE frontera_attempts MODIFY staff_role VARCHAR(8) CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci NOT NULL');
+// Older tables declare utf8mb4 (MySQL 8 default). Fleet tables inherit the database default.
+try {
+    $pdo->query('SELECT 1 FROM users u JOIN frontera_attempts f ON u.role=f.staff_role LIMIT 1');
+    frt_check(false, 'The former actor join must reproduce the collation failure');
+} catch (PDOException $e) {
+    frt_check(($e->errorInfo[1] ?? null) === 1267, 'Expected incompatible role collations');
+}
 $pdo->exec("INSERT INTO users (id,tenant_id,username,password_hash,role) VALUES (44,1,'fixture-admin','unusable','admin')");
 $release = ['agent_version' => '8.2.1', 'helper_version' => '2.0.0', 'payload' => 'frontera_console_v2',
     'installer_sha256' => hash('sha256', 'synthetic-installer'), 'candidate_sha256' => hash('sha256', 'synthetic-components')];
@@ -292,6 +295,11 @@ frt_check($beat(['frontera_update' => $failed] + $report)[2] === $release['insta
 $stage = 'alert on lost support and missed check-ins without voting';
 require_once "$root/lib/frontera_alerts.php";
 mp_test_execute_sql_file($pdo, mp_test_migration('2026-07-01_phase2_alerting.sql'));
+$pdo->exec(FRT_SESSION); // The alert migration runs SET NAMES.
+foreach ($pdo->query('SELECT TABLE_NAME,TABLE_COLLATION FROM information_schema.TABLES WHERE TABLE_SCHEMA=DATABASE()') as $table) {
+    $expected = str_starts_with($table['TABLE_NAME'], 'frontera_') ? 'utf8mb4_unicode_ci' : 'utf8mb4_0900_ai_ci';
+    frt_check($table['TABLE_COLLATION'] === $expected, 'Unexpected collation for ' . $table['TABLE_NAME']);
+}
 $pdo->exec('ALTER TABLE alert_deliveries ADD tenant_id INT UNSIGNED NOT NULL');
 $CONFIG['alerts'] = ['enabled' => true, 'email_to' => []];
 $sweep = static fn() => mp_fleet_alerts_sweep($pdo, gmdate('Y-m-d H:i:s'));

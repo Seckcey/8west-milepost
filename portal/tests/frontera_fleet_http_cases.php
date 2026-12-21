@@ -211,6 +211,8 @@ try {
     ]);
     $attempts = [$fixedAttempt, bin2hex(random_bytes(16))];
     $markerDir = sys_get_temp_dir() . '/mp-frontera-refused-' . hash('sha256', realpath("$root/public/api"));
+    $firstWindow = intdiv(time(), 150);
+    $markerPath = static fn(int $window) => $markerDir . '/' . hash('sha256', "31/fleet_attempt_sql_1146/$window");
     $pdo->exec('RENAME TABLE frontera_attempts TO fixture_hidden_attempts');
     try {
         foreach ($attempts as $id) {
@@ -220,12 +222,23 @@ try {
                     && curl_getinfo($curl, CURLINFO_RESPONSE_CODE) === 503, 'SQL failure keeps the generic 503');
             }
         }
+        $markers = array_filter(array_map($markerPath, range($firstWindow, intdiv(time(), 150))), 'is_dir');
+        frt_check($markers && count(glob($markerDir . '/*')) === count($markers), 'Only device/code/window markers');
+        foreach ($markers as $marker) rmdir($marker);
+        rmdir($markerDir);
+        frontera_fixture_write($markerDir, 'blocked');
+        for ($retry = 0; $retry < 2; ++$retry) {
+            frt_check(curl_exec($curl) === json_encode(mp_frontera_tunnel_unavailable())
+                && curl_getinfo($curl, CURLINFO_RESPONSE_CODE) === 503, 'Marker storage failure preserves refusal');
+        }
         $log = file_get_contents("$root/http.log");
         preg_match_all('/Frontera device: ([^\r\n]+)/', $log, $matches);
-        frt_check($matches[1] === array_fill(0, 2, 'fleet_attempt_sql_1146'), 'One code only per attempt, no exception text');
+        frt_check($matches[1] === array_fill(0, count($markers), 'fleet_attempt_sql_1146'),
+            'One line per window across attempts, none without marker storage');
     } finally {
         $pdo->exec('RENAME TABLE fixture_hidden_attempts TO frontera_attempts');
-        foreach ($attempts as $id) @rmdir($markerDir . '/' . hash('sha256', $id));
+        if (is_file($markerDir)) unlink($markerDir);
+        foreach (range($firstWindow, intdiv(time(), 150)) as $window) @rmdir($markerPath($window));
         @rmdir($markerDir);
     }
     frontera_fixture_write("$root/broker/replies.json", json_encode(['poll' => ['attempt' => $fixedAttempt] + $response]));

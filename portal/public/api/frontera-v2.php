@@ -12,14 +12,14 @@ function mp_frontera_tunnel_device_reply(array $reply, int $status = 200): never
 }
 
 // Share one empty marker across PHP workers, including when MySQL itself is
-// unavailable. Before a validated attempt exists, coalesce by device and site.
-function mp_frontera_tunnel_device_failure(string $code, int $status, int $agentId = 0, ?string $attempt = null): never
+// unavailable. Only a successful marker creation earns a log line.
+function mp_frontera_tunnel_device_failure(string $code, int $status, int $agentId = 0): never
 {
     $dir = sys_get_temp_dir() . '/mp-frontera-refused-' . hash('sha256', __DIR__);
     if (!is_dir($dir)) @mkdir($dir, 0700);
-    $key = $attempt ?? "$agentId/$code/" . intdiv(time(), 150);
+    $key = "$agentId/$code/" . intdiv(time(), 150);
     $marker = $dir . '/' . hash('sha256', $key);
-    if (@mkdir($marker, 0700) || !is_dir($marker)) {
+    if (@mkdir($marker, 0700)) {
         error_log('Frontera device: ' . $code);
         // Occasionally retire only old, empty markers left by this route.
         if (mt_rand(1, 128) === 1 && !is_link($dir)) {
@@ -63,7 +63,6 @@ try {
         mp_frontera_tunnel_device_failure('request_invalid', 400, $agentId);
     }
 
-    $diagnostic->attempt = $request['attempt'] ?? null;
     $diagnostic->code = 'tenant';
     $tenantId = tenant_of_agent($agent);
     tenant_bind($tenantId);
@@ -73,7 +72,7 @@ try {
     $reply = mp_frontera_tunnel_device_call($pdo, $agent, $operation, $request,
         supportV1: ($_SERVER['HTTP_X_FRONTERA_SUPPORT'] ?? '') === 'v1', diagnostic: $diagnostic);
     if ($reply['state'] === 'unavailable') {
-        mp_frontera_tunnel_device_failure($diagnostic->code, 200, $agentId, $diagnostic->attempt);
+        mp_frontera_tunnel_device_failure($diagnostic->code, 200, $agentId);
     }
     if ($operation === 'register_host' && $reply['state'] === 'connected') {
         $diagnostic->code = 'registration_audit';
@@ -83,5 +82,5 @@ try {
 } catch (Throwable $e) {
     // Never log exception messages, SQL, request data, identity or keys.
     $suffix = $e instanceof PDOException ? '_sql_' . (int)($e->errorInfo[1] ?? 0) : '_exception';
-    mp_frontera_tunnel_device_failure($diagnostic->code . $suffix, 503, $agentId, $diagnostic->attempt);
+    mp_frontera_tunnel_device_failure($diagnostic->code . $suffix, 503, $agentId);
 }

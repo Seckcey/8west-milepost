@@ -22,6 +22,9 @@ function frt_check(bool $condition, string $message): void
     }
 }
 
+// Match the upgraded fleet database on both the fixture and staged HTTP connections.
+const FRT_SESSION = "SET SESSION collation_connection='utf8mb4_general_ci', sql_mode='STRICT_TRANS_TABLES,ONLY_FULL_GROUP_BY'";
+
 function frt_database(): array
 {
     $base = (string)getenv('MILEPOST_TEST_DB_NAME');
@@ -44,7 +47,7 @@ function frt_database(): array
     // The admin connection must not wait for hours if another fixture connection holds metadata.
     $admin->exec('SET SESSION lock_wait_timeout=5');
     $schema = $config['name'];
-    $admin->exec("CREATE DATABASE `$schema` CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
+    $admin->exec("CREATE DATABASE `$schema` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
     $drop = static function () use ($admin, $schema): void {
         $admin->exec("DROP DATABASE `$schema`");
     };
@@ -52,6 +55,8 @@ function frt_database(): array
         $pdo = new PDO("$dsn;dbname=$schema", $user, $config['pass'], $options);
         frt_check($pdo->query('SELECT DATABASE()')->fetchColumn() === $schema, 'Unexpected MySQL schema');
         frt_schema($pdo);
+        $pdo->exec('ALTER TABLE agent_auto_updates DEFAULT COLLATE utf8mb4_0900_ai_ci');
+        $pdo->exec(FRT_SESSION);
         return [$pdo, $config, $drop];
     } catch (Throwable $failure) {
         $drop();
@@ -88,6 +93,8 @@ function frt_stage_portal(string $root): void
     foreach (glob(__DIR__ . '/../lib/*.php') ?: [] as $file) {
         frt_check(copy($file, "$root/lib/" . basename($file)), 'Could not stage the real portal libraries');
     }
+    frt_check(file_put_contents("$root/lib/bootstrap.php", "\ndb()->exec(" . var_export(FRT_SESSION, true) . ");\n",
+        FILE_APPEND) !== false, 'Stage fleet connection settings');
     foreach (['api/heartbeat.php', 'api/enroll.php', 'api/frontera-v2.php', 'frontera-policy.php', 'frontera-v2.php', 'frontera-v2-js.php', 'frontera-v2-css.php'] as $file) {
         frt_check(copy(__DIR__ . "/../public/$file", "$root/public/$file"), 'Could not stage an exact portal route');
     }

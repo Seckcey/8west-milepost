@@ -42,12 +42,10 @@ function mp_frontera_tunnel_unavailable(): array
     ];
 }
 
-// Keep the failure site out of both wire protocols. The relay supplies the
-// attempt on a launch poll, so remember it before the second database read.
+// Keep the failure site out of both wire protocols.
 final class FronteraTunnelDiagnostic
 {
     public string $code = 'agent';
-    public ?string $attempt = null;
 
     public function refuse(string $code): array
     {

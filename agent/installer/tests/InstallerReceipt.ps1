@@ -3,7 +3,7 @@
 function Get-ReceiptRefusalCount([version]$Version) {
     $log = Join-Path $env:ProgramData '8WestIT/Agent/agent.log'
     if (!(Test-Path -LiteralPath $log)) { return 0 }
-    $phase = 'phase=installer_signature_refused version=' + $Version.ToString(3)
+    $phase = 'phase=installer_receipt version=' + $Version.ToString(3) + ' outcome=signature_refused'
     return @(Select-String -LiteralPath $log -SimpleMatch $phase).Count
 }
 
