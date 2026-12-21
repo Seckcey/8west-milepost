@@ -67,11 +67,7 @@ function mp_frontera_tunnel_page_state(
     $payload = $status['payload'] ?? null;
     if ($status['state'] === 'ready' && mp_frontera_tunnel_viewer($config, $payload, $portalRoot) === null) {
         $status = ['state' => 'unavailable', 'target' => null];
-        $console = match ($payload) {
-            null => null,
-            'frontera_console_v1' => 'update',
-            default => 'viewer',
-        };
+        $console = $payload === null ? null : 'viewer';
     }
     // Whoever could not confirm the last Stop here reads that, until the computer has registered again.
     if ($console !== null && ($record['phase'] ?? null) === 'stop_unconfirmed'

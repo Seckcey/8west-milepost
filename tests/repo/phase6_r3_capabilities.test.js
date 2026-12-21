@@ -77,7 +77,7 @@ test('the registry is the closed universe: 56 rows, one planned zero-support row
   // The first Windows file transfer handlers ship in 1.32.0.
   // computer_rename is Windows-only at 1.36.0, the first build that renames a PC.
   assert.match(LIB, /'computer_rename' => \['label' => 'Rename this PC', 'platforms' => \['windows'\], 'min_version' => '1\.36\.0'\]/);
-  assert.equal(rows.length, 56, `registry must hold exactly 56 capability rows (found ${rows.length})`);
+  assert.equal(rows.length, 55, `registry must hold exactly 55 capability rows (found ${rows.length})`);
   assert.match(LIB, /'frontera_support_v1' => \['label' => 'Frontera support approval verification', 'platforms' => \['windows'\], 'min_version' => '1\.33\.4'\]/);
   assert.match(LIB, /'file_transfer' => \['label' => 'Administrator file transfer', 'platforms' => \['windows'\], 'min_version' => '1\.32\.0'\]/);
   assert.match(LIB, /'linux_realtime_ws' => \['label' => 'Linux real-time channel', 'platforms' => \['linux'\], 'min_version' => '0\.3\.0'\]/);
@@ -106,7 +106,7 @@ test('the registry is the closed universe: 56 rows, one planned zero-support row
   assert.match(LIB, /'action_host_isolate' => \['label' => '[^']*\(6\.1c\)'/,
     'the 6.1c governed-isolation row must ship in the registry');
   const mins = LIB.match(/'min_version' => (?:'[^']+'|MP_RUSTDESK_INBOUND_WATCH_MIN_VERSION\b)/g) || [];
-  assert.equal(mins.length, 44, `exactly 44 code-documented minimums may be recorded (found ${mins.length})`);
+  assert.equal(mins.length, 43, `exactly 43 code-documented minimums may be recorded (found ${mins.length})`);
   for (const key of ['macos_rustdesk_managed_credential', 'macos_rustdesk_attended', 'macos_westy_companion']) {
     assert.match(LIB, new RegExp(`'${key}' => \\[[^\\n]*'platforms' => \\['macos'\\][^\\n]*'min_version' => '0\\.6\\.0'`),
       `${key} is a Mac-only 0.6.0 capability`);

@@ -245,7 +245,7 @@ function mp_frontera_tunnel_row_approval(array $config, array $row, array $staff
 /**
  * Whether sessions on this computer follow its Windows screen. Null when nobody chose it for that, or its Agent cannot do it.
  * 'withdrawn' when the standing approval or the enrollment no longer fits. Both leave everything as it is without the pilot.
- * 'mismatch' when other parts are installed than the approved ones, or parts that claim to speak both payloads. Then there is no
+ * 'mismatch' when other parts are installed than the approved ones, or a retired payload is claimed. Then there is no
  * Frontera session of any kind.
  *
  * @param array $staff The identity with the enrollment's own generation.
@@ -254,17 +254,20 @@ function mp_frontera_tunnel_row_approval(array $config, array $row, array $staff
 function mp_frontera_tunnel_console_standing(array $config, array $row, array $staff): array|string|null
 {
     $pilot = $config['console_pilot'] ?? null;
-    $reported = array_values(array_filter(MP_FRONTERA_CONSOLE_PAYLOADS, static fn(string $payload): bool => mp_agent_has_capability($row, $payload)));
-    if ($pilot === null || array_filter($reported, static fn(string $payload): bool => mp_agent_supports_capability($row, $payload)) === []) {
-        return null;
+    if ($pilot === null) return null;
+    $stored = json_decode((string)($row['capabilities_json'] ?? ''), true);
+    if (is_array($stored) && (mp_frontera_console_retired($stored) || in_array(MP_FRONTERA_CONSOLE_REJECTED, $stored, true))) {
+        return 'mismatch';
     }
+    $payload = 'frontera_console_v2';
+    if (!mp_agent_supports_capability($row, $payload)) return null;
     $approval = mp_frontera_tunnel_row_approval($config, $row, $staff);
     if ($approval === null || $approval['expires_at'] !== 'until_revoked'
         || $pilot['enrollment_generation'] !== $staff['generation']) {
         return 'withdrawn';
     }
-    return count($reported) === 1 && mp_frontera_candidate_stored($row['capabilities_json'] ?? null) === $pilot['candidate_sha256']
-        ? ['payload' => $reported[0], 'candidate_sha256' => $pilot['candidate_sha256']] : 'mismatch';
+    return mp_frontera_candidate_stored($row['capabilities_json'] ?? null) === $pilot['candidate_sha256']
+        ? ['payload' => $payload, 'candidate_sha256' => $pilot['candidate_sha256']] : 'mismatch';
 }
 
 /** Whether somebody chose this computer for sessions on its Windows screen. The computer itself has no say in it. */
@@ -801,33 +804,6 @@ function mp_frontera_tunnel_guarded_call(
     return $reply;
 }
 
-/** Execute a guarded staff-side tunnel operation against the primary DB and private forwarder. */
-function mp_frontera_tunnel_staff_call(
-    PDO $pdo,
-    int $userId,
-    int $tenantId,
-    int $clientId,
-    int $agentId,
-    string $operation,
-    array $operationFields = [],
-    ?callable $transport = null
-): array {
-    return mp_frontera_tunnel_guarded_call(
-        static fn(bool $requireOnline): ?array => mp_frontera_tunnel_staff_snapshot(
-            $pdo,
-            $userId,
-            $tenantId,
-            $clientId,
-            $agentId,
-            $requireOnline
-        ),
-        $operation,
-        $operationFields,
-        deviceSide: false,
-        transport: $transport
-    );
-}
-
 /** Execute a guarded device-side tunnel operation against the primary DB and private forwarder. */
 function mp_frontera_tunnel_device_call(
     PDO $pdo,
@@ -1042,14 +1018,14 @@ function mp_frontera_tunnel_console_text(string $state): string
     return match ($state) {
         'prelogon' => 'Windows is at the sign-in screen. You sign in to Windows in the viewer.',
         'locked' => 'Windows is locked. You unlock it in the viewer.',
-        'paused' => 'Frontera is paused on this computer. Resume it there, in the Westy menu.',
+        'paused' => 'New Frontera sessions are paused. In the Westy menu on this computer, choose Allow Frontera sessions again.',
         'desktop' => 'Windows is unlocked. You go straight to the desktop.',
         'ordinary' => "Windows is unlocked, and this computer's approval settings don't allow Frontera on the open desktop.",
         'remote' => "Somebody is using this computer through Remote Desktop. Frontera shows only the computer's own screen.",
         'multiple' => 'Somebody is signed in to another Windows session on this computer, for example through Remote Desktop. Frontera has to wait until that session ends.',
         'unsupported' => "Frontera can't show this computer's display or its protected Windows screen.",
         'starting' => 'A Frontera session is already starting on this computer.',
-        'active' => 'A Frontera session is in progress on this computer. It ends with Stop in its viewer tab.',
+        'active' => 'A Frontera session is in progress. Select Stop in the viewer or use the Stop tab on the local desktop when available.',
         'cleanup' => 'The last Frontera session has not finished on this computer.' . $clear,
         'unavailable' => 'The Frontera parts on this computer are not confirmed as the approved ones. After a start or an update that can take a few minutes. Refresh status. If this stays, report it.',
         'update' => 'Frontera needs an update before it can connect to this computer.',

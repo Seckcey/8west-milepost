@@ -18,27 +18,30 @@ function check(bool $cond, string $name): void {
 /* ── A. registry shape ─────────────────────────────────────────────────────────────── */
 $reg = mp_capabilities_registry();
 check(is_array($reg) && count($reg) >= 10, 'A1 registry has the v1 capability set');
-check(count($reg) === 56, 'the registry including computer_rename has exactly 56 capabilities');
+check(count($reg) === 55, 'the registry including computer_rename has exactly 55 capabilities');
 check($reg['frontera_support_v1']['platforms'] === ['windows']
     && $reg['frontera_support_v1']['min_version'] === '1.33.4', 'Windows support approval requires a capable build');
-$consoleRow = ['os_name' => 'Windows 11 Pro', 'agent_version' => '1.33.8', 'capabilities_json' => '["frontera_console_v1"]'];
-check($reg['frontera_console_v1']['platforms'] === ['windows'] && mp_agent_supports_capability($consoleRow, 'frontera_console_v1'),
-    'Frontera on the Windows sign-in and lock screen is for Windows only');
-foreach ([['agent_version' => '1.33.7'], ['agent_version' => ''], ['agent_version' => '1.33.8-rc1'], ['os_name' => 'Ubuntu 24.04'], ['capabilities_json' => '[]']] as $without) {
-    check(!mp_agent_supports_capability($without + $consoleRow, 'frontera_console_v1'), 'and needs a stable supported build that says so: ' . json_encode($without));
-}
-$secondRow = ['agent_version' => '1.33.10', 'capabilities_json' => '["frontera_console_v2"]'] + $consoleRow;
-check(MP_FRONTERA_CONSOLE_PAYLOADS === ['frontera_console_v1', 'frontera_console_v2'] && $reg['frontera_console_v2']['platforms'] === ['windows']
-    && mp_agent_supports_capability($secondRow, 'frontera_console_v2') && !mp_agent_supports_capability($secondRow, 'frontera_console_v1')
-    && !mp_agent_supports_capability(['agent_version' => '1.33.10'] + $consoleRow, 'frontera_console_v2'), 'its second payload is a capability of its own, and neither stands for the other');
+$payload = 'frontera_console_v2';
+$retired = 'frontera_console_v1';
+$consoleRow = ['os_name' => 'Windows 11 Pro', 'agent_version' => '1.33.10', 'capabilities_json' => json_encode([$payload])];
+check(MP_FRONTERA_CONSOLE_PAYLOADS === [$payload] && $reg[$payload]['platforms'] === ['windows']
+    && mp_agent_supports_capability($consoleRow, $payload) && !isset($reg[$retired])
+    && !mp_agent_supports_capability(['capabilities_json' => json_encode([$retired])] + $consoleRow, $retired),
+    'Only FC02 qualifies for the Windows sign-in and lock screen');
 foreach ([['agent_version' => '1.33.9'], ['agent_version' => ''], ['agent_version' => '1.33.10-rc1'], ['os_name' => 'Ubuntu 24.04'], ['capabilities_json' => '[]']] as $without) {
-    check(!mp_agent_supports_capability($without + $secondRow, 'frontera_console_v2'), 'and needs a stable supported build that says so: ' . json_encode($without));
+    check(!mp_agent_supports_capability($without + $consoleRow, $payload), 'and needs a stable supported build that says so: ' . json_encode($without));
 }
 $parts = str_repeat('ab', 32);
-foreach (MP_FRONTERA_CONSOLE_PAYLOADS as $payload) {
-    check(mp_frontera_candidate_add(['inventory', $payload], $parts) === ['inventory', $payload, MP_FRONTERA_CANDIDATE_RECEIPT . $parts]
-        && mp_frontera_candidate_stored(json_encode(mp_frontera_candidate_add([$payload], $parts))) === $parts
-        && mp_frontera_console_withdraw(json_encode(mp_frontera_candidate_add(['inventory', ...MP_FRONTERA_CONSOLE_PAYLOADS], $parts))) === '["inventory"]', "$payload: the parts come and go with it");
+$receipt = MP_FRONTERA_CANDIDATE_RECEIPT . $parts;
+check(mp_frontera_candidate_add(['inventory', $payload], $parts) === ['inventory', $payload, $receipt]
+    && mp_frontera_candidate_stored(json_encode(mp_frontera_candidate_add([$payload], $parts))) === $parts
+    && mp_frontera_console_withdraw(json_encode(['inventory', $retired, $payload, $receipt, MP_FRONTERA_CONSOLE_REJECTED])) === '["inventory"]',
+    'Withdrawal clears current and retired claims, rejection and parts');
+check(mp_capabilities_sanitize([$receipt, MP_FRONTERA_CONSOLE_REJECTED]) === [], 'Only the server can write the markers');
+foreach ([[$retired], [$retired, $payload], [$payload, ' FRONTERA_CONSOLE_V1 '], [$payload, ...array_keys($reg), $retired]] as $claims) {
+    check(mp_frontera_console_retired($claims) && !in_array($payload, mp_capabilities_sanitize($claims), true)
+        && !mp_agent_supports_capability(['capabilities_json' => json_encode($claims)] + $consoleRow, $payload)
+        && mp_frontera_candidate_add($claims, $parts) === $claims, 'Retired and mixed claims cannot qualify even beyond the entry limit');
 }
 check(($reg['file_transfer'] ?? null) === ['label'=>'Administrator file transfer','platforms'=>['windows'],'min_version'=>'1.32.0'],
       'Windows file transfer has a 1.32.0 minimum');
@@ -58,7 +61,7 @@ check(($reg['macos_rustdesk_remote_in']['min_version'] ?? null) === '0.3.0'
       'A3b Mac remote-in has its independent 0.3.0 capability contract');
 check($reg['lan_scan']['min_version'] === '1.7.0', 'A4 lan_scan min matches the heartbeat 1.7.0+ comment');
 $mins = array_filter(array_column($reg, 'min_version'));
-check(count($mins) === 44, 'A5 the 44 recorded minimums include computer_rename and the three Frontera capabilities');
+check(count($mins) === 43, 'A5 the 43 recorded minimums include computer_rename and the two Frontera capabilities');
 foreach (['linux_realtime_ws', 'linux_terminal', 'linux_terminal_key', 'linux_terminal_off', 'linux_terminal_blocked'] as $cap) {
     check($reg[$cap]['platforms'] === ['linux'] && $reg[$cap]['min_version'] === '0.3.0', "$cap has its own Linux version line");
     $row = ['os_name'=>'Linux', 'agent_version'=>'0.3.0', 'capabilities_json'=>json_encode([$cap])];

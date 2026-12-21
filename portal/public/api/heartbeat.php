@@ -103,11 +103,12 @@ $storedCaps  = $agent['capabilities_json'] ?? null;
 $rotated     = mp_heartbeat_rotated($storedCaps, $ver, $heartbeatPlatform);
 $revokeMarker = mp_token_rotated($storedCaps) && !$rotated;
 if (isset($in['capabilities']) && is_array($in['capabilities'])) {
+    $retiredConsole = mp_frontera_console_retired($in['capabilities']);
     $capSet = mp_capabilities_sanitize($in['capabilities']);
     // Sessions on the Windows screen are stored only for the computer that was chosen for them. For every other one the list is
     // what it was before they existed, also when it is full. Nothing that goes wrong here may cost a check-in.
     $consoleChosen = false;
-    if (array_intersect(MP_FRONTERA_CONSOLE_PAYLOADS, $capSet) !== []) {
+    if ($retiredConsole || array_intersect(MP_FRONTERA_CONSOLE_PAYLOADS, $capSet) !== []) {
         try {
             require_once __DIR__ . '/../../lib/frontera_tunnel.php';
             $consoleChosen = mp_frontera_tunnel_console_chosen(mp_frontera_tunnel_config(), (int)$agent['id']);
@@ -125,7 +126,10 @@ if (isset($in['capabilities']) && is_array($in['capabilities'])) {
     [$capSet, $termKeyToSend] = mp_term_heartbeat_key($capSet, $in['terminal_key_id'] ?? null,
         $rotated ? mp_term_agent_key($agent) : '', $heartbeatPlatform);
     $capSet = mp_heartbeat_keep_rotation($capSet, $rotated);
-    if ($consoleChosen) $capSet = mp_frontera_candidate_add($capSet, $in['frontera_candidate_sha256'] ?? null);
+    if ($consoleChosen) {
+        if ($retiredConsole) $capSet[] = MP_FRONTERA_CONSOLE_REJECTED;
+        else $capSet = mp_frontera_candidate_add($capSet, $in['frontera_candidate_sha256'] ?? null);
+    }
     // An explicit [] is meaningful: this build reports no execution surface, so clear any
     // capability set retained from an older installation. Only an ABSENT key preserves storage.
     $enc = json_encode(array_values($capSet), JSON_UNESCAPED_SLASHES);

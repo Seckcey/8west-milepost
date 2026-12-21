@@ -28,7 +28,24 @@ const MP_KEY_CHANGED_MARKER = 'key_changed';
  * What the installed Frontera parts of a computer can speak for sessions that follow the Windows screen. The Agent reports the one
  * that its parts have, as a capability. Every request and reply of such a session names it.
  */
-const MP_FRONTERA_CONSOLE_PAYLOADS = ['frontera_console_v1', 'frontera_console_v2'];
+const MP_FRONTERA_CONSOLE_PAYLOADS = ['frontera_console_v2'];
+// Only the server writes this marker. An invalid report from a selected PC
+// must not silently become an ordinary offer when old claims are filtered.
+const MP_FRONTERA_CONSOLE_REJECTED = 'frontera_console:rejected';
+
+function mp_frontera_console_retired_key(mixed $key): bool
+{
+    return is_string($key) && strtolower(trim($key)) === 'frontera_console_v1';
+}
+
+/** Inspect the original list before the registry and its 32-entry limit hide a mixed report. */
+function mp_frontera_console_retired(array $caps): bool
+{
+    foreach ($caps as $cap) {
+        if (mp_frontera_console_retired_key($cap)) return true;
+    }
+    return false;
+}
 
 /** Server-only too: the installed Frontera parts this computer reported, stored beside its capabilities. */
 const MP_FRONTERA_CANDIDATE_RECEIPT = 'frontera_candidate:';
@@ -59,7 +76,7 @@ function mp_key_changed_remove(?string $json): ?string
 /** The reported parts count only together with the capability they belong to. An agent's own list can never carry this entry. */
 function mp_frontera_candidate_add(array $caps, mixed $candidate): array
 {
-    if (array_intersect(MP_FRONTERA_CONSOLE_PAYLOADS, $caps) !== [] && is_string($candidate)
+    if (!mp_frontera_console_retired($caps) && array_intersect(MP_FRONTERA_CONSOLE_PAYLOADS, $caps) !== [] && is_string($candidate)
         && preg_match('/\A[0-9a-f]{64}\z/', $candidate) === 1 && $candidate !== str_repeat('0', 64)) {
         $caps[] = MP_FRONTERA_CANDIDATE_RECEIPT . $candidate;
     }
@@ -82,7 +99,8 @@ function mp_frontera_console_withdraw(?string $json): ?string
 {
     $caps = json_decode((string)$json, true);
     if (!is_array($caps)) return null;
-    $kept = array_filter($caps, static fn($cap): bool => !in_array($cap, MP_FRONTERA_CONSOLE_PAYLOADS, true)
+    $kept = array_filter($caps, static fn($cap): bool => !mp_frontera_console_retired_key($cap)
+        && !in_array($cap, [...MP_FRONTERA_CONSOLE_PAYLOADS, MP_FRONTERA_CONSOLE_REJECTED], true)
         && !(is_string($cap) && str_starts_with($cap, MP_FRONTERA_CANDIDATE_RECEIPT)));
     return count($kept) === count($caps) ? null : json_encode(array_values($kept), JSON_THROW_ON_ERROR);
 }
@@ -101,10 +119,8 @@ function mp_capabilities_registry(): array
     return [
         'heartbeat_presence' => ['label' => 'Heartbeat + presence',          'platforms' => ['windows', 'macos', 'linux'], 'min_version' => null],
         'frontera_support_v1' => ['label' => 'Frontera support approval verification', 'platforms' => ['windows'], 'min_version' => '1.33.4'],
-        // 1.33.7 does not have it. The approved installation is checked separately, by its digest.
-        'frontera_console_v1' => ['label' => 'Frontera on the Windows sign-in and lock screen', 'platforms' => ['windows'], 'min_version' => '1.33.8'],
-        // The same over a line that may fall silent for some seconds, with sharper pictures. 1.33.10 is the first that has it.
-        'frontera_console_v2' => ['label' => 'Frontera on the Windows sign-in and lock screen (steadier connection)', 'platforms' => ['windows'], 'min_version' => '1.33.10'],
+        // FC02 protocol floor. The approved installation is checked separately by its digest.
+        'frontera_console_v2' => ['label' => 'Frontera on the Windows sign-in and lock screen', 'platforms' => ['windows'], 'min_version' => '1.33.10'],
         'inventory'          => ['label' => 'Hardware/software inventory',   'platforms' => ['windows', 'macos', 'linux'], 'min_version' => null],
         // 0.1.0 = the first Linux build shipping the bounded, read-only host-health inventory.
         'linux_host_health'  => ['label' => 'Linux host health inventory',   'platforms' => ['linux'],          'min_version' => '0.1.0'],
@@ -230,6 +246,7 @@ function mp_capabilities_sanitize($value): array
 function mp_capabilities_sanitize_without($value, array $without): array
 {
     if (!is_array($value)) return [];
+    if (mp_frontera_console_retired($value)) $without = [...$without, ...MP_FRONTERA_CONSOLE_PAYLOADS];
     $known = array_diff_key(mp_capabilities_registry(), array_flip($without));
     $canon = [];
     foreach (array_keys($known) as $k) $canon[strtolower($k)] = $k;
