@@ -2,6 +2,7 @@
 /** Administrator-only network map designer page. */
 declare(strict_types=1);
 require_once __DIR__ . '/../lib/render.php';
+require_once __DIR__ . '/../lib/help_page.php';
 require_once __DIR__ . '/../lib/client_dashboard.php';
 require_once __DIR__ . '/../lib/network_map_store.php';
 require_once __DIR__ . '/../lib/network_map_edits_store.php';
@@ -77,7 +78,8 @@ layout_header('Network map designer', $user, false);
 <link rel="stylesheet" href="assets/css/network-map-designer.css?v=<?= e(MP_ASSET_VER) ?>">
 <div id="nm-designer" data-csrf="<?= e(csrf_token()) ?>" data-label-limit="<?= MP_NETWORK_MAP_LABEL_MAX ?>"
      data-media="<?= e(json_encode(array_map(static fn(array $kind): string => $kind['label'], MP_NETWORK_MAP_MEDIA_KINDS), JSON_THROW_ON_ERROR)) ?>">
-  <?php mp_page_head('Network map designer', ['summary' => $client['name'], 'actions' => static function () use ($clientId): void { ?>
+  <?php mp_page_head('Network map designer', ['summary' => $client['name'], 'actions' => static function () use ($clientId, $user): void { ?>
+    <?= mp_help_link($user, 'mp-network-map-design', newTab: true) ?>
     <a class="btn-ghost" href="<?= e(network_integrations_return_path($clientId)) ?>#network-diagram">Back</a>
     <a class="btn-ghost" href="network_map_view.php?id=<?= $clientId ?>" target="_blank" rel="noopener">View map</a>
   <?php }]); ?>

@@ -1,20 +1,27 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/help_page.php';
 require_once __DIR__ . '/bitdefender_deploy_store.php';
 require_once __DIR__ . '/bitdefender_workspace.php';
 require_once __DIR__ . '/bitdefender_install_reason_view.php';
 require_once __DIR__ . '/bitdefender_protection_store.php';
+
+function bd_deploy_panel_heading(array $user): string
+{
+    $help = mp_help_link($user, 'mp-bitdefender-install', newTab: true);
+    return '<div class="card-head"><h3>Bitdefender protection</h3>' . $help . '</div>';
+}
 
 function bd_deploy_panel_gate_open(PDO $pdo, ?array $rawConfig = null): bool
 {
     return bd_deploy_allowed_tenant_slug($pdo, $rawConfig) !== null;
 }
 
-function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?array $flash = null): string
+function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?array $flash, array $user): string
 {
     if ($context === null) {
         $notice = $flash === null ? '' : '<p role="status" class="alert' . ($flash[0] === 'ok' ? ' alert-ok' : '') . '">' . e($flash[1]) . '</p>';
-        return '<section class="card" id="bitdefender-deploy"><h3>Bitdefender protection</h3>'
+        return '<section class="card" id="bitdefender-deploy">' . bd_deploy_panel_heading($user)
             . $notice
             . '<p>Deployment is not available for this computer right now. '
             . 'An administrator can review the connection and deployment requirements in '
@@ -31,7 +38,7 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?ar
 ?>
   <section class="card" id="bitdefender-deploy">
     <div data-bd-protection>
-      <h3>Bitdefender protection</h3>
+      <?php echo bd_deploy_panel_heading($user); ?>
       <?php if ($flash !== null): ?>
         <p role="status" class="<?= e($flash[0] === 'ok' ? 'alert alert-ok' : 'alert') ?>"><?= e($flash[1]) ?></p>
       <?php endif; ?>
@@ -182,7 +189,7 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?ar
     }
 }
 
-function bd_deploy_render_panel_placeholder(array $agent, ?array $localFacts = null): string
+function bd_deploy_render_panel_placeholder(array $agent, ?array $localFacts, array $user): string
 {
     $id = (int)$agent['id'];
     $lines = [];
@@ -198,13 +205,13 @@ function bd_deploy_render_panel_placeholder(array $agent, ?array $localFacts = n
     }
     return '<section class="card" id="bitdefender-deploy" data-bd-panel-src="agent_bitdefender.php?id=' . $id . '"'
         . ' data-bd-failure="' . e(mp_bd_protection_unavailable('{time}')) . '">'
-        . '<h3>Bitdefender protection</h3><p class="muted" aria-live="polite">Checking this client\'s Bitdefender report…</p>'
+        . bd_deploy_panel_heading($user) . '<p class="muted" aria-live="polite">Checking this client\'s Bitdefender report…</p>'
         . '<div class="muted small cp-gap-8">' . implode('<br>', array_map('e', $lines)) . '</div>'
         . '<noscript><a href="bitdefender.php">Open Protection</a></noscript></section>';
 }
 
-function bd_deploy_render_panel_error(): string
+function bd_deploy_render_panel_error(array $user): string
 {
-    return '<section class="card" id="bitdefender-deploy"><h3>Bitdefender protection</h3>'
+    return '<section class="card" id="bitdefender-deploy">' . bd_deploy_panel_heading($user)
         . '<p>Milepost could not check Bitdefender right now. The rest of the page is unaffected. Try again shortly.</p></section>';
 }

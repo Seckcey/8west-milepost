@@ -43,8 +43,8 @@ header('X-Milepost-Fragment: bitdefender-panel');
 try {
     // Reuse the authenticated scope so tenant_require() cannot reopen the session during reconciliation.
     $context = tenant_scope($tenantId, static fn(): ?array => bd_deploy_page_context(db(), $agent, $user));
-    echo bd_deploy_render_panel($context, $csrf, $agent, $flash);
+    echo bd_deploy_render_panel($context, $csrf, $agent, $flash, $user);
 } catch (Throwable $e) {
     http_response_code(503);
-    echo bd_deploy_render_panel_error();
+    echo bd_deploy_render_panel_error($user);
 }

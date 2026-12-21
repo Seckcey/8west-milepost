@@ -1,7 +1,7 @@
 {
   "format": "8west-help-index-v1",
   "index": "staff",
-  "version": "0.5.3",
+  "version": "0.5.4",
   "articles": [
     {
       "id": "mp-find-computer",
@@ -79,7 +79,7 @@
         "technician",
         "msp_admin"
       ],
-      "title": "Read a computer’s page, wake it, or change its display name",
+      "title": "Read a computer's page, wake it, or change its display name",
       "summary": "Check who is signed in, find recent activity, and use the actions offered for this computer.",
       "keywords": [
         "last seen",
@@ -87,20 +87,29 @@
         "rename",
         "offline",
         "history",
-        "computer details"
+        "computer details",
+        "second drive",
+        "D drive",
+        "USB drive",
+        "disk space"
       ],
       "ui_labels": [
+        "Disks",
         "Last report",
-        "Updates and software",
         "More actions",
         "Rename or move",
         "Display name",
-        "Save name"
+        "Updates and software",
+        "Save name",
+        "Rename this PC",
+        "Right now"
       ],
       "related": [
         "mp-run-tool",
         "mp-connect",
-        "mp-updates-status"
+        "mp-updates-status",
+        "mp-rename-computer",
+        "mp-bitdefender-install"
       ],
       "anchor": "computer-page",
       "audience_label": "Technician or Administrator",
@@ -108,8 +117,8 @@
       "order": 20,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-11-23",
-        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+        "date": "2026-12-20",
+        "commit": "9969193158c2e0a272ca0d709752334fdb047047"
       },
       "body": {
         "format": "blocks",
@@ -122,14 +131,14 @@
             "type": "steps",
             "items": [
               "In **All computers**, choose the computer’s name. Read the strip at the top for **Signed in**, **Client**, **System**, and **Address**. An online computer shows **Up for** and **Last report**. An offline one shows **Last seen**.",
-              "Use **Overview** for items that need attention, **Updates and software** for software, and **Run** for available checks. Use **Activity** for alerts and recent work. **Details** holds hardware facts and performance readings.",
+              "Use **Overview** for items that need attention, **Updates and software** for software, and **Run** for available checks. Use **Activity** for alerts and recent work. **Details** holds hardware facts and performance readings. On Windows, **Overview** has a **Right now** card with a **Disks** tile. It shows reported fixed and removable disks, with the system disk first; network drives are not listed. Each row can show its drive letter, label, a usage bar, free and total space, and file system. If no reading arrived in the last 15 minutes, **as of** gives the time of the last disk list in UTC. Up to 32 disks appear; more are counted below. If none are reported, it says **No disk information yet.**",
               "If an offline Windows computer offers **Wake**, choose it to ask another online computer on the same local network to send the wake signal. Check back for **Online** to see if it woke up.",
-              "To rename it, open **More actions**, then **Rename**. On Windows, administrators see **Rename or move**. Enter the **Display name** and choose **Save** on Windows or **Save name** on a Mac or Linux computer. Only an administrator can move a computer to another client."
+              "To change the display name, open **More actions**, then **Rename**. On Windows, administrators see **Rename or move**. Enter the **Display name** and choose **Save** on Windows or **Save name** on a Mac or Linux computer. Only an administrator can move a computer to another client. At the top, **Rename this PC** changes the real Windows name; see the rename computer guide."
             ]
           },
           {
             "type": "paragraph",
-            "text": "**Expected result.** The saved name appears at the top of the page. After a wake request, the computer may still show **Offline** until it checks in."
+            "text": "**Expected result.** The saved display name appears at the top of the page. It does not change the real Windows name. To change that name, see the rename computer guide. After a wake request, the computer may still show **Offline** until it checks in."
           },
           {
             "type": "paragraph",
@@ -138,8 +147,126 @@
         ]
       },
       "approval": {
-        "approved_by": "opus-5.5",
-        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+        "approved_by": "fable-5.2",
+        "verdict": "Head strip, tabs, Disks tile place and as-of rule, Wake, display name versus Rename this PC, role gates and all labels checked against Milepost 99691931."
+      }
+    },
+    {
+      "id": "mp-rename-computer",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Rename a Windows computer",
+      "summary": "Change a PC's Windows name and check the result.",
+      "keywords": [
+        "change PC name",
+        "computer name",
+        "PC name",
+        "hostname",
+        "domain",
+        "workgroup"
+      ],
+      "ui_labels": [
+        "Rename this PC",
+        "New computer name",
+        "This PC is joined to a domain",
+        "Domain account",
+        "Password",
+        "Domain credentials"
+      ],
+      "related": [
+        "mp-computer-page",
+        "mp-run-tool"
+      ],
+      "anchor": "rename-computer",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 21,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-20",
+        "commit": "9969193158c2e0a272ca0d709752334fdb047047"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** A technician or administrator can change the real Windows name of a PC. It needs Windows agent version 1.36.0 or newer with rename support. This is different from the display name in Milepost."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open the computer's page. At the top, beside **More actions**, choose **Rename this PC**.",
+              "Enter a **New computer name**. Use 1 to 15 letters, numbers or hyphens. It cannot be all numbers or start or end with a hyphen. Choose a different name; changing only upper or lower case does not count.",
+              "Check **This PC is joined to a domain**. Milepost may have selected it already. For a domain PC, leave it selected. Under **Domain credentials**, enter an account allowed to rename computers in the domain, typed the way your domain expects, and its **Password**. The PC must be online. For a workgroup PC, clear the box. An offline workgroup PC waits to check in.",
+              "Choose **Rename this PC** and confirm. The name takes effect at the next restart. Milepost does not restart the PC. For a domain PC, Milepost erases the password when the PC picks up the request or after 15 minutes.",
+              "Open **Run**, then **Recent commands**. Find **Rename this PC** and choose **View result**. See the run-a-tool guide for more about results."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** After sending, the page shows **Rename queued. Milepost will not restart this computer.** Once Windows accepts the rename, the result says it takes effect at the next restart. The top of the page says **Restart this computer to finish.** until the PC reports its new name."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If **Rename this PC** is missing, check that this is a Windows PC with agent 1.36.0 or newer and rename support. Mac and Linux computers do not offer this button."
+          },
+          {
+            "type": "paragraph",
+            "text": "**This computer is offline. A domain rename needs it online so the password is not kept waiting.** Bring the PC online and retry."
+          },
+          {
+            "type": "paragraph",
+            "text": "**A rename is already waiting or running on this PC.** Wait for it to finish."
+          },
+          {
+            "type": "paragraph",
+            "text": "**The computer did not pick this up within 15 minutes. The password was erased. Try again.** Check the connection and retry."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Use 1 to 15 letters, numbers or hyphens. The name cannot be all numbers or start or end with a hyphen.** Correct the name."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Choose a different computer name.** Pick a name different from the current one."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Update the Windows agent on this PC before renaming it.** Update the agent and retry."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Enter the domain account (up to 256 characters) and password (up to 256 bytes).** Check both entries and try again."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Access was denied. The account may not be allowed to rename computers in this domain.** Check the account's permission."
+          },
+          {
+            "type": "paragraph",
+            "text": "**The domain account or password was not accepted.** Check the account and password."
+          },
+          {
+            "type": "paragraph",
+            "text": "**That computer name is already in use.** Choose another name."
+          },
+          {
+            "type": "paragraph",
+            "text": "**The domain controller could not be reached.** Check the PC's connection to the domain."
+          },
+          {
+            "type": "paragraph",
+            "text": "**The computer could not be renamed.** Ask 8 West IT to investigate."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "fable-5.2",
+        "verdict": "Roles, agent 1.36.0, name rule, domain and workgroup cases, 15-minute password erasure, result location and every quoted message checked against Milepost 99691931."
       }
     },
     {
@@ -707,7 +834,9 @@
         "activity",
         "approval",
         "script assistant",
-        "safety checks"
+        "safety checks",
+        "queued",
+        "waiting"
       ],
       "ui_labels": [
         "Runs by itself",
@@ -715,14 +844,16 @@
         "Ready-made fixes",
         "Recent activity",
         "Safety checks",
-        "Script assistant"
+        "Script assistant",
+        "What ran"
       ],
       "related": [
         "mp-fix-library",
         "mp-scheduled-fixes",
         "mp-approvals",
         "mp-run-script",
-        "mp-script-assistant"
+        "mp-script-assistant",
+        "mp-run-tool"
       ],
       "anchor": "scripts-and-fixes",
       "audience_label": "Technician or Administrator",
@@ -730,8 +861,8 @@
       "order": 100,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-11-23",
-        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+        "date": "2026-12-20",
+        "commit": "9969193158c2e0a272ca0d709752334fdb047047"
       },
       "body": {
         "format": "blocks",
@@ -745,7 +876,7 @@
             "items": [
               "On **Runs by itself**, find the task or fix by name. Check what starts it, which computers it covers, and its status. For an alert-triggered fix, expand **Safety limits** to see how often it may run.",
               "Open **Fix library**. Under **Your scripts**, read the saved names, types, and risk levels. Open **Ready-made fixes** to see fixes for common problems.",
-              "Open **Activity** and look under **Recent activity**. A result of **Fixed** means Milepost checked that the alert cleared. Open **Safety checks** to see the status of the server switches for tasks and fixes.",
+              "Open **Activity** and look under **Recent activity**. A result of **Fixed** means Milepost checked that the alert cleared. Open **Safety checks** to see the status of the server switches for tasks and fixes. On a Windows computer's page, open **Run**, then **Recent commands**, and choose **View result**. The line starts **Waiting to run**, **Running**, or **What ran**. Both roles can open **Command** to read a saved script as it was when the run was created. See the run-a-tool guide for more.",
               "Use **Script assistant** to draft or analyze a script when the assistant is available. Only an administrator can edit, approve, or run a saved script. Administrators also see **Script runs** and **Approvals**."
             ]
           },
@@ -760,8 +891,8 @@
         ]
       },
       "approval": {
-        "approved_by": "opus-5.5",
-        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+        "approved_by": "fable-5.2",
+        "verdict": "Lists, activity, safety checks, approval and switch rules, and saved-script text in a computer result checked against Milepost 99691931; all labels literal."
       }
     },
     {
@@ -1523,7 +1654,7 @@
       "audience": [
         "msp_admin"
       ],
-      "title": "Open and close a Windows administrator terminal",
+      "title": "Open, use, and close an administrator terminal on Windows or Linux",
       "summary": "Choose an online computer, confirm its name, and see when its live terminal session ends.",
       "keywords": [
         "PowerShell",
@@ -1531,14 +1662,22 @@
         "system rights",
         "idle",
         "session limit",
-        "recording"
+        "recording",
+        "copy",
+        "paste",
+        "clipboard",
+        "root",
+        "shell",
+        "command line",
+        "right-click"
       ],
       "ui_labels": [
         "Choose a computer",
         "Open terminal",
         "Type the computer name to continue",
         "Open admin shell",
-        "Sessions are not recorded"
+        "Sessions are not recorded",
+        "Idle close in"
       ],
       "related": [
         "mp-run-tool",
@@ -1550,22 +1689,24 @@
       "order": 220,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-11-23",
-        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+        "date": "2026-12-20",
+        "commit": "9969193158c2e0a272ca0d709752334fdb047047"
       },
       "body": {
         "format": "blocks",
         "blocks": [
           {
             "type": "paragraph",
-            "text": "**Purpose and prerequisites.** Use **Terminal** when you need live access to a Windows computer you administer. Sign in as an administrator. The computer needs a current Milepost agent and a live connection. This shell runs with full Windows system rights."
+            "text": "**Purpose and prerequisites.** Use **Terminal** for live access to a Windows or supported Linux computer you administer. Sign in as an administrator. The computer needs a live connection. Windows needs agent 1.24.0 or newer. A Linux computer must belong to a client and report that its terminal is available. Windows runs PowerShell with full system rights; Linux opens a root shell with full system rights."
           },
           {
             "type": "steps",
             "items": [
-              "Open **Terminal**. Under **Choose a computer**, find the intended Windows computer and choose **Open terminal**.",
+              "Open **Terminal**. Under **Choose a computer**, find the intended computer and choose **Open terminal**.",
               "At **Type the computer name to continue**, enter the name shown for the computer. Choose **Open admin shell**. Wait for the session to say **live** before typing.",
-              "Watch the idle time and time left on the session. When you finish, choose **Close**. If the connection drops, read the reason shown before opening a new session."
+              "Select text and press Ctrl+C or Ctrl+Shift+C to copy. The selection clears and **Copied** appears. With nothing selected, Ctrl+C goes to the computer and can stop the running command. Use Ctrl+V to paste.",
+              "Right-click selected text to copy it, or right-click with nothing selected to paste. Your browser may ask for clipboard permission. Shift+right-click opens the browser menu. If the text has a line break or is longer than 2,000 characters, review the preview and choose **Paste** to send it.",
+              "Watch **Idle close in** and **Hard close in**. When you finish, choose **Close**. If the connection drops, read the reason before opening a new session."
             ]
           },
           {
@@ -1574,13 +1715,13 @@
           },
           {
             "type": "paragraph",
-            "text": "**If you need help.** At most two sessions can be open on one computer. If both are in use, wait for one to close. If **Open terminal** is unavailable, check that the computer is online and the terminal is set up. Ask 8 West IT support if it stays unavailable."
+            "text": "**If you need help.** **The device already has 2 terminal sessions open.** Wait for one to close. **This agent is too old for the terminal (needs agent 1.24.0 or newer).** Update the Windows agent. **Clipboard access was denied. Use the browser menu to copy.** Use the browser menu. **Clipboard access was denied. Use Ctrl+V or Shift+right-click to paste.** Use one of those options. If **Open terminal** is unavailable, check that the computer is online and the terminal is set up. Ask 8 West IT support if it stays unavailable."
           }
         ]
       },
       "approval": {
-        "approved_by": "opus-5.5",
-        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+        "approved_by": "fable-5.2",
+        "verdict": "Admin gate, Windows and Linux shells, copy, paste and right-click keys, paste check, 15-minute and 2-hour limits, two sessions and quoted messages checked against Milepost 99691931."
       }
     },
     {
@@ -1598,7 +1739,10 @@
         "recent logs",
         "processes",
         "command",
-        "history"
+        "history",
+        "pending command",
+        "queued",
+        "waiting"
       ],
       "ui_labels": [
         "Tools",
@@ -1606,11 +1750,14 @@
         "View result",
         "Health check",
         "Recent logs",
-        "Run a command"
+        "Run a command",
+        "Waiting to run",
+        "What ran"
       ],
       "related": [
         "mp-terminal",
-        "mp-computer-page"
+        "mp-computer-page",
+        "mp-scripts-and-fixes"
       ],
       "anchor": "run-tool",
       "audience_label": "Technician or Administrator",
@@ -1618,8 +1765,8 @@
       "order": 230,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-11-23",
-        "commit": "e7b5adedfd25c0cbdd13fc10403d571682f8ebe4"
+        "date": "2026-12-20",
+        "commit": "9969193158c2e0a272ca0d709752334fdb047047"
       },
       "body": {
         "format": "blocks",
@@ -1633,7 +1780,7 @@
             "items": [
               "On Windows, open **Run** and find **Tools**. Read the description and risk level beside the tool. Both roles can run read or standard tools when available. Fill in any fields, then choose the button with the tool’s name.",
               "Only an administrator can run an elevated or destructive tool. These tools ask for confirmation. Windows tools run with full system rights. Only an administrator can use **Run a command** to enter a command of their own.",
-              "Read the result as it arrives. To return to a Windows result later, find the entry in **Recent commands** and choose **View result**.",
+              "Read the result as it arrives. On Windows, find it later under **Recent commands** and choose **View result**. The line starts **Waiting to run**, **Running**, or **What ran**, followed by the name. For a typed command or tool, only an administrator sees the text under **Command**. For a saved script, both roles can see the script text as it was when the run was created. The section opens while waiting or running and folds when finished. Long text is marked **Shortened** after 20,000 characters. Other jobs show only the line.",
               "On a Mac or Linux computer, open **Run** and look under **Checks**. Use **Run** beside **Health check**, or open **Running processes** or **Recent logs** and review the choices. Open **Activity** for the result."
             ]
           },
@@ -1648,8 +1795,147 @@
         ]
       },
       "approval": {
-        "approved_by": "opus-5.5",
-        "verdict": "Every step, role gate and switch rule checked against Milepost e7b5aded; all ui_labels verbatim; glossary words; server switches point to 8 West IT."
+        "approved_by": "fable-5.2",
+        "verdict": "Tools and role gates, Recent commands, the Waiting to run, Running and What ran line, who sees Command text, Mac and Linux checks checked against Milepost 99691931."
+      }
+    },
+    {
+      "id": "mp-bitdefender-install",
+      "app": "milepost",
+      "audience": [
+        "technician",
+        "msp_admin"
+      ],
+      "title": "Install Bitdefender on one computer",
+      "summary": "Start an installation, watch its progress, and respond to common problems.",
+      "keywords": [
+        "Bitdefender not installing",
+        "antivirus install",
+        "progress",
+        "security software"
+      ],
+      "ui_labels": [
+        "Installation package",
+        "Deploy Bitdefender",
+        "Watch progress",
+        "Review client installation in Protection",
+        "Bitdefender installation",
+        "Installation history",
+        "Bitdefender protection",
+        "Choose the exact installation package",
+        "Confirm installation"
+      ],
+      "related": [
+        "mp-computer-page",
+        "mp-run-tool"
+      ],
+      "anchor": "bitdefender-install",
+      "audience_label": "Technician or Administrator",
+      "application": "Milepost",
+      "order": 231,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-20",
+        "commit": "9969193158c2e0a272ca0d709752334fdb047047"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** A technician or administrator can install Bitdefender on one Windows computer with Milepost agent 1.25.2 or newer. Check the computer and read the package warnings first."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open the computer's page. On **Run**, find **Bitdefender protection** and wait for its report to load.",
+              "If the card offers **Review client installation in Protection**, choose it. Under **Install on**, find the computer. Under **Choose the exact installation package**, select a package. Read **Competing antivirus:** and any warnings. The page says **This review is valid for 15 minutes.** If it says **This is a staff installation. It does not use the client's included protection.**, staff can continue without a client request. Type `INSTALL BITDEFENDER` and choose **Confirm installation**.",
+              "If the card shows a form instead, choose an **Installation package** and read its warnings. Type `INSTALL BITDEFENDER` and choose **Deploy Bitdefender**. In **Install Bitdefender on this computer?**, choose **Install Bitdefender**.",
+              "The progress window opens when you submit. If your browser blocks it, use **Watch progress** on the card while the installation is running. The window shows **Requested**, **Picked up by the computer**, **Downloading the installer**, **Installer checked**, **Installing**, and **Waiting for Bitdefender to confirm**. **Protected** appears after success. Each step may say **Done**, **In progress**, **Stopped**, or **Pending**. **Installation history** shows each change, its time, and who reported it.",
+              "If the computer is offline, wait for it to check in. Installing can take up to 30 minutes. If a restart is required, restart the computer to finish."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** A finished installer is not yet proof of protection. Wait for Bitdefender to confirm the computer before treating it as protected."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.**"
+          },
+          {
+            "type": "paragraph",
+            "text": "**Bitdefender is already installed, so Milepost will not install it again.** Check existing protection."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Bitdefender information about this computer is out of date** means Milepost cannot confirm protection. Wait for the next sync."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Bitdefender has not reported on this computer yet** means protection is not confirmed. Wait and reload."
+          },
+          {
+            "type": "paragraph",
+            "text": "**A Bitdefender deployment is already running on this computer.** Wait for it to finish."
+          },
+          {
+            "type": "paragraph",
+            "text": "**This computer needs agent 1.25.2 or newer** means the agent needs an update."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Type INSTALL BITDEFENDER exactly to confirm this deployment.** Correct the entry and retry."
+          },
+          {
+            "type": "paragraph",
+            "text": "**That review expired. Reviews last 15 minutes. Review the installation again.** Start a fresh review."
+          },
+          {
+            "type": "paragraph",
+            "text": "**The client connection or package changed. Review the installation again.** Start a fresh review."
+          },
+          {
+            "type": "paragraph",
+            "text": "**That installation package is no longer offered.** Refresh and choose again."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Bitdefender has no installation package for this client yet.** Create one in Protection, then refresh."
+          },
+          {
+            "type": "paragraph",
+            "text": "**This client is not linked to a Bitdefender company, or the link needs review. An admin links it in Protection.** Ask an administrator to review the link."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Deployment is not available for this computer right now.** Ask an administrator to review the setup."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Other security software on this computer prevents installation.** Check the other software before trying again."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Free up disk space before installing Bitdefender.** Free space and retry."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Wait for the other installation on this computer to finish.** Wait before retrying."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Restart the computer to finish installation.** Restart the computer."
+          },
+          {
+            "type": "paragraph",
+            "text": "**The computer could not download the installer.** Check the computer's connection. If it cannot verify the installer, or the installer stops or times out, ask 8 West IT to investigate."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "fable-5.2",
+        "verdict": "Run-tab card, client review and on-page form paths, staff installation note, progress steps and all quoted refusals checked verbatim against Milepost 99691931."
       }
     },
     {
@@ -3324,11 +3610,14 @@
         "Save layout",
         "Reset positions",
         "Hidden and rejected",
-        "Show again"
+        "Show again",
+        "Design this map",
+        "View network map"
       ],
       "related": [
         "mp-unifi-connection",
-        "mp-snmp-setup"
+        "mp-snmp-setup",
+        "mp-network-map-design"
       ],
       "anchor": "mp-network-map",
       "audience_label": "Administrator",
@@ -3336,8 +3625,8 @@
       "order": 301,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-12-07",
-        "commit": "c206c6a62d8ba9578194f690586392d3dc56acf5"
+        "date": "2026-12-20",
+        "commit": "9969193158c2e0a272ca0d709752334fdb047047"
       },
       "body": {
         "format": "blocks",
@@ -3354,7 +3643,8 @@
               "Under **Links**, review an inferred link. Choose **Confirm link** if it connects the right devices or **Reject link** if it is wrong. Use **Undo confirmation** to return a confirmed link to inferred. Use **Remove link** to remove a link added by hand.",
               "When at least two devices are present, open the section that starts with **Add a link**. Choose different devices in **From** and **To**, enter a **Note** if you want, and choose **Add link**.",
               "Drag a device on the map, or select it and use the arrow keys. Choose **Save layout**. Use **Lock layout** to keep the devices in place as new ones appear below. When positions have been saved, **Reset positions** restores the automatic layout.",
-              "After checking the new devices, choose **Mark map reviewed** to clear the current new marks across the map. Under **Hidden and rejected**, use **Show again** for a hidden device or **Undo rejection** for a rejected link."
+              "After checking the new devices, choose **Mark map reviewed** to clear the current new marks across the map. Under **Hidden and rejected**, use **Show again** for a hidden device or **Undo rejection** for a rejected link.",
+              "Choose **Design this map** to open the designer. See the Design a client's network map guide. Choose **View network map** to open a read-only page for administrators in a new tab."
             ]
           },
           {
@@ -3373,7 +3663,94 @@
       },
       "approval": {
         "approved_by": "fable-5.2",
-        "verdict": "Checked the admin gate, card location, Adjust forms, link buttons per link class, the add-link section, layout controls, Hidden and rejected, quoted messages and the four refusals at 8a32e816."
+        "verdict": "Card steps, link and layout controls, Hidden and rejected, messages, four refusals and both new buttons checked against Milepost 99691931; all 21 labels literal."
+      }
+    },
+    {
+      "id": "mp-network-map-design",
+      "app": "milepost",
+      "audience": [
+        "msp_admin"
+      ],
+      "title": "Design a client's network map",
+      "summary": "Add devices, arrange them, and connect them on a network map.",
+      "keywords": [
+        "fiber",
+        "cable",
+        "draw",
+        "diagram",
+        "topology",
+        "copper",
+        "designer",
+        "connect devices"
+      ],
+      "ui_labels": [
+        "Design this map",
+        "Add a device",
+        "Connect",
+        "All changes saved",
+        "View map",
+        "Hide device",
+        "Remove device",
+        "Mark reviewed",
+        "Reset layout"
+      ],
+      "related": [
+        "mp-network-map"
+      ],
+      "anchor": "network-map-design",
+      "audience_label": "Administrator",
+      "application": "Milepost",
+      "order": 302,
+      "legacy_guide": false,
+      "last_verified": {
+        "date": "2026-12-20",
+        "commit": "9969193158c2e0a272ca0d709752334fdb047047"
+      },
+      "body": {
+        "format": "blocks",
+        "blocks": [
+          {
+            "type": "paragraph",
+            "text": "**Purpose and prerequisites.** An administrator can design a client's network map after it is available. The map starts with devices Milepost has found."
+          },
+          {
+            "type": "steps",
+            "items": [
+              "Open the client's **Network** page, choose **Monitored devices**, and find **Network map**. Choose **Design this map**.",
+              "Under **Add a device**, drag a device picture onto the map, or select it and press Enter to add it at the center. Drag a device to move it, or select it and use the arrow keys.",
+              "Select a device. The panel says **Device**, or **Manual device** for one you added. Change its **Name** and press Enter or leave the field to save. Names can have up to 64 characters. Use **Type** to change its type or **Hide device** to hide it. For a device you added, you can also choose **Remove device**.",
+              "Choose **Connect**. The panel says **Choose the first device.** Select it, then follow **Choose another device to connect to** and select a different device. Press Escape to cancel. The new link is selected. In **Media**, choose Fiber, Copper, Wireless, or Unknown. You can also select an existing link to set its media.",
+              "Select a link to see its controls. An inferred link offers **Confirm link** and **Reject link**. A link you drew offers **Remove link**. A confirmed link offers **Undo confirmation**.",
+              "Changes save as you work. The bar shows **Saving…** and then **All changes saved**. A move saves when you let go. Use **Lock layout** to keep positions. **Reset layout** asks before discarding saved positions. Use **Mark reviewed** after checking new devices. Use **Zoom in**, **Zoom out**, or **Fit** to change the view. Drag the background to pan.",
+              "Choose **View map** to open a read-only page in a new tab. Administrators can open it. Use **Back to Network** on that page to return."
+            ]
+          },
+          {
+            "type": "paragraph",
+            "text": "**Expected result.** If you add a device by hand and Milepost later finds the same device, both can appear. Hide one, or select the device added by hand and remove it. To show a hidden device again, return to the **Network map** card and choose **Show again** under **Hidden and rejected**. Removing the hand-added device also removes its manual links and saved connection types. Draw the needed links again on the device you keep."
+          },
+          {
+            "type": "paragraph",
+            "text": "**If you need help.** If the page says **The network changed while you were designing. Reload to see the latest.**, choose **Reload** and check the latest map before continuing."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Could not save. Check the connection and try again.** Check the connection and retry. **Reload the page and try again. You may be asked to sign in.** Reload and sign in if asked."
+          },
+          {
+            "type": "paragraph",
+            "text": "**This map already has 64 manually added devices.** Remove an unneeded hand-added device before adding another. **This map already has 64 manual links.** Remove an unneeded manual link before adding another. **These two devices already have a manual link.** Check the existing link."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Milepost is building this client’s map. It appears within a few minutes.** Wait a few minutes and try again. **The network map is unavailable. Try again later.** Try again later or ask 8 West IT if it stays unavailable."
+          }
+        ]
+      },
+      "approval": {
+        "approved_by": "fable-5.2",
+        "verdict": "Designer palette, Device and Link panels, Connect, media, auto-save, bar buttons, limits, conflict and save messages, admin-only view page checked against Milepost 99691931."
       }
     },
     {

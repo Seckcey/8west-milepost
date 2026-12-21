@@ -40,6 +40,8 @@ register_shutdown_function(static function () use ($root): void {
     @rmdir($root);
 });
 $portal = dirname(__DIR__);
+require_once __DIR__ . '/page_head_standin.php';
+install_page_help_fixture($root);
 foreach (['snmp_foundation','tenancy','capabilities','snmp_collector_contract','snmp_polling','snmp_network_alerts',
     'snmp_health_monitoring','snmp_health_pilot_stop','snmp_health_pilot','snmp_health_assignment','snmp_interface_history',
     'snmp_network_rules','snmp_interfaces','snmp_lldp_topology','snmp_client_secrets','snmp_network_topology',

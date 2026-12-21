@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/help_page.php';
 require_once __DIR__ . '/computer_rename.php';
 
 function cr_head_fields(PDO $pdo, array $agent, array $user, ?array $inventory): array
@@ -37,6 +38,7 @@ function cr_render_form(array $c): void
           <p class="muted small">The computer must be online. Milepost erases the password on pickup or after 15 minutes.</p>
         </fieldset>
         <button type="submit" class="btn-primary" disabled>Rename this PC</button>
+        <?php if (isset($c['user'])) echo mp_help_link($c['user'], 'mp-rename-computer', newTab: true); ?>
       </form>
     </details>
     <script>

@@ -12,8 +12,8 @@ test('the computer page renders the local gate and leaves the provider read to t
   assert.ok(!/\bbd_deploy_page_context\s*\(/.test(page), 'the initial page must not wait on Bitdefender');
   assert.match(page, /bd_deploy_panel_gate_open\(db\(\)\)/);
   assert.match(page, /mp_bd_protection_local\(db\(\), \(int\)\$agent\['client_id'\], \(int\)\$agent\['id'\], receiptOnly: true\)/);
-  assert.match(page, /bd_deploy_render_panel_placeholder\(\$agent, \$localFacts\)/);
-  assert.match(page, /bd_deploy_render_panel\(null,\s*\$csrf,\s*\$agent\)/);
+  assert.match(page, /bd_deploy_render_panel_placeholder\(\$agent, \$localFacts, \$user\)/);
+  assert.match(page, /bd_deploy_render_panel\(null,\s*\$csrf,\s*\$agent, null, \$user\)/);
   assert.match(page, /assets\/js\/bitdefender-panel\.js\?v=[^\n]*MP_ASSET_VER/);
 });
 
@@ -43,7 +43,7 @@ test('the marked, non-cacheable fragment releases the session before any slow Bi
   assert.match(endpoint, /Cache-Control: no-store/);
   assert.match(endpoint, /X-Milepost-Fragment: bitdefender-panel/);
   assert.match(endpoint, /Content-Type: text\/html; charset=utf-8/);
-  assert.match(endpoint, /catch\s*\(Throwable[^)]*\)\s*\{\s*http_response_code\(503\);\s*echo bd_deploy_render_panel_error\(\)/);
+  assert.match(endpoint, /catch\s*\(Throwable[^)]*\)\s*\{\s*http_response_code\(503\);\s*echo bd_deploy_render_panel_error\(\$user\)/);
 });
 
 test('the loader checks status and the exact marker before reading and replacing the panel', () => {

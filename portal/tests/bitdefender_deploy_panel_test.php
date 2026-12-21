@@ -62,14 +62,40 @@ $context = [
         ['package_ref' => 'pkg_second', 'name' => 'Server AV', 'warnings' => ['edr_sensor_not_included']],
     ],
 ];
+$tech = ['role' => 'tech'];
 $render = static fn(array $overrides, ?int $clientId = 23): string =>
-    bd_deploy_render_panel(array_replace($context, $overrides), $csrf, array_replace($agent, ['client_id' => $clientId]));
+    bd_deploy_render_panel(array_replace($context, $overrides), $csrf, array_replace($agent, ['client_id' => $clientId]), null, $tech);
 $noControls = static fn(string $html): bool => !str_contains($html, '<form')
     && !str_contains($html, 'pkg_first') && !str_contains($html, 'Server AV');
 $formTarget = 'action="agent.php?id=17"';
 $token = 'name="csrf" value="token&lt;&amp;&quot;"';
 
-$html = bd_deploy_render_panel(null, $csrf, $agent);
+foreach ([$tech, ['role' => 'admin']] as $user) {
+    foreach ([
+        'closed' => bd_deploy_render_panel(null, $csrf, $agent, null, $user),
+        'loaded' => bd_deploy_render_panel($context, $csrf, $agent, null, $user),
+        'loading' => bd_deploy_render_panel_placeholder($agent, null, $user),
+        'error' => bd_deploy_render_panel_error($user),
+    ] as $state => $card) {
+        $doc = new DOMDocument();
+        $doc->loadHTML($card, LIBXML_NOERROR | LIBXML_NOWARNING);
+        $xpath = new DOMXPath($doc);
+        $links = $xpath->query('//a[@class="mp-help-link"]');
+        panel_check($links->length === 1
+            && str_contains($card, '<div class="card-head"><h3>Bitdefender protection</h3><a class="mp-help-link" target="_blank" rel="noopener" href="help.php#mp-bitdefender-install"')
+            && $xpath->query('ancestor::form | ancestor::summary | ancestor::label | ancestor::button', $links->item(0))->length === 0,
+            "$state card shows one installation guide outside controls for {$user['role']}");
+    }
+}
+help_catalog_use_dir(__DIR__ . '/missing-help-catalog');
+try {
+    $withoutHelp = $render([]);
+    panel_check(str_contains($withoutHelp, '<h3>Bitdefender protection</h3>') && !str_contains($withoutHelp, 'mp-help-link'),
+        'the loaded card still renders without a catalog');
+} finally {
+    help_catalog_use_dir(null);
+}
+$html = bd_deploy_render_panel(null, $csrf, $agent, null, $tech);
 panel_check(str_contains($html, 'Deployment is not available for this computer')
     && str_contains($html, 'href="bitdefender.php"') && $noControls($html), 'closed gate explains where to review the connection');
 foreach (['already_protected', 'customer_evidence_unavailable', 'customer_company_not_linked', 'customer_gateway_unavailable', 'no_package_available'] as $reason) {
@@ -126,7 +152,7 @@ panel_check(str_contains($blocked, 'Cannot tell') && !str_contains($blocked, 'Re
     'an installation link requires a verdict that allows installation');
 $oldAgent = bd_deploy_render_panel(['customer' => ['client_id' => 23],
     'eligibility' => ['ok' => false, 'reason' => 'agent_version_unsupported']] + $context,
-    $csrf, ['agent_version' => '1.24.0'] + $agent);
+    $csrf, ['agent_version' => '1.24.0'] + $agent, null, $tech);
 panel_check(str_contains($oldAgent, 'agent.php?id=17&amp;tab=details#agent-update">Update Milepost agent</a>')
     && !str_contains($oldAgent, '#client-installation') && $noControls($oldAgent), 'older agents go to the existing update action');
 $html = $render(['customer' => ['client_id' => 23]]);
@@ -188,12 +214,12 @@ $match['may_confirm_match'] = false;
 $html = $render($match);
 panel_check(str_contains($html, 'An admin or technician needs to pick') && $noControls($html), 'matching requires the existing role permission');
 
-$placeholder = bd_deploy_render_panel_placeholder(['id' => '17" onclick="bad']);
-$facts = bd_deploy_render_panel_placeholder($agent, $local);
+$placeholder = bd_deploy_render_panel_placeholder(['id' => '17" onclick="bad'], null, $tech);
+$facts = bd_deploy_render_panel_placeholder($agent, $local, $tech);
 panel_check(str_contains($facts, 'Sophos Endpoint Agent') && str_contains($facts, 'Dec 12') && str_contains($facts, 'Dec 11')
     && str_contains($facts, 'Oct 1') && str_contains($facts, e(bd_deploy_state_text('succeeded'))) && $noControls($facts),
     'the placeholder has local evidence and the receipt before any report arrives');
-$error = bd_deploy_render_panel_error();
+$error = bd_deploy_render_panel_error($tech);
 foreach ([$placeholder, $error] as $card) {
     panel_check(str_contains($card, 'id="bitdefender-deploy"') && str_contains($card, '<h3>Bitdefender protection</h3>')
         && $noControls($card), 'status card keeps its heading and anchor without install controls');

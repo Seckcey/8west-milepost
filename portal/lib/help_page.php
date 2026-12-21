@@ -54,12 +54,13 @@ function mp_help_set(array $user, ?bool &$available = null): array
     return $set;
 }
 
-function mp_help_link(array $user, string $articleId): string
+function mp_help_link(array $user, string $articleId, bool $newTab = false): string
 {
     $row = mp_help_set($user)[$articleId] ?? null;
     if ($row === null) return '';
     $label = e('Help: '.$row['title']);
-    return '<a class="mp-help-link" href="'.e($row['href']).'" aria-label="'.$label.'" title="'.$label.'">?</a>';
+    $target = $newTab ? ' target="_blank" rel="noopener"' : '';
+    return '<a class="mp-help-link"'.$target.' href="'.e($row['href']).'" aria-label="'.$label.'" title="'.$label.'">?</a>';
 }
 
 /** Adapt the output of mp_help_link() for a page where the guide is the only header action. */

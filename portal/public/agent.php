@@ -716,14 +716,14 @@ if ($isWindows && in_array($user['role'] ?? '', ['admin', 'tech'], true)
         }
     }
 }
-$render_pagehead = function () use ($online, $agent, $wolMac, $wolSender, $wolVerdict, $csrf, $isoBadge, $canWake, $agentPlatform, $remoteDecision, $isAdmin, $toolsOn, $liveUptime, $liveUser, $rdRepairAgentOk, $curVer, $canTerminal): void {
+$render_pagehead = function () use ($user, $online, $agent, $wolMac, $wolSender, $wolVerdict, $csrf, $isoBadge, $canWake, $agentPlatform, $remoteDecision, $isAdmin, $toolsOn, $liveUptime, $liveUser, $rdRepairAgentOk, $curVer, $canTerminal): void {
     // The one computer head (lib/computer_head.php), shared with the Mac and Linux page. It decides what to
     // show from these facts and reads nothing itself; the POST handlers above decide who may do what.
     mp_computer_head(['page' => 'agent', 'agent' => $agent, 'platform' => $agentPlatform, 'online' => $online,
         'isAdmin' => $isAdmin, 'remoteDecision' => $remoteDecision, 'liveUser' => $liveUser, 'liveUptime' => $liveUptime,
         'curVer' => $curVer, 'csrf' => $csrf, 'isoBadge' => $isoBadge, 'canWake' => $canWake, 'wolMac' => $wolMac,
         'wolSender' => $wolSender, 'wolVerdict' => $wolVerdict, 'toolsOn' => $toolsOn, 'rdRepairAgentOk' => $rdRepairAgentOk,
-        'canRename' => !empty($agent['can_rename']),
+        'user' => $user, 'canRename' => !empty($agent['can_rename']),
         'canFiles' => $isAdmin && $agentPlatform === 'windows'
             && $agent['client_name'] !== null && ft_enabled(),
         'canTerminal' => $canTerminal]);
@@ -1256,7 +1256,7 @@ $render_quickactions = function () use ($toolsOn, $isAdmin): void {
 <?php
 };
 
-$render_bitdefender = function () use ($csrf, $agent): void {
+$render_bitdefender = function () use ($user, $csrf, $agent): void {
     try {
         // The agent already passed the signed-in tenant's lookup. Keep this gate local to that tenant.
         $gateOpen = tenant_scope((int)$agent['tenant_id'], static fn(): bool => bd_deploy_panel_gate_open(db()));
@@ -1265,7 +1265,7 @@ $render_bitdefender = function () use ($csrf, $agent): void {
     } catch (Throwable $e) {
         $gateOpen = false;
     }
-    echo $gateOpen ? bd_deploy_render_panel_placeholder($agent, $localFacts) : bd_deploy_render_panel(null, $csrf, $agent);
+    echo $gateOpen ? bd_deploy_render_panel_placeholder($agent, $localFacts, $user) : bd_deploy_render_panel(null, $csrf, $agent, null, $user);
 };
 
 $render_runcmd = function () use ($isAdmin, $csrf, $agent): void {

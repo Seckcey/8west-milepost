@@ -17,6 +17,8 @@ nmp_check('the read-only page contains no form, CSRF token or editor script', $v
     && !preg_match('/<form\b|csrf|map-test-token|network_map\.js/i', $body));
 // Inspect the stylesheet actually linked by the page, including the shared shell's three chrome regions.
 $document = nmp_xpath($body);
+nmp_check('the admin map guide opens separately in the header actions',
+    $document->query('//div[@class="page-head-actions"]/a[@href="help.php#mp-network-map" and @target="_blank" and @rel="noopener"]')->length === 1);
 $print = '';
 foreach ($document->query('//link[@rel="stylesheet"]') as $sheet) {
     $path = parse_url($sheet->getAttribute('href'), PHP_URL_PATH);
@@ -27,7 +29,7 @@ foreach ($document->query('//link[@rel="stylesheet"]') as $sheet) {
         $print .= implode("\n", $blocks[1]);
     }
 }
-foreach (['topbar', 'workspace-bar', 'foot'] as $region) {
+foreach (['topbar', 'workspace-bar', 'foot', 'page-head-actions'] as $region) {
     nmp_check("print hides the $region on the map page", $document->query('//*[contains(concat(" ",@class," ")," nm-view ")]')->length === 1
         && preg_match('/[^{}]*\.nm-view\b[^{}]*\.' . $region . '\b[^{}]*\{[^{}]*display\s*:\s*none\b/i', $print) === 1);
 }

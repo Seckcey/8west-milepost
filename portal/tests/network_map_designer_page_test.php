@@ -11,6 +11,8 @@ foreach ([false, true] as $fragment) {
     $r = nmp_call($page, 'admin', 30, $fragment);
     nmp_check("admin gets the $name (received " . $r['status'] . ')', $r['status'] === 200);
     nmp_check("technician gets 403 for $name", nmp_call($page, 'tech', 30, $fragment)['status'] === 403);
+    nmp_check("only the full designer opens help separately", substr_count($r['body'],
+        'target="_blank" rel="noopener" href="help.php#mp-network-map-design"') === ($fragment ? 0 : 1));
     $other = nmp_call($page, 'admin', 31, $fragment);
     nmp_check("other tenant gets 404 for $name", $other['status'] === 404 && !str_contains($other['body'], 'Other tenant'));
     $x = nmp_xpath($r['body']);
