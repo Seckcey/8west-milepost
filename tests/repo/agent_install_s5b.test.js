@@ -40,9 +40,12 @@ test('S5b row 16 the reviewed fleet MSI still has only the two S5 intake rows', 
   assert.ok(wxs.includes(version));
   assert.doesNotMatch(wxs, /rustdesk/i);
   assert.equal(crypto.createHash('sha256').update(wxs).digest('hex'),
-    '49ece3cb142a8b11f0854fb65174af735bfeaa21a7fa456a1080f77a3efc3bd6');
+    'b7a65b22e2c68a17dcc03c80c9d2cf08669cbf16379a22ec5e06c9f81122b685');
   assert.deepEqual([...wxs.matchAll(/<RegistryValue\b[^>]*\bName="(EnrollToken|InstallSource)"[^>]*\bValue="([^"]+)"/g)]
     .map(m => m.slice(1)), [['EnrollToken', '[ENROLLTOKEN]'], ['InstallSource', '[OriginalDatabase]']]);
+  // The receipt has its own slot. The installer never writes the file name into it.
+  assert.deepEqual([...wxs.matchAll(/<RegistryValue\b[^>]*\bName="(VerifiedInstaller|ReceiptSource)"[^>]*\bValue="([^"]+)"/g)]
+    .map(m => m.slice(1)), [['VerifiedInstaller', 'pending'], ['ReceiptSource', 'pending']]);
   assert.doesNotMatch(wxs, /(?:Name|Id)="[^"]*(?:Previous|Pending)/i);
   assert.match(read('agent/EightWestAgent/EightWestAgent.csproj'), /<Version>1\.40\.2<\/Version>/);
 });
