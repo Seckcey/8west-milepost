@@ -1020,13 +1020,7 @@ namespace EightWest.Agent
 
         /* ---------- relay config ---------- */
 
-        /// <summary>
-        /// Apply and VERIFY the portal-managed private-server identity. The LocalService
-        /// RustDesk2.toml is authoritative because it is the profile used by the service.
-        /// Success requires exact host + protected public-key read-back there AND a Running
-        /// service. Result/log text contains booleans and outcome codes only, never values.
-        /// A config-changing restart is deferred while a remote session is active.
-        /// </summary>
+        /// <summary>Check the authoritative service configuration without applying or restarting.</summary>
         internal RustDeskRelayApplyResult ReadExistingRelay()
         {
             if (!IsSafeRelayHost(_relayHost) || !IsSafeRelayKey(_relayKey))
@@ -1038,6 +1032,13 @@ namespace EightWest.Agent
             return result;
         }
 
+        /// <summary>
+        /// Apply and VERIFY the portal-managed private-server identity. The LocalService
+        /// RustDesk2.toml is authoritative because it is the profile used by the service.
+        /// Success requires exact host + protected public-key read-back there AND a Running
+        /// service. Result/log text contains booleans and outcome codes only, never values.
+        /// A config-changing restart is deferred while a remote session is active.
+        /// </summary>
         public RustDeskRelayApplyResult ApplyRelayConfig()
         {
             var result = new RustDeskRelayApplyResult();
@@ -1337,7 +1338,7 @@ namespace EightWest.Agent
             // hbbr. Probe both standard endpoints only after every local readiness gate has
             // passed. This method runs exclusively in optional background/job work; core
             // heartbeat serialization consumes cached receipts and never performs network IO.
-            if (recoverMissingId && relayVerified && service.Running && credentialReady
+            if (relayVerified && service.Running && credentialReady
                 && !string.IsNullOrWhiteSpace(id))
             {
                 endpointReachabilityChecked = true;

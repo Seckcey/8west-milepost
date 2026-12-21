@@ -45,6 +45,7 @@ namespace EightWest.Agent
     public partial class Worker
     {
         public const string RustDeskReadinessContract = "windows_private_relay_v3";
+        private const string LegacyPasswordReview = "legacy_password_unverified ";
 
         // Reported to the portal (enroll/heartbeat) and used by the Updater/SelfHeal as the
         // RUNNING process version. Derived from the executing assembly (set by the csproj
@@ -1864,6 +1865,11 @@ namespace EightWest.Agent
         private string ReportableRustDeskProvisionStatus(bool updateBusy)
         {
             var stored = _state?.RustDeskProvisionStatus ?? "";
+            // Keep the legacy sentinel on disk so the retained password can never become
+            // reportable. The heartbeat describes readiness and carries the review reason.
+            if (stored == AgentState.RustDeskProvisionLegacyStatus
+                && _state.RustDeskProvisionDetail?.StartsWith(LegacyPasswordReview, StringComparison.Ordinal) == true)
+                return AgentState.RustDeskProvisionDegradedStatus;
             bool configuredThisProcess;
             lock (_rustManagerGate) configuredThisProcess = _rustConfigured;
 
@@ -3063,6 +3069,11 @@ namespace EightWest.Agent
                 }
                 var state = _state;
                 bool existing = rust.IsInstalled;
+                // A pending first setup belongs to our installer. Never use that marker
+                // to override an existing password or an explicit repair requirement.
+                bool CanConfigure() => state.HasVerifiedRustDeskCredential()
+                    || ((state.RustDeskFirstConfiguration || state.RustDeskInstallUnconfirmed)
+                        && string.IsNullOrEmpty(state.RustDeskPassword) && !state.RustDeskCredentialNeedsExplicitRepair());
                 if (!existing && (state.RustDeskInstallUnconfirmed || state.RustDeskFirstConfiguration))
                 {
                     outcomeDetail = "installer_unconfirmed_repair_required";
@@ -3082,7 +3093,8 @@ namespace EightWest.Agent
                 bool installed = false;
                 try
                 {
-                    if (!rust.EnsureInstalled())
+                    // EnsureInstalled can start a stopped service, even during a routine check.
+                    if ((!existing || CanConfigure()) && !rust.EnsureInstalled())
                     {
                         // Retry a definite non-start or bad exit on the ordinary backoff.
                         // Silence after launch is not evidence that it is safe to run again.
@@ -3117,20 +3129,18 @@ namespace EightWest.Agent
                     state.Save();
                 }
                 if (!IsCurrentRustDeskManager(rust, generation) || state != _state) return false;
-                if (!state.RustDeskFirstConfiguration || state.HasVerifiedRustDeskCredential())
+                if (!CanConfigure())
                 {
+                    // Keep the review reason even when relay verification fails first.
                     var current = rust.ReadExistingRelay();
-                    var credential = state.HasVerifiedRustDeskCredential();
-                    if (credential && !current.Success) current = rust.ApplyRelayConfig();
-                    var verified = rust.VerifyProvisioningReadiness(current, credential, recoverMissingId: false);
-                    // Report an unverified existing installation even when the relay
-                    // check fails first. Never write the relay or password to test it.
-                    var review = credential ? "" : state.RustDeskProvisionStatus == AgentState.RustDeskProvisionLegacyStatus
-                        ? "legacy_password_unverified " : "unmanaged_password_unknown ";
+                    var verified = rust.VerifyProvisioningReadiness(current, credentialReady: false, recoverMissingId: false);
+                    var review = state.RustDeskProvisionStatus == AgentState.RustDeskProvisionLegacyStatus
+                        ? LegacyPasswordReview : "unmanaged_password_unknown ";
                     outcomeDetail = review + verified.SafeSummary();
-                    return verified.Success;
+                    return false;
                 }
-                RuntimeDiagnostics.Phase("rustdesk_package_configuring");
+                // Verified clients share the session-aware relay repair with first setup.
+                if (state.RustDeskFirstConfiguration) RuntimeDiagnostics.Phase("rustdesk_package_configuring");
                 var relay = rust.ApplyRelayConfig();
                 if (relay == null || !relay.Success)
                 {

@@ -336,6 +336,27 @@ $unknown = $mac; $unknown['os_name'] = 'FreeBSD';
 rr_check(mp_remote_access_decision($unknown, null, true, $now)['reason_codes'] === ['unknown_platform'],
     'F2 unknown platform is quarantined');
 $windows = rr_windows($now);
+foreach (['1.36.0', '1.40.2', '1.40.3'] as $version) {
+    $cold = rr_windows($now, agentVersion: $version);
+    $cold['rustdesk_status_json'] = mp_remote_status_sanitize([
+        'installed' => false, 'service' => 'not-probed', 'id_present' => false,
+        'readiness_contract' => MP_REMOTE_WINDOWS_READINESS_CONTRACT, 'provision_status' => 'degraded',
+    ], '', $now, true);
+    $decision = mp_remote_access_decision($cold, null, null, $now);
+    rr_check(in_array('device_id_not_current', $decision['reason_codes'], true)
+        && mp_remote_windows_password_review($cold) === null
+        && mp_remote_access_decision(rr_windows($now, agentVersion: $version), null, null, $now)['state'] === 'ready',
+        "Windows $version requires fresh proof after startup even with a stored ID");
+}
+foreach (['legacy_password_unverified' => 'legacy', 'unmanaged_password_unknown' => 'unknown'] as $prefix => $review) {
+    $unverified = rr_windows($now, provision: 'degraded', currentHeartbeatCredential: false,
+        agentVersion: '1.40.2', provisionDetail: $prefix . ' outcome=credential_not_verified');
+    rr_check(mp_remote_windows_password_review($unverified) === $review
+        && mp_remote_access_decision($unverified, null, null, $now)['state'] === 'blocked',
+        "Windows preserves $review review despite a stored portal password");
+}
+rr_check(mp_remote_windows_password_review(rr_windows($now, provision: 'legacy')) === 'legacy',
+    'Older legacy receipts still request legacy password review');
 $windowsReady = mp_remote_access_decision($windows, null, null, $now);
 rr_check($windowsReady['state'] === 'ready' && $windowsReady['launch_allowed']
     && $windowsReady['credential_allowed'] && $windowsReady['reason_codes'] === [],
