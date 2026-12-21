@@ -141,8 +141,8 @@ function mp_fleet_snapshot(PDO $pdo, array $config, string $revision, array $row
 const MP_FLEET_AUTH_AGE_SECONDS = 900;
 const MP_FLEET_MFA_NOTICE = 'Sign in through 8 West ID with a second factor, or ask your administrator to enable it for your account.';
 
-// Only the protected switch-on operation requires a new sign-in. Every launch
-// (including the nominated pilot under a fleet profile) needs a current version.
+// Only switch-on requires a recent sign-in. Staff launches, including the pilot,
+// require a current session version. The pilot PC uses its original device checks.
 function mp_fleet_fresh_claims(): ?array
 {
     $claims = mp_fleet_verified_claims(true);
@@ -253,8 +253,10 @@ function mp_fleet_progress(PDO $pdo, array $staff, string $attempt, array $claim
 function mp_fleet_attempt_actor(PDO $pdo, array $device, string $attempt, ?callable $feedReader = null): ?array
 {
     if ($pdo->inTransaction() || tenant_require() !== $device['tenant_id'] || !mp_frontera_attempt($attempt)) return null;
+    // The two tables may have inherited different collations. Both identity fields must match exactly.
     $q = tenant_prepare($pdo, 'SELECT f.user_id,f.staff_role,f.subject,f.session_version FROM frontera_attempts f
-        JOIN users u ON u.tenant_id=f.tenant_id AND u.id=f.user_id AND u.role=f.staff_role AND BINARY u.suite_subject=BINARY f.subject
+        JOIN users u ON u.tenant_id=f.tenant_id AND u.id=f.user_id
+          AND BINARY u.role=BINARY f.staff_role AND BINARY u.suite_subject=BINARY f.subject
         WHERE f.tenant_id=? AND f.client_id=? AND f.agent_id=? AND f.generation=? AND f.attempt_hash=UNHEX(?)
           AND f.last_verified_at>=UTC_TIMESTAMP()-INTERVAL 150 SECOND AND u.is_active=1 AND u.removed_at IS NULL');
     $q->execute([$device['tenant_id'], $device['client_id'], $device['agent_id'], $device['generation'], hash('sha256', $attempt)]);
@@ -265,9 +267,11 @@ function mp_fleet_attempt_actor(PDO $pdo, array $device, string $attempt, ?calla
     return ['user_id' => (int)$actor['user_id'], 'role' => $actor['staff_role']];
 }
 
-function mp_fleet_launch(PDO $pdo, array $snapshot, array $reply, array $fields, bool $supported, ?callable $transport): array
+function mp_fleet_launch(PDO $pdo, array $snapshot, array $reply, array $fields, bool $supported, ?callable $transport,
+    FronteraTunnelDiagnostic $diagnostic): array
 {
     $staff = $snapshot['staff'];
+    $diagnostic->code = 'fleet_attempt';
     $actor = mp_fleet_attempt_actor($pdo, $staff, $reply['attempt']);
     if ($actor === null) {
         // Connect and the first launch poll can cross. Send no authority.
@@ -278,9 +282,9 @@ function mp_fleet_launch(PDO $pdo, array $snapshot, array $reply, array $fields,
     if (!$supported || $actor['user_id'] !== $reply['user_id'] || $actor['role'] !== $reply['role']) {
         mp_frontera_tunnel_best_effort_revoke($snapshot['config'], $staff,
             mp_frontera_tunnel_public_key_binding($fields['public_key']), $reply['attempt'], $transport);
-        return mp_frontera_tunnel_unavailable();
+        return $diagnostic->refuse($supported ? 'fleet_actor' : 'fleet_support');
     }
-    if (!isset($snapshot['fleet_policy'])) return $reply;
+    $diagnostic->code = 'fleet_receipt';
     $fleet = $snapshot['config']['fleet'];
     $enrollment = mp_frontera_device_identity(['id' => $staff['agent_id']] + $staff + $snapshot['enrollment_marker']);
     $reply['support'] = ['scope' => 'screen_and_control', 'enrollment_generation' => $enrollment['generation'],

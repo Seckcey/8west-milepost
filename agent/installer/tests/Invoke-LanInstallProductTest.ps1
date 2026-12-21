@@ -24,6 +24,7 @@ $hadTokenPolicy = $false
 $previousTokenPolicy = 0
 $restoreTokenPolicy = $false
 $tempAccount = $null
+$coreSigner = $null
 $lastEntryLines = @()
 
 function New-FixtureSecret {
@@ -165,6 +166,7 @@ function Invoke-Entry([string]$Variant, [switch]$Expiry, [string]$Mode = 'machin
     $nonce = [guid]::NewGuid().ToString('N')
     [void]$nonces.Add("milepost-$nonce")
     $body = @{ ip = $address; fixture = $Variant; level = $level; job_id = $jobId; nonce = $nonce; mode = $Mode }
+    if ($Variant -ceq 'core') { $body['core_sha256'] = $coreHash }
     if ($Mode -cne 'machine') {
         $body['cred_user'] = $CredAccount
         $body['cred_pass'] = $CredValue
@@ -196,7 +198,7 @@ function Invoke-Entry([string]$Variant, [switch]$Expiry, [string]$Mode = 'machin
     Write-Host $receipt[0]
     $receipt[0].Substring('LAN-INSTALL-PRODUCT-RESULT '.Length) | ConvertFrom-Json
 }
-function Assert-InstalledFixture($Result) {
+function Assert-InstalledResult($Result) {
     if ($Result.v -ne 1 -or @($Result.targets).Count -ne 1) { throw 'Unexpected fixture result envelope.' }
     $row = $Result.targets[0]
     if ($row.ip -cne $address -or $row.state -cne 'installed' -or $row.cleanup -cne 'done' -or $null -eq $row.msi_exit -or
@@ -204,12 +206,15 @@ function Assert-InstalledFixture($Result) {
         ($Result.states -join ',') -cne 'checking,copying,starting,installing,installed') {
         throw 'Unexpected installed fixture result or progress sequence.'
     }
+    Assert-NoResidue
+}
+function Assert-InstalledFixture($Result) {
+    Assert-InstalledResult $Result
     $marker = Get-ItemProperty -LiteralPath $registry
     if ($marker.Marker -ne 1 -or $marker.PortalSeen -cne 'https://portal.example.test' -or $marker.TokenSeen -ne 1) {
         throw 'The installer did not record the expected properties.'
     }
     if (!(Product-Installed $product.ok)) { throw 'The fixture is absent from Windows Installer.' }
-    Assert-NoResidue
     Remove-FixtureProduct $product.ok
     if (Test-Path -LiteralPath $registry) { throw 'A fixture registry marker remains.' }
 }
@@ -371,6 +376,28 @@ try {
         }
     }
 
+    # The marker fixtures do not run the Agent. Push a test-signed core through
+    # the same staging and task path, then compare against the retained original.
+    if ((Get-Service EightWestAgent -ErrorAction SilentlyContinue) -or (Test-Path 'HKLM:\SOFTWARE\8WestIT\Agent')) {
+        throw 'The core fixture requires a fresh runner.'
+    }
+    . "$PSScriptRoot/InstallerReceipt.ps1"
+    . "$PSScriptRoot/ModuleFileEvidence.ps1"
+    . "$PSScriptRoot/New-UpdaterTestMedia.ps1"
+    $scenario = 'LAN'
+    $signerParameters = @{ CertStoreLocation='Cert:\CurrentUser\My'; KeyExportPolicy='NonExportable'; NotAfter=(Get-Date).AddDays(1) }
+    $coreSigner = New-TestSigner 'LAN'
+    & "$repo/agent/build-templates.ps1" -FronteraDirectory $env:MP_FRONTERA_INPUT -FronteraWakeTarget 'wss://wake.example.test' `
+        -SigningMode Test -CertificateThumbprint $coreSigner.Thumbprint
+    $core = Join-Path $root 'core.msi'
+    Copy-Item -LiteralPath "$repo/agent/dist/templates/agent-template-core.msi" -Destination $core
+    $coreHash = FileHash $core
+    [void]$hashes.Add($coreHash)
+    $product.core = Get-FixtureMsiProperty $core ProductCode
+    Assert-InstalledResult (Invoke-Entry 'core')
+    Assert-InstallerReceipt $core $version
+    Remove-FixtureProduct $product.core
+
     # Phase D: task self-delete (reported, not gating)
     $expired = $false
     try {
@@ -438,6 +465,12 @@ try {
             }
         }
     } catch { $cleanupFailures.Add('folder inventory') }
+    if ($coreSigner) {
+        try { Remove-Item -LiteralPath ('Cert:\LocalMachine\Root\' + $coreSigner.Thumbprint) }
+        catch { $cleanupFailures.Add('test trust') }
+        try { Remove-Item -LiteralPath ('Cert:\CurrentUser\My\' + $coreSigner.Thumbprint) -DeleteKey }
+        catch { $cleanupFailures.Add('test signer') }
+    }
     try { if (Test-Path -LiteralPath $request) { [IO.File]::Delete($request) } } catch { $cleanupFailures.Add('request file') }
     $resolved = (Resolve-Path -LiteralPath $root).Path
     $parent = [IO.Path]::GetFullPath($env:RUNNER_TEMP).TrimEnd('\')

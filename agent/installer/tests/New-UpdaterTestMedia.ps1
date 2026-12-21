@@ -92,7 +92,7 @@ function Build-UpdaterMedia {
     $product = Join-Path $repo 'agent/installer/Product.wxs'
     $rollback = Join-Path $root 'Rollback.wxs'
     if ($Group -eq 'rollback') {
-        & (Join-Path $PSScriptRoot 'New-ForcedRollbackProduct.ps1') -InputWxs $product -OutputWxs $rollback
+        & (Join-Path $PSScriptRoot 'New-ForcedRollbackProduct.ps1') -InputWxs $product -OutputWxs $rollback -AfterReceiptStaging
     }
     $deps = Build-MsiDependencies (Join-Path $repo 'agent') 'S6'
     $manifest = Get-Content -Raw (Join-Path $repo 'agent/signing/signing-manifest.json') | ConvertFrom-Json

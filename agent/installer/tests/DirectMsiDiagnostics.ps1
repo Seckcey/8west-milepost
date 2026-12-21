@@ -76,6 +76,10 @@ function Assert-Log([string]$Path, [string]$Phase) {
     for ($index = 0; $index -lt $lines.Length; $index++) {
         $line = $lines[$index]
         $number = $index + 1
+        if ($line -match 'RegAddValue\(Name=ReceiptSource,Value=(?!pending,)' ) {
+            $problems.Add("Receipt source leaked in installer log at line $number.")
+            continue
+        }
         Test-PublicHex $line "line $number" $problems
         if ($Phase -cne 'property') { continue }
         $hasToken = $line.IndexOf($instruction, [StringComparison]::OrdinalIgnoreCase) -ge 0

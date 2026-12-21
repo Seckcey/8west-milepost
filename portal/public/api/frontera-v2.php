@@ -11,46 +11,76 @@ function mp_frontera_tunnel_device_reply(array $reply, int $status = 200): never
     exit;
 }
 
+// Share one empty marker across PHP workers, including when MySQL itself is
+// unavailable. Only a successful marker creation earns a log line.
+function mp_frontera_tunnel_device_failure(string $code, int $status, int $agentId = 0): never
+{
+    $dir = sys_get_temp_dir() . '/mp-frontera-refused-' . hash('sha256', __DIR__);
+    if (!is_dir($dir)) @mkdir($dir, 0700);
+    $key = "$agentId/$code/" . intdiv(time(), 150);
+    $marker = $dir . '/' . hash('sha256', $key);
+    if (@mkdir($marker, 0700)) {
+        error_log('Frontera device: ' . $code);
+        // Occasionally retire only old, empty markers left by this route.
+        if (mt_rand(1, 128) === 1 && !is_link($dir)) {
+            foreach (@glob($dir . '/*', GLOB_ONLYDIR | GLOB_NOSORT) ?: [] as $old) {
+                if (mp_frontera_tunnel_sha256_hex(basename($old)) && !is_link($old)
+                    && (@filemtime($old) ?: PHP_INT_MAX) < time() - 86400) @rmdir($old);
+            }
+        }
+    }
+    mp_frontera_tunnel_device_reply(mp_frontera_tunnel_unavailable(), $status);
+}
+
 security_headers();
 header('Cache-Control: no-store, private, max-age=0');
 header('Referrer-Policy: no-referrer');
 header('Content-Type: application/json; charset=utf-8');
-$unavailable = mp_frontera_tunnel_unavailable();
-
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
     header('Allow: POST');
-    mp_frontera_tunnel_device_reply($unavailable, 405);
+    mp_frontera_tunnel_device_failure('method', 405);
 }
 if (!mp_frontera_is_https() || ($_SERVER['QUERY_STRING'] ?? '') !== '') {
-    mp_frontera_tunnel_device_reply($unavailable, 400);
+    mp_frontera_tunnel_device_failure('request_uri', 400);
 }
 enforce_https();
 if (($_SERVER['CONTENT_TYPE'] ?? '') !== 'application/json' || isset($_SERVER['HTTP_CONTENT_ENCODING'])) {
-    mp_frontera_tunnel_device_reply($unavailable, 415);
+    mp_frontera_tunnel_device_failure('content_type', 415);
 }
 
+$diagnostic = new FronteraTunnelDiagnostic();
+$agentId = 0;
 try {
     $agent = require_agent();
+    $agentId = (int)$agent['id'];
+    $diagnostic->code = 'request_body';
     $body = file_get_contents('php://input', false, null, 0, MP_FRONTERA_TUNNEL_BODY_LIMIT + 1);
     if (!is_string($body) || strlen($body) > MP_FRONTERA_TUNNEL_BODY_LIMIT) {
-        mp_frontera_tunnel_device_reply($unavailable, 413);
+        mp_frontera_tunnel_device_failure('body_limit', 413, $agentId);
     }
     $request = mp_frontera_tunnel_parse_device_request($body);
     if ($request === null) {
-        mp_frontera_tunnel_device_reply($unavailable, 400);
+        mp_frontera_tunnel_device_failure('request_invalid', 400, $agentId);
     }
 
+    $diagnostic->code = 'tenant';
     $tenantId = tenant_of_agent($agent);
     tenant_bind($tenantId);
     $pdo = db();
     $operation = $request['op'];
     unset($request['protocol'], $request['op']);
     $reply = mp_frontera_tunnel_device_call($pdo, $agent, $operation, $request,
-        supportV1: ($_SERVER['HTTP_X_FRONTERA_SUPPORT'] ?? '') === 'v1');
+        supportV1: ($_SERVER['HTTP_X_FRONTERA_SUPPORT'] ?? '') === 'v1', diagnostic: $diagnostic);
+    if ($reply['state'] === 'unavailable') {
+        mp_frontera_tunnel_device_failure($diagnostic->code, 200, $agentId);
+    }
     if ($operation === 'register_host' && $reply['state'] === 'connected') {
+        $diagnostic->code = 'registration_audit';
         mp_frontera_tunnel_audit($pdo, $tenantId, null, (int)$agent['id'], 'frontera_tunnel_host_registered');
     }
     mp_frontera_tunnel_device_reply($reply);
 } catch (Throwable $e) {
-    mp_frontera_tunnel_device_reply($unavailable, 503);
+    // Never log exception messages, SQL, request data, identity or keys.
+    $suffix = $e instanceof PDOException ? '_sql_' . (int)($e->errorInfo[1] ?? 0) : '_exception';
+    mp_frontera_tunnel_device_failure($diagnostic->code . $suffix, 503, $agentId);
 }

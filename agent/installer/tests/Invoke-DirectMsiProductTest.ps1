@@ -5,6 +5,7 @@ Set-StrictMode -Version Latest
 if ($env:GITHUB_ACTIONS -ne 'true' -or $env:ImageOS -ne 'win22' -or !$env:RUNNER_TEMP -or ![Environment]::Is64BitProcess) {
     throw 'The installed direct MSI test requires a disposable x64 GitHub windows-2022 runner.'
 }
+. "$PSScriptRoot/InstallerReceipt.ps1"
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
 $root = Join-Path $env:RUNNER_TEMP 'milepost-direct-msi'
 $vendor = [IO.Path]::GetFullPath((Join-Path $env:ProgramData '8WestIT'))
@@ -165,6 +166,7 @@ function Show-InstallObservations {
         [IO.File]::WriteAllText((Join-Path $root 'phase'),'observations',[Text.Encoding]::ASCII)
         $neutral = Join-Path $root 'Milepost.msi'
         Invoke-TestMsi @('/i',('"{0}"' -f $neutral),'/qn',"PORTAL=$origin","ENROLLKEY=$fixtureKey",'/l*v',('"{0}"' -f $log))
+        try { Assert-InstallerReceipt $neutral $receiptVersion } catch { Add-TrialFailure $_ }
         if (!(Select-String -LiteralPath $log -Pattern '^=== .*logging' -Quiet)) { throw 'No verbose Windows Installer log for the ENROLLKEY observation.' }
         $hits = @(Select-String -LiteralPath $log -SimpleMatch $fixtureKey)
         if ($hits.Count) {
@@ -174,6 +176,7 @@ function Show-InstallObservations {
             Write-Host "EXISTING ISSUE (not S5): ENROLLKEY in verbose log: yes, line $($hit.LineNumber), $(Protect-FixtureLine $hit.Line)"
         } else { Write-Host 'EXISTING ISSUE (not S5): ENROLLKEY in verbose log: no' }
         Invoke-TestMsi @('/i',('"{0}"' -f $saved),'/qn',"PORTAL=$origin",'/l*v',('"{0}"' -f $again))
+        try { Assert-InstallerReceipt $saved $receiptVersion } catch { Add-TrialFailure $_ }
         $lines = [IO.File]::ReadAllLines($again)
         if (!($lines -match '^=== .*logging')) { throw 'No verbose Windows Installer log for the same-version observation.' }
         $writes = @{ EnrollToken=0; InstallSource=0 }
@@ -229,6 +232,7 @@ try {
     $catalog = "$repo/agent/dist/packages/$commit/windows-package-catalog.json"
     & "$repo/agent/signing/Test-CoreReleaseInterlock.ps1" -CatalogPath $catalog -MsiPath $msi.FullName
     $publicDigests = Get-DirectMsiDigests $msi.FullName $catalog $repo
+    $receiptVersion = (Get-Content -Raw -LiteralPath $catalog | ConvertFrom-Json).versions.agent
 
     $site = Join-Path $root 'publication'
     $tree = Join-Path $site 'installers'
@@ -313,6 +317,7 @@ try {
         if ($phase -ceq 'property') { $options += "ENROLLTOKEN=$instruction" }
         try {
             Invoke-TestMsi ($options + @('/l*v',('"{0}"' -f $log)))
+            Assert-InstallerReceipt $media $receiptVersion
             if ($phase -ceq 'empty') {
                 $expected = 'This installer has no enrollment token. Download it again from the portal, or run msiexec with ENROLLTOKEN=...'
                 Wait-Proof 'the local recovery instruction' { (Test-Path -LiteralPath $serviceLog) -and (Select-String -LiteralPath $serviceLog -SimpleMatch $expected -Quiet) }
@@ -345,6 +350,10 @@ try {
                     } 1320 # 60s to offer + 900s spread rounded to a heartbeat + 120s for two post-refusal heartbeats + 240s margin.
                     Assert-RefreshStateAndLogs
                 }
+            }
+            if ($phase -ceq 'empty') {
+                Invoke-TestMsi @('/fvomus',('"{0}"' -f $media),'/qn',"PORTAL=$origin",'/norestart')
+                Assert-InstallerReceipt $media $receiptVersion
             }
         } catch { Add-TrialFailure $_ }
         finally {

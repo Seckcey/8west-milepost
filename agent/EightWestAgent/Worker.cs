@@ -183,6 +183,7 @@ namespace EightWest.Agent
         public void Start()
         {
             StartFronteraPause();
+            if (_runtimeTestHooks == null) BackgroundWork.Start("InstallerReceipt", () => FleetInstaller.WatchReceipt(_stop));
             _thread = BackgroundWork.Start("EightWestAgentWorker", Run);
         }
 

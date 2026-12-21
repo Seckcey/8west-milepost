@@ -68,6 +68,29 @@ namespace EightWest.Agent
             return false;
         }
 
+        // Service startup can precede commit even on PCs with RustDesk already installed.
+        // A stopped service leaves rollback and the next install in charge of their rows.
+        internal static readonly TimeSpan ReceiptWait = TimeSpan.FromMinutes(15);
+
+        internal static void WatchReceipt(System.Threading.WaitHandle stop)
+        {
+            using (var key = InstallIntake.OpenRegistry())
+                if (string.IsNullOrEmpty(key.Read("ReceiptSource"))) return;
+            // The commit reads this slot after the service start, registration and commit. Never race a slow PC.
+            if (stop.WaitOne(ReceiptWait)) return;
+            using (var key = InstallIntake.OpenRegistry())
+                if (ClearExpiredSource(key))
+                    RuntimeDiagnostics.Phase("installer_receipt", "version=" + Worker.Version + " outcome=commit_timeout");
+        }
+
+        internal static bool ClearExpiredSource(IInstallIntakeKey key)
+        {
+            if (key.Read("InstallCommitVersion") == Worker.Version || string.IsNullOrEmpty(key.Read("ReceiptSource")))
+                return false;
+            key.Write("ReceiptSource", "");
+            return true;
+        }
+
         internal static bool CheckMaintenance()
         {
             if (RemoteIdle()) return true;
@@ -97,32 +120,72 @@ namespace EightWest.Agent
             using (var hash = SHA256.Create()) return FronteraTunnelProof.Hex(hash.ComputeHash(file));
         }
 
-        // The final MSI cannot contain its own hash. Hash the immutable signed source while
-        // pinned at commit and bind it to the executable seal, before the installer cache rotates.
-        internal static void SaveInstallation()
+        // MSI has stopped the old service and written the registry rows. A repair
+        // that left the component alone must not reuse an earlier intake instruction.
+        internal static void StageReceiptSource()
         {
             try
             {
-                using (var machine = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
-                using (var key = machine.OpenSubKey(Settings, true))
-                {
-                    var source = key?.GetValue("InstallSource") as string;
-                    if (string.IsNullOrEmpty(source) || !Path.IsPathRooted(source) || source.StartsWith(@"\\", StringComparison.Ordinal)
-                        || !string.Equals(Path.GetExtension(source), ".msi", StringComparison.OrdinalIgnoreCase)) return;
-                    using (var file = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read))
-                    using (var agent = File.OpenRead(typeof(Worker).Assembly.Location))
-                    {
-                        if (file.Length >= 30000000 || PackageSignerPolicy.VerifyFile(source, null) == SignerRoute.None
-                            || WindowsPackageUpdate.Property(source, "ProductVersion") != Worker.Version + ".0"
-                            || WindowsPackageUpdate.Property(source, "MP_PACKAGE_LAYOUT") != "core-v2") return;
-                        var seal = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(
-                            WindowsPackageUpdate.Property(source, "MP_PACKAGE_FEATURES"));
-                        if (!Equals(seal["agent_exe_sha256"], Digest(agent))) return;
-                        key.SetValue("VerifiedInstaller", Worker.Version + "/" + Digest(file));
-                    }
-                }
+                using (var key = InstallIntake.OpenRegistry()) StageReceiptSource(key);
             }
-            catch { Log.Warn("Could not verify the signed installer source. Fleet discovery will wait for a valid receipt."); }
+            catch { /* Optional evidence. Commit still clears the slot. */ }
+        }
+
+        internal static void StageReceiptSource(IInstallIntakeKey key)
+        {
+            if (key.Read("ReceiptSource") == "pending")
+                key.Write("ReceiptSource", key.Read("InstallSource") ?? "");
+        }
+
+        internal static void SaveInstallation()
+        {
+            string outcome;
+            try
+            {
+                using (var key = InstallIntake.OpenRegistry()) outcome = SaveInstallation(key, VerifiedDigest);
+            }
+            catch (CryptographicException) { outcome = "signature_refused"; }
+            catch (UpdateFailure) { outcome = "rejected"; }
+            catch (FileNotFoundException) { outcome = "missing"; }
+            catch (DirectoryNotFoundException) { outcome = "missing"; }
+            catch { outcome = "error"; }
+            RuntimeDiagnostics.Phase("installer_receipt", "version=" + Worker.Version + " outcome=" + outcome);
+        }
+
+        internal static string SaveInstallation(IInstallIntakeKey key, Func<string, string> verify)
+        {
+            // Consume before any file or publisher check. Even a malformed registry
+            // value or a disappearing download must not leave a credential on disk.
+            string source;
+            try { source = key.Read("ReceiptSource"); }
+            finally { key.Write("ReceiptSource", ""); }
+
+            if (string.IsNullOrEmpty(source) || source == "pending") return "no_source";
+            if (source.StartsWith(@"\\", StringComparison.Ordinal)) return "unc";
+            if (!Path.IsPathRooted(source) || !string.Equals(Path.GetExtension(source), ".msi", StringComparison.OrdinalIgnoreCase))
+                return "invalid_source";
+            var digest = verify(source);
+            if (digest == null) return "rejected";
+            key.Write("VerifiedInstaller", Worker.Version + "/" + digest);
+            return "verified";
+        }
+
+        // The final MSI cannot contain its own hash. Hash the immutable signed source while
+        // pinned at commit and bind it to the executable seal, before the installer cache rotates.
+        private static string VerifiedDigest(string source)
+        {
+            using (var file = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (var agent = File.OpenRead(typeof(Worker).Assembly.Location))
+            {
+                if (file.Length >= 30000000) return null;
+                try { if (PackageSignerPolicy.VerifyFile(source, null) == SignerRoute.None) return null; }
+                catch (UpdateFailure) { throw new CryptographicException(); } // Keep a refused signer apart from a wrong package.
+                if (WindowsPackageUpdate.Property(source, "ProductVersion") != Worker.Version + ".0"
+                    || WindowsPackageUpdate.Property(source, "MP_PACKAGE_LAYOUT") != "core-v2") return null;
+                var seal = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(
+                    WindowsPackageUpdate.Property(source, "MP_PACKAGE_FEATURES"));
+                return Equals(seal["agent_exe_sha256"], Digest(agent)) ? Digest(file) : null;
+            }
         }
 
         internal static FronteraTunnelOffer.FleetInstallation ReadInstallation(string console)

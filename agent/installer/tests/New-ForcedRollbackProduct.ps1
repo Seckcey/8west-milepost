@@ -1,13 +1,15 @@
 <#
   Writes a CI-only derivative of the current production Product.wxs with one
-  Type-19 custom action sequenced immediately after RemoveExistingProducts.
+  Type-19 custom action sequenced immediately after RemoveExistingProducts,
+  or a deferred failure after the new registry rows have actually been written.
   The production source is never modified, and the derived MSI is never a
   release artifact; it exists solely to exercise transactional rollback.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$InputWxs,
-    [Parameter(Mandatory)][string]$OutputWxs
+    [Parameter(Mandatory)][string]$OutputWxs,
+    [switch]$AfterReceiptStaging
 )
 
 Set-StrictMode -Version Latest
@@ -36,13 +38,26 @@ if ($null -ne $document.SelectSingleNode("//*[@Id='ForceRollbackAfterRemove']", 
 }
 
 $customAction = $document.CreateElement('CustomAction', $namespace)
-$customAction.SetAttribute('Id', 'ForceRollbackAfterRemove')
-$customAction.SetAttribute('Error', 'CI rollback proof: failure after RemoveExistingProducts.')
+$sequenceAction = $document.CreateElement('Custom', $namespace)
+if ($AfterReceiptStaging) {
+    # A Type-19 error would fire while scheduling and never exercise registry undo.
+    # Run the checked start probe while the old service is gone and the new one
+    # has not started. It must fail inside the execution script.
+    $customAction.SetAttribute('Id', 'ForceRollbackAfterStaging')
+    $customAction.SetAttribute('BinaryRef', 'CompanionUpdateHelper')
+    $customAction.SetAttribute('ExeCommand', '--confirm-agent-start')
+    $customAction.SetAttribute('Execute', 'deferred')
+    $customAction.SetAttribute('Impersonate', 'no')
+    $customAction.SetAttribute('Return', 'check')
+    $sequenceAction.SetAttribute('After', 'StageReceiptSource')
+} else {
+    $customAction.SetAttribute('Id', 'ForceRollbackAfterRemove')
+    $customAction.SetAttribute('Error', 'CI rollback proof: failure after RemoveExistingProducts.')
+    $sequenceAction.SetAttribute('After', 'RemoveExistingProducts')
+}
 [void]$package.InsertBefore($customAction, $sequence)
 
-$sequenceAction = $document.CreateElement('Custom', $namespace)
-$sequenceAction.SetAttribute('Action', 'ForceRollbackAfterRemove')
-$sequenceAction.SetAttribute('After', 'RemoveExistingProducts')
+$sequenceAction.SetAttribute('Action', $customAction.GetAttribute('Id'))
 $sequenceAction.SetAttribute('Condition', 'WIX_UPGRADE_DETECTED')
 [void]$sequence.AppendChild($sequenceAction)
 

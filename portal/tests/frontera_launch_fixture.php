@@ -166,7 +166,7 @@ function frontera_fixture_start(string $root): array
     }
     // Check the route's cache headers independently of PHP's automatic session cache limiter.
     $command = [...$php, '-d', 'display_errors=0', '-d', 'log_errors=1', '-d', 'session.save_path=' . $root . '/sessions',
-        '-d', 'session.cache_limiter=', '-d', 'opcache.enable_cli=0',
+        '-d', 'session.cache_limiter=', '-d', 'opcache.enable=0', '-d', 'opcache.enable_cli=0',
         '-S', $address, '-t', $root . '/public'];
     $server = proc_open($command, [
         0 => ['pipe', 'r'],

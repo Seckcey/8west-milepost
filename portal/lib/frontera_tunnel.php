@@ -661,10 +661,11 @@ function mp_frontera_tunnel_device_snapshot(
         $row = mp_frontera_device_enrollment($pdo, $config['tenant_id'], $authenticated, true);
         if (!$row || !mp_frontera_tunnel_config_current($rawFrontera, $rawBaseUrl, $revision)) return null;
         $snapshot = mp_fleet_snapshot($pdo, $config, $revision, $row, $requireOnline);
-        if ($attempt !== null && $snapshot !== null) {
+        // Only a renewable lease needs an actor from the attempt table. The
+        // standing pilot already re-reads its nominated staff and approval.
+        if ($attempt !== null && isset($snapshot['fleet_policy'])) {
             $actor = mp_fleet_attempt_actor($pdo, $snapshot['staff'], $attempt);
-            if ($actor === null || (isset($snapshot['staff']['user_id'])
-                && ($snapshot['staff']['user_id'] !== $actor['user_id'] || $snapshot['staff']['role'] !== $actor['role']))) return null;
+            if ($actor === null) return null;
             $snapshot['staff'] += $actor;
             $snapshot['config']['staff_user_id'] = $actor['user_id'];
         }
@@ -755,19 +756,21 @@ function mp_frontera_tunnel_guarded_call(
     string $operation,
     array $operationFields = [],
     bool $deviceSide = false,
-    ?callable $transport = null
+    ?callable $transport = null,
+    ?FronteraTunnelDiagnostic $diagnostic = null
 ): array {
+    $diagnostic ??= new FronteraTunnelDiagnostic();
     $unavailable = mp_frontera_tunnel_unavailable();
     if ($deviceSide) {
         $deviceFields = mp_frontera_tunnel_device_fields($operation, $operationFields);
         if ($deviceFields === null) {
-            return $unavailable;
+            return $diagnostic->refuse('device_operation');
         }
         if (array_key_exists('generation', $operationFields)) {
             $deviceFields[] = 'generation';
         }
         if (!mp_frontera_tunnel_require_exact_fields($operationFields, $deviceFields)) {
-            return $unavailable;
+            return $diagnostic->refuse('device_fields');
         }
     } elseif (!in_array($operation, ['status', 'connect', 'progress', 'viewer', 'stop'], true)
         || array_key_exists('protocol', $operationFields) || array_key_exists('op', $operationFields)) {
@@ -775,13 +778,14 @@ function mp_frontera_tunnel_guarded_call(
     }
 
     $requireOnline = !in_array($operation, ['stop', 'registration_status'], true);
+    $diagnostic->code = 'snapshot_before';
     $before = $snapshotReader($requireOnline);
     if (!mp_frontera_tunnel_valid_snapshot($before, $requireOnline)) {
         return $unavailable;
     }
 
     if (!mp_frontera_tunnel_console_request_fits($before, $operation, $operationFields)) {
-        return $unavailable;
+        return $diagnostic->refuse('console_payload');
     }
 
     $staff = $before['staff'];
@@ -791,13 +795,13 @@ function mp_frontera_tunnel_guarded_call(
     $bridgeFields = [];
     foreach ($identityKeys as $idKey) {
         if (array_key_exists($idKey, $operationFields) && $operationFields[$idKey] !== $staff[$idKey]) {
-            return $unavailable;
+            return $diagnostic->refuse('device_identity');
         }
         $bridgeFields[$idKey] = $staff[$idKey];
     }
     foreach ($operationFields as $fieldKey => $fieldValue) {
         if (!is_string($fieldKey)) {
-            return $unavailable;
+            return $diagnostic->refuse('field_key');
         }
         if (!in_array($fieldKey, $identityKeys, true)) {
             $bridgeFields[$fieldKey] = $fieldValue;
@@ -808,7 +812,7 @@ function mp_frontera_tunnel_guarded_call(
     if ($operation === 'poll' && isset($before['fleet_policy'], $bridgeFields['payload'])) $bridgeFields['wake_hint'] = true;
     if ($operation === 'registration_open' && isset($before['fleet_policy'])) $bridgeFields['fleet'] = true;
     if (mp_frontera_tunnel_build_request($operation, $bridgeFields) === null) {
-        return $unavailable;
+        return $diagnostic->refuse('request_shape');
     }
 
     $knownBinding = $deviceSide
@@ -816,7 +820,7 @@ function mp_frontera_tunnel_guarded_call(
         : (mp_frontera_tunnel_sha256_hex($bridgeFields['binding'] ?? null) ? $bridgeFields['binding'] : null);
     $knownAttempt = mp_frontera_attempt($bridgeFields['attempt'] ?? null) ? $bridgeFields['attempt'] : null;
 
-    $reply = mp_frontera_tunnel_bridge_call($before['config'], $operation, $bridgeFields, $transport, isset($before['fleet_policy']));
+    $reply = mp_frontera_tunnel_bridge_call($before['config'], $operation, $bridgeFields, $transport, isset($before['fleet_policy']), $diagnostic);
     if ($operation === 'status' && isset($reply['payload']) && !isset($before['console'])) {
         $reply = $unavailable;
     }
@@ -830,6 +834,8 @@ function mp_frontera_tunnel_guarded_call(
     $fleetLaunch = $isLaunch && isset($before['fleet_policy']) && !isset($staff['user_id']);
     $actorMatches = !$isLaunch || $fleetLaunch || ($reply['user_id'] === $staff['user_id'] && $reply['role'] === $staff['role']);
 
+    $relayCode = $diagnostic->code;
+    $diagnostic->code = 'snapshot_after';
     $after = $snapshotReader($requireOnline);
     if (!$actorMatches || !mp_frontera_tunnel_snapshots_match($before, $after, $requireOnline)) {
         if ($operation !== 'stop' && $knownBinding !== null && $knownAttempt !== null) {
@@ -847,9 +853,10 @@ function mp_frontera_tunnel_guarded_call(
                 $transport
             );
         }
-        return $unavailable;
+        return $diagnostic->refuse($actorMatches ? 'snapshot_changed' : 'launch_actor');
     }
 
+    $diagnostic->code = $relayCode;
     return $reply;
 }
 
@@ -860,8 +867,10 @@ function mp_frontera_tunnel_device_call(
     string $operation,
     array $operationFields,
     ?callable $transport = null,
-    bool $supportV1 = false
+    bool $supportV1 = false,
+    ?FronteraTunnelDiagnostic $diagnostic = null
 ): array {
+    $diagnostic ??= new FronteraTunnelDiagnostic();
     $snapshot = null;
     $attempt = mp_frontera_tunnel_lease_device_op($operation) ? null : ($operationFields['attempt'] ?? null);
     $reply = mp_frontera_tunnel_guarded_call(
@@ -871,7 +880,8 @@ function mp_frontera_tunnel_device_call(
         $operation,
         $operationFields,
         deviceSide: true,
-        transport: $transport
+        transport: $transport,
+        diagnostic: $diagnostic
     );
     if ($operation === 'poll' && isset($snapshot['config']['fleet']) && $supportV1
         && in_array($reply['state'], ['registered', 'launch'], true)
@@ -889,17 +899,15 @@ function mp_frontera_tunnel_device_call(
     if ($operation !== 'poll' || $reply['state'] !== 'launch') {
         return $reply;
     }
-    if (isset($snapshot['config']['fleet'])) {
-        // The pilot retains its original receipt, but under the fleet profile
-        // it must wait for the same checked launch record as any other PC.
-        $reply = mp_fleet_launch($pdo, $snapshot, $reply, $operationFields, $supportV1, $transport);
-        if ($reply['state'] !== 'launch' || isset($snapshot['fleet_policy'])) return $reply;
+    if (isset($snapshot['fleet_policy'])) {
+        return mp_fleet_launch($pdo, $snapshot, $reply, $operationFields, $supportV1, $transport, $diagnostic);
     }
+    $diagnostic->code = 'pilot_receipt';
     if ($console !== null && !$supportV1) {
         // Nobody at a sign-in screen can be asked. Without the receipt there is no session.
         mp_frontera_tunnel_best_effort_revoke($snapshot['config'], $snapshot['staff'],
             mp_frontera_tunnel_public_key_binding($operationFields['public_key']), $reply['attempt'], $transport);
-        return mp_frontera_tunnel_unavailable();
+        return $diagnostic->refuse('console_support');
     }
     if (!$supportV1 || !isset($snapshot['config']['support_approvals'])) {
         return $reply;
@@ -910,7 +918,7 @@ function mp_frontera_tunnel_device_call(
         'auth_token_hash' => $snapshot['enrollment_marker']['auth_token_hash'],
     ]);
     if ($device === null || ($operationFields['generation'] ?? null) !== $staff['generation']) {
-        return mp_frontera_tunnel_unavailable();
+        return $diagnostic->refuse('pilot_generation');
     }
     if ($device['generation'] === $staff['generation']) {
         return $reply;
@@ -919,7 +927,7 @@ function mp_frontera_tunnel_device_call(
     if ($approval === null || mp_frontera_tunnel_policy_generation($approval, $console) !== $staff['generation']) {
         mp_frontera_tunnel_best_effort_revoke($snapshot['config'], $staff,
             mp_frontera_tunnel_public_key_binding($operationFields['public_key']), $reply['attempt'], $transport);
-        return mp_frontera_tunnel_unavailable();
+        return $diagnostic->refuse('pilot_approval');
     }
     $reply['support'] = [
         'scope' => $approval['scope'], 'enrollment_generation' => $approval['enrollment_generation'],

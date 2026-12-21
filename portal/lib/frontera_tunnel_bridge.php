@@ -42,6 +42,18 @@ function mp_frontera_tunnel_unavailable(): array
     ];
 }
 
+// Keep the failure site out of both wire protocols.
+final class FronteraTunnelDiagnostic
+{
+    public string $code = 'agent';
+
+    public function refuse(string $code): array
+    {
+        $this->code = $code;
+        return mp_frontera_tunnel_unavailable();
+    }
+}
+
 function mp_frontera_tunnel_positive_id(mixed $value): bool
 {
     return PHP_INT_SIZE >= 8 && is_int($value) && $value >= 1;
@@ -880,18 +892,20 @@ function mp_frontera_tunnel_bridge_call(
     string $operation,
     array $fields,
     ?callable $transport = null,
-    bool $fleetDevice = false
+    bool $fleetDevice = false,
+    ?FronteraTunnelDiagnostic $diagnostic = null
 ): array {
-    $unavailable = mp_frontera_tunnel_unavailable();
+    $diagnostic ??= new FronteraTunnelDiagnostic();
+    $diagnostic->code = 'relay_request';
     $endpoints = mp_frontera_tunnel_validate_endpoints($profileConfig);
     $secret = $profileConfig['secret'] ?? null;
     $request = mp_frontera_tunnel_build_request($operation, $fields);
     if ($endpoints === null || !mp_frontera_tunnel_sha256_hex($secret) || $request === null) {
-        return $unavailable;
+        return $diagnostic->refuse('relay_request');
     }
     $body = json_encode($request, JSON_UNESCAPED_SLASHES);
     if (!is_string($body) || strlen($body) > MP_FRONTERA_TUNNEL_BODY_LIMIT) {
-        return $unavailable;
+        return $diagnostic->refuse('relay_encode');
     }
 
     $responseBody = '';
@@ -910,29 +924,30 @@ function mp_frontera_tunnel_bridge_call(
             $responseBody = $result['body'];
             if (array_key_exists('now_ms', $result)) {
                 if (!is_int($result['now_ms'])) {
-                    return $unavailable;
+                    return $diagnostic->refuse('transport_clock');
                 }
                 $overrideNowMs = $result['now_ms'];
             }
         } else {
-            return $unavailable;
+            return $diagnostic->refuse('transport_result');
         }
         if ($status !== 200 || $contentType !== 'application/json'
             || strlen($responseBody) > MP_FRONTERA_TUNNEL_BODY_LIMIT) {
-            return $unavailable;
+            return $diagnostic->refuse('transport_envelope');
         }
     } else {
         if (!function_exists('curl_init')) {
-            return $unavailable;
+            return $diagnostic->refuse('curl_missing');
         }
         $curl = curl_init($endpoints['admin_origin'] . MP_FRONTERA_TUNNEL_PATH);
         if ($curl === false) {
-            return $unavailable;
+            return $diagnostic->refuse('curl_init');
         }
         $timeoutMs = $operation === 'stop'
             ? MP_FRONTERA_TUNNEL_STOP_TIMEOUT_MS
             : MP_FRONTERA_TUNNEL_CALL_TIMEOUT_MS;
         try {
+            $diagnostic->code = 'relay_io';
             $ok = curl_setopt_array($curl, [
                 CURLOPT_POST => true,
                 CURLOPT_POSTFIELDS => $body,
@@ -960,11 +975,11 @@ function mp_frontera_tunnel_bridge_call(
                     return $size;
                 },
             ]);
-            if (!$ok || curl_exec($curl) !== true || curl_getinfo($curl, CURLINFO_RESPONSE_CODE) !== 200) {
-                return $unavailable;
-            }
+            if (!$ok) return $diagnostic->refuse('curl_options');
+            if (curl_exec($curl) !== true) return $diagnostic->refuse('relay_io');
+            if (curl_getinfo($curl, CURLINFO_RESPONSE_CODE) !== 200) return $diagnostic->refuse('relay_http');
             if (curl_getinfo($curl, CURLINFO_CONTENT_TYPE) !== 'application/json') {
-                return $unavailable;
+                return $diagnostic->refuse('relay_content');
             }
         } finally {
             curl_close($curl);
@@ -972,6 +987,9 @@ function mp_frontera_tunnel_bridge_call(
     }
 
     $nowMs = $overrideNowMs ?? mp_frontera_tunnel_now_ms();
-    return mp_frontera_tunnel_validate_response($operation, $request, $responseBody, $profileConfig, $nowMs, $fleetDevice)
-        ?? $unavailable;
+    $diagnostic->code = 'relay_invalid';
+    $reply = mp_frontera_tunnel_validate_response($operation, $request, $responseBody, $profileConfig, $nowMs, $fleetDevice);
+    if ($reply === null) return mp_frontera_tunnel_unavailable();
+    if ($reply['state'] === 'unavailable') $diagnostic->code = 'relay_refused';
+    return $reply;
 }
