@@ -275,6 +275,18 @@ CREATE TABLE IF NOT EXISTS lan_install_job_secrets (
     REFERENCES jobs(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- One-time job credentials belong in fresh installations alongside lan_install_job_secrets.
+CREATE TABLE IF NOT EXISTS computer_rename_secrets (
+    job_id     INT UNSIGNED NOT NULL,
+    tenant_id  INT UNSIGNED NOT NULL,
+    secret_enc VARBINARY(4096) NOT NULL,
+    created_at DATETIME NOT NULL,
+    PRIMARY KEY (job_id),
+    KEY idx_computer_rename_secrets_expiry (tenant_id, created_at),
+    CONSTRAINT fk_computer_rename_secrets_job_id FOREIGN KEY (job_id)
+        REFERENCES jobs(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- --------------------------------------------------------
 -- Audit log (who did what)
 -- --------------------------------------------------------

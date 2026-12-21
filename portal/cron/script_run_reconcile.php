@@ -32,6 +32,13 @@ try {
                 require_once __DIR__ . '/../lib/file_transfer.php';
                 tenant_scope($after, static fn() => ft_sweep($pdo));
             } catch (Throwable) { $transferCleanupFailed=true; }
+            try {
+                require_once __DIR__ . '/../lib/computer_rename.php';
+                tenant_scope($after, static fn() => cr_sweep($pdo, time()));
+            } catch (PDOException $e) {
+                // Older installations can run the same cron before the credential table ships.
+                if (($e->errorInfo[1] ?? 0) !== 1146) $counts['internal_error']++;
+            } catch (Throwable) { $counts['internal_error']++; }
         }
     } while (count($ids) === 32);
     try {

@@ -309,11 +309,11 @@ test('the agent outcome vocabulary is closed and mirrors the portal', () => {
     'the agent and portal outcome vocabularies have diverged');
 });
 
-test('the agent build that ships the installer is 1.33.0, at or above the 1.25.0 registry minimum', () => {
+test('the agent build that ships the installer is 1.36.0, at or above the 1.25.0 registry minimum', () => {
   // 1.25.0 shipped the installer; 1.25.1 corrected the downloader stub's silent switch; 1.25.2
   // keeps the stub's own file name. The registry minimum stays 1.25.0: every build advertises the
   // capability and speaks the same job.
-  assert.match(CSPROJ, /<Version>1\.33\.0<\/Version>/);
+  assert.match(CSPROJ, /<Version>1\.36\.0<\/Version>/);
   assert.match(CAPS, /'bitdefender_install' => \['label' => '[^']+', 'platforms' => \['windows'\], 'min_version' => '1\.25\.0'\]/);
 });
 

@@ -110,6 +110,7 @@ function endpoint_shell_background_result(PDO $pdo,int $agent,int $job,callable 
         $jobType=$q->fetchColumn();
         if($jobType===false)throw new DesktopRefused('job_unavailable',404);
         if($viaRealtime && $jobType==='lan_install')throw new DesktopRefused('polling_result_required',409);
+        if($viaRealtime && $jobType==='computer_rename')throw new DesktopRefused('polling_result_required',409);
         if ($viaRealtime && in_array($jobType,['file_push','file_pull'],true)) throw new DesktopRefused('polling_result_required',409);
         if(endpoint_shell_job_is_native($pdo,$agent,$job))throw new DesktopRefused('native_receipt_required');
         require_once __DIR__.'/ai_staff.php';

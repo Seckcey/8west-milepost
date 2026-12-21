@@ -347,7 +347,15 @@ function mp_inventory_normalize(
         'uptime' => 64,
         'architecture' => 32,
         'kernel' => 128,
+        'domain' => 255,
     ], 'system');
+    // Check the complete report before any trimming or truncation could manufacture a valid name.
+    foreach (['hostname', 'pending_hostname'] as $field) {
+        $value = $data['system'][$field] ?? null;
+        if (is_string($value) && preg_match('/\A[A-Za-z0-9-]{1,63}\z/', $value)) $system[$field] = $value;
+    }
+    $join = $data['system']['join'] ?? null;
+    if (in_array($join, ['workgroup','domain','entra','hybrid'], true)) $system['join'] = $join;
     if (array_key_exists('ram_gb', (array)($data['system'] ?? []))) {
         $ram = mp_inventory_number($data['system']['ram_gb']);
         if ($ram !== null) $system['ram_gb'] = $ram;
@@ -417,6 +425,41 @@ function mp_inventory_normalize(
     return $out;
 }
 
+// Sync a validated reported hostname, preserving custom display names and auditing changes.
+function mp_inventory_hostname_sync(PDO $pdo, array $agentRow, array $system): bool
+{
+    $name = $system['hostname'] ?? null;
+    if (!is_string($name) || !preg_match('/\A[A-Za-z0-9-]{1,63}\z/', $name)) return false;
+    $id = (int)$agentRow['id'];
+    $tenant = tenant_require();
+    // Ingest already holds the agent lock. Standalone callers lock only the agent.
+    $standalone = !$pdo->inTransaction();
+    $sync = static function (PDO $pdo) use ($tenant, $id, $name, $standalone): bool {
+        $lock = $standalone && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+        $select = $pdo->prepare('SELECT hostname, display_name, enroll_key_id, client_id
+            FROM agents WHERE id=? AND tenant_id=? AND is_archived=0' . $lock);
+        $select->execute([$id, $tenant]);
+        $row = $select->fetch(PDO::FETCH_ASSOC);
+        if (!$row || strcasecmp($name, $row['hostname']) === 0) return false;
+        $display = $row['display_name'];
+        $prefix = '';
+        if ($row['enroll_key_id'] !== null) {
+            // Enrollment takes key then agent. A consistent read here avoids the reverse lock order.
+            $key = $pdo->prepare('SELECT name_prefix FROM enrollment_keys WHERE id=? AND client_id=?');
+            $key->execute([$row['enroll_key_id'], $row['client_id']]);
+            $prefix = (string)$key->fetchColumn();
+        }
+        if ($display === $prefix . $row['hostname']) $display = $prefix . $name;
+        $update = $pdo->prepare('UPDATE agents SET hostname=?, display_name=? WHERE id=? AND tenant_id=? AND is_archived=0');
+        $update->execute([$name, $display, $id, $tenant]);
+        if ($update->rowCount() !== 1) throw new TenantLifecycleInvalid('inventory agent ownership changed');
+        mp_audit_write($pdo, $tenant, null, $id, 'computer_hostname_changed',
+            "from={$row['hostname']} to=$name", client_ip(), true);
+        return true;
+    };
+    return $standalone ? mp_active_tenant_write($pdo, $tenant, $sync) : $sync($pdo);
+}
+
 /**
  * Store inventory only while the tenant, endpoint ownership, archive state, and presented bearer
  * credential are still current. The lock order matches enrollment/heartbeat and tenant reclaim.
@@ -437,7 +480,7 @@ function mp_inventory_store(PDO $pdo, array $agent, int $tenantId, array $normal
     $containsNativeTelemetry = array_key_exists('native_telemetry', $normalized);
 
     mp_active_tenant_write($pdo, $tenantId, static function (PDO $transactionPdo) use (
-        $agentId, $tenantId, $tokenHash, $cleanJson, $containsLinuxHealth, $containsMacosHealth, $containsNativeTelemetry
+        $agentId, $tenantId, $tokenHash, $cleanJson, $containsLinuxHealth, $containsMacosHealth, $containsNativeTelemetry, $normalized
     ): void {
         // Minimum authorization projection only. Inventory never needs remote credentials or any other
         // secret-bearing agent columns in memory; current schema derives platform from os_name.
@@ -481,6 +524,9 @@ function mp_inventory_store(PDO $pdo, array $agent, int $tenantId, array $normal
         }
         if (!$store instanceof PDOStatement || $store->execute([$agentId, $cleanJson]) !== true) {
             throw new RuntimeException('inventory write failed');
+        }
+        if (isset($normalized['system']['hostname'])) {
+            mp_inventory_hostname_sync($transactionPdo, $currentAgent, $normalized['system']);
         }
     });
 }

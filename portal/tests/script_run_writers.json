@@ -1,5 +1,14 @@
 [
   {
+    "file": "portal/lib/computer_rename.php",
+    "context": "cr_refuse_job",
+    "signature": "f432c56d3fd998dbeac8c162a79012a22b4e4cc800cfd0f60e3c25c67a78a4dd",
+    "sql": "update jobs j join agents a on a.id=j.agent_id set j.status=?, j.output=?, j.finished_at=utc_timestamp() where j.id=? and a.tenant_id=? and j.job_type='computer_rename' and j.status=?/*script_run_legacy*/",
+    "alias": "j",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
     "file": "portal/lib/execution_review.php",
     "context": "execution_review_apply",
     "signature": "02e22c8de946677413403ccfa72cd313d4d1292de4af2ef50f52570d584ef616",

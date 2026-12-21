@@ -120,6 +120,7 @@ function mp_job_type_label(string $type): string
         'powershell' => 'PowerShell command', 'cmd' => 'Command Prompt command', 'restart' => 'Restart computer',
         'message' => 'Message to user', 'script' => 'Saved script',
         'file_push' => 'Send a file', 'file_pull' => 'Get a file',
+        'computer_rename' => 'Rename this PC',
     ];
     return $map[$type] ?? str_replace('_', ' ', $type);
 }

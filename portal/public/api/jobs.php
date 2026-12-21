@@ -71,6 +71,8 @@ if ($method === 'GET') {
     $claimAgent = null;
     $job = null;
     $installRefused = false;
+    $renameRefused = false;
+    $renameCredential = null;
     $transferRefused = false;
     $refusedCount = 0;
     $selfHealingRefusal = null;
@@ -140,6 +142,13 @@ if ($method === 'GET') {
         // this same tenant-first transaction; legacy/manual jobs simply return no_outcome.
         $unsentStorage = null;
         foreach ($refusedJobIds as $refusedJobId) {
+            // A capability withdrawal is terminal too. Do not retain a password until the next sweep.
+            $renameCheck ??= $pdo->prepare("SELECT id FROM jobs WHERE id=? AND agent_id=? AND job_type='computer_rename'");
+            $renameCheck->execute([$refusedJobId, $claimAgent['id']]);
+            if ($renameCheck->fetchColumn() !== false) {
+                require_once __DIR__ . '/../../lib/computer_rename.php';
+                cr_discard_secret($pdo, $refusedJobId);
+            }
             require_once __DIR__ . '/../../lib/repair_execution.php';
             repair_execution_refuse_unsent($pdo, (int)$claimAgent['id'], $refusedJobId, storage: $unsentStorage);
             require_once __DIR__ . '/../../lib/file_transfer.php';
@@ -282,6 +291,11 @@ if ($method === 'GET') {
                     $claimAllowed = ft_claim_locked($pdo,(int)$claimAgent['id'],(int)$candidate['id']);
                     $transferRefused = !$claimAllowed;
                 }
+                if (!$claimAllowed && $candidate['job_type'] === 'computer_rename') {
+                    require_once __DIR__ . '/../../lib/computer_rename.php';
+                    cr_discard_secret($pdo, (int)$candidate['id']);
+                    $renameRefused = true;
+                }
                 if ($claimAllowed) {
                     $upd = $pdo->prepare(
                         script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="running", picked_at=NOW() WHERE id=? AND status="queued"/*script_run_legacy*/')
@@ -295,6 +309,17 @@ if ($method === 'GET') {
                     }
                 }
             }
+        }
+        if (($job['job_type'] ?? null) === 'computer_rename') {
+            require_once __DIR__ . '/../../lib/computer_rename.php';
+            $pickup = cr_claim_secret($pdo, $job, time());
+            if (!$pickup['ok']) {
+                cr_refuse_job($pdo, (int)$job['id'], expired: $pickup['reason'] === CR_EXPIRED, pickedUp: true);
+                $renameRefused = true;
+            } else {
+                $renameCredential = $pickup['credential'];
+            }
+            unset($pickup);
         }
         if (($job['job_type'] ?? null) === 'lan_install') {
             // Delivery commits the running pickup and any account deletion or stored-use stamp and audit before sending the payload.
@@ -365,6 +390,7 @@ if ($method === 'GET') {
     tool_close_expired_invocations((int)$claimAgent['id']);
     // Both typed refusals finish this poll with an empty response and leave other jobs queued.
     if ($installRefused || $transferRefused) json_out(['ok' => true, 'job' => null]);
+    if ($renameRefused) json_out(['ok' => true, 'job' => null]);
     if (!is_array($job)) {
         // Ordinary transaction and side effects have finished. A linked claim must
         // start from the tenant/run locks, never inherit the legacy agent/job locks.
@@ -401,11 +427,16 @@ if ($method === 'GET') {
         }
     }
 
-    json_out(['ok' => true, 'job' => [
+    $delivery = [
         'id'       => (int)$job['id'],
         'job_type' => $job['job_type'],
         'payload'  => $job['payload'],
-    ]]);
+    ];
+    if ($renameCredential !== null) {
+        header('Cache-Control: no-store');
+        $delivery['credential'] = $renameCredential;
+    }
+    json_out(['ok' => true, 'job' => $delivery]);
 }
 
 if ($method === 'POST') {
@@ -473,6 +504,10 @@ if ($method === 'POST') {
             static function(string $jobType)use($pdo,$stmt,$status,$exit,&$output,$jobId,$agent,&$installFinal):bool{
                 // Repeat the routing check on the locked row before any generic output writer.
                 if (in_array($jobType,['file_push','file_pull'],true)) throw new DesktopRefused('typed_receipt_required',409);
+                if ($jobType === 'computer_rename') {
+                    require_once __DIR__ . '/../../lib/computer_rename.php';
+                    $output = cr_result_text($pdo, (int)$agent['id'], $jobId, $status, $exit);
+                }
                 if ($jobType === 'lan_install') {
                     require_once __DIR__ . '/../../lib/lan_install.php';
                     // Only the bounded, redacted result fields may enter jobs.output or downstream hooks.

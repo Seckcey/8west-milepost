@@ -302,6 +302,19 @@ namespace EightWest.Agent
             return _loggedUser;
         }
 
+        // Append metrics for one ready fixed volume from a drive snapshot.
+        internal static void AddDiskSeries(List<Dictionary<string, object>> series, string name,
+            DriveType type, bool ready, long size, long free)
+        {
+            if (type != DriveType.Fixed || !ready || size <= 0) return;
+            var letter = (name ?? "").TrimEnd('\\');
+            if (letter.Length == 0) return;
+            double usedPct = (size - free) / (double)size * 100.0;
+            Add(series, "disk_pct", letter, Clamp(usedPct, 0, 100));
+            Add(series, "disk_free_gb", letter, free / 1073741824.0);
+            Add(series, "disk_size_gb", letter, size / 1073741824.0);
+        }
+
         // Per-volume disk: usage % + free GB for every fixed, ready drive (instance = "C:", "D:", …).
         private static void AddDiskSeries(List<Dictionary<string, object>> series)
         {
@@ -311,13 +324,8 @@ namespace EightWest.Agent
                 {
                     try
                     {
-                        if (di.DriveType != DriveType.Fixed || !di.IsReady || di.TotalSize <= 0) continue;
-                        var letter = (di.Name ?? "").TrimEnd('\\'); // "C:\" -> "C:"
-                        if (letter.Length == 0) continue;
-                        double usedPct = (di.TotalSize - di.TotalFreeSpace) / (double)di.TotalSize * 100.0;
-                        double freeGb = di.TotalFreeSpace / 1073741824.0;
-                        Add(series, "disk_pct", letter, Clamp(usedPct, 0, 100));
-                        Add(series, "disk_free_gb", letter, freeGb);
+                        if (di.DriveType != DriveType.Fixed || !di.IsReady) continue;
+                        AddDiskSeries(series, di.Name, di.DriveType, di.IsReady, di.TotalSize, di.TotalFreeSpace);
                     }
                     catch { /* skip this volume */ }
                 }

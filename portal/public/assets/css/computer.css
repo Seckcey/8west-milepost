@@ -2,6 +2,15 @@
    top of endpoint.css, which every page loads; this file is linked by those pages alone, with its own
    version suffix. */
 
+.cp-rename{position:relative}
+.cp-rename summary{cursor:pointer;list-style:none}
+.cp-rename form{position:absolute;z-index:10;right:0;top:calc(100% + 6px);width:min(340px,85vw);box-sizing:border-box;padding:16px;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px #0002;white-space:normal;text-align:left}
+.cp-rename label,.cp-rename fieldset{display:block;margin:0 0 12px}
+.cp-rename fieldset{min-width:0;border:1px solid var(--line)}
+.cp-rename fieldset[hidden]{display:none}
+.cp-rename input:not([type=checkbox]){display:block;width:100%;box-sizing:border-box;margin-top:4px}
+@media(max-width:640px){.cp-rename{position:static}.cp-head .cp-actions:has(.cp-rename){position:relative}.cp-rename form{width:100%;max-height:65vh;overflow:auto}}
+
 /* Current usage: every tile starts at the left edge of its column, on every row. Space separates the
    columns; the first row no longer has rules and insets that the rows under it do not. */
 .ep-windows .mp-live-grid{gap:24px 36px}

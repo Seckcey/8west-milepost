@@ -116,6 +116,20 @@ inv_check(($legacy['network'][0]['subnet'] ?? '') === '255.255.255.0'
     && !array_key_exists('linux_health', $legacy),
     'A5 legacy Windows inventory remains accepted without Linux fields');
 
+$renameSystem = static fn(array $fields) => mp_inventory_normalize(['system' => $fields], 'windows', false)['system'] ?? [];
+foreach (['workgroup', 'domain', 'entra', 'hybrid'] as $join) {
+    $report = ['hostname' => 'FRONT-2', 'pending_hostname' => str_repeat('X', 63), 'join' => $join];
+    if (in_array($join, ['domain', 'hybrid'], true)) $report['domain'] = str_repeat('a', 255);
+    inv_check(array_intersect_key($renameSystem($report), $report) == $report, "Windows system names and join survive: $join");
+}
+$longDomain = $renameSystem(['domain'=>str_repeat('a', 256)]);
+inv_check(strlen($longDomain['domain'] ?? '') <= 255, 'overlong domain is dropped or limited to 255 characters');
+foreach (['pc.example', 'pc 1', 'pc_1', str_repeat('a', 64)] as $badName) {
+    $clean = $renameSystem(['hostname' => $badName, 'pending_hostname' => $badName, 'join' => 'unknown']);
+    inv_check(!array_intersect_key($clean, array_flip(['hostname', 'pending_hostname', 'join'])),
+        'drop invalid Windows names and join: ' . $badName);
+}
+
 $diskInventory = mp_inventory_normalize(['disks' => [
     ['drive' => '/Volumes/My Data é', 'label' => '<img src=x>', 'kind' => 'removable', 'size_gb' => 40, 'free_gb' => 10],
     ['drive' => '/data', 'label' => str_repeat('é', 65), 'kind' => str_repeat('a', 17)],
