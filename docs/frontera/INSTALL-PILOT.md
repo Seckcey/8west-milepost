@@ -24,9 +24,10 @@ The viewer and PC can be updated in either order from 1.35.0. Both use `frontera
 ```powershell
 Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
   Where-Object DisplayName -in 'Milepost Agent', '8 West Frontera Helper' | Select-Object DisplayName, DisplayVersion
+(Get-Item -LiteralPath 'C:\Program Files\8 West IT\Agent\Westy\WestyDesktop.exe').VersionInfo.FileVersion
 ```
 
-Verify Milepost Agent **1.35.0.0** and 8 West Frontera Helper **0.1.24**. Check that the installed Westy version is **0.1.39**. If you see anything else, stop and ask.
+Verify Milepost Agent **1.35.0.0** and 8 West Frontera Helper **0.1.24**. The last command reads the installed Westy file version. Compare its first three numbers at each check. They should be **0.1.39** now. If you see anything else, stop and ask.
 
 6. Check the signatures. Every line must say `Valid` and name 8 West Ventures, LLC:
 
@@ -49,11 +50,11 @@ The computer keeps its place in Milepost. You do not enroll it again, and you do
 
 ## Verify the installation while paused
 
-- The version check from above now says Milepost Agent **1.40.0.0** and 8 West Frontera Helper **0.1.26**.
+- Run both version commands from above again. Verify Milepost Agent **1.40.0.0**, 8 West Frontera Helper **0.1.26** and Westy **0.1.43**.
 - `Get-Service EightWestAgent, EightWestFronteraPeer` shows the Agent **Running** and **Milepost Frontera Media** **Stopped**. Stopped is
   right. The Agent starts it only for a connection, and it stops again afterwards.
 - Milepost shows the computer online with version 1.40.0 after about a minute.
-- Verify the same enrollment and working RustDesk access. Confirm Westy **0.1.43**, the matching console helper and media peer, and the approved candidate digest for this exact computer and enrollment in Milepost. Check current staff access and standing approval. Keep normal Agent updates on hold.
+- Verify the same enrollment and working RustDesk access. Confirm the matching console helper and media peer and the approved candidate digest for this exact computer and enrollment in Milepost. Check current staff access and standing approval. Keep normal Agent updates on hold.
 
 ## Allow sessions and check the pilot
 
@@ -86,6 +87,7 @@ Get-Service EightWestFronteraPeer                                  # Shows nothi
 Test-Path 'C:\Program Files\8 West IT\Agent\Frontera\Frontera.Peer.exe' # False
 Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
   Where-Object DisplayName -in 'Milepost Agent', '8 West Frontera Helper' | Select-Object DisplayName, DisplayVersion
+(Get-Item -LiteralPath 'C:\Program Files\8 West IT\Agent\Westy\WestyDesktop.exe').VersionInfo.FileVersion
 ```
 
 The version check now says Milepost Agent **1.40.1.0** and Helper **0.1.26**. Verify Westy **0.1.44**, unchanged enrollment and RustDesk.
