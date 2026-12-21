@@ -102,7 +102,8 @@ if ($hasCore || $deliveryCfg['mode'] === 'immutable') {
         $reason = 'Direct MSI catalog verification failed.';
         try {
             require_once __DIR__ . '/../lib/windows_package.php';
-            $catalog = mp_wp2_load(APP_ROOT, $deliverySettings);
+            $owner = mp_enroll_tenant_gate($dep);
+            $catalog = mp_wp2_load(APP_ROOT, $deliverySettings, $owner['tenant_id'] ?? 0);
             $reason = 'Direct MSI core package verification failed.';
             $core = mp_wp2_open_core(APP_ROOT, $catalog);
             $handle = $core['handle'];

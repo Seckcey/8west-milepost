@@ -34,6 +34,26 @@ function mp_fleet_valid_profile(mixed $fleet): bool
     return true;
 }
 
+/** Release order is arbitrary. An empty list cannot establish an ordinary version range. */
+function mp_fleet_before_releases(array $fleet, string $version): bool
+{
+    foreach ($fleet['releases'] as $release) {
+        if (version_compare($version, $release['agent_version'], '>=')) return false;
+    }
+    return $fleet['releases'] !== [];
+}
+
+/** Above the ordinary range, setup and self-update must agree on the same approved MSI. */
+function mp_fleet_core_release(array $profile, int $tenantId, string $version, string $digest): ?array
+{
+    if ($tenantId !== $profile['tenant_id'] || $profile['fleet']['valid_from'] > time()
+        || $version !== (cfg('agent_update', [])['core_target_version'] ?? null)) return null;
+    foreach ($profile['fleet']['releases'] as $release) {
+        if ($version === $release['agent_version'] && $digest === $release['installer_sha256']) return $release;
+    }
+    return null;
+}
+
 function mp_fleet_release(array $fleet, array $row): ?array
 {
     $caps = json_decode((string)($row['capabilities_json'] ?? ''), true);

@@ -42,6 +42,7 @@ if ($coreRequest) {
     try {
         $agent = authenticate_agent();
         if ($agent === null) json_err('Update unavailable', 404);
+        tenant_bind(tenant_of_agent($agent));
         $directive = agent_update_resolve_current(db(), $agent);
         if (($directive['variant'] ?? null) !== 'core') json_err('Update unavailable', 404);
         $package = $directive['package'];

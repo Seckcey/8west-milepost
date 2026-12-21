@@ -425,4 +425,6 @@ $CONFIG['frontera']['staff_tunnel_v2'] = $settings;
 unset($CONFIG['agent_update']);
 require __DIR__ . '/frontera_fleet_http_cases.php';
 $CONFIG = $baselineConfig;
+require __DIR__ . '/frontera_fleet_update_cases.php';
+$CONFIG = $baselineConfig;
 echo "PASS fleet pilot, protected launches, switches, renewal, update isolation and audited recovery\n";

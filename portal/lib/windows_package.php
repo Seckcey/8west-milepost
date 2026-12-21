@@ -316,12 +316,24 @@ function mp_wp_core_module_check(string $appRoot, array $module, bool $hashFile)
     } finally { fclose($h); }
 }
 
-/** Public v2 reader for the installer download. An absent pin means there is no core publication. */
-function mp_wp2_load(string $appRoot, array $deliveryCfg): ?array
+/** Setup links supply their verified owner. Deploy and LAN installs use their bound tenant. */
+function mp_wp2_load(string $appRoot, array $deliveryCfg, ?int $tenantId = null): ?array
 {
     if (!array_key_exists('core_catalog_sha256', $deliveryCfg)) return null;
     try {
-        return mp_wp_core_load($appRoot, $deliveryCfg);
+        $catalog = mp_wp_core_load($appRoot, $deliveryCfg);
+        $raw = function_exists('cfg') ? (cfg('frontera', [])['staff_tunnel_v2'] ?? null) : null;
+        if (is_array($raw) && array_key_exists('fleet', $raw)) {
+            require_once __DIR__ . '/frontera_tunnel.php';
+            $profile = mp_frontera_tunnel_config();
+            mp_wp_require(isset($profile['fleet']));
+            $version = $catalog['versions']['agent'];
+            if (!mp_fleet_before_releases($profile['fleet'], $version)) {
+                $digest = $catalog['packages']['core']['sha256'];
+                mp_wp_require(mp_fleet_core_release($profile, $tenantId ?? tenant_require(), $version, $digest) !== null);
+            }
+        }
+        return $catalog;
     } catch (Throwable $e) {
         throw new RuntimeException('Windows package verification unavailable.');
     }

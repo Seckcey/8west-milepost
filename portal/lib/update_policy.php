@@ -56,13 +56,12 @@ function agent_update_resolve_current(PDO $pdo, array $identity, bool $consumeTa
             $busy = $p->prepare("SELECT 1 FROM jobs j JOIN agents a ON a.id=j.agent_id AND a.tenant_id=? WHERE a.id=? AND j.status='running' LIMIT 1");
             $busy->execute([$tenantId, $agentId]);
             if ($busy->fetchColumn() !== false) return null;
-            $release = $fleet = null;
+            $profile = null;
             $settings = cfg('frontera', []);
             $raw = $settings['staff_tunnel_v2'] ?? null;
             if (mp_agent_platform($row) === 'windows') {
                 // Atomic, empty marker shared by PHP workers. It never decides eligibility.
                 $hold = sys_get_temp_dir() . '/mp-update-hold-' . hash('sha256', __DIR__);
-                $profile = null;
                 if (is_array($raw) && array_key_exists('fleet', $raw)) {
                     require_once __DIR__ . '/frontera_offers.php';
                     $profile = mp_frontera_tunnel_config();
@@ -74,14 +73,13 @@ function agent_update_resolve_current(PDO $pdo, array $identity, bool $consumeTa
                     }
                 }
                 if (is_dir($hold)) @rmdir($hold);
-                if ($profile !== null && $profile['tenant_id'] === $tenantId) {
-                    if ($profile['fleet']['valid_from'] > time()) return null;
+                if ($consumeTarget && $profile !== null && $profile['tenant_id'] === $tenantId
+                    && $profile['fleet']['valid_from'] <= time()) {
                     $fleet = $profile['fleet'];
                     $target = cfg('agent_update', [])['core_target_version'] ?? '';
                     foreach ($fleet['releases'] as $r) {
-                        if ($target === $r['agent_version']) $release = $r;
-                        if ($consumeTarget && ($target === $r['agent_version']
-                            || (is_array($fleetReport) && ($fleetReport['installer_sha256'] ?? null) === $r['installer_sha256']))) {
+                        if ($target === $r['agent_version']
+                            || (is_array($fleetReport) && ($fleetReport['installer_sha256'] ?? null) === $r['installer_sha256'])) {
                             if (mp_fleet_report($p, $row, $r, $fleet, $fleetReport)) {
                                 $failureAck = $r['installer_sha256'];
                             }
@@ -90,9 +88,14 @@ function agent_update_resolve_current(PDO $pdo, array $identity, bool $consumeTa
                 }
             }
             $offer = resolve_agent_update($row);
-            if (($offer['variant'] ?? '') === 'core' && $fleet !== null) {
-                if (!$release || $offer['sha256'] !== $release['installer_sha256']
-                    || $offer['target_version'] !== $release['agent_version'] || !mp_fleet_offer($p, $row, $release)) return null;
+            if ($offer === null || $profile === null || mp_fleet_before_releases($profile['fleet'], $offer['target_version'])) {
+                return $offer;
+            }
+            if ($offer['variant'] === 'core') {
+                $release = mp_fleet_core_release($profile, $tenantId, $offer['target_version'], $offer['sha256']);
+                if (!$release || !mp_fleet_offer($p, $row, $release)) return null;
+            } elseif ($profile['tenant_id'] === $tenantId && $profile['fleet']['valid_from'] > time()) {
+                return null;
             }
             return $offer;
         });
