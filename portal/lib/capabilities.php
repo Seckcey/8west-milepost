@@ -28,10 +28,35 @@ const MP_KEY_CHANGED_MARKER = 'key_changed';
  * What the installed Frontera parts of a computer can speak for sessions that follow the Windows screen. The Agent reports the one
  * that its parts have, as a capability. Every request and reply of such a session names it.
  */
-const MP_FRONTERA_CONSOLE_PAYLOADS = ['frontera_console_v1', 'frontera_console_v2'];
+const MP_FRONTERA_CONSOLE_PAYLOADS = ['frontera_console_v2'];
+// Only the server writes this marker. An invalid report from a selected PC
+// must not silently become an ordinary offer when old claims are filtered.
+const MP_FRONTERA_CONSOLE_REJECTED = 'frontera_console:rejected';
+
+function mp_frontera_console_retired_key(mixed $key): bool
+{
+    return is_string($key) && strtolower(trim($key)) === 'frontera_console_v1';
+}
+
+/** Inspect the original list before the registry and its 32-entry limit hide a mixed report. */
+function mp_frontera_console_retired(array $caps): bool
+{
+    foreach ($caps as $cap) {
+        if (mp_frontera_console_retired_key($cap)) return true;
+    }
+    return false;
+}
 
 /** Server-only too: the installed Frontera parts this computer reported, stored beside its capabilities. */
 const MP_FRONTERA_CANDIDATE_RECEIPT = 'frontera_candidate:';
+const MP_FRONTERA_RELEASE_RECEIPT = 'frontera_release:';
+
+function mp_frontera_release_marker(mixed $helper, mixed $installer): ?string
+{
+    if (!is_string($helper) || !preg_match('/\A\d{1,8}\.\d{1,8}\.\d{1,8}\z/', $helper)
+        || !is_string($installer) || !preg_match('/\A[0-9a-f]{64}\z/', $installer)) return null;
+    return MP_FRONTERA_RELEASE_RECEIPT . hash('sha256', $helper . "\n" . $installer);
+}
 
 /** Add the hold to the fresh enrollment list, never to the previous installation's claims. */
 function mp_key_changed_add(?string $json): string
@@ -59,7 +84,7 @@ function mp_key_changed_remove(?string $json): ?string
 /** The reported parts count only together with the capability they belong to. An agent's own list can never carry this entry. */
 function mp_frontera_candidate_add(array $caps, mixed $candidate): array
 {
-    if (array_intersect(MP_FRONTERA_CONSOLE_PAYLOADS, $caps) !== [] && is_string($candidate)
+    if (!mp_frontera_console_retired($caps) && array_intersect(MP_FRONTERA_CONSOLE_PAYLOADS, $caps) !== [] && is_string($candidate)
         && preg_match('/\A[0-9a-f]{64}\z/', $candidate) === 1 && $candidate !== str_repeat('0', 64)) {
         $caps[] = MP_FRONTERA_CANDIDATE_RECEIPT . $candidate;
     }
@@ -82,8 +107,9 @@ function mp_frontera_console_withdraw(?string $json): ?string
 {
     $caps = json_decode((string)$json, true);
     if (!is_array($caps)) return null;
-    $kept = array_filter($caps, static fn($cap): bool => !in_array($cap, MP_FRONTERA_CONSOLE_PAYLOADS, true)
-        && !(is_string($cap) && str_starts_with($cap, MP_FRONTERA_CANDIDATE_RECEIPT)));
+    $kept = array_filter($caps, static fn($cap): bool => !mp_frontera_console_retired_key($cap)
+        && !in_array($cap, [...MP_FRONTERA_CONSOLE_PAYLOADS, MP_FRONTERA_CONSOLE_REJECTED], true)
+        && !(is_string($cap) && (str_starts_with($cap, MP_FRONTERA_CANDIDATE_RECEIPT) || str_starts_with($cap, MP_FRONTERA_RELEASE_RECEIPT))));
     return count($kept) === count($caps) ? null : json_encode(array_values($kept), JSON_THROW_ON_ERROR);
 }
 
@@ -101,10 +127,8 @@ function mp_capabilities_registry(): array
     return [
         'heartbeat_presence' => ['label' => 'Heartbeat + presence',          'platforms' => ['windows', 'macos', 'linux'], 'min_version' => null],
         'frontera_support_v1' => ['label' => 'Frontera support approval verification', 'platforms' => ['windows'], 'min_version' => '1.33.4'],
-        // 1.33.7 does not have it. The approved installation is checked separately, by its digest.
-        'frontera_console_v1' => ['label' => 'Frontera on the Windows sign-in and lock screen', 'platforms' => ['windows'], 'min_version' => '1.33.8'],
-        // The same over a line that may fall silent for some seconds, with sharper pictures. 1.33.10 is the first that has it.
-        'frontera_console_v2' => ['label' => 'Frontera on the Windows sign-in and lock screen (steadier connection)', 'platforms' => ['windows'], 'min_version' => '1.33.10'],
+        // FC02 protocol floor. The approved installation is checked separately by its digest.
+        'frontera_console_v2' => ['label' => 'Frontera on the Windows sign-in and lock screen', 'platforms' => ['windows'], 'min_version' => '1.33.10'],
         'inventory'          => ['label' => 'Hardware/software inventory',   'platforms' => ['windows', 'macos', 'linux'], 'min_version' => null],
         // 0.1.0 = the first Linux build shipping the bounded, read-only host-health inventory.
         'linux_host_health'  => ['label' => 'Linux host health inventory',   'platforms' => ['linux'],          'min_version' => '0.1.0'],
@@ -230,6 +254,7 @@ function mp_capabilities_sanitize($value): array
 function mp_capabilities_sanitize_without($value, array $without): array
 {
     if (!is_array($value)) return [];
+    if (mp_frontera_console_retired($value)) $without = [...$without, ...MP_FRONTERA_CONSOLE_PAYLOADS];
     $known = array_diff_key(mp_capabilities_registry(), array_flip($without));
     $canon = [];
     foreach (array_keys($known) as $k) $canon[strtolower($k)] = $k;
@@ -246,6 +271,11 @@ function mp_capabilities_sanitize_without($value, array $without): array
     return $out;
 }
 
+function mp_frontera_console_inventory(array $value): array
+{
+    return mp_capabilities_sanitize_without($value, array_diff(array_keys(mp_capabilities_registry()), MP_FRONTERA_CONSOLE_PAYLOADS));
+}
+
 /**
  * Decode a stored agents.capabilities_json cell into a sanitized set. '' / NULL / invalid JSON → [].
  * Use mp_capabilities_stored_reported() when the caller must distinguish an explicit [] report
@@ -259,7 +289,8 @@ function mp_capabilities_from_stored($json): array
     $j = trim((string)$json);
     if ($j === '') return [];
     $d = json_decode($j, true);
-    return is_array($d) && array_is_list($d) ? mp_capabilities_sanitize($d) : [];
+    if (!is_array($d) || !array_is_list($d)) return [];
+    return [...mp_capabilities_sanitize_without($d, MP_FRONTERA_CONSOLE_PAYLOADS), ...mp_frontera_console_inventory($d)];
 }
 
 /** True when storage contains a valid JSON list, including the meaningful explicit empty list. */

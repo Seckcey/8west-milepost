@@ -35,7 +35,7 @@ test('heartbeat serializes every state write with reclaim and rechecks endpoint 
     'isolation event writes must stay inside the same lifecycle transaction');
   assert.match(heartbeat, /catch \(TenantLifecycleInvalid \$e\)[\s\S]{0,220}json_err\('Not accepted', 403\)/,
     'a transition that wins the race must return only the generic heartbeat refusal');
-  assert.match(heartbeat, /agent_update_resolve_current\(db\(\), \$agent, true\)/,
+  assert.match(heartbeat, /agent_update_resolve_current\(db\(\), \$agent, true, \$in\['frontera_update'\] \?\? null, \$failureAck\)/,
     'heartbeat consumes the target through the shared locked policy resolver');
   const policy = readN('portal/lib/update_policy.php');
   assert.match(policy, /auth_token_hash=\? FOR UPDATE/);

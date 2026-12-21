@@ -133,7 +133,7 @@ namespace EightWest.Agent
                         store.RemoveEntry(path);
                     }
                     var bundled = pin.BundledPath(store.Install);
-                    if (compiled(pin) && File.Exists(bundled))
+                    if (pin != RustDeskManager.Package && compiled(pin) && File.Exists(bundled))
                     {
                         if (allowDownload) progress("adopting", 0);
                         using (store.HoldBundled(pin))

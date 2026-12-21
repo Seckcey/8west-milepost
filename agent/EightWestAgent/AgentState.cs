@@ -81,6 +81,9 @@ namespace EightWest.Agent
         public string PendingEnrollFingerprint { get; set; } = "";
         public string EnrollStopUntilUtc { get; set; } = "";
         public string EnrollStopFingerprint { get; set; } = "";
+        // Set durably immediately before launch. No second installer after a crash or timeout.
+        public bool RustDeskInstallUnconfirmed { get; set; }
+        public bool RustDeskFirstConfiguration { get; set; }
         public string RustDeskPassword { get; set; } = "";
 
         /// <summary>
@@ -142,8 +145,11 @@ namespace EightWest.Agent
         public string LastUpdateAttemptAtUtc { get; set; } = "";
         public string LaunchedUpdateDirectory { get; set; } = "";
         public string LaunchedUpdateClockAtUtc { get; set; } = "";
+        public string OfferedInstallerSha256 { get; set; } = "";
+        public string FailedInstallerSha256 { get; set; } = "";
         public string LastFailedInstallAtUtc { get; set; } = "";
         public string RepairSourceDirectory { get; set; } = "";
+        internal Func<bool> FronteraBusy { get; set; }
         internal UpdateSession ActiveUpdateSession { get; set; }
 
         /// <summary>
@@ -958,6 +964,16 @@ namespace EightWest.Agent
                 SelfHealRestartAtUtc = "";
             }
             SafeSave();
+        }
+
+        internal void AcknowledgeInstallerFailure(string digest)
+        {
+            lock (FileGate)
+            {
+                if (string.IsNullOrEmpty(digest) || FailedInstallerSha256 != digest) return;
+                FailedInstallerSha256 = "";
+                SafeSave();
+            }
         }
 
         private void SafeSave()

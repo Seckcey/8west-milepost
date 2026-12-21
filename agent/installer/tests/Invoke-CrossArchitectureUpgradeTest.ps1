@@ -718,15 +718,14 @@ try {
         }
         Copy-Item -LiteralPath $source -Destination (Join-Path $newBind $name)
     }
-    # Deliberately invalid as RustDesk, so even an unexpected provisioning attempt
-    # exercises the agent's verified-download failure boundary without running a tool.
-    Copy-Item -LiteralPath $legacyExe -Destination (Join-Path $newBind 'rustdesk-setup.exe')
+    if (!$env:MP_FRONTERA_INPUT) { throw 'Supply the reviewed test desktop and console directory in MP_FRONTERA_INPUT.' }
+    $fleet = @(New-MpFleetLayout $env:MP_FRONTERA_INPUT (Join-Path $newBind 'frontera') (Join-Path $newBind 'EightWestAgent.exe') $agentVersion 'wss://wake.example.test')
 
     & $wix.Source build -arch x64 $productWxs -ext WixToolset.Util.wixext `
-        '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" -b $newBind -o $newStagingMsi
+        '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" @fleet -b $newBind -o $newStagingMsi
     if ($LASTEXITCODE -ne 0) { throw "Current x64 MSI build failed with exit code $LASTEXITCODE." }
     $null = Set-MpCoreSeal -MsiPath $newStagingMsi -AgentExe (Join-Path $newBind 'EightWestAgent.exe') -CompanionExe (Join-Path $westyBin 'WestyDesktop.exe')
-    & $validator -MsiPath $newStagingMsi -ExpectedVersion $msiVersion
+    & $validator -MsiPath $newStagingMsi -ExpectedVersion $msiVersion -FronteraConsole
 
     $productSourceHash = (Get-FileHash -LiteralPath $productWxs -Algorithm SHA256).Hash
     & $rollbackSeam -InputWxs $productWxs -OutputWxs $rollbackWxs
@@ -734,10 +733,10 @@ try {
         throw 'The CI rollback seam modified production Product.wxs.'
     }
     & $wix.Source build -arch x64 $rollbackWxs -ext WixToolset.Util.wixext `
-        '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" -b $newBind -o $rollbackMsi
+        '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" @fleet -b $newBind -o $rollbackMsi
     if ($LASTEXITCODE -ne 0) { throw "Forced-rollback x64 MSI build failed with exit code $LASTEXITCODE." }
     $null = Set-MpCoreSeal -MsiPath $rollbackMsi -AgentExe (Join-Path $newBind 'EightWestAgent.exe') -CompanionExe (Join-Path $westyBin 'WestyDesktop.exe')
-    & $validator -MsiPath $rollbackMsi -ExpectedVersion $msiVersion
+    & $validator -MsiPath $rollbackMsi -ExpectedVersion $msiVersion -FronteraConsole
 
     $legacyProductCode = Get-MsiProperty -Path $legacyMsi -Name 'ProductCode'
     $newProductCode = Get-MsiProperty -Path $newStagingMsi -Name 'ProductCode'
@@ -957,7 +956,8 @@ try {
             -Name 'InstallCommitVersion') -cne $agentVersion) {
         throw 'The successful x64 transaction did not publish its durable commit marker.'
     }
-    foreach ($name in @('EightWestAgent.exe', 'SharpSnmpLib.dll', 'rustdesk-setup.exe')) {
+    if (Test-Path -LiteralPath (Join-Path $newInstallDir 'rustdesk-setup.exe')) { throw 'The vendor setup was carried into the x64 product.' }
+    foreach ($name in @('EightWestAgent.exe', 'SharpSnmpLib.dll', 'Frontera\Frontera.exe', 'Frontera\Frontera.Console.exe')) {
         if (-not (Test-Path -LiteralPath (Join-Path $newInstallDir $name) -PathType Leaf)) {
             throw "The x64 install is missing $name from its canonical tree."
         }
@@ -1014,7 +1014,7 @@ try {
     # exact retained, hash-addressed MSI rather than accidentally using staging.
     # Removing a packaged file makes this an actual source-recovery proof, not
     # merely a successful no-op maintenance transaction.
-    $repairProbePath = Join-Path $newInstallDir 'rustdesk-setup.exe'
+    $repairProbePath = Join-Path $newInstallDir 'Frontera\ui\style.css'
     $repairProbeHash = (Get-FileHash -LiteralPath $repairProbePath -Algorithm SHA256).Hash
     Remove-Item -LiteralPath $newStagingMsi -Force
     Remove-ExactOwnedTree -Path $newBind -AllowedPaths $ownedTrees

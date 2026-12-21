@@ -64,8 +64,16 @@ $check = static function (mixed $actual, mixed $expected, string $label) use (&$
     }
     $checks++;
 };
-$read = static fn (mixed $userId = 11, mixed $tenantId = 7, mixed $clientId = 21, mixed $agentId = 41): ?array =>
-    mp_frontera_managed_access_eligibility($pdo, $userId, $tenantId, $clientId, $agentId);
+$read = static function (mixed $userId = 11, mixed $tenantId = 7, mixed $clientId = 21, mixed $agentId = 41) use ($pdo): ?array {
+    try {
+        $row = mp_frontera_staff_enrollment($pdo, $userId, $tenantId, $agentId, $clientId);
+    } catch (TypeError) {
+        if (is_int($userId) && is_int($tenantId) && is_int($agentId) && is_int($clientId)) throw new RuntimeException('Unexpected enrollment type error');
+        return null;
+    }
+    return $row === null ? null : ['tenant_id' => $tenantId, 'client_id' => $clientId, 'agent_id' => $agentId,
+        'user_id' => $userId, 'role' => $row['staff_role']];
+};
 $admin = ['tenant_id' => 7, 'client_id' => 21, 'agent_id' => 41, 'user_id' => 11, 'role' => 'admin'];
 $check($read(), null, 'An explicit tenant selector cannot substitute for authenticated scope');
 

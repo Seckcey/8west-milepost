@@ -179,6 +179,9 @@ jobs:
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
           dotnet-version: 8.0.x
+      - name: Prepare inert Frontera installer test inputs
+        shell: pwsh
+        run: ./agent/installer/tests/New-FronteraFixture.ps1
       - name: Install WiX and exercise the installed service against loopback HTTPS
         shell: pwsh
         run: |
@@ -225,6 +228,9 @@ jobs:
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
           dotnet-version: 8.0.x
+      - name: Prepare inert Frontera installer test inputs
+        shell: pwsh
+        run: ./agent/installer/tests/New-FronteraFixture.ps1
       - name: Check runner PHP and the portal core resolver
         if: matrix.scenario == 'Updater' || matrix.os == 'windows-latest'
         shell: pwsh
@@ -388,6 +394,9 @@ jobs:
         uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
           dotnet-version: 8.0.x
+      - name: Prepare inert Frontera installer test inputs
+        shell: pwsh
+        run: ./agent/installer/tests/New-FronteraFixture.ps1
       - name: Install WiX 5.0.2
         shell: pwsh
         run: |
@@ -473,7 +482,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          ./agent/signing/Test-AuthenticodeReadiness.ps1
+          ./agent/signing/Test-AuthenticodeReadiness.ps1 -FronteraDirectory $env:MP_FRONTERA_INPUT
   signed-predecessor:
     name: Signed 1.28.0 to ${{ inputs.successor_run_id != '' && 'signed successor' || 'core' }} (${{ matrix.scenario }})
     needs: changes
@@ -507,6 +516,9 @@ jobs:
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
           dotnet-version: 8.0.x
+      - name: Prepare inert Frontera installer test inputs
+        shell: pwsh
+        run: ./agent/installer/tests/New-FronteraFixture.ps1
       - name: Validate successor inputs
         shell: pwsh
         env:
@@ -599,6 +611,9 @@ jobs:
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
           dotnet-version: 8.0.x
+      - name: Prepare inert Frontera installer test inputs
+        shell: pwsh
+        run: ./agent/installer/tests/New-FronteraFixture.ps1
       - name: Install WiX for the updater proof
         shell: pwsh
         run: |
@@ -631,6 +646,9 @@ jobs:
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
           dotnet-version: 8.0.x
+      - name: Prepare inert Frontera installer test inputs
+        shell: pwsh
+        run: ./agent/installer/tests/New-FronteraFixture.ps1
       - name: Install WiX for the direct MSI test
         shell: pwsh
         run: |
@@ -655,6 +673,9 @@ jobs:
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
         with:
           dotnet-version: 8.0.x
+      - name: Prepare inert Frontera installer test inputs
+        shell: pwsh
+        run: ./agent/installer/tests/New-FronteraFixture.ps1
       - name: Install WiX for the LAN install fixture
         shell: pwsh
         run: |

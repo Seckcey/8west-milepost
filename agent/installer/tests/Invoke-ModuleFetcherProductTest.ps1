@@ -137,7 +137,7 @@ function Wait-FreshRustDesk([double]$FirstHeartbeat,[int]$Seconds = 720) {
         $starts = @(Get-RustDeskStarts | Sort-Object At)
         $fromService = @($starts | Where-Object Parent -eq $agentService.ProcessId)
         $events = @(Events Fresh)
-        $firstModule = $events | Where-Object kind -eq module | Sort-Object at | Select-Object -First 1
+        $firstModule = $events | Where-Object { $_.kind -eq 'module' -and $_.name -in 'execution','computer_use' } | Sort-Object at | Select-Object -First 1
         $beats = @($events | Where-Object kind -eq heartbeat)
         $installedBeats = @($beats | Where-Object { $_.at -gt $FirstHeartbeat -and $_.rust_installed })
         $idBeats = @($installedBeats | Where-Object { $_.rust_id })
@@ -168,7 +168,7 @@ function Wait-FreshRustDesk([double]$FirstHeartbeat,[int]$Seconds = 720) {
         "installed heartbeats with rust_id=true: $($proof.WithId.Count), after installer and first module request: $($proof.LaterId.Count), first module at=$moduleAt, qualifying heartbeat at=$idAt; $observed"
     )
     foreach ($fact in $facts) { Write-Host "A3 Fresh: $fact" }
-    if (!$proof.ServiceStarts.Count) { throw "A3 Fresh: no bundled installer start from the service. $($facts[0])" }
+    if (!$proof.ServiceStarts.Count) { throw "A3 Fresh: no module installer start from the service. $($facts[0])" }
     if (!$proof.Installed.Count) { throw "A3 Fresh: RustDesk installation was never reported. $($facts[1])" }
     if (!$proof.FirstModule) { throw "A3 Fresh: first module request missing. $($facts[2])" }
     if (!$proof.LaterId.Count) { throw "A3 Fresh: no later installed heartbeat reported an ID. $($facts[2])" }
@@ -442,8 +442,8 @@ try {
     . "$repo/agent/installer/CorePackage.ps1"
     if ($upgradeScenario) { . "$PSScriptRoot/Invoke-CoreUpgradeScenario.ps1" }
     if ($Scenario -in 'Protection','Resume') {
-        Copy-Item "$bound/EightWestAgent.exe" "$bound/rustdesk-setup.exe"
-        wix build -arch x64 "$repo/agent/installer/Product.wxs" -ext WixToolset.Util.wixext -d "AgentVersion=$coreVersion.0" -d "WestyBin=$build/bin/WestyDesktop/release" -b $bound -o $msi
+        $flags = @(New-MpFleetLayout $env:MP_FRONTERA_INPUT (Join-Path $bound 'frontera') "$bound/EightWestAgent.exe" $coreVersion 'wss://wake.example.test')
+        wix build -arch x64 "$repo/agent/installer/Product.wxs" -ext WixToolset.Util.wixext -d "AgentVersion=$coreVersion.0" -d "WestyBin=$build/bin/WestyDesktop/release" @flags -b $bound -o $msi
         if ($LASTEXITCODE) { throw 'A4: refused RustDesk fixture MSI build failed.' }
         $null = Set-MpCoreSeal $msi "$bound/EightWestAgent.exe" "$build/bin/WestyDesktop/release/WestyDesktop.exe"
     } elseif ($SuccessorMsi) {
@@ -457,7 +457,7 @@ try {
         } else {
             Write-Host "$Scenario signer thumbprints: predecessor [$predecessorThumbprint], successor [$($successor.Thumbprint)]."
         }
-        & "$repo/agent/build-templates.ps1"
+        & "$repo/agent/build-templates.ps1" -FronteraDirectory $env:MP_FRONTERA_INPUT -FronteraWakeTarget 'wss://wake.example.test'
         Write-Host 'Skipping the local executable interlock for supplied media. The signing run checked the catalog against the signed executables.'
         $msi = $coreMsi
     } else {
@@ -470,13 +470,13 @@ try {
             if ($Scenario -ne 'BadSeal') { $signing = @{ SigningMode='Test'; CertificateThumbprint=$signCert.Thumbprint } }
             if ($Scenario -eq 'Updater') { $signing.TimestampUrl = 'http://timestamp.acs.microsoft.com' }
         }
-        & "$repo/agent/build-templates.ps1" @signing
+        & "$repo/agent/build-templates.ps1" -FronteraDirectory $env:MP_FRONTERA_INPUT -FronteraWakeTarget 'wss://wake.example.test' @signing
         $coreMsi = Resolve-FixtureFile (Join-Path $repo 'agent/dist/templates/agent-template-core.msi') "$Scenario core MSI"
         $catalogPath = Resolve-FixtureFile (Join-Path $repo ("agent/dist/packages/" + (& git -C $repo rev-parse HEAD).Trim() + '/windows-package-catalog.json')) "$Scenario core catalog"
         if ($Scenario -in 'Fresh','Updater') { & "$repo/agent/signing/Test-CoreReleaseInterlock.ps1" -CatalogPath $catalogPath -MsiPath $coreMsi }
         $msi = $coreMsi
     }
-    & "$repo/agent/Test-MilepostMsi.ps1" -MsiPath $msi -ExpectedVersion $coreVersion
+    & "$repo/agent/Test-MilepostMsi.ps1" -MsiPath $msi -ExpectedVersion $coreVersion -FronteraConsole
     $executionStore = Join-Path $moduleDir "$($executionPin.release)\$($executionPin.filename)"
     $cuaStore = Join-Path $store "computer_use\$($cuaPin.release)\$($cuaPin.filename)"
     $executionBundle = Join-Path $install 'Runtime\codex.exe'
@@ -493,7 +493,7 @@ try {
     Wait-Proof 'local TLS portal' { Test-Path -LiteralPath (Join-Path $root 'port') } 30
     $port = [int][IO.File]::ReadAllText((Join-Path $root 'port'))
     if ($Scenario -eq 'Fresh') {
-        Set-FixtureStep 'verify the bundled RustDesk signature in the offline SYSTEM context'
+        Set-FixtureStep 'verify the separate RustDesk module signature in the offline SYSTEM context'
         try { Initialize-FreshRustDeskTrust $coreMsi }
         catch { throw "Fresh fixture precondition: $($_.Exception.Message)" }
     }
@@ -539,13 +539,17 @@ try {
         }
         Test-InstalledRuntimes $executionStore $cuaStore
         if ($Scenario -eq 'Fresh') {
-            $firstDownload = @(Events $phase | Where-Object kind -ceq module | Sort-Object at)[0].at
+            $downloads = @(Events $phase | Where-Object kind -ceq module | Sort-Object at)
+            $firstDownload = @($downloads | Where-Object name -cne rustdesk)[0].at
+            if ($downloads[0].name -cne 'rustdesk' -or $downloads[0].at -le $firstBeat.at -or $downloads[0].at -ge $firstInstaller) {
+                throw 'A3 Fresh: expected a RustDesk module request between the first heartbeat and setup.'
+            }
             if ($firstInstaller -le $firstBeat.at) { throw "A3 Fresh: RustDesk started at $firstInstaller, first heartbeat at $($firstBeat.at)." }
-            if ($firstInstaller -ge $firstDownload) { throw "A3 Fresh: first installer start=$firstInstaller must precede first module request=$firstDownload." }
-            $validated = Select-String -LiteralPath "$state/agent.log" -Pattern 'rustdesk_installer_validation_succeeded.*source=bundled' -Quiet
-            if (!$validated) { throw 'A3 Fresh: observed 0 service log lines confirming source=bundled validation.' }
+            if ($firstInstaller -ge $firstDownload) { throw "A3 Fresh: first installer start=$firstInstaller must precede first runtime request=$firstDownload." }
+            $validated = Select-String -LiteralPath "$state/agent.log" -Pattern 'rustdesk_installer_validation_succeeded.*source=package' -Quiet
+            if (!$validated) { throw 'A3 Fresh: observed 0 service log lines confirming source=package validation.' }
             if (!(Select-String -LiteralPath "$state/agent.log" -Pattern 'rustdesk_installer_launch_attempted.*file=rustdesk-setup\.exe(?:\s|$)' -Quiet)) { throw 'A3 Fresh: observed 0 service log lines naming rustdesk-setup.exe at launch.' }
-            Write-Host "A3 Fresh: enroll=$($enroll[0].at), first heartbeat=$($firstBeat.at), bundled installer=$firstInstaller, first module request=$firstDownload."
+            Write-Host "A3 Fresh: enroll=$($enroll[0].at), first heartbeat=$($firstBeat.at), module installer=$firstInstaller, first runtime request=$firstDownload."
             Save-ServiceLog
             [IO.File]::WriteAllText($vendorCanary,'other product')
             Msi /x $msi

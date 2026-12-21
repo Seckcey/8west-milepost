@@ -10,7 +10,7 @@ if (PHP_SAPI !== 'cli') {
 $fixture = sys_get_temp_dir() . '/mp-frontera-tunnel-staff-' . bin2hex(random_bytes(8));
 $assetDir = $fixture . '/config/frontera-staff-tunnel';
 $sessionDir = $fixture . '/sessions';
-$libraries = ['frontera_tunnel_staff.php', 'frontera_tunnel_assets.php', 'frontera_tunnel.php',
+$libraries = ['frontera_tunnel_staff.php', 'frontera_tunnel_assets.php', 'frontera_tunnel.php', 'frontera_fleet.php',
     'frontera_tunnel_bridge.php', 'frontera_access.php', 'frontera_bridge.php', 'tenancy.php', 'capabilities.php'];
 if (!mkdir($assetDir, 0700, true) || !mkdir($fixture . '/public', 0700) || !mkdir($sessionDir, 0700)) {
     throw new RuntimeException('Could not create fixture');
@@ -172,6 +172,17 @@ $liveCheck = mp_frontera_tunnel_staff_reserve($connected, 'progress', $now);
 check_staff_tunnel(mp_frontera_tunnel_staff_accept($liveCheck, ['state' => 'authorized'], $now)['phase'] === 'connected',
     'Authorized progress keeps the same connection after viewer claim');
 check_staff_tunnel(mp_frontera_tunnel_staff_accept($liveCheck, ['state' => 'pending'], $now) === null, 'Live progress cannot regress');
+$rolling = mp_frontera_tunnel_staff_accept($claiming,
+    ['state' => 'connected', 'bootstrap' => ['hardExpiryMs' => MP_FRONTERA_TUNNEL_RENEWABLE_MS]], $now);
+for ($step = 1; $step <= 70; ++$step) {
+    $tick = $now + 30_000 * $step;
+    $progress = mp_frontera_tunnel_staff_reserve($rolling, 'progress', $tick);
+    check_staff_tunnel($progress !== null, 'Active fleet viewer can keep checking progress past 30 minutes');
+    $rolling = mp_frontera_tunnel_staff_accept($progress, ['state' => 'authorized'], $tick);
+}
+check_staff_tunnel($rolling['expires'] === $tick + 60_000
+    && mp_frontera_tunnel_staff_reserve($rolling, 'progress', $tick + 60_001) === null,
+    'An abandoned viewer cannot keep the browser slot forever');
 $cancelingViewer = mp_frontera_tunnel_staff_cancel($claiming, $now);
 check_staff_tunnel($cancelingViewer['phase'] === 'stopping' && $cancelingViewer['attempt'] === $attempt
     && !mp_frontera_tunnel_staff_same_reservation($cancelingViewer, $claiming), 'Stop fences an outstanding viewer claim');

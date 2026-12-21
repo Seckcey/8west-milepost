@@ -127,7 +127,21 @@ namespace EightWest.Agent
         public async Task<RealtimeWebSocketConnection> ConnectAsync(
             Uri target, string subProtocol, CancellationToken cancellationToken)
         {
-            var request = CreateHandshakeRequest(target, subProtocol);
+            return await OpenAsync(target, subProtocol, CreateHandshakeRequest(target, subProtocol), cancellationToken).ConfigureAwait(false);
+        }
+
+        internal Task<RealtimeWebSocketConnection> ConnectWakeAsync(string target, CancellationToken cancellation)
+        {
+            if (!FronteraTunnelWire.TryEndpoint(target, "wss://", out _, out _)) throw new ArgumentException(nameof(target));
+            var uri = new Uri(target + "/frontera/v2/wake");
+            var request = HandshakeRequest(uri, null);
+            request.Headers["Origin"] = FronteraTunnelWire.HostOrigin;
+            return OpenAsync(uri, null, request, cancellation);
+        }
+
+        private async Task<RealtimeWebSocketConnection> OpenAsync(Uri target, string subProtocol,
+            HttpWebRequest request, CancellationToken cancellationToken)
+        {
             RealtimeWebSocketHandshakeResponse response = null;
             try
             {
@@ -160,6 +174,11 @@ namespace EightWest.Agent
             if (string.IsNullOrWhiteSpace(subProtocol))
                 throw new RealtimeWebSocketHandshakeException("subprotocol_missing");
 
+            return HandshakeRequest(target, subProtocol);
+        }
+
+        private static HttpWebRequest HandshakeRequest(Uri target, string subProtocol)
+        {
             var request = WebRequest.Create(target) as HttpWebRequest;
             if (request == null)
                 throw new RealtimeWebSocketHandshakeException("websocket_request_unavailable");
@@ -173,7 +192,7 @@ namespace EightWest.Agent
             request.UseDefaultCredentials = false;
             request.Credentials = null;
             request.Proxy = WebRequest.DefaultWebProxy;
-            request.Headers["Sec-WebSocket-Protocol"] = subProtocol;
+            if (subProtocol != null) request.Headers["Sec-WebSocket-Protocol"] = subProtocol;
             return request;
         }
 

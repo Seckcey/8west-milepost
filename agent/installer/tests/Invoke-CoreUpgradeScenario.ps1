@@ -15,7 +15,8 @@ function Assert-FixtureIdentity([object[]]$Before) {
         if ($current[$index] -cne $Before[$index]) { throw "$Scenario changed $($fields[$index])." }
     }
 }
-function Get-VerifiedPredecessor([string]$Path,[string]$ExpectedSha256) {
+function Get-VerifiedPredecessor([string]$Path,[string]$ExpectedSha256,
+    [ValidateSet('1.28.0.0','1.36.0.0')][string]$ExpectedVersion = '1.28.0.0') {
     $Path = Resolve-FixtureFile $Path "$Scenario signed predecessor"
     $digest = (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash
     if ($digest -ine $ExpectedSha256) { throw "${Scenario}: predecessor [$Path] SHA-256 [$digest], expected [$ExpectedSha256]." }
@@ -30,7 +31,7 @@ function Get-VerifiedPredecessor([string]$Path,[string]$ExpectedSha256) {
         throw "${Scenario}: predecessor [$Path] signer [$subject], expected publisher [$publisher]."
     }
     $version = Get-FixtureMsiProperty $Path ProductVersion
-    if ($version -cne '1.28.0.0') { throw "${Scenario}: predecessor [$Path] ProductVersion [$version], expected [1.28.0.0]." }
+    if ($version -cne $ExpectedVersion) { throw "${Scenario}: predecessor [$Path] ProductVersion [$version], expected [$ExpectedVersion]." }
     # Modular N installs from adjacent cabinets. Their hashes and lengths are sealed inside this signed MSI.
     $payloads = Get-FixtureMsiProperty $Path MP_PACKAGE_PAYLOADS | ConvertFrom-Json
     foreach ($cab in $payloads) {
@@ -325,10 +326,19 @@ function Assert-UpgradeImageBytes([string]$File,$Pin) {
 function Invoke-CoreUpgradeScenario {
     param([string]$PredecessorMsi,[string]$PredecessorSha256)
     Set-FixtureStep 'prepare the 1.28.0 predecessor'
-    . "$repo/agent/Test-MilepostMsi.ps1" -MsiPath $coreMsi
+    . "$repo/agent/Test-MilepostMsi.ps1" -MsiPath $coreMsi -FronteraConsole
     if ($Scenario -ceq 'Updater') {
         $portalBase = "https://127.0.0.1:$port"
         $phpDirectivePath = New-PortalCoreDirectiveFile $portalBase
+    }
+    # Only the historical predecessor or its Lite setup needs this independent vendor file.
+    $fixtureVendor = Join-Path $root 'predecessor-rustdesk.exe'
+    if (!$PredecessorMsi -or $Scenario -eq 'Updater') {
+        $manifest = Get-Content -Raw "$repo/agent/signing/signing-manifest.json" | ConvertFrom-Json
+        $pin = $manifest.artifacts | Where-Object logicalName -eq 'rustdesk-bundled-installer'
+        . "$repo/agent/Invoke-MilepostHttpsDownload.ps1"
+        $null = Invoke-MilepostHttpsDownload -Url $pin.downloadUrl -OutFile $fixtureVendor -MaximumBytes $pin.pinnedBytes
+        $null = & "$repo/agent/Test-RustDeskInstaller.ps1" -Path $fixtureVendor -ExpectedSha256 $pin.pinnedSha256
     }
     if ($PredecessorMsi) {
         $n = if ($SuccessorMsi) { $verifiedPredecessor } else { Get-VerifiedPredecessor $PredecessorMsi $PredecessorSha256 }
@@ -339,7 +349,7 @@ function Invoke-CoreUpgradeScenario {
                 Set-FixtureStep 'prepare existing RustDesk on the signed modular Lite computer'
                 $manifest = Get-Content -Raw "$repo/agent/signing/signing-manifest.json" | ConvertFrom-Json
                 $pin = $manifest.artifacts | Where-Object logicalName -eq 'rustdesk-bundled-installer'
-                $setup = & "$repo/agent/Test-RustDeskInstaller.ps1" -Path "$repo/agent/installer/rustdesk-setup.exe" -ExpectedSha256 $pin.pinnedSha256
+                $setup = & "$repo/agent/Test-RustDeskInstaller.ps1" -Path $fixtureVendor -ExpectedSha256 $pin.pinnedSha256
                 $start = [Diagnostics.ProcessStartInfo]::new($setup.Path, '--silent-install')
                 $start.UseShellExecute = $false
                 $start.CreateNoWindow = $true
@@ -354,7 +364,7 @@ function Invoke-CoreUpgradeScenario {
             }
         }
     } else {
-        $rebuilt = & "$PSScriptRoot/New-BundledPredecessor.ps1" -Directory "$root/N" -RustDesk "$repo/agent/installer/rustdesk-setup.exe" -ExecutionCache (Split-Path $executionSource) -CuaCache (Split-Path $cuaSource) -Lite:($Scenario -eq 'Lite')
+        $rebuilt = & "$PSScriptRoot/New-BundledPredecessor.ps1" -Directory "$root/N" -RustDesk $fixtureVendor -ExecutionCache (Split-Path $executionSource) -CuaCache (Split-Path $cuaSource) -Lite:($Scenario -eq 'Lite')
         $n = Resolve-FixtureFile $rebuilt "$Scenario rebuilt predecessor"
         if ($Scenario -ceq 'Updater') {
             & "$PSScriptRoot/Compare-CoreMsi.ps1" -Predecessor $n -Core $coreMsi
@@ -435,10 +445,12 @@ function Invoke-CoreUpgradeScenario {
         $wxs = Join-Path $root 'Rollback.wxs'; $rollback = Join-Path $root 'rollback.msi'
         & "$PSScriptRoot/New-ForcedRollbackProduct.ps1" -InputWxs "$repo/agent/installer/Product.wxs" -OutputWxs $wxs
         $bin = "$repo/agent/EightWestAgent/bin/Release/net48"; $westy = "$repo/agent/WestyDesktop/bin/Release/net48"
-        wix build -arch x64 $wxs -ext WixToolset.Util.wixext -d "WestyBin=$westy" -b $bin -b "$repo/agent/installer" -o $rollback
+        $fleet = @(New-MpFleetLayout $env:MP_FRONTERA_INPUT (Join-Path $root 'rollback-fleet') "$bin/EightWestAgent.exe" $coreVersion 'wss://wake.example.test')
+        wix build -arch x64 $wxs -ext WixToolset.Util.wixext -d "AgentVersion=$coreVersion.0" -d "WestyBin=$westy" @fleet -b $bin -b "$repo/agent/installer" -o $rollback
         if ($LASTEXITCODE) { throw 'A11: forced rollback build failed.' }
         $rollback = Resolve-FixtureFile $rollback 'A11 forced rollback MSI'
         $null = Set-MpCoreSeal $rollback "$bin/EightWestAgent.exe" "$westy/WestyDesktop.exe"
+        & "$repo/agent/Test-MilepostMsi.ps1" -MsiPath $rollback -ExpectedVersion "$coreVersion.0" -FronteraConsole
         $log = Join-Path $root 'rollback.log'
         Msi /i $rollback -LogPath $log -ExpectedExit 1603
         if (!(Select-String -LiteralPath $log -Pattern '^Action start .*: ForceRollbackAfterRemove\.\s*$' -Quiet)) {
@@ -480,12 +492,15 @@ function Invoke-CoreUpgradeScenario {
     foreach ($file in $executionBundle,$cuaBundle) {
         if (Test-Path -LiteralPath $file) { throw "$Scenario retained old bundled executable [$file]." }
     }
-    foreach ($path in 'Runtime/LICENSE','Runtime/NOTICE','Cua/CUA-LICENSE.txt','Cua/CUA-NOTICE.txt','rustdesk-setup.exe') {
+    if (Test-Path -LiteralPath "$install/rustdesk-setup.exe") { throw 'The fleet upgrade left an installed vendor setup file.' }
+    foreach ($path in 'Runtime/LICENSE','Runtime/NOTICE','Cua/CUA-LICENSE.txt','Cua/CUA-NOTICE.txt',
+        'Frontera/Frontera.exe','Frontera/Frontera.Console.exe','Frontera/Frontera.Peer.exe',
+        'Frontera/ui/index.html','Frontera/ui/main.js','Frontera/ui/style.css','Frontera/frontera-console.cat') {
         if (!(Test-Path -LiteralPath "$install/$path" -PathType Leaf)) { throw "$Scenario missing $path." }
     }
     if ($Scenario -ceq 'Lite') {
         & "$build/bin/EightWestAgent.Tests/release/EightWestAgent.Tests.exe" --core-healthy-rustdesk
-        if ($LASTEXITCODE) { throw 'A10: the new bundle did not preserve a healthy Lite-installed RustDesk.' }
+        if ($LASTEXITCODE) { throw 'A10: the upgrade did not preserve a healthy Lite-installed RustDesk.' }
     }
     $index=0
     foreach ($pair in @(@($executionStore,$executionPin),@($cuaStore,$cuaPin))) {

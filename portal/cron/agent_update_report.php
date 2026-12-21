@@ -63,6 +63,10 @@ function report_device(array &$report, array $row, bool $active, array $au, arra
         $target = report_v1_target($row, $au, $raw);
     }
     $identity = ['tenant_id' => (int)$row['tenant_id'], 'agent_id' => (int)$row['id'], 'version' => (string)$row['agent_version']];
+    if (isset($report['totals']['rustdesk_review']) && ($review = mp_remote_windows_password_review($row)) !== null) {
+        $identity['rustdesk_review'] = $review;
+        report_count($report['totals']['rustdesk_review'], $review);
+    }
     $report['offers'][] = $identity + ['track' => $track, 'target' => $target, 'reason' => $reason, 'gate' => $gate];
     report_count($report['totals']['track'], $track);
     report_count($report['totals']['target'], $target ?? 'none');
@@ -107,6 +111,12 @@ try {
     $columns = $pdo->query("SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='agents'")->fetchAll(PDO::FETCH_COLUMN);
     $optional = array_intersect(['platform','capabilities_json','modules_json','update_held','update_policy_revision'], $columns);
     $fields = $optional ? ', ' . implode(', ', $optional) : '';
+    if (is_file($lib . '/remote_readiness.php')) require_once $lib . '/remote_readiness.php';
+    if (function_exists('mp_remote_windows_password_review') && in_array('rustdesk_status_json', $columns, true)
+        && in_array('rustdesk_pass', $columns, true)) {
+        $fields .= ", rustdesk_status_json, (TRIM(rustdesk_pass)<>'') AS rustdesk_credential_present";
+        $report['totals']['rustdesk_review'] = ['unknown' => 0, 'legacy' => 0];
+    }
     // As in the fleet retention crons, enumerate registry IDs first, including suspended tenants.
     // agents is itself the ownership anchor. tenant_prepare accepts dependent tables (e.g. clients), not agents alone.
     $owners = $pdo->query('SELECT id, status FROM tenants ORDER BY id')->fetchAll();

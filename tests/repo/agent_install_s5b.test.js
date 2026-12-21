@@ -34,17 +34,17 @@ function section(source, start, end) {
   return source.slice(from, to);
 }
 
-test('S5b row 16 the MSI differs from e359ee6c only in its version and has only the two S5 intake rows', () => {
+test('S5b row 16 the reviewed fleet MSI still has only the two S5 intake rows', () => {
   const wxs = read('agent/installer/Product.wxs');
-  const version = '<?define AgentVersion = "1.36.0.0" ?>';
+  const version = '<?define AgentVersion = "1.40.2.0" ?>';
   assert.ok(wxs.includes(version));
-  const baseline = wxs.replace(version, '<?define AgentVersion = "1.29.0.0" ?>');
-  assert.equal(crypto.createHash('sha256').update(baseline).digest('hex'),
-    '8ad133a8e489af2cb5ec5d8026eb2c0cbcb33beba86c6c84ea6797e9301f1141');
+  assert.doesNotMatch(wxs, /rustdesk/i);
+  assert.equal(crypto.createHash('sha256').update(wxs).digest('hex'),
+    '49ece3cb142a8b11f0854fb65174af735bfeaa21a7fa456a1080f77a3efc3bd6');
   assert.deepEqual([...wxs.matchAll(/<RegistryValue\b[^>]*\bName="(EnrollToken|InstallSource)"[^>]*\bValue="([^"]+)"/g)]
     .map(m => m.slice(1)), [['EnrollToken', '[ENROLLTOKEN]'], ['InstallSource', '[OriginalDatabase]']]);
   assert.doesNotMatch(wxs, /(?:Name|Id)="[^"]*(?:Previous|Pending)/i);
-  assert.match(read('agent/EightWestAgent/EightWestAgent.csproj'), /<Version>1\.36\.0<\/Version>/);
+  assert.match(read('agent/EightWestAgent/EightWestAgent.csproj'), /<Version>1\.40\.2<\/Version>/);
 });
 
 test('S5b row 16 credential and funnel writes use only the four existing registry values', () => {

@@ -1,18 +1,18 @@
-param($SignedMsi,$UnsignedMsi,$RepoRoot,$Thumbprint)
+param($SignedMsi,$UnsignedMsi,$RepoRoot,$Thumbprint,$FronteraRoot)
 BeforeAll {
     . "$RepoRoot/agent/signing/New-PrivateAcceptanceReceipt.ps1"
-    $payload = Get-PrivateCoreBuildFiles $RepoRoot
+    $payload = Get-FleetCoreBuildFiles $RepoRoot $FronteraRoot
     $sevenZip = Join-Path $env:ProgramFiles '7-Zip/7z.exe'
 }
 Describe 'A14 private acceptance of the real core MSI' {
-    It 'accepts the test-signed package and all twelve exact packaged hashes' {
+    It 'accepts the test-signed package and all 21 exact packaged hashes' {
         (Get-AuthenticodeSignature -LiteralPath $SignedMsi).SignerCertificate.Thumbprint | Should -BeExactly $Thumbprint
         $files = @(Get-PrivateMsiPayload $SignedMsi $payload $sevenZip (Join-Path $TestDrive 'good'))
-        @(Get-PrivatePackagedProof $payload $files).Count | Should -Be 12
+        @(Get-PrivatePackagedProof $payload $files).Count | Should -Be 21
     }
     It 'refuses a separately test-signed MSI with an extra <addition>' -ForEach @(
         @{ addition='table'; sql='CREATE TABLE `Unexpected` (`Id` SHORT NOT NULL PRIMARY KEY `Id`)'; reason='*inventory changed*' }
-        @{ addition='file'; sql="INSERT INTO ``File`` (``File``,``Component_``,``FileName``,``FileSize``,``Attributes``,``Sequence``) VALUES ('Extra','cmpRustDeskSetup','extra.txt',1,512,13)"; reason='*inventory changed*' }
+        @{ addition='file'; sql="INSERT INTO ``File`` (``File``,``Component_``,``FileName``,``FileSize``,``Attributes``,``Sequence``) VALUES ('Extra','cmpFronteraHost','extra.txt',1,512,22)"; reason='*inventory changed*' }
     ) {
         $path = Join-Path $TestDrive "$addition.msi"
         Copy-Item -LiteralPath $UnsignedMsi -Destination $path

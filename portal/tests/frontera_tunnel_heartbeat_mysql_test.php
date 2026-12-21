@@ -31,9 +31,9 @@ function frt_heartbeat(string $upstream, string $bearer, bool $support = false, 
 }
 
 /** Issue only synthetic, same-origin requests to the disposable portal. Never follow the ID redirect. */
-function frt_local_page(string $upstream, string $cookie, array $fields, bool $json = false): array
+function frt_local_page(string $upstream, string $cookie, array $fields, bool $json = false, bool $policy = false): array
 {
-    $curl = curl_init($upstream . '/frontera-v2.php');
+    $curl = curl_init($upstream . ($policy ? '/frontera-policy.php' : '/frontera-v2.php'));
     try {
         curl_setopt_array($curl, [
             CURLOPT_POST => true, CURLOPT_POSTFIELDS => http_build_query($fields), CURLOPT_COOKIE => $cookie,
@@ -61,6 +61,28 @@ try {
     frt_check($temp !== false, 'Use a real temporary directory');
     $root = $temp . '/mp-frontera-tunnel-heartbeat-' . bin2hex(random_bytes(8));
     frt_stage_portal($root);
+    if (!function_exists('posix_geteuid')) {
+        // The real cache enforces Unix ownership. Keep the signed cache envelope and parser
+        // on Windows, with file I/O restricted to the one disposable fixture cache.
+        frontera_fixture_write($root . '/lib/private_file_cache.php', <<<'PHP'
+        <?php
+        namespace EightWest\Id\Security;
+
+        final class PrivateFileCache
+        {
+            public static function read(string $path, int $max): ?string
+            {
+                $body = str_replace('\\', '/', $path) === str_replace('\\', '/', APP_ROOT . '/feed.json') ? @file_get_contents($path, false, null, 0, $max + 1) : false;
+                return is_string($body) && strlen($body) <= $max ? $body : null;
+            }
+
+            public static function write(string $path, string $body, int $max): bool
+            {
+                return str_replace('\\', '/', $path) === str_replace('\\', '/', APP_ROOT . '/feed.json') && strlen($body) <= $max && file_put_contents($path, $body) === strlen($body);
+            }
+        }
+        PHP);
+    }
     $profile = FRONTERA_TEST_SCOPE + [
         'enabled' => true, 'viewer_origin' => 'https://127.0.0.1:10443', 'host_origin' => 'https://frontera-host.invalid',
         'host_socket_target' => 'wss://127.0.0.1:11443', 'admin_origin' => 'http://127.0.0.1:12443',
@@ -138,55 +160,70 @@ try {
     $parts = str_repeat('ab', 32);
     $pilot = ['enabled' => true, 'client_id' => 23, 'agent_id' => 31, 'enrollment_generation' => $generation, 'candidate_sha256' => $parts];
     $chosen = ['support_approvals' => [$approval], 'console_pilot' => $pilot] + $profile;
-    $said = ['agent_version' => '1.33.8', 'last_user' => '', 'frontera_candidate_sha256' => $parts,
-        'capabilities' => ['heartbeat_presence', 'inventory', 'frontera_support_v1', 'frontera_console_v1']];
+    $said = ['agent_version' => '1.33.10', 'last_user' => '', 'frontera_candidate_sha256' => $parts,
+        'capabilities' => ['heartbeat_presence', 'inventory', 'frontera_support_v1', 'frontera_console_v2']];
     $beat = static function (array $change = [], array $without = []) use ($upstream, $tokens, $said, $pdo): array {
         [$status, $reply] = frt_heartbeat($upstream, $tokens[31]['bearer'], fields: array_diff_key($change + $said, array_flip($without)));
         frt_check($status === 200 && ($reply['ok'] ?? false) === true && ($reply['agent_id'] ?? null) === 31, 'Core heartbeat');
-        return [$reply['frontera'] ?? null, (string)$pdo->query('SELECT capabilities_json FROM agents WHERE id = 31')->fetchColumn()];
+        return [$reply['frontera'] ?? null, (string)$pdo->query('SELECT capabilities_json FROM agents WHERE id = 31')->fetchColumn(), $reply['frontera_failure_ack'] ?? null];
     };
     frt_config($root, $config, ['support_approvals' => [$approval]] + $profile);
     [$ordinary, $stored] = $beat();
-    frt_check(array_keys($ordinary) === ['contract', 'generation', 'ttl_seconds'] && !str_contains($stored, 'frontera_candidate:')
-        && json_decode($stored, true) === ['heartbeat_presence', 'inventory', 'frontera_support_v1'], 'Nothing is offered that nobody chose, and nothing is stored about it');
+    frt_check(array_keys($ordinary) === ['contract', 'generation', 'ttl_seconds'] && str_contains($stored, 'frontera_candidate:' . $parts)
+        && str_contains($stored, 'frontera_console_v2'), 'Inventory does not grant console access');
     $others = array_slice(array_values(array_diff(array_keys(mp_capabilities_registry()), MP_FRONTERA_CONSOLE_PAYLOADS)), 0, 32);
-    $full = $beat(['capabilities' => $others])[1];
-    frt_check(count(json_decode($full, true)) > 20 && $beat(['capabilities' => ['frontera_console_v1', ...$others]])[1] === $full
-        && $beat(['agent_version' => '1.33.10', 'capabilities' => [...MP_FRONTERA_CONSOLE_PAYLOADS, ...$others]])[1] === $full,
-        'A full list loses nothing to an entry that does not count');
+    $full = mp_capabilities_from_stored($beat(['capabilities' => $others])[1]);
+    frt_check(count($full) > 20, 'Exercise a full list of ordinary capabilities');
+    foreach ([['frontera_console_v1', ...$others], [...MP_FRONTERA_CONSOLE_PAYLOADS, ...$others],
+              [...$others, 'frontera_console_v2']] as $input) {
+        $storedCaps = $beat(['agent_version' => '1.33.10', 'capabilities' => $input])[1];
+        $decoded = mp_capabilities_from_stored($storedCaps);
+        frt_check(array_values(array_diff($decoded, MP_FRONTERA_CONSOLE_PAYLOADS)) === $full
+            && array_values(array_intersect($decoded, MP_FRONTERA_CONSOLE_PAYLOADS)) === mp_frontera_console_inventory($input),
+            'A full list loses nothing to an entry that does not count');
+    }
     frt_config($root, $config, ['console_pilot' => ['agent_id' => 32] + $pilot] + $chosen);
-    frt_check(!str_contains($beat()[1], 'frontera_co') && !str_contains($beat()[1], 'frontera_candidate:'), 'Also not while another computer is named');
+    frt_check($beat()[0] === $ordinary && str_contains($beat()[1], 'frontera_candidate:'), 'A different nomination still grants nothing');
     frt_config($root, $config, $chosen);
     [$console] = $beat();
     frt_check(is_int($console['generation'] ?? null) && !in_array($console['generation'], [$generation, $ordinary['generation']], true)
         && $console === ['contract' => FRONTERA_TEST_PROTOCOL, 'generation' => $console['generation'], 'ttl_seconds' => 90,
-            'payload' => 'frontera_console_v1', 'candidate_sha256' => $parts], 'Exactly the five fields, under its own generation');
+            'payload' => 'frontera_console_v2', 'candidate_sha256' => $parts], 'Exactly the five fields, under its own generation');
     frt_check($beat()[0] === $console, 'The next check-in extends the same offer');
     frt_check($beat(['frontera_candidate_sha256' => str_repeat('cd', 32)])[0] === null && $beat([], ['frontera_candidate_sha256'])[0] === null,
         'Other or unnamed parts get no offer at all');
     frt_check($beat()[0] === $console, 'The approved parts again');
     [$silent, $stored] = $beat([], ['capabilities']);
-    frt_check($silent === $ordinary && !str_contains($stored, 'frontera_console_v1') && !str_contains($stored, 'frontera_candidate:')
+    frt_check($silent === $ordinary && !str_contains($stored, 'frontera_console') && !str_contains($stored, 'frontera_candidate:')
         && str_contains($stored, 'frontera_support_v1') && str_contains($stored, 'inventory'), 'A check-in without its list no longer speaks for the parts');
-    frt_check($beat(['agent_version' => '1.33.7'])[0] === $ordinary, 'An older version keeps the ordinary offer');
+    frt_check($beat(['agent_version' => '1.33.9'])[0] === $ordinary, 'An older version keeps the ordinary offer');
     frt_check($beat(['capabilities' => ['frontera_support_v1', 'frontera_candidate:' . $parts]])[0] === $ordinary, 'The list itself cannot name parts');
-    // An Agent whose parts speak the second payload gets that one offered, under a generation of its own.
-    $second = ['agent_version' => '1.33.10', 'capabilities' => ['heartbeat_presence', 'inventory', 'frontera_support_v1', 'frontera_console_v2']];
-    [$newer, $stored] = $beat($second);
-    frt_check($newer === array_replace($console, ['payload' => 'frontera_console_v2', 'generation' => $newer['generation']]),
-        'The second payload is offered with the same five fields');
-    frt_check(!in_array($newer['generation'], [$generation, $ordinary['generation'], $console['generation']], true) && $beat($second)[0] === $newer
-        && str_contains($stored, 'frontera_console_v2') && !str_contains($stored, 'frontera_console_v1') && str_contains($stored, 'frontera_candidate:' . $parts), 'and nothing is left of the first one');
-    frt_check($beat(['agent_version' => '1.33.9'] + $second)[0] === $ordinary, 'An Agent that says it too early keeps the ordinary offer');
-    frt_check($beat(['capabilities' => [...MP_FRONTERA_CONSOLE_PAYLOADS, 'frontera_support_v1']] + $second)[0] === null, 'One that claims both gets no offer at all');
-    frt_check($beat($second)[0] === $newer, 'With one of them again it does');
-    [$silent, $stored] = $beat(array_diff_key($second, ['capabilities' => true]), ['capabilities']);
-    frt_check($silent === $ordinary && !str_contains($stored, 'frontera_co') && !str_contains($stored, 'frontera_candidate:'), 'A check-in without its list takes this one away too');
-    frt_check($beat()[0] === $console, 'And the first payload is offered as before');
+    $changed = str_repeat('cd', 32);
+    frt_config($root, $config, ['console_pilot' => ['candidate_sha256' => $changed] + $pilot] + $chosen);
+    frt_check($beat()[0] === null, 'An earlier candidate loses its offer');
+    [$replacement, $stored] = $beat(['frontera_candidate_sha256' => $changed]);
+    frt_check(is_int($replacement['generation'] ?? null) && $replacement['generation'] !== $console['generation']
+        && $replacement === array_replace($console, ['candidate_sha256' => $changed, 'generation' => $replacement['generation']])
+        && mp_frontera_candidate_stored($stored) === $changed, 'A changed candidate gets a new generation');
+    frt_config($root, $config, $chosen);
+    $current = $said['capabilities'];
+    $old = 'frontera_console_v1';
+    foreach ([['frontera_support_v1', $old], [$old, ...$current], [...$current, ' FRONTERA_CONSOLE_V1 '], [...$current, ...$others, $old]] as $invalid) {
+        frt_check($beat()[0] === $console, 'A fresh FC02 report qualifies');
+        [$bad, $stored] = $beat(['capabilities' => $invalid]);
+        frt_check($bad === null && !str_contains($stored, 'frontera_console_v') && !str_contains($stored, 'frontera_candidate:')
+            && in_array(MP_FRONTERA_CONSOLE_REJECTED, json_decode($stored, true), true), 'No offer, payload or parts after a mixed report or downgrade');
+    }
+    [$silent, $stored] = $beat([], ['capabilities']);
+    frt_check($silent === $ordinary && !str_contains($stored, 'frontera_console'), 'Withdrawal clears the rejection');
+    frt_check($beat()[0] === $console, 'Only the approved parts qualify again');
     frt_config($root, $config, ['console_pilot' => ['enabled' => false] + $pilot] + $chosen);
-    frt_check($beat()[0] === $ordinary && $beat($second)[0] === $ordinary, 'Switching it off restores the ordinary offer');
+    frt_check($beat()[0] === $ordinary && $beat(['capabilities' => [...$current, $old]])[0] === $ordinary, 'Switching it off restores the ordinary offer');
     frt_config($root, $config, $profile);
-    echo "PASS sessions on the Windows screen are offered to one computer with the approved parts\n";
+    echo "PASS pilot offer stays nominated while all Windows computers can report inventory\n";
+    $stage = 'verify additive fleet schema, switches, releases and update stops';
+    require __DIR__ . '/frontera_fleet_mysql_cases.php';
+    frt_config($root, $config, $profile);
 
     $stage = 'reject v2 discovery for the foreign enrolled device and invalid bearer';
     [$status, $other] = frt_heartbeat($upstream, $tokens[32]['bearer']);
@@ -205,12 +242,16 @@ try {
     [$status, $disabled] = frt_heartbeat($upstream, $tokens[31]['bearer']);
     frt_check($status === 200 && ($disabled['ok'] ?? false) === true && !array_key_exists('frontera', $disabled), 'Disabled v2 should stay absent');
     echo "PASS nonstaff nomination and disabled profile preserve heartbeat\n";
-} catch (Throwable) {
-    fwrite(STDERR, "FAIL could not $stage\n");
+} catch (Throwable $failure) {
+    $reason = $failure instanceof FronteraTunnelFixtureFailure ? $failure->getMessage() : get_class($failure) . ' ' . $failure->getCode();
+    fwrite(STDERR, "FAIL could not $stage ($reason at " . basename($failure->getFile()) . ':' . $failure->getLine() . ")\n");
     $result = 1;
 } finally {
     frt_stop_portal($server);
     try {
+        // $drop runs on a separate connection. An assertion inside the offer test
+        // must release its transaction (including metadata locks) before DROP.
+        if (isset($pdo) && $pdo->inTransaction()) $pdo->rollBack();
         if ($drop !== null) {
             $drop();
         }

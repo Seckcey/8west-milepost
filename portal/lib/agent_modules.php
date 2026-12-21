@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 const MP_AGENT_MODULE_FILES = ['execution' => 'codex.exe', 'computer_use' => 'cua-driver.exe'];
+// Downloadable packages are independent of the two signed runtime modules.
+const MP_AGENT_DOWNLOAD_FILES = MP_AGENT_MODULE_FILES + ['rustdesk' => 'rustdesk-setup.exe'];
 const MP_AGENT_MODULE_GLOBAL_LIMIT = 4;
 const MP_AGENT_MODULE_PER_AGENT_LIMIT = 1;
 const MP_AGENT_MODULE_ERRORS = [
@@ -75,7 +77,7 @@ function mp_agent_module_query(string $query): ?array
         if (!in_array($key, ['name', 'sha256'], true) || isset($values[$key])) return null;
         $values[$key] = $value;
     }
-    if (!isset(MP_AGENT_MODULE_FILES[$values['name']]) || !preg_match('/\A[0-9a-f]{64}\z/', $values['sha256'])) return null;
+    if (!isset(MP_AGENT_DOWNLOAD_FILES[$values['name']]) || !preg_match('/\A[0-9a-f]{64}\z/', $values['sha256'])) return null;
     return ['name' => $values['name'], 'sha256' => $values['sha256']];
 }
 
@@ -120,11 +122,11 @@ function mp_agent_module_acquire(int $agentId): ?array
 /** @return resource|null A regular file from the publication directory, already opened for streaming. */
 function mp_agent_module_open(string $root, string $name, string $hash)
 {
-    if (!isset(MP_AGENT_MODULE_FILES[$name]) || !preg_match('/\A[0-9a-f]{64}\z/', $hash)) return null;
+    if (!isset(MP_AGENT_DOWNLOAD_FILES[$name]) || !preg_match('/\A[0-9a-f]{64}\z/', $hash)) return null;
     clearstatcache(true);
     $path = realpath($root);
     if ($path === false || is_link($root) || !is_dir($path)) return null;
-    foreach ([$name, $hash, MP_AGENT_MODULE_FILES[$name]] as $part) {
+    foreach ([$name, $hash, MP_AGENT_DOWNLOAD_FILES[$name]] as $part) {
         $path .= DIRECTORY_SEPARATOR . $part;
         if (is_link($path)) return null;
     }
@@ -159,7 +161,8 @@ function mp_agent_module_drift(string $root): array
             $relative = $files->getSubIterator()->getSubPathname();
             $parts = explode(DIRECTORY_SEPARATOR, $relative);
             $digest = !$entry->isLink() && $entry->isFile() ? @hash_file('sha256', $entry->getPathname()) : false;
-            if (count($parts) < 3 || $digest === false || $digest !== $parts[1]) {
+            if (count($parts) < 3 || $digest === false || $digest !== $parts[1]
+                || ($parts[0] === 'rustdesk' && (count($parts) !== 3 || $parts[2] !== MP_AGENT_DOWNLOAD_FILES['rustdesk']))) {
                 $findings[] = ['kind' => 'module_drift', 'variant' => 'modules/' . $relative,
                     'detail' => 'Published file is unreadable, linked or does not match its SHA-256 folder.'];
             }
@@ -182,4 +185,43 @@ function mp_agent_module_catalog_drift(string $appRoot, array $modules): array
         }
     }
     return $findings;
+}
+
+/** Publish by hard link from a verified temporary file, never replace a release. */
+function mp_publish_rustdesk(string $root, string $source, string $pin, int $bytes): void
+{
+    if (PHP_SAPI !== 'cli' || $bytes <= 0 || !preg_match('/\A[0-9a-f]{64}\z/', $pin)
+        || !is_file($source) || is_link($source) || is_link($root) || !is_dir($root)) {
+        throw new InvalidArgumentException('Invalid publication.');
+    }
+    $dir = realpath($root);
+    foreach (['rustdesk', $pin] as $part) {
+        $dir .= DIRECTORY_SEPARATOR . $part;
+        if (is_link($dir) || (!is_dir($dir) && !mkdir($dir, 0750)) || realpath($dir) !== $dir) {
+            throw new RuntimeException('Unsafe directory.');
+        }
+    }
+    $target = $dir . DIRECTORY_SEPARATOR . MP_AGENT_DOWNLOAD_FILES['rustdesk'];
+    if (!file_exists($target)) {
+        $stage = tempnam($dir, '.receiving-');
+        if ($stage === false) throw new RuntimeException('Cannot stage.');
+        try {
+            if (dirname($stage) !== $dir || !copy($source, $stage) || filesize($stage) !== $bytes
+                || hash_file('sha256', $stage) !== $pin || !chmod($stage, 0640) || !link($stage, $target)) {
+                throw new RuntimeException('Publication refused.');
+            }
+        } finally {
+            unlink($stage);
+        }
+    }
+    $file = mp_agent_module_open($root, 'rustdesk', $pin);
+    if ($file === null) throw new RuntimeException('Unsafe package.');
+    try {
+        $check = hash_init('sha256');
+        if (hash_update_stream($check, $file) !== $bytes || hash_final($check) !== $pin) {
+            throw new RuntimeException('Published package mismatch.');
+        }
+    } finally {
+        fclose($file);
+    }
 }

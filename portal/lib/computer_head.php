@@ -50,18 +50,20 @@ function mp_computer_head(array $c): void
     $canConnect  = !empty($remoteDecision['launch_allowed']);
     $frontera = !$native && $isWindows && is_array($agent['frontera'] ?? null) ? $agent['frontera'] : null;
     $fronteraV2 = ($frontera['version'] ?? null) === 2;
-    $fronteraTarget = $frontera['target'] ?? null;
+    $waitingForPoll = $fronteraV2 && ($frontera['state'] ?? null) === 'waiting' && isset($frontera['wait_target']);
+    $fronteraTarget = $waitingForPoll ? $frontera['wait_target'] : ($frontera['target'] ?? null);
     $fronteraSignIn = $fronteraV2 && !empty($frontera['requires_id']);
     // Never offer a sign-in that the launch page would refuse.
     $fronteraNoSignIn = $fronteraSignIn && empty($frontera['sign_in_ready']);
-    $canConnectFrontera = $online && ($frontera['state'] ?? null) === 'ready' && is_string($fronteraTarget)
+    $canConnectFrontera = $online && ($waitingForPoll || ($frontera['state'] ?? null) === 'ready') && is_string($fronteraTarget)
         && preg_match('/\A[0-9a-f]{64}\z/', $fronteraTarget) === 1 && !$fronteraNoSignIn;
     // The page applies the same admission rule as the launch: one Frontera request at a time.
     $fronteraBusy = !empty($frontera['request_open']);
     // On a computer whose Frontera sessions follow the Windows screen, this says what that screen allows.
     $fronteraNotice = is_string($frontera['notice'] ?? null) ? $frontera['notice'] : null;
+    $fronteraMessage = null;
     $fronteraWhyNot = ($frontera['state'] ?? null) === 'ready' ? null : $fronteraNotice;
-    // RustDesk is the normal way in. Frontera takes its place only when RustDesk is not ready here.
+    // The existing recovery callout stays available whenever RustDesk needs work.
     $fronteraFallback = !$canConnect && $canConnectFrontera && !$fronteraBusy;
     $checkFronteraViewer = !$fronteraV2 && $canConnectFrontera && function_exists('mp_frontera_bridge_config')
         && (mp_frontera_bridge_config()['managed_preview'] ?? false) === true;
@@ -105,15 +107,58 @@ function mp_computer_head(array $c): void
       <?php
       $fronteraLabel = $fronteraSignIn ? 'Connect with Frontera (8 West ID sign-in)' : 'Connect with Frontera';
       $fronteraRefresh = 'agent.php?id=' . $id . '&amp;frontera_check=1';
-      // The older viewer check needs its menu. The current one can be a single button.
-      $fronteraButton = $fronteraFallback && $fronteraV2;
+      // Keep the legacy viewer preflight in its existing menu.
       $showFronteraStatus = ($_SERVER['REQUEST_METHOD'] ?? null) === 'GET'
           && count($_GET) === 2 && ($_GET['id'] ?? null) === (string)$id && ($_GET['frontera_check'] ?? null) === '1';
       ?>
+      <?php if ($fronteraV2): ?>
+        <?php if ($canConnectFrontera && !$fronteraBusy): ?>
+          <?php mp_computer_head_frontera_form($id, $csrf, $fronteraTarget, true, $fronteraLabel, 'btn-primary ep-button ep-button-primary',
+              !$fronteraSignIn && !empty($frontera['check_before_open'])); ?>
+        <?php else: ?>
+          <button class="ep-button" type="button" disabled aria-describedby="cp-frontera-state">Connect with Frontera</button>
+        <?php endif; ?>
+        <a class="ep-button<?= $canConnect && (!$canConnectFrontera || $fronteraBusy) ? ' btn-primary ep-button-primary' : '' ?>" href="remote.php?id=<?= $id ?>"><?= $canConnect ? 'Connect with RustDesk' : 'RustDesk setup' ?></a>
+        <?php if (!$fronteraFallback):
+            $fronteraMessage = match (true) {
+                !$online => 'Computer offline',
+                $fronteraWhyNot !== null => $fronteraWhyNot,
+                $fronteraBusy => 'A Frontera request is still open. Use Stop in its tab, or wait for it to expire.',
+                $fronteraNoSignIn => 'Frontera needs an 8 West ID sign-in, which is not turned on here.',
+                $fronteraSignIn => 'Frontera needs your 8 West ID sign-in.',
+                $canConnectFrontera => $fronteraNotice,
+                ($frontera['state'] ?? '') === 'locked' => 'Windows is locked. Frontera on this computer needs it unlocked first.',
+                ($frontera['state'] ?? '') === 'waiting' => 'Waiting for Frontera to check in',
+                default => 'Frontera is not available on this computer right now.',
+            };
+            if ($online && $canConnect && ($frontera['state'] ?? '') === 'unavailable' && empty($frontera['mfa_required'])) {
+                $fronteraMessage .= ' Use RustDesk.';
+            }
+        endif; ?>
+        <?php if ($isAdmin && isset($frontera['switches'])): ?>
+          <details class="ep-actions-menu cp-menu">
+            <summary class="ep-button">Frontera access <?= mp_endpoint_icon('chevron') ?></summary>
+            <div>
+              <?php foreach (['pc' => 'this PC', 'client' => 'this client', 'global' => 'all clients'] as $scope => $label):
+                  $switch = $frontera['switches'][$scope]; ?>
+                <form method="post" action="/frontera-policy.php">
+                  <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+                  <input type="hidden" name="agent_id" value="<?= $id ?>">
+                  <input type="hidden" name="client_id" value="<?= (int)$agent['client_id'] ?>">
+                  <input type="hidden" name="scope" value="<?= e($scope) ?>">
+                  <input type="hidden" name="revision" value="<?= (int)$switch['revision'] ?>">
+                  <button type="submit" name="disabled" value="<?= $switch['disabled'] ? '0' : '1' ?>"><?= $switch['disabled'] ? 'Turn on' : 'Turn off' ?> for <?= e($label) ?></button>
+                  <?php if ($switch['disabled']): ?><button type="submit" name="disabled" value="1">Retry shutdown for <?= e($label) ?></button><?php endif; ?>
+                </form>
+              <?php endforeach; ?>
+              <span class="cp-menu-why">Turning off ends sessions. A wider restriction still applies when you turn access back on.</span>
+            </div>
+          </details>
+        <?php endif; ?>
+      <?php else: ?>
       <?php if ($canConnect): ?>
       <a class="btn-primary ep-button ep-button-primary" href="remote.php?id=<?= $id ?>" title="Connect to this computer's screen.">Connect</a>
       <?php endif; ?>
-      <?php if ($fronteraButton): mp_computer_head_frontera_form($id, $csrf, $fronteraTarget, true, $fronteraLabel, 'btn-primary ep-button ep-button-primary'); else: ?>
       <details class="ep-actions-menu cp-menu"<?= $tabbed ? ' data-cp-menu' : '' ?><?= $showFronteraStatus ? ' open' : '' ?>>
         <summary class="<?= $fronteraFallback ? 'btn-primary ep-button ep-button-primary' : ($tabbed ? 'ep-button' : 'btn-ghost ep-button') ?>"><?= $canConnect ? "RustDesk didn't connect?" : ($fronteraFallback ? 'Connect with Frontera' : 'Remote access') ?> <?= mp_endpoint_icon('chevron') ?></summary>
         <div>
@@ -280,6 +325,11 @@ function mp_computer_head(array $c): void
   <?php if (!empty($c['canRename']) && ($note = cr_pending_note($agent, $agent['last_rename'] ?? null)) !== null): ?>
     <p class="cp-head-note" role="status"><?= e($note) ?></p>
   <?php endif; ?>
+  <?php if ($fronteraMessage !== null): ?>
+    <p class="cp-head-note cp-frontera-note"><span id="cp-frontera-state"><?= e($fronteraMessage) ?></span>
+      <a href="<?= $fronteraRefresh ?>" aria-describedby="cp-frontera-state">Refresh status</a>
+    </p>
+  <?php endif; ?>
   <?php if ($native && $agentPlatform === 'linux' && $isAdmin && !$neverSeen && !$canTerminal && !empty($c['terminalWhy'])): ?>
     <p class="cp-head-note"><?= e($c['terminalWhy']) ?></p>
   <?php endif; ?>
@@ -341,7 +391,7 @@ function mp_computer_head(array $c): void
 
 /** The one form that starts Frontera. The launch page checks the person, the computer and the target again. */
 function mp_computer_head_frontera_form(
-    int $id, string $csrf, string $target, bool $v2, string $label, string $class = ''
+    int $id, string $csrf, string $target, bool $v2, string $label, string $class = '', bool $check = false
 ): void {
     ?>
             <form id="cp-frontera-open"<?= $class !== '' ? ' class="cp-connect"' : '' ?> method="post" action="<?= $v2 ? '/frontera-v2.php' : 'frontera.php' ?>">
@@ -354,15 +404,61 @@ function mp_computer_head_frontera_form(
     <?php if ($v2): ?>
             <script>
             (() => {
-              // One press, one request. A second would replace the page that holds Stop. The browser does not
-              // say when someone cancels the load, so Escape or ten seconds here makes the button work again.
+              // Allow one launch at a time. Escape cancels a pending check.
+              // Release the navigation guard after ten seconds if the browser stays here.
               const form = document.getElementById('cp-frontera-open');
               let timer = 0;
+              <?php if ($check): ?>
+              const button = form.querySelector('button');
+              const label = button.textContent;
+              let pending = null;
+              const reset = () => {
+                clearTimeout(timer);
+                timer = 0;
+                pending?.abort();
+                pending = null;
+                button.textContent = label;
+              };
+              form.addEventListener('submit', async event => {
+                event.preventDefault();
+                if (pending || timer) return;
+                const request = pending = new AbortController();
+                const body = new URLSearchParams(new FormData(form));
+                body.set('action', 'check');
+                button.textContent = 'Waiting for Frontera to check in';
+                const retry = () => {
+                  reset();
+                  button.textContent = 'Refresh status and try again';
+                };
+                timer = setTimeout(retry, 65000);
+                try {
+                  while (pending === request) {
+                    const response = await fetch(form.getAttribute('action'), { method: 'POST', body, signal: request.signal,
+                      headers: { Accept: 'application/json' }, mode: 'same-origin', redirect: 'error' });
+                    if (!response.ok) break;
+                    const result = await response.json();
+                    if (pending !== request) return;
+                    if (result.state === 'ready' && /^[a-f0-9]{64}$/.test(result.target)) {
+                      reset();
+                      form.elements.namedItem('target').value = result.target;
+                      timer = setTimeout(reset, 10000);
+                      form.submit();
+                      return;
+                    }
+                    if (result.state !== 'waiting') break;
+                    await new Promise(resolve => setTimeout(resolve, 750));
+                  }
+                } catch { /* Cancellation and transport errors leave the viewer closed. */ }
+                if (pending === request) retry();
+              });
+              window.addEventListener('pagehide', reset);
+              <?php else: ?>
               const reset = () => { clearTimeout(timer); timer = 0; };
               form.addEventListener('submit', event => {
                 if (timer) event.preventDefault();
                 else if (!event.defaultPrevented) timer = setTimeout(reset, 10000);
               });
+              <?php endif; ?>
               document.addEventListener('keydown', event => { if (event.key === 'Escape') reset(); });
               window.addEventListener('pageshow', event => { if (event.persisted) reset(); });
             })();

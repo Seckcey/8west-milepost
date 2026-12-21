@@ -100,6 +100,19 @@ try {
         return [proc_close($process), file_get_contents($tmp . '/output')];
     };
     file_put_contents($file, $bytes);
+    module_check(mp_agent_module_query("name=rustdesk&sha256=$hash") === ['name' => 'rustdesk', 'sha256' => $hash]
+        && count(MP_AGENT_MODULE_FILES) === 2 && mp_agent_module_query("name=rustdesk&sha256=$hash&extra=1") === null,
+        'RustDesk is a distinct download outside the two runtime modules');
+    foreach ([[$hash, strlen($bytes) + 1], [str_repeat('f', 64), strlen($bytes)]] as [$wrong, $length]) {
+        $refused = false;
+        try { mp_publish_rustdesk($root, $file, $wrong, $length); } catch (RuntimeException) { $refused = true; }
+        module_check($refused && mp_agent_module_open($root, 'rustdesk', $wrong) === null, 'wrong pin cannot publish');
+    }
+    mp_publish_rustdesk($root, $file, $hash, strlen($bytes));
+    mp_publish_rustdesk($root, $file, $hash, strlen($bytes));
+    $pkg = mp_agent_module_open($root, 'rustdesk', $hash);
+    module_check(is_resource($pkg) && stream_get_contents($pkg) === $bytes, 'idempotent publication preserves bytes');
+    fclose($pkg);
     $handle = mp_agent_module_open($root, 'execution', $hash);
     module_check(is_resource($handle) && stream_get_contents($handle) === $bytes, 'fixed filename and verified regular descriptor');
     fclose($handle);

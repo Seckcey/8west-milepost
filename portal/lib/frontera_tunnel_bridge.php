@@ -12,6 +12,8 @@ const MP_FRONTERA_TUNNEL_BODY_LIMIT = 4096;
 const MP_FRONTERA_TUNNEL_MAX_FIELDS = 15; // register_host with its payload.
 const MP_FRONTERA_TUNNEL_REGISTER_WINDOW_MS = 12_000;
 const MP_FRONTERA_TUNNEL_MAX_LIFETIME_MS = 1_800_000;
+// Exact signed v2 marker for a grant-renewed fleet console, never a grant itself.
+const MP_FRONTERA_TUNNEL_RENEWABLE_MS = 253_402_300_799_000;
 const MP_FRONTERA_TUNNEL_CONNECT_TIMEOUT_MS = 500;
 const MP_FRONTERA_TUNNEL_CALL_TIMEOUT_MS = 1500;
 const MP_FRONTERA_TUNNEL_STOP_TIMEOUT_MS = 5000;
@@ -239,19 +241,6 @@ function mp_frontera_tunnel_canonical_admin_origin(mixed $origin): ?string
     return ($port >= 1024 && $port <= 65535) ? $origin : null;
 }
 
-function mp_frontera_tunnel_endpoint_authority(string $url): ?string
-{
-    foreach (['https://' => 443, 'wss://' => 443] as $prefix => $defaultPort) {
-        if (str_starts_with($url, $prefix)) {
-            return mp_frontera_tunnel_canonical_endpoint(substr($url, strlen($prefix)), $defaultPort);
-        }
-    }
-    if (mp_frontera_tunnel_canonical_admin_origin($url) !== null) {
-        return substr($url, 7);
-    }
-    return null;
-}
-
 /**
  * Validate and extract the pairwise-distinct canonical endpoints required for a v2 profile.
  *
@@ -416,6 +405,15 @@ function mp_frontera_tunnel_validate_request(array $request): ?array
         return null;
     }
     $op = $request['op'];
+    if ($op === 'revoke') {
+        $keys = ['protocol', 'op', 'tenant_id'];
+        if (isset($request['client_id'])) $keys[] = 'client_id';
+        if (isset($request['agent_id'], $request['client_id'])) $keys[] = 'agent_id';
+        foreach (array_slice($keys, 2) as $key) {
+            if (!mp_frontera_tunnel_positive_id($request[$key] ?? null)) return null;
+        }
+        return mp_frontera_tunnel_require_exact_fields($request, $keys) ? $request : null;
+    }
     foreach (['tenant_id', 'client_id', 'agent_id', 'generation'] as $idField) {
         if (!mp_frontera_tunnel_positive_id($request[$idField] ?? null)) {
             return null;
@@ -442,7 +440,7 @@ function mp_frontera_tunnel_validate_request(array $request): ?array
         array_push($expected, ...$deviceFields);
     } else {
         $staffFields = match ($op) {
-            'status' => [],
+            'status' => ($request['prepare'] ?? null) === true ? ['prepare'] : [],
             'connect' => ['binding'],
             'progress', 'stop' => ['binding', 'attempt'],
             'viewer' => ['binding', 'attempt', 'kx', 'sign'],
@@ -462,6 +460,8 @@ function mp_frontera_tunnel_validate_request(array $request): ?array
             return null;
         }
         array_push($expected, ...$consoleFields);
+        if ($op === 'poll' && ($request['wake_hint'] ?? null) === true) $expected[] = 'wake_hint';
+        if ($op === 'registration_open' && ($request['fleet'] ?? null) === true) $expected[] = 'fleet';
     }
 
     if (!mp_frontera_tunnel_require_exact_fields($request, $expected)) {
@@ -499,7 +499,8 @@ function mp_frontera_tunnel_validate_response(
     array $request,
     string $rawResponse,
     array $profileConfig,
-    ?int $nowMs = null
+    ?int $nowMs = null,
+    bool $fleetDevice = false
 ): ?array {
     $validatedReq = mp_frontera_tunnel_validate_request($request);
     $endpoints = mp_frontera_tunnel_validate_endpoints($profileConfig);
@@ -537,6 +538,8 @@ function mp_frontera_tunnel_validate_response(
     }
 
     switch ($operation) {
+        case 'revoke':
+            return $state === 'revoked' && mp_frontera_tunnel_require_exact_fields($reply, ['protocol', 'state']) ? $reply : null;
         case 'console_locked':
             return $state === 'locked' && mp_frontera_tunnel_require_exact_fields($reply, ['protocol', 'state'])
                 ? ['protocol' => MP_FRONTERA_TUNNEL_PROTOCOL, 'state' => 'locked']
@@ -564,6 +567,11 @@ function mp_frontera_tunnel_validate_response(
 
         case 'poll':
             if ($state === 'registered') {
+                if (array_key_exists('wake_pending', $reply)) {
+                    if (!$fleetDevice || !isset($profileConfig['fleet']) || empty($validatedReq['wake_hint'])
+                        || !is_bool($reply['wake_pending'])) return null;
+                    $echo['wake_pending'] = $reply['wake_pending'];
+                }
                 return mp_frontera_tunnel_require_exact_fields($reply, ['protocol', 'state', ...array_keys($echo)])
                     ? ['protocol' => MP_FRONTERA_TUNNEL_PROTOCOL, 'state' => 'registered'] + $echo
                     : null;
@@ -578,6 +586,7 @@ function mp_frontera_tunnel_validate_response(
                 || !mp_frontera_tunnel_positive_id($reply['user_id'])
                 || !in_array($reply['role'], ['admin', 'tech'], true)
                 || (array_key_exists('staff_user_id', $profileConfig)
+                    && !(isset($profileConfig['fleet']) && $profileConfig['staff_user_id'] === null)
                     && $reply['user_id'] !== $profileConfig['staff_user_id'])
                 || !mp_frontera_device_challenge($reply['challenge'], $reply['user_id'], $validatedReq)) {
                 return null;
@@ -645,7 +654,8 @@ function mp_frontera_tunnel_validate_response(
             $enrolledBinding = mp_frontera_tunnel_public_key_binding($validatedReq['public_key']);
             $registration = $enrolledBinding === null
                 ? null
-                : mp_frontera_tunnel_validate_registration($reply['registration'], $endpoints, $enrolledBinding, $now, $payload);
+                : mp_frontera_tunnel_validate_registration($reply['registration'], $endpoints, $enrolledBinding, $now, $payload,
+                    $fleetDevice && isset($profileConfig['fleet']));
             if ($registration === null) {
                 return null;
             }
@@ -676,7 +686,8 @@ function mp_frontera_tunnel_validate_response(
                     $endpoints,
                     $enrolledBinding,
                     $now,
-                    $payload
+                    $payload,
+                    $fleetDevice && isset($profileConfig['fleet'])
                 );
             if ($bootstrap === null
                 || ($operation === 'register_host' && !hash_equals($validatedReq['session'], $bootstrap['sid']))) {
@@ -741,7 +752,8 @@ function mp_frontera_tunnel_validate_registration(
     array $endpoints,
     string $enrolledBindingHex,
     int $nowMs,
-    ?string $payload = null
+    ?string $payload = null,
+    bool $fleet = false
 ): ?array {
     $expected = [
         'binding',
@@ -766,7 +778,8 @@ function mp_frontera_tunnel_validate_registration(
         || $reg['registerByMs'] <= $nowMs
         || $reg['registerByMs'] > $nowMs + MP_FRONTERA_TUNNEL_REGISTER_WINDOW_MS
         || $reg['hardExpiryMs'] <= $nowMs
-        || $reg['hardExpiryMs'] > $nowMs + MP_FRONTERA_TUNNEL_MAX_LIFETIME_MS
+        || ($reg['hardExpiryMs'] > $nowMs + MP_FRONTERA_TUNNEL_MAX_LIFETIME_MS
+            && !($fleet && $payload !== null && $reg['hardExpiryMs'] === MP_FRONTERA_TUNNEL_RENEWABLE_MS))
         || $reg['registerByMs'] > $reg['hardExpiryMs']
         || $reg['viewerOrigin'] !== $endpoints['viewer_origin']
         || $reg['hostOrigin'] !== $endpoints['host_origin']
@@ -786,7 +799,8 @@ function mp_frontera_tunnel_validate_bootstrap(
     array $endpoints,
     string $enrolledBindingHex,
     int $nowMs,
-    ?string $payload = null
+    ?string $payload = null,
+    bool $fleet = false
 ): ?array {
     $expected = [
         'role',
@@ -814,7 +828,8 @@ function mp_frontera_tunnel_validate_bootstrap(
         || !mp_frontera_tunnel_base64url_nonzero($boot['authorityPublicKey'], 32)
         || !is_int($boot['hardExpiryMs'])
         || $boot['hardExpiryMs'] <= $nowMs
-        || $boot['hardExpiryMs'] > $nowMs + MP_FRONTERA_TUNNEL_MAX_LIFETIME_MS
+        || ($boot['hardExpiryMs'] > $nowMs + MP_FRONTERA_TUNNEL_MAX_LIFETIME_MS
+            && !($fleet && $payload !== null && $boot['hardExpiryMs'] === MP_FRONTERA_TUNNEL_RENEWABLE_MS))
         || !is_array($boot['tickets'])
         || !mp_frontera_tunnel_require_exact_fields($boot['tickets'], ['control', 'media'])
         || !mp_frontera_tunnel_distinct_keypair($boot['tickets']['control'], $boot['tickets']['media'])) {
@@ -864,7 +879,8 @@ function mp_frontera_tunnel_bridge_call(
     array $profileConfig,
     string $operation,
     array $fields,
-    ?callable $transport = null
+    ?callable $transport = null,
+    bool $fleetDevice = false
 ): array {
     $unavailable = mp_frontera_tunnel_unavailable();
     $endpoints = mp_frontera_tunnel_validate_endpoints($profileConfig);
@@ -956,6 +972,6 @@ function mp_frontera_tunnel_bridge_call(
     }
 
     $nowMs = $overrideNowMs ?? mp_frontera_tunnel_now_ms();
-    return mp_frontera_tunnel_validate_response($operation, $request, $responseBody, $profileConfig, $nowMs)
+    return mp_frontera_tunnel_validate_response($operation, $request, $responseBody, $profileConfig, $nowMs, $fleetDevice)
         ?? $unavailable;
 }

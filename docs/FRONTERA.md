@@ -1,10 +1,28 @@
 # Frontera portal integration
 
+## 1.40.0 pilot candidate
+
+The [pilot instructions](frontera/INSTALL-PILOT.md) start from Agent 1.35.0.0, Westy 0.1.39 and Helper 0.1.24. Use Agent 1.40.0, Westy 0.1.43, the matching console helper and media peer and separate Helper 0.1.26 as a set. Reserve Agent 1.40.1 and Westy 0.1.44 for recovery.
+
+Deploy the viewer assets together. Both versions use `frontera_console_v2` with the existing portal and relay. The viewer only enables movement after a controllable desktop offers it in its first acknowledged picture.
+
+With control active, move the pointer away from the right edge and press **Alt+Up** or **Alt+Down**. This requests one step without driving the shared pointer back towards Stop. Click either arrow or use Tab and Enter or Space. Only the person at the PC can fold or expand the tab. The PC discards steps during local input or contact, near either tab position, or within one second of a viewer move. The previous Stop target stays clickable for about 400 ms to catch a press already on its way. The helper verifies the signed direction against this session and picture and withdraws proof before moving. A move requires new proof, permission and a painted picture before control resumes. After two more pictures on the same screen, the viewer reports that the tab did not move.
+
+The viewer reports **Good**, **Unsteady** or **Interrupted**. Hover or focus for the latest round trip from the viewer to the Frontera service and distinct gaps of at least 1.5 seconds while visible in the last five minutes. This timing excludes the computer's connection. A late picture with recent replies is identified separately. Browser scheduling and service time contribute to these readings. They cannot locate a fault or measure packet loss.
+
+The peer sends one picture at a time. On the ordinary desktop, a resting picture gets a real update about every 500 ms. During recovery, the peer can reduce the budget to 16 KiB and then 8 KiB. Every update sends all changes together or a whole overview.
+
+In a test that simulated 12.6 seconds with the tab hidden, the Windows pilot viewer acknowledged each picture and sent no input. Longer periods are unverified. Pilot control waits for a picture received and displayed after return. Ordinary support, including after recovery to Agent 1.40.1, can resume control without a new picture.
+
+In the pilot, input pauses after 1.5 seconds without a fresh desktop. The status bar reports blocked actions and warns if a pause follows a recent key or click. Check the screen before repeating an action. At five seconds the viewer covers the stale desktop until fresh pictures return. Losing permission or changing screens clears it immediately. Lock, sign-in and approval keep their previous timing. The existing v2 lease and picture deadlines still apply. An unavailable diagnostic end reason does not interrupt independent Stop verification.
+
+The viewer and PC can move from 1.35.0 to 1.40.0 in either order. The viewer sends a quality preference only after acknowledging the first ordinary desktop JPEG with a quality offer. With no offer, quality stays Automatic. The 1.33.10 protocol floor for FC02 is independent of the approved installer.
+
 ## When Windows is locked
 
 In the private pilot, Frontera can show the real Windows lock and sign-in screens, including after a restart before anyone signs in. The technician enters the Windows password or PIN. Windows checks it. The same connection continues on the desktop and through another lock and unlock.
 
-The pilot uses Agent 1.33.8 and Frontera Helper 0.1.21 on computers enabled for it. It has been tested on one Windows 11 virtual machine. It has not been released to customers. Agent 1.33.9 is the way back.
+On the ordinary desktop, control resumes automatically after fresh pictures and verified release of held input. On sign-in, click to resume when prompted. Protected screens keep their three-second cover. A screen change, loss of permission or Stop clears the picture immediately.
 
 For computers without the lock screen pilot, Windows must be unlocked first. Frontera cannot show Windows sign-in on these computers. With a compatible Agent and relay, the computer page reports when Windows is locked. Unlock Windows, then refresh the status. A request from an older computer page also checks the current status before opening the viewer. Earlier installations can show a recent registration or **Waiting for Frontera to check in**.
 
@@ -18,13 +36,15 @@ For computers without the new lock screen pilot, the installed Windows service c
 
 The report runs separately from media renewal and Stop. Withdrawal of the offer, isolation, expiry, or shutdown prevents a new report. A missing acknowledgment has no bearing on the local cleanup result. There is no remote unlock command. The relay requires a fresh authenticated device poll after the lock report expires. To enable reporting, update the relay and portal in either order before updating the Agent. During rollback, restore the Agent first.
 
-## What the lock screen pilot does not do yet
+## Approval and local controls
 
 Milepost and the Agent check who may connect. A connection to a locked computer requires approval given in advance. Frontera has no password of its own. It does not save or log typed keys or screen images.
 
-In the lock screen pilot, the desktop panel says **IT support connected** with the time and **Can see and control this PC**. It has one button, **Stop**. Windows does not show the panel on the lock screen. There, only the technician can stop the session; the page says so. On computers without the pilot, the desktop panel has **Pause** and **Stop**.
+The compact right-edge tab starts with **Stop** visible on the desktop. Drag it vertically, fold it into a connected indicator or click the handle to show Stop again. On lock and sign-in screens only the technician can stop the session. Ordinary support outside the console pilot retains **Pause** and **Stop**.
 
-In Westy's tray menu, **Stop Westy computer control** stops Westy's computer control. It does not end a Frontera session. Use **Stop** on the Frontera panel or in its viewer to end that session. To allow new Frontera sessions after pausing them, choose **Allow Frontera sessions again** in Westy's tray menu.
+Choose **Pause new Frontera sessions** in Westy to block new connections while an existing session continues.
+
+In Westy's tray menu, **Stop Westy computer control** stops Westy's computer control. It does not end a Frontera session. Use **Stop** on the Frontera tab or in its viewer to end that session. To allow new Frontera sessions after pausing them, choose **Allow Frontera sessions again** in Westy's tray menu.
 
 Administrator prompts pause the view until someone answers at the computer. AltGr and dead keys are refused with a message. Ctrl+Alt+Del cannot be sent. The name under **Other user** cannot be typed in this pilot.
 
@@ -34,7 +54,7 @@ RustDesk is the normal way to connect. When RustDesk is not ready and Frontera i
 
 Use **Refresh status** to check the computer again. Start a request when Frontera is ready. Only one Frontera request can be open at a time. If one is still open, use **Stop** in its tab or wait for it to expire. If a request is still waiting, its **Refresh status** checks that request without starting another. Check the status on the page, or select **Stop** to cancel.
 
-If the page says the last Frontera session did not finish, it usually clears by itself within about a minute. Choose **Refresh status**. If it stays, restart Windows on that computer. Choose **Restart**, not **Shut down**. If it still stays, use RustDesk and report it.
+If Stop is unconfirmed, the session may still be connected. Choose **Refresh status**. Allow about a minute for cleanup and report a persistent problem. Reconnect when Ready. Viewing can resume while control waits for verified release of held input. No routine Windows restart is needed. Each end writes `Frontera: ended, trigger=` followed by one word to `C:\ProgramData\8WestIT\Agent\agent.log`. The reason line contains no typed text, names or window titles.
 
 On an explicit managed launch, a supported browser checks viewer reachability when managed preview is enabled. If the viewer is known to be unavailable, open Milepost in a browser connected to the private network and try again. An inconclusive check continues the normal protected request. A viewer that fails or takes too long to load reports that condition. RustDesk remains available under its existing readiness rules.
 
@@ -44,7 +64,7 @@ Assigned employee access is a separate optional flow with its own current assign
 
 ## Staff support on Windows (v2)
 
-Sign in through [8 West ID](https://id.8westit.com) and open the Windows computer in Milepost. Use the Frontera fallback described above. Standing approval lets the nominated technician connect whenever needed without anyone clicking **Allow** on the computer. The desktop sharing panel offers **Stop**. In the lock screen pilot, it is not visible on the lock screen; only the technician can stop the session there. The viewer offers **Fullscreen** and **Stop**. If Stop is unconfirmed, check the computer before treating the session as ended. RustDesk keeps its existing action and availability checks.
+Sign in through [8 West ID](https://id.8westit.com) and open the Windows computer in Milepost. Use the Frontera fallback described above. Standing approval lets the nominated technician connect whenever needed without anyone clicking **Allow** on the computer. The viewer offers **Fullscreen** and **Stop**. If Stop is unconfirmed, check the computer before treating the session as ended. RustDesk keeps its existing action and availability checks.
 
 The portal reads one `frontera.staff_tunnel_v2` profile. It nominates one tenant, staff user and primary client and agent pair. The optional `additional_devices` list accepts up to 63 more distinct enrolled agents, each with its own `client_id` and `agent_id` in that tenant. Each request rechecks current staff access and enrollment. Adding a computer does not approve sharing.
 
@@ -77,6 +97,18 @@ php portal/tests/frontera_tunnel_device_test.php
 php portal/tests/frontera_tunnel_staff_test.php
 php portal/tests/frontera_tunnel_heartbeat_mysql_test.php
 ```
+
+## Optional fleet profile and withdrawal
+
+The proposed fleet profile is inactive until configured. Retain the nominated pilot through each step. The tower path for 1.33.10, 1.34.0 and 1.35.0 keeps its original discovery and receipt. Verify the pilot, recovery media, compatible pinned viewer, Agent, gateway and helper before enabling any new release. Apply the four-table fleet migration first in a disposable test database. There is no password conversion, audit trigger or separate evidence store. Existing RustDesk handling stays in place.
+
+The protected `frontera.staff_tunnel_v2.fleet` block contains `source` set to `owner`, the private `approval_ref`, Unix `valid_from` and `releases`. Each entry pins `agent_version`, `helper_version`, `payload`, `candidate_sha256` and `installer_sha256`. Only a valid profile for this tenant adds the core offer checks. Each new launch under the profile, including the pilot, checks current ID claims, role, session version and revocation. A completed second factor is required by default for admins and technicians. Only a protected boolean `require_mfa` set to `false` switches off this additional check. Global sign-in policy still applies. Verify that technicians actually receive the prompt. A local password sign-in has no second factor or ID version and must switch to 8 West ID.
+
+Use **Frontera access** on a computer to turn off that PC, its client or all clients. Off accepts an existing tenant administrator session with CSRF, including password logins and old sessions, without contacting ID. On also checks the current revision, origin and a versioned ID sign-in within 15 minutes. That age limit applies only to On. A wider restriction still wins. A PC restriction follows a client transfer.
+
+If the relay does not acknowledge withdrawal, leave access off, choose **Retry shutdown** and verify termination. The normal audit log distinguishes a withdrawal acknowledgment from a signed Stop. A removed or demoted user, or an unconfirmed withdrawal, can leave an existing grant valid for up to 60 seconds once Milepost knows of the change. Allow separately for ID feed refresh and cache delay. The next renewal checks current authorization. Dynamic sessions have no fixed duration.
+
+An explicit failed report for an offered enrollment stops that installer for the tenant immediately. Otherwise three distinct current PCs must each report two consecutive bad heartbeats. Silence cannot trigger a stop. A gap beyond 2.5 heartbeat intervals restarts observation, and changed enrollments do not count. After reviewing the cause, run `php portal/cron/clear_frontera_stop.php <tenant-id> <installer-sha256> <review-reference>` on the protected portal host under the responsible operator account. Check for `frontera_offers_resumed` in the tenant audit log. The clear resets outstanding observations. Other digests stay independent. A stop cannot recall an installer already downloaded.
 
 ## Focused checks
 

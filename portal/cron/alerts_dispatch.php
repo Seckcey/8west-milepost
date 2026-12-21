@@ -539,6 +539,16 @@ try {
     if ($tenantFailures < 9999) $tenantFailures++;
 }
 
+try {
+    if (isset(cfg('frontera', [])['staff_tunnel_v2']['fleet'])) {
+        require_once __DIR__ . '/../lib/frontera_alerts.php';
+        $health = mp_fleet_alerts_sweep($pdo, $now);
+        $line("remote support: opened={$health['opened']} resolved={$health['resolved']}");
+    }
+} catch (Throwable $e) {
+    if ($tenantFailures < 9999) $tenantFailures++;
+}
+
 /* ── 1b) Unacked-alert reminder chain (DEFAULT OFF — `alerts.escalation` absent = byte-identical
           behaviour). Re-enqueues the standard 'open' notification through the SAME outbox
           (recipients, channels, retry/backoff, maintenance hold all unchanged) for alerts that

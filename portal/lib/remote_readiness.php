@@ -489,6 +489,17 @@ function mp_remote_credential_present(array $agent): bool
     return is_string($agent['rustdesk_pass'] ?? null) && trim((string)$agent['rustdesk_pass']) !== '';
 }
 
+// Inventory only. An old portal value cannot establish what this PC knows now.
+function mp_remote_windows_password_review(array $agent): ?string
+{
+    $status = json_decode((string)($agent['rustdesk_status_json'] ?? ''), true);
+    if (empty($status['installed']) || ($status['service'] ?? '') === 'updating') return null;
+    if (($status['provision_status'] ?? '') === 'legacy') return 'legacy';
+    if (str_starts_with((string)($status['provision_detail'] ?? ''), 'unmanaged_password_unknown')
+        || !($status['credential_present_current_heartbeat'] ?? mp_remote_credential_present($agent))) return 'unknown';
+    return null;
+}
+
 /** M1 authorization requires the stable Mac build that first implements the signed fact schema. */
 function mp_remote_mac_version_supported(array $agent): bool
 {

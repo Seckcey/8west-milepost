@@ -41,6 +41,8 @@ function frt_database(): array
     $options = [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_TIMEOUT => 5,
         PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC, PDO::ATTR_EMULATE_PREPARES => false];
     $admin = new PDO($dsn, $user, $config['pass'], $options);
+    // The admin connection must not wait for hours if another fixture connection holds metadata.
+    $admin->exec('SET SESSION lock_wait_timeout=5');
     $schema = $config['name'];
     $admin->exec("CREATE DATABASE `$schema` CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");
     $drop = static function () use ($admin, $schema): void {
@@ -86,7 +88,7 @@ function frt_stage_portal(string $root): void
     foreach (glob(__DIR__ . '/../lib/*.php') ?: [] as $file) {
         frt_check(copy($file, "$root/lib/" . basename($file)), 'Could not stage the real portal libraries');
     }
-    foreach (['api/heartbeat.php', 'api/enroll.php', 'api/frontera-v2.php', 'frontera-v2.php', 'frontera-v2-js.php', 'frontera-v2-css.php'] as $file) {
+    foreach (['api/heartbeat.php', 'api/enroll.php', 'api/frontera-v2.php', 'frontera-policy.php', 'frontera-v2.php', 'frontera-v2-js.php', 'frontera-v2-css.php'] as $file) {
         frt_check(copy(__DIR__ . "/../public/$file", "$root/public/$file"), 'Could not stage an exact portal route');
     }
 }

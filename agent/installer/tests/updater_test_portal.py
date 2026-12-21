@@ -108,8 +108,12 @@ class Portal(http.server.BaseHTTPRequestHandler):
 
     def serve_module(self, query):
         name = query.get("name", [""])[0]
-        if (self.headers.get("Authorization") != "Bearer " + token or name not in pins
-                or query != {"name": [name], "sha256": [pins[name]["sha256"]]}):
+        # RustDesk never enters the two runtime readiness pins.
+        if self.headers.get("Authorization") != "Bearer " + token or name not in module_files:
+            return self.reply(404, {})
+        digest = (hashlib.sha256(Path(module_files[name]).read_bytes()).hexdigest()
+                  if name == "rustdesk" else pins[name]["sha256"])
+        if query != {"name": [name], "sha256": [digest]}:
             return self.reply(404, {})
         path = Path(module_files[name])
         size = path.stat().st_size

@@ -17,30 +17,19 @@ param(
   [string]$EnrollKey = "",
   [string]$PortalUrl = "https://support.8westit.com",
   [string]$Configuration = "Release",
-  # RustDesk client bundled into the MSI (downloaded once, then cached).
-  [string]$RustDeskUrl,
-  # SHA-256 of that exact file (must match RustDeskManager.DefaultInstallerSha256).
-  # Override BOTH together when bumping the pinned RustDesk version.
-  [string]$RustDeskSha256
+  [Parameter(Mandatory)][string]$FronteraDirectory,
+  [Parameter(Mandatory)][string]$FronteraWakeTarget
 )
 
 $ErrorActionPreference = "Stop"
 # Make the WiX global tool findable even from a fresh shell / double-click.
 if (Test-Path "$env:USERPROFILE\.dotnet\tools") { $env:Path += ";$env:USERPROFILE\.dotnet\tools" }
 $root    = Split-Path -Parent $MyInvocation.MyCommand.Path
-$manifest = Get-Content -LiteralPath (Join-Path $root 'signing/signing-manifest.json') -Raw | ConvertFrom-Json
-$rustDeskPin = $manifest.artifacts | Where-Object logicalName -eq 'rustdesk-bundled-installer'
-if (!$PSBoundParameters.ContainsKey('RustDeskUrl')) { $RustDeskUrl = $rustDeskPin.downloadUrl }
-if (!$PSBoundParameters.ContainsKey('RustDeskSha256')) { $RustDeskSha256 = $rustDeskPin.pinnedSha256 }
 $proj    = Join-Path $root "EightWestAgent\EightWestAgent.csproj"
 $wxs     = Join-Path $root "installer\Product.wxs"
 $binDir  = Join-Path $root "EightWestAgent\bin\$Configuration\net48"
 $distDir = Join-Path $root "dist"
 $validator = Join-Path $root "Test-MilepostMsi.ps1"
-$rustDeskValidator = Join-Path $root "Test-RustDeskInstaller.ps1"
-$httpsDownloader = Join-Path $root "Invoke-MilepostHttpsDownload.ps1"
-. $httpsDownloader
-
 function Need($cmd, $hint) {
   if (-not (Get-Command $cmd -ErrorAction SilentlyContinue)) {
     throw "Required tool '$cmd' not found on PATH. $hint"
@@ -50,7 +39,6 @@ function Need($cmd, $hint) {
 Write-Host "==> Checking toolchain" -ForegroundColor Cyan
 Need "dotnet" "Install the .NET SDK 8."
 Need "wix"    "Install WiX 5: dotnet tool install --global wix --version 5.0.2"
-$null = Assert-MilepostHttpsDownloadUri -Url $RustDeskUrl
 
 Write-Host "==> Building agent ($Configuration)" -ForegroundColor Cyan
 dotnet build $proj -c $Configuration --nologo
@@ -72,43 +60,17 @@ if ($msiVer -notmatch '^\d+\.\d+\.\d+\.\d+$') {
 
 New-Item -ItemType Directory -Force -Path $distDir | Out-Null
 
-# Bundle the RustDesk client so every install is self-contained (cached after first download).
-# STALE-CACHE GUARD: if the cached exe's version doesn't match the version in $RustDeskUrl,
-# delete and re-download — otherwise a URL bump silently keeps bundling the old build.
-$rdLocal = Join-Path $root "installer\rustdesk-setup.exe"
-$rdUrlVer = ([regex]::Match($RustDeskUrl, '/download/([0-9][0-9.]*)/')).Groups[1].Value
-if ((Test-Path $rdLocal) -and $rdUrlVer -ne "") {
-  $haveVer = (Get-Item $rdLocal).VersionInfo.ProductVersion
-  if ($haveVer -ne $rdUrlVer) {
-    Write-Host "==> Cached RustDesk is $haveVer but URL pins $rdUrlVer - re-downloading" -ForegroundColor Yellow
-    Remove-Item $rdLocal -Force
-  }
-}
-if (-not (Test-Path $rdLocal)) {
-  Write-Host "==> Downloading RustDesk client to bundle (~24 MB)" -ForegroundColor Cyan
-  $null = Invoke-MilepostHttpsDownload -Url $RustDeskUrl -OutFile $rdLocal
-}
-# HARD integrity + publisher gate: the exact pinned upstream bytes and the trusted PURSLANE
-# Authenticode signature must both validate. Milepost never re-signs this third-party binary.
-try {
-  $rdValidation = & $rustDeskValidator -Path $rdLocal -ExpectedSha256 $RustDeskSha256
-} catch {
-  Remove-Item $rdLocal -Force
-  throw "rustdesk-setup.exe failed pinned hash/vendor-signature validation; file deleted; NOT bundling. $($_.Exception.Message)"
-}
-Write-Host ("==> Bundling RustDesk {0}: {1} MB  SHA-256 {2} (verified)" -f `
-  (Get-Item $rdLocal).VersionInfo.ProductVersion, `
-  [math]::Round((Get-Item $rdLocal).Length/1MB,1), $rdValidation.Sha256) -ForegroundColor Gray
-
 Write-Host "==> Packaging MSI" -ForegroundColor Cyan
 . (Join-Path $root 'installer/CorePackage.ps1')
 Assert-MpSharpSnmpPublisher (Join-Path $binDir 'SharpSnmpLib.dll')
 $msi = Join-Path $distDir "EightWestAgent.msi"
-wix build -arch x64 $wxs -ext WixToolset.Util.wixext "-d" "AgentVersion=$msiVer" "-d" "WestyBin=$westyBin" -b $binDir -b "$root\installer" -o $msi
+$version = ([version]$msiVer).ToString(3)
+$flags = @(New-MpFleetLayout $FronteraDirectory (Join-Path $distDir 'frontera') $agentExe $version $FronteraWakeTarget)
+wix build -arch x64 $wxs -ext WixToolset.Util.wixext "-d" "AgentVersion=$msiVer" "-d" "WestyBin=$westyBin" @flags -b $binDir -b "$root\installer" -o $msi
 if ($LASTEXITCODE -ne 0) { throw "wix build failed (exit $LASTEXITCODE) - see the WiX error above." }
 
 $null = Set-MpCoreSeal -MsiPath $msi -AgentExe $agentExe -CompanionExe (Join-Path $westyBin 'WestyDesktop.exe')
-& $validator -MsiPath $msi -ExpectedVersion $msiVer
+& $validator -MsiPath $msi -ExpectedVersion $msiVer -FronteraConsole:($version -ne '1.40.3')
 if ($LASTEXITCODE -ne 0) { throw "MSI architecture/package validation failed." }
 
 Write-Host "==> Built and validated x64: $msi" -ForegroundColor Green

@@ -709,10 +709,39 @@ if ($isWindows && in_array($user['role'] ?? '', ['admin', 'tech'], true)
     if ($profile['status'] === 'disabled') {
         $agent['frontera'] = mp_frontera_staff_status(db(), $staffId, $tenantId, $clientId, $id);
     } elseif ($selection['selected'] && !$selection['blocked']) {
-        $status = mp_frontera_tunnel_staff_status(db(), $staffId, $tenantId, $clientId, $id);
+        $switches = null;
+        if (isset($selection['config']['fleet'])) {
+            try {
+                $switches = mp_fleet_switches(db(), $tenantId, $clientId, $id);
+            } catch (Throwable) {
+                // A failed switch read cannot establish permission.
+            }
+        }
+        $status = null;
+        $disabled = $switches !== null && in_array(true, array_column($switches, 'disabled'), true);
+        if (!$disabled && (!isset($selection['config']['fleet']) || $switches !== null)) {
+            try {
+                $status = mp_frontera_tunnel_staff_status(db(), $staffId, $tenantId, $clientId, $id);
+            } catch (Throwable) {
+                $status = ['state' => 'unavailable', 'target' => null];
+            }
+        }
+        if ($status === null && $switches !== null) $status = ['state' => 'unavailable', 'target' => null];
         if ($status !== null) {
             $agent['frontera'] = mp_frontera_tunnel_page_state($status, $selection['config'], auth_session_origin($_SESSION),
                 $_SESSION[MP_FRONTERA_TUNNEL_STAFF_SLOT] ?? null, mp_frontera_tunnel_now_ms());
+            if ($switches !== null) {
+                if ($isAdmin) $agent['frontera']['switches'] = $switches;
+                if (in_array(true, array_column($switches, 'disabled'), true)) {
+                    $agent['frontera']['notice'] = 'Frontera is turned off.';
+                } elseif (auth_session_origin($_SESSION) === 'sso'
+                    && mp_fleet_launch_claims($selection['config']['fleet'], $user['role'], $notice) === null) {
+                    $agent['frontera']['state'] = 'unavailable';
+                    $agent['frontera']['target'] = null;
+                    $agent['frontera']['mfa_required'] = $notice !== null;
+                    $agent['frontera']['notice'] = $notice ?? 'Sign in to 8 West ID again to start a new session.';
+                }
+            }
         }
     }
 }
@@ -1160,6 +1189,13 @@ $westyTools = mp_agent_modules_view($isWindows, $agent['modules_json'] ?? null);
             <?php else: ?>
               <span class="muted small">not recorded</span>
             <?php endif; ?>
+          <?php elseif ($isWindows && ($review = mp_remote_windows_password_review($agent)) !== null): ?>
+            <?php if ($review === 'legacy'): ?>
+              <span class="tag tag-error">Legacy password, unverified</span>
+            <?php else: ?>
+              <span class="tag tag-error">No known RustDesk password</span>
+            <?php endif; ?>
+            <span class="muted small">Verify access before rollout. The Agent leaves the existing password unchanged.</span>
           <?php elseif ($rdProv === 'ok' && (!$isWindows || $rdCredentialCurrent)): ?>
             verified applied <span class="muted small"><?= e((string)($rdStatus['provision_at'] ?? '')) ?></span>
           <?php elseif ($rdProv === 'ok'): ?>

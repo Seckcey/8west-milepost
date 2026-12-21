@@ -77,7 +77,7 @@ test('the registry is the closed universe: 56 rows, one planned zero-support row
   // The first Windows file transfer handlers ship in 1.32.0.
   // computer_rename is Windows-only at 1.36.0, the first build that renames a PC.
   assert.match(LIB, /'computer_rename' => \['label' => 'Rename this PC', 'platforms' => \['windows'\], 'min_version' => '1\.36\.0'\]/);
-  assert.equal(rows.length, 56, `registry must hold exactly 56 capability rows (found ${rows.length})`);
+  assert.equal(rows.length, 55, `registry must hold exactly 55 capability rows (found ${rows.length})`);
   assert.match(LIB, /'frontera_support_v1' => \['label' => 'Frontera support approval verification', 'platforms' => \['windows'\], 'min_version' => '1\.33\.4'\]/);
   assert.match(LIB, /'file_transfer' => \['label' => 'Administrator file transfer', 'platforms' => \['windows'\], 'min_version' => '1\.32\.0'\]/);
   assert.match(LIB, /'linux_realtime_ws' => \['label' => 'Linux real-time channel', 'platforms' => \['linux'\], 'min_version' => '0\.3\.0'\]/);
@@ -106,7 +106,7 @@ test('the registry is the closed universe: 56 rows, one planned zero-support row
   assert.match(LIB, /'action_host_isolate' => \['label' => '[^']*\(6\.1c\)'/,
     'the 6.1c governed-isolation row must ship in the registry');
   const mins = LIB.match(/'min_version' => (?:'[^']+'|MP_RUSTDESK_INBOUND_WATCH_MIN_VERSION\b)/g) || [];
-  assert.equal(mins.length, 44, `exactly 44 code-documented minimums may be recorded (found ${mins.length})`);
+  assert.equal(mins.length, 43, `exactly 43 code-documented minimums may be recorded (found ${mins.length})`);
   for (const key of ['macos_rustdesk_managed_credential', 'macos_rustdesk_attended', 'macos_westy_companion']) {
     assert.match(LIB, new RegExp(`'${key}' => \\[[^\\n]*'platforms' => \\['macos'\\][^\\n]*'min_version' => '0\\.6\\.0'`),
       `${key} is a Mac-only 0.6.0 capability`);
@@ -151,7 +151,7 @@ test('lib/capabilities.php is pure and carries the tested signatures', () => {
 test('heartbeat receipt: registry-whitelist sanitize, CASE-guard store, 42S22 tolerance retained', () => {
   assert.match(HB, /require_once __DIR__ \. '\/\.\.\/\.\.\/lib\/capabilities\.php';/,
     'heartbeat must load the capability lib');
-  assert.match(HB, /mp_capabilities_sanitize\(\$in\['capabilities'\]\)/,
+  assert.match(HB, /mp_capabilities_sanitize_without\(\$in\['capabilities'\], MP_FRONTERA_CONSOLE_PAYLOADS\)/,
     'receipt must whitelist-sanitize the agent-supplied set against the registry');
   assert.match(HB, /strlen\(\$enc\) <= 4000/, 'the stored blob must be size-capped');
   assert.match(HB, /capabilities_json\s+= CASE WHEN \? <> \\'\\' THEN \? ELSE capabilities_json\s+END/,
@@ -213,15 +213,15 @@ test('the Windows agent advertises a compile-time constant set and the harness p
     'action_patch_install', 'action_patch_reboot', 'winget_scan', 'action_winget_install', 'lan_scan',
     'lan_agent_install', 'lan_agent_install_v2', 'snmp_collector', 'snmp_interface_polling',
     'snmp_lldp_topology', 'self_update_signed', 'realtime_ws', 'sensor_av_posture', 'action_host_isolate',
-    'sensor_rw_canary', 'sensor_usb_storage', 'bitdefender_install', 'modules_v1', 'file_transfer', 'computer_rename',
-  ].sort(), 'the baseline array must contain exactly the 30 shipped Windows capability keys');
+    'sensor_rw_canary', 'sensor_usb_storage', 'bitdefender_install', 'modules_v1', 'file_transfer', 'computer_rename', 'frontera_support_v1',
+  ].sort(), 'the baseline array must contain exactly the 31 shipped Windows capability keys');
   assert.ok(!WORKER.includes('"sensor_script_signals"'),
     'the Windows agent must NOT advertise the planned 6.1 sensor before it exists');
-  assert.match(CSPROJ, /<Version>1\.36\.0<\/Version>/, 'the capability-advertising build is release candidate agent 1.36.0');
+  assert.match(CSPROJ, /<Version>1\.40\.2<\/Version>/, 'the capability-advertising build is release candidate agent 1.40.2');
   assert.match(HARNESS, /var caps = Worker\.AdvertisedCapabilities;\s*AssertBaselineCapabilities\(caps\);/,
     'the full harness must pass the actual advertised array to its baseline assertions');
-  assert.match(HARNESS, /caps\.Length == 30 && caps\.Contains\("rustdesk_inbound_watch_v1"\)/,
-    'the harness must pin exactly 30 Windows capabilities including rustdesk_inbound_watch_v1');
+  assert.match(HARNESS, /caps\.Length == 31 && caps\.Contains\("rustdesk_inbound_watch_v1"\)/,
+    'the harness must pin exactly 31 Windows capabilities including rustdesk_inbound_watch_v1');
   assert.match(HARNESS, /caps\.Contains\("sensor_av_posture"\)/, 'the harness must pin the shipped 6.1a sensor');
   assert.match(HARNESS, /caps\.Contains\("action_host_isolate"\)/, 'the harness must pin the shipped 6.1c i2 capability');
   assert.match(HARNESS, /!caps\.Contains\("sensor_script_signals"\)/, 'the harness must pin the honesty exclusion');

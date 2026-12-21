@@ -19,6 +19,11 @@ namespace EightWest.Agent
     {
         public Func<int> Heartbeat { get; set; }
         public Func<string, object, bool, Dictionary<string, object>> PortalPost { get; set; }
+        internal Func<HttpWebRequest, object, Dictionary<string, object>> HeartbeatSend { get; set; }
+        internal Func<string> HeartbeatLocalIp { get; set; }
+        internal IFronteraTunnelForegroundHost FronteraForeground { get; set; }
+        internal Func<FronteraTunnelWire.Request, CancellationToken, FronteraTunnelWire.ExchangeReply> FronteraBrokerExchange { get; set; }
+        internal IFronteraBrokerExpirySource FronteraBrokerExpiry { get; set; }
         public Action StartRealtime { get; set; }
         public Action QueueSecurityPreflight { get; set; }
         public Func<KeyValuePair<bool, string>> RustDeskSetup { get; set; }
@@ -37,7 +42,7 @@ namespace EightWest.Agent
     /// The agent's main loop: enroll once, then heartbeat / run jobs / report inventory
     /// until the service stops.
     /// </summary>
-    public class Worker
+    public partial class Worker
     {
         public const string RustDeskReadinessContract = "windows_private_relay_v3";
 
@@ -60,7 +65,7 @@ namespace EightWest.Agent
                     return v.Major + "." + v.Minor + "." + (v.Build < 0 ? 0 : v.Build);
             }
             catch { /* fall through to the literal */ }
-            return "1.36.0";
+            return "1.40.2";
         }
 
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);
@@ -176,11 +181,22 @@ namespace EightWest.Agent
 
         public void Start()
         {
+            StartFronteraPause();
             _thread = BackgroundWork.Start("EightWestAgentWorker", Run);
         }
 
+        private static readonly TimeSpan FronteraStopCleanupTimeout = TimeSpan.FromSeconds(9);
+
         public void Stop()
         {
+            WorkerFronteraRun fronteraRun;
+            lock (_fronteraGate)
+            {
+                _fronteraStopped = true;
+                InvalidateFronteraOffer();
+                fronteraRun = _fronteraRun;
+            }
+            StopFronteraBounded(fronteraRun);
             _modules?.Stop();
             try { _endpointTerminal?.Dispose(); } catch { }
             try { _desktopPairing?.Dispose(); } catch { }
@@ -206,6 +222,53 @@ namespace EightWest.Agent
             {
                 RuntimeDiagnostics.Phase("worker_stop_join_failed",
                     RuntimeDiagnostics.DescribeException(ex));
+            }
+        }
+
+        private void StopFronteraBounded(WorkerFronteraRun fronteraRun)
+        {
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            var foreground = Volatile.Read(ref _fronteraForeground);
+            var revoked = false;
+            try
+            {
+                if (fronteraRun != null)
+                {
+                    // Revoke first so live media latches disabled and REVOKE flushes before any foreground disposal.
+                    fronteraRun.Stop();
+                    revoked = true;
+                    var completion = fronteraRun.Completion;
+                    var remaining = FronteraStopCleanupTimeout - elapsed.Elapsed;
+                    if (remaining < TimeSpan.Zero) remaining = TimeSpan.Zero;
+                    // Discovery HTTP may still be unwinding. Only a local launch owns
+                    // a helper or proof reader that must settle before host disposal.
+                    var busy = foreground?.HasActiveLaunch == true || (Volatile.Read(ref _fronteraConsole)?.Host.Occupancy ?? FronteraOccupancy.None) != FronteraOccupancy.None;
+                    if (busy && completion != null && !completion.Wait(remaining))
+                    {
+                        foreground?.MarkShutdownTimeoutUnconfirmed();
+                        RuntimeDiagnostics.Phase("frontera_stop_cleanup_unconfirmed", "reason=timeout");
+                        Log.Warn("Frontera attended support cleanup did not confirm within the bounded shutdown window.");
+                    }
+                    else if (fronteraRun.HadUnconfirmedStopCleanup || foreground?.HasUnconfirmedStopOutcome == true)
+                    {
+                        RuntimeDiagnostics.Phase("frontera_stop_cleanup_unconfirmed", "reason=unconfirmed");
+                        Log.Warn("Frontera attended support cleanup completed without confirmed teardown.");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                foreground?.MarkShutdownTimeoutUnconfirmed();
+                RuntimeDiagnostics.Phase("frontera_stop_cleanup_unconfirmed",
+                    RuntimeDiagnostics.DescribeException(ex));
+                if (revoked)
+                    Log.Warn("Frontera attended support cleanup could not be confirmed during service stop.");
+            }
+            finally
+            {
+                var remainingMs = (int)Math.Max(0, (FronteraStopCleanupTimeout - elapsed.Elapsed).TotalMilliseconds);
+                foreground?.BoundShutdownBudget(remainingMs);
+                StopFronteraForeground();
             }
         }
 
@@ -269,7 +332,7 @@ namespace EightWest.Agent
                     if (AgentRegistryAcl.NeedsAttention(registryAcl))
                         Log.Warn("The agent's registry key could not be restricted to SYSTEM and Administrators ("
                             + registryAcl + "). The enrollment key may still be readable by signed-in users.");
-                    _cfg = Config.Load();
+                    SetWorkerConfig(Config.Load());
                     RuntimeDiagnostics.Phase("config_loaded",
                         "portal_configured=" + (!string.IsNullOrEmpty(_cfg.PortalUrl) ? "true" : "false"));
                     QueueLegacyUpgradeCleanup(migration, fileMigration);
@@ -363,6 +426,8 @@ namespace EightWest.Agent
                 }
                 catch (Exception ex)
                 {
+                    lock (_fronteraGate) InvalidateFronteraOffer();
+                    SignalFronteraRun();
                     RuntimeDiagnostics.Phase("worker_supervisor_failure", RuntimeDiagnostics.DescribeException(ex));
                     FileTransfers.Stop();
                     _state?.ActiveUpdateSession?.Stop();
@@ -416,7 +481,7 @@ namespace EightWest.Agent
                 var result = InstallIntake.Apply(_state, OpenAgentKey, InstallIntake.ExpandPath, RuntimeUtcNow(), _rotationJitter.NextDouble());
                 RuntimeDiagnostics.Phase("install_intake", result);
                 intakeChecked = result != "deferred";
-                _cfg = _runtimeTestHooks?.ReadEnrollmentConfig?.Invoke() ?? Config.Load();
+                SetWorkerConfig(_runtimeTestHooks?.ReadEnrollmentConfig?.Invoke() ?? Config.Load());
             }
             var keepPending = ReconcilePendingSlot();
             var enrollKeyGuard = "none";
@@ -432,8 +497,7 @@ namespace EightWest.Agent
             {
                 Log.Warn("The enrollment key in the registry was missing or an installer placeholder. "
                     + "It was restored from the agent's saved copy.");
-                if (_runtimeTestHooks?.ReadEnrollmentConfig == null) _cfg = Config.Load();
-                else _cfg = _runtimeTestHooks.ReadEnrollmentConfig();
+                SetWorkerConfig(_runtimeTestHooks?.ReadEnrollmentConfig == null ? Config.Load() : _runtimeTestHooks.ReadEnrollmentConfig());
             }
             else if (enrollKeyGuard.StartsWith("failed:", StringComparison.Ordinal))
                 Log.Warn("The enrollment key check could not run (" + enrollKeyGuard + ").");
@@ -960,6 +1024,8 @@ namespace EightWest.Agent
             TimeSpan started = EnrollmentElapsed;
             bool awaitingAnswer = false;
             bool pending = false;
+            bool pausedFrontera = false;
+            bool replacedBearer = false;
             try
             {
                 RefreshEnrollmentKey(force: true);
@@ -996,6 +1062,13 @@ namespace EightWest.Agent
                 // the computer itself rotating its token and not a new enrollment: a refusal is
                 // recorded on this computer and does not count against its site's address. A
                 // first enrollment has no token and sends none.
+                lock (_fronteraGate)
+                {
+                    _fronteraEnrollmentInFlight++;
+                    InvalidateFronteraOffer();
+                    pausedFrontera = true;
+                }
+                SignalFronteraRun();
                 awaitingAnswer = true;
                 var resp = PostPortal(instruction == null ? "/api/enroll.php" : "/api/enroll_exchange.php",
                     body, auth: !string.IsNullOrEmpty(_state.AuthToken));
@@ -1019,6 +1092,7 @@ namespace EightWest.Agent
                     if (pending) _state.PendingEnrollFingerprint = _state.PreviousEnrollKey = "";
                     _state.ApplyEnrollmentToken(token);
                 }
+                replacedBearer = true;
                 _installFunnel?.Exchange(true, 200, (long)(EnrollmentElapsed - started).TotalMilliseconds);
                 _api.SetToken(_state.AuthToken);
                 _heartbeatSecs = HeartbeatSeconds(Num(resp, "heartbeat_secs", 60));
@@ -1055,6 +1129,17 @@ namespace EightWest.Agent
                     Log.Warn("Enrollment failed. " + RuntimeDiagnostics.DescribeException(ex));
                 RuntimeDiagnostics.Phase("enrollment_failed", _lastEnrollFailure);
                 return false;
+            }
+            finally
+            {
+                if (pausedFrontera)
+                {
+                    lock (_fronteraGate)
+                    {
+                        if (replacedBearer) _fronteraAgentId = 0;
+                        _fronteraEnrollmentInFlight--;
+                    }
+                }
             }
         }
 
@@ -1194,7 +1279,12 @@ namespace EightWest.Agent
                 {
                     MarkFirstHeartbeatFailure(aex);
                     Log.Warn("Token rejected (401). Re-enrolling.");
-                    _state.AuthToken = "";
+                    lock (_fronteraGate)
+                    {
+                        _state.AuthToken = "";
+                        InvalidateFronteraOffer();
+                    }
+                    SignalFronteraRun();
                     portalContact = Enroll() || ScheduleRetry(recovering: true);
                     if (portalContact) { PublishUpdate(_pendingUpdate); _pendingUpdate = null; }
                 }
@@ -1265,11 +1355,10 @@ namespace EightWest.Agent
         }
 
         // Keep real response handling in tests; replace only the external HTTP request.
-        private Dictionary<string, object> PostPortal(string path, object body, bool auth = true,
-            ApiClient client = null)
+        private Dictionary<string, object> PostPortal(string path, object body, bool auth = true)
         {
             var testPost = _runtimeTestHooks?.PortalPost;
-            return testPost != null ? testPost(path, body, auth) : (client ?? _api).Post(path, body, auth);
+            return testPost != null ? testPost(path, body, auth) : _api.Post(path, body, auth);
         }
 
         private int Heartbeat()
@@ -1288,7 +1377,7 @@ namespace EightWest.Agent
                 }
                 catch { requestedCode = null; }
             }
-            var resp = PostPortal("/api/heartbeat.php", body);
+            var resp = PostHeartbeat(body, _api);
             ReportInstallHeartbeat(resp);
             if (requestedCode != null && resp != null && resp.TryGetValue("ok", out var ok) && Equals(ok, true)
                 && resp.TryGetValue("enroll_refresh", out var refresh) && refresh is Dictionary<string,object> offer
@@ -1437,9 +1526,23 @@ namespace EightWest.Agent
         private RustDeskManager NewRustDeskManager()
             => new RustDeskManager(
                 _state?.RustDeskRelayHost ?? "",
-                _state?.RustDeskRelayKey ?? "",
-                _cfg?.RustDeskUrl ?? "",
-                _cfg?.RustDeskSha256 ?? "");
+                _state?.RustDeskRelayKey ?? "", _cfg?.RustDeskUrl, _cfg?.RustDeskSha256) { PackageSource = FetchRustDeskPackage };
+
+        private string FetchRustDeskPackage()
+        {
+            var pin = RustDeskManager.Package;
+            var store = new EightWest.Endpoint.ModuleStore(AppDomain.CurrentDomain.BaseDirectory);
+            var transfer = new ModuleTransfer(store, compiled: p => ReferenceEquals(p, pin));
+            var state = _state;
+            var token = state.AuthToken;
+            var portal = _cfg.PortalUrl;
+            bool Stopped() => _stop.WaitOne(0) || state != _state || !state.IsEnrolled
+                || state.AuthToken != token || _cfg.PortalUrl != portal;
+            if (Stopped()) return null;
+            RuntimeDiagnostics.Phase("rustdesk_package_downloading");
+            return transfer.Ensure(pin, offset => ModuleResponse.Request(portal, token, pin, offset),
+                (phase, percent) => { }, Stopped) && !Stopped() ? pin.StorePath(store.Install) : null;
+        }
 
         private void ReplaceRustDeskManager(RustDeskManager manager)
         {
@@ -1559,6 +1662,7 @@ namespace EightWest.Agent
             "heartbeat_presence",
             "terminal",
             "terminal_v2_capable",
+            "frontera_support_v1",
             "inventory",
             "powershell_jobs",
             "metrics_stream",
@@ -1612,7 +1716,7 @@ namespace EightWest.Agent
             var body = new Dictionary<string, object>
             {
                 ["last_user"] = LoggedInUser(),
-                ["local_ip"] = LocalIp(),
+                ["local_ip"] = _runtimeTestHooks?.HeartbeatLocalIp?.Invoke() ?? LocalIp(),
                 ["agent_version"] = Version,
                 ["rustdesk_pass"] = _state.ReportablePassword(),
                 // The key label and capability must describe the same heartbeat-state snapshot.
@@ -1624,6 +1728,25 @@ namespace EightWest.Agent
                 // CASE-guarded so agents that don't send the key never disturb the stored value.
                 ["isolated"] = _state.Isolated ? 1 : 0,
             };
+            // Only with the verified parts for it, and next to their digest. Milepost has to have approved exactly those.
+            var fronteraCandidate = ReadFronteraCandidate();
+            var installed = fronteraCandidate == null || _fronteraInstallation?.FleetSet != true
+                ? null : FleetInstaller.ReadInstallation(_fronteraInstallation.Helper);
+            Volatile.Write(ref _fleetInstallation, installed);
+            if (installed != null)
+            {
+                body["frontera_helper_version"] = installed.Helper;
+                body["frontera_installer_sha256"] = installed.Installer;
+            }
+            var failed = _state.FailedInstallerSha256;
+            if (FronteraTunnelWire.IsDigest(failed))
+                body["frontera_update"] = new Dictionary<string, string>
+                    { ["installer_sha256"] = failed, ["state"] = "failed" };
+            if (fronteraCandidate != null)
+            {
+                body["capabilities"] = ((string[])body["capabilities"]).Concat(new[] { FronteraTunnelWire.ConsolePayload }).ToArray();
+                body["frontera_candidate_sha256"] = fronteraCandidate;
+            }
             // Reported ONLY when a transition is pending (self_lift_deadman / lift_external) —
             // the portal acts on present events; absent means "nothing to tell" (spec §3.3).
             if (!string.IsNullOrEmpty(_state.IsolationEvent))
@@ -1763,8 +1886,7 @@ namespace EightWest.Agent
         {
             try
             {
-                var response = PostPortal("/api/heartbeat.php", BuildHeartbeatBody(),
-                    client: new ApiClient(_cfg.PortalUrl, _state.AuthToken));
+                var response = PostHeartbeat(BuildHeartbeatBody(), new ApiClient(_cfg.PortalUrl, _state.AuthToken));
                 ReportInstallHeartbeat(response);
                 _state.ApplyTerminalHeartbeat(_cfg.PortalUrl, response);
                 // Same exactly-once contract as Heartbeat(): a pending isolation event that
@@ -2224,7 +2346,7 @@ namespace EightWest.Agent
         {
             var reason = IsolationManager.ParseReason(payload);   // audit text ONLY — never instructions
             string receipt;
-            bool ok;
+            bool ok = false;
 
             // i5 (take-six repair): CAPTURE BEFORE ANYTHING CHANGES, and persist it — the
             // default-deny flip is only ever made against a restorable receipt. No capture →
@@ -2251,10 +2373,14 @@ namespace EightWest.Agent
             // in the apply wedges, IsolationMaintenance self-lifts at the D1 window even though
             // _state.Isolated was never set — live rules can never outlive their watchdog again.
             _isolationApplyStartedUtc = DateTime.UtcNow;
-            _isolationApplyInFlight = true;
+            BeginIsolationApply();
             try { ok = IsolationManager.Apply(ManagementPlaneEndpoints(), captured, out receipt); }
             catch (Exception ex) { ok = false; receipt = "apply error: " + ex.Message; }
-            finally { _isolationApplyInFlight = false; }
+            finally
+            {
+                if (ok) _state.Isolated = true;
+                _isolationApplyInFlight = false;
+            }
 
             if (!ok)
             {
@@ -2269,7 +2395,6 @@ namespace EightWest.Agent
             }
 
             var now = DateTime.UtcNow.ToString("o");
-            _state.Isolated = true;
             _state.IsolationSinceUtc = now;
             _state.IsolationLastPortalContactUtc = now;   // this job itself arrived via the portal
             bool rtUp = false;
@@ -2838,6 +2963,11 @@ namespace EightWest.Agent
                 BackgroundWork.Start("RustDeskSetup",
                     () =>
                     {
+                        if (_runtimeTestHooks == null && !rust.IsInstalled && !FleetInstaller.WaitForCommit(_stop))
+                        {
+                            RuntimeDiagnostics.Phase("rustdesk_waiting_for_core_commit");
+                            return;
+                        }
                         string detail;
                         var ok = SetupRustDeskCore(rust, generation, out detail);
                         if (!IsCurrentRustDeskManager(rust, generation))
@@ -2931,9 +3061,22 @@ namespace EightWest.Agent
                         ? "test_setup_no_detail" : testResult.Value;
                     return testResult.Key;
                 }
-                // EnsureInstalled also repairs the incomplete manual-install shape where
-                // rustdesk.exe exists but the SCM service does not, and recovers a stopped
-                // service. It remains bounded, pinned, trusted, and wholly optional.
+                var state = _state;
+                bool existing = rust.IsInstalled;
+                if (!existing && (state.RustDeskInstallUnconfirmed || state.RustDeskFirstConfiguration))
+                {
+                    outcomeDetail = "installer_unconfirmed_repair_required";
+                    return false;
+                }
+                rust.CanInstall = () => !_stop.WaitOne(0) && _coreHealthy && state == _state && state.IsEnrolled
+                    && IsCurrentRustDeskManager(rust, generation);
+                rust.BeforePackageLaunch = () =>
+                {
+                    if (existing || rust.IsInstalled) return; // A service repair never claims a fresh install.
+                    state.RustDeskInstallUnconfirmed = true;
+                    state.Save();
+                    RuntimeDiagnostics.Phase("rustdesk_package_installing");
+                };
                 var funnel = _installFunnel;
                 var installStarted = funnel == null ? null : System.Diagnostics.Stopwatch.StartNew();
                 bool installed = false;
@@ -2941,8 +3084,17 @@ namespace EightWest.Agent
                 {
                     if (!rust.EnsureInstalled())
                     {
-                        outcomeDetail = rust.LastInstallResult == null
-                            ? "install_failed" : rust.LastInstallResult.SafeSummary();
+                        // Retry a definite non-start or bad exit on the ordinary backoff.
+                        // Silence after launch is not evidence that it is safe to run again.
+                        var code = rust.LastInstallResult?.OutcomeCode;
+                        if (state.RustDeskInstallUnconfirmed && (code == "launch_failed"
+                            || code == "launch_denied_or_failed" || code == "installer_bad_exit"))
+                        {
+                            state.RustDeskInstallUnconfirmed = false;
+                            state.Save();
+                        }
+                        outcomeDetail = state.RustDeskInstallUnconfirmed ? "installer_unconfirmed_repair_required"
+                            : rust.LastInstallResult == null ? "install_failed" : rust.LastInstallResult.SafeSummary();
                         return false;
                     }
                     installed = true;
@@ -2957,6 +3109,28 @@ namespace EightWest.Agent
                             result?.Process?.ExitCode ?? (installed ? 0 : -1), installStarted.ElapsedMilliseconds);
                     }
                 }
+                if (state.RustDeskInstallUnconfirmed)
+                {
+                    state.RustDeskInstallUnconfirmed = false;
+                    state.RustDeskFirstConfiguration = string.IsNullOrEmpty(state.RustDeskPassword)
+                        && !state.RustDeskCredentialNeedsExplicitRepair();
+                    state.Save();
+                }
+                if (!IsCurrentRustDeskManager(rust, generation) || state != _state) return false;
+                if (!state.RustDeskFirstConfiguration || state.HasVerifiedRustDeskCredential())
+                {
+                    var current = rust.ReadExistingRelay();
+                    var credential = state.HasVerifiedRustDeskCredential();
+                    if (credential && !current.Success) current = rust.ApplyRelayConfig();
+                    var verified = rust.VerifyProvisioningReadiness(current, credential, recoverMissingId: false);
+                    // Report an unverified existing installation even when the relay
+                    // check fails first. Never write the relay or password to test it.
+                    var review = credential ? "" : state.RustDeskProvisionStatus == AgentState.RustDeskProvisionLegacyStatus
+                        ? "legacy_password_unverified " : "unmanaged_password_unknown ";
+                    outcomeDetail = review + verified.SafeSummary();
+                    return verified.Success;
+                }
+                RuntimeDiagnostics.Phase("rustdesk_package_configuring");
                 var relay = rust.ApplyRelayConfig();
                 if (relay == null || !relay.Success)
                 {
@@ -3015,6 +3189,7 @@ namespace EightWest.Agent
                 {
                     // The credential itself is now verified. Persist it even if the final ID
                     // gate is temporarily degraded so retries never rotate a working password.
+                    _state.RustDeskFirstConfiguration = false;
                     _state.RustDeskPassword = pw;
                     _state.RustDeskPasswordApplied = true;
                     var readiness = rust.VerifyProvisioningReadiness(relay, credentialReady: true);
@@ -3184,12 +3359,23 @@ namespace EightWest.Agent
             EnsureRustDeskManager();
             long generation;
             var rust = SnapshotRustDeskManager(out generation);
-            if (rust == null || !rust.EnsureInstalled())
+            bool existing = rust != null && rust.IsInstalled;
+            if (rust == null || !rust.EnsureInstalled(repairMissingService: true))
                 return new JobResult
                 {
                     Success = false,
                     ExitCode = 1,
                     Output = "RustDesk is not ready on this endpoint; optional repair remains retryable."
+                };
+
+            // A repair that had to restore a missing service stops there. Do not
+            // replace the existing password as a side effect of service recovery.
+            if (existing && rust.LastInstallResult?.OutcomeCode == "installed_running")
+                return new JobResult
+                {
+                    Success = true,
+                    ExitCode = 0,
+                    Output = "RustDesk service restored and running. Credentials were left unchanged."
                 };
 
             var relay = rust.ApplyRelayConfig();

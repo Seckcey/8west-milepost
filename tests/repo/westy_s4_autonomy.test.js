@@ -94,10 +94,10 @@ test('S4 G5 execution class comes from exact server identity or recipe code', ()
 test('S4 G6 the existing isolation pin is unchanged and S4 scenarios are registered', () => {
   const pin = 'tests/repo/phase6_1c_isolation.test.js';
   // The isolation guard allows the lan_install and file transfer jobs ENUM migrations.
-  // It pins all 29 Windows agent 1.32.0 baseline capabilities, including file_transfer.
+  // It pins all 30 Windows agent 1.33.10 baseline capabilities, including file_transfer and frontera_support_v1.
   // Also pins the exact queue exclusion and its two synthetic jobs.
-  // Now allows the computer_rename ENUM migration and pins build 1.36.0 with 30 baseline capabilities.
-  assert.equal(crypto.createHash('sha256').update(read(pin)).digest('hex'), '38c8073613333c08a7c12bb75093dab201fa0e1cf2f48e424bfe2db756479620');
+  // Now allows the computer_rename ENUM migration and pins build 1.40.2 with 31 baseline capabilities.
+  assert.equal(crypto.createHash('sha256').update(read(pin)).digest('hex'), '94dcbb7221a90a96e55493c0bf76fe4c6f5bb3be2480751a5be8f6632f062998');
   const ci = read('.github/workflows/ci.yml');
   assert.match(ci, /php portal\/tests\/westy_autonomy_s4_test\.php/);
   assert.match(ci, /for desktop_suite in [^\n]*westy_autonomy_s4_mysql_test/);

@@ -1,21 +1,16 @@
-# Fresh only. Verify the MSI's actual cabinet member before launching any product process.
+# Fresh only. Qualify the same independent module that the fixture serves after enrollment.
 function Initialize-FreshRustDeskTrust([string]$Msi) {
-    . "$repo/agent/Test-MilepostMsi.ps1" -MsiPath $Msi
+    . "$repo/agent/Test-MilepostMsi.ps1" -MsiPath $Msi -FronteraConsole
     $directory = [IO.Directory]::CreateDirectory((Join-Path $root 'rustdesk-trust')).FullName
-    $cab = Join-Path $directory 'core.cab'
     $file = Join-Path $directory 'rustdesk-setup.exe'
-    $installer = New-Object -ComObject WindowsInstaller.Installer
-    $db = $installer.OpenDatabase($Msi,0)
-    try { Write-MpMsiStream $db 'SELECT `Data` FROM `_Streams` WHERE `Name`=''core.cab''' $cab }
-    finally { foreach ($o in $db,$installer) { [void][Runtime.InteropServices.Marshal]::FinalReleaseComObject($o) } }
-    & "$env:SystemRoot/System32/expand.exe" '-F:RustDeskSetup' $cab $directory | Out-Null
-    if ($LASTEXITCODE) { throw "expand RustDeskSetup returned $LASTEXITCODE." }
-    [IO.File]::Move((Join-Path $directory 'RustDeskSetup'),$file)
     $manifest = Get-Content -Raw "$repo/agent/signing/signing-manifest.json" | ConvertFrom-Json
     $pin = $manifest.artifacts | Where-Object logicalName -eq 'rustdesk-bundled-installer'
+    . "$repo/agent/Invoke-MilepostHttpsDownload.ps1"
+    $null = Invoke-MilepostHttpsDownload -Url $pin.downloadUrl -OutFile $file
+    if ((Get-Item -LiteralPath $file).Length -ne $pin.pinnedBytes) { throw 'Unexpected vendor installer length.' }
     $null = & "$repo/agent/Test-RustDeskInstaller.ps1" -Path $file -ExpectedSha256 $pin.pinnedSha256
     $signature = Get-AuthenticodeSignature -LiteralPath $file
-    if (!$signature.TimeStamperCertificate) { throw 'The bundled signature has no timestamp certificate.' }
+    if (!$signature.TimeStamperCertificate) { throw 'The vendor signature has no timestamp certificate.' }
     $ca = [Security.Cryptography.X509Certificates.X509Store]::new('CA','LocalMachine')
     try {
         $ca.Open('ReadWrite')
@@ -98,7 +93,7 @@ public static class FreshFileTrust {
         $info = Get-ScheduledTaskInfo -TaskName $task
         if ($taskState -eq 'Ready' -and $info.LastRunTime.Year -gt 2000 -and $info.LastTaskResult -notin 0x41301,0x41303) {
             if ($info.LastTaskResult -ne 0) { throw ('Offline SYSTEM WinVerifyTrust status=0x{0:X8}.' -f $info.LastTaskResult) }
-            Write-Host 'Fresh fixture precondition passed: offline SYSTEM WinVerifyTrust status=0x00000000 for the pinned cabinet member.'
+            Write-Host 'Fresh fixture precondition passed: offline SYSTEM WinVerifyTrust status=0x00000000 for the pinned module.'
             return
         }
         Start-Sleep -Milliseconds 200

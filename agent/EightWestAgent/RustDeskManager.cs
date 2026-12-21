@@ -233,12 +233,18 @@ namespace EightWest.Agent
             public string PriorContent { get; set; } = "";
         }
 
-        // Pinned, verified Windows x64 build. Override via config to bump versions.
+        // The module and the vendor fallback use the same pinned Windows x64 build.
         public const string DefaultInstallerUrl =
             "https://github.com/rustdesk/rustdesk/releases/download/1.4.8/rustdesk-1.4.8-x86_64.exe";
         // SHA-256 of the exact file above (verified against the official GitHub release asset).
         public const string DefaultInstallerSha256 =
             "F0053229FA2A2459C8B86F326C3E7423018A72F010F9758DC21BE171B112D1B2";
+        // This download is independent of the two Westy runtime pins and the core catalog.
+        internal static readonly EightWest.Endpoint.ModulePin Package = new EightWest.Endpoint.ModulePin(
+            "rustdesk", "1.4.8", "rustdesk-setup.exe", "", 24464752, DefaultInstallerSha256.ToLowerInvariant());
+        internal Func<string> PackageSource;
+        internal Action BeforePackageLaunch;
+        internal Func<bool> CanInstall;
         public const int MaxInstallerDownloadRedirects = 5;
         // RustDesk's private-server config uses the standard hbbs rendezvous/ID port and
         // hbbr relay port. Both TCP listeners must be reachable before the v3 readiness
@@ -344,13 +350,13 @@ namespace EightWest.Agent
         /* ---------- install ---------- */
 
         /// <summary>
-        /// Make sure RustDesk is installed. If missing, run the bundled installer or a
+        /// Make sure RustDesk is installed. If missing, run the verified module or a
         /// hash-pinned, trusted-vendor-signed download of the pinned version silently (which also
         /// registers RustDesk's own service for unattended access). Returns true only when both
-        /// rustdesk.exe and a Running service are verified. An executable without a service is
-        /// repaired through the same trusted installer; a stopped service is recovered in place.
+        /// rustdesk.exe and a Running service are verified. Fleet provisioning leaves a partial
+        /// installation for explicit repair and recovers a stopped service in place.
         /// </summary>
-        public bool EnsureInstalled()
+        public bool EnsureInstalled(bool repairMissingService = false)
         {
             var incompleteInstallRepair = false;
             if (IsInstalled)
@@ -390,7 +396,13 @@ namespace EightWest.Agent
                 // not success. Fall through to the exact same pinned-hash + trusted-vendor
                 // installer path used for a fresh install so service registration is repaired.
                 RuntimeDiagnostics.Phase("rustdesk_incomplete_install_detected",
-                    "exe=present service=missing repair=pinned_trusted_installer");
+                    PackageSource == null ? "exe=present service=missing repair=pinned_trusted_installer"
+                        : "exe=present service=missing repair=required");
+                if (PackageSource != null && !repairMissingService)
+                {
+                    LastInstallResult = new RustDeskInstallResult { OutcomeCode = "existing_install_requires_repair" };
+                    return false;
+                }
                 incompleteInstallRepair = true;
             }
 
@@ -402,14 +414,15 @@ namespace EightWest.Agent
             if (DeferInstallerForSession("before_source_selection", installMode))
                 return false;
 
-            // 1) Prefer the installer bundled in the MSI (sits next to the agent exe) —
-            //    self-contained, works even on networks that block GitHub — but only when it
-            //    matches the pinned SHA-256 AND has a trusted PURSLANE/RustDesk Authenticode
-            //    signature. A swapped/corrupted/re-signed bundle is never executed.
-            var bundled = string.IsNullOrEmpty(BundledInstallerPathOverrideForTests)
-                ? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "rustdesk-setup.exe")
-                : BundledInstallerPathOverrideForTests;
-            var bundledPresent = File.Exists(bundled);
+            // The first source is the authenticated resumable download. Only source failures
+            // may use the vendor mirror. Never execute twice after a launch was attempted.
+            string bundled = BundledInstallerPathOverrideForTests;
+            if (PackageSource != null && string.Equals(_installerSha256, Package.Sha256, StringComparison.OrdinalIgnoreCase))
+            {
+                try { bundled = PackageSource(); }
+                catch (Exception) { RuntimeDiagnostics.Phase("rustdesk_package_unavailable"); }
+            }
+            var bundledPresent = !string.IsNullOrEmpty(bundled) && File.Exists(bundled);
             var bundledValidationSucceeded = false;
             var bundledExecutionAttempted = false;
             if (bundledPresent)
@@ -419,17 +432,17 @@ namespace EightWest.Agent
                 if (validation.Success)
                 {
                     RuntimeDiagnostics.Phase("rustdesk_installer_validation_succeeded",
-                        "source=bundled vendor=" + validation.Authenticode.SignerCode);
+                        "source=package vendor=" + validation.Authenticode.SignerCode);
                     // A validated bundle owns this provisioning pass. A launch denial, timeout,
                     // bad exit, or missing postcondition is recorded and retried with backoff;
                     // it must not immediately download and execute a second installer.
                     bundledExecutionAttempted = true;
-                    return RunInstaller(bundled, deleteAfter: false);
+                    return RunInstaller(bundled, deleteAfter: false, incompleteInstallRepair);
                 }
                 else
                 {
                     RecordInstallerValidationFailure(validation);
-                    Log.Warn("Bundled rustdesk-setup.exe refused — " + validation.SafeSummary());
+                    Log.Warn("RustDesk module refused — " + validation.SafeSummary());
                 }
             }
 
@@ -470,7 +483,7 @@ namespace EightWest.Agent
                 }
                 RuntimeDiagnostics.Phase("rustdesk_installer_validation_succeeded",
                     "source=download vendor=" + validation.Authenticode.SignerCode);
-                return RunInstaller(tmp, deleteAfter: true);
+                return RunInstaller(tmp, deleteAfter: true, incompleteInstallRepair);
             }
             catch (Exception ex)
             {
@@ -713,7 +726,7 @@ namespace EightWest.Agent
                 (validation ?? new RustDeskInstallerValidationResult()).SafeSummary());
         }
 
-        private bool RunInstaller(string installerPath, bool deleteAfter)
+        private bool RunInstaller(string installerPath, bool deleteAfter, bool incompleteInstallRepair)
         {
             var validationSucceeded = false;
             try
@@ -762,6 +775,13 @@ namespace EightWest.Agent
                         + RuntimeDiagnostics.SafeToken(launchPathReason, 80));
                     return false;
                 }
+                if ((CanInstall != null && !CanInstall()) || ((CanInstall != null || PackageSource != null) &&
+                    (IsInstalled != incompleteInstallRepair || ProbeService().Discovered)))
+                {
+                    LastInstallResult = new RustDeskInstallResult { OutcomeCode = "install_conditions_changed" };
+                    return false;
+                }
+                BeforePackageLaunch?.Invoke();
                 var process = LaunchInstallerProcessWithDiagnostics(installerPath, isUpdate: false);
 
                 // The installer registers + starts the RustDesk service asynchronously; give it
@@ -1007,6 +1027,17 @@ namespace EightWest.Agent
         /// service. Result/log text contains booleans and outcome codes only, never values.
         /// A config-changing restart is deferred while a remote session is active.
         /// </summary>
+        internal RustDeskRelayApplyResult ReadExistingRelay()
+        {
+            if (!IsSafeRelayHost(_relayHost) || !IsSafeRelayKey(_relayKey))
+                return new RustDeskRelayApplyResult { OutcomeCode = "relay_directive_invalid" };
+            var dir = AuthoritativeServiceConfigDirectory();
+            var read = TryReadRelayConfig(dir, out var text);
+            var result = EvaluateRelayPostcondition(read, text, _relayHost, _relayKey, ProbeService().Running);
+            if (RelayRestartMarkerExists(dir)) { result.Success = false; result.OutcomeCode = "pending_relay_restart"; }
+            return result;
+        }
+
         public RustDeskRelayApplyResult ApplyRelayConfig()
         {
             var result = new RustDeskRelayApplyResult();
@@ -1252,7 +1283,7 @@ namespace EightWest.Agent
         /// verification. This is the only gate Worker may use before publishing "ok".
         /// </summary>
         public RustDeskProvisioningReadinessResult VerifyProvisioningReadiness(
-            RustDeskRelayApplyResult relay, bool credentialReady)
+            RustDeskRelayApplyResult relay, bool credentialReady, bool recoverMissingId = true)
         {
             var service = ProbeService();
             var id = GetId();
@@ -1268,7 +1299,7 @@ namespace EightWest.Agent
             // shape. After every other gate passes, make exactly one bounded regeneration
             // attempt. Never interrupt a session, never loop here, and re-verify the private
             // relay file after the restart before accepting the regenerated ID.
-            if (relayVerified && service.Running && credentialReady
+            if (recoverMissingId && relayVerified && service.Running && credentialReady
                 && string.IsNullOrWhiteSpace(id))
             {
                 try
@@ -1306,7 +1337,7 @@ namespace EightWest.Agent
             // hbbr. Probe both standard endpoints only after every local readiness gate has
             // passed. This method runs exclusively in optional background/job work; core
             // heartbeat serialization consumes cached receipts and never performs network IO.
-            if (relayVerified && service.Running && credentialReady
+            if (recoverMissingId && relayVerified && service.Running && credentialReady
                 && !string.IsNullOrWhiteSpace(id))
             {
                 endpointReachabilityChecked = true;

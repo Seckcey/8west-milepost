@@ -23,7 +23,10 @@ if ($key -notmatch '^[A-Fa-f0-9]{64}$') {
 $portal = Read-Host "  Portal URL [press Enter for https://support.8westit.com]"
 if (-not $portal) { $portal = "https://support.8westit.com" }
 
-& "$PSScriptRoot\build-agent.ps1" -EnrollKey $key -PortalUrl $portal
+$frontera = Read-Host "  Reviewed Frontera input directory"
+$wake = Read-Host "  Approved wake WSS authority"
+& "$PSScriptRoot\build-agent.ps1" -EnrollKey $key -PortalUrl $portal -FronteraDirectory $frontera -FronteraWakeTarget $wake
+if (!$? -or $LASTEXITCODE -ne 0) { throw 'Installer build failed.' }
 
 Write-Host ""
 Write-Host "  DONE." -ForegroundColor Green

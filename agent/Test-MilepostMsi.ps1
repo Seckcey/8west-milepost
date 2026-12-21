@@ -8,7 +8,9 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)][string]$MsiPath,
-    [string]$ExpectedVersion = ''
+    [string]$ExpectedVersion = '',
+    # Recovery keeps the desktop payload but removes the Windows screen service.
+    [switch]$FronteraConsole
 )
 
 Set-StrictMode -Version Latest
@@ -123,11 +125,72 @@ function Test-MpCompanionHelperBytes {
     }
 }
 
+# The manifest names the digest of every part. Read all of them back out of the package and compare.
+function Test-MpFronteraConsoleBytes {
+    param($Database)
+    $taskRoot = Join-Path ([IO.Path]::GetTempPath()) ('MilepostConsoleProof-' + [Guid]::NewGuid().ToString('N'))
+    $null = New-Item -ItemType Directory -Path $taskRoot, (Join-Path $taskRoot 'manifest')
+    $cab = Join-Path $taskRoot 'payload.cab'
+    try {
+        Write-MpMsiStream -Database $Database -Query "SELECT ``Data`` FROM ``_Streams`` WHERE ``Name``='core.cab'" -Destination $cab
+        foreach ($name in 'EightWestAgentExe','FronteraPeerExe','FronteraConsoleExe','FronteraConsoleManifest','FronteraConsoleCatalog','FronteraSodiumLicense','FronteraDll','FronteraExe','FronteraIndex','FronteraMain','FronteraStyle') {
+            & (Join-Path $env:SystemRoot 'System32\expand.exe') "-F:$name" $cab $taskRoot | Out-Null
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath (Join-Path $taskRoot $name) -PathType Leaf)) { throw "REFUSED: cannot extract $name." }
+        }
+        $manifest = Join-Path $taskRoot 'manifest\frontera-console.json'
+        Move-Item -LiteralPath (Join-Path $taskRoot 'FronteraConsoleManifest') -Destination $manifest
+        $digests = @{}
+        foreach ($part in @('agent','EightWestAgentExe'), @('peer','FronteraPeerExe'), @('helper','FronteraConsoleExe')) {
+            $digests[$part[0]] = (Get-FileHash -LiteralPath (Join-Path $taskRoot $part[1]) -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
+        $desktop = @{}
+        foreach ($part in @('desktop','FronteraExe'), @('index','FronteraIndex'), @('main','FronteraMain'), @('style','FronteraStyle')) {
+            $desktop[$part[0]] = (Get-FileHash -LiteralPath (Join-Path $taskRoot $part[1]) -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
+        Assert-MpVerifier (Join-Path $taskRoot 'FronteraDll')
+        $expected = Get-MpFronteraConsoleManifest -Agent $digests.agent -Peer $digests.peer -Helper $digests.helper -Desktop $desktop
+        if ([IO.File]::ReadAllText($manifest) -cne $expected -or (Get-Item -LiteralPath $manifest).Length -ne $expected.Length) {
+            throw 'REFUSED: the Frontera component manifest does not describe the packaged programs.'
+        }
+        $catalog = Join-Path $taskRoot 'frontera-console.cat'
+        Move-Item -LiteralPath (Join-Path $taskRoot 'FronteraConsoleCatalog') -Destination $catalog
+        $vouched = Test-FileCatalog -CatalogFilePath $catalog -Path (Split-Path $manifest) -Detailed
+        if ([string]$vouched.Status -cne 'Valid' -or [string]$vouched.HashAlgorithm -cne 'SHA256' -or $vouched.CatalogItems.Count -ne 1) {
+            throw 'REFUSED: the catalog does not vouch for exactly this component manifest.'
+        }
+        if ([IO.File]::ReadAllText((Join-Path $taskRoot 'FronteraSodiumLicense')) -notmatch 'ISC License[\s\S]+Frank Denis') { throw 'REFUSED: the libsodium license is missing.' }
+    }
+    finally { Remove-Item -LiteralPath $taskRoot -Recurse -Force }
+}
+
+function Test-MpFronteraConsoleService {
+    param($Database)
+    $service = @(Get-MpMsiRows $Database 'SELECT `Name`,`ServiceType`,`StartType`,`ErrorControl`,`LoadOrderGroup`,`Dependencies`,`StartName`,`Password`,`Arguments`,`Component_` FROM `ServiceInstall` WHERE `ServiceInstall`=''svcFronteraPeer''')
+    # 32769: normal error control, and the installation fails without the service.
+    if ($service.Count -ne 1 -or ($service[0].Values -join '|') -cne 'EightWestFronteraPeer|16|3|32769|||NT AUTHORITY\LocalService|||cmpFronteraPeer') {
+        throw 'REFUSED: the Frontera media service must be its own on-demand LocalService process without dependencies or arguments.'
+    }
+    # On install and on reinstall (5), the kind of service identity (5) is one of its own (1). Windows gives no TLS to a restricted one.
+    # And it gets exactly the one privilege (6) that every process has.
+    $sid = @(Get-MpMsiRows $Database 'SELECT `Name`,`Event`,`ConfigType`,`Argument`,`Component_` FROM `MsiServiceConfig`')
+    $sid = @($sid | ForEach-Object { $_.Values -join '|' } | Sort-Object)
+    if (($sid -join ';') -cne 'EightWestFronteraPeer|5|5|1|cmpFronteraPeer;EightWestFronteraPeer|5|6|SeChangeNotifyPrivilege|cmpFronteraPeer') { throw 'REFUSED: the Frontera media service needs its own service identity.' }
+    # 162: stop on install and on uninstall, remove on uninstall. Never start.
+    $control = @(Get-MpMsiRows $Database 'SELECT `Name`,`Event`,`Arguments`,`Wait`,`Component_` FROM `ServiceControl` WHERE `ServiceControl`=''svcFronteraPeerControl''')
+    if ($control.Count -ne 1 -or ($control[0].Values -join '|') -cne 'EightWestFronteraPeer|162||1|cmpFronteraPeer') { throw 'REFUSED: the installer must stop and remove the Frontera media service and never start it.' }
+    $recovery = @(Get-MpMsiRows $Database 'SELECT `ServiceName` FROM `Wix4ServiceConfig`')
+    if ($recovery.Count -ne 1 -or $recovery[0].Values[0] -cne 'EightWestAgent') { throw 'REFUSED: only the Agent itself has recovery actions.' }
+    if (@(Get-MpMsiRows $Database 'SELECT `Name` FROM `_Tables` WHERE `Name`=''MsiServiceConfigFailureActions''').Count -ne 0) { throw 'REFUSED: no service may get recovery actions from this table.' }
+    $rights = @(Get-MpMsiRows $Database 'SELECT `Table` FROM `MsiLockPermissionsEx`')
+    if ($rights.Count -ne 1 -or $rights[0].Values[0] -cne 'Registry') { throw 'REFUSED: the Frontera folder keeps the rights that it inherits.' }
+}
+
 function Test-MilepostMsi {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory)][string]$Path,
-        [string]$Version = ''
+        [string]$Version = '',
+        [switch]$FronteraConsole
     )
 
     $resolved = (Resolve-Path -LiteralPath $Path -ErrorAction Stop).Path
@@ -179,8 +242,8 @@ function Test-MilepostMsi {
             $sequenceByName[$row.Values[0]] = $row
         }
         $orderedActions = @('CloseCompanionBeforeCost','CostInitialize','FileCost','CostFinalize','InstallValidate',
-            'InstallInitialize','CloseCompanionBeforeMaintenance','InstallExecute','RemoveExistingProducts',
-            'ProcessComponents','StopServices','DeleteServices','RemoveFiles','InstallFiles','InstallFinalize')
+            'InstallInitialize','CheckRemoteMaintenance','CloseCompanionBeforeMaintenance','InstallExecute','RemoveExistingProducts',
+            'ProcessComponents','StopServices','DeleteServices','RemoveFiles','InstallFiles','StartServices','ConfirmAgentStart','InstallFinalize')
         $previousSequence = -1
         $uninstallOnly = 'REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE'
         $propertyAction = 'SetMpModuleStorePath'
@@ -260,9 +323,20 @@ function Test-MilepostMsi {
         foreach ($row in $westyComponents) {
             if (([int]$row.Values[1] -band 256) -eq 0) { throw 'REFUSED: a Westy component is not 64-bit.' }
         }
+        $takeover = @(Get-MpMsiRows $database "SELECT ``UpgradeCode``,``VersionMax``,``Attributes`` FROM ``Upgrade`` WHERE ``ActionProperty``='MP_LEGACY_HELPER'")
+        if ($takeover.Count -ne 1 -or $takeover[0].Values[0] -ine '{F53D597C-7D26-49FF-ABFE-8F630B069BDB}' -or
+            $takeover[0].Values[1] -cne '0.1.27' -or ([int]$takeover[0].Values[2] -band 514) -ne 512) { throw 'REFUSED: helper takeover missing.' }
+        $guard = @(Get-MpMsiRows $database "SELECT ``Type``,``Source``,``Target`` FROM ``CustomAction`` WHERE ``Action``='CheckRemoteMaintenance'")
+        if ($guard.Count -ne 1 -or ($guard[0].Values -join '|') -cne '3074|CompanionUpdateHelper|--check-remote-maintenance' -or
+            (Get-MpMsiScalar $database "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='REBOOT'") -cne 'ReallySuppress') { throw 'REFUSED: unsafe maintenance.' }
+        if ($parents['FRONTERAFOLDER'] -cne 'INSTALLFOLDER' -or $parents['FRONTERAUI'] -cne 'FRONTERAFOLDER') { throw 'REFUSED: wrong Frontera directories.' }
         $coreFiles = [ordered]@{
             cmpAgentExe = @('EightWestAgentExe','EightWestAgent.exe')
-            cmpRustDeskSetup = @('RustDeskSetup','rustdesk-setup.exe')
+            cmpFronteraHost = @('FronteraExe','Frontera.exe')
+            cmpFronteraDll = @('FronteraDll','BouncyCastle.Cryptography.dll')
+            cmpFronteraUiIndex = @('FronteraIndex','index.html')
+            cmpFronteraUiMain = @('FronteraMain','main.js')
+            cmpFronteraUiStyle = @('FronteraStyle','style.css')
             cmpSharpSnmpLib = @('SharpSnmpLibDll','SharpSnmpLib.dll')
             cmpWestyDesktop = @('WestyDesktopExe', 'WestyDesktop.exe')
             cmpWestyConfig = @('WestyDesktopConfig', 'WestyDesktop.exe.config')
@@ -273,6 +347,18 @@ function Test-MilepostMsi {
             cmpCodexNotice = @('CodexRuntimeNotice', 'NOTICE')
             cmpCuaLicense = @('CuaRuntimeLicense', 'CUA-LICENSE.txt')
             cmpCuaNotice = @('CuaRuntimeNotice', 'CUA-NOTICE.txt')
+        }
+        if ($FronteraConsole) {
+            $coreFiles.cmpFronteraPeer = @('FronteraPeerExe', 'Frontera.Peer.exe')
+            $coreFiles.cmpFronteraConsole = @('FronteraConsoleExe', 'Frontera.Console.exe')
+            $coreFiles.cmpFronteraConsoleManifest = @('FronteraConsoleManifest', 'frontera-console.json')
+            $coreFiles.cmpFronteraConsoleCatalog = @('FronteraConsoleCatalog', 'frontera-console.cat')
+            $coreFiles.cmpFronteraSodiumLicense = @('FronteraSodiumLicense', 'libsodium-LICENSE.txt')
+            if ($parents['FRONTERAFOLDER'] -cne 'INSTALLFOLDER') { throw 'REFUSED: Frontera must use the protected agent directory.' }
+            $fronteraDirectory = Get-MpMsiScalar -Database $database -Query "SELECT ``DefaultDir`` FROM ``Directory`` WHERE ``Directory``='FRONTERAFOLDER'"
+            if (($fronteraDirectory -split '\|')[-1] -cne 'Frontera') { throw 'REFUSED: Frontera folder name changed.' }
+            $fronteraComponents = @(Get-MpMsiRows -Database $database -Query "SELECT ``Component``,``Attributes`` FROM ``Component`` WHERE ``Directory_``='FRONTERAFOLDER'")
+            foreach ($row in $fronteraComponents) { if (([int]$row.Values[1] -band 256) -eq 0) { throw 'REFUSED: a Frontera component is not x64.' } }
         }
         if ($parents['RUNTIMEFOLDER'] -cne 'INSTALLFOLDER') { throw 'REFUSED: execution runtime must use the protected agent directory.' }
         $runtimeComponents = @(Get-MpMsiRows -Database $database -Query "SELECT ``Component``,``Attributes`` FROM ``Component`` WHERE ``Directory_``='RUNTIMEFOLDER'")
@@ -301,15 +387,21 @@ function Test-MilepostMsi {
         $fileRows = @(Get-MpMsiRows $database 'SELECT `File`,`FileName` FROM `File`')
         $allComponents = @(Get-MpMsiRows $database 'SELECT `Component`,`Directory_` FROM `Component`')
         $expectedComponents = @($coreFiles.Keys) + 'cmpRegConfig'
-        if ($fileRows.Count -ne 12 -or $allComponents.Count -ne 13 -or
+        if ($fileRows.Count -ne $coreFiles.Count -or $allComponents.Count -ne $expectedComponents.Count -or
             (Compare-Object -CaseSensitive $expectedComponents @($allComponents | ForEach-Object { $_.Values[0] }))) {
-            throw 'REFUSED: core requires exactly 12 files and the 13 specified components.'
+            throw "REFUSED: core requires exactly $($coreFiles.Count) files and the $($expectedComponents.Count) specified components."
         }
+        $services = @(Get-MpMsiRows $database 'SELECT `Name` FROM `ServiceInstall`' | ForEach-Object { $_.Values[0] } | Sort-Object)
+        $expectedServices = if ($FronteraConsole) { 'EightWestAgent|EightWestFronteraPeer' } else { 'EightWestAgent' }
+        if (($services -join '|') -cne $expectedServices) { throw 'REFUSED: the package installs other services than expected.' }
+        if ($FronteraConsole) { Test-MpFronteraConsoleService -Database $database }
         foreach ($row in $allComponents) {
             $expectedDirectory = switch -Regex ($row.Values[0]) {
                 '^cmpWesty' { 'WESTYFOLDER' }
                 '^cmpCodex' { 'RUNTIMEFOLDER' }
                 '^cmpCua'   { 'CUAFOLDER' }
+                '^cmpFronteraUi' { 'FRONTERAUI' }
+                '^cmpFrontera(?!Ui)' { 'FRONTERAFOLDER' }
                 default     { 'INSTALLFOLDER' }
             }
             if ($row.Values[1] -cne $expectedDirectory) { throw "REFUSED: wrong directory for $($row.Values[0])." }
@@ -381,8 +473,9 @@ function Test-MilepostMsi {
         }
 
         $media = @(Get-MpMsiRows $database 'SELECT `DiskId`,`LastSequence`,`Cabinet` FROM `Media`')
-        if ($media.Count -ne 1 -or ($media[0].Values -join '|') -cne '1|12|#core.cab') { throw 'REFUSED: expected one embedded core cabinet.' }
+        if ($media.Count -ne 1 -or ($media[0].Values -join '|') -cne "1|$($coreFiles.Count)|#core.cab") { throw 'REFUSED: expected one embedded core cabinet.' }
         $length = (Get-Item -LiteralPath $resolved).Length
+        # Every bridge and both releases must fit the oldest supported core limit.
         if ($length -ge 30000000) { throw "REFUSED: core MSI is $length bytes, limit is under 30,000,000." }
         $seal = @{}
         foreach ($name in 'MP_PACKAGE_SOURCE','MP_PACKAGE_LAYOUT','MP_PACKAGE_FEATURES','MP_PACKAGE_VERSIONS','MP_PACKAGE_MODULES','MP_PACKAGE_PAYLOADS','MSIFASTINSTALL') {
@@ -410,6 +503,7 @@ function Test-MilepostMsi {
             if ($features.$field -isnot [string] -or $features.$field -cnotmatch '\A[a-f0-9]{64}\z') { throw "REFUSED: invalid sealed $field." }
         }
         Test-MpCompanionHelperBytes -Database $database -Features $features
+        if ($FronteraConsole) { Test-MpFronteraConsoleBytes -Database $database }
         return [pscustomobject]@{
             Path = $resolved
             Architecture = 'x64'
@@ -430,7 +524,7 @@ function Test-MilepostMsi {
 }
 
 if ($MyInvocation.InvocationName -ne '.') {
-    $result = Test-MilepostMsi -Path $MsiPath -Version $ExpectedVersion
+    $result = Test-MilepostMsi -Path $MsiPath -Version $ExpectedVersion -FronteraConsole:$FronteraConsole
     Write-Host ("Milepost MSI validated: {0} architecture={1} version={2} root={3} components={4}" -f `
         $result.Path, $result.Architecture, $result.ProductVersion, $result.InstallRoot, $result.ComponentsChecked) `
         -ForegroundColor Green

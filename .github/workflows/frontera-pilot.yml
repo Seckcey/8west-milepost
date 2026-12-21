@@ -1,0 +1,89 @@
+name: Frontera pilot rehearsal
+on:
+  workflow_dispatch:
+    inputs:
+      signing_run_id:
+        description: Signing run containing the published 1.36.0 MSI
+        type: string
+        required: true
+      signing_artifact:
+        description: Signed package artifact from that run
+        type: string
+        required: true
+      predecessor_file:
+        description: Relative path to the published MSI in the artifact
+        type: string
+        required: true
+      predecessor_sha256:
+        description: Independently reviewed SHA-256 of that MSI
+        type: string
+        required: true
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  rehearsal:
+    name: Install, upgrade and go back
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          path: milepost
+      - name: Get pinned helper installer and gateway checker
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          repository: ${{ github.repository_owner }}/frontera
+          ref: 3e739a467e73023c71fd39c1b41da1d7d52675e6
+          persist-credentials: false
+          path: frontera
+          sparse-checkout: |
+            native/packaging
+            deploy/links
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+        with:
+          dotnet-version: 8.0.x
+      - name: Install WiX
+        shell: powershell
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          if ($LASTEXITCODE) { throw 'WiX did not install.' }
+          wix extension add -g WixToolset.Util.wixext/5.0.2
+          if ($LASTEXITCODE) { throw 'The WiX extension did not install.' }
+      - name: Fetch signed predecessor
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNING_RUN: ${{ inputs.signing_run_id }}
+          SIGNING_ARTIFACT: ${{ inputs.signing_artifact }}
+        run: |
+          if ($env:SIGNING_RUN -notmatch '\A[1-9][0-9]*\z') { throw 'Expected a signing run ID.' }
+          gh run download $env:SIGNING_RUN --repo $env:GITHUB_REPOSITORY --name $env:SIGNING_ARTIFACT --dir "$env:RUNNER_TEMP\signed"
+          if ($LASTEXITCODE) { throw 'Missing signed predecessor.' }
+      - name: Verify predecessor, build media and rehearse
+        shell: powershell
+        working-directory: milepost
+        env:
+          MSI_FILE: ${{ inputs.predecessor_file }}
+          MSI_SHA256: ${{ inputs.predecessor_sha256 }}
+        run: |
+          $repo = (Get-Location).Path
+          $Scenario = 'Frontera'
+          . ./agent/installer/tests/ModuleFileEvidence.ps1
+          . ./agent/installer/tests/Invoke-CoreUpgradeScenario.ps1
+          $media = (Get-Item -LiteralPath "$env:RUNNER_TEMP\signed").FullName
+          $path = [IO.Path]::GetFullPath([IO.Path]::Combine($media, $env:MSI_FILE))
+          if (!$path.StartsWith($media + '\',[StringComparison]::OrdinalIgnoreCase) -or
+              [IO.Path]::GetExtension($path) -ine '.msi' -or $env:MSI_SHA256 -notmatch '\A[a-f0-9]{64}\z' -or
+              (Get-FileHash -LiteralPath $path).Hash -ine $env:MSI_SHA256) { throw 'Unexpected predecessor.' }
+          $previous = Get-VerifiedPredecessor $path $env:MSI_SHA256 '1.36.0.0'
+          $desktop = & ./agent/installer/tests/New-FronteraFixture.ps1
+          $helper = "$env:RUNNER_TEMP\helper.msi"
+          wix build -arch x64 ../frontera/native/packaging/FronteraHelper.wxs -d FronteraVersion=0.1.27 -d FronteraStaffV2=1 -b "Payload=$desktop" -intermediatefolder "$env:RUNNER_TEMP\wix-helper" -pdbtype none -o $helper
+          if ($LASTEXITCODE) { throw 'Standalone helper build failed.' }
+          ./agent/installer/tests/Invoke-FronteraPilotRehearsal.ps1 -PreviousMsi $previous -LegacyHelperMsi $helper -DesktopDirectory $desktop -LinksDirectory "$env:GITHUB_WORKSPACE\frontera\deploy\links"

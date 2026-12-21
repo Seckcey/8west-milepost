@@ -34,13 +34,14 @@ function agent_update_device_allowed(PDO $pdo, int $tenantId, int $agentId): boo
  * ownership changes take the same tenant/agent locks. A hold cannot recall an already
  * downloaded installer; endpoint execution/backoff guards continue to govern that work.
  */
-function agent_update_resolve_current(PDO $pdo, array $identity, bool $consumeTarget = false): ?array
+function agent_update_resolve_current(PDO $pdo, array $identity, bool $consumeTarget = false, mixed $fleetReport = null, ?string &$failureAck = null): ?array
 {
+    $failureAck = null;
     $tenantId = (int)($identity['tenant_id'] ?? 0);
     $agentId = (int)($identity['id'] ?? 0);
     if ($tenantId < 1 || $agentId < 1 || empty($identity['auth_token_hash'])) return null;
     try {
-        return mp_active_tenant_write($pdo, $tenantId, static function (PDO $p) use ($tenantId, $agentId, $identity, $consumeTarget): ?array {
+        return mp_active_tenant_write($pdo, $tenantId, static function (PDO $p) use ($tenantId, $agentId, $identity, $consumeTarget, $fleetReport, &$failureAck): ?array {
             $q = $p->prepare('SELECT * FROM agents WHERE tenant_id=? AND id=? AND is_archived=0 AND auth_token_hash=? FOR UPDATE');
             $q->execute([$tenantId, $agentId, (string)$identity['auth_token_hash']]);
             $row = $q->fetch(PDO::FETCH_ASSOC);
@@ -51,14 +52,54 @@ function agent_update_resolve_current(PDO $pdo, array $identity, bool $consumeTa
                 $row['target_version'] = '';
             }
             if (agent_update_policy_state($row)['held']) return null;
-            // Never clear or replay a job to make a computer eligible. A running operation,
-            // including an unresolved old operation, keeps the update deferred.
+            // A running job defers both the installer and health observations.
             $busy = $p->prepare("SELECT 1 FROM jobs j JOIN agents a ON a.id=j.agent_id AND a.tenant_id=? WHERE a.id=? AND j.status='running' LIMIT 1");
             $busy->execute([$tenantId, $agentId]);
             if ($busy->fetchColumn() !== false) return null;
-            return resolve_agent_update($row);
+            $profile = null;
+            $settings = cfg('frontera', []);
+            $raw = $settings['staff_tunnel_v2'] ?? null;
+            if (mp_agent_platform($row) === 'windows') {
+                // Atomic, empty marker shared by PHP workers. It never decides eligibility.
+                $hold = sys_get_temp_dir() . '/mp-update-hold-' . hash('sha256', __DIR__);
+                if (is_array($raw) && array_key_exists('fleet', $raw)) {
+                    require_once __DIR__ . '/frontera_offers.php';
+                    $profile = mp_frontera_tunnel_config();
+                    if (!isset($profile['fleet'])) {
+                        if (@mkdir($hold, 0700) || !is_dir($hold)) {
+                            error_log('Invalid Frontera configuration. Windows Agent updates are on hold.');
+                        }
+                        return null;
+                    }
+                }
+                if (is_dir($hold)) @rmdir($hold);
+                if ($consumeTarget && $profile !== null && $profile['tenant_id'] === $tenantId
+                    && $profile['fleet']['valid_from'] <= time()) {
+                    $fleet = $profile['fleet'];
+                    $target = cfg('agent_update', [])['core_target_version'] ?? '';
+                    foreach ($fleet['releases'] as $r) {
+                        if ($target === $r['agent_version']
+                            || (is_array($fleetReport) && ($fleetReport['installer_sha256'] ?? null) === $r['installer_sha256'])) {
+                            if (mp_fleet_report($p, $row, $r, $fleet, $fleetReport)) {
+                                $failureAck = $r['installer_sha256'];
+                            }
+                        }
+                    }
+                }
+            }
+            $offer = resolve_agent_update($row);
+            if ($offer === null || $profile === null || mp_fleet_before_releases($profile['fleet'], $offer['target_version'])) {
+                return $offer;
+            }
+            if ($offer['variant'] === 'core') {
+                $release = mp_fleet_core_release($profile, $tenantId, $offer['target_version'], $offer['sha256']);
+                if (!$release || !mp_fleet_offer($p, $row, $release)) return null;
+            } elseif ($profile['tenant_id'] === $tenantId && $profile['fleet']['valid_from'] > time()) {
+                return null;
+            }
+            return $offer;
         });
-    } catch (Throwable $e) { return null; } // heartbeat/enrollment still succeed during migration/recovery
+    } catch (Throwable $e) { $failureAck = null; return null; } // heartbeat/enrollment still succeed during migration/recovery
 }
 
 /** Admin-only, atomic policy/target mutation with current role and optimistic revision. */

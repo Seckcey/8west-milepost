@@ -8,7 +8,7 @@ $fixture = sys_get_temp_dir() . '/mp-frontera-tunnel-bridge-' . bin2hex(random_b
 if (!mkdir($fixture, 0700)) {
     throw new RuntimeException('Could not create the fixture directory');
 }
-$libraries = ['frontera_tunnel.php', 'frontera_tunnel_bridge.php', 'frontera_access.php',
+$libraries = ['frontera_tunnel.php', 'frontera_fleet.php', 'frontera_tunnel_bridge.php', 'frontera_access.php',
     'tenancy.php', 'capabilities.php', 'frontera_bridge.php'];
 register_shutdown_function(static function () use ($fixture, $libraries): void {
     foreach (array_merge($libraries, ['bootstrap.php']) as $file) {
@@ -184,6 +184,33 @@ function mp_frontera_tunnel_test_run(): void
         'Valid v2 profile with trailing-slash HTTPS base_url and asset pins must pass'
     );
     $cfg = $enabledProfile['config'];
+    $release = ['agent_version' => '8.1.2', 'helper_version' => '2.0.0', 'payload' => 'frontera_console_v2',
+        'installer_sha256' => hash('sha256', 'msi'), 'candidate_sha256' => hash('sha256', 'components')];
+    $fleet = ['approval_ref' => 'fixture', 'source' => 'owner', 'valid_from' => time() - 1, 'releases' => [$release]];
+    $profile = mp_frontera_tunnel_validate_profile(['staff_tunnel_v2' => ['fleet' => $fleet] + $validV2], $validV2['viewer_origin']);
+    foreach ([106, 107] as $uid) {
+        $selected = mp_frontera_tunnel_select_staff($uid, 7, 20, 500, $profile);
+        mp_frontera_tunnel_test_assert($selected['selected'] && $selected['config']['staff_user_id'] === $uid
+            && $selected['config']['client_id'] === 20, 'Fleet route is per actor and PC');
+    }
+    mp_frontera_tunnel_test_assert(mp_frontera_tunnel_select_staff(106, 8, 20, 500, $profile)['blocked'], 'Wrong MSP');
+    foreach ([['source' => 'agent'], ['valid_from' => 0], ['releases' => [$release, $release]],
+        ['releases' => [['installer_sha256' => []] + $release]], ['releases' => [['payload' => 'unknown'] + $release]],
+        ['releases' => [['agent_version' => '1.40.0'] + $release]]] as $invalid) {
+        mp_frontera_tunnel_test_assert(!mp_fleet_valid_profile($invalid + $fleet), 'Reject malformed approval or release');
+    }
+    foreach ([['tenant_id' => 7], ['tenant_id' => 7, 'client_id' => 2], ['tenant_id' => 7, 'client_id' => 2, 'agent_id' => 3]] as $scope) {
+        $wire = mp_frontera_tunnel_build_request('revoke', $scope);
+        mp_frontera_tunnel_test_assert($wire !== null && mp_frontera_tunnel_parse_device_request(json_encode($wire)) === null,
+            'No device-side shutdown authority');
+        $reply = mp_frontera_tunnel_bridge_call($cfg, 'revoke', $scope, static fn() => json_encode([
+            'protocol' => MP_FRONTERA_TUNNEL_PROTOCOL, 'state' => 'revoked']));
+        mp_frontera_tunnel_test_assert($reply['state'] === 'revoked', 'Scoped relay acknowledgment');
+    }
+    foreach ([['agent_id' => 3], ['tenant_id' => 7, 'agent_id' => 3], ['tenant_id' => 7, 'role' => 'admin'],
+        ['tenant_id' => 7, 'client_id' => 0]] as $bad) {
+        mp_frontera_tunnel_test_assert(mp_frontera_tunnel_build_request('revoke', $bad) === null, 'Reject ambiguous scope');
+    }
 
     $explicitHostOriginProfile = mp_frontera_tunnel_validate_profile(
         ['staff_tunnel_v2' => $validV2 + ['host_origin' => 'https://frontera-host.invalid']],
@@ -425,6 +452,23 @@ function mp_frontera_tunnel_test_run(): void
         ) === ['protocol' => MP_FRONTERA_TUNNEL_PROTOCOL, 'state' => 'registered'],
         'poll registered response must validate'
     );
+    $echo = ['payload' => 'frontera_console_v2', 'admission_revision' => 5, 'report_seq' => 2];
+    $consolePoll = $pollReq + $echo + ['console_state' => 'desktop'];
+    $hinted = $consolePoll + ['wake_hint' => true];
+    $registered = ['protocol' => MP_FRONTERA_TUNNEL_PROTOCOL, 'state' => 'registered'] + $echo;
+    $answer = static fn($request, $extra, $dynamic = true) => mp_frontera_tunnel_validate_response(
+        'poll', $request, json_encode($registered + $extra), $cfg + ['fleet' => []], $nowMs, $dynamic);
+    foreach ([true, false] as $pending) {
+        $extra = ['wake_pending' => $pending];
+        mp_frontera_tunnel_test_assert($answer($hinted, $extra) === $registered + $extra, 'fleet hint forwarded');
+        mp_frontera_tunnel_test_assert($answer($consolePoll, $extra) === null && $answer($hinted, $extra, false) === null,
+            'no unsolicited hint or pilot extension');
+    }
+    mp_frontera_tunnel_test_assert($answer($hinted, []) === $registered && $answer($consolePoll, [], false) === $registered
+        && $answer($hinted, ['wake_pending' => 1]) === null && $answer($hinted, ['wake_pending' => null]) === null
+        && mp_frontera_tunnel_validate_request(['wake_hint' => 1] + $consolePoll) === null
+        && mp_frontera_tunnel_validate_request(['wake_hint' => true] + $pollReq) === null, 'exact old echo and strict opt-in');
+
     $launchChallenge = mp_frontera_tunnel_test_challenge(105, $pollReq);
     $launchJson = json_encode([
         'protocol' => MP_FRONTERA_TUNNEL_PROTOCOL,
@@ -574,6 +618,15 @@ function mp_frontera_tunnel_test_run(): void
         'hostOrigin' => 'https://frontera-host.invalid',
         'hostSocketTarget' => 'wss://host-tunnel.example.com',
     ];
+    $kind = 'frontera_console_v2';
+    $renewable = ['payload' => $kind, 'admission_revision' => 1, 'hardExpiryMs' => MP_FRONTERA_TUNNEL_RENEWABLE_MS] + $validReg;
+    $wrongLifetime = ['hardExpiryMs' => MP_FRONTERA_TUNNEL_RENEWABLE_MS - 1] + $renewable;
+    mp_frontera_tunnel_test_assert(
+        mp_frontera_tunnel_validate_registration($renewable, $cfg, $enrolledBinding, $nowMs, $kind, true) !== null
+        && mp_frontera_tunnel_validate_registration($renewable, $cfg, $enrolledBinding, $nowMs, $kind, false) === null
+        && mp_frontera_tunnel_validate_registration($wrongLifetime, $cfg, $enrolledBinding, $nowMs, $kind, true) === null,
+        'Only the exact fleet console marker removes the fixed end'
+    );
     $proveReply = [
         'protocol' => MP_FRONTERA_TUNNEL_PROTOCOL,
         'state' => 'register_required',

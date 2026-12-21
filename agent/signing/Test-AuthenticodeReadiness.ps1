@@ -15,7 +15,7 @@
   still requires timestamping (enforced by Invoke-MilepostAuthenticode.ps1).
 #>
 [CmdletBinding()]
-param([string]$Configuration = 'Release')
+param([string]$Configuration = 'Release', [Parameter(Mandatory)][string]$FronteraDirectory)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -34,7 +34,6 @@ $instDir    = Join-Path $agentDir 'installer'
 
 $work       = Join-Path ([System.IO.Path]::GetTempPath()) ("mp-authenticode-readiness-" + [guid]::NewGuid().ToString('N'))
 $cert       = $null
-$downloadedRustDesk = $false
 $rootAdded  = $false
 $myAdded    = $false
 
@@ -103,16 +102,6 @@ try {
   $westyExe = Join-Path $westyBin 'WestyDesktop.exe'
   . (Join-Path $instDir 'CorePackage.ps1')
   Assert-MpSharpSnmpPublisher (Join-Path $binDir 'SharpSnmpLib.dll')
-  $rd = Join-Path $instDir 'rustdesk-setup.exe'
-  $manifestObj = Get-Content (Join-Path $signingDir 'signing-manifest.json') -Raw | ConvertFrom-Json
-  $rdEntry = $manifestObj.artifacts | Where-Object logicalName -eq 'rustdesk-bundled-installer'
-  $downloadedRustDesk = !(Test-Path -LiteralPath $rd)
-  if ($downloadedRustDesk) {
-    . (Join-Path $agentDir 'Invoke-MilepostHttpsDownload.ps1')
-    $null = Invoke-MilepostHttpsDownload -Url $rdEntry.downloadUrl -OutFile $rd
-  }
-  $null = & (Join-Path $agentDir 'Test-RustDeskInstaller.ps1') -Path $rd -ExpectedSha256 $rdEntry.pinnedSha256
-
   # 4. Sign + verify the actual service executable (BEFORE packaging).
   Step 'Signing + verifying EightWestAgent.exe'
   & $invoke -Mode Test -Provider CertificateStore -CertificateThumbprint $tp -Artifact $exe
@@ -123,14 +112,19 @@ try {
   $signedWestyHash = (Get-FileHash $westyExe -Algorithm SHA256).Hash
   Ok "exe signed + verified (SHA-256 $signedExeHash)"
 
-  # 5. Build the core MSI with the pinned RustDesk installer from the bin dir containing the SIGNED exe.
+  # 5. Bind the reviewed test files and sign the component catalog with the disposable certificate.
+  $version = ((Get-Item $exe).VersionInfo.ProductVersion -split '\+')[0]
+  $fleet = Join-Path $work 'frontera'
+  $flags = @(New-MpFleetLayout -InputRoot $FronteraDirectory -Destination $fleet -Agent $exe -Version $version -Wake 'wss://wake.example.test')
+  & $invoke -Mode Test -Provider CertificateStore -CertificateThumbprint $tp -Artifact (Join-Path $fleet 'frontera-console.cat')
+  if ($LASTEXITCODE) { throw 'Test catalog signing failed.' }
   Step 'Building core MSI (packages the signed exe)'
   $coreMsi = Join-Path $work 'agent-template-core.msi'
-  & wix build -arch x64 $wxs -ext WixToolset.Util.wixext "-d" "EnrollDefault=$placeholder" "-d" "WestyBin=$westyBin" -b "$binDir" -b "$instDir" -o $coreMsi
+  & wix build -arch x64 $wxs -ext WixToolset.Util.wixext "-d" "EnrollDefault=$placeholder" "-d" "WestyBin=$westyBin" "-d" "AgentVersion=$version.0" @flags -b "$binDir" -b "$instDir" -o $coreMsi
   if ($LASTEXITCODE -ne 0) { throw "wix build (core) failed (exit $LASTEXITCODE)" }
   if (-not (Test-Path $coreMsi)) { throw 'core MSI not produced' }
   $null = Set-MpCoreSeal -MsiPath $coreMsi -AgentExe $exe -CompanionExe $westyExe
-  & (Join-Path $agentDir 'Test-MilepostMsi.ps1') -MsiPath $coreMsi
+  & (Join-Path $agentDir 'Test-MilepostMsi.ps1') -MsiPath $coreMsi -FronteraConsole
   if ($LASTEXITCODE -ne 0) { throw 'core MSI architecture/package validation failed' }
 
   # 6. Confirm the exe packaged in the MSI IS the signed one (admin-extract, compare SHA-256).
@@ -152,7 +146,7 @@ try {
       if ($files.Count -ne 1 -or (Get-FileHash $files[0].FullName).Hash -cne (Get-FileHash "$agentDir/$($set[1])/upstream/$notice").Hash) { throw "Core notice differs: $notice." }
     }
   }
-  & "$signingDir/Test-CorePeInventory.ps1" -Path $coreMsi
+  & "$signingDir/Test-CorePeInventory.ps1" -Path $coreMsi -FronteraConsole
   $unsigned = Join-Path $work 'unsigned-control.msi'
   Copy-Item -LiteralPath $coreMsi -Destination $unsigned
   & (Join-Path $agentDir 'installer/tests/Test-WestyIcon.ps1') -MsiPath $coreMsi -ExePath $westyExe
@@ -167,7 +161,7 @@ try {
   # Exercise the trusted private-acceptance reader on the test-signed package and two independent database mutations.
   Import-Module Pester -MinimumVersion 5.0 -ErrorAction Stop
   $suite = New-PesterContainer -Path "$signingDir/CorePrivateModel.Tests.ps1" -Data @{
-    SignedMsi=$coreMsi; UnsignedMsi=$unsigned; RepoRoot=$repoRoot; Thumbprint=$tp
+    SignedMsi=$coreMsi; UnsignedMsi=$unsigned; RepoRoot=$repoRoot; Thumbprint=$tp; FronteraRoot=$fleet
   }
   $result = Invoke-Pester -Container $suite -PassThru -Output Detailed
   if ($result.FailedCount -or $result.PassedCount -ne 3) { throw 'A14: the three real-package Pester cases did not pass.' }
@@ -273,7 +267,6 @@ try {
   Write-Host "==> AUTHENTICODE READINESS PASSED (self-signed test cert; NOT production signing; nothing uploaded)." -ForegroundColor Green
 }
 finally {
-  if ($downloadedRustDesk -and (Test-Path -LiteralPath $rd)) { Remove-Item -LiteralPath $rd -Force }
   # Cleanup runs even on failure. Store removal uses the X509Store API throughout - Remove-Item on a
   # Cert:\...\Root path triggers an interactive UI prompt and fails/hangs non-interactively, and the
   # LocalMachine stores are handled the same way for consistency.

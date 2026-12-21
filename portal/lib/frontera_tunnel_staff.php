@@ -29,7 +29,7 @@ function mp_frontera_tunnel_staff_form(string $body): ?array
     }
 
     $required = match ($input['action'] ?? null) {
-        'open' => ['action', 'csrf', 'id', 'target'],
+        'open', 'check' => ['action', 'csrf', 'id', 'target'],
         'sign_in' => ['action', 'csrf', 'id'],
         'connect', 'progress', 'stop' => ['action', 'csrf', 'handle'],
         'viewer' => ['action', 'csrf', 'handle', 'kx', 'sign'],
@@ -44,9 +44,9 @@ function mp_frontera_tunnel_staff_form(string $body): ?array
         || !mp_frontera_tunnel_sha256_hex($input['csrf'])) {
         return null;
     }
-    if (in_array($input['action'], ['open', 'sign_in'], true)) {
+    if (in_array($input['action'], ['open', 'check', 'sign_in'], true)) {
         if (!ctype_digit($input['id']) || (int)$input['id'] < 1 || (string)(int)$input['id'] !== $input['id']
-            || ($input['action'] === 'open' && !mp_frontera_tunnel_sha256_hex($input['target']))) {
+            || ($input['action'] !== 'sign_in' && !mp_frontera_tunnel_sha256_hex($input['target']))) {
             return null;
         }
         $input['id'] = (int)$input['id'];
@@ -107,7 +107,7 @@ function mp_frontera_tunnel_staff_actor(?array $user): ?array
 // A local Milepost login must never start a session on a profile with advance approvals.
 function mp_frontera_tunnel_staff_origin_allowed(?array $config, ?string $origin): bool
 {
-    return !isset($config['support_approvals']) || $origin === 'sso';
+    return (!isset($config['support_approvals']) && !isset($config['fleet'])) || $origin === 'sso';
 }
 
 /** Only the password-signed-in owner can choose the ID handoff for a nominated computer. */
@@ -187,13 +187,15 @@ function mp_frontera_tunnel_staff_request(array $record, string $action, array $
  *
  * @return array{binding:string,console:?array}|null
  */
-function mp_frontera_tunnel_staff_ready(?array $snapshot, string $target, ?string &$why = null, ?callable $transport = null): ?array
+function mp_frontera_tunnel_staff_ready(?array $snapshot, string $target, ?string &$why = null, ?callable $transport = null, bool $prepare = false): ?array
 {
     $why = null;
     if ($snapshot === null) {
         return null;
     }
-    $reply = mp_frontera_tunnel_bridge_call($snapshot['config'], 'status', $snapshot['staff'], $transport);
+    $fields = $snapshot['staff'];
+    if ($prepare && isset($snapshot['fleet_policy'])) $fields['prepare'] = true;
+    $reply = mp_frontera_tunnel_bridge_call($snapshot['config'], 'status', $fields, $transport);
     $console = null;
     if (isset($snapshot['console'])) {
         $status = mp_frontera_tunnel_console_status($snapshot, $reply);
@@ -345,10 +347,19 @@ function mp_frontera_tunnel_staff_accept(array $record, array $reply, int $now):
                 return null;
             }
             $record['expires'] = $reply['bootstrap']['hardExpiryMs'];
+            if ($record['expires'] === MP_FRONTERA_TUNNEL_RENEWABLE_MS) {
+                // Keep the browser slot only while progress is received. A closed
+                // tab must not reserve it for the rest of this login.
+                $record['renewable'] = true;
+            }
             $record['retain_until'] = $record['expires'] + MP_FRONTERA_TUNNEL_CLEANUP_GRACE_MS;
             break;
         default:
             return null;
+    }
+    if ($state === 'connected' && !empty($record['renewable'])) {
+        $record['expires'] = $now + 60_000;
+        $record['retain_until'] = $record['expires'] + MP_FRONTERA_TUNNEL_CLEANUP_GRACE_MS;
     }
     $record['phase'] = $state;
     $record['operation'] = null;

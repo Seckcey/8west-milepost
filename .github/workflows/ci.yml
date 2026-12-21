@@ -462,7 +462,7 @@ jobs:
           php portal/tests/tenancy_db_test.php
           php portal/tests/staff_device_access_mysql_test.php
           php portal/tests/frontera_heartbeat_mysql_test.php
-          php portal/tests/frontera_tunnel_heartbeat_mysql_test.php
+          timeout --kill-after=10s 120s php portal/tests/frontera_tunnel_heartbeat_mysql_test.php
           php portal/tests/help_votes_mysql_test.php
           php portal/tests/westy_help_health_mysql_test.php
           php portal/tests/cron_heartbeat_mysql_test.php

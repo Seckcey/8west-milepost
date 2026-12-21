@@ -56,7 +56,7 @@ test('the product is a true x64 major upgrade with protected enrollment logging'
   assert.match(PRODUCT, /Property Id="ENROLLKEY" Secure="yes" Hidden="yes"/);
   assert.match(PRODUCT, /RegistrySearch[^>]+Bitness="always64"/);
   assert.match(PRODUCT, /RegistrySearch[^>]+Bitness="always32"/);
-  assert.match(PRODUCT, /<Version>1\.36\.0<\/Version>|AgentVersion = "1\.36\.0\.0"/);
+  assert.match(PRODUCT, /<Version>1\.40\.2<\/Version>|AgentVersion = "1\.40\.2\.0"/);
 });
 
 test('artifact proof inspects MSI metadata, component flags, install root, and WiX helper architecture', () => {
@@ -99,12 +99,11 @@ test('RustDesk execution remains HTTPS, hash, Authenticode, and vendor gated', (
   assert.match(RUSTDESK, /service_not_running/);
 });
 
-test('build-time RustDesk downloads manually validate every bounded HTTPS redirect hop', () => {
+test('RustDesk is fetched after install, with a verified fallback and bounded HTTPS helper', () => {
   for (const source of [BUILD_AGENT, BUILD_TEMPLATES]) {
-    assert.match(source, /Invoke-MilepostHttpsDownload\.ps1/);
-    assert.match(source, /Invoke-MilepostHttpsDownload -Url/);
-    assert.doesNotMatch(source, /Invoke-WebRequest/);
+    assert.doesNotMatch(source, /Invoke-WebRequest|rustdesk-setup\.exe|Invoke-MilepostHttpsDownload -Url/i);
   }
+  assert.match(RUSTDESK, /PackageSource\(\)[\s\S]*ValidateInstallerForExecution\(bundled, _installerSha256\)[\s\S]*return RunInstaller\(bundled[\s\S]*ShouldDownloadFallback/);
   assert.match(HTTPS_DOWNLOADER, /AllowAutoRedirect = \$false/);
   assert.match(HTTPS_DOWNLOADER, /MaximumRedirects/);
   assert.match(HTTPS_DOWNLOADER, /Scheme -cne 'https'/);
