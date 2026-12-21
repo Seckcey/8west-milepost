@@ -8,7 +8,7 @@ $pass=(string)getenv('MILEPOST_TEST_DB_PASS');$base=(string)getenv('MILEPOST_TES
 $port=(int)(getenv('MILEPOST_TEST_DB_PORT')?:3306);
 if(!$host||!$user||getenv('MILEPOST_TEST_DB_ALLOW_DROP')!=='YES'||!preg_match('/^milepost_[a-z0-9_]*test[a-z0-9_]*$/D',$base))exit(2);
 $schema=$base.'_aup_'.bin2hex(random_bytes(3));
-$root=sys_get_temp_dir().'/mp-aup-'.bin2hex(random_bytes(6));
+$root=sys_get_temp_dir().DIRECTORY_SEPARATOR.'mp-aup-'.bin2hex(random_bytes(6));
 $opts=[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION,PDO::ATTR_DEFAULT_FETCH_MODE=>PDO::FETCH_ASSOC,PDO::ATTR_EMULATE_PREPARES=>false,PDO::ATTR_CASE=>PDO::CASE_LOWER];
 $admin=new PDO("mysql:host=$host;port=$port;charset=utf8mb4",$user,$pass,$opts);
 $admin->exec("CREATE DATABASE `$schema` CHARACTER SET utf8mb4 COLLATE utf8mb4_bin");

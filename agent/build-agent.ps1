@@ -70,7 +70,7 @@ wix build -arch x64 $wxs -ext WixToolset.Util.wixext "-d" "AgentVersion=$msiVer"
 if ($LASTEXITCODE -ne 0) { throw "wix build failed (exit $LASTEXITCODE) - see the WiX error above." }
 
 $null = Set-MpCoreSeal -MsiPath $msi -AgentExe $agentExe -CompanionExe (Join-Path $westyBin 'WestyDesktop.exe')
-& $validator -MsiPath $msi -ExpectedVersion $msiVer -FronteraConsole:($version -ne '1.35.3')
+& $validator -MsiPath $msi -ExpectedVersion $msiVer -FronteraConsole:($version -ne '1.40.3')
 if ($LASTEXITCODE -ne 0) { throw "MSI architecture/package validation failed." }
 
 Write-Host "==> Built and validated x64: $msi" -ForegroundColor Green

@@ -564,6 +564,9 @@ $ddl = [
         restored_at DATETIME) ENGINE=InnoDB",
 ];
 foreach ($ddl as $stmt) $pdo->exec($stmt);
+foreach (['frontera_attempts','frontera_health','frontera_offer_stops','frontera_offers','frontera_switches'] as $table) {
+    $pdo->exec("CREATE TABLE $table (id INT PRIMARY KEY, tenant_id INT UNSIGNED NOT NULL) ENGINE=InnoDB");
+}
 
 /* ── Seed: tenant 1 (house) and tenant 2 (drill), with DISTINGUISHABLE sentinel rows. ─────────── */
 $pdo->exec("INSERT INTO tenants (id, slug, name, status) VALUES (1,'8west','8 West','active')");

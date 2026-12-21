@@ -94,6 +94,21 @@ foreach (['older', 'no_capability', 'embedded', 'modular'] as $label) {
     same_core($before[$label], resolve_agent_update($r), "B1 $label v1 directive unchanged");
     same_core('lite', $before[$label]['variant'], "$label v1 publication genuinely offers");
 }
+// Both deployed tracks must take the same publication without a per-PC opt-in.
+$fleetCatalog = $catalog;
+foreach (['1.40.2' => '0.1.45', '1.40.3' => '0.1.46'] as $target => $westy) {
+    $fleetCatalog['versions'] = ['agent' => $target, 'msi' => $target . '.0', 'companion' => $westy];
+    $policy['core_catalog_sha256'] = core_test_pin($root, $fleetCatalog);
+    $au['core_target_version'] = $target;
+    foreach (['1.28.0', '1.36.0', '1.40.0', '1.40.2', '1.40.3'] as $from) {
+        $offered = resolve_agent_update(['agent_version' => $from] + $row);
+        same_core(version_compare($from, $target, '<') ? [$target, 'core', $westy] : null,
+            $offered ? [$offered['target_version'], $offered['variant'], $offered['package']['versions']['companion']] : null,
+            "Core upgrade $from to $target");
+    }
+}
+$policy['core_catalog_sha256'] = core_test_pin($root, $catalog);
+$au['core_target_version'] = $catalog['versions']['agent'];
 // The dump keeps its historical target. Every core-refusal probe has a strictly newer legacy publication.
 $v1Target = '1.32.0';
 $au['target_version'] = $v1Target;

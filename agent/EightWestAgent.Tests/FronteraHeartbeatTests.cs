@@ -48,10 +48,19 @@ namespace EightWest.Agent.Tests
             };
             rig.QuietHeartbeat();
             check(rig.State.FailedInstallerSha256 == hash, "a rejected heartbeat retains the report");
-            rig.Hooks.HeartbeatSend = (_, __) => { rig.State.FailedInstallerSha256 = newer; return Reply(); };
+            rig.Respond(Reply());
+            rig.QuietHeartbeat();
+            check(rig.State.FailedInstallerSha256 == hash, "an ordinary heartbeat cannot lose a deferred report");
+            var ack = Reply();
+            ack["frontera_failure_ack"] = hash;
+            rig.Hooks.HeartbeatSend = (_, __) => { rig.State.FailedInstallerSha256 = newer; return ack; };
             rig.QuietHeartbeat();
             check(rig.State.FailedInstallerSha256 == newer, "an old reply cannot clear a later failure");
-            rig.Respond(Reply());
+            rig.Respond(ack);
+            rig.QuietHeartbeat();
+            check(rig.State.FailedInstallerSha256 == newer, "a mismatched receipt cannot clear a later failure");
+            ack["frontera_failure_ack"] = newer;
+            rig.Respond(ack);
             rig.QuietHeartbeat();
             check(rig.State.FailedInstallerSha256 == "", "an accepted heartbeat acknowledges exactly the sent report");
         }

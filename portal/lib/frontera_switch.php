@@ -22,11 +22,11 @@ function mp_fleet_change(PDO $pdo, array $config, array $actor, int $client, int
             WHERE a.tenant_id=? AND a.client_id=? AND a.id=? AND a.is_archived=0 FOR UPDATE");
         $q->execute([$user, $tenant, $client, $agent]);
         if (!$q->fetchColumn()) throw new RuntimeException('Target changed.');
-        $q = $p->prepare('SELECT revision FROM frontera_switches WHERE tenant_id=? AND client_id=? AND agent_id=? FOR UPDATE');
+        $q = tenant_prepare($p, 'SELECT revision FROM frontera_switches WHERE tenant_id=? AND client_id=? AND agent_id=? FOR UPDATE');
         $q->execute([$tenant, $c, $a]);
         $current = (int)$q->fetchColumn();
         if (!$off && $current !== $revision) throw new RuntimeException('Reload policy.');
-        $p->prepare('INSERT INTO frontera_switches (tenant_id,client_id,agent_id,disabled,revision,changed_by,changed_at)
+        tenant_prepare($p, 'INSERT INTO frontera_switches (tenant_id,client_id,agent_id,disabled,revision,changed_by,changed_at)
             VALUES (?,?,?,?,1,?,UTC_TIMESTAMP()) ON DUPLICATE KEY UPDATE disabled=?,revision=revision+1,changed_by=?,changed_at=UTC_TIMESTAMP()')
             ->execute([$tenant, $c, $a, (int)$off, $user, (int)$off, $user]);
         mp_audit_write($p, $tenant, $user, $a ?: null, $off ? 'frontera_disabled' : 'frontera_enabled',

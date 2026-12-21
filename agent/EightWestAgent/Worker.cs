@@ -65,15 +65,7 @@ namespace EightWest.Agent
                     return v.Major + "." + v.Minor + "." + (v.Build < 0 ? 0 : v.Build);
             }
             catch { /* fall through to the literal */ }
-<<<<<<< HEAD
-<<<<<<< HEAD
-            return "1.36.0";
-=======
-            return "1.40.0";
->>>>>>> claude/frontera-140s-agent-78442df3
-=======
-            return "1.35.2";
->>>>>>> claude/frontera-fleet-agent-78442df3
+            return "1.40.2";
         }
 
         private readonly ManualResetEvent _stop = new ManualResetEvent(false);

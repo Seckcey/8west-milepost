@@ -63,7 +63,8 @@ namespace EightWest.Agent
                         && heartbeat.Origin == FronteraOrigin(_cfg) && response != null
                         && response.TryGetValue("ok", out var accepted) && Equals(accepted, true)
                         && body is Dictionary<string, object> sent && sent.TryGetValue("frontera_update", out var report)
-                        && report is Dictionary<string, string> failure && failure.TryGetValue("installer_sha256", out var hash))
+                        && report is Dictionary<string, string> failure && failure.TryGetValue("installer_sha256", out var hash)
+                        && response.TryGetValue("frontera_failure_ack", out var acknowledged) && Equals(acknowledged, hash))
                         state.AcknowledgeInstallerFailure(hash);
                 }
                 return response;

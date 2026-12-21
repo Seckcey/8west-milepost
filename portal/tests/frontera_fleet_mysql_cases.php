@@ -66,9 +66,9 @@ $poll = static function (array $offer, string $attempt, int $user = 42) use ($pd
         'public_key' => $publicKey, 'lease' => str_repeat('b3', 32), 'console_state' => 'locked', 'generation' => $offer['generation']],
         static fn() => json_encode($launch, JSON_THROW_ON_ERROR), true);
 };
-foreach (['1.33.10', '1.34.0', '1.35.0'] as $version) {
-    $legacyOffer = $beat(['agent_version' => $version] + $second)[0];
-    frt_check($legacyOffer === $newer, "Pilot $version retains five-field discovery");
+foreach (['1.33.10', '1.34.0', '1.35.0', '1.40.0'] as $version) {
+    $legacyOffer = $beat(['agent_version' => $version] + $said)[0];
+    frt_check($legacyOffer === $console, "Pilot $version retains five-field discovery");
     $legacyStaff = mp_frontera_tunnel_staff_snapshot($pdo, 42, 1, 23, 31);
     frt_check(isset($legacyStaff['console']) && !isset($legacyStaff['fleet_policy']), 'Pilot uses original binding');
     $register($legacyOffer, false);
@@ -82,10 +82,10 @@ foreach (['1.33.10', '1.34.0', '1.35.0'] as $version) {
 }
 
 $report = ['agent_version' => $release['agent_version'], 'frontera_helper_version' => $release['helper_version'],
-    'frontera_installer_sha256' => $release['installer_sha256'], 'frontera_candidate_sha256' => $release['candidate_sha256']] + $second;
+    'frontera_installer_sha256' => $release['installer_sha256'], 'frontera_candidate_sha256' => $release['candidate_sha256']] + $said;
 foreach (['agent_version' => '8.2.2', 'frontera_helper_version' => '2.1.0',
           'frontera_installer_sha256' => $parts, 'frontera_candidate_sha256' => $parts,
-          'capabilities' => ['frontera_support_v1', ...MP_FRONTERA_CONSOLE_PAYLOADS]] as $key => $wrong) {
+          'capabilities' => ['frontera_support_v1', 'frontera_console_v1', ...MP_FRONTERA_CONSOLE_PAYLOADS]] as $key => $wrong) {
     frt_check($beat([$key => $wrong] + $report)[0] === null, "Mismatched $key");
 }
 $discovery = $beat($report)[0];
@@ -142,7 +142,13 @@ frt_check(!mp_fleet_session_current(['status' => 'ok', 'snapshot' => ['mode' => 
     && mp_fleet_session_current($active(), 't1u42', '1.2'), 'Require a current, versioned authorization');
 $staff = $staffSnapshot(42)['staff'];
 mp_fleet_bind_attempt($pdo, $staff, $attempt, $claims);
-$pdo->exec("UPDATE frontera_attempts SET created_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR,last_verified_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR");
+$pdo->exec("UPDATE frontera_attempts SET created_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR,last_verified_at=UTC_TIMESTAMP()-INTERVAL 151 SECOND");
+frt_check(mp_fleet_attempt_actor($pdo, $staff, $attempt, $active) === null
+    && !mp_fleet_progress($pdo, $staff, $attempt, $claims), 'No renewal or revival without recent signed-in progress');
+$pdo->exec("UPDATE frontera_attempts SET last_verified_at=UTC_TIMESTAMP()-INTERVAL 100 SECOND");
+frt_check(!mp_fleet_progress($pdo, $staff, $attempt, ['8west:session_version' => '1.3'] + $claims)
+    && mp_fleet_progress($pdo, $staff, $attempt, $claims) && mp_fleet_progress($pdo, $staff, $attempt, $claims),
+    'Only the bound login refreshes progress, including in the same second');
 $long = $poll(['generation' => $staff['generation']] + $discovery, $attempt);
 frt_check(isset($long['support']['fleet_policy']) && $long['user_id'] === 42, 'Long-running attempt revalidated without login-expiry cap');
 $pdo->exec("UPDATE users SET role='admin' WHERE id=42");
@@ -164,7 +170,11 @@ frt_check($staffSnapshot(44) === null, 'Inactive tenant');
 $pdo->exec("UPDATE tenants SET status='active' WHERE id=1");
 
 $stage = 'exercise fleet update stops, recovery and isolation';
-$recovery = ['installer_sha256' => hash('sha256', 'recovery')] + $release;
+$recovery = ['agent_version' => '1.40.3', 'installer_sha256' => hash('sha256', 'recovery'), 'recovery' => true];
+$withRecovery = ['releases' => [$release, $recovery]] + $fleet;
+frt_check(mp_fleet_valid_profile($withRecovery) && !mp_fleet_valid_profile(['releases' => [$release,
+    ['installer_sha256' => $release['installer_sha256']] + $recovery]] + $fleet),
+    'Recovery requires a separate installer and does not grant a console');
 $row = $pdo->query('SELECT * FROM agents WHERE id=31')->fetch();
 $pc = [31 => $row];
 foreach ([33, 34, 35, 36] as $id) {
@@ -175,18 +185,30 @@ foreach ([33, 34, 35, 36] as $id) {
     $pc[$id] = $pdo->query("SELECT * FROM agents WHERE id=$id")->fetch();
 }
 $pdo->beginTransaction();
+$pdo->exec('DELETE FROM frontera_attempts WHERE tenant_id=1');
+$pdo->exec("DELETE FROM audit_log WHERE action IN ('frontera_fleet_launch','frontera_rapid_access')");
+foreach ($pc as $id => $device) {
+    mp_fleet_bind_attempt($pdo, ['agent_id' => $id] + $staff, bin2hex(random_bytes(16)), $claims);
+}
+frt_check((int)$pdo->query("SELECT COUNT(*) FROM audit_log WHERE action='frontera_fleet_launch'")->fetchColumn() === 5
+    && (int)$pdo->query("SELECT COUNT(*) FROM audit_log WHERE action='frontera_rapid_access'")->fetchColumn() === 1,
+    'The fifth computer records both the ordinary launch and rapid access');
 frt_check(mp_fleet_offer($pdo, $row, $release), 'No rollout wait');
 $failed = ['state' => 'failed', 'installer_sha256' => $release['installer_sha256']];
 mp_fleet_report($pdo, $row, $release, $fleet, $failed);
 frt_check(!mp_fleet_offer($pdo, $pc[33], $release) && mp_fleet_offer($pdo, $row, $recovery), 'Immediate stop is digest-specific');
 frt_check(mp_fleet_clear_stop($pdo, 1, $release['installer_sha256'], 'cli', 'review-58')
     && !mp_fleet_clear_stop($pdo, 1, $release['installer_sha256'], 'cli', 'review-58'), 'One audited clear');
+mp_fleet_report($pdo, $row, $release, $fleet, $failed);
+frt_check(!mp_fleet_offer($pdo, $row, $release) && mp_fleet_offer($pdo, $pc[33], $release)
+    && !mp_fleet_clear_stop($pdo, 1, $release['installer_sha256'], 'cli', 'duplicate'),
+    'A failure is counted once and its installer is never re-offered to that enrollment');
 $bad = static fn(int $id) => mp_fleet_report($pdo, $pc[$id], $release, $fleet, null);
 foreach ([33, 34, 35, 36] as $id) {
     frt_check(mp_fleet_offer($pdo, $pc[$id], $release), 'PC offered');
     $bad($id);
 }
-frt_check(mp_fleet_offer($pdo, $row, $release), 'First incomplete heartbeat never votes alone');
+frt_check(mp_fleet_offer($pdo, $pc[36], $release), 'First incomplete heartbeat never votes alone');
 $bad(33);
 $bad(33);
 $bad(33);
@@ -195,27 +217,34 @@ $pdo->exec('UPDATE frontera_offers SET last_heartbeat=UTC_TIMESTAMP()-INTERVAL 1
 $pdo->exec("UPDATE agents SET auth_token_hash=SHA2('replacement',256) WHERE id=34");
 $bad(35);
 $bad(36);
-frt_check(mp_fleet_offer($pdo, $row, $release), 'Sleeping, offline and reimaged PCs do not contribute');
+frt_check(mp_fleet_offer($pdo, $pc[36], $release), 'Sleeping, offline and reimaged PCs do not contribute');
 $bad(33);
-frt_check(mp_fleet_offer($pdo, $row, $release), 'Returning from sleep resets the prior observations');
+frt_check(mp_fleet_offer($pdo, $pc[36], $release), 'Returning from sleep resets the prior observations');
 mp_fleet_report($pdo, $pdo->query('SELECT * FROM agents WHERE id=34')->fetch(), $release, $fleet, $failed);
-frt_check(mp_fleet_offer($pdo, $row, $release), 'Replacement cannot fail the prior enrollment');
+frt_check(mp_fleet_offer($pdo, $pc[36], $release), 'Replacement cannot fail the prior enrollment');
 $pdo->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP()-INTERVAL 1 DAY WHERE id=35');
 $bad(33);
-frt_check(mp_fleet_offer($pdo, $row, $release), 'An offline agent with a recent offer cannot vote');
+frt_check(mp_fleet_offer($pdo, $pc[36], $release), 'An offline agent with a recent offer cannot vote');
 $pdo->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP() WHERE id=35');
 $bad(35);
-frt_check(!mp_fleet_offer($pdo, $row, $release), 'Three different current PCs pause offers');
+$pdo->exec('UPDATE agents SET update_held=1 WHERE id=36');
+$bad(33); // The first report after a gap reset the count. Now 33 has two.
+frt_check(mp_fleet_offer($pdo, $pc[33], $release), 'A held PC cannot cast the third vote');
+$pdo->exec('UPDATE agents SET update_held=0 WHERE id=36');
+$bad(36);
+frt_check(!mp_fleet_offer($pdo, $pc[36], $release), 'Three different current PCs pause offers');
 frt_check(mp_fleet_clear_stop($pdo, 1, $release['installer_sha256'], 'cli', 'review-59')
-    && mp_fleet_offer($pdo, $row, $release), 'Old observations cannot immediately restop offers');
+    && mp_fleet_offer($pdo, $pc[36], $release), 'Old observations cannot immediately restop offers');
 $pdo->exec('UPDATE frontera_offers SET observed_since=UTC_TIMESTAMP()-INTERVAL 1 HOUR');
 foreach ([33, 35, 36] as $id) {
     $old = ['agent_version' => '8.2.0'] + $pc[$id];
     mp_fleet_report($pdo, $old, $release, $fleet, null);
     mp_fleet_report($pdo, $old, $release, $fleet, null);
 }
-frt_check(!mp_fleet_offer($pdo, $row, $release), 'Missed reports on continuing heartbeats also need three PCs');
-frt_check((int)$pdo->query("SELECT COUNT(*) FROM audit_log WHERE action='frontera_offers_stopped'")->fetchColumn() === 3
+frt_check(mp_fleet_offer($pdo, $pc[36], $release), 'Old-version heartbeats never vote');
+mp_fleet_report($pdo, ['update_held' => 1] + $pc[33], $release, $fleet, $failed);
+frt_check(mp_fleet_offer($pdo, $pc[33], $release), 'A held PC cannot fail the release');
+frt_check((int)$pdo->query("SELECT COUNT(*) FROM audit_log WHERE action='frontera_offers_stopped'")->fetchColumn() === 2
     && (int)$pdo->query("SELECT COUNT(*) FROM audit_log WHERE action='frontera_offers_resumed'")->fetchColumn() === 2,
     'Each stop and real clear uses the ordinary tenant audit log');
 $pdo->rollBack();
@@ -224,9 +253,53 @@ $stage = 'process a failed install at the actual heartbeat route';
 $pdo->beginTransaction();
 frt_check(mp_fleet_offer($pdo, $row, $release), 'Offer for the authenticated PC');
 $pdo->commit();
-$beat(['frontera_update' => $failed] + $report);
+$pdo->exec('UPDATE agents SET update_held=1 WHERE id=31');
+frt_check($beat(['frontera_update' => $failed] + $report)[2] === null, 'Deferred observation has no acknowledgement');
+$pdo->exec('UPDATE agents SET update_held=0 WHERE id=31');
+frt_check($beat(['frontera_update' => $failed] + $report)[2] === $release['installer_sha256'],
+    'Only a recorded failure returns the exact digest');
 frt_check(mp_fleet_clear_stop($pdo, 1, $release['installer_sha256'], 'cli', 'heartbeat-review'),
     'Authenticated failure stops its own installer even after the update target changes');
+
+frt_check($beat(['frontera_update' => $failed] + $report)[2] === $release['installer_sha256']
+    && !(int)$pdo->query('SELECT COUNT(*) FROM frontera_offer_stops')->fetchColumn(), 'A lost reply neither re-stops nor loses the failure');
+$stage = 'alert on lost support and missed check-ins without voting';
+require_once "$root/lib/frontera_alerts.php";
+mp_test_execute_sql_file($pdo, mp_test_migration('2026-07-01_phase2_alerting.sql'));
+$pdo->exec('ALTER TABLE alert_deliveries ADD tenant_id INT UNSIGNED NOT NULL');
+$CONFIG['alerts'] = ['enabled' => true, 'email_to' => []];
+$sweep = static fn() => mp_fleet_alerts_sweep($pdo, gmdate('Y-m-d H:i:s'));
+frt_check((int)$pdo->query('SELECT available FROM frontera_health WHERE agent_id=31')->fetchColumn() === 1,
+    'A guarded ready poll records the current console');
+$pdo->beginTransaction();
+$pdo->exec('UPDATE agents SET is_archived=1 WHERE id>=33');
+$pdo->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP(),enrolled_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE id=31');
+frt_check($sweep()['opened'] === 0, 'Frontera alone keeps an online PC reachable');
+$pdo->exec('UPDATE frontera_health SET generation=generation+1 WHERE agent_id=31');
+frt_check($sweep()['opened'] === 1, 'A different policy generation cannot prove access');
+$pdo->exec('UPDATE frontera_health SET generation=generation-1 WHERE agent_id=31');
+frt_check($sweep()['resolved'] === 1, 'A fresh guarded console resolves lost access');
+$pdo->exec('UPDATE frontera_health SET polled_at=UTC_TIMESTAMP()-INTERVAL 5 MINUTE');
+frt_check($sweep()['opened'] === 1 && $sweep()['opened'] === 0, 'Lost access opens one incident');
+$rd = ['status_received_at' => gmdate('Y-m-d H:i:s'), 'id_present' => true,
+    'device_id_binding' => hash('sha256','100000000'), 'service' => 'running',
+    'credential_present_current_heartbeat' => true, 'readiness_contract' => MP_REMOTE_WINDOWS_READINESS_CONTRACT,
+    'provision_status' => 'ok'];
+$pdo->prepare("UPDATE agents SET rustdesk_id='100000000',rustdesk_pass='synthetic',rustdesk_status_json=? WHERE id=31")
+    ->execute([json_encode($rd)]);
+frt_check($sweep()['resolved'] === 1, 'RustDesk alone resolves lost access');
+$pdo->exec("UPDATE agents SET last_seen_at=UTC_TIMESTAMP()-INTERVAL 5 MINUTE,update_held=1 WHERE id=31");
+$pdo->exec('UPDATE frontera_offers SET last_heartbeat=UTC_TIMESTAMP()-INTERVAL 5 MINUTE,offered_at=UTC_TIMESTAMP()-INTERVAL 6 MINUTE');
+frt_check($sweep()['opened'] === 0, 'No update alarm on hold');
+$pdo->exec('UPDATE agents SET update_held=0 WHERE id=31');
+frt_check($sweep()['opened'] === 1 && $sweep()['opened'] === 0
+    && (int)$pdo->query("SELECT COUNT(*) FROM alerts WHERE rule_key='update_silent' AND agent_id=31")->fetchColumn() === 1
+    && !(int)$pdo->query('SELECT COUNT(*) FROM frontera_offer_stops')->fetchColumn(), 'Silence alerts once and never votes');
+$pdo->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP() WHERE id=31');
+frt_check($sweep()['resolved'] === 1, 'Return resolves the missed check-in alarm');
+$pdo->rollBack();
+unset($CONFIG['alerts']);
+echo "PASS lost access, fallback readiness and missing update heartbeat alerts\n";
 
 $stage = 'keep updates working across tenants and bad profiles';
 mkdir("$root/installers", 0700);

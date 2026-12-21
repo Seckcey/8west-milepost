@@ -320,15 +320,13 @@ function mp_computer_head(array $c): void
       <?php if ($canFiles): ?><a class="ep-button" href="file_transfer.php?id=<?= $id ?>">Files</a><?php endif; ?>
     <?php endif; ?>
   </div>
-<<<<<<< HEAD
   <?php if (!empty($c['canRename']) && ($note = cr_pending_note($agent, $agent['last_rename'] ?? null)) !== null): ?>
     <p class="cp-head-note" role="status"><?= e($note) ?></p>
-=======
+  <?php endif; ?>
   <?php if ($fronteraMessage !== null): ?>
     <p class="cp-head-note cp-frontera-note"><span id="cp-frontera-state"><?= e($fronteraMessage) ?></span>
       <a href="<?= $fronteraRefresh ?>" aria-describedby="cp-frontera-state">Refresh status</a>
     </p>
->>>>>>> claude/frontera-fleet-portal-78442df3
   <?php endif; ?>
   <?php if ($native && $agentPlatform === 'linux' && $isAdmin && !$neverSeen && !$canTerminal && !empty($c['terminalWhy'])): ?>
     <p class="cp-head-note"><?= e($c['terminalWhy']) ?></p>

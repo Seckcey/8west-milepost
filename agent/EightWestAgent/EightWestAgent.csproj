@@ -11,15 +11,7 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>EightWestAgent</AssemblyName>
     <RootNamespace>EightWest.Agent</RootNamespace>
-<<<<<<< HEAD
-<<<<<<< HEAD
-    <Version>1.36.0</Version>
-=======
-    <Version>1.40.0</Version>
->>>>>>> claude/frontera-140s-agent-78442df3
-=======
-    <Version>1.35.2</Version>
->>>>>>> claude/frontera-fleet-agent-78442df3
+    <Version>1.40.2</Version>
     <Company>8 West Ventures, LLC</Company>
     <Product>Milepost Agent</Product>
     <UseWindowsForms>false</UseWindowsForms>

@@ -23,7 +23,8 @@ function assertWindowsCapabilityBaseline(worker, harness) {
   assert.ok(expected, 'the Windows assertion harness must list its expected baseline keys');
   const keys = match => JSON.parse('[' + match[1].trim().replace(/,$/, '') + ']').sort();
   const actual = keys(advertised);
-  assert.equal(actual.length, 30, 'the Windows agent must advertise exactly 30 baseline keys');
+  assert.equal(actual.length, 31, 'the Windows agent must advertise exactly 31 baseline keys');
+  assert.ok(actual.includes('computer_rename'), 'the Windows baseline must keep PC rename');
   assert.ok(actual.includes('file_transfer'), 'the Windows baseline must include file transfer');
   assert.ok(actual.includes('frontera_support_v1'), 'the Windows baseline must include Frontera support approval');
   assert.ok(actual.includes('rustdesk_inbound_watch_v1'), 'the Windows baseline must include the inbound watch');

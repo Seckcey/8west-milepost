@@ -214,11 +214,11 @@ internal static partial class Program
 
     private static void FleetProof()
     {
-        var set = new FronteraTunnelOffer.FleetInstallation("1.35.2", "0.1.25", new string('b', 64));
+        var set = new FronteraTunnelOffer.FleetInstallation("1.40.2", "0.1.27", new string('b', 64));
         const long revision = 9007199254740993;
         string Digest(string text) => Proof.Hex(Proof.Hash(Encoding.UTF8.GetBytes(text)));
         var policy = Digest("frontera-fleet-v1\n" + Int("generation") + "\nscreen_and_control\n" + ConsoleReference +
-            "\n1797264000\n1.35.2\n0.1.25\n" + Payload + "\n" + ConsoleCandidate + "\n" + set.Installer + "\n0\n" + revision + "\n2");
+            "\n1797264000\n1.40.2\n0.1.27\n" + Payload + "\n" + ConsoleCandidate + "\n" + set.Installer + "\n0\n" + revision + "\n2");
         long generation = Convert.ToInt64(policy.Substring(0, 15), 16) + 1;
         var heartbeat = ConsoleHeartbeat(generation: generation);
         var discovery = (Dictionary<string, object>)heartbeat["frontera"];

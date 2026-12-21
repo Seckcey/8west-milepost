@@ -265,6 +265,51 @@ namespace EightWest.Agent.Tests
             };
         }
 
+        private static void AssertRustDeskPackageOrder()
+        {
+            var root = Path.Combine(Path.GetTempPath(), "mp-rd-package-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(root);
+            var prior = ProtectedRuntimeStaging.RootDirectoryOverrideForTests;
+            try
+            {
+                ProtectedRuntimeStaging.RootDirectoryOverrideForTests = root;
+                var package = RustDeskManager.Package;
+                Assert(package.Name == "rustdesk" && package.Size == 24464752 && package.Version == "1.4.8"
+                    && package.Sha256 == RustDeskManager.DefaultInstallerSha256.ToLowerInvariant()
+                    && EightWest.Endpoint.ModulePins.Current.Count == 2,
+                    "the optional RustDesk package uses the vendor digest and leaves both runtime pins alone");
+                var sources = new List<string>();
+                var absent = new RustDeskManager("", "")
+                {
+                    InstalledProbeForTests = () => false,
+                    SessionProbe = () => false,
+                    PackageSource = () => { sources.Add("package"); return null; },
+                    DownloadFunc = (url, hash, path) =>
+                    {
+                        sources.Add(url == RustDeskManager.DefaultInstallerUrl && hash == RustDeskManager.DefaultInstallerSha256
+                            ? "vendor" : "wrong");
+                        return false;
+                    },
+                };
+                Assert(!absent.EnsureInstalled() && string.Join(",", sources) == "package,vendor",
+                    "an unavailable package immediately tries the same pinned vendor source");
+                sources.Clear();
+                absent.InstalledProbeForTests = () => true;
+                absent.ServiceProbeForTests = () => new RustDeskServiceStatus { Discovered = false };
+                Assert(!absent.EnsureInstalled() && sources.Count == 0
+                    && absent.LastInstallResult.OutcomeCode == "existing_install_requires_repair",
+                    "a partial existing client asks for repair instead of replacing the installation");
+                absent.ServiceProbeForTests = () => new RustDeskServiceStatus { Discovered = true, Running = true };
+                Assert(absent.EnsureInstalled() && sources.Count == 0,
+                    "neither package source is contacted for a running client");
+            }
+            finally
+            {
+                ProtectedRuntimeStaging.RootDirectoryOverrideForTests = prior;
+                Directory.Delete(root, true);
+            }
+        }
+
         private static bool HealthyRustDeskSurvivesNewBundle()
         {
             var manager = new RustDeskManager("relay.invalid", "fixture")
@@ -343,13 +388,8 @@ namespace EightWest.Agent.Tests
 
         private static void AssertBaselineCapabilities(string[] caps)
         {
-<<<<<<< HEAD
-            Assert(caps.Length == 30 && caps.Contains("rustdesk_inbound_watch_v1") && caps.Contains("file_transfer") && caps.Contains("computer_rename"),
-                "exactly 30 baseline capabilities advertised including rustdesk_inbound_watch_v1, file_transfer and computer_rename");
-=======
-            Assert(caps.Length == 30 && caps.Contains("rustdesk_inbound_watch_v1") && caps.Contains("file_transfer")
-                && caps.Contains("frontera_support_v1"), "exactly 30 baseline capabilities including Frontera support");
->>>>>>> claude/frontera-140s-agent-78442df3
+            Assert(caps.Length == 31 && caps.Contains("rustdesk_inbound_watch_v1") && caps.Contains("file_transfer")
+                && caps.Contains("computer_rename") && caps.Contains("frontera_support_v1"), "exactly 31 baseline capabilities including Frontera support");
             var expected = new[]
             {
                 "heartbeat_presence", "terminal", "terminal_v2_capable", "frontera_support_v1", "inventory", "powershell_jobs", "metrics_stream",
@@ -386,16 +426,19 @@ namespace EightWest.Agent.Tests
             AgentState.StorageDirectoryOverrideForTests = testState;
             ProtectedRuntimeStaging.RootDirectoryOverrideForTests = testStaging;
             Log.SinkForTests = testLog;
-<<<<<<< HEAD
             if (args.Length == 0 || (args.Length == 1 && args[0] == "--computer-rename-only"))
             {
                 ComputerRenameTests.Run(Assert);
-=======
+                if (args.Length != 0)
+                {
+                    Console.WriteLine(SummaryLine(_passed, _failed, _skipped));
+                    return _failed == 0 ? 0 : 1;
+                }
+            }
             if (args.Length == 0 || (args.Length == 1 && args[0] == "--frontera-heartbeat-only"))
             {
                 FronteraHeartbeatTests.Run(Assert);
                 FronteraSchedulerTests.Run(Assert);
->>>>>>> claude/frontera-140s-agent-78442df3
                 if (args.Length != 0)
                 {
                     Console.WriteLine(SummaryLine(_passed, _failed, _skipped));
@@ -423,6 +466,7 @@ namespace EightWest.Agent.Tests
             if (args.Length == 0 || (args.Length == 1 && args[0] == "--rustdesk-inbound-only"))
             {
                 RustDeskInboundWatchTests.Run(Assert);
+                AssertRustDeskPackageOrder();
                 if (args.Length != 0)
                 {
                     AssertBaselineCapabilities(Worker.AdvertisedCapabilities);
@@ -3225,15 +3269,7 @@ namespace EightWest.Agent.Tests
             if (discoveryV2Arguments[3] is SnmpCollector.Credential parsedDiscoveryV2Credential)
                 parsedDiscoveryV2Credential.Clear();
 
-<<<<<<< HEAD
-<<<<<<< HEAD
-            Assert(Worker.Version == "1.36.0", "the agent reports candidate version 1.36.0");
-=======
-            Assert(Worker.Version == "1.40.0", "the agent reports candidate version 1.40.0");
->>>>>>> claude/frontera-140s-agent-78442df3
-=======
-            Assert(Worker.Version == "1.35.2", "the agent reports candidate version 1.35.2");
->>>>>>> claude/frontera-fleet-agent-78442df3
+            Assert(Worker.Version == "1.40.2", "the agent reports candidate version 1.40.2");
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;
@@ -4049,36 +4085,6 @@ namespace EightWest.Agent.Tests
             try
             {
                 var repairInstallerHash = ComputeSha(repairInstaller);
-
-                var package = RustDeskManager.Package;
-                Assert(package.Name == "rustdesk" && package.Size == 24464752 && package.Version == "1.4.8"
-                    && package.Sha256 == RustDeskManager.DefaultInstallerSha256.ToLowerInvariant()
-                    && EightWest.Endpoint.ModulePins.Current.Count == 2,
-                    "the optional RustDesk package uses the vendor digest and leaves both runtime pins alone");
-                var sources = new List<string>();
-                var absent = new RustDeskManager("", "")
-                {
-                    InstalledProbeForTests = () => false,
-                    SessionProbe = () => false,
-                    PackageSource = () => { sources.Add("package"); return null; },
-                    DownloadFunc = (url, hash, path) =>
-                    {
-                        sources.Add(url == RustDeskManager.DefaultInstallerUrl && hash == RustDeskManager.DefaultInstallerSha256
-                            ? "vendor" : "wrong");
-                        return false;
-                    },
-                };
-                Assert(!absent.EnsureInstalled() && string.Join(",", sources) == "package,vendor",
-                    "an unavailable package immediately tries the same pinned vendor source");
-                sources.Clear();
-                absent.InstalledProbeForTests = () => true;
-                absent.ServiceProbeForTests = () => new RustDeskServiceStatus { Discovered = false };
-                Assert(!absent.EnsureInstalled() && sources.Count == 0
-                    && absent.LastInstallResult.OutcomeCode == "existing_install_requires_repair",
-                    "a partial existing client asks for repair instead of replacing the installation");
-                absent.ServiceProbeForTests = () => new RustDeskServiceStatus { Discovered = true, Running = true };
-                Assert(absent.EnsureInstalled() && sources.Count == 0,
-                    "neither package source is contacted for a running client");
 
                 var freshActiveTrustChecks = 0;
                 var freshActiveLaunches = 0;

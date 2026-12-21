@@ -11,7 +11,7 @@ namespace EightWest.Agent
     internal static class FleetInstaller
     {
         private const string Settings = @"SOFTWARE\8WestIT\Agent";
-        private const string HelperVersion = "0.1.25";
+        private const string HelperVersion = "0.1.27";
 
         // Also executed by the incoming MSI before removing an older Agent or standalone helper.
         internal static bool RemoteIdle()

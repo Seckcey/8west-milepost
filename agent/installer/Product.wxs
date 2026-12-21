@@ -34,15 +34,7 @@
        SAME version. MSI compares only the first three components; future code releases must advance
        one of those, never only the fourth. This setting does not establish source identity. -->
   <?ifndef AgentVersion ?>
-<<<<<<< HEAD
-<<<<<<< HEAD
-  <?define AgentVersion = "1.36.0.0" ?>
-=======
-  <?define AgentVersion = "1.40.0.0" ?>
->>>>>>> claude/frontera-140s-agent-78442df3
-=======
-  <?define AgentVersion = "1.35.2.0" ?>
->>>>>>> claude/frontera-fleet-agent-78442df3
+  <?define AgentVersion = "1.40.2.0" ?>
   <?endif?>
 
   <?ifndef WestyBin ?>
@@ -76,9 +68,9 @@
     <!-- Remove the legacy product at the same transactional point as the old Agent.
          Never take ownership of a newer helper or touch the review-only UpgradeCode. -->
     <Upgrade Id="F53D597C-7D26-49FF-ABFE-8F630B069BDB">
-      <UpgradeVersion Minimum="0.0.0" IncludeMinimum="yes" Maximum="0.1.25" IncludeMaximum="yes"
+      <UpgradeVersion Minimum="0.0.0" IncludeMinimum="yes" Maximum="0.1.27" IncludeMaximum="yes"
                       Property="MP_LEGACY_HELPER" MigrateFeatures="no" />
-      <UpgradeVersion Minimum="0.1.25" IncludeMinimum="no" OnlyDetect="yes" Property="MP_NEWER_HELPER" />
+      <UpgradeVersion Minimum="0.1.27" IncludeMinimum="no" OnlyDetect="yes" Property="MP_NEWER_HELPER" />
     </Upgrade>
     <Launch Condition="Installed OR NOT MP_NEWER_HELPER" Message="A newer Frontera helper is installed." />
     <Property Id="REBOOT" Value="ReallySuppress" />

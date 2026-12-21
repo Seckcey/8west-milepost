@@ -6,7 +6,7 @@ param([Parameter(Mandatory)]$Catalog, [Parameter(Mandatory)][string]$MsiPath,
       [Parameter(Mandatory)][string]$InventoryHash)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
-$withConsole = $ExpectedVersion -notin '1.35.3','1.35.3.0'
+$withConsole = $ExpectedVersion -notin '1.40.3','1.40.3.0'
 . "$PSScriptRoot/../Test-MilepostMsi.ps1" -MsiPath $MsiPath -ExpectedVersion $ExpectedVersion -FronteraConsole:$withConsole
 function Assert-Fields($Object,[string[]]$Names) {
     if ($Object -isnot [pscustomobject] -or (Compare-Object -CaseSensitive $Names @($Object.PSObject.Properties.Name))) { throw 'REFUSED: unexpected catalog fields.' }

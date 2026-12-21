@@ -325,7 +325,7 @@ function Test-MilepostMsi {
         }
         $takeover = @(Get-MpMsiRows $database "SELECT ``UpgradeCode``,``VersionMax``,``Attributes`` FROM ``Upgrade`` WHERE ``ActionProperty``='MP_LEGACY_HELPER'")
         if ($takeover.Count -ne 1 -or $takeover[0].Values[0] -ine '{F53D597C-7D26-49FF-ABFE-8F630B069BDB}' -or
-            $takeover[0].Values[1] -cne '0.1.25' -or ([int]$takeover[0].Values[2] -band 514) -ne 512) { throw 'REFUSED: helper takeover missing.' }
+            $takeover[0].Values[1] -cne '0.1.27' -or ([int]$takeover[0].Values[2] -band 514) -ne 512) { throw 'REFUSED: helper takeover missing.' }
         $guard = @(Get-MpMsiRows $database "SELECT ``Type``,``Source``,``Target`` FROM ``CustomAction`` WHERE ``Action``='CheckRemoteMaintenance'")
         if ($guard.Count -ne 1 -or ($guard[0].Values -join '|') -cne '3074|CompanionUpdateHelper|--check-remote-maintenance' -or
             (Get-MpMsiScalar $database "SELECT ``Value`` FROM ``Property`` WHERE ``Property``='REBOOT'") -cne 'ReallySuppress') { throw 'REFUSED: unsafe maintenance.' }

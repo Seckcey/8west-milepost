@@ -20,9 +20,9 @@ function Test-MpCoreIncludedFeatures($Value) {
 function Assert-MpFleetInputs([string]$Version, [string]$Wake, [string]$Console) {
     if ($Wake -cnotmatch '\Awss://(?:[a-z0-9][a-z0-9-]*\.)+[a-z]{2,63}(?::[1-9][0-9]{0,4})?\z' -or
         !$Wake -or ([uri]$Wake).Authority -cne $Wake.Substring(6)) { throw 'Supply the exact approved WSS authority, without a path.' }
-    if (($Version -eq '1.35.3') -ne [string]::IsNullOrEmpty($Console)) { throw 'Only the numbered recovery omits the Windows screen.' }
-    if ($Console -and (Get-Item -LiteralPath (Join-Path $Console 'Frontera.Console.exe')).VersionInfo.ProductVersion -cne '0.1.25') {
-        throw 'Expected Frontera console 0.1.25.'
+    if (($Version -eq '1.40.3') -ne [string]::IsNullOrEmpty($Console)) { throw 'Only the numbered recovery omits the Windows screen.' }
+    if ($Console -and (Get-Item -LiteralPath (Join-Path $Console 'Frontera.Console.exe')).VersionInfo.ProductVersion -cne '0.1.27') {
+        throw 'Expected Frontera console 0.1.27.'
     }
 }
 
@@ -31,7 +31,7 @@ function Assert-MpFleetInputs([string]$Version, [string]$Wake, [string]$Console)
 function New-MpFleetLayout {
     param([string]$InputRoot, [string]$Destination, [string]$Agent, [string]$Version, [string]$Wake,
           [hashtable]$Approved, [switch]$Signed)
-    $console = $Version -ne '1.35.3'
+    $console = $Version -ne '1.40.3'
     $folder = if ($console) { $InputRoot } else { '' }
     Assert-MpFleetInputs $Version $Wake $folder
     $files = @('Frontera.exe','BouncyCastle.Cryptography.dll','ui/index.html','ui/main.js','ui/style.css')

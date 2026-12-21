@@ -17,7 +17,7 @@ if (![Environment]::Is64BitProcess) { throw 'Use elevated 64-bit Windows PowerSh
 $programs = [Environment]::GetFolderPath('ProgramFiles')
 $homeDir = Join-Path $programs '8 West IT'
 $folder = Join-Path $homeDir 'Milepost Recovery'
-$local = Join-Path $folder 'agent-template-core-v1.35.3.msi'
+$local = Join-Path $folder 'agent-template-core-v1.40.3.msi'
 $image = Join-Path $homeDir 'Agent\EightWestAgent.exe'
 foreach ($dir in $homeDir,$folder) {
     if (!(Test-Path -LiteralPath $dir)) { $null = New-Item -ItemType Directory -Path $dir }
@@ -43,7 +43,7 @@ function Assert-RecoveryMedia([string]$Path) {
     $installer = New-Object -ComObject WindowsInstaller.Installer
     $db = $installer.OpenDatabase($Path,0)
     try {
-        foreach ($p in @('ProductVersion','1.35.3.0'), @('UpgradeCode','{7B3F2A14-9C6E-4D2B-AE51-8F0C2D6A1E90}'), @('MP_PACKAGE_LAYOUT','core-v2')) {
+        foreach ($p in @('ProductVersion','1.40.3.0'), @('UpgradeCode','{7B3F2A14-9C6E-4D2B-AE51-8F0C2D6A1E90}'), @('MP_PACKAGE_LAYOUT','core-v2')) {
             $view = $db.OpenView("SELECT ``Value`` FROM ``Property`` WHERE ``Property``='$($p[0])'")
             try {
                 $view.Execute()
@@ -62,7 +62,7 @@ if (!(Test-Path -LiteralPath $local)) {
 $pin = [IO.File]::Open($local,'Open','Read','Read')
 try {
     Assert-RecoveryMedia $local
-    Write-Output 'Verified local forward recovery 1.35.3.'
+    Write-Output 'Verified local forward recovery 1.40.3.'
     if ($StageOnly) { return }
     $clock = [Diagnostics.Stopwatch]::StartNew()
     $down = $null
@@ -70,8 +70,8 @@ try {
         Start-Sleep -Seconds 10
         # Ignore an in-progress transaction, rollback, uninstall, a newer build and a disabled service.
         $version = Get-ItemPropertyValue 'HKLM:\SOFTWARE\8WestIT\Agent' InstallCommitVersion -ErrorAction SilentlyContinue
-        if ($version -ne '1.35.2' -or !(Test-Path -LiteralPath $image) -or
-            (Get-Item -LiteralPath $image).VersionInfo.FileVersion -ne '1.35.2.0') { $down = $null; continue }
+        if ($version -ne '1.40.2' -or !(Test-Path -LiteralPath $image) -or
+            (Get-Item -LiteralPath $image).VersionInfo.FileVersion -ne '1.40.2.0') { $down = $null; continue }
         $service = Get-Service -Name EightWestAgent -ErrorAction Stop
         if ($service.StartType -ne 'Automatic' -or $service.Status -ne 'Stopped') { $down = $null; continue }
         if ($null -eq $down) { $down = $clock.Elapsed; continue }
@@ -82,12 +82,12 @@ try {
         if ($remote | Where-Object { !$_.CommandLine -or $_.CommandLine -match '--cm\b' }) { continue }
         Assert-RecoveryMedia $local
         $service.Refresh()
-        if ($service.Status -ne 'Stopped' -or (Get-Item -LiteralPath $image).VersionInfo.FileVersion -ne '1.35.2.0') { continue }
+        if ($service.Status -ne 'Stopped' -or (Get-Item -LiteralPath $image).VersionInfo.FileVersion -ne '1.40.2.0') { continue }
         $run = Start-Process -FilePath "$env:SystemRoot\System32\msiexec.exe" -ArgumentList "/i `"$local`" /qn /norestart" -WindowStyle Hidden -PassThru
         if (!$run.WaitForExit(300000)) { throw 'Recovery result unknown. Inspect the MSI transaction before retry.' }
         if ($run.ExitCode -eq 3010) { throw 'Recovery requires a manual restart. Verify access before restarting.' }
         if ($run.ExitCode -ne 0 -or (Get-Service EightWestAgent).Status -ne 'Running' -or
-            (Get-Item -LiteralPath $image).VersionInfo.FileVersion -ne '1.35.3.0') { throw "Recovery needs attention. Installer exit $($run.ExitCode)." }
+            (Get-Item -LiteralPath $image).VersionInfo.FileVersion -ne '1.40.3.0') { throw "Recovery needs attention. Installer exit $($run.ExitCode)." }
         Write-Output 'Recovery service running. Confirm a fresh heartbeat and remote access.'
         return
     }

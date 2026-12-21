@@ -330,6 +330,15 @@ function Invoke-CoreUpgradeScenario {
         $portalBase = "https://127.0.0.1:$port"
         $phpDirectivePath = New-PortalCoreDirectiveFile $portalBase
     }
+    # Only the historical predecessor or its Lite setup needs this independent vendor file.
+    $fixtureVendor = Join-Path $root 'predecessor-rustdesk.exe'
+    if (!$PredecessorMsi -or $Scenario -eq 'Updater') {
+        $manifest = Get-Content -Raw "$repo/agent/signing/signing-manifest.json" | ConvertFrom-Json
+        $pin = $manifest.artifacts | Where-Object logicalName -eq 'rustdesk-bundled-installer'
+        . "$repo/agent/Invoke-MilepostHttpsDownload.ps1"
+        $null = Invoke-MilepostHttpsDownload -Url $pin.downloadUrl -OutFile $fixtureVendor -MaximumBytes $pin.pinnedBytes
+        $null = & "$repo/agent/Test-RustDeskInstaller.ps1" -Path $fixtureVendor -ExpectedSha256 $pin.pinnedSha256
+    }
     if ($PredecessorMsi) {
         $n = if ($SuccessorMsi) { $verifiedPredecessor } else { Get-VerifiedPredecessor $PredecessorMsi $PredecessorSha256 }
         if ($Scenario -eq 'Updater') {
@@ -339,7 +348,7 @@ function Invoke-CoreUpgradeScenario {
                 Set-FixtureStep 'prepare existing RustDesk on the signed modular Lite computer'
                 $manifest = Get-Content -Raw "$repo/agent/signing/signing-manifest.json" | ConvertFrom-Json
                 $pin = $manifest.artifacts | Where-Object logicalName -eq 'rustdesk-bundled-installer'
-                $setup = & "$repo/agent/Test-RustDeskInstaller.ps1" -Path "$repo/agent/installer/rustdesk-setup.exe" -ExpectedSha256 $pin.pinnedSha256
+                $setup = & "$repo/agent/Test-RustDeskInstaller.ps1" -Path $fixtureVendor -ExpectedSha256 $pin.pinnedSha256
                 $start = [Diagnostics.ProcessStartInfo]::new($setup.Path, '--silent-install')
                 $start.UseShellExecute = $false
                 $start.CreateNoWindow = $true
@@ -354,7 +363,7 @@ function Invoke-CoreUpgradeScenario {
             }
         }
     } else {
-        $rebuilt = & "$PSScriptRoot/New-BundledPredecessor.ps1" -Directory "$root/N" -RustDesk "$repo/agent/installer/rustdesk-setup.exe" -ExecutionCache (Split-Path $executionSource) -CuaCache (Split-Path $cuaSource) -Lite:($Scenario -eq 'Lite')
+        $rebuilt = & "$PSScriptRoot/New-BundledPredecessor.ps1" -Directory "$root/N" -RustDesk $fixtureVendor -ExecutionCache (Split-Path $executionSource) -CuaCache (Split-Path $cuaSource) -Lite:($Scenario -eq 'Lite')
         $n = Resolve-FixtureFile $rebuilt "$Scenario rebuilt predecessor"
         if ($Scenario -ceq 'Updater') {
             & "$PSScriptRoot/Compare-CoreMsi.ps1" -Predecessor $n -Core $coreMsi

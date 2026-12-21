@@ -815,7 +815,7 @@ function mp_frontera_tunnel_guarded_call(
         : (mp_frontera_tunnel_sha256_hex($bridgeFields['binding'] ?? null) ? $bridgeFields['binding'] : null);
     $knownAttempt = mp_frontera_attempt($bridgeFields['attempt'] ?? null) ? $bridgeFields['attempt'] : null;
 
-    $reply = mp_frontera_tunnel_bridge_call($before['config'], $operation, $bridgeFields, $transport);
+    $reply = mp_frontera_tunnel_bridge_call($before['config'], $operation, $bridgeFields, $transport, isset($before['fleet_policy']));
     if ($operation === 'status' && isset($reply['payload']) && !isset($before['console'])) {
         $reply = $unavailable;
     }
@@ -872,6 +872,16 @@ function mp_frontera_tunnel_device_call(
         deviceSide: true,
         transport: $transport
     );
+    if ($operation === 'poll' && isset($snapshot['config']['fleet']) && $supportV1
+        && in_array($reply['state'], ['registered', 'launch'], true)
+        && ($operationFields['generation'] ?? null) === $snapshot['staff']['generation']) {
+        // A telemetry failure must not interrupt an otherwise valid support session.
+        try {
+            mp_fleet_observe_poll($pdo, $snapshot['staff'], $operationFields['console_state'] ?? '');
+        } catch (Throwable) {
+            error_log('Frontera availability observation failed.');
+        }
+    }
     // Feature negotiation only affects the shape of an already authenticated
     // launch. Never forward the header, policy or reference through the broker.
     $console = $snapshot['console'] ?? null;

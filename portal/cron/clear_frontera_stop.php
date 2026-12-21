@@ -17,7 +17,10 @@ try {
         exit(1);
     }
     echo "Stop cleared and audited.\n";
-} catch (Throwable) {
-    fwrite(STDERR, "Could not clear this stop. Verify tenant, release, operator and audit log.\n");
+} catch (Throwable $failure) {
+    $cause = $failure instanceof PDOException
+        ? 'database error ' . $failure->getCode() . ' driver ' . ($failure->errorInfo[1] ?? 'unknown')
+        : get_class($failure) . ' ' . $failure->getMessage();
+    fwrite(STDERR, "Could not clear this stop. $cause\n");
     exit(1);
 }

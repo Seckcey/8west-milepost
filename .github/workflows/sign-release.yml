@@ -202,9 +202,17 @@ jobs:
         shell: pwsh
         env:
           EXPECTED_SHA: ${{ inputs.expected_sha }}
+          MP_NATIVE_URL: ${{ vars.MP_FRONTERA_ARCHIVE_URL }}
+          MP_NATIVE_HASH: ${{ vars.MP_FRONTERA_ARCHIVE_SHA256 }}
+          MP_WAKE_TARGET: ${{ vars.MP_FRONTERA_WAKE_TARGET }}
+          MP_VERSION: ${{ inputs.expected_version }}
         run: |
           $ErrorActionPreference = 'Stop'
-          ./agent/build-templates.ps1 -SigningMode Production -Provider ArtifactSigning `
+          . ./agent/Invoke-MilepostHttpsDownload.ps1
+          $zip = Join-Path $env:RUNNER_TEMP 'frontera-reviewed.zip'
+          $null = Invoke-MilepostHttpsDownload -Url $env:MP_NATIVE_URL -OutFile $zip -MaximumBytes 30000000
+          $fleet = ./agent/signing/Expand-FronteraInputs.ps1 -Archive $zip -ExpectedSha256 $env:MP_NATIVE_HASH -WakeTarget $env:MP_WAKE_TARGET -Version $env:MP_VERSION
+          ./agent/build-templates.ps1 -SigningMode Production -Provider ArtifactSigning @fleet `
             -ArtifactSigningMetadataPath $env:MP_SIGN_META -TrustedSigningDlibPath $env:MP_DLIB `
             -TimestampUrl 'http://timestamp.acs.microsoft.com' `
             -ReceiptDir agent/dist/receipts -BuildCommitSha $env:EXPECTED_SHA
@@ -279,7 +287,7 @@ jobs:
             }
             # Reinspect the final, signed artifact itself. This catches any future build-path
             # regression to an x86 package before release artifacts can be uploaded.
-            ./agent/Test-MilepostMsi.ps1 -MsiPath $msi -ExpectedVersion $expectedMsi
+            ./agent/Test-MilepostMsi.ps1 -MsiPath $msi -ExpectedVersion $expectedMsi -FronteraConsole:($expected -ne '1.40.3')
             # Test-MilepostMsi.ps1 is PowerShell and throws on validation failure. Do not inspect
             # LASTEXITCODE here: invoking a .ps1 file does not reliably reset stale native-command
             # state, which can falsely reject a successful validation.
@@ -294,6 +302,9 @@ jobs:
           EXPECTED_VERSION: ${{ inputs.expected_version }}
         run: |
           $ErrorActionPreference = 'Stop'
+          if ($env:EXPECTED_VERSION -ne '1.40.3') {
+            ./agent/signing/Invoke-MilepostAuthenticode.ps1 -Mode Verify -Artifact 'agent/dist/frontera/frontera-console.cat'
+          }
           ./agent/signing/Invoke-MilepostAuthenticode.ps1 -Mode Verify -Artifact @(
             'agent/EightWestAgent/bin/Release/net48/EightWestAgent.exe',
             'agent/WestyDesktop/bin/Release/net48/WestyDesktop.exe',
@@ -343,5 +354,6 @@ jobs:
             agent/dist/templates/agent-template-core.msi
             agent/dist/templates/agent-template-core-v${{ inputs.expected_version }}.msi
             agent/dist/templates/immutable-artifact-evidence.json
+            agent/dist/frontera/frontera-console.*
             agent/dist/packages/${{ inputs.expected_sha }}/
             agent/dist/receipts/

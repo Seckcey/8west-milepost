@@ -55,7 +55,7 @@ $fixedAttempt = bin2hex(random_bytes(16));
 frontera_fixture_write("$root/broker/replies.json", json_encode([
     'revoke' => ['state' => 'revoked'], 'status' => ['state' => 'ready', 'payload' => 'frontera_console_v2',
         'binding' => $binding, 'console_state' => 'locked', 'admission_revision' => 5],
-    'connect' => ['state' => 'pending', 'attempt' => $fixedAttempt], 'stop' => ['state' => 'stopped'],
+    'progress' => ['state' => 'authorized'], 'connect' => ['state' => 'pending', 'attempt' => $fixedAttempt], 'stop' => ['state' => 'stopped'],
 ], JSON_THROW_ON_ERROR));
 [$broker, $adminOrigin] = frontera_fixture_start("$root/broker");
 try {
@@ -96,10 +96,16 @@ try {
         $target = mp_frontera_tunnel_staff_target($s['staff'], $s['config'], $binding, $s['console'] + ['admission_revision' => 5]);
         return frt_local_page($upstream, $cookie, ['action' => 'open', 'csrf' => $csrf, 'id' => 31, 'target' => $target]);
     };
-    foreach ([42, 44] as $uid) {
-        [$code, $page] = $openFleet($uid, $fixtureLogin($uid, false));
-        frt_check($code === 403 && str_contains($page, MP_FLEET_MFA_NOTICE), 'Every role needs completed MFA by default');
-    }
+    [$code, $page] = $openFleet(42, $fixtureLogin(42, false));
+    frt_check($code === 200 && str_contains($page, 'name="handle"'), 'A current technician needs ID but no extra factor');
+    [$code, $page] = $openFleet(44, $fixtureLogin(44, false));
+    frt_check($code === 403 && str_contains($page, MP_FLEET_MFA_NOTICE), 'An administrator needs a completed factor');
+    $CONFIG['suite_sso']['mfa_max_age'] = 600;
+    $publishFixture();
+    [$code, $page] = $openFleet(44, $fixtureLogin(44, true, 690));
+    frt_check($code === 403 && str_contains($page, MP_FLEET_MFA_NOTICE), 'Honor the configured second factor age');
+    unset($CONFIG['suite_sso']['mfa_max_age']);
+    $CONFIG['frontera']['staff_tunnel_v2']['fleet']['require_mfa'] = true;
     $CONFIG['suite_sso']['mfa_policy_mode'] = 'enforce';
     $publishFixture();
     [$code, $page] = $openFleet(42, $fixtureLogin(42, false));
@@ -113,6 +119,8 @@ try {
     $publishFixture();
     [$code, $page] = $openFleet(42, $fixtureLogin(42, false, 3600));
     frt_check($code === 200 && str_contains($page, 'name="handle"'), 'Protected opt-out alone removes the fleet MFA check');
+    [$code, $page] = $openFleet(44, $fixtureLogin(44, false));
+    frt_check($code === 403, 'The technician setting cannot waive administrator MFA');
     unset($CONFIG['frontera']['staff_tunnel_v2']['fleet']['require_mfa']);
     $publishFixture();
     // The synthetic relay repeats the first attempt ID to force a real duplicate-key failure.
@@ -123,6 +131,13 @@ try {
         [$code] = frt_local_page($upstream, $cookie, ['action' => 'connect', 'csrf' => $csrf, 'handle' => $m[1],
             'payload' => 'frontera_console_v2'], true);
         frt_check($code === $expected, 'A refused attempt record cannot start a session');
+        if ($uid === 42) {
+            $pdo->exec("UPDATE frontera_attempts SET last_verified_at=UTC_TIMESTAMP()-INTERVAL 90 SECOND");
+            [$progress] = frt_local_page($upstream, $cookie, ['action' => 'progress', 'csrf' => $csrf, 'handle' => $m[1],
+                'payload' => 'frontera_console_v2'], true);
+            frt_check($progress === 200 && (int)$pdo->query("SELECT COUNT(*) FROM frontera_attempts
+                WHERE last_verified_at>UTC_TIMESTAMP()-INTERVAL 10 SECOND")->fetchColumn() === 1, 'Progress renews only this attempt');
+        }
     }
     $ops = file("$root/broker/operations", FILE_IGNORE_NEW_LINES);
     frt_check(end($ops) === "stop $fixedAttempt" && count(array_keys($ops, 'connect -', true)) === 2, 'Cancel the exact failed attempt');

@@ -1,5 +1,5 @@
 'use strict';
-// The private Frontera pilot: what it adds to the installer, that no other build can contain it, and the way back from it.
+// Shared desktop, fleet console and forward recovery package boundaries.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
@@ -12,7 +12,7 @@ const blocks = [...wxs.matchAll(/^ *<\?ifdef FronteraConsoleBin \?>\n([\s\S]*?)^
 const number = version => version.split('.').reduce((sum, part) => sum * 100000 + Number(part), 0);
 
 test('the pilot adds exactly two programs, their manifest, its catalog, a license and one service', () => {
-  assert.equal(blocks.length, 3);
+  assert.equal(blocks.length, 2);
   const added = blocks.join('');
   assert.deepEqual([...added.matchAll(/<File [^>]*Source="\$\(var\.FronteraConsoleBin\)\\([^"]+)"/g)].map(match => match[1]),
     ['Frontera.Peer.exe', 'Frontera.Console.exe', 'frontera-console.json', 'frontera-console.cat', 'libsodium-LICENSE.txt']);
@@ -24,11 +24,19 @@ test('the pilot adds exactly two programs, their manifest, its catalog, a licens
   assert.doesNotMatch(added, /Start="install"|Start="auto"|util:|FailureAction|ServiceDependency|PermissionEx|CustomAction|RegistryKey|Interactive/);
 });
 
-test('only the pilot script can put the pilot into a package', () => {
-  for (const file of ['agent/build-agent.ps1', 'agent/Build-Installer.ps1', 'agent/build-templates.ps1',
-    '.github/workflows/sign-release.yml', '.github/workflows/sign-private-acceptance.yml', '.github/workflows/windows-agent.yml']) {
-    assert.doesNotMatch(read(file), /FronteraConsole|Frontera\.Peer|Build-FronteraPilot/, file);
+test('the desktop takes over the known helper, while both build paths use the same layout', () => {
+  assert.match(wxs, /<Upgrade Id="F53D597C-7D26-49FF-ABFE-8F630B069BDB">[\s\S]*?Maximum="0\.1\.27" IncludeMaximum="yes"[\s\S]*?Property="MP_LEGACY_HELPER"/);
+  assert.match(wxs, /Minimum="0\.1\.27" IncludeMinimum="no" OnlyDetect="yes" Property="MP_NEWER_HELPER"/);
+  assert.match(wxs, /Installed OR NOT MP_NEWER_HELPER/);
+  assert.match(wxs, /MajorUpgrade Schedule="afterInstallExecute"/);
+  assert.deepEqual([...wxs.matchAll(/Source="\$\(var\.FronteraDesktopBin\)\\([^"]+)"/g)].map(m => m[1]),
+    ['Frontera.exe', 'BouncyCastle.Cryptography.dll', 'ui\\index.html', 'ui\\main.js', 'ui\\style.css']);
+  for (const file of ['agent/build-agent.ps1', 'agent/build-templates.ps1']) {
+    assert.match(read(file), /New-MpFleetLayout/);
+    assert.match(read(file), /-FronteraConsole:/);
+    assert.doesNotMatch(read(file), /rustdesk-setup\.exe/i);
   }
+  assert.match(read('agent/build-templates.ps1'), /-Approved \$FronteraSha256 -Signed:\(\$SigningMode -eq 'Production'\)/);
   const pilot = read('agent/Build-FronteraPilot.ps1');
   assert.match(pilot, /FronteraConsoleBin=/);
   // It only builds. Signing, publishing and installing stay separate steps.
@@ -37,9 +45,9 @@ test('only the pilot script can put the pilot into a package', () => {
 
 test('the way back is the accepted pilot with a version above this one', () => {
   const recovery = read('agent/New-FronteraRecoverySource.ps1');
-  assert.match(recovery, /\$accepted = '7437e772b40e556651220b9d52059dfbd369d81a'/);
+  assert.match(recovery, /\$accepted = 'e20f1141a4d10d3b0cb06aec7000d57cc6d280e4'/);
   assert.match(recovery, /return \$Matches\[1\] \+ '\.' \+ \(\[int\]\$Matches\[2\] \+ 1\)/);
   assert.doesNotMatch(recovery, /git push|signtool|msiexec/i);
   const pilot = /<Version>([\d.]+)<\/Version>/.exec(read('agent/EightWestAgent/EightWestAgent.csproj'))[1];
-  assert.ok(number(pilot) > number('1.33.7'), 'a pilot comes after the last accepted one');
+  assert.ok(number(pilot) > number('1.40.0'), 'a pilot comes after the last accepted one');
 });

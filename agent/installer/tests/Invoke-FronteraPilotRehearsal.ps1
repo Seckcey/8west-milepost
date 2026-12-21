@@ -1,12 +1,6 @@
 <#
-<<<<<<< HEAD
-  Installs the pinned non-console recovery source (1.33.7), upgrades it to the Frontera pilot, goes back with the recovery package and uninstalls, on a
-  throwaway GitHub runner. All packages are unsigned. The two programs for the Windows screen are stand-ins: what counts here is
-  what Windows Installer does with them, with the service and with the enrollment.
-=======
   Rehearse a pre-fleet MSI, the standalone helper, takeover, busy deferral and forward recovery.
   Use the accepted test media and matching reviewed Frontera desktop files on a disposable runner.
->>>>>>> claude/frontera-fleet-agent-78442df3
 #>
 [CmdletBinding()]
 param(
@@ -30,7 +24,7 @@ function Check([bool]$Good, [string]$Name) { if (!$Good) { throw "Rehearsal: $Na
 
 # Stand-ins. The first one is a real service, so its account, its identity and its access to its own file are used for real.
 $service = @'
-[assembly: System.Reflection.AssemblyInformationalVersion("0.1.25")]
+[assembly: System.Reflection.AssemblyInformationalVersion("0.1.27")]
 public sealed class StandIn : System.ServiceProcess.ServiceBase {
     public static void Main() { Run(new StandIn()); }
 }
@@ -46,17 +40,8 @@ $build = @{ DesktopDirectory = $DesktopDirectory; FronteraWakeTarget = 'wss://wa
 $back = & "$agent\New-FronteraRecoverySource.ps1" -OutputDirectory "$root\recovery-source"
 $again = & "$agent\New-FronteraRecoverySource.ps1" -OutputDirectory "$root\recovery-source-2"
 Check ($back.commit -ceq $again.commit) 'the recovery source is the same every time'
-<<<<<<< HEAD
-& git clone --quiet --shared --no-checkout "$root\recovery-source" "$root\accepted-source"
-& git -C "$root\accepted-source" -c advice.detachedHead=false checkout --quiet --detach $back.accepted
-if ($LASTEXITCODE -ne 0) { throw 'The pinned non-console recovery source is not available.' }
-$accepted = & "$agent\Build-FronteraPilot.ps1" -OutputDirectory "$root\accepted" -RustDeskInstaller $rustDesk -SourceRoot "$root\accepted-source"
-$pilot = & "$agent\Build-FronteraPilot.ps1" -OutputDirectory "$root\pilot" -RustDeskInstaller $rustDesk -ConsoleDirectory "$root\console"
-$recovery = & "$agent\Build-FronteraPilot.ps1" -OutputDirectory "$root\recovery" -RustDeskInstaller $rustDesk -SourceRoot $back.source
-=======
 $pilot = & "$agent\Build-FronteraPilot.ps1" @build -OutputDirectory "$root\pilot" -ConsoleDirectory "$root\console"
 $recovery = & "$agent\Build-FronteraPilot.ps1" @build -OutputDirectory "$root\recovery" -SourceRoot $back.source
->>>>>>> claude/frontera-fleet-agent-78442df3
 & "$PSScriptRoot\Test-FronteraPilotPackage.ps1" -PilotDirectory "$root\pilot" -RecoveryDirectory "$root\recovery"
 
 function Invoke-Installer([string]$Name, [string]$Arguments) {
@@ -96,18 +81,11 @@ function Assert-Installed([string]$Version, [bool]$Console) {
     else { Check ($present.Count -eq 0 -and !$registered) "$Version has none of the five files and no media service" }
 }
 
-<<<<<<< HEAD
-Check ((Invoke-Installer 'accepted' "/i `"$($accepted.msi)`" ENROLLKEY=$key PORTAL=https://127.0.0.1:9") -eq 0) 'the pinned non-console package installs'
-$null = New-Item -ItemType Directory -Force -Path $frontera
-[IO.File]::WriteAllText("$frontera\Frontera.exe", 'helper') # Belongs to the helper's own package.
-Assert-Installed $accepted.version $false
-=======
 Check ((Invoke-Installer 'accepted' "/i `"$PreviousMsi`" ENROLLKEY=$key PORTAL=https://127.0.0.1:9") -eq 0) 'the accepted Agent installs'
 Check ((Invoke-Installer 'legacy' "/i `"$LegacyHelperMsi`"") -eq 0) 'the independent helper installs'
 $installer = New-Object -ComObject WindowsInstaller.Installer
 $legacyCode = '{F53D597C-7D26-49FF-ABFE-8F630B069BDB}'
 Check (@($installer.RelatedProducts($legacyCode)).Count -eq 1) 'the separate product owns the existing helper'
->>>>>>> claude/frontera-fleet-agent-78442df3
 
 Check ((Invoke-Installer 'pilot' "/i `"$($pilot.msi)`"") -eq 0) 'the pilot installs over it'
 Assert-Installed $pilot.version $true

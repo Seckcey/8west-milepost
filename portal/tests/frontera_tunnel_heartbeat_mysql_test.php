@@ -61,6 +61,28 @@ try {
     frt_check($temp !== false, 'Use a real temporary directory');
     $root = $temp . '/mp-frontera-tunnel-heartbeat-' . bin2hex(random_bytes(8));
     frt_stage_portal($root);
+    if (!function_exists('posix_geteuid')) {
+        // The real cache enforces Unix ownership. Keep the signed cache envelope and parser
+        // on Windows, with file I/O restricted to the one disposable fixture cache.
+        frontera_fixture_write($root . '/lib/private_file_cache.php', <<<'PHP'
+        <?php
+        namespace EightWest\Id\Security;
+
+        final class PrivateFileCache
+        {
+            public static function read(string $path, int $max): ?string
+            {
+                $body = str_replace('\\', '/', $path) === str_replace('\\', '/', APP_ROOT . '/feed.json') ? @file_get_contents($path, false, null, 0, $max + 1) : false;
+                return is_string($body) && strlen($body) <= $max ? $body : null;
+            }
+
+            public static function write(string $path, string $body, int $max): bool
+            {
+                return str_replace('\\', '/', $path) === str_replace('\\', '/', APP_ROOT . '/feed.json') && strlen($body) <= $max && file_put_contents($path, $body) === strlen($body);
+            }
+        }
+        PHP);
+    }
     $profile = FRONTERA_TEST_SCOPE + [
         'enabled' => true, 'viewer_origin' => 'https://127.0.0.1:10443', 'host_origin' => 'https://frontera-host.invalid',
         'host_socket_target' => 'wss://127.0.0.1:11443', 'admin_origin' => 'http://127.0.0.1:12443',
@@ -143,19 +165,13 @@ try {
     $beat = static function (array $change = [], array $without = []) use ($upstream, $tokens, $said, $pdo): array {
         [$status, $reply] = frt_heartbeat($upstream, $tokens[31]['bearer'], fields: array_diff_key($change + $said, array_flip($without)));
         frt_check($status === 200 && ($reply['ok'] ?? false) === true && ($reply['agent_id'] ?? null) === 31, 'Core heartbeat');
-        return [$reply['frontera'] ?? null, (string)$pdo->query('SELECT capabilities_json FROM agents WHERE id = 31')->fetchColumn()];
+        return [$reply['frontera'] ?? null, (string)$pdo->query('SELECT capabilities_json FROM agents WHERE id = 31')->fetchColumn(), $reply['frontera_failure_ack'] ?? null];
     };
     frt_config($root, $config, ['support_approvals' => [$approval]] + $profile);
     [$ordinary, $stored] = $beat();
     frt_check(array_keys($ordinary) === ['contract', 'generation', 'ttl_seconds'] && str_contains($stored, 'frontera_candidate:' . $parts)
-        && str_contains($stored, 'frontera_console_v1'), 'Inventory does not grant console access');
+        && str_contains($stored, 'frontera_console_v2'), 'Inventory does not grant console access');
     $others = array_slice(array_values(array_diff(array_keys(mp_capabilities_registry()), MP_FRONTERA_CONSOLE_PAYLOADS)), 0, 32);
-<<<<<<< HEAD
-    $full = $beat(['capabilities' => $others])[1];
-    frt_check(count(json_decode($full, true)) > 20 && $beat(['capabilities' => ['frontera_console_v1', ...$others]])[1] === $full
-        && $beat(['capabilities' => [...MP_FRONTERA_CONSOLE_PAYLOADS, ...$others]])[1] === $full,
-        'A full list loses nothing to an entry that does not count');
-=======
     $full = mp_capabilities_from_stored($beat(['capabilities' => $others])[1]);
     frt_check(count($full) > 20, 'Exercise a full list of ordinary capabilities');
     foreach ([['frontera_console_v1', ...$others], [...MP_FRONTERA_CONSOLE_PAYLOADS, ...$others],
@@ -166,7 +182,6 @@ try {
             && array_values(array_intersect($decoded, MP_FRONTERA_CONSOLE_PAYLOADS)) === mp_frontera_console_inventory($input),
             'A full list loses nothing to an entry that does not count');
     }
->>>>>>> claude/frontera-fleet-portal-78442df3
     frt_config($root, $config, ['console_pilot' => ['agent_id' => 32] + $pilot] + $chosen);
     frt_check($beat()[0] === $ordinary && str_contains($beat()[1], 'frontera_candidate:'), 'A different nomination still grants nothing');
     frt_config($root, $config, $chosen);
@@ -204,13 +219,10 @@ try {
     frt_check($beat()[0] === $console, 'Only the approved parts qualify again');
     frt_config($root, $config, ['console_pilot' => ['enabled' => false] + $pilot] + $chosen);
     frt_check($beat()[0] === $ordinary && $beat(['capabilities' => [...$current, $old]])[0] === $ordinary, 'Switching it off restores the ordinary offer');
-<<<<<<< HEAD
     frt_config($root, $config, $profile);
     echo "PASS pilot offer stays nominated while all Windows computers can report inventory\n";
     $stage = 'verify additive fleet schema, switches, releases and update stops';
     require __DIR__ . '/frontera_fleet_mysql_cases.php';
-=======
->>>>>>> claude/frontera-140s-agent-78442df3
     frt_config($root, $config, $profile);
 
     $stage = 'reject v2 discovery for the foreign enrolled device and invalid bearer';
@@ -230,12 +242,16 @@ try {
     [$status, $disabled] = frt_heartbeat($upstream, $tokens[31]['bearer']);
     frt_check($status === 200 && ($disabled['ok'] ?? false) === true && !array_key_exists('frontera', $disabled), 'Disabled v2 should stay absent');
     echo "PASS nonstaff nomination and disabled profile preserve heartbeat\n";
-} catch (Throwable) {
-    fwrite(STDERR, "FAIL could not $stage\n");
+} catch (Throwable $failure) {
+    $reason = $failure instanceof FronteraTunnelFixtureFailure ? $failure->getMessage() : get_class($failure) . ' ' . $failure->getCode();
+    fwrite(STDERR, "FAIL could not $stage ($reason at " . basename($failure->getFile()) . ':' . $failure->getLine() . ")\n");
     $result = 1;
 } finally {
     frt_stop_portal($server);
     try {
+        // $drop runs on a separate connection. An assertion inside the offer test
+        // must release its transaction (including metadata locks) before DROP.
+        if (isset($pdo) && $pdo->inTransaction()) $pdo->rollBack();
         if ($drop !== null) {
             $drop();
         }

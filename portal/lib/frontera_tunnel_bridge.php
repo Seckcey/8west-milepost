@@ -498,7 +498,8 @@ function mp_frontera_tunnel_validate_response(
     array $request,
     string $rawResponse,
     array $profileConfig,
-    ?int $nowMs = null
+    ?int $nowMs = null,
+    bool $fleetDevice = false
 ): ?array {
     $validatedReq = mp_frontera_tunnel_validate_request($request);
     $endpoints = mp_frontera_tunnel_validate_endpoints($profileConfig);
@@ -648,7 +649,7 @@ function mp_frontera_tunnel_validate_response(
             $registration = $enrolledBinding === null
                 ? null
                 : mp_frontera_tunnel_validate_registration($reply['registration'], $endpoints, $enrolledBinding, $now, $payload,
-                    isset($profileConfig['fleet']));
+                    $fleetDevice && isset($profileConfig['fleet']));
             if ($registration === null) {
                 return null;
             }
@@ -680,7 +681,7 @@ function mp_frontera_tunnel_validate_response(
                     $enrolledBinding,
                     $now,
                     $payload,
-                    isset($profileConfig['fleet'])
+                    $fleetDevice && isset($profileConfig['fleet'])
                 );
             if ($bootstrap === null
                 || ($operation === 'register_host' && !hash_equals($validatedReq['session'], $bootstrap['sid']))) {
@@ -872,7 +873,8 @@ function mp_frontera_tunnel_bridge_call(
     array $profileConfig,
     string $operation,
     array $fields,
-    ?callable $transport = null
+    ?callable $transport = null,
+    bool $fleetDevice = false
 ): array {
     $unavailable = mp_frontera_tunnel_unavailable();
     $endpoints = mp_frontera_tunnel_validate_endpoints($profileConfig);
@@ -964,6 +966,6 @@ function mp_frontera_tunnel_bridge_call(
     }
 
     $nowMs = $overrideNowMs ?? mp_frontera_tunnel_now_ms();
-    return mp_frontera_tunnel_validate_response($operation, $request, $responseBody, $profileConfig, $nowMs)
+    return mp_frontera_tunnel_validate_response($operation, $request, $responseBody, $profileConfig, $nowMs, $fleetDevice)
         ?? $unavailable;
 }

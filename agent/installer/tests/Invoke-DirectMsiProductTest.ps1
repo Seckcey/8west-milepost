@@ -210,7 +210,7 @@ try {
     $msiPath = "$repo/agent/dist/templates/agent-template-core.msi"
     $size = $null
     try {
-        & "$repo/agent/build-templates.ps1" -SigningMode Test -CertificateThumbprint $signer.Thumbprint -TimestampUrl 'http://timestamp.acs.microsoft.com'
+        & "$repo/agent/build-templates.ps1" -FronteraDirectory $env:MP_FRONTERA_INPUT -FronteraWakeTarget 'wss://wake.example.test' -SigningMode Test -CertificateThumbprint $signer.Thumbprint -TimestampUrl 'http://timestamp.acs.microsoft.com'
     } finally {
         # The build itself can reject an oversized signed MSI before it writes the catalog.
         if (Test-Path -LiteralPath $msiPath -PathType Leaf) {

@@ -159,16 +159,16 @@ try {
         }
         Copy-Item -LiteralPath $source -Destination (Join-Path $bindDir $name)
     }
-    # WiX only packages this inert copy; no installer is launched by this test.
-    Copy-Item -LiteralPath (Join-Path $agentBin 'EightWestAgent.exe') `
-        -Destination (Join-Path $bindDir 'rustdesk-setup.exe')
+    # Only Legacy1210X86.wxs consumes this inert file in the negative control.
+    Copy-Item -LiteralPath (Join-Path $agentBin 'EightWestAgent.exe') -Destination (Join-Path $bindDir 'rustdesk-setup.exe')
+    $fleet = @(New-MpFleetLayout $env:MP_FRONTERA_INPUT (Join-Path $bindDir 'frontera') (Join-Path $bindDir 'EightWestAgent.exe') ([version]$msiVersion).ToString(3) 'wss://wake.example.test')
 
     & $wix.Source build -arch x64 $productWxs -ext WixToolset.Util.wixext `
-        '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" -b $bindDir -o $x64Msi
+        '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" @fleet -b $bindDir -o $x64Msi
     if ($LASTEXITCODE -ne 0) { throw "Production x64 MSI build failed with exit code $LASTEXITCODE." }
 
     $null = Set-MpCoreSeal -MsiPath $x64Msi -AgentExe (Join-Path $bindDir 'EightWestAgent.exe') -CompanionExe (Join-Path $westyBin 'WestyDesktop.exe')
-    & $validator -MsiPath $x64Msi -ExpectedVersion $msiVersion
+    & $validator -MsiPath $x64Msi -ExpectedVersion $msiVersion -FronteraConsole
     if ($LASTEXITCODE -ne 0) { throw "The actual x64 MSI validator exited $LASTEXITCODE." }
     & (Join-Path $PSScriptRoot 'Test-WestyIcon.ps1') -MsiPath $x64Msi `
         -ExePath (Join-Path $westyBin 'WestyDesktop.exe')
@@ -191,7 +191,7 @@ try {
     # despite the old component-count check. These tests never install a package.
     $mutations = @(
         @("DELETE FROM ``FeatureComponents`` WHERE ``Component_``='cmpWestyDesktop'", 'exact file, unconditional keypath'),
-        @("DELETE FROM ``File`` WHERE ``File``='WestyWebViewLoader'", 'exactly 12 files'),
+        @("DELETE FROM ``File`` WHERE ``File``='WestyWebViewLoader'", 'exactly 21 files'),
         @("UPDATE ``Component`` SET ``Condition``='0' WHERE ``Component``='cmpWestyDesktop'", 'exact file, unconditional keypath'),
         @("UPDATE ``Feature`` SET ``Level``=0 WHERE ``Feature``='MainFeature'", 'selected for a local default install'),
         @("UPDATE ``Shortcut`` SET ``Arguments``='--background' WHERE ``Shortcut``='WestyStartMenu'", 'Start menu shortcut'),
@@ -220,7 +220,7 @@ try {
             }
         }
         $rejected = $false
-        try { & $validator -MsiPath $mutant -ExpectedVersion $msiVersion }
+        try { & $validator -MsiPath $mutant -ExpectedVersion $msiVersion -FronteraConsole }
         catch {
             if ($_.Exception.Message -notmatch [regex]::Escape($mutations[$mutationIndex][1])) { throw }
             $rejected = $true
@@ -271,7 +271,7 @@ try {
     # post-build validator below remains a separate negative control over a real
     # Intel MSI reconstructed from the field package.
     $guardOutput = (& $wix.Source build -arch x86 $productWxs -ext WixToolset.Util.wixext `
-        '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" -b $bindDir -o $guardedX86Msi 2>&1 |
+        '-d' "AgentVersion=$msiVersion" '-d' "WestyBin=$westyBin" @fleet -b $bindDir -o $guardedX86Msi 2>&1 |
         Out-String)
     $guardExit = $LASTEXITCODE
     if ($guardExit -eq 0 -or (Test-Path -LiteralPath $guardedX86Msi)) {
@@ -312,10 +312,10 @@ try {
     }
     & $wix.Source build -arch x64 $rollbackWxs `
         -ext WixToolset.Util.wixext '-d' "AgentVersion=$msiVersion" `
-        '-d' "WestyBin=$westyBin" -b $bindDir -o $rollbackMsi
+        '-d' "WestyBin=$westyBin" @fleet -b $bindDir -o $rollbackMsi
     if ($LASTEXITCODE -ne 0) { throw "Rollback-probe MSI build failed with exit code $LASTEXITCODE." }
     $null = Set-MpCoreSeal -MsiPath $rollbackMsi -AgentExe (Join-Path $bindDir 'EightWestAgent.exe') -CompanionExe (Join-Path $westyBin 'WestyDesktop.exe')
-    & $validator -MsiPath $rollbackMsi -ExpectedVersion $msiVersion
+    & $validator -MsiPath $rollbackMsi -ExpectedVersion $msiVersion -FronteraConsole
 
     $removeSequence = [int](Get-MsiScalar -Path $rollbackMsi -Query `
         "SELECT ``Sequence`` FROM ``InstallExecuteSequence`` WHERE ``Action``='RemoveExistingProducts'")
