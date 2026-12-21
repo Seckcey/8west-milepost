@@ -71,6 +71,7 @@ function head(array $over = []): string
         'online' => true, 'id' => 7, 'csrf' => 'tok', 'isoBadge' => null, 'canWake' => false, 'wolMac' => '', 'wolSender' => null,
         'wolVerdict' => ['state' => 'none', 'seconds' => null], 'agentPlatform' => 'windows', 'isWindows' => true,
         'remoteDecision' => ['launch_allowed' => false, 'reason_codes' => ['remote_service_not_running']],
+        'user' => ['id' => 3, 'role' => ($over['isAdmin'] ?? true) ? 'admin' : 'tech'],
         'isAdmin' => true, 'toolsOn' => true, 'liveUptime' => 3700, 'liveUser' => 'maria.lopez',
         'rdRepairAgentOk' => true, 'curVer' => '1.26.0',
         'canTerminal' => false,

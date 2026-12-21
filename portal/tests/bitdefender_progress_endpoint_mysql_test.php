@@ -6,6 +6,12 @@ $gateway = ['enabled' => true, 'base_url' => 'https://gateway.example.invalid', 
     'key_id' => 'reader', 'hmac_secret' => bin2hex(random_bytes(32)),
     'deploy_enabled' => true, 'deploy_key_id' => 'deploy', 'deploy_hmac_secret' => bin2hex(random_bytes(32))];
 [$db, $app, $cookies] = computer_test_portal(['bitdefender_progress', 'bitdefender_progress_view'], ['security_gateway' => $gateway]);
+foreach (['customer', 'staff'] as $index) {
+    foreach (["$index-index.json", 'help-manifest.json'] as $file) {
+        $path = "resources/help/$index/$file";
+        core_test_put("$app/$path", file_get_contents(__DIR__ . "/../$path"));
+    }
+}
 // Record attempts even when the caller catches the transport exception.
 $path = "$app/lib/security_gateway.php";
 $source = preg_replace('/function mp_security_gateway_(?:protection_)?transport\([^)]*\): array\s*\{/',
@@ -51,6 +57,8 @@ foreach (['id=1', 'id=1&since=' . $created] as $query) {
     [$status, $body, $headers] = ft_test_request($url, 'GET', null, $cookies[3]);
     ft_same(200, $status, 'technician opens progress window');
     ft_check(str_contains($headers['cache-control'] ?? '', 'no-store'), 'window no-store');
+    ft_check(preg_match('~<header>\s*<h1>Bitdefender installation</h1>\s*<a class="mp-help-link" target="_blank" rel="noopener" href="help.php#mp-bitdefender-install"~', $body) === 1,
+        'installation guide opens separately beside the popup heading');
     ft_check(str_contains($body, 'bitdefender-progress.js'), 'standalone window loads progress script');
 }
 ft_same(404, ft_test_request('bitdefender_progress_view.php?id=2', 'GET', null, $cookies[3])[0], 'other tenant window');

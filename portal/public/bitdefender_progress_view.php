@@ -39,7 +39,10 @@ if (!$id || (isset($_GET['since']) && !$since) || !bd_progress_computer(db(), $i
 </head>
 <body>
   <main data-progress-url="bitdefender_progress.php?<?= e($query) ?>">
-    <h1>Bitdefender installation <?= mp_help_link($user, 'mp-bitdefender-install', newTab: true) ?></h1>
+    <header>
+      <h1>Bitdefender installation</h1>
+      <?= mp_help_link($user, 'mp-bitdefender-install', newTab: true) ?>
+    </header>
     <p id="bd-status" role="status">Checking installation progress…</p>
     <p id="bd-detail"></p>
     <ol id="bd-steps"></ol>

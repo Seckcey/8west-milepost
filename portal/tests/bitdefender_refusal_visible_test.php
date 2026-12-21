@@ -89,12 +89,12 @@ core_test_put("$app/public/panel.php", <<<'PHP'
 <?php
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/bitdefender_deploy_panel.php';
-require_login();
+$user = require_login();
 if (isset($_GET['unknown_refusal'])) {
     echo bd_deploy_refuse(['id' => 3], ['id' => 7], 'unrecognized')[1];
     exit;
 }
-echo bd_deploy_render_panel(['customer' => null] + bd_deploy_page_context(), csrf_token(), ['id' => 7, 'os_name' => 'Windows']);
+echo bd_deploy_render_panel(['customer' => null] + bd_deploy_page_context(), csrf_token(), ['id' => 7, 'os_name' => 'Windows'], null, $user);
 PHP);
 putenv('MILEPOST_TEST_HTTP_BIND=127.0.0.1');
 $address = ft_test_http_start($app, ['-d', "auto_prepend_file=$app/fixture.php", '-d', 'session.serialize_handler=php_serialize']);

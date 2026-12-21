@@ -6,10 +6,10 @@ require_once __DIR__ . '/bitdefender_workspace.php';
 require_once __DIR__ . '/bitdefender_install_reason_view.php';
 require_once __DIR__ . '/bitdefender_protection_store.php';
 
-function bd_deploy_panel_heading(?array $user): string
+function bd_deploy_panel_heading(array $user): string
 {
-    $help = $user === null ? '' : mp_help_link($user, 'mp-bitdefender-install', newTab: true);
-    return '<h3>Bitdefender protection</h3>' . $help;
+    $help = mp_help_link($user, 'mp-bitdefender-install', newTab: true);
+    return '<div class="card-head"><h3>Bitdefender protection</h3>' . $help . '</div>';
 }
 
 function bd_deploy_panel_gate_open(PDO $pdo, ?array $rawConfig = null): bool
@@ -17,7 +17,7 @@ function bd_deploy_panel_gate_open(PDO $pdo, ?array $rawConfig = null): bool
     return bd_deploy_allowed_tenant_slug($pdo, $rawConfig) !== null;
 }
 
-function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?array $flash = null, ?array $user = null): string
+function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?array $flash, array $user): string
 {
     if ($context === null) {
         $notice = $flash === null ? '' : '<p role="status" class="alert' . ($flash[0] === 'ok' ? ' alert-ok' : '') . '">' . e($flash[1]) . '</p>';
@@ -38,7 +38,7 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?ar
 ?>
   <section class="card" id="bitdefender-deploy">
     <div data-bd-protection>
-      <?= bd_deploy_panel_heading($user) ?>
+      <?php echo bd_deploy_panel_heading($user); ?>
       <?php if ($flash !== null): ?>
         <p role="status" class="<?= e($flash[0] === 'ok' ? 'alert alert-ok' : 'alert') ?>"><?= e($flash[1]) ?></p>
       <?php endif; ?>
@@ -189,7 +189,7 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?ar
     }
 }
 
-function bd_deploy_render_panel_placeholder(array $agent, ?array $localFacts = null, ?array $user = null): string
+function bd_deploy_render_panel_placeholder(array $agent, ?array $localFacts, array $user): string
 {
     $id = (int)$agent['id'];
     $lines = [];
@@ -210,7 +210,7 @@ function bd_deploy_render_panel_placeholder(array $agent, ?array $localFacts = n
         . '<noscript><a href="bitdefender.php">Open Protection</a></noscript></section>';
 }
 
-function bd_deploy_render_panel_error(?array $user = null): string
+function bd_deploy_render_panel_error(array $user): string
 {
     return '<section class="card" id="bitdefender-deploy">' . bd_deploy_panel_heading($user)
         . '<p>Milepost could not check Bitdefender right now. The rest of the page is unaffected. Try again shortly.</p></section>';

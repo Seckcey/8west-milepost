@@ -120,8 +120,9 @@ function cr_test_head(array $overrides, bool $admin = false): string
 }
 foreach ([false=>'technician', true=>'admin'] as $admin=>$role) {
     cr_test("$role can open rename help without leaving the form", function () use ($admin) {
-        return str_contains(cr_test_head([], (bool)$admin),
-            '<p class="muted small" id="rename-help"><a class="mp-help-link" target="_blank" rel="noopener" href="help.php#mp-rename-computer"');
+        $html = cr_test_head([], (bool)$admin);
+        return str_contains($html, '<p class="muted small" id="rename-help">Use up to 15 letters, numbers or hyphens. The name cannot be all numbers or start or end with a hyphen.</p>')
+            && preg_match('~<form id="computer-rename"[^>]*>(?:(?!</form>).)*</button>\s*<a class="mp-help-link" target="_blank" rel="noopener" href="help.php#mp-rename-computer"[^>]*>\?</a>\s*</form>~s', $html) === 1;
     });
     cr_test("$role sees the rename form and a blank password field", function () use ($admin) {
         $html = cr_test_head([], (bool)$admin);
@@ -132,6 +133,15 @@ foreach ([false=>'technician', true=>'admin'] as $admin=>$role) {
             && !preg_match('/\bvalue="[^"]+"/i', $field[0]);
     });
 }
+cr_test('rename remains available without the catalog', function () {
+    help_catalog_use_dir(__DIR__ . '/missing-help-catalog');
+    try {
+        $html = cr_test_head([]);
+        return str_contains($html, '<form id="computer-rename"') && !str_contains($html, 'mp-rename-computer');
+    } finally {
+        help_catalog_use_dir(null);
+    }
+});
 cr_test('old agent hides rename form', fn() =>
     !str_contains(cr_test_head(['agent_version'=>'1.35.9']), 'value="computer_rename"'));
 cr_test('missing capability hides rename form', fn() =>

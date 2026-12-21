@@ -118,6 +118,25 @@ try {
 
   const live = await open(['requested', 'installing', 'succeeded']);
   await live.shows('This computer is offline. The installation starts when it checks in.');
+  const layout = await live.page.evaluate(() => {
+    const title = document.querySelector('header h1');
+    const help = document.querySelector('header > a[href="help.php#mp-bitdefender-install"]');
+    const status = document.querySelector('#bd-status');
+    const box = help.getBoundingClientRect();
+    const heading = title.getBoundingClientRect();
+    const top = status.getBoundingClientRect().top;
+    help.style.display = 'none';
+    const withoutHelp = status.getBoundingClientRect().top;
+    help.style.removeProperty('display');
+    return {
+      title: title.textContent, width: box.width, height: box.height,
+      beside: box.left >= heading.right && box.right <= innerWidth && box.top >= heading.top && box.bottom <= heading.bottom,
+      singleLine: Math.abs(heading.height - parseFloat(getComputedStyle(title).lineHeight)) < 1,
+      stable: top === withoutHelp,
+    };
+  });
+  assert.deepEqual(layout, { title: 'Bitdefender installation', width: 32, height: 32,
+    beside: true, singleLine: true, stable: true }, 'help fits the 520px popup without shifting progress');
   assert.doesNotMatch(await live.body(), /\bProtected\b/);
   assert.equal(live.reads(), 1);
   await live.page.clock.runFor(2999);
