@@ -61,6 +61,7 @@ namespace EightWest.Agent.Tests
                 "a missing commit clears only the staged path");
             var installed = StartService(source);
             var hash = new string('b', 64);
+            check(FleetInstaller.ReceiptWait >= TimeSpan.FromMinutes(15), "The receipt watch never races a slow commit");
             var outcome = FleetInstaller.SaveInstallation(installed, path =>
                 path == source && installed.Read("ReceiptSource") == "" ? hash : null);
             check(outcome == "verified" && installed.Read("VerifiedInstaller") == Worker.Version + "/" + hash

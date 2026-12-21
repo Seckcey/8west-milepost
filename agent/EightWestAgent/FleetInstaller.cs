@@ -70,14 +70,17 @@ namespace EightWest.Agent
 
         // Service startup can precede commit even on PCs with RustDesk already installed.
         // A stopped service leaves rollback and the next install in charge of their rows.
+        internal static readonly TimeSpan ReceiptWait = TimeSpan.FromMinutes(15);
+
         internal static void WatchReceipt(System.Threading.WaitHandle stop)
         {
             using (var key = InstallIntake.OpenRegistry())
                 if (string.IsNullOrEmpty(key.Read("ReceiptSource"))) return;
-            if (stop.WaitOne(TimeSpan.FromSeconds(60))) return;
+            // The commit reads this slot after the service start, registration and commit. Never race a slow PC.
+            if (stop.WaitOne(ReceiptWait)) return;
             using (var key = InstallIntake.OpenRegistry())
                 if (ClearExpiredSource(key))
-                    RuntimeDiagnostics.Phase("installer_receipt", "outcome=commit_timeout");
+                    RuntimeDiagnostics.Phase("installer_receipt", "version=" + Worker.Version + " outcome=commit_timeout");
         }
 
         internal static bool ClearExpiredSource(IInstallIntakeKey key)
@@ -141,7 +144,8 @@ namespace EightWest.Agent
             {
                 using (var key = InstallIntake.OpenRegistry()) outcome = SaveInstallation(key, VerifiedDigest);
             }
-            catch (UpdateFailure) { outcome = "signature_refused"; }
+            catch (CryptographicException) { outcome = "signature_refused"; }
+            catch (UpdateFailure) { outcome = "rejected"; }
             catch (FileNotFoundException) { outcome = "missing"; }
             catch (DirectoryNotFoundException) { outcome = "missing"; }
             catch { outcome = "error"; }
@@ -174,7 +178,8 @@ namespace EightWest.Agent
             using (var agent = File.OpenRead(typeof(Worker).Assembly.Location))
             {
                 if (file.Length >= 30000000) return null;
-                if (PackageSignerPolicy.VerifyFile(source, null) == SignerRoute.None) return null;
+                try { if (PackageSignerPolicy.VerifyFile(source, null) == SignerRoute.None) return null; }
+                catch (UpdateFailure) { throw new CryptographicException(); } // Keep a refused signer apart from a wrong package.
                 if (WindowsPackageUpdate.Property(source, "ProductVersion") != Worker.Version + ".0"
                     || WindowsPackageUpdate.Property(source, "MP_PACKAGE_LAYOUT") != "core-v2") return null;
                 var seal = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(
