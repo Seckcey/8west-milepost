@@ -47,7 +47,7 @@ namespace EightWest.Agent
         internal byte[] Connection;                                 // Open
         internal byte[] Run, BeginNonce;                            // Begin; Begun has the second one
         internal string Session, Binding, Authority, ViewerOrigin, SocketTarget, ControlTicket, MediaTicket; // Begin
-        internal ulong HardExpiry;                                  // Begin
+        internal ulong HardExpiry, RelayMs, SampledUs;              // Begin: relay upper bound and shared QPC
         internal ulong Version;                                     // Permit, Revoke, Screen
         internal ulong SeenAt, Until;                               // Permit: when Windows was looked at, and when all of it ends; Granted has the second one
         internal bool View, Control;                                // Permit
@@ -84,7 +84,8 @@ namespace EightWest.Agent
                 case FronteraControlOp.Begin:
                     return f.Raw(ref m.Run, IdBytes) && f.Raw(ref m.BeginNonce, IdBytes) && f.Word(ref m.Session, 22) && f.Word(ref m.Binding, 43) && f.Word(ref m.Authority, 43)
                         && f.U64(ref m.HardExpiry) && m.HardExpiry != 0 && m.HardExpiry <= MaximumSafe && f.Word(ref m.ViewerOrigin, 512) && f.Word(ref m.SocketTarget, 512)
-                        && f.Word(ref m.ControlTicket, 43) && f.Word(ref m.MediaTicket, 43);
+                        && f.Word(ref m.ControlTicket, 43) && f.Word(ref m.MediaTicket, 43)
+                        && Moment(f, ref m.RelayMs) && m.RelayMs >= 1_000_000_000_000 && m.RelayMs < m.HardExpiry && Moment(f, ref m.SampledUs);
                 case FronteraControlOp.Permit: return WalkPermit(f, m);
                 case FronteraControlOp.Revoke: return f.U64(ref m.Version) && m.Version != 0;
                 case FronteraControlOp.Helper:

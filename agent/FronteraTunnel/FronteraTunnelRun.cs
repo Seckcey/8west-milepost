@@ -954,6 +954,7 @@ namespace EightWest.Agent
         });
 
         private long _idleStart, _demandUntil;
+        private int _discoveryRetries;
         internal static long IdleDelay() => 45_000L + (uint)Guid.NewGuid().GetHashCode() % 10001;
         private void SchedulePoll(bool idle)
         {
@@ -964,8 +965,20 @@ namespace EightWest.Agent
             _pollAt = Add(_clock.Now, idle && _offer.Fleet && _clock.Now >= _demandUntil ? IdleDelay() : Console ? ConsolePollInterval : PollInterval);
         }
 
+        private void RetryDiscovery()
+        {
+            // The first poll has only 45 seconds to confirm the lease. Spread two retries
+            // across the fleet, then leave the normal fallback schedule in place.
+            if (!_offer.Fleet || _discoveryRetries >= 2) return;
+            var jitter = (uint)Guid.NewGuid().GetHashCode();
+            var retryAt = Add(_clock.Now, _discoveryRetries++ == 0
+                ? 2_000L + jitter % 3001 : 6_000L + jitter % 4001);
+            _pollAt = Math.Min(_pollAt, retryAt);
+        }
+
         private void ConfirmPoll(Work work)
         {
+            _discoveryRetries = 0;
             _registrationUntil = Add(work.Started, _offer.Fleet ? 150_000 : PollLifetime);
             _onlineUntil = Add(work.Started, PollLifetime);
         }
@@ -1184,7 +1197,11 @@ namespace EightWest.Agent
                             }
                         }
                         else if (!work.Invalidated) OnPoll(work, result as byte[]);
-                        else RecordAbandonedDiscovery(work, result as byte[]);
+                        else
+                        {
+                            RecordAbandonedDiscovery(work, result as byte[]);
+                            RetryDiscovery();
+                        }
                     }
                     catch (Exception) { Retire(why: "internal_error"); }
                 }
@@ -1240,6 +1257,9 @@ namespace EightWest.Agent
             if (_clock.Now >= Add(work.Started, PollLifetime)
                 || !TryReadPoll(work, bytes, out var reply))
             {
+                // The relay is still offering a launch. Do not park for a fleet idle interval.
+                if (run == null && work.BrokerRequest?.TimeRefused == true) _pollAt = Add(work.Started, ConsolePollInterval);
+                else if (run == null) RetryDiscovery();
                 if (run != null && work.Repoll) StopAttempt(why: "registration_lost");
                 return;
             }

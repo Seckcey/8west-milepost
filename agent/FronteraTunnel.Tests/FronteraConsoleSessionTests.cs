@@ -72,6 +72,7 @@ internal static partial class Program
             }
         }
 
+        internal int BadHeaders;
         internal Wire.ExchangeReply Broker(Wire.Request request, CancellationToken cancellation)
         {
             _world.OnAsked?.Invoke(request.Operation);
@@ -82,7 +83,10 @@ internal static partial class Program
                 Dictionary<string, object> response;
                 try { response = Answer(request, fields) ?? Reply("unavailable"); }
                 catch (Exception error) { _world.Fail(error); response = Reply("unavailable"); }
-                return new Wire.ExchangeReply(HttpStatusCode.OK, Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(response)));
+                var stamp = _world.Unix.ToString();
+                if (Equals(response["state"], "launch") && BadHeaders > 0)
+                    stamp = --BadHeaders == 1 ? null : stamp + ", " + stamp;
+                return new Wire.ExchangeReply(HttpStatusCode.OK, Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(response)), stamp);
             }
         }
 
@@ -187,6 +191,27 @@ internal static partial class Program
         await world.Active().ConfigureAwait(false);
         await world.Until(() => world.Console.Heard.Last().State == Report.Active, "the broker hears that it has begun").ConfigureAwait(false);
         return world;
+    }
+
+    private static async Task ConsoleClock()
+    {
+        foreach (var seconds in new[] { -900, -2, 2, 350, 900 })
+        using (var world = new AttemptWorld(console: true) { PcOffset = seconds * 1000 })
+        {
+            world.Console.BadHeaders = 2;
+            await ConsoleBegun(world).ConfigureAwait(false);
+            Hold(world.Console.BadHeaders == 0 && world.Console.Launches == 1, "same launch survives lost and duplicate time");
+            foreach (long step in new[] { 1_800_000L, -1_800_000L })
+            {
+                Interlocked.Exchange(ref world.PcOffset, step);
+                await Task.Delay(850).ConfigureAwait(false); // another signed grant
+                Hold(world.Screens.MayLook && !world.Peer.Has(Op.Stop), "wall change while renewing at " + seconds);
+            }
+            world.Binding.Run.Stop();
+            await world.Until(() => world.Console.Heard.Last().State == "locked", "the end is reported").ConfigureAwait(false);
+            Hold(world.Host.TryGetLastStopOutcome(world.Binding, out var media, out var confirmed) && media && confirmed,
+                "Stop remains signed and confirmed at " + seconds);
+        }
     }
 
     // Two sessions, one after the other, under one registration.

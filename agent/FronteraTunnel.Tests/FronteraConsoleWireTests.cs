@@ -227,6 +227,7 @@ internal static partial class Program
         bool Read(out FronteraTunnelOffer result) => FronteraTunnelOffer.TryRead(heartbeat, Text("viewer"), Text("bearer"), Int("agent"), 1, out result, set);
         Check(!FronteraTunnelOffer.TryRead(heartbeat, Text("viewer"), Text("bearer"), Int("agent"), 1, out _), "no fleet without installed media");
         Check(Read(out var offer) && offer.Fleet && offer.Console && offer.Generation == generation, "exact fleet discovery");
+        FleetDiscoveryRecovery(offer);
         ConnectWithWakeBlocked(offer, revision);
         CheckWakeCadence(offer, now =>
         {
@@ -238,35 +239,70 @@ internal static partial class Program
         discovery["idle_seconds"] = 60;
         discovery["generation"] = generation - 1;
         Check(!Read(out _), "the entire policy generation counts");
-        using (var proof = new Proof(new Wire(offer, () => offer, () => 10), () => Int("now")))
+        // The relay's fixture stays fixed. Only the PC varies.
+        foreach (var seconds in new[] { -900, -2, 2, 350, 900 })
         {
-            var challenge = ConsoleChallenge("launch", proof.PublicKey);
-            for (var i = 0; i < 8; ++i) challenge[73 - i] = (byte)(generation >> (i * 8));
-            var message = ConsoleLaunch(challenge, Text("attempt"), 4, 9);
-            var support = (Dictionary<string, object>)message["support"];
-            support["fleet_policy"] = policy;
-            support["fleet_revisions"] = new long[] { 0, revision, 2 };
-            support["expires_at"] = 253402300799L;
-            support["binding"] = Digest("frontera-fleet-launch-v1\n" + policy + "\n" + Int("staff") + "\ntech\n" + Text("attempt") + "\n" + message["challenge"]);
-            var decoded = RoundTrip(message);
-            Check(proof.TryReadLaunch(decoded, out var launch) && launch.SameSupport(decoded), "fleet receipt including 64-bit switch revisions");
-            Check(!proof.TryReadLaunch(With(decoded, "role", "admin"), out _), "no actor substitution");
-            support["fleet_revisions"] = new long[] { 0, revision - 1, 2 };
-            Check(!proof.TryReadLaunch(RoundTrip(message), out _), "no rounded revisions");
-            support["fleet_revisions"] = new long[] { 0, 2 };
-            Check(!Wire.TryDecode(Bytes(message), out _), "no missing revision");
-            Check(proof.TrySignLaunch(launch, out _), "one fleet proof");
-            Dictionary<string, object> Registration(long expiry)
+            long pc = Int("now") + seconds * 1000;
+            var epoch = new WorkerFronteraRun.EpochClock(() => new FronteraTunnelRunTime(10, pc), console: true);
+            Check(epoch.AcceptTime(10, Int("now").ToString(), Int("now") / 1000), "fresh server sample");
+            var simulateOldClock = false;
+            string refused = null;
+            using (var proof = new Proof(new Wire(offer, () => offer, () => 10), () => simulateOldClock ? pc : epoch.Read().Unix)
+                { RegistrationRefused = reason => refused = reason })
             {
-                var binding = Wire.Base64Url(Proof.BuildScopeBinding(challenge, 2, Hex(Text("attempt")), Hex(Text("raw_session")), Base64(Text("authority")),
-                    expiry, Text("viewer"), Text("host"), Text("socket"), Hex(ConsoleCandidate), 4));
-                return Reply("register_required", "attempt", Text("attempt"), "session", Text("session"), "registration",
-                    Object("binding", binding, "nonce", Text("registration_nonce"), "registerByMs", Int("register_by"),
-                    "authorityPublicKey", Text("authority"), "hardExpiryMs", expiry, "viewerOrigin", Text("viewer"),
-                    "hostOrigin", Text("host"), "hostSocketTarget", Text("socket"), "payload", Payload, "admission_revision", 4L));
+                var challenge = ConsoleChallenge("launch", proof.PublicKey);
+                for (var i = 0; i < 8; ++i) challenge[73 - i] = (byte)(generation >> (i * 8));
+                var message = ConsoleLaunch(challenge, Text("attempt"), 4, 9);
+                var support = (Dictionary<string, object>)message["support"];
+                support["fleet_policy"] = policy;
+                support["fleet_revisions"] = new long[] { 0, revision, 2 };
+                support["expires_at"] = 253402300799L;
+                support["binding"] = Digest("frontera-fleet-launch-v1\n" + policy + "\n" + Int("staff") + "\ntech\n" + Text("attempt") + "\n" + message["challenge"]);
+                var decoded = RoundTrip(message);
+                Check(proof.TryReadLaunch(decoded, out var launch) && launch.SameSupport(decoded), "fleet receipt including 64-bit switch revisions");
+                Check(!proof.TryReadLaunch(With(decoded, "role", "admin"), out _), "no actor substitution");
+                support["fleet_revisions"] = new long[] { 0, revision - 1, 2 };
+                Check(!proof.TryReadLaunch(RoundTrip(message), out _), "no rounded revisions");
+                support["fleet_revisions"] = new long[] { 0, 2 };
+                Check(!Wire.TryDecode(Bytes(message), out _), "no missing revision");
+                Check(proof.TrySignLaunch(launch, out _), "one fleet proof");
+                Dictionary<string, object> Registration(long expiry)
+                {
+                    var binding = Wire.Base64Url(Proof.BuildScopeBinding(challenge, 2, Hex(Text("attempt")), Hex(Text("raw_session")), Base64(Text("authority")),
+                        expiry, Text("viewer"), Text("host"), Text("socket"), Hex(ConsoleCandidate), 4));
+                    return Reply("register_required", "attempt", Text("attempt"), "session", Text("session"), "registration",
+                        Object("binding", binding, "nonce", Text("registration_nonce"), "registerByMs", Int("register_by"),
+                        "authorityPublicKey", Text("authority"), "hardExpiryMs", expiry, "viewerOrigin", Text("viewer"),
+                        "hostOrigin", Text("host"), "hostSocketTarget", Text("socket"), "payload", Payload, "admission_revision", 4L));
+                }
+                var valid = Registration(253402300799000L);
+                if (seconds == -2)
+                {
+                    simulateOldClock = true;
+                    Check(Int("register_by") - pc == 14_000 && !proof.TryReadRegistration(valid, launch, out _)
+                        && refused == "register_by_too_far", "the original slow PC rejects the 12 second challenge by name");
+                    simulateOldClock = false;
+                }
+                Check(!proof.TryReadRegistration(Registration(253402300798999L), launch, out _) && refused == "hard_expiry", "no near marker");
+                var expired = Registration(253402300799000L);
+                ((Dictionary<string, object>)expired["registration"])["registerByMs"] = epoch.Read().Unix;
+                Check(!proof.TryReadRegistration(expired, launch, out _) && refused == "register_by_expired", "equality is expired");
+                Check(proof.TryReadRegistration(valid, launch, out var registration), "renewable fleet registration on a skewed PC");
+                Check(!proof.TryReadRegistration(valid, launch, out _) && refused == "registration_replayed", "only once");
+                Check(proof.TrySignRegistration(registration, Text("kx"), Text("sign"), out _), "sign fleet registration");
+                var boot = Object("role", "host", "sid", Text("session"), "binding", registration.Binding, "purpose", "staff",
+                    "viewerOrigin", Text("viewer"), "hostOrigin", Text("host"), "sourceOrigin", Text("host"), "socketTarget", Text("socket"),
+                    "authorityPublicKey", Text("authority"), "hardExpiryMs", registration.HardExpiry,
+                    "tickets", Object("control", Text("control"), "media", Text("media")), "payload", Payload);
+                Check(proof.TryReadHostBootstrap(Reply("connected", "bootstrap", boot), registration, out var bootstrap), "fleet Begin");
+                var renewal = ConsoleChallenge("renew", proof.PublicKey);
+                for (var i = 0; i < 8; ++i) renewal[73 - i] = (byte)(generation >> (i * 8));
+                var renew = Reply("renewal", "challenge", Proof.Hex(renewal));
+                pc += 1_800_000;
+                Check(proof.TrySignRenewal(renew, bootstrap, out _), "fresh renewal after wall change");
+                pc -= 3_600_000;
+                Check(!proof.TrySignRenewal(renew, bootstrap, out _), "changing the wall back cannot replay a renewal");
             }
-            Check(!proof.TryReadRegistration(Registration(253402300798999L), launch, out _), "no near marker");
-            Check(proof.TryReadRegistration(Registration(253402300799000L), launch, out _), "renewable marker bound to the signed console scope");
         }
         for (var i = 0; i < 64; i++)
         {
@@ -275,8 +311,136 @@ internal static partial class Program
         }
     }
 
+    private static void FleetDiscoveryRecovery(FronteraTunnelOffer offer)
+    {
+        Dictionary<string, object> Echo(Report said) => Reply("registered", "payload", Payload,
+            "admission_revision", said.Revision, "report_seq", said.Sequence, "wake_pending", false);
+        foreach (bool demand in new[] { false, true })
+        using (var f = new RunFixture(console: true, fleet: offer) { FleetReply = Echo })
+        {
+            f.Drive();
+            if (demand) Check(f.Run.OnWake(f.Run.WakeReport, true), "technician waiting");
+            else f.Advance(60000);
+            f.Hold = "Poll";
+            f.ReplyOverride["Poll"] = null;
+            f.Drive();
+            Check(f.HasHeldWork && f.Said.Count == 2, "poll after wake or idle");
+            f.Advance(400);
+            f.Release();
+            f.ReplyOverride.Clear();
+            f.Advance(demand ? 599 : 1999);
+            f.Drive();
+            Check(f.Said.Count == 2, "no early retry after one lost answer");
+            f.Advance(demand ? 1 : 3001);
+            f.Drive();
+            Check(f.Said.Count == 3, demand ? "lost answer must preserve one second from dispatch"
+                : "idle retry within two to five seconds of loss");
+        }
+        foreach (var fault in new[] { "display only", "display and loss", "invalidated", "lost", "late" })
+        using (var f = new RunFixture(console: true, fleet: offer) { Hold = "Poll", FleetReply = Echo })
+        using (var host = new FronteraConsoleHost(() => true, null, null))
+        {
+            Check(host.AttachEpoch(new FronteraForegroundEpochBinding(f.Run, offer.Generation, () => f.CurrentTime,
+                null, () => { }, offer.Candidate)), "attach the display watcher target");
+            if (fault != "display only" && fault != "invalidated") f.ReplyOverride["Poll"] = null;
+            f.Drive();
+            Check(f.HasHeldWork && f.Said.Count == 1, "first discovery in flight");
+            if (fault == "display only" || fault == "display and loss")
+            {
+                host.SignalConsoleChange();
+                Check(!f.HeldCancellation.IsCancellationRequested, "display alone does not cancel discovery");
+            }
+            if (fault == "invalidated") f.Run.Stop();
+            // The wire returns no body at its timeout. Deliver the late echo on the next exchange.
+            if (fault == "late") f.Advance(f.Run.RegistrationWire.Patience(Operation.Poll));
+            f.Release();
+            f.ReplyOverride.Clear();
+            if (fault == "display only")
+            {
+                Check(f.Run.WakeReport == 1, "the undisturbed echo confirms registration");
+                continue;
+            }
+            Check(f.Run.WakeReport == 0, "no confirmation from " + fault);
+            if (fault == "late") f.FleetReply = said => Echo(said.Sequence == 2 ? f.Said[0] : said);
+            f.Advance(1999);
+            f.Drive();
+            Check(f.Said.Count == 1, "no immediate retry");
+            f.Advance(3001);
+            f.Drive();
+            if (fault == "late")
+            {
+                Check(f.Run.WakeReport == 0, "late first echo cannot confirm a newer report");
+                f.Advance(10000);
+                f.Drive();
+            }
+            var expected = fault == "late" ? 3 : 2;
+            Check(f.Run.WakeReport == expected, "timely fleet recovery after " + fault);
+            f.Advance(45000);
+            f.Drive();
+            Check(f.Count("RegistrationOpen") == 1 && f.Count("PRESENT") == 0, "same registration, no launch");
+            Check(!f.Run.Retired && f.Said.Count == expected, "back to idle");
+            f.Advance(15000);
+            f.Drive();
+            Check(f.Said.Count == expected + 1, "60 seconds from the successful retry");
+        }
+        using (var f = new RunFixture(console: true, fleet: offer) { FleetReply = Echo })
+        {
+            f.ReplyOverride["Poll"] = null;
+            f.Drive();
+            f.Advance(5000);
+            f.Drive();
+            f.Advance(5999);
+            f.Drive();
+            Check(f.Said.Count == 2, "second retry backs off");
+            f.Advance(4001);
+            f.Drive();
+            f.Advance(29999);
+            f.Drive();
+            Check(f.Said.Count == 3 && !f.Run.Retired, "outage costs at most two extra polls");
+            f.Advance(1);
+            f.Drive();
+            Check(f.Run.Retired && f.Said.Count == 3, "retries never extend the unconfirmed lease");
+        }
+        using (var f = new RunFixture(console: true))
+        {
+            f.ReplyOverride["Poll"] = null;
+            f.Drive();
+            f.Advance(999);
+            f.Drive();
+            Check(f.Said.Count == 1, "no early fixed pilot poll");
+            f.Advance(1);
+            f.Drive();
+            Check(f.Said.Count == 2, "fixed pilot still polls every second");
+        }
+    }
+
     private static void ConnectWithWakeBlocked(FronteraTunnelOffer offer, long revision)
     {
+        Dictionary<string, object> Launch(RunFixture f, Report said)
+        {
+            var challenge = ConsoleChallenge("launch", f.PublicKey);
+            for (var i = 0; i < 8; ++i) challenge[73 - i] = (byte)(offer.Generation >> (i * 8));
+            var message = ConsoleLaunch(challenge, f.AttemptId, said.Revision, said.Sequence);
+            var support = (Dictionary<string, object>)message["support"];
+            support["fleet_policy"] = offer.FleetPolicy;
+            support["fleet_revisions"] = new long[] { 0, revision, 2 };
+            support["expires_at"] = 253402300799L;
+            var input = "frontera-fleet-launch-v1\n" + offer.FleetPolicy + "\n" + Int("staff") + "\ntech\n" + f.AttemptId + "\n" + message["challenge"];
+            support["binding"] = Proof.Hex(Proof.Hash(Encoding.UTF8.GetBytes(input)));
+            return message;
+        }
+        using (var f = new RunFixture(console: true, fleet: offer) { Hold = "Poll" })
+        {
+            f.FleetReply = said => Launch(f, said);
+            f.Drive();
+            f.Run.Stop();
+            f.Release();
+            Check(!f.Run.HasOpenAttempt, "invalidated launch is discarded");
+            f.Advance(5000);
+            f.Drive();
+            Check(f.Said.Count == 2 && !f.Run.HasOpenAttempt && f.Count("PRESENT") == 0,
+                "retry cannot replay the abandoned launch");
+        }
         foreach (bool negotiated in new[] { false, true })
         using (var f = new RunFixture(console: true, fleet: offer))
         {
@@ -289,16 +453,7 @@ internal static partial class Program
                     if (negotiated) response["wake_pending"] = said.Sequence == 2;
                     return response;
                 }
-                var challenge = ConsoleChallenge("launch", f.PublicKey);
-                for (var i = 0; i < 8; ++i) challenge[73 - i] = (byte)(offer.Generation >> (i * 8));
-                var message = ConsoleLaunch(challenge, f.AttemptId, said.Revision, said.Sequence);
-                var support = (Dictionary<string, object>)message["support"];
-                support["fleet_policy"] = offer.FleetPolicy;
-                support["fleet_revisions"] = new long[] { 0, revision, 2 };
-                support["expires_at"] = 253402300799L;
-                var input = "frontera-fleet-launch-v1\n" + offer.FleetPolicy + "\n" + Int("staff") + "\ntech\n" + f.AttemptId + "\n" + message["challenge"];
-                support["binding"] = Proof.Hex(Proof.Hash(Encoding.UTF8.GetBytes(input)));
-                return message;
+                return Launch(f, said);
             };
             f.Drive();
             Check(f.Run.OnWake(f.Run.WakeReport, null), "blocked socket schedules fallback");

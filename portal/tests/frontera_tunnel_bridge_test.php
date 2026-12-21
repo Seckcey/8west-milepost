@@ -49,6 +49,17 @@ function mp_frontera_tunnel_test_assert(bool $condition, string $message): void
     }
 }
 
+$clock = new FronteraTunnelDiagnostic();
+$clock->readHeader("X-Frontera-Time-Ms: 1797264000000\r\n");
+mp_frontera_tunnel_test_assert($clock->relayMs === 1797264000000, 'the relay sample survives the bridge');
+$clock->readHeader("x-frontera-time-ms: 1797264000000\r\n");
+mp_frontera_tunnel_test_assert($clock->relayMs === null, 'duplicate clock');
+foreach (['0', '01797264000000', '+1797264000000', '1797264000000, 1797264000000', '1797264000000x', '99999999999999999'] as $invalid) {
+    $clock = new FronteraTunnelDiagnostic();
+    $clock->readHeader("X-Frontera-Time-Ms: $invalid\r\n");
+    mp_frontera_tunnel_test_assert($clock->relayMs === null, 'invalid clock');
+}
+
 function mp_frontera_tunnel_test_b64u(string $raw): string
 {
     return rtrim(strtr(base64_encode($raw), '+/', '-_'), '=');

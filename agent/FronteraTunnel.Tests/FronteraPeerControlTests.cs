@@ -15,7 +15,7 @@ using Record = EightWest.Agent.FronteraControlRecord;
 // FPC1: the shared cases, which record may follow which, and the Agent's end of a real local pipe.
 internal static class FronteraPeerControlTests
 {
-    private const string SharedSha256 = "2aeea2952e7887e81eb4cda3a1ad17330575e81b5e3a6ee8b881b73f30543b6f";
+    private const string SharedSha256 = "248189034fd05b2dbe738d4e3eefd0d80bb1f17d3280a876bf36d9ae9aa9affb";
     private static byte[] _launch, _attempt;
     private static int _checks;
 
@@ -40,7 +40,7 @@ internal static class FronteraPeerControlTests
         switch (m.Op)
         {
             case Op.Open: return $"enrollment={m.Enrollment},connection={Hex(m.Connection)}";
-            case Op.Begin: return $"run={Hex(m.Run)},begin={Hex(m.BeginNonce)},session={m.Session},binding={m.Binding},authority={m.Authority},hard={m.HardExpiry},viewer={m.ViewerOrigin},socket={m.SocketTarget},control={m.ControlTicket},media={m.MediaTicket}";
+            case Op.Begin: return $"run={Hex(m.Run)},begin={Hex(m.BeginNonce)},session={m.Session},binding={m.Binding},authority={m.Authority},hard={m.HardExpiry},viewer={m.ViewerOrigin},socket={m.SocketTarget},control={m.ControlTicket},media={m.MediaTicket},relay={m.RelayMs},qpc={m.SampledUs}";
             case Op.Permit:
                 return $"version={m.Version},seen={m.SeenAt},until={m.Until},view={Bit(m.View)},control={Bit(m.Control)},console={Bit(s.Console)},session={s.Session},lock={(int)s.Lock},logon={s.Logon},prelogon={Bit(s.Prelogon)},"
                     + $"desktop={(int)s.Desktop},uac={Bit(s.Uac)},context={s.Context},helper={s.Helper},layout={s.Layout},width={s.Width},height={s.Height},coverage={(int)s.Coverage}";
@@ -98,7 +98,7 @@ internal static class FronteraPeerControlTests
     private static Message Make(Op op) => new Message(op)
     {
         Enrollment = 5, Connection = Fill(1, 16), Run = Fill(2, 16), BeginNonce = Fill(3, 16), Session = "t", Binding = "t", Authority = "t", ControlTicket = "t", MediaTicket = "m",
-        ViewerOrigin = "https://viewer.example.com", SocketTarget = "wss://relay.example.net", HardExpiry = 1800000000000, Version = 1, Reason = 1, Link = Fill(6, 16), ExchangeKey = Fill(4, 32), SigningKey = Fill(5, 32),
+        ViewerOrigin = "https://viewer.example.com", SocketTarget = "wss://relay.example.net", HardExpiry = 1800000000000, RelayMs = 1799999900000, SampledUs = 5000000, Version = 1, Reason = 1, Link = Fill(6, 16), ExchangeKey = Fill(4, 32), SigningKey = Fill(5, 32),
         Kind = 1, Envelope = "a", Other = "b", Sequence = 1, Wall = 1, Generation = 1, Kinds = 1, SeenAt = 1, Until = 1, Why = "stopped", Trigger = "viewer_stop",
     };
     private static byte[] Fill(byte value, int size) => Enumerable.Repeat(value, size).ToArray();

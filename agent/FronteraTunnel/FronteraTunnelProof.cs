@@ -129,39 +129,54 @@ namespace EightWest.Agent
             return false;
         }
 
+        // Only fixed diagnostic names cross this boundary. Never log a reply,
+        // session, nonce, proof, target or key.
+        internal Action<string> RegistrationRefused;
+
+        private bool Refuse(string reason)
+        {
+            RegistrationRefused?.Invoke(reason);
+            return false;
+        }
+
         internal bool TryReadRegistration(Dictionary<string, object> reply, Launch launch, out Registration registration)
         {
             registration = null;
             var unix = _unixMilliseconds();
             var receivedAt = _wire.ElapsedMilliseconds;
-            if (launch?.IssuedBy(_issuedHere) != true || !WasConsumed(launch, launch.ProofId, launch) || reply == null || !_wire.IsCurrent()
-                || !FronteraTunnelWire.HasState(reply, "register_required", "protocol", "state", "attempt", "session", "registration")
+            if (launch?.IssuedBy(_issuedHere) != true || !WasConsumed(launch, launch.ProofId, launch) || !_wire.IsCurrent())
+                return Refuse("launch_not_current");
+            if (reply == null || !FronteraTunnelWire.HasState(reply, "register_required", "protocol", "state", "attempt", "session", "registration")
                 || !Equals(reply["attempt"], launch.Attempt)
                 || !FronteraTunnelWire.TryBase64Url(reply["session"] as string, 16, out var sid)
-                || !(reply["registration"] is Dictionary<string, object> fields)
-                || !IsRegistration(fields, launch)
-                || !FronteraTunnelWire.TryBase64Url(fields["binding"] as string, 32, out var binding)
+                || !(reply["registration"] is Dictionary<string, object> fields)) return Refuse("registration_envelope");
+            if (!IsRegistration(fields, launch)) return Refuse("registration_fields");
+            if (!FronteraTunnelWire.TryBase64Url(fields["binding"] as string, 32, out var binding)
                 || Equal(binding, 0, _fingerprint) || !FronteraTunnelWire.TryBase64Url(fields["nonce"] as string, 32, out _)
-                || !FronteraTunnelWire.TryBase64Url(fields["authorityPublicKey"] as string, 32, out var authority)
-                || !(fields["registerByMs"] is long registerBy) || !(fields["hardExpiryMs"] is long hard)
-                || !Future(unix, registerBy, RegisterWindow) || (_wire.Offer.Fleet
-                    ? hard != FronteraTunnelOffer.RenewableExpiry : !Future(unix, hard, HardWindow)) || registerBy > hard
-                || !Equals(fields["viewerOrigin"], _wire.Offer.Origin)
-                || !Equals(fields["hostOrigin"], FronteraTunnelWire.HostOrigin)
-                || !ValidSocketTarget(_wire.Offer.Origin, fields["hostSocketTarget"] as string)) return false;
+                || !FronteraTunnelWire.TryBase64Url(fields["authorityPublicKey"] as string, 32, out var authority))
+                return Refuse("registration_keys");
+            if (!(fields["registerByMs"] is long registerBy) || !(fields["hardExpiryMs"] is long hard) || unix <= 0)
+                return Refuse("invalid_time");
+            if (registerBy <= unix) return Refuse("register_by_expired");
+            if (registerBy - unix > RegisterWindow) return Refuse("register_by_too_far");
+            if ((_wire.Offer.Fleet ? hard != FronteraTunnelOffer.RenewableExpiry : !Future(unix, hard, HardWindow)) || registerBy > hard)
+                return Refuse("hard_expiry");
+            if (!Equals(fields["viewerOrigin"], _wire.Offer.Origin) || !Equals(fields["hostOrigin"], FronteraTunnelWire.HostOrigin))
+                return Refuse("origin_mismatch");
+            if (!ValidSocketTarget(_wire.Offer.Origin, fields["hostSocketTarget"] as string)) return Refuse("socket_target");
 
             TryHex(launch.Attempt, 16, out var attempt);
             var target = (string)fields["hostSocketTarget"];
             var expected = BuildScopeBinding(launch.Challenge, RoleCode(launch.Role), attempt, sid, authority, hard,
                 _wire.Offer.Origin, FronteraTunnelWire.HostOrigin, target, CandidateBytes(), launch.AdmissionRevision);
-            if (!Equal(binding, 0, expected)) return false;
+            if (!Equal(binding, 0, expected)) return Refuse("scope_binding");
 
             var accepted = new Registration(_issuedHere, launch, (string)reply["session"], (string)fields["binding"], (string)fields["nonce"],
                 (string)fields["authorityPublicKey"], target, unix, receivedAt, registerBy, hard);
             lock (_gate)
             {
-                if (!ReferenceEquals(launch, _activeLaunch) || !IsCurrent(accepted, registerBy)
-                    || !launch.TryAcceptRegistration()) return false;
+                if (!ReferenceEquals(launch, _activeLaunch) || !IsCurrent(accepted, registerBy)) return Refuse("registration_not_current");
+                if (!launch.TryAcceptRegistration()) return Refuse("registration_replayed");
                 registration = accepted;
                 return true;
             }

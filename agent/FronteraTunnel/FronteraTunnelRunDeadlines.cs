@@ -4,12 +4,13 @@ namespace EightWest.Agent
 {
     internal readonly struct FronteraTunnelRunTime
     {
-        internal readonly long Elapsed, Unix;
+        internal readonly long Elapsed, Unix, RelayStamp;
 
-        internal FronteraTunnelRunTime(long elapsed, long unix)
+        internal FronteraTunnelRunTime(long elapsed, long unix, long relayStamp = 0)
         {
             Elapsed = elapsed;
             Unix = unix;
+            RelayStamp = relayStamp;
         }
     }
 
@@ -17,12 +18,16 @@ namespace EightWest.Agent
     {
         internal long Now { get; private set; } = -1;
         internal long Unix { get; private set; }
-        private long _rawUnix;
+        private long _rawUnix, _relayStamp;
 
         internal bool Read(FronteraTunnelRunTime sample)
         {
-            if (sample.Elapsed < 0 || sample.Elapsed < Now || sample.Unix <= 0 || sample.Unix < _rawUnix) return false;
-            Unix = Now < 0 ? sample.Unix : Math.Max(sample.Unix, Add(Unix, sample.Elapsed - Now));
+            // Only a newly admitted launch can replace the previous session's uncertainty.
+            bool fresh = sample.RelayStamp > _relayStamp;
+            if (sample.Elapsed < 0 || sample.Elapsed < Now || sample.Unix <= 0 || sample.RelayStamp < _relayStamp
+                || (!fresh && sample.Unix < _rawUnix)) return false;
+            Unix = Now < 0 || fresh ? sample.Unix : Math.Max(sample.Unix, Add(Unix, sample.Elapsed - Now));
+            _relayStamp = sample.RelayStamp;
             Now = sample.Elapsed;
             _rawUnix = sample.Unix;
             return true;

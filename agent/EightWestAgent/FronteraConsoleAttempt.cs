@@ -287,8 +287,14 @@ namespace EightWest.Agent
                 _begin = frame.Nonce;
                 _hadMedia = true;
             }
+            // QPC first. A delay between the reads may only shorten the peer's time.
+            var sampled = FronteraSharedClock.Now;
+            var time = _binding.ReadTime();
+            var relay = time.Unix;
+            if ((_binding.Console && time.RelayStamp == 0) || relay <= 0 || relay >= data.HardExpiryUnixMilliseconds) return false;
             Post(new FronteraControlMessage(Op.Begin)
             {
+                RelayMs = (ulong)relay, SampledUs = sampled,
                 Run = Bytes(_run), BeginNonce = Bytes(_begin), Session = data.Session, Binding = data.Binding, Authority = data.Authority, HardExpiry = (ulong)data.HardExpiryUnixMilliseconds,
                 ViewerOrigin = data.ViewerOrigin, SocketTarget = data.SocketTarget, ControlTicket = data.ControlTicket, MediaTicket = data.MediaTicket,
             });
