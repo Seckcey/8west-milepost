@@ -204,10 +204,13 @@ try {
     frt_check($beat()[0] === $console, 'Only the approved parts qualify again');
     frt_config($root, $config, ['console_pilot' => ['enabled' => false] + $pilot] + $chosen);
     frt_check($beat()[0] === $ordinary && $beat(['capabilities' => [...$current, $old]])[0] === $ordinary, 'Switching it off restores the ordinary offer');
+<<<<<<< HEAD
     frt_config($root, $config, $profile);
     echo "PASS pilot offer stays nominated while all Windows computers can report inventory\n";
     $stage = 'verify additive fleet schema, switches, releases and update stops';
     require __DIR__ . '/frontera_fleet_mysql_cases.php';
+=======
+>>>>>>> claude/frontera-140s-agent-78442df3
     frt_config($root, $config, $profile);
 
     $stage = 'reject v2 discovery for the foreign enrolled device and invalid bearer';

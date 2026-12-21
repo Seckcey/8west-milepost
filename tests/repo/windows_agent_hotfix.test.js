@@ -56,7 +56,11 @@ test('the product is a true x64 major upgrade with protected enrollment logging'
   assert.match(PRODUCT, /Property Id="ENROLLKEY" Secure="yes" Hidden="yes"/);
   assert.match(PRODUCT, /RegistrySearch[^>]+Bitness="always64"/);
   assert.match(PRODUCT, /RegistrySearch[^>]+Bitness="always32"/);
+<<<<<<< HEAD
   assert.match(PRODUCT, /<Version>1\.36\.0<\/Version>|AgentVersion = "1\.36\.0\.0"/);
+=======
+  assert.match(PRODUCT, /<Version>1\.34\.0<\/Version>|AgentVersion = "1\.34\.0\.0"/);
+>>>>>>> claude/frontera-140s-agent-78442df3
 });
 
 test('artifact proof inspects MSI metadata, component flags, install root, and WiX helper architecture', () => {

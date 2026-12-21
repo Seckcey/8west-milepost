@@ -11,7 +11,11 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>EightWestAgent</AssemblyName>
     <RootNamespace>EightWest.Agent</RootNamespace>
+<<<<<<< HEAD
     <Version>1.36.0</Version>
+=======
+    <Version>1.40.0</Version>
+>>>>>>> claude/frontera-140s-agent-78442df3
     <Company>8 West Ventures, LLC</Company>
     <Product>Milepost Agent</Product>
     <UseWindowsForms>false</UseWindowsForms>
@@ -21,6 +25,33 @@
     <InternalsVisibleTo Include="EightWestAgent.Tests" />
     <Compile Include="../EndpointRuntime/*.cs" Link="EndpointRuntime/%(Filename)%(Extension)" />
     <Compile Include="../WestyDesktop/CompanionUpdateSignal.cs" Link="CompanionUpdateSignal.cs" />
+    <Compile Include="../FronteraTunnel/FronteraTunnelOffer.cs" Link="FronteraTunnel/FronteraTunnelOffer.cs" />
+    <Compile Include="../FronteraTunnel/FronteraTunnelWire.cs" Link="FronteraTunnel/FronteraTunnelWire.cs" />
+    <Compile Include="../FronteraTunnel/FronteraTunnelProof.cs" Link="FronteraTunnel/FronteraTunnelProof.cs" />
+    <Compile Include="../FronteraTunnel/FronteraTunnelRun.cs" Link="FronteraTunnel/FronteraTunnelRun.cs" />
+    <Compile Include="../FronteraTunnel/FronteraTunnelRunIo.cs" Link="FronteraTunnel/FronteraTunnelRunIo.cs" />
+    <Compile Include="../FronteraTunnel/FronteraTunnelRunDeadlines.cs" Link="FronteraTunnel/FronteraTunnelRunDeadlines.cs" />
+    <Compile Include="../FronteraTunnel/FronteraTunnelForeground.cs" Link="FronteraTunnel/FronteraTunnelForeground.cs" />
+    <Compile Include="../FronteraTunnel/FronteraCompanionProtocol.cs" Link="FronteraTunnel/FronteraCompanionProtocol.cs" />
+    <Compile Include="../FronteraTunnel/FronteraPauseSetting.cs" Link="FronteraTunnel/FronteraPauseSetting.cs" />
+    <Compile Include="../FronteraTunnel/FronteraInstalledImages.cs" Link="FronteraTunnel/FronteraInstalledImages.cs" />
+    <Compile Include="../FronteraTunnel/FronteraPanelMarker.cs" Link="FronteraTunnel/FronteraPanelMarker.cs" />
+    <Compile Include="../FronteraTunnel/FronteraStopProofScope.cs" Link="FronteraTunnel/FronteraStopProofScope.cs" />
+    <Compile Include="../FronteraTunnel/FronteraStopEvidence.cs" Link="FronteraTunnel/FronteraStopEvidence.cs" />
+    <Compile Include="../FronteraTunnel/FronteraStopEvidenceFrame.cs" Link="FronteraTunnel/FronteraStopEvidenceFrame.cs" />
+    <Compile Include="../FronteraTunnel/FronteraStopResultCollector.cs" Link="FronteraTunnel/FronteraStopResultCollector.cs" />
+    <Compile Include="../FronteraTunnel/FronteraStopSignatureVerifier.cs" Link="FronteraTunnel/FronteraStopSignatureVerifier.cs" />
+    <Compile Include="../FronteraTunnel/FronteraMediaProtocol.cs" Link="FronteraTunnel/FronteraMediaProtocol.cs" />
+    <Compile Include="../FronteraTunnel/FronteraConsoleContract.cs" Link="FronteraTunnel/FronteraConsoleContract.cs" />
+    <Compile Include="../FronteraTunnel/FronteraConsoleState.cs" Link="FronteraTunnel/FronteraConsoleState.cs" />
+    <Compile Include="../FronteraTunnel/FronteraPeerLink.cs" Link="FronteraTunnel/FronteraPeerLink.cs" />
+    <Compile Include="../FronteraTunnel/FronteraPeerControl.cs" Link="FronteraTunnel/FronteraPeerControl.cs" />
+    <Compile Include="../FronteraTunnel/FronteraRecordFields.cs" Link="FronteraTunnel/FronteraRecordFields.cs" />
+    <Compile Include="../FronteraTunnel/FronteraHelperControl.cs" Link="FronteraTunnel/FronteraHelperControl.cs" />
+    <Compile Include="../FronteraTunnel/FronteraLeaseCheck.cs" Link="FronteraTunnel/FronteraLeaseCheck.cs" />
+    <Compile Include="../FronteraTunnel/FronteraEndReport.cs" Link="FronteraTunnel/FronteraEndReport.cs" />
+
+    <Compile Include="../FronteraTunnel/FronteraConsoleObserver.cs" Link="FronteraTunnel/FronteraConsoleObserver.cs" />
     <Reference Include="System.ServiceProcess" />
     <Reference Include="System.Management" />
     <Reference Include="System.Configuration.Install" />

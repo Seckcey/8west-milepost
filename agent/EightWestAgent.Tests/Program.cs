@@ -343,11 +343,16 @@ namespace EightWest.Agent.Tests
 
         private static void AssertBaselineCapabilities(string[] caps)
         {
+<<<<<<< HEAD
             Assert(caps.Length == 30 && caps.Contains("rustdesk_inbound_watch_v1") && caps.Contains("file_transfer") && caps.Contains("computer_rename"),
                 "exactly 30 baseline capabilities advertised including rustdesk_inbound_watch_v1, file_transfer and computer_rename");
+=======
+            Assert(caps.Length == 30 && caps.Contains("rustdesk_inbound_watch_v1") && caps.Contains("file_transfer")
+                && caps.Contains("frontera_support_v1"), "exactly 30 baseline capabilities including Frontera support");
+>>>>>>> claude/frontera-140s-agent-78442df3
             var expected = new[]
             {
-                "heartbeat_presence", "terminal", "terminal_v2_capable", "inventory", "powershell_jobs", "metrics_stream",
+                "heartbeat_presence", "terminal", "terminal_v2_capable", "frontera_support_v1", "inventory", "powershell_jobs", "metrics_stream",
                 "rustdesk_remote_in", "rustdesk_inbound_watch_v1", "service_monitoring", "patch_scan",
                 "action_patch_install", "action_patch_reboot", "winget_scan", "action_winget_install", "lan_scan",
                 "lan_agent_install", "lan_agent_install_v2", "snmp_collector", "snmp_interface_polling",
@@ -381,9 +386,16 @@ namespace EightWest.Agent.Tests
             AgentState.StorageDirectoryOverrideForTests = testState;
             ProtectedRuntimeStaging.RootDirectoryOverrideForTests = testStaging;
             Log.SinkForTests = testLog;
+<<<<<<< HEAD
             if (args.Length == 0 || (args.Length == 1 && args[0] == "--computer-rename-only"))
             {
                 ComputerRenameTests.Run(Assert);
+=======
+            if (args.Length == 0 || (args.Length == 1 && args[0] == "--frontera-heartbeat-only"))
+            {
+                FronteraHeartbeatTests.Run(Assert);
+                FronteraSchedulerTests.Run(Assert);
+>>>>>>> claude/frontera-140s-agent-78442df3
                 if (args.Length != 0)
                 {
                     Console.WriteLine(SummaryLine(_passed, _failed, _skipped));
@@ -3213,7 +3225,11 @@ namespace EightWest.Agent.Tests
             if (discoveryV2Arguments[3] is SnmpCollector.Credential parsedDiscoveryV2Credential)
                 parsedDiscoveryV2Credential.Clear();
 
+<<<<<<< HEAD
             Assert(Worker.Version == "1.36.0", "the agent reports candidate version 1.36.0");
+=======
+            Assert(Worker.Version == "1.40.0", "the agent reports candidate version 1.40.0");
+>>>>>>> claude/frontera-140s-agent-78442df3
 
             Console.WriteLine("== Phase 6 R3: advertised capability set (compile-time constant, version-pinned) ==");
             var caps = Worker.AdvertisedCapabilities;

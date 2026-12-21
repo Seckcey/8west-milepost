@@ -213,11 +213,20 @@ test('the Windows agent advertises a compile-time constant set and the harness p
     'action_patch_install', 'action_patch_reboot', 'winget_scan', 'action_winget_install', 'lan_scan',
     'lan_agent_install', 'lan_agent_install_v2', 'snmp_collector', 'snmp_interface_polling',
     'snmp_lldp_topology', 'self_update_signed', 'realtime_ws', 'sensor_av_posture', 'action_host_isolate',
+<<<<<<< HEAD
     'sensor_rw_canary', 'sensor_usb_storage', 'bitdefender_install', 'modules_v1', 'file_transfer', 'computer_rename',
   ].sort(), 'the baseline array must contain exactly the 30 shipped Windows capability keys');
   assert.ok(!WORKER.includes('"sensor_script_signals"'),
     'the Windows agent must NOT advertise the planned 6.1 sensor before it exists');
   assert.match(CSPROJ, /<Version>1\.36\.0<\/Version>/, 'the capability-advertising build is release candidate agent 1.36.0');
+=======
+    'sensor_rw_canary', 'sensor_usb_storage', 'bitdefender_install', 'modules_v1', 'file_transfer',
+    'frontera_support_v1',
+  ].sort(), 'the baseline array must contain exactly the 30 shipped Windows capability keys');
+  assert.ok(!WORKER.includes('"sensor_script_signals"'),
+    'the Windows agent must NOT advertise the planned 6.1 sensor before it exists');
+  assert.match(CSPROJ, /<Version>1\.34\.0<\/Version>/, 'the capability-advertising build is private pilot agent 1.34.0');
+>>>>>>> claude/frontera-140s-agent-78442df3
   assert.match(HARNESS, /var caps = Worker\.AdvertisedCapabilities;\s*AssertBaselineCapabilities\(caps\);/,
     'the full harness must pass the actual advertised array to its baseline assertions');
   assert.match(HARNESS, /caps\.Length == 30 && caps\.Contains\("rustdesk_inbound_watch_v1"\)/,

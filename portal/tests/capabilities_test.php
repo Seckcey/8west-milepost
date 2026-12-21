@@ -18,10 +18,16 @@ function check(bool $cond, string $name): void {
 /* ── A. registry shape ─────────────────────────────────────────────────────────────── */
 $reg = mp_capabilities_registry();
 check(is_array($reg) && count($reg) >= 10, 'A1 registry has the v1 capability set');
+<<<<<<< HEAD
 check(count($reg) === 55, 'the registry including computer_rename has exactly 55 capabilities');
 check($reg['frontera_support_v1']['platforms'] === ['windows']
     && $reg['frontera_support_v1']['min_version'] === '1.33.4', 'Windows support approval requires a capable build');
 <<<<<<< HEAD
+=======
+check(count($reg) === 54, 'the merged registry has exactly 54 capabilities');
+check($reg['frontera_support_v1']['platforms'] === ['windows']
+    && $reg['frontera_support_v1']['min_version'] === '1.33.4', 'Windows support approval requires a capable build');
+>>>>>>> claude/frontera-140s-agent-78442df3
 $payload = 'frontera_console_v2';
 $retired = 'frontera_console_v1';
 $consoleRow = ['os_name' => 'Windows 11 Pro', 'agent_version' => '1.33.10', 'capabilities_json' => json_encode([$payload])];
@@ -29,6 +35,7 @@ check(MP_FRONTERA_CONSOLE_PAYLOADS === [$payload] && $reg[$payload]['platforms']
     && mp_agent_supports_capability($consoleRow, $payload) && !isset($reg[$retired])
     && !mp_agent_supports_capability(['capabilities_json' => json_encode([$retired])] + $consoleRow, $retired),
     'Only FC02 qualifies for the Windows sign-in and lock screen');
+<<<<<<< HEAD
 =======
 $full = array_slice(array_values(array_diff(array_keys($reg), MP_FRONTERA_CONSOLE_PAYLOADS)), 0, 32);
 foreach ([[...MP_FRONTERA_CONSOLE_PAYLOADS, ...$full], [...$full, ...MP_FRONTERA_CONSOLE_PAYLOADS]] as $inventory) {
@@ -46,6 +53,8 @@ check(MP_FRONTERA_CONSOLE_PAYLOADS === ['frontera_console_v1', 'frontera_console
     && mp_agent_supports_capability($secondRow, 'frontera_console_v2') && !mp_agent_supports_capability($secondRow, 'frontera_console_v1')
     && !mp_agent_supports_capability(['agent_version' => '1.33.10'] + $consoleRow, 'frontera_console_v2'), 'its second payload is a capability of its own, and neither stands for the other');
 >>>>>>> claude/frontera-fleet-portal-78442df3
+=======
+>>>>>>> claude/frontera-140s-agent-78442df3
 foreach ([['agent_version' => '1.33.9'], ['agent_version' => ''], ['agent_version' => '1.33.10-rc1'], ['os_name' => 'Ubuntu 24.04'], ['capabilities_json' => '[]']] as $without) {
     check(!mp_agent_supports_capability($without + $consoleRow, $payload), 'and needs a stable supported build that says so: ' . json_encode($without));
 }
@@ -79,7 +88,11 @@ check(($reg['macos_rustdesk_remote_in']['min_version'] ?? null) === '0.3.0'
       'A3b Mac remote-in has its independent 0.3.0 capability contract');
 check($reg['lan_scan']['min_version'] === '1.7.0', 'A4 lan_scan min matches the heartbeat 1.7.0+ comment');
 $mins = array_filter(array_column($reg, 'min_version'));
+<<<<<<< HEAD
 check(count($mins) === 43, 'A5 the 43 recorded minimums include computer_rename and the two Frontera capabilities');
+=======
+check(count($mins) === 42, 'A5 the 42 recorded minimums include Frontera approval and FC02');
+>>>>>>> claude/frontera-140s-agent-78442df3
 foreach (['linux_realtime_ws', 'linux_terminal', 'linux_terminal_key', 'linux_terminal_off', 'linux_terminal_blocked'] as $cap) {
     check($reg[$cap]['platforms'] === ['linux'] && $reg[$cap]['min_version'] === '0.3.0', "$cap has its own Linux version line");
     $row = ['os_name'=>'Linux', 'agent_version'=>'0.3.0', 'capabilities_json'=>json_encode([$cap])];

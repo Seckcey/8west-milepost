@@ -1,0 +1,18 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <PlatformTarget>x64</PlatformTarget>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../FronteraTunnel/*.cs" Link="Owner/%(Filename)%(Extension)" />
+    <Compile Include="../FronteraTunnel.BrokerFixture/PinnedPortal.cs" Link="Broker/PinnedPortal.cs" />
+    <Compile Include="../FronteraTunnel.PipeFixture/IsolatedChild.cs" Link="Win32/IsolatedChild.cs" />
+    <Compile Include="../FronteraTunnel.PipeFixture/PipeClock.cs" Link="Win32/PipeClock.cs" />
+    <Compile Include="../EightWestAgent/LanDeployPromptHandles.cs" Link="Win32/LanDeployPromptHandles.cs" />
+    <ProjectReference Include="../FronteraTunnel.StopProof.Tests/FronteraTunnel.StopProof.Tests.csproj" />
+    <Reference Include="System.Web.Extensions" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

@@ -103,6 +103,20 @@ namespace EightWest.Agent
                 }
             }
         }
+        // Westy's menu is known by its items. The second name is from before this version, and a Westy that has not been restarted since
+        // then still has it.
+        internal static readonly string[] StopNames = { "Stop Westy computer control", "Stop computer control" };
+
+        private static Com FindStop(Uia uia, Com root)
+        {
+            foreach (var name in StopNames)
+            {
+                var found = uia.FindName(root, name);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
         private static Com FindExit(Uia uia, CompanionUpdateSession.Target target, Func<bool> available)
         {
             for (var attempt = 0; attempt < 30 && available(); attempt++)
@@ -112,7 +126,7 @@ namespace EightWest.Agent
                 {
                     if (root == null || uia.ProcessId(root) != target.Pid) continue;
                     using (var open = uia.FindName(root, "Open Westy"))
-                    using (var stop = uia.FindName(root, "Stop computer control"))
+                    using (var stop = FindStop(uia, root))
                     using (var resume = uia.FindName(root, "Resume computer checks"))
                     {
                         if (open == null || stop == null || resume == null) continue;

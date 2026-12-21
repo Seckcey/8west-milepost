@@ -108,6 +108,9 @@ function mp_frontera_console_withdraw(?string $json): ?string
     $caps = json_decode((string)$json, true);
     if (!is_array($caps)) return null;
 <<<<<<< HEAD
+<<<<<<< HEAD
+=======
+>>>>>>> claude/frontera-140s-agent-78442df3
     $kept = array_filter($caps, static fn($cap): bool => !mp_frontera_console_retired_key($cap)
         && !in_array($cap, [...MP_FRONTERA_CONSOLE_PAYLOADS, MP_FRONTERA_CONSOLE_REJECTED], true)
         && !(is_string($cap) && str_starts_with($cap, MP_FRONTERA_CANDIDATE_RECEIPT)));

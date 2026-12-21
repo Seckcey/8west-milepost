@@ -161,7 +161,11 @@ test('combined agent 1.21.1 advertises the registered collector and pins the rev
   const advertised = worker.slice(start, worker.indexOf('};', start));
   assert.match(advertised, /snmp_collector/i);
   assert.match(agentProject, /Lextm\.SharpSnmpLib" Version="12\.5\.7"/i);
+<<<<<<< HEAD
   assert.match(agentProject, /<Version>1\.36\.0<\/Version>/);
+=======
+  assert.match(agentProject, /<Version>1\.34\.0<\/Version>/);
+>>>>>>> claude/frontera-140s-agent-78442df3
   assert.match(installer, /<File Id="SharpSnmpLibDll" Source="SharpSnmpLib\.dll" KeyPath="yes" \/>/);
 });
 
