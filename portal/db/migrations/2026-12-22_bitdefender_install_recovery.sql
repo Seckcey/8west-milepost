@@ -1,0 +1,54 @@
+/* Additive and repeatable. Two new tables for recovering interrupted Bitdefender installations.
+   No existing row, column, trigger or feature switch changes. No private installer link, ticket,
+   provider text or credential is ever stored here.
+
+   bitdefender_install_exchanges: one row per deployment, created on first use. It holds the wait
+   between attempts to check a queued installation, the one owner of the installer link request, and
+   when the background check last looked at the deployment.
+
+   bitdefender_match_decisions: what a person answered about one Bitdefender record that has this
+   computer's name: the same computer, or an old record. */
+SET NAMES utf8mb4;
+SET time_zone = '+00:00';
+
+CREATE TABLE IF NOT EXISTS bitdefender_install_exchanges (
+ tenant_id INT UNSIGNED NOT NULL,
+ deployment_id BIGINT UNSIGNED NOT NULL,
+ claim_failures SMALLINT UNSIGNED NOT NULL DEFAULT 0,
+ claim_retry_at DATETIME NULL,
+ claim_reason VARCHAR(80) NOT NULL DEFAULT '',
+ phase VARCHAR(16) NOT NULL DEFAULT 'idle',
+ workflow VARCHAR(32) NOT NULL DEFAULT '',
+ actor_role VARCHAR(16) NOT NULL DEFAULT '',
+ exchange_owner CHAR(32) NULL,
+ reserved_at DATETIME NULL,
+ contacted_at DATETIME NULL,
+ settled_at DATETIME NULL,
+ checked_at DATETIME NULL,
+ created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+ PRIMARY KEY (tenant_id, deployment_id),
+ CONSTRAINT fk_bd_install_exchange_tenant FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE RESTRICT,
+ CONSTRAINT fk_bd_install_exchange_deployment FOREIGN KEY (deployment_id) REFERENCES bitdefender_deployments(id) ON DELETE RESTRICT,
+ CONSTRAINT ck_bd_install_exchange_phase CHECK (phase IN ('idle','reserved','contacted','delivered','settled'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+CREATE TABLE IF NOT EXISTS bitdefender_match_decisions (
+ id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+ tenant_id INT UNSIGNED NOT NULL,
+ agent_id INT UNSIGNED NOT NULL,
+ client_id INT UNSIGNED NOT NULL,
+ company_ref VARCHAR(36) NOT NULL,
+ endpoint_ref VARCHAR(35) NOT NULL,
+ decision VARCHAR(16) NOT NULL,
+ decided_by INT UNSIGNED NULL,
+ decided_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ PRIMARY KEY (id),
+ UNIQUE KEY uq_bd_match_decision (tenant_id, agent_id, company_ref, endpoint_ref),
+ KEY idx_bd_match_decision_endpoint (tenant_id, endpoint_ref),
+ CONSTRAINT fk_bd_match_decision_tenant FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE RESTRICT,
+ CONSTRAINT fk_bd_match_decision_agent FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE,
+ CONSTRAINT fk_bd_match_decision_client FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE,
+ CONSTRAINT fk_bd_match_decision_user FOREIGN KEY (decided_by) REFERENCES users(id) ON DELETE SET NULL,
+ CONSTRAINT ck_bd_match_decision CHECK (decision IN ('same_computer','old_record'))
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
