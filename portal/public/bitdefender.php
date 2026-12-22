@@ -225,7 +225,7 @@ try {
 $protection = [];
 $reportState = null;
 if ($query['tab'] === 'computers' && $client !== null) {
-    // Reuse the existing company inventory. No account row can fill in for a failed company read.
+    // Reuse the company inventory. The account report can fill in only with proof of no link.
     $report = mp_bd_protection_from_read($client, $clientRead ?? ['error' => 'customer_connection_unavailable'], bound: $clientBound);
     [$report, $accountEndpoints] = mp_bd_protection_sources($report, (string)$slug, $rawConfig, summaryResult: $summaryResult);
     $local = mp_bd_protection_local(db(), $clientId);

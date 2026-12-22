@@ -65,6 +65,14 @@ foreach ([[503, null], [409, null], [200, false], [200, true]] as [$status, $exp
     bd_customer_check(mp_bd_customer_bound('tenant-a', $uuid, $config, $boundTransport, $now) === $expected
         && $boundCalls === [['GET', 'customer-companies']], "one companies read, HTTP $status");
 }
+$status = 200;
+foreach (['mock' => ['source_mode' => 'mock'] + $catalogue,
+    'orphan' => ['bindings' => [['company_ref' => $refB] + $binding]] + $catalogue] as $case => $list) {
+    $boundCalls = [];
+    bd_customer_check(mp_bd_customer_catalogue($list, $now) === null
+        && mp_bd_customer_bound('tenant-a', $uuid, $config, $boundTransport, $now) === null
+        && $boundCalls === [['GET', 'customer-companies']], "HTTP 200 with $case catalogue leaves the link unknown");
+}
 foreach (['mock', ''] as $source) { $bad = $catalogue; $bad['source_mode'] = $source; bd_customer_check(mp_bd_customer_catalogue($bad, $now) === null, 'source evidence preserved'); }
 foreach (['external_company_id', 'credential', 'installation_link'] as $key) {
     $bad = $catalogue; $bad['companies'][0][$key] = 'private'; bd_customer_check(mp_bd_customer_catalogue($bad, $now) === null, 'private extra field rejected');

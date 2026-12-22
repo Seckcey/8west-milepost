@@ -59,6 +59,13 @@ foreach ([null, true, false] as $bound) {
     customer_check(bd_customer_evidence_reason($owner, $conflict, $goodRead, $bound) === $reason, 'package conflict needs link evidence');
     customer_check(bd_customer_evidence_reason($owner, $outage, $conflict, $bound) === $reason, 'endpoint conflict needs link evidence');
     customer_check(bd_customer_evidence_reason(null, $conflict, $conflict, $bound) === 'customer_evidence_unavailable', 'missing owner wins');
+    customer_check(bd_customer_evidence_reason($owner, $outage, $goodRead, $bound) === 'customer_gateway_unavailable'
+        && bd_customer_evidence_reason($owner, $goodRead, $outage, $bound) === 'customer_gateway_unavailable',
+        'link evidence cannot override an outage on either read');
+    customer_check(bd_customer_evidence_reason($owner, $goodRead, $otherCompany, $bound) === 'customer_mapping_changed',
+        'link evidence cannot override a binding mismatch');
+    customer_check(bd_customer_evidence_reason($owner, $goodRead, $goodRead, $bound) === null,
+        'matching successful reads suffice regardless of link evidence');
 }
 customer_check(bd_customer_evidence_reason($owner, $outage, $goodRead) === 'customer_gateway_unavailable'
     && bd_customer_evidence_reason($owner, $goodRead, $outage) === 'customer_gateway_unavailable', 'either unavailable read identifies the gateway');

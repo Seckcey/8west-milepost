@@ -25,7 +25,7 @@ test('customer mode requires customer storage and both scoped catalogues before 
   assert.match(customerMode, /mp_bd_customer_deployment_pending\(\$rawConfig, \$slug\)/);
   assert.match(customerMode, /bd_customer_storage_ready\(\$pdo\)/);
   const decision = [
-    '$reason = bd_customer_evidence_reason($owner, $catalogue, $inventory);',
+    '$reason = bd_customer_evidence_reason($owner, $catalogue, $inventory, $clientBound);',
     'if ($reason !== null) {',
     "$eligibility = ['ok' => false, 'reason' => $reason];",
     '} else {',
@@ -36,6 +36,15 @@ test('customer mode requires customer storage and both scoped catalogues before 
 
   const deployment = readFileSync('portal/lib/bitdefender_customer_deployment.php', 'utf8');
   const evidenceReason = deployment.match(/^function bd_customer_evidence_reason\b[\s\S]*?^\}/m)?.[0] ?? '';
+  const body = evidenceReason.slice(evidenceReason.indexOf('{')).replace(/\s+/g, ' ');
+  assert.equal(body, [
+    '{',
+    "if ($owner === null) return 'customer_evidence_unavailable';",
+    "if ($bound === false && (($catalogue['error'] ?? null) === 'conflict' || ($inventory['error'] ?? null) === 'conflict')) return 'customer_company_not_linked';",
+    "if (($catalogue['ok'] ?? false) !== true || ($inventory['ok'] ?? false) !== true) return 'customer_gateway_unavailable';",
+    "return bd_customer_binding_same($catalogue['binding'] ?? [], $inventory['binding'] ?? []) ? null : 'customer_mapping_changed';",
+    '}',
+  ].join(' '), 'link evidence can only select the conflict refusal and cannot bypass either read or the binding check');
   assert.match(evidenceReason,
     /return bd_customer_binding_same\(\$catalogue\['binding'\] \?\? \[\], \$inventory\['binding'\] \?\? \[\]\)\s*\?\s*null\s*:\s*'customer_mapping_changed';/,
     'the evidence helper must refuse mismatched package and inventory bindings');

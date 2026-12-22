@@ -119,6 +119,18 @@ foreach ([
     if ($linked) $interrupted = $checked;
     if ($expected === 'not_connected') $unlinked = $checked;
 }
+foreach (['mock' => ['source_mode' => 'mock', 'bindings' => []] + $companies,
+    'orphan' => ['companies' => [], 'bindings' => [$binding]] + $companies] as $case => $rejected) {
+    $resources = [];
+    $read = static function ($url) use (&$resources, $rejected): array {
+        $resources[] = $resource = basename($url);
+        return ['status' => $resource === 'endpoints' ? 409 : 200, 'error' => '', 'body' => json_encode($rejected)];
+    };
+    $checked = mp_bd_protection_report('sample', $clients[1], $raw, $read, $now);
+    protection_check($resources === ['endpoints', 'customer-companies']
+        && $checked['state'] === 'unavailable' && $checked['retry'] === true,
+        "a 409 followed by a rejected $case catalogue is retryable, never proof of disconnection");
+}
 foreach ([true, false, null] as $bound) {
     $expected = $bound === false ? 'not_connected' : 'unavailable';
     foreach (['conflict', 'transport_error'] as $error) {

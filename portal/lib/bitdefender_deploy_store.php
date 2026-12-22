@@ -596,6 +596,9 @@ function bd_deploy_allowed_tenant_slug(PDO $pdo, ?array $rawConfig): ?string
  * technician can see is one the gateway will still resolve a moment later, and a stale browser
  * cannot offer one that has since been retired.
  *
+ * A caller supplying $clientRead has already checked the companies list. In that case,
+ * a null $clientBound means the caller could not tell whether the client is linked.
+ *
  * @return array{
  *   packages:list<array<string,mixed>>, eligibility:array{ok:bool,reason:string},
  *   deployment:?array<string,mixed>, history:list<array<string,mixed>>,
