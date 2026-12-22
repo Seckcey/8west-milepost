@@ -27,7 +27,7 @@ $view = tenant_scope($tenant, static function () use ($id, $since, $tenant): ?ar
         $deployment = null;
     }
     $events = $deployment ? bd_deploy_history(db(), (int)$deployment['id'], 50) : [];
-    return bd_progress_view($deployment, $events, $agent, time());
+    return bd_progress_view($deployment, $events, $agent, time(), $deployment ? bd_claim_wait_reason(db(), $deployment) : '');
 });
 if (!$view) json_err('Not found', 404);
 json_out($view);

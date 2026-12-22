@@ -74,7 +74,7 @@ function bd_customer_confirm_match(PDO $pdo, array $agent, array $deployment, ar
         if ($tenant->fetchColumn() !== 'active' || $owner === null || !bd_customer_owner_matches($owner, $receipt, $slug)
             || $actor === null || $current === null || (int)$current['agent_id'] !== (int)$agent['id']
             || !in_array($current['state'], bd_deploy_reconcile_states(), true) || !empty($current['endpoint_ref'])) throw new MpBitdefenderDeployRefused('Match changed');
-        $items = bd_deploy_apply_ledger_links($listing['data'], bd_deploy_ledger_links($pdo), (int)$agent['id']);
+        $items = bd_match_items($pdo, (int)$agent['id'], $listing['data'], $receipt['binding']['company_ref']);
         if (!bd_deploy_match_confirmable($agent, $items, $ref, bd_deploy_must_ask($pdo, $agent, $items))
             || !bd_deploy_record_match($pdo, (int)$current['id'], ['confidence' => 'confirmed', 'endpoint_ref' => $ref], true)) throw new MpBitdefenderDeployRefused('Match changed');
         bd_deploy_record_event($pdo, (int)$current['id'], $current['state'], $current['state'], 'match_confirmed', (int)$user['id'], 'portal');
@@ -84,8 +84,11 @@ function bd_customer_confirm_match(PDO $pdo, array $agent, array $deployment, ar
     return ['ok', 'Linked. Milepost will check enrollment, policy and selected modules during reconciliation.'];
 }
 
-/** Validate the server-owned job binding at polling claim and again at private-link delivery. */
-function bd_customer_validate_job(PDO $pdo, array $deployment, array $raw, bool $lock = false, ?callable $read = null): array
+/**
+ * Everything Milepost itself knows about one job: requester, client, computer, exact payload and
+ * benefit. No Gateway call, so it can run under locks at the claim and around the link delivery.
+ */
+function bd_customer_validate_binding(PDO $pdo, array $deployment, bool $lock = false): array
 {
     $receipt = bd_customer_receipt($pdo, $deployment);
     $actor = bd_deploy_current_actor($pdo, (int)$deployment['requested_by'], $lock);
@@ -109,13 +112,23 @@ function bd_customer_validate_job(PDO $pdo, array $deployment, array $raw, bool 
     // payload above stays exactly three keys; nothing new reaches the agent.
     $benefit = mp_cbp_job_binding($pdo, $deployment, $lock);
     if ($benefit === false) return ['ok' => false, 'error' => 'customer_request_changed'];
+    return ['ok' => true, 'receipt' => $receipt, 'actor' => $actor, 'benefit' => $benefit];
+}
+
+/** The binding plus the client's current package, read again from the Gateway or passed in by the caller. */
+function bd_customer_validate_job(PDO $pdo, array $deployment, array $raw, bool $lock = false, ?callable $read = null): array
+{
+    $bound = bd_customer_validate_binding($pdo, $deployment, $lock);
+    if (!$bound['ok'] || $bound['receipt'] === null) return $bound;
+    $receipt = $bound['receipt'];
+    $slug = $receipt['binding']['tenant'];
     $response = $read === null ? bd_customer_read($slug, $receipt['binding']['customer_id'], 'packages', $raw)
         : $read($slug, $receipt['binding']['customer_id']);
     if (($response['ok'] ?? false) !== true) return ['ok' => false, 'error' => 'customer_evidence_unavailable', 'retryable' => true];
     if (!bd_customer_binding_same($receipt['binding'], $response['binding'] ?? [])) return ['ok' => false, 'error' => 'customer_mapping_changed'];
     foreach ($response['data'] as $package) {
         if ($package['package_ref'] === $deployment['package_ref'] && $package['facts_hash'] === $receipt['package']['facts_hash']
-            && $package['modules'] === $receipt['package']['modules'] && $package['removes_competitors'] === $deployment['removes_competitors']) return ['ok' => true, 'receipt' => $receipt, 'actor' => $actor, 'benefit' => $benefit];
+            && $package['modules'] === $receipt['package']['modules'] && $package['removes_competitors'] === $deployment['removes_competitors']) return $bound;
     }
     return ['ok' => false, 'error' => 'customer_package_changed'];
 }
@@ -187,7 +200,8 @@ function bd_customer_reconcile(PDO $pdo, array $agent, array $deployment, string
             bd_deploy_transition($pdo, (int)$deployment['id'], 'failed', 'customer_ownership_changed', null, 'reconcile');
         } else {
             $deployment = bd_deploy_by_id($pdo, (int)$deployment['id']) ?? $deployment;
-            $items = bd_deploy_apply_ledger_links($response['data'], bd_deploy_ledger_links($pdo), (int)$agent['id']);
+            // An answered old record is gone here, so it can never verify this installation.
+            $items = bd_match_items($pdo, (int)$agent['id'], $response['data'], $receipt['binding']['company_ref']);
             $ref = $deployment['endpoint_ref'] ?? null;
             if (!mp_security_gateway_reference_valid($ref, 'endpoint')) {
                 $mustAsk = bd_deploy_hostname_shared($pdo, $agent);
@@ -203,7 +217,7 @@ function bd_customer_reconcile(PDO $pdo, array $agent, array $deployment, string
                 $out['endpoint'] = $detail;
                 if (!bd_customer_evidence_ready($detail, $receipt['package'])
                     || strtotime($detail['observed_at']) < strtotime((string)$deployment['created_at'] . ' UTC')) break;
-                $ladder = ['reboot_required', 'awaiting_enrollment', 'policy_applied', 'modules_active', 'succeeded'];
+                $ladder = bd_deploy_provider_ladder((string)$deployment['state'], 'modules_active');
                 $start = array_search($deployment['state'], $ladder, true);
                 if ($start !== false) foreach (array_slice($ladder, $start + 1) as $to) {
                     if (!bd_deploy_transition($pdo, (int)$deployment['id'], $to, $to === 'succeeded' ? 'provider_confirmed' : 'provider_modules_confirmed', null, 'reconcile')) break;

@@ -140,12 +140,23 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             }
         }
       }
-    } elseif ($action === 'bitdefender_deploy') {
-        // Admin, typed confirmation, live catalogue re-check and eligibility all live in the lib,
-        // so the page and any future caller cannot drift apart on what is allowed.
-        [$level, $message] = bd_deploy_handle_request(db(), $agent, $user, $_POST);
-        $_SESSION['bd_deploy_notice'] = ['tenant' => tenant_require(), 'agent' => $id, 'flash' => [$level, $message]];
-        header('Location: agent.php?id=' . $id . '&tab=actions#bitdefender-deploy', true, 303);
+    } elseif (in_array($action, ['bitdefender_deploy', 'bitdefender_match_answer', 'bitdefender_not_installed'], true)) {
+        // Role, typed confirmation, live re-check and eligibility all live in the lib, so the page and
+        // any future caller cannot drift apart on what is allowed. The session is released while the
+        // Gateway answers, so another tab never waits for it.
+        $bdTenant = tenant_require();
+        tenant_bind($bdTenant);
+        session_write_close();
+        [$level, $message] = match ($action) {
+            'bitdefender_match_answer' => bd_match_handle_answer(db(), $agent, $user, $_POST),
+            'bitdefender_not_installed' => bd_deploy_handle_not_installed(db(), $agent, $user, $_POST),
+            default => bd_deploy_handle_request(db(), $agent, $user, $_POST),
+        };
+        session_start_secure();
+        $toReview = $action === 'bitdefender_match_answer' && ($_POST['return'] ?? '') === 'review' && (int)$agent['client_id'] > 0;
+        $_SESSION[$toReview ? 'bd_install_notice' : 'bd_deploy_notice'] = ['tenant' => $bdTenant, 'client' => (int)$agent['client_id'], 'agent' => $id, 'flash' => [$level, $message]];
+        header('Location: ' . ($toReview ? bd_customer_install_url((int)$agent['client_id'], $id)
+            : 'agent.php?id=' . $id . '&tab=actions#bitdefender-deploy'), true, 303);
         exit;
     } elseif ($action === 'bitdefender_confirm_match') {
         // Founder ruling: Milepost guesses and asks when unsure. This is the answer to the ask —

@@ -567,6 +567,19 @@ function mp_bd_auto_name_exists(array $catalogue, string $name): bool
     return false;
 }
 
+/** A refused package read holds setup only on proof that the client has no company. Anything else is checked again. */
+function mp_bd_auto_package_read_error(string $slug, array $row, array $read, array $raw, callable $transport): string
+{
+    if (!isset($read['reason']) && !in_array($read['error'] ?? '', ['not_found', 'conflict'], true)) return $read['error'];
+    $bound = null;
+    if (!isset($read['reason'])) {
+        $companies = mp_bd_customer_read($slug, $raw, $transport);
+        if (!$companies['ok'] && $companies['error'] === 'budget_exceeded') return 'budget_exceeded';
+        $bound = $companies['ok'] ? mp_bd_customer_bound_from($companies['data'], $row['suite_customer_id']) : null;
+    }
+    return mp_bd_customer_failure($read, $bound) === 'not_mapped' ? 'not_bound' : 'catalogue_unavailable';
+}
+
 /** After a refused create, retry the catalogue read itself until there is evidence for this client. */
 function mp_bd_auto_conflict(string $slug, array $row, array $raw, callable $transport): array
 {
@@ -576,8 +589,9 @@ function mp_bd_auto_conflict(string $slug, array $row, array $raw, callable $tra
         if (($read['error'] ?? '') === 'budget_exceeded') return ['budget_exceeded' => true];
         if (in_array($read['error'], ['transport_error','transport_unavailable','gateway_unavailable','rate_limited'], true)) {
             $read['error'] = 'catalogue_unavailable';
-        } elseif ($row['kind'] === 'package' && in_array($read['error'], ['not_found', 'conflict'], true)) {
-            $read['error'] = 'not_bound';
+        } elseif ($row['kind'] === 'package') {
+            $read['error'] = mp_bd_auto_package_read_error($slug, $row, $read, $raw, $transport);
+            if ($read['error'] === 'budget_exceeded') return ['budget_exceeded' => true];
         }
         return mp_bd_auto_next($row, $read, null, time());
     }
@@ -728,8 +742,8 @@ function mp_bd_auto_process(
         $packages = bd_customer_read($slug, $customer, 'packages', $raw, $transport);
         if (!$packages['ok']) {
             if (($packages['error'] ?? '') === 'budget_exceeded') return ['budget_exceeded' => true];
-            return $next(in_array($packages['error'] ?? '', ['not_found', 'conflict'], true)
-                ? ['ok' => false, 'error' => 'not_bound'] : $packages);
+            $error = mp_bd_auto_package_read_error($slug, $row, $packages, $raw, $transport);
+            return $error === 'budget_exceeded' ? ['budget_exceeded' => true] : $next(['ok' => false, 'error' => $error]);
         }
         if (mp_bd_auto_package_satisfied($packages['data'], $row)) return mp_bd_auto_available_result($packages['data'], $row);
         $model = ($createdCompany['company_ref'] ?? null) === $packages['binding']['company_ref']

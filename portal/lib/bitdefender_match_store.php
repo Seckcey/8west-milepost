@@ -1,0 +1,170 @@
+<?php
+declare(strict_types=1);
+/**
+ * Is the Bitdefender record with this computer's name this computer, or an old record?
+ *
+ * A name proves nothing, so a person answers, for one computer, one client company and one record,
+ * before an installation exists. "Same computer" then counts like a link in Milepost's own ledger.
+ * "Old record" removes the record from every match and from the evidence, so it can never show that a
+ * new installation worked. Answers can be changed. An answer starts nothing.
+ */
+require_once __DIR__ . '/bitdefender_deploy_store.php';
+
+const BD_MATCH_DECISIONS = ['same_computer', 'old_record'];
+
+/** The answers for one computer in one company, keyed by record. Empty while the table is missing. */
+function bd_match_decisions(PDO $pdo, int $agentId, ?string $companyRef): array
+{
+    if ($companyRef === null) return [];
+    try {
+        $st = tenant_prepare($pdo, 'SELECT endpoint_ref, decision FROM bitdefender_match_decisions
+            WHERE tenant_id = :tenant AND agent_id = :agent AND company_ref = :company');
+        $st->execute(['tenant' => tenant_require(), 'agent' => $agentId, 'company' => $companyRef]);
+        return $st->fetchAll(PDO::FETCH_KEY_PAIR);
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
+    catch (PDOException) { return []; }
+}
+
+/** @return list<array{agent_id:int,endpoint_ref:string,decision:string}> every answer in this tenant */
+function bd_match_decision_rows(PDO $pdo): array
+{
+    try {
+        $st = tenant_prepare($pdo, 'SELECT m.agent_id, m.endpoint_ref, m.decision FROM bitdefender_match_decisions m
+            JOIN agents a ON a.id = m.agent_id AND a.tenant_id = :agent_tenant AND a.client_id = m.client_id
+            WHERE m.tenant_id = :tenant');
+        $st->execute(['tenant' => tenant_require(), 'agent_tenant' => tenant_require()]);
+        return array_map(static fn(array $row): array => ['agent_id' => (int)$row['agent_id']] + $row, $st->fetchAll(PDO::FETCH_ASSOC));
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
+    catch (PDOException) { return []; }
+}
+
+/** The records that may still say something about this computer: ledger links applied, old records removed. */
+function bd_match_items(PDO $pdo, int $agentId, array $endpoints, ?string $companyRef): array
+{
+    return bd_match_without_old(bd_deploy_apply_ledger_links($endpoints, bd_deploy_ledger_links($pdo), $agentId),
+        bd_match_decisions($pdo, $agentId, $companyRef));
+}
+
+function bd_match_without_old(array $endpoints, array $answers): array
+{
+    return array_values(array_filter($endpoints, static fn(array $item): bool => ($answers[$item['endpoint_ref'] ?? ''] ?? null) !== 'old_record'));
+}
+
+/** Ask while a match is open, and keep a given answer in view so it can be changed. */
+function bd_match_question(array $match, ?array $deployment): array
+{
+    if ($deployment !== null && bd_deploy_state_in_flight((string)$deployment['state']) && $deployment['state'] !== 'pending_verification') return [];
+    return $match['result'] === 'possible' || array_filter(array_column($match['choices'], 'answer')) !== [] ? $match['choices'] : [];
+}
+
+/**
+ * What a complete list of records says about this computer: installed, possible (a person must
+ * answer), old (only rejected records) or none. An unread list is the caller's "unknown".
+ *
+ * @return array{result:string,candidates:array,choices:list<array>}
+ */
+function bd_match_result(PDO $pdo, array $agentRow, array $endpoints, ?string $companyRef): array
+{
+    $agentId = (int)$agentRow['id'];
+    $answers = bd_match_decisions($pdo, $agentId, $companyRef);
+    $links = bd_deploy_ledger_links($pdo);
+    $applied = bd_deploy_apply_ledger_links($endpoints, $links, $agentId);
+    $candidates = bd_deploy_match_candidates($agentRow, bd_match_without_old($applied, $answers));
+    // A record two computers claim is nobody's evidence, but it still blocks a new installation on both.
+    $listed = array_column($endpoints, null, 'endpoint_ref');
+    foreach ($links as $link) {
+        if ($link['agent_id'] === $agentId && isset($listed[$link['endpoint_ref']])) $candidates['owned'] ??= $link['endpoint_ref'];
+    }
+    // Every record a person can answer for, with the answer already given. Another computer's record is not offered.
+    $offered = bd_deploy_match_candidates($agentRow, array_map(
+        static fn(array $item): array => ($answers[$item['endpoint_ref'] ?? ''] ?? null) === 'same_computer'
+            ? array_replace($item, ['milepost_linked' => false, 'milepost_agent_id' => null]) : $item, $applied));
+    $choices = [];
+    foreach ([...$offered['name'], ...$offered['fqdn']] as $choice) {
+        $choices[] = $choice + ['answer' => $answers[$choice['endpoint_ref']] ?? null,
+            'last_seen_at' => $listed[$choice['endpoint_ref']]['last_seen_at'] ?? null];
+    }
+    $open = $candidates['name'] !== [] || $candidates['fqdn'] !== [];
+    return ['result' => match (true) {
+        $candidates['owned'] !== null => 'installed',
+        $open => 'possible',
+        in_array('old_record', array_column($choices, 'answer'), true) => 'old',
+        default => 'none',
+    }, 'candidates' => $candidates, 'choices' => $choices];
+}
+
+/**
+ * Save one answer. The record is read live again and must still be offered for this computer.
+ *
+ * @return array{0:string,1:string} [flash level, message]
+ */
+function bd_match_handle_answer(PDO $pdo, array $agentRow, array $user, array $post, ?array $raw = null, ?callable $transport = null): array
+{
+    $raw ??= is_array($configured = cfg('security_gateway', [])) ? $configured : [];
+    $slug = bd_deploy_allowed_tenant_slug($pdo, $raw);
+    if ($slug === null || !bd_deploy_role_allowed($user, $raw)) return ['err', 'Only an admin or technician can answer this.'];
+    $ref = $post['endpoint_ref'] ?? null;
+    $decision = $post['decision'] ?? null;
+    if (!mp_security_gateway_reference_valid($ref, 'endpoint') || !in_array($decision, BD_MATCH_DECISIONS, true)) return ['err', 'Choose an answer.'];
+    if (!bd_recovery_storage_ready($pdo)) return ['err', 'Milepost cannot save this answer yet. Nothing was changed.'];
+    $agentId = (int)$agentRow['id'];
+    $owner = bd_customer_agent_owner($pdo, $agentId);
+    $read = $owner === null ? [] : bd_customer_read($slug, $owner['suite_customer_id'], 'endpoints', $raw,
+        mp_security_gateway_within(mp_security_gateway_deadline(BD_DEPLOY_CLAIM_SECONDS), $transport));
+    if (($read['ok'] ?? false) !== true) return ['err', 'Milepost could not check Bitdefender right now, so nothing was saved. Try again shortly.'];
+    $company = $read['binding']['company_ref'];
+    $pdo->beginTransaction();
+    try {
+        $active = bd_deploy_lock_scope($pdo, $agentId);
+        $actor = bd_deploy_current_actor($pdo, (int)$user['id'], true);
+        $current = bd_customer_agent_owner($pdo, $agentId, true);
+        $deployment = bd_deploy_latest_for_agent($pdo, $agentId);
+        $offered = array_column(bd_match_result($pdo, $agentRow, $read['data'], $company)['choices'], null, 'endpoint_ref');
+        $saved = ['err', 'That record is no longer offered for this computer. Refresh the page and look again.'];
+        if ($active && $actor !== null && $current !== null && (int)$current['client_id'] === (int)$owner['client_id']
+            && $current['suite_customer_id'] === $owner['suite_customer_id'] && isset($offered[$ref])
+            // The record that already verified an installation is not up for an answer.
+            && ($deployment['endpoint_ref'] ?? null) !== $ref) {
+            // The tenant lock makes this the only writer.
+            $write = isset(bd_match_decisions($pdo, $agentId, $company)[$ref])
+                ? tenant_prepare($pdo, 'UPDATE bitdefender_match_decisions SET client_id = :client, decision = :decision, decided_by = :user, decided_at = :now
+                    WHERE tenant_id = :tenant AND agent_id = :agent AND company_ref = :company AND endpoint_ref = :endpoint')
+                : tenant_prepare($pdo, 'INSERT INTO bitdefender_match_decisions
+                    (tenant_id, agent_id, client_id, company_ref, endpoint_ref, decision, decided_by, decided_at)
+                    VALUES (:tenant, :agent, :client, :company, :endpoint, :decision, :user, :now)');
+            $write->execute(['now' => bd_utc(), 'tenant' => tenant_require(), 'agent' => $agentId, 'client' => (int)$owner['client_id'], 'company' => $company,
+                'endpoint' => $ref, 'decision' => $decision, 'user' => $actor['id']]);
+            mp_audit_write($pdo, tenant_require(), $actor['id'], $agentId, 'bitdefender_match_answer', 'endpoint=' . $ref . ' answer=' . $decision, client_ip(), true);
+            $saved = ['ok', $decision === 'same_computer' ? 'Saved. Bitdefender is already on this computer, so Milepost will not install it again.'
+                : 'Saved as an old record. Nothing was started.'];
+        }
+        $pdo->commit();
+        return $saved;
+    } catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $e; }
+}
+
+/** The question both the install page and the computer page show. */
+function bd_match_render_question(array $choices, array $agent, string $csrf, bool $toReview = false): void
+{
+    if ($choices === []) return;
+    $name = (string)(($agent['display_name'] ?? '') ?: $agent['hostname']);
+    ?>
+    <section class="bd-package" data-bd-match>
+      <h3>Is this the same computer?</h3>
+      <p>Bitdefender lists <?= count($choices) === 1 ? 'a computer' : count($choices) . ' computers' ?> with the name of <?= e($name) ?>. Check before you answer. An answer starts nothing and can be changed.</p>
+      <?php foreach ($choices as $choice): ?>
+        <form method="post" action="agent.php?id=<?= (int)$agent['id'] ?>" class="cp-gap-8">
+          <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+          <?php if ($toReview): ?><input type="hidden" name="return" value="review"><?php endif; ?>
+          <input type="hidden" name="action" value="bitdefender_match_answer">
+          <input type="hidden" name="endpoint_ref" value="<?= e($choice['endpoint_ref']) ?>">
+          <p><strong><?= e($choice['name']) ?></strong><?= $choice['fqdn'] === '' ? '' : ' (' . e($choice['fqdn']) . ')' ?><br>
+            Last seen by Bitdefender: <?= e(mp_bd_workspace_time($choice['last_seen_at'])) ?>.
+            <?php if ($choice['answer'] !== null): ?>Your team answered: <strong><?= $choice['answer'] === 'same_computer' ? 'this computer' : 'an old record' ?></strong>.<?php endif; ?></p>
+          <?php if ($choice['answer'] !== 'same_computer'): ?><button class="btn" type="submit" name="decision" value="same_computer">It is this computer</button><?php endif; ?>
+          <?php if ($choice['answer'] !== 'old_record'): ?><button class="btn" type="submit" name="decision" value="old_record">It is an old record</button><?php endif; ?>
+        </form>
+      <?php endforeach; ?>
+    </section>
+    <?php
+}

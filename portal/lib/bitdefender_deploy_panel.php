@@ -73,13 +73,27 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?ar
       <?php elseif ((string)$deployment['state'] === 'failed'): ?>
         <p class="muted small">Nothing was left running. You can start a new deployment below once the
           cause is understood — repeating the same failure will not fix it.</p>
+      <?php elseif ((string)$deployment['state'] === 'pending_verification'): ?>
+        <p>Milepost cannot tell yet whether Bitdefender is on this computer, so no new installation can start.
+          It keeps checking Bitdefender by itself. You can also look at the computer and answer here.</p>
+        <?php if ($context['may_settle'] ?? false): ?>
+          <form method="post" action="<?= e($action) ?>" class="cp-gap-8">
+            <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+            <input type="hidden" name="action" value="bitdefender_not_installed">
+            <input type="hidden" name="deployment_id" value="<?= e((string)$deployment['id']) ?>">
+            <label class="lbl" for="bd-not-installed">If you checked this computer and Bitdefender is not on it, type <code><?= e(BD_NOT_INSTALLED_CONFIRMATION) ?></code>. This starts nothing.</label>
+            <input id="bd-not-installed" name="confirm" autocomplete="off" required>
+            <button class="btn" type="submit">Bitdefender is not installed</button>
+          </form>
+        <?php endif; ?>
       <?php elseif ((string)$deployment['state'] === 'unknown'): ?>
         <p class="muted small">Milepost could not tell what happened on the computer. Check Bitdefender
           before starting another deployment.</p>
       <?php endif; ?>
 
       <?php if (in_array((string)$deployment['state'], bd_deploy_reconcile_states(), true)): ?>
-        <?php if ($context['may_confirm_match']): ?>
+        <?php if (($context['match_question'] ?? []) !== []): ?>
+        <?php elseif ($context['may_confirm_match']): ?>
           <form method="post" action="<?= e($action) ?>" class="cp-gap-8">
             <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
             <input type="hidden" name="action" value="bitdefender_confirm_match">
@@ -109,9 +123,10 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?ar
       <?php endif; ?>
     <?php endif; ?>
 
+    <?php bd_match_render_question($context['match_question'] ?? [], $agent, $csrf); ?>
     <?php if (!empty($context['package_preparing'])): ?><p class="muted"><?= e(MP_BD_EDR_PREPARING) ?></p><?php endif; ?>
     <?php if (!$context['eligibility']['ok']): ?>
-      <?php if (!$unavailable || $context['eligibility']['reason'] !== 'customer_gateway_unavailable'): ?>
+      <?php if (!$unavailable || !in_array($context['eligibility']['reason'], ['customer_gateway_unavailable', 'customer_gateway_busy', 'customer_gateway_slow'], true)): ?>
         <p class="muted"><?php bd_customer_install_render_reason($context, (int)($agent['client_id'] ?? 0)); ?></p>
       <?php endif; ?>
       <?php if ($installStep === 'update_agent'): $next = mp_bd_protection_next($agent, $status); ?>

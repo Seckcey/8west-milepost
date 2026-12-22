@@ -817,7 +817,8 @@ function mp_cbp_bridge_request(string $body): array
 function mp_cbp_deployment_view(?array $d): ?array
 {
     if ($d === null) return null;
-    return ['state' => (string)$d['state'], 'link_delivered' => $d['link_delivered_at'] !== null,
+    // pending_verification is Milepost's own open question. The bridge contract has no such state: nothing is known yet.
+    return ['state' => $d['state'] === 'pending_verification' ? 'unknown' : (string)$d['state'], 'link_delivered' => $d['link_delivered_at'] !== null,
         'installer_exit_code' => $d['installer_exit_code'] === null ? null : (int)$d['installer_exit_code'],
         'endpoint_ref' => mp_security_gateway_reference_valid($d['endpoint_ref'] ?? null, 'endpoint') ? $d['endpoint_ref'] : null,
         'match_confidence' => in_array($d['match_confidence'] ?? null, bd_deploy_match_confidences(), true) ? $d['match_confidence'] : null];

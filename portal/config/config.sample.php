@@ -821,6 +821,10 @@ return [
         'deploy_enabled'     => false,
         'deploy_key_id'      => '', // nonsecret identity, for example milepost-deploy-v1
         'deploy_hmac_secret' => '', // protected config.php only; third separate 32-256 byte secret
+        // Mark an installation a staff member confirmed, without included protection, as
+        // workflow "staff_install" when asking for its installer link. Set true only after every Security
+        // Gateway that answers this portal accepts that field: older ones refuse the whole request.
+        'staff_install_workflow' => false,
     ],
 
     // --- Included Windows protection for ID customers (T04 P6) ---

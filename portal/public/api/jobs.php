@@ -49,7 +49,8 @@ if ($method === 'GET') {
     // legitimately take much longer than a shell command — WUA download+install, a winget
     // upgrade, a hash-verified RustDesk reinstall, or an SMB push + remote MSI install can run
     // tens of minutes — so they get a 90-minute grace; everything else keeps the 15-minute
-    // cutoff. The transfer sweep owns both the inactivity timeout and the absolute retention deadline.
+    // cutoff. A Bitdefender install may use its own link, download and installer limits in full, so it
+    // gets 60 minutes. The transfer sweep owns both the inactivity timeout and the absolute retention deadline.
     // The existing install result path still accepts a late receipt after ordinary expiry.
     $pdo->prepare(
         script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="expired", finished_at=NOW()
@@ -60,9 +61,20 @@ if ($method === 'GET') {
     $pdo->prepare(
         script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="expired", finished_at=NOW()
          WHERE agent_id=? AND status="running"
-           AND job_type NOT IN ("patch_install","patch_rollback","winget_install","rustdesk_update","lan_deploy","lan_install","file_push","file_pull")
+           AND job_type NOT IN ("patch_install","patch_rollback","winget_install","rustdesk_update","lan_deploy","lan_install","file_push","file_pull","bitdefender_install")
            AND picked_at < (NOW() - INTERVAL ' . MP_SHORT_JOB_RUNNING_TIMEOUT_MINUTES . ' MINUTE)/*script_run_legacy*/')
     )->execute([$agent['id']]);
+    require_once __DIR__ . '/../../lib/bitdefender_install_recovery.php';
+    $pdo->prepare(
+        script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="expired", finished_at=NOW()
+         WHERE agent_id=? AND status="running" AND job_type="bitdefender_install"
+           AND picked_at < (NOW() - INTERVAL ' . BD_INSTALL_RUNNING_MINUTES . ' MINUTE)/*script_run_legacy*/')
+    )->execute([$agent['id']]);
+    // The Gateway is asked here, before any lock. A slow or failed answer then holds back only that
+    // installation: this poll goes on to the next job.
+    $gatewayConfig = cfg('security_gateway', []);
+    $gatewayConfig = is_array($gatewayConfig) ? $gatewayConfig : [];
+    $installEvidence = bd_claim_evidence($pdo, (int)$agent['id'], $gatewayConfig);
 
     // Closed-world claim contract. Re-read and lock the active tenant + authenticated agent before
     // authorizing from platform/capabilities, then lock/claim the job in that same transaction.
@@ -178,6 +190,8 @@ if ($method === 'GET') {
             $pollHold = null;
             while ($next = $stmt->fetch()) {
                 if (native_update_claim_deferred($pdo, $claimAgent, $next)) continue;
+                if ($next['job_type'] === 'bitdefender_install'
+                    && !bd_claim_ready($pdo, (int)$claimAgent['id'], (int)$next['id'], $installEvidence)) continue;
                 if (in_array($next['job_type'], ['patch_install','winget_install'], true)) {
                     require_once __DIR__ . '/../../lib/patch_stop.php';
                     if (!patch_install_claim_allowed($pdo, (int)$claimAgent['id'], $next)) continue;
@@ -265,10 +279,10 @@ if ($method === 'GET') {
                     if ($customerInstall !== null) {
                         $claimAllowed = mp_csi_claim($pdo, $customerInstall, $candidate);
                     } else {
-                        require_once __DIR__ . '/../../lib/bitdefender_deploy_store.php';
                         $receipt = bd_deploy_for_job($pdo, (int)$claimAgent['id'], (int)$candidate['id']);
                         if ($receipt === null) throw new RuntimeException('Bitdefender receipt unavailable');
-                        $decision = bd_customer_validate_job($pdo, $receipt, cfg('security_gateway', []), true);
+                        $decision = bd_customer_validate_job($pdo, $receipt, $gatewayConfig, true,
+                            static fn(): array => $installEvidence['read'] ?? ['ok' => false]);
                         if (!$decision['ok']) {
                             $claimAllowed = false;
                             if (($decision['retryable'] ?? false) !== true) {

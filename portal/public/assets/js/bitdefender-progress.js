@@ -18,9 +18,10 @@
   }
   function showMissing() {
     if (missing && Date.now() - started >= 30000) {
-      status.textContent = 'Nothing was started. The reason is on the page you came from.';
-      clearInterval(timer);
+      status.textContent = 'No installation request has been saved yet. The page you came from says what happened.';
     }
+    // The page behind this window gives up long before this, so nothing is still on its way.
+    if (missing && Date.now() - started >= 300000) clearInterval(timer);
   }
   function render(data) {
     missing = !data.found;
@@ -46,7 +47,9 @@
         : Math.floor(seconds / 60) + ' min ' + (seconds % 60) + ' sec';
       notes.push('Time on this step: ' + duration);
     }
-    if (!deployment.final && !data.computer.online) {
+    if (deployment.waiting) notes.push('Milepost tries again by itself. Other work on this computer continues.');
+    if (deployment.state === 'pending_verification') notes.push('No new installation can start until this is settled. Open the computer in Milepost to answer.');
+    else if (!deployment.final && !data.computer.online) {
       notes.push('This computer is offline. The installation starts when it checks in.');
       if (data.computer.last_seen_at) notes.push('Last seen ' + data.computer.last_seen_at + ' UTC');
     }
@@ -58,7 +61,8 @@
       row.className = step.status;
       if (step.status === 'current') row.setAttribute('aria-current', 'step');
       const marker = document.createElement('span');
-      marker.textContent = { done: 'Done', current: 'In progress', failed: 'Stopped', pending: 'Pending' }[step.status];
+      marker.textContent = { done: 'Done', current: deployment.state === 'pending_verification' ? 'Needs a check' : 'In progress',
+        failed: 'Stopped', pending: 'Pending' }[step.status];
       row.append(marker);
     }
     for (const event of data.events) line(history, event.at + ' UTC · ' + event.text + ' (' + event.source + ')');

@@ -25,6 +25,12 @@ const MP_SECURITY_GATEWAY_REVIEW_REFUSALS = [
     'operation_not_reviewable' => 'This creation request is no longer available for review.',
 ];
 
+/** Why the Gateway refused a customer request. Any other text is dropped, never shown or stored. */
+const MP_SECURITY_GATEWAY_CUSTOMER_REASONS = ['not_mapped', 'authorization_changed', 'package_changed', 'evidence_stale',
+    'connection_required', 'busy', 'conflict', 'provider_timeout', 'service_failure'];
+const MP_SECURITY_GATEWAY_CUSTOMER_REASON_ROUTES = ['customer_packages', 'customer_endpoints', 'customer_installation_link',
+    'customer_companies', 'customer_subscription', 'customer_binding'];
+
 /** Literal-true, default-off release gate. */
 function mp_security_gateway_enabled(?array $raw = null): bool
 {
@@ -300,6 +306,22 @@ function mp_security_gateway_transport(
     if ($tooLarge) return ['status' => $status, 'body' => '', 'error' => 'response_too_large'];
     if ($ok === false) return ['status' => $status, 'body' => '', 'error' => 'transport_error'];
     return ['status' => $status, 'body' => $responseBody, 'error' => ''];
+}
+
+/** When a budget of whole seconds that starts now runs out, on the clock mp_security_gateway_within() reads. */
+function mp_security_gateway_deadline(int $seconds): int
+{
+    return hrtime(true) + $seconds * 1_000_000_000;
+}
+
+/** One time limit shared by every request made through the returned transport. */
+function mp_security_gateway_within(int $deadline, ?callable $transport = null): callable
+{
+    return static function (string $url, array $headers, int $timeout, int $maxBytes, string $method = 'GET', string $requestBody = '') use ($deadline, $transport): array {
+        $left = $deadline - hrtime(true);
+        if ($left <= 0) return ['status' => 0, 'body' => '', 'error' => 'transport_error'];
+        return ($transport ?? 'mp_security_gateway_transport')($url, $headers, min($timeout, (int)ceil($left / 1_000_000_000)), $maxBytes, $method, $requestBody);
+    };
 }
 
 /** The only response headers the customer protection replacement calls read: the two purpose-bound MACs. */
@@ -578,10 +600,14 @@ function mp_security_gateway_request(
             default => 'gateway_unavailable',
         };
         $failure = ['ok' => false, 'error' => $error];
-        if (in_array($resource, ['customer_provision_review','customer_provision_adopt'], true)
-            && strlen($response['body']) <= MP_SECURITY_GATEWAY_MAX_RESPONSE_BYTES) {
+        $known = match (true) {
+            in_array($resource, ['customer_provision_review','customer_provision_adopt'], true) => array_keys(MP_SECURITY_GATEWAY_REVIEW_REFUSALS),
+            in_array($resource, MP_SECURITY_GATEWAY_CUSTOMER_REASON_ROUTES, true) => MP_SECURITY_GATEWAY_CUSTOMER_REASONS,
+            default => [],
+        };
+        if ($known !== [] && strlen($response['body']) <= MP_SECURITY_GATEWAY_MAX_RESPONSE_BYTES) {
             $reason = json_decode($response['body'], true, 8)['error']['reason'] ?? null;
-            if (is_string($reason) && isset(MP_SECURITY_GATEWAY_REVIEW_REFUSALS[$reason])) $failure['reason'] = $reason;
+            if (is_string($reason) && in_array($reason, $known, true)) $failure['reason'] = $reason;
         }
         return $failure;
     }

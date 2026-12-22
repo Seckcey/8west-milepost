@@ -27,6 +27,12 @@ function bd_customer_install_render(array $m): void
           <div><dt>Active protection</dt><dd><?= $detail === null ? 'Provider verification required' : e(mp_security_gateway_protection_label($detail['protection_state'])) ?></dd></div>
         </dl>
         <p class="bd-help">Package selection does not purchase a license. An installation receipt does not prove current protection or MDR monitoring.</p>
+        <?php // Windows turns Microsoft Defender off by itself, so no package decides about it.
+        $otherAv = array_values(array_diff($context['protection']['other_av'] ?? [], ['Microsoft Defender'])); ?>
+        <?php if ($otherAv !== []): ?>
+          <p role="note" class="bd-notice" data-bd-other-av><strong>This computer already has <?= e(implode(', ', $otherAv)) ?>.</strong> What happens to it depends on the package you choose.</p>
+        <?php endif; ?>
+        <?php if (($context['match_question'] ?? []) !== []) bd_match_render_question($context['match_question'], $agent, csrf_token(), true); ?>
         <?php if (!empty($context['package_preparing'])): ?><p class="bd-notice"><?= e(MP_BD_EDR_PREPARING) ?></p><?php endif; ?>
         <?php if (!$context['eligibility']['ok']): ?>
           <p><?php bd_customer_install_render_reason($context, (int)($m['clientId'] ?? 0)); ?></p>
@@ -44,11 +50,11 @@ function bd_customer_install_render(array $m): void
                 <dl class="bd-facts"><?php foreach (mp_bd_workspace_module_labels() as $key => $label): ?>
                   <div><dt><?= e($label) ?></dt><dd><?= e(ucfirst($package['modules'][$key])) ?></dd></div>
                 <?php endforeach; ?></dl>
-                <p><strong>Competing antivirus:</strong> <?= match ($package['removes_competitors']) {
-                    'yes' => 'This package removes other security software from this computer.',
-                    'no' => 'This package reports that it will not remove other security software; existing software may prevent installation.',
-                    default => 'Bitdefender has not confirmed removal behavior. This package may remove existing security software.',
-                } ?></p>
+                <p><strong>Competing antivirus:</strong> <?php $other = $otherAv === [] ? 'other security software' : implode(', ', $otherAv); ?><?= e(match ($package['removes_competitors']) {
+                    'yes' => "This package removes $other from this computer.",
+                    'no' => "This package reports that it will not remove $other; existing software may prevent installation.",
+                    default => "Bitdefender has not confirmed removal behavior. This package may remove $other.",
+                }) ?></p>
                 <?php foreach ($package['warnings'] as $warning): ?><p class="bd-help"><?= e(bd_deploy_warning_text($warning)) ?></p><?php endforeach; ?>
               </div>
             <?php endforeach; ?></fieldset>

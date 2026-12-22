@@ -54,23 +54,32 @@ function mp_bd_protection_local(PDO $pdo, int $clientId, ?int $agentId = null, b
         $st->execute(['tenant' => $tenant, 'agent_tenant' => $tenant]);
         $links = $st->fetchAll(PDO::FETCH_ASSOC);
     }
-    return ['client_id' => $clientId, 'agents' => $agents, 'evidence' => $evidence, 'links' => $links, 'receipt' => $receipt];
+    // What people answered about records that only share a computer's name.
+    $answers = [];
+    if ($agents && !$receiptOnly) {
+        require_once __DIR__ . '/bitdefender_match_store.php';
+        $answers = bd_match_decision_rows($pdo);
+    }
+    return ['client_id' => $clientId, 'agents' => $agents, 'evidence' => $evidence, 'links' => $links, 'receipt' => $receipt, 'answers' => $answers];
 }
 
 /** Accept the same validated customer read used by the installation view. Keep errors out of display text. */
 function mp_bd_protection_from_read(?array $client, array $read, ?int $now = null, ?bool $bound = null): array
 {
     $code = $read['error'] ?? null;
+    $failure = $code === null ? null : mp_bd_customer_failure($read, $bound);
     $state = match (true) {
         $client === null => 'no_client',
         !mp_bd_customer_uuid_valid($client['suite_customer_id'] ?? null), $code === 'customer_connection_unavailable' => 'not_connected',
         ($read['ok'] ?? false) === true && ($read['binding']['customer_id'] ?? null) === $client['suite_customer_id'] => 'ok',
-        $bound === false => 'not_connected',
+        $bound === false, $failure === 'not_mapped' => 'not_connected',
         default => 'unavailable',
     };
     return ['state' => $state, 'client_id' => (int)($client['client_id'] ?? $client['id'] ?? 0),
         'code' => mp_security_gateway_safe_code($code, true), 'checked_at' => gmdate('c', $now ?? time()),
-        'retry' => $state === 'unavailable' && $code === 'conflict',
+        // One delayed second look, only for an answer that can change by itself.
+        'retry' => $state === 'unavailable' && (mp_bd_customer_failure_ambiguous($read)
+            || in_array($read['reason'] ?? null, ['busy', 'provider_timeout', 'evidence_stale'], true)),
         'endpoints' => $state === 'ok' ? $read['data'] : []];
 }
 
@@ -78,7 +87,7 @@ function mp_bd_protection_report(string $slug, ?array $client, array $raw, ?call
 {
     $read = mp_bd_customer_uuid_valid($client['suite_customer_id'] ?? null)
         ? bd_customer_read($slug, $client['suite_customer_id'], 'endpoints', $raw, $transport, $now) : [];
-    $bound = ($read['error'] ?? null) === 'conflict'
+    $bound = mp_bd_customer_failure_ambiguous($read)
         ? mp_bd_customer_bound($slug, $client['suite_customer_id'], $raw, $transport, $now) : null;
     return mp_bd_protection_from_read($client, $read, $now, $bound);
 }
@@ -117,6 +126,11 @@ function mp_bd_protection_client(array $local, array $report, ?array $accountEnd
         $items = array_filter($accountEndpoints ?? [], static fn(array $row): bool => mp_bd_protection_account_current($row, $now));
     }
     $links = $local['links'] ?? [];
+    $rejected = [];
+    foreach ($local['answers'] ?? [] as $answer) {
+        if ($answer['decision'] === 'old_record') $rejected[$answer['agent_id']][$answer['endpoint_ref']] = true;
+        else $links[] = $answer;
+    }
     $refs = array_column($items, null, 'endpoint_ref');
     $old = [];
     foreach ($links as $link) {
@@ -132,7 +146,7 @@ function mp_bd_protection_client(array $local, array $report, ?array $accountEnd
             // The panel selects one agent. A different agent's link outside that selection is not a loose name.
             $ref = $item['endpoint_ref'];
             if ($item['mapping_state'] !== 'needs_review' && (isset($claimed[$ref]) || !empty($refs[$ref]['milepost_linked']))) continue;
-            foreach (mp_bd_workspace_match_names($item['name'] ?? '', $item['fqdn'] ?? '') as $name) $loose[$name] = true;
+            foreach (mp_bd_workspace_match_names($item['name'] ?? '', $item['fqdn'] ?? '') as $name) $loose[$name][$ref] = true;
         }
     }
     $counts = array_fill_keys(array_keys(MP_BD_COMPUTER_STATES), 0);
@@ -140,11 +154,12 @@ function mp_bd_protection_client(array $local, array $report, ?array $accountEnd
     foreach ($agents as $agent) {
         $id = (int)$agent['id'];
         $names = mp_bd_workspace_match_names($agent['hostname'] ?? '', $agent['display_name'] ?? '');
+        $unanswered = static fn(array $byRef): bool => array_diff_key($byRef, $rejected[$id] ?? []) !== [];
         $status = mp_bd_protection_status(['platform' => mp_agent_platform($agent),
             'agent_last_seen_at' => $agent['last_seen_at'] ?? null, 'heartbeat_secs' => $agent['heartbeat_secs'] ?? 60,
             'report' => $report, 'endpoint' => $connected ? ($linked[$id] ?? null) : null,
             'account_endpoint' => !$connected ? ($linked[$id] ?? null) : null,
-            'possible_match' => (bool)array_intersect_key($loose, array_flip($names)),
+            'possible_match' => array_filter(array_intersect_key($loose, array_flip($names)), $unanswered) !== [],
             'stale_link' => isset($old[$id])] + ($local['evidence'][$id] ?? []), $now);
         $computers[$id] = $status;
         $counts[$status['key']]++;
