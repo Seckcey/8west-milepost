@@ -120,8 +120,8 @@ $matches = bd_deploy_match_candidates($computer, []);
 seam_t('an empty customer catalogue explains the missing package even for an eligible computer',
     bd_deploy_catalogue_eligibility($eligible, [], $matches) === ['ok' => false, 'reason' => 'no_package_available']);
 $matches = bd_deploy_match_candidates($computer, [['name' => 'Front-Desk', 'endpoint_ref' => 'ep_' . str_repeat('a', 32)]]);
-seam_t('a provider match still takes precedence over an empty customer catalogue',
-    bd_deploy_catalogue_eligibility($eligible, [], $matches) === ['ok' => false, 'reason' => 'already_protected']);
+seam_t('a computer with the same name still takes precedence over an empty customer catalogue, and asks',
+    bd_deploy_catalogue_eligibility($eligible, [], $matches) === ['ok' => false, 'reason' => 'match_needs_answer']);
 seam_t('an empty legacy catalogue has the same reason and preserves an existing eligibility refusal',
     bd_deploy_catalogue_eligibility($eligible, []) === ['ok' => false, 'reason' => 'no_package_available']
     && bd_deploy_catalogue_eligibility(['ok' => false, 'reason' => 'deployment_in_flight'], [])['reason'] === 'deployment_in_flight');

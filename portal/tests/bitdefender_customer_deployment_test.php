@@ -67,6 +67,28 @@ foreach ([null, true, false] as $bound) {
     customer_check(bd_customer_evidence_reason($owner, $goodRead, $goodRead, $bound) === null,
         'matching successful reads suffice regardless of link evidence');
 }
+// The Gateway's own reason decides. Only not_mapped, or no reason and a verified list without the client, means "not linked".
+foreach (['not_mapped' => 'customer_company_not_linked', 'authorization_changed' => 'customer_mapping_changed',
+    'package_changed' => 'customer_mapping_changed', 'busy' => 'customer_gateway_busy', 'provider_timeout' => 'customer_gateway_slow',
+    'evidence_stale' => 'customer_gateway_unavailable', 'connection_required' => 'customer_gateway_unavailable',
+    'conflict' => 'customer_gateway_unavailable', 'service_failure' => 'customer_gateway_unavailable'] as $why => $reason) {
+    foreach ([null, true, false] as $bound) {
+        foreach (['conflict', 'gateway_unavailable'] as $error) {
+            $refused = ['ok' => false, 'error' => $error, 'reason' => $why];
+            customer_check(bd_customer_evidence_reason($owner, $refused, $goodRead, $bound) === $reason
+                && bd_customer_evidence_reason($owner, $goodRead, $refused, $bound) === $reason, "Gateway reason $why is $reason");
+        }
+    }
+}
+$answer = static fn(string $body, int $status = 409): array => mp_security_gateway_request('tenant-a', 'customer_endpoints',
+    ['base_url' => 'https://gateway.example.test', 'key_id' => 'k', 'hmac_secret' => str_repeat('s', 32), 'timeout_seconds' => 5,
+        'tenant_slugs' => ['tenant-a']],
+    static fn(): array => ['status' => $status, 'error' => '', 'body' => $body], null, null, $uuid);
+customer_check($answer('{"error":{"message":"private text","reason":"busy"}}') === ['ok' => false, 'error' => 'conflict', 'reason' => 'busy'],
+    'the closed reason is kept and the message is dropped');
+foreach (['', '{}', 'x', '{"error":"busy"}', '{"error":{"reason":"private-code"}}', '{"error":{"reason":["busy"]}}'] as $body) {
+    customer_check($answer($body) === ['ok' => false, 'error' => 'conflict'], 'a missing or unknown reason stays unknown');
+}
 customer_check(bd_customer_evidence_reason($owner, $outage, $goodRead) === 'customer_gateway_unavailable'
     && bd_customer_evidence_reason($owner, $goodRead, $outage) === 'customer_gateway_unavailable', 'either unavailable read identifies the gateway');
 customer_check(bd_customer_evidence_reason($owner, $goodRead, $otherCompany) === 'customer_mapping_changed', 'successful reads from different companies require a fresh mapping review');

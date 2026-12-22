@@ -119,6 +119,8 @@ foreach ([
     'no_package_available' => ['Bitdefender has no installation package for this client yet. Create one in GravityZone or in Protection, then refresh.',
         'href="bitdefender.php?tab=products&amp;client_id=23"'],
     'customer_gateway_unavailable' => ['Milepost could not reach Bitdefender for this client right now. Try again shortly.', null],
+    'customer_gateway_busy' => ['Milepost is already checking Bitdefender for this client. Try again in a minute.', null],
+    'customer_gateway_slow' => ['Bitdefender took too long to answer for this client. Try again in a minute.', null],
 ] as $reason => [$text, $link]) {
     $blocked = ['eligibility' => ['ok' => false, 'reason' => $reason], 'may_request' => false, 'packages' => []];
     foreach ([$render($blocked), $renderInstallation($blocked)] as $html) {

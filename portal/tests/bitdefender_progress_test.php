@@ -33,7 +33,8 @@ $refusals = [
     'endpoint_archived', 'unknown_job_type', 'unknown_platform', 'platform_not_allowed', 'capability_missing',
     'agent_version_unsupported', 'deployment_in_flight', 'already_protected', 'provider_evidence_stale',
     'provider_evidence_unknown', 'customer_evidence_unavailable', 'customer_company_not_linked',
-    'customer_gateway_unavailable', 'customer_mapping_changed', 'no_package_available', 'package_not_offered',
+    'customer_gateway_unavailable', 'customer_gateway_busy', 'customer_gateway_slow', 'customer_mapping_changed',
+    'match_needs_answer', 'no_package_available', 'package_not_offered',
     'review_expired', 'review_changed', 'benefit_refused', 'replacement_requires_preparation', 'replacement_not_included',
     'customer_authorization_changed', 'customer_ownership_changed', 'customer_request_changed', 'customer_package_changed',
     'customer_deployment_not_connected', 'create_failed',
@@ -62,17 +63,21 @@ foreach (['agent_version_unsupported', 'capability_missing'] as $code) {
         str_contains(bd_deploy_outcome_text($code), 'needs agent 1.25.2 or newer'));
 }
 
+foreach (bd_deploy_recovery_reasons() as $code) {
+    progress_case("$code has its own words", static fn() => bd_deploy_outcome_text($code) !== bd_deploy_outcome_text('unrecognized'));
+}
+
 $labels = [
     'requested' => 'Requested', 'picked_up' => 'Picked up by the computer',
     'downloading' => 'Downloading the installer', 'verified' => 'Installer checked',
-    'installing' => 'Installing', 'awaiting' => 'Waiting for Bitdefender to confirm', 'protected' => 'Protected',
+    'installing' => 'Installing', 'awaiting' => 'Waiting for Bitdefender to confirm', 'protected' => 'Installation verified',
 ];
 progress_case('ordered step labels', static fn() => bd_progress_steps() === $labels);
 $states = [
     'requested' => 'requested', 'authorized' => 'requested', 'link_acquired' => 'picked_up', 'delivered' => 'picked_up',
     'downloading' => 'downloading', 'verified' => 'verified', 'installing' => 'installing',
     'reboot_required' => 'awaiting', 'awaiting_enrollment' => 'awaiting', 'policy_applied' => 'awaiting',
-    'edr_active' => 'awaiting', 'modules_active' => 'awaiting', 'succeeded' => 'protected',
+    'edr_active' => 'awaiting', 'modules_active' => 'awaiting', 'pending_verification' => 'awaiting', 'succeeded' => 'protected',
 ];
 $now = 1797700000;
 $at = gmdate('Y-m-d H:i:s', $now - 43);

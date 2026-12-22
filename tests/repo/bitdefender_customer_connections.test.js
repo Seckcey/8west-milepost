@@ -40,11 +40,17 @@ test('customer mode requires customer storage and both scoped catalogues before 
   assert.equal(body, [
     '{',
     "if ($owner === null) return 'customer_evidence_unavailable';",
-    "if ($bound === false && (($catalogue['error'] ?? null) === 'conflict' || ($inventory['error'] ?? null) === 'conflict')) return 'customer_company_not_linked';",
-    "if (($catalogue['ok'] ?? false) !== true || ($inventory['ok'] ?? false) !== true) return 'customer_gateway_unavailable';",
+    '$failures = [];',
+    'foreach ([$catalogue, $inventory] as $read) {',
+    "if (($read['ok'] ?? false) !== true) $failures[mp_bd_customer_failure($read, $bound)] = true;",
+    '}',
+    "foreach (['not_mapped' => 'customer_company_not_linked', 'changed' => 'customer_mapping_changed', 'busy' => 'customer_gateway_busy',",
+    "'slow' => 'customer_gateway_slow', 'unavailable' => 'customer_gateway_unavailable'] as $failure => $reason) {",
+    'if (isset($failures[$failure])) return $reason;',
+    '}',
     "return bd_customer_binding_same($catalogue['binding'] ?? [], $inventory['binding'] ?? []) ? null : 'customer_mapping_changed';",
     '}',
-  ].join(' '), 'link evidence can only select the conflict refusal and cannot bypass either read or the binding check');
+  ].join(' '), 'a failed read always refuses, and only the binding check can end without a refusal');
   assert.match(evidenceReason,
     /return bd_customer_binding_same\(\$catalogue\['binding'\] \?\? \[\], \$inventory\['binding'\] \?\? \[\]\)\s*\?\s*null\s*:\s*'customer_mapping_changed';/,
     'the evidence helper must refuse mismatched package and inventory bindings');

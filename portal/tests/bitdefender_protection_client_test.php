@@ -145,6 +145,18 @@ foreach ([true, false, null] as $bound) {
         && mp_bd_protection_from_read($clients[1], ['error' => 'customer_connection_unavailable'], $now, $bound)['state'] === 'not_connected',
         'local facts and matching live reads take precedence');
 }
+// A reason from the Gateway settles the meaning, so the company list is not read.
+foreach (['not_mapped' => ['not_connected', false], 'busy' => ['unavailable', true], 'provider_timeout' => ['unavailable', true],
+    'evidence_stale' => ['unavailable', true], 'authorization_changed' => ['unavailable', false], 'service_failure' => ['unavailable', false],
+    'connection_required' => ['unavailable', false]] as $why => [$expected, $retry]) {
+    $resources = [];
+    $read = static function ($url) use (&$resources, $why): array {
+        $resources[] = basename($url);
+        return ['status' => 409, 'error' => '', 'body' => json_encode(['error' => ['message' => 'x', 'reason' => $why]])];
+    };
+    $checked = mp_bd_protection_report('sample', $clients[1], $raw, $read, $now);
+    protection_check($resources === ['endpoints'] && $checked['state'] === $expected && $checked['retry'] === $retry, "Gateway reason $why");
+}
 $report = mp_bd_protection_report('sample', $clients[1], $raw, $transport, $now);
 $account[0]['last_seen_at'] = gmdate('c', $now);
 $account[0]['protection_state'] = 'agent_current';

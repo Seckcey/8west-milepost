@@ -272,8 +272,17 @@
   {
     "file": "portal/public/api/jobs.php",
     "context": "route:GET",
-    "signature": "c2e87d30b8ccdf49b23559abd4060dcd65f6499ecc34859a637c8450ca8a786c",
-    "sql": "update jobs set status=\"expired\", finished_at=now() where agent_id=? and status=\"running\" and job_type not in (\"patch_install\",\"patch_rollback\",\"winget_install\",\"rustdesk_update\",\"lan_deploy\",\"lan_install\",\"file_push\",\"file_pull\") and picked_at < (now() - interval {{mp_short_job_running_timeout_minutes}} minute)/*script_run_legacy*/",
+    "signature": "690858b5399193080778c6f65d6922f158ca16c7eed0903c82dd54406ce5a6e4",
+    "sql": "update jobs set status=\"expired\", finished_at=now() where agent_id=? and status=\"running\" and job_type not in (\"patch_install\",\"patch_rollback\",\"winget_install\",\"rustdesk_update\",\"lan_deploy\",\"lan_install\",\"file_push\",\"file_pull\",\"bitdefender_install\") and picked_at < (now() - interval {{mp_short_job_running_timeout_minutes}} minute)/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
+    "file": "portal/public/api/jobs.php",
+    "context": "route:GET",
+    "signature": "142a7f77726dfc0fe58a61580d03f4923af7126eac1b8fcfba148ec9989d239f",
+    "sql": "update jobs set status=\"expired\", finished_at=now() where agent_id=? and status=\"running\" and job_type=\"bitdefender_install\" and picked_at < (now() - interval {{bd_install_running_minutes}} minute)/*script_run_legacy*/",
     "alias": "jobs",
     "handling": "exclude",
     "next_slice": "exclude"

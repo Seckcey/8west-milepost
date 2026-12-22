@@ -12,7 +12,7 @@ function edr_check(bool $ok, string $message): void {
 function e(string $value): string { return htmlspecialchars($value, ENT_QUOTES, 'UTF-8'); }
 function csrf_token(): string { return str_repeat('a', 64); }
 // The real POST handler receives the same live offers as the UI. Isolate its DB and audit boundaries.
-function bd_deploy_page_context(PDO $pdo, array $agent, array $user, array $raw): array { return $GLOBALS['postContext']; }
+function bd_deploy_page_context(PDO $pdo, array $agent, array $user, array $raw, ...$more): array { return $GLOBALS['postContext']; }
 function audit(?int $userId, ?int $agentId, string $action, string $detail): void {
     $GLOBALS['postAudit'] = [$userId, $agentId, $action, $detail];
 }

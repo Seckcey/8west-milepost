@@ -154,7 +154,8 @@ foreach ([
     'endpoint_archived', 'unknown_job_type', 'unknown_platform', 'platform_not_allowed', 'capability_missing',
     'agent_version_unsupported', 'deployment_in_flight', 'already_protected', 'provider_evidence_stale',
     'provider_evidence_unknown', 'customer_evidence_unavailable', 'customer_company_not_linked',
-    'customer_gateway_unavailable', 'customer_mapping_changed', 'no_package_available', 'package_not_offered',
+    'customer_gateway_unavailable', 'customer_gateway_busy', 'customer_gateway_slow', 'customer_mapping_changed',
+    'match_needs_answer', 'no_package_available', 'package_not_offered',
     'review_expired', 'review_changed', 'benefit_refused', 'replacement_requires_preparation', 'replacement_not_included',
     'customer_authorization_changed', 'customer_ownership_changed', 'customer_request_changed', 'customer_package_changed',
     'customer_deployment_not_connected', 'create_failed',
@@ -174,7 +175,7 @@ foreach ([
 ] as $state) {
     bd_t("F1 the state vocabulary contains $state", in_array($state, $states, true));
 }
-bd_t('F2 the vocabulary is closed', count($states) === 16);
+bd_t('F2 the vocabulary is closed', count($states) === 17);
 bd_t('F3 terminal states are exactly the four end states',
     bd_deploy_terminal_states() === ['succeeded', 'failed', 'canceled', 'unknown']);
 bd_t('F4 the happy path advances one step at a time',
@@ -368,8 +369,27 @@ bd_t('K9 reconcile reasons are their own vocabulary, distinct from agent outcome
     && bd_deploy_reconcile_reason('edr_active') === 'provider_edr_active'
     && bd_deploy_reconcile_reason('policy_applied') === 'provider_policy_applied'
     && bd_deploy_reconcile_reason('awaiting_enrollment') === 'provider_enrolled');
-bd_t('K10 only the four provider-side live states are reconciled',
-    bd_deploy_reconcile_states() === ['reboot_required', 'awaiting_enrollment', 'policy_applied', 'edr_active', 'modules_active']);
+bd_t('K10 only provider-side live states and a computer that needs a check are reconciled',
+    bd_deploy_reconcile_states() === ['pending_verification', 'reboot_required', 'awaiting_enrollment', 'policy_applied', 'edr_active', 'modules_active']);
+
+/* ── K2. an unclear result is a question, never "failed" and never free to start again ── */
+foreach (['already_installed', 'unknown_error', 'installer_timeout'] as $code) {
+    bd_t("K11 $code after a delivered link needs a check",
+        bd_deploy_state_for_report(['link_delivered_at' => '2026-12-22 10:00:00'], $code) === 'pending_verification');
+    // "Already installed" is what the computer itself found, before it asked for a link.
+    bd_t("K12 $code without a delivered link",
+        bd_deploy_state_for_report(['link_delivered_at' => null], $code) === ($code === 'already_installed' ? 'pending_verification' : 'failed'));
+}
+bd_t('K13 a computer that needs a check stays reserved', !in_array('pending_verification', bd_deploy_terminal_states(), true));
+foreach (['authorized', 'link_acquired', 'delivered', 'downloading', 'verified', 'installing', 'reboot_required', 'awaiting_enrollment'] as $from) {
+    bd_t("K14 $from can need a check", bd_deploy_transition_allowed($from, 'pending_verification'));
+}
+foreach (['authorized', 'link_acquired', 'delivered', 'installing', 'policy_applied', 'succeeded'] as $to) {
+    bd_t("K15 a computer that needs a check never returns to $to", !bd_deploy_transition_allowed('pending_verification', $to));
+}
+foreach (bd_deploy_recovery_reasons() as $code) {
+    bd_t("K16 $code is a reason an event may carry", bd_deploy_event_reason($code) === $code);
+}
 
 /* ── L. asking when unsure: the choices a person may confirm ───────────────────────── */
 $endpointRef2 = 'ep_' . str_repeat('d', 32);

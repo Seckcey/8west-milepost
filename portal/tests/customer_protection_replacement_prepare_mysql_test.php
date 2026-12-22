@@ -211,6 +211,15 @@ check($level==='err' && $jobs($agentB)===1,'a second INSTALL of the same step cr
 
 // 6. The first link: a fresh grant outside the locks, rechecked under the handoff transaction.
 $deploymentB=bd_deploy_by_id($p,(int)$newB['deployment_id']);
+// The staff workflow is for ordinary staff installs only: a replacement's link request never carries it.
+mp_test_execute_sql_file($p,mp_test_migration('2026-12-22_bitdefender_install_recovery.sql'));
+require_once $root.'/lib/bitdefender_link_exchange.php';
+$jobB=$p->query('SELECT id,payload FROM jobs WHERE id='.(int)$deploymentB['job_id'])->fetch(PDO::FETCH_ASSOC);
+$p->exec("UPDATE jobs SET status='running',picked_at=UTC_TIMESTAMP() WHERE id=".(int)$jobB['id']);
+$reservedB=bd_link_reserve($p,(int)$agentB['id'],(int)$jobB['id'],(int)$deploymentB['id'],json_decode($jobB['payload'],true)['ticket'],true);
+check($reservedB['workflow']==='' && $reservedB['benefit']!==null && $p->query('SELECT workflow FROM bitdefender_install_exchanges WHERE deployment_id='.(int)$deploymentB['id'])->fetchColumn()==='',
+    'a replacement never asks for the staff workflow, even when it is switched on');
+$p->exec("UPDATE jobs SET status='queued',picked_at=NULL WHERE id=".(int)$jobB['id']);
 // Replacement admission switched off during the link's Gateway wait: the handoff recheck refuses, nothing is linked.
 $link=mp_cprp_link_prepare($p,mp_cprp_link_step($p,$deploymentB),
     $during(static function():void { $GLOBALS['CONFIG']['customer_protection']['replacement_enabled']=false; }));
@@ -219,6 +228,10 @@ $GLOBALS['CONFIG']['customer_protection']['replacement_enabled']=true;
 check($refused && array_column(mp_cprp_events($p,$stepB['step_id']),'event_kind')===['proposed','prepared','job_created']
     && bd_deploy_by_id($p,(int)$newB['deployment_id'])['link_delivered_at']===null,'replacement admission off during the first link\'s wait: no link_prepared and no handoff');
 $link=mp_cprp_link_prepare($p,mp_cprp_link_step($p,$deploymentB),$transport);
+// The grant lasts 30 seconds. A Gateway answer that comes later than that hands over nothing.
+$slow=$link;$slow['prepared']['grant']['expires_at']=time();
+$p->beginTransaction();$refused=denied(fn()=>mp_cprp_link_recheck($p,$slow));$p->rollBack();
+check($refused && bd_deploy_by_id($p,(int)$newB['deployment_id'])['link_delivered_at']===null,'an expired replacement grant delivers no link');
 $p->beginTransaction(); mp_cprp_link_recheck($p,$link); $p->commit();
 check(array_column(mp_cprp_events($p,$stepB['step_id']),'event_kind')===['proposed','prepared','job_created','link_prepared'],'the first link records its own fresh grant');
 check(denied(fn()=>mp_cprp_link_prepare($p,mp_cprp_link_step($p,$deploymentB),$transport)),'only the first link is re-prepared');

@@ -97,8 +97,8 @@ test('only provider evidence, read by the reconcile loop, moves a deployment pas
   // The endpoint page reconciles before it renders, through the two READ-ONLY gateway readers.
   assert.match(STORE, /function bd_deploy_reconcile\(/);
   assert.match(STORE, /bd_deploy_reconcile\(\s*\$pdo,\s*\$agentRow,\s*\$deployment,\s*\$slug,/);
-  assert.match(STORE, /mp_security_gateway_read_endpoints\(\$tenant, \$rawConfig\)/);
-  assert.match(STORE, /mp_security_gateway_read_endpoint\(\$tenant, \$ref, \$rawConfig\)/);
+  assert.match(STORE, /mp_security_gateway_read_endpoints\(\$tenant, \$rawConfig, \$transport\)/);
+  assert.match(STORE, /mp_security_gateway_read_endpoint\(\$tenant, \$ref, \$rawConfig, \$transport\)/);
   // Every reconcile move is recorded as the provider's word, never the agent's.
   assert.match(STORE, /bd_deploy_transition\(\$pdo, \$id, \$to, bd_deploy_reconcile_reason\(\$to\), null, 'reconcile'\)/);
   // The agent channel never reconciles and never names a provider-side state.
@@ -335,11 +335,14 @@ test('agent reports walk the agent-side ladder and can never reach a provider-si
   }
   assert.match(BD_INSTALL, /\$moved = bd_deploy_walk\(\$pdo, \$deploymentId, \$target, \$outcome === 'ok' \? '' : \$outcome, 'agent'\);/,
     'the progress handler must walk, not single-step');
-  // Recovery from a finished job runs before the provider reconcile and only from an agent state.
-  assert.match(STORE, /in_array\(\(string\)\$deployment\['state'\], bd_deploy_agent_ladder\(\), true\)\) \{\n\s+\$deployment = bd_deploy_recover_from_job\(\$pdo, \$deployment\);/);
-  assert.match(STORE, /bd_deploy_walk\(\$pdo, \$id, bd_deploy_state_for_outcome\(\$code\), \$code === 'ok' \? '' : \$code, 'reconcile'\)/);
+  // Recovery from a job that is over runs before the provider reconcile, for any unfinished installation.
+  const recovery = read('portal/lib/bitdefender_install_recovery.php');
+  assert.match(STORE, /bd_deploy_state_in_flight\(\(string\)\$deployment\['state'\]\)\) \{\n\s+\$deployment = bd_deploy_recover_from_job\(\$pdo, \$deployment\);/);
+  assert.match(recovery, /bd_deploy_walk\(\$pdo, \$id, \$found\[0\], \$found\[1\], 'reconcile'\)/);
+  assert.doesNotMatch(recovery, /'(?:policy_applied|edr_active|modules_active)'|\['succeeded'/, 'an investigation can never claim protection');
+  assert.doesNotMatch(recovery, /mp_job_insert|bd_deploy_create\(|installation_link/, 'an investigation starts nothing and asks for no link');
   // The job read is a direct prepare (jobs/agents are not seam-registered) that still carries the tenant predicate.
-  assert.match(STORE, /FROM jobs j\n\s+JOIN agents a ON a\.id = j\.agent_id\n\s+WHERE j\.id = :job AND j\.agent_id = :agent AND a\.tenant_id = :tenant/);
+  assert.match(recovery, /FROM jobs j JOIN agents a ON a\.id = j\.agent_id\n\s+WHERE j\.id = :job AND j\.agent_id = :agent AND a\.tenant_id = :tenant/);
 });
 
 test('the deploy identity may POST exactly the installation-link route and nothing else', () => {
@@ -415,7 +418,7 @@ test('the browser can never choose the package facts that get recorded', () => {
   // reach the ledger are taken from the catalogue the gateway returns at submit time, so a stale
   // or forged reference cannot smuggle a different package or a reassuring warning.
   const handler = STORE.slice(STORE.indexOf('function bd_deploy_handle_request'), STORE.indexOf('function bd_deploy_reason_text'));
-  assert.match(handler, /bd_deploy_page_context\(\$pdo, \$agentRow, \$user, \$rawConfig\)/,
+  assert.match(handler, /bd_deploy_page_context\(\$pdo, \$agentRow, \$user, \$rawConfig,\s*mp_security_gateway_within\(mp_security_gateway_deadline\(BD_DEPLOY_SUBMIT_SECONDS\), \$transport\), protection: \[\]\)/,
     'the handler must re-read the live catalogue, not trust the form');
   assert.match(handler, /hash_equals\(\(string\)\$package\['package_ref'\], \$packageRef\)/);
   assert.match(handler, /bd_deploy_create\(\s*\n?\s*\$pdo,\s*\n?\s*\(int\)\$agentRow\['id'\],\s*\n?\s*\$chosen,/,

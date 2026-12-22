@@ -72,7 +72,7 @@ function mp_cbp_context(): array
     if (!empty($_SESSION['test_benefit_context'])) return [];
     throw new MpCbpRefused('benefit_member_unresolved');
 }
-function bd_deploy_page_context(): array
+function bd_deploy_page_context(...$ignored): array
 {
     $customer = '00000000-0000-4000-8000-000000000001';
     $deployment = isset($_GET['state']) ? ['state' => $_GET['state'], 'state_reason' => '',
