@@ -37,6 +37,7 @@ if ($LASTEXITCODE -ne 0) { throw 'The source of the accepted pilot is not availa
 # Use the old tunnel implementation even if the new scheduler or reader cannot initialize.
 $restore = @('agent/FronteraTunnel', 'agent/FronteraTunnel.Tests', 'agent/EightWestAgent/WorkerFrontera.cs',
     'agent/EightWestAgent/WorkerFronteraRun.cs', 'agent/EightWestAgent/FronteraConsoleInstallation.cs',
+    'agent/EightWestAgent/FronteraConsoleAttempt.cs',
     'agent/EightWestAgent/NoRedirectRealtimeWebSocket.cs', 'agent/EightWestAgent.Tests/FronteraHeartbeatTests.cs')
 & git -C $out restore --source=$accepted --worktree -- @restore
 if ($LASTEXITCODE) { throw 'Cannot recover the accepted desktop implementation.' }

@@ -48,6 +48,10 @@ test('the way back is the accepted pilot with a version above this one', () => {
   assert.match(recovery, /\$accepted = 'e20f1141a4d10d3b0cb06aec7000d57cc6d280e4'/);
   assert.match(recovery, /return \$Matches\[1\] \+ '\.' \+ \(\[int\]\$Matches\[2\] \+ 1\)/);
   assert.doesNotMatch(recovery, /git push|signtool|msiexec/i);
+  // The older tunnel comes with every Agent file that writes its records. One left behind does not build.
+  for (const file of fs.readdirSync(path.join(REPO_ROOT, 'agent/EightWestAgent')).filter((name) => name.endsWith('.cs'))) {
+    if (/new FronteraControlMessage\(/.test(read(`agent/EightWestAgent/${file}`))) assert.ok(recovery.includes(`'agent/EightWestAgent/${file}'`), file);
+  }
   const pilot = /<Version>([\d.]+)<\/Version>/.exec(read('agent/EightWestAgent/EightWestAgent.csproj'))[1];
   assert.ok(number(pilot) > number('1.40.0'), 'a pilot comes after the last accepted one');
 });
