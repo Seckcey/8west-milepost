@@ -111,7 +111,7 @@ seam_t('S7 no SQL in the store interpolates a variable into the statement text',
 require_once __DIR__ . '/../lib/bitdefender_deploy.php';
 require_once __DIR__ . '/../lib/security_gateway.php';
 seam_t('only a non-null customer evidence reason blocks the packages branch',
-    preg_match('/\$(\w+)\s*=\s*bd_customer_evidence_reason\(\$owner, \$catalogue, \$inventory\);\s*'
+    preg_match('/\$(\w+)\s*=\s*bd_customer_evidence_reason\(\$owner, \$catalogue, \$inventory, \$clientBound\);\s*'
         . 'if\s*\(\$\1 !== null\)\s*\{\s*\$eligibility = \[\'ok\' => false, \'reason\' => \$\1\];\s*'
         . '\} else \{\s*\$packages = \$catalogue\[\'data\'\];/', $source) === 1);
 $eligible = ['ok' => true, 'reason' => 'ok'];

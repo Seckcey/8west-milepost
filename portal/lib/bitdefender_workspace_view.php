@@ -207,7 +207,10 @@ function mp_bd_workspace_render(array $m): void
     <div class="bd-notice"><strong>Product changes need licensing and package configuration.</strong>
       <p>Selecting a module filter below finds existing packages. It does not purchase an add-on or change a client's protection.</p></div>
     <div class="bd-section-head"><h2>Available installation packages</h2><span>Windows · Managed Milepost computers</span></div>
-    <?php if ($clientId > 0 && $m['packages'] === null): ?>
+    <?php if ($clientId > 0 && $m['packages'] === null && $m['deployEnabled'] && array_key_exists('clientBound', $m) && $m['clientBound'] !== false): ?>
+      <div class="bd-empty"><strong>Client packages could not be read just now.</strong>
+        <p><a href="<?= e(mp_bd_workspace_url('products', $clientId)) ?>">Try again.</a></p></div>
+    <?php elseif ($clientId > 0 && $m['packages'] === null): ?>
       <div class="bd-empty"><strong>Client installation packages are not connected yet.</strong>
         <p>Verify this client's company connection, then refresh its packages. <a href="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>#client-connection">Review client connection</a>.</p></div>
     <?php elseif ($m['packages'] === null): ?>
@@ -361,6 +364,6 @@ function mp_bd_workspace_render(array $m): void
     <p class="bd-help">Managed Milepost computers are not MDR consumption. Included bundle components and the aggregate endpoint count must not become duplicate charges. Removing a computer does not erase earlier usage in the billing period.</p>
   <?php endif; ?>
 </div>
-<script src="assets/js/bitdefender.js?v=6" defer></script>
+<script src="assets/js/bitdefender.js?v=7" defer></script>
 <?php
 }

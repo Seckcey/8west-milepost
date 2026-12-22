@@ -182,6 +182,8 @@ if ($customerVisible && ($clientId > 0 || in_array($query['tab'],['computers','p
     $result = mp_bd_customer_read($slug, $rawConfig);
     $customerCatalogue = $result['ok'] ? $result['data'] : null;
 }
+$clientBound = $client === null ? null : ($customerVisible
+    ? mp_bd_customer_bound_from($customerCatalogue, $client['suite_customer_id'] ?? null) : false);
 $mapping = $customerCatalogue['bindings'][$client['suite_customer_id'] ?? ''] ?? null;
 if ($autoVisible && $canProvision && $mapping !== null && ($method === 'GET' || $setEdrChoice)) {
     $binding = ['tenant' => $slug, 'customer_id' => $mapping['customer_id'], 'company_ref' => $mapping['company_ref'],
@@ -223,8 +225,8 @@ try {
 $protection = [];
 $reportState = null;
 if ($query['tab'] === 'computers' && $client !== null) {
-    // Reuse the existing company inventory. No account row can fill in for a failed company read.
-    $report = mp_bd_protection_from_read($client, $clientRead ?? ['error' => 'customer_connection_unavailable']);
+    // Reuse the company inventory. The account report can fill in only with proof of no link.
+    $report = mp_bd_protection_from_read($client, $clientRead ?? ['error' => 'customer_connection_unavailable'], bound: $clientBound);
     [$report, $accountEndpoints] = mp_bd_protection_sources($report, (string)$slug, $rawConfig, summaryResult: $summaryResult);
     $local = mp_bd_protection_local(db(), $clientId);
     $protection = mp_bd_protection_client($local, $report, $accountEndpoints, $tenantId)['computers'];
@@ -276,7 +278,7 @@ $installationContext = null; $installationReview = null; $installationFlash = nu
 $basis = null;
 if ($installationAgent !== null) {
     $installationContext = bd_deploy_page_context(db(), $installationAgent, $user, $rawConfig,
-        clientRead: $clientRead, protection: $protection[(int)$installationAgent['id']] ?? null);
+        clientRead: $clientRead, protection: $protection[(int)$installationAgent['id']] ?? null, clientBound: $clientBound);
     if (($installationContext['may_request'] ?? false) && ($installationContext['customer'] ?? null) !== null) {
         try {
             $basis = mp_cbp_install_basis(db(), $installationAgent, $installationContext['customer']);
@@ -299,7 +301,7 @@ if (isset($query['agent_id'])) {
 $clientLead = $clientId > 0 && $client !== null ? client_dashboard_lead($user, $client, mp_bd_workspace_url('computers', $clientId)) : '';
 $model = compact('user', 'clientLead', 'query', 'clientId', 'client', 'clients', 'clientNames', 'visibleAgents',
     'visibleEndpoints', 'summary', 'connected', 'packages', 'deployEnabled', 'deployments',
-    'ledgerAvailable', 'agentLimitReached', 'customerVisible', 'customerCanMap', 'customerCatalogue',
+    'ledgerAvailable', 'agentLimitReached', 'customerVisible', 'customerCanMap', 'customerCatalogue', 'clientBound',
     'customerError', 'customerNotice', 'customerInventory', 'installationAgent', 'installationContext', 'installationReview', 'installationFlash',
     'installationReplacement', 'basis', 'canProvision','provisionNotice','provisionOperations','autoRequests','autoOfferCompanySetup',
     'autoVisible', 'edrChoice', 'clientSubscription', 'waitingRequests', 'protection', 'reportState');

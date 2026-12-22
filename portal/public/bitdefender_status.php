@@ -44,5 +44,6 @@ foreach ($result['computers'] as $id => $status) {
         'why' => $status['why'], 'notes' => $status['notes'], 'other_av' => $status['other_av'],
         'av_status' => $status['av_status'], 'next' => mp_bd_protection_next($local['agents'][$id], $status)];
 }
-json_out(['client_id' => $clientId, 'report' => ['state' => $report['state'], 'checked_at' => $report['checked_at']],
+json_out(['client_id' => $clientId, 'report' => ['state' => $report['state'], 'checked_at' => $report['checked_at'],
+    'retry' => $report['state'] === 'unavailable' && ($report['retry'] ?? false) === true],
     'computers' => $computers, 'counts' => $result['counts']]);

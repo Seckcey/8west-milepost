@@ -54,8 +54,19 @@ $goodRead = ['ok' => true, 'binding' => $binding, 'data' => []];
 $conflict = ['ok' => false, 'error' => 'conflict'];
 $outage = ['ok' => false, 'error' => 'transport_error'];
 $otherCompany = array_replace($goodRead, ['binding' => array_replace($binding, ['company_ref' => 'cmp_' . str_repeat('b', 32)])]);
-customer_check(bd_customer_evidence_reason($owner, $conflict, $goodRead) === 'customer_company_not_linked', 'package conflict identifies the client connection');
-customer_check(bd_customer_evidence_reason($owner, $outage, $conflict) === 'customer_company_not_linked', 'endpoint conflict identifies the client connection even if packages were unavailable');
+foreach ([null, true, false] as $bound) {
+    $reason = $bound === false ? 'customer_company_not_linked' : 'customer_gateway_unavailable';
+    customer_check(bd_customer_evidence_reason($owner, $conflict, $goodRead, $bound) === $reason, 'package conflict needs link evidence');
+    customer_check(bd_customer_evidence_reason($owner, $outage, $conflict, $bound) === $reason, 'endpoint conflict needs link evidence');
+    customer_check(bd_customer_evidence_reason(null, $conflict, $conflict, $bound) === 'customer_evidence_unavailable', 'missing owner wins');
+    customer_check(bd_customer_evidence_reason($owner, $outage, $goodRead, $bound) === 'customer_gateway_unavailable'
+        && bd_customer_evidence_reason($owner, $goodRead, $outage, $bound) === 'customer_gateway_unavailable',
+        'link evidence cannot override an outage on either read');
+    customer_check(bd_customer_evidence_reason($owner, $goodRead, $otherCompany, $bound) === 'customer_mapping_changed',
+        'link evidence cannot override a binding mismatch');
+    customer_check(bd_customer_evidence_reason($owner, $goodRead, $goodRead, $bound) === null,
+        'matching successful reads suffice regardless of link evidence');
+}
 customer_check(bd_customer_evidence_reason($owner, $outage, $goodRead) === 'customer_gateway_unavailable'
     && bd_customer_evidence_reason($owner, $goodRead, $outage) === 'customer_gateway_unavailable', 'either unavailable read identifies the gateway');
 customer_check(bd_customer_evidence_reason($owner, $goodRead, $otherCompany) === 'customer_mapping_changed', 'successful reads from different companies require a fresh mapping review');
@@ -172,6 +183,44 @@ customer_check($fullCatalogue($firstPanel), 'a missing choice table still offers
 customer_check($firstPanel['protection']['key'] === 'unprotected' && $firstPanel['protection']['av_status'] === 'seen',
     'the readable customer report and local Sophos evidence suffice');
 customer_check($calls === ['packages', 'endpoints'], 'the panel reuses the customer report without reading the account summary or endpoints');
+$company = ['company_ref' => $binding['company_ref'], 'display_name' => 'North', 'verified_at' => gmdate('c'), 'available' => true];
+$link = ['customer_id' => $uuid, 'company_ref' => $binding['company_ref'], 'mapping_revision' => 1, 'created_at' => gmdate('c')];
+foreach ([
+    [409, 409, true, 'customer_gateway_unavailable'], [409, 409, false, 'customer_company_not_linked'],
+    [409, 200, true, 'customer_gateway_unavailable'], [200, 409, true, 'customer_gateway_unavailable'],
+] as [$packagesCode, $endpointsCode, $linked, $reason]) {
+    $resources = [];
+    $interrupted = static function ($url) use (&$resources, $packagesCode, $endpointsCode, $linked, $company, $link, $binding, $package): array {
+        $resources[] = $resource = basename($url);
+        if ($resource === 'summary') return ['status' => 503, 'error' => '', 'body' => ''];
+        if ($resource === 'customer-companies') {
+            $data = ['source_mode' => 'live', 'connection' => ['display_name' => 'Example MSP', 'verified_at' => gmdate('c')],
+                'companies' => [$company], 'bindings' => $linked ? [$link] : []];
+            return ['status' => 200, 'error' => '', 'body' => json_encode($data)];
+        }
+        $packages = $resource === 'packages';
+        return ['status' => $packages ? $packagesCode : $endpointsCode, 'error' => '', 'body' => json_encode([
+            'binding' => $binding, 'source_mode' => 'live', 'observed_at' => gmdate('c'), 'items' => $packages ? [$package] : []])];
+    };
+    $panel = bd_deploy_page_context($pdo, $newAgent, ['id'=>7,'role'=>'tech'], $config, $interrupted);
+    $expectedReads = ['packages', 'endpoints', 'customer-companies'];
+    if ($endpointsCode !== 200) $expectedReads[] = 'summary';
+    customer_check($resources === $expectedReads && $panel['eligibility']['reason'] === $reason
+        && !$panel['may_request'] && $panel['packages'] === [] && $panel['customer'] === null,
+        'one companies read after a conflict explains the refusal without offering an install');
+    customer_check($panel['protection']['key'] === ($linked && $endpointsCode !== 200 ? 'unknown' : 'unprotected')
+        && $panel['protection']['may_install'] === ($endpointsCode === 200),
+        'a linked interruption stays unknown, and local software alone cannot authorize installation');
+    $resources = [];
+    $panel = bd_deploy_page_context($pdo, $newAgent, ['id'=>7,'role'=>'tech'], $config, $interrupted, clientBound: false);
+    customer_check(!in_array('customer-companies', $resources, true) && $panel['eligibility']['reason'] === 'customer_company_not_linked',
+        'caller already established there is no link');
+}
+$calls = [];
+$panel = bd_deploy_page_context($pdo, $newAgent, ['id'=>7,'role'=>'tech'], $config, $pickerTransport,
+    clientRead: $conflict, protection: mp_bd_protection_status(['report' => ['state' => 'unavailable']]), clientBound: null);
+customer_check($calls === ['packages'] && $panel['eligibility']['reason'] === 'customer_gateway_unavailable' && !$panel['may_request'],
+    'the client page already tried the catalogue, even when its result is unknown');
 $placeholder = mp_bd_protection_local($pdo, 21, 11, receiptOnly: true);
 customer_check($placeholder['links'] === [] && $placeholder['receipt']['state'] === bd_deploy_latest_for_agent($pdo, 11)['state'],
     'the placeholder only reads the latest receipt for this computer');

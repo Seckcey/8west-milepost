@@ -77,6 +77,8 @@
       const order = stateButtons.map(button => button.dataset.bdStateFilter);
       const groups = new Map();
       const unread = new Set();
+      const retried = new Set();
+      const retryDelayMs = 5000;
       const queue = [];
       let active = 0;
       const first = root.querySelector('[data-bd-state="pending"] [data-bd-verdict]');
@@ -198,6 +200,14 @@
             if (!item || !Object.hasOwn(tags, item.key) || !Array.isArray(item.notes)
                 || !/^(?:agent|bitdefender)\.php\?/.test(item.next?.href)) throw new Error('Invalid computer');
           }
+          if (failed && result.report.retry === true && !retried.has(client)) {
+            retried.add(client);
+            setTimeout(() => {
+              queue.push(client);
+              pump();
+            }, retryDelayMs);
+            return;
+          }
           for (const row of rows) display(row, byId.get(row.dataset.bdAgent));
           if (failed) offerRetry(client, rows);
         } catch {
@@ -210,7 +220,7 @@
         }
       }
       function pump() {
-        while (active < 3 && queue.length) {
+        while (active < 1 && queue.length) {
           active++;
           load(queue.shift()).finally(() => { active--; pump(); });
         }

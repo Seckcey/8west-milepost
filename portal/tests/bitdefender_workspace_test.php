@@ -102,6 +102,16 @@ ob_start(); mp_bd_workspace_render($model); $html = (string)ob_get_clean();
 bd_workspace_check(str_contains($html, '&lt;script&gt;bad&lt;/script&gt;') && !str_contains($html, '<script>bad</script>'), 'client labels cannot inject markup');
 bd_workspace_check(str_contains($html, 'Client-level license usage is not connected yet.') && !str_contains($html, 'Reported license slots used'), 'selected client never inherits account license counts');
 bd_workspace_check(!str_contains($html, 'method="post"'), 'the initial workspace has no commercial or deployment mutation');
+foreach ([[['clientBound' => true], true], [['clientBound' => null], true], [['clientBound' => false], false],
+    [[], false], [['deployEnabled' => false, 'clientBound' => true], false]] as [$options, $failed]) {
+    $products = $options + ['query' => ['tab' => 'products'], 'deployEnabled' => true] + $model;
+    ob_start(); mp_bd_workspace_render($products); $packagesHtml = (string)ob_get_clean();
+    bd_workspace_check(str_contains($packagesHtml, 'Client packages could not be read just now.') === $failed
+        && str_contains($packagesHtml, 'Client installation packages are not connected yet.') === !$failed,
+        'an unknown or confirmed link is distinct from a missing link or disabled deployment');
+    if ($failed) bd_workspace_check(str_contains($packagesHtml, 'href="bitdefender.php?tab=products&amp;client_id=21">Try again.</a>'),
+        'retry stays on this client’s Packages tab');
+}
 $overviewModel = $model;
 $overviewModel['customerInventory'] = true;
 $overviewModel['visibleAgents'] = [['id' => 11]];
@@ -268,7 +278,7 @@ bd_workspace_check(substr_count($ledHtml, $lead) === 1 && strpos($ledHtml, $lead
 bd_workspace_check(!str_contains($show($oneClient), 'client-lead') && !str_contains($show(['clientLead' => ['not', 'markup']] + $oneClient), 'client-lead')
     && !str_contains($ledHtml, '>Open client</a>') && str_contains($ledHtml, '<p class="bd-scope">Viewing Harbor Dental</p>'),
     'without a lead nothing is printed in its place, and the view has no Open client link of its own: the crumb leads to the client');
-bd_workspace_check(str_contains($html, 'assets/css/bitdefender.css?v=12') && str_contains($html, 'assets/js/bitdefender.js?v=6'), 'the changed stylesheet and script have new versions');
+bd_workspace_check(str_contains($html, 'assets/css/bitdefender.css?v=12') && str_contains($html, 'assets/js/bitdefender.js?v=7'), 'the changed stylesheet and script have new versions');
 
 // A provider computer with no link, or with links that disagree, that carries a managed computer's name.
 bd_workspace_check($key(null, ['possible_match' => true] + $ok) === 'look'

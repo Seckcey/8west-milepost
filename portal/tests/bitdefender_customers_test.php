@@ -45,6 +45,34 @@ bd_customer_check($calls[0]['timeout'] === 15 && mp_security_gateway_config($con
 bd_customer_check(!mp_bd_customer_read('tenant-b', $config, $readTransport)['ok'] && count($calls) === 1, 'foreign tenant never reaches transport');
 $normalized = mp_bd_customer_catalogue($catalogue, $now);
 bd_customer_check($normalized !== null && $normalized['companies'][$ref]['available'], 'fresh verified company available');
+$boundCalls = [];
+$boundTransport = static function ($url, $headers, $timeout, $max, $method) use (&$boundCalls, &$status, &$list): array {
+    $boundCalls[] = [$method, basename($url)];
+    return ['status' => $status, 'body' => json_encode($list), 'error' => ''];
+};
+bd_customer_check(mp_bd_customer_bound_from(null, 'bad') === false && mp_bd_customer_bound_from(null, $uuid) === null,
+    'only an invalid identity proves disconnection without a catalogue');
+$otherTenant = ['tenant_slugs' => ['tenant-a', 'tenant-b'], 'customer_tenant_slugs' => ['tenant-b']];
+foreach ([['bad', []], [$uuid, ['customer_companies_enabled' => false]], [$uuid, $otherTenant]] as [$id, $overrides]) {
+    bd_customer_check(mp_bd_customer_bound('tenant-a', $id, $overrides + $config, $boundTransport, $now) === false
+        && $boundCalls === [], 'local disconnection needs no read');
+}
+foreach ([[503, null], [409, null], [200, false], [200, true]] as [$status, $expected]) {
+    $boundCalls = [];
+    $list = ['bindings' => $expected ? [$binding] : []] + $catalogue;
+    $validated = $status === 200 ? mp_bd_customer_catalogue($list, $now) : null;
+    bd_customer_check(mp_bd_customer_bound_from($validated, $uuid) === $expected, 'use only validated links');
+    bd_customer_check(mp_bd_customer_bound('tenant-a', $uuid, $config, $boundTransport, $now) === $expected
+        && $boundCalls === [['GET', 'customer-companies']], "one companies read, HTTP $status");
+}
+$status = 200;
+foreach (['mock' => ['source_mode' => 'mock'] + $catalogue,
+    'orphan' => ['bindings' => [['company_ref' => $refB] + $binding]] + $catalogue] as $case => $list) {
+    $boundCalls = [];
+    bd_customer_check(mp_bd_customer_catalogue($list, $now) === null
+        && mp_bd_customer_bound('tenant-a', $uuid, $config, $boundTransport, $now) === null
+        && $boundCalls === [['GET', 'customer-companies']], "HTTP 200 with $case catalogue leaves the link unknown");
+}
 foreach (['mock', ''] as $source) { $bad = $catalogue; $bad['source_mode'] = $source; bd_customer_check(mp_bd_customer_catalogue($bad, $now) === null, 'source evidence preserved'); }
 foreach (['external_company_id', 'credential', 'installation_link'] as $key) {
     $bad = $catalogue; $bad['companies'][0][$key] = 'private'; bd_customer_check(mp_bd_customer_catalogue($bad, $now) === null, 'private extra field rejected');

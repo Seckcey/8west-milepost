@@ -596,6 +596,9 @@ function bd_deploy_allowed_tenant_slug(PDO $pdo, ?array $rawConfig): ?string
  * technician can see is one the gateway will still resolve a moment later, and a stale browser
  * cannot offer one that has since been retired.
  *
+ * A caller supplying $clientRead has already checked the companies list. In that case,
+ * a null $clientBound means the caller could not tell whether the client is linked.
+ *
  * @return array{
  *   packages:list<array<string,mixed>>, eligibility:array{ok:bool,reason:string},
  *   deployment:?array<string,mixed>, history:list<array<string,mixed>>,
@@ -603,7 +606,7 @@ function bd_deploy_allowed_tenant_slug(PDO $pdo, ?array $rawConfig): ?string
  * }|null
  */
 function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $rawConfig = null,
-    ?callable $transport = null, ?array $clientRead = null, ?array $protection = null): ?array
+    ?callable $transport = null, ?array $clientRead = null, ?array $protection = null, ?bool $clientBound = null): ?array
 {
     if ($rawConfig === null) {
         $configured = cfg('security_gateway', []);
@@ -663,7 +666,12 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
         if (!empty($inventory['ok']) && ($inventory['binding']['customer_id'] ?? null) !== $owner['suite_customer_id']) {
             $inventory = ['ok' => false, 'error' => 'invalid_response'];
         }
-        $reason = bd_customer_evidence_reason($owner, $catalogue, $inventory);
+        // The client page already checked the catalogue, even when it could not read it.
+        if ($clientBound === null && $clientRead === null && $owner !== null
+            && (($catalogue['error'] ?? null) === 'conflict' || ($inventory['error'] ?? null) === 'conflict')) {
+            $clientBound = mp_bd_customer_bound($slug, $owner['suite_customer_id'], $rawConfig, $transport);
+        }
+        $reason = bd_customer_evidence_reason($owner, $catalogue, $inventory, $clientBound);
         if ($reason !== null) {
             $eligibility = ['ok' => false, 'reason' => $reason];
         } else {
@@ -687,7 +695,7 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
         $id = (int)$agentRow['id'];
         $clientId = (int)($agentRow['client_id'] ?? 0);
         $local = mp_bd_protection_local($pdo, $clientId, $id);
-        $report = isset($owner, $inventory) ? mp_bd_protection_from_read($owner, $inventory)
+        $report = isset($owner, $inventory) ? mp_bd_protection_from_read($owner, $inventory, bound: $clientBound)
             : mp_bd_protection_from_read($clientId ? ['id' => $clientId] : null, []);
         [$report, $account] = $local['agents'] ? mp_bd_protection_sources($report, $slug, $rawConfig, $transport) : [$report, null];
         $protection = mp_bd_protection_client($local, $report, $account, tenant_require())['computers'][$id]

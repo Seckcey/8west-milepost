@@ -68,6 +68,7 @@ export async function galleryRouteContracts(page, { screen, state, role, respons
       const data = await owned.json();
       assert.equal(data.client_id, 10);
       assert.equal(data.report.state, 'ok');
+      assert.equal(data.report.retry, false);
       assert.equal(data.computers.length, await page.locator('[data-bd-client="10"]').count());
       assert.doesNotMatch(JSON.stringify(data), /endpoint_ref|company_ref|customer_id|mapping_revision|provider/);
       for (const item of data.computers) {
@@ -75,7 +76,31 @@ export async function galleryRouteContracts(page, { screen, state, role, respons
         assert.equal(await row.getAttribute('data-bd-state'), item.key);
         assert.equal(await row.getAttribute('data-bd-av'), item.av_status || '');
       }
+      for (const [id, expected] of [[40, 'not_connected'], [0, 'no_client']]) {
+        const result = await (await get(id)).json();
+        assert.equal(result.client_id, id);
+        assert.equal(result.report.state, expected);
+        assert.equal(result.report.retry, false);
+      }
       for (const id of [50, 99999]) assert.equal((await get(id)).status(), 404, 'foreign and absent clients are indistinguishable');
+    } else if (state === 'connected-one-interrupted') {
+      const url = new URL('bitdefender_status.php?client_id=20', page.url()).href;
+      assert.equal(await page.evaluate(href => performance.getEntriesByName(href, 'resource').length, url), 2,
+        'the list retries an interrupted client exactly once');
+      const data = await (await page.request.get(url, { maxRedirects: 0 })).json();
+      assert.equal(data.client_id, 20);
+      assert.equal(data.report.state, 'unavailable');
+      assert.equal(data.report.retry, true);
+      const interrupted = page.locator('[data-bd-client="20"]');
+      assert.ok(await interrupted.count());
+      assert.equal(await interrupted.count(), await page.locator('[data-bd-client="20"][data-bd-state="unknown"]').count());
+      for (const text of await interrupted.allTextContents()) {
+        assert.match(text, /could not read/);
+        assert.doesNotMatch(text, /not connected to Bitdefender/);
+      }
+      assert.equal(await interrupted.locator('a:has-text("Install protection")').count(), 0);
+      assert.equal(await page.locator('[data-bd-retries] button:has-text("Try again")').count(), 1);
+      assert.equal(await page.locator('[data-bd-progress]').textContent(), 'Read 3 of 4 clients. 1 could not be read.');
     } else if (state === 'connected-one-failed') {
       assert.equal(await page.locator('[data-bd-progress]').textContent(), 'Read 3 of 4 clients. 1 could not be read.');
       const unread = await page.locator('[data-bd-client="20"]').count();
