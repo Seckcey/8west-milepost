@@ -110,6 +110,21 @@ function mp_bd_customer_read(string $tenant, array $raw, ?callable $transport = 
     return $data === null ? ['ok' => false, 'error' => 'invalid_response'] : ['ok' => true, 'data' => $data];
 }
 
+/** A missing catalogue leaves the link unknown. Only a validated catalogue can rule it out. */
+function mp_bd_customer_bound_from(?array $catalogue, mixed $customerId): ?bool
+{
+    if (!mp_bd_customer_uuid_valid($customerId)) return false;
+    return $catalogue === null ? null : isset($catalogue['bindings'][$customerId]);
+}
+
+function mp_bd_customer_bound(string $tenant, mixed $customerId, array $raw, ?callable $transport = null, ?int $now = null): ?bool
+{
+    $config = mp_bd_customer_config($raw);
+    if (!mp_bd_customer_uuid_valid($customerId) || $config === null || !mp_security_gateway_tenant_allowed($tenant, $config)) return false;
+    $read = mp_bd_customer_read($tenant, $raw, $transport, $now);
+    return $read['ok'] ? mp_bd_customer_bound_from($read['data'], $customerId) : null;
+}
+
 /** Customer identity and actor are server-owned; the form supplies only a company ref. */
 function mp_bd_customer_connect(string $tenant, array $client, array $user, array $input, array $raw, ?callable $transport = null): array
 {

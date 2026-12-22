@@ -183,6 +183,7 @@ function mp_gallery_bitdefender_company(string $tenant, string $resource, callab
                 'observed_at' => $iso(60), 'facts_hash' => str_repeat('a', 64)]];
         } else {
             if (($_COOKIE['mp_gallery_bd_fail'] ?? '') === (string)$id) return $reply([], 503);
+            if (($_COOKIE['mp_gallery_bd_conflict'] ?? '') === (string)$id) return $reply([], 409);
             $items = [];
             foreach (mp_gallery_bitdefender_endpoints($tenant, $iso, $id) as $row) {
                 if (in_array($row['milepost_agent_id'], [1002, 1003, 1004, 1005, 1007], true)) continue;

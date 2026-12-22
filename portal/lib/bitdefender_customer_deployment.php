@@ -28,10 +28,10 @@ function bd_customer_binding_same(array $a, array $b): bool
 }
 
 /** Explain why the two customer-scoped reads cannot be used to offer an installation. */
-function bd_customer_evidence_reason(?array $owner, array $catalogue, array $inventory): ?string
+function bd_customer_evidence_reason(?array $owner, array $catalogue, array $inventory, ?bool $bound = null): ?string
 {
     if ($owner === null) return 'customer_evidence_unavailable';
-    if (($catalogue['error'] ?? null) === 'conflict' || ($inventory['error'] ?? null) === 'conflict') return 'customer_company_not_linked';
+    if ($bound === false && (($catalogue['error'] ?? null) === 'conflict' || ($inventory['error'] ?? null) === 'conflict')) return 'customer_company_not_linked';
     if (($catalogue['ok'] ?? false) !== true || ($inventory['ok'] ?? false) !== true) return 'customer_gateway_unavailable';
     return bd_customer_binding_same($catalogue['binding'] ?? [], $inventory['binding'] ?? []) ? null : 'customer_mapping_changed';
 }

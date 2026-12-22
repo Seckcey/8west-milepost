@@ -33,7 +33,7 @@ explicit admin/tech decision, a reviewable target list and individual receipts.
 
 ## How status is decided
 
-**Protection → Computers** checks up to three clients at a time. Tile counts exclude pending
+**Protection → Computers** checks one client at a time and retries an interrupted check once. Tile counts exclude pending
 computers and those whose client report failed. If a report fails, use **Try again** for that client. Without JavaScript, open the
 client report. The time on a failure is the time of the attempt.
 

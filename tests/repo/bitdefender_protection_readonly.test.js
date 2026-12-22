@@ -28,6 +28,7 @@ test('protection evidence and the status route only read, with no reconciliation
     assert.match(read(path), /mp_bd_protection_sources\(/, path);
   }
   assert.doesNotMatch(read('public/bitdefender.php'), /mp_security_gateway_read_endpoints\(/);
+  assert.match(read('public/bitdefender.php'), /bd_deploy_page_context\([^;]*clientBound: \$clientBound/);
 });
 
 test('status requires a signed-in operator, canonical GET and owned client before unlocking the session', () => {
@@ -43,14 +44,16 @@ test('status requires a signed-in operator, canonical GET and owned client befor
   assert.ok(unlock > source.indexOf('404') && unlock < source.indexOf('mp_bd_protection_report('));
   assert.match(source, /mp_bd_protection_client\(/);
   assert.ok(source.includes("'av_status' => $status['av_status']"));
+  assert.ok(source.includes("'retry' => $report['state'] === 'unavailable' && ($report['retry'] ?? false) === true"));
   assert.doesNotMatch(source.slice(source.indexOf('$computers =')), /endpoint_ref|suite_customer_id|company_ref|binding|provider|client_name/);
 });
 
-test('the browser only fills text and same-origin links from server verdicts, three clients at a time', () => {
+test('the browser only fills text and same-origin links from server verdicts, one client at a time', () => {
   const script = read('public/assets/js/bitdefender.js');
   assert.doesNotMatch(script, /innerHTML|outerHTML|insertAdjacentHTML|protection_state|signatures_outdated|agent_current/);
   assert.match(script, /bitdefender_status\.php\?client_id=/);
-  assert.match(script, /active < 3/);
+  assert.match(script, /active < 1/);
+  assert.match(script, /report\.retry === true/);
   assert.match(script, /controller\.abort\(\), 30_?000/);
   assert.match(script, /credentials: 'same-origin'/);
   assert.match(script, /Try again/);

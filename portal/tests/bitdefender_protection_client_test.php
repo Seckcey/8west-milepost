@@ -95,9 +95,43 @@ foreach ([[], ['suite_customer_id' => 'bad']] as $client) {
     protection_check(mp_bd_protection_report('sample', $client, $raw, $transport, $now)['state'] === 'not_connected',
         'missing or invalid company identity does not call the gateway');
 }
-foreach ([409 => 'not_connected', 429 => 'unavailable', 403 => 'unavailable'] as $code => $expected) {
-    $read = static fn(): array => ['status' => $code, 'error' => '', 'body' => ''];
-    protection_check(mp_bd_protection_report('sample', $clients[1], $raw, $read, $now)['state'] === $expected, "HTTP $code");
+$endpoint = $fixtures[$clients[1]['suite_customer_id']];
+$binding = $endpoint['binding'];
+unset($binding['tenant']);
+$binding['created_at'] = gmdate('c', $now);
+$companies = ['source_mode' => 'live', 'connection' => ['display_name' => 'Example MSP', 'verified_at' => gmdate('c', $now)],
+    'companies' => [['company_ref' => $binding['company_ref'], 'display_name' => 'Lab', 'verified_at' => gmdate('c', $now), 'available' => true]]];
+foreach ([
+    [409, 200, true, 'unavailable', true], [409, 200, false, 'not_connected', false],
+    [409, 503, false, 'unavailable', true], [409, 409, false, 'unavailable', true],
+    [200, null, false, 'ok', false], [429, null, false, 'unavailable', false], [403, null, false, 'unavailable', false],
+] as [$code, $listCode, $linked, $expected, $retry]) {
+    $resources = [];
+    $read = static function ($url) use (&$resources, $code, $listCode, $linked, $endpoint, $companies, $binding): array {
+        $resources[] = $resource = basename($url);
+        $list = $resource === 'customer-companies';
+        return ['status' => $list ? $listCode : $code, 'error' => '',
+            'body' => json_encode($list ? $companies + ['bindings' => $linked ? [$binding] : []] : $endpoint)];
+    };
+    $checked = mp_bd_protection_report('sample', $clients[1], $raw, $read, $now);
+    protection_check($resources === ($code === 409 ? ['endpoints', 'customer-companies'] : ['endpoints'])
+        && $checked['state'] === $expected && $checked['retry'] === $retry, "endpoints $code, companies $listCode, expected $expected");
+    if ($linked) $interrupted = $checked;
+    if ($expected === 'not_connected') $unlinked = $checked;
+}
+foreach ([true, false, null] as $bound) {
+    $expected = $bound === false ? 'not_connected' : 'unavailable';
+    foreach (['conflict', 'transport_error'] as $error) {
+        $checked = mp_bd_protection_from_read($clients[1], ['error' => $error], $now, $bound);
+        protection_check($checked['state'] === $expected && $checked['retry'] === ($bound !== false && $error === 'conflict'),
+            "binding evidence for $error");
+    }
+    protection_check(mp_bd_protection_from_read($clients[1], $reports[1], $now, $bound)['state'] === 'ok'
+        && mp_bd_protection_from_read($clients[1], $reports[2], $now, $bound)['state'] === $expected
+        && mp_bd_protection_from_read(null, [], $now, $bound)['state'] === 'no_client'
+        && mp_bd_protection_from_read([], [], $now, $bound)['state'] === 'not_connected'
+        && mp_bd_protection_from_read($clients[1], ['error' => 'customer_connection_unavailable'], $now, $bound)['state'] === 'not_connected',
+        'local facts and matching live reads take precedence');
 }
 $report = mp_bd_protection_report('sample', $clients[1], $raw, $transport, $now);
 $account[0]['last_seen_at'] = gmdate('c', $now);
@@ -114,7 +148,11 @@ protection_check($dual['key'] === 'protected' && $dual['notes'] === ['From the 8
     'a dead receipt cannot conflict with a current account link for a disconnected client');
 protection_check(mp_bd_protection_client($local, ['state' => 'unavailable'], $account, 7, $now)['computers'][101]['key'] === 'unknown',
     'an outage never falls through to the account');
-$never = static function (): array { throw new RuntimeException('unexpected gateway read'); };
+$unexpectedReads = 0;
+$never = static function () use (&$unexpectedReads): array {
+    $unexpectedReads++;
+    throw new RuntimeException('unexpected gateway read');
+};
 foreach ([['customer_companies_enabled' => false], ['customer_tenant_slugs' => ['other']]] as $off) {
     protection_check(mp_bd_protection_report('sample', $clients[1], $off + $raw, $never, $now)['state'] === 'not_connected',
         'disabled or disallowed companies are disconnected');
@@ -130,6 +168,19 @@ foreach (['not_connected', 'unavailable'] as $state) {
 protection_check($accountData === null && mp_bd_protection_client($local, $liveReport, null, 7, $now)['computers'][101] === $states[101],
     'a receipt absent from a connected company needs no account evidence for the stale note');
 $capable = ['agent_version' => '1.25.2', 'capabilities_json' => '["bitdefender_install"]'] + $agents[0];
+$fresh = ['data' => ['last_source_mode' => 'live', 'sync_health' => ['last_success_at' => gmdate('c'), 'stale_after_seconds' => 900]]];
+protection_check(mp_bd_protection_sources($interrupted, 'sample', $raw, $never, $fresh) === [$interrupted, null] && $unexpectedReads === 0,
+    'an interrupted check never reads the account');
+$group = ['agents' => [$capable, ['id' => 104] + $capable]] + $local;
+$unknown = mp_bd_protection_client($group, $interrupted, $account, 7, $now)['computers'];
+protection_check(array_keys($unknown) === [101, 104], 'both computers are represented');
+foreach ($unknown as $verdict) {
+    protection_check($verdict['key'] === 'unknown' && $verdict['may_install'] === false
+        && $verdict['why'] === mp_bd_protection_unavailable('14:25')
+        && mp_bd_protection_next($capable, $verdict)['text'] === 'Open client report', 'interruption cannot offer installation');
+}
+protection_check(mp_bd_protection_client($local, $unlinked, $account, 7, $now)['computers'][101]['key'] === 'protected',
+    'confirmed missing link permits fresh account evidence');
 protection_check(mp_bd_protection_next($capable, $states[101])['text'] === 'Install protection'
     && mp_bd_protection_next(['agent_version' => '1.24.0'] + $capable, $states[101])['text'] === 'Update Milepost agent'
     && mp_bd_protection_next($capable, $states[102])['text'] !== 'Install protection', 'both capability and verdict must allow installation');

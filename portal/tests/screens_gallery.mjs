@@ -362,6 +362,7 @@ const SCREEN_STATES = {
     { state: 'connected-mid-load', connected: true, holdTimers: true, waitFor: '[data-bd-state="protected"]', roles: ['tech'] },
     { state: 'connected-all-computers', connected: true, waitFor: '[data-bd-progress]:has-text("Read 4 of 4 clients.")', click: '[data-bd-state-filter="all"]' },
     { state: 'connected-one-failed', connected: true, own: true, bdFail: '20', waitFor: '[data-bd-progress]:has-text("Read 3 of 4 clients. 1 could not be read.")', roles: ['tech'] },
+    { state: 'connected-one-interrupted', connected: true, own: true, bdConflict: '20', waitFor: '[data-bd-progress]:has-text("Read 3 of 4 clients. 1 could not be read.")', roles: ['tech'] },
     { state: 'companies-off', connected: true, own: true, waitFor: '[data-bd-progress]:has-text("Read 4 of 4 clients.")', roles: ['tech'] },
     { state: 'connected-no-js', connected: true, own: true, noJS: true, roles: ['tech'] },
     { state: 'connected-needs-a-look', connected: true, click: '[data-bd-state-tile="look"]' },
@@ -787,7 +788,7 @@ function fill(query, seed) {
   });
 }
 
-async function signedInContext(role, view, dataset, { state, connected = false, sso = null, noJS = false, bdFail = null, reviewFlash, query } = {}) {
+async function signedInContext(role, view, dataset, { state, connected = false, sso = null, noJS = false, bdFail = null, bdConflict = null, reviewFlash, query } = {}) {
   const context = await browser.newContext({
     javaScriptEnabled: !noJS,
     viewport: { width: view.width, height: view.height }, colorScheme: view.theme, reducedMotion: 'reduce',
@@ -797,6 +798,7 @@ async function signedInContext(role, view, dataset, { state, connected = false, 
   if (connected) cookies.push({ name: 'mp_gallery_setup', value: '1', url: BASE });
   if (state === 'companies-off') cookies.push({ name: 'mp_gallery_companies_off', value: '1', url: BASE });
   if (bdFail) cookies.push({ name: 'mp_gallery_bd_fail', value: bdFail, url: BASE });
+  if (bdConflict) cookies.push({ name: 'mp_gallery_bd_conflict', value: bdConflict, url: BASE });
   if (sso) cookies.push({ name: 'ewid_token', value: suiteToken(sso), url: BASE });
   await context.addCookies(cookies);
   await context.addInitScript((theme) => { try { localStorage.setItem('mp-theme', theme); } catch {} }, view.theme);
@@ -899,6 +901,7 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
     if (state === 'connected-mid-load' || state === 'bitdefender-placeholder' || state === 'bitdefender-load-failed') {
       await page.addInitScript((scenario) => {
         const send = window.fetch.bind(window);
+        let statusReads = 0;
         window.fetch = (input, options) => {
           const url = new URL(input instanceof Request ? input.url : input, location.href);
           if (scenario === 'bitdefender-load-failed' && url.origin === location.origin && url.pathname === '/agent_bitdefender.php') {
@@ -906,7 +909,7 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
           }
           if (url.origin === location.origin && (scenario === 'bitdefender-placeholder'
             ? url.pathname === '/agent_bitdefender.php'
-            : url.pathname === '/bitdefender_status.php' && url.searchParams.get('client_id') !== '10')) {
+            : url.pathname === '/bitdefender_status.php' && ++statusReads > 1)) {
             return new Promise(() => {});
           }
           return send(input, options);

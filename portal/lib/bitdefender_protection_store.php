@@ -58,17 +58,19 @@ function mp_bd_protection_local(PDO $pdo, int $clientId, ?int $agentId = null, b
 }
 
 /** Accept the same validated customer read used by the installation view. Keep errors out of display text. */
-function mp_bd_protection_from_read(?array $client, array $read, ?int $now = null): array
+function mp_bd_protection_from_read(?array $client, array $read, ?int $now = null, ?bool $bound = null): array
 {
     $code = $read['error'] ?? null;
     $state = match (true) {
         $client === null => 'no_client',
-        !mp_bd_customer_uuid_valid($client['suite_customer_id'] ?? null), in_array($code, ['conflict', 'customer_connection_unavailable'], true) => 'not_connected',
+        !mp_bd_customer_uuid_valid($client['suite_customer_id'] ?? null), $code === 'customer_connection_unavailable' => 'not_connected',
         ($read['ok'] ?? false) === true && ($read['binding']['customer_id'] ?? null) === $client['suite_customer_id'] => 'ok',
+        $bound === false => 'not_connected',
         default => 'unavailable',
     };
     return ['state' => $state, 'client_id' => (int)($client['client_id'] ?? $client['id'] ?? 0),
         'code' => mp_security_gateway_safe_code($code, true), 'checked_at' => gmdate('c', $now ?? time()),
+        'retry' => $state === 'unavailable' && $code === 'conflict',
         'endpoints' => $state === 'ok' ? $read['data'] : []];
 }
 
@@ -76,7 +78,9 @@ function mp_bd_protection_report(string $slug, ?array $client, array $raw, ?call
 {
     $read = mp_bd_customer_uuid_valid($client['suite_customer_id'] ?? null)
         ? bd_customer_read($slug, $client['suite_customer_id'], 'endpoints', $raw, $transport, $now) : [];
-    return mp_bd_protection_from_read($client, $read, $now);
+    $bound = ($read['error'] ?? null) === 'conflict'
+        ? mp_bd_customer_bound($slug, $client['suite_customer_id'], $raw, $transport, $now) : null;
+    return mp_bd_protection_from_read($client, $read, $now, $bound);
 }
 
 /** All screens use the same connection mode. A live, disconnected company alone needs account endpoints. */
