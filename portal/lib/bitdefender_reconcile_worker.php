@@ -5,8 +5,8 @@ require_once __DIR__ . '/bitdefender_workspace_store.php';
 const BD_WORKER_LIMIT = 200;
 
 /**
- * Every unfinished installation, the one nobody has looked at longest first, so a long list never
- * starves its end. Old records are included. No new jobs.
+ * Every unfinished installation, and every one an earlier version closed without proof, the one nobody has
+ * looked at longest first, so a long list never starves its end. No new jobs.
  */
 function bd_worker_candidates(PDO $pdo): array
 {
@@ -14,8 +14,8 @@ function bd_worker_candidates(PDO $pdo): array
     $st = tenant_prepare($pdo, 'SELECT d.id, d.agent_id FROM bitdefender_deployments d
         LEFT JOIN agents a ON a.id = d.agent_id AND a.tenant_id = :agent_tenant'
         . ($ready ? ' LEFT JOIN bitdefender_install_exchanges x ON x.deployment_id = d.id AND x.tenant_id = :exchange_tenant' : '') . '
-        WHERE d.tenant_id = :tenant AND d.state NOT IN (\'succeeded\',\'failed\',\'canceled\',\'unknown\')
-          AND (a.is_archived = 0 OR d.idempotency_key LIKE \'bdc-%\')
+        WHERE d.tenant_id = :tenant AND ((d.state NOT IN (\'succeeded\',\'failed\',\'canceled\',\'unknown\')
+          AND (a.is_archived = 0 OR d.idempotency_key LIKE \'bdc-%\')) OR (a.is_archived = 0 AND ' . bd_deploy_unproven_ending_sql() . '))
         ORDER BY ' . ($ready ? 'x.checked_at IS NOT NULL, x.checked_at, ' : '') . 'd.id LIMIT ' . (BD_WORKER_LIMIT + 1));
     $st->execute(['tenant' => tenant_require(), 'agent_tenant' => tenant_require()] + ($ready ? ['exchange_tenant' => tenant_require()] : []));
     return $st->fetchAll() ?: [];
@@ -80,6 +80,7 @@ function bd_worker_check(PDO $pdo, string $slug, array $candidate, callable $rea
         FROM agents WHERE id = :agent AND tenant_id = :tenant AND is_archived = 0');
     $st->execute(['agent' => (int)$candidate['agent_id'], 'tenant' => tenant_require()]);
     $agent = $st->fetch();
+    bd_deploy_reopen_unproven($pdo, (int)$candidate['agent_id']);
     $deployment = bd_deploy_by_id($pdo, $id);
     if ($deployment !== null) $deployment = bd_deploy_recover_from_job($pdo, $deployment);
     if ($deployment !== null && str_starts_with((string)($deployment['idempotency_key'] ?? ''), 'bdc-')) {

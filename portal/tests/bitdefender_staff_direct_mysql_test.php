@@ -10,7 +10,7 @@ $gateway = ['enabled' => true, 'base_url' => 'https://gateway.example.invalid', 
     'enabled' => true, 'bridge_key' => bin2hex(random_bytes(32)), 'gateway' => ['origin' => $gateway['base_url'],
         'key_id' => 'milepost-customer-allocations', 'secret' => bin2hex(random_bytes(32))]]]);
 foreach (['2026-09-11_bitdefender_deployments.sql', '2026-09-14_bitdefender_customer_deployments.sql',
-    '2026-10-15_customer_benefit_protection.sql'] as $migration) {
+    '2026-10-15_customer_benefit_protection.sql', '2026-12-22_bitdefender_install_recovery.sql'] as $migration) {
     mp_test_execute_sql_file($pdo, mp_test_migration($migration));
 }
 $customerId = '01234567-89ab-4def-8123-456789abcdef';
@@ -64,9 +64,9 @@ $admin = ['id' => 1, 'role' => 'admin'];
 $tech = ['id' => 3, 'role' => 'tech'];
 $_SESSION = [];
 $agent = static fn(int $id) => li_test_row($pdo, 'SELECT * FROM agents WHERE tenant_id=1 AND id=?', [$id]);
-$review = static function (int $id, string $basis, ?int $now = null) use ($pdo, $binding, $package): array {
+$review = static function (int $id, string $basis, ?int $now = null) use ($pdo, $binding, $package, $agent): array {
     $owner = bd_customer_agent_owner($pdo, $id);
-    $token = bd_customer_review($_SESSION, $owner, $binding, [$package], $now, $basis);
+    $token = bd_customer_review($_SESSION, $owner, $binding, [$package], $now, $basis, bd_match_evidence($pdo, $agent($id), $binding['company_ref'], []));
     return ['action' => 'install_computer', 'review_token' => $token, 'package_ref' => $package['package_ref'],
         'confirm' => 'INSTALL BITDEFENDER'];
 };

@@ -38,7 +38,7 @@ function bd_deploy_known_text(string $code): ?string
         'incompatible_security_software' => 'Other security software on this computer prevents installation.',
         'insufficient_disk_space' => 'Free up disk space before installing Bitdefender.',
         'another_install_in_progress' => 'Wait for the other installation on this computer to finish.',
-        'canceled' => 'The installation was canceled.',
+        'canceled' => 'The computer reported that the installation was canceled.',
         'unknown_error' => 'The computer reported an unidentified installation error.',
         'role_not_allowed' => 'Only an admin or technician can deploy Bitdefender to a computer.',
         'confirmation_mismatch' => 'Type INSTALL BITDEFENDER exactly to confirm this deployment.',

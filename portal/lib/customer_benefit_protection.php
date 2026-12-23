@@ -622,6 +622,8 @@ function mp_cbp_record_intent(PDO $pdo, array $ctx, array $agentRow, array $user
             $customer['binding']['company_ref'], (int)$customer['binding']['mapping_revision'], $package['package_ref'],
             $package['facts_hash'], json_encode($package, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
             gmdate('Y-m-d H:i:s', $review['expires']), $review['idempotency_key'], $review['correlation_id'], $ctx['owner_request_id'], $at, $at]);
+        // The installation starts later. bd_deploy_create compares what the approval was given with then.
+        if (isset($customer['evidence'])) bd_match_save_review($pdo, $review['idempotency_key'], $customer['evidence']);
         return mp_cbp_intent_lock($pdo, $intentId);
     });
 }

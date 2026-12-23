@@ -114,10 +114,12 @@ $moved = $refusal = false;
 $pdo->beginTransaction();
 try {
     bd_link_lock_agent($pdo, $agent);
-    bd_deploy_job_state($pdo, $deployment, true);
+    $stored = bd_deploy_job_state($pdo, $deployment, true)['code'];
     $lost = bd_deploy_owner_lost($pdo, $deployment, true);
     $locked = bd_deploy_lock($pdo, $deploymentId);
-    if ($locked !== null && $lost && $locked['link_delivered_at'] === null) {
+    // The computer found Bitdefender on itself. No move to another client makes that untrue.
+    $present = $stage === null && $outcome === 'already_installed';
+    if ($locked !== null && $lost && $locked['link_delivered_at'] === null && !$present) {
         $found = bd_deploy_scope_lost($locked, 'customer_ownership_changed');
         if ($found !== null) bd_deploy_apply($pdo, $deploymentId, $found, 'agent');
         $refusal = true;
@@ -125,9 +127,9 @@ try {
         // The agent reports in its own order and timing: from `delivered` onward a report walks every
         // step it implies; a report that arrives before the link was delivered is still refused, because
         // moving the row early would break the one-shot link exchange that is about to happen.
-        // What an outcome means depends on what this installation has recorded so far.
+        // What an outcome means depends on what this installation has recorded so far, a job result included.
         $found = $stage !== null ? [$stage, '']
-            : bd_deploy_report_decision($locked, $outcome, bd_deploy_installer_checked($pdo, $deploymentId));
+            : bd_deploy_report_decision($locked, $outcome, bd_deploy_recorded($pdo, $deploymentId, $stored));
         $moved = $found !== null && bd_deploy_agent_steps((string)$locked['state'], $found[0]) !== []
             && bd_deploy_apply($pdo, $deploymentId, $found, 'agent');
         if ($moved && $exitCode !== null && $stage === null) bd_deploy_record_exit_code($pdo, $deploymentId, $exitCode);

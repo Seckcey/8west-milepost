@@ -88,7 +88,7 @@ function bd_deploy_page_context(...$ignored): array
         'package_name' => 'Sample', 'created_at' => '2026-12-19 12:00:00'] : null;
     return ['customer' => str_contains($_SERVER['SCRIPT_NAME'], 'agent_bitdefender') ? null : [
         'owner' => ['id' => 7, 'tenant_id' => 1, 'client_id' => 1, 'suite_customer_id' => $customer],
-        'binding' => ['tenant' => '8west', 'customer_id' => $customer, 'mapping_revision' => 1, 'company_ref' => 'cmp_' . str_repeat('a', 32)]],
+        'binding' => ['tenant' => '8west', 'customer_id' => $customer, 'mapping_revision' => 1, 'company_ref' => 'cmp_' . str_repeat('a', 32)], 'evidence' => null],
         'deployment' => $deployment, 'history' => [], 'provider_endpoint' => null, 'catalogue_error' => null,
         'may_request' => true, 'eligibility' => ['ok' => true, 'reason' => ''],
         'packages' => [['package_ref' => 'pkg_' . str_repeat('a', 32), 'name' => 'Sample', 'facts_hash' => 'sample']]];

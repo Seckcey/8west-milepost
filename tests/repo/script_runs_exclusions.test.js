@@ -17,7 +17,7 @@ test('the PHP scanner verifies the combined job writer inventory', t => {
     { cwd: REPO_ROOT, encoding: 'utf8' });
   if (result.error?.code === 'ENOENT' && !process.env.GITHUB_ACTIONS) return t.skip('PHP CLI is unavailable locally');
   assert.equal(result.status, 0, result.stderr || result.stdout);
-  assert.match(result.stdout, /43 writers in 21 files/);
+  assert.match(result.stdout, /44 writers in 21 files/);
 });
 
 test('reviewed exclusions cover all 38 jobs updates and the joined repair receipt update', () => {

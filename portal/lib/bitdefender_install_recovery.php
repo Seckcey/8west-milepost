@@ -14,14 +14,17 @@ const BD_CLAIM_MAX_WAIT_MINUTES = 15;
 const BD_AGENT_WAIT_SECONDS = 24; // the agent gives up after 30, so nothing may be handed out later than this
 const BD_LOCK_WAIT_SECONDS = 4;
 const BD_NOT_INSTALLED_CONFIRMATION = 'NOT INSTALLED';
+const BD_OUTCOMES_WITHOUT_LINK = [null, 'link_unavailable', 'already_installed', 'unknown_error']; // a run without the link can end with these
 
-/** Without both tables no Bitdefender job is claimed and no installer link is asked for. */
+/** Without all three tables no Bitdefender job is claimed and no installer link is asked for. */
 function bd_recovery_storage_ready(PDO $pdo): bool
 {
     try {
         tenant_prepare($pdo, 'SELECT deployment_id FROM bitdefender_install_exchanges WHERE tenant_id = :tenant LIMIT 0')
             ->execute(['tenant' => tenant_require()]);
         tenant_prepare($pdo, 'SELECT id FROM bitdefender_match_decisions WHERE tenant_id = :tenant LIMIT 0')
+            ->execute(['tenant' => tenant_require()]);
+        tenant_prepare($pdo, 'SELECT review_key FROM bitdefender_match_reviews WHERE tenant_id = :tenant LIMIT 0')
             ->execute(['tenant' => tenant_require()]);
         return true;
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
@@ -101,7 +104,8 @@ function bd_customer_read_failure_code(array $read): string
  * One read per poll at most, and none while an older job of another kind goes first. A failed read is
  * recorded here, so a poll that ends up sending an older job does not repeat the wait every time.
  *
- * @return array{ready:bool,job:?int,read:?array,until:int,recorded:bool} read is null for a job without a client receipt
+ * @return array{ready:bool,job:?int,read:?array,until:int,recorded:bool} read is null for a job without a client
+ *         receipt. until is when the agent stops waiting for this poll, whatever it carries.
  */
 function bd_claim_evidence(PDO $pdo, int $agentId, array $raw, ?callable $transport = null): array
 {
@@ -138,7 +142,7 @@ function bd_claim_evidence(PDO $pdo, int $agentId, array $raw, ?callable $transp
                 bd_with_lock_wait($pdo, static fn() => bd_claim_backoff($pdo, (int)$deployment['id'], bd_customer_read_failure_code($read), false));
                 $recorded = true;
             } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
-            catch (PDOException) { /* bd_claim_ready records it if this job is reached */ }
+            catch (PDOException) { /* bd_claim_check records it if this job is reached */ }
         }
         return ['job' => $jobId, 'read' => $read, 'recorded' => $recorded] + $none;
     }
@@ -155,38 +159,45 @@ function bd_claim_backoff(PDO $pdo, int $deploymentId, string $reason, bool $loc
             'tenant' => tenant_require(), 'deployment' => $deploymentId]);
 }
 
-/** The same read once every lock is held. One that waited too long counts as no answer. */
-function bd_claim_read(array $evidence): array
-{
-    return hrtime(true) <= $evidence['until'] ? $evidence['read'] ?? ['ok' => false] : ['ok' => false];
-}
-
 /**
- * Inside the claim transaction: may this queued installation be the candidate? If not, the poll goes
- * on to later jobs and this one stays queued.
+ * Inside the claim transaction, with the job locked: the whole check of one queued installation. The
+ * same read counts once every lock is held, unless it waited too long. Nothing here is a claim yet.
+ *
+ * @return array{claim:bool,deployment:?int,refuse:?string} claim: this job may be picked up now. refuse: why it never
+ *         may. Neither: it stays queued. The poll goes on to later jobs unless this one is claimed.
  */
-function bd_claim_ready(PDO $pdo, int $agentId, int $jobId, array $evidence): bool
+function bd_claim_check(PDO $pdo, int $agentId, int $jobId, array $evidence): array
 {
     require_once __DIR__ . '/customer_security_installations.php';
-    if (mp_csi_for_job($pdo, $agentId, $jobId) !== null) return true;
+    $wait = ['claim' => false, 'deployment' => null, 'refuse' => null];
+    // A paid order has its own check at the claim.
+    if (mp_csi_for_job($pdo, $agentId, $jobId) !== null) return ['claim' => true] + $wait;
     // An answer the agent no longer waits for sends nothing and is not a failed check.
-    if (!$evidence['ready'] || $evidence['job'] !== $jobId || hrtime(true) > $evidence['until']) return false;
-    if ($evidence['read'] === null) return true;
+    if (!$evidence['ready'] || $evidence['job'] !== $jobId || hrtime(true) > $evidence['until']) return $wait;
     $deployment = bd_deploy_for_job($pdo, $agentId, $jobId);
-    if ($deployment === null) return true;
-    $ok = ($evidence['read']['ok'] ?? false) === true;
-    // What Milepost itself knows can refuse the job without Bitdefender's answer.
-    if (!$ok && !bd_customer_validate_binding($pdo, $deployment, true)['ok']) return true;
-    if (!$ok) {
-        if (!$evidence['recorded']) bd_claim_backoff($pdo, (int)$deployment['id'], bd_customer_read_failure_code($evidence['read']), true);
-        return false;
+    if ($deployment === null) return $wait;
+    $id = (int)$deployment['id'];
+    try {
+        $decision = bd_customer_validate_job($pdo, $deployment, [], true, static fn(): array => $evidence['read'] ?? ['ok' => false]);
+    } catch (BdReceiptDamaged) { return $wait; } // it stays reserved for a person and holds back nothing else
+    if (hrtime(true) > $evidence['until']) return $wait;
+    if ($decision['ok']) return ['claim' => true, 'deployment' => $id] + $wait;
+    if (($decision['retryable'] ?? false) !== true) return ['deployment' => $id, 'refuse' => $decision['error']] + $wait;
+    // Bitdefender's answer was missing, or it got too old while this poll waited for a lock.
+    if (!$evidence['recorded']) {
+        bd_claim_backoff($pdo, $id, ($evidence['read']['ok'] ?? false) === true ? 'customer_gateway_slow'
+            : bd_customer_read_failure_code($evidence['read'] ?? []), true);
     }
-    bd_exchange_lock($pdo, (int)$deployment['id']);
-    // claimed_at shows that this version picks the job up, so no earlier version can have asked for its link.
+    return $wait;
+}
+
+/** The job is running now. claimed_at shows that this version picked it up, so no earlier version can have asked for its link. */
+function bd_claim_done(PDO $pdo, int $deploymentId): void
+{
+    bd_exchange_lock($pdo, $deploymentId);
     tenant_prepare($pdo, 'UPDATE bitdefender_install_exchanges SET claim_failures = 0, claim_reason = \'\', claim_retry_at = NULL, claimed_at = :now
           WHERE tenant_id = :tenant AND deployment_id = :deployment')
-        ->execute(['now' => bd_utc(), 'tenant' => tenant_require(), 'deployment' => (int)$deployment['id']]);
-    return true;
+        ->execute(['now' => bd_utc(), 'tenant' => tenant_require(), 'deployment' => $deploymentId]);
 }
 
 /** Why a queued installation has not been sent yet, or an empty string. */
@@ -216,8 +227,7 @@ function bd_deploy_job_state(PDO $pdo, array $deployment, bool $lock = false): a
     $code = is_array($job) ? bd_deploy_outcome_from_job($job) : null;
     $over = !is_array($job) || in_array($job['status'], ['done', 'error', 'expired'], true)
         || ($job['status'] === 'running' && (string)$job['picked_at'] < $limit);
-    if (in_array($code, [null, 'link_unavailable', 'already_installed', 'unknown_error'], true)
-        && (string)($deployment['link_delivered_at'] ?? '') > $limit) $over = false;
+    if (in_array($code, BD_OUTCOMES_WITHOUT_LINK, true) && (string)($deployment['link_delivered_at'] ?? '') > $limit) $over = false;
     return ['over' => $over, 'code' => $code, 'exit_code' => ($job['exit_code'] ?? null) === null ? null : (int)$job['exit_code']];
 }
 
@@ -243,13 +253,36 @@ function bd_deploy_scope_lost(array $deployment, string $reason): ?array
     return in_array($deployment['state'], bd_deploy_reconcile_states(), true) ? ['pending_verification', $reason] : null;
 }
 
-/** The ledger shows that this installer passed its signature check or was started. */
-function bd_deploy_installer_checked(PDO $pdo, int $deploymentId): bool
+/** What the ledger says about one installation, plus an outcome stored with its job that never reached the ledger. */
+function bd_deploy_recorded(PDO $pdo, int $deploymentId, ?string $stored = null): array
 {
-    $st = tenant_prepare($pdo, 'SELECT 1 FROM bitdefender_deployment_events WHERE tenant_id = :tenant AND deployment_id = :id
-        AND to_state IN (\'verified\',\'installing\') LIMIT 1');
+    $st = tenant_prepare($pdo, 'SELECT to_state, reason_code FROM bitdefender_deployment_events WHERE tenant_id = :tenant AND deployment_id = :id');
     $st->execute(['tenant' => tenant_require(), 'id' => $deploymentId]);
-    return $st->fetchColumn() !== false;
+    $events = $st->fetchAll(PDO::FETCH_ASSOC);
+    if ($stored !== null) $events[] = ['to_state' => bd_deploy_state_for_outcome($stored), 'reason_code' => $stored];
+    return bd_deploy_history_facts($events);
+}
+
+/**
+ * The computer may run one job twice, and the run without the link can finish first. Its answer must not
+ * keep the real installer's result out: true when the stored one says nothing about an installer, the link
+ * was delivered, and this outcome can only come from the run that had it. The caller holds the job lock.
+ */
+function bd_deploy_result_supersedes(PDO $pdo, int $agentId, int $jobId, string $output): bool
+{
+    $code = bd_deploy_outcome_from_job(['status' => 'done', 'output' => $output]);
+    if ($code === null || !bd_deploy_outcome_needs_link($code)) return false;
+    $deployment = bd_deploy_for_job($pdo, $agentId, $jobId);
+    if ($deployment === null || $deployment['link_delivered_at'] === null) return false;
+    $st = $pdo->prepare('SELECT j.status, j.output FROM jobs j JOIN agents a ON a.id = j.agent_id
+         WHERE j.id = :job AND j.agent_id = :agent AND a.tenant_id = :tenant FOR UPDATE');
+    $st->execute(['job' => $jobId, 'agent' => $agentId, 'tenant' => tenant_require()]);
+    $job = $st->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($job) || !in_array($job['status'], ['done', 'error'], true)
+        || !in_array(bd_deploy_outcome_from_job($job), BD_OUTCOMES_WITHOUT_LINK, true)) return false;
+    // The earlier answer goes into the ledger before the job forgets it.
+    bd_deploy_investigate_locked($pdo, $deployment);
+    return true;
 }
 
 /** @return ?array{0:string,1:string} the state and reason this record should move to, or null */
@@ -257,13 +290,15 @@ function bd_deploy_investigation(PDO $pdo, array $deployment, array $job, bool $
 {
     $state = (string)$deployment['state'];
     if (!bd_deploy_state_in_flight($state)) return null;
-    if ($ownerLost && $deployment['link_delivered_at'] === null) return bd_deploy_scope_lost($deployment, 'customer_ownership_changed');
-    // Only a missing result can still arrive. Every other open question needs Bitdefender or a person.
-    if ($state === 'pending_verification' && !in_array($deployment['state_reason'], ['result_missing', 'delivery_unconfirmed'], true)) return null;
-    if ($job['code'] !== null) {
-        $found = bd_deploy_report_decision($deployment, $job['code'], bd_deploy_installer_checked($pdo, (int)$deployment['id']));
-        if ($found !== null && bd_deploy_agent_steps($state, $found[0]) !== []) return $found;
+    $stored = $job['code'] === null ? null : bd_deploy_report_decision($deployment, $job['code'], bd_deploy_recorded($pdo, (int)$deployment['id']));
+    if ($stored !== null && bd_deploy_agent_steps($state, $stored[0]) === []) $stored = null;
+    // Nothing can run without a link, so the move ends this installation. What the computer found on itself still counts.
+    if ($ownerLost && $deployment['link_delivered_at'] === null && $job['code'] !== 'already_installed') {
+        return bd_deploy_scope_lost($deployment, 'customer_ownership_changed');
     }
+    // After a move the earlier client can prove nothing any more, so a waiting computer never goes back to waiting for it.
+    if ($stored !== null && !($ownerLost && $state === 'pending_verification'
+        && $stored[0] !== $state && bd_deploy_state_in_flight($stored[0]))) return $stored;
     if (in_array($state, ['requested', 'authorized', 'link_acquired', ...bd_deploy_agent_ladder()], true) && $job['over']) {
         // link_delivered_at is written before the link leaves Milepost, so an empty one is proof. A job's own status is not.
         return $deployment['link_delivered_at'] === null ? ['failed', 'not_started'] : ['pending_verification', 'result_missing'];
@@ -317,6 +352,67 @@ function bd_deploy_investigate_locked(PDO $pdo, array $deployment): bool
         bd_deploy_record_exit_code($pdo, $id, $job['exit_code']);
     }
     return true;
+}
+
+/**
+ * Earlier releases also closed installations whose link was delivered while nothing proves that they ended.
+ * The computer's latest delivered installation, if it is one of those, still holds the computer: nothing
+ * else may start on it. Not while another installation is on its way, because that one holds it already.
+ *
+ * @return string a condition on bitdefender_deployments d
+ */
+function bd_deploy_unproven_ending_sql(): string
+{
+    $before = '\'' . implode('\',\'', BD_FAILED_BEFORE_START) . '\'';
+    $after = '\'' . implode('\',\'', BD_FAILED_AFTER_START) . '\'';
+    $over = '\'' . implode('\',\'', bd_deploy_terminal_states()) . '\'';
+    return "d.state IN ('failed','unknown','canceled') AND d.link_delivered_at IS NOT NULL
+        AND NOT (d.state = 'failed' AND (d.state_reason = 'staff_not_installed' OR (d.state_reason IN ($before,$after)
+            AND NOT EXISTS (SELECT 1 FROM bitdefender_deployment_events e WHERE e.tenant_id = d.tenant_id AND e.deployment_id = d.id
+                AND (e.to_state IN ('reboot_required','awaiting_enrollment') OR e.reason_code IN ('already_installed','report_conflict')
+                    OR (d.state_reason IN ($before) AND (e.to_state IN ('verified','installing') OR e.reason_code = 'installer_timeout')))))))
+        AND NOT EXISTS (SELECT 1 FROM bitdefender_deployments o WHERE o.tenant_id = d.tenant_id AND o.agent_id = d.agent_id
+            AND (o.state NOT IN ($over) OR (o.id > d.id AND o.link_delivered_at IS NOT NULL)))";
+}
+
+function bd_deploy_unproven_ending(PDO $pdo, int $agentId): ?array
+{
+    $st = tenant_prepare($pdo, 'SELECT d.id, d.state, d.state_reason FROM bitdefender_deployments d
+        WHERE d.tenant_id = :tenant AND d.agent_id = :agent AND ' . bd_deploy_unproven_ending_sql());
+    $st->execute(['tenant' => tenant_require(), 'agent' => $agentId]);
+    $row = $st->fetch(PDO::FETCH_ASSOC);
+    return is_array($row) ? $row : null;
+}
+
+/**
+ * Put such a record back in question, so the computer page, the background check and a person can settle it.
+ * It starts nothing. The database refuses it while a paid order for the same computer is open: that order
+ * holds the computer itself, so the record waits until it is settled.
+ */
+function bd_deploy_reopen_unproven(PDO $pdo, int $agentId): bool
+{
+    if (bd_deploy_unproven_ending($pdo, $agentId) === null) return false;
+    $own = !$pdo->inTransaction();
+    if ($own) $pdo->beginTransaction();
+    try {
+        $ending = bd_deploy_lock_scope($pdo, $agentId) ? bd_deploy_unproven_ending($pdo, $agentId) : null;
+        if ($ending !== null) {
+            $id = (int)$ending['id'];
+            $reason = bd_deploy_unproven_reason((string)$ending['state_reason']);
+            $st = tenant_prepare($pdo, 'UPDATE bitdefender_deployments SET state = \'pending_verification\', state_reason = :reason, updated_at = NOW()
+                WHERE tenant_id = :tenant AND id = :id AND state = :from');
+            $st->execute(['reason' => $reason, 'tenant' => tenant_require(), 'id' => $id, 'from' => $ending['state']]);
+            if ($st->rowCount() !== 1) throw new RuntimeException('Installation changed');
+            bd_deploy_record_event($pdo, $id, (string)$ending['state'], 'pending_verification', $reason, null, 'reconcile');
+            if (bd_recovery_storage_ready($pdo)) bd_exchange_settle($pdo, $id);
+        }
+        if ($own) $pdo->commit();
+        return $ending !== null;
+    } catch (Throwable $e) {
+        if ($own && $pdo->inTransaction()) $pdo->rollBack();
+        if ($own && $e instanceof PDOException && (int)($e->errorInfo[1] ?? 0) === 1644) return false;
+        throw $e;
+    }
 }
 
 /** Tenant first, then the computer: the lock order of every installation path. */
@@ -374,14 +470,19 @@ function bd_deploy_with_evidence_locks(PDO $pdo, array $deployment, callable $st
 
 /* ── Staff answer: "Bitdefender is not installed on this computer" ───────────────────────────── */
 
-/** The whole Bitdefender account, only from a live and recent report. An empty test or old list proves nothing. */
+/**
+ * The whole Bitdefender account, only from a live, recent and complete report of a connection that still
+ * works, and only when the list holds as many computers as that report counts. Anything less proves nothing.
+ */
 function bd_deploy_account_list(string $slug, array $raw, callable $transport): ?array
 {
     require_once __DIR__ . '/bitdefender_workspace.php';
-    if (!mp_bd_workspace_report_fresh(mp_security_gateway_read_summary($slug, $raw, $transport)['data'] ?? null)) return null;
+    $summary = mp_security_gateway_read_summary($slug, $raw, $transport)['data'] ?? null;
+    if (!mp_bd_workspace_report_fresh($summary) || $summary['configured'] !== true || $summary['enabled'] !== true
+        || $summary['endpoint_status']['state'] !== 'complete') return null;
     $read = mp_security_gateway_read_endpoints($slug, $raw, $transport);
-    return ($read['ok'] ?? false) === true && is_array($read['data'] ?? null) && count($read['data']) < MP_SECURITY_GATEWAY_MAX_ENDPOINTS
-        ? ['company' => null, 'items' => $read['data']] : null;
+    return ($read['ok'] ?? false) === true && is_array($read['data'] ?? null) && count($read['data']) === $summary['endpoint_count']
+        && count($read['data']) < MP_SECURITY_GATEWAY_MAX_ENDPOINTS ? ['company' => null, 'items' => $read['data']] : null;
 }
 
 /**

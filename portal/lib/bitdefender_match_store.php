@@ -15,9 +15,17 @@ const BD_MATCH_DECISIONS = ['same_computer', 'old_record'];
 /** The answers exist but could not be read. Nothing may be matched or verified until they can. */
 final class BdMatchAnswersUnavailable extends RuntimeException {}
 
+/** Before the migration ran nobody can have answered anything. */
+function bd_match_storage_missing(PDOException $e): bool
+{
+    return (int)($e->errorInfo[1] ?? 0) === 1146 || str_contains($e->getMessage(), 'no such table');
+}
+
 /**
- * The one reader of staff answers: tenant, computer, the client the computer still belongs to, company
- * and record. Before the table exists nobody can have answered; any other failure is not "no answers".
+ * The one reader of staff answers: tenant, computer, company and record. "Same computer" counts only for
+ * the client it was given for. "Old record" also counts after the computer moved to another client: a move
+ * does not make it this computer. Before the table exists nobody can have answered; any other failure is
+ * not "no answers".
  *
  * @return list<array{agent_id:int,company_ref:string,endpoint_ref:string,decision:string,decided_at:string}>
  * @throws BdMatchAnswersUnavailable
@@ -26,13 +34,14 @@ function bd_match_decision_rows(PDO $pdo): array
 {
     try {
         $st = tenant_prepare($pdo, 'SELECT m.agent_id, m.company_ref, m.endpoint_ref, m.decision, m.decided_at FROM bitdefender_match_decisions m
-            JOIN agents a ON a.id = m.agent_id AND a.tenant_id = :agent_tenant AND a.client_id = m.client_id
-            WHERE m.tenant_id = :tenant ORDER BY m.agent_id, m.company_ref, m.endpoint_ref');
+            JOIN agents a ON a.id = m.agent_id AND a.tenant_id = :agent_tenant
+            WHERE m.tenant_id = :tenant AND (a.client_id = m.client_id OR m.decision = \'old_record\')
+            ORDER BY m.agent_id, m.company_ref, m.endpoint_ref');
         $st->execute(['tenant' => tenant_require(), 'agent_tenant' => tenant_require()]);
         return array_map(static fn(array $row): array => ['agent_id' => (int)$row['agent_id']] + $row, $st->fetchAll(PDO::FETCH_ASSOC));
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
     catch (PDOException $e) {
-        if ((int)($e->errorInfo[1] ?? 0) === 1146 || str_contains($e->getMessage(), 'no such table')) return [];
+        if (bd_match_storage_missing($e)) return [];
         throw new BdMatchAnswersUnavailable('Match answers unavailable');
     }
 }
@@ -64,25 +73,79 @@ function bd_match_account_unsure(PDO $pdo, int $agentId, ?array $deployment = nu
 }
 
 /**
- * Under the creation locks: are the computer's name and the staff answers still the ones this installation
- * was reviewed with? A start that comes later than its review passes 'reviewed_at' instead of the answers.
+ * What the verdict on a computer's possible records rests on: its name, the answers for it, and which
+ * computers own each of those records. An answer about another computer can give or take a record here too.
+ * The result survives JSON unchanged, so two of them are compared with ===.
+ *
+ * @param list<string> $refs the listed records with this computer's name
+ * @return array{hostname:string,answers:array<string,string>,owners:array<string,list<int>>}
  */
-function bd_match_review_holds(PDO $pdo, int $agentId, array $customer): bool
+function bd_match_evidence(PDO $pdo, array $computer, string $companyRef, array $refs): array
 {
-    if (isset($customer['hostname']) && (bd_deploy_locked_computer($pdo, $agentId)['hostname'] ?? null) !== $customer['hostname']) return false;
+    $agentId = (int)$computer['id'];
+    $answers = bd_match_decisions($pdo, $agentId, $companyRef);
+    $links = bd_deploy_ledger_links($pdo, $companyRef);
+    $own = array_column(array_filter($links, static fn(array $link): bool => $link['agent_id'] === $agentId), 'endpoint_ref');
+    $owners = array_fill_keys([...$refs, ...array_keys($answers), ...$own], []);
+    foreach ($links as $link) {
+        if (isset($owners[$link['endpoint_ref']])) $owners[$link['endpoint_ref']][] = $link['agent_id'];
+    }
+    ksort($owners);
+    return ['hostname' => (string)($computer['hostname'] ?? ''), 'answers' => $answers, 'owners' => array_map(static function (array $ids): array {
+        $ids = array_values(array_unique($ids));
+        sort($ids);
+        return $ids;
+    }, $owners)];
+}
+
+/** Keep what an approval was given with, for an installation that starts later. The caller holds the tenant lock. */
+function bd_match_save_review(PDO $pdo, string $reviewKey, array $evidence): void
+{
+    tenant_prepare($pdo, 'INSERT INTO bitdefender_match_reviews (tenant_id, review_key, evidence, created_at) VALUES (:tenant, :review, :evidence, :now)')
+        ->execute(['tenant' => tenant_require(), 'review' => $reviewKey, 'evidence' => json_encode($evidence, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), 'now' => bd_utc()]);
+}
+
+function bd_match_saved_review(PDO $pdo, string $reviewKey): ?array
+{
+    try {
+        $st = tenant_prepare($pdo, 'SELECT evidence FROM bitdefender_match_reviews WHERE tenant_id = :tenant AND review_key = :review');
+        $st->execute(['tenant' => tenant_require(), 'review' => $reviewKey]);
+        $evidence = json_decode((string)$st->fetchColumn(), true);
+        return is_array($evidence) ? $evidence : null;
+    } catch (PDOException $e) {
+        if (bd_match_storage_missing($e)) return null;
+        throw $e;
+    }
+}
+
+/**
+ * Under the creation locks: does everything the approval rested on still hold? $reviewKey finds what was
+ * kept for a start that comes later than its approval. An approval from before anything was kept holds
+ * only while nobody answered anything in this company since 'reviewed_at'.
+ */
+function bd_match_review_holds(PDO $pdo, int $agentId, array $customer, ?string $reviewKey = null): bool
+{
     $company = $customer['binding']['company_ref'];
-    if (isset($customer['answers']) && $customer['answers'] !== bd_match_decisions($pdo, $agentId, $company)) return false;
-    if (isset($customer['reviewed_at'])) foreach (bd_match_decision_rows($pdo) as $row) {
-        if ($row['agent_id'] === $agentId && $row['company_ref'] === $company && $row['decided_at'] >= $customer['reviewed_at']) return false;
+    $seen = $customer['evidence'] ?? ($reviewKey === null ? null : bd_match_saved_review($pdo, $reviewKey));
+    if ($seen !== null) {
+        $computer = bd_deploy_locked_computer($pdo, $agentId);
+        return $computer !== null && bd_match_evidence($pdo, $computer, $company, array_keys($seen['owners'])) === $seen;
+    }
+    foreach (bd_match_decision_rows($pdo) as $row) {
+        if ($row['company_ref'] === $company && $row['decided_at'] >= ($customer['reviewed_at'] ?? '')) return false;
     }
     return true;
 }
 
-/** The records that may still say something about this computer: ledger links applied, old records removed. */
-function bd_match_items(PDO $pdo, int $agentId, array $endpoints, ?string $companyRef): array
+/**
+ * The records that may still say something about this computer: ledger links applied, old records removed.
+ * This computer's own earlier link counts only when it was proven, and not at all without $ownLinks.
+ * Otherwise the record is a name again.
+ */
+function bd_match_items(PDO $pdo, int $agentId, array $endpoints, ?string $companyRef, bool $ownLinks = true): array
 {
-    return bd_match_without_old(bd_deploy_apply_ledger_links($endpoints, bd_deploy_ledger_links($pdo, $companyRef), $agentId),
-        bd_match_decisions($pdo, $agentId, $companyRef));
+    $links = array_filter(bd_deploy_ledger_links($pdo, $companyRef), static fn(array $link): bool => $link['agent_id'] !== $agentId || ($ownLinks && $link['proven']));
+    return bd_match_without_old(bd_deploy_apply_ledger_links($endpoints, $links, $agentId), bd_match_decisions($pdo, $agentId, $companyRef));
 }
 
 function bd_match_without_old(array $endpoints, array $answers): array
@@ -104,7 +167,7 @@ function bd_match_question(array $match, ?array $deployment): array
  * $unverified is a record an installation that needs a check was linked to without proof. It is only a
  * name again, so a person can say whose it is.
  *
- * @return array{result:string,candidates:array,choices:list<array>,answers:array<string,string>} answers are the ones this verdict used
+ * @return array{result:string,candidates:array,choices:list<array>,evidence:?array} evidence: what this verdict used, for a client's list
  */
 function bd_match_result(PDO $pdo, array $agentRow, array $endpoints, ?string $companyRef, ?string $unverified = null): array
 {
@@ -129,12 +192,14 @@ function bd_match_result(PDO $pdo, array $agentRow, array $endpoints, ?string $c
             'last_seen_at' => $listed[$choice['endpoint_ref']]['last_seen_at'] ?? null];
     }
     $open = $candidates['name'] !== [] || $candidates['fqdn'] !== [];
+    $named = bd_deploy_match_candidates($agentRow, array_map(static fn(array $item): array => ['milepost_linked' => false, 'milepost_agent_id' => null] + $item, $endpoints));
     return ['result' => match (true) {
         $candidates['owned'] !== null => 'installed',
         $open => 'possible',
         in_array('old_record', array_column($choices, 'answer'), true) => 'old',
         default => 'none',
-    }, 'candidates' => $candidates, 'choices' => $choices, 'answers' => $answers];
+    }, 'candidates' => $candidates, 'choices' => $choices, 'evidence' => $companyRef === null ? null
+        : bd_match_evidence($pdo, $agentRow, $companyRef, array_column([...$named['name'], ...$named['fqdn']], 'endpoint_ref'))];
 }
 
 /**
@@ -178,8 +243,11 @@ function bd_match_handle_answer(PDO $pdo, array $agentRow, array $user, array $p
             // The record that already verified an installation is not up for an answer.
             && (($deployment['endpoint_ref'] ?? null) !== $ref || $unverified === $ref)) {
             if ($decision === 'old_record' && $unverified === $ref) bd_deploy_clear_unverified_match($pdo, (int)$deployment['id']);
-            // The tenant lock makes this the only writer.
-            $write = isset(bd_match_decisions($pdo, $agentId, $company)[$ref])
+            // The tenant lock makes this the only writer. An answer from the computer's former client is replaced too.
+            $known = tenant_prepare($pdo, 'SELECT id FROM bitdefender_match_decisions
+                WHERE tenant_id = :tenant AND agent_id = :agent AND company_ref = :company AND endpoint_ref = :endpoint');
+            $known->execute(['tenant' => tenant_require(), 'agent' => $agentId, 'company' => $company, 'endpoint' => $ref]);
+            $write = $known->fetchColumn() !== false
                 ? tenant_prepare($pdo, 'UPDATE bitdefender_match_decisions SET client_id = :client, decision = :decision, decided_by = :user, decided_at = :now
                     WHERE tenant_id = :tenant AND agent_id = :agent AND company_ref = :company AND endpoint_ref = :endpoint')
                 : tenant_prepare($pdo, 'INSERT INTO bitdefender_match_decisions

@@ -91,14 +91,19 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?ar
           before starting another deployment.</p>
       <?php endif; ?>
 
-      <?php if (in_array((string)$deployment['state'], bd_deploy_reconcile_states(), true)): ?>
-        <?php if (($context['match_question'] ?? []) !== []): ?>
+      <?php if (in_array((string)$deployment['state'], bd_deploy_reconcile_states(), true)):
+          // The question below covers the client's list. The whole account's list names its records differently,
+          // so a choice from there stays visible next to it.
+          $asked = ($context['match_question'] ?? []) !== []
+              && ($context['match_choices'] === [] || str_starts_with((string)$deployment['idempotency_key'], 'bdc-'));
+          $several = count($context['match_choices']) > 1; ?>
+        <?php if ($asked): ?>
         <?php elseif ($context['may_confirm_match']): ?>
           <form method="post" action="<?= e($action) ?>" class="cp-gap-8">
             <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
             <input type="hidden" name="action" value="bitdefender_confirm_match">
-            <p class="muted small">Bitdefender shows more than one computer that could be this one.
-              Milepost will not guess. Pick the right one, or leave it until you are sure.</p>
+            <p class="muted small">Bitdefender shows <?= $several ? 'more than one computer' : 'a computer' ?> that could be this one.
+              Milepost will not guess. <?= $several ? 'Pick the right one' : 'Pick it only if it is this computer' ?>, or leave it until you are sure.</p>
             <?php foreach ($context['match_choices'] as $choice): ?>
               <label class="lbl cp-block">
                 <input type="radio" name="endpoint_ref" value="<?= e((string)$choice['endpoint_ref']) ?>" required>
@@ -114,8 +119,8 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?ar
             <button class="btn" type="submit">Link this computer</button>
           </form>
         <?php elseif ($context['match_choices'] !== []): ?>
-          <p class="muted small">Bitdefender shows more than one computer that could be this one.
-            An admin or technician needs to pick the right one.</p>
+          <p class="muted small">Bitdefender shows <?= $several ? 'more than one computer' : 'a computer' ?> that could be this one.
+            An admin or technician needs to decide.</p>
         <?php else: ?>
           <p class="muted small">Milepost checks Bitdefender each time this page loads and moves the
             deployment forward only on Bitdefender's own evidence.</p>

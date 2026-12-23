@@ -149,9 +149,10 @@ function bd_deploy_transition_allowed(string $from, string $to): bool
         'modules_active' => ['succeeded'],
     ];
     // The link may have reached the computer, or the computer says Bitdefender is already there.
+    // A computer that already waits to be checked can only get another reason.
     if ($to === 'pending_verification') {
         return in_array($from, ['authorized', 'link_acquired', ...bd_deploy_agent_ladder(), 'reboot_required', 'awaiting_enrollment',
-            'policy_applied', 'edr_active', 'modules_active'], true);
+            'pending_verification', 'policy_applied', 'edr_active', 'modules_active'], true);
     }
     return in_array($to, $forward[$from] ?? [], true);
 }
@@ -392,38 +393,100 @@ function bd_deploy_state_for_outcome(string $code): string
     };
 }
 
+/** Failures from before the installer was started, and failures of a started installer. All of them need the link. */
+const BD_FAILED_BEFORE_START = ['download_failed', 'download_too_large', 'signature_untrusted_or_invalid', 'signer_not_allowed'];
+const BD_FAILED_AFTER_START = ['installer_exit_nonzero', 'prerequisite_missing', 'incompatible_security_software',
+    'insufficient_disk_space', 'another_install_in_progress'];
+
+/**
+ * What an installation's whole history says, whatever its state is now.
+ *
+ * @param list<array{to_state:string,reason_code:string}> $events
+ * @return array{checked:bool,finished:bool,disputed:bool} checked: this installer passed its check or was started.
+ *         finished: it reported that it finished. disputed: Bitdefender was already there, or two reports contradict each other.
+ */
+function bd_deploy_history_facts(array $events): array
+{
+    $states = array_column($events, 'to_state');
+    $reasons = array_column($events, 'reason_code');
+    return [
+        'checked' => array_intersect(['verified', 'installing'], $states) !== [] || in_array('installer_timeout', $reasons, true),
+        'finished' => array_intersect(['reboot_required', 'awaiting_enrollment'], $states) !== [],
+        'disputed' => array_intersect(['already_installed', 'report_conflict'], $reasons) !== [],
+    ];
+}
+
+/**
+ * After a delivered link an installer may be running. Does this ending rule that out? A person's answer
+ * does. The computer's own does only while nothing in the history says otherwise. The trigger
+ * bd_deployment_unproven_failure applies the same rule to code from before this release.
+ */
+function bd_deploy_failure_proven(string $reason, array $history): bool
+{
+    if ($reason === 'staff_not_installed') return true;
+    if ($history['finished'] || $history['disputed']) return false;
+    return in_array($reason, BD_FAILED_AFTER_START, true) || (!$history['checked'] && in_array($reason, BD_FAILED_BEFORE_START, true));
+}
+
+/** Why a computer has to be checked after an ending that proves nothing. The same trigger writes the same reasons. */
+function bd_deploy_unproven_reason(string $reason): string
+{
+    return match (true) {
+        $reason === '' => 'result_missing',
+        $reason === 'link_unavailable' => 'delivery_unconfirmed',
+        in_array($reason, [...BD_FAILED_BEFORE_START, ...BD_FAILED_AFTER_START], true) => 'report_conflict',
+        default => $reason,
+    };
+}
+
+/** An outcome only the run that had the link can report. */
+function bd_deploy_outcome_needs_link(string $code): bool
+{
+    return in_array($code, ['ok', 'reboot_required', 'installer_timeout', ...BD_FAILED_BEFORE_START, ...BD_FAILED_AFTER_START], true);
+}
+
 /**
  * What an agent outcome means for the installation as it is now. A computer may run the same job
  * twice, so a report can come from a run that never had the link while the other one installs.
  * After the link was delivered only a failure that fits everything recorded so far is final.
  *
- * @param bool $installerChecked the ledger shows that this installer passed its check or was started
+ * @param array{checked:bool,finished:bool,disputed:bool} $history bd_deploy_history_facts
  * @return ?array{0:string,1:string} the state and reason, or null when the report changes nothing
  */
-function bd_deploy_report_decision(array $deployment, string $code, bool $installerChecked): ?array
+function bd_deploy_report_decision(array $deployment, string $code, array $history): ?array
 {
     $code = bd_deploy_outcome_code($code);
     $target = bd_deploy_state_for_outcome($code);
     $state = (string)$deployment['state'];
     $final = in_array($target, ['failed', 'canceled'], true);
+    $waiting = $state === 'pending_verification' ? (string)($deployment['state_reason'] ?? '') : null;
     if (($deployment['link_delivered_at'] ?? null) === null) {
         // The computer said Bitdefender is already on it. A run without a link proves nothing against that.
-        if ($state === 'pending_verification') return null;
+        if ($waiting !== null) return null;
         // No installer can come from a link that never left Milepost.
         if ($code === 'already_installed' || $final) return [$target, $code];
         return $target === 'pending_verification' ? ['failed', $code] : null;
     }
-    $finished = in_array($state, ['reboot_required', 'awaiting_enrollment'], true);
-    if ($final) {
-        if ($code === 'link_unavailable') return $state === 'delivered' ? ['pending_verification', 'delivery_unconfirmed'] : null;
-        $beforeStart = in_array($code, ['download_failed', 'download_too_large', 'signature_untrusted_or_invalid', 'signer_not_allowed'], true);
-        $conflict = $finished || ($installerChecked && $beforeStart) || !in_array($state, [...bd_deploy_agent_ladder(), 'pending_verification'], true)
-            || ($state === 'pending_verification' && in_array($deployment['state_reason'] ?? '', ['already_installed', 'report_conflict'], true));
-        return $conflict ? ['pending_verification', 'report_conflict'] : [$target, $code];
+    // Nothing was heard from the run that has the link yet.
+    $silent = in_array($waiting, ['result_missing', 'delivery_unconfirmed'], true);
+    if ($code === 'ok' || $code === 'reboot_required') {
+        // An installer that finished before is not news. What the computer waits for since then is still open.
+        return $history['finished'] && $waiting !== null && !$silent ? null : [$target, $code === 'ok' ? '' : $code];
     }
-    // Nothing here contradicts an installer that already reported it finished.
-    if ($finished && $target === 'pending_verification') return null;
-    return [$target, $code === 'ok' ? '' : $code];
+    if ($code === 'link_unavailable') return $state === 'delivered' ? ['pending_verification', 'delivery_unconfirmed'] : null;
+    $history['finished'] = $history['finished'] || !in_array($state, [...bd_deploy_agent_ladder(), 'pending_verification'], true);
+    if (bd_deploy_failure_proven($code, $history)) return [$target, $code];
+    if ($final) {
+        // A canceled report does not say that the installer stopped, and any other failure contradicts the history.
+        $reason = $code === 'canceled' && !$history['finished'] && !$history['disputed'] ? $code : 'report_conflict';
+    } elseif ($history['finished']) {
+        return null; // nothing here contradicts an installer that already reported it finished
+    } else {
+        $reason = $code;
+    }
+    // A computer that already waits to be checked gets a new reason only when the report says something new.
+    return $waiting === null || $silent || ($waiting !== 'report_conflict' && in_array($reason, ['report_conflict', 'already_installed'], true) && $waiting !== $reason)
+        ? ['pending_verification', $reason] : null;
 }
 
 /** The only text a Bitdefender job result may leave in the job history. */
@@ -498,7 +561,7 @@ function bd_deploy_agent_steps(string $from, string $target): array
     }
     $ladder = bd_deploy_agent_ladder();
     if ($target === 'pending_verification') {
-        return in_array($from, ['authorized', 'link_acquired', ...$ladder, 'reboot_required', 'awaiting_enrollment'], true) ? [$target] : [];
+        return in_array($from, ['authorized', 'link_acquired', ...$ladder, 'reboot_required', 'awaiting_enrollment', $target], true) ? [$target] : [];
     }
     // A late final report still settles a computer that was waiting to be checked.
     if ($from === 'pending_verification') {

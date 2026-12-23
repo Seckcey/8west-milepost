@@ -156,15 +156,15 @@ function bd_customer_validate_job(PDO $pdo, array $deployment, array $raw, bool 
     return ['ok' => false, 'error' => 'customer_package_changed'];
 }
 
-/** Server-side review snapshot binds the confirmation to what the operator saw. */
-function bd_customer_review(array &$session, array $owner, array $binding, array $packages, ?int $now = null, string $basis = 'ordinary'): string
+/** Server-side review snapshot binds the confirmation to what the operator saw, the computer's name and possible records included. */
+function bd_customer_review(array &$session, array $owner, array $binding, array $packages, ?int $now = null, string $basis = 'ordinary', ?array $evidence = null): string
 {
     $now ??= time();
     $bucket = is_array($session['bd_customer_reviews'] ?? null) ? $session['bd_customer_reviews'] : [];
     foreach ($bucket as $key => $value) if (!is_array($value) || ($value['expires'] ?? 0) < $now) unset($bucket[$key]);
     while (count($bucket) >= 8) array_shift($bucket);
     $token = bin2hex(random_bytes(24));
-    $bucket[$token] = ['owner' => $owner, 'binding' => $binding, 'packages' => $packages, 'basis' => $basis, 'expires' => $now + 900,
+    $bucket[$token] = ['owner' => $owner, 'binding' => $binding, 'packages' => $packages, 'basis' => $basis, 'evidence' => $evidence, 'expires' => $now + 900,
         'idempotency_key' => 'bdc-' . bin2hex(random_bytes(16)), 'correlation_id' => mp_security_gateway_intent_id('corr')];
     $session['bd_customer_reviews'] = $bucket; return $token;
 }
@@ -181,10 +181,10 @@ function bd_customer_review_refusal(array $session, mixed $token, ?int $now = nu
     return bd_customer_live_review($session, $token, $now) === null ? 'review_expired' : 'review_changed';
 }
 
-function bd_customer_review_selection(array $session, mixed $token, array $owner, array $binding, array $package, ?int $now = null): ?array
+function bd_customer_review_selection(array $session, mixed $token, array $owner, array $binding, array $package, ?int $now = null, ?array $evidence = null): ?array
 {
     $review = bd_customer_live_review($session, $token, $now);
-    if ($review === null || !bd_customer_binding_same($binding, $review['binding'] ?? [])
+    if ($review === null || ($review['evidence'] ?? null) !== $evidence || !bd_customer_binding_same($binding, $review['binding'] ?? [])
         || (int)$owner['id'] !== (int)$review['owner']['id'] || (int)$owner['client_id'] !== (int)$review['owner']['client_id']
         || (int)$owner['tenant_id'] !== (int)$review['owner']['tenant_id'] || $owner['suite_customer_id'] !== $review['owner']['suite_customer_id']) return null;
     foreach ($review['packages'] as $seen) {

@@ -315,6 +315,15 @@
     "next_slice": "delegate"
   },
   {
+    "file": "portal/public/api/jobs.php",
+    "context": "route:POST",
+    "signature": "d78b95ee33a99ccd0b5dc13cfc077ef9355721833ec92fa8965f13abc5cb5bac",
+    "sql": "update jobs set status=?, exit_code=?, output=?, finished_at=now() where id=? and agent_id=? and status in (\"done\",\"error\") and job_type=\"bitdefender_install\"/*script_run_legacy*/",
+    "alias": "jobs",
+    "handling": "exclude",
+    "next_slice": "exclude"
+  },
+  {
     "file": "portal/public/api/svc/job_requeue.php",
     "context": "route",
     "signature": "3763a303c3a304e70501c7804068c43c4cb280ac5213dac0b52e1fd34f46d1f0",

@@ -496,6 +496,8 @@ $ddl = [
         tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE bitdefender_match_decisions (id BIGINT AUTO_INCREMENT PRIMARY KEY,
         tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
+    "CREATE TABLE bitdefender_match_reviews (tenant_id INT NOT NULL DEFAULT 1, review_key VARCHAR(80) NOT NULL,
+        PRIMARY KEY (tenant_id, review_key)) ENGINE=InnoDB",
     "CREATE TABLE suite_managed_providers (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     // Verified signup provenance participates in the same complete owner-table sweep.
     "CREATE TABLE business_customer_signups (signup_id CHAR(64) PRIMARY KEY,tenant_id INT NOT NULL) ENGINE=InnoDB",

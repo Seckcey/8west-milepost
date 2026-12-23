@@ -309,7 +309,8 @@ if ($installationAgent !== null) {
         try {
             $basis = mp_cbp_install_basis(db(), $installationAgent, $installationContext['customer']);
             $installationReview = bd_customer_review($_SESSION, $installationContext['customer']['owner'],
-                $installationContext['customer']['binding'], $installationContext['packages'], basis: $basis);
+                $installationContext['customer']['binding'], $installationContext['packages'], basis: $basis,
+                evidence: $installationContext['customer']['evidence']);
         } catch (MpCbpRefused $e) {
             $installationFlash = ['err', mp_cbp_reason_text($e->reason)];
         }

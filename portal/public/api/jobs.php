@@ -52,31 +52,33 @@ if ($method === 'GET') {
     // cutoff. A Bitdefender install may use its own link, download and installer limits in full, so it
     // gets 60 minutes. The transfer sweep owns both the inactivity timeout and the absolute retention deadline.
     // The existing install result path still accepts a late receipt after ordinary expiry.
-    $pdo->prepare(
-        script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="expired", finished_at=NOW()
+    require_once __DIR__ . '/../../lib/bitdefender_install_recovery.php';
+    $overdue = [
+        $pdo->prepare(script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="expired", finished_at=NOW()
          WHERE agent_id=? AND status="running"
            AND job_type IN ("patch_install","patch_rollback","winget_install","rustdesk_update","lan_deploy","lan_install")
-           AND picked_at < (NOW() - INTERVAL 90 MINUTE)/*script_run_legacy*/')
-    )->execute([$agent['id']]);
-    $pdo->prepare(
-        script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="expired", finished_at=NOW()
+           AND picked_at < (NOW() - INTERVAL 90 MINUTE)/*script_run_legacy*/')),
+        $pdo->prepare(script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="expired", finished_at=NOW()
          WHERE agent_id=? AND status="running"
            AND job_type NOT IN ("patch_install","patch_rollback","winget_install","rustdesk_update","lan_deploy","lan_install","file_push","file_pull","bitdefender_install")
-           AND picked_at < (NOW() - INTERVAL ' . MP_SHORT_JOB_RUNNING_TIMEOUT_MINUTES . ' MINUTE)/*script_run_legacy*/')
-    )->execute([$agent['id']]);
-    require_once __DIR__ . '/../../lib/bitdefender_install_recovery.php';
-    $pdo->prepare(
-        script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="expired", finished_at=NOW()
+           AND picked_at < (NOW() - INTERVAL ' . MP_SHORT_JOB_RUNNING_TIMEOUT_MINUTES . ' MINUTE)/*script_run_legacy*/')),
+        $pdo->prepare(script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="expired", finished_at=NOW()
          WHERE agent_id=? AND status="running" AND job_type="bitdefender_install"
-           AND picked_at < (NOW() - INTERVAL ' . BD_INSTALL_RUNNING_MINUTES . ' MINUTE)/*script_run_legacy*/')
-    )->execute([$agent['id']]);
+           AND picked_at < (NOW() - INTERVAL ' . BD_INSTALL_RUNNING_MINUTES . ' MINUTE)/*script_run_legacy*/')),
+    ];
+    // The agent is waiting, so this clean-up never waits long for a lock. The next poll repeats it.
+    $pdo->exec('SET SESSION innodb_lock_wait_timeout = ' . BD_LOCK_WAIT_SECONDS);
+    foreach ($overdue as $expire) {
+        try { $expire->execute([$agent['id']]); }
+        catch (PDOException $e) { if ((int)($e->errorInfo[1] ?? 0) !== 1205) throw $e; }
+    }
     // The Gateway is asked here, before any lock. A slow or failed answer then holds back only that
     // installation: this poll goes on to the next job.
     $gatewayConfig = cfg('security_gateway', []);
     $gatewayConfig = is_array($gatewayConfig) ? $gatewayConfig : [];
     $installEvidence = bd_claim_evidence($pdo, (int)$agent['id'], $gatewayConfig);
-    // The agent is still waiting for this answer, so an installation check does not wait long for a lock.
-    if ($installEvidence['job'] !== null) $pdo->exec('SET SESSION innodb_lock_wait_timeout = ' . BD_LOCK_WAIT_SECONDS);
+    // Only a poll with an installation to check goes on with short lock waits.
+    if ($installEvidence['job'] === null) $pdo->exec('SET SESSION innodb_lock_wait_timeout = DEFAULT');
 
     // Closed-world claim contract. Re-read and lock the active tenant + authenticated agent before
     // authorizing from platform/capabilities, then lock/claim the job in that same transaction.
@@ -84,6 +86,7 @@ if ($method === 'GET') {
     // snapshot between authorization and claim. No payload or LAN credential is exposed first.
     $claimAgent = null;
     $job = null;
+    $customerInstall = null;
     $installRefused = false;
     $renameRefused = false;
     $renameCredential = null;
@@ -192,8 +195,15 @@ if ($method === 'GET') {
             $pollHold = null;
             while ($next = $stmt->fetch()) {
                 if (native_update_claim_deferred($pdo, $claimAgent, $next)) continue;
-                if ($next['job_type'] === 'bitdefender_install'
-                    && !bd_claim_ready($pdo, (int)$claimAgent['id'], (int)$next['id'], $installEvidence)) continue;
+                if ($next['job_type'] === 'bitdefender_install') {
+                    $install = bd_claim_check($pdo, (int)$claimAgent['id'], (int)$next['id'], $installEvidence);
+                    if ($install['refuse'] !== null) {
+                        $refuse = $pdo->prepare(script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="error", output="Client installation authorization changed.", finished_at=NOW() WHERE id=? AND agent_id=? AND status="queued"/*script_run_legacy*/'));
+                        $refuse->execute([(int)$next['id'], (int)$claimAgent['id']]);
+                        bd_deploy_transition($pdo, $install['deployment'], 'failed', $install['refuse'], null, 'portal');
+                    }
+                    if (!$install['claim']) continue;
+                }
                 if (in_array($next['job_type'], ['patch_install','winget_install'], true)) {
                     require_once __DIR__ . '/../../lib/patch_stop.php';
                     if (!patch_install_claim_allowed($pdo, (int)$claimAgent['id'], $next)) continue;
@@ -278,22 +288,7 @@ if ($method === 'GET') {
                 if ($claimAllowed && $candidate['job_type'] === 'bitdefender_install') {
                     require_once __DIR__ . '/../../lib/customer_security_installations.php';
                     $customerInstall = mp_csi_for_job($pdo, (int)$claimAgent['id'], (int)$candidate['id'], true);
-                    if ($customerInstall !== null) {
-                        $claimAllowed = mp_csi_claim($pdo, $customerInstall, $candidate);
-                    } else {
-                        $receipt = bd_deploy_for_job($pdo, (int)$claimAgent['id'], (int)$candidate['id']);
-                        if ($receipt === null) throw new RuntimeException('Bitdefender receipt unavailable');
-                        $decision = bd_customer_validate_job($pdo, $receipt, $gatewayConfig, true,
-                            static fn(): array => bd_claim_read($installEvidence));
-                        if (!$decision['ok']) {
-                            $claimAllowed = false;
-                            if (($decision['retryable'] ?? false) !== true) {
-                                $refuse = $pdo->prepare(script_runs_legacy_sql($pdo, 'UPDATE jobs SET status="error", output="Client installation authorization changed.", finished_at=NOW() WHERE id=? AND agent_id=? AND status="queued"/*script_run_legacy*/'));
-                                $refuse->execute([(int)$candidate['id'], (int)$claimAgent['id']]);
-                                bd_deploy_transition($pdo, (int)$receipt['id'], 'failed', $decision['error'], null, 'portal');
-                            }
-                        }
-                    }
+                    if ($customerInstall !== null) $claimAllowed = mp_csi_claim($pdo, $customerInstall, $candidate);
                 }
                 if ($claimAllowed && mp_native_is_job((string)$candidate['job_type'])) {
                     $claimAllowed = mp_native_claim_or_expire($pdo, $claimAgent, $candidate);
@@ -319,6 +314,7 @@ if ($method === 'GET') {
                     $upd->execute([$candidate['id']]);
                     if ($upd->rowCount() > 0) {
                         $job = $candidate;
+                        if ($job['job_type'] === 'bitdefender_install' && $install['deployment'] !== null) bd_claim_done($pdo, $install['deployment']);
                         if (isset($approvalGates['standing_approval'])) {
                             automation_standing_audit_use($pdo, (int)$claimAgent['id'], $approvalGates['standing_approval']);
                         }
@@ -386,8 +382,9 @@ if ($method === 'GET') {
                 }
             }
         }
-        // Last look at the clock: an installation is not picked up by an agent that stopped waiting.
-        if (($job['job_type'] ?? null) === 'bitdefender_install' && ($customerInstall ?? null) === null && hrtime(true) > $installEvidence['until']) {
+        // Last look at the clock: nothing is picked up for an agent that stopped waiting. It stays queued for
+        // the next poll. A paid order keeps its own, longer time limit.
+        if ($job !== null && $customerInstall === null && hrtime(true) > $installEvidence['until']) {
             $pdo->rollBack();
             json_out(['ok' => true, 'job' => null]);
         }
@@ -417,7 +414,7 @@ if ($method === 'GET') {
         // start from the tenant/run locks, never inherit the legacy agent/job locks.
         $runJob = null;
         try {
-            if (script_runs_enabled() && script_runs_storage_available($pdo)) {
+            if (hrtime(true) <= $installEvidence['until'] && script_runs_enabled() && script_runs_storage_available($pdo)) {
                 require_once __DIR__ . '/../../lib/script_run_admission.php';
                 $runJob = script_run_claim($pdo, $agent);
             }
@@ -518,11 +515,17 @@ if ($method === 'POST') {
          WHERE id=? AND agent_id=? AND status IN ("running","expired")
            AND job_type NOT IN ("linux_operation","macos_operation")/*script_run_legacy*/')
     );
+    // A computer may run one installation twice, and the run without the link can finish first.
+    $late = $pdo->prepare(
+        script_runs_legacy_sql($pdo, 'UPDATE jobs SET status=?, exit_code=?, output=?, finished_at=NOW()
+         WHERE id=? AND agent_id=? AND status IN ("done","error") AND job_type="bitdefender_install"/*script_run_legacy*/')
+    );
     require_once __DIR__.'/../../lib/endpoint_shell_alert.php';
     $installFinal = null;
+    $superseded = false;
     try {
         endpoint_shell_background_result($pdo,(int)$agent['id'],$jobId,
-            static function(string $jobType)use($pdo,$stmt,$status,$exit,&$output,$jobId,$agent,&$installFinal):bool{
+            static function(string $jobType)use($pdo,$stmt,$late,$status,$exit,&$output,$jobId,$agent,&$installFinal,&$superseded):bool{
                 // Repeat the routing check on the locked row before any generic output writer.
                 if (in_array($jobType,['file_push','file_pull'],true)) throw new DesktopRefused('typed_receipt_required',409);
                 if ($jobType === 'computer_rename') {
@@ -537,6 +540,11 @@ if ($method === 'POST') {
                     catch (BdLinkRefused $refused) { throw new DesktopRefused('credential_changed', $refused->status); }
                     // Agent text could repeat the private link, so only the outcome code is kept.
                     $output = bd_deploy_job_output($output);
+                    if (bd_deploy_result_supersedes($pdo, (int)$agent['id'], $jobId, $output)) {
+                        $superseded = $late->execute([$status, $exit, $output, $jobId, $agent['id']]) && $late->rowCount() > 0;
+                        if ($superseded) audit(null, (int)$agent['id'], 'job_result', "job=$jobId status=$status exit=$exit replaces=earlier_run");
+                        return $superseded;
+                    }
                 }
                 if ($jobType === 'lan_install') {
                     require_once __DIR__ . '/../../lib/lan_install.php';
@@ -553,6 +561,8 @@ if ($method === 'POST') {
             });
     } catch (DesktopRefused $error) { json_err('Job receipt route refused',$error->status); }
     catch (Throwable) { json_err('Job receipt authority unavailable',503); }
+    // Everything that follows a finished job already ran for the first result.
+    if ($superseded) json_out(['ok' => true]);
     if ($stmt->rowCount() === 0) json_err('Job not found or not running', 404);
 
     if ($installFinal !== null) {

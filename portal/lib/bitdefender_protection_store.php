@@ -44,7 +44,8 @@ function mp_bd_protection_local(PDO $pdo, int $clientId, ?int $agentId = null, b
     if ($agents && $receiptOnly) {
         $st = tenant_prepare($pdo, 'SELECT d.state, d.created_at FROM bitdefender_deployments d
             JOIN agents a ON a.id = d.agent_id AND a.tenant_id = :agent_tenant
-            WHERE d.tenant_id = :tenant AND d.agent_id = :selected ORDER BY d.id DESC LIMIT 1');
+            WHERE d.tenant_id = :tenant AND d.agent_id = :selected
+            ORDER BY d.state IN (\'succeeded\',\'failed\',\'canceled\',\'unknown\'), d.id DESC LIMIT 1');
         $st->execute(['tenant' => $tenant, 'agent_tenant' => $tenant, 'selected' => $agentId]);
         $receipt = $st->fetch(PDO::FETCH_ASSOC) ?: null;
     } elseif ($agents) {

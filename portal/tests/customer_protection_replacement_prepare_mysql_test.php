@@ -62,9 +62,9 @@ $context=static fn(array $agent):array=>mp_cbp_context($p,$agent,$benefitCustome
 $intentRow=static fn(string $id):array=>$p->query('SELECT * FROM customer_benefit_protection_intents WHERE intent_id='.$p->quote($id))->fetch(PDO::FETCH_ASSOC);
 $intentOf=static fn(array $agent):array=>$p->query('SELECT * FROM customer_benefit_protection_intents WHERE agent_id='.(int)$agent['id'].' ORDER BY created_at DESC, intent_id LIMIT 1')->fetch(PDO::FETCH_ASSOC);
 // One started ORIGINAL unit: the canonical intent and the Gateway's typed start under its committing lease.
-$originalUnit=static function()use($p,$device,$context,$benefitCustomer,$package,$review,$intentRow,$customer):array {
+$originalUnit=static function(?callable $as=null)use($p,$device,$context,$benefitCustomer,$package,$review,$intentRow,$customer):array {
     $agent=$device();
-    $intent=mp_cbp_record_intent($p,$context($agent),$agent,['id'=>1],$benefitCustomer,$package,$review(),time());
+    $intent=mp_cbp_record_intent($p,$context($agent),$agent,['id'=>1],$as===null?$benefitCustomer:$as($agent),$package,$review(),time());
     $start=json_encode(['version'=>1,'action'=>'start','tenant_key'=>'8west','customer_id'=>$customer,'allocation_request_key'=>$intent['allocation_request_key'],
         'allocation_id'=>bin2hex(random_bytes(16)),'protection_resource_id'=>bin2hex(random_bytes(16)),'device_identity_sha256'=>$intent['device_identity_sha256'],
         'request_sha256'=>$intent['request_sha256'],'allocation_revision'=>'2','lease_expires_at'=>time()+120,'intent_revision'=>(string)$intent['intent_revision']],
@@ -72,7 +72,7 @@ $originalUnit=static function()use($p,$device,$context,$benefitCustomer,$package
     mp_cbp_bridge_dispatch($p,mp_cbp_bridge_request($start),time(),true);
     return [$agent,$intentRow((string)$intent['intent_id'])];
 };
-$propose=static fn(array $newAgent,mixed $replaces):array=>mp_cprp_handle_propose($p,$context($newAgent),$newAgent,['id'=>1],$benefitCustomer,$package,$review(),$replaces);
+$propose=static fn(array $newAgent,mixed $replaces,?array $customer=null):array=>mp_cprp_handle_propose($p,$context($newAgent),$newAgent,['id'=>1],$customer??$benefitCustomer,$package,$review(),$replaces);
 $count=static fn(string $table):int=>(int)$p->query('SELECT COUNT(*) FROM '.$table)->fetchColumn();
 $jobs=static fn(array $agent):int=>(int)$p->query('SELECT COUNT(*) FROM jobs WHERE agent_id='.(int)$agent['id'])->fetchColumn();
 $latestStep=static fn(array $newAgent):array|false=>$p->query('SELECT * FROM customer_protection_replacement_steps WHERE new_agent_id='.(int)$newAgent['id'].' ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
@@ -412,13 +412,16 @@ foreach(['prepared'=>$grantProof,'job_created'=>$jobProof,'link_prepared'=>$jobP
 }
 check(array_column(mp_cprp_events($p,$stepD['step_id']),'event_kind')===['proposed','prepared','job_created','completed'],'the probes left the history unchanged');
 
-// 14. Staff answered that a Bitdefender record is an old one, and the request was recorded. An answer that changes after that stops its start.
-$answer=static function(array $agent,string $decision,int $ago)use($p,$benefitCustomer):void {
+// 14. Staff answered that a Bitdefender record is an old one, and the request was recorded. Whatever that approval rested on must still hold at its start.
+$record='ep_'.str_repeat('a',32);
+$seen=static fn(array $agent):array=>$benefitCustomer+['evidence'=>bd_match_evidence($p,$agent,$benefitCustomer['binding']['company_ref'],[$record])];
+$answer=static function(array $agent,string $decision,int $ago)use($p,$benefitCustomer,$record):void {
     $p->prepare('REPLACE INTO bitdefender_match_decisions (tenant_id,agent_id,client_id,company_ref,endpoint_ref,decision,decided_by,decided_at) VALUES (1,?,1,?,?,?,1,?)')
-        ->execute([$agent['id'],$benefitCustomer['binding']['company_ref'],'ep_'.str_repeat('a',32),$decision,gmdate('Y-m-d H:i:s',time()-$ago)]);
+        ->execute([$agent['id'],$benefitCustomer['binding']['company_ref'],$record,$decision,gmdate('Y-m-d H:i:s',time()-$ago)]);
 };
-$startIncluded=static function(array $agent,callable $meanwhile)use($p,$context,$benefitCustomer,$package,$review,$customer):?string {
-    $intent=mp_cbp_record_intent($p,$context($agent),$agent,['id'=>1],$benefitCustomer,$package,$review(),time());
+$startIncluded=static function(array $agent,callable $meanwhile,bool $kept=true)use($p,$context,$package,$review,$customer,$seen):?string {
+    $intent=mp_cbp_record_intent($p,$context($agent),$agent,['id'=>1],$seen($agent),$package,$review(),time());
+    if(!$kept) $p->prepare('DELETE FROM bitdefender_match_reviews WHERE review_key=?')->execute([$intent['confirmation_receipt_ref']]);
     $meanwhile();
     $start=json_encode(['version'=>1,'action'=>'start','tenant_key'=>'8west','customer_id'=>$customer,'allocation_request_key'=>$intent['allocation_request_key'],
         'allocation_id'=>bin2hex(random_bytes(16)),'protection_resource_id'=>bin2hex(random_bytes(16)),'device_identity_sha256'=>$intent['device_identity_sha256'],
@@ -432,14 +435,29 @@ check($startIncluded($agentP,static fn()=>$answer($agentP,'same_computer',0))===
     'an answer changed after the included request was recorded: the Gateway\'s start creates no job');
 $agentQ=$device();$answer($agentQ,'old_record',60);
 check($startIncluded($agentQ,static function():void {})===null && $jobs($agentQ)===1,'an answer given before the included request does not stop it');
-[$agentR]=$originalUnit();$agentS=$device();$answer($agentS,'old_record',60);
-[$level]=$propose($agentS,(string)$agentR['id']);$stepS=$latestStep($agentS);
-$answer($agentS,'same_computer',0);
-[$refused,$message]=mp_cprp_handle_install($p,$agentS,['id'=>1],$stepS['step_id'],$transport);
-check($level==='ok' && $refused==='err' && $message===mp_cprp_reason_text('review_changed') && $jobs($agentS)===0
-    && mp_cprp_state(mp_cprp_events($p,$stepS['step_id']))==='proposed','an answer changed after the replacement was recorded: no job');
-$answer($agentS,'old_record',60);
-[$level]=mp_cprp_handle_install($p,$agentS,['id'=>1],$stepS['step_id'],$transport);
-check($level==='ok' && $jobs($agentS)===1,'the same replacement starts while the answer stands');
+// The record that was open when this was approved turns out to be another computer, or this computer got another name.
+$agentT=$device();$elsewhere=$device();
+check($startIncluded($agentT,static fn()=>$answer($elsewhere,'same_computer',0))==='review_changed' && $jobs($agentT)===0,
+    'an answer about another computer changed after the included request was recorded: no job');
+$agentU=$device();
+check($startIncluded($agentU,static fn()=>$p->exec("UPDATE agents SET hostname='Renamed' WHERE id=".(int)$agentU['id']))==='review_changed' && $jobs($agentU)===0,
+    'a computer renamed after the included request was recorded: no job');
+$p->exec('UPDATE bitdefender_match_decisions SET decided_at=decided_at-INTERVAL 1 MINUTE');
+$agentV=$device();
+check($startIncluded($agentV,static function():void {},false)===null && $jobs($agentV)===1,'a request from before the upgrade starts while nobody answers anything');
+$agentW=$device();
+check($startIncluded($agentW,static fn()=>$answer($elsewhere,'old_record',0),false)==='review_changed' && $jobs($agentW)===0,'and not after any later answer in that company');
+[$agentR]=$originalUnit($seen);$agentS=$device();$answer($agentS,'old_record',60);
+[$level]=$propose($agentS,(string)$agentR['id'],$seen($agentS));$stepS=$latestStep($agentS);
+$starts=static fn():array=>mp_cprp_handle_install($p,$agentS,['id'=>1],$stepS['step_id'],$transport);
+foreach(['its own answer'=>[$agentS,'same_computer','old_record'],'an answer about another computer'=>[$elsewhere,'same_computer','old_record']] as $label=>[$who,$changed,$back]) {
+    $answer($who,$changed,0);
+    [$refused,$message]=$starts();
+    check($level==='ok' && $refused==='err' && $message===mp_cprp_reason_text('review_changed') && $jobs($agentS)===0
+        && mp_cprp_state(mp_cprp_events($p,$stepS['step_id']))==='proposed',$label.' changed after the replacement was recorded: no job');
+    $answer($who,$back,60);
+}
+[$level]=$starts();
+check($level==='ok' && $jobs($agentS)===1,'the same replacement starts while the answers stand');
 unset($GLOBALS['CONFIG']['customer_protection']);
 echo "PASS customer protection replacement prepare MySQL: $pass assertions\n";

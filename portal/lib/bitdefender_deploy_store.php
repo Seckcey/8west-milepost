@@ -71,14 +71,14 @@ function bd_deploy_new_ticket(): string
     return rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
 }
 
-/** The most recent deployment for one endpoint, or null. Tenant-bound. */
+/** The deployment that holds this computer now, or its most recent one, or null. Tenant-bound. */
 function bd_deploy_latest_for_agent(PDO $pdo, int $agentId): ?array
 {
     if ($agentId <= 0) return null;
     $st = tenant_prepare($pdo, 'SELECT ' . MP_BD_DEPLOY_COLUMNS . '
           FROM bitdefender_deployments
          WHERE tenant_id = :tenant AND agent_id = :agent
-         ORDER BY id DESC LIMIT 1');
+         ORDER BY state IN (\'succeeded\',\'failed\',\'canceled\',\'unknown\'), id DESC LIMIT 1');
     $st->execute(['tenant' => tenant_require(), 'agent' => $agentId]);
     $row = $st->fetch();
     return is_array($row) ? $row : null;
@@ -195,8 +195,10 @@ function bd_deploy_create(
                 throw new MpBitdefenderDeployRefused('customer_request_changed');
             }
         }
-        // Someone may have answered "is this the same computer" or renamed it since this installation was checked.
-        if ($customer !== null && !bd_match_review_holds($pdo, $agentId, $customer)) throw new MpBitdefenderDeployRefused('review_changed');
+        // An earlier link may still have an installer running. That record is back in question before anything new starts.
+        if (bd_deploy_unproven_ending($pdo, $agentId) !== null) throw new MpBitdefenderDeployRefused('deployment_in_flight');
+        // Someone may have answered "is this the same computer", for this computer or another one, or renamed it since the review.
+        if ($customer !== null && !bd_match_review_holds($pdo, $agentId, $customer, $idempotencyKey)) throw new MpBitdefenderDeployRefused('review_changed');
         // Last check before the deployment and job: intent, physical alias, review window and the Gateway's committing lease.
         if ($benefit !== null) mp_cbp_start_guard($pdo, $benefit, $agentId, $userId, $idempotencyKey, time());
         $insert = tenant_prepare($pdo, 'INSERT INTO bitdefender_deployments
@@ -430,19 +432,23 @@ function bd_deploy_recover_from_job(PDO $pdo, array $deployment): array
 /**
  * Every (agent_id, endpoint_ref) this tenant's ledger holds — what the provider's mapping flag cannot
  * tell us — plus every record a person said is that same computer, in one company or in all of them.
+ * proven: a person confirmed the link or Bitdefender's evidence did, so it is more than a shared name.
+ *
+ * @return list<array{agent_id:int,endpoint_ref:string,proven:bool}>
  */
 function bd_deploy_ledger_links(PDO $pdo, ?string $companyRef = null): array
 {
-    $st = tenant_prepare($pdo, 'SELECT agent_id, endpoint_ref FROM bitdefender_deployments
+    $st = tenant_prepare($pdo, 'SELECT agent_id, endpoint_ref, state, match_confidence FROM bitdefender_deployments
          WHERE tenant_id = :tenant AND endpoint_ref IS NOT NULL');
     $st->execute(['tenant' => tenant_require()]);
     $links = [];
     foreach ($st->fetchAll() ?: [] as $row) {
-        $links[] = ['agent_id' => (int)$row['agent_id'], 'endpoint_ref' => (string)$row['endpoint_ref']];
+        $links[] = ['agent_id' => (int)$row['agent_id'], 'endpoint_ref' => (string)$row['endpoint_ref'],
+            'proven' => $row['state'] === 'succeeded' || $row['match_confidence'] === 'confirmed'];
     }
     foreach (bd_match_decision_rows($pdo) as $row) {
         if ($row['decision'] === 'same_computer' && ($companyRef === null || $row['company_ref'] === $companyRef)) {
-            $links[] = ['agent_id' => $row['agent_id'], 'endpoint_ref' => $row['endpoint_ref']];
+            $links[] = ['agent_id' => $row['agent_id'], 'endpoint_ref' => $row['endpoint_ref'], 'proven' => true];
         }
     }
     return $links;
@@ -477,13 +483,31 @@ function bd_deploy_must_ask(PDO $pdo, array $agentRow, array $listing): bool
     return bd_deploy_hostname_shared($pdo, $agentRow) || count($listing) >= MP_SECURITY_GATEWAY_MAX_ENDPOINTS;
 }
 
+/** What the whole account's list says about this computer as it is now. Milepost's own ledger outranks the provider's mapping flag. */
+function bd_deploy_account_match(PDO $pdo, array $computer, array $listing): array
+{
+    $unsure = bd_match_account_unsure($pdo, (int)$computer['id']);
+    // After a rejection an earlier link decides nothing either. A person sees that record as a choice again.
+    $endpoints = bd_match_items($pdo, (int)$computer['id'], $listing, null, !$unsure);
+    $mustAsk = $unsure || bd_deploy_must_ask($pdo, $computer, $listing);
+    return bd_deploy_match_confidence($computer, $endpoints, $mustAsk) + ['endpoints' => $endpoints, 'must_ask' => $mustAsk];
+}
+
+/** Is this record still the computer as it is now: proven earlier, mapped by Bitdefender, or the only one with its name? */
+function bd_deploy_record_is_computer(PDO $pdo, array $computer, array $record): bool
+{
+    $seen = bd_deploy_match_candidates($computer, bd_match_items($pdo, (int)$computer['id'], [$record], null));
+    return $seen['owned'] !== null || ($seen['name'] !== [] && !bd_deploy_hostname_shared($pdo, $computer));
+}
+
 /**
  * Advance one deployment from the provider's own evidence.
  *
  * Runs on page load, so it is built to be safe to repeat: the match record only ever fills an
  * empty link, and every state move is the compare-and-swap in bd_deploy_transition, so two
  * loads racing each other cannot double-apply a step. It only reads from the provider; it never
- * asks the provider to do anything.
+ * asks the provider to do anything. A name alone is never kept: a record becomes the link only
+ * together with evidence from after this installation started, for the computer as it is then.
  *
  * The two readers are injected so the decision path is exercised without a gateway:
  *   $readEndpoints(string $slug): array              — mp_security_gateway_read_endpoints shape
@@ -519,28 +543,21 @@ function bd_deploy_reconcile(
             $result['deployment'] = $deployment = bd_deploy_by_id($pdo, $id) ?? $deployment;
             $ref = $deployment['endpoint_ref'] ?? null;
         }
+        $listing = [];
         if (!is_string($ref) || !mp_security_gateway_reference_valid($ref, 'endpoint')) {
-            $listing = $readEndpoints($slug);
-            if (($listing['ok'] ?? false) !== true || !is_array($listing['data'] ?? null)) return $result;
+            $read = $readEndpoints($slug);
+            if (($read['ok'] ?? false) !== true || !is_array($read['data'] ?? null)) return $result;
+            $listing = $read['data'];
             $ref = null;
             // Bitdefender took its time to answer, so the computer and the answers are read again under locks.
-            bd_deploy_with_evidence_locks($pdo, $deployment, static function (array $computer, array $current) use ($pdo, $id, $agentId, $listing, &$ref, &$result): void {
-                // Milepost's own ledger outranks the provider's mapping flag (off in this release): a
-                // reference another deployment already recorded is never a candidate here.
-                $endpoints = bd_match_items($pdo, $agentId, $listing['data'], null);
-                $mustAsk = bd_deploy_must_ask($pdo, $computer, $listing['data']) || bd_match_account_unsure($pdo, $agentId);
-                $match = bd_deploy_match_confidence($computer, $endpoints, $mustAsk);
-                if (bd_deploy_match_autolink($match)) {
-                    if (bd_deploy_record_match($pdo, $id, $match, true)) {
-                        bd_deploy_record_event($pdo, $id, $current['state'], $current['state'], 'endpoint_matched', null, 'reconcile');
-                    }
-                    $linked = (bd_deploy_lock($pdo, $id) ?? $current)['endpoint_ref'];
-                    $ref = is_string($linked) && $linked !== '' ? $linked : (string)$match['endpoint_ref'];
-                    return;
-                }
+            bd_deploy_with_evidence_locks($pdo, $deployment, static function (array $computer, array $current) use ($pdo, $id, $listing, &$ref, &$result): void {
+                // Someone else linked it meanwhile: the next check starts from that link.
+                if ($current['endpoint_ref'] !== null) return;
+                $match = bd_deploy_account_match($pdo, $computer, $listing);
+                if (bd_deploy_match_autolink($match)) { $ref = (string)$match['endpoint_ref']; return; }
                 // Unsure, or nothing yet. Record "low" once so the page can ask; never pick one.
                 if ($match['confidence'] === 'low' && (string)$current['match_confidence'] !== 'low') bd_deploy_record_match($pdo, $id, $match, true);
-                $result['choices'] = bd_deploy_match_choices($computer, $endpoints, $mustAsk);
+                $result['choices'] = bd_deploy_match_choices($computer, $match['endpoints'], $match['must_ask']);
             });
             $result['deployment'] = bd_deploy_by_id($pdo, $id) ?? $deployment;
             if ($ref === null) return $result;
@@ -548,13 +565,26 @@ function bd_deploy_reconcile(
 
         $detail = $readEndpoint($slug, $ref);
         if (($detail['ok'] ?? false) === true && is_array($detail['data'] ?? null)) {
-            $result['endpoint'] = $detail['data'];
-            bd_deploy_with_evidence_locks($pdo, $deployment, static function (array $computer, array $current) use ($pdo, $id, $agentId, $agentRow, $ref, $detail, &$result): void {
-                if ($current['endpoint_ref'] !== $ref) return;
-                // No link outlives a later rejection, and a link by name holds only while the name is the same.
-                if (bd_match_account_unsure($pdo, $agentId, $current) || ($current['match_confidence'] !== 'confirmed'
-                    && strcasecmp((string)$computer['hostname'], (string)($agentRow['hostname'] ?? '')) !== 0)) return;
-                foreach (bd_deploy_reconcile_steps((string)$current['state'], bd_deploy_evidence_state($detail['data'])) as $to) {
+            bd_deploy_with_evidence_locks($pdo, $deployment, static function (array $computer, array $current) use ($pdo, $id, $agentId, $listing, $ref, $detail, &$result): void {
+                $linked = $current['endpoint_ref'];
+                $record = $detail['data'];
+                // No link outlives a later rejection, and a record found by its name must still be the only answer.
+                if (($linked !== null && $linked !== $ref) || bd_match_account_unsure($pdo, $agentId, $current)
+                    || ($linked === null && bd_deploy_account_match($pdo, $computer, $listing)['endpoint_ref'] !== $ref)) return;
+                if ($current['match_confidence'] !== 'confirmed' && !bd_deploy_record_is_computer($pdo, $computer, $record)) {
+                    // Earlier versions kept a name as the link. That name is not this computer's any more, so look again.
+                    if ($linked !== null && in_array($current['state'], ['pending_verification', 'reboot_required', 'awaiting_enrollment'], true)) bd_deploy_clear_unverified_match($pdo, $id);
+                    return;
+                }
+                $result['endpoint'] = $record;
+                // What Bitdefender saw before this installation says nothing about it.
+                if (strtotime((string)$record['observed_at']) < strtotime((string)$current['created_at'] . ' UTC')) return;
+                $steps = bd_deploy_reconcile_steps((string)$current['state'], bd_deploy_evidence_state($record));
+                if ($linked === null && array_diff($steps, ['awaiting_enrollment']) !== []) {
+                    if (!bd_deploy_record_match($pdo, $id, ['confidence' => 'high', 'endpoint_ref' => $ref], true)) return;
+                    bd_deploy_record_event($pdo, $id, $current['state'], $current['state'], 'endpoint_matched', null, 'reconcile');
+                }
+                foreach ($steps as $to) {
                     if (!bd_deploy_transition($pdo, $id, $to, bd_deploy_reconcile_reason($to), null, 'reconcile')) break;
                     $result['advanced'][] = $to;
                 }
@@ -633,6 +663,8 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
     $slug = bd_deploy_allowed_tenant_slug($pdo, $rawConfig);
     if ($slug === null) return null;
 
+    // An installation an earlier version closed without proof still holds this computer, so it is open again first.
+    bd_deploy_reopen_unproven($pdo, (int)$agentRow['id']);
     $deployment = bd_deploy_latest_for_agent($pdo, (int)$agentRow['id']);
 
     // A deployment past the install is reconciled first: the provider's evidence is what moves
@@ -702,8 +734,8 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
                 $match = bd_match_result($pdo, $agentRow, $inventory['data'], $company,
                     ($deployment['state'] ?? '') === 'pending_verification' ? $deployment['endpoint_ref'] : null);
                 $customer = ['binding' => $catalogue['binding'], 'client_id' => (int)$owner['client_id'], 'owner' => $owner,
-                    // What this verdict was based on. The creation locks compare both again.
-                    'answers' => $match['answers'], 'hostname' => $agentRow['hostname'] ?? null];
+                    // What this verdict was based on. The review keeps it, and the creation locks compare it again.
+                    'evidence' => $match['evidence']];
                 $eligibility = bd_deploy_catalogue_eligibility($eligibility, $packages, $match['candidates']);
                 $matchQuestion = bd_match_question($match, $deployment);
             } catch (BdMatchAnswersUnavailable) {
@@ -840,7 +872,8 @@ function bd_deploy_handle_request(
         $session = $_SESSION ?? [];
         $token = $post['review_token'] ?? null;
         $now = time();
-        $review = bd_customer_review_selection($session, $token, $context['customer']['owner'], $context['customer']['binding'], $chosen, $now);
+        $review = bd_customer_review_selection($session, $token, $context['customer']['owner'], $context['customer']['binding'], $chosen, $now,
+            $context['customer']['evidence']);
         if ($review === null) {
             return bd_deploy_refuse($user, $agentRow, bd_customer_review_refusal($session, $token, $now));
         }
@@ -966,9 +999,8 @@ function bd_deploy_handle_match_confirmation(
     $refused = ['err', 'That choice is no longer offered. Refresh the page and choose again.'];
     try {
         bd_deploy_with_evidence_locks($pdo, $deployment, static function (array $computer, array $current) use ($pdo, $id, $user, $listing, $endpointRef, &$refused): void {
-            $endpoints = bd_match_items($pdo, (int)$computer['id'], $listing['data'], null);
-            $mustAsk = bd_deploy_must_ask($pdo, $computer, $listing['data']) || bd_match_account_unsure($pdo, (int)$computer['id']);
-            if (!bd_deploy_match_confirmable($computer, $endpoints, $endpointRef, $mustAsk)) return;
+            $match = bd_deploy_account_match($pdo, $computer, $listing['data']);
+            if (!bd_deploy_match_confirmable($computer, $match['endpoints'], $endpointRef, $match['must_ask'])) return;
             if (!bd_deploy_record_match($pdo, $id, ['confidence' => 'confirmed', 'endpoint_ref' => (string)$endpointRef], true)) {
                 $refused = ['err', 'This computer was linked a moment ago by someone else. Refresh the page.'];
                 return;

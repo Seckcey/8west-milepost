@@ -373,8 +373,10 @@ bd_t('K10 only provider-side live states and a computer that needs a check are r
     bd_deploy_reconcile_states() === ['pending_verification', 'reboot_required', 'awaiting_enrollment', 'policy_applied', 'edr_active', 'modules_active']);
 
 /* ── K2. an unclear result is a question, never "failed" and never free to start again ── */
-$decide = static fn(string $state, string $code, bool $checked = false, bool $delivered = true, string $reason = ''): ?array => bd_deploy_report_decision(
-    ['state' => $state, 'state_reason' => $reason, 'link_delivered_at' => $delivered ? '2026-12-22 10:00:00' : null], $code, $checked);
+$decide = static fn(string $state, string $code, bool $checked = false, bool $delivered = true, string $reason = '', bool $finished = false): ?array => bd_deploy_report_decision(
+    ['state' => $state, 'state_reason' => $reason, 'link_delivered_at' => $delivered ? '2026-12-22 10:00:00' : null], $code,
+    ['checked' => $checked, 'finished' => $finished || in_array($state, ['reboot_required', 'awaiting_enrollment'], true),
+        'disputed' => in_array($reason, ['already_installed', 'report_conflict'], true)]);
 foreach (['already_installed', 'unknown_error', 'installer_timeout'] as $code) {
     bd_t("K11 $code after a delivered link needs a check", $decide('installing', $code, true) === ['pending_verification', $code]);
     // "Already installed" is what the computer itself found, before it asked for a link.
@@ -399,12 +401,40 @@ foreach ([['installing', 'download_failed', true, ''], ['pending_verification', 
 bd_t('K12e nothing unclear undoes a finished installer', $decide('awaiting_enrollment', 'already_installed', true) === null
     && $decide('reboot_required', 'unknown_error', true) === null && $decide('installing', 'ok', true) === ['awaiting_enrollment', '']
     && $decide('authorized', 'ok', false, false) === null);
+foreach (['enrollment_overdue', 'customer_ownership_changed'] as $reason) {
+    bd_t("K12g a finished installer stays finished after $reason",
+        $decide('pending_verification', 'installer_exit_nonzero', true, true, $reason, true) === ['pending_verification', 'report_conflict']
+        && $decide('pending_verification', 'download_failed', true, true, $reason, true) === ['pending_verification', 'report_conflict']
+        && $decide('pending_verification', 'ok', true, true, $reason, true) === null);
+}
+bd_t('K12h canceled does not prove that a delivered installer stopped',
+    $decide('installing', 'canceled', true) === ['pending_verification', 'canceled']
+    && $decide('awaiting_enrollment', 'canceled', true) === ['pending_verification', 'report_conflict']
+    && $decide('authorized', 'canceled', false, false) === ['canceled', 'canceled']);
+bd_t('K12i a computer that needs a check gets a new reason only from a report that says something new',
+    $decide('pending_verification', 'installer_timeout', true, true, 'result_missing') === ['pending_verification', 'installer_timeout']
+    && $decide('pending_verification', 'unknown_error', true, true, 'installer_timeout') === null
+    && $decide('pending_verification', 'already_installed', true, true, 'installer_timeout') === ['pending_verification', 'already_installed']
+    && $decide('pending_verification', 'already_installed', true, true, 'already_installed') === null
+    && $decide('pending_verification', 'installer_exit_nonzero', true, true, 'report_conflict') === null);
+$events = static fn(array ...$rows): array => bd_deploy_history_facts(array_map(static fn(array $row): array => ['to_state' => $row[0], 'reason_code' => $row[1] ?? ''], $rows));
+bd_t('K12j the whole history counts, not only the last state',
+    $events(['delivered'], ['downloading']) === ['checked' => false, 'finished' => false, 'disputed' => false]
+    && $events(['installing'], ['awaiting_enrollment'], ['pending_verification', 'enrollment_overdue']) === ['checked' => true, 'finished' => true, 'disputed' => false]
+    && $events(['pending_verification', 'installer_timeout']) === ['checked' => true, 'finished' => false, 'disputed' => false]
+    && $events(['pending_verification', 'already_installed'], ['pending_verification', 'delivery_unconfirmed'])['disputed'] === true);
+bd_t('K12k after a delivered link only a fitting failure or a person ends an installation',
+    bd_deploy_failure_proven('download_failed', $events(['downloading'])) && !bd_deploy_failure_proven('download_failed', $events(['verified']))
+    && bd_deploy_failure_proven('installer_exit_nonzero', $events(['installing'])) && !bd_deploy_failure_proven('installer_exit_nonzero', $events(['awaiting_enrollment']))
+    && bd_deploy_failure_proven('staff_not_installed', $events(['awaiting_enrollment'], ['pending_verification', 'report_conflict']))
+    && array_filter(['installer_timeout', 'unknown_error', 'link_unavailable', 'canceled', 'already_installed', 'customer_ownership_changed', ''],
+        static fn(string $reason): bool => bd_deploy_failure_proven($reason, $events(['delivered']))) === []);
 bd_t('K12f only the outcome code of a job result is kept',
     bd_deploy_job_output('outcome=ok — https://cloud.example.invalid/private?ticket=abc') === 'outcome=ok'
     && bd_deploy_job_output('outcome=secret_thing') === 'outcome=unknown_error'
     && bd_deploy_job_output('https://cloud.example.invalid/private') === 'The computer sent no Bitdefender outcome.');
 bd_t('K13 a computer that needs a check stays reserved', !in_array('pending_verification', bd_deploy_terminal_states(), true));
-foreach (['authorized', 'link_acquired', 'delivered', 'downloading', 'verified', 'installing', 'reboot_required', 'awaiting_enrollment'] as $from) {
+foreach (['authorized', 'link_acquired', 'delivered', 'downloading', 'verified', 'installing', 'reboot_required', 'awaiting_enrollment', 'pending_verification'] as $from) {
     bd_t("K14 $from can need a check", bd_deploy_transition_allowed($from, 'pending_verification'));
 }
 foreach (['authorized', 'link_acquired', 'delivered', 'installing', 'policy_applied', 'succeeded'] as $to) {
