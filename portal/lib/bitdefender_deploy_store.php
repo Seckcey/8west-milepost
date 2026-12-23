@@ -123,6 +123,7 @@ function bd_deploy_history(PDO $pdo, int $deploymentId, int $limit = 50): array
  * checked a moment earlier.
  *
  * @param array{package_ref:string,name:string,removes_competitors:string} $package
+ * @param ?array $customer the approved client, with 'group' => true when several computers are installed at once
  * @param ?array{intent_id:string,intent_revision:string,allocation_id:string,protection_resource_id:string,lease_expires_at:int} $benefit
  *        The Gateway's typed bridge start for one recorded benefit intent (customer receipt path only).
  * @return array{deployment_id:int,job_id:int,ticket:string,duplicate?:bool,staff_role?:string,basis?:?string}
@@ -183,6 +184,8 @@ function bd_deploy_create(
         }
         $actor = bd_deploy_current_actor($pdo, $userId, true);
         if ($actor === null) throw new MpBitdefenderDeployRefused('customer_authorization_changed');
+        // Someone may have asked for included protection since the group was checked.
+        if (($customer['group'] ?? false) === true && mp_cbp_computer_included($pdo, $agentId)) throw new MpBitdefenderDeployRefused('group_included');
         // bd_customer_agent_owner locked the same agent as mp_co_agent in both customer request paths.
         // Recheck before writing anything, without calling the member feed or the allocation service.
         $basis = null;
@@ -933,6 +936,7 @@ function bd_deploy_handle_request(
             $basis = mp_cbp_install_basis($pdo, $agentRow, $context['customer']);
             if ($basis !== $review['basis']) return bd_deploy_refuse($user, $agentRow, 'review_changed');
             $context['customer']['basis'] = $basis;
+            if ($clientReads !== null) $context['customer']['group'] = true;
             $benefit = $basis === 'staff_direct' ? null : mp_cbp_context($pdo, $agentRow, $context['customer']);
         } catch (MpCbpRefused $e) {
             return bd_deploy_refuse($user, $agentRow, 'benefit_refused', mp_cbp_reason_text($e->reason), $e->reason);

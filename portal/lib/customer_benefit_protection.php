@@ -232,6 +232,24 @@ function mp_cbp_install_basis(PDO $pdo, array $agentRow, array $customer): strin
 }
 
 /**
+ * Does a member's current request or an open replacement name this computer? The answer is the same while included
+ * protection is switched off. Installing on several computers at once leaves such a computer out.
+ */
+function mp_cbp_computer_included(PDO $pdo, int $agentId): bool
+{
+    if (!mp_cbp_storage_ready($pdo)) return false;
+    $tenantId = tenant_require();
+    // A locking read, for the same reason as in mp_cbp_install_facts.
+    $lock = $pdo->inTransaction() && $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+    if (tenant_query($pdo, 'SELECT 1 FROM customer_benefit_owner_requests
+        WHERE tenant_id = ? AND agent_id = ? AND superseded_at IS NULL LIMIT 1' . $lock, [$tenantId, $agentId])->fetchColumn() !== false) return true;
+    if (!mp_cprp_storage_ready($pdo)) return false;
+    $step = tenant_query($pdo, 'SELECT step_id FROM customer_protection_replacement_steps
+        WHERE tenant_id = ? AND (new_agent_id = ? OR from_agent_id = ?) ORDER BY id DESC LIMIT 1', [$tenantId, $agentId, $agentId])->fetchColumn();
+    return $step !== false && !in_array(mp_cprp_state(mp_cprp_events($pdo, (string)$step)), ['completed', 'withdrawn'], true);
+}
+
+/**
  * The benefit context of one reviewed install, or null when this path does not apply (another
  * provider tenant, admission off, or a customer without an ID tenant binding): the existing path
  * then runs unchanged. The member is the verified signed-in ID principal (sub tNuM, the customer's

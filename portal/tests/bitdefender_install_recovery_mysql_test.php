@@ -106,6 +106,8 @@ $modules['antimalware'] = $modules['edr_sensor'] = 'enabled';
 $wirePackage = ['package_ref' => 'pkg_' . str_repeat('a', 32), 'name' => 'Sample AV and EDR', 'description' => 'Fixture', 'platform' => 'windows',
     'modules' => $modules, 'removes_competitors' => 'unknown', 'warnings' => [], 'facts_hash' => str_repeat('a', 64)];
 $package = bd_customer_package($wirePackage + ['observed_at' => gmdate('c')]);
+// Milepost refuses a package read more than 15 minutes ago, and this file takes longer than that on a busy machine.
+$fresh = static fn(): array => array_replace($package, ['observed_at' => gmdate('c')]);
 $link = 'https://download.example.invalid/private-fixture-link';
 $endpoint = static fn(string $letter, string $name, array $over = []): array => array_replace(['tenant_id' => '8west', 'provider' => 'bitdefender',
     'endpoint_ref' => 'ep_' . str_repeat($letter, 32), 'name' => $name, 'fqdn' => strtolower($name) . '.example.invalid', 'machine_type' => 'computer',
@@ -140,8 +142,8 @@ $is = static function (int $id, string $state, string $reason, string $label) us
 };
 /** What a review of this computer rests on while Bitdefender lists nothing with its name. */
 $reviewed = static fn(int $agent, array $refs = []): array => bd_match_evidence($pdo, $agentRow($agent), $binding['company_ref'], $refs);
-$create = static function (int $agent, array $user = ['id' => 3]) use ($pdo, $package, $binding, $reviewed): array {
-    return bd_deploy_create($pdo, $agent, $package, $user['id'], 'bdc-' . bin2hex(random_bytes(16)), 'corr-' . bin2hex(random_bytes(16)),
+$create = static function (int $agent, array $user = ['id' => 3]) use ($pdo, $fresh, $binding, $reviewed): array {
+    return bd_deploy_create($pdo, $agent, $fresh(), $user['id'], 'bdc-' . bin2hex(random_bytes(16)), 'corr-' . bin2hex(random_bytes(16)),
         ['binding' => $binding, 'client_id' => 1, 'evidence' => $reviewed($agent)]);
 };
 $poll = static function (int $agent): ?array {
@@ -215,9 +217,9 @@ $cases = 0;
 $passed = static function (string $label) use (&$cases): void { $cases++; echo "PASS  $label\n"; };
 $screen = static fn(int $agent): array => bd_deploy_page_context(db(), $agentRow($agent), $tech, $raw);
 /** Opening the review page keeps what it was shown with. A page that offers nothing opens none, so then the form is an older one. */
-$open = static function (int $agent) use ($pdo, $screen, $binding, $package): string {
+$open = static function (int $agent) use ($pdo, $screen, $binding, $fresh): string {
     $page = $screen($agent);
-    return bd_customer_review($_SESSION, bd_customer_agent_owner($pdo, $agent), $page['customer']['binding'] ?? $binding, $page['packages'] ?: [$package], null, 'ordinary', $page['customer']['evidence'] ?? null);
+    return bd_customer_review($_SESSION, bd_customer_agent_owner($pdo, $agent), $page['customer']['binding'] ?? $binding, $page['packages'] ?: [$fresh()], null, 'ordinary', $page['customer']['evidence'] ?? null);
 };
 // The computers used below never share a name with a listed record unless a case says so.
 $review = static function (int $agent, array $user = ['id' => 3, 'role' => 'tech'], ?string $token = null) use ($agentRow, $package, $open): array {
@@ -603,7 +605,7 @@ ft_same('ok', $answer(50, $admin, '4', 'old_record')[0], 'an answer can be chang
 ft_same([1, 'old_record', 1], [(int)$one('SELECT COUNT(*) n FROM bitdefender_match_decisions'), $one('SELECT decision FROM bitdefender_match_decisions'),
     (int)$one('SELECT decided_by FROM bitdefender_match_decisions')], 'one answer, with who gave it');
 ft_same(2, (int)$one("SELECT COUNT(*) n FROM audit_log WHERE action='bitdefender_match_answer' AND agent_id=50"), 'every answer is audited');
-try { bd_deploy_create($pdo, 50, $package, 3, 'bdc-' . bin2hex(random_bytes(16)), 'corr-' . bin2hex(random_bytes(16)), ['binding' => $binding, 'client_id' => 1,
+try { bd_deploy_create($pdo, 50, $fresh(), 3, 'bdc-' . bin2hex(random_bytes(16)), 'corr-' . bin2hex(random_bytes(16)), ['binding' => $binding, 'client_id' => 1,
     'evidence' => ['answers' => []] + $reviewed(50)]);
     throw new RuntimeException('an outdated check started an installation'); }
 catch (MpBitdefenderDeployRefused $e) { ft_same('review_changed', $e->getMessage(), 'an answer given after the check stops the installation'); }
@@ -928,10 +930,10 @@ $submit = static function (int $agent, callable $change) use ($agentRow, $tech, 
 $jobs = $installs(68);
 ft_same('err', $submit(68, static fn() => $second->exec("UPDATE agents SET hostname='Renamed-68' WHERE id=68"))[0], 'a rename during the check stops the installation');
 $pdo->exec("UPDATE agents SET hostname='Sample-68' WHERE id=68");
-$start = static function (array $extra) use ($pdo, $package, $binding): string {
+$start = static function (array $extra) use ($pdo, $fresh, $binding): string {
     try {
         $pdo->beginTransaction();
-        bd_deploy_create($pdo, 68, $package, 3, 'bdc-' . bin2hex(random_bytes(16)), 'corr-' . bin2hex(random_bytes(16)), ['binding' => $binding, 'client_id' => 1] + $extra);
+        bd_deploy_create($pdo, 68, $fresh(), 3, 'bdc-' . bin2hex(random_bytes(16)), 'corr-' . bin2hex(random_bytes(16)), ['binding' => $binding, 'client_id' => 1] + $extra);
         return 'created';
     } catch (MpBitdefenderDeployRefused $e) { return $e->getMessage(); }
     finally { $pdo->rollBack(); }

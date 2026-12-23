@@ -63,14 +63,8 @@ function bd_group_refusal(PDO $pdo, ?array $agent, int $clientId, string $custom
     if ((int)$agent['is_archived'] === 1) return 'endpoint_archived';
     if (mp_agent_platform($agent) === 'windows' && !mp_os_name_is_workstation((string)$agent['os_name'])) return 'group_server';
     $id = (int)$agent['id'];
-    if (mp_cbp_storage_ready($pdo)) {
-        // A member's request counts even while included protection is switched off.
-        if (tenant_query($pdo, 'SELECT 1 FROM customer_benefit_owner_requests WHERE tenant_id = ? AND agent_id = ? AND superseded_at IS NULL LIMIT 1',
-            [tenant_require(), $id])->fetchColumn() !== false) return 'group_included';
-        $step = mp_cprp_storage_ready($pdo) ? tenant_query($pdo, 'SELECT step_id FROM customer_protection_replacement_steps
-            WHERE tenant_id = ? AND (new_agent_id = ? OR from_agent_id = ?) ORDER BY id DESC LIMIT 1', [tenant_require(), $id, $id])->fetchColumn() : false;
-        if ($step !== false && !in_array(mp_cprp_state(mp_cprp_events($pdo, (string)$step)), ['completed', 'withdrawn'], true)) return 'group_included';
-    }
+    // bd_deploy_create asks this again under its locks.
+    if (mp_cbp_computer_included($pdo, $id)) return 'group_included';
     if (bd_paid_installation_open($pdo, $id)) return 'deployment_in_flight';
     $deployment = bd_deploy_latest_for_agent($pdo, $id);
     if ($deployment === null) return null;

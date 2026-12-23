@@ -23,7 +23,7 @@ $pdo->exec('CREATE TABLE customer_security_orders(id INT, tenant_id INT, agent_i
     superseded_by_id INT, state VARCHAR(32))');
 $insert = $pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,agent_uid,auth_token_hash,hostname,os_name,agent_version,capabilities_json,last_seen_at)
     VALUES(?,1,1,UUID(),?,?,'Windows 11','1.32.0',JSON_ARRAY('bitdefender_install'),UTC_TIMESTAMP())");
-foreach (range(10, 22) as $id) $insert->execute([$id, bin2hex(random_bytes(32)), "Sample-$id"]);
+foreach (range(10, 23) as $id) $insert->execute([$id, bin2hex(random_bytes(32)), "Sample-$id"]);
 
 // Only replace the remote dependencies. Serve normal package and endpoint reads, count even caught outages.
 foreach (['customer_portal.php' => 'mp_cp_authorized', 'security_gateway.php' => 'mp_security_gateway_transport'] as $file => $fn) {
@@ -193,6 +193,31 @@ $row = bd_deploy_latest_for_agent($pdo, 18);
 ft_same("deployment={$row['id']} job={$row['job_id']} package={$package['package_ref']} removes_competitors=unknown role=admin",
     $audit(18)['detail'], 'the ordinary audit names the role too');
 $passed('ordinary audit with the role');
+// While included protection is off, a request decides nothing for one computer. A group leaves that computer out all the same.
+$post = $review(23, 'ordinary');
+$snapshot = bd_customer_live_review($_SESSION, $post['review_token'], null);
+$customer = ['binding' => $binding, 'client_id' => 1, 'owner' => bd_customer_agent_owner($pdo, 23), 'basis' => 'ordinary'];
+$create = static fn(array $extra): array => bd_deploy_create($staff, 23, $package, 3, $snapshot['idempotency_key'], $snapshot['correlation_id'], $customer + $extra);
+$before = $counts();
+$staff->exec('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ');
+$staff->beginTransaction();
+try {
+    ft_same(0, (int)$staff->query('SELECT COUNT(*) FROM customer_benefit_owner_requests WHERE tenant_id=1 AND agent_id=23')->fetchColumn(),
+        'before the customer request');
+    $request(23);
+    try {
+        $create(['group' => true]);
+        throw new RuntimeException('late request was ignored');
+    } catch (MpBitdefenderDeployRefused $e) {
+        ft_same('group_included', $e->getMessage(), 'insert recheck of a group');
+    }
+    ft_same(0, (int)$staff->query('SELECT COUNT(*) FROM bitdefender_deployments WHERE tenant_id=1 AND agent_id=23')->fetchColumn(), 'no insert for the group');
+    ft_check($create([])['deployment_id'] > 0, 'by itself it is an ordinary installation, as before');
+} finally {
+    $staff->rollBack();
+}
+ft_same($before, $counts(), 'nothing is left of either');
+$passed('request between confirm and insert of a group, with included protection off');
 
 // The HTTP process loads its own enabled settings. Exercise the real workspace, session review,
 // form validation and install handler. Only the remote catalogue and identity services are local.
@@ -383,5 +408,5 @@ ft_check(!file_exists("$app/unexpected-service"), 'and nothing was sent to Bitde
 $submit('provisions', $route, ['csrf' => $csrf] + $form, $cookie, $nobody);
 ft_check(file_exists("$app/unexpected-service"), 'a signed-in admin\'s connection is sent');
 $passed('a sign-out during the setup read connects no company');
-ft_same(27, $cases, 'all staff install cases ran');
+ft_same(28, $cases, 'all staff install cases ran');
 echo "$cases staff install cases ran and passed\n";

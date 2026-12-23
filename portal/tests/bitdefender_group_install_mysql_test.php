@@ -105,6 +105,11 @@ $refusal = static function (?int $id) use ($one, &$seen): ?string {
 };
 $newest = static fn(): int => (int)$one('SELECT COALESCE(MAX(id), 0) FROM audit_log');
 $installs = static fn(int $id): int => (int)$one('SELECT COUNT(*) FROM bitdefender_deployments WHERE tenant_id=1 AND agent_id=?', [$id]);
+/** Its installations that have their own job and receipt. */
+$complete = static fn(int $id): int => (int)$one("SELECT COUNT(*) FROM bitdefender_deployments d
+    JOIN jobs j ON j.id=d.job_id AND j.agent_id=d.agent_id AND j.job_type='bitdefender_install'
+    JOIN bitdefender_customer_deployments c ON c.deployment_id=d.id AND c.job_id=j.id AND c.tenant_id=d.tenant_id
+    WHERE d.tenant_id=1 AND d.agent_id=?", [$id]);
 /** What the page will do: read, then keep the review in the session. */
 $look = static function (array $ids, array $user) use ($pdo, &$shown): array {
     $shown[] = $view = bd_group_review_context($pdo, $user, 1, $ids);
@@ -147,6 +152,14 @@ $start = static function (array $post, array $user) use ($app, $errors): array {
 $until = static function (callable $done, string $label): void {
     for ($try = 0; $try < 300 && !$done(); $try++) usleep(100000);
     ft_check($done(), $label);
+};
+/** What it answered, when it is done. */
+$answer = static function (array $person): array {
+    [$process, $pipes] = $person;
+    $answer = json_decode((string)fgets($pipes[1]), true, 16, JSON_THROW_ON_ERROR);
+    array_map(fclose(...), $pipes);
+    ft_same(0, proc_close($process), 'the other process ended well');
+    return $answer;
 };
 
 /* ── Five computers, one submission ── */
@@ -246,21 +259,16 @@ $first = $review([50, 51, 52], $admin);
 $second = $review([53, 52, 51], $tech);
 $pdo->exec('CREATE TRIGGER test_slow BEFORE INSERT ON jobs FOR EACH ROW BEGIN DO SLEEP(0.3); END');
 $seen = $newest();
-$both = $creates(4, static function () use ($start, $first, $second, $admin, $tech): array {
+$both = $creates(4, static function () use ($start, $answer, $first, $second, $admin, $tech): array {
     $people = [$start($first, $admin), $start($second, $tech)];
     foreach ($people as [, $pipes]) fwrite($pipes[0], "go\n");
-    return array_map(static function (array $person): array {
-        [$process, $pipes] = $person;
-        $answer = json_decode((string)fgets($pipes[1]), true, 16, JSON_THROW_ON_ERROR);
-        array_map(fclose(...), $pipes);
-        ft_same(0, proc_close($process), 'the other process ended well');
-        return $answer;
-    }, $people);
+    return array_map($answer, $people);
 }, 'four computers, four installations');
 $pdo->exec('DROP TRIGGER test_slow');
 ft_check(max(array_column($both, 'from')) < min(array_column($both, 'to')), 'both ran at the same time');
 [$byAdmin, $byTech] = [$lines($both[0]['result']), $lines($both[1]['result'])];
 ft_same([true, true], [$byAdmin[50], $byTech[53]], 'each starts the one that only they chose');
+ft_same([1, 1, 1, 1], array_map($complete, range(50, 53)), 'each computer has its own job and receipt');
 foreach ([51, 52] as $id) {
     ft_same([1, 1, 1], [(int)$byAdmin[$id] + (int)$byTech[$id], $installs($id), $requests($id)], "one of them starts $id");
     ft_same('reason=deployment_in_flight', $refusal($id), "the other is refused $id");
@@ -268,13 +276,15 @@ foreach ([51, 52] as $id) {
 $passed('two people with overlapping choices, at the same moment');
 
 /* ── Not part of a group ── */
-$pdo->exec("INSERT INTO customer_benefit_owner_requests (tenant_id, client_id, customer_id, agent_id, identity_tenant, member_subject,
-    member_session_version, member_role, computer, candidates_sha256, reference, request_hash, created_at)
-    VALUES (1, 1, '$customerId', 73, 'sample-id', 't1u42', '1.1', 'client_owner', 'new_computer', '" . str_repeat('a', 64) . "', '"
-    . str_repeat('b', 32) . "', '" . str_repeat('c', 64) . "', UTC_TIMESTAMP())");
+$hex = static fn(int $length): string => substr(bin2hex(random_bytes(32)), 0, $length);
+/** A member of this client asks for included protection on this computer. */
+$asks = static fn(int $id) => $pdo->prepare("INSERT INTO customer_benefit_owner_requests (tenant_id, client_id, customer_id, agent_id, identity_tenant,
+    member_subject, member_session_version, member_role, computer, candidates_sha256, reference, request_hash, created_at)
+    VALUES (1, 1, ?, ?, 'sample-id', 't1u42', '1.1', 'client_owner', 'new_computer', ?, ?, ?, UTC_TIMESTAMP())")
+    ->execute([$customerId, $id, $hex(64), $hex(32), $hex(64)]);
+$asks(73);
 // The steps of a replacement need a whole chain of protection records, so only the rows that name its two computers are made.
 $pdo->exec('SET FOREIGN_KEY_CHECKS=0');
-$hex = static fn(int $length): string => substr(bin2hex(random_bytes(32)), 0, $length);
 $pdo->prepare("INSERT INTO customer_protection_replacement_steps (step_id, tenant_id, tenant_key, client_id, customer_id, identity_tenant, member_subject,
     step_request_key, head_revision, protection_resource_id, root_intent_id, root_request_key, root_allocation_id, from_intent_id, from_allocation_id,
     from_device_identity_sha256, from_agent_id, new_intent_id, new_device_identity_sha256, new_agent_id, company_ref, mapping_revision, package_ref,
@@ -326,6 +336,20 @@ $view = $look([69, 73, 46], $tech);
 ft_same([[46], ['group_server', 'group_included']], [array_keys($view['computers']), array_column($view['refused'], 'reason')], 'what nobody can rule out stays out');
 $creates(0, static fn() => $submit($forged, $tech), 'neither starts');
 ft_same(['reason=group_server', 'reason=group_included'], [$refusal(69), $refusal(73)], 'with the same reasons');
+// Another member asks while the group is being installed. The group has looked already and waits for the lock of that request.
+$post = $review([54, 55], $tech);
+$seen = $newest();
+$result = $creates(1, static function () use ($pdo, $one, $start, $answer, $until, $asks, $post, $tech): array {
+    $person = $start($post, $tech);
+    $pdo->beginTransaction();
+    $pdo->query('SELECT status FROM tenants WHERE id=1 FOR UPDATE')->fetchAll();
+    $asks(54);
+    fwrite($person[1][0], "go\n");
+    $until(static fn(): bool => $one("SELECT trx_id FROM information_schema.innodb_trx WHERE trx_state='LOCK WAIT'") !== null, 'the group waits');
+    $pdo->commit();
+    return $answer($person)['result'];
+}, 'only the other computer starts');
+ft_same([[54 => false, 55 => true], 'reason=group_included', 0], [$lines($result), $refusal(54), $installs(54)], 'the request that was first counts');
 $pdo->prepare("INSERT INTO managed_customer_identity_bindings VALUES(1,?,'sample-id')")->execute([$customerId]);
 $passed('computers that are not part of a group');
 
