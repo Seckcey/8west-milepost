@@ -497,7 +497,7 @@ $person = $signIn(3);
 ft_same([200, $both, true], [$status, $calls, str_contains($headers['cache-control'], 'no-store')], 'it reads each list once, and other pages do not wait for it');
 preg_match_all('/name="agent_ids\[\]" value="(\d+)"( checked)?>/', $html, $boxes, PREG_SET_ORDER);
 ft_same([56 => true, 57 => false, 58 => true], array_map(static fn(array $box): bool => isset($box[2]), array_column($boxes, null, 1)), 'the one with other antivirus starts without a tick');
-foreach (['Front &lt;b&gt;desk&lt;/b&gt;', 'Already has Sophos Endpoint Agent', 'Offline.', 'Sample AV', e(bd_deploy_reason_text('group_server')),
+foreach (['Front &lt;b&gt;desk&lt;/b&gt;', 'Milepost left 1 computer unticked because it already has another antivirus.', '<small>Has Sophos Endpoint Agent.</small>', 'Offline.', 'Sample AV', e(bd_deploy_reason_text('group_server')),
     e(bd_customer_install_url(1, 72))] as $text) ft_check(str_contains($html, $text), "the page says $text");
 ft_same(1, preg_match('/name="review_token" value="([a-f0-9]{48})"/', $html, $token), 'one review');
 ft_same([56, 57, 58], array_keys($kept($person)['bd_customer_reviews'][$token[1]]['computers'] ?? []), 'the session keeps the three that can be installed');

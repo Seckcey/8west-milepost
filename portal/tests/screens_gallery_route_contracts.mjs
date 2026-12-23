@@ -94,8 +94,8 @@ export async function galleryRouteContracts(page, { screen, state, role, respons
     const words = await page.locator('#group-installation').innerText();
     assert.equal(await page.locator('#group-installation input[type="checkbox"]').count(), 3, words);
     assert.equal(await page.locator('#group-installation input[type="checkbox"]:checked').count(), 0, 'a computer with another antivirus is for the person to tick');
-    assert.match(await page.locator('#group-installation h3 + ul').textContent(), /needs agent 1\.25\.2 or newer[\s\S]*Practice server/, 'the others are named with their reasons');
-    assert.equal(await page.getByRole('button', { name: 'Install Bitdefender' }).count(), 1);
+    assert.match(await page.locator('#group-installation h3 + ul').textContent(), /The Milepost agent on this computer is too old to install Bitdefender\. It needs 1\.25\.2 or newer\. Update it first\.[\s\S]*Practice server/, 'the others are named with their reasons');
+    assert.equal(await page.getByRole('button', { name: 'Install on the ticked computers', exact: true }).count(), 1);
   }
   if (screen === 'clients.php' && role === 'admin') {
     if (state === 'add-client-more-options') {

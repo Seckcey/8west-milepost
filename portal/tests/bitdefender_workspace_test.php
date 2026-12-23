@@ -363,13 +363,14 @@ bd_workspace_check(!mp_bd_workspace_links($endpoints, $oneLink, [$twoClients[0]]
     'another client\'s linked computer is unlinked only when its owner is left out of the list');
 
 // The actual replacement section: three named POST forms only, a blank OLD choice, no form while off.
-$replacementContext = ['may_request' => true, 'packages' => [['package_ref' => 'pkg_' . str_repeat('c', 32), 'name' => '<b>AV</b>']]];
-$replacementModel = ['installationReview' => str_repeat('b', 48), 'installationReplacement' => ['enabled' => true, 'step' => null,
+$packageFacts = ['modules' => array_fill_keys(array_keys(mp_bd_workspace_module_labels()), 'unknown'), 'warnings' => [], 'removes_competitors' => 'no'];
+$replacementContext = ['may_request' => true, 'packages' => [['package_ref' => 'pkg_' . str_repeat('c', 32), 'name' => '<b>AV</b>'] + $packageFacts, ['package_ref' => 'pkg_' . str_repeat('f', 32), 'name' => 'Other'] + $packageFacts]];
+$replacementModel = ['installationAgent' => ['id' => 12, 'display_name' => '', 'hostname' => 'NEW-PC'], 'installationReview' => str_repeat('b', 48), 'installationReplacement' => ['enabled' => true, 'step' => null,
     'candidates' => [['agent_id' => 11, 'name' => '<script>old</script>']]]];
 $render = static function (array $model, array $context): string { ob_start(); bd_customer_replacement_render($model, $context); return (string)ob_get_clean(); };
 $html = $render($replacementModel, $replacementContext);
 bd_workspace_check(substr_count($html, 'method="post"') === 1 && str_contains($html, 'name="action" value="replacement_propose"')
-    && str_contains($html, '<option value="" selected>Choose the computer this one replaces</option>') && str_contains($html, 'name="replaces_agent_id" required')
+    && str_contains($html, '<option value="" selected>Choose the old computer</option>') && str_contains($html, 'name="replaces_agent_id" required')
     && str_contains($html, '&lt;script&gt;old&lt;/script&gt;') && !str_contains($html, '<script>old</script>'),
     'the proposal form starts with a blank OLD choice and escapes computer names');
 bd_workspace_check(bd_test_button_confirms($html, 'replacement_propose', 'Record replacement'), 'the button alone confirms the record of a replacement');
@@ -381,7 +382,7 @@ foreach (['proposed' => 'replacement_install', 'prepared' => 'replacement_instal
         && str_contains($html, 'name="step_ref" value="' . str_repeat('6', 32) . '"') && str_contains($html, 'replacement_propose') === $corrects,
         'a ' . $state . ' step offers exactly its next named action' . ($corrects ? ' and its correction' : ''));
     if ($action === 'replacement_install') {
-        bd_workspace_check(bd_test_button_confirms($html, $action, 'Install moved protection'), 'the button alone confirms the installation of a ' . $state . ' step');
+        bd_workspace_check(bd_test_button_confirms($html, $action, 'Install replacement on NEW-PC'), 'the button alone confirms the installation of a ' . $state . ' step');
     }
 }
 $model = $replacementModel; $model['installationReplacement']['step'] = ['step_ref' => str_repeat('6', 32), 'state' => 'proposed', 'from_agent_id' => 11];
@@ -397,10 +398,10 @@ bd_workspace_check(!str_contains($render($model, $replacementContext), 'replacem
 $model['installationReplacement']['step'] = null;
 bd_workspace_check($render($model, $replacementContext) === '', 'replacement admission off and no step: no section at all');
 $replacementContext['current_package_name'] = '<b>AV</b>';
+$replacementContext['standard_package'] = ['package_ref' => 'pkg_' . str_repeat('c', 32), 'why' => 'recorded'];
 $html = $render($replacementModel, $replacementContext);
-bd_workspace_check(str_contains($html, '(current package for this client)') && preg_match('/<input[^>]*name="package_ref"[^>]*checked/', $html) === 1
-    && str_contains($html, '&lt;b&gt;AV&lt;/b&gt;'), 'replacement preselects and escapes the current package');
-$packageFacts = ['modules' => array_fill_keys(array_keys(mp_bd_workspace_module_labels()), 'unknown'), 'warnings' => [], 'removes_competitors' => 'no'];
+bd_workspace_check(str_contains($html, '<strong>&lt;b&gt;AV&lt;/b&gt;</strong> (standard)') && preg_match('/<input[^>]*name="package_ref"[^>]*checked/', $html) === 1
+    && substr_count($html, ' checked') === 1, 'replacement preselects and escapes the current package');
 $installContext = ['deployment' => null, 'provider_endpoint' => null, 'eligibility' => ['ok' => true], 'may_request' => true,
     'packages' => [['name' => 'Manual', 'package_ref' => 'manual'] + $packageFacts, ['name' => '<b>AV</b>', 'package_ref' => 'current'] + $packageFacts],
     'standard_package' => ['package_ref' => 'current', 'why' => 'recorded']];
@@ -412,10 +413,10 @@ $installPage = static function (string $os, array $agent = ['display_name' => 'D
 };
 $serverNotice = '<strong>This is a Windows server.</strong> Installing on a server from Milepost has not been tested yet. Do not install on a domain controller.';
 $html = $installPage('Microsoft Windows Server 2022 Standard');
-bd_workspace_check(str_contains($html, $serverNotice) && bd_test_button_confirms($html, 'install_computer', 'Install Bitdefender'),
+bd_workspace_check(str_contains($html, $serverNotice) && bd_test_button_confirms($html, 'install_computer', 'Install on Desk'),
     'a Windows server that can be installed says what was never tested, and its button works the same');
 $html = $installPage('Microsoft Windows 11 Pro');
-bd_workspace_check(!str_contains($html, 'Windows server') && bd_test_button_confirms($html, 'install_computer', 'Install Bitdefender'),
+bd_workspace_check(!str_contains($html, 'Windows server') && bd_test_button_confirms($html, 'install_computer', 'Install on Desk'),
     'Windows 11 gets no server notice, and the button alone confirms');
 $html = $installPage('Windows');
 bd_workspace_check(substr_count($html, ' checked') === 1 && preg_match('/value="current"[^>]* checked/', $html) === 1

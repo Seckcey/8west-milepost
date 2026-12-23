@@ -249,7 +249,7 @@ $passed('installations queued or running before the upgrade, and a repeatable mi
 /* ── 2. The whole path: review, one job, one link, one installer, selected modules ── */
 [$flash, $token] = $review(12);
 ft_same('ok', $flash[0], 'confirmed installation');
-ft_same(['ok', 'This installation request is already recorded. No second job was created.', 'recorded'], $review(12, $tech, $token)[0], 'confirming twice');
+ft_same(['ok', 'This installation was already started. Nothing was started twice.', 'recorded'], $review(12, $tech, $token)[0], 'confirming twice');
 $d = $row('SELECT * FROM bitdefender_deployments WHERE agent_id=12');
 $wire = $poll(12);
 ft_same($d['job_id'], $wire['id'], 'the agent gets that job');

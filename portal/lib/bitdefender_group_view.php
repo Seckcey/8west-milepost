@@ -44,25 +44,30 @@ function bd_group_review_render(array $m): void
           <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
           <input type="hidden" name="review_token" value="<?= e($m['token']) ?>">
           <fieldset><legend>Install on</legend>
+          <?php $shown = array_intersect_key($m['facts'], $view['computers']);
+          $left = count(array_filter(array_column($shown, 'other_av')));
+          if ($left > 0): ?><p class="bd-help"><?= $left === 1 ? 'Milepost left 1 computer unticked because it already has another antivirus. Tick it only if you want to install on it anyway.'
+              : "Milepost left $left computers unticked because they already have another antivirus. Tick one only if you want to install on it anyway." ?></p><?php endif; ?>
           <?php foreach ($view['computers'] as $id => $computer): ['other_av' => $other, 'online' => $online] = $m['facts'][$id]; ?>
             <label><input type="checkbox" name="agent_ids[]" value="<?= $id ?>"<?= $other === [] ? ' checked' : '' ?>>
               <span><strong><?= e($name($computer['agent'])) ?></strong>
-              <?php if ($other !== []): ?><small>Already has <?= e(implode(', ', $other)) ?>, so it is not ticked. The package decides what happens to it.</small><?php endif; ?>
+              <?php if ($other !== []): ?><small>Has <?= e(implode(', ', $other)) ?>.</small><?php endif; ?>
               <?php if (!$online): ?><small>Offline. The installation starts when it is back.</small><?php endif; ?></span></label>
           <?php endforeach; ?></fieldset>
-          <?php bd_install_packages_render($view['packages'], $view['standard_package']['package_ref'] ?? null, ' for all of them'); ?>
-          <p>Installing takes up to 30 minutes and may need a restart. This review is valid for 15 minutes.</p>
+          <?php $standard = $view['standard_package']['package_ref'] ?? null;
+          bd_install_packages_render($view['packages'], $standard, $standard, ($standard === null ? 'Choose one package' : 'Package') . ' for all of them'); ?>
+          <p><?= e(bd_install_button_text(!in_array(false, array_column($shown, 'online'), true))) ?></p>
           <?php if (in_array('staff_direct', array_column($view['computers'], 'basis'), true)): ?>
             <p class="bd-help">This client uses 8 West ID and has not asked for included protection on these computers. These are staff installations. They do not use the client's included protection.</p>
           <?php endif; ?>
-          <button type="submit" class="btn-primary">Install Bitdefender</button>
+          <button type="submit" class="btn-primary">Install on the ticked computers</button>
         </form>
       <?php endif; ?>
       <?php if ($view['refused'] !== []): ?>
         <h3>Not in this installation</h3>
         <ul><?php foreach ($view['refused'] as $id => ['agent' => $agent, 'reason' => $reason, 'message' => $message]): ?>
           <li><strong><?= e($name($agent)) ?></strong>: <?= e($message) ?>
-            <?php if (!in_array($reason, ['group_other_client', 'endpoint_archived'], true)): ?><a href="<?= e(bd_customer_install_url($m['clientId'], $id)) ?>">Open this computer</a><?php endif; ?></li>
+            <?php if (!in_array($reason, ['group_other_client', 'endpoint_archived'], true)): ?><a href="<?= e(bd_customer_install_url($m['clientId'], $id)) ?>">Review this computer</a><?php endif; ?></li>
         <?php endforeach; ?></ul>
       <?php endif; ?>
     </section>
@@ -109,7 +114,8 @@ function bd_group_result_render(array $result): void
     $where = $all === 1 ? $name(reset($result['computers'])) : "$new of $all computers"; ?>
     <section class="bd-notice" role="<?= $fine === $all ? 'status' : 'alert' ?>">
       <p><strong><?= $new === 0 ? 'No new installation started.' : e("Installation started on $where.") ?></strong>
-        <?= match ($recorded) { 0 => '', 1 => '1 was already recorded.', default => "$recorded were already recorded." } ?></p>
+        <?= $all === 1 && $new === 1 ? 'It can take up to 30 minutes. This list follows it.' : '' ?>
+        <?= match ($recorded) { 0 => '', 1 => '1 was already started by this review.', default => "$recorded were already started by this review." } ?></p>
       <?php if ($all > 1 || $new === 0): ?><ul><?php foreach ($result['computers'] as $line): ?>
         <li><strong><?= e($name($line)) ?></strong>: <?= e($line['outcome'] === 'started' ? 'Started.' : $line['message']) ?></li>
       <?php endforeach; ?></ul><?php endif; ?>

@@ -407,7 +407,7 @@ try {
   const install = 'bitdefender.php?tab=computers&client_id=21&agent_id=4#client-installation';
   t = await open([], { html: tabs.computer.page, address: install, review: [review] });
   await t.page.getByRole('heading', { name: 'Install Bitdefender on till-4', exact: true }).waitFor();
-  await t.page.getByText('Installing takes up to 30 minutes').waitFor();
+  await t.page.getByText('Pressing the button starts the installation.').waitFor();
   assert.deepEqual([t.loaded, t.asked], [['/bitdefender_review.php?client_id=21&agent_id=4&fragment=1'], []], 'only the review is asked for');
   assert.equal(await t.page.locator('#client-installation').count(), 1);
   assert.equal(await t.page.locator('#client-installation > [data-bd-notice]:first-child').textContent(), 'Nothing was installed.');
@@ -416,7 +416,7 @@ try {
   assert.equal(await announced(t), 'The live review of till-4 is ready.', 'a screen reader hears that it is there');
 
   // Anything else in its place changes nothing, and can be asked again.
-  const confirm = t => t.page.getByRole('button', { name: 'Install Bitdefender' });
+  const confirm = t => t.page.getByRole('button', { name: 'Install on till-4', exact: true });
   for (const wrong of [{ status: 503 }, { headers: {} }, { headers: { 'X-Milepost-Fragment': 'bitdefender-panel' } }, { body: '<p>Sign in</p>' }]) {
     t = await open([], { html: tabs.computer.page, address: install, review: [{ ...review, ...wrong }, review] });
     await t.page.getByText(/^Milepost could not read this client's Bitdefender report just now \(\d\d:\d\d UTC\)\. Nothing can be installed until that works\.$/).waitFor();
