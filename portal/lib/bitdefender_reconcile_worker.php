@@ -33,13 +33,22 @@ function bd_worker_checked(PDO $pdo, int $deploymentId): void
 /** Bounded pass with injectable provider reads; all writes use the existing state machine. */
 function bd_worker_run_tenant(PDO $pdo, string $slug, callable $readEndpoint, int $budgetSeconds = 40, ?callable $readCustomer = null): array
 {
+    // A record someone else holds is left for the next pass instead of using up this one.
+    return bd_with_lock_wait($pdo, static fn(): array => bd_worker_pass($pdo, $slug, $readEndpoint, $budgetSeconds, $readCustomer));
+}
+
+function bd_worker_pass(PDO $pdo, string $slug, callable $readEndpoint, int $budgetSeconds, ?callable $readCustomer): array
+{
     $result = ['checked' => 0, 'advanced' => 0, 'unavailable' => 0, 'backlog' => false];
     $deadline = microtime(true) + max(1, min(45, $budgetSeconds));
-    // One read per client for the whole pass, however many of its computers are waiting.
+    // One read per client for the whole pass, failed ones included, however many of its computers are waiting.
     $reads = [];
     $customer = static function (string $scope, string $customerId) use ($readCustomer, &$reads): array {
-        return $reads[$customerId] ??= $readCustomer !== null ? $readCustomer($scope, $customerId)
-            : bd_customer_read($scope, $customerId, 'endpoints', is_array($raw = cfg('security_gateway', [])) ? $raw : []);
+        try {
+            return $reads[$customerId] ??= $readCustomer !== null ? $readCustomer($scope, $customerId)
+                : bd_customer_read($scope, $customerId, 'endpoints', is_array($raw = cfg('security_gateway', [])) ? $raw : []);
+        } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
+        catch (Throwable) { return $reads[$customerId] = ['ok' => false, 'error' => 'transport_error']; }
     };
     $candidates = bd_worker_candidates($pdo);
     $result['backlog'] = count($candidates) > BD_WORKER_LIMIT;
@@ -48,9 +57,8 @@ function bd_worker_run_tenant(PDO $pdo, string $slug, callable $readEndpoint, in
             $result['backlog'] = true;
             return $result;
         }
-        $id = (int)$candidate['id'];
-        bd_worker_checked($pdo, $id);
         try {
+            bd_worker_checked($pdo, (int)$candidate['id']);
             bd_worker_check($pdo, $slug, $candidate, $readEndpoint, $customer, $result);
         } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
         catch (Throwable) {

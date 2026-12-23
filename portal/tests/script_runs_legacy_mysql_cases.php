@@ -59,7 +59,7 @@ function sr_writer_matrix(PDO $db, array $inventory, bool $column, bool $storage
         foreach (['powershell', 'cmd'] as $shell) $inventory[] = $writer + ['test_type' => $shell];
     }
     foreach ($inventory as $writer) {
-        $sql = str_replace(['{{mp_short_job_running_timeout_minutes}}', '{{$marks}}'], ['15', '?'], $writer['sql']);
+        $sql = str_replace(['{{mp_short_job_running_timeout_minutes}}', '{{bd_install_running_minutes}}', '{{$marks}}'], ['15', '60', '?'], $writer['sql']);
         if (str_contains($sql, '{{')) throw new RuntimeException('Unreviewed dynamic SQL in fixture');
         $where = preg_split('/\bwhere\b/', $sql, 2)[1];
         preg_match('/(?:j\.)?status\s*(?:=|in\s*\()\s*[\'"]([a-z]+)[\'"]/', $where, $statusMatch);
@@ -67,6 +67,7 @@ function sr_writer_matrix(PDO $db, array $inventory, bool $column, bool $storage
         $type = str_contains($sql, 'interval 90 minute') ? 'patch_install' : 'powershell';
         if ($writer['context'] === 'patch_restart_expire') $type = $writer['test_type'] ?? 'restart';
         if (str_contains($where, 'job_type="lan_install"')) $type = 'lan_install';
+        if (str_contains($where, 'job_type="bitdefender_install"')) $type = 'bitdefender_install';
         if ($writer['context'] === 'patch_stop_refuse_realtime_install') $type = 'patch_install';
         if ($writer['context'] === 'ft_write_job') $type = 'file_pull';
         if ($writer['context'] === 'cr_refuse_job') $type = 'computer_rename';

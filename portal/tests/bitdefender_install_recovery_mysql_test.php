@@ -2,7 +2,8 @@
 /**
  * One approved installation, one job, one installer link: the real poll, link, report, page and
  * background check of two tenants in a disposable portal. The Gateway is a local fake that logs
- * every call. The agent is simulated: it asks for the link once and "starts" what it receives.
+ * every call. The simulated agent follows the real one step by step, and the installer it starts keeps
+ * its own count, apart from the code that hands out links.
  */
 declare(strict_types=1);
 require_once __DIR__ . '/computer_read_mysql_fixture.php';
@@ -54,6 +55,8 @@ function mp_security_gateway_transport(string $url, array $headers, int $timeout
     $once = __DIR__ . "/once-$route";
     if (is_file($once)) { $f = json_decode(file_get_contents($once), true); unlink($once); return $fail(...$f); }
     if (isset($g['fail'][$route])) return $fail(...$g['fail'][$route]);
+    // Only the first client has a Bitdefender company.
+    if (!str_contains($url, $g['binding']['customer_id'])) return $fail(409, 'not_mapped');
     $envelope = ['binding' => $g['binding'], 'source_mode' => 'live', 'observed_at' => gmdate('c')];
     if ($method === 'GET' && in_array($route, ['packages', 'endpoints'], true)) {
         $items = array_map(static fn(array $item): array => ['observed_at' => gmdate('c')] + $item, $g[$route]);
@@ -122,14 +125,13 @@ $poll = static function (int $agent): ?array {
     ft_same(200, $status, "poll $agent");
     return json_decode($wire, true, 16, JSON_THROW_ON_ERROR)['job'];
 };
-$deliveries = $starts = [];
-/** Exactly the agent's one attempt. Anything but a link ends its work without an installer. */
-$ask = static function (int $agent, int $job, string $ticket) use (&$deliveries, &$starts, $link): int {
+$deliveries = [];
+/** Only the request for the link. */
+$ask = static function (int $agent, int $job, string $ticket) use (&$deliveries, $link): int {
     [$status, $wire] = ft_test_http('bd_install.php', $agent, json_encode(['job_id' => $job, 'action' => 'link', 'ticket' => $ticket]), ['Content-Type: application/json']);
     if ($status === 200) {
         ft_same($link, json_decode($wire, true)['installation_link'], 'the agent received the private link');
         $deliveries[$job] = ($deliveries[$job] ?? 0) + 1;
-        $starts[$agent] = ($starts[$agent] ?? 0) + 1;
     } else ft_check(!str_contains($wire, 'download.example'), 'a refusal never carries the link');
     return $status;
 };
@@ -137,9 +139,29 @@ $report = static function (int $agent, int $job, array $body): array {
     [$status, $wire] = ft_test_http('bd_install.php', $agent, json_encode(['job_id' => $job, 'action' => 'progress'] + $body), ['Content-Type: application/json']);
     return [$status, json_decode($wire, true)];
 };
-$finish = static function (int $agent, int $job, string $outcome, int $exit = 0): int {
+$finish = static function (int $agent, int $job, string $outcome, int $exit = 0, string $text = ''): int {
     return ft_test_http('jobs.php', $agent, json_encode(['job_id' => $job, 'status' => in_array($outcome, ['ok', 'already_installed', 'reboot_required'], true) ? 'done' : 'error',
-        'exit_code' => $exit, 'output' => "outcome=$outcome"]), ['Content-Type: application/json'])[0];
+        'exit_code' => $exit, 'output' => "outcome=$outcome$text"]), ['Content-Type: application/json'])[0];
+};
+/** The installer itself: it only knows that it was started. */
+$installer = static function (int $job) use ($app): void { file_put_contents("$app/launches.log", "$job\n", FILE_APPEND); };
+$starts = static fn(int $job): int => count(array_keys(is_file("$app/launches.log") ? file("$app/launches.log", FILE_IGNORE_NEW_LINES) : [], (string)$job, true));
+/** One run of a claimed job, in the order of the agent's RunBitdefenderInstall. */
+$run = static function (int $agent, int $job, string $ticket, array $fault = []) use ($ask, $report, $finish, $installer): string {
+    $end = static function (string $outcome, ?int $exit = null) use ($agent, $job, $report, $finish): string {
+        $report($agent, $job, ['outcome' => $outcome] + ($exit === null ? [] : ['exit_code' => $exit]));
+        $finish($agent, $job, $outcome, $exit ?? (in_array($outcome, ['ok', 'already_installed', 'reboot_required'], true) ? 0 : 1), ' — synthetic detail');
+        return $outcome;
+    };
+    if ($fault['present'] ?? false) return $end('already_installed');
+    if ($ask($agent, $job, $ticket) !== 200) return $end('link_unavailable');
+    $report($agent, $job, ['stage' => 'downloading', 'outcome' => 'ok']);
+    if ($fault['download'] ?? false) return $end('download_failed');
+    if ($fault['signature'] ?? false) return $end('signature_untrusted_or_invalid');
+    $report($agent, $job, ['stage' => 'verified', 'outcome' => 'ok']);
+    $report($agent, $job, ['stage' => 'installing', 'outcome' => 'ok']);
+    $installer($job);
+    return $end($fault['exit'] ?? 'ok', isset($fault['exit']) ? 1603 : 0);
 };
 $worker = static fn(): array => bd_worker_run_tenant(db(), '8west', static fn(): array => ['ok' => false], 40);
 $running = static function (int $agent) use ($create, $poll): array {
@@ -172,7 +194,7 @@ ft_same([], $calls(), 'nothing reached the Gateway');
 $is($claimed['deployment_id'], 'authorized', '', 'and the record is unchanged');
 $worker();
 $is($queued['deployment_id'], 'authorized', '', 'the background check leaves both alone');
-foreach ([1, 2] as $run) mp_test_execute_sql_file($pdo, $recoveryMigration);
+foreach ([1, 2] as $time) mp_test_execute_sql_file($pdo, $recoveryMigration);
 ft_same($queued['job_id'], $poll(10)['id'] ?? null, 'the queued job goes out after the upgrade');
 ft_same([200, 200], [$ask(10, $queued['job_id'], $queued['ticket']), $ask(11, $claimed['job_id'], $claimed['ticket'])], 'both receive their one link');
 $passed('installations queued or running before the upgrade, and a repeatable migration');
@@ -187,19 +209,18 @@ ft_same($d['job_id'], $wire['id'], 'the agent gets that job');
 ft_same(null, $poll(12), 'a second poll gets nothing');
 $payload = json_decode($wire['payload'], true);
 $before = count($calls('packages'));
-ft_same(200, $ask(12, $wire['id'], $payload['ticket']), 'link');
+ft_same('ok', $run(12, $wire['id'], $payload['ticket']), 'one complete run');
 ft_same($before, count($calls('packages')), 'the link needs no package read of its own');
+ft_same(['authorized', 'downloading', 'verified', 'installing', 'awaiting_enrollment'], array_slice($pdo->query(
+    'SELECT to_state FROM bitdefender_deployment_events WHERE deployment_id=' . (int)$d['id'] . ' ORDER BY id')->fetchAll(PDO::FETCH_COLUMN), -5), 'every step in order');
 ft_same(404, $ask(12, $wire['id'], $payload['ticket']), 'the same ticket never works twice');
-foreach (['downloading', 'verified', 'installing'] as $stage) ft_same($stage, $report(12, $wire['id'], ['stage' => $stage])[1]['state'], $stage);
-ft_same('awaiting_enrollment', $report(12, $wire['id'], ['outcome' => 'ok', 'exit_code' => 0])[1]['state'], 'installer finished');
-ft_same(200, $finish(12, $wire['id'], 'ok'), 'job result');
 $gatewayIs(['endpoints' => [$endpoint('1', 'Sample-12', ['modules' => ['edr_sensor' => 'disabled'] + $modules])]]);
 $worker();
 ft_check($record((int)$d['id'])['state'] !== 'succeeded', 'a missing selected module is not a verified installation');
 $gatewayIs(['endpoints' => [$endpoint('1', 'Sample-12')]]);
 $worker();
 $is((int)$d['id'], 'succeeded', 'provider_confirmed', 'every selected module confirmed');
-ft_same([1, 1, 1], [$installs(12), $deliveries[$wire['id']], $starts[12]], 'one job, one link, one installer');
+ft_same([1, 1, 1], [$installs(12), $deliveries[$wire['id']], $starts($wire['id'])], 'one job, one link, one installer');
 $gatewayIs();
 $passed('one approved installation is one job, one link, one installer start and verified modules');
 
@@ -307,16 +328,16 @@ $made = $running(26);
 $deployment = bd_deploy_by_id($pdo, $made['deployment_id']);
 $asked = count($calls('link'));
 $secondLink = null;
-$slow = static function (...$args) use ($pdo, $second, $made, $raw, $deployment, &$secondLink): array {
+$slow = static function (...$args) use ($pdo, $agentRow, $second, $made, $raw, $deployment, &$secondLink): array {
     if ($secondLink === null) {
         $pdo->prepare('UPDATE bitdefender_install_exchanges SET contacted_at=UTC_TIMESTAMP() - INTERVAL 121 SECOND WHERE deployment_id=?')->execute([$made['deployment_id']]);
         $secondLink = '';
         // The setting was switched off in between. The second request still sends the first one's body.
-        $secondLink = bd_link_exchange($second, 26, $made['job_id'], $deployment, $made['ticket'], $raw);
+        $secondLink = bd_link_exchange($second, $agentRow(26), $made['job_id'], $deployment, $made['ticket'], $raw);
     }
     return mp_security_gateway_transport(...$args);
 };
-$refused(static fn() => bd_link_exchange($pdo, 26, $made['job_id'], $deployment, $made['ticket'], $staffRaw, $slow), 404, 'the late answer of the first request');
+$refused(static fn() => bd_link_exchange($pdo, $agentRow(26), $made['job_id'], $deployment, $made['ticket'], $staffRaw, $slow), 404, 'the late answer of the first request');
 ft_same($link, $secondLink, 'the second request delivered');
 $sent = array_slice($calls('link'), $asked);
 ft_same([2, 1], [count($sent), count(array_unique(array_column($sent, 2)))], 'both sent exactly the same body');
@@ -332,7 +353,7 @@ $late = static function (...$args) use ($second, $made, $age): array {
     bd_deploy_recover_from_job($second, bd_deploy_by_id($second, $made['deployment_id']));
     return mp_security_gateway_transport(...$args);
 };
-$refused(static fn() => bd_link_exchange($pdo, 27, $made['job_id'], $deployment, $made['ticket'], $raw, $late), 404, 'an answer after recovery');
+$refused(static fn() => bd_link_exchange($pdo, $agentRow(27), $made['job_id'], $deployment, $made['ticket'], $raw, $late), 404, 'an answer after recovery');
 $is($made['deployment_id'], 'failed', 'not_started', 'the recovered state stands');
 ft_same([null, 'settled'], [$record($made['deployment_id'])['link_delivered_at'], $exchange($made['deployment_id'])['phase']], 'no link left Milepost');
 ft_same(404, $ask(27, $made['job_id'], $made['ticket']), 'and none ever will for this request');
@@ -340,7 +361,7 @@ $passed('a late Gateway answer cannot deliver a link or change a recovered recor
 
 // The delivery was saved and the answer was lost.
 $made = $running(28);
-bd_link_exchange($pdo, 28, $made['job_id'], bd_deploy_by_id($pdo, $made['deployment_id']), $made['ticket'], $raw);
+bd_link_exchange($pdo, $agentRow(28), $made['job_id'], bd_deploy_by_id($pdo, $made['deployment_id']), $made['ticket'], $raw);
 ft_same(404, $ask(28, $made['job_id'], $made['ticket']), 'the ticket stays used');
 $age($made['job_id'], 59);
 $worker();
@@ -375,14 +396,14 @@ $gatewayIs(['lose_answer' => true]);
 ft_same(502, $ask(33, $made['job_id'], $made['ticket']), 'no answer');
 $gatewayIs();
 ft_same(null, $record($made['deployment_id'])['link_delivered_at'], 'nothing was delivered');
-ft_same(['failed', 0], [$record($made['deployment_id'])['state'], $starts[33] ?? 0], 'and nothing was started');
+ft_same(['failed', 0], [$record($made['deployment_id'])['state'], $starts($made['job_id'])], 'and nothing was started');
 $passed('a refused, busy or silent Gateway never delivers twice and leaves a clear reason');
 
 /* ── 8. Both Gateway versions ── */
 foreach ([34 => [true, false], 35 => [false, false], 36 => [false, true]] as $agent => [$old, $workflow]) {
     $made = $running($agent);
     $gatewayIs(['old' => $old]);
-    $answer = bd_link_exchange($pdo, $agent, $made['job_id'], bd_deploy_by_id($pdo, $made['deployment_id']), $made['ticket'], $workflow ? $staffRaw : $raw);
+    $answer = bd_link_exchange($pdo, $agentRow($agent), $made['job_id'], bd_deploy_by_id($pdo, $made['deployment_id']), $made['ticket'], $workflow ? $staffRaw : $raw);
     $all = $calls('link');
     $body = json_decode(end($all)[2], true);
     ft_same([$link, $workflow ? 'staff_install' : null], [$answer, $body['workflow'] ?? null], ($old ? 'older' : 'newer') . ' Gateway');
@@ -484,7 +505,12 @@ ft_same('ok', $answer(50, $admin, '4', 'old_record')[0], 'an answer can be chang
 ft_same([1, 'old_record', 1], [(int)$one('SELECT COUNT(*) n FROM bitdefender_match_decisions'), $one('SELECT decision FROM bitdefender_match_decisions'),
     (int)$one('SELECT decided_by FROM bitdefender_match_decisions')], 'one answer, with who gave it');
 ft_same(2, (int)$one("SELECT COUNT(*) n FROM audit_log WHERE action='bitdefender_match_answer' AND agent_id=50"), 'every answer is audited');
+try { bd_deploy_create($pdo, 50, $package, 3, 'bdc-' . bin2hex(random_bytes(16)), 'corr-' . bin2hex(random_bytes(16)), ['binding' => $binding, 'client_id' => 1, 'answers' => []]);
+    throw new RuntimeException('an outdated check started an installation'); }
+catch (MpBitdefenderDeployRefused $e) { ft_same('review_changed', $e->getMessage(), 'an answer given after the check stops the installation'); }
 ft_same('ok', $review(50)[0][0], 'the installation may start');
+ft_same('err', $answer(50, $tech, '4', 'same_computer')[0], 'a page opened earlier cannot change the answer now');
+ft_same('old_record', $one('SELECT decision FROM bitdefender_match_decisions'), 'the answer stands');
 $job = $poll(50);
 $id = (int)$one('SELECT id FROM bitdefender_deployments WHERE agent_id=50');
 ft_same(200, $ask(50, $job['id'], json_decode($job['payload'], true)['ticket']), 'link');
@@ -540,6 +566,181 @@ ft_same(0, (int)$one("SELECT COUNT(*) n FROM bitdefender_deployments d LEFT JOIN
     WHERE d.tenant_id=1 AND d.active_agent_id IS NOT NULL AND x.checked_at IS NULL"), 'every open record was looked at');
 $passed('the background check reads each client once and reaches every open record');
 
+/* ── 14. Two runs of one job, and reports that do not fit ── */
+$made = $running(56);
+ft_same(200, $ask(56, $made['job_id'], $made['ticket']), 'the first run has the link');
+foreach (['downloading', 'verified', 'installing'] as $stage) $report(56, $made['job_id'], ['stage' => $stage]);
+$installer($made['job_id']);
+ft_same('link_unavailable', $run(56, $made['job_id'], $made['ticket']), 'a second run gets nothing and says so');
+$is($made['deployment_id'], 'installing', '', 'which does not end the first run');
+ft_same([null, 'error'], [$record($made['deployment_id'])['installer_exit_code'], $one('SELECT status FROM jobs WHERE id=?', [$made['job_id']])], 'nor write its exit code');
+ft_same('err', $review(56)[0][0], 'the computer stays reserved');
+$worker();
+$is($made['deployment_id'], 'pending_verification', 'result_missing', 'the job is over but the installer is not');
+ft_same('awaiting_enrollment', $report(56, $made['job_id'], ['outcome' => 'ok', 'exit_code' => 0])[1]['state'], 'until the first run reports');
+ft_same(1, $starts($made['job_id']), 'one installer');
+$made = $running(57);
+ft_same(200, $ask(57, $made['job_id'], $made['ticket']), 'link');
+$report(57, $made['job_id'], ['outcome' => 'link_unavailable']);
+$is($made['deployment_id'], 'pending_verification', 'delivery_unconfirmed', 'sent, and reported as never received');
+ft_same('err', $review(57)[0][0], 'the computer stays reserved');
+foreach ([['download' => true], ['signature' => true]] as $i => $fault) {
+    $made = $running(58);
+    $run(58, $made['job_id'], $made['ticket'], $fault);
+    ft_same(['failed', 0], [$record($made['deployment_id'])['state'], $starts($made['job_id'])], 'a refused installer never starts, and the computer is free');
+}
+$made = $running(58);
+$run(58, $made['job_id'], $made['ticket']);
+$report(58, $made['job_id'], ['outcome' => 'installer_exit_nonzero', 'exit_code' => 5]);
+$is($made['deployment_id'], 'pending_verification', 'report_conflict', 'finished and failed cannot both be true');
+$made = $running(59);
+ft_same(200, $ask(59, $made['job_id'], $made['ticket']), 'link');
+ft_same(200, $finish(59, $made['job_id'], 'ok', 0, " — $link ticket {$made['ticket']} provider detail"), 'a talkative computer');
+ft_same('outcome=ok', $one('SELECT output FROM jobs WHERE id=?', [$made['job_id']]), 'only the outcome is stored');
+$passed('a second run or a contradicting report never frees a computer an installer may be running on');
+
+/* ── 15. The computer moves, or gets a new key, during the installation ── */
+$made = $running(60);
+ft_same(200, $ask(60, $made['job_id'], $made['ticket']), 'link');
+foreach (['downloading', 'verified', 'installing'] as $stage) $report(60, $made['job_id'], ['stage' => $stage]);
+$pdo->exec('UPDATE agents SET client_id=3 WHERE id=60');
+$worker();
+$is($made['deployment_id'], 'installing', '', 'a move does not stop a running installer');
+ft_same(200, $report(60, $made['job_id'], ['outcome' => 'ok', 'exit_code' => 0])[0], 'its report still counts');
+$finish(60, $made['job_id'], 'ok');
+$gatewayIs(['endpoints' => [$endpoint('8', 'Sample-60')]]);
+$worker();
+$is($made['deployment_id'], 'pending_verification', 'customer_ownership_changed', 'the earlier client proves nothing any more');
+try { $create(60); throw new RuntimeException('a moved computer was freed'); }
+catch (MpBitdefenderDeployRefused) { ft_same(1, $installs(60), 'the computer stays reserved'); }
+ft_same('err', $settle(60, $made['deployment_id'], $tech)[0], 'the earlier client still lists it');
+$gatewayIs();
+$moving = static function (...$args) use ($second): array {
+    $second->exec('UPDATE agents SET client_id=1 WHERE id=60');
+    return mp_security_gateway_transport(...$args);
+};
+ft_same('err', bd_deploy_handle_not_installed(db(), $agentRow(60), $tech, ['deployment_id' => (string)$made['deployment_id'], 'confirm' => 'NOT INSTALLED'], null, $moving)[0],
+    'another move while Bitdefender answers');
+$is($made['deployment_id'], 'pending_verification', 'customer_ownership_changed', 'changed nothing');
+$pdo->exec('UPDATE agents SET client_id=3 WHERE id=60');
+ft_same('ok', $settle(60, $made['deployment_id'], $tech)[0], 'a person can settle it');
+$made = $running(61);
+$deployment = bd_deploy_by_id($pdo, $made['deployment_id']);
+$overtaken = false;
+$archived = static function (...$args) use ($pdo, $second, $made, $raw, $deployment, $agentRow, &$overtaken): array {
+    if (!$overtaken) {
+        $overtaken = true;
+        $pdo->prepare('UPDATE bitdefender_install_exchanges SET contacted_at=UTC_TIMESTAMP() - INTERVAL 121 SECOND WHERE deployment_id=?')->execute([$made['deployment_id']]);
+        bd_link_exchange($second, $agentRow(61), $made['job_id'], $deployment, $made['ticket'], $raw);
+        $second->exec('UPDATE agents SET is_archived=1 WHERE id=61');
+    }
+    return mp_security_gateway_transport(...$args);
+};
+$refused(static fn() => bd_link_exchange($pdo, $agentRow(61), $made['job_id'], $deployment, $made['ticket'], $raw, $archived), 404, 'an overtaken request');
+$is($made['deployment_id'], 'delivered', '', 'cannot end the installation that got the link');
+foreach (["auth_token_hash=REPEAT('9',64)", "capabilities_json=JSON_ARRAY('" . MP_KEY_CHANGED_MARKER . "')"] as $i => $change) {
+    $agent = 62 + $i;
+    $made = $running($agent);
+    $before = $agentRow($agent);
+    $enrolled = static function (...$args) use ($second, $change, $agent): array {
+        $second->exec("UPDATE agents SET $change WHERE id=$agent");
+        return mp_security_gateway_transport(...$args);
+    };
+    $refused(static fn() => bd_link_exchange($pdo, $before, $made['job_id'], bd_deploy_by_id($pdo, $made['deployment_id']), $made['ticket'], $raw, $enrolled), 401, 'a new enrollment during the request');
+    $is($made['deployment_id'], 'authorized', '', 'changes nothing');
+    ft_same(null, $record($made['deployment_id'])['link_delivered_at'], 'and delivers nothing');
+}
+$passed('a move, an archive or a new key during the installation neither frees the computer nor passes the link on');
+
+/* ── 16. What is checked is what is true now ── */
+foreach ([true, false] as $receipt) {
+    $agent = $receipt ? 64 : 65;
+    $made = $running($agent);
+    if (!$receipt) {
+        $pdo->prepare('DELETE FROM bitdefender_customer_deployments WHERE deployment_id=?')->execute([$made['deployment_id']]);
+        $pdo->prepare("UPDATE bitdefender_deployments SET idempotency_key=CONCAT('idem-',LPAD(id,16,'0')) WHERE id=?")->execute([$made['deployment_id']]);
+    }
+    $pdo->beginTransaction();
+    $deployment = bd_deploy_by_id($pdo, $made['deployment_id']);
+    ft_same(true, bd_customer_validate_binding($pdo, $deployment, false)['ok'], 'the snapshot is taken');
+    $second->prepare("UPDATE jobs SET payload=JSON_SET(payload,'$.package_ref',?) WHERE id=?")->execute(['pkg_' . str_repeat('f', 32), $made['job_id']]);
+    ft_same('customer_request_changed', bd_customer_validate_binding($pdo, $deployment, true)['error'] ?? null, 'a payload changed after the snapshot is seen');
+    $pdo->rollBack();
+}
+$made = $create(66);
+$gatewayIs(['fail' => ['packages' => [409, 'busy']]]);
+$pdo->exec('UPDATE users SET is_active=0 WHERE id=3');
+ft_same(null, $poll(66), 'nothing is sent');
+$pdo->exec('UPDATE users SET is_active=1 WHERE id=3');
+$gatewayIs();
+$is($made['deployment_id'], 'failed', 'customer_authorization_changed', 'a removed requester is refused even while Bitdefender cannot be asked');
+foreach (range(1, 6) as $i) mp_job_insert($pdo, 67, 1, 'bitdefender_install', '{}');
+$made = $create(67);
+$evidence = bd_claim_evidence($pdo, 67, $raw);
+ft_same($made['job_id'], $evidence['job'], 'any number of older damaged jobs is passed over');
+$pdo->beginTransaction();
+ft_same([false, ['ok' => false]], [bd_claim_ready($pdo, 67, $made['job_id'], ['until' => hrtime(true) - 1] + $evidence), bd_claim_read(['until' => hrtime(true) - 1] + $evidence)],
+    'an answer the agent no longer waits for sends nothing');
+$pdo->rollBack();
+ft_same($made['job_id'], $poll(67)['id'] ?? null, 'the next poll does');
+$passed('claims and links check the current payload, requester and time');
+
+/* ── 17. Evidence that arrives late, is incomplete or cannot be read ── */
+$waitingFor = static function (int $agent) use ($create, $pdo): int {
+    $id = $create($agent)['deployment_id'];
+    $pdo->prepare("UPDATE bitdefender_deployments SET state='awaiting_enrollment', link_delivered_at=UTC_TIMESTAMP() WHERE id=?")->execute([$id]);
+    return $id;
+};
+$id = $waitingFor(68);
+$gatewayIs(['endpoints' => [$endpoint('9', 'Sample-68', ['modules' => ['edr_sensor' => 'disabled'] + $modules])]]);
+$worker();
+ft_same(['awaiting_enrollment', null], [$record($id)['state'], $record($id)['endpoint_ref']], 'a name without proof is not kept as the link');
+$gatewayIs(['endpoints' => [$endpoint('b', 'Sample-68')]]);
+$pdo->exec('ALTER TABLE bitdefender_match_decisions RENAME COLUMN company_ref TO unreadable');
+$worker();
+$is($id, 'awaiting_enrollment', '', 'without the staff answers nothing is verified');
+$pdo->exec('ALTER TABLE bitdefender_match_decisions RENAME COLUMN unreadable TO company_ref');
+$settled = static function (string $scope, string $customer) use ($second, $id, $raw): array {
+    $read = bd_customer_read($scope, $customer, 'endpoints', $raw);
+    bd_deploy_transition($second, $id, 'failed', 'staff_not_installed', 3, 'portal');
+    return $read;
+};
+bd_customer_reconcile($pdo, $agentRow(68), bd_deploy_by_id($pdo, $id), '8west', $settled, $raw);
+ft_same(['failed', null], [$record($id)['state'], $record($id)['endpoint_ref']], 'an answer after the record was settled writes nothing');
+// Linked by an earlier release to a record that never proved anything.
+$id = $waitingFor(68);
+$pdo->prepare("UPDATE bitdefender_deployments SET endpoint_ref=?, match_confidence='high', updated_at=UTC_TIMESTAMP() - INTERVAL 25 HOUR WHERE id=?")->execute(['ep_' . str_repeat('9', 32), $id]);
+$pdo->prepare("UPDATE jobs SET status='done' WHERE id=?")->execute([$record($id)['job_id']]);
+$gatewayIs(['endpoints' => [$endpoint('9', 'Sample-68', ['modules' => ['edr_sensor' => 'disabled'] + $modules])]]);
+$worker();
+$is($id, 'pending_verification', 'enrollment_overdue', 'an unproven link does not hide an overdue computer');
+ft_same('err', $settle(68, $id, $tech)[0], 'first whose record it is');
+ft_same('ok', $answer(68, $tech, '9', 'old_record')[0], 'an old one');
+ft_same(null, $record($id)['endpoint_ref'], 'the wrong link is gone');
+ft_same('ok', $settle(68, $id, $tech)[0], 'and the installation can be settled');
+$passed('only a record that proves the installation is linked, and a wrong link can be corrected');
+
+/* ── 18. Another transaction holds a lock ── */
+$made = $running(69);
+$second->beginTransaction();
+$second->query('SELECT id FROM tenants WHERE id=1 FOR UPDATE')->fetchAll();
+$began = hrtime(true);
+$asked = count($calls('link'));
+try { bd_link_exchange($pdo, $agentRow(69), $made['job_id'], bd_deploy_by_id($pdo, $made['deployment_id']), $made['ticket'], $raw); throw new RuntimeException('a blocked request went on'); }
+catch (PDOException) { ft_check(hrtime(true) - $began < 8e9, 'a blocked request gives up in seconds'); }
+$second->rollBack();
+$is($made['deployment_id'], 'authorized', '', 'and changes nothing');
+ft_same($asked, count($calls('link')), 'nor asks the Gateway');
+$first = (int)bd_worker_candidates($pdo)[0]['id'];
+$pdo->exec("UPDATE bitdefender_install_exchanges SET checked_at='2020-01-01'");
+$second->beginTransaction();
+$second->query("SELECT deployment_id FROM bitdefender_install_exchanges WHERE tenant_id=1 AND deployment_id=$first FOR UPDATE")->fetchAll();
+bd_worker_run_tenant($pdo, '8west', static fn(): array => ['ok' => false], 40);
+ft_same(1, (int)$one("SELECT COUNT(*) n FROM bitdefender_install_exchanges x JOIN bitdefender_deployments d ON d.id=x.deployment_id
+    WHERE d.active_agent_id IS NOT NULL AND d.tenant_id=1 AND (x.checked_at<'2021-01-01' OR x.checked_at IS NULL OR d.id=$first)"), 'one held record does not stop the others');
+$second->rollBack();
+$passed('a held lock costs seconds, not the installation or the whole check');
+
 /* ── Never stored, never repeated ── */
 foreach ($pdo->query("SELECT table_name t FROM information_schema.tables WHERE table_schema=DATABASE()")->fetchAll(PDO::FETCH_COLUMN) as $table) {
     ft_check(!str_contains(json_encode($pdo->query("SELECT * FROM `$table`")->fetchAll(), JSON_INVALID_UTF8_SUBSTITUTE), 'private-fixture-link'), "no link in $table");
@@ -548,5 +749,8 @@ ft_check(!str_contains((string)@file_get_contents("$app/php-errors"), 'private-f
 ft_same([1], array_values(array_unique($deliveries)), 'no job ever received a second link');
 ft_same(0, (int)$one("SELECT COUNT(*) n FROM (SELECT deployment_id FROM test_deliveries GROUP BY deployment_id HAVING COUNT(*)>1) x"),
     'no installation has two committed deliveries');
-$passed('the private link is never stored or logged');
+$launched = array_count_values(file("$app/launches.log", FILE_IGNORE_NEW_LINES));
+ft_same([1], array_values(array_unique($launched)), 'no job ever started two installers');
+ft_same([], array_diff(array_keys($launched), array_keys($deliveries)), 'and none without a delivered link');
+$passed('the private link is never stored or logged, and every started installer had its own delivered link');
 echo "$cases install recovery cases ran and passed\n";

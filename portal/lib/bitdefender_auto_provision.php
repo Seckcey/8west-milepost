@@ -890,6 +890,8 @@ function mp_bd_auto_run_tenant(PDO $pdo, string $slug, array $raw, int $budgetSe
             // Commit the company result, terminal audit and package enqueue together. A stopped worker cannot lose the second step.
             $pdo->beginTransaction();
             try {
+                // The tenant before the client, like every installation path.
+                $pdo->prepare('SELECT id FROM tenants WHERE id = ? FOR SHARE')->execute([$tenantId]);
                 $current = tenant_query($pdo, 'SELECT c.suite_customer_id FROM clients c WHERE c.tenant_id = ? AND c.id = ? FOR UPDATE',
                     [$tenantId, $row['client_id']])->fetch(PDO::FETCH_ASSOC);
                 if (!$current) {

@@ -75,6 +75,8 @@ if ($method === 'GET') {
     $gatewayConfig = cfg('security_gateway', []);
     $gatewayConfig = is_array($gatewayConfig) ? $gatewayConfig : [];
     $installEvidence = bd_claim_evidence($pdo, (int)$agent['id'], $gatewayConfig);
+    // The agent is still waiting for this answer, so an installation check does not wait long for a lock.
+    if ($installEvidence['job'] !== null) $pdo->exec('SET SESSION innodb_lock_wait_timeout = ' . BD_LOCK_WAIT_SECONDS);
 
     // Closed-world claim contract. Re-read and lock the active tenant + authenticated agent before
     // authorizing from platform/capabilities, then lock/claim the job in that same transaction.
@@ -282,7 +284,7 @@ if ($method === 'GET') {
                         $receipt = bd_deploy_for_job($pdo, (int)$claimAgent['id'], (int)$candidate['id']);
                         if ($receipt === null) throw new RuntimeException('Bitdefender receipt unavailable');
                         $decision = bd_customer_validate_job($pdo, $receipt, $gatewayConfig, true,
-                            static fn(): array => $installEvidence['read'] ?? ['ok' => false]);
+                            static fn(): array => bd_claim_read($installEvidence));
                         if (!$decision['ok']) {
                             $claimAllowed = false;
                             if (($decision['retryable'] ?? false) !== true) {
@@ -521,6 +523,11 @@ if ($method === 'POST') {
                 if ($jobType === 'computer_rename') {
                     require_once __DIR__ . '/../../lib/computer_rename.php';
                     $output = cr_result_text($pdo, (int)$agent['id'], $jobId, $status, $exit);
+                }
+                if ($jobType === 'bitdefender_install') {
+                    // Agent text could repeat the private link, so only the outcome code is kept.
+                    require_once __DIR__ . '/../../lib/bitdefender_deploy.php';
+                    $output = bd_deploy_job_output($output);
                 }
                 if ($jobType === 'lan_install') {
                     require_once __DIR__ . '/../../lib/lan_install.php';

@@ -97,6 +97,8 @@ foreach ($states as $state => $key) {
         $index = array_search($key, array_keys($labels), true);
         foreach ($steps as $i => $step) {
             $expected = $success || $i < $index ? 'done' : ($i === $index ? 'current' : 'pending');
+            // Without a record of these steps nobody may claim they happened.
+            if ($state === 'pending_verification' && in_array($step['key'], ['downloading', 'verified', 'installing'], true)) $expected = 'skipped';
             if ($step['status'] !== $expected || !array_key_exists('at', $step)) return false;
         }
         return true;
@@ -115,6 +117,11 @@ foreach ($states as $state => $key) {
         });
     }
 }
+progress_case('a check shows only the steps that were recorded', static function () use ($deployment, $event, $agent, $now) {
+    $events = [['from_state' => 'downloading', 'to_state' => 'pending_verification'] + $event, ['from_state' => 'delivered', 'to_state' => 'downloading'] + $event];
+    $statuses = array_column(bd_progress_view(['state' => 'pending_verification'] + $deployment, $events, $agent, $now)['steps'], 'status', 'key');
+    return [$statuses['downloading'], $statuses['verified'], $statuses['installing'], $statuses['awaiting']] === ['done', 'skipped', 'skipped', 'current'];
+});
 progress_case('failure explains its reason in a sentence', static function () use ($agent, $deployment, $now) {
     $view = bd_progress_view(['state' => 'failed', 'state_reason' => 'download_failed'] + $deployment, [], $agent, $now);
     $reason = $view['deployment']['reason_text'];

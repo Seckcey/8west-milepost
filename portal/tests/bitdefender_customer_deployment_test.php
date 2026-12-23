@@ -379,7 +379,11 @@ customer_check(bd_customer_confirm_match($pdo,$agent,$pending,$admin,$candidate[
 customer_check(bd_customer_confirm_match($pdo,$agent,$pending,$admin,$candidate['endpoint_ref'],'tenant-a',[],$ambiguousRead)[0]==='ok','technician can resolve a current offered ambiguity');
 $pdo->exec('UPDATE agents SET client_id=22 WHERE id=11');
 bd_worker_run_tenant($pdo,'tenant-a',static fn()=>throw new RuntimeException('legacy route used'),40,static fn()=>throw new RuntimeException('moved customer inventory read'));
-customer_check(bd_deploy_by_id($pdo,$pending['id'])['state']==='failed','background worker contains a moved pending computer before provider reads');
+$moved=bd_deploy_by_id($pdo,$pending['id']);
+customer_check([$moved['state'],$moved['state_reason']]===['pending_verification','customer_ownership_changed'],'a moved computer whose installer may have run stays reserved, without provider reads');
+$pdo->exec("UPDATE bitdefender_deployments SET state='authorized',link_delivered_at=NULL WHERE id=".(int)$pending['id']);
+bd_worker_run_tenant($pdo,'tenant-a',static fn()=>throw new RuntimeException('legacy route used'),40,static fn()=>throw new RuntimeException('moved customer inventory read'));
+customer_check(bd_deploy_by_id($pdo,$pending['id'])['state']==='failed','without a delivered link a moved computer is free again');
 customer_check(bd_deploy_by_id($pdo,$historic['id'])['state']==='succeeded','containment does not rewrite historical success');
 tenant_unbind();tenant_bind(8);
 customer_check(bd_deploy_by_id($pdo,$deployment['id'])===null && mp_bd_workspace_deployments($pdo,0)===[],'other tenant cannot read receipts');

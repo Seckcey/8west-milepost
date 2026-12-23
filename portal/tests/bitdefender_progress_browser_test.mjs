@@ -161,12 +161,16 @@ try {
   await failed.page.close();
 
   const empty = await open([null]);
-  const message = 'Nothing was started. The reason is on the page you came from.';
+  const message = 'No installation request has been saved yet. The page you came from says what happened.';
   await empty.page.clock.runFor(29000);
   assert.ok(!(await empty.body()).includes(message));
   await empty.page.clock.runFor(1000);
   await empty.shows(message);
   assert.doesNotMatch(await empty.body(), /\bProtected\b/);
+  await empty.page.clock.runFor(275000);
+  const last = empty.reads();
+  await empty.page.clock.runFor(12000);
+  assert.equal(empty.reads(), last, 'the window stops asking once the page behind it has given up');
   await empty.page.close();
   assert.deepEqual(errors, []);
   process.stdout.write('PASS  progress advances, explains offline and missing starts, and stops at final states\n');

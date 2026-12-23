@@ -130,8 +130,10 @@ test('an ambiguous match is settled only by an authorized operator choosing from
   assert.match(DEPLOY, /if \(!\$mustAsk && count\(\$candidates\['name'\]\) === 1 && \$candidates\['fqdn'\] === \[\]\)/);
   // Milepost's own ledger outranks the provider's mapping flag (off in this release): a reference
   // another deployment recorded is removed before scoring, in BOTH places a match can be made.
+  assert.match(read('portal/lib/bitdefender_match_store.php'),
+    /function bd_match_items\([\s\S]*?bd_deploy_apply_ledger_links\(\$endpoints, bd_deploy_ledger_links\(\$pdo, \$companyRef\), \$agentId\)/);
   assert.equal(
-    (STORE.match(/bd_deploy_apply_ledger_links\(\$listing\['data'\], bd_deploy_ledger_links\(\$pdo\), \(int\)\$agentRow\['id'\]\)/g) || []).length,
+    (STORE.match(/\$endpoints = bd_match_items\(\$pdo, \(int\)\$agentRow\['id'\], \$listing\['data'\], null\);/g) || []).length,
     2,
     'both the reconcile and the confirmation must apply the ledger before scoring',
   );
@@ -333,12 +335,13 @@ test('agent reports walk the agent-side ladder and can never reach a provider-si
   for (const forbidden of ["'policy_applied'", "'edr_active'", "'succeeded'"]) {
     assert.ok(!steps.includes(forbidden), `the agent walk must never name ${forbidden}`);
   }
-  assert.match(BD_INSTALL, /\$moved = bd_deploy_walk\(\$pdo, \$deploymentId, \$target, \$outcome === 'ok' \? '' : \$outcome, 'agent'\);/,
-    'the progress handler must walk, not single-step');
+  assert.match(BD_INSTALL, /\$moved = \$found !== null && bd_deploy_agent_steps\(\(string\)\$locked\['state'\], \$found\[0\]\) !== \[\]\n\s+&& bd_deploy_apply\(\$pdo, \$deploymentId, \$found, 'agent'\);/,
+    'only a report the agent-side ladder allows may move the record');
   // Recovery from a job that is over runs before the provider reconcile, for any unfinished installation.
   const recovery = read('portal/lib/bitdefender_install_recovery.php');
   assert.match(STORE, /bd_deploy_state_in_flight\(\(string\)\$deployment\['state'\]\)\) \{\n\s+\$deployment = bd_deploy_recover_from_job\(\$pdo, \$deployment\);/);
-  assert.match(recovery, /bd_deploy_walk\(\$pdo, \$id, \$found\[0\], \$found\[1\], 'reconcile'\)/);
+  assert.match(recovery, /function bd_deploy_apply\([\s\S]*?bd_deploy_walk\(\$pdo, \$deploymentId, \$state, \$reason, \$source\)/,
+    'every report and investigation walks, never single-steps');
   assert.doesNotMatch(recovery, /'(?:policy_applied|edr_active|modules_active)'|\['succeeded'/, 'an investigation can never claim protection');
   assert.doesNotMatch(recovery, /mp_job_insert|bd_deploy_create\(|installation_link/, 'an investigation starts nothing and asks for no link');
   // The job read is a direct prepare (jobs/agents are not seam-registered) that still carries the tenant predicate.

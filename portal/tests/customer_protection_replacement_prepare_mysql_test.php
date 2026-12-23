@@ -216,9 +216,29 @@ mp_test_execute_sql_file($p,mp_test_migration('2026-12-22_bitdefender_install_re
 require_once $root.'/lib/bitdefender_link_exchange.php';
 $jobB=$p->query('SELECT id,payload FROM jobs WHERE id='.(int)$deploymentB['job_id'])->fetch(PDO::FETCH_ASSOC);
 $p->exec("UPDATE jobs SET status='running',picked_at=UTC_TIMESTAMP() WHERE id=".(int)$jobB['id']);
-$reservedB=bd_link_reserve($p,(int)$agentB['id'],(int)$jobB['id'],(int)$deploymentB['id'],json_decode($jobB['payload'],true)['ticket'],true);
+$p->exec("ALTER TABLE agents ADD auth_token_hash CHAR(64) NOT NULL DEFAULT '".str_repeat('7',64)."'");
+$ticketB=json_decode($jobB['payload'],true)['ticket'];
+$keyB=$p->query('SELECT * FROM agents WHERE id='.(int)$agentB['id'])->fetch(PDO::FETCH_ASSOC);
+$reservedB=bd_link_reserve($p,$keyB,(int)$jobB['id'],(int)$deploymentB['id'],$ticketB,true);
 check($reservedB['workflow']==='' && $reservedB['benefit']!==null && $p->query('SELECT workflow FROM bitdefender_install_exchanges WHERE deployment_id='.(int)$deploymentB['id'])->fetchColumn()==='',
     'a replacement never asks for the staff workflow, even when it is switched on');
+// The whole exchange with a Gateway that answers slowly: a grant that runs out during the wait hands over nothing.
+$GLOBALS['CONFIG']['security_gateway']=['enabled'=>true,'base_url'=>'https://links.example.test','tenant_slugs'=>['8west'],'key_id'=>'reader',
+    'hmac_secret'=>str_repeat('a1',32),'customer_companies_enabled'=>true,'customer_tenant_slugs'=>['8west'],'deploy_enabled'=>true,
+    'deploy_key_id'=>'deployer','deploy_hmac_secret'=>str_repeat('b2',32),'staff_install_workflow'=>true];
+$linkBodies=[];
+$linkTransport=static function(string $url,array $headers,int $timeout,int $max,string $method,string $body)use($transport,$benefitCustomer,$package,&$linkBodies):array {
+    if(!str_ends_with($url,'/installation-link'))return $transport($url,$headers,$timeout,$max,$method,$body);
+    $linkBodies[]=json_decode($body,true);
+    sleep(3);
+    return ['status'=>200,'error'=>'','body'=>json_encode(['binding'=>$benefitCustomer['binding'],'package'=>['observed_at'=>gmdate('c')]+$package,
+        'installation_link'=>'https://download.example.test/replacement'])];
+};
+$gw['grant']=['expires_at'=>time()+2];
+$exchangeB=static fn():string=>bd_link_exchange($p,$keyB,(int)$jobB['id'],$deploymentB,$ticketB,$GLOBALS['CONFIG']['security_gateway'],$linkTransport);
+check(denied($exchangeB) && count($linkBodies)===1 && !isset($linkBodies[0]['workflow']) && bd_deploy_by_id($p,(int)$newB['deployment_id'])['link_delivered_at']===null
+    && mp_cprp_state(mp_cprp_events($p,$stepB['step_id']))==='job_created','a replacement grant that expires during the link request delivers no link');
+$gw['grant']=null;
 $p->exec("UPDATE jobs SET status='queued',picked_at=NULL WHERE id=".(int)$jobB['id']);
 // Replacement admission switched off during the link's Gateway wait: the handoff recheck refuses, nothing is linked.
 $link=mp_cprp_link_prepare($p,mp_cprp_link_step($p,$deploymentB),
@@ -232,7 +252,10 @@ $link=mp_cprp_link_prepare($p,mp_cprp_link_step($p,$deploymentB),$transport);
 $slow=$link;$slow['prepared']['grant']['expires_at']=time();
 $p->beginTransaction();$refused=denied(fn()=>mp_cprp_link_recheck($p,$slow));$p->rollBack();
 check($refused && bd_deploy_by_id($p,(int)$newB['deployment_id'])['link_delivered_at']===null,'an expired replacement grant delivers no link');
-$p->beginTransaction(); mp_cprp_link_recheck($p,$link); $p->commit();
+$p->exec("UPDATE jobs SET status='running',picked_at=UTC_TIMESTAMP() WHERE id=".(int)$jobB['id']);
+$p->exec('UPDATE bitdefender_install_exchanges SET contacted_at=UTC_TIMESTAMP()-INTERVAL 121 SECOND WHERE deployment_id='.(int)$deploymentB['id']);
+check($exchangeB()==='https://download.example.test/replacement' && bd_deploy_by_id($p,(int)$newB['deployment_id'])['state']==='delivered'
+    && !isset($linkBodies[1]['workflow']) && $linkBodies[0]===$linkBodies[1],'a fresh grant delivers the same request\'s link within its own time limits');
 check(array_column(mp_cprp_events($p,$stepB['step_id']),'event_kind')===['proposed','prepared','job_created','link_prepared'],'the first link records its own fresh grant');
 check(denied(fn()=>mp_cprp_link_prepare($p,mp_cprp_link_step($p,$deploymentB),$transport)),'only the first link is re-prepared');
 check(mp_cprp_link_step($p,bd_deploy_by_id($p,(int)$rootA['deployment_id']))===null,'any other deployment is not a replacement job');

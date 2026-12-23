@@ -161,7 +161,11 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     } elseif ($action === 'bitdefender_confirm_match') {
         // Founder ruling: Milepost guesses and asks when unsure. This is the answer to the ask —
         // admin-only, and only a choice the rule itself offers at this moment is accepted.
+        // The session is released while Bitdefender answers, so another tab never waits for it.
+        tenant_bind(tenant_require());
+        session_write_close();
         [$level, $message] = bd_deploy_handle_match_confirmation(db(), $agent, $user, $_POST);
+        session_start_secure();
         $_SESSION['mp_flash'] = [$level, $message];
     } elseif ($action === 'run_script') {
         // Run a saved library script on this device (DESTRUCTIVE → admin-only; the click is the approval).

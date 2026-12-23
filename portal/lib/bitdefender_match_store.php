@@ -12,36 +12,45 @@ require_once __DIR__ . '/bitdefender_deploy_store.php';
 
 const BD_MATCH_DECISIONS = ['same_computer', 'old_record'];
 
-/** The answers for one computer in one company, keyed by record. Empty while the table is missing. */
-function bd_match_decisions(PDO $pdo, int $agentId, ?string $companyRef): array
-{
-    if ($companyRef === null) return [];
-    try {
-        $st = tenant_prepare($pdo, 'SELECT endpoint_ref, decision FROM bitdefender_match_decisions
-            WHERE tenant_id = :tenant AND agent_id = :agent AND company_ref = :company');
-        $st->execute(['tenant' => tenant_require(), 'agent' => $agentId, 'company' => $companyRef]);
-        return $st->fetchAll(PDO::FETCH_KEY_PAIR);
-    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
-    catch (PDOException) { return []; }
-}
+/** The answers exist but could not be read. Nothing may be matched or verified until they can. */
+final class BdMatchAnswersUnavailable extends RuntimeException {}
 
-/** @return list<array{agent_id:int,endpoint_ref:string,decision:string}> every answer in this tenant */
+/**
+ * The one reader of staff answers: tenant, computer, the client the computer still belongs to, company
+ * and record. Before the table exists nobody can have answered; any other failure is not "no answers".
+ *
+ * @return list<array{agent_id:int,company_ref:string,endpoint_ref:string,decision:string}>
+ * @throws BdMatchAnswersUnavailable
+ */
 function bd_match_decision_rows(PDO $pdo): array
 {
     try {
-        $st = tenant_prepare($pdo, 'SELECT m.agent_id, m.endpoint_ref, m.decision FROM bitdefender_match_decisions m
+        $st = tenant_prepare($pdo, 'SELECT m.agent_id, m.company_ref, m.endpoint_ref, m.decision FROM bitdefender_match_decisions m
             JOIN agents a ON a.id = m.agent_id AND a.tenant_id = :agent_tenant AND a.client_id = m.client_id
-            WHERE m.tenant_id = :tenant');
+            WHERE m.tenant_id = :tenant ORDER BY m.agent_id, m.company_ref, m.endpoint_ref');
         $st->execute(['tenant' => tenant_require(), 'agent_tenant' => tenant_require()]);
         return array_map(static fn(array $row): array => ['agent_id' => (int)$row['agent_id']] + $row, $st->fetchAll(PDO::FETCH_ASSOC));
     } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
-    catch (PDOException) { return []; }
+    catch (PDOException $e) {
+        if ((int)($e->errorInfo[1] ?? 0) === 1146 || str_contains($e->getMessage(), 'no such table')) return [];
+        throw new BdMatchAnswersUnavailable('Match answers unavailable');
+    }
+}
+
+/** The answers for one computer, keyed by record. Without a company (an account-wide list) every answer counts. */
+function bd_match_decisions(PDO $pdo, int $agentId, ?string $companyRef): array
+{
+    $answers = [];
+    foreach (bd_match_decision_rows($pdo) as $row) {
+        if ($row['agent_id'] === $agentId && ($companyRef === null || $row['company_ref'] === $companyRef)) $answers[$row['endpoint_ref']] = $row['decision'];
+    }
+    return $answers;
 }
 
 /** The records that may still say something about this computer: ledger links applied, old records removed. */
 function bd_match_items(PDO $pdo, int $agentId, array $endpoints, ?string $companyRef): array
 {
-    return bd_match_without_old(bd_deploy_apply_ledger_links($endpoints, bd_deploy_ledger_links($pdo), $agentId),
+    return bd_match_without_old(bd_deploy_apply_ledger_links($endpoints, bd_deploy_ledger_links($pdo, $companyRef), $agentId),
         bd_match_decisions($pdo, $agentId, $companyRef));
 }
 
@@ -61,13 +70,17 @@ function bd_match_question(array $match, ?array $deployment): array
  * What a complete list of records says about this computer: installed, possible (a person must
  * answer), old (only rejected records) or none. An unread list is the caller's "unknown".
  *
+ * $unverified is a record an installation that needs a check was linked to without proof. It is only a
+ * name again, so a person can say whose it is.
+ *
  * @return array{result:string,candidates:array,choices:list<array>}
  */
-function bd_match_result(PDO $pdo, array $agentRow, array $endpoints, ?string $companyRef): array
+function bd_match_result(PDO $pdo, array $agentRow, array $endpoints, ?string $companyRef, ?string $unverified = null): array
 {
     $agentId = (int)$agentRow['id'];
     $answers = bd_match_decisions($pdo, $agentId, $companyRef);
-    $links = bd_deploy_ledger_links($pdo);
+    $links = array_filter(bd_deploy_ledger_links($pdo, $companyRef), static fn(array $link): bool => $unverified === null
+        || $link['agent_id'] !== $agentId || $link['endpoint_ref'] !== $unverified || ($answers[$unverified] ?? null) === 'same_computer');
     $applied = bd_deploy_apply_ledger_links($endpoints, $links, $agentId);
     $candidates = bd_deploy_match_candidates($agentRow, bd_match_without_old($applied, $answers));
     // A record two computers claim is nobody's evidence, but it still blocks a new installation on both.
@@ -112,19 +125,28 @@ function bd_match_handle_answer(PDO $pdo, array $agentRow, array $user, array $p
     $read = $owner === null ? [] : bd_customer_read($slug, $owner['suite_customer_id'], 'endpoints', $raw,
         mp_security_gateway_within(mp_security_gateway_deadline(BD_DEPLOY_CLAIM_SECONDS), $transport));
     if (($read['ok'] ?? false) !== true) return ['err', 'Milepost could not check Bitdefender right now, so nothing was saved. Try again shortly.'];
+    if (!bd_request_still_allowed($pdo, $user)) return ['err', bd_deploy_reason_text('customer_authorization_changed')];
     $company = $read['binding']['company_ref'];
     $pdo->beginTransaction();
     try {
         $active = bd_deploy_lock_scope($pdo, $agentId);
         $actor = bd_deploy_current_actor($pdo, (int)$user['id'], true);
         $current = bd_customer_agent_owner($pdo, $agentId, true);
+        $computer = bd_deploy_locked_computer($pdo, $agentId);
         $deployment = bd_deploy_latest_for_agent($pdo, $agentId);
-        $offered = array_column(bd_match_result($pdo, $agentRow, $read['data'], $company)['choices'], null, 'endpoint_ref');
+        // The same rule as on screen: no answer while an installation is on its way.
+        if ($deployment !== null && bd_deploy_state_in_flight((string)$deployment['state']) && $deployment['state'] !== 'pending_verification') {
+            $pdo->rollBack();
+            return ['err', 'An installation is already running on this computer. Nothing was saved. Answer when it is finished.'];
+        }
+        $unverified = ($deployment['state'] ?? null) === 'pending_verification' ? $deployment['endpoint_ref'] : null;
+        $offered = $computer === null ? [] : array_column(bd_match_result($pdo, $computer, $read['data'], $company, $unverified)['choices'], null, 'endpoint_ref');
         $saved = ['err', 'That record is no longer offered for this computer. Refresh the page and look again.'];
         if ($active && $actor !== null && $current !== null && (int)$current['client_id'] === (int)$owner['client_id']
             && $current['suite_customer_id'] === $owner['suite_customer_id'] && isset($offered[$ref])
             // The record that already verified an installation is not up for an answer.
-            && ($deployment['endpoint_ref'] ?? null) !== $ref) {
+            && (($deployment['endpoint_ref'] ?? null) !== $ref || $unverified === $ref)) {
+            if ($decision === 'old_record' && $unverified === $ref) bd_deploy_clear_unverified_match($pdo, (int)$deployment['id']);
             // The tenant lock makes this the only writer.
             $write = isset(bd_match_decisions($pdo, $agentId, $company)[$ref])
                 ? tenant_prepare($pdo, 'UPDATE bitdefender_match_decisions SET client_id = :client, decision = :decision, decided_by = :user, decided_at = :now
@@ -140,7 +162,8 @@ function bd_match_handle_answer(PDO $pdo, array $agentRow, array $user, array $p
         }
         $pdo->commit();
         return $saved;
-    } catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $e; }
+    } catch (BdMatchAnswersUnavailable) { $pdo->rollBack(); return ['err', 'Milepost could not read the earlier answers right now, so nothing was saved. Try again shortly.']; }
+    catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $e; }
 }
 
 /** The question both the install page and the computer page show. */

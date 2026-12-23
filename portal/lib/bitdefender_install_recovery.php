@@ -11,6 +11,8 @@ require_once __DIR__ . '/bitdefender_deploy_store.php';
 const BD_INSTALL_RUNNING_MINUTES = 60;
 const BD_ENROLLMENT_OVERDUE_HOURS = 24;
 const BD_CLAIM_MAX_WAIT_MINUTES = 15;
+const BD_AGENT_WAIT_SECONDS = 24; // the agent gives up after 30, so nothing may be handed out later than this
+const BD_LOCK_WAIT_SECONDS = 4;
 const BD_NOT_INSTALLED_CONFIRMATION = 'NOT INSTALLED';
 
 /** Without both tables no Bitdefender job is claimed and no installer link is asked for. */
@@ -50,6 +52,16 @@ function bd_exchange_lock(PDO $pdo, int $deploymentId, bool $lock = true): array
     return bd_exchange_row($pdo, $deploymentId, $lock) ?? throw new RuntimeException('Installation exchange unavailable');
 }
 
+/** Run one step with a short limit on every wait for a database lock. */
+function bd_with_lock_wait(PDO $pdo, callable $step): mixed
+{
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'mysql') return $step();
+    $before = (int)$pdo->query('SELECT @@SESSION.innodb_lock_wait_timeout')->fetchColumn();
+    $pdo->exec('SET SESSION innodb_lock_wait_timeout = ' . min($before, BD_LOCK_WAIT_SECONDS));
+    try { return $step(); }
+    finally { $pdo->exec('SET SESSION innodb_lock_wait_timeout = ' . $before); }
+}
+
 function bd_utc(int $offsetSeconds = 0): string
 {
     return gmdate('Y-m-d H:i:s', time() + $offsetSeconds);
@@ -81,14 +93,14 @@ function bd_customer_read_failure_code(array $read): string
  * Read the client's packages for the installation job this poll may claim, before any lock.
  * One read per poll at most, and none while an older job of another kind goes first.
  *
- * @return array{ready:bool,job:?int,read:?array} read is null for a job without a client receipt
+ * @return array{ready:bool,job:?int,read:?array,until:int} read is null for a job without a client receipt
  */
 function bd_claim_evidence(PDO $pdo, int $agentId, array $raw, ?callable $transport = null): array
 {
-    $none = ['ready' => false, 'job' => null, 'read' => null];
+    $none = ['ready' => false, 'job' => null, 'read' => null, 'until' => mp_security_gateway_deadline(BD_AGENT_WAIT_SECONDS)];
     $queued = $pdo->prepare(script_runs_legacy_sql($pdo, "SELECT j.id FROM jobs j JOIN agents a ON a.id = j.agent_id
         WHERE j.agent_id = ? AND a.tenant_id = ? AND j.status = 'queued' AND j.job_type = 'bitdefender_install'/*script_run_legacy*/
-        ORDER BY j.id LIMIT 5", 'j'));
+        ORDER BY j.id", 'j'));
     $queued->execute([$agentId, tenant_require()]);
     $jobs = array_map('intval', $queued->fetchAll(PDO::FETCH_COLUMN));
     if ($jobs === [] || !bd_recovery_storage_ready($pdo)) return $none;
@@ -109,9 +121,15 @@ function bd_claim_evidence(PDO $pdo, int $agentId, array $raw, ?callable $transp
                 mp_security_gateway_within(mp_security_gateway_deadline(BD_DEPLOY_CLAIM_SECONDS), $transport));
         } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
         catch (Throwable) { $read = ['ok' => false, 'error' => 'transport_error']; }
-        return ['ready' => true, 'job' => $jobId, 'read' => $read];
+        return ['job' => $jobId, 'read' => $read] + $none;
     }
     return $none;
+}
+
+/** The same read once every lock is held. One that waited too long counts as no answer. */
+function bd_claim_read(array $evidence): array
+{
+    return hrtime(true) <= $evidence['until'] ? $evidence['read'] ?? ['ok' => false] : ['ok' => false];
 }
 
 /**
@@ -122,12 +140,15 @@ function bd_claim_ready(PDO $pdo, int $agentId, int $jobId, array $evidence): bo
 {
     require_once __DIR__ . '/customer_security_installations.php';
     if (mp_csi_for_job($pdo, $agentId, $jobId) !== null) return true;
-    if (!$evidence['ready'] || $evidence['job'] !== $jobId) return false;
+    // An answer the agent no longer waits for sends nothing and is not a failed check.
+    if (!$evidence['ready'] || $evidence['job'] !== $jobId || hrtime(true) > $evidence['until']) return false;
     if ($evidence['read'] === null) return true;
     $deployment = bd_deploy_for_job($pdo, $agentId, $jobId);
     if ($deployment === null) return true;
-    $row = bd_exchange_lock($pdo, (int)$deployment['id']);
     $ok = ($evidence['read']['ok'] ?? false) === true;
+    // What Milepost itself knows can refuse the job without Bitdefender's answer.
+    if (!$ok && !bd_customer_validate_binding($pdo, $deployment, true)['ok']) return true;
+    $row = bd_exchange_lock($pdo, (int)$deployment['id']);
     $failures = $ok ? 0 : min(20, (int)$row['claim_failures'] + 1);
     tenant_prepare($pdo, 'UPDATE bitdefender_install_exchanges SET claim_failures = :failures, claim_reason = :reason, claim_retry_at = :retry
           WHERE tenant_id = :tenant AND deployment_id = :deployment')
@@ -161,25 +182,67 @@ function bd_deploy_job_state(PDO $pdo, array $deployment, bool $lock = false): a
         'code' => bd_deploy_outcome_from_job($job), 'exit_code' => $job['exit_code'] === null ? null : (int)$job['exit_code']];
 }
 
+/** True once the computer, its client or the tenant is no longer what this installation was approved for. */
+function bd_deploy_owner_lost(PDO $pdo, array $deployment, bool $lock = false): bool
+{
+    $receipt = bd_customer_receipt($pdo, $deployment);
+    if ($receipt === null) return false;
+    $owner = bd_customer_agent_owner($pdo, (int)$deployment['agent_id'], $lock);
+    return $owner === null || !bd_customer_owner_matches($owner, $receipt, bd_deploy_tenant_slug($pdo, tenant_require()) ?? '');
+}
+
+/**
+ * The approval no longer holds. Without a delivered link nothing can run, so the installation failed.
+ * After it, an installer may be running: the computer stays reserved until its job or a person settles it.
+ */
+function bd_deploy_scope_lost(array $deployment, string $reason): ?array
+{
+    if (!bd_deploy_state_in_flight((string)$deployment['state'])) return null;
+    if ($deployment['link_delivered_at'] === null) return ['failed', $reason];
+    return $deployment['state'] !== 'pending_verification' && in_array($deployment['state'], bd_deploy_reconcile_states(), true)
+        ? ['pending_verification', $reason] : null;
+}
+
+/** The ledger shows that this installer passed its signature check or was started. */
+function bd_deploy_installer_checked(PDO $pdo, int $deploymentId): bool
+{
+    $st = tenant_prepare($pdo, 'SELECT 1 FROM bitdefender_deployment_events WHERE tenant_id = :tenant AND deployment_id = :id
+        AND to_state IN (\'verified\',\'installing\') LIMIT 1');
+    $st->execute(['tenant' => tenant_require(), 'id' => $deploymentId]);
+    return $st->fetchColumn() !== false;
+}
+
 /** @return ?array{0:string,1:string} the state and reason this record should move to, or null */
-function bd_deploy_investigation(PDO $pdo, array $deployment, array $job): ?array
+function bd_deploy_investigation(PDO $pdo, array $deployment, array $job, bool $ownerLost): ?array
 {
     $state = (string)$deployment['state'];
+    if (!bd_deploy_state_in_flight($state)) return null;
+    if ($ownerLost && $deployment['link_delivered_at'] === null) return bd_deploy_scope_lost($deployment, 'customer_ownership_changed');
     // Only a missing result can still arrive. Every other open question needs Bitdefender or a person.
-    if ($state === 'pending_verification' && $deployment['state_reason'] !== 'result_missing') return null;
+    if ($state === 'pending_verification' && !in_array($deployment['state_reason'], ['result_missing', 'delivery_unconfirmed'], true)) return null;
     if ($job['code'] !== null) {
-        $target = bd_deploy_state_for_report($deployment, $job['code']);
-        if (bd_deploy_agent_steps($state, $target) !== []) return [$target, $job['code'] === 'ok' ? '' : $job['code']];
+        $found = bd_deploy_report_decision($deployment, $job['code'], bd_deploy_installer_checked($pdo, (int)$deployment['id']));
+        if ($found !== null && bd_deploy_agent_steps($state, $found[0]) !== []) return $found;
     }
     if (in_array($state, ['requested', 'authorized', 'link_acquired', ...bd_deploy_agent_ladder()], true) && $job['over']) {
         // link_delivered_at is written before the link leaves Milepost, so an empty one is proof. A job's own status is not.
         return $deployment['link_delivered_at'] === null ? ['failed', 'not_started'] : ['pending_verification', 'result_missing'];
     }
-    if ($state === 'awaiting_enrollment' && ($deployment['endpoint_ref'] ?? null) === null
-        && strtotime((string)$deployment['updated_at'] . ' UTC') < time() - BD_ENROLLMENT_OVERDUE_HOURS * 3600) {
+    if ($ownerLost) return bd_deploy_scope_lost($deployment, 'customer_ownership_changed');
+    if ($state === 'awaiting_enrollment' && strtotime((string)$deployment['updated_at'] . ' UTC') < time() - BD_ENROLLMENT_OVERDUE_HOURS * 3600) {
         return ['pending_verification', 'enrollment_overdue'];
     }
     return null;
+}
+
+/** Write one decision about a locked record. Once it is settled or in question, no late Gateway answer may deliver a link. */
+function bd_deploy_apply(PDO $pdo, int $deploymentId, array $found, string $source): bool
+{
+    [$state, $reason] = $found;
+    if (!bd_deploy_walk($pdo, $deploymentId, $state, $reason, $source)
+        && !bd_deploy_transition($pdo, $deploymentId, $state, $reason, null, $source)) return false;
+    if (!in_array($state, bd_deploy_agent_ladder(), true) && bd_recovery_storage_ready($pdo)) bd_exchange_settle($pdo, $deploymentId);
+    return true;
 }
 
 /**
@@ -189,26 +252,28 @@ function bd_deploy_investigation(PDO $pdo, array $deployment, array $job): ?arra
 function bd_deploy_investigate(PDO $pdo, array $deployment): array
 {
     $id = (int)$deployment['id'];
-    if (!in_array($deployment['state'], ['requested', 'authorized', 'link_acquired', ...bd_deploy_agent_ladder(),
-        'pending_verification', 'awaiting_enrollment'], true)
-        || bd_deploy_investigation($pdo, $deployment, bd_deploy_job_state($pdo, $deployment)) === null) return $deployment;
+    if (bd_deploy_investigation($pdo, $deployment, bd_deploy_job_state($pdo, $deployment), bd_deploy_owner_lost($pdo, $deployment)) === null) return $deployment;
     $own = !$pdo->inTransaction();
     if ($own) $pdo->beginTransaction();
     try {
-        bd_deploy_lock_scope($pdo, (int)$deployment['agent_id']);
-        $job = bd_deploy_job_state($pdo, $deployment, true);
-        $current = bd_deploy_lock($pdo, $id);
-        $found = $current === null ? null : bd_deploy_investigation($pdo, $current, $job);
-        if ($found !== null) {
-            if ($current['installer_exit_code'] === null && $job['code'] !== null) bd_deploy_record_exit_code($pdo, $id, $job['exit_code']);
-            // An overdue enrollment is Milepost's own finding, not an agent report to walk.
-            $moved = $current['state'] === 'awaiting_enrollment' ? bd_deploy_transition($pdo, $id, $found[0], $found[1], null, 'reconcile')
-                : bd_deploy_walk($pdo, $id, $found[0], $found[1], 'reconcile');
-            if ($moved && bd_recovery_storage_ready($pdo)) bd_exchange_settle($pdo, $id);
-        }
+        bd_deploy_investigate_locked($pdo, $deployment);
         if ($own) $pdo->commit();
     } catch (Throwable $e) { if ($own && $pdo->inTransaction()) $pdo->rollBack(); throw $e; }
     return bd_deploy_by_id($pdo, $id) ?? $deployment;
+}
+
+/** The same question again under the tenant, computer, job and deployment locks. Returns whether the record moved. */
+function bd_deploy_investigate_locked(PDO $pdo, array $deployment): bool
+{
+    $id = (int)$deployment['id'];
+    bd_deploy_lock_scope($pdo, (int)$deployment['agent_id']);
+    $job = bd_deploy_job_state($pdo, $deployment, true);
+    $lost = bd_deploy_owner_lost($pdo, $deployment, true);
+    $current = bd_deploy_lock($pdo, $id);
+    $found = $current === null ? null : bd_deploy_investigation($pdo, $current, $job, $lost);
+    if ($found === null || !bd_deploy_apply($pdo, $id, $found, 'reconcile')) return false;
+    if ($current['installer_exit_code'] === null && $job['code'] === $found[1]) bd_deploy_record_exit_code($pdo, $id, $job['exit_code']);
+    return true;
 }
 
 /** Tenant first, then the computer: the lock order of every installation path. */
@@ -232,7 +297,47 @@ function bd_deploy_lock(PDO $pdo, int $deploymentId): ?array
     return is_array($row) ? $row : null;
 }
 
+/** The computer as it is now, for a caller that already locked it. */
+function bd_deploy_locked_computer(PDO $pdo, int $agentId): ?array
+{
+    $st = $pdo->prepare('SELECT * FROM agents WHERE id = :agent AND tenant_id = :tenant AND is_archived = 0 FOR UPDATE');
+    $st->execute(['agent' => $agentId, 'tenant' => tenant_require()]);
+    $row = $st->fetch(PDO::FETCH_ASSOC);
+    return is_array($row) ? $row : null;
+}
+
+/** Remove a link Bitdefender's evidence never confirmed, so it can neither verify nor block anything. */
+function bd_deploy_clear_unverified_match(PDO $pdo, int $deploymentId): void
+{
+    tenant_prepare($pdo, 'UPDATE bitdefender_deployments SET endpoint_ref = NULL, match_confidence = \'none\', updated_at = updated_at
+          WHERE tenant_id = :tenant AND id = :id AND state = \'pending_verification\'')
+        ->execute(['tenant' => tenant_require(), 'id' => $deploymentId]);
+}
+
 /* ── Staff answer: "Bitdefender is not installed on this computer" ───────────────────────────── */
+
+/**
+ * The complete lists that could show this computer: the client the installation was approved for and,
+ * after a move, the client it belongs to now. A client with no company has no list. Null means a list
+ * could not be read, so nobody knows.
+ *
+ * @return ?list<array{company:?string,items:array}>
+ */
+function bd_deploy_settlement_lists(PDO $pdo, ?array $receipt, ?array $owner, string $slug, array $raw, callable $transport): ?array
+{
+    if ($receipt === null) {
+        $read = mp_security_gateway_read_endpoints($slug, $raw, $transport);
+        return ($read['ok'] ?? false) === true && is_array($read['data'] ?? null) && count($read['data']) < MP_SECURITY_GATEWAY_MAX_ENDPOINTS
+            ? [['company' => null, 'items' => $read['data']]] : null;
+    }
+    $lists = [];
+    foreach (array_unique([$receipt['binding']['customer_id'], $owner['suite_customer_id'] ?? $receipt['binding']['customer_id']]) as $customer) {
+        $read = bd_customer_read($slug, $customer, 'endpoints', $raw, $transport);
+        if (($read['ok'] ?? false) === true) $lists[] = ['company' => $read['binding']['company_ref'], 'items' => $read['data']];
+        elseif (mp_bd_customer_failure($read) !== 'not_mapped') return null;
+    }
+    return $lists === [] ? null : $lists;
+}
 
 /**
  * An admin or technician checked the computer itself. Accepted only for a computer waiting to be
@@ -253,28 +358,35 @@ function bd_deploy_handle_not_installed(PDO $pdo, array $agentRow, array $user, 
     $deployment = bd_deploy_latest_for_agent($pdo, $agentId);
     if ($deployment === null || $deployment['state'] !== 'pending_verification' || (string)$deployment['id'] !== ($post['deployment_id'] ?? null)) return $changed;
     $within = mp_security_gateway_within(mp_security_gateway_deadline(BD_DEPLOY_CLAIM_SECONDS), $transport);
-    $receipt = bd_customer_receipt($pdo, $deployment);
-    $read = $receipt === null ? mp_security_gateway_read_endpoints($slug, $raw, $within)
-        : bd_customer_read($slug, $receipt['binding']['customer_id'], 'endpoints', $raw, $within);
-    if (($read['ok'] ?? false) !== true || !is_array($read['data'] ?? null)
-        || ($receipt !== null && !bd_customer_binding_same($receipt['binding'], $read['binding'] ?? []))
-        || ($receipt === null && count($read['data']) >= MP_SECURITY_GATEWAY_MAX_ENDPOINTS)) {
-        return ['err', 'Milepost could not check Bitdefender right now, so nothing was changed. Try again shortly.'];
-    }
+    $unread = ['err', 'Milepost could not check Bitdefender right now, so nothing was changed. Try again shortly.'];
+    $owner = bd_customer_agent_owner($pdo, $agentId);
+    $lists = bd_deploy_settlement_lists($pdo, bd_customer_receipt($pdo, $deployment), $owner, $slug, $raw, $within);
+    if ($lists === null) return $unread;
+    if (!bd_request_still_allowed($pdo, $user)) return ['err', bd_deploy_reason_text('customer_authorization_changed')];
     $pdo->beginTransaction();
     try {
         $active = bd_deploy_lock_scope($pdo, $agentId);
+        $computer = bd_deploy_locked_computer($pdo, $agentId);
+        $same = bd_customer_agent_owner($pdo, $agentId, true);
+        // A result that arrived in the meantime counts more than anyone's answer.
+        $late = bd_deploy_investigate_locked($pdo, $deployment);
         $actor = bd_deploy_current_actor($pdo, (int)$user['id'], true);
         $job = bd_deploy_job_state($pdo, $deployment, true);
         $current = bd_deploy_lock($pdo, (int)$deployment['id']);
-        $match = bd_match_result($pdo, $agentRow, $read['data'], $receipt['binding']['company_ref'] ?? null);
+        if ($late || !$active || $computer === null || $actor === null || $current === null || $current['state'] !== 'pending_verification' || !$job['over']
+            || ($same['client_id'] ?? null) !== ($owner['client_id'] ?? null) || ($same['suite_customer_id'] ?? null) !== ($owner['suite_customer_id'] ?? null)) {
+            $pdo->commit();
+            return $changed;
+        }
+        $results = array_map(static fn(array $list): string =>
+            bd_match_result($pdo, $computer, $list['items'], $list['company'], $current['endpoint_ref'])['result'], $lists);
         $result = match (true) {
-            !$active || $actor === null || $current === null || $current['state'] !== 'pending_verification' || !$job['over'] => $changed,
-            $match['result'] === 'installed' || $current['endpoint_ref'] !== null => ['err', 'Bitdefender lists this computer, so it cannot be recorded as not installed.'],
-            $match['result'] === 'possible' => ['err', 'Bitdefender lists a computer with this name. Answer whether it is this computer first.'],
+            in_array('installed', $results, true) => ['err', 'Bitdefender lists this computer, so it cannot be recorded as not installed.'],
+            in_array('possible', $results, true) => ['err', 'Bitdefender lists a computer with this name. Answer whether it is this computer first.'],
             default => null,
         };
         if ($result === null) {
+            bd_deploy_clear_unverified_match($pdo, (int)$current['id']);
             if (!bd_deploy_transition($pdo, (int)$current['id'], 'failed', 'staff_not_installed', $actor['id'], 'portal')) throw new RuntimeException('Installation changed');
             if (bd_recovery_storage_ready($pdo)) bd_exchange_settle($pdo, (int)$current['id']);
             mp_audit_write($pdo, tenant_require(), $actor['id'], $agentId, 'bitdefender_not_installed', 'deployment=' . (int)$current['id'], client_ip(), true);
@@ -282,5 +394,6 @@ function bd_deploy_handle_not_installed(PDO $pdo, array $agentRow, array $user, 
         }
         $pdo->commit();
         return $result;
-    } catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $e; }
+    } catch (BdMatchAnswersUnavailable) { $pdo->rollBack(); return $unread; }
+    catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $e; }
 }

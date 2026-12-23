@@ -89,7 +89,7 @@ if ($action === 'link') {
     require_once __DIR__ . '/../../lib/bitdefender_link_exchange.php';
     $rawConfig = cfg('security_gateway', []);
     try {
-        $link = bd_link_exchange($pdo, $agentId, $jobId, $deployment, $ticket, is_array($rawConfig) ? $rawConfig : []);
+        $link = bd_link_exchange($pdo, $agent, $jobId, $deployment, $ticket, is_array($rawConfig) ? $rawConfig : []);
     } catch (BdLinkRefused $refused) {
         json_err($refused->status === 404 ? 'Not found' : 'Deployment is unavailable', $refused->status);
     } catch (Throwable) {
@@ -109,25 +109,37 @@ $stage = $in['stage'] ?? null;
 // An agent may report an intermediate stage on its way through the install, or a final outcome.
 // Either way the state it lands on comes from the pure contract, never from the request.
 $stage = is_string($stage) && in_array($stage, ['downloading', 'verified', 'installing'], true) ? $stage : null;
-$progressReceipt = bd_customer_receipt($pdo, $deployment);
-if ($progressReceipt !== null) {
-    $pdo->beginTransaction();
-    $tenantLock = $pdo->prepare('SELECT status FROM tenants WHERE id = ? FOR UPDATE'); $tenantLock->execute([tenant_require()]);
-    $owner = bd_customer_agent_owner($pdo, $agentId, true);
-    if ($tenantLock->fetchColumn() !== 'active' || $owner === null
-        || !bd_customer_owner_matches($owner, $progressReceipt, bd_deploy_tenant_slug($pdo, tenant_require()) ?? '')) {
-        bd_deploy_transition($pdo, $deploymentId, 'failed', 'customer_ownership_changed', null, 'agent');
-        $pdo->commit(); json_err('Deployment ownership changed', 409);
+require_once __DIR__ . '/../../lib/bitdefender_link_exchange.php';
+$moved = $refusal = false;
+$pdo->beginTransaction();
+try {
+    bd_link_lock_agent($pdo, $agent);
+    bd_deploy_job_state($pdo, $deployment, true);
+    $lost = bd_deploy_owner_lost($pdo, $deployment, true);
+    $locked = bd_deploy_lock($pdo, $deploymentId);
+    if ($locked !== null && $lost && $locked['link_delivered_at'] === null) {
+        $found = bd_deploy_scope_lost($locked, 'customer_ownership_changed');
+        if ($found !== null) bd_deploy_apply($pdo, $deploymentId, $found, 'agent');
+        $refusal = true;
+    } elseif ($locked !== null) {
+        // The agent reports in its own order and timing: from `delivered` onward a report walks every
+        // step it implies; a report that arrives before the link was delivered is still refused, because
+        // moving the row early would break the one-shot link exchange that is about to happen.
+        // What an outcome means depends on what this installation has recorded so far.
+        $found = $stage !== null ? [$stage, '']
+            : bd_deploy_report_decision($locked, $outcome, bd_deploy_installer_checked($pdo, $deploymentId));
+        $moved = $found !== null && bd_deploy_agent_steps((string)$locked['state'], $found[0]) !== []
+            && bd_deploy_apply($pdo, $deploymentId, $found, 'agent');
+        if ($moved && $exitCode !== null && $stage === null) bd_deploy_record_exit_code($pdo, $deploymentId, $exitCode);
     }
+    $pdo->commit();
+} catch (BdLinkRefused) { $pdo->rollBack(); json_err('Unauthorized', 401); }
+catch (Throwable) {
+    // The job result repeats this outcome, so a report that could not be saved is not lost.
+    if ($pdo->inTransaction()) $pdo->rollBack();
+    json_err('Report unavailable', 503);
 }
-if ($exitCode !== null) bd_deploy_record_exit_code($pdo, $deploymentId, $exitCode);
-// The agent reports in its own order and timing: from `delivered` onward a report walks every
-// step it implies; a report that arrives before the link was delivered is still refused, because
-// moving the row early would break the one-shot link exchange that is about to happen.
-// Read the row again: whether a link was delivered decides what an unclear outcome means.
-$target = $stage ?? bd_deploy_state_for_report(bd_deploy_by_id($pdo, $deploymentId) ?? $deployment, $outcome);
-$moved = bd_deploy_walk($pdo, $deploymentId, $target, $outcome === 'ok' ? '' : $outcome, 'agent');
-if ($progressReceipt !== null) $pdo->commit();
+if ($refusal) json_err('Deployment ownership changed', 409);
 
 $current = bd_deploy_by_id($pdo, $deploymentId);
 json_out([

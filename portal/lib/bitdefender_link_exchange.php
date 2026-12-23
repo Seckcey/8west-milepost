@@ -12,9 +12,13 @@ declare(strict_types=1);
  * asked can be taken over after BD_LINK_STALE_SECONDS with the same request body, once it is certain
  * that no link was delivered. A delivered or settled exchange never answers again.
  *
+ * A refusal ends the installation only while the refused request holds the ticket and the exchange and
+ * no link was delivered. One that was overtaken, or whose computer was enrolled again, changes nothing.
+ *
  * The link is returned to the caller and nowhere else. It is never stored, logged or audited.
  */
 require_once __DIR__ . '/bitdefender_install_recovery.php';
+require_once __DIR__ . '/capabilities.php';
 
 const BD_LINK_STALE_SECONDS = 120;
 const BD_LINK_STAFF_WORKFLOW = 'staff_install';
@@ -29,14 +33,47 @@ final class BdLinkRefused extends RuntimeException
 }
 
 /**
- * The checks of step 1 and step 3, under tenant, computer, requester, job, benefit, deployment and
- * exchange locks, in that order.
+ * Lock the tenant and the computer, and prove that the key this request came with is still the
+ * computer's key. After a new enrollment the earlier request may neither get a link nor end anything.
+ *
+ * @return bool whether the tenant is active and the computer is not archived
+ */
+function bd_link_lock_agent(PDO $pdo, array $agent): bool
+{
+    $tenant = $pdo->prepare('SELECT status FROM tenants WHERE id = ? FOR UPDATE');
+    $tenant->execute([tenant_require()]);
+    $active = $tenant->fetchColumn() === 'active';
+    $st = $pdo->prepare('SELECT is_archived, auth_token_hash, capabilities_json FROM agents WHERE id = :agent AND tenant_id = :tenant FOR UPDATE');
+    $st->execute(['agent' => (int)$agent['id'], 'tenant' => tenant_require()]);
+    $row = $st->fetch(PDO::FETCH_ASSOC);
+    if (!is_array($row) || !hash_equals((string)$row['auth_token_hash'], (string)$agent['auth_token_hash'])
+        || mp_key_changed_has($row['capabilities_json'])) throw new BdLinkRefused(401);
+    return $active && (int)$row['is_archived'] === 0;
+}
+
+/** May this request go on: as the owner it became, or as a new one while nobody else owns the exchange. */
+function bd_link_exchange_open(?array $row, ?string $owner): void
+{
+    $phase = $row['phase'] ?? 'idle';
+    if ($owner !== null) {
+        if ($phase !== 'contacted' || !hash_equals((string)$row['exchange_owner'], $owner)) throw new BdLinkRefused(409);
+        return;
+    }
+    if (in_array($phase, ['delivered', 'settled'], true)) throw new BdLinkRefused(404);
+    if ($phase === 'contacted' && (string)$row['contacted_at'] > bd_utc(-BD_LINK_STALE_SECONDS)) throw new BdLinkRefused(409);
+}
+
+/**
+ * The checks of step 1 (without an owner) and step 3 (with one), under tenant, computer, job,
+ * requester, benefit, deployment and exchange locks, in that order. Everything that proves the request
+ * itself comes first, so only a request that could have received the link can end the installation.
  *
  * @return array{deployment:array,receipt:?array,actor:array,benefit:?array,exchange:array}
  */
-function bd_link_check(PDO $pdo, int $agentId, int $jobId, int $deploymentId, string $ticket): array
+function bd_link_check(PDO $pdo, array $agent, int $jobId, int $deploymentId, string $ticket, ?string $owner = null): array
 {
-    if (!bd_deploy_lock_scope($pdo, $agentId)) throw new BdLinkRefused(409, 'customer_ownership_changed');
+    $agentId = (int)$agent['id'];
+    $active = bd_link_lock_agent($pdo, $agent);
     $known = bd_deploy_by_id($pdo, $deploymentId);
     if ($known === null || (int)$known['agent_id'] !== $agentId || (int)$known['job_id'] !== $jobId) throw new BdLinkRefused(404);
     $job = $pdo->prepare("SELECT j.status FROM jobs j JOIN agents a ON a.id = j.agent_id
@@ -48,17 +85,26 @@ function bd_link_check(PDO $pdo, int $agentId, int $jobId, int $deploymentId, st
         AND agent_id = :agent AND ticket_hash = :ticket AND link_delivered_at IS NULL AND state IN (\'authorized\',\'link_acquired\')');
     $valid->execute(['tenant' => tenant_require(), 'id' => $deploymentId, 'agent' => $agentId, 'ticket' => bd_deploy_ticket_hash($ticket)]);
     if ($valid->fetchColumn() === false) throw new BdLinkRefused(404);
+    bd_link_exchange_open(bd_exchange_row($pdo, $deploymentId), $owner);
+    if (!$active) throw new BdLinkRefused(409, 'customer_ownership_changed');
     $bound = bd_customer_validate_binding($pdo, $known, true);
     if (!$bound['ok']) throw new BdLinkRefused(409, $bound['error']);
     $deployment = bd_deploy_lock($pdo, $deploymentId);
     if ($deployment === null || $deployment['link_delivered_at'] !== null
         || !in_array($deployment['state'], ['authorized', 'link_acquired'], true)) throw new BdLinkRefused(404);
+    $exchange = bd_exchange_lock($pdo, $deploymentId);
+    bd_link_exchange_open($exchange, $owner);
     return ['deployment' => $deployment, 'receipt' => $bound['receipt'], 'actor' => $bound['actor'],
-        'benefit' => $bound['benefit'] ?? null, 'exchange' => bd_exchange_lock($pdo, $deploymentId)];
+        'benefit' => $bound['benefit'] ?? null, 'exchange' => $exchange];
 }
 
-/** Run one locked step. A refusal with a reason ends the installation in the same transaction. */
+/** Run one locked step with short lock waits. A refusal with a reason ends the installation in the same transaction. */
 function bd_link_transaction(PDO $pdo, int $deploymentId, callable $step): mixed
+{
+    return bd_with_lock_wait($pdo, static fn(): mixed => bd_link_locked($pdo, $deploymentId, $step));
+}
+
+function bd_link_locked(PDO $pdo, int $deploymentId, callable $step): mixed
 {
     $pdo->beginTransaction();
     try {
@@ -66,9 +112,8 @@ function bd_link_transaction(PDO $pdo, int $deploymentId, callable $step): mixed
             $result = $step();
         } catch (BdLinkRefused $refused) {
             // Under the same locks: no link was delivered, so failed is certain, not a guess.
-            if ($refused->reason !== null && bd_deploy_transition($pdo, $deploymentId, 'failed', $refused->reason, null, 'agent')) {
-                bd_exchange_settle($pdo, $deploymentId);
-            }
+            $current = $refused->reason === null ? null : bd_deploy_lock($pdo, $deploymentId);
+            if ($current !== null && $current['link_delivered_at'] === null) bd_deploy_apply($pdo, $deploymentId, ['failed', $refused->reason], 'agent');
             $pdo->commit();
             throw $refused;
         }
@@ -81,13 +126,11 @@ function bd_link_transaction(PDO $pdo, int $deploymentId, callable $step): mixed
 }
 
 /** Step 1: become the only owner, or refuse. The workflow and the requester's role never change after the first request. */
-function bd_link_reserve(PDO $pdo, int $agentId, int $jobId, int $deploymentId, string $ticket, bool $staffWorkflow): array
+function bd_link_reserve(PDO $pdo, array $agent, int $jobId, int $deploymentId, string $ticket, bool $staffWorkflow): array
 {
-    return bd_link_transaction($pdo, $deploymentId, static function () use ($pdo, $agentId, $jobId, $deploymentId, $ticket, $staffWorkflow): array {
-        $checked = bd_link_check($pdo, $agentId, $jobId, $deploymentId, $ticket);
+    return bd_link_transaction($pdo, $deploymentId, static function () use ($pdo, $agent, $jobId, $deploymentId, $ticket, $staffWorkflow): array {
+        $checked = bd_link_check($pdo, $agent, $jobId, $deploymentId, $ticket);
         $row = $checked['exchange'];
-        if (in_array($row['phase'], ['delivered', 'settled'], true)) throw new BdLinkRefused(404);
-        if ($row['phase'] === 'contacted' && (string)$row['contacted_at'] > bd_utc(-BD_LINK_STALE_SECONDS)) throw new BdLinkRefused(409);
         if ($row['phase'] === 'idle') {
             $row['actor_role'] = $checked['actor']['role'];
             // Included and replacement installations have their own proof and never carry the staff workflow.
@@ -143,23 +186,27 @@ function bd_link_failure_reason(array $answer): string
 /**
  * The whole exchange for one authenticated agent request.
  *
+ * @param array $agent the computer as its key was accepted: id and auth_token_hash
  * @return string the private installer link, for the response body only
  * @throws BdLinkRefused
  */
-function bd_link_exchange(PDO $pdo, int $agentId, int $jobId, array $deployment, string $ticket, array $raw, ?callable $transport = null): string
+function bd_link_exchange(PDO $pdo, array $agent, int $jobId, array $deployment, string $ticket, array $raw, ?callable $transport = null): string
 {
+    // Both limits start here, so waiting for the database counts too.
+    $deadline = mp_security_gateway_deadline(BD_DEPLOY_LINK_SECONDS);
+    $answerBy = mp_security_gateway_deadline(BD_AGENT_WAIT_SECONDS);
     $id = (int)$deployment['id'];
     // An operator who switches installation off stops queued work too. Nothing was delivered.
     $config = mp_security_gateway_deploy_config($raw);
     $slug = bd_deploy_tenant_slug($pdo, tenant_require());
     if (!bd_recovery_storage_ready($pdo)) throw new BdLinkRefused(503);
     if ($config === null || $slug === null || !mp_security_gateway_tenant_allowed($slug, $config)) {
-        bd_link_transaction($pdo, $id, static function () use ($pdo, $agentId, $jobId, $id, $ticket): never {
-            bd_link_check($pdo, $agentId, $jobId, $id, $ticket);
+        bd_link_transaction($pdo, $id, static function () use ($pdo, $agent, $jobId, $id, $ticket): never {
+            bd_link_check($pdo, $agent, $jobId, $id, $ticket);
             throw new BdLinkRefused(503, 'link_unavailable');
         });
     }
-    $reserved = bd_link_reserve($pdo, $agentId, $jobId, $id, $ticket, ($raw['staff_install_workflow'] ?? false) === true);
+    $reserved = bd_link_reserve($pdo, $agent, $jobId, $id, $ticket, ($raw['staff_install_workflow'] ?? false) === true);
     $owner = $reserved['owner'];
 
     // A replacement job's first link needs a fresh Gateway grant for the same step, read after the
@@ -168,24 +215,28 @@ function bd_link_exchange(PDO $pdo, int $agentId, int $jobId, array $deployment,
     $replacement = null;
     try {
         $step = mp_cprp_link_step($pdo, $reserved['deployment']);
-        if ($step !== null) $replacement = mp_cprp_link_prepare($pdo, $step);
+        if ($step !== null) $replacement = mp_cprp_link_prepare($pdo, $step, $transport);
     } catch (Throwable) { throw new BdLinkRefused(409); }
+    if ($replacement !== null) {
+        $deadline = mp_security_gateway_deadline(BD_DEPLOY_LINK_SECONDS);
+        $answerBy = null;
+    }
 
-    $deadline = mp_security_gateway_deadline(BD_DEPLOY_LINK_SECONDS);
     bd_link_contact($pdo, $id, $owner);
     $answer = bd_link_ask($reserved, $slug, $raw, $deadline, $transport);
 
     // Step 3. A late answer after a takeover or a recovery finds another owner and stops here.
-    bd_link_transaction($pdo, $id, static function () use ($pdo, $agentId, $jobId, $id, $ticket, $owner, $reserved, $replacement, $answer): void {
-        $checked = bd_link_check($pdo, $agentId, $jobId, $id, $ticket);
-        if ($checked['exchange']['phase'] !== 'contacted' || !hash_equals($owner, (string)$checked['exchange']['exchange_owner'])) throw new BdLinkRefused(409);
+    bd_link_transaction($pdo, $id, static function () use ($pdo, $agent, $jobId, $id, $ticket, $owner, $reserved, $replacement, $answer, $answerBy): void {
+        $checked = bd_link_check($pdo, $agent, $jobId, $id, $ticket, $owner);
         if (!$answer['ok']) throw new BdLinkRefused(502, bd_link_failure_reason($answer));
         if ($checked['actor'] !== $reserved['actor']) throw new BdLinkRefused(409, 'customer_authorization_changed');
         if ($checked['benefit'] !== $reserved['benefit'] || $checked['receipt'] !== $reserved['receipt']) throw new BdLinkRefused(409, 'customer_request_changed');
         // The same step, its same job and an unexpired grant, rechecked under these locks.
         if ($replacement !== null) mp_cprp_link_recheck($pdo, $replacement);
+        // The agent has stopped waiting, so this link would reach nobody.
+        if ($answerBy !== null && hrtime(true) > $answerBy) throw new BdLinkRefused(503, 'link_unavailable');
         bd_deploy_mark_link_issued($pdo, $id);
-        if (!bd_deploy_consume_ticket($pdo, $id, $agentId, $ticket)) throw new RuntimeException('Ticket unavailable');
+        if (!bd_deploy_consume_ticket($pdo, $id, (int)$agent['id'], $ticket)) throw new RuntimeException('Ticket unavailable');
         bd_exchange_settle($pdo, $id, 'delivered');
     });
     return $answer['data']['installation_link'];

@@ -62,7 +62,7 @@
       if (step.status === 'current') row.setAttribute('aria-current', 'step');
       const marker = document.createElement('span');
       marker.textContent = { done: 'Done', current: deployment.state === 'pending_verification' ? 'Needs a check' : 'In progress',
-        failed: 'Stopped', pending: 'Pending' }[step.status];
+        failed: 'Stopped', pending: 'Pending', skipped: 'Not reported' }[step.status];
       row.append(marker);
     }
     for (const event of data.events) line(history, event.at + ' UTC · ' + event.text + ' (' + event.source + ')');

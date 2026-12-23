@@ -37,6 +37,21 @@ function bd_deploy_current_actor(PDO $pdo, int $userId, bool $lock = false): ?ar
         ? ['id' => (int)$actor['id'], 'role' => $actor['role']] : null;
 }
 
+/**
+ * After a wait for Bitdefender with the session closed: is this still the same signed-in person, with a
+ * role that may do this? It also reads the session again, so a used or removed review counts as gone.
+ */
+function bd_request_still_allowed(PDO $pdo, array $user, array $roles = ['admin', 'tech']): bool
+{
+    if (session_id() === '') return true; // no web session: the caller vouches for the user
+    $open = session_status() === PHP_SESSION_ACTIVE;
+    $now = current_user();
+    if (!$open && session_status() === PHP_SESSION_ACTIVE) session_write_close();
+    if ($now === null || (int)$now['id'] !== (int)$user['id']) return false;
+    $actor = bd_deploy_current_actor($pdo, (int)$user['id']);
+    return $actor !== null && in_array($actor['role'], $roles, true);
+}
+
 /** The columns a caller may read. No ticket, no link, ever. */
 const MP_BD_DEPLOY_COLUMNS =
     'id, tenant_id, agent_id, idempotency_key, package_ref, package_name, removes_competitors, state, state_reason,
@@ -178,6 +193,10 @@ function bd_deploy_create(
             if ($basis === 'included' || (isset($customer['basis']) && $basis !== $customer['basis'])) {
                 throw new MpBitdefenderDeployRefused('customer_request_changed');
             }
+        }
+        // Someone may have answered "is this the same computer" since this installation was checked.
+        if (isset($customer['answers']) && $customer['answers'] !== bd_match_decisions($pdo, $agentId, $customer['binding']['company_ref'])) {
+            throw new MpBitdefenderDeployRefused('review_changed');
         }
         // Last check before the deployment and job: intent, physical alias, review window and the Gateway's committing lease.
         if ($benefit !== null) mp_cbp_start_guard($pdo, $benefit, $agentId, $userId, $idempotencyKey, time());
@@ -369,7 +388,8 @@ function bd_deploy_record_match(PDO $pdo, int $deploymentId, array $match, bool 
     // whichever writer lands second finds the row already linked and changes nothing.
     $st = tenant_prepare($pdo, 'UPDATE bitdefender_deployments
            SET endpoint_ref = :ref, match_confidence = :confidence, updated_at = NOW()
-         WHERE tenant_id = :tenant AND id = :id' . ($onlyIfUnlinked ? ' AND endpoint_ref IS NULL' : ''));
+         WHERE tenant_id = :tenant AND id = :id' . ($onlyIfUnlinked ? ' AND endpoint_ref IS NULL
+           AND state IN (\'pending_verification\',\'reboot_required\',\'awaiting_enrollment\',\'policy_applied\',\'edr_active\',\'modules_active\')' : ''));
     $st->execute([
         'ref' => $endpointRef,
         'confidence' => $confidence,
@@ -405,24 +425,14 @@ function bd_deploy_walk(PDO $pdo, int $deploymentId, string $target, string $rea
  */
 function bd_deploy_recover_from_job(PDO $pdo, array $deployment): array
 {
-    $id = (int)$deployment['id'];
-    if (!bd_deploy_state_in_flight((string)$deployment['state'])) return $deployment;
-    $receipt = bd_customer_receipt($pdo, $deployment);
-    if ($receipt !== null) {
-        $owner = bd_customer_agent_owner($pdo, (int)$deployment['agent_id']);
-        if ($owner === null || !bd_customer_owner_matches($owner, $receipt, bd_deploy_tenant_slug($pdo, tenant_require()) ?? '')) {
-            bd_deploy_transition($pdo, $id, 'failed', 'customer_ownership_changed', null, 'reconcile');
-            return bd_deploy_by_id($pdo, $id) ?? $deployment;
-        }
-    }
-    return bd_deploy_investigate($pdo, $deployment);
+    return bd_deploy_state_in_flight((string)$deployment['state']) ? bd_deploy_investigate($pdo, $deployment) : $deployment;
 }
 
 /**
  * Every (agent_id, endpoint_ref) this tenant's ledger holds — what the provider's mapping flag cannot
- * tell us — plus every record a person said is that same computer.
+ * tell us — plus every record a person said is that same computer, in one company or in all of them.
  */
-function bd_deploy_ledger_links(PDO $pdo): array
+function bd_deploy_ledger_links(PDO $pdo, ?string $companyRef = null): array
 {
     $st = tenant_prepare($pdo, 'SELECT agent_id, endpoint_ref FROM bitdefender_deployments
          WHERE tenant_id = :tenant AND endpoint_ref IS NOT NULL');
@@ -432,7 +442,9 @@ function bd_deploy_ledger_links(PDO $pdo): array
         $links[] = ['agent_id' => (int)$row['agent_id'], 'endpoint_ref' => (string)$row['endpoint_ref']];
     }
     foreach (bd_match_decision_rows($pdo) as $row) {
-        if ($row['decision'] === 'same_computer') $links[] = ['agent_id' => $row['agent_id'], 'endpoint_ref' => $row['endpoint_ref']];
+        if ($row['decision'] === 'same_computer' && ($companyRef === null || $row['company_ref'] === $companyRef)) {
+            $links[] = ['agent_id' => $row['agent_id'], 'endpoint_ref' => $row['endpoint_ref']];
+        }
     }
     return $links;
 }
@@ -503,7 +515,9 @@ function bd_deploy_reconcile(
         if (($listing['ok'] ?? false) !== true || !is_array($listing['data'] ?? null)) return $result;
         // Milepost's own ledger outranks the provider's mapping flag (off in this release): a
         // reference another deployment already recorded is never a candidate here.
-        $endpoints = bd_deploy_apply_ledger_links($listing['data'], bd_deploy_ledger_links($pdo), (int)$agentRow['id']);
+        // A record staff called old is never one either.
+        try { $endpoints = bd_match_items($pdo, (int)$agentRow['id'], $listing['data'], null); }
+        catch (BdMatchAnswersUnavailable) { return $result; }
         $mustAsk = bd_deploy_must_ask($pdo, $agentRow, $listing['data']);
         $match = bd_deploy_match_confidence($agentRow, $endpoints, $mustAsk);
         if (bd_deploy_match_autolink($match)) {
@@ -668,10 +682,17 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
             $eligibility = ['ok' => false, 'reason' => $reason];
         } else {
             $packages = $catalogue['data'];
-            $customer = ['binding' => $catalogue['binding'], 'client_id' => (int)$owner['client_id'], 'owner' => $owner];
-            $match = bd_match_result($pdo, $agentRow, $inventory['data'], $catalogue['binding']['company_ref']);
-            $eligibility = bd_deploy_catalogue_eligibility($eligibility, $packages, $match['candidates']);
-            $matchQuestion = bd_match_question($match, $deployment);
+            $company = $catalogue['binding']['company_ref'];
+            try {
+                $match = bd_match_result($pdo, $agentRow, $inventory['data'], $company,
+                    ($deployment['state'] ?? '') === 'pending_verification' ? $deployment['endpoint_ref'] : null);
+                $customer = ['binding' => $catalogue['binding'], 'client_id' => (int)$owner['client_id'], 'owner' => $owner,
+                    'answers' => bd_match_decisions($pdo, (int)$agentRow['id'], $company)];
+                $eligibility = bd_deploy_catalogue_eligibility($eligibility, $packages, $match['candidates']);
+                $matchQuestion = bd_match_question($match, $deployment);
+            } catch (BdMatchAnswersUnavailable) {
+                $eligibility = ['ok' => false, 'reason' => 'customer_evidence_unavailable'];
+            }
         }
     } elseif ($eligibility['ok']) {
         $catalogue = mp_security_gateway_read_packages($slug, $rawConfig, $transport);
@@ -726,7 +747,7 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
         // Founder ruling: ask when unsure. Only an authorized admin or tech may choose.
         'match_choices' => $choices,
         'match_question' => $roleAllowed ? $matchQuestion : [],
-        'may_settle' => $roleAllowed && ($deployment['state'] ?? '') === 'pending_verification' && ($deployment['endpoint_ref'] ?? null) === null,
+        'may_settle' => $roleAllowed && ($deployment['state'] ?? '') === 'pending_verification',
         'may_confirm_match' => bd_deploy_role_allowed($user, $rawConfig) && $choices !== [],
     ];
 }
@@ -786,6 +807,7 @@ function bd_deploy_handle_request(
     if ($context === null) {
         return bd_deploy_refuse($user, $agentRow, 'tenant_not_enabled');
     }
+    if (!bd_request_still_allowed($pdo, $user)) return bd_deploy_refuse($user, $agentRow, 'customer_authorization_changed');
     if (!$context['eligibility']['ok'] && !($context['customer'] !== null && $context['eligibility']['reason'] === 'deployment_in_flight')) {
         return bd_deploy_refuse($user, $agentRow, $context['eligibility']['reason'], bd_deploy_reason_text($context['eligibility']['reason']));
     }
@@ -920,8 +942,10 @@ function bd_deploy_handle_match_confirmation(
     if (($listing['ok'] ?? false) !== true || !is_array($listing['data'] ?? null)) {
         return ['err', 'Milepost could not read Bitdefender right now. Try again shortly.'];
     }
+    if (!bd_request_still_allowed($pdo, $user)) return ['err', bd_deploy_reason_text('customer_authorization_changed')];
     $endpointRef = $post['endpoint_ref'] ?? null;
-    $endpoints = bd_deploy_apply_ledger_links($listing['data'], bd_deploy_ledger_links($pdo), (int)$agentRow['id']);
+    try { $endpoints = bd_match_items($pdo, (int)$agentRow['id'], $listing['data'], null); }
+    catch (BdMatchAnswersUnavailable) { return ['err', 'Milepost could not read the earlier answers right now. Try again shortly.']; }
     $mustAsk = bd_deploy_must_ask($pdo, $agentRow, $listing['data']);
     if (!bd_deploy_match_confirmable($agentRow, $endpoints, $endpointRef, $mustAsk)) {
         return ['err', 'That choice is no longer offered. Refresh the page and choose again.'];

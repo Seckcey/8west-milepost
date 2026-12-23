@@ -132,14 +132,16 @@ foreach (['mock' => ['source_mode' => 'mock', 'bindings' => []] + $companies,
         "a 409 followed by a rejected $case catalogue is retryable, never proof of disconnection");
 }
 foreach ([true, false, null] as $bound) {
-    $expected = $bound === false ? 'not_connected' : 'unavailable';
-    foreach (['conflict', 'transport_error'] as $error) {
-        $checked = mp_bd_protection_from_read($clients[1], ['error' => $error], $now, $bound);
-        protection_check($checked['state'] === $expected && $checked['retry'] === ($bound !== false && $error === 'conflict'),
-            "binding evidence for $error");
+    // An unlinked catalogue explains only a refusal that gives no reason. A clear answer always wins over it.
+    foreach ([['error' => 'conflict'], ['error' => 'transport_error'], ['error' => 'conflict', 'reason' => 'busy'],
+        ['error' => 'provider_unavailable', 'reason' => 'provider_timeout']] as $case) {
+        $checked = mp_bd_protection_from_read($clients[1], $case, $now, $bound);
+        $noLink = $bound === false && $case === ['error' => 'conflict'];
+        protection_check($checked['state'] === ($noLink ? 'not_connected' : 'unavailable')
+            && $checked['retry'] === (!$noLink && $case !== ['error' => 'transport_error']), 'binding evidence for ' . implode(' ', $case));
     }
     protection_check(mp_bd_protection_from_read($clients[1], $reports[1], $now, $bound)['state'] === 'ok'
-        && mp_bd_protection_from_read($clients[1], $reports[2], $now, $bound)['state'] === $expected
+        && mp_bd_protection_from_read($clients[1], $reports[2], $now, $bound)['state'] === 'unavailable'
         && mp_bd_protection_from_read(null, [], $now, $bound)['state'] === 'no_client'
         && mp_bd_protection_from_read([], [], $now, $bound)['state'] === 'not_connected'
         && mp_bd_protection_from_read($clients[1], ['error' => 'customer_connection_unavailable'], $now, $bound)['state'] === 'not_connected',

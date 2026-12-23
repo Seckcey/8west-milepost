@@ -58,7 +58,8 @@ function mp_bd_protection_local(PDO $pdo, int $clientId, ?int $agentId = null, b
     $answers = [];
     if ($agents && !$receiptOnly) {
         require_once __DIR__ . '/bitdefender_match_store.php';
-        $answers = bd_match_decision_rows($pdo);
+        try { $answers = bd_match_decision_rows($pdo); }
+        catch (BdMatchAnswersUnavailable) { /* This only words a status. Every decision reads the answers itself. */ }
     }
     return ['client_id' => $clientId, 'agents' => $agents, 'evidence' => $evidence, 'links' => $links, 'receipt' => $receipt, 'answers' => $answers];
 }
@@ -72,7 +73,7 @@ function mp_bd_protection_from_read(?array $client, array $read, ?int $now = nul
         $client === null => 'no_client',
         !mp_bd_customer_uuid_valid($client['suite_customer_id'] ?? null), $code === 'customer_connection_unavailable' => 'not_connected',
         ($read['ok'] ?? false) === true && ($read['binding']['customer_id'] ?? null) === $client['suite_customer_id'] => 'ok',
-        $bound === false, $failure === 'not_mapped' => 'not_connected',
+        $failure === 'not_mapped' => 'not_connected',
         default => 'unavailable',
     };
     return ['state' => $state, 'client_id' => (int)($client['client_id'] ?? $client['id'] ?? 0),

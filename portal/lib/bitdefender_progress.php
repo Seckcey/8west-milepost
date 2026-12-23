@@ -22,8 +22,10 @@ function bd_deploy_known_text(string $code): ?string
         'already_installed' => 'Bitdefender is already installed on this computer.',
         'link_unavailable' => 'The computer could not get the installer link. Nothing was installed.',
         'not_started' => 'The installation never reached the installer, so nothing was installed. You can start it again.',
-        'result_missing' => 'The computer received the installer but never said what happened.',
-        'enrollment_overdue' => 'The installer finished, but Bitdefender has not shown this computer for a day.',
+        'result_missing' => 'Milepost sent the installer link, but the computer never said what happened.',
+        'delivery_unconfirmed' => 'Milepost sent the installer link, but the computer says it never arrived.',
+        'report_conflict' => 'The computer sent reports about this installation that contradict each other.',
+        'enrollment_overdue' => 'The installer finished, but Bitdefender has not confirmed this computer for a day.',
         'staff_not_installed' => 'Your team checked this computer: Bitdefender is not installed.',
         'download_failed' => 'The computer could not download the installer.',
         'download_too_large' => 'The installer exceeded the download size limit.',
@@ -141,8 +143,10 @@ function bd_progress_view(?array $deployment, array $events, array $agentRow, in
     $times[$current] ??= $deployment['updated_at'];
     $view['step_seconds'] = max(0, $now - strtotime($times[$current] . ' UTC'));
     $pending = false;
+    // A computer that needs a check may never have downloaded or started anything: show only what was recorded.
+    $unsure = ($failed ? ($events[0]['from_state'] ?? '') : $state) === 'pending_verification';
     foreach ($labels as $key => $label) {
-        $status = $pending ? 'pending' : 'done';
+        $status = $pending ? 'pending' : ($unsure && in_array($key, ['downloading', 'verified', 'installing'], true) && !isset($times[$key]) ? 'skipped' : 'done');
         if ($current === $key) {
             $status = $failed ? 'failed' : ($final ? 'done' : 'current');
             $pending = true;

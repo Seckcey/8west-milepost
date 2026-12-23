@@ -162,13 +162,16 @@ if (($_SESSION['bd_customer_notice']['tenant_id'] ?? null) === $tenantId
 tenant_bind($tenantId);
 session_write_close();
 // The review of one computer shows neither the creation history nor the plan, so it does not wait for them.
-$installPage = isset($query['agent_id']);
+// Every submitted change still needs both.
+$installPage = $method === 'GET' && isset($query['agent_id']);
 if ($canProvision && !$setEdrChoice && !$installPage) {
     $result = mp_bd_provision_operations($slug, $client['suite_customer_id'], $provisionConfig);
     $provisionOperations = $result['data']['operations'] ?? null;
 }
 if ($method === 'POST' && !$setEdrChoice) {
     if (!$customerCanMap) { http_response_code(403); exit('Client connections are not enabled.'); }
+    // The creation history may have taken a while. The person must still be a signed-in admin.
+    if (!bd_request_still_allowed(db(), $user, ['admin'])) { http_response_code(403); exit('Unavailable'); }
     $result = mp_bd_customer_connect($slug, $client, $user,
         ['company_ref' => $_POST['company_ref'], 'confirmation' => $_POST['confirmation']], $rawConfig);
     if ($result['ok']) {
@@ -268,7 +271,7 @@ if ($query['tab'] === 'products' && $deployEnabled) {
         : bd_customer_read($slug, (string)$client['suite_customer_id'], 'packages', $rawConfig);
     $packages = $result['ok'] ? $result['data'] : null;
     // The Gateway's own answer decides whether this client is connected. Every other failure is only "try again".
-    if ($clientId > 0 && !$result['ok'] && mp_bd_customer_failure($result, $clientBound) === 'not_mapped') $clientBound = false;
+    if ($clientId > 0 && !$result['ok']) $clientBound = mp_bd_customer_failure($result, $clientBound) === 'not_mapped' ? false : null;
 }
 $deployments = null;
 $waitingRequests = null;
@@ -298,6 +301,7 @@ if ($installationAgent !== null) {
 // Every Bitdefender answer is in. Reviews, notices and form tokens need the session again, before any output.
 session_start_secure();
 header('Cache-Control: no-store, private');
+if (!bd_request_still_allowed(db(), $user)) { http_response_code(403); exit('Unavailable'); }
 if ($installationAgent !== null) {
     if (($installationContext['may_request'] ?? false) && ($installationContext['customer'] ?? null) !== null) {
         try {

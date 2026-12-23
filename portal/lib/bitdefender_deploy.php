@@ -150,7 +150,8 @@ function bd_deploy_transition_allowed(string $from, string $to): bool
     ];
     // The link may have reached the computer, or the computer says Bitdefender is already there.
     if ($to === 'pending_verification') {
-        return in_array($from, ['authorized', 'link_acquired', ...bd_deploy_agent_ladder(), 'reboot_required', 'awaiting_enrollment'], true);
+        return in_array($from, ['authorized', 'link_acquired', ...bd_deploy_agent_ladder(), 'reboot_required', 'awaiting_enrollment',
+            'policy_applied', 'edr_active', 'modules_active'], true);
     }
     return in_array($to, $forward[$from] ?? [], true);
 }
@@ -391,12 +392,43 @@ function bd_deploy_state_for_outcome(string $code): string
     };
 }
 
-/** An outcome that proves nothing still cannot follow a link that never left Milepost. */
-function bd_deploy_state_for_report(array $deployment, string $code): string
+/**
+ * What an agent outcome means for the installation as it is now. A computer may run the same job
+ * twice, so a report can come from a run that never had the link while the other one installs.
+ * After the link was delivered only a failure that fits everything recorded so far is final.
+ *
+ * @param bool $installerChecked the ledger shows that this installer passed its check or was started
+ * @return ?array{0:string,1:string} the state and reason, or null when the report changes nothing
+ */
+function bd_deploy_report_decision(array $deployment, string $code, bool $installerChecked): ?array
 {
-    $state = bd_deploy_state_for_outcome($code);
-    return $state === 'pending_verification' && $code !== 'already_installed' && ($deployment['link_delivered_at'] ?? null) === null
-        ? 'failed' : $state;
+    $code = bd_deploy_outcome_code($code);
+    $target = bd_deploy_state_for_outcome($code);
+    $state = (string)$deployment['state'];
+    $final = in_array($target, ['failed', 'canceled'], true);
+    if (($deployment['link_delivered_at'] ?? null) === null) {
+        // No installer can come from a link that never left Milepost.
+        if ($code === 'already_installed' || $final) return [$target, $code];
+        return $target === 'pending_verification' ? ['failed', $code] : null;
+    }
+    $finished = in_array($state, ['reboot_required', 'awaiting_enrollment'], true);
+    if ($final) {
+        if ($code === 'link_unavailable') return $state === 'delivered' ? ['pending_verification', 'delivery_unconfirmed'] : null;
+        $beforeStart = in_array($code, ['download_failed', 'download_too_large', 'signature_untrusted_or_invalid', 'signer_not_allowed'], true);
+        $conflict = $finished || ($installerChecked && $beforeStart) || !in_array($state, [...bd_deploy_agent_ladder(), 'pending_verification'], true)
+            || ($state === 'pending_verification' && in_array($deployment['state_reason'] ?? '', ['already_installed', 'report_conflict'], true));
+        return $conflict ? ['pending_verification', 'report_conflict'] : [$target, $code];
+    }
+    // Nothing here contradicts an installer that already reported it finished.
+    if ($finished && $target === 'pending_verification') return null;
+    return [$target, $code === 'ok' ? '' : $code];
+}
+
+/** The only text a Bitdefender job result may leave in the job history. */
+function bd_deploy_job_output(string $output): string
+{
+    $code = bd_deploy_outcome_from_job(['status' => 'done', 'output' => $output]);
+    return $code === null ? 'The computer sent no Bitdefender outcome.' : 'outcome=' . $code;
 }
 
 /**
@@ -464,7 +496,7 @@ function bd_deploy_agent_steps(string $from, string $target): array
     }
     $ladder = bd_deploy_agent_ladder();
     if ($target === 'pending_verification') {
-        return in_array($from, ['authorized', 'link_acquired', ...$ladder], true) ? [$target] : [];
+        return in_array($from, ['authorized', 'link_acquired', ...$ladder, 'reboot_required', 'awaiting_enrollment'], true) ? [$target] : [];
     }
     // A late final report still settles a computer that was waiting to be checked.
     if ($from === 'pending_verification') {
@@ -510,7 +542,9 @@ function bd_deploy_recovery_reasons(): array
     return [
         'not_started',         // the job is over and no link ever left Milepost
         'result_missing',      // the link was delivered and the computer never said what happened
-        'enrollment_overdue',  // installed, but Bitdefender has not shown the computer for a day
+        'delivery_unconfirmed', // the link was sent, but the computer says it never arrived
+        'report_conflict',     // the computer's reports contradict each other
+        'enrollment_overdue',  // installed, but Bitdefender has not confirmed the computer for a day
         'staff_not_installed', // an admin or technician checked: Bitdefender is not on the computer
         // Why the Gateway gave no link. None was delivered.
         'customer_company_not_linked', 'customer_gateway_busy', 'customer_gateway_slow', 'customer_gateway_unavailable',

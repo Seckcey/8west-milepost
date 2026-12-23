@@ -87,6 +87,8 @@ function mp_bd_edr_choice_save(PDO $pdo, string $slug, array $raw, int $clientId
     $tenant = tenant_require();
     $pdo->beginTransaction();
     try {
+        // The tenant before the client, like every installation path, so neither can wait for the other in a circle.
+        $pdo->prepare('SELECT id FROM tenants WHERE id = ? FOR SHARE')->execute([$tenant]);
         $client = tenant_query($pdo, 'SELECT c.name, c.suite_customer_id FROM clients c WHERE c.tenant_id = ? AND c.id = ? FOR UPDATE',
             [$tenant, $clientId])->fetch(PDO::FETCH_ASSOC);
         if (!$client || mp_bd_auto_admin($pdo, $adminId, true) === null || !mp_bd_auto_scope($pdo, $config, $slug)) {
