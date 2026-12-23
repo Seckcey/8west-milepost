@@ -100,17 +100,18 @@ function bd_group_review_render(array $m): void
 }
 
 /** What came of a confirmation waits in the session for the client's Computers list. Two of them can end together. */
-function bd_group_keep_result(array &$session, int $clientId, array $result): void
+function bd_group_keep_result(array &$session, int $tenantId, int $clientId, array $result): void
 {
-    $session['bd_group_results'] = array_slice([...($session['bd_group_results'] ?? []), ['client' => $clientId, 'result' => $result]], -5);
+    $session['bd_group_results'] = array_slice([...($session['bd_group_results'] ?? []), ['tenant' => $tenantId, 'client' => $clientId, 'result' => $result]], -5);
 }
 
-/** Everything that waits for this client. It is shown once. */
-function bd_group_take_results(array &$session, int $clientId): array
+/** Everything that waits for this client of this tenant. It is shown once. */
+function bd_group_take_results(array &$session, int $tenantId, int $clientId): array
 {
+    $ours = static fn(array $one): bool => $one['tenant'] === $tenantId && $one['client'] === $clientId;
     $waiting = $session['bd_group_results'] ?? [];
-    $session['bd_group_results'] = array_values(array_filter($waiting, static fn(array $one): bool => $one['client'] !== $clientId));
-    return array_column(array_filter($waiting, static fn(array $one): bool => $one['client'] === $clientId), 'result');
+    $session['bd_group_results'] = array_values(array_filter($waiting, static fn(array $one): bool => !$ours($one)));
+    return array_column(array_filter($waiting, $ours), 'result');
 }
 
 /** What came of a confirmation: one line for each computer. $result is what bd_group_handle_request() returned. */

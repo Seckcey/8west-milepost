@@ -486,7 +486,8 @@ $visit = static function (string $route, array $person, ?array $form = null, str
     $answer = ft_test_request($route, $form === null ? 'GET' : 'POST', $form === null ? null : http_build_query($form + ['csrf' => $person['csrf']]),
         [$person['cookie'], 'Content-Type: application/x-www-form-urlencoded']);
     // The frame around it has ordinary links of its own.
-    preg_match('~<section id="group-installation".*?</section>~s', $answer[1], $section);
+    $found = preg_match('~<section id="group-installation".*?</section>~s', $answer[1], $section);
+    if ($form === null && $answer[0] === 200) ft_same(1, $found, 'the review is on the page');
     $shown[] = [$section[0] ?? '', $answer[2]['location'] ?? ''];
     return [...$answer, file("$app/page-calls", FILE_IGNORE_NEW_LINES)];
 };
@@ -507,7 +508,7 @@ $list = bd_group_url(1);
 $to = mp_bd_workspace_url('computers', 1);
 $results = static function () use ($kept, &$person): array {
     $session = $kept($person);
-    return bd_group_take_results($session, 1);
+    return bd_group_take_results($session, 1, 1);
 };
 foreach ([[$list, ['csrf' => str_repeat('0', 64)], 403, null], [$list, ['agent_ids' => []], 303, 'group_none'], [$list, ['replaces_agent_id' => '57'], 303, 'form_invalid'],
     [bd_group_url(4), [], 303, null]] as [$where, $change, $expected, $reason]) {
@@ -516,7 +517,7 @@ foreach ([[$list, ['csrf' => str_repeat('0', 64)], 403, null], [$list, ['agent_i
     ft_same([$expected, [], $reason === null ? [] : [bd_deploy_reason_text($reason)]], [$status, $calls, array_column(array_slice($results(), $said), 'error')], 'and Bitdefender is not asked');
 }
 $session = $kept($person);
-ft_same([bd_deploy_reason_text('form_invalid')], array_column(bd_group_take_results($session, 4), 'error'), "this client's review on another client's page is refused there");
+ft_same([bd_deploy_reason_text('form_invalid')], array_column(bd_group_take_results($session, 1, 4), 'error'), "this client's review on another client's page is refused there");
 $passed('a wrong form token, no computer ticked, a field that does not belong there, another client');
 foreach ([2 => 'they start', 0 => 'sent again it adds nothing'] as $new => $label) {
     [$status, , $headers, $calls] = $creates($new, static fn() => $visit($list, $person, $form), $label);
@@ -528,6 +529,7 @@ foreach ([2 => 'they start', 0 => 'sent again it adds nothing'] as $new => $labe
 ft_same([1, 0, 1], [$complete(56), $installs(57), $complete(58)], 'only the ticked computers');
 $passed('the confirmation');
 
+$waiting = static fn(): int => count(array_filter(glob("$app/sess_*"), static fn(string $file): bool => str_contains(file_get_contents($file), 'bd_group_results')));
 $end = ['signed out' => "@unlink(__DIR__ . '/sess_' . \$_COOKIE['EIGHTWEST_RMM']);", 'without rights' => "db()->exec('UPDATE users SET is_active=0 WHERE id=3');"];
 foreach ($end as $label => $meanwhile) {
     $person = $signIn(3);
@@ -538,7 +540,9 @@ foreach ($end as $label => $meanwhile) {
     [, $html] = $visit(bd_group_url(1, [59, 60]), $person);
     ft_same(1, preg_match('/name="review_token" value="([a-f0-9]{48})"/', $html, $token), 'a review');
     $seen = $newest();
-    $creates(0, static fn() => $visit($list, $person, ['review_token' => $token[1], 'agent_ids' => ['59', '60']] + $form, $meanwhile), "$label during the installation");
+    $before = $waiting();
+    [$status] = $creates(0, static fn() => $visit($list, $person, ['review_token' => $token[1], 'agent_ids' => ['59', '60']] + $form, $meanwhile), "$label during the installation");
+    ft_same([403, $before], [$status, $waiting()], "$label: no session gets a result");
     ft_same(array_fill(0, 2, 'reason=customer_authorization_changed'), [$refusal(59), $refusal(60)], "$label: nothing starts");
     $pdo->exec('UPDATE users SET is_active=1 WHERE id=3');
     $passed("$label while Bitdefender answers");
