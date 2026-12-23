@@ -679,14 +679,27 @@ foreach ([12 => 'PC-3', 19 => 'PC-7'] as $id => $name) {
         'machine_type' => 'computer', 'protection_state' => 'agent_current', 'product_outdated' => false, 'last_seen_at' => $seen, 'observed_at' => $seen];
 }
 $refresh(0, 'account_computers');
+// When Bitdefender said that client 1 is not connected is not when its computers were checked.
+$new = $read(0, 'account_computers')['checked_at'];
+$told_so = static fn(int $ago): int|false => $pdo->exec("UPDATE bitdefender_saved_status SET checked_at=UTC_TIMESTAMP() - INTERVAL $ago SECOND WHERE scope_id=1 AND kind='computers'");
+$told_so(7200);
+foreach ([1 => 'the client', 0 => 'all clients'] as $id => $where) {
+    ft_same([$new, $new, 0], [$list($id)['oldest'], $list($id)['newest'], $list($id)['late']], "$where: not connected for two hours, its computers checked just now");
+}
+$told_so(90000);
+$told = $list(1);
+ft_same([null, null, 0], [$told['oldest'], $told['expired'], $told['covered']], 'after a day nobody knows whether it still is not connected, and its computers were never checked');
+ft_check(str_starts_with($told['rows'][0]['state']['why'], "This client's connection was last checked " . gmdate('M j, H:i', $read(1, 'computers')['checked_at']) . ' UTC. '), 'and each computer says so');
+$told_so(0);
 $pdo->exec("UPDATE bitdefender_saved_status SET checked_at=checked_at - INTERVAL 2 HOUR WHERE kind='account_computers'");
 $at = $read(0, 'account_computers')['checked_at'];
 foreach ([1 => 'PC-3', 4 => 'PC-7'] as $id => $name) {
     $told = $list($id);
     $state = array_column($told['rows'], 'state', 'name')[$name];
     ft_same(['protected', true], [$state['key'], str_contains($state['why'], '(checked ' . gmdate('H:i', $at) . ' UTC)')], "$name: the account's list with its own time");
-    ft_same([$at, 1, 0], [$told['oldest'], $told['late'], count($told['failed'])], 'and the page says how old it is');
+    ft_same([$at, $at, 1, 0], [$told['oldest'], $told['newest'], $told['late'], count($told['failed'])], 'and the page says how old it is');
 }
+ft_same([$at, $at], [$list(0)['oldest'], $list(0)['newest']], 'also for all clients: a connection that was checked just now makes no list newer');
 $pdo->exec('UPDATE clients SET suite_customer_id=NULL WHERE id=1');
 $gone = mp_bd_saved_computers($pdo, $source, array_map(static fn(array $c): array => array_replace($c, ['suite_customer_id' => null]), $clients), 1, true);
 ft_same([$at, 6], [$gone['oldest'], $gone['covered']], 'the same once its connection is taken away: what was saved about it before counts no more');
@@ -713,6 +726,14 @@ foreach (['account_computers', 'summary'] as $kind) $refresh(0, $kind);
 foreach ([1, 4] as $id) {
     foreach (['' => $list($id), ', also without company connections' => $off($id)] as $how => $told) {
         ft_same([null, null, 0], [$told['oldest'], $told['expired'], $told['covered']], "client $id: a list from before that is no check$how");
+    }
+}
+$g->fail = ['endpoints' => [409, 'busy']];
+$refresh(0, 'account_computers');
+$g->fail = [];
+foreach ([1, 4] as $id) {
+    foreach (['' => $list($id), ', also without company connections' => $off($id)] as $how => $told) {
+        ft_same(['unavailable', false], [$told['failed'][$id]['code'] ?? null, $told['failed'][$id]['shown'] ?? null], "client $id: and when it fails then, no earlier list is called shown$how");
     }
 }
 $g->synced = null;
