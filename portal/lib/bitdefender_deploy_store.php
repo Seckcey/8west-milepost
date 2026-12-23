@@ -438,7 +438,7 @@ function bd_deploy_recover_from_job(PDO $pdo, array $deployment): array
  * Every (agent_id, endpoint_ref) this tenant's ledger holds — what the provider's mapping flag cannot
  * tell us — plus every record a person said is that same computer, in one company or in all of them.
  * proven: a person confirmed the link or Bitdefender's evidence did, so it is more than a shared name, and a
- * later rename or a second computer with this name does not undo it.
+ * later rename or a second computer with this name does not undo it. Only this computer's answer "old record" does.
  * An archived computer owns nothing: a computer that enrolled again has a new row here, and its record with
  * Bitdefender must be a question for that row, not the property of the old one.
  *
@@ -450,15 +450,15 @@ function bd_deploy_ledger_links(PDO $pdo, ?string $companyRef = null): array
          JOIN agents a ON a.id = d.agent_id AND a.tenant_id = :agent_tenant
          WHERE d.tenant_id = :tenant AND d.endpoint_ref IS NOT NULL AND a.is_archived = 0');
     $st->execute(['tenant' => tenant_require(), 'agent_tenant' => tenant_require()]);
-    $links = [];
+    $links = $old = [];
+    foreach (bd_match_decision_rows($pdo) as $row) {
+        if ($row['decision'] === 'old_record') $old[$row['agent_id']][$row['endpoint_ref']] = true;
+        elseif ($companyRef === null || $row['company_ref'] === $companyRef) $links[] = ['agent_id' => $row['agent_id'], 'endpoint_ref' => $row['endpoint_ref'], 'proven' => true];
+    }
     foreach ($st->fetchAll() ?: [] as $row) {
+        if (isset($old[(int)$row['agent_id']][$row['endpoint_ref']])) continue;
         $links[] = ['agent_id' => (int)$row['agent_id'], 'endpoint_ref' => (string)$row['endpoint_ref'],
             'proven' => $row['match_confidence'] === 'confirmed' || in_array($row['state'], ['policy_applied', 'edr_active', 'modules_active', 'succeeded'], true)];
-    }
-    foreach (bd_match_decision_rows($pdo) as $row) {
-        if ($row['decision'] === 'same_computer' && ($companyRef === null || $row['company_ref'] === $companyRef)) {
-            $links[] = ['agent_id' => $row['agent_id'], 'endpoint_ref' => $row['endpoint_ref'], 'proven' => true];
-        }
     }
     return $links;
 }
@@ -492,7 +492,7 @@ function bd_deploy_must_ask(PDO $pdo, array $agentRow, array $listing): bool
     return bd_deploy_hostname_shared($pdo, $agentRow) || count($listing) >= MP_SECURITY_GATEWAY_MAX_ENDPOINTS;
 }
 
-/** What the whole account's list says about this computer as it is now. Milepost's own ledger outranks the provider's mapping flag. */
+/** What the account's list says about this computer as it is now. Milepost's own ledger outranks the provider's mapping flag. */
 function bd_deploy_account_match(PDO $pdo, array $computer, array $listing): array
 {
     $unsure = bd_match_account_unsure($pdo, (int)$computer['id']);
@@ -519,7 +519,7 @@ function bd_deploy_record_is_computer(PDO $pdo, array $computer, array $record):
  * together with evidence from after this installation started, for the computer as it is then.
  *
  * The two readers are injected so the decision path is exercised without a gateway:
- *   $readEndpoints(string $slug): array              — mp_security_gateway_read_endpoints shape
+ *   $readEndpoints(string $slug): array              — bd_deploy_account_list shape
  *   $readEndpoint(string $slug, string $ref): array  — mp_security_gateway_read_endpoint shape
  *
  * @return array{deployment:array,endpoint:?array,choices:list<array>,advanced:list<string>}
@@ -571,16 +571,16 @@ function bd_deploy_reconcile(
         }
 
         $detail = $readEndpoint($slug, $ref);
-        if (($detail['error'] ?? null) === 'not_found' && ($deployment['endpoint_ref'] ?? null) === $ref) {
-            // A linked record that is gone from the list too can prove nothing any more. The next check looks again.
-            $read = $readEndpoints($slug);
-            if (($read['ok'] ?? false) === true && is_array($read['data'] ?? null) && !in_array($ref, array_column($read['data'], 'endpoint_ref'), true)) {
-                bd_deploy_with_evidence_locks($pdo, $deployment, static function (array $computer, array $current) use ($pdo, $id, $ref): void {
-                    if ($current['endpoint_ref'] !== $ref) return;
-                    bd_deploy_clear_unverified_match($pdo, $id);
-                    if (in_array($current['state'], ['policy_applied', 'edr_active', 'modules_active'], true)) bd_deploy_apply($pdo, $id, ['pending_verification', 'record_gone'], 'reconcile');
-                });
-            }
+        // The Gateway still answers for a linked record that Bitdefender lost, with details that are not current.
+        $read = ($deployment['endpoint_ref'] ?? null) === $ref && ($detail['data']['detail_state'] ?? null) !== 'complete'
+            && (($detail['ok'] ?? false) === true || ($detail['error'] ?? null) === 'not_found') ? $readEndpoints($slug) : [];
+        if (($read['complete'] ?? false) === true && !in_array($ref, array_column($read['data'], 'endpoint_ref'), true)) {
+            // Gone from the latest complete list too, so it can prove nothing any more. The next check looks again.
+            bd_deploy_with_evidence_locks($pdo, $deployment, static function (array $computer, array $current) use ($pdo, $id, $ref): void {
+                if ($current['endpoint_ref'] !== $ref) return;
+                bd_deploy_clear_unverified_match($pdo, $id);
+                if (in_array($current['state'], ['policy_applied', 'edr_active', 'modules_active'], true)) bd_deploy_apply($pdo, $id, ['pending_verification', 'record_gone'], 'reconcile');
+            });
         } elseif (($detail['ok'] ?? false) === true && is_array($detail['data'] ?? null)) {
             bd_deploy_with_evidence_locks($pdo, $deployment, static function (array $computer, array $current) use ($pdo, $id, $agentId, $listing, $ref, $detail, &$result): void {
                 $linked = $current['endpoint_ref'];
@@ -700,7 +700,7 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
             $agentRow,
             $deployment,
             $slug,
-            static fn(string $tenant): array => mp_security_gateway_read_endpoints($tenant, $rawConfig, $transport),
+            static fn(string $tenant): array => bd_deploy_account_list($tenant, $rawConfig, $transport),
             static fn(string $tenant, string $ref): array => mp_security_gateway_read_endpoint($tenant, $ref, $rawConfig, $transport),
             $readCustomer
         );
@@ -1009,7 +1009,7 @@ function bd_deploy_handle_match_confirmation(
         return ['err', 'This computer is already linked to its Bitdefender record.'];
     }
     if (bd_customer_deployment($deployment)) return bd_customer_confirm_match($pdo, $agentRow, $deployment, $user, $post['endpoint_ref'] ?? null, $slug, $rawConfig);
-    $listing = mp_security_gateway_read_endpoints($slug, $rawConfig);
+    $listing = bd_deploy_account_list($slug, $rawConfig);
     if (($listing['ok'] ?? false) !== true || !is_array($listing['data'] ?? null)) {
         return ['err', 'Milepost could not read Bitdefender right now. Try again shortly.'];
     }

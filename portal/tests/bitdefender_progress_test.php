@@ -122,6 +122,14 @@ progress_case('a check shows only the steps that were recorded', static function
     $statuses = array_column(bd_progress_view(['state' => 'pending_verification'] + $deployment, $events, $agent, $now)['steps'], 'status', 'key');
     return [$statuses['downloading'], $statuses['verified'], $statuses['installing'], $statuses['awaiting']] === ['done', 'skipped', 'skipped', 'current'];
 });
+progress_case('a waiting installation asks nobody to try again', static function () use ($deployment, $agent, $now) {
+    foreach (['customer_gateway_unavailable', 'customer_gateway_busy', 'customer_gateway_slow'] as $reason) {
+        $shown = bd_progress_view(['state' => 'authorized'] + $deployment, [], $agent, $now, $reason)['deployment'];
+        if ($shown['waiting'] !== true || str_contains($shown['reason_text'], 'Try again') || !str_ends_with($shown['reason_text'], '.')
+            || !str_starts_with(bd_deploy_outcome_text($reason), $shown['reason_text'] . ' Try again')) return false;
+    }
+    return true;
+});
 progress_case('failure explains its reason in a sentence', static function () use ($agent, $deployment, $now) {
     $view = bd_progress_view(['state' => 'failed', 'state_reason' => 'download_failed'] + $deployment, [], $agent, $now);
     $reason = $view['deployment']['reason_text'];

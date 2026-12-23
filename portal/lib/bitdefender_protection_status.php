@@ -124,7 +124,7 @@ function mp_bd_protection_facts(array $evidence, int $now): array
         'av_status' => $av, 'other_av' => $other, 'notes' => $notes];
 }
 
-/** @return array{key:string,label:string,why:string,since:?string,notes:list<string>,other_av:list<string>,av_status:?string,may_install:bool,report_unavailable?:true} */
+/** @return array{key:string,label:string,why:string,since:?string,notes:list<string>,other_av:list<string>,av_status:?string,may_install:bool,report_unavailable?:true,name_only?:true} */
 function mp_bd_protection_status(array $evidence, ?int $now = null): array
 {
     $now ??= time();
@@ -195,7 +195,7 @@ function mp_bd_protection_status(array $evidence, ?int $now = null): array
         };
     }
     if (!empty($evidence['possible_match'])) {
-        return $verdict('look', "Not linked: a computer in this client's Bitdefender has this name. Check before installing.");
+        return $verdict('look', "Not linked: a computer in this client's Bitdefender has this name. Check before installing.") + ['name_only' => true];
     }
     if ($state === 'not_connected') {
         if (!$facts['fresh']) {

@@ -623,7 +623,7 @@ function mp_cbp_record_intent(PDO $pdo, array $ctx, array $agentRow, array $user
             $package['facts_hash'], json_encode($package, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
             gmdate('Y-m-d H:i:s', $review['expires']), $review['idempotency_key'], $review['correlation_id'], $ctx['owner_request_id'], $at, $at]);
         // The installation starts later. bd_deploy_create compares what the approval was given with then.
-        if (isset($customer['evidence'])) bd_match_save_review($pdo, $review['idempotency_key'], $customer['evidence']);
+        if (isset($customer['evidence']) && bd_recovery_storage_ready($pdo)) bd_match_save_review($pdo, $review['idempotency_key'], $customer['evidence']);
         return mp_cbp_intent_lock($pdo, $intentId);
     });
 }
@@ -711,6 +711,8 @@ function mp_cbp_handle_request(PDO $pdo, array $ctx, array $agentRow, array $use
         $intent = mp_cbp_record_intent($pdo, $ctx, $agentRow, $user, $customer, $package, $review, time());
     } catch (MpCbpRefused $e) {
         return ['err', mp_cbp_reason_text($e->reason), null, $e->reason];
+    } catch (BdMatchAnswersUnavailable) {
+        return ['err', bd_deploy_reason_text('customer_evidence_unavailable'), null, 'customer_evidence_unavailable'];
     }
     $result = mp_cbp_gateway_allocate($ctx['config'], $intent, $transport);
     try {

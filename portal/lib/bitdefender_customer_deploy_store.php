@@ -25,7 +25,7 @@ function bd_customer_agent_owner(PDO $pdo, int $agentId, bool $lock = false): ?a
 /** The approval recorded with an installation is missing or does not fit it. Nothing may start or be verified with it. */
 final class BdReceiptDamaged extends RuntimeException {}
 
-/** Was this installation approved for one client, with a receipt? Older ones used the whole account. */
+/** Was this installation approved for one client, with a receipt? Older ones went into the account's own company. */
 function bd_customer_deployment(array $deployment): bool
 {
     return str_starts_with((string)($deployment['idempotency_key'] ?? ''), 'bdc-');
@@ -92,10 +92,12 @@ function bd_customer_confirm_match(PDO $pdo, array $agent, array $deployment, ar
         if ($tenant->fetchColumn() !== 'active' || $computer === null || $owner === null || !bd_customer_owner_matches($owner, $receipt, $slug)
             || $actor === null || $current === null || (int)$current['agent_id'] !== (int)$agent['id']
             || !in_array($current['state'], bd_deploy_reconcile_states(), true) || !empty($current['endpoint_ref'])) throw new MpBitdefenderDeployRefused('Match changed');
-        $items = bd_match_items($pdo, (int)$agent['id'], $listing['data'], $receipt['binding']['company_ref']);
-        if (!bd_deploy_match_confirmable($computer, $items, $ref, bd_customer_must_ask($pdo, $current, $computer, $items))
+        $company = $receipt['binding']['company_ref'];
+        if (!bd_deploy_match_confirmable($computer, bd_match_items($pdo, (int)$agent['id'], $listing['data'], $company), $ref, bd_customer_must_ask($pdo, $current, $computer, $listing['data']))
             || !bd_deploy_record_match($pdo, (int)$current['id'], ['confidence' => 'confirmed', 'endpoint_ref' => $ref], true)) throw new MpBitdefenderDeployRefused('Match changed');
         bd_deploy_record_event($pdo, (int)$current['id'], $current['state'], $current['state'], 'match_confirmed', (int)$user['id'], 'portal');
+        // It says the same as the answer "It is this computer", so it can be taken back the same way.
+        if (bd_recovery_storage_ready($pdo)) bd_match_save_answer($pdo, $owner, $company, $ref, 'same_computer', $actor['id']);
         $pdo->commit();
     } catch (MpBitdefenderDeployRefused|BdMatchAnswersUnavailable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); return ['err', 'That match is no longer offered. Refresh and review this computer.']; }
     catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $e; }
@@ -251,7 +253,8 @@ function bd_customer_record_verified(PDO $pdo, array $deployment): array
  */
 function bd_customer_reconcile(PDO $pdo, array $agent, array $deployment, string $slug, ?callable $read = null, ?array $raw = null): array
 {
-    $out = ['deployment' => $deployment, 'endpoint' => null, 'choices' => [], 'advanced' => [], 'provider_available' => false];
+    // provider_available: null when there is nobody to ask, false when Bitdefender was asked and gave no usable answer.
+    $out = ['deployment' => $deployment, 'endpoint' => null, 'choices' => [], 'advanced' => [], 'provider_available' => null];
     if (!bd_customer_deployment($deployment)) return $out;
     $lost = bd_deploy_approval_lost($pdo, $deployment);
     if ($lost !== null) $out['deployment'] = $deployment = bd_deploy_investigate($pdo, $deployment);
@@ -262,9 +265,14 @@ function bd_customer_reconcile(PDO $pdo, array $agent, array $deployment, string
     if ($customerId === null) return $out;
     $raw ??= cfg('security_gateway', []);
     $response = $read === null ? bd_customer_read($slug, $customerId, 'endpoints', $raw) : $read($slug, $customerId);
-    if (($response['ok'] ?? false) !== true) return $out;
     $mapped = bd_customer_binding_same($receipt['binding'], $response['binding'] ?? []);
-    $out['provider_available'] = $mapped || $deployment['state'] === 'pending_verification';
+    $pending = $deployment['state'] === 'pending_verification';
+    if (($response['ok'] ?? false) !== true) {
+        // A client without a Bitdefender company cannot be asked either. A person settles what already needs a check.
+        $out['provider_available'] = $pending && mp_bd_customer_failure($response) === 'not_mapped' ? null : false;
+        return $out;
+    }
+    $out['provider_available'] = $mapped || $pending;
     $ownTransaction = !$pdo->inTransaction();
     if ($ownTransaction) $pdo->beginTransaction();
     try {
@@ -307,7 +315,7 @@ function bd_customer_reconcile(PDO $pdo, array $agent, array $deployment, string
             }
             $match = null;
             if (!mp_security_gateway_reference_valid($ref, 'endpoint')) {
-                $mustAsk = bd_customer_must_ask($pdo, $deployment, $agent, $items);
+                $mustAsk = bd_customer_must_ask($pdo, $deployment, $agent, $response['data']);
                 $proof = bd_customer_owned_proof($agent, $items, $receipt, $deployment);
                 $match = $proof === null ? bd_deploy_match_confidence($agent, $items, $mustAsk) : ['confidence' => 'high', 'endpoint_ref' => $proof['endpoint_ref']];
                 if (bd_deploy_match_autolink($match)) {

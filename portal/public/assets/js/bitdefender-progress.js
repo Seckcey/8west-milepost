@@ -50,7 +50,7 @@
     if (deployment.waiting) notes.push('Milepost tries again by itself. Other work on this computer continues.');
     if (deployment.state === 'pending_verification') notes.push('No new installation can start until this is settled. Open the computer in Milepost to answer.');
     else if (!deployment.final && !data.computer.online) {
-      notes.push('This computer is offline. The installation starts when it checks in.');
+      notes.push('This computer is offline.' + (['requested', 'authorized'].includes(deployment.state) ? ' The installation starts when it checks in.' : ''));
       if (data.computer.last_seen_at) notes.push('Last seen ' + data.computer.last_seen_at + ' UTC');
     }
     if (deployment.state === 'installing') notes.push('Installing can take up to 30 minutes.');

@@ -240,6 +240,11 @@ foreach ([
         && $panel['protection']['may_install'] === ($endpointsCode === 200),
         'a linked interruption stays unknown, and local software alone cannot authorize installation');
     $resources = [];
+    $explained = bd_customer_read_explained('tenant-a', $uuid, 'endpoints', $config, $interrupted);
+    customer_check($resources === ($endpointsCode === 200 ? ['endpoints'] : ['endpoints', 'customer-companies'])
+        && ($explained['reason'] ?? null) === ($linked || $endpointsCode === 200 ? null : 'not_mapped') && $explained['ok'] === ($endpointsCode === 200),
+        'a refusal without a reason means "no company" only when the companies list proves it');
+    $resources = [];
     $panel = bd_deploy_page_context($pdo, $newAgent, ['id'=>7,'role'=>'tech'], $config, $interrupted, clientBound: false);
     customer_check(!in_array('customer-companies', $resources, true) && $panel['eligibility']['reason'] === 'customer_company_not_linked',
         'caller already established there is no link');

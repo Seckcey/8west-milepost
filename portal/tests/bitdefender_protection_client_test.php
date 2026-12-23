@@ -217,4 +217,18 @@ foreach ([[$agents[0]], [$agents[0], $twin]] as $visible) {
     $result = mp_bd_protection_client(['client_id' => 1, 'agents' => $visible, 'links' => []], $otherReport, null, 7, $now);
     protection_check($result['computers'][101]['key'] === 'unprotected', 'a linked namesake stays linked elsewhere in both list and panel');
 }
+// Whose record is it? One computer, its own records and what staff said about them.
+$well = ['name' => 'LAB-101', 'online_state' => 'online', 'protection_state' => 'agent_current', 'security_agent' => ['signatures_outdated' => 'no']] + $offline;
+$verdict = static fn(array $records, array $more, array $agent = []): array => mp_bd_protection_client(
+    $more + ['client_id' => 1, 'agents' => [$agent + $agents[0]], 'links' => [['agent_id' => 101, 'endpoint_ref' => $live]]], ['state' => 'ok', 'endpoints' => $records], null, 7, $now)['computers'][101];
+protection_check($verdict([$well], [])['key'] === 'protected', 'an installation linked this record');
+$rejected = $verdict([$well], ['answers' => [['agent_id' => 101, 'endpoint_ref' => $live, 'decision' => 'old_record']]]);
+protection_check($rejected['key'] === 'unprotected' && $rejected['may_install'], 'staff said later that it is an old record, so it protects nothing here');
+$earlier = ['endpoint_ref' => $dead, 'online_state' => 'offline', 'last_seen_at' => '2026-10-01T12:00:00Z', 'protection_state' => 'attention_required'] + $well;
+$both = [['agent_id' => 101, 'endpoint_ref' => $dead], ['agent_id' => 101, 'endpoint_ref' => $live]];
+foreach ([[$earlier, $well], [$well, $earlier]] as $records) {
+    protection_check($verdict($records, ['links' => $both])['key'] === 'protected', 'the computer is what its latest record says, not its earlier one');
+}
+$hint = $verdict([['name' => 'FRONT-DESK'] + $well], ['links' => []], ['display_name' => 'Front-desk']);
+protection_check($hint['key'] === 'look' && ($hint['name_only'] ?? false) === true && !$hint['may_install'], 'a shared display name is a hint, and the verdict says so');
 echo "BITDEFENDER PROTECTION CLIENT TESTS PASSED\n";

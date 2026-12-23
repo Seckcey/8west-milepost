@@ -19,7 +19,7 @@ function bd_deploy_known_text(string $code): ?string
         'provider_edr_active' => 'Bitdefender confirmed that EDR is active on this computer.',
         'provider_modules_confirmed' => 'Bitdefender confirmed the selected protection modules.',
         'provider_confirmed' => 'Bitdefender confirmed protection for this computer.',
-        'already_installed' => 'Bitdefender is already installed on this computer.',
+        'already_installed' => 'The computer reported that Bitdefender was already on it.',
         'link_unavailable' => 'The computer could not get the installer link. Nothing was installed.',
         'not_started' => 'The installation never reached the installer, so nothing was installed. You can start it again.',
         'result_missing' => 'Milepost sent the installer link, but the computer never said what happened.',
@@ -27,6 +27,7 @@ function bd_deploy_known_text(string $code): ?string
         'report_conflict' => 'The computer sent reports about this installation that contradict each other.',
         'enrollment_overdue' => 'The installer finished, but Bitdefender has not confirmed this computer for a day. It may still need a restart.',
         'record_gone' => 'Bitdefender no longer lists this computer.',
+        'record_rejected' => 'Your team said the Bitdefender record that confirmed this installation is not this computer.',
         'staff_not_installed' => 'Your team checked this computer: Bitdefender is not installed.',
         'download_failed' => 'The computer could not download the installer.',
         'download_too_large' => 'The installer exceeded the download size limit.',
@@ -61,7 +62,7 @@ function bd_deploy_known_text(string $code): ?string
         'customer_deployment_not_connected' => 'Client deployment is not connected yet. The existing account package cannot be used for this client.',
         'customer_evidence_unavailable' => 'Current client packages and computer evidence are unavailable. Verify the client connection and deployment storage, then refresh.',
         'customer_ownership_changed' => 'This computer was moved or archived. Review its current client before starting another installation.',
-        'customer_mapping_changed', 'customer_package_changed', 'customer_request_changed' => 'The client connection or the selected package changed after the review, so that approval no longer counts.',
+        'customer_mapping_changed', 'customer_package_changed', 'customer_request_changed' => 'The client connection or its packages changed. An approval from before that no longer counts.',
         'customer_authorization_changed' => 'The requesting operator no longer has permission to install.',
         'agent_version_unsupported' => 'This computer needs agent 1.25.2 or newer for a supported Bitdefender installation. Update the Milepost agent first.',
         'platform_not_allowed', 'unknown_platform' => 'Bitdefender deployment from Milepost is for Windows computers only.',
@@ -117,13 +118,16 @@ function bd_progress_view(?array $deployment, array $events, array $agentRow, in
     $texts = ['failed' => 'Installation failed', 'unknown' => 'Installation result unknown',
         'canceled' => 'Installation canceled', 'reboot_required' => 'A restart is required to finish installation',
         'pending_verification' => 'Milepost needs to check this computer'];
-    $reason = $state === 'authorized' && $waitReason !== '' ? $waitReason : $deployment['state_reason'] ?? '';
+    $waiting = $state === 'authorized' && $waitReason !== '';
+    $reason = $waiting ? $waitReason : $deployment['state_reason'] ?? '';
+    $why = $reason === '' ? '' : bd_deploy_outcome_text($reason);
+    // Milepost tries again by itself, and the window says so. Nobody else has to.
+    if ($waiting) $why = (string)preg_replace('/ Try again [^.]*\.$/', '', $why);
     $package = (string)$deployment['package_name'];
     if (preg_match('~://|www\.~i', $package)) $package = '';
     $view['deployment'] = [
         'id' => (int)$deployment['id'], 'state' => $state, 'state_text' => $texts[$state] ?? $labels[$current],
-        'reason_text' => $reason === '' ? '' : bd_deploy_outcome_text($reason), 'package_name' => $package,
-        'waiting' => $state === 'authorized' && $waitReason !== '',
+        'reason_text' => $why, 'package_name' => $package, 'waiting' => $waiting,
         'created_at' => $deployment['created_at'], 'updated_at' => $deployment['updated_at'],
         'final' => $final, 'failed' => $failed,
     ];

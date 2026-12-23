@@ -134,6 +134,8 @@ function mp_bd_protection_client(array $local, array $report, ?array $accountEnd
         if ($answer['decision'] === 'old_record') $rejected[$answer['agent_id']][$answer['endpoint_ref']] = true;
         else $links[] = $answer;
     }
+    // As in bd_deploy_ledger_links: an installation's link to a record staff rejected later counts no more.
+    $links = array_filter($links, static fn(array $link): bool => !isset($rejected[(int)$link['agent_id']][$link['endpoint_ref']]));
     $refs = array_column($items, null, 'endpoint_ref');
     $old = [];
     foreach ($links as $link) {

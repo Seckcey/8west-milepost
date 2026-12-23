@@ -28,11 +28,11 @@ const labels = {
 
 function feed(state) {
   const at = '2026-12-19 12:00:00';
-  const computer = { online: state !== 'requested', last_seen_at: state === 'requested' ? null : at };
+  const computer = { online: !['requested', 'downloading'].includes(state), last_seen_at: state === 'requested' ? null : at };
   if (!state) return { found: false, computer, deployment: null, steps: [], events: [], step_seconds: 0 };
   const failed = state === 'failed';
   const final = failed || state === 'succeeded';
-  const current = { requested: 0, installing: 4, failed: 4, succeeded: 6 }[state];
+  const current = { requested: 0, downloading: 2, installing: 4, failed: 4, succeeded: 6 }[state];
   const steps = Object.entries(labels).map(([key, label], i) => ({
     key, label, at: i <= current ? at : null,
     status: i < current || state === 'succeeded' ? 'done' : i > current ? 'pending' : failed ? 'failed' : 'current',
@@ -152,6 +152,11 @@ try {
   await live.page.clock.runFor(12000);
   assert.equal(live.reads(), 3, 'polling stops at success');
   await live.page.close();
+
+  const away = await open(['downloading']);
+  await away.shows('This computer is offline.');
+  assert.doesNotMatch(await away.body(), /starts when it checks in/, 'an installation that already started');
+  await away.page.close();
 
   const failed = await open(['failed']);
   await failed.shows('The installer stopped.');

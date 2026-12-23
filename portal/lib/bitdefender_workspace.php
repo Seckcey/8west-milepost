@@ -41,7 +41,12 @@ function mp_bd_workspace_url(string $tab = 'computers', int $clientId = 0): stri
     return 'bitdefender.php?' . http_build_query(['tab' => $tab, 'client_id' => $clientId]);
 }
 
-/** Conflicting links stay unlinked. A display link neither changes mappings nor authorizes actions. */
+/**
+ * Conflicting links stay unlinked. A display link neither changes mappings nor authorizes actions.
+ *
+ * One computer can have several records of its own: Bitdefender keeps the earlier one after a new installation.
+ * Then the record that was in contact last speaks for the computer.
+ */
 function mp_bd_workspace_links(array $endpoints, array $links, array $agents, int $tenantId): array
 {
     $owned = [];
@@ -64,12 +69,20 @@ function mp_bd_workspace_links(array $endpoints, array $links, array $agents, in
         }
     }
     foreach ($links as $link) $record((string)($link['endpoint_ref'] ?? ''), (int)($link['agent_id'] ?? 0));
+    $contact = [];
+    foreach ($endpoints as $endpoint) $contact[(string)($endpoint['endpoint_ref'] ?? '')] = (int)strtotime((string)mp_security_gateway_endpoint_contact($endpoint));
+    $speaks = static function (int $agentId) use (&$byEndpoint, &$byAgent, $contact): ?string {
+        foreach ($byAgent[$agentId] as $ref => $claimed) if (count($byEndpoint[$ref]) > 1) return null;
+        $times = array_intersect_key($contact, $byAgent[$agentId]);
+        $latest = $times === [] ? [] : array_keys($times, max($times), true);
+        return count($latest) === 1 ? $latest[0] : null;
+    };
     $result = [];
     foreach ($endpoints as $endpoint) {
         $ref = (string)($endpoint['endpoint_ref'] ?? '');
         $candidates = array_keys($byEndpoint[$ref] ?? []);
         $agentId = count($candidates) === 1 ? $candidates[0] : null;
-        $conflict = count($candidates) > 1 || ($agentId !== null && count($byAgent[$agentId]) !== 1);
+        $conflict = count($candidates) > 1 || ($agentId !== null && $speaks($agentId) !== $ref);
         if ($conflict || !isset($owned[$agentId])) $agentId = null;
         $endpoint['milepost_linked'] = $agentId !== null;
         $endpoint['milepost_agent_id'] = $agentId;

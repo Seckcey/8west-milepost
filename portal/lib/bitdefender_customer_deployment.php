@@ -94,6 +94,14 @@ function bd_customer_read(string $tenant, string $customer, string $kind, array 
     return ['ok' => true, 'data' => $items, 'binding' => $data['binding'], 'observed_at' => $data['observed_at']];
 }
 
+/** The same read. An older Gateway refuses without a reason. Then the company catalogue says whether the client has a company at all. */
+function bd_customer_read_explained(string $tenant, string $customer, string $kind, array $raw, ?callable $transport = null): array
+{
+    $read = bd_customer_read($tenant, $customer, $kind, $raw, $transport);
+    return mp_bd_customer_failure_ambiguous($read) && mp_bd_customer_bound($tenant, $customer, $raw, $transport) === false
+        ? ['reason' => 'not_mapped'] + $read : $read;
+}
+
 /** Only the authenticated agent link endpoint may call this; never return its data to a browser. */
 function bd_customer_installation_link(array $deployment, array $receipt, array $raw, array $actor, ?callable $transport = null, string $workflow = ''): array
 {

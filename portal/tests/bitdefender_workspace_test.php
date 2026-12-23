@@ -46,6 +46,18 @@ $result = mp_bd_workspace_links($providerConflict, $links, $agents, 7);
 bd_workspace_check(!$result[0]['milepost_linked'], 'provider and local disagreements remain unresolved');
 $same = mp_bd_workspace_links($endpoints, [...$links, ...$links], $agents, 7);
 bd_workspace_check($same[0]['milepost_linked'], 'repeated identical receipts do not create a false conflict');
+// Bitdefender can keep an earlier record of a computer next to its new one.
+$own = [$links[0], ['agent_id' => 11, 'endpoint_ref' => $refB]];
+$contact = static fn(string $lastSeen, string $online = 'offline'): array => ['online_state' => $online, 'last_seen_at' => $lastSeen, 'observed_at' => '2026-12-20T10:00:00Z'];
+$states = static fn(array $first, array $second, array $receipts): array =>
+    array_column(mp_bd_workspace_links([$endpoints[0] + $first, $endpoints[1] + $second], $receipts, $agents, 7), 'mapping_state');
+$early = $contact('2026-12-01T10:00:00Z');
+$late = $contact('2026-12-19T10:00:00Z');
+bd_workspace_check($states($early, $late, $own) === ['needs_review', 'linked'] && $states($late, $early, $own) === ['linked', 'needs_review'], 'the record that was in contact last speaks for its computer');
+bd_workspace_check($states($contact('2026-12-01T10:00:00Z', 'online'), $late, $own) === ['linked', 'needs_review'], 'a computer that is online is in contact now');
+bd_workspace_check($states($late, $late, $own) === ['needs_review', 'needs_review'], 'two records in contact at the same time stay unresolved');
+bd_workspace_check($states($early, $late, [...$own, ['agent_id' => 12, 'endpoint_ref' => $refA]]) === ['needs_review', 'needs_review'], 'and so do two that another computer claims too');
+bd_workspace_check(mp_bd_workspace_links([$endpoints[0]], $own, $agents, 7)[0]['milepost_linked'], 'a record Bitdefender no longer lists does not hide the one it does');
 $noGuess = mp_bd_workspace_links($endpoints, [], $agents, 7);
 bd_workspace_check(!$noGuess[0]['milepost_linked'] && !$noGuess[1]['milepost_linked'], 'matching names alone never create a link');
 

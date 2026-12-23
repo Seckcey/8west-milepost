@@ -152,6 +152,11 @@ panel_check(preg_match('~<section class="card" id="bitdefender-deploy">\s*<div d
 $blocked = $render(['customer' => ['client_id' => 23], 'protection' => mp_bd_protection_status(['report' => ['state' => 'mock']])]);
 panel_check(str_contains($blocked, 'Cannot tell') && !str_contains($blocked, 'Review client installation') && $noControls($blocked),
     'an installation link requires a verdict that allows installation');
+$hint = mp_bd_protection_status(['report' => $report, 'platform' => 'windows', 'possible_match' => true], strtotime($report['checked_at']));
+$html = $render(['customer' => ['client_id' => 23], 'protection' => $hint]);
+panel_check(str_contains($html, 'Check before installing.') && str_contains($html, 'Review client installation in Protection'), 'a shared display name is a hint, not a dead end');
+panel_check(!str_contains($render(['customer' => ['client_id' => 23], 'protection' => $hint, 'eligibility' => ['ok' => false, 'reason' => 'match_needs_answer']]), 'Review client installation'),
+    'a shared computer name needs an answer first');
 $oldAgent = bd_deploy_render_panel(['customer' => ['client_id' => 23],
     'eligibility' => ['ok' => false, 'reason' => 'agent_version_unsupported']] + $context,
     $csrf, ['agent_version' => '1.24.0'] + $agent, null, $tech);

@@ -14,6 +14,7 @@ const BD_CLAIM_MAX_WAIT_MINUTES = 15;
 const BD_AGENT_WAIT_SECONDS = 24; // the agent gives up after 30, so nothing may be handed out later than this
 const BD_LOCK_WAIT_SECONDS = 4;
 const BD_NOT_INSTALLED_CONFIRMATION = 'NOT INSTALLED';
+const BD_NOT_INSTALLED_UNCHECKED = 'I CHECKED THE COMPUTER'; // when Milepost can never ask Bitdefender about it again
 const BD_OUTCOMES_WITHOUT_LINK = [null, 'link_unavailable', 'already_installed', 'unknown_error']; // a run without the link can end with these
 
 /** Without all three tables no Bitdefender job is claimed and no installer link is asked for. */
@@ -427,6 +428,18 @@ function bd_deploy_unproven_ending(PDO $pdo, int $agentId): ?array
     return is_array($row) ? $row : null;
 }
 
+/** Put an ended installation back in question. It holds its computer again and starts nothing. The caller holds the tenant lock. */
+function bd_deploy_put_back(PDO $pdo, array $ended, string $reason, ?int $userId, string $source): void
+{
+    $id = (int)$ended['id'];
+    $st = tenant_prepare($pdo, 'UPDATE bitdefender_deployments SET state = \'pending_verification\', state_reason = :reason, updated_at = NOW()
+        WHERE tenant_id = :tenant AND id = :id AND state = :from');
+    $st->execute(['reason' => $reason, 'tenant' => tenant_require(), 'id' => $id, 'from' => $ended['state']]);
+    if ($st->rowCount() !== 1) throw new RuntimeException('Installation changed');
+    bd_deploy_record_event($pdo, $id, (string)$ended['state'], 'pending_verification', $reason, $userId, $source);
+    if (bd_recovery_storage_ready($pdo)) bd_exchange_settle($pdo, $id);
+}
+
 /**
  * Put such a record back in question, so the computer page, the background check and a person can settle it.
  * It starts nothing. The database refuses it while a paid order for the same computer is open: that order
@@ -439,16 +452,7 @@ function bd_deploy_reopen_unproven(PDO $pdo, int $agentId): bool
     if ($own) $pdo->beginTransaction();
     try {
         $ending = bd_deploy_lock_scope($pdo, $agentId) ? bd_deploy_unproven_ending($pdo, $agentId) : null;
-        if ($ending !== null) {
-            $id = (int)$ending['id'];
-            $reason = bd_deploy_unproven_reason((string)$ending['state_reason']);
-            $st = tenant_prepare($pdo, 'UPDATE bitdefender_deployments SET state = \'pending_verification\', state_reason = :reason, updated_at = NOW()
-                WHERE tenant_id = :tenant AND id = :id AND state = :from');
-            $st->execute(['reason' => $reason, 'tenant' => tenant_require(), 'id' => $id, 'from' => $ending['state']]);
-            if ($st->rowCount() !== 1) throw new RuntimeException('Installation changed');
-            bd_deploy_record_event($pdo, $id, (string)$ending['state'], 'pending_verification', $reason, null, 'reconcile');
-            if (bd_recovery_storage_ready($pdo)) bd_exchange_settle($pdo, $id);
-        }
+        if ($ending !== null) bd_deploy_put_back($pdo, $ending, bd_deploy_unproven_reason((string)$ending['state_reason']), null, 'reconcile');
         if ($own) $pdo->commit();
         return $ending !== null;
     } catch (Throwable $e) {
@@ -514,46 +518,62 @@ function bd_deploy_with_evidence_locks(PDO $pdo, array $deployment, callable $st
 /* ── Staff answer: "Bitdefender is not installed on this computer" ───────────────────────────── */
 
 /**
- * The whole Bitdefender account, only from a live, recent and complete report of a connection that still
- * works, and only when the list holds as many computers as that report counts. Anything less proves nothing.
+ * The computers in the Bitdefender company of the Gateway's own account. An installation without a client
+ * connection goes there. A client's computers are never in it, so it says nothing about them. The Gateway keeps
+ * a computer in this list after Bitdefender lost it: only the ones its latest report saw count.
+ *
+ * @return array{ok:bool,data?:list<array>,complete?:bool} complete: from a live, recent and complete report of a
+ *         connection that still works, with as many computers as that report counts. Anything less proves nothing.
  */
-function bd_deploy_account_list(string $slug, array $raw, callable $transport): ?array
+function bd_deploy_account_list(string $slug, array $raw, ?callable $transport = null): array
 {
     require_once __DIR__ . '/bitdefender_workspace.php';
     $summary = mp_security_gateway_read_summary($slug, $raw, $transport)['data'] ?? null;
-    if (!mp_bd_workspace_report_fresh($summary) || $summary['configured'] !== true || $summary['enabled'] !== true
-        || $summary['endpoint_status']['state'] !== 'complete') return null;
     $read = mp_security_gateway_read_endpoints($slug, $raw, $transport);
-    return ($read['ok'] ?? false) === true && is_array($read['data'] ?? null) && count($read['data']) === $summary['endpoint_count']
-        && count($read['data']) < MP_SECURITY_GATEWAY_MAX_ENDPOINTS ? ['company' => null, 'customer' => null, 'items' => $read['data']] : null;
+    if (($read['ok'] ?? false) !== true || !is_array($read['data'] ?? null)) return ['ok' => false];
+    $reported = strtotime((string)($summary['last_sync_at'] ?? ''));
+    $complete = $reported !== false && mp_bd_workspace_report_fresh($summary) && $summary['configured'] === true && $summary['enabled'] === true
+        && $summary['endpoint_status']['state'] === 'complete' && count($read['data']) === $summary['endpoint_count']
+        && count($read['data']) < MP_SECURITY_GATEWAY_MAX_ENDPOINTS;
+    return ['ok' => true, 'complete' => $complete, 'data' => !$complete ? $read['data']
+        : array_values(array_filter($read['data'], static fn(array $item): bool => strtotime($item['observed_at']) >= $reported))];
 }
 
 /**
- * The complete lists that could show this computer: the company the installation was approved for and,
- * after a move, the client it belongs to now. When that company can no longer be read, because its client
- * was connected to another one or to none, only the whole account can stand in for it. Null means a list
- * could not be read, so nobody knows.
+ * The lists that could show this computer: the company its installation belongs to, and the one its client is
+ * connected to now. Null means one of them could not be read right now, so nobody knows.
  *
- * @return ?list<array{company:?string,customer:?string,items:array}>
+ * asked: the installation's own company is among them. Milepost can never read that one again after its client
+ * was connected to another company or to none, or when the approval is damaged. No other list stands in for it.
+ *
+ * @return ?array{asked:bool,lists:list<array{company:?string,customer:?string,items:array}>}
  */
-function bd_deploy_settlement_lists(PDO $pdo, ?array $receipt, ?array $owner, string $slug, array $raw, callable $transport): ?array
+function bd_deploy_settlement_lists(PDO $pdo, array $deployment, ?array $owner, string $slug, array $raw, callable $transport): ?array
 {
+    $receipt = bd_customer_sound_receipt($pdo, $deployment);
     $lists = [];
-    if ($receipt !== null) {
-        foreach (array_unique([$receipt['binding']['customer_id'], $owner['suite_customer_id'] ?? $receipt['binding']['customer_id']]) as $customer) {
-            $read = bd_customer_read($slug, $customer, 'endpoints', $raw, $transport);
-            if (($read['ok'] ?? false) === true) $lists[] = ['company' => $read['binding']['company_ref'], 'customer' => $customer, 'items' => $read['data']];
-            elseif (mp_bd_customer_failure($read) !== 'not_mapped') return null;
-        }
-        if (in_array($receipt['binding']['company_ref'], array_column($lists, 'company'), true)) return $lists;
+    // An installation without a client connection does not need one that is switched off.
+    $customers = !bd_customer_deployment($deployment) && !mp_bd_customer_deployment_pending($raw, $slug) ? []
+        : array_unique(array_filter([$receipt['binding']['customer_id'] ?? null, $owner['suite_customer_id'] ?? null]));
+    foreach ($customers as $customer) {
+        $read = bd_customer_read_explained($slug, $customer, 'endpoints', $raw, $transport);
+        if (($read['ok'] ?? false) === true) $lists[] = ['company' => $read['binding']['company_ref'], 'customer' => $customer, 'items' => $read['data']];
+        elseif (mp_bd_customer_failure($read) !== 'not_mapped') return null;
+    }
+    if (bd_customer_deployment($deployment)) {
+        return ['asked' => $receipt !== null && in_array($receipt['binding']['company_ref'], array_column($lists, 'company'), true), 'lists' => $lists];
     }
     $account = bd_deploy_account_list($slug, $raw, $transport);
-    return $account === null ? null : [...$lists, $account];
+    return ($account['complete'] ?? false) === true
+        ? ['asked' => true, 'lists' => [...$lists, ['company' => null, 'customer' => null, 'items' => $account['data']]]] : null;
 }
 
 /**
- * An admin or technician checked the computer itself. Accepted only for a computer waiting to be
- * checked, with its job over and a fresh client read that lists no possible match. It starts nothing.
+ * An admin or technician checked the computer itself. Accepted only for a computer waiting to be checked,
+ * with its job over and fresh lists without a possible match. When Milepost can never ask the installation's
+ * own company again, the person has to say in other words that nothing but their own look counts: a computer
+ * must not stay reserved for ever, and it looks for Bitdefender itself before any new installer runs.
+ * It starts nothing.
  *
  * @return array{0:string,1:string} [flash level, message]
  */
@@ -562,7 +582,8 @@ function bd_deploy_handle_not_installed(PDO $pdo, array $agentRow, array $user, 
     $raw ??= is_array($configured = cfg('security_gateway', [])) ? $configured : [];
     $slug = bd_deploy_allowed_tenant_slug($pdo, $raw);
     if ($slug === null || !bd_deploy_role_allowed($user, $raw)) return ['err', 'Only an admin or technician can confirm this.'];
-    if (!is_string($post['confirm'] ?? null) || !hash_equals(BD_NOT_INSTALLED_CONFIRMATION, trim($post['confirm']))) {
+    $answer = is_string($post['confirm'] ?? null) ? trim($post['confirm']) : '';
+    if (!in_array($answer, [BD_NOT_INSTALLED_CONFIRMATION, BD_NOT_INSTALLED_UNCHECKED], true)) {
         return ['err', 'Type ' . BD_NOT_INSTALLED_CONFIRMATION . ' exactly to confirm that Bitdefender is not on this computer.'];
     }
     $changed = ['err', 'This installation changed. Refresh the page and look again.'];
@@ -572,8 +593,9 @@ function bd_deploy_handle_not_installed(PDO $pdo, array $agentRow, array $user, 
     $within = mp_security_gateway_within(mp_security_gateway_deadline(BD_DEPLOY_CLAIM_SECONDS), $transport);
     $unread = ['err', 'Milepost could not check Bitdefender right now, so nothing was changed. Try again shortly.'];
     $owner = bd_customer_agent_owner($pdo, $agentId);
-    $lists = bd_deploy_settlement_lists($pdo, bd_customer_sound_receipt($pdo, $deployment), $owner, $slug, $raw, $within);
-    if ($lists === null) return $unread;
+    $settlement = bd_deploy_settlement_lists($pdo, $deployment, $owner, $slug, $raw, $within);
+    if ($settlement === null) return $unread;
+    $lists = $settlement['lists'];
     if (!bd_request_still_allowed($pdo, $user)) return ['err', bd_deploy_reason_text('customer_authorization_changed')];
     $pdo->beginTransaction();
     try {
@@ -600,16 +622,19 @@ function bd_deploy_handle_not_installed(PDO $pdo, array $agentRow, array $user, 
         $open = array_map(static fn(int $i): ?string => $lists[$i]['customer'], array_keys($results, 'possible', true));
         $result = match (true) {
             in_array('installed', $results, true) => ['err', 'Bitdefender lists this computer, so it cannot be recorded as not installed.'],
-            $open === [] => null,
+            $open === [] && ($settlement['asked'] || $answer === BD_NOT_INSTALLED_UNCHECKED) => null,
+            $open === [] => ['err', 'Milepost can no longer read the Bitdefender company this installation belongs to, so it cannot check your answer. If you looked at the computer itself and Bitdefender is not on it, type '
+                . BD_NOT_INSTALLED_UNCHECKED . ' instead.'],
             in_array($owner['suite_customer_id'] ?? '', $open, true) => ['err', 'Bitdefender lists a computer that may be this one. Answer whether it is first.'],
-            in_array(null, $open, true) => ['err', 'The Bitdefender account still lists a computer that may be this one, so nothing was changed. Check that record in Bitdefender first.'],
+            in_array(null, $open, true) => ['err', 'Bitdefender still lists a computer that may be this one, so nothing was changed. Check that record in Bitdefender first.'],
             default => ['err', 'For the client this computer belonged to before, Bitdefender still lists a computer that may be this one, so nothing was changed. Check that record in Bitdefender first.'],
         };
         if ($result === null) {
             bd_deploy_clear_unverified_match($pdo, (int)$current['id']);
             if (!bd_deploy_transition($pdo, (int)$current['id'], 'failed', 'staff_not_installed', $actor['id'], 'portal')) throw new RuntimeException('Installation changed');
             if (bd_recovery_storage_ready($pdo)) bd_exchange_settle($pdo, (int)$current['id']);
-            mp_audit_write($pdo, tenant_require(), $actor['id'], $agentId, 'bitdefender_not_installed', 'deployment=' . (int)$current['id'], client_ip(), true);
+            mp_audit_write($pdo, tenant_require(), $actor['id'], $agentId, 'bitdefender_not_installed',
+                'deployment=' . (int)$current['id'] . ($settlement['asked'] ? '' : ' company=unreadable'), client_ip(), true);
             $result = ['ok', 'Recorded. Nothing was started. You can now review a new installation for this computer.'];
         }
         $pdo->commit();

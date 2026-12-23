@@ -92,7 +92,7 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?ar
       <?php endif; ?>
 
       <?php if (in_array((string)$deployment['state'], bd_deploy_reconcile_states(), true)):
-          // The question below covers the client's list. The whole account's list names its records differently,
+          // The question below covers the client's list. The account's own list names its records differently,
           // so a choice from there stays visible next to it.
           $asked = ($context['match_question'] ?? []) !== []
               && ($context['match_choices'] === [] || bd_customer_deployment($deployment));
@@ -142,7 +142,8 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?ar
     <?php elseif (!$context['may_request']): ?>
       <p class="muted">An admin or technician must confirm a Bitdefender installation on this computer.</p>
     <?php elseif (($context['customer'] ?? null) !== null): ?>
-      <?php if ($installStep === 'install'): ?>
+      <?php // Milepost asks about a computer's own name only. A shared display name is a hint, and must not end here.
+      if ($installStep === 'install' || !empty($status['name_only'])): ?>
       <?php if (($context['current_package_name'] ?? null) !== null): ?><p>Current package for this client: <strong><?= e($context['current_package_name']) ?></strong></p><?php endif; ?>
       <p><a class="btn" href="<?= e(bd_customer_install_url((int)$agent['client_id'], (int)$agent['id'])) ?>">Review client installation in Protection</a></p>
       <?php endif; ?>

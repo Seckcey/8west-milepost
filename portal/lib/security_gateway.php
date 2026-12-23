@@ -940,6 +940,12 @@ function mp_security_gateway_normalize_endpoint(array $raw, string $tenant, bool
     ];
 }
 
+/** When Bitdefender last heard from a computer. It keeps the last details of one that is off, so a fresh read alone is no contact. */
+function mp_security_gateway_endpoint_contact(array $endpoint): ?string
+{
+    return ($endpoint['online_state'] ?? null) === 'online' ? $endpoint['observed_at'] ?? null : $endpoint['last_seen_at'] ?? null;
+}
+
 /** @return array{ok:bool,data?:list<array<string,mixed>>,error?:string} */
 function mp_security_gateway_read_endpoints(
     string $tenant,

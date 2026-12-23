@@ -6,7 +6,8 @@ const BD_WORKER_LIMIT = 200;
 
 /**
  * Every unfinished installation, and every one an earlier version closed without proof, the one nobody has
- * looked at longest first, so a long list never starves its end. No new jobs.
+ * looked at longest first, so a long list never starves its end. An archived computer that already needs a
+ * check has nobody to ask, so it is left alone. No new jobs.
  */
 function bd_worker_candidates(PDO $pdo): array
 {
@@ -15,7 +16,8 @@ function bd_worker_candidates(PDO $pdo): array
         LEFT JOIN agents a ON a.id = d.agent_id AND a.tenant_id = :agent_tenant'
         . ($ready ? ' LEFT JOIN bitdefender_install_exchanges x ON x.deployment_id = d.id AND x.tenant_id = :exchange_tenant' : '') . '
         WHERE d.tenant_id = :tenant AND ((d.state NOT IN (\'succeeded\',\'failed\',\'canceled\',\'unknown\')
-          AND (a.is_archived = 0 OR d.idempotency_key LIKE \'bdc-%\')) OR (a.is_archived = 0 AND ' . bd_deploy_unproven_ending_sql($pdo) . '))
+          AND (a.is_archived = 0 OR (d.idempotency_key LIKE \'bdc-%\' AND d.state <> \'pending_verification\')))
+          OR (a.is_archived = 0 AND ' . bd_deploy_unproven_ending_sql($pdo) . '))
         ORDER BY ' . ($ready ? 'x.checked_at IS NOT NULL, x.checked_at, ' : '') . 'd.id LIMIT ' . (BD_WORKER_LIMIT + 1));
     $st->execute(['tenant' => tenant_require(), 'agent_tenant' => tenant_require()] + ($ready ? ['exchange_tenant' => tenant_require()] : []));
     return $st->fetchAll() ?: [];
@@ -46,7 +48,7 @@ function bd_worker_pass(PDO $pdo, string $slug, callable $readEndpoint, int $bud
     $customer = static function (string $scope, string $customerId) use ($readCustomer, &$reads): array {
         try {
             return $reads[$customerId] ??= $readCustomer !== null ? $readCustomer($scope, $customerId)
-                : bd_customer_read($scope, $customerId, 'endpoints', is_array($raw = cfg('security_gateway', [])) ? $raw : []);
+                : bd_customer_read_explained($scope, $customerId, 'endpoints', is_array($raw = cfg('security_gateway', [])) ? $raw : []);
         } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
         catch (Throwable) { return $reads[$customerId] = ['ok' => false, 'error' => 'transport_error']; }
     };
@@ -87,8 +89,8 @@ function bd_worker_check(PDO $pdo, string $slug, array $candidate, callable $rea
         $waiting = in_array($deployment['state'], bd_deploy_reconcile_states(), true);
         $reconciled = bd_customer_reconcile($pdo, is_array($agent) ? $agent : [], $deployment, $slug, $customer);
         $result['checked']++; $result['advanced'] += count($reconciled['advanced']);
-        // Only an installation that waits for Bitdefender's evidence can miss it.
-        if ($waiting && !$reconciled['provider_available']) $result['unavailable']++;
+        // Only an installation that waits for Bitdefender's evidence can miss it, and only when Bitdefender was asked.
+        if ($waiting && $reconciled['provider_available'] === false) $result['unavailable']++;
         return;
     }
     if (!is_array($agent) || !is_array($deployment)

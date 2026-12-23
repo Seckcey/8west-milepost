@@ -535,14 +535,11 @@ function bd_deploy_apply_ledger_links(array $endpoints, array $links, int $agent
 
 /* ── Agent reports: the agent-side ladder, walked in the agent's own order ──────────── */
 
-/**
- * Does this record say anything about the computer after its installation was approved? Bitdefender keeps
- * the last details of a computer that is offline, so a fresh read alone does not make them recent.
- */
+/** Does this record say anything about the computer after its installation was approved? */
 function bd_deploy_record_seen_since(array $record, string $approvedAt): bool
 {
     $since = strtotime($approvedAt . ' UTC');
-    $contact = ($record['online_state'] ?? null) === 'online' ? $record['observed_at'] ?? null : $record['last_seen_at'] ?? null;
+    $contact = mp_security_gateway_endpoint_contact($record);
     return is_string($contact) && strtotime($contact) >= $since && strtotime((string)($record['observed_at'] ?? '')) >= $since;
 }
 
@@ -622,6 +619,7 @@ function bd_deploy_recovery_reasons(): array
         'report_conflict',     // the computer's reports contradict each other
         'enrollment_overdue',  // installed, but Bitdefender has not confirmed the computer for a day
         'record_gone',         // Bitdefender confirmed a part, and then its record disappeared
+        'record_rejected',     // staff said the record that confirmed it is not this computer
         'staff_not_installed', // an admin or technician checked: Bitdefender is not on the computer
         // Why the Gateway gave no link. None was delivered.
         'customer_company_not_linked', 'customer_gateway_busy', 'customer_gateway_slow', 'customer_gateway_unavailable',

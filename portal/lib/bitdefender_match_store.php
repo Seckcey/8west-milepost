@@ -46,7 +46,7 @@ function bd_match_decision_rows(PDO $pdo): array
     }
 }
 
-/** The answers for one computer, keyed by record. Without a company (an account-wide list) every answer counts. */
+/** The answers for one computer, keyed by record. Without a company (the account's own list) every answer counts. */
 function bd_match_decisions(PDO $pdo, int $agentId, ?string $companyRef): array
 {
     $answers = [];
@@ -57,7 +57,7 @@ function bd_match_decisions(PDO $pdo, int $agentId, ?string $companyRef): array
 }
 
 /**
- * Account-wide lists name a record differently from a client's list, so an old record rejected there
+ * The account's own list names a record differently from a client's list, so an old record rejected there
  * cannot be recognised here. For a computer with a rejected record a person must choose. For a linked
  * $deployment only a choice made after the last rejection still holds.
  */
@@ -153,20 +153,12 @@ function bd_match_without_old(array $endpoints, array $answers): array
     return array_values(array_filter($endpoints, static fn(array $item): bool => ($answers[$item['endpoint_ref'] ?? ''] ?? null) !== 'old_record'));
 }
 
-/** The record that verified the computer's installation. Bitdefender proved whose it is, so it is not up for an answer. */
-function bd_match_verified_record(?array $deployment): ?string
-{
-    return ($deployment['state'] ?? '') === 'succeeded' ? $deployment['endpoint_ref'] : null;
-}
-
 /** Ask while a match is open or an installation needs a check, and keep a given answer in view so it can be changed. */
 function bd_match_question(array $match, ?array $deployment): array
 {
     $unsettled = ($deployment['state'] ?? null) === 'pending_verification';
     if ($deployment !== null && bd_deploy_state_in_flight((string)$deployment['state']) && !$unsettled) return [];
-    $verified = bd_match_verified_record($deployment);
-    $choices = array_values(array_filter($match['choices'], static fn(array $choice): bool => $choice['endpoint_ref'] !== $verified));
-    return $unsettled || $match['result'] === 'possible' || array_filter(array_column($choices, 'answer')) !== [] ? $choices : [];
+    return $unsettled || $match['result'] === 'possible' || array_filter(array_column($match['choices'], 'answer')) !== [] ? $match['choices'] : [];
 }
 
 /**
@@ -192,10 +184,14 @@ function bd_match_result(PDO $pdo, array $agentRow, array $endpoints, ?string $c
     foreach ($links as $link) {
         if ($link['agent_id'] === $agentId && isset($listed[$link['endpoint_ref']])) $candidates['owned'] ??= $link['endpoint_ref'];
     }
-    // Every record a person can answer for, with the answer already given. Another computer's record is not offered.
-    $offered = bd_deploy_match_candidates($agentRow, array_map(
-        static fn(array $item): array => ($answers[$item['endpoint_ref'] ?? ''] ?? null) === 'same_computer'
-            ? array_replace($item, ['milepost_linked' => false, 'milepost_agent_id' => null]) : $item, $applied));
+    // Every record a person can answer for, with the answer already given. An answered one stays in view, also under another
+    // name, because the answer may be wrong. Another computer's record is offered only if staff called it this one too.
+    $others = array_column(array_filter($links, static fn(array $link): bool => $link['agent_id'] !== $agentId), 'agent_id', 'endpoint_ref');
+    $answered = array_filter($endpoints, static fn(array $item): bool => match ($answers[$item['endpoint_ref'] ?? ''] ?? null) {
+        'same_computer' => true, 'old_record' => !isset($others[$item['endpoint_ref']]), default => false,
+    });
+    $offered = bd_deploy_match_candidates($agentRow, [...array_map(static fn(array $item): array => ['name' => (string)$agentRow['hostname'],
+        'milepost_linked' => false, 'milepost_agent_id' => null] + $item, $answered), ...$applied]);
     $choices = [];
     foreach ([...$offered['name'], ...$offered['fqdn']] as $choice) {
         $record = $listed[$choice['endpoint_ref']];
@@ -211,6 +207,23 @@ function bd_match_result(PDO $pdo, array $agentRow, array $endpoints, ?string $c
         default => 'none',
     }, 'candidates' => $candidates, 'choices' => $choices, 'evidence' => $companyRef === null ? null
         : bd_match_evidence($pdo, $agentRow, $companyRef, array_column([...$named['name'], ...$named['fqdn']], 'endpoint_ref'))];
+}
+
+/** Write one answer over the one before. The caller holds the tenant lock, so it is the only writer. */
+function bd_match_save_answer(PDO $pdo, array $owner, string $company, string $ref, string $decision, int $userId): void
+{
+    // An answer from the computer's former client is replaced too.
+    $known = tenant_prepare($pdo, 'SELECT id FROM bitdefender_match_decisions
+        WHERE tenant_id = :tenant AND agent_id = :agent AND company_ref = :company AND endpoint_ref = :endpoint');
+    $known->execute(['tenant' => tenant_require(), 'agent' => (int)$owner['id'], 'company' => $company, 'endpoint' => $ref]);
+    $write = $known->fetchColumn() !== false
+        ? tenant_prepare($pdo, 'UPDATE bitdefender_match_decisions SET client_id = :client, decision = :decision, decided_by = :user, decided_at = :now
+            WHERE tenant_id = :tenant AND agent_id = :agent AND company_ref = :company AND endpoint_ref = :endpoint')
+        : tenant_prepare($pdo, 'INSERT INTO bitdefender_match_decisions
+            (tenant_id, agent_id, client_id, company_ref, endpoint_ref, decision, decided_by, decided_at)
+            VALUES (:tenant, :agent, :client, :company, :endpoint, :decision, :user, :now)');
+    $write->execute(['now' => bd_utc(), 'tenant' => tenant_require(), 'agent' => (int)$owner['id'], 'client' => (int)$owner['client_id'], 'company' => $company,
+        'endpoint' => $ref, 'decision' => $decision, 'user' => $userId]);
 }
 
 /**
@@ -250,32 +263,33 @@ function bd_match_handle_answer(PDO $pdo, array $agentRow, array $user, array $p
         $offered = $computer === null ? [] : array_column(bd_match_result($pdo, $computer, $read['data'], $company, $unverified)['choices'], null, 'endpoint_ref');
         $saved = ['err', 'That record is no longer offered for this computer. Refresh the page and look again.'];
         if ($active && $actor !== null && $current !== null && (int)$current['client_id'] === (int)$owner['client_id']
-            && $current['suite_customer_id'] === $owner['suite_customer_id'] && isset($offered[$ref])
-            && bd_match_verified_record($deployment) !== $ref) {
-            // The latest answer counts: a link it contradicts is gone. The whole account's list names its records differently.
-            if ($unverified !== null && ($decision === 'old_record' ? $unverified === $ref : $unverified !== $ref && bd_customer_deployment($deployment))) {
+            && $current['suite_customer_id'] === $owner['suite_customer_id'] && isset($offered[$ref])) {
+            // Bitdefender confirmed the installation with this very record. Without it nobody knows whether it worked.
+            $undone = $decision === 'old_record' && ($deployment['state'] ?? null) === 'succeeded' && $deployment['endpoint_ref'] === $ref;
+            if ($undone) bd_deploy_put_back($pdo, $deployment, 'record_rejected', $actor['id'], 'portal');
+            // The latest answer counts: a link it contradicts is gone. The account's own list names its records differently.
+            if ($undone || ($unverified !== null && ($decision === 'old_record' ? $unverified === $ref : $unverified !== $ref && bd_customer_deployment($deployment)))) {
                 bd_deploy_clear_unverified_match($pdo, (int)$deployment['id']);
             }
-            // The tenant lock makes this the only writer. An answer from the computer's former client is replaced too.
-            $known = tenant_prepare($pdo, 'SELECT id FROM bitdefender_match_decisions
-                WHERE tenant_id = :tenant AND agent_id = :agent AND company_ref = :company AND endpoint_ref = :endpoint');
-            $known->execute(['tenant' => tenant_require(), 'agent' => $agentId, 'company' => $company, 'endpoint' => $ref]);
-            $write = $known->fetchColumn() !== false
-                ? tenant_prepare($pdo, 'UPDATE bitdefender_match_decisions SET client_id = :client, decision = :decision, decided_by = :user, decided_at = :now
-                    WHERE tenant_id = :tenant AND agent_id = :agent AND company_ref = :company AND endpoint_ref = :endpoint')
-                : tenant_prepare($pdo, 'INSERT INTO bitdefender_match_decisions
-                    (tenant_id, agent_id, client_id, company_ref, endpoint_ref, decision, decided_by, decided_at)
-                    VALUES (:tenant, :agent, :client, :company, :endpoint, :decision, :user, :now)');
-            $write->execute(['now' => bd_utc(), 'tenant' => tenant_require(), 'agent' => $agentId, 'client' => (int)$owner['client_id'], 'company' => $company,
-                'endpoint' => $ref, 'decision' => $decision, 'user' => $actor['id']]);
+            bd_match_save_answer($pdo, $current, $company, $ref, $decision, $actor['id']);
             mp_audit_write($pdo, tenant_require(), $actor['id'], $agentId, 'bitdefender_match_answer', 'endpoint=' . $ref . ' answer=' . $decision, client_ip(), true);
-            $saved = ['ok', $decision === 'same_computer' ? 'Saved. Bitdefender is already on this computer, so Milepost will not install it again.'
-                : 'Saved as an old record. Nothing was started.'];
+            $saved = ['ok', match (true) {
+                $decision === 'same_computer' => 'Saved. Bitdefender is already on this computer, so Milepost will not install it again.',
+                $undone => 'Saved as an old record. That record had confirmed the installation, so Milepost needs to check this computer again. Nothing was started.',
+                default => 'Saved as an old record. Nothing was started.',
+            }];
         }
         $pdo->commit();
         return $saved;
     } catch (BdMatchAnswersUnavailable) { $pdo->rollBack(); return ['err', 'Milepost could not read the earlier answers right now, so nothing was saved. Try again shortly.']; }
-    catch (Throwable $e) { if ($pdo->inTransaction()) $pdo->rollBack(); throw $e; }
+    catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        // The database refuses to put an installation back in question while a paid order holds the computer.
+        if ($e instanceof PDOException && (int)($e->errorInfo[1] ?? 0) === 1644) {
+            return ['err', 'A paid installation for this computer is not finished yet, so nothing was saved. Answer again when it is.'];
+        }
+        throw $e;
+    }
 }
 
 /** The question both the install page and the computer page show. */

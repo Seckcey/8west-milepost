@@ -94,10 +94,14 @@ test('only provider evidence can close a deployment', () => {
 });
 
 test('only provider evidence, read by the reconcile loop, moves a deployment past the install', () => {
-  // The endpoint page reconciles before it renders, through the two READ-ONLY gateway readers.
+  // The endpoint page reconciles before it renders, through READ-ONLY gateway readers. The account's list is
+  // read together with the report that says whether it is complete.
   assert.match(STORE, /function bd_deploy_reconcile\(/);
   assert.match(STORE, /bd_deploy_reconcile\(\s*\$pdo,\s*\$agentRow,\s*\$deployment,\s*\$slug,/);
-  assert.match(STORE, /mp_security_gateway_read_endpoints\(\$tenant, \$rawConfig, \$transport\)/);
+  assert.match(STORE, /bd_deploy_account_list\(\$tenant, \$rawConfig, \$transport\)/);
+  const recovery = read('portal/lib/bitdefender_install_recovery.php');
+  const list = recovery.slice(recovery.indexOf('function bd_deploy_account_list('), recovery.indexOf('function bd_deploy_settlement_lists('));
+  assert.deepEqual([...new Set(list.match(/mp_security_gateway_\w+(?=\()/g))].sort(), ['mp_security_gateway_read_endpoints', 'mp_security_gateway_read_summary']);
   assert.match(STORE, /mp_security_gateway_read_endpoint\(\$tenant, \$ref, \$rawConfig, \$transport\)/);
   // Every reconcile move is recorded as the provider's word, never the agent's.
   assert.match(STORE, /bd_deploy_transition\(\$pdo, \$id, \$to, bd_deploy_reconcile_reason\(\$to\), null, 'reconcile'\)/);
