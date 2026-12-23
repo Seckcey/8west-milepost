@@ -101,12 +101,12 @@ $html = $draw(bd_group_result_render(...), ['error' => null, 'computers' => [$li
 view_check(str_contains($html, 'role="status"') && str_contains($html, 'Installation started on 1 of 3 computers.') && str_contains($html, '2 were already recorded.')
     && substr_count($html, 'Started.') === 1 && str_contains($html, '<strong>A</strong>: ' . BD_DEPLOY_ALREADY_RECORDED), 'sent again: what is new, and what was recorded before');
 $session = [];
-foreach ([6 => 'first', 7 => 'other client'] as $client => $error) bd_group_keep_result($session, $client, ['error' => $error]);
-bd_group_keep_result($session, 6, ['error' => 'second']);
-view_check(bd_group_take_results($session, 6) === [['error' => 'first'], ['error' => 'second']] && bd_group_take_results($session, 6) === []
-    && bd_group_take_results($session, 7) === [['error' => 'other client']], 'two results at the same moment are both shown, once, and only for their client');
-foreach (range(1, 9) as $n) bd_group_keep_result($session, 6, ['error' => (string)$n]);
-view_check(array_column(bd_group_take_results($session, 6), 'error') === ['5', '6', '7', '8', '9'], 'the session keeps five at most');
+foreach ([[1, 6, 'first'], [1, 7, 'other client'], [2, 6, 'other tenant'], [1, 6, 'second']] as [$tenant, $client, $error]) bd_group_keep_result($session, $tenant, $client, ['error' => $error]);
+view_check(bd_group_take_results($session, 1, 6) === [['error' => 'first'], ['error' => 'second']] && bd_group_take_results($session, 1, 6) === []
+    && bd_group_take_results($session, 1, 7) === [['error' => 'other client']] && bd_group_take_results($session, 2, 6) === [['error' => 'other tenant']],
+    'two results at the same moment are both shown, once, and only for their client and tenant');
+foreach (range(1, 9) as $n) bd_group_keep_result($session, 1, 6, ['error' => (string)$n]);
+view_check(array_column(bd_group_take_results($session, 1, 6), 'error') === ['5', '6', '7', '8', '9'], 'the session keeps five at most');
 view_check($draw(bd_group_result_render(...), ['error' => 'Whole <no>.', 'computers' => []]) !== '' && trim($draw(bd_group_result_render(...), ['error' => 'Whole <no>.', 'computers' => []]))
     === '<p role="alert" class="alert">Whole &lt;no&gt;.</p>', 'the whole request refused');
 view_check(bd_group_url(6, [11, 12]) === 'bitdefender_group.php?client_id=6&agent_ids%5B0%5D=11&agent_ids%5B1%5D=12' && bd_group_url(6) === 'bitdefender_group.php?client_id=6', 'the address of a review');

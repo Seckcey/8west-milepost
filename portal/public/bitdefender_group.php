@@ -38,7 +38,12 @@ if ($method === 'POST') {
     $result = bd_group_handle_request(db(), $user, $clientId, $_POST);
     session_start_secure();
     header('Cache-Control: no-store, private');
-    bd_group_keep_result($_SESSION, $clientId, $result);
+    // Whoever signed out meanwhile leaves no result behind.
+    if (!bd_request_still_allowed(db(), $user)) {
+        http_response_code(403);
+        exit('Unavailable');
+    }
+    bd_group_keep_result($_SESSION, $tenantId, $clientId, $result);
     header('Location: ' . mp_bd_workspace_url('computers', $clientId), true, 303);
     exit;
 }
