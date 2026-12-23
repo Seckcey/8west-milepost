@@ -10,6 +10,7 @@ require_once __DIR__ . '/bitdefender_saved_software.php';
 require_once __DIR__ . '/bitdefender_protection_store.php';
 require_once __DIR__ . '/bitdefender_match_store.php';
 require_once __DIR__ . '/bitdefender_computer_status.php';
+require_once __DIR__ . '/bitdefender_customer_install_view.php';   // bd_install_other_av()
 
 const MP_BD_COMPUTERS_PER_PAGE = 100;
 
@@ -201,7 +202,8 @@ function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $cl
             $installation = $installations[$agent] ?? null;
             if (($installation['company_ref'] ?? '') !== ($own['company_ref'] ?? '')) unset($installation['modules']);   // approved for another company than this report is about
             $record = $state['record'] ?? (isset($installation['modules']) ? mp_bd_saved_named_record($row, $installation, $endpoints, $links, $said === null ? null : $decisions) : null);
-            $status = mp_bd_computer_status($state, $installation, mp_bd_saved_facts($row, $state, $installation, $record, $report['state'], strtotime($report['checked_at'])));
+            // The row names the same other antivirus as the review it leads to.
+            $status = mp_bd_computer_status(['other_av' => bd_install_other_av(['protection' => $state])] + $state, $installation, ['connections' => $customersOn] + mp_bd_saved_facts($row, $state, $installation, $record, $report['state'], strtotime($report['checked_at'])));
             $result['total']++;
             $result['counts'][$status['key']]++;
             if ($check !== null) $result['covered']++;

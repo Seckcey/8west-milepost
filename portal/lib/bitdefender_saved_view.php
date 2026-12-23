@@ -201,10 +201,12 @@ function mp_bd_saved_render_results(array $list, array $view, int $clientId, arr
         'protected' => $list['covered'] > 0 ? 'of ' . (int)$list['covered'] . ' checked' : 'no current check', 'unknown' => 'not enough evidence to decide'];
     // Servers are installed one at a time, and one computer alone has its own button.
     $pick = static fn(array $row): bool => $choosing && $clientId > 0 && $row['status']['button'] === 'install' && mp_os_name_is_workstation((string)$row['agent']['os_name']);
+    // One client that is not connected has the link to Client setup above the counts, so its rows do not repeat it.
+    $connectAbove = ($list['report'] ?? null) === 'not_connected';
     $picking = count(array_filter($list['rows'], $pick)) > 1;
     ?>
 <div data-bd-saved-results>
-    <?php if (($list['report'] ?? null) === 'not_connected'): ?>
+    <?php if ($connectAbove): ?>
       <p class="bd-notice">This client is not connected to a Bitdefender company yet. <?= $list['oldest'] === null ? '' : 'Until then, Milepost looks for its computers in the list of your whole Bitdefender account. ' ?><a href="<?= e(mp_bd_workspace_url('setup', $clientId)) ?>">Open Client setup</a></p>
     <?php endif; ?>
 <?php mp_bd_saved_render_words(mp_bd_saved_words($list, $clientId, $clientNames, $now)); ?>
@@ -256,21 +258,22 @@ function mp_bd_saved_render_results(array $list, array $view, int $clientId, arr
     <?php if ($picking): ?>
     <form id="bd-group" class="bd-group-bar" method="get" action="bitdefender_group.php" data-bd-max="<?= BD_GROUP_MAX_COMPUTERS ?>">
       <input type="hidden" name="client_id" value="<?= $clientId ?>">
-      <span role="status" data-bd-picked>Tick up to <?= BD_GROUP_MAX_COMPUTERS ?> computers to install on all of them at once.</span>
-      <button class="btn-primary btn-sm" type="submit">Review installation</button>
+      <span role="status" data-bd-picked>Tick up to <?= BD_GROUP_MAX_COMPUTERS ?> computers to install on all of them at once. Servers are installed one at a time.</span>
+      <button class="btn-ghost btn-sm" type="submit">Review installation</button>
     </form>
     <?php endif; ?>
     <div class="bd-table-scroll bd-computer-directory"><table><caption class="sr-only">Managed computers, their protection and the next step</caption><thead><tr><?php if ($picking): ?><th scope="col" data-bd-pick><span class="sr-only">Choose</span></th><?php endif; ?><th scope="col">Computer</th><?php if ($clientId === 0): ?><th scope="col">Client</th><?php endif; ?><th scope="col">Protection</th><th scope="col">Last seen</th><th scope="col">Next step</th></tr></thead><tbody>
       <?php foreach ($list['rows'] as $row): $agent = $row['agent']; $status = $row['status']; ?>
         <tr data-bd-computer-row data-bd-state="<?= e($status['key']) ?>">
-          <?php if ($picking): ?><td data-bd-pick><?php if ($pick($row)): ?><input type="checkbox" form="bd-group" name="agent_ids[]" value="<?= (int)$agent['id'] ?>" aria-label="Choose <?= e($row['name']) ?>"><?php endif; ?></td><?php endif; ?>
+          <?php if ($picking): ?><td data-bd-pick><?php if ($pick($row)): ?><label><input type="checkbox" form="bd-group" name="agent_ids[]" value="<?= (int)$agent['id'] ?>" aria-label="Choose <?= e($row['name']) ?>"></label><?php endif; ?></td><?php endif; ?>
           <td><a class="bd-device-name" href="<?= e(mp_bd_computer_button_url('open_computer', $agent)) ?>"><?= e($row['name']) ?></a><small><?= e((string)$agent['os_name']) ?> · Agent <?= e((string)$agent['agent_version'] ?: 'not reported') ?></small></td>
           <?php if ($clientId === 0): ?><td data-label="Client"><?= e($row['client']) ?></td><?php endif; ?>
           <td data-bd-verdict><span class="<?= e(trim('tag ' . MP_BD_STATE_TAGS[$status['key']])) ?>"><?= e($status['label']) ?></span><small><?= e($status['sentence']) ?></small>
             <?php if ($row['no_av']): ?><strong class="tag tag-st-open"><?= e(MP_BD_NO_AV) ?></strong><?php endif; ?>
-            <?php foreach ($status['notes'] as $note): ?><small><?= e($note) ?></small><?php endforeach; ?></td>
+            <?php foreach ($status['notes'] as $note): ?><small><?= e($note) ?></small><?php endforeach; ?>
+            <?php if ($status['button'] === 'install' && mp_os_name_is_server((string)$agent['os_name'])): ?><small>Windows server. Installing on a server from Milepost has not been tested yet.</small><?php endif; ?></td>
           <td data-label="Last seen"><?= e(mp_bd_workspace_time($agent['last_seen_at'] ?? null)) ?></td>
-          <td><?php if ($status['button'] !== null) mp_bd_saved_render_button($status['button'], $agent); ?></td></tr>
+          <td><?php if ($status['button'] !== null && !($connectAbove && $status['button'] === 'set_up_client')) mp_bd_saved_render_button($status['button'], $agent); ?></td></tr>
       <?php endforeach; ?>
     </tbody></table></div>
     <?php if ($list['pages'] > 1): ?>

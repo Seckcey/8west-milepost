@@ -117,10 +117,15 @@ sv_check(str_contains($other, '1 computer in Bitdefender is') && str_contains($o
 /* ── Choosing several computers for one installation ── */
 $box = static fn(int $id, string $name): string => '<input type="checkbox" form="bd-group" name="agent_ids[]" value="' . $id . '" aria-label="Choose ' . $name . '">';
 sv_check(str_contains($rows($html)[0], $box(1, '&lt;b&gt;front&lt;/b&gt;')) && str_contains($rows($html)[1], $box(4, 'till-4')) && substr_count($html, 'type="checkbox"') === 2, 'only computers Milepost would install on can be ticked, and none is ticked before');
-sv_check(preg_match('~<form id="bd-group"[^>]*method="get" action="bitdefender_group.php" data-bd-max="10">\s*<input type="hidden" name="client_id" value="21">.*?up to 10 .*?<button[^>]*type="submit">Review installation</button>\s*</form>~s', $html) === 1, 'what is ticked goes to the one review');
+sv_check(preg_match('~<form id="bd-group"[^>]*method="get" action="bitdefender_group.php" data-bd-max="10">\s*<input type="hidden" name="client_id" value="21">.*?Tick up to 10 computers to install on all of them at once\. Servers are installed one at a time\.</span>\s*<button class="btn-ghost btn-sm" type="submit">Review installation</button>\s*</form>~s', $html) === 1, 'what is ticked goes to the one review, and the button is not the blue one before');
 $server = $row(6, 'unprotected', 'dc', 'install', os: 'Windows Server 2022');
 $one = $draw(['rows' => [$front, $server, $installing]]);
 sv_check(!str_contains($one, 'type="checkbox"') && !str_contains($one, 'bd-group') && $button($rows($one)[1])[0][2] === 'Install', 'a server is installed by itself, and one computer alone needs no list');
+$untested = '<small>Windows server. Installing on a server from Milepost has not been tested yet.</small>';
+sv_check(str_contains($rows($one)[1], $untested) && substr_count($one, $untested) === 1 && !str_contains($html, $untested), 'the warning about a server stands beside its Install, and beside no other');
+foreach ([['protected', 'open_report', 'Windows Server 2022'], ['unprotected', 'update_agent', 'Windows Server 2022'], ['unprotected', 'install', 'Windows']] as [$key, $next, $os]) {
+    sv_check(!str_contains($draw(['rows' => [$row(6, $key, 'dc', $next, os: $os)]]), 'Windows server.'), "not said for $next on $os");
+}
 sv_check(!str_contains($draw(client: 0), 'type="checkbox"') && !str_contains($draw(client: 0), 'bd-group'), 'computers of several clients cannot be put together');
 ob_start();
 mp_bd_saved_render_results($list, $plain, 21, $names, $now, choosing: false);
@@ -134,6 +139,12 @@ $looked = 'Until then, Milepost looks for its computers in the list of your whol
 sv_check(strpos($unconnected, 'is not connected to a Bitdefender company yet.') < strpos($unconnected, 'data-bd-checked') && str_contains($unconnected, $looked), 'that comes first, with the list its check is about');
 sv_check(!str_contains($draw(['report' => 'not_connected', 'oldest' => null, 'newest' => null, 'covered' => 0]), $looked), 'and no list is named when none counts');
 sv_check(!str_contains($html, 'Client setup') && !str_contains($html, 'Account report'), 'nothing of it otherwise');
+$waiting = ['rows' => [$row(5, 'unprotected', 'till-5', 'set_up_client'), $row(6, 'look', 'till-6', 'open_computer')]];
+$inOne = $rows($draw(['report' => 'not_connected'] + $waiting));
+sv_check($button($inOne[0]) === [] && str_contains($inOne[0], 'Because.') && $button($inOne[1])[0][2] === 'Open computer', 'its rows do not repeat the link above them, and keep every other button');
+foreach (['all clients' => [$waiting, 0], 'no link above' => [['report' => null] + $waiting, 21], 'a client without a package' => [['report' => 'ok'] + $waiting, 21]] as $name => [$change, $client]) {
+    sv_check($button($rows($draw($change, client: $client))[0])[0][2] === 'Set up client', "the row has the button: $name");
+}
 $account = static fn(array $payload, array $more = []): array => ['account' => $more + ['state' => 'ok', 'level' => 'current', 'checked_at' => $now - 60, 'failed_at' => null, 'failure_code' => '',
     'payload' => $payload + ['configured' => true, 'enabled' => true, 'last_source_mode' => 'live', 'sync_health' => ['last_success_at' => '2026-12-22T14:00:00Z']]]];
 $known = $draw($account([]));
