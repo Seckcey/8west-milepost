@@ -13,8 +13,9 @@ const MP_BD_SAVED_BACKGROUND_SECONDS = 90;
 const MP_BD_SAVED_VISIT_SECONDS = 25;
 /** The Gateway makes the calls of one question one after the other, each in 0.18 to 0.28 seconds. */
 const MP_BD_SAVED_SECONDS_PER_CALL = 0.28;
-/** What is read every few hours and was never read waits behind everything that is this long overdue. */
-const MP_BD_SAVED_FIRST_ROUND_SECONDS = 900;
+const MP_BD_SAVED_FASTEST_CALL = 0.18;
+/** What is read only every few hours waits behind everything that is this long overdue: its first round, its next ones and its retries. */
+const MP_BD_SAVED_GIVE_WAY_SECONDS = 900;
 /** The background check begins this often (cron/bitdefender_status_refresh.php). */
 const MP_BD_SAVED_RUN_SECONDS = 300;
 
@@ -115,14 +116,18 @@ function mp_bd_saved_refresh(PDO $pdo, string $slug, array $raw, int $scope, str
         $outcome = ['state' => 'not_connected', 'checked_at' => $companies['checked_at']];
         $calls = 0;
     } else {
+        $seconds = min($seconds, MP_BD_SAVED_BACKGROUND_SECONDS);
+        $end = mp_security_gateway_deadline($seconds);
         try {
-            $outcome = mp_bd_saved_ask($slug, $raw, $kind, $ticket['customer_id'], $config, mp_bd_saved_transport(min($seconds, MP_BD_SAVED_BACKGROUND_SECONDS), $transport));
+            $outcome = mp_bd_saved_ask($slug, $raw, $kind, $ticket['customer_id'], $config, mp_bd_saved_transport($seconds, $transport));
         } catch (TenantScopeMissing|TenantNotScoped $e) {
             throw $e;
         } catch (Throwable $e) {
             error_log("Bitdefender status \"$kind\" could not be checked. " . get_class($e));
             $outcome = ['failure' => 'unavailable'];
         }
+        // Ended by our own time limit, which looks like a lost connection.
+        if (($outcome['failure'] ?? '') === 'unavailable' && hrtime(true) >= $end) $outcome['failure'] = 'slow';
         $calls = mp_bd_saved_calls($outcome['asked'] ?? $kind, $kind === 'companies' ? count($outcome['data']['companies'] ?? []) : count($companies['payload']['companies'] ?? []),
             is_array($outcome['data'] ?? null) && array_is_list($outcome['data']) ? count($outcome['data']) : 0);
     }
@@ -130,7 +135,7 @@ function mp_bd_saved_refresh(PDO $pdo, string $slug, array $raw, int $scope, str
     return ['result' => !$saved ? 'dropped' : (isset($outcome['failure']) ? 'failed' : 'saved'), 'calls' => $calls];
 }
 
-/** Every question of the bound tenant whose time has come, the longest overdue first. */
+/** Every question of the bound tenant whose time has come, the longest overdue first (see MP_BD_SAVED_GIVE_WAY_SECONDS). */
 function mp_bd_saved_due(PDO $pdo, string $slug, array $raw, int $now): array
 {
     $source = mp_bd_saved_source($slug, $raw);
@@ -145,17 +150,19 @@ function mp_bd_saved_due(PDO $pdo, string $slug, array $raw, int $now): array
     $order = 0;
     foreach (MP_BD_SAVED_KINDS as $kind => [$aboutClient, $interval]) {
         if (mp_bd_saved_config($slug, $raw, $kind) === null) continue;
-        $first = $interval > 600 ? $now - MP_BD_SAVED_FIRST_ROUND_SECONDS : 0;
         foreach ($aboutClient ? $customers : [0 => ''] as $scope => $customer) {
             $row = $known["$scope $kind"] ?? null;
-            // Never asked, or asked for another customer or Gateway. Without a time, someone is waiting for it: first of all.
-            $at = $row === null || $row['customer_id'] !== $customer || $row['source_hash'] !== $source ? $first
-                : ($row['due_at'] === null ? 0 : strtotime($row['due_at'] . ' UTC'));
-            if ($at <= $now) $due[] = [$at, $order++, (int)$scope, $kind];
+            // Never asked, or asked for another customer or Gateway: the longest overdue of its kind.
+            $asked = $row !== null && $row['customer_id'] === $customer && $row['source_hash'] === $source;
+            $since = $asked && $row['due_at'] !== null ? strtotime($row['due_at'] . ' UTC') : 0;
+            // Asked before and without a time: someone is waiting for it, so nothing goes before it.
+            $waitedFor = $asked && $row['due_at'] === null;
+            $at = $interval > 600 && !$waitedFor ? max($since, $now - MP_BD_SAVED_GIVE_WAY_SECONDS) : $since;
+            if ($at <= $now) $due[] = [$at, $since, $order++, (int)$scope, $kind];
         }
     }
     sort($due);
-    return array_map(static fn(array $row): array => [$row[2], $row[3]], $due);
+    return array_map(static fn(array $row): array => [$row[3], $row[4]], $due);
 }
 
 /**
@@ -196,9 +203,9 @@ function mp_bd_saved_pass(PDO $pdo, string $slug, array $raw, int $deadline, ?ca
             $done = ['result' => 'failed', 'calls' => 0];
         }
         $total[in_array($done['result'], ['saved', 'failed'], true) ? $done['result'] : 'skipped']++;
-        // One that failed does not say how far it came, so it counts as the calls that fit into its time.
+        // One that failed does not say how far it came, so it counts as the most calls that fit into its time.
         if ($done['result'] === 'failed' && mp_bd_saved_calls($kind, 0, 0) > 0) {
-            $done['calls'] = max($done['calls'], (int)ceil(($clock() - $began) / 1e9 / MP_BD_SAVED_SECONDS_PER_CALL));
+            $done['calls'] = max($done['calls'], (int)ceil(($clock() - $began) / 1e9 / MP_BD_SAVED_FASTEST_CALL));
         }
         $total['calls'] += $done['calls'];
     }
@@ -231,7 +238,8 @@ const MP_BD_SAVED_CHECK_NOW_AGE = 15;
  * asks only about the account; it never starts a sweep over all clients. All questions share one time limit.
  * What takes longer (a client with many computers) is left to the background check, which then takes it first.
  *
- * @return array{result:string,checked_at:?int,failure:string} result: queued, running, failed, saved, recent, no_client or off
+ * @return array{result:string,checked_at:?int,failure:string} result: queued, partly (the rest is queued), running, failed, saved, recent,
+ *   no_client or off
  */
 function mp_bd_saved_visit(PDO $pdo, string $slug, array $raw, string $tab, int $clientId, bool $checkNow = false, ?callable $transport = null): array
 {
@@ -250,8 +258,7 @@ function mp_bd_saved_visit(PDO $pdo, string $slug, array $raw, string $tab, int 
         $scope = in_array($kind, $client, true) ? $clientId : 0;
         if (mp_bd_saved_config($slug, $raw, $kind) !== null && mp_bd_saved_seconds($kind, $known[0]['companies'] ?? null, $known[$scope][$kind] ?? null) > $left) {
             $ticket = mp_bd_saved_begin($pdo, $source, $scope, $kind, $minAge);
-            if (!isset($ticket['skip'])) mp_bd_saved_ask_again($pdo, $scope, [$kind]);   // gives the ticket back
-            $results[$kind] = $ticket['skip'] ?? 'queued';
+            $results[$kind] = $ticket['skip'] ?? (mp_bd_saved_leave($pdo, $ticket) ? 'queued' : 'failed');
             continue;
         }
         $results[$kind] = mp_bd_saved_refresh($pdo, $slug, $raw, $scope, $kind, $minAge, $transport, $left)['result'];
@@ -276,5 +283,7 @@ function mp_bd_saved_visit(PDO $pdo, string $slug, array $raw, string $tab, int 
             break;
         }
     }
+    // What was read stands on the page at once, whatever still waits.
+    if ($out['result'] === 'queued' && array_intersect(['saved', 'failed'], $results) !== []) $out['result'] = 'partly';
     return $out;
 }

@@ -97,6 +97,13 @@ try {
   await t.now.click();
   await t.page.getByText('it runs in the background. Look again in 5 to 10 minutes.', { exact: false }).waitFor();
 
+  // Part of it could be read at once: that part is shown, whoever asked.
+  t = await open(['partly', 'partly']);
+  await t.isNew();
+  assert.equal(await t.note.textContent(), '');
+  await t.now.click();
+  await t.page.getByText('This check takes a while, so part of it runs in the background. Look again in 5 to 10 minutes.', { exact: true }).waitFor();
+
   // The answer of someone else's check is waited for.
   t = await open(['running', 'running', 'recent']);
   for (let i = 0; i < 40 && !t.loaded.length; i++) { await t.page.clock.runFor(1000); await new Promise(r => setTimeout(r, 25)); }

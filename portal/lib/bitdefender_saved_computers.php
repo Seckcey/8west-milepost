@@ -68,7 +68,7 @@ function mp_bd_saved_report(?array $client, ?array $answer, bool $customersOn, ?
  *
  * @param array{state?:string,q?:string,page?:int,agent?:int} $view one state, a search text, a page from 1, one computer
  * @return array{rows:list<array>,counts:array<string,int>,total:int,covered:int,no_av:int,matches:int,page:int,pages:int,
- *   oldest:?int,newest:?int,late:int,failed:array<int,array{at:int,code:string,shown:bool}>,unlinked:?list<array>,reported:?int,active_licenses:?int,
+ *   oldest:?int,newest:?int,expired:?int,late:int,failed:array<int,array{at:int,code:string,shown:bool}>,unlinked:?list<array>,reported:?int,active_licenses:?int,
  *   report:?string,account:?array,chosen:?array{agent:array,state:array}}
  */
 function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $clientId, bool $customersOn, array $view = [], ?int $now = null): array
@@ -98,7 +98,7 @@ function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $cl
 
     $order = array_flip(array_keys(MP_BD_COMPUTER_STATES));
     $result = ['counts' => array_fill_keys(array_keys(MP_BD_COMPUTER_STATES), 0), 'total' => 0, 'covered' => 0, 'no_av' => 0,
-        'oldest' => null, 'newest' => null, 'late' => 0, 'failed' => [], 'unlinked' => null, 'reported' => null, 'active_licenses' => null,
+        'oldest' => null, 'newest' => null, 'expired' => null, 'late' => 0, 'failed' => [], 'unlinked' => null, 'reported' => null, 'active_licenses' => null,
         'report' => null, 'account' => $answers[0]['summary'] ?? null, 'chosen' => null];
     $rows = [];
     foreach ($groups as $id => $agents) {
@@ -129,7 +129,7 @@ function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $cl
         }
         $local = ['client_id' => $id, 'agents' => $agents, 'evidence' => $evidence, 'links' => $links, 'answers' => $decisions];
         $states = mp_bd_protection_client($local, $report, $account['payload'] ?? null, $tenant, $now)['computers'];
-        $read = $unread === null && $report['state'] !== 'no_client';
+        $read = $unread === null && $used !== [] && $report['state'] !== 'no_client';
         $times = $read ? array_filter(array_column($used, 'checked_at')) : [];
         if ($times !== []) {
             $result['oldest'] = min($result['oldest'] ?? PHP_INT_MAX, ...$times);
@@ -139,6 +139,7 @@ function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $cl
         // Whatever could speak for this client and failed is told, also when it has no earlier answer to show.
         $asked = $customersOn && $report['state'] !== 'not_connected' ? [$answer] : [$answer, $answers[0]['account_computers'] ?? null, $answers[0]['summary'] ?? null];
         foreach ($asked as $one) {
+            if (($one['level'] ?? '') === 'expired') $result['expired'] = max($result['expired'] ?? 0, $one['checked_at']);
             if (($one['failed_at'] ?? null) === null) continue;
             $result['failed'][$id] ??= ['at' => $one['failed_at'], 'code' => $one['failure_code'], 'shown' => in_array($one['level'], ['current', 'late'], true)];
         }

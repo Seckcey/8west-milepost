@@ -81,7 +81,8 @@ $package = ['package_ref' => 'pkg_' . str_repeat('a', 32), 'name' => 'Sample', '
 foreach ($connected as $c) $items["$c packages"] = [json_encode([$package, ['package_ref' => 'pkg_' . str_repeat('b', 32), 'name' => 'Second'] + $package]), 6 + count($connected)];
 $clock = 0;
 $calls = 0;
-$transport = static function (string $url) use (&$clock, &$calls, $items, $connected, $customer, $company): array {
+$plansFail = false;
+$transport = static function (string $url) use (&$clock, &$calls, &$plansFail, $items, $connected, $customer, $company): array {
     $route = basename((string)parse_url($url, PHP_URL_PATH));
     $c = preg_match('~/customers/0*(\d+)-~', $url, $m) === 1 ? (int)$m[1] : 0;
     // The Gateway knows itself who is not connected.
@@ -107,25 +108,45 @@ $transport = static function (string $url) use (&$clock, &$calls, $items, $conne
     };
     $clock += (int)($made * MP_BD_SAVED_SECONDS_PER_CALL * 1e9);
     $calls += $made;
+    if ($plansFail && $route === 'subscription') return ['status' => 502, 'error' => '', 'body' => '{"error":{"message":"refused"}}'];
     return ['status' => 200, 'error' => '', 'body' => $body];
 };
 $later = static fn(int $seconds) => $pdo->exec("UPDATE bitdefender_saved_status SET checked_at=checked_at - INTERVAL $seconds SECOND, attempted_at=attempted_at - INTERVAL $seconds SECOND, due_at=due_at - INTERVAL $seconds SECOND");
 $oldest = [];
+$pass = static function () use ($pdo, $raw, $transport, &$clock): array {
+    $clock = 0;
+    return mp_bd_saved_pass($pdo, '8west', $raw, 240 * 1_000_000_000, $transport, static function () use (&$clock): int { return $clock; }, static function (int $ns) use (&$clock): void { $clock += $ns; });
+};
+$computers = static fn(): array => array_map('intval', $pdo->query("SELECT COUNT(checked_at), MAX(TIMESTAMPDIFF(SECOND, checked_at, UTC_TIMESTAMP())) FROM bitdefender_saved_status WHERE kind='computers'")->fetch(PDO::FETCH_NUM));
 $started = hrtime(true);
 for ($round = 1; $round <= 36; $round++) {
-    [$clock, $before] = [0, $calls];
-    $total = mp_bd_saved_pass($pdo, '8west', $raw, 240 * 1_000_000_000, $transport, static function () use (&$clock): int { return $clock; }, static function (int $ns) use (&$clock): void { $clock += $ns; });
+    $before = $calls;
+    $total = $pass();
     ft_same(0, $total['failed'], "round $round: nothing failed");
     ft_check($clock <= 240 * 1_000_000_000 && $total['calls'] >= $calls - $before && $total['calls'] <= 3 * 240 + 302, "round $round: in time and within the allowance, {$total['calls']} calls counted, " . ($calls - $before) . ' made in ' . intdiv($clock, 1_000_000_000) . ' s');
     $later(300);
-    [$read, $age] = $pdo->query("SELECT COUNT(checked_at), MAX(TIMESTAMPDIFF(SECOND, checked_at, UTC_TIMESTAMP())) FROM bitdefender_saved_status WHERE kind='computers'")->fetch(PDO::FETCH_NUM);
-    if ((int)$read === 100) $oldest[$round] = (int)$age;
+    [$read, $age] = $computers();
+    if ($read === 100) $oldest[$round] = $age;
 }
 $known = $pdo->query("SELECT kind, COUNT(checked_at) FROM bitdefender_saved_status GROUP BY kind")->fetchAll(PDO::FETCH_KEY_PAIR);
 printf("background: %d calls in three hours (simulated in %.0f s); every client's computers read after round %d, never older than %d minutes; packages of %d and plans of %d clients\n",
     $calls, (hrtime(true) - $started) / 1e9, array_key_first($oldest), max($oldest) / 60, $known['packages'], $known['plan']);
 ft_check(array_key_first($oldest) <= 4, 'the first round about every computer');
 ft_check(max($oldest) < MP_BD_SAVED_LATE_SECONDS, 'no client\'s computers are ever older than usual');
+// For hours no question about a plan was answered. Each is asked again every half hour and costs as much as the computers of five clients.
+$plansFail = true;
+$pdo->exec("INSERT INTO bitdefender_saved_status(tenant_id,scope_id,kind,client_id,customer_id,source_hash,failures,due_at)
+    SELECT 1,id,'plan',id,suite_customer_id,'$source',4,UTC_TIMESTAMP() - INTERVAL 1 HOUR FROM clients WHERE tenant_id=1 ON DUPLICATE KEY UPDATE failures=4,due_at=VALUES(due_at)");
+$oldest = $failed = [];
+for ($round = 1; $round <= 18; $round++) {
+    $failed[] = $pass()['failed'];
+    $later(300);
+    $oldest[] = $computers()[1];
+}
+printf("no plan is answered: %d tries in 90 minutes, every client's computers never older than %d minutes\n", array_sum($failed), max($oldest) / 60);
+ft_check(array_sum($failed) > 18 && max($oldest) < MP_BD_SAVED_LATE_SECONDS, 'plans that keep failing do not push the computers aside');
+$plansFail = false;
+$pdo->exec("UPDATE bitdefender_saved_status SET due_at=NULL WHERE kind='plan'");
 mp_bd_saved_pass($pdo, '8west', $raw, PHP_INT_MAX, $transport, static fn(): int => 0, static function (): void {});
 $pdo->exec('UPDATE bitdefender_saved_status SET checked_at=UTC_TIMESTAMP() - INTERVAL 380 SECOND, attempted_at=UTC_TIMESTAMP() - INTERVAL 380 SECOND');
 $largest = (int)$pdo->query('SELECT MAX(LENGTH(payload)) FROM bitdefender_saved_status')->fetchColumn();

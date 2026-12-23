@@ -21,7 +21,7 @@ const MP_BD_SAVED_SILENT_SECONDS = 1800;    // no answer to anything for this lo
 /** Kind => [about one client?, seconds until it is asked again]. */
 const MP_BD_SAVED_KINDS = [
     'summary' => [false, 600], 'companies' => [false, 600], 'account_computers' => [false, 600], 'account_packages' => [false, 3600],
-    'computers' => [true, 600], 'packages' => [true, 21600], 'plan' => [true, 21600], 'creations' => [true, 21600],
+    'computers' => [true, 600], 'creations' => [true, 21600], 'packages' => [true, 21600], 'plan' => [true, 21600],
 ];
 
 /** The fields a page shows. Anything else a read returns, package hashes included, is not stored. */
@@ -162,7 +162,9 @@ const MP_BD_SAVED_CLEAR_SQL = "state = 'none', company_ref = '', payload = NULL,
  * A person asks unless someone did less than $minAge seconds ago. The background check passes null: it asks
  * only what is still due, because someone may have asked since it made its list.
  *
- * @return array{skip:string}|array{owner:string,scope:int,kind:string,customer_id:string,source:string,started:int,background:bool}
+ * retry: the background check failed and waits for its next try.
+ *
+ * @return array{skip:string}|array{owner:string,scope:int,kind:string,customer_id:string,source:string,started:int,background:bool,retry:bool}
  */
 function mp_bd_saved_begin(PDO $pdo, string $source, int $scope, string $kind, ?int $minAge = 0, ?int $now = null): array
 {
@@ -174,7 +176,7 @@ function mp_bd_saved_begin(PDO $pdo, string $source, int $scope, string $kind, ?
         if ($customer === null) return ['skip' => 'no_client'];
         tenant_prepare($pdo, 'INSERT INTO bitdefender_saved_status (tenant_id, scope_id, kind, client_id) VALUES (?,?,?,?)
             ON DUPLICATE KEY UPDATE kind = VALUES(kind)')->execute([$tenant, $scope, $kind, $scope ?: null]);
-        $st = tenant_prepare($pdo, 'SELECT customer_id, source_hash, refresh_owner, refresh_started_at, attempted_at, due_at
+        $st = tenant_prepare($pdo, 'SELECT customer_id, source_hash, refresh_owner, refresh_started_at, attempted_at, due_at, failures
             FROM bitdefender_saved_status WHERE tenant_id = ? AND scope_id = ? AND kind = ? FOR UPDATE');
         $st->execute([$tenant, $scope, $kind]);
         $row = $st->fetch(PDO::FETCH_ASSOC);
@@ -187,8 +189,21 @@ function mp_bd_saved_begin(PDO $pdo, string $source, int $scope, string $kind, ?
         tenant_prepare($pdo, 'UPDATE bitdefender_saved_status SET ' . ($same ? '' : MP_BD_SAVED_CLEAR_SQL . ', ') . 'customer_id = ?, source_hash = ?,
             refresh_owner = ?, refresh_started_at = ?, attempted_at = ? WHERE tenant_id = ? AND scope_id = ? AND kind = ?')
             ->execute([$customer, $source, $owner, mp_bd_saved_utc($now), mp_bd_saved_utc($now), $tenant, $scope, $kind]);
-        return ['owner' => $owner, 'scope' => $scope, 'kind' => $kind, 'customer_id' => $customer, 'source' => $source, 'started' => $now, 'background' => $minAge === null];
+        return ['owner' => $owner, 'scope' => $scope, 'kind' => $kind, 'customer_id' => $customer, 'source' => $source, 'started' => $now, 'background' => $minAge === null,
+            'retry' => $same && (int)$row['failures'] > 0 && $since($row['due_at']) < 0];
     });
+}
+
+/**
+ * Give a question back unasked, because it takes longer than a visit may. True: the background check takes it first.
+ * False: that failed as well, and its next try stays where it is.
+ */
+function mp_bd_saved_leave(PDO $pdo, array $ticket): bool
+{
+    tenant_prepare($pdo, 'UPDATE bitdefender_saved_status SET ' . ($ticket['retry'] ? '' : 'due_at = NULL, ') . 'attempted_at = NULL, refresh_owner = NULL, refresh_started_at = NULL
+        WHERE tenant_id = ? AND scope_id = ? AND kind = ? AND refresh_owner = ?')
+        ->execute([tenant_require(), $ticket['scope'], $ticket['kind'], $ticket['owner']]);
+    return !$ticket['retry'];
 }
 
 /**

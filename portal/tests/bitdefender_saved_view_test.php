@@ -54,6 +54,7 @@ sv_check(str_contains($html, 'Checked 6 minutes ago (14:25 UTC).') && !str_conta
 sv_check(str_contains($draw(['oldest' => $now - 7200, 'late' => 3], [], 0), 'Newest check 6 minutes ago (14:25 UTC), oldest 2 hours ago (12:31 UTC).'), 'all clients: the newest and the oldest');
 sv_check(str_contains($draw(['late' => 3], [], 0), 'The checks of 3 clients are older than usual.'), 'late checks are counted');
 $none = $draw(['oldest' => null, 'newest' => null, 'covered' => 0]);
+sv_check(str_contains($draw(['oldest' => null, 'newest' => null, 'covered' => 0, 'expired' => $now - 93600]), 'Last checked 26 hours ago (Dec 21, 12:31 UTC). That is too long ago to show.'), 'the time of the last check stays when it is too old to show');
 sv_check(str_contains($none, 'There is no current check to show.') && str_contains($none, '210 without a current check'), 'no check is said');
 sv_check(!str_contains($draw(['oldest' => null, 'newest' => null, 'covered' => 210]), 'no current check'), 'a client that is not connected misses no check');
 $failed = $draw(['failed' => [21 => ['at' => $now - 60, 'code' => 'busy', 'shown' => true]]]);

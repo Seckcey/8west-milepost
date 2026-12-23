@@ -96,7 +96,8 @@ function mp_bd_saved_words(array $list, int $clientId, array $clientNames, int $
             ? 'Checked ' . mp_bd_saved_when($list['oldest'], $now) . '.'
             : 'Newest check ' . mp_bd_saved_when($list['newest'], $now) . ', oldest ' . mp_bd_saved_when($list['oldest'], $now) . '.';
     } elseif ($list['covered'] < $list['total']) {
-        $out['checked'] = 'There is no current check to show.';
+        $out['checked'] = ($list['expired'] ?? null) === null ? 'There is no current check to show.'
+            : 'Last checked ' . mp_bd_saved_when($list['expired'], $now) . '. That is too long ago to show.';
     }
     if ($list['late'] > 0) {
         $out['late'] = $clientId > 0 ? 'This check is older than usual.'

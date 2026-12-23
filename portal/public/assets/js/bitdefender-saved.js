@@ -78,7 +78,7 @@
     if (now) note.textContent = 'Asking Bitdefender…';
     try {
       const result = await ask(now);
-      if (result === 'saved' || result === 'failed' || now) {
+      if (result === 'saved' || result === 'partly' || result === 'failed' || now) {
         const fresh = await load();
         if (inUse()) {
           waiting = fresh;
@@ -90,6 +90,7 @@
       }
       const said = { saved: 'Results updated.', failed: 'Not everything could be checked. See the note below.', recent: 'Checked a moment ago. These are the newest results.',
         running: 'A check is still running. Try again in a minute.', queued: 'This check takes a while, so it runs in the background. Look again in 5 to 10 minutes.',
+        partly: 'This check takes a while, so part of it runs in the background. Look again in 5 to 10 minutes.',
         no_client: 'This client has no Bitdefender connection to check yet.', off: 'Bitdefender checks are switched off.' };
       if (now) note.textContent = said[result] || FAILED;
     } catch {
