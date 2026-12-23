@@ -725,7 +725,7 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
             $providerEndpoint = $detail['data'];
         }
         // An old record, or one nobody could read, decides last: the list it belongs to may not show this computer any more.
-        $unsettled = ($providerEndpoint['protection_state'] ?? 'stale') === 'stale' && ($detail['error'] ?? null) !== 'not_found';
+        $unsettled = ($providerEndpoint['protection_state'] ?? 'stale') === 'stale';
     }
 
     $eligibility = bd_deploy_eligibility($agentRow, $unsettled ? null : $providerEndpoint, $deployment);
@@ -775,7 +775,7 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
         }
     }
     if ($unsettled && $eligibility['ok']) {
-        $reason = bd_deploy_old_record_reason($pdo, $agentRow, $deployment, $customer['binding']['company_ref'] ?? null, $slug, $rawConfig, $transport);
+        $reason = bd_deploy_old_record_reason($pdo, $agentRow, $deployment, $customer['owner']['suite_customer_id'] ?? null, $slug, $rawConfig, $transport);
         if ($reason !== null) $eligibility = ['ok' => false, 'reason' => $reason];
         else $providerEndpoint = null;
     }

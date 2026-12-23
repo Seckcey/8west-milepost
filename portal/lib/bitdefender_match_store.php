@@ -56,6 +56,23 @@ function bd_match_decisions(PDO $pdo, int $agentId, ?string $companyRef): array
     return $answers;
 }
 
+/** The clients whose Bitdefender company may list this record: those its installations were approved for, and those staff answered for. */
+function bd_match_record_customers(PDO $pdo, int $agentId, string $ref): array
+{
+    $customers = [];
+    foreach (['SELECT r.customer_id FROM bitdefender_customer_deployments r
+            JOIN bitdefender_deployments d ON d.id = r.deployment_id AND d.tenant_id = r.tenant_id
+            WHERE r.tenant_id = :tenant AND d.agent_id = :agent AND d.endpoint_ref = :endpoint',
+        'SELECT c.suite_customer_id FROM bitdefender_match_decisions m
+            JOIN clients c ON c.id = m.client_id AND c.tenant_id = m.tenant_id
+            WHERE m.tenant_id = :tenant AND m.agent_id = :agent AND m.endpoint_ref = :endpoint AND c.suite_customer_id IS NOT NULL'] as $sql) {
+        $st = tenant_prepare($pdo, $sql);
+        $st->execute(['tenant' => tenant_require(), 'agent' => $agentId, 'endpoint' => $ref]);
+        $customers = [...$customers, ...$st->fetchAll(PDO::FETCH_COLUMN)];
+    }
+    return array_values(array_unique($customers));
+}
+
 /**
  * The account's own list names a record differently from a client's list, so an old record rejected there
  * cannot be recognised here. For a computer with a rejected record a person must choose. For a linked
