@@ -157,16 +157,21 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Visual review with browser contracts: renders every signed-in screen with a made-up MSP and
-  # uploads the `screens-gallery` artifact. It is not a required check, but unexpected render/contract
-  # failures fail this job after writing the summary (portal/tests/screens_gallery.mjs).
+  # Visual review with browser contracts: renders every signed-in screen with a made-up MSP, one job
+  # for each view, and uploads the `screens-gallery-<view>` artifacts. It is not a required check, but
+  # unexpected render/contract failures fail the job after writing the summary
+  # (portal/tests/screens_gallery.mjs).
   screens-gallery:
-    name: Screens gallery (visual review, not required)
+    name: Screens gallery, ${{ matrix.view }} (visual review, not required)
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     # Room for the render step below, the setup before it and the checks and upload after it.
     timeout-minutes: 45
     continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        view: [desktop-light, desktop-dark, mobile-light]
     permissions:
       contents: read
     steps:
@@ -208,20 +213,20 @@ jobs:
           PLAYWRIGHT_BROWSERS_PATH="${RUNNER_TEMP:?}/milepost-playwright-browsers" \
             "${RUNNER_TEMP:?}/milepost-playwright/node_modules/.bin/playwright" install --with-deps chromium
       - name: Render every screen
-        # The gallery had grown to about 735 screenshots, which take the runner about 18 minutes; at 15
-        # the step was cut off part-way, and the checks below then read a manifest that did not hold
-        # every screen. 30 leaves room to grow. If it is ever reached again, split the render (by view)
-        # before raising it further.
+        # Together the three views had grown to about 1,090 screenshots and reached the 30 minutes below:
+        # the step was cut off, and the checks after it had no manifest to read. One view takes about a
+        # third of that. If a view ever comes near the limit, split it again before raising the limit.
         timeout-minutes: 30
         shell: bash
         env:
           GALLERY_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          GALLERY_VIEW: ${{ matrix.view }}
         run: |
           set -euo pipefail
           GITHUB_SHA="$GALLERY_SHA" \
           NODE_PATH="${RUNNER_TEMP:?}/milepost-playwright/node_modules" \
             PLAYWRIGHT_BROWSERS_PATH="${RUNNER_TEMP:?}/milepost-playwright-browsers" \
-            node portal/tests/screens_gallery.mjs --out "${RUNNER_TEMP:?}/screens-gallery"
+            node portal/tests/screens_gallery.mjs --views "$GALLERY_VIEW" --out "${RUNNER_TEMP:?}/screens-gallery"
       # Screens whose wide tables were fixed to stay inside their card: fail this (not required) job
       # when one of them is wider than its window again. The list is in the script.
       - name: Check the screens that must not scroll sideways
@@ -255,7 +260,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: screens-gallery
+          name: screens-gallery-${{ matrix.view }}
           path: ${{ runner.temp }}/screens-gallery
           if-no-files-found: warn
           retention-days: 14

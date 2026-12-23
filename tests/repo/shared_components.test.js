@@ -405,6 +405,10 @@ test('the gallery measures button lines, and the listed screens are checked at t
   assert.ok(check.buttonProblems({ shots: [] }, ['tenants.php'])[0].includes('no screenshot'));
   assert.ok(check.buttonProblems({ shots: [shot({ wrapped_buttons: undefined })] }, ['tenants.php']).some((p) => p.includes('no button reading')));
   assert.ok(check.buttonProblems({ shots: [phone] }, ['tenants.php']).some((p) => p.includes('no reading at 1280 wide')));
+  // rendered one view at a time, only the light desktop view owes the reading at 1280
+  assert.deepStrictEqual(check.buttonProblems({ views: ['mobile-light'], shots: [phone] }, ['tenants.php']), []);
+  assert.ok(check.buttonProblems({ views: ['desktop-light'], shots: [shot({ wrapped_buttons_at_1280: undefined })] }, ['tenants.php'])[0].includes('no reading at 1280 wide'));
+  assert.ok(gallery.includes('views: VIEWS.map((v) => v.key)'), 'the manifest says which views were rendered');
   // a screen a technician is refused, or one that failed to render, is not counted as checked
   assert.ok(check.buttonProblems({ shots: [shot({ tech_refused: true })] }, ['tenants.php'])[0].includes('no screenshot'));
 });

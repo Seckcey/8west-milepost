@@ -879,7 +879,7 @@ async function prepareOut() {
   for (const f of entries) await rm(path.join(OUT, f));
 }
 
-const manifest = { generator: 'milepost-screens-gallery', generated_at: new Date().toISOString(), base: BASE, commit: process.env.GITHUB_SHA || gitHead(), screens: [], skipped: [], shots: [] };
+const manifest = { generator: 'milepost-screens-gallery', generated_at: new Date().toISOString(), base: BASE, commit: process.env.GITHUB_SHA || gitHead(), views: VIEWS.map((v) => v.key), screens: [], skipped: [], shots: [] };
 function gitHead() {
   const r = spawnSync('git', ['-C', PORTAL, 'rev-parse', 'HEAD'], { encoding: 'utf8' });
   return r.status === 0 ? r.stdout.trim() : null;
