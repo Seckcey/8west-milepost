@@ -49,7 +49,7 @@ function bd_deploy_known_text(string $code): ?string
         'tenant_not_enabled' => 'Bitdefender installation is not enabled for this account.',
         'form_invalid' => 'The installation form could not be verified. Review the installation again.',
         'already_protected' => 'Bitdefender is already installed, so Milepost will not install it again.',
-        'record_elsewhere' => 'Bitdefender still lists a computer that may be this one, but not under this client. Search Bitdefender for this computer\'s name and check that record first.',
+        'record_elsewhere' => 'Bitdefender still lists a computer that may be this one, but not under this client. Check its current and previous names in Bitdefender. If you cannot identify the record, contact 8 West IT.',
         'record_unread' => 'Milepost could not check this computer\'s earlier Bitdefender record, so it cannot install yet. Try again shortly. If you still see this, contact 8 West IT.',
         'provider_evidence_stale' => 'Bitdefender information about this computer is out of date, so Milepost cannot tell whether it is already protected. Wait for the next sync.',
         'provider_evidence_unknown' => 'Bitdefender has not reported on this computer yet, so Milepost cannot tell whether it is already protected.',
