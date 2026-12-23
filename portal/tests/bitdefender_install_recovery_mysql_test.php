@@ -33,7 +33,7 @@ $pdo->exec("INSERT INTO clients(id,tenant_id,name,suite_customer_id) VALUES(3,1,
 $tokens = [];
 $newAgent = $pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,agent_uid,auth_token_hash,hostname,os_name,agent_version,capabilities_json,last_seen_at)
     VALUES(?,?,?,UUID(),?,?,'Windows 11','1.32.0',JSON_ARRAY('bitdefender_install','powershell_jobs'),UTC_TIMESTAMP())");
-foreach (range(10, 109) as $id) {
+foreach (range(10, 120) as $id) {
     $tokens[$id] = bin2hex(random_bytes(32));
     $newAgent->execute([$id, $id === 70 ? 2 : 1, $id === 70 ? 2 : 1, hash('sha256', $tokens[$id]), "Sample-$id"]);
 }
@@ -1103,8 +1103,9 @@ $hold = static function (string $sql) use ($second): callable {
 [$status, $wire] = $during('jobs.php', 53, null, $hold("SELECT id FROM jobs WHERE id=$stuck FOR UPDATE"));
 ft_same([200, null, 'queued'], [$status, $wire['job'], $one('SELECT status FROM jobs WHERE id=?', [$made['job_id']])], 'an agent that stopped waiting during the clean-up gets no installation');
 ft_same($made['job_id'], $poll(53)['id'] ?? null, 'the next poll does');
+$asked = count($calls('link'));
 [$status] = $during('bd_install.php', 53, json_encode(['job_id' => $made['job_id'], 'action' => 'link', 'ticket' => $made['ticket']]), $hold('SELECT id FROM tenants WHERE id=1 FOR UPDATE'));
-ft_check($status !== 200 && $record($made['deployment_id'])['link_delivered_at'] === null, 'nor a link');
+ft_same([503, 'authorized', $asked], [$status, $record($made['deployment_id'])['state'], count($calls('link'))], 'nor a link: Bitdefender is not asked and nothing changes');
 $free = static function (int $agent) use ($pdo): void {
     $pdo->exec("UPDATE jobs SET status='expired' WHERE agent_id=$agent AND status IN ('queued','running')");
     $pdo->exec("UPDATE bitdefender_deployments SET state='failed', state_reason='staff_not_installed' WHERE agent_id=$agent AND active_agent_id IS NOT NULL");
@@ -1120,9 +1121,17 @@ $made = $running(53);
     sleep(3);
     $second->commit();
 });
-ft_same([503, null, 'failed', 'link_unavailable'], [$status, $record($made['deployment_id'])['link_delivered_at'], $record($made['deployment_id'])['state'], $record($made['deployment_id'])['state_reason']],
-    'a link that would reach nobody is not delivered');
+ft_same([503, null], [$status, $record($made['deployment_id'])['link_delivered_at']], 'a link that would reach nobody is not delivered');
+$finish(53, $made['job_id'], 'link_unavailable', 1);
+$worker();
+$is($made['deployment_id'], 'failed', 'link_unavailable', 'and the computer says that it got none');
 $gatewayIs();
+$free(53);
+$made = $running(53);
+$pdo->exec("CREATE TRIGGER test_slow_write BEFORE UPDATE ON bitdefender_deployments FOR EACH ROW
+    BEGIN IF NEW.agent_id=53 AND NEW.state='delivered' THEN DO SLEEP(3); END IF; END");
+ft_same([503, null], [$ask(53, $made['job_id'], $made['ticket']), $record($made['deployment_id'])['link_delivered_at']], 'nor is one that takes too long to record');
+$pdo->exec('DROP TRIGGER test_slow_write');
 $free(53);
 $made = $create(53);
 [$status, $wire] = $during('jobs.php', 53, null, $hold('SELECT id FROM users WHERE id=3 FOR UPDATE'));
@@ -1165,19 +1174,35 @@ $gatewayIs();
 $finish(52, $made['job_id'], 'link_unavailable', 1);
 $worker();
 ft_same(['failed', null], [$record($made['deployment_id'])['state'], $record($made['deployment_id'])['link_delivered_at']], 'no link left, and the agent result changes nothing');
+// Something else holds a job that ran too long. The next poll cleans it up, and this one goes on.
+$stuck = mp_job_insert($pdo, 91, 1, 'message', 'running too long');
+$pdo->prepare("UPDATE jobs SET status='running', picked_at=UTC_TIMESTAMP() - INTERVAL 45 MINUTE WHERE id=?")->execute([$stuck]);
+$later = mp_job_insert($pdo, 91, 1, 'message', 'later work');
+$second->beginTransaction();
+$second->query("SELECT id FROM jobs WHERE id=$stuck FOR UPDATE")->fetchAll();
+[$status, $wire] = $during('jobs.php', 91, null, static function () use ($second): void { sleep(7); $second->commit(); });
+ft_same([200, $later], [$status, $wire['job']['id'] ?? null], 'a job that cannot be cleaned up yet does not hold back the next one');
 $passed('real waits stay inside the time the agent has');
 
 /* ── 18. Another transaction holds a lock ── */
+// A paid order can hold the tenant while its own remote checks run. The agent asks for its link only once, so this request waits.
 $made = $running(69);
+$gatewayIs(['slow' => ['link' => 2]]);
 $second->beginTransaction();
 $second->query('SELECT id FROM tenants WHERE id=1 FOR UPDATE')->fetchAll();
-$began = hrtime(true);
-$asked = count($calls('link'));
-try { bd_link_exchange($pdo, $agentRow(69), $made['job_id'], bd_deploy_by_id($pdo, $made['deployment_id']), $made['ticket'], $raw); throw new RuntimeException('a blocked request went on'); }
-catch (PDOException) { ft_check(hrtime(true) - $began < 8e9, 'a blocked request gives up in seconds'); }
-$second->rollBack();
-$is($made['deployment_id'], 'authorized', '', 'and changes nothing');
-ft_same($asked, count($calls('link')), 'nor asks the Gateway');
+[$status, $wire] = $during('bd_install.php', 69, $ticketBody($made), static function () use ($second): void {
+    sleep(6);
+    $second->commit();
+    usleep(900000);
+    // Now Bitdefender is being asked.
+    $second->beginTransaction();
+    $second->query('SELECT id FROM tenants WHERE id=1 FOR UPDATE')->fetchAll();
+    sleep(7);
+    $second->commit();
+});
+ft_same([200, $link], [$status, $wire['installation_link'] ?? null], 'a database that is busy before and after Bitdefender answers');
+$deliveries[$made['job_id']] = ($deliveries[$made['job_id']] ?? 0) + 1;
+$gatewayIs();
 $worker();
 $first = (int)bd_worker_candidates($pdo)[0]['id'];
 $pdo->exec("UPDATE bitdefender_install_exchanges SET checked_at='2020-01-01'");
@@ -1484,6 +1509,66 @@ foreach ([107, 108] as $agent) {
     }
 }
 $passed('an installation whose record disappeared from Bitdefender does not hold the computer for ever');
+
+// A computer that enrolled again has a new row. Its record belongs to nobody any more once the old row is archived.
+$id = $waitingFor(109);
+$gatewayIs(['endpoints' => [$recordOf(109), $recordOf(110)]]);
+$worker();
+ft_same([['succeeded', $refOf(109), 'high'], 'ok'], [$linked($id), $says(110, $refOf(110), 'same_computer')], 'one record verified an installation, and a person knew the other');
+foreach ([109 => 111, 110 => 112] as $before => $again) {
+    $named->execute(["Sample-$before", $again]);
+    ft_same([true, []], [$screen($again)['eligibility']['ok'], $screen($again)['match_question']], 'another computer in use keeps its record');
+    $pdo->exec("UPDATE agents SET is_archived=1 WHERE id=$before");
+    $page = $screen($again);
+    ft_same(['match_needs_answer', [$refOf($before)], 'look'], [$page['eligibility']['reason'], array_column($page['match_question'], 'endpoint_ref'), $page['protection']['key']], 'then somebody has to say whose it is');
+    ft_same(['err', 0], [$review($again)[0][0], $installs($again)], 'before anything is installed over it');
+    ft_same('ok', $says($again, $refOf($before), 'same_computer'), 'a person knows');
+    ft_same(['already_protected', 'protected'], [$screen($again)['eligibility']['reason'], $screen($again)['protection']['key']], 'and the new row is the protected computer');
+}
+$gatewayIs();
+$passed('a computer that enrolled again finds its own record, not a free place');
+
+// Staff can call more than one record this computer, and one that verified an earlier installation can come back.
+$id = $chosen(113, 'pending_verification');
+$gatewayIs(['endpoints' => [$recordOf(113, $lacking), $recordOf(113, ['endpoint_ref' => $other(113)])]]);
+ft_same(['ok', 'ok'], [$says(113, $refOf(113), 'same_computer'), $says(113, $other(113), 'same_computer')], 'both are called this computer');
+$worker();
+ft_same(['succeeded', $other(113), 'high'], $linked($id), 'the one that proves the installation verifies it');
+$first = $waitingFor(114);
+$gatewayIs(['endpoints' => [$recordOf(114)]]);
+$worker();
+$gatewayIs();
+$id = $waitingFor(114);
+$pdo->prepare("UPDATE jobs SET status='done', output='outcome=ok' WHERE id=?")->execute([$record($id)['job_id']]);
+ft_same(true, bd_deploy_transition($pdo, $id, 'pending_verification', 'enrollment_overdue', null, 'reconcile'), 'a day without proof');
+$gatewayIs(['endpoints' => [$recordOf(114, $lacking), $recordOf(114, ['endpoint_ref' => $other(114)])]]);
+$worker();
+ft_same([['succeeded', $refOf(114), 'high'], ['pending_verification', null, 'none']], [$linked($first), $linked($id)], 'the earlier record is back and proves nothing new');
+ft_same([$other(114)], array_column($screen(114)['match_question'], 'endpoint_ref'), 'so the page still asks about the new one');
+ft_same('ok', $says(114, $other(114), 'same_computer'), 'a person knows');
+$worker();
+ft_same(['succeeded', $other(114), 'high'], $linked($id), 'and it verifies the installation');
+$gatewayIs();
+$passed('an earlier record never hides the one that proves the installation');
+
+// This computer takes over the name of another one, whose record Bitdefender may still list.
+$id = $waitingFor(115);
+$named->execute(['Front-desk', 115]);
+$front = $endpoint('0', 'Front-desk', ['endpoint_ref' => $refOf(115)]);
+$gatewayIs(['endpoints' => [$front]]);
+$worker();
+ft_same(['awaiting_enrollment', null, 'none'], $linked($id), 'a name from after the approval verifies nothing by itself');
+ft_same([$refOf(115)], array_column($screen(115)['match_choices'], 'endpoint_ref'), 'the page asks');
+ft_same('ok', bd_deploy_handle_match_confirmation($pdo, $agentRow(115), $tech, ['endpoint_ref' => $refOf(115)], $raw)[0], 'a person knows');
+$worker();
+ft_same(['succeeded', $refOf(115), 'confirmed'], $linked($id), 'then the record counts');
+$id = $waitingFor(116);
+$named->execute(['SAMPLE-116', 116]);
+$gatewayIs(['endpoints' => [$recordOf(116)]]);
+$worker();
+ft_same(['succeeded', $refOf(116), 'high'], $linked($id), 'capital letters are not another name');
+$gatewayIs();
+$passed('a name a computer got after its approval is a question first');
 
 // Every way to create an installation takes the tenant before the requester. Two of them could wait for each other otherwise.
 $recorder = new class('mysql:host=' . cfg('db')['host'] . ';port=' . cfg('db')['port'] . ';dbname=' . cfg('db')['name'], cfg('db')['user'], cfg('db')['pass'],

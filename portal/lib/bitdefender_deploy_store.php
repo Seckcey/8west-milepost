@@ -245,6 +245,10 @@ function bd_deploy_create(
                 'slug' => $slug, 'customer' => $customer['binding']['customer_id'], 'company' => $customer['binding']['company_ref'],
                 'revision' => $customer['binding']['mapping_revision'], 'facts' => json_encode($package, JSON_THROW_ON_ERROR)]);
             if ($benefit !== null) mp_cbp_record_start($pdo, $benefit, $deploymentId, $jobId);
+            // Kept to notice later that this computer got another name after its approval.
+            elseif (isset($customer['evidence']) && bd_recovery_storage_ready($pdo) && bd_match_saved_review($pdo, $idempotencyKey) === null) {
+                bd_match_save_review($pdo, $idempotencyKey, $customer['evidence']);
+            }
         } elseif (str_starts_with($idempotencyKey, 'bdc-')) {
             throw new MpBitdefenderDeployRefused('customer_mapping_changed');
         }
@@ -435,14 +439,17 @@ function bd_deploy_recover_from_job(PDO $pdo, array $deployment): array
  * tell us — plus every record a person said is that same computer, in one company or in all of them.
  * proven: a person confirmed the link or Bitdefender's evidence did, so it is more than a shared name, and a
  * later rename or a second computer with this name does not undo it.
+ * An archived computer owns nothing: a computer that enrolled again has a new row here, and its record with
+ * Bitdefender must be a question for that row, not the property of the old one.
  *
  * @return list<array{agent_id:int,endpoint_ref:string,proven:bool}>
  */
 function bd_deploy_ledger_links(PDO $pdo, ?string $companyRef = null): array
 {
-    $st = tenant_prepare($pdo, 'SELECT agent_id, endpoint_ref, state, match_confidence FROM bitdefender_deployments
-         WHERE tenant_id = :tenant AND endpoint_ref IS NOT NULL');
-    $st->execute(['tenant' => tenant_require()]);
+    $st = tenant_prepare($pdo, 'SELECT d.agent_id, d.endpoint_ref, d.state, d.match_confidence FROM bitdefender_deployments d
+         JOIN agents a ON a.id = d.agent_id AND a.tenant_id = :agent_tenant
+         WHERE d.tenant_id = :tenant AND d.endpoint_ref IS NOT NULL AND a.is_archived = 0');
+    $st->execute(['tenant' => tenant_require(), 'agent_tenant' => tenant_require()]);
     $links = [];
     foreach ($st->fetchAll() ?: [] as $row) {
         $links[] = ['agent_id' => (int)$row['agent_id'], 'endpoint_ref' => (string)$row['endpoint_ref'],

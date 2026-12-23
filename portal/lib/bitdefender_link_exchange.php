@@ -21,6 +21,7 @@ require_once __DIR__ . '/bitdefender_install_recovery.php';
 require_once __DIR__ . '/capabilities.php';
 
 const BD_LINK_STALE_SECONDS = 120;
+const BD_LINK_ASK_SECONDS = 10; // of the agent's wait, kept for Bitdefender when the database is busy first
 const BD_LINK_REPLACEMENT_EXTRA_SECONDS = 5; // a replacement asks twice, so it may use almost all of the agent's 30 seconds
 const BD_LINK_STAFF_WORKFLOW = 'staff_install';
 
@@ -101,10 +102,13 @@ function bd_link_check(PDO $pdo, array $agent, int $jobId, int $deploymentId, st
         'benefit' => $bound['benefit'] ?? null, 'exchange' => $exchange];
 }
 
-/** Run one locked step with short lock waits. A refusal with a reason ends the installation in the same transaction. */
-function bd_link_transaction(PDO $pdo, int $deploymentId, callable $step): mixed
+/**
+ * Run one locked step. The agent asks only once, so a busy database may take $until its wait is nearly over.
+ * A refusal with a reason ends the installation in the same transaction.
+ */
+function bd_link_transaction(PDO $pdo, int $deploymentId, callable $step, ?int $until = null): mixed
 {
-    return bd_with_lock_wait($pdo, static fn(): mixed => bd_link_locked($pdo, $deploymentId, $step));
+    return bd_with_lock_wait($pdo, static fn(): mixed => bd_link_locked($pdo, $deploymentId, $step), $until);
 }
 
 function bd_link_locked(PDO $pdo, int $deploymentId, callable $step): mixed
@@ -129,7 +133,7 @@ function bd_link_locked(PDO $pdo, int $deploymentId, callable $step): mixed
 }
 
 /** Step 1: become the only owner, or refuse. The workflow and the requester's role never change after the first request. */
-function bd_link_reserve(PDO $pdo, array $agent, int $jobId, int $deploymentId, string $ticket, bool $staffWorkflow): array
+function bd_link_reserve(PDO $pdo, array $agent, int $jobId, int $deploymentId, string $ticket, bool $staffWorkflow, ?int $until = null): array
 {
     return bd_link_transaction($pdo, $deploymentId, static function () use ($pdo, $agent, $jobId, $deploymentId, $ticket, $staffWorkflow): array {
         $checked = bd_link_check($pdo, $agent, $jobId, $deploymentId, $ticket);
@@ -151,15 +155,15 @@ function bd_link_reserve(PDO $pdo, array $agent, int $jobId, int $deploymentId, 
             ->execute(['owner' => $checked['owner'], 'workflow' => $row['workflow'], 'role' => $row['actor_role'], 'now' => bd_utc(),
                 'tenant' => tenant_require(), 'deployment' => $deploymentId]);
         return $checked;
-    });
+    }, $until);
 }
 
 /** Step 2, first half: only the current owner of a reserved exchange may ask the Gateway, and only once. */
-function bd_link_contact(PDO $pdo, int $deploymentId, string $owner): void
+function bd_link_contact(PDO $pdo, int $deploymentId, string $owner, int $until): void
 {
     $st = tenant_prepare($pdo, 'UPDATE bitdefender_install_exchanges SET phase = \'contacted\', contacted_at = :now
         WHERE tenant_id = :tenant AND deployment_id = :deployment AND exchange_owner = :owner AND phase = \'reserved\'');
-    bd_with_lock_wait($pdo, static fn() => $st->execute(['now' => bd_utc(), 'tenant' => tenant_require(), 'deployment' => $deploymentId, 'owner' => $owner]));
+    bd_with_lock_wait($pdo, static fn() => $st->execute(['now' => bd_utc(), 'tenant' => tenant_require(), 'deployment' => $deploymentId, 'owner' => $owner]), $until);
     if ($st->rowCount() !== 1) throw new BdLinkRefused(409);
 }
 
@@ -198,7 +202,6 @@ function bd_link_exchange(PDO $pdo, array $agent, int $jobId, array $deployment,
 {
     // Waiting for the database counts too, and the agent's own wait started when its request came in.
     $answerBy = bd_agent_deadline();
-    $deadline = min($answerBy, mp_security_gateway_deadline(BD_DEPLOY_LINK_SECONDS));
     $id = (int)$deployment['id'];
     // An operator who switches installation off stops queued work too. Nothing was delivered.
     $config = mp_security_gateway_deploy_config($raw);
@@ -208,10 +211,12 @@ function bd_link_exchange(PDO $pdo, array $agent, int $jobId, array $deployment,
         bd_link_transaction($pdo, $id, static function () use ($pdo, $agent, $jobId, $id, $ticket): never {
             bd_link_check($pdo, $agent, $jobId, $id, $ticket);
             throw new BdLinkRefused(503, 'link_unavailable');
-        });
+        }, $answerBy);
     }
-    $reserved = bd_link_reserve($pdo, $agent, $jobId, $id, $ticket, ($raw['staff_install_workflow'] ?? false) === true);
+    $reserved = bd_link_reserve($pdo, $agent, $jobId, $id, $ticket, ($raw['staff_install_workflow'] ?? false) === true,
+        $answerBy - BD_LINK_ASK_SECONDS * 1_000_000_000);
     $owner = $reserved['owner'];
+    $deadline = min($answerBy, mp_security_gateway_deadline(BD_DEPLOY_LINK_SECONDS));
 
     // A replacement job's first link needs a fresh Gateway grant for the same step, read after the
     // agent's wait and outside every lock: the old computer must still show no installed or licensed
@@ -226,7 +231,7 @@ function bd_link_exchange(PDO $pdo, array $agent, int $jobId, array $deployment,
         $answerBy += BD_LINK_REPLACEMENT_EXTRA_SECONDS * 1_000_000_000;
     }
 
-    bd_link_contact($pdo, $id, $owner);
+    bd_link_contact($pdo, $id, $owner, $answerBy);
     $answer = bd_link_ask($reserved, $slug, $raw, $deadline, $transport);
 
     // Step 3. A late answer after a takeover or a recovery finds another owner and stops here.
@@ -244,6 +249,6 @@ function bd_link_exchange(PDO $pdo, array $agent, int $jobId, array $deployment,
         bd_exchange_settle($pdo, $id, 'delivered');
         // The last moment to take it all back: nothing is recorded as delivered to an agent that is gone.
         if (hrtime(true) > $answerBy) throw new RuntimeException('Installer link too late');
-    });
+    }, $answerBy);
     return $answer['data']['installation_link'];
 }

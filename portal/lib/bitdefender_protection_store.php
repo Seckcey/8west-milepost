@@ -39,6 +39,7 @@ function mp_bd_protection_local(PDO $pdo, int $clientId, ?int $agentId = null, b
         $agents[$id] = $row;
     }
     // Keep competing claims when projecting just one computer. They can veto a link, never add an agent.
+    // An archived computer claims nothing, as in bd_deploy_ledger_links.
     $links = [];
     $receipt = null;
     if ($agents && $receiptOnly) {
@@ -51,7 +52,7 @@ function mp_bd_protection_local(PDO $pdo, int $clientId, ?int $agentId = null, b
     } elseif ($agents) {
         $st = tenant_prepare($pdo, 'SELECT d.agent_id, d.endpoint_ref
             FROM bitdefender_deployments d JOIN agents a ON a.id = d.agent_id AND a.tenant_id = :agent_tenant
-            WHERE d.tenant_id = :tenant AND d.endpoint_ref IS NOT NULL');
+            WHERE d.tenant_id = :tenant AND d.endpoint_ref IS NOT NULL AND a.is_archived = 0');
         $st->execute(['tenant' => $tenant, 'agent_tenant' => $tenant]);
         $links = $st->fetchAll(PDO::FETCH_ASSOC);
     }

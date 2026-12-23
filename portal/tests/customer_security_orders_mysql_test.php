@@ -659,6 +659,14 @@ $free=static function(?int $own=null)use($p,$closed):bool {
 check($free(),'a proven staff failure leaves the computer free for a paid installation');
 $p->prepare("INSERT INTO bitdefender_deployment_events(tenant_id,deployment_id,from_state,to_state,source) VALUES(1,?,'installing','awaiting_enrollment','agent')")->execute([$closedId]);
 check(!$free() && $free(PHP_INT_MAX),'one its own history contradicts does not, and a paid job already on its way keeps its rules');
+// Bitdefender confirmed this paid installation. That also answers for an installer that was started before it, not for a later one.
+$paid=$p->query("SELECT agent_id,link_delivered_at FROM customer_security_installations WHERE state='installed' AND tenant_id=1 ORDER BY id LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+foreach(['- INTERVAL 1 DAY'=>false,'+ INTERVAL 1 MINUTE'=>true] as $when=>$open) {
+    $p->prepare("INSERT INTO bitdefender_deployments(tenant_id,agent_id,package_ref,package_name,correlation_id,idempotency_key,requested_by,ticket_hash,state,state_reason,link_delivered_at,installer_exit_code)
+        VALUES(1,?,'pkg_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','Staff package',?,?,1,?,'failed','installer_timeout',? $when,-777)")
+        ->execute([$paid['agent_id'],"synthetic-paid-$open","synthetic-paid-$open",str_repeat($open?'c':'d',64),$paid['link_delivered_at']]);
+    check((bd_deploy_unproven_ending($p,(int)$paid['agent_id'])!==null)===$open,$open?'a later staff installation without proof still holds the computer':'an earlier one is settled by the paid installation');
+}
 unset($GLOBALS['CONFIG']['customer_protection']);
 unset($GLOBALS['CONFIG']['customer_security_orders']['physical_binding']);$transport=$baseTransport;
 echo "PASS customer security order MySQL authority and commercial progression: $pass assertions\n";

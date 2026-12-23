@@ -93,7 +93,7 @@ function bd_customer_confirm_match(PDO $pdo, array $agent, array $deployment, ar
             || $actor === null || $current === null || (int)$current['agent_id'] !== (int)$agent['id']
             || !in_array($current['state'], bd_deploy_reconcile_states(), true) || !empty($current['endpoint_ref'])) throw new MpBitdefenderDeployRefused('Match changed');
         $items = bd_match_items($pdo, (int)$agent['id'], $listing['data'], $receipt['binding']['company_ref']);
-        if (!bd_deploy_match_confirmable($computer, $items, $ref, bd_deploy_must_ask($pdo, $computer, $items))
+        if (!bd_deploy_match_confirmable($computer, $items, $ref, bd_customer_must_ask($pdo, $current, $computer, $items))
             || !bd_deploy_record_match($pdo, (int)$current['id'], ['confidence' => 'confirmed', 'endpoint_ref' => $ref], true)) throw new MpBitdefenderDeployRefused('Match changed');
         bd_deploy_record_event($pdo, (int)$current['id'], $current['state'], $current['state'], 'match_confirmed', (int)$user['id'], 'portal');
         $pdo->commit();
@@ -213,6 +213,22 @@ function bd_customer_record_proves(array $record, array $receipt, array $deploym
     return bd_customer_evidence_ready($record, $receipt['package']) && bd_deploy_record_seen_since($record, (string)$deployment['created_at']);
 }
 
+/** The first record known to be this computer that proves its installation. Staff can say that of more than one record. */
+function bd_customer_owned_proof(array $agent, array $records, array $receipt, array $deployment): ?array
+{
+    foreach ($records as $record) {
+        if (bd_deploy_match_candidates($agent, [$record])['owned'] !== null && bd_customer_record_proves($record, $receipt, $deployment)) return $record;
+    }
+    return null;
+}
+
+/** A shared name is a question, and so is a name this computer got after its approval: another computer may have had it until then. */
+function bd_customer_must_ask(PDO $pdo, array $deployment, array $computer, array $records): bool
+{
+    $approved = bd_match_saved_review($pdo, (string)$deployment['idempotency_key'])['hostname'] ?? $computer['hostname'];
+    return strcasecmp(trim((string)$approved), trim((string)$computer['hostname'])) !== 0 || bd_deploy_must_ask($pdo, $computer, $records);
+}
+
 /** Move a locked installation whose record proves it to its verified end. Returns the steps it made. */
 function bd_customer_record_verified(PDO $pdo, array $deployment): array
 {
@@ -268,15 +284,13 @@ function bd_customer_reconcile(PDO $pdo, array $agent, array $deployment, string
             if ($found !== null) bd_deploy_apply($pdo, (int)$current['id'], $found, 'reconcile');
             elseif ($present && $current['state'] === 'pending_verification') {
                 // A name settles nothing here: only a record staff called this computer, or one that was proven before.
-                foreach (bd_match_items($pdo, (int)$agent['id'], $response['data'], $response['binding']['company_ref']) as $detail) {
-                    $ref = bd_deploy_match_candidates($agent, [$detail])['owned'];
-                    if ($ref === null || !bd_customer_record_proves($detail, $receipt, $current)) continue;
+                $proof = bd_customer_owned_proof($agent, bd_match_items($pdo, (int)$agent['id'], $response['data'], $response['binding']['company_ref']), $receipt, $current);
+                if ($proof !== null) {
                     bd_deploy_clear_unverified_match($pdo, (int)$current['id']);
-                    if (bd_deploy_record_match($pdo, (int)$current['id'], ['confidence' => 'high', 'endpoint_ref' => $ref], true)) {
-                        $out['endpoint'] = $detail;
+                    if (bd_deploy_record_match($pdo, (int)$current['id'], ['confidence' => 'high', 'endpoint_ref' => $proof['endpoint_ref']], true)) {
+                        $out['endpoint'] = $proof;
                         $out['advanced'] = bd_customer_record_verified($pdo, $current);
                     }
-                    break;
                 }
             }
         } elseif ($waiting) {
@@ -293,8 +307,9 @@ function bd_customer_reconcile(PDO $pdo, array $agent, array $deployment, string
             }
             $match = null;
             if (!mp_security_gateway_reference_valid($ref, 'endpoint')) {
-                $mustAsk = bd_deploy_hostname_shared($pdo, $agent);
-                $match = bd_deploy_match_confidence($agent, $items, $mustAsk);
+                $mustAsk = bd_customer_must_ask($pdo, $deployment, $agent, $items);
+                $proof = bd_customer_owned_proof($agent, $items, $receipt, $deployment);
+                $match = $proof === null ? bd_deploy_match_confidence($agent, $items, $mustAsk) : ['confidence' => 'high', 'endpoint_ref' => $proof['endpoint_ref']];
                 if (bd_deploy_match_autolink($match)) {
                     $ref = $match['endpoint_ref'];
                 } else {

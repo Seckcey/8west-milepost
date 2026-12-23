@@ -15,7 +15,7 @@ function bd_worker_candidates(PDO $pdo): array
         LEFT JOIN agents a ON a.id = d.agent_id AND a.tenant_id = :agent_tenant'
         . ($ready ? ' LEFT JOIN bitdefender_install_exchanges x ON x.deployment_id = d.id AND x.tenant_id = :exchange_tenant' : '') . '
         WHERE d.tenant_id = :tenant AND ((d.state NOT IN (\'succeeded\',\'failed\',\'canceled\',\'unknown\')
-          AND (a.is_archived = 0 OR d.idempotency_key LIKE \'bdc-%\')) OR (a.is_archived = 0 AND ' . bd_deploy_unproven_ending_sql() . '))
+          AND (a.is_archived = 0 OR d.idempotency_key LIKE \'bdc-%\')) OR (a.is_archived = 0 AND ' . bd_deploy_unproven_ending_sql($pdo) . '))
         ORDER BY ' . ($ready ? 'x.checked_at IS NOT NULL, x.checked_at, ' : '') . 'd.id LIMIT ' . (BD_WORKER_LIMIT + 1));
     $st->execute(['tenant' => tenant_require(), 'agent_tenant' => tenant_require()] + ($ready ? ['exchange_tenant' => tenant_require()] : []));
     return $st->fetchAll() ?: [];

@@ -24,8 +24,8 @@ function bd_match_storage_missing(PDOException $e): bool
 /**
  * The one reader of staff answers: tenant, computer, company and record. "Same computer" counts only for
  * the client it was given for. "Old record" also counts after the computer moved to another client: a move
- * does not make it this computer. Before the table exists nobody can have answered; any other failure is
- * not "no answers".
+ * does not make it this computer. An archived computer's answers count for nobody. Before the table exists
+ * nobody can have answered; any other failure is not "no answers".
  *
  * @return list<array{agent_id:int,company_ref:string,endpoint_ref:string,decision:string,decided_at:string}>
  * @throws BdMatchAnswersUnavailable
@@ -35,7 +35,7 @@ function bd_match_decision_rows(PDO $pdo): array
     try {
         $st = tenant_prepare($pdo, 'SELECT m.agent_id, m.company_ref, m.endpoint_ref, m.decision, m.decided_at FROM bitdefender_match_decisions m
             JOIN agents a ON a.id = m.agent_id AND a.tenant_id = :agent_tenant
-            WHERE m.tenant_id = :tenant AND (a.client_id = m.client_id OR m.decision = \'old_record\')
+            WHERE m.tenant_id = :tenant AND a.is_archived = 0 AND (a.client_id = m.client_id OR m.decision = \'old_record\')
             ORDER BY m.agent_id, m.company_ref, m.endpoint_ref');
         $st->execute(['tenant' => tenant_require(), 'agent_tenant' => tenant_require()]);
         return array_map(static fn(array $row): array => ['agent_id' => (int)$row['agent_id']] + $row, $st->fetchAll(PDO::FETCH_ASSOC));
@@ -159,13 +159,14 @@ function bd_match_verified_record(?array $deployment): ?string
     return ($deployment['state'] ?? '') === 'succeeded' ? $deployment['endpoint_ref'] : null;
 }
 
-/** Ask while a match is open, and keep a given answer in view so it can be changed. */
+/** Ask while a match is open or an installation needs a check, and keep a given answer in view so it can be changed. */
 function bd_match_question(array $match, ?array $deployment): array
 {
-    if ($deployment !== null && bd_deploy_state_in_flight((string)$deployment['state']) && $deployment['state'] !== 'pending_verification') return [];
+    $unsettled = ($deployment['state'] ?? null) === 'pending_verification';
+    if ($deployment !== null && bd_deploy_state_in_flight((string)$deployment['state']) && !$unsettled) return [];
     $verified = bd_match_verified_record($deployment);
     $choices = array_values(array_filter($match['choices'], static fn(array $choice): bool => $choice['endpoint_ref'] !== $verified));
-    return $match['result'] === 'possible' || array_filter(array_column($choices, 'answer')) !== [] ? $choices : [];
+    return $unsettled || $match['result'] === 'possible' || array_filter(array_column($choices, 'answer')) !== [] ? $choices : [];
 }
 
 /**

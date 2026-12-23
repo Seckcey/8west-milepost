@@ -55,12 +55,13 @@ function bd_exchange_lock(PDO $pdo, int $deploymentId, bool $lock = true): array
     return bd_exchange_row($pdo, $deploymentId, $lock) ?? throw new RuntimeException('Installation exchange unavailable');
 }
 
-/** Run one step with a short limit on every wait for a database lock. */
-function bd_with_lock_wait(PDO $pdo, callable $step): mixed
+/** Run one step with a limit on every wait for a database lock: a few seconds, or the time left $until a deadline. */
+function bd_with_lock_wait(PDO $pdo, callable $step, ?int $until = null): mixed
 {
     if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'mysql') return $step();
     $before = (int)$pdo->query('SELECT @@SESSION.innodb_lock_wait_timeout')->fetchColumn();
-    $pdo->exec('SET SESSION innodb_lock_wait_timeout = ' . min($before, BD_LOCK_WAIT_SECONDS));
+    $limit = $until === null ? BD_LOCK_WAIT_SECONDS : max(1, intdiv($until - hrtime(true), 1_000_000_000));
+    $pdo->exec('SET SESSION innodb_lock_wait_timeout = ' . min($before, $limit));
     try { return $step(); }
     finally { $pdo->exec('SET SESSION innodb_lock_wait_timeout = ' . $before); }
 }
@@ -380,19 +381,31 @@ function bd_deploy_unproven_sql(): string
 /**
  * Such a one still holds the computer: nothing else may start on it. Not while another installation is on its
  * way, because that one holds the computer already. And not once a later one answered the question: Bitdefender
- * settled it, or a person did or its link left when the earlier installer had to be over. The computer looks for
- * Bitdefender before it asks for a link, so the earlier installer had left nothing by then.
+ * settled it, a paid order included, or a person did or its link left when the earlier installer had to be over.
+ * The computer looks for Bitdefender before it asks for a link, so the earlier installer had left nothing by then.
  *
  * @return string a condition on bitdefender_deployments d
  */
-function bd_deploy_unproven_ending_sql(): string
+function bd_deploy_unproven_ending_sql(PDO $pdo): string
 {
     $over = '\'' . implode('\',\'', bd_deploy_terminal_states()) . '\'';
     $ended = 'ADDTIME(d.link_delivered_at, \'' . gmdate('H:i:s', 60 * BD_INSTALL_RUNNING_MINUTES) . '\')';
     return bd_deploy_unproven_sql() . "
         AND NOT EXISTS (SELECT 1 FROM bitdefender_deployments o WHERE o.tenant_id = d.tenant_id AND o.agent_id = d.agent_id
             AND (o.state NOT IN ($over) OR (o.id > d.id AND (o.state = 'succeeded' OR o.link_delivered_at >= $ended
-                OR (o.state_reason = 'staff_not_installed' AND o.updated_at >= $ended)))))";
+                OR (o.state_reason = 'staff_not_installed' AND o.updated_at >= $ended)))))" . (bd_paid_installations_known($pdo) ? "
+        AND NOT EXISTS (SELECT 1 FROM customer_security_installations p WHERE p.tenant_id = d.tenant_id AND p.agent_id = d.agent_id
+            AND p.state = 'installed' AND p.link_delivered_at >= d.link_delivered_at)" : '');
+}
+
+/** Paid orders keep their installations in a table of their own, which a portal without them does not have. */
+function bd_paid_installations_known(PDO $pdo): bool
+{
+    try {
+        tenant_prepare($pdo, 'SELECT id FROM customer_security_installations WHERE tenant_id = :tenant LIMIT 0')->execute(['tenant' => tenant_require()]);
+        return true;
+    } catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
+    catch (PDOException) { return false; }
 }
 
 /** Could the installer of another installation still be running? Earlier releases let a new one start right after such an end. */
@@ -408,7 +421,7 @@ function bd_deploy_other_may_run(PDO $pdo, array $deployment): bool
 function bd_deploy_unproven_ending(PDO $pdo, int $agentId): ?array
 {
     $st = tenant_prepare($pdo, 'SELECT d.id, d.state, d.state_reason FROM bitdefender_deployments d
-        WHERE d.tenant_id = :tenant AND d.agent_id = :agent AND ' . bd_deploy_unproven_ending_sql() . ' ORDER BY d.id DESC LIMIT 1');
+        WHERE d.tenant_id = :tenant AND d.agent_id = :agent AND ' . bd_deploy_unproven_ending_sql($pdo) . ' ORDER BY d.id DESC LIMIT 1');
     $st->execute(['tenant' => tenant_require(), 'agent' => $agentId]);
     $row = $st->fetch(PDO::FETCH_ASSOC);
     return is_array($row) ? $row : null;
