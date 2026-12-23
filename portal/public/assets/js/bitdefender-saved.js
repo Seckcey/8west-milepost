@@ -88,7 +88,7 @@
         }
         show(fresh);
       }
-      const said = { saved: 'Results updated.', failed: 'Bitdefender did not answer. See the note below.', recent: 'Checked a moment ago. These are the newest results.',
+      const said = { saved: 'Results updated.', failed: 'Not everything could be checked. See the note below.', recent: 'Checked a moment ago. These are the newest results.',
         running: 'A check is still running. Try again in a minute.', queued: 'This check takes a while, so it runs in the background. Look again in 5 to 10 minutes.',
         no_client: 'This client has no Bitdefender connection to check yet.', off: 'Bitdefender checks are switched off.' };
       note.textContent = now ? said[result] || FAILED : '';

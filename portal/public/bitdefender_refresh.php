@@ -28,6 +28,8 @@ if ($clientId > 0) {
     $st->execute(['tenant' => $tenantId, 'client' => $clientId]);
     if (!$st->fetchColumn()) json_err('Not found', 404);
 }
+// Only an administrator sees a client's plan and what was created for it. Everyone else sees which company is connected.
+if ($tab === 'setup' && $user['role'] !== 'admin') $clientId = 0;
 $slug = bd_deploy_tenant_slug($pdo, $tenantId);
 if ($slug === null) json_err('Not found', 404);
 $raw = cfg('security_gateway', []);

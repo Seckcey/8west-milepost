@@ -95,7 +95,7 @@ try {
   await t.settle();
   await t.now.click();
   for (let i = 0; i < 40 && !t.loaded.length; i++) { await t.page.clock.runFor(1000); await new Promise(r => setTimeout(r, 25)); }
-  await t.page.getByText('Bitdefender did not answer. See the note below.').waitFor();
+  await t.page.getByText('Not everything could be checked. See the note below.').waitFor();
 
   t = await open(['no_client']);
   await t.settle();

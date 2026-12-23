@@ -168,7 +168,7 @@ function mp_bd_workspace_setup_results(array $m): void
     ?>
 <div data-bd-saved-results>
 <?php
-    mp_bd_saved_render_words(mp_bd_saved_answer_words([$companies, $plan, $creations], $m['now']));
+    mp_bd_saved_render_words(mp_bd_saved_answer_words(['the company list' => $companies, 'the plan' => $plan, 'the creation results' => $creations], $m['now']));
     mp_bd_customer_render($m);
     if ($clientId > 0) {
         $connected = isset($m['customerCatalogue']['bindings'][$m['client']['suite_customer_id'] ?? '']);

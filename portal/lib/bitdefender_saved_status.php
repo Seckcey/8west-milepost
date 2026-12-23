@@ -16,6 +16,7 @@ const MP_BD_SAVED_LATE_SECONDS = 3600;      // older than usual: shown, with a n
 const MP_BD_SAVED_EXPIRED_SECONDS = 86400;  // too old to say anything about a computer
 const MP_BD_SAVED_LEASE_SECONDS = 120;      // longer than any one refresh may take
 const MP_BD_SAVED_BACKOFF_SECONDS = [300, 600, 1200, 1800];
+const MP_BD_SAVED_SILENT_SECONDS = 1800;    // no answer to anything for this long: the background check itself has a problem
 
 /** Kind => [about one client?, seconds until it is asked again]. */
 const MP_BD_SAVED_KINDS = [
@@ -235,6 +236,14 @@ function mp_bd_saved_finish(PDO $pdo, array $ticket, array $outcome, ?int $now =
             WHERE tenant_id = ? AND scope_id = ? AND kind = ? AND refresh_owner = ?")->execute([...$values, ...$key]);
         return !$moved;
     });
+}
+
+/** Whether anything about the bound tenant was read a short while ago. */
+function mp_bd_saved_answered(PDO $pdo, ?int $now = null): bool
+{
+    $st = tenant_prepare($pdo, 'SELECT 1 FROM bitdefender_saved_status WHERE tenant_id = ? AND checked_at > ? LIMIT 1');
+    $st->execute([tenant_require(), mp_bd_saved_utc(($now ?? time()) - MP_BD_SAVED_SILENT_SECONDS)]);
+    return $st->fetchColumn() !== false;
 }
 
 /** Something was created for a client: keep its answers, ask again at the next visit. A refresh that is running now lost its question. */

@@ -34,19 +34,21 @@ try {
         fwrite(STDOUT, "Bitdefender status: the previous run is still working.\n"); $mpHeartbeat?->finish(0); exit(0);
     }
     $total = ['software' => 0, 'saved' => 0, 'failed' => 0, 'skipped' => 0, 'calls' => 0, 'left' => 0];
+    $answered = false;
     $slug = static function (int $tenant) use ($pdo, $config): ?string {
         $slug = bd_deploy_tenant_slug($pdo, $tenant);
         return $slug !== null && mp_security_gateway_tenant_allowed($slug, $config) ? $slug : null;
     };
-    $run = mp_run_active_tenants($pdo, static function () use ($pdo, $raw, $slug, $deadline, &$total): void {
+    $run = mp_run_active_tenants($pdo, static function () use ($pdo, $raw, $slug, $deadline, &$total, &$answered): void {
         $total['software'] += mp_bd_software_refresh($pdo, 500);
         foreach (mp_bd_saved_pass($pdo, (string)$slug(tenant_require()), $raw, $deadline) as $key => $value) $total[$key] += $value;
+        $answered = $answered || mp_bd_saved_answered($pdo);
     }, static fn(array $tenants): array => mp_bd_saved_turns(array_values(array_filter($tenants, static fn(int $id): bool => $slug($id) !== null)), time()));
     fwrite(STDOUT, 'Bitdefender status:');
     foreach ($total as $key => $value) fwrite(STDOUT, " $key=$value");
     fwrite(STDOUT, ' failed_tenants=' . $run['failed'] . PHP_EOL);
-    // One client that cannot be read shows on its own page. Nothing readable at all is a problem of this job.
-    $exitCode = $run['exit_code'] !== 0 || ($total['failed'] > 0 && $total['saved'] === 0) ? 1 : 0;
+    // What fails shows on its own page, also when it fails every time. No answer to anything for a while is a problem of this job.
+    $exitCode = $run['exit_code'] !== 0 || ($total['failed'] > 0 && !$answered) ? 1 : 0;
     $mpHeartbeat?->finish($exitCode); exit($exitCode);
 } catch (Throwable $e) {
     fwrite(STDERR, "Bitdefender status refresh failed.\n"); $mpHeartbeat?->finish(1); exit(1);

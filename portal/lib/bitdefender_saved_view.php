@@ -59,26 +59,32 @@ function mp_bd_saved_missing(?array $answer): ?string
     };
 }
 
-function mp_bd_saved_failure(int $at, string $code, bool $shown, int $now): string
+/** $what names the part of a page that was asked for, like "the plan". Empty when there is nothing to tell apart. */
+function mp_bd_saved_failure(int $at, string $code, bool $shown, int $now, string $what = ''): string
 {
-    return 'The last try, ' . mp_bd_saved_when($at, $now) . ', failed: ' . match ($code) {
+    return 'The last try' . ($what === '' ? '' : ' to read ' . $what) . ', ' . mp_bd_saved_when($at, $now) . ', failed: ' . match ($code) {
         'busy' => 'Bitdefender was busy',
         'slow' => 'Bitdefender took too long to answer',
         'changed' => 'the connection changed during the check',
-        default => 'Bitdefender could not be reached',
+        default => 'Bitdefender gave no usable answer',
     } . '.' . ($shown ? ' The earlier answer is shown.' : '') . ' Milepost keeps trying.';
 }
 
-/** The three lines of mp_bd_saved_words() for a few answers shown together. The oldest time counts, so nothing is older than it says. */
+/**
+ * The three lines of mp_bd_saved_words() for a few answers shown together, by name when there are several. The oldest
+ * time counts, so nothing is older than it says. When only some of them failed, the line names those.
+ */
 function mp_bd_saved_answer_words(array $answers, int $now): array
 {
     $answers = array_filter($answers);
     $shown = array_filter($answers, 'mp_bd_saved_usable');
     $failed = array_filter($answers, static fn(array $answer): bool => $answer['failed_at'] !== null);
-    $failure = reset($failed);
+    $codes = array_unique(array_column($failed, 'failure_code'));
+    $what = count($failed) === count($answers) ? '' : implode(' and ', array_filter(array_keys($failed), 'is_string'));
     return ['checked' => $shown === [] ? '' : 'Checked ' . mp_bd_saved_when(min(array_column($shown, 'checked_at')), $now) . '.',
         'late' => in_array('late', array_column($shown, 'level'), true) ? 'This check is older than usual.' : '',
-        'failed' => $failure === false ? '' : mp_bd_saved_failure($failure['failed_at'], $failure['failure_code'], mp_bd_saved_usable($failure), $now)];
+        'failed' => $failed === [] ? '' : mp_bd_saved_failure(max(array_column($failed, 'failed_at')), count($codes) === 1 ? reset($codes) : '',
+            array_diff_key($failed, $shown) === [], $now, $what)];
 }
 
 /** @return array{checked:string,late:string,failed:string} the time of the answers, and apart from it what went wrong since */

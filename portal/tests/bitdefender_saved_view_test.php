@@ -100,6 +100,13 @@ sv_check(mp_bd_saved_answer_words([$one('current', $now - 60), null, $one('late'
 sv_check(mp_bd_saved_answer_words([$one('expired', $now - 90000), $one('none', null, $now - 60)], $now) === ['checked' => '', 'late' => '',
     'failed' => 'The last try, 1 minute ago (14:30 UTC), failed: Bitdefender took too long to answer. Milepost keeps trying.'], 'an answer nobody sees gives no time, and is not called shown');
 sv_check(str_contains(mp_bd_saved_answer_words([$one('current', $now, $now)], $now)['failed'], 'The earlier answer is shown.'), 'one that is shown is');
+$setup = static fn(array $companies, array $plan, array $made): string => mp_bd_saved_answer_words(['the company list' => $companies, 'the plan' => $plan, 'the creation results' => $made], $now)['failed'];
+$fine = $one('current', $now);
+sv_check($setup($fine, ['failure_code' => 'unavailable'] + $one('none', null, $now - 60), $fine) === 'The last try to read the plan, 1 minute ago (14:30 UTC), failed: Bitdefender gave no usable answer. Milepost keeps trying.',
+    'one of several is missing: the line names it, and does not say that nobody could reach Bitdefender');
+sv_check($setup($fine, ['failure_code' => 'unavailable'] + $one('current', $now - 90, $now - 60), $one('current', $now - 90, $now)) === 'The last try to read the plan and the creation results, less than a minute ago (14:31 UTC), failed: Bitdefender gave no usable answer. The earlier answer is shown. Milepost keeps trying.',
+    'two share one line, with the newer time, and only what is true for both');
+sv_check($setup(...array_fill(0, 3, $one('current', $now - 90, $now - 60))) === 'The last try, 1 minute ago (14:30 UTC), failed: Bitdefender took too long to answer. The earlier answer is shown. Milepost keeps trying.', 'when all of them failed, none is named');
 sv_check(mp_bd_saved_missing($one('late', $now)) === null && mp_bd_saved_missing(null) === 'Not checked yet. Milepost checks this in the background.', 'what to say instead of an answer');
 
 /* ── What the script gets ── */

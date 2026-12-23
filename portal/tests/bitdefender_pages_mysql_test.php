@@ -12,7 +12,7 @@ $gateway = ['enabled' => true, 'base_url' => 'https://gateway.example.invalid', 
     'deploy_enabled' => true, 'deploy_key_id' => 'deployer', 'deploy_hmac_secret' => $secret(),
     'customer_provisioning_enabled' => true, 'customer_provisioning_key_id' => 'maker', 'customer_provisioning_hmac_secret' => $secret(),
     'customer_auto_provision_enabled' => true];
-[$pdo, $app] = computer_test_portal(['bitdefender', 'bitdefender_review', 'bitdefender_provision', 'bitdefender_provision_review'], ['security_gateway' => $gateway]);
+[$pdo, $app] = computer_test_portal(['bitdefender', 'bitdefender_refresh', 'bitdefender_review', 'bitdefender_provision', 'bitdefender_provision_review'], ['security_gateway' => $gateway]);
 foreach (glob(__DIR__ . '/../lib/tenant_ai/*.php') as $file) core_test_put("$app/lib/tenant_ai/" . basename($file), file_get_contents($file));
 foreach (['2026-09-11_bitdefender_deployments.sql', '2026-09-14_bitdefender_customer_deployments.sql', '2026-10-15_customer_benefit_protection.sql',
     '2026-12-07_bitdefender_provision_requests.sql', '2026-12-08_bitdefender_client_protection.sql', '2026-12-22_bitdefender_install_recovery.sql',
@@ -170,6 +170,21 @@ foreach (['computers', 'products', 'billing', 'setup'] as $tab) foreach ($tab ==
 }
 ft_check(str_contains($send(3, 'bitdefender.php?tab=computers&client_id=1&q=pc-10&fragment=computers')[1], 'PC-10') && !str_contains($send(3, 'bitdefender.php?tab=computers&client_id=1&q=pc-10')[1], 'PC-11'), 'a search');
 ft_same([], $asked(), 'the parts ask nothing either');
+
+/* ── Bitdefender answers everything about a client except its plan ── */
+$check = static function (int $uid) use ($pdo, $send, $csrf, $asked): array {
+    $pdo->exec('UPDATE bitdefender_saved_status SET attempted_at=NULL');
+    return [json_decode($send($uid, 'bitdefender_refresh.php', ['csrf' => $csrf, 'tab' => 'setup', 'client_id' => '1', 'now' => '1'])[1], true)['result'], $asked()];
+};
+$pdo->exec("DELETE FROM bitdefender_saved_status WHERE kind='plan'");
+core_test_put("$app/refuse-subscription", '1');
+ft_same(['saved', ['GET 0 customer-companies']], $check(3), 'a technician checks what a technician sees there');
+ft_same(['failed', ['GET 1 subscription', 'GET 1 provisions', 'GET 0 customer-companies']], $check(1), 'an administrator checks the plan and the creations too');
+$html = $send(1, 'bitdefender.php?tab=setup&client_id=1')[1];
+ft_check(str_contains($html, 'Connected and verified') && str_contains($html, 'Made &lt;here&gt;') && str_contains($html, 'Checked less than a minute ago ('), 'the rest is shown with its time');
+ft_check(str_contains($html, 'The last try to read the plan, less than a minute ago (') && str_contains($html, 'Plan: Bitdefender could not be read for this yet.'), 'and the plan is what is missing');
+unlink("$app/refuse-subscription");
+$job();
 
 /* ── Who may open what ── */
 foreach (['tab=computers&client_id=2', 'tab=computers&client_id=999', 'tab=other', 'client_id=01', 'tab=setup&state=look', 'tab=deployments&client_id=1&fragment=deployments', 'tab=setup&client_id=1&fragment=products',
