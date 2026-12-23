@@ -207,13 +207,14 @@ try {
   assert.equal(await t.page.locator('[data-bd-last-known]').count(), 0, 'the live answer replaces the last known one');
 
   // Anything else in its place changes nothing, and can be asked again.
+  const confirm = t => t.page.getByRole('button', { name: 'Confirm installation' });
   for (const wrong of [{ status: 503 }, { headers: {} }, { headers: { 'X-Milepost-Fragment': 'bitdefender-panel' } }, { body: '<p>Sign in</p>' }]) {
     t = await open([], { html: tabs.computer.page, address: install, review: [{ ...review, ...wrong }, review] });
     await t.page.getByText('Cannot tell', { exact: true }).waitFor();
     assert.equal(await t.page.locator('[data-bd-last-known]').count(), 1);
-    assert.equal(await t.page.getByText('INSTALL BITDEFENDER').count(), 0, 'nothing can be installed without the live review');
+    assert.equal(await confirm(t).count(), 0, 'nothing can be installed without the live review');
     await t.page.getByRole('button', { name: 'Try again' }).click();
-    await t.page.getByText('Choose the exact installation package').waitFor();
+    await confirm(t).waitFor();
     assert.equal(await t.page.evaluate(() => document.activeElement.id), 'client-installation');
   }
 

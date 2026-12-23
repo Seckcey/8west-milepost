@@ -32,6 +32,8 @@ foreach($prepareTables as $table) {
 
 // 2. Canonical fixtures: the actual owner requests, intents, physical bindings and the Gateway's typed start.
 require_once $root.'/lib/bitdefender_deploy_store.php';
+require_once $root.'/lib/bitdefender_customer_install_view.php';
+require_once __DIR__.'/bitdefender_form_fixture.php';
 $bridgeKeyHex=str_repeat('ab',32); $bridgeKey=(string)hex2bin($bridgeKeyHex);
 $GLOBALS['CONFIG']['customer_protection']=['enabled'=>true,'bridge_key'=>$bridgeKeyHex,'replacement_enabled'=>true,
     'gateway'=>['origin'=>'https://gateway.example.test','key_id'=>'milepost-customer-allocations','secret'=>str_repeat('k',40)]];
@@ -197,13 +199,22 @@ check($level==='err' && $message===mp_cprp_reason_text('replacement_not_admitted
     && mp_cprp_state(mp_cprp_events($p,$stepB['step_id']))==='proposed','replacement admission off during the INSTALL wait: no job, deployment or event');
 
 // 5. INSTALL: a fresh grant, then the one canonical job for the CURRENT leaf's allocation and the ROOT resource.
-// Through the real form dispatch: the exact typed confirmation comes before any Gateway call.
+// Through the real form and its dispatch: the confirmation comes before any Gateway call.
 $gw['calls']=[];
-$installForm=['csrf'=>str_repeat('a',64),'action'=>'replacement_install','step_ref'=>$stepB['step_id'],'confirm'=>'install'];
-[$level,$message]=mp_cprp_handle_post($p,$agentB,['id'=>1],$installForm,null,$transport);
-check($level==='err' && $gw['calls']===[] && $jobs($agentB)===0,'INSTALL without the exact typed confirmation calls nothing: '.$message);
+if(!function_exists('csrf_token')) { function csrf_token():string { return str_repeat('a',64); } }
+ob_start();
+bd_customer_replacement_render(['installationReplacement'=>['enabled'=>true,'candidates'=>[],'step'=>['step_ref'=>$stepB['step_id'],'state'=>'proposed']]],['may_request'=>true,'packages'=>[]]);
+$installForm=bd_test_form((string)ob_get_clean(),'replacement_install')['fields'];
+foreach([['confirm'=>'install'],['confirm'=>'']] as $wrong) {
+    [$level,$message]=mp_cprp_handle_post($p,$agentB,['id'=>1],$wrong+$installForm,null,$transport);
+    check($level==='err' && $gw['calls']===[] && $jobs($agentB)===0 && $message==='The installation was not confirmed. Open the page again and press the confirm button.',
+        'INSTALL without the confirmation of the button calls nothing: '.$message);
+}
+$unconfirmed=$installForm;unset($unconfirmed['confirm']);
+check(mp_cprp_form_valid($installForm,['csrf'=>$installForm['csrf']]) && !mp_cprp_form_valid($unconfirmed,['csrf'=>$installForm['csrf']]),
+    'the page refuses an INSTALL form that carries no confirmation');
 $audits=$count('audit_log');
-[$level,$message]=mp_cprp_handle_post($p,$agentB,['id'=>1],['confirm'=>bd_deploy_confirmation()]+$installForm,null,$transport);
+[$level,$message]=mp_cprp_handle_post($p,$agentB,['id'=>1],$installForm,null,$transport);
 $events=mp_cprp_events($p,$stepB['step_id']);
 $newB=$intentRow((string)$intentB);
 check($level==='ok' && $jobs($agentB)===1 && array_column($events,'event_kind')===['proposed','prepared','job_created'],'one job after the fresh grant: '.$message);

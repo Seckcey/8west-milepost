@@ -2,6 +2,7 @@
 /** Real handler, customer requests, ledgers, jobs and audits in a disposable two-tenant portal. */
 declare(strict_types=1);
 require_once __DIR__ . '/computer_read_mysql_fixture.php';
+require_once __DIR__ . '/bitdefender_form_fixture.php';
 $gateway = ['enabled' => true, 'base_url' => 'https://gateway.example.invalid', 'tenant_slugs' => ['8west'],
     'key_id' => 'reader', 'hmac_secret' => bin2hex(random_bytes(32)), 'customer_companies_enabled' => true,
     'customer_tenant_slugs' => ['8west'], 'deploy_enabled' => true, 'deploy_key_id' => 'deployer',
@@ -128,7 +129,11 @@ foreach ([10 => $admin, 11 => $tech] as $id => $user) {
 }
 $post = $review(12, 'staff_direct');
 foreach (['viewer', 'client'] as $role) $refuse(12, ['role' => $role] + $tech, $post, 'role_not_allowed');
-$refuse(12, $admin, ['confirm' => 'install bitdefender'] + $post, 'confirmation_mismatch');
+foreach (['a wrong value' => ['confirm' => 'install bitdefender'], 'no value' => ['confirm' => null], 'an empty value' => ['confirm' => '']] as $label => $sent) {
+    $refuse(12, $admin, array_filter($sent + $post, static fn(?string $value): bool => $value !== null), 'confirmation_mismatch');
+    ft_same('The installation was not confirmed. Open the page again and press the confirm button.',
+        $install(12, $admin, array_filter($sent + $post, static fn(?string $value): bool => $value !== null))[1], "$label asks nobody to type");
+}
 $refuse(12, $tech, $review(12, 'staff_direct', time() - 901), 'review_expired');
 $refuse(12, $tech, ['action' => 'replacement_propose', 'replaces_agent_id' => '10'] + $post, 'replacement_not_included');
 $pdo->exec('UPDATE users SET is_active=0 WHERE tenant_id=1 AND id=3');
@@ -289,10 +294,9 @@ foreach ([19 => 'staff_direct', 20 => 'included', 21 => 'ordinary', 22 => null] 
     ft_same($expected, $issued['basis'] ?? null, "page issued the right basis for $id");
     ft_same($id, (int)$issued['owner']['id'], 'review is for the selected computer');
     if ($expected === 'staff_direct') {
-        ft_same(1, preg_match('/name="csrf" value="([a-f0-9]{64})"/', $html, $csrf), 'page CSRF');
-        ft_same(1, preg_match('/name="package_ref" value="([^"]+)"/', $html, $ref), 'offered package');
-        $body = http_build_query(['action' => 'install_computer', 'csrf' => $csrf[1], 'review_token' => $token[1],
-            'package_ref' => $ref[1], 'confirm' => 'INSTALL BITDEFENDER']);
+        // What the browser sends when someone presses the button, and nothing they would have to type.
+        ft_check(bd_test_button_confirms($html, 'install_computer', 'Confirm installation'), 'the button alone confirms');
+        $body = http_build_query(bd_test_form($html, 'install_computer')['fields']);
         [$status, , $headers] = ft_test_request($route, 'POST', $body, ['Content-Type: application/x-www-form-urlencoded', ...$cookie]);
         ft_same(303, $status, 'review confirmation redirects');
         ft_same($url, $headers['location'], 'return to selected computer');
@@ -390,5 +394,5 @@ $connect = static function (int $user) use ($signIn, $route, $binding, $app): ar
 ft_same([403, false], $connect(3), 'a technician connects no company');
 ft_same([303, true], $connect(1), 'a signed-in admin\'s connection is sent at once');
 $passed('only an administrator connects a company, and nothing is asked first');
-ft_same(27, $cases, 'all staff install cases ran');
+ft_same(29, $cases, 'all staff install cases ran');
 echo "$cases staff install cases ran and passed\n";

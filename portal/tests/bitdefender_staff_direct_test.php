@@ -92,11 +92,11 @@ foreach (['ordinary', 'staff_direct', 'included'] as $kind) {
         ob_start();
         try { bd_customer_install_render($model); } finally { $html = ob_get_clean(); }
         $text = html_entity_decode($html, ENT_QUOTES);
-        $field = strpos($html, 'id="bd-customer-confirm"');
-        if ($field === false || (bd_customer_live_review($session, $token, null)['basis'] ?? null) !== $kind) return false;
+        $button = strpos($html, '>Confirm installation</button>');
+        if ($button === false || (bd_customer_live_review($session, $token, null)['basis'] ?? null) !== $kind) return false;
         if ($kind !== 'staff_direct') return !str_contains($html, 'data-bd-basis') && !str_contains($text, $notice);
         return substr_count($text, $notice) === 1
-            && preg_match('/<p role="note" data-bd-basis="staff_direct">([^<]+)<\/p>/', substr($html, 0, $field), $match)
+            && preg_match('/<p role="note" data-bd-basis="staff_direct">([^<]+)<\/p>/', substr($html, 0, $button), $match)
             && html_entity_decode($match[1], ENT_QUOTES) === $notice;
     });
 }

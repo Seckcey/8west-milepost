@@ -415,11 +415,16 @@ test('unavailable deployment explains the next step without offering installatio
     'an unavailable computer gets an explanation, never installation controls');
 });
 
-test('the deployment form is CSRF-protected and requires the typed confirmation', () => {
+test('the deployment form is CSRF-protected and its button is the confirmation', () => {
   assert.match(PANEL, /name="csrf" value="<\?= e\(\$csrf\) \?>"/);
   assert.match(PANEL, /name="action" value="bitdefender_deploy"/);
-  assert.match(PANEL, /name="confirm"[^>]*required/);
-  assert.match(PANEL, /bd_deploy_confirmation\(\)/, 'the confirmation phrase must come from the one definition');
+  // Every form carries the phrase the server checks, from its one definition, and asks nobody to type it.
+  const hidden = '<input type="hidden" name="confirm" value="<?= e(bd_deploy_confirmation()) ?>">';
+  const view = read('portal/lib/bitdefender_customer_install_view.php');
+  assert.equal(PANEL.split(hidden).length - 1, 1, 'the form on the computer page');
+  assert.equal(view.split(hidden).length - 1, 3, 'the installation and both replacement forms');
+  assert.equal((PANEL + view).split('bd_deploy_confirmation()').length - 1, 4, 'the phrase is never shown');
+  assert.doesNotMatch(PANEL + view, /INSTALL BITDEFENDER/);
 });
 
 test('the browser can never choose the package facts that get recorded', () => {

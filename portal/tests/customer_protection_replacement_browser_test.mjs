@@ -27,6 +27,7 @@ declare(strict_types=1);
 require_once __DIR__.'/../lib/fixture.php';
 require_once __DIR__.'/../lib/customer_benefit_protection.php';
 require_once __DIR__.'/../lib/bitdefender_customer_install_view.php';
+require_once __DIR__.'/../lib/bitdefender_progress.php';
 $file=__DIR__.'/../state.json';
 $state=is_file($file)?json_decode((string)file_get_contents($file),true):['enabled'=>true,'step'=>null,'posts'=>[]];
 $role=$_SERVER['HTTP_X_FIXTURE_ROLE']??'tech';
@@ -35,14 +36,15 @@ if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
     if(!in_array($role,['admin','tech'],true)||!mp_cprp_form_valid($_POST,$_SESSION)){http_response_code(403);exit('Unavailable');}
     $state['posts'][]=$_POST['action'];
     try{
-        if($_POST['action']==='replacement_propose'){
+        if(in_array($_POST['action'],['replacement_propose','replacement_install'],true)&&!hash_equals(bd_deploy_confirmation(),$_POST['confirm'])){
+            $flash=bd_deploy_known_text('confirmation_mismatch');
+        }elseif($_POST['action']==='replacement_propose'){
             mp_cpr_replaces_agent_id($_POST['replaces_agent_id'],12);
             $state['step']=['step_ref'=>str_repeat('6',32),'state'=>'proposed','from_agent_id'=>(int)$_POST['replaces_agent_id']];
             $flash='The replacement is recorded. Nothing was installed yet.';
         }elseif($_POST['action']==='replacement_install'){
             if(($state['step']['step_ref']??null)!==$_POST['step_ref'])throw new MpCbpRefused('replacement_not_pending');
-            if($_POST['confirm']!=='INSTALL BITDEFENDER'){$flash='Type INSTALL BITDEFENDER exactly to confirm this installation.';}
-            else{$state['step']['state']='job_created';$flash='The installation on this computer was started.';}
+            $state['step']['state']='job_created';$flash='The installation on this computer was started.';
         }else{
             if(($state['step']['state']??null)!=='job_created')throw new MpCbpRefused('replacement_not_started');
             $state['step']['state']='completed';$flash='The customer\\'s included protection now belongs to this computer.';
@@ -83,9 +85,14 @@ try {
     assert.equal(await old.inputValue(),'','the OLD computer choice starts blank');
     assert.deepEqual(await old.locator('option').allInnerTexts(),['Choose the computer this one replaces','Front desk (old)','Reception <laptop>'],
       'every candidate is listed by its escaped name');
+    // The button is the confirmation: there is nothing to type and no phrase to read.
+    const nothingToType=async()=>{
+      assert.equal(await tab.getByRole('textbox').count(),0,'the form has no field to type in');
+      assert.doesNotMatch(await tab.locator('body').innerText(),/INSTALL BITDEFENDER/i,'the page shows no phrase');
+    };
+    await nothingToType();
     // A blank choice cannot be submitted, and a page load or reload performs no action.
     await tab.getByLabel('8 West protection').check();
-    await tab.getByLabel(/to record this replacement/).fill('INSTALL BITDEFENDER');
     await tab.getByRole('button',{name:'Record replacement'}).click();
     assert.equal(await tab.locator('#posts').innerText(),'','the required blank choice blocks the submission in the browser');
     await tab.reload();
@@ -93,7 +100,6 @@ try {
     // Record, then reload: one named POST, redirected (303), never resubmitted.
     await tab.getByLabel('Computer this one replaces').selectOption('11');
     await tab.getByLabel('8 West protection').check();
-    await tab.getByLabel(/to record this replacement/).fill('INSTALL BITDEFENDER');
     await tab.getByRole('button',{name:'Record replacement'}).click();
     await tab.getByRole('alert').filter({hasText:'The replacement is recorded'}).waitFor({state:'visible',timeout:5000});
     assert.ok(await tab.getByRole('status').filter({hasText:'Replacement recorded. Not installed yet.'}).isVisible());
@@ -101,13 +107,14 @@ try {
     assert.equal(await tab.locator('#posts').innerText(),'replacement_propose','a reload after the redirect does not resubmit');
     assert.equal(await tab.getByRole('button',{name:'Record replacement'}).count(),0,'a recorded step offers no second proposal');
     await tab.screenshot({path:path.join(shots,'replacement-recorded-'+width+'.png'),fullPage:true});
-    // INSTALL needs its own typed confirmation; a wrong one is refused with a plain explanation.
-    await tab.getByLabel(/install the moved protection/).fill('install');
+    // INSTALL needs its own confirmation; a request with another value is refused with a plain explanation.
+    await nothingToType();
+    await tab.locator('input[name="confirm"]').evaluate(field=>{field.value='install';});
     await tab.getByRole('button',{name:'Install moved protection'}).click();
-    await tab.getByRole('alert').filter({hasText:'exactly to confirm this installation'}).waitFor({state:'visible',timeout:5000});
+    await tab.getByRole('alert').filter({hasText:'The installation was not confirmed. Open the page again and press the confirm button.'}).waitFor({state:'visible',timeout:5000});
     assert.ok(await tab.getByRole('status').filter({hasText:'Replacement recorded. Not installed yet.'}).isVisible(),'a refused INSTALL changes nothing');
-    await tab.getByLabel(/install the moved protection/).fill('INSTALL BITDEFENDER');
-    await tab.getByRole('button',{name:'Install moved protection'}).click();
+    // A script may submit the form without its button. The confirmation is in the form itself.
+    await tab.locator('form',{has:tab.getByRole('button',{name:'Install moved protection'})}).evaluate(form=>form.requestSubmit());
     await tab.getByRole('alert').filter({hasText:'installation on this computer was started'}).waitFor({state:'visible',timeout:5000});
     assert.ok(await tab.getByRole('status').filter({hasText:'Installation started for the moved protection'}).isVisible());
     assert.equal(await tab.getByRole('button',{name:'Install moved protection'}).count(),0,'a step with its job offers no second INSTALL');
@@ -149,7 +156,7 @@ try {
     await context.close();
   }
   assert.deepEqual(errors,[]); assert.doesNotMatch(stderr,/PHP (?:Warning|Fatal error|Deprecated)/);
-  console.log('PASS customer protection replacement browser: blank OLD choice, three named actions, PRG, typed confirmations, CSRF refusal, role and action refusal under a valid session CSRF token, accepted control at 1440px and 390px (synthetic page, not public/bitdefender.php); screenshots '+shots);
+  console.log('PASS customer protection replacement browser: blank OLD choice, three named actions, PRG, confirmation by the button alone, CSRF refusal, role and action refusal under a valid session CSRF token, accepted control at 1440px and 390px (synthetic page, not public/bitdefender.php); screenshots '+shots);
 } finally {
   if(browser)await browser.close(); if(server){server.kill();await new Promise(resolve=>server.once('exit',resolve));}
   const actual=await realpath(root); assert.ok(actual.startsWith(parent+path.sep)); await rm(actual,{recursive:true,force:true});

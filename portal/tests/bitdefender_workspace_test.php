@@ -3,6 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/../lib/bitdefender_workspace.php';
 require_once __DIR__ . '/../lib/bitdefender_workspace_view.php';
 require_once __DIR__ . '/../lib/bitdefender_customer_install_view.php';
+require_once __DIR__ . '/bitdefender_form_fixture.php';
 $passed = 0;
 function bd_workspace_check(bool $condition, string $message): void
 {
@@ -328,12 +329,16 @@ bd_workspace_check(substr_count($html, 'method="post"') === 1 && str_contains($h
     && str_contains($html, '<option value="" selected>Choose the computer this one replaces</option>') && str_contains($html, 'name="replaces_agent_id" required')
     && str_contains($html, '&lt;script&gt;old&lt;/script&gt;') && !str_contains($html, '<script>old</script>'),
     'the proposal form starts with a blank OLD choice and escapes computer names');
+bd_workspace_check(bd_test_button_confirms($html, 'replacement_propose', 'Record replacement'), 'the button alone confirms the record of a replacement');
 foreach (['proposed' => 'replacement_install', 'prepared' => 'replacement_install', 'job_created' => 'replacement_finalize'] as $state => $action) {
     $model = $replacementModel; $model['installationReplacement']['step'] = ['step_ref' => str_repeat('6', 32), 'state' => $state, 'from_agent_id' => 11];
     $html = $render($model, $replacementContext);
     bd_workspace_check(substr_count($html, 'method="post"') === 1 && str_contains($html, 'name="action" value="' . $action . '"')
         && str_contains($html, 'name="step_ref" value="' . str_repeat('6', 32) . '"') && !str_contains($html, 'replacement_propose'),
         'a ' . $state . ' step offers exactly its next named action');
+    if ($action === 'replacement_install') {
+        bd_workspace_check(bd_test_button_confirms($html, $action, 'Install moved protection'), 'the button alone confirms the installation of a ' . $state . ' step');
+    }
 }
 foreach (['completed', 'withdrawn'] as $state) {
     $model = $replacementModel; $model['installationReplacement']['step'] = ['step_ref' => str_repeat('6', 32), 'state' => $state, 'from_agent_id' => 11];
@@ -360,9 +365,11 @@ $installPage = static function (string $os) use ($installContext): string {
 };
 $serverNotice = '<strong>This is a Windows server.</strong> Installing on a server from Milepost has not been tested yet. Do not install on a domain controller.';
 $html = $installPage('Microsoft Windows Server 2022 Standard');
-bd_workspace_check(str_contains($html, $serverNotice) && str_contains($html, 'Type <strong>INSTALL BITDEFENDER</strong>') && str_contains($html, 'Confirm installation'),
-    'a Windows server that can be installed says what was never tested, and still asks for the typed phrase');
-bd_workspace_check(!str_contains($installPage('Microsoft Windows 11 Pro'), 'Windows server'), 'Windows 11 gets no server notice');
+bd_workspace_check(str_contains($html, $serverNotice) && bd_test_button_confirms($html, 'install_computer', 'Confirm installation'),
+    'a Windows server that can be installed says what was never tested, and its button works the same');
+$html = $installPage('Microsoft Windows 11 Pro');
+bd_workspace_check(!str_contains($html, 'Windows server') && bd_test_button_confirms($html, 'install_computer', 'Confirm installation'),
+    'Windows 11 gets no server notice, and the button alone confirms');
 ob_start();
 bd_customer_install_render(['installationContext' => $installContext, 'installationAgent' => ['display_name' => 'Desk', 'os_name' => 'Windows'],
     'installationReview' => 'review', 'client' => ['name' => 'Harbor']]);
