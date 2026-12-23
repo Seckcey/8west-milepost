@@ -512,7 +512,7 @@ function bd_deploy_with_evidence_locks(PDO $pdo, array $deployment, callable $st
  *
  * @return array{ok:bool,data?:list<array>,complete?:bool,sync?:bool} complete: from a live, recent and complete report of a
  *         connection that still works, with as many computers as that report counts. Anything less proves nothing.
- *         sync: the next one can complete it. None can when nothing is synced, or when the list is full.
+ *         sync: the next one can still complete it. None comes when syncing is switched off, and none helps a full list.
  */
 function bd_deploy_account_list(string $slug, array $raw, ?callable $transport = null): array
 {
@@ -521,9 +521,10 @@ function bd_deploy_account_list(string $slug, array $raw, ?callable $transport =
     $read = mp_security_gateway_read_endpoints($slug, $raw, $transport);
     if (($read['ok'] ?? false) !== true || !is_array($read['data'] ?? null)) return ['ok' => false];
     $reported = strtotime((string)($summary['last_sync_at'] ?? ''));
-    $sync = $summary !== null && $summary['configured'] === true && $summary['enabled'] === true && count($read['data']) < MP_SECURITY_GATEWAY_MAX_ENDPOINTS;
-    $complete = $sync && $reported !== false && mp_bd_workspace_report_fresh($summary)
+    $usable = $summary !== null && $summary['configured'] === true && $summary['enabled'] === true && count($read['data']) < MP_SECURITY_GATEWAY_MAX_ENDPOINTS;
+    $complete = $usable && $reported !== false && mp_bd_workspace_report_fresh($summary)
         && $summary['endpoint_status']['state'] === 'complete' && count($read['data']) === $summary['endpoint_count'];
+    $sync = $usable && ($summary['sync_health']['scheduler_enabled'] || $summary['sync_health']['in_progress']);
     return ['ok' => true, 'complete' => $complete, 'sync' => $sync, 'data' => !$complete ? $read['data']
         : array_values(array_filter($read['data'], static fn(array $item): bool => strtotime($item['observed_at']) >= $reported))];
 }

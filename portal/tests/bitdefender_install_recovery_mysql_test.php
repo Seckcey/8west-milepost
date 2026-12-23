@@ -69,7 +69,7 @@ function mp_security_gateway_transport(string $url, array $headers, int $timeout
         $component = ['state' => 'complete'];
         return ['status' => 200, 'error' => '', 'body' => json_encode(['tenant_id' => '8west', 'provider' => 'bitdefender', 'configured' => true, 'enabled' => $g['account']['enabled'] ?? true,
             'endpoint_status' => ['state' => $g['account']['status'] ?? 'complete'], 'incident_status' => $component, 'usage_status' => $component, 'last_source_mode' => $g['account']['mode'],
-            'last_sync_at' => $g['account']['at'], 'sync_health' => ['scheduler_enabled' => true, 'in_progress' => false, 'consecutive_failures' => 0, 'stale_after_seconds' => 3600,
+            'last_sync_at' => $g['account']['at'], 'sync_health' => ['scheduler_enabled' => $g['account']['scheduled'] ?? true, 'in_progress' => $g['account']['syncing'] ?? false, 'consecutive_failures' => 0, 'stale_after_seconds' => 3600,
                 'last_success_at' => $g['account']['at']], 'license_evidence' => ['state' => 'unknown', 'edr_available' => 'unknown',
                 'mdr_service_state' => 'unknown', 'mdr_company_enrollment_state' => 'unknown'], 'usage_by_product' => (object)[], 'usage_month' => '',
             'endpoint_count' => $g['account']['count'] ?? count($g['account']['items']), 'agent_current_count' => 0, 'attention_count' => 0, 'stale_count' => 0, 'active_incident_count' => 0, 'secure_plan_usage' => 0,
@@ -79,7 +79,7 @@ function mp_security_gateway_transport(string $url, array $headers, int $timeout
     if ($route === 'customer-companies' && isset($g['companies'])) return ['status' => 200, 'error' => '', 'body' => json_encode($g['companies'])];
     // Only the first client has a Bitdefender company, unless a case says otherwise.
     if (!str_contains($url, $g['binding']['customer_id'])) return $fail(409, 'not_mapped');
-    $envelope = ['binding' => $g['binding'], 'source_mode' => 'live', 'observed_at' => gmdate('c')];
+    $envelope = ($g['report'] ?? []) + ['binding' => $g['binding'], 'source_mode' => 'live', 'observed_at' => gmdate('c')];
     if ($method === 'GET' && in_array($route, ['packages', 'endpoints'], true)) {
         $items = array_map(static fn(array $item): array => ['observed_at' => gmdate('c')] + $item, $g[$route]);
         return ['status' => 200, 'error' => '', 'body' => json_encode($envelope + ['items' => $items])];
@@ -1836,6 +1836,8 @@ $verified(131);
 $current = $account('live', 120, [$recordOf(131)])['account'];
 foreach (['no answer for the client' => [['fail' => ['endpoints' => [504, 'provider_timeout']]] + $lost(131), 'customer_gateway_slow'],
     'a client without a company' => [['fail' => ['endpoints' => [409, 'not_mapped'], 'packages' => [409, 'not_mapped']]] + $lost(131), 'customer_company_not_linked'],
+    'a client report from 16 minutes ago' => [['report' => ['observed_at' => gmdate('c', time() - 960)]] + $lost(131), 'customer_gateway_unavailable'],
+    'a client report from a test connection' => [['report' => ['source_mode' => 'mock']] + $lost(131), 'customer_gateway_unavailable'],
     'a client report with a damaged record' => [['endpoints' => [['machine_type' => 'toaster'] + $recordOf(99)]] + $lost(131), 'customer_gateway_unavailable'],
     'its name in the client report' => [['endpoints' => [$recordOf(131, ['endpoint_ref' => $other(131)])]] + $lost(131), 'match_needs_answer'],
     'an account that still sees it' => [['account' => $current + ['details' => [$refOf(131) => $recordOf(131, ['observed_at' => $current['at']])]]], 'already_protected'],
@@ -1849,6 +1851,7 @@ foreach (['no answer for the client' => [['fail' => ['endpoints' => [504, 'provi
     'an account nobody can read' => [$lost(131, ['down' => true]), 'record_unread'],
     'an account whose report nobody can read' => [['fail' => ['summary' => [504, null]]] + $lost(131), 'record_unread'],
     'an account that is switched off' => [$lost(131, ['enabled' => false]), 'record_unread'],
+    'an incomplete account report that is never synced again' => [$lost(131, ['status' => 'stale', 'scheduled' => false]), 'record_unread'],
     'a full account' => [$lost(131, [], $crowd), 'record_unread']] as $label => [$over, $why]) {
     $refuses(131, $over, $why, "$label still blocks");
 }
@@ -1859,6 +1862,9 @@ ft_same('already_protected', $screen(131)['eligibility']['reason'], 'the client 
 ft_same('ok', $says(131, $other(131), 'old_record'), 'or it is an old record too');
 $allows(131, ['endpoints' => [$recordOf(131, ['endpoint_ref' => $other(131)])]] + $lost(131), 'an old record in both lists blocks nothing');
 $refuses(131, $lost(131), 'deployment_in_flight', 'an open installation still blocks');
+$verified(138);
+$refuses(138, $lost(138, ['status' => 'stale', 'scheduled' => false, 'syncing' => true]), 'provider_evidence_stale', 'a sync that is running can still settle it');
+$allows(138, $lost(138, ['scheduled' => false]), 'a current report counts, whether another one follows or not');
 // The Gateway does not know the record any more. The account's report decides all the same.
 $verified(135);
 $unknown = ['fail' => [$refOf(135) => [404, null]]];
@@ -1889,16 +1895,21 @@ $gatewayIs(['endpoints' => [$recordOf(133)]]);
 $worker();
 ft_same(['succeeded', $refOf(133), 'high'], $linked($id), 'installed and verified for the first client');
 $pdo->exec('UPDATE agents SET client_id=3 WHERE id=133');
-$refuses(133, $moved + ['endpoints' => [$recordOf(133)]], 'record_elsewhere', 'the former client still lists it');
+$refuses(133, $moved + ['endpoints' => [$recordOf(133, ['name' => 'Renamed', 'fqdn' => 'renamed.example.invalid'])]], 'record_elsewhere', 'the former client still lists it, whatever its name');
 $refuses(133, $moved + ['endpoints' => [$recordOf(133, ['endpoint_ref' => $other(133)])]], 'record_elsewhere', 'or a record with its name');
 $refuses(133, $moved + ['fail' => ['endpoints' => [504, 'provider_timeout']]], 'record_unread', 'a former client nobody can read is no answer');
+$gatewayIs($moved);
+ft_same([true, null], [$screen(133)['may_request'], $screen(133)['provider_endpoint']], 'the former client no longer lists it');
 $pdo->exec('UPDATE agents SET client_id=1 WHERE id=133');
 $refuses(133, ['endpoints' => [$recordOf(133)]], 'already_protected', 'back with the first client it is the protected computer again');
 $gatewayIs();
 $asked = count($calls('endpoints'));
 ft_same([true, 2], [$screen(133)['may_request'], count($calls('endpoints')) - $asked], "until that client's report no longer lists it, with as many looks at it as before");
+$left = ['endpoints' => [$recordOf(133, ['endpoint_ref' => $other(133)])]];
+$gatewayIs($left);
+ft_same('ok', $says(133, $other(133), 'old_record'), 'staff know the other record with its name');
 $pdo->exec('UPDATE agents SET client_id=3 WHERE id=133');
-$allows(133, $moved, 'the former client no longer lists it');
+$allows(133, $moved + $left, 'the former client lists only a record staff called old');
 $id = $waitingFor(137);
 $gatewayIs(['endpoints' => [$recordOf(137)]]);
 $worker();
