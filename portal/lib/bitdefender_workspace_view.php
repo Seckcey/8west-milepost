@@ -230,6 +230,7 @@ function mp_bd_workspace_render_choice(array $m): void
     if ($agent === null && $notice === null) return;
     $review = 'bitdefender_review.php?client_id=' . $m['clientId'] . '&agent_id=' . (int)($agent['id'] ?? 0);
     $known = $m['list']['chosen']['state'] ?? null;
+    $checkedAt = $m['list']['oldest'];
     ?>
   <?php /* The script replaces the section, so what a screen reader is told about it stands outside. */ ?>
   <?php if ($agent !== null): ?><p class="sr-only" role="status" data-bd-announce="<?= e('The live review of ' . ($agent['display_name'] ?: $agent['hostname']) . ' is ready.') ?>"></p><?php endif; ?>
@@ -241,8 +242,9 @@ function mp_bd_workspace_render_choice(array $m): void
     <p><?= e((string)$m['client']['name']) ?> · <?= e((string)$agent['os_name']) ?></p>
     <p aria-live="polite">Reading this computer's live Bitdefender report…</p>
     <?php if ($known !== null): ?>
-    <div class="bd-help" data-bd-last-known><strong>From the last check:</strong> <span class="<?= e(trim('tag ' . MP_BD_STATE_TAGS[$known['key']])) ?>"><?= e($known['label']) ?></span> <?= e($known['why']) ?>
-      <?= $m['list']['oldest'] === null ? '' : 'Checked ' . e(mp_bd_saved_when($m['list']['oldest'], $m['now'])) . '.' ?></div>
+    <div class="bd-help" data-bd-last-known><strong>From the last check<?= $checkedAt === null ? '' : ', ' . e(mp_bd_saved_when($checkedAt, $m['now'])) ?>:</strong> <span class="<?= e(trim('tag ' . MP_BD_STATE_TAGS[$known['key']])) ?>"><?= e($known['label']) ?></span>
+      <?php /* The verdict gives the same time again. */ ?>
+      <?= e($checkedAt === null ? $known['why'] : preg_replace('/( report)? \(checked [^()]+ UTC\)/', '', $known['why'])) ?></div>
     <?php endif; ?>
     <noscript><a class="btn-primary" href="<?= e($review) ?>">Open the live review</a></noscript>
     <?php endif; ?>
@@ -261,7 +263,7 @@ function mp_bd_workspace_render_abilities(): void
         <li>Show which computers Bitdefender protects, for every client.</li>
         <li>Connect a client to Bitdefender and create its installation package. An admin does that.</li>
         <li>Install Bitdefender on Windows computers, on up to <?= BD_GROUP_MAX_COMPUTERS ?> of one client at once. Admins and technicians can do that.</li>
-        <li>Wait up to 7 days for a computer that is offline, then install on it.</li>
+        <li>Install on a computer that is offline as soon as it is back, for up to 7 days.</li>
         <li>Show how an installation is going and what stopped it.</li>
         <li>Start a Quick Scan on the computers in your company's own Bitdefender account. That is the last tab on this page.</li>
       </ul></section>
@@ -282,7 +284,7 @@ function mp_bd_workspace_render(array $m): void
     $clientId = $m['clientId'];
     $name = (string)($m['client']['name'] ?? '');
     ?>
-<link rel="stylesheet" href="assets/css/bitdefender.css?v=15">
+<link rel="stylesheet" href="assets/css/bitdefender.css?v=16">
 <div class="bd-workspace">
   <?php /* For one client, the client's crumb and row of tabs (client_dashboard_lead(), the route's), above
            Protection's own head and row; for all clients, nothing. */ ?>
@@ -306,7 +308,8 @@ function mp_bd_workspace_render(array $m): void
   <?php /* Protection's five parts (MP_BD_WORKSPACE_TABS) and its detailed reports, in the row of tabs
            security.php shows too; the page has already refused anyone else. */ ?>
   <?= mp_tabs('Protection sections', mp_tab_family('protection', (array)($m['user'] ?? []), [], ['client' => (int)$clientId, 'provider' => $m['provider'] ?? '']), $tab) ?>
-  <?php if ($clientId > 0): ?><p class="bd-scope">Viewing <?= e($name) ?></p><?php endif; ?>
+  <?php /* The heading of the list names the client. */ ?>
+  <?php if ($clientId > 0 && $tab !== 'computers'): ?><p class="bd-scope">Viewing <?= e($name) ?></p><?php endif; ?>
   <?php if ($m['notice'] !== null): ?><p class="bd-notice" role="<?= $m['notice']['ok'] ? 'status' : 'alert' ?>"><?= e($m['notice']['message']) ?></p><?php endif; ?>
   <?php foreach ($m['groupResults'] ?? [] as $result) bd_group_result_render($result); ?>
   <?php if (!$m['connected'] && in_array($tab, ['computers', 'billing'], true)): ?>

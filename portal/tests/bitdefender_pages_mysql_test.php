@@ -207,7 +207,7 @@ $one = 'bitdefender.php?tab=computers&client_id=1&agent_id=10';
 $live = 'bitdefender_review.php?client_id=1&agent_id=10';
 [$status, $html, $headers] = $send(3, $one);
 ft_same([200, []], [$status, $asked()], 'the page of one computer asks nothing');
-ft_check(str_contains($html, 'data-bd-panel-src="bitdefender_review.php?client_id=1&amp;agent_id=10&amp;fragment=1"') && str_contains($html, 'From the last check:') && !str_contains($html, 'review_token'), 'it knows the last check and offers no installation');
+ft_check(str_contains($html, 'data-bd-panel-src="bitdefender_review.php?client_id=1&amp;agent_id=10&amp;fragment=1"') && preg_match('~<strong>From the last check, [^<]+ ago \(\d\d:\d\d UTC\):</strong>~', $html) === 1 && !str_contains($html, 'review_token'), 'it knows the last check and offers no installation');
 preg_match('/connect-src ([^;]+)/', $headers['content-security-policy'] ?? '', $connect);
 ft_check(str_ends_with($connect[1] ?? '', '/bitdefender_review.php') && !str_contains($connect[1], ' '), 'its script may ask for the review and nothing else: ' . ($connect[1] ?? ''));
 ft_check(!str_contains($headers['content-security-policy'], 'westy.8westit.com') && !str_contains($html, 'name="q" type="search" placeholder="Search Milepost'), 'in the shell for pages with secrets');

@@ -217,10 +217,16 @@ try {
   await t.settle();
   const picked = t.page.locator('[data-bd-picked]');
   const together = () => t.page.getByRole('button', { name: 'Review installation' }).click();
+  const blue = t => t.page.getByRole('button', { name: 'Review installation' }).evaluate(button => [button.classList.contains('btn-primary'), button.classList.contains('btn-ghost')]);
   await together();
   assert.equal(await picked.textContent(), 'Tick at least one computer first.');
+  assert.deepEqual(await blue(t), [false, true], 'nothing to do yet');
   await t.page.getByLabel('Choose <b>front</b>').check();
   assert.equal(await picked.textContent(), '1 computer chosen');
+  assert.deepEqual(await blue(t), [true, false]);
+  await t.page.getByLabel('Choose <b>front</b>').uncheck();
+  assert.deepEqual(await blue(t), [false, true], 'and nothing to do again');
+  await t.page.getByLabel('Choose <b>front</b>').check();
   await t.page.getByLabel('Choose till-4').check();
   assert.equal(await picked.textContent(), '2 computers chosen');
   await t.page.evaluate(() => document.activeElement.blur());
@@ -233,7 +239,7 @@ try {
   t = await open(['recent'], { html: workspace(computers.many) });
   await t.settle();
   for (let i = 1; i <= 11; i++) await t.page.getByLabel(`Choose pc-${i}`, { exact: true }).check();
-  assert.equal(await t.page.locator('[data-bd-picked]').textContent(), '11 computers chosen. At most 10 can be installed at once.');
+  assert.equal(await t.page.locator('[data-bd-picked]').textContent(), '11 computers chosen. At most 10 can be installed at once, so untick 1.');
   await together();
   await t.page.getByLabel('Choose pc-3', { exact: true }).uncheck();
   assert.equal(t.visited.length, 1, 'eleven are too many');
@@ -260,6 +266,7 @@ try {
     if (chosen === null) assert.equal(await t.page.locator('#bd-group').count(), 0);
     else {
       assert.deepEqual([await front(t).isChecked(), await t.page.getByLabel('Choose till-5').isChecked(), await t.page.locator('[data-bd-picked]').textContent()], [true, false, chosen]);
+      assert.deepEqual(await blue(t), [true, false], 'new results start with what is still ticked');
       // Whoever ticks again has read it. The rest of the note stays.
       await t.page.getByLabel('Choose till-5').check();
       assert.deepEqual([await t.note.textContent(), await t.page.locator('[data-bd-picked]').textContent()],
@@ -306,7 +313,9 @@ try {
   assert.equal(await front(t).isChecked(), true);
 
   // On a phone the box is big enough for a finger, and stands beside the name.
-  t = await open(['recent'], { html: '<link rel="stylesheet" href="/assets/css/bitdefender.css">' + workspace(computers.installing) });
+  const styles = '<link rel="stylesheet" href="/assets/css/app.css"><link rel="stylesheet" href="/assets/css/bitdefender.css">';
+  const styled = part => styles + '<main class="container">' + part + '</main>';   // the page's own column
+  t = await open(['recent'], { html: styled(workspace(computers.installing)) });
   await t.page.setViewportSize({ width: 390, height: 800 });
   for (const row of await t.page.locator('[data-bd-computer-row]:has([name="agent_ids[]"])').all()) {
     await row.locator('.bd-device-name').evaluate(name => { name.textContent = 'reception-'.repeat(12); });
@@ -314,9 +323,45 @@ try {
     const name = await row.locator('.bd-device-name').boundingBox();
     const line = await row.boundingBox();
     assert.ok(box.width >= 24 && box.height >= 24, `a box of ${box.width} by ${box.height}`);
+    const place = await row.locator('[data-bd-pick] label').boundingBox();
+    assert.deepEqual([place.width, place.height], [44, 44], 'a finger beside the box still ticks it');
+    await row.locator('[data-bd-pick] label').click({ position: { x: 3, y: 3 } });
+    assert.equal(await row.locator('[name="agent_ids[]"]').isChecked(), true);
+    assert.ok((await row.getByRole('link', { name: 'Install', exact: true }).boundingBox()).height >= 40, 'and its button is as high');
     assert.ok(name.x + name.width <= box.x && box.x + box.width <= line.x + line.width, 'the name ends before the box, and the box within the row');
     assert.ok(box.y >= line.y && box.y < name.y + name.height, 'on the line of the name');
   }
+  // The first count is as wide as the two below it.
+  const tiles = await t.page.locator('.bd-tiles > .mp-stat').evaluateAll(all => all.map(tile => tile.getBoundingClientRect()).map(({ top, width }) => [Math.round(top), Math.round(width)]));
+  assert.ok(tiles[0][1] > 1.9 * tiles[1][1] && tiles[1][0] === tiles[2][0] && tiles[3][0] === tiles[4][0], JSON.stringify(tiles));
+
+  // Ten computers are several screens on a phone. The bar with the button stays in sight, and never covers what the keyboard reaches.
+  for (const [width, height] of [[390, 800], [1280, 500]]) {
+    for (const ticks of [0, 1]) {
+      t = await open(['recent'], { html: styled(workspace(computers.many)) });
+      await t.settle();
+      await t.page.setViewportSize({ width, height });
+      if (ticks) await t.page.getByLabel('Choose pc-1', { exact: true }).check();
+      const bar = t.page.locator('#bd-group');
+      const last = t.page.getByLabel('Choose pc-11', { exact: true });
+      await last.focus();
+      assert.equal(Math.round((await bar.boundingBox()).y), 8, `the bar at the top at ${width}`);
+      for (let i = 0; i < 25; i++) {
+        await t.page.keyboard.press('Shift+Tab');
+        const [name, top] = await t.page.evaluate(() => [document.activeElement.closest('.bd-computer-directory') && document.activeElement.textContent, document.activeElement.getBoundingClientRect().top]);
+        if (name === null) break;
+        const edge = await bar.boundingBox();
+        assert.ok(top >= edge.y + edge.height, `${name || 'a box'} at ${top} under a bar that ends at ${edge.y + edge.height}, ${width} wide`);
+      }
+    }
+  }
+
+  // In the dark an empty box has a line around it, as an empty circle has.
+  t = await open(['recent'], { html: styled(workspace(computers.many)) });
+  const line = () => t.page.getByLabel('Choose pc-1', { exact: true }).evaluate(box => { const style = getComputedStyle(box); return [style.appearance, style.borderTopWidth, style.borderTopLeftRadius, box.offsetWidth]; });
+  assert.deepEqual(await line(), ['none', '1px', '4px', 18]);
+  await t.page.getByLabel('Choose pc-1', { exact: true }).check();
+  assert.deepEqual([(await line())[0], (await line())[3]], ['auto', 18], 'a ticked one is the browser\'s own, and as big');
 
   // Check now in the list of all clients opens the client and checks it there. A reload after that is an ordinary visit.
   t = await open(['recent', 'held', 'recent'], { html: url => workspace(url.searchParams.get('client_id') === '21' ? computers.page : computers.all) });
@@ -414,6 +459,24 @@ try {
   assert.equal(await t.page.locator('[data-bd-last-known]').count(), 0, 'the live answer replaces the last known one');
   const announced = t => t.page.locator('[data-bd-announce]').textContent();
   assert.equal(await announced(t), 'The live review of till-4 is ready.', 'a screen reader hears that it is there');
+
+  // While it is on its way the panel already has its room, so its button does not land under someone's finger. A failed read needs no room.
+  for (const [width, room] of [[1280, 380], [390, 540]]) {
+    t = await open([], { html: styled(tabs.computer.page), address: install, review: [{ ...review, status: 503, held: true }, { ...review, held: true }] });
+    await t.page.setViewportSize({ width, height: 900 });
+    const high = async () => (await t.page.locator('#client-installation').boundingBox()).height;
+    assert.ok(await high() >= room, `${await high()} at ${width}`);
+    t.release();
+    const again = t.page.getByRole('button', { name: 'Try again' });
+    await again.waitFor();
+    await t.page.waitForFunction(() => !document.querySelector('#client-installation').hasAttribute('aria-busy'));
+    assert.ok(await high() < room, `${await high()} at ${width} after a failed read`);
+    t.hold();
+    await again.click();
+    assert.ok(await high() >= room, 'and again while it is asked again');
+    t.release();
+    await t.page.locator('#client-installation form').first().waitFor();
+  }
 
   // Anything else in its place changes nothing, and can be asked again.
   const confirm = t => t.page.getByRole('button', { name: 'Install Bitdefender' });

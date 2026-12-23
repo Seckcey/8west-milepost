@@ -65,10 +65,13 @@ export async function galleryRouteContracts(page, { screen, state, role, respons
     } else if (state === 'several-chosen') {
       assert.equal(await page.locator('[data-bd-picked]').textContent(), '2 computers chosen');
       assert.equal(await row(1002).getByRole('link', { name: 'Install', exact: true }).count(), 1);
+      assert.match(await row(1002).textContent(), /Other antivirus: Sophos Endpoint Agent/);
+      assert.doesNotMatch(words, /Other antivirus:[^<]*Microsoft Defender/, 'Windows turns that one off by itself');
+      assert.match(await page.getByRole('button', { name: 'Review installation' }).getAttribute('class'), /btn-primary/);
     } else if (state === 'installing') {
       assert.equal(await row(1002).getAttribute('data-bd-state'), 'installing');
       assert.match(await row(1002).textContent(), /Installing\. This can take up to 30 minutes\.[\s\S]*Watch progress/);
-      assert.match(await row(1005).textContent(), /Milepost can't confirm what happened\./, 'nobody knows how that one ended');
+      assert.match(await row(1005).textContent(), /Milepost can't confirm how the last installation ended\./, 'nobody knows how that one ended');
       assert.equal(await row(1005).getByRole('link', { name: 'Install', exact: true }).count(), 0);
     } else if (state === 'one-failed') {
       assert.match(await page.locator('[data-bd-failed]').textContent(), /^The last try failed for 1 client: .+Earlier answers are shown where there are any\. Milepost keeps trying\.$/);
@@ -78,6 +81,7 @@ export async function galleryRouteContracts(page, { screen, state, role, respons
     } else if (state === 'unconnected-one-client') {
       assert.match(await page.locator('[data-bd-saved-results] > :first-child').textContent(), /This client is not connected to a Bitdefender company yet\./);
       assert.equal(await page.locator('[data-bd-failed]').count(), 0, 'not connected is an answer, not a failure');
+      assert.equal(await page.getByRole('link', { name: 'Set up client' }).count(), 0, 'the notice above has that link');
     } else if (state === 'setup-plan-failed') {
       assert.equal(await page.locator('[data-bd-failed]').count(), 0, 'the rest was read');
       assert.match(words, /Plan: not known yet\. You can save the EDR choice without it\./);

@@ -142,6 +142,7 @@ bd_workspace_check(!str_contains($html, 'data-bd-saved') && !str_contains($html,
     && str_contains($html, 'No deployment receipts in this view.') && str_contains($html, 'A finished installation does not prove that the computer is protected now.'), 'Install history shows Milepost\'s own data only');
 bd_workspace_check(str_contains($show(['deployments' => null] + $history), 'Deployment history is unavailable.'), 'an unreadable history says so');
 bd_workspace_check(!str_contains($html, '<b>Dental') && str_contains($html, '<p class="bd-scope">Viewing Harbor &lt;b&gt;Dental&lt;/b&gt;</p>'), 'client names are escaped');
+bd_workspace_check(!str_contains($show(['deployments' => []] + $tab('deployments', ['waitingRequests' => null])), 'bd-scope'), 'all clients are not named as one');
 $rowFor = static fn(array $m): string => preg_match('~<nav class="seg mp-tabs"[^>]*>.*?</nav>~s', $show($m), $found) === 1 ? $found[0] : '';
 $row = $rowFor($history);
 bd_workspace_check(substr_count($row, 'client_id=21') === 5 && str_contains($row, '<a class="seg-btn is-on" href="bitdefender.php?tab=deployments&amp;client_id=21" data-tab="deployments" aria-current="page">Install history</a>')
@@ -154,7 +155,7 @@ $led = $show(['clientLead' => $lead] + $history);
 bd_workspace_check(substr_count($led, $lead) === 1 && strpos($led, $lead) < strpos($led, '<div class="bd-heading">')
     && strpos($led, '<div class="bd-heading">') < strpos($led, 'aria-label="Protection sections"') && !str_contains($show(['clientLead' => ['not', 'markup']] + $history), 'client-lead'),
     'one client\'s crumb and row lead the page, above Protection\'s head and its own row');
-bd_workspace_check(str_contains($html, 'assets/css/bitdefender.css?v=15') && str_contains($html, 'assets/js/bitdefender.js?v=8'), 'the changed stylesheet and script have new versions');
+bd_workspace_check(str_contains($html, 'assets/css/bitdefender.css?v=16') && str_contains($html, 'assets/js/bitdefender.js?v=8'), 'the changed stylesheet and script have new versions');
 foreach ([[true, 'status'], [false, 'alert']] as [$ok, $role]) {
     bd_workspace_check(str_contains($show(['notice' => ['ok' => $ok, 'message' => 'Said <i>so</i>.']] + $history), '<p class="bd-notice" role="' . $role . '">Said &lt;i&gt;so&lt;/i&gt;.</p>'), 'what a change said, as ' . $role);
 }
@@ -278,7 +279,18 @@ bd_workspace_check(str_contains($html, '<section id="client-installation" class=
     && str_contains($html, '<noscript><a class="btn-primary" href="bitdefender_review.php?client_id=21&amp;agent_id=4">Open the live review</a></noscript>'), 'the live review is loaded from its own address, or opened there without a script');
 bd_workspace_check(str_contains($html, 'data-bd-failure="Milepost could not read this client&#039;s Bitdefender report just now ({time} UTC). Nothing can be installed until that works."')
     && str_contains(explode('<section id="client-installation"', $html)[0], '<p class="sr-only" role="status" data-bd-announce="The live review of &lt;i&gt;pc&lt;/i&gt; is ready."></p>'), 'what is said when it fails, and when it is there, outside the part it replaces');
-bd_workspace_check(str_contains($html, 'Install Bitdefender on &lt;i&gt;pc&lt;/i&gt;') && str_contains($html, 'data-bd-last-known') && str_contains($html, 'Not &lt;b&gt;listed&lt;/b&gt;.') && str_contains($html, 'Checked 6 minutes ago ('), 'until then the page shows what is known and when it was checked');
+bd_workspace_check(str_contains($html, 'Install Bitdefender on &lt;i&gt;pc&lt;/i&gt;') && str_contains($html, 'data-bd-last-known') && str_contains($html, 'Not &lt;b&gt;listed&lt;/b&gt;.') && preg_match('~<strong>From the last check, 6 minutes ago \(\d\d:\d\d UTC\):</strong>~', $html) === 1, 'until then the page shows what is known and when it was checked');
+$knownLine = static function (?int $checked, string $why) use ($show, $chosen, $list, $pc, $state): string {
+    $html = $show(['list' => ['oldest' => $checked, 'newest' => $checked, 'chosen' => ['agent' => $pc, 'state' => ['why' => $why] + $state]] + $list] + $chosen);
+    return preg_match('~data-bd-last-known>(.*?)</div>~s', $html, $found) === 1 ? trim(preg_replace('/\s+/', ' ', strip_tags($found[1]))) : '';
+};
+$clock = gmdate('H:i', $now - 360);
+foreach (["This client's Bitdefender report (checked $clock UTC) does not list this computer." => "This client's Bitdefender does not list this computer.",
+    'Bitdefender reports this computer is protected and up to date (checked Dec 21, 18:31 UTC).' => 'Bitdefender reports this computer is protected and up to date.',
+    'Bitdefender is installed, but its license is expired.' => 'Bitdefender is installed, but its license is expired.'] as $why => $said) {
+    bd_workspace_check(html_entity_decode($knownLine($now - 360, $why), ENT_QUOTES) === "From the last check, 6 minutes ago ($clock UTC): No 8 West Bitdefender $said", "the time is given once: $said");
+}
+bd_workspace_check($knownLine(null, 'Not checked yet.') === 'From the last check: No 8 West Bitdefender Not checked yet.', 'and none where there was no check');
 bd_workspace_check(!str_contains($html, 'method="post"') && !str_contains($html, 'review_token') && !str_contains($html, 'package_ref') && !str_contains($html, 'INSTALL BITDEFENDER'), 'before the review there is no package choice and nothing to submit');
 bd_workspace_check(!str_contains($html, 'assets/js/bitdefender-saved.js') && str_contains($html, 'assets/js/bitdefender-panel.js') && str_contains($html, '<h2 id="client-computers">'), 'the client\'s list stays below, without its background check');
 $installable = static fn(int $id): array => ['agent' => ['id' => $id] + $pc, 'state' => $state, 'no_av' => false, 'client' => 'Dune', 'name' => "pc-$id",
@@ -291,7 +303,9 @@ bd_workspace_check(str_contains($show(['installNotice' => ['ok', 'Queued <b>now<
 $gone = $show(['installNotice' => ['err', 'This computer is unavailable.'], 'computer' => null] + $chosen);
 bd_workspace_check(str_contains($gone, '<p role="alert" class="alert">This computer is unavailable.</p>') && !str_contains($gone, 'data-bd-panel-src') && !str_contains($gone, 'bitdefender-panel.js'), 'a computer that is gone has a notice and no review');
 $html = $show($computers());
+bd_workspace_check(!str_contains($html, 'bd-scope') && str_contains($html, 'Computers for Harbor &lt;b&gt;Dental&lt;/b&gt;</h2>'), 'the list names its client in its heading, and only there');
 bd_workspace_check(preg_match('~<details class="bd-abilities"><summary>What Milepost can and can.t do with Bitdefender</summary>(.*?)</details>~s', $html, $abilities) === 1
+    && str_contains($abilities[1], 'Install on a computer that is offline as soon as it is back, for up to 7 days.')
     && str_contains($abilities[1], 'up to 10 of one client at once. Admins and technicians can do that.') && substr_count($abilities[1], '<h2>Milepost can') === 2, 'what Milepost can and can\'t do is one click away');
 bd_workspace_check($hasSection($html, 'computers', 21) && !str_contains($html, 'data-bd-panel-src') && !str_contains($html, 'bitdefender-panel.js'), 'the list alone has no review');
 $said = ['error' => null, 'computers' => [['agent_id' => 4, 'name' => '<i>pc</i>', 'ok' => true, 'outcome' => 'started', 'message' => ''], ['agent_id' => 5, 'name' => 'pc-5', 'ok' => false, 'outcome' => null, 'message' => 'It has an <b>open</b> question.']]];

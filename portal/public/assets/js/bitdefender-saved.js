@@ -157,7 +157,11 @@
     const count = results().querySelectorAll('[name="agent_ids[]"]:checked').length;
     const most = Number(form.dataset.bdMax);
     form.querySelector('[data-bd-picked]').textContent = count === 0 ? 'Tick at least one computer first.'
-      : count + (count === 1 ? ' computer chosen' : ' computers chosen') + (count > most ? `. At most ${most} can be installed at once.` : '');
+      : count + (count === 1 ? ' computer chosen' : ' computers chosen') + (count > most ? `. At most ${most} can be installed at once, so untick ${count - most}.` : '');
+    // The one blue button only once it has something to do.
+    const button = form.querySelector('button');
+    button.classList.toggle('btn-primary', count > 0);
+    button.classList.toggle('btn-ghost', count === 0);
     return count > 0 && count <= most;
   }
 
