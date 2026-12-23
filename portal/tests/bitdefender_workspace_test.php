@@ -290,7 +290,7 @@ bd_workspace_check(substr_count($ledHtml, $lead) === 1 && strpos($ledHtml, $lead
 bd_workspace_check(!str_contains($show($oneClient), 'client-lead') && !str_contains($show(['clientLead' => ['not', 'markup']] + $oneClient), 'client-lead')
     && !str_contains($ledHtml, '>Open client</a>') && str_contains($ledHtml, '<p class="bd-scope">Viewing Harbor Dental</p>'),
     'without a lead nothing is printed in its place, and the view has no Open client link of its own: the crumb leads to the client');
-bd_workspace_check(str_contains($html, 'assets/css/bitdefender.css?v=12') && str_contains($html, 'assets/js/bitdefender.js?v=7'), 'the changed stylesheet and script have new versions');
+bd_workspace_check(str_contains($html, 'assets/css/bitdefender.css?v=13') && str_contains($html, 'assets/js/bitdefender.js?v=7'), 'the changed stylesheet and script have new versions');
 
 // A provider computer with no link, or with links that disagree, that carries a managed computer's name.
 bd_workspace_check($key(null, ['possible_match' => true] + $ok) === 'look'

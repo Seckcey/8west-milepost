@@ -123,7 +123,7 @@ function mp_bd_workspace_render(array $m): void
     $summary = $m['summary'];
     $modules = mp_bd_workspace_module_labels();
     ?>
-<link rel="stylesheet" href="assets/css/bitdefender.css?v=12">
+<link rel="stylesheet" href="assets/css/bitdefender.css?v=13">
 <div class="bd-workspace">
   <?php /* For one client, the client's crumb and row of tabs (client_dashboard_lead(), the route's), above
            Protection's own head and row; for all clients, nothing. */ ?>
