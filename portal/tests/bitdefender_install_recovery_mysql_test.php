@@ -79,7 +79,7 @@ function mp_security_gateway_transport(string $url, array $headers, int $timeout
     if ($route === 'customer-companies' && isset($g['companies'])) return ['status' => 200, 'error' => '', 'body' => json_encode($g['companies'])];
     // Only the first client has a Bitdefender company, unless a case says otherwise.
     if (!str_contains($url, $g['binding']['customer_id'])) return $fail(409, 'not_mapped');
-    $envelope = ($g['report'] ?? []) + ['binding' => $g['binding'], 'source_mode' => 'live', 'observed_at' => gmdate('c')];
+    $envelope = ($route === 'endpoints' ? $g['report'] ?? [] : []) + ['binding' => $g['binding'], 'source_mode' => 'live', 'observed_at' => gmdate('c')];
     if ($method === 'GET' && in_array($route, ['packages', 'endpoints'], true)) {
         $items = array_map(static fn(array $item): array => ['observed_at' => gmdate('c')] + $item, $g[$route]);
         return ['status' => 200, 'error' => '', 'body' => json_encode($envelope + ['items' => $items])];
@@ -1899,7 +1899,8 @@ $refuses(133, $moved + ['endpoints' => [$recordOf(133, ['name' => 'Renamed', 'fq
 $refuses(133, $moved + ['endpoints' => [$recordOf(133, ['endpoint_ref' => $other(133)])]], 'record_elsewhere', 'or a record with its name');
 $refuses(133, $moved + ['fail' => ['endpoints' => [504, 'provider_timeout']]], 'record_unread', 'a former client nobody can read is no answer');
 $gatewayIs($moved);
-ft_same([true, null], [$screen(133)['may_request'], $screen(133)['provider_endpoint']], 'the former client no longer lists it');
+$page = $screen(133);
+ft_same([true, null], [$page['may_request'], $page['provider_endpoint']], 'the former client no longer lists it');
 $pdo->exec('UPDATE agents SET client_id=1 WHERE id=133');
 $refuses(133, ['endpoints' => [$recordOf(133)]], 'already_protected', 'back with the first client it is the protected computer again');
 $gatewayIs();

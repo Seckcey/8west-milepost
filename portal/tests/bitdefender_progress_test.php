@@ -61,8 +61,8 @@ progress_case('an unknown refusal still tells staff the installation was refused
 progress_case('only the refusal that a sync can settle asks staff to wait for one', static function () {
     $waits = array_filter(bd_deploy_refusal_codes(), static fn(string $code): bool => stripos(bd_deploy_reason_text($code), 'sync') !== false);
     return array_values($waits) === ['provider_evidence_stale']
-        && bd_deploy_reason_text('record_unread') === 'Milepost could not check an earlier Bitdefender record of this computer. Try again shortly. If this message stays, contact 8 West IT.'
-        && bd_deploy_reason_text('record_elsewhere') === 'Bitdefender still lists a computer that may be this one, but not under this client. Check that record in Bitdefender first.';
+        && bd_deploy_reason_text('record_unread') === 'Milepost could not check this computer\'s earlier Bitdefender record, so it cannot install yet. Try again shortly. If you still see this, contact 8 West IT.'
+        && bd_deploy_reason_text('record_elsewhere') === 'Bitdefender still lists a computer that may be this one, but not under this client. Search Bitdefender for this computer\'s name and check that record first.';
 });
 foreach (['agent_version_unsupported', 'capability_missing'] as $code) {
     progress_case("$code names the supported version", static fn() =>
