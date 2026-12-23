@@ -168,6 +168,23 @@ foreach (['By &lt;hand&gt;', 'It removes Sophos &lt;1&gt; and Avast.', 'This com
 }
 install_check(!str_contains($found[0], 'North - Windows') && !str_contains($found[0], 'does not remove'), 'nothing of the other package');
 install_check(str_contains($seen, 'value="install_computer"') && str_contains($seen, 'It does not remove Sophos'), 'the ordinary installation keeps its own');
+// The page names the old computer. Whoever recorded the wrong one finds the same form again, folded, until the installation has started.
+$named = static fn(array $step = []): array => $replacement($step + ['from_name' => 'Old <desk>'] + $waits);
+$html = $page(model: $named());
+[$seen] = $parts($html);
+install_check($inOrder($seen, 'Replacement recorded. Not installed yet.', '<p>Old computer: <strong>Old &lt;desk&gt;</strong></p>', 'Install moved protection</button>', '<summary>Choose another old computer or package</summary>',
+    'Recording it again replaces this record.', 'Record replacement</button>'), 'which computer it moves from, and how to correct it');
+install_check(preg_match('~<details class="bd-install-details"><summary>Choose another old computer or package</summary>((?:(?!</details>).)*)</details>~s', $seen, $found) === 1
+    && bd_test_button_confirms($found[1], 'replacement_propose', 'Record replacement') && !str_contains($found[1], 'replacement_install')
+    && bd_test_button_confirms($html, 'replacement_install', 'Install moved protection'), 'folded, with a form of its own');
+foreach (['job_created', 'completed', 'withdrawn'] as $state) {
+    $html = $page(model: $named(['state' => $state]));
+    install_check(str_contains($html, 'Old computer: <strong>Old &lt;desk&gt;</strong>') && !str_contains($html, 'replacement_propose'), "$state: named, and no longer to be corrected");
+}
+foreach (['no review' => ['installationReview' => null] + $named(), 'no computer to replace' => ['installationReplacement' => ['candidates' => []] + $named()['installationReplacement']]] as $without => $model) {
+    install_check(!str_contains($page(model: $model), 'replacement_propose'), "$without: no form that can only be refused");
+}
+install_check(!str_contains($page(model: $recorded), 'Old computer:'), 'nothing about an old computer that is not known any more');
 // The same review stands behind both, so a computer that cannot be installed now has neither button. The reason comes before the replacement.
 $os = 'Microsoft Windows Server 2022 Standard';
 install_check(str_contains($page([], $recorded, $os), $server), 'a server warns when something can be installed on it');

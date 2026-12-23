@@ -40,7 +40,8 @@ if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
             $flash=bd_deploy_known_text('confirmation_mismatch');
         }elseif($_POST['action']==='replacement_propose'){
             mp_cpr_replaces_agent_id($_POST['replaces_agent_id'],12);
-            $state['step']=['step_ref'=>str_repeat('6',32),'state'=>'proposed','from_agent_id'=>(int)$_POST['replaces_agent_id']];
+            $state['step']=['step_ref'=>str_repeat('6',32),'state'=>'proposed','from_agent_id'=>(int)$_POST['replaces_agent_id'],
+                'from_name'=>[11=>'Front desk (old)',13=>'Reception <laptop>'][(int)$_POST['replaces_agent_id']]];
             $flash='The replacement is recorded. Nothing was installed yet.';
         }elseif($_POST['action']==='replacement_install'){
             if(($state['step']['step_ref']??null)!==$_POST['step_ref'])throw new MpCbpRefused('replacement_not_pending');
@@ -98,18 +99,27 @@ try {
     await tab.reload();
     assert.equal(await tab.locator('#posts').innerText(),'','loading the page performs nothing');
     // Record, then reload: one named POST, redirected (303), never resubmitted.
-    await tab.getByLabel('Computer this one replaces').selectOption('11');
+    await tab.getByLabel('Computer this one replaces').selectOption('13');
     await tab.getByLabel('8 West protection').check();
     await tab.getByRole('button',{name:'Record replacement'}).click();
     await tab.getByRole('alert').filter({hasText:'The replacement is recorded'}).waitFor({state:'visible',timeout:5000});
     assert.ok(await tab.getByRole('status').filter({hasText:'Replacement recorded. Not installed yet.'}).isVisible());
     await tab.reload();
     assert.equal(await tab.locator('#posts').innerText(),'replacement_propose','a reload after the redirect does not resubmit');
-    assert.equal(await tab.getByRole('button',{name:'Record replacement'}).count(),0,'a recorded step offers no second proposal');
+    assert.equal(await tab.getByRole('button',{name:'Record replacement'}).count(),0,'a recorded step shows no second proposal');
+    // The wrong old computer: the page names it, and the same person records another one there.
+    assert.ok(await tab.getByText('Old computer: Reception <laptop>').isVisible(),'the page names the old computer');
+    await tab.getByText('Choose another old computer or package').click();
+    assert.equal(await tab.getByLabel('Computer this one replaces').inputValue(),'','the choice starts blank again');
+    await tab.getByLabel('Computer this one replaces').selectOption('11');
+    await tab.getByLabel('8 West protection').check();
+    await tab.getByRole('button',{name:'Record replacement'}).click();
+    await tab.getByText('Old computer: Front desk (old)').waitFor({state:'visible',timeout:5000});
+    assert.equal(await tab.locator('#posts').innerText(),'replacement_propose,replacement_propose','corrected with one more named POST');
     await tab.screenshot({path:path.join(shots,'replacement-recorded-'+width+'.png'),fullPage:true});
     // INSTALL needs its own confirmation; a request with another value is refused with a plain explanation.
     await nothingToType();
-    await tab.locator('input[name="confirm"]').evaluate(field=>{field.value='install';});
+    await tab.locator('form',{has:tab.getByRole('button',{name:'Install moved protection'})}).locator('input[name="confirm"]').evaluate(field=>{field.value='install';});
     await tab.getByRole('button',{name:'Install moved protection'}).click();
     await tab.getByRole('alert').filter({hasText:'The installation was not confirmed. Open the page again and press the confirm button.'}).waitFor({state:'visible',timeout:5000});
     assert.ok(await tab.getByRole('status').filter({hasText:'Replacement recorded. Not installed yet.'}).isVisible(),'a refused INSTALL changes nothing');
@@ -139,7 +149,7 @@ try {
     await tab.screenshot({path:path.join(shots,'replacement-finished-'+width+'.png'),fullPage:true});
     // The server refuses a wrong CSRF token, another role and an action of another form. The role and action cases
     // carry this session's VALID token, so each is refused by its own check; the accepted control is the same request.
-    const accepted='replacement_propose,replacement_install,replacement_install,replacement_finalize';
+    const accepted='replacement_propose,replacement_propose,replacement_install,replacement_install,replacement_finalize';
     const finish={csrf,action:'replacement_finalize',step_ref:'6'.repeat(32)};
     for(const [form,headers,label] of [
       [{...finish,csrf:'0'.repeat(64)},{},'a wrong CSRF token'],

@@ -272,7 +272,7 @@ prepare_refused(fn() => mp_cprp_bridge_read($pdo, $newRow, ['allocation_request_
 prepare_check((int)$pdo->query('SELECT COUNT(*) FROM customer_protection_replacement_step_events')->fetchColumn() === 4, 'the reads wrote nothing');
 
 // 10. Plain-language refusals; everything else falls back to the earlier texts.
-foreach (['replacement_not_admitted', 'replacement_legacy_history', 'replacement_pending', 'replacement_not_pending', 'replacement_other_requester', 'replacement_expired', 'replacement_old_not_free',
+foreach (['replacement_not_admitted', 'replacement_legacy_history', 'replacement_pending', 'replacement_started', 'replacement_not_pending', 'replacement_other_requester', 'replacement_expired', 'replacement_old_not_free',
     'replacement_grant_invalid', 'replacement_grant_expired', 'replacement_unproven', 'replacement_outcome_unknown', 'replacement_requires_preparation'] as $reason) {
     $text = mp_cprp_reason_text($reason);
     prepare_check(!str_contains($text, $reason) && (str_contains($text, 'Nothing') || str_contains($text, 'nothing')),

@@ -376,9 +376,10 @@ bd_workspace_check(bd_test_button_confirms($html, 'replacement_propose', 'Record
 foreach (['proposed' => 'replacement_install', 'prepared' => 'replacement_install', 'job_created' => 'replacement_finalize'] as $state => $action) {
     $model = $replacementModel; $model['installationReplacement']['step'] = ['step_ref' => str_repeat('6', 32), 'state' => $state, 'from_agent_id' => 11];
     $html = $render($model, $replacementContext);
-    bd_workspace_check(substr_count($html, 'method="post"') === 1 && str_contains($html, 'name="action" value="' . $action . '"')
-        && str_contains($html, 'name="step_ref" value="' . str_repeat('6', 32) . '"') && !str_contains($html, 'replacement_propose'),
-        'a ' . $state . ' step offers exactly its next named action');
+    $corrects = $action === 'replacement_install';   // until its installation has started
+    bd_workspace_check(substr_count($html, 'method="post"') === ($corrects ? 2 : 1) && str_contains($html, 'name="action" value="' . $action . '"')
+        && str_contains($html, 'name="step_ref" value="' . str_repeat('6', 32) . '"') && str_contains($html, 'replacement_propose') === $corrects,
+        'a ' . $state . ' step offers exactly its next named action' . ($corrects ? ' and its correction' : ''));
     if ($action === 'replacement_install') {
         bd_workspace_check(bd_test_button_confirms($html, $action, 'Install moved protection'), 'the button alone confirms the installation of a ' . $state . ' step');
     }

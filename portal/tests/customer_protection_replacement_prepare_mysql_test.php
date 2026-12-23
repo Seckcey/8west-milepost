@@ -524,9 +524,15 @@ check($sent['step_ref']===$again['step_id'] && $level==='ok' && $jobs($agentY)==
 
 // 13c. Recorded for the wrong old computer first, then for the right one: the record made last for this computer counts, whoever still has the earlier page.
 [$agentX]=$originalUnit();[$right]=$originalUnit();$agentY=$device();
+foreach(['Wrong desk'=>$agentX,'Right desk'=>$right] as $name=>$old) $p->prepare('UPDATE agents SET display_name=? WHERE id=?')->execute([$name,(int)$old['id']]);
 [$level]=$propose($agentY,(string)$agentX['id']);
-$early=bd_test_form($reviewPage($agentY),'replacement_install')['fields'];
-[$changed]=$propose($agentY,(string)$right['id']);
+$seen=$reviewPage($agentY,1,str_repeat('b',48));
+$early=bd_test_form($seen,'replacement_install')['fields'];
+check(str_contains($seen,'Old computer: <strong>Wrong desk</strong>') && bd_test_button_confirms($seen,'replacement_propose','Record replacement')
+    && str_contains($seen,'<option value="'.(int)$right['id'].'">Right desk</option>'),'whoever recorded it sees which computer it names, and can choose another one there at once');
+$corrected=['replaces_agent_id'=>(string)$right['id']]+bd_test_form($seen,'replacement_propose')['fields'];
+[$changed]=$propose($agentY,$corrected['replaces_agent_id']);
+check(mp_cprp_form_valid($corrected,['csrf'=>csrf_token()]) && str_contains($reviewPage($agentY),'Old computer: <strong>Right desk</strong>'),'the form of that page records it');
 $gw['calls']=[];
 [$refused,$message]=mp_cprp_handle_post($p,$agentY,['id'=>1],$early,null,$transport);
 check([$level,$changed,$refused,$message,$gw['calls']]===['ok','ok','err',mp_cprp_reason_text('replacement_not_pending'),[]] && $jobs($agentY)===0,
@@ -541,12 +547,22 @@ $agentZ=$device();
 [$level]=$propose($agentZ,(string)$agentX['id']);
 check($level==='ok' && bd_test_form($reviewPage($agentZ),'replacement_install')!==null,'the protection nobody moved can still move to another computer');
 
+// 13d. The installation started while a colleague's correction still waited for Bitdefender's lists. The started one keeps this computer's page and its button.
+[$agentX]=$originalUnit();[$right,$rootRight]=$originalUnit();$agentY=$device();
+[$level]=$propose($agentY,(string)$agentX['id']);
+[$began]=mp_cprp_handle_post($p,$agentY,['id'=>1],bd_test_form($reviewPage($agentY),'replacement_install')['fields'],null,$transport);
+$begun=$latestStep($agentY);
+[$refused,$message]=mp_cprp_handle_propose($p,$context($agentY),$agentY,['id'=>2],$benefitCustomer,$package,$review(),(string)$right['id']);
+check([$level,$began,$refused,$message]===['ok','ok','err',mp_cprp_reason_text('replacement_started')] && $latestStep($agentY)['step_id']===$begun['step_id']
+    && mp_cprp_head($p,(string)$rootRight['protection_resource_id'])===null,'a started replacement is never covered by another record: '.$message);
+check(bd_test_form($reviewPage($agentY,2),'replacement_finalize')['fields']['step_ref']===$begun['step_id'],'and its page still finishes it');
+
 // 14. Staff answered that a Bitdefender record is an old one, and the request was recorded. Whatever that approval rested on must still hold at its start.
 $record='ep_'.str_repeat('a',32);
 $seen=static fn(array $agent):array=>$benefitCustomer+['evidence'=>bd_match_evidence($p,$agent,$benefitCustomer['binding']['company_ref'],[$record])];
-$answer=static function(array $agent,string $decision,int $ago)use($p,$benefitCustomer,$record):void {
+$answer=static function(array $agent,string $decision,int $ago,?string $about=null)use($p,$benefitCustomer,$record):void {
     $p->prepare('REPLACE INTO bitdefender_match_decisions (tenant_id,agent_id,client_id,company_ref,endpoint_ref,decision,decided_by,decided_at) VALUES (1,?,1,?,?,?,1,?)')
-        ->execute([$agent['id'],$benefitCustomer['binding']['company_ref'],$record,$decision,gmdate('Y-m-d H:i:s',time()-$ago)]);
+        ->execute([$agent['id'],$benefitCustomer['binding']['company_ref'],$about??$record,$decision,gmdate('Y-m-d H:i:s',time()-$ago)]);
 };
 $startIncluded=static function(array $agent,callable $meanwhile,bool $kept=true)use($p,$context,$package,$review,$customer,$seen):?string {
     $intent=mp_cbp_record_intent($p,$context($agent),$agent,['id'=>1],$seen($agent),$package,$review(),time());
@@ -590,6 +606,14 @@ foreach(['its own answer'=>[$agentS,'same_computer','old_record'],'an answer abo
         && mp_cprp_state(mp_cprp_events($p,$stepS['step_id']))==='proposed','an earlier page: no job, and nobody is asked');
     $answer($who,$back,60);
 }
+// Without any new answer: this computer has another name now, so the review was about something else. An answer about a record it never saw changes nothing.
+$answer($elsewhere,'same_computer',0,'ep_'.str_repeat('b',32));
+check(bd_test_form($reviewPage($agentS),'replacement_install')!==null,'an answer about a record this review never saw does not stop it');
+$p->exec("UPDATE agents SET hostname='Renamed' WHERE id=".(int)$agentS['id']);
+$gw['calls']=[];
+[$refused,$message]=$starts();
+check([$refused,$message,$gw['calls']]===['err',mp_cprp_reason_text('review_changed'),[]] && $jobs($agentS)===0,'a computer renamed after the replacement was recorded: no job, and nobody is asked');
+$p->exec("UPDATE agents SET hostname='Synthetic computer' WHERE id=".(int)$agentS['id']);
 [$level]=$starts();
 check($level==='ok' && $jobs($agentS)===1,'the same replacement starts while the answers stand');
 unset($GLOBALS['CONFIG']['customer_protection']);

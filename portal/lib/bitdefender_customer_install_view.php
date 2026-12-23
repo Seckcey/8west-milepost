@@ -154,8 +154,8 @@ function bd_customer_replacement_render(array $m, array $context): void
     // A recorded one can be installed only while any other installation could start. What stops only it is said before anyone presses.
     $waits = $replacement['enabled'] && $context['may_request'] && in_array($step['state'] ?? null, ['proposed', 'prepared'], true);
     $refusal = $waits ? $step['refusal'] ?? null : null;
-    $again = $refusal !== null && !empty($replacement['candidates']);
-    $mayRecord = ($step === null || $again) && $context['may_request'] && !empty($m['installationReview']);
+    $mayRecord = ($step === null || ($waits && $replacement['candidates'] !== [])) && $context['may_request'] && !empty($m['installationReview']);
+    $corrects = $mayRecord && $step !== null && $refusal === null;   // the recorded one can be installed, so recording another comes second
     ?>
     <section id="client-replacement" class="bd-package" aria-labelledby="client-replacement-title">
       <h3 id="client-replacement-title">Replacement computer</h3>
@@ -167,6 +167,7 @@ function bd_customer_replacement_render(array $m, array $context): void
             'completed' => 'Replacement finished. The protection belongs to this computer.',
             default => 'This replacement was withdrawn by a newer one. Nothing was installed for it.',
         }) ?></p>
+        <?php if (($step['from_name'] ?? '') !== ''): ?><p>Old computer: <strong><?= e($step['from_name']) ?></strong></p><?php endif; ?>
         <?php if ($refusal !== null): ?>
           <p><?= e(mp_cprp_reason_text($refusal)) ?><?= $mayRecord ? ' Record it again to go on. That replaces the earlier record.' : '' ?></p>
         <?php elseif ($waits): ?>
@@ -193,6 +194,8 @@ function bd_customer_replacement_render(array $m, array $context): void
         <?php endif; ?>
       <?php endif; ?>
       <?php if ($mayRecord): ?>
+        <?php if ($corrects): ?><details class="bd-install-details"><summary>Choose another old computer or package</summary>
+        <p class="bd-help">Recording it again replaces this record.</p><?php endif; ?>
         <form method="post" action="<?= e(bd_customer_install_action($m)) ?>">
           <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
           <input type="hidden" name="action" value="replacement_propose">
@@ -211,6 +214,7 @@ function bd_customer_replacement_render(array $m, array $context): void
           <?php endforeach; ?></fieldset>
           <button type="submit">Record replacement</button>
         </form>
+        <?php if ($corrects): ?></details><?php endif; ?>
       <?php endif; ?>
     </section>
     <?php
