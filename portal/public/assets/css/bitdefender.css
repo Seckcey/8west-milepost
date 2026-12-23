@@ -70,7 +70,8 @@
 .bd-workspace td{padding:14px 12px;border-bottom:1px solid var(--line);vertical-align:top;min-width:120px}
 .bd-workspace td small{display:block;color:var(--slate);font-size:12px;margin-top:4px}
 .bd-device-name{font-weight:600}
-.bd-secondary-heading{margin:25px 0 14px}
+.bd-secondary-heading{margin-bottom:14px}
+.bd-workspace :is(.bd-secondary-heading,.bd-table-scroll+.bd-section-head,.bd-empty+.bd-section-head){margin-top:28px}
 .bd-metrics section{display:grid;gap:8px}
 .bd-metrics section>span,.bd-metrics section>small{color:var(--slate);font-size:12px}
 .bd-metrics strong{font-size:23px;font-weight:650;line-height:1.3;font-variant-numeric:tabular-nums}
@@ -80,14 +81,25 @@
 @media(max-width:600px){.bd-client-picker{width:100%}.bd-client-picker select{min-width:0;max-width:none;font-size:16px}.bd-heading{gap:18px}.bd-facts dd{text-align:left}.bd-workspace th,.bd-workspace td{padding:10px}.bd-module-filters label{min-height:40px}}
 @media(max-width:600px){.bd-client-directory table,.bd-client-directory tbody{display:block}.bd-client-directory thead{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}.bd-client-directory tr[data-bd-client-row]{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding:16px 0;border-bottom:1px solid var(--line)}.bd-client-directory td{display:block;min-width:0;padding:0;border:0}.bd-client-directory td:nth-child(2)::before{content:'Company: ';color:var(--slate)}.bd-client-directory td:last-child a{display:inline-block;padding:8px 0;min-height:24px}.bd-client-search input,.bd-client-search select{font-size:16px}}
 .bd-provision { margin:18px 0; }
-.bd-provision > summary { display:inline-block; cursor:pointer; }
+.bd-provision > summary { cursor:pointer; }
 .bd-provision .bd-company-form { max-width:680px; margin-top:16px; }
 .bd-provision label { display:block; margin:10px 0; }
 .bd-provision label:has(input[type=checkbox]) { display:flex; align-items:center; gap:10px; }
 .bd-provision .bd-company-form input[type=checkbox] { width:18px; height:18px; margin:0; flex:0 0 auto; }
 .bd-provision input:not([type=checkbox]),.bd-provision select { display:block; width:100%; max-width:100%; box-sizing:border-box; margin-top:6px; }
 .bd-provision fieldset { display:grid; grid-template-columns:repeat(auto-fit,minmax(220px,1fr)); gap:5px; }
-.bd-provision-history { margin:18px 0; }
+.bd-package>.bd-provision { margin:0; }
+#client-installation>button{margin-top:8px}
+#client-installation>[data-bd-last-known]{margin-top:16px}
+#client-installation~:is(.bd-section-head,.bd-saved){margin-top:28px}
+/* The EDR choice: each option on one line with its circle. */
+.bd-edr fieldset{border:0;padding:0;margin:15px 0 4px;min-width:0}
+.bd-edr legend{padding:0;margin-bottom:10px;font-size:14px;font-weight:600}
+.bd-edr label{display:flex;align-items:center;gap:8px;margin:0 0 10px;font-size:14px;font-weight:400}
+.bd-edr input[type=radio]{width:18px;height:18px;margin:0;flex:none}
+.bd-edr>[data-bd-plan-failed]{margin-top:4px;font-size:13px}
+/* In the dark theme an empty circle has almost the color of the card behind it. */
+.bd-workspace input[type=radio]:not(:checked,:disabled){appearance:none;padding:0;border:1px solid var(--mp-control-border);border-radius:50%;background:var(--surface)}
 .bd-provision-result { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding:12px 0; }
 /* The landing list: four counts, one filter, one table. Tiles and the filter are the shared .mp-stat and .seg. */
 .bd-tiles{margin:0 0 10px}

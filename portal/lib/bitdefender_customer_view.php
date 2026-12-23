@@ -91,11 +91,11 @@ function mp_bd_customer_render(array $m): void
         <?php if ($company['available']): ?><div class="bd-mapping-actions"><a class="btn-primary" href="<?= e(mp_bd_workspace_url('products', $m['clientId'])) ?>">Review this client's packages</a><a href="<?= e(mp_bd_workspace_url('computers', $m['clientId'])) ?>">Choose a computer</a></div><?php endif; ?>
       <?php else:
           $available = array_filter($data['companies'], static fn(array $c): bool => $c['available'] && !isset($data['assigned'][$c['company_ref']])); ?>
-        <p>Choose the existing Bitdefender company that belongs to this client. This saves the company assignment; product licenses and installations are separate steps.</p>
+        <?php if ($available !== []): ?><p>Choose the Bitdefender company that belongs to this client. This only saves which company it is. Licenses and installations are separate steps.</p>
+        <?php else: ?><p>There is no free Bitdefender company to choose. <?= ($m['canProvision'] ?? false) ? 'Press Create in GravityZone &amp; Connect to make one for this client.' : 'An administrator can enable company creation or refresh the company connection.' ?></p><?php endif; ?>
         <?php if (function_exists('mp_bd_provision_render')) mp_bd_provision_render($m,'company'); ?>
-        <?php if ($available === []): ?><p>No verified, unassigned companies are available. <?= ($m['canProvision'] ?? false) ? "Create this client's company using the form above." : 'An administrator can enable company creation or refresh the company connection.' ?></p>
-        <?php elseif (($m['customerCanMap'] ?? false) !== true): ?><p>An administrator can connect this client once mapping access is enabled.</p>
-        <?php else: ?>
+        <?php if ($available !== [] && ($m['customerCanMap'] ?? false) !== true): ?><p>An administrator can connect this client once mapping access is enabled.</p>
+        <?php elseif ($available !== []): ?>
           <form method="post" action="<?= e(mp_bd_workspace_url('setup', $m['clientId'])) ?>" class="bd-company-form">
             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
             <input type="hidden" name="action" value="connect_client">

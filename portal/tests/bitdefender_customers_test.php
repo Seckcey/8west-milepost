@@ -116,7 +116,7 @@ bd_customer_check(str_contains($render($connected), 'Connected and verified') &&
 $linked['companies'][0]['available'] = false; $connected['customerCatalogue'] = mp_bd_customer_catalogue($linked, $now);
 bd_customer_check(str_contains($render($connected), 'Connection needs review'), 'unavailable company never appears verified');
 $other = $binding; $other['customer_id'] = '11234567-89ab-4def-8123-456789abcdef'; $linked = $catalogue; $linked['bindings'] = [$other]; $taken = $model; $taken['customerCatalogue'] = mp_bd_customer_catalogue($linked, $now);
-bd_customer_check(!str_contains($render($taken), '<form') && str_contains($render($taken), 'No verified, unassigned companies'), 'another client company is not offered');
+bd_customer_check(!str_contains($render($taken), '<form') && str_contains($render($taken), 'There is no free Bitdefender company to choose.'), 'another client company is not offered');
 $directoryClients = [
     ['id' => 21, 'name' => 'Customer <A>', 'suite_customer_id' => $uuid],
     ['id' => 22, 'name' => 'Customer B', 'suite_customer_id' => '11234567-89ab-4def-8123-456789abcdef'],

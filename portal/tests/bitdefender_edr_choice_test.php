@@ -180,6 +180,9 @@ edr_check(str_contains($html, 'Plan could not be read from Bitdefender.')
     && !str_contains($html, ' disabled') && !str_contains($html, '<script>'), 'unknown plan still offers on; legacy fallback is explained safely');
 edr_check(str_contains($render(['clientSubscription' => null, 'planNote' => 'Plan: not <checked> yet.'] + $model), '<p>Plan: not &lt;checked&gt; yet.</p>')
     && str_contains($render(['planNote' => 'Plan: not checked yet.'] + $model), 'Plan: Secure Essentials'), 'a plan nobody read says why; a known plan is shown');
+edr_check(str_contains($render(['planFailed' => 'The last <try> failed.'] + $model), '<p class="bd-help" data-bd-plan-failed>The last &lt;try&gt; failed.</p>')
+    && !str_contains($render(['planFailed' => ''] + $model), 'data-bd-plan-failed')
+    && !str_contains($render(['planFailed' => 'The last <try> failed.', 'user' => ['role' => 'tech']] + $model), 'data-bd-plan-failed'), 'what went wrong with the plan stands beside it, for administrators');
 $detail = 'client=7 edr=off previous=default generation=1 package=new';
 edr_check(mp_audit_action_label('bitdefender_edr_choice', $detail) === 'Changed the EDR choice for a client'
     && mp_audit_subject('bitdefender_edr_choice', $detail, [7 => 'Harbor'], []) === 'Harbor', 'the audit trail names the EDR action and its client');

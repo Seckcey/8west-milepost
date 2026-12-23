@@ -51,12 +51,14 @@ foreach ([[0, 'less than a minute ago (14:31 UTC)'], [60, '1 minute ago (14:30 U
     [72000, '20 hours ago (Dec 21, 18:31 UTC)'], [-30, 'less than a minute ago (14:31 UTC)']] as [$age, $text]) sv_check(mp_bd_saved_when($now - $age, $now) === $text, $text);
 $html = $draw();
 sv_check(str_contains($html, 'Checked 6 minutes ago (14:25 UTC).') && !str_contains($html, 'data-bd-failed') && !str_contains($html, 'older than usual'), 'a client: one time, no warning');
-sv_check(str_contains($draw(['oldest' => $now - 7200, 'late' => 3], [], 0), 'Newest check 6 minutes ago (14:25 UTC), oldest 2 hours ago (12:31 UTC).'), 'all clients: the newest and the oldest');
+sv_check(str_contains($draw(['oldest' => $now - 7200, 'late' => 3], [], 0), 'Oldest check 2 hours ago (12:31 UTC), newest 6 minutes ago (14:25 UTC).'), 'all clients: the oldest first, because it is the one that matters');
+$same = $draw(['oldest' => $now - 400, 'newest' => $now - 380], [], 0);
+sv_check(str_contains($same, 'Checked 6 minutes ago (14:24 UTC).') && !str_contains($same, 'Oldest check'), 'one time when both would read the same');
 sv_check(str_contains($draw(['late' => 3], [], 0), 'The checks of 3 clients are older than usual.'), 'late checks are counted');
 $none = $draw(['oldest' => null, 'newest' => null, 'covered' => 0]);
 sv_check(str_contains($draw(['oldest' => null, 'newest' => null, 'covered' => 0, 'expired' => $now - 93600]), 'Last checked 26 hours ago (Dec 21, 12:31 UTC). That is too long ago to show.'), 'the time of the last check stays when it is too old to show');
 sv_check(str_contains($draw(['oldest' => null, 'newest' => null, 'covered' => 0, 'expired' => $now - 93600], [], 0), 'Newest check 26 hours ago (Dec 21, 12:31 UTC). That is too long ago to show.'), 'for all clients it is the newest of them');
-sv_check(str_contains($none, 'There is no current check to show.') && str_contains($none, '210 without a current check'), 'no check is said');
+sv_check(str_contains($none, 'There is no current check to show.') && str_contains($none, '<small>no current check</small>') && !str_contains($none, 'of 0 checked') && !str_contains($none, 'data-bd-unchecked'), 'no check is said, once for all computers');
 sv_check(!str_contains($draw(['oldest' => null, 'newest' => null, 'covered' => 0, 'total' => 0, 'matches' => 0, 'rows' => []]), 'no current check'), 'a client without computers misses no check');
 $failed = $draw(['failed' => [21 => ['at' => $now - 60, 'code' => 'busy', 'shown' => true]]]);
 sv_check(str_contains($failed, 'Checked 6 minutes ago') && str_contains($failed, 'The last try, 1 minute ago (14:30 UTC), failed: Bitdefender was busy. The earlier answer is shown.'), 'a failure stands apart from the answer');
@@ -66,7 +68,9 @@ sv_check(str_contains($many, 'failed for 7 clients: alpha, Bay, Cove, Dock, Dune
 
 /* ── The list ── */
 sv_check(!str_contains($html, '<b>front') && str_contains($html, '&lt;b&gt;front&lt;/b&gt;') && !str_contains($html, '<i>here') && str_contains($html, 'data-bd-csrf="token&quot;x"'), 'every text is escaped');
-sv_check(substr_count($html, 'data-bd-computer-row') === 2 && str_contains($html, MP_BD_NO_AV) && str_contains($html, 'of 205 checked') && str_contains($html, '5 without a current check'), 'rows and totals');
+sv_check(substr_count($html, 'data-bd-computer-row') === 2 && str_contains($html, MP_BD_NO_AV) && str_contains($html, 'of 205 checked'), 'rows and totals');
+sv_check(str_contains($html, 'data-bd-unchecked>5 computers have no current check. For those, Milepost shows only what it knows itself.</p>') && str_contains($html, 'not enough evidence to decide'), 'computers without a check are said for the whole list, not under one count');
+sv_check(str_contains($draw(['covered' => 209]), 'data-bd-unchecked>1 computer has no current check. For it, Milepost shows only what it knows itself.</p>') && !str_contains($draw(['covered' => 210]), 'data-bd-unchecked'), 'one of them, and none');
 sv_check(str_contains($html, 'class="btn-ghost btn-sm" href="bitdefender.php?tab=computers&amp;client_id=21&amp;agent_id=1#client-installation">Install protection'), 'the next step');
 sv_check(preg_match('/<form(?![^>]*method="get")/', $html) === 0, 'the list can submit nothing but a search');
 $view = ['state' => 'protected', 'q' => 'a&"b', 'page' => 2];
@@ -77,7 +81,9 @@ sv_check(str_contains($filtered, 'rel="prev" href="bitdefender.php?tab=computers
 sv_check(preg_match('/href="([^"]+)"[^>]*>Cannot tell/', $filtered, $m) === 1 && !str_contains($m[1], 'page=') && str_contains($m[1], 'q=a'), 'another state starts at its first page');
 sv_check(substr_count($filtered, 'aria-current="true"') === 1, 'one state is marked');
 sv_check(!str_contains($draw(['page' => 1, 'pages' => 1]), 'Pages of computers'), 'no pager for one page');
-sv_check(str_contains($draw(['rows' => [], 'matches' => 0], ['q' => 'zzz']), 'No computers match this filter and search.'), 'nothing found');
+foreach ([[['q' => 'zzz'], 'No computers match your search.'], [['state' => 'look'], 'No computers match this filter.'], [['state' => 'look', 'q' => 'zzz'], 'No computers match this filter and search.']] as [$asked, $said]) {
+    sv_check(str_contains($draw(['rows' => [], 'matches' => 0], $asked), '<p class="bd-empty">' . $said . '</p>'), 'nothing found: ' . $said);
+}
 $zero = $draw(['rows' => [], 'matches' => 0, 'total' => 0, 'covered' => 0, 'oldest' => null, 'newest' => null, 'counts' => array_fill_keys(array_keys(MP_BD_COMPUTER_STATES), 0)]);
 sv_check(str_contains($zero, 'No managed computers in this view.') && !str_contains($zero, 'type="search"'), 'a client without computers');
 $other = $draw(['unlinked' => [['name' => '<u>spare</u>', 'mapping_state' => 'needs_review', 'protection_state' => 'agent_current', 'detail_state' => 'complete', 'license_state' => 'active']], 'reported' => 3, 'active_licenses' => 2]);
@@ -86,12 +92,18 @@ sv_check(str_contains($other, '1 computer in Bitdefender is') && str_contains($o
 /* ── The client's connection and the account ── */
 $unconnected = $draw(['report' => 'not_connected']);
 sv_check(str_contains($unconnected, 'is not connected to a Bitdefender company yet.') && str_contains($unconnected, '<a href="bitdefender.php?tab=setup&amp;client_id=21">Open Client setup</a>'), 'a client that is not connected: where to connect it');
+$looked = 'Until then, Milepost looks for its computers in the list of your whole Bitdefender account.';
+sv_check(strpos($unconnected, 'is not connected to a Bitdefender company yet.') < strpos($unconnected, 'data-bd-checked') && str_contains($unconnected, $looked), 'that comes first, with the list its check is about');
+sv_check(!str_contains($draw(['report' => 'not_connected', 'oldest' => null, 'newest' => null, 'covered' => 0]), $looked), 'and no list is named when none counts');
 sv_check(!str_contains($html, 'Client setup') && !str_contains($html, 'Account report'), 'nothing of it otherwise');
 $account = static fn(array $payload, array $more = []): array => ['account' => $more + ['state' => 'ok', 'level' => 'current', 'checked_at' => $now - 60, 'failed_at' => null, 'failure_code' => '',
     'payload' => $payload + ['configured' => true, 'enabled' => true, 'last_source_mode' => 'live', 'sync_health' => ['last_success_at' => '2026-12-22T14:00:00Z']]]];
 $known = $draw($account([]));
 sv_check(str_contains($known, 'Account report: Connected account · Last account refresh Dec 22, 2026 14:00 UTC') && !str_contains($known, 'Test evidence'), 'the account report and its time');
-sv_check(str_contains($draw($account(['last_source_mode' => 'mock'])), '<strong>Test evidence</strong>'), 'test data says so');
+sv_check(strpos($known, 'data-bd-checked') < strpos($known, 'bd-tiles') && strpos($known, 'bd-tiles') < strpos($known, 'Account report:'), 'only the time of the list stands above the counts');
+sv_check(str_contains($draw($account([]) + ['rows' => [], 'matches' => 0, 'total' => 0, 'covered' => 0]), 'Account report: Connected account'), 'a client without computers has it too');
+$mock = $draw($account(['last_source_mode' => 'mock']));
+sv_check(str_contains($mock, '<strong>Test evidence</strong>') && strpos($mock, 'Test evidence') < strpos($mock, 'bd-tiles'), 'test data says so before the counts');
 sv_check(str_contains($draw($account([], ['level' => 'expired', 'checked_at' => $now - 90000])), 'Account report: Last checked Dec 21, 13:31 UTC. That is too long ago to show.'), 'an account report that is too old is not shown');
 sv_check(str_contains($draw($account([], ['level' => 'none', 'checked_at' => null, 'failed_at' => $now, 'failure_code' => 'busy'])), 'Account report: Bitdefender could not be read for this yet.'), 'nor one that was never read');
 

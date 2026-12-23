@@ -135,6 +135,8 @@ provision_check(str_contains($html, '<summary>Creation results</summary>') && st
     && str_contains($html, 'role="status">Created in Bitdefender') && str_contains($html, 'placeholder="CREATE BITDEFENDER PACKAGE"')
     && str_contains($html, 'action="bitdefender_provision.php"'),
     'Client setup renders legacy history, the manual creation notice and the package form');
+provision_check(mp_bd_provision_status('unknown') === 'Not known whether this was created. Check Bitdefender before you create another.'
+    && mp_bd_provision_status('anything else') === mp_bd_provision_status('unknown'), 'an unknown outcome says what to do first');
 foreach ([400 => 2, 403 => 1, 429 => 1, 503 => 1] as $status => $expected) {
     $attempts = 0;
     $refuse = static function () use (&$attempts, $status, $legacyQueryRefusal): array {

@@ -250,12 +250,16 @@ try {
   assert.equal(await t.page.locator('#client-installation').count(), 1);
   assert.equal(await t.page.locator('#client-installation > [data-bd-notice]:first-child').textContent(), 'Nothing was installed.');
   assert.equal(await t.page.locator('[data-bd-last-known]').count(), 0, 'the live answer replaces the last known one');
+  const announced = t => t.page.locator('[data-bd-announce]').textContent();
+  assert.equal(await announced(t), 'The live review of <i>pc</i> is ready.', 'a screen reader hears that it is there');
 
   // Anything else in its place changes nothing, and can be asked again.
   const confirm = t => t.page.getByRole('button', { name: 'Confirm installation' });
   for (const wrong of [{ status: 503 }, { headers: {} }, { headers: { 'X-Milepost-Fragment': 'bitdefender-panel' } }, { body: '<p>Sign in</p>' }]) {
     t = await open([], { html: tabs.computer.page, address: install, review: [{ ...review, ...wrong }, review] });
-    await t.page.getByText('Cannot tell', { exact: true }).waitFor();
+    await t.page.getByText(/^Milepost could not read this client's Bitdefender report just now \(\d\d:\d\d UTC\)\. Nothing can be installed until that works\.$/).waitFor();
+    assert.equal(await t.page.locator('#client-installation > .tag').count(), 0, 'one status only: the one from the last check');
+    assert.equal(await announced(t), '', 'nothing is ready');
     assert.equal(await t.page.locator('[data-bd-last-known]').count(), 1);
     assert.equal(await confirm(t).count(), 0, 'nothing can be installed without the live review');
     await t.page.getByRole('button', { name: 'Try again' }).click();
@@ -267,6 +271,9 @@ try {
   const panel = '<section id="bitdefender-deploy" data-bd-panel-src="agent_bitdefender.php?id=4&fragment=1" data-bd-failure="No answer ({time})."><p aria-live="polite">Checking…</p></section><script src="/assets/js/bitdefender-panel.js"></script>';
   t = await open([], { html: panel, tab: 'panel', fresh: '<section id="bitdefender-deploy">The panel</section>' });
   await t.page.getByText('The panel').waitFor();
+  t = await open([], { html: panel, tab: 'panel', fragment: { status: 503 } });
+  await t.page.getByText(/^No answer \(\d\d:\d\d\)\.$/).waitFor();
+  assert.equal(await t.page.locator('#bitdefender-deploy > .tag').textContent(), 'Cannot tell', 'there the status is still the panel\'s own');
   assert.deepEqual(errors, []);
   console.log('PASS the Protection page scripts in the browser');
 } finally {

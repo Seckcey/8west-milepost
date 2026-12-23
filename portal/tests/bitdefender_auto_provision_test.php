@@ -222,12 +222,16 @@ auto_check($emptyHtml === '', 'empty queue with discovery off renders nothing');
 foreach ([true, false] as $canSetup) {
     ob_start(); mp_bd_auto_render_queue([], 7, $canSetup, true); $discHtml = ob_get_clean();
     auto_check(str_contains($discHtml, 'action="bitdefender.php?tab=setup&amp;client_id=7"') === $canSetup, 'the setup request goes to Client setup');
-    auto_check(str_contains($discHtml, 'GravityZone company') && str_contains($discHtml, 'Needs an administrator')
+    auto_check(str_contains($discHtml, $canSetup ? 'Waiting for an administrator. Press Set up now to take it over.' : 'Needs an administrator. An active administrator on your team must take over this request.')
+        && str_contains($discHtml, 'Needs an administrator') === !$canSetup, 'an administrator reads what to press, anyone else who can');
+    auto_check(str_contains($discHtml, 'GravityZone company')
         && str_contains($discHtml, 'Set up now') === $canSetup
         && str_contains($discHtml, 'name="action" value="setup_provision"') === $canSetup
         && str_contains($discHtml, 'name="csrf"') === $canSetup
         && !str_contains($discHtml, 'op_'), 'unbound client discovery renders admin-only Set up now');
 }
+ob_start(); mp_bd_auto_render_queue([['kind' => 'package', 'state' => 'needs_admin', 'reason_code' => 'admin_required']], 7, true); $takeOver = ob_get_clean();
+auto_check(str_contains($takeOver, 'Waiting for an administrator. Press Retry now to take it over.') && str_contains($takeOver, '>Retry now</button>'), 'a request that lost its administrator names the button beside it');
 ob_start(); mp_bd_auto_render_queue($rows, 7, true, false); $withoutDiscoveryHtml = ob_get_clean();
 ob_start(); mp_bd_auto_render_queue($rows, 7, true, true); $existingHtml = ob_get_clean();
 auto_check($existingHtml === $withoutDiscoveryHtml

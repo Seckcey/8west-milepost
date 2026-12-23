@@ -182,7 +182,7 @@ ft_same(['saved', ['GET 0 customer-companies']], $check(3), 'a technician checks
 ft_same(['failed', ['GET 1 subscription', 'GET 1 provisions', 'GET 0 customer-companies']], $check(1), 'an administrator checks the plan and the creations too');
 $html = $send(1, 'bitdefender.php?tab=setup&client_id=1')[1];
 ft_check(str_contains($html, 'Connected and verified') && str_contains($html, 'Made &lt;here&gt;') && str_contains($html, 'Checked less than a minute ago ('), 'the rest is shown with its time');
-ft_check(str_contains($html, 'The last try to read the plan, less than a minute ago (') && str_contains($html, 'Plan: Bitdefender could not be read for this yet.'), 'and the plan is what is missing');
+ft_check(str_contains($html, 'Plan: not known yet. You can save the EDR choice without it.') && preg_match('~data-bd-plan-failed>The last try, less than a minute ago \(~', $html) === 1 && !str_contains($html, 'data-bd-failed'), 'and the plan is what is missing');
 $with(['customer_auto_provision_enabled' => false]);
 ft_same(['saved', ['GET 1 provisions', 'GET 0 customer-companies']], $check(1), 'without automatic setup nobody sees the plan, so nobody asks for it');
 ft_check(!str_contains($send(1, 'bitdefender.php?tab=setup&client_id=1')[1], 'The last try'), 'nor does the page say that it is missing');
