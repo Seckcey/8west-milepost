@@ -25,7 +25,7 @@ function calls(step) {
     if (!call) continue;
     for (const value of loop ? loop.values : ['']) {
       const command = loop ? line.replaceAll('${' + loop.name + '}', value).replaceAll('$' + loop.name, value) : line;
-      found.push(command.trim().replace(/^run: /, '').replaceAll('"', '').replace(/\s+/g, ' '));
+      found.push(command.trim().replace(/^run: /, '').replace(/"([^"\s]*)"/g, '$1').replace(/\s+/g, ' '));
     }
   }
   return found;
@@ -74,6 +74,17 @@ test('every database suite in the repository is called, with its arguments', () 
   const called = new Set(suites.map(suite => suite.command));
   assert.deepEqual([...expected].filter(call => !called.has(call)), [], 'missing from the mysql job');
   assert.deepEqual([...called].filter(call => !expected.has(call)), [], 'neither a plain call of a database suite nor pinned here');
+});
+
+test('the settings and conditions that a suite depends on are still there', () => {
+  const jobEnv = jobs.mysql.split('\n    steps:\n')[0];
+  for (const step of steps) {   // without its setting, a suite can skip itself and be green
+    for (const name of (step.match(/--preserve-env=(\S+)/)?.[1] ?? '').split(',').filter(Boolean)) {
+      assert.match(step + jobEnv, new RegExp('\n {6,}' + name + ': \\S'), name + ' is set');
+    }
+  }
+  const hardware = steps.find(step => step.includes('MP_HARDWARE_MYSQL=YES'));
+  assert.match(hardware, /\n        if: \$\{\{ !cancelled\(\) && /, 'the hardware evidence runs after a failure too');
 });
 
 test('every database suite is in exactly one part, and every part has suites', () => {
