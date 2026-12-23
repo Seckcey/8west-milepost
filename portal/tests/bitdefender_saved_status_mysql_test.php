@@ -491,6 +491,10 @@ ft_same(['PC-3' => ['unprotected', 'install'], 'PC-4' => ['unprotected', 'instal
     'PC-2' => ['look', 'open_report'], 'PC-1' => ['protected', 'open_report']], $steps($saved), 'each computer with its status and its button, what needs someone first');
 ft_same(['unprotected' => 4, 'look' => 1, 'installing' => 0, 'protected' => 1, 'unknown' => 0], $saved['counts'], 'counted by status');
 ft_same(['Other antivirus: Norton 360'], array_column($saved['rows'], 'status', 'name')['PC-6']['notes'], 'with what else protects it');
+$pdo->exec("INSERT INTO agent_metric_samples VALUES (15,'av_rtp_enabled','',1,UTC_TIMESTAMP() - INTERVAL 1 HOUR)");
+$both = array_column($list(1, [], $now)['rows'], null, 'name')['PC-6'];
+ft_same([['Norton 360', 'Microsoft Defender'], ['Other antivirus: Norton 360']], [$both['state']['other_av'], $both['status']['notes']], 'but without Microsoft Defender, as on the review of that computer');
+$pdo->exec("DELETE FROM agent_metric_samples WHERE agent_id=15");
 ft_same([6, 6, 1, 3, 3], [$saved['total'], $saved['covered'], $saved['counts']['protected'], $saved['reported'], $saved['active_licenses']], 'the totals of one client');
 ft_same(['NOT-OURS'], array_column($saved['unlinked'], 'name'), 'a Bitdefender computer Milepost does not know');
 ft_same(['ok', 'live', null], [$saved['report'], $saved['account']['payload']['last_source_mode'], $saved['chosen']], 'where the client and the account stand');

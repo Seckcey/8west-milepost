@@ -26,7 +26,7 @@ $current = ['detail_state' => 'complete', 'protection_state' => 'agent_current',
 $none = 'No 8 West Bitdefender';
 $notListed = "This client's Bitdefender does not list this computer.";
 $windowsOnly = 'Milepost installs Bitdefender on Windows only.';
-$notConnected = 'This client is not connected to Bitdefender. An admin connects it first.';
+$notConnected = 'This client is not connected to Bitdefender yet. An admin connects it in Client setup.';
 $seeReport = ' Open the report to see what to do.';
 $managed = ['software' => ['Bitdefender Endpoint Security Tools'], 'software_at' => '2026-12-11 03:00:00'];
 $disconnected = ['report' => ['state' => 'not_connected']];
@@ -40,6 +40,7 @@ foreach (['macos', 'linux'] as $platform) {
     $row([$none, null, $windowsOnly], $status(['platform' => $platform] + $disconnected + $noList), "not connected, $platform");
 }
 $row([$none, 'Set up client', $notConnected], $status($disconnected + $noList), 'the client is not connected');
+$row([$none, 'Set up client', 'This client is not connected to Bitdefender. An admin connects it first.'], $status($disconnected + $noList, ['connections' => false]), 'and Client setup is not named where it can connect nobody');
 $look = 'Needs attention';
 foreach ([
     'infection' => [['malware' => ['infected' => 'yes']], 'Bitdefender reports an infection on this computer.' . $seeReport],
@@ -100,7 +101,7 @@ $installation = static fn(string $state, string $reason = ''): array => ['state'
 $open = [
     'requested' => ['Installing', 'Watch progress', 'Waiting for the computer to check in.'],
     'reboot_required' => [$look, 'Open computer', 'Restart this computer to finish the installation.'],
-    'pending_verification' => [$look, 'Check this computer', "Milepost can't confirm what happened. Check the computer before anyone installs again."],
+    'pending_verification' => [$look, 'Check this computer', "Milepost can't confirm how the last installation ended. Check the computer before anyone installs again."],
 ];
 $open['authorized'] = $open['requested'];
 foreach (['link_acquired', 'delivered', 'downloading', 'verified', 'installing'] as $state) $open[$state] = ['Installing', 'Watch progress', 'Installing. This can take up to 30 minutes.'];
@@ -171,7 +172,7 @@ $noCurrent = 'Milepost has no current report for this computer.';
 $tryAgain = "Couldn't check Bitdefender. Try again in a minute.";
 $oldAgent = 'The Milepost agent on this computer is too old to install Bitdefender.';
 $refusals = [
-    'already_protected' => [$look, 'Open report', 'Bitdefender is already on this computer.'],
+    'already_protected' => [$look, 'Open report', "Bitdefender is already on this computer, but this client's report does not list it. Open the report to see what to do."],
     'match_needs_answer' => [$look, 'Answer the question', $nameOnly],
     'customer_package_changed' => [$look, 'Open packages', "This client's packages changed, or two have the same name. Fix it in GravityZone, then try again."],
     'capability_missing' => [$none, 'Update Milepost agent', $oldAgent],

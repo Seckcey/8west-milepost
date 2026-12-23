@@ -37,19 +37,19 @@ const MP_BD_INSTALLATION_STATUS = [
     'edr_active' => ['installing', 'watch_progress', 'Installed. Waiting for Bitdefender to confirm it.'],
     'modules_active' => ['installing', 'watch_progress', 'Installed. Waiting for Bitdefender to confirm it.'],
     'reboot_required' => ['look', 'open_computer', 'Restart this computer to finish the installation.'],
-    'pending_verification' => ['look', 'check_computer', "Milepost can't confirm what happened. Check the computer before anyone installs again."],
+    'pending_verification' => ['look', 'check_computer', "Milepost can't confirm how the last installation ended. Check the computer before anyone installs again."],
 ];
 
 /** Why Milepost would refuse to install on a computer that the report does not list => status, button, sentence. */
 const MP_BD_REFUSAL_STATUS = [
     'deployment_in_flight' => ['look', 'watch_progress', 'An earlier Bitdefender installation on this computer is still running or needs a check.'],
-    'already_protected' => ['look', 'open_report', 'Bitdefender is already on this computer.'],
+    'already_protected' => ['look', 'open_report', "Bitdefender is already on this computer, but this client's report does not list it. Open the report to see what to do."],
     'match_needs_answer' => ['look', 'answer', 'Bitdefender lists a computer with this name. Say whether it is this one.'],
     'customer_package_changed' => ['look', 'open_packages', "This client's packages changed, or two have the same name. Fix it in GravityZone, then try again."],
     'capability_missing' => ['unprotected', 'update_agent', 'The Milepost agent on this computer is too old to install Bitdefender.'],
     'agent_version_unsupported' => ['unprotected', 'update_agent', 'The Milepost agent on this computer is too old to install Bitdefender.'],
     'platform_not_allowed' => ['unprotected', null, 'Milepost installs Bitdefender on Windows only.'],
-    'customer_company_not_linked' => ['unprotected', 'set_up_client', 'This client is not connected to Bitdefender. An admin connects it first.'],
+    'customer_company_not_linked' => ['unprotected', 'set_up_client', 'This client is not connected to Bitdefender yet. An admin connects it in Client setup.'],
     'no_package_available' => ['unprotected', 'set_up_client', 'This client has no installation package. An admin creates one.'],
     'provider_evidence_stale' => ['unknown', 'check_now', 'Milepost has no current report for this computer.'],
     'provider_evidence_unknown' => ['unknown', 'check_now', 'Milepost has no current report for this computer.'],
@@ -79,9 +79,9 @@ const MP_BD_REFUSALS_WITHOUT_STATUS = [
 /**
  * @param array $verdict what mp_bd_protection_status() says
  * @param ?array $installation this computer's latest installation: state, state_reason and updated_at
- * @param array{report?:string,checked_at?:?int,platform?:string,online?:bool,refusal?:?string,missing_parts?:?array} $computer
+ * @param array{report?:string,checked_at?:?int,platform?:string,online?:bool,refusal?:?string,missing_parts?:?array,connections?:bool} $computer
  *   report: the state of the client's report, and checked_at when it was read; refusal: why Milepost would not install here,
- *   if it already knows; missing_parts: what bd_customer_missing_parts() found
+ *   if it already knows; missing_parts: what bd_customer_missing_parts() found; connections: whether clients can be connected here
  * @return array{key:string,label:string,sentence:string,button:?string,notes:list<string>}
  */
 function mp_bd_computer_status(array $verdict, ?array $installation, array $computer): array
@@ -132,7 +132,12 @@ function mp_bd_computer_report_row(array $verdict, array $computer): array
         case 'unprotected':
             if (in_array($platform, ['macos', 'linux'], true)) return MP_BD_REFUSAL_STATUS['platform_not_allowed'];
             if ($platform !== 'windows') return MP_BD_REFUSAL_STATUS['unknown_platform'];
-            if ($report === 'not_connected') return MP_BD_REFUSAL_STATUS['customer_company_not_linked'];
+            if ($report === 'not_connected') {
+                $row = MP_BD_REFUSAL_STATUS['customer_company_not_linked'];
+                // Client setup connects nobody while company connections are switched off.
+                if (!($computer['connections'] ?? true)) $row[2] = 'This client is not connected to Bitdefender. An admin connects it first.';
+                return $row;
+            }
             if ($refusal !== null && !in_array($refusal, MP_BD_REFUSALS_WITHOUT_STATUS, true)) return MP_BD_REFUSAL_STATUS[$refusal] ?? $noReport;
             return ['unprotected', !empty($verdict['may_install']) ? 'install' : null, "This client's Bitdefender does not list this computer."];
         default:
