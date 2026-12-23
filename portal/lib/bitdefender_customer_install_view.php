@@ -118,7 +118,7 @@ function bd_customer_install_render(array $m): void
         $moving = ($replacement['step'] ?? null) !== null;
         // A replacement that can go on now comes first, and its button is the primary one.
         $movesFirst = $canInstall && bd_customer_replacement_next($replacement, $context) !== null;
-        $mayReplace = !$moving && $context['may_request'] && !empty($m['installationReview']) && ($replacement['enabled'] ?? false) && !empty($replacement['candidates']); ?>
+        $mayReplace = !$moving && bd_customer_replacement_may_record($m, $context); ?>
         <?php if ($context['eligibility']['ok'] && mp_os_name_is_server((string)$agent['os_name'])): ?>
           <p role="note" class="bd-notice"><strong>This is a Windows server.</strong> Installing on a server from Milepost has not been tested yet. Do not install on a domain controller.</p>
         <?php endif; ?>
@@ -180,6 +180,17 @@ function bd_customer_replacement_next(?array $replacement, array $context): ?str
 }
 
 /**
+ * Whether a replacement can be recorded on this computer now: the first time, again until its installation has started, or
+ * after a newer one withdrew it. Then another computer was chosen meanwhile, and it may have been this one after all.
+ */
+function bd_customer_replacement_may_record(array $m, array $context): bool
+{
+    $replacement = $m['installationReplacement'] ?? null;
+    return ($replacement['enabled'] ?? false) && !empty($replacement['candidates']) && $context['may_request'] && !empty($m['installationReview'])
+        && in_array($replacement['step']['state'] ?? null, [null, 'proposed', 'prepared', 'withdrawn'], true);
+}
+
+/**
  * The replacement section: move a customer's included protection from another computer to this one.
  * Three named POST forms only (record, install, finish); reloading the page performs none of them.
  */
@@ -191,15 +202,14 @@ function bd_customer_replacement_render(array $m, array $context): void
     // A recorded one can be installed only while any other installation could start. What stops only it is said before anyone presses.
     $waits = $replacement['enabled'] && $context['may_request'] && in_array($step['state'] ?? null, ['proposed', 'prepared'], true);
     $refusal = $waits ? $step['refusal'] ?? null : null;
-    // A withdrawn one leaves this computer as free as before: another was chosen meanwhile, and it may have been this one after all.
-    $mayRecord = (in_array($step['state'] ?? null, [null, 'withdrawn'], true) || $waits) && $replacement['enabled'] && !empty($replacement['candidates'])
-        && $context['may_request'] && !empty($m['installationReview']);
+    $mayRecord = bd_customer_replacement_may_record($m, $context);
     $next = bd_customer_replacement_next($replacement, $context);
     $corrects = $mayRecord && $next === 'install';   // the recorded one can be installed, so recording another comes second
     $name = (string)($m['installationAgent']['display_name'] ?: $m['installationAgent']['hostname']);
     $from = (string)($step['from_name'] ?? '');   // empty when it is not this client's any more
     $otherAv = bd_install_other_av($context);
     $installing = (MP_BD_INSTALLATION_STATUS[$context['deployment']['state'] ?? ''][0] ?? null) === 'installing';
+    $again = $mayRecord && in_array($step['from_agent_id'] ?? null, array_column($replacement['candidates'], 'agent_id'), true);   // not once its protection moves elsewhere
     ?>
     <section id="client-replacement" class="bd-package" aria-labelledby="client-replacement-title">
       <h3 id="client-replacement-title">Replacement computer</h3>
@@ -218,7 +228,7 @@ function bd_customer_replacement_render(array $m, array $context): void
             'job_created' => $installing ? "Bitdefender is being installed on $name. Next is step 4. Until then the included protection has not moved."
                 : 'Installation started for the moved protection. Finish the replacement once this computer is protected.',
             'completed' => "Replacement finished. The client's included protection now belongs to $name.",
-            default => 'This replacement was withdrawn by a newer one. Nothing was installed for it.' . ($mayRecord ? ' If this is the right computer after all, record it again.' : ''),
+            default => 'This replacement was withdrawn by a newer one. Nothing was installed for it.' . ($again ? ' If this is the right computer after all, record it again.' : ''),
         }) ?></p>
         <?php if ($from !== '' && !$named): ?><p>Old computer: <strong><?= e($from) ?></strong></p><?php endif; ?>
         <?php if ($refusal !== null): ?>

@@ -191,7 +191,7 @@ foreach (['By &lt;hand&gt;', 'This computer already has Sophos &lt;1&gt; and Ava
 install_check(!str_contains($found[0], 'North - Windows') && !str_contains($found[0], 'does not remove') && !str_contains($found[0], 'It removes'), 'nothing of the other package');
 install_check(str_contains($seen, 'value="install_computer"') && str_contains($seen, 'It does not remove Sophos'), 'the ordinary installation keeps its own');
 // The page names the old computer. Whoever recorded the wrong one finds the same form again, folded, until the installation has started.
-$named = static fn(array $step = []): array => $replacement($step + ['from_name' => 'Old <desk>'] + $waits);
+$named = static fn(array $step = []): array => $replacement($step + ['from_agent_id' => 12, 'from_name' => 'Old <desk>'] + $waits);
 $html = $page(model: $named());
 [$seen] = $parts($html);
 install_check($inOrder($seen, 'Recorded: &lt;b&gt;Desk&lt;/b&gt; replaces Old &lt;desk&gt;. Nothing is installed yet. Next is step 3.', 'first checks with Bitdefender that Old &lt;desk&gt; is free.', 'Install replacement on &lt;b&gt;Desk&lt;/b&gt;</button>', '<summary>Choose another old computer or package</summary>',
@@ -209,6 +209,8 @@ $html = $page(model: $named(['state' => 'withdrawn']));
 install_check($inOrder($html, 'This replacement was withdrawn by a newer one. Nothing was installed for it. If this is the right computer after all, record it again.', 'Old computer: <strong>Old &lt;desk&gt;</strong>', 'Record replacement</button>')
     && bd_test_button_confirms($html, 'replacement_propose', 'Record replacement') && !str_contains($html, 'Choose another old computer or package') && !str_contains($html, 'replacement_install'),
     'withdrawn: it can be recorded again, and not installed');
+$html = $page(model: ['installationReplacement' => ['candidates' => [['agent_id' => 14, 'name' => 'Other desk']]] + $named(['state' => 'withdrawn'])['installationReplacement']]);
+install_check(str_contains($html, 'Record replacement</button>') && !str_contains($html, 'record it again'), 'its old computer is being replaced elsewhere: only another one can be chosen');
 foreach (['proposed', 'withdrawn'] as $state) {
     foreach (['no review' => ['installationReview' => null], 'no computer to replace' => ['installationReplacement' => ['candidates' => []] + $named(['state' => $state])['installationReplacement']],
         'switched off' => ['installationReplacement' => ['enabled' => false] + $named(['state' => $state])['installationReplacement']]] as $without => $model) {

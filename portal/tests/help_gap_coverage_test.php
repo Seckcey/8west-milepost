@@ -73,6 +73,9 @@ $setup = [
 ];
 $keep = [
     'admin' => array_merge($setup, [
+        ['how do I set up Bitdefender for a client', 'mp-bitdefender-install'],
+        ['how do I install Bitdefender on several computers', 'mp-bitdefender-install'],
+        ['how do I replace a computer that has included Bitdefender protection', 'mp-bitdefender-replacement'],
         ['how do I approve a script', 'mp-approvals'],
         ['how do I roll back an update plan', 'mp-update-plans'],
         ['how do I export the audit log', 'mp-audit-trail'],
@@ -86,10 +89,12 @@ $keep = [
         ['how do I clear the print spooler', 'mp-alert-printing'],
         ['how does a customer add a passkey', 'id-passkey-add'],
         ['what does last seen mean', 'mp-computer-page'],
+        ['how do I set up Bitdefender for a client', 'mp-bitdefender-install'],
+        ['how do I install Bitdefender on several computers', 'mp-bitdefender-install'],
+        ['what does needs attention mean', 'mp-needs-attention'],
     ],
 ];
 $gaps = [
-    ['how do I set up Bitdefender for a client', null],
     ['how do I change the backup retention period', null],
     ['how do I export computer warranty dates', null],
     ['how do I set up a VPN for a client', null],

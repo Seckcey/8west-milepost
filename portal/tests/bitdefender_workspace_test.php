@@ -402,9 +402,11 @@ foreach (['proposed' => 'replacement_install', 'prepared' => 'replacement_instal
 $model = $replacementModel; $model['installationReplacement']['step'] = ['step_ref' => str_repeat('6', 32), 'state' => 'proposed', 'from_agent_id' => 11];
 $html = $render($model, ['may_request' => false] + $replacementContext);
 bd_workspace_check(str_contains($html, 'Replacement recorded. Not installed yet.') && !str_contains($html, 'method="post"'), 'a computer that cannot be installed now offers no installation of a recorded step');
-foreach (['completed', 'withdrawn'] as $state) {
+foreach (['completed' => 0, 'withdrawn' => 1] as $state => $forms) {
     $model = $replacementModel; $model['installationReplacement']['step'] = ['step_ref' => str_repeat('6', 32), 'state' => $state, 'from_agent_id' => 11];
-    bd_workspace_check(!str_contains($render($model, $replacementContext), 'method="post"'), 'a ' . $state . ' step offers no action');
+    $html = $render($model, $replacementContext);
+    bd_workspace_check(substr_count($html, 'method="post"') === $forms && substr_count($html, 'replacement_propose') === $forms,
+        'a ' . $state . ' step offers ' . ($forms ? 'only to record it again' : 'no action'));
 }
 $model = $replacementModel; $model['installationReplacement']['enabled'] = false; $model['installationReplacement']['step'] = ['step_ref' => str_repeat('6', 32),
     'state' => 'proposed', 'from_agent_id' => 11];

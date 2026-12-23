@@ -1,10 +1,10 @@
 {
   "format": "8west-help-manifest-v1",
   "index": "customer",
-  "version": "0.5.6",
+  "version": "0.5.8",
   "files": {
     "customer-index.json": {
-      "sha256": "14993e02bc4664a3d09fbdccfe5547a4e9047e89b72977bb2aa540f0b4956aac",
+      "sha256": "3224de261f0e3a6c538b2be6b8336d453597f61f1692d376cdd24a4a2d2e96b0",
       "bytes": 182088
     }
   },

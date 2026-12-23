@@ -172,9 +172,10 @@ result:
    that the new computer is a different computer. A review lasts 15 minutes, so removing Bitdefender
    from the old computer first saves recording the replacement twice. Before a replacement is
    recorded here, open **Details, and replacing an old computer**; under **Old computer**, choose
-   the computer it replaces (the choice starts blank), choose the package and press **Record
-   replacement** (the form sends `INSTALL BITDEFENDER`, which the server checks). Milepost records
-   the new computer's intent with the unchanged install seam and one immutable step
+   the computer it replaces (the choice starts blank), choose the package (when the client has only
+   its standard package, it is shown as text and chosen already) and press **Record replacement**
+   (the form sends `INSTALL BITDEFENDER`, which the server checks). Milepost records the new
+   computer's intent with the unchanged install seam and one immutable step
    (`customer_protection_replacement_steps`). It creates no job and calls nothing.
 2. **Install replacement on** followed by the computer's name (`replacement_install`; pressing it
    sends `INSTALL BITDEFENDER` again). The button is shown only while any other installation could
