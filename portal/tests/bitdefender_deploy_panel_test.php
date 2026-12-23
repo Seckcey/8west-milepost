@@ -148,7 +148,7 @@ $html = $renderInstallation(['eligibility' => ['ok' => false, 'reason' => 'alrea
 panel_check(str_contains($html, bd_deploy_reason_text('already_protected')) && !str_contains($html, 'This is a Windows server'),
     'a server that cannot be installed shows only the reason');
 foreach (['capability_missing', 'agent_version_unsupported'] as $reason) {
-    panel_check(str_contains(bd_deploy_reason_text($reason), 'needs agent 1.25.2 or newer'), "$reason names the supported agent version");
+    panel_check(str_contains(bd_deploy_reason_text($reason), $reason === 'capability_missing' ? 'needs agent 1.25.2 or newer' : 'is too old to install Bitdefender. It needs 1.25.2 or newer. Update it first.'), "$reason names the supported agent version");
 }
 panel_check(str_contains($renderInstallation(['may_request' => false]), 'An admin or technician must install Bitdefender on this computer.'),
     'Protection still explains the role needed for an otherwise available installation');

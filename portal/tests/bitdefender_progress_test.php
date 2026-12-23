@@ -67,7 +67,7 @@ progress_case('only the refusal that a sync can settle asks staff to wait for on
 });
 foreach (['agent_version_unsupported', 'capability_missing'] as $code) {
     progress_case("$code names the supported version", static fn() =>
-        str_contains(bd_deploy_outcome_text($code), 'needs agent 1.25.2 or newer'));
+        str_contains(bd_deploy_outcome_text($code), $code === 'capability_missing' ? 'needs agent 1.25.2 or newer' : 'is too old to install Bitdefender. It needs 1.25.2 or newer. Update it first.'));
 }
 
 foreach (bd_deploy_recovery_reasons() as $code) {
