@@ -1,0 +1,51 @@
+<?php
+/**
+ * Keep the saved Bitdefender status current, so that a page never has to wait for Bitdefender. Every five
+ * minutes it asks what is due, the longest overdue first, slowly enough that people and installations
+ * keep most of the provider's request allowance. It only reads from Bitdefender: it starts, repeats and
+ * changes no installation.
+ */
+declare(strict_types=1);
+if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
+$mpHeartbeat = null;
+if (is_file(__DIR__ . '/../lib/cron_heartbeat.php')) {
+    require_once __DIR__ . '/../lib/cron_heartbeat.php';
+    $mpHeartbeat = cron_heartbeat_start('bitdefender_status_refresh', 300);
+}
+require_once __DIR__ . '/../lib/auth.php';
+require_once __DIR__ . '/../lib/bitdefender_deploy_store.php';
+require_once __DIR__ . '/../lib/bitdefender_saved_refresh.php';
+require_once __DIR__ . '/../lib/bitdefender_saved_software.php';
+
+// A minute is left before the next run begins.
+$deadline = hrtime(true) + 240 * 1_000_000_000;
+$raw = cfg('security_gateway', []);
+$raw = is_array($raw) ? $raw : [];
+$config = mp_security_gateway_config($raw);
+if ($config === null) {
+    fwrite(STDOUT, "Bitdefender status checks disabled.\n"); $mpHeartbeat?->finish(0); exit(0);
+}
+try {
+    $pdo = db();
+    // The MySQL connection owns this lock and releases it if the process stops.
+    $lock = $pdo->prepare('SELECT GET_LOCK(?, 0)');
+    $lock->execute(['milepost:bd-status-refresh']);
+    if ((int)$lock->fetchColumn() !== 1) {
+        fwrite(STDOUT, "Bitdefender status: the previous run is still working.\n"); $mpHeartbeat?->finish(0); exit(0);
+    }
+    $total = ['software' => 0, 'saved' => 0, 'failed' => 0, 'skipped' => 0, 'calls' => 0, 'left' => 0];
+    $run = mp_run_active_tenants($pdo, static function () use ($pdo, $raw, $config, $deadline, &$total): void {
+        $slug = bd_deploy_tenant_slug($pdo, tenant_require());
+        if ($slug === null || !mp_security_gateway_tenant_allowed($slug, $config)) return;
+        $total['software'] += mp_bd_software_refresh($pdo, 500);
+        foreach (mp_bd_saved_pass($pdo, $slug, $raw, $deadline) as $key => $value) $total[$key] += $value;
+    });
+    fwrite(STDOUT, 'Bitdefender status:');
+    foreach ($total as $key => $value) fwrite(STDOUT, " $key=$value");
+    fwrite(STDOUT, ' failed_tenants=' . $run['failed'] . PHP_EOL);
+    // One client that cannot be read shows on its own page. Nothing readable at all is a problem of this job.
+    $exitCode = $run['exit_code'] !== 0 || ($total['failed'] > 0 && $total['saved'] === 0) ? 1 : 0;
+    $mpHeartbeat?->finish($exitCode); exit($exitCode);
+} catch (Throwable $e) {
+    fwrite(STDERR, "Bitdefender status refresh failed.\n"); $mpHeartbeat?->finish(1); exit(1);
+}

@@ -86,7 +86,7 @@ $failedLog = new CronHeartbeat('broken_stderr', 60, static function (): PDO { th
 hb_check($failedLog->finish(9) === 9, 'failed logger cannot break or change the cron exit');
 
 $manifest = cron_heartbeat_manifest();
-hb_check(count($manifest) === 22 && $manifest['westy_lessons'] === 3600 && $manifest['patch_planner'] === 86400 && $manifest['ai_supervisor'] === 900 && $manifest['snmp_health_rollup'] === 900, 'inventory contains the required recurring cadences');
+hb_check(count($manifest) === 23 && $manifest['westy_lessons'] === 3600 && $manifest['patch_planner'] === 86400 && $manifest['ai_supervisor'] === 900 && $manifest['snmp_health_rollup'] === 900, 'inventory contains the required recurring cadences');
 hb_check($manifest['bitdefender_reconcile'] === 300 && $manifest['patch_rollout'] === 900 && $manifest['script_dispatch'] === 1020,
     'inventory follows the production schedule, not the suggested every-minute cadence');
 hb_check($manifest['managed_customer_identity_dispatch'] === 60, 'identity dispatch is monitored at its scheduled one-minute cadence');

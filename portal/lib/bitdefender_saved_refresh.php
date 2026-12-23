@@ -176,3 +176,52 @@ function mp_bd_saved_pass(PDO $pdo, string $slug, array $raw, int $deadline, ?ca
     }
     return $total;
 }
+
+/** What each Protection tab shows: questions about the account, then about the chosen client. */
+const MP_BD_SAVED_TABS = [
+    'computers' => [['summary', 'account_computers'], ['computers']],
+    'products' => [['account_packages'], ['packages']],
+    'billing' => [['summary'], []],
+    'setup' => [['companies'], ['plan', 'creations']],
+];
+/** An answer younger than this is not asked again because someone opened the page or pressed Check now. */
+const MP_BD_SAVED_VISIT_AGE = 120;
+const MP_BD_SAVED_CHECK_NOW_AGE = 15;
+
+/**
+ * Someone opened a tab, or pressed Check now: ask its own questions again, for one client at most. Client 0
+ * asks only about the account; it never starts a sweep over all clients. All questions share one time limit.
+ *
+ * @return array{result:string,checked_at:?int,failure:string} result: saved, failed, running, recent or off
+ */
+function mp_bd_saved_visit(PDO $pdo, string $slug, array $raw, string $tab, int $clientId, bool $checkNow = false, ?callable $transport = null): array
+{
+    [$account, $client] = MP_BD_SAVED_TABS[$tab];
+    $end = hrtime(true) + MP_BD_SAVED_VISIT_SECONDS * 1_000_000_000;
+    $results = [];
+    // The client's own answer is what the person waits for, so it comes first.
+    foreach ([...($clientId > 0 ? $client : []), ...$account] as $kind) {
+        // With companies per client, the account's packages belong to no client's page.
+        if ($kind === 'account_packages' && $clientId > 0) continue;
+        $left = intdiv($end - hrtime(true), 1_000_000_000);
+        if ($left < 1) break;
+        $results[$kind] = mp_bd_saved_refresh($pdo, $slug, $raw, in_array($kind, $client, true) ? $clientId : 0, $kind,
+            $checkNow ? MP_BD_SAVED_CHECK_NOW_AGE : MP_BD_SAVED_VISIT_AGE, $transport, $left)['result'];
+    }
+    $out = ['result' => 'off', 'checked_at' => null, 'failure' => ''];
+    foreach (['saved', 'failed', 'running', 'recent'] as $result) {
+        if (in_array($result, $results, true)) {
+            $out['result'] = $result;
+            break;
+        }
+    }
+    $saved = mp_bd_saved_read($pdo, mp_bd_saved_source($slug, $raw), $clientId > 0 ? [$clientId] : [], array_keys($results));
+    foreach (array_keys($results) as $kind) {
+        $answer = $saved[in_array($kind, $client, true) ? $clientId : 0][$kind] ?? null;
+        if ($answer === null) continue;
+        // The oldest of the answers: nothing on the page is older than the time it shows.
+        if ($answer['checked_at'] !== null) $out['checked_at'] = min($out['checked_at'] ?? PHP_INT_MAX, $answer['checked_at']);
+        if ($out['failure'] === '') $out['failure'] = $answer['failure_code'];
+    }
+    return $out;
+}

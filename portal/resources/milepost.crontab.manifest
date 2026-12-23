@@ -9,6 +9,7 @@ alerts_dispatch|60|* * * * *|portal/cron/alerts_dispatch.php; verified live 2026
 automation_run|60|* * * * *|portal/cron/automation_run.php; verified live 2026-11-17
 automation_verify|60|* * * * *|portal/cron/automation_verify.php; verified live 2026-11-17
 bitdefender_reconcile|300|*/5 * * * *|portal/cron/bitdefender_reconcile.php; verified live 2026-11-17
+bitdefender_status_refresh|300|*/5 * * * *|portal/cron/bitdefender_status_refresh.php; release installs the five-minute entry
 customer_device_operations|60|* * * * *|docs/CUSTOMER_DEVICE_DIAGNOSTICS.md; verified live 2026-11-17
 desktop_transient_prune|60|systemd: *-*-* *:*:00|tools/deploy/desktop-cleanup/8west-desktop-cleanup-milepost.timer; verified live 2026-11-17
 installer_drift_check|3600|17 * * * *|portal/cron/installer_drift_check.php; verified live 2026-11-17
