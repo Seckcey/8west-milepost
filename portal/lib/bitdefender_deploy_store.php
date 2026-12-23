@@ -859,7 +859,7 @@ function bd_deploy_handle_request(
         $rawConfig = is_array($configured) ? $configured : [];
     }
     if (!bd_deploy_role_allowed($user, $rawConfig)) {
-        return bd_deploy_refuse($user, $agentRow, 'role_not_allowed', 'Only an admin or technician can deploy Bitdefender to a computer.');
+        return bd_deploy_refuse($user, $agentRow, 'role_not_allowed', 'Only an admin or technician can install Bitdefender on a computer.');
     }
     if (!is_string($post['confirm'] ?? null) || !hash_equals(bd_deploy_confirmation(), trim($post['confirm']))) {
         return bd_deploy_refuse($user, $agentRow, 'confirmation_mismatch', 'Type ' . bd_deploy_confirmation() . ' exactly to confirm this deployment.');
@@ -1055,16 +1055,16 @@ function bd_deploy_state_text(string $state): string
         'downloading' => 'Downloading the installer',
         'verified' => 'Installer checked and trusted',
         'installing' => 'Installing',
-        'reboot_required' => 'Installed — this computer needs a restart to finish',
-        'awaiting_enrollment' => 'Installed — waiting for Bitdefender to show this computer',
+        'reboot_required' => 'Installed: this computer needs a restart to finish',
+        'awaiting_enrollment' => 'Installed: waiting for Bitdefender to show this computer',
         'pending_verification' => 'Milepost needs to check this computer',
         'policy_applied' => 'Bitdefender shows this computer with its policy applied',
         'edr_active' => 'Protection modules and EDR are active',
         'modules_active' => 'Selected package modules confirmed by Bitdefender',
-        'succeeded' => 'Done — confirmed by Bitdefender',
+        'succeeded' => 'Done: confirmed by Bitdefender',
         'failed' => 'Failed',
         'canceled' => 'Canceled',
-        default => 'Unknown — check Bitdefender before trying again',
+        default => 'Unknown: check Bitdefender before trying again',
     };
 }
 

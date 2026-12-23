@@ -51,44 +51,29 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?ar
     <p class="muted small"><a href="bitdefender.php">Open Protection</a></p>
 
     <?php if (is_array($deployment)): ?>
-      <?php if (bd_deploy_state_in_flight((string)$deployment['state'])): ?>
-        <a class="btn" target="mp-bd-progress-<?= e((string)(int)$agent['id']) ?>" rel="noopener"
-           href="bitdefender_progress_view.php?id=<?= e((string)(int)$agent['id']) ?>">Watch progress</a>
-      <?php endif; ?>
       <p>
-        <b><?= e(bd_deploy_state_text((string)$deployment['state'])) ?></b><br>
-        <span class="muted small">
-          Package <?= e((string)$deployment['package_name']) ?> ·
-          started <?= e((string)$deployment['created_at']) ?>
-          <?php if ((string)$deployment['state_reason'] !== ''): ?>
-            · <?= e(bd_deploy_outcome_text((string)$deployment['state_reason'])) ?>
-          <?php endif; ?>
-        </span>
+        <b><?= e(bd_deploy_state_text((string)$deployment['state'])) ?></b>
+        <?php if ((string)$deployment['state_reason'] !== ''): ?><br><?= e(bd_deploy_outcome_text((string)$deployment['state_reason'])) ?><?php endif; ?>
+        <br><span class="muted small">Package: <?= e((string)$deployment['package_name']) ?> ·
+          Started <?= e(mp_bd_workspace_time((string)$deployment['created_at'])) ?></span>
       </p>
+      <?php if (bd_deploy_state_in_flight((string)$deployment['state'])): ?>
+        <p><a class="btn-ghost" target="mp-bd-progress-<?= e((string)(int)$agent['id']) ?>" rel="noopener"
+           href="bitdefender_progress_view.php?id=<?= e((string)(int)$agent['id']) ?>">Watch progress</a></p>
+      <?php endif; ?>
       <?php if (in_array((string)$deployment['state'], ['succeeded', 'edr_active', 'policy_applied'], true)): ?>
         <p class="muted small">Current computer license:
           <b><?= e(mp_bd_workspace_license($context['provider_endpoint'] ?? null)) ?></b>.
           Observed <?= e(mp_bd_workspace_time($context['provider_endpoint']['observed_at'] ?? null)) ?>.
           Licensing and current protection are separate from this installation receipt.</p>
       <?php elseif ((string)$deployment['state'] === 'failed'): ?>
-        <p class="muted small">Nothing was left running. You can start a new deployment below once the
-          cause is understood — repeating the same failure will not fix it.</p>
+        <p class="muted small">Nothing was left running. Fix the cause before anyone installs again.</p>
       <?php elseif ((string)$deployment['state'] === 'pending_verification'): ?>
-        <p>Milepost cannot tell yet whether Bitdefender is on this computer, so no new installation can start.
-          It keeps checking Bitdefender by itself. You can also look at the computer and answer here.</p>
-        <?php if ($context['may_settle'] ?? false): ?>
-          <form method="post" action="<?= e($action) ?>" class="cp-gap-8">
-            <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
-            <input type="hidden" name="action" value="bitdefender_not_installed">
-            <input type="hidden" name="deployment_id" value="<?= e((string)$deployment['id']) ?>">
-            <label class="lbl" for="bd-not-installed">If you checked this computer and Bitdefender is not on it, type <code><?= e(BD_NOT_INSTALLED_CONFIRMATION) ?></code>. This starts nothing.</label>
-            <input id="bd-not-installed" name="confirm" autocomplete="off" required>
-            <button class="btn" type="submit">Bitdefender is not installed</button>
-          </form>
-        <?php endif; ?>
+        <p>Milepost cannot confirm this installation yet, so no new installation can start.
+          It keeps checking Bitdefender by itself.</p>
       <?php elseif ((string)$deployment['state'] === 'unknown'): ?>
         <p class="muted small">Milepost could not tell what happened on the computer. Check Bitdefender
-          before starting another deployment.</p>
+          before starting another installation.</p>
       <?php endif; ?>
 
       <?php if (in_array((string)$deployment['state'], bd_deploy_reconcile_states(), true)):
@@ -112,23 +97,34 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?ar
                   <span class="muted small">(<?= e((string)$choice['fqdn']) ?>)</span>
                 <?php endif; ?>
                 <?php if ((string)$choice['basis'] === 'fqdn'): ?>
-                  <span class="muted small">&mdash; its display name differs from its DNS name</span>
+                  <span class="muted small">(its display name differs from its DNS name)</span>
                 <?php endif; ?>
               </label>
             <?php endforeach; ?>
-            <button class="btn" type="submit">Link this computer</button>
+            <button class="btn-ghost" type="submit">Link this computer</button>
           </form>
         <?php elseif ($context['match_choices'] !== []): ?>
           <p class="muted small">Bitdefender shows <?= $several ? 'more than one computer' : 'a computer' ?> that could be this one.
             An admin or technician needs to decide.</p>
-        <?php else: ?>
-          <p class="muted small">Milepost checks Bitdefender each time this page loads and moves the
-            deployment forward only on Bitdefender's own evidence.</p>
+        <?php elseif ((string)$deployment['state'] !== 'pending_verification'): ?>
+          <p class="muted small">Milepost checks Bitdefender each time this page loads. The installation
+            moves forward only when Bitdefender confirms it.</p>
         <?php endif; ?>
       <?php endif; ?>
     <?php endif; ?>
 
     <?php bd_match_render_question($context['match_question'] ?? [], $agent, $csrf); ?>
+    <?php // After the question: the answer below is refused while that one is open.
+    if ($context['may_settle'] ?? false): ?>
+      <form method="post" action="<?= e($action) ?>" class="cp-gap-8">
+        <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
+        <input type="hidden" name="action" value="bitdefender_not_installed">
+        <input type="hidden" name="deployment_id" value="<?= e((string)$deployment['id']) ?>">
+        <label class="lbl" for="bd-not-installed">If you looked at the computer itself and Bitdefender is not on it, type <code><?= e(BD_NOT_INSTALLED_CONFIRMATION) ?></code>. This starts nothing.</label>
+        <input id="bd-not-installed" name="confirm" class="mp-confirm-input" autocomplete="off" required>
+        <button class="btn-ghost" type="submit">Record as not installed</button>
+      </form>
+    <?php endif; ?>
     <?php if (!empty($context['package_preparing'])): ?><p class="muted"><?= e(MP_BD_EDR_PREPARING) ?></p><?php endif; ?>
     <?php if (!$context['eligibility']['ok']): ?>
       <?php if (!$unavailable || !in_array($context['eligibility']['reason'], ['customer_gateway_unavailable', 'customer_gateway_busy', 'customer_gateway_slow'], true)): ?>
@@ -145,7 +141,7 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?ar
       <?php // Milepost asks about a computer's own name only. A shared display name is a hint, and must not end here.
       if ($installStep === 'install' || !empty($status['name_only'])): ?>
       <?php if (($context['current_package_name'] ?? null) !== null): ?><p>Current package for this client: <strong><?= e($context['current_package_name']) ?></strong></p><?php endif; ?>
-      <p><a class="btn" href="<?= e(bd_customer_install_url((int)$agent['client_id'], (int)$agent['id'])) ?>">Review client installation in Protection</a></p>
+      <p><a class="btn-ghost" href="<?= e(bd_customer_install_url((int)$agent['client_id'], (int)$agent['id'])) ?>">Review client installation in Protection</a></p>
       <?php endif; ?>
     <?php else: ?>
       <form method="post" action="<?= e($action) ?>" data-bd-install-form="<?= e((string)(int)$agent['id']) ?>" data-bd-since="<?= e((string)time()) ?>" data-cp-confirm="Install Bitdefender on this computer?" data-cp-confirm-body="It installs the package chosen on the page on this one computer." data-cp-confirm-ok="Install Bitdefender">
@@ -155,7 +151,7 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?ar
         <select id="bd-package" name="package_ref" required>
           <?php foreach ($context['packages'] as $package): $current = $package['name'] === ($context['current_package_name'] ?? null); ?>
             <option value="<?= e((string)$package['package_ref']) ?>"<?= $current ? ' selected' : '' ?>>
-              <?= e((string)$package['name']) ?><?= $current ? ' — Current package for this client' : '' ?>
+              <?= e((string)$package['name']) ?><?= $current ? ' (current package for this client)' : '' ?>
             </option>
           <?php endforeach; ?>
         </select>
@@ -173,27 +169,27 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?ar
         <?php endforeach; ?>
 
         <p class="muted small">This downloads Bitdefender from your Bitdefender account and installs it
-          on this computer with full system rights. It can take several minutes and may require a
+          on this computer with full system rights. Installing can take up to 30 minutes and may require a
           restart. Milepost does not remove other security software; only the package itself can,
           and any package that does is listed above.</p>
 
         <label class="lbl" for="bd-confirm">Type <code><?= e(bd_deploy_confirmation()) ?></code> to confirm</label>
-        <input id="bd-confirm" name="confirm" autocomplete="off" required
+        <input id="bd-confirm" name="confirm" class="mp-confirm-input" autocomplete="off" required
                placeholder="<?= e(bd_deploy_confirmation()) ?>">
-        <button class="btn danger" type="submit">Deploy Bitdefender</button>
+        <button class="btn-primary" type="submit">Deploy Bitdefender</button>
       </form>
     <?php endif; ?>
 
     <?php if ($context['history'] !== []): ?>
       <details class="mp-adv cp-gap-16">
-        <summary>Deployment history</summary>
+        <summary>Installation history</summary>
         <table class="tbl">
-          <thead><tr><th>When</th><th>Change</th><th>Reason</th><th>Reported by</th></tr></thead>
+          <thead><tr><th>When</th><th>Step</th><th>Reason</th><th>Reported by</th></tr></thead>
           <tbody>
           <?php foreach ($context['history'] as $event): ?>
             <tr>
-              <td><?= e((string)$event['occurred_at']) ?></td>
-              <td><?= e((string)$event['from_state']) ?> &rarr; <?= e((string)$event['to_state']) ?></td>
+              <td><?= e(mp_bd_workspace_time((string)$event['occurred_at'])) ?></td>
+              <td><?= e(bd_deploy_state_text((string)$event['to_state'])) ?></td>
               <td><?= e($event['reason_code'] ? bd_deploy_outcome_text((string)$event['reason_code']) : '') ?></td>
               <td><?= e((string)$event['source']) ?></td>
             </tr>

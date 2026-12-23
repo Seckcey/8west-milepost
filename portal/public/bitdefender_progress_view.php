@@ -45,6 +45,7 @@ if (!$id || (isset($_GET['since']) && !$since) || !bd_progress_computer(db(), $i
     </header>
     <p id="bd-status" role="status">Checking installation progress…</p>
     <p id="bd-detail"></p>
+    <p id="bd-open" hidden><a href="agent.php?id=<?= (int)$id ?>&amp;tab=actions#bitdefender-deploy" target="_blank" rel="noopener">Open this computer</a></p>
     <ol id="bd-steps"></ol>
     <details hidden><summary>Installation history</summary><ul id="bd-history"></ul></details>
   </main>

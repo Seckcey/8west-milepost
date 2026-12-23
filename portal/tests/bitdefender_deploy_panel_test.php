@@ -204,7 +204,7 @@ panel_check(substr_count($html, '<form') === 1 && str_contains($html, $formTarge
     && str_contains($html, 'name="action" value="bitdefender_confirm_match"')
     && str_contains($html, 'name="endpoint_ref" value="ep_first"') && str_contains($html, 'name="endpoint_ref" value="ep_second"')
     && str_contains($html, 'desk.example.test'), 'authorized matching presents both candidates and posts to this computer');
-panel_check(str_contains($html, 'Deployment history') && str_contains($html, 'installing &rarr; awaiting_enrollment')
+panel_check(str_contains($html, 'Installation history') && str_contains($html, '<td>' . e(bd_deploy_state_text('awaiting_enrollment')) . '</td>')
     && str_contains($html, '&lt;b&gt;reported&lt;/b&gt;') && !str_contains($html, '<b>reported</b>'), 'history is visible and its text is escaped');
 $unknown = mp_bd_protection_status(['report' => ['state' => 'unavailable']]);
 $failedPanel = $render(['protection' => $unknown, 'eligibility' => ['ok' => false, 'reason' => 'customer_gateway_unavailable']]);
@@ -212,7 +212,7 @@ panel_check(str_contains($failedPanel, e("Milepost could not read this client's 
     && !str_contains($failedPanel, bd_deploy_reason_text('customer_gateway_unavailable')) && $noControls($failedPanel),
     'a failed report explains how to reload once without offering installation');
 $unread = $render(['protection' => $unknown] + $match);
-panel_check(str_contains($unread, 'Cannot tell') && str_contains($unread, 'Deployment history')
+panel_check(str_contains($unread, 'Cannot tell') && str_contains($unread, 'Installation history')
     && str_contains($unread, 'bitdefender_confirm_match') && str_contains($unread, 'Back desk')
     && str_contains($render(['protection' => $unknown]), 'bitdefender_deploy'), 'a report failure keeps the normal receipt, choices and eligible forms');
 panel_check(bd_deploy_reason_text('already_protected') === 'Bitdefender is already installed, so Milepost will not install it again.',
@@ -220,6 +220,17 @@ panel_check(bd_deploy_reason_text('already_protected') === 'Bitdefender is alrea
 $match['may_confirm_match'] = false;
 $html = $render($match);
 panel_check(str_contains($html, 'An admin or technician needs to decide') && $noControls($html), 'matching requires the existing role permission');
+$check = ['deployment' => ['id' => 41, 'state' => 'pending_verification'] + $match['deployment'], 'may_settle' => true, 'history' => [], 'may_request' => false,
+    'eligibility' => ['ok' => false, 'reason' => 'match_needs_answer'],
+    'match_question' => [['endpoint_ref' => 'ep_first', 'name' => 'Front desk', 'fqdn' => '', 'last_seen_at' => null, 'answer' => null]]];
+$html = $render($check);
+panel_check(str_contains($html, 'Milepost cannot confirm this installation yet') && !str_contains($html, 'checks Bitdefender each time this page loads')
+    && strpos($html, 'Is this the same computer?') < strpos($html, 'value="bitdefender_not_installed"'), 'the open question comes before the answer it blocks');
+$answerFirst = 'No installation can start until you answer the question above.';
+$withoutQuestion = $render(['match_question' => []] + $check);
+panel_check(str_contains($html, $answerFirst) && !str_contains($html, bd_deploy_reason_text('match_needs_answer'))
+    && !str_contains($withoutQuestion, $answerFirst) && str_contains($withoutQuestion, bd_deploy_reason_text('match_needs_answer')),
+    'only someone who sees the question is sent to it');
 
 $placeholder = bd_deploy_render_panel_placeholder(['id' => '17" onclick="bad'], null, $tech);
 $facts = bd_deploy_render_panel_placeholder($agent, $local, $tech);

@@ -301,6 +301,7 @@ function bd_match_render_question(array $choices, array $agent, string $csrf, bo
     <section class="bd-package" data-bd-match>
       <h3>Is this the same computer?</h3>
       <p>Bitdefender lists <?= count($choices) === 1 ? 'a computer' : count($choices) . ' computers' ?> that may be <?= e($name) ?>. Check before you answer. An answer starts nothing and can be changed.</p>
+      <p class="muted small">"It is this computer" means Bitdefender is already on it, and Milepost will not install it again. "It is an old record" means Milepost ignores that record.</p>
       <?php foreach ($choices as $choice): ?>
         <form method="post" action="agent.php?id=<?= (int)$agent['id'] ?>" class="cp-gap-8">
           <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
@@ -310,8 +311,10 @@ function bd_match_render_question(array $choices, array $agent, string $csrf, bo
           <p><strong><?= e($choice['name']) ?></strong><?= $choice['fqdn'] === '' ? '' : ' (' . e($choice['fqdn']) . ')' ?><br>
             Last seen by Bitdefender: <?= e(mp_bd_workspace_time($choice['last_seen_at'])) ?>.
             <?php if ($choice['answer'] !== null): ?>Your team answered: <strong><?= $choice['answer'] === 'same_computer' ? 'this computer' : 'an old record' ?></strong>.<?php endif; ?></p>
-          <?php if ($choice['answer'] !== 'same_computer'): ?><button class="btn" type="submit" name="decision" value="same_computer">It is this computer</button><?php endif; ?>
-          <?php if ($choice['answer'] !== 'old_record'): ?><button class="btn" type="submit" name="decision" value="old_record">It is an old record</button><?php endif; ?>
+          <div class="row-actions">
+            <?php if ($choice['answer'] !== 'same_computer'): ?><button class="btn-ghost" type="submit" name="decision" value="same_computer">It is this computer</button><?php endif; ?>
+            <?php if ($choice['answer'] !== 'old_record'): ?><button class="btn-ghost" type="submit" name="decision" value="old_record">It is an old record</button><?php endif; ?>
+          </div>
         </form>
       <?php endforeach; ?>
     </section>

@@ -52,6 +52,11 @@
 .bd-package summary{cursor:pointer;font-size:14px}
 .bd-package summary span{display:block;font-size:12px;color:var(--slate);margin:4px 0 0 17px}
 .bd-package>p{font-size:14px;margin:15px 0 0}
+.bd-package>.bd-notice{margin-bottom:14px}
+#client-installation fieldset{border:0;padding:0;margin:0 0 14px;min-width:0}
+#client-installation legend{padding:0;margin-bottom:10px;font-size:14px;font-weight:600}
+#client-installation label:has(input[type=radio]){display:flex;align-items:center;gap:10px;margin:0;font-size:14px}
+#client-installation input[type=radio]{width:18px;height:18px;margin:0;flex:none}
 .bd-facts{margin:18px 0;background:var(--surface);border:1px solid var(--line);border-radius:9px;overflow:hidden}
 .bd-facts>div{display:flex;justify-content:space-between;gap:18px;padding:12px 16px;border-bottom:1px solid var(--line);font-size:14px;flex-wrap:wrap}
 .bd-facts>div:last-child{border-bottom:0}

@@ -431,7 +431,7 @@ $model['installationReplacement']['step'] = null;
 bd_workspace_check($render($model, $replacementContext) === '', 'replacement admission off and no step: no section at all');
 $replacementContext['current_package_name'] = '<b>AV</b>';
 $html = $render($replacementModel, $replacementContext);
-bd_workspace_check(str_contains($html, 'Current package for this client') && preg_match('/<input[^>]*name="package_ref"[^>]*checked/', $html) === 1
+bd_workspace_check(str_contains($html, '(current package for this client)') && preg_match('/<input[^>]*name="package_ref"[^>]*checked/', $html) === 1
     && str_contains($html, '&lt;b&gt;AV&lt;/b&gt;'), 'replacement preselects and escapes the current package');
 $packageFacts = ['modules' => array_fill_keys(array_keys(mp_bd_workspace_module_labels()), 'unknown'), 'warnings' => [], 'removes_competitors' => 'no'];
 $installContext = ['deployment' => null, 'provider_endpoint' => null, 'eligibility' => ['ok' => true], 'may_request' => true,
@@ -442,7 +442,7 @@ bd_customer_install_render(['installationContext' => $installContext, 'installat
     'installationReview' => 'review', 'client' => ['name' => 'Harbor']]);
 $html = ob_get_clean();
 bd_workspace_check(substr_count($html, ' checked') === 1 && preg_match('/value="current"[^>]* checked/', $html) === 1
-    && str_contains($html, 'Current package for this client') && str_contains($html, '&lt;b&gt;AV&lt;/b&gt;'), 'install review preselects only the exact escaped current package');
+    && str_contains($html, '(current package for this client)') && str_contains($html, '&lt;b&gt;AV&lt;/b&gt;'), 'install review preselects only the exact escaped current package');
 $settingsModel = ['user' => ['role' => 'admin'], 'autoVisible' => true, 'edrChoice' => ['edr_mode' => 'off'], 'clientSubscription' => null,
     'autoRequests' => [['kind' => 'package', 'state' => 'done', 'reason_code' => 'verified', 'template_reason' => 'edr_off_license']]] + $selected;
 $html = $show($settingsModel);

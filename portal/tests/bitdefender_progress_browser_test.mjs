@@ -145,7 +145,7 @@ try {
   await live.shows('Installing can take up to 30 minutes.');
   await live.shows('Time on this step: 3 seconds');
   assert.match(await live.body(), /Installer checked/);
-  assert.doesNotMatch(await live.body(), /\bProtected\b|This computer is offline/);
+  assert.doesNotMatch(await live.body(), /\bProtected\b|This computer is offline|Open this computer/);
   await live.page.clock.runFor(3000);
   await live.shows('Protected');
   assert.equal(live.reads(), 3);
@@ -160,6 +160,7 @@ try {
 
   const failed = await open(['failed']);
   await failed.shows('The installer stopped.');
+  assert.equal(await failed.page.getByRole('link', { name: 'Open this computer' }).getAttribute('href'), 'agent.php?id=' + id + '&tab=actions#bitdefender-deploy');
   assert.doesNotMatch(await failed.body(), /\bProtected\b/);
   await failed.page.clock.runFor(9000);
   assert.equal(failed.reads(), 1, 'polling stops at failure');
