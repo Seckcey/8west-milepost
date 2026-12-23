@@ -177,6 +177,7 @@ foreach ([100, 150, 195, 199] as $c) {
 
 /* ── How long a page takes until everything is in it ── */
 $visits = max(1, (int)(getenv('MP_BD_VISITS') ?: 10));
+$unjudged = 0;
 $pages = [];
 foreach (['computers', 'products', 'deployments', 'billing', 'setup'] as $tab) foreach (['all clients' => 0, 'the largest client' => 100] as $who => $c) $pages["$tab, $who"] = "tab=$tab&client_id=$c";
 $pages += ['the last page' => 'tab=computers&client_id=0&page=20', 'a search' => 'tab=computers&client_id=0&q=client+150', 'one state' => 'tab=computers&client_id=0&state=look',
@@ -187,12 +188,13 @@ foreach ($pages as $name => $query) {
     $first = $times[0];
     sort($times);
     $most = $times[(int)ceil(count($times) * 0.95) - 1];
-    printf("%s: first visit %.0f ms, median %.0f ms, 95 of 100 within %.0f ms, %.0f KB\n", $name, $first, $times[intdiv(count($times), 2)], $most, strlen($html) / 1024);
+    printf("%s: %d visits, the first %.0f ms, median %.0f ms, 95%% within %.0f ms, %.0f KB\n", $name, $visits, $first, $times[intdiv(count($times), 2)], $most, strlen($html) / 1024);
     ft_check(strlen($html) < 1048576, "$name is under 1 MiB");
     // Waiting for a busy computer says nothing about the page, so the time counts only on a free one.
     if (sys_getloadavg()[0] < 8) ft_check($most < 1000, "$name takes too long");
-    else echo "  busy computer: time not judged\n";
+    else $unjudged++;
 }
+echo $unjudged === 0 ? "Every page stayed under a second.\n" : "This computer was busy: the times of $unjudged of " . count($pages) . " pages were NOT judged.\n";
 ft_check(!is_file("$app/gateway.log"), 'and no page asked Bitdefender anything');
 
 /* ── The list's own work, which a busy computer does not hide ── */

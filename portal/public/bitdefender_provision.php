@@ -17,10 +17,15 @@ if ($config===null || $slug===null || !mp_security_gateway_tenant_allowed($slug,
 $payload=mp_bd_provision_payload($_POST,$user);
 $kind=($_POST['kind'] ?? '')==='company'?'company':'package';
 $operation=null; $message='Check the form fields and type the exact confirmation.';
+$adoption=null;
 if (isset($_POST['review_token'])) {
     $owner=['tenant_id'=>$tid,'tenant_slug'=>$slug,'client_id'=>$clientId,'customer_id'=>$client['suite_customer_id'],'user_id'=>(int)$user['id'],'operation_ref'=>$_POST['operation_ref'] ?? null];
     $adoption=mp_bd_provision_adoption_payload($_SESSION,$_POST,$owner,$user);
     if ($adoption===null) { http_response_code(409); exit('This review is unavailable or expired. Open a fresh package review.'); }
+}
+// Bitdefender can take a while to answer. The person's other pages must not wait for it.
+tenant_bind($tid); session_write_close();
+if ($adoption!==null) {
     $result=mp_security_gateway_request($slug,'customer_provision_adopt',$config,null,null,null,$client['suite_customer_id'].'/'.$owner['operation_ref'],$adoption);
     $operation=$result['ok']?mp_bd_provision_operation($result['data']['operation'] ?? null,$client['suite_customer_id']):null;
     $message=$operation!==null?mp_bd_provision_status($operation['state'],$operation['error_code'] ?? ''):
@@ -36,8 +41,13 @@ if (isset($_POST['review_token'])) {
     $message=$operation!==null?mp_bd_provision_status($operation['state'],$operation['error_code'] ?? ''):(($result['error'] ?? '')==='conflict'?'A company, package, or previous creation already exists with this identity. Review the existing result.':'Creation could not be confirmed. Refresh the operation status before trying the same request again.');
     if ($operation!==null) audit((int)$user['id'],null,'bitdefender_'.$kind.'_create',$operation['operation_ref'].' '.$operation['state']);
 }
-// A new company connects its client, so nothing saved for that client counts any more. Everything else only adds to it.
-if ($operation!==null && $operation['kind']==='company') mp_bd_saved_forget(db(),$clientId);
-else mp_bd_saved_ask_again(db(),$clientId,['creations','packages']);
+// A verified company connects its client, so nothing saved for that client counts any more. Otherwise the results stay and are asked again.
+$company=($operation['kind'] ?? $kind)==='company';
+if ($company && ($operation['state'] ?? '')==='succeeded') mp_bd_saved_forget(db(),$clientId);
+else {
+    mp_bd_saved_ask_again(db(),$clientId,['creations','packages']);
+    if ($company) mp_bd_saved_ask_again(db(),0,['companies']);
+}
+session_start_secure();
 $_SESSION['bd_provision_notice']=['tenant_id'=>$tid,'client_id'=>$clientId,'ok'=>$operation!==null,'message'=>$message];
 header('Location: '.mp_bd_workspace_url('setup',$clientId),true,303);

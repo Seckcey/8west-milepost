@@ -26,6 +26,7 @@ function mp_security_gateway_transport(string $url, array $headers, int $timeout
 {
     $binding = json_decode(file_get_contents(__DIR__ . '/binding.json'), true);
     file_put_contents(__DIR__ . '/gateway.log', "$method " . basename($url) . "\n", FILE_APPEND);
+    file_put_contents(__DIR__ . '/tenants.log', explode('/', explode('/tenants/', $url)[1])[0] . "\n", FILE_APPEND);
     if (is_file(__DIR__ . '/slow')) sleep(2);
     if (is_file(__DIR__ . '/busy')) return ['status' => 409, 'error' => '', 'body' => '{"error":{"message":"private provider text","reason":"busy"}}'];
     $now = gmdate('Y-m-d\TH:i:s\Z');
@@ -124,7 +125,8 @@ $run = static function () use ($app, $prepend): array {
     [$out, $err] = [stream_get_contents($pipes[1]), stream_get_contents($pipes[2])];
     return [proc_close($process), $out . preg_replace('/^CRON_HEARTBEAT[^\n]*\n/m', '', $err)];
 };
-core_test_put("$app/cron/bitdefender_status_refresh.php", file_get_contents(__DIR__ . '/../cron/bitdefender_status_refresh.php'));
+$job = file_get_contents(__DIR__ . '/../cron/bitdefender_status_refresh.php');
+core_test_put("$app/cron/bitdefender_status_refresh.php", $job);
 [$exit, $said] = $run();
 ft_same(0, $exit, 'the job ends well: ' . $said);
 ft_check(preg_match('/^Bitdefender status: software=1 saved=\d+ failed=1 skipped=0 calls=\d+ left=0 failed_tenants=0\n$/D', $said) === 1, 'and says what it did: ' . $said);
@@ -141,6 +143,23 @@ $pdo->query("SELECT RELEASE_LOCK('milepost:bd-status-refresh')")->fetchColumn();
 core_test_put("$app/busy", '1');
 ft_same(1, $run()[0], 'when nothing can be read the job reports a problem');
 unlink("$app/busy");
+
+/* ── One tenant with much to ask must not take the time of the others in every run ── */
+$settings = require "$app/config/config.php";
+$own = file_get_contents("$app/config/config.php");
+$settings['security_gateway']['tenant_slugs'] = ['two', 'gone', '8west'];
+core_test_put("$app/config/config.php", '<?php return ' . var_export($settings, true) . ';');
+foreach ([0 => ['8west', 'two'], 300 => ['two', '8west'], 599 => ['two', '8west'], 600 => ['8west', 'two']] as $at => $order) {
+    core_test_put("$app/cron/bitdefender_status_refresh.php", str_replace('time()', (string)$at, $job, $count));
+    ft_same(1, $count, 'the job looks at the clock once');
+    $pdo->exec('DELETE FROM bitdefender_saved_status');
+    @unlink("$app/tenants.log");
+    $said = $run()[1];
+    ft_same($order, array_values(array_unique(file("$app/tenants.log", FILE_IGNORE_NEW_LINES))), "after $at seconds: who is asked first ($said)");
+}
+core_test_put("$app/cron/bitdefender_status_refresh.php", $job);
+core_test_put("$app/config/config.php", $own);
+$asked();
 
 /* ── What breaks on our own side is in the log, without any detail ── */
 $path = "$app/lib/bitdefender_customers.php";

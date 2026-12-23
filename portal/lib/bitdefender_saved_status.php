@@ -25,7 +25,7 @@ const MP_BD_SAVED_KINDS = [
 
 /** The fields a page shows. Anything else a read returns, package hashes included, is not stored. */
 const MP_BD_SAVED_COMPUTER_FIELDS = ['endpoint_ref', 'milepost_agent_id', 'milepost_linked', 'name', 'fqdn', 'protection_state',
-    'product_outdated', 'last_seen_at', 'observed_at', 'detail_state', 'license_state'];
+    'product_outdated', 'last_seen_at', 'observed_at', 'online_state', 'detail_state', 'license_state'];
 const MP_BD_SAVED_PACKAGE_FIELDS = ['package_ref', 'name', 'description', 'modules', 'removes_competitors', 'observed_at'];
 
 function mp_bd_saved_source(string $slug, array $raw): string
@@ -158,9 +158,12 @@ const MP_BD_SAVED_CLEAR_SQL = "state = 'none', company_ref = '', payload = NULL,
  * Take one question before asking it. Only one refresh of it runs at a time; the owner loses it after
  * MP_BD_SAVED_LEASE_SECONDS. An answer for another customer or Gateway is deleted here.
  *
- * @return array{skip:string}|array{owner:string,scope:int,kind:string,customer_id:string,source:string,started:int}
+ * A person asks unless someone did less than $minAge seconds ago. The background check passes null: it asks
+ * only what is still due, because someone may have asked since it made its list.
+ *
+ * @return array{skip:string}|array{owner:string,scope:int,kind:string,customer_id:string,source:string,started:int,background:bool}
  */
-function mp_bd_saved_begin(PDO $pdo, string $source, int $scope, string $kind, int $minAge = 0, ?int $now = null): array
+function mp_bd_saved_begin(PDO $pdo, string $source, int $scope, string $kind, ?int $minAge = 0, ?int $now = null): array
 {
     [$aboutClient] = MP_BD_SAVED_KINDS[$kind];
     if ($scope < 0 || $aboutClient !== ($scope > 0)) throw new InvalidArgumentException('Unknown saved status');
@@ -170,7 +173,7 @@ function mp_bd_saved_begin(PDO $pdo, string $source, int $scope, string $kind, i
         if ($customer === null) return ['skip' => 'no_client'];
         tenant_prepare($pdo, 'INSERT INTO bitdefender_saved_status (tenant_id, scope_id, kind, client_id) VALUES (?,?,?,?)
             ON DUPLICATE KEY UPDATE kind = VALUES(kind)')->execute([$tenant, $scope, $kind, $scope ?: null]);
-        $st = tenant_prepare($pdo, 'SELECT customer_id, source_hash, refresh_owner, refresh_started_at, attempted_at
+        $st = tenant_prepare($pdo, 'SELECT customer_id, source_hash, refresh_owner, refresh_started_at, attempted_at, due_at
             FROM bitdefender_saved_status WHERE tenant_id = ? AND scope_id = ? AND kind = ? FOR UPDATE');
         $st->execute([$tenant, $scope, $kind]);
         $row = $st->fetch(PDO::FETCH_ASSOC);
@@ -178,12 +181,12 @@ function mp_bd_saved_begin(PDO $pdo, string $source, int $scope, string $kind, i
         $same = $row['customer_id'] === $customer && $row['source_hash'] === $source;
         $since = static fn(?string $at): int => $at === null ? PHP_INT_MAX : $now - strtotime($at . ' UTC');
         if ($same && $row['refresh_owner'] !== null && $since($row['refresh_started_at']) < MP_BD_SAVED_LEASE_SECONDS) return ['skip' => 'running'];
-        if ($same && $since($row['attempted_at']) < $minAge) return ['skip' => 'recent'];
+        if ($same && ($minAge === null ? $since($row['due_at']) < 0 : $since($row['attempted_at']) < $minAge)) return ['skip' => 'recent'];
         $owner = bin2hex(random_bytes(16));
         tenant_prepare($pdo, 'UPDATE bitdefender_saved_status SET ' . ($same ? '' : MP_BD_SAVED_CLEAR_SQL . ', ') . 'customer_id = ?, source_hash = ?,
             refresh_owner = ?, refresh_started_at = ?, attempted_at = ? WHERE tenant_id = ? AND scope_id = ? AND kind = ?')
             ->execute([$customer, $source, $owner, mp_bd_saved_utc($now), mp_bd_saved_utc($now), $tenant, $scope, $kind]);
-        return ['owner' => $owner, 'scope' => $scope, 'kind' => $kind, 'customer_id' => $customer, 'source' => $source, 'started' => $now];
+        return ['owner' => $owner, 'scope' => $scope, 'kind' => $kind, 'customer_id' => $customer, 'source' => $source, 'started' => $now, 'background' => $minAge === null];
     });
 }
 
@@ -213,10 +216,14 @@ function mp_bd_saved_finish(PDO $pdo, array $ticket, array $outcome, ?int $now =
         if ($moved) {
             $set = MP_BD_SAVED_CLEAR_SQL . ', due_at = NULL, attempted_at = NULL';
             $values = [];
-        } elseif ($failure !== null) {
+        } elseif ($failure !== null && $ticket['background']) {
             $wait = MP_BD_SAVED_BACKOFF_SECONDS[min((int)$failures, count(MP_BD_SAVED_BACKOFF_SECONDS) - 1)];
             $set = 'failed_at = ?, failure_code = ?, failures = LEAST(failures + 1, 1000), due_at = ?';
             $values = [mp_bd_saved_utc($now), $failure, mp_bd_saved_utc($now + $wait)];
+        } elseif ($failure !== null) {
+            // A visit does not put off the background check. What took too long for a visit it takes first, unless it failed as well.
+            $set = 'failed_at = ?, failure_code = ?' . ($failure === 'slow' && (int)$failures === 0 ? ', due_at = NULL' : '');
+            $values = [mp_bd_saved_utc($now), $failure];
         } else {
             // The time the question was asked: the answer is never made to look newer than it is.
             $checked = $outcome['checked_at'] ?? $ticket['started'];

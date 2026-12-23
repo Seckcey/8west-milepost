@@ -74,9 +74,14 @@ function mp_security_gateway_transport(string $url, array $headers, int $timeout
         'companies' => array_map(static fn(int $n): array => ['company_ref' => $company($n), 'display_name' => "Company <$n>", 'verified_at' => $now, 'available' => true], [1, 3]),
         'bindings' => array_map($row, $bound)]);
     if ($client === 0) return $ok($route === 'endpoints' ? ['items' => [], 'count' => 0, 'limit' => 500] : ['items' => []]);
-    $operation = ['operation_ref' => 'op_' . str_repeat('b', 32), 'customer_id' => $customer($client), 'kind' => 'package', 'name' => 'Made <here>', 'state' => 'created', 'created_at' => $now, 'updated_at' => $now];
+    $operation = (is_file(__DIR__ . '/operation.json') ? json_decode((string)file_get_contents(__DIR__ . '/operation.json'), true) : [])
+        + ['operation_ref' => 'op_' . str_repeat('b', 32), 'customer_id' => $customer($client), 'kind' => 'package', 'name' => 'Made <here>', 'state' => 'created', 'created_at' => $now, 'updated_at' => $now];
     if ($route === 'provisions') return $ok(['operations' => [$operation]]);
-    if ($route === 'reconcile' || ($method === 'POST' && $route === 'packages')) return $ok(['operation' => $operation]);
+    if (in_array($route, ['reconcile', 'adopt'], true) || ($method === 'POST' && $route === 'packages')) return $ok(['operation' => $operation]);
+    if ($route === 'review') return $ok(['review' => ['operation_ref' => $operation['operation_ref'], 'package_ref' => 'pkg_' . str_repeat('a', 32), 'facts_hash' => str_repeat('d', 64),
+        'binding' => ['tenant' => '8west', 'customer_id' => $customer($client), 'company_ref' => $company($client), 'mapping_revision' => 1],
+        'evidence' => ['name' => 'Found <here>', 'description' => 'Fixture', 'product_type' => 0, 'modules' => array_fill_keys(array_keys(MP_BD_PROVISION_MODULES), true),
+            'remove_competitors' => false, 'scan_before_install' => false], 'unknown_modules' => [], 'reviewed_at' => $now, 'expires_at' => gmdate('Y-m-d\TH:i:s\Z', strtotime($now) + 300)]]);
     if (!in_array($client, $bound, true)) return $refuse(409, 'not_mapped');
     $binding = ['tenant' => '8west', 'customer_id' => $customer($client), 'company_ref' => $company($client), 'mapping_revision' => 1];
     if ($route === 'subscription') return $ok(['binding' => $binding, 'source_mode' => 'live', 'subscription' => ['protection_model' => 'mspSecurePlus', 'expired' => false, 'observed_at' => $now], 'changeable_to' => []]);
@@ -257,20 +262,59 @@ $check = ['csrf' => $csrf, 'client_id' => '1', 'kind' => 'package', 'operation_r
 ft_same([303, $setup, ['POST 1 reconcile']], [$status, $headers['location'] ?? '', $asked()], 'checking a creation returns to Client setup');
 ft_same(['creations', 'packages'], $pdo->query("SELECT kind FROM bitdefender_saved_status WHERE scope_id=1 AND attempted_at IS NULL ORDER BY kind")->fetchAll(PDO::FETCH_COLUMN), 'where the next visit asks again');
 ft_check(str_contains($send(1, $setup)[1], 'Made &lt;here&gt;'), 'and the earlier list stays until then');
+// Only a company that is verified changes the client's connection. Anything else must not cost the others their results.
+$job();
+$left = static fn(): array => $pdo->query("SELECT CONCAT(scope_id, ' ', kind) FROM bitdefender_saved_status WHERE scope_id IN (0,1) AND state<>'none' ORDER BY scope_id, kind")->fetchAll(PDO::FETCH_COLUMN);
+$next = static fn(): array => $pdo->query("SELECT CONCAT(scope_id, ' ', kind) FROM bitdefender_saved_status WHERE scope_id IN (0,1) AND attempted_at IS NULL ORDER BY scope_id, kind")->fetchAll(PDO::FETCH_COLUMN);
+$all = $left();
+ft_check(count($all) === 8 && $next() === [], 'everything about client 1 and the account is saved: ' . implode(', ', $all));
+foreach (['creating', 'created', 'failed', 'unknown'] as $state) {
+    core_test_put("$app/operation.json", json_encode(['kind' => 'company', 'state' => $state]));
+    ft_same(303, $send(1, 'bitdefender_provision.php', ['kind' => 'company'] + $check)[0], "checking a company that is $state");
+    ft_same([$all, ['0 companies', '1 creations', '1 packages']], [$left(), $next()], 'the results stay, and what it may have changed is asked again');
+    $job();
+}
+core_test_put("$app/operation.json", json_encode(['kind' => 'company', 'state' => 'succeeded']));
+$send(1, 'bitdefender_provision.php', ['kind' => 'company'] + $check);
+ft_same(['0 account_computers', '0 account_packages', '0 summary'], $left(), 'a verified one: what was saved for the client no longer counts, nor who is connected');
+unlink("$app/operation.json");
+$job();
+
+/* ── Linking an existing package: the review is asked now and counts once ── */
+$review = 'bitdefender_provision_review.php?client_id=1&operation_ref=' . $check['operation_ref'];
+[$status, $html] = $send(1, $review);
+ft_check($status === 200 && $asked() === ['POST 1 review'] && str_contains($html, 'Found &lt;here&gt;') && preg_match('/name="review_token" value="([a-f0-9]{64})"/', $html, $token) === 1, 'the review of an existing package');
+$link = $check + ['review_token' => $token[1], 'confirmation' => 'LINK EXISTING BITDEFENDER PACKAGE'];
+[$status, , $headers] = $send(1, 'bitdefender_provision.php', $link);
+ft_same([303, $setup, ['POST 1 adopt']], [$status, $headers['location'] ?? '', $asked()], 'is confirmed with one call');
+ft_same(['status', 'Created in Bitdefender; verification or connection still pending'], $notice($send(1, $setup)[1]), 'whose result the page tells');
+ft_same([409, []], [$send(1, 'bitdefender_provision.php', $link)[0], $asked()], 'the same form again asks nothing');
 
 /* ── Nobody waits for Bitdefender in another window ── */
 core_test_put("$app/slow", '1');
-foreach (['GET' => [3, "$live&fragment=1", ''], 'POST' => [1, 'bitdefender.php?tab=setup&client_id=1', http_build_query(['csrf' => $csrf, 'action' => 'set_edr_choice', 'edr' => 'off'])]] as $method => [$uid, $route, $body]) {
+$slowly = static function (int $uid, string $route, ?array $post, callable $meanwhile) use ($app, $address, $cookies, $asked): string {
     $asked();
     $wait = stream_socket_client("tcp://$address");
-    fwrite($wait, "$method /$route HTTP/1.1\r\nHost: test\r\nX-Forwarded-Proto: https\r\n{$cookies[$uid][0]}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: " . strlen($body) . "\r\nConnection: close\r\n\r\n$body");
+    $body = $post === null ? '' : http_build_query($post);
+    fwrite($wait, ($post === null ? 'GET' : 'POST') . " /$route HTTP/1.1\r\nHost: test\r\nX-Forwarded-Proto: https\r\n{$cookies[$uid][0]}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: " . strlen($body) . "\r\nConnection: close\r\n\r\n$body");
     for ($i = 0; $i < 200 && !is_file("$app/gateway.log"); $i++) { usleep(20000); clearstatcache(); }
-    $started = hrtime(true);
-    ft_same(200, $send($uid, 'bitdefender.php?tab=deployments&client_id=1')[0], "$method: the same person's next page");
-    ft_check((hrtime(true) - $started) / 1e9 < 2.5, 'does not wait');
-    ft_check(preg_match('~^HTTP/\S+ (200|303)~', (string)stream_get_contents($wait)) === 1, 'the slow one ends too');
+    $meanwhile();
+    $answer = (string)stream_get_contents($wait);
     fclose($wait);
+    return $answer;
+};
+foreach (['the live review' => [3, "$live&fragment=1", null], 'a change' => [1, 'bitdefender.php?tab=setup&client_id=1', ['csrf' => $csrf, 'action' => 'set_edr_choice', 'edr' => 'off']],
+    'checking a creation' => [1, 'bitdefender_provision.php', $check], 'the review of an existing package' => [1, $review, null]] as $what => [$uid, $route, $post]) {
+    $answer = $slowly($uid, $route, $post, static function () use ($send, $uid, $what): void {
+        $started = hrtime(true);
+        ft_same(200, $send($uid, 'bitdefender.php?tab=deployments&client_id=1')[0], "$what: the same person's next page");
+        ft_check((hrtime(true) - $started) / 1e9 < 2.5, "$what: it does not wait");
+    });
+    ft_check(preg_match('~^HTTP/\S+ (200|303)~', $answer) === 1, "$what: the slow one ends too");
 }
+$answer = $slowly(1, $review, null, static fn() => $pdo->exec("UPDATE users SET role='tech' WHERE id=1"));
+$pdo->exec("UPDATE users SET role='admin' WHERE id=1");
+ft_check(preg_match('~^HTTP/\S+ 403~', $answer) === 1 && !str_contains($answer, 'review_token'), 'who is no longer an administrator when Bitdefender answers gets no form');
 unlink("$app/slow");
 $asked();
 

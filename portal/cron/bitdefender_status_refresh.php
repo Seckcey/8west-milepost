@@ -34,12 +34,14 @@ try {
         fwrite(STDOUT, "Bitdefender status: the previous run is still working.\n"); $mpHeartbeat?->finish(0); exit(0);
     }
     $total = ['software' => 0, 'saved' => 0, 'failed' => 0, 'skipped' => 0, 'calls' => 0, 'left' => 0];
-    $run = mp_run_active_tenants($pdo, static function () use ($pdo, $raw, $config, $deadline, &$total): void {
-        $slug = bd_deploy_tenant_slug($pdo, tenant_require());
-        if ($slug === null || !mp_security_gateway_tenant_allowed($slug, $config)) return;
+    $slug = static function (int $tenant) use ($pdo, $config): ?string {
+        $slug = bd_deploy_tenant_slug($pdo, $tenant);
+        return $slug !== null && mp_security_gateway_tenant_allowed($slug, $config) ? $slug : null;
+    };
+    $run = mp_run_active_tenants($pdo, static function () use ($pdo, $raw, $slug, $deadline, &$total): void {
         $total['software'] += mp_bd_software_refresh($pdo, 500);
-        foreach (mp_bd_saved_pass($pdo, $slug, $raw, $deadline) as $key => $value) $total[$key] += $value;
-    });
+        foreach (mp_bd_saved_pass($pdo, (string)$slug(tenant_require()), $raw, $deadline) as $key => $value) $total[$key] += $value;
+    }, static fn(array $tenants): array => mp_bd_saved_turns(array_values(array_filter($tenants, static fn(int $id): bool => $slug($id) !== null)), time()));
     fwrite(STDOUT, 'Bitdefender status:');
     foreach ($total as $key => $value) fwrite(STDOUT, " $key=$value");
     fwrite(STDOUT, ' failed_tenants=' . $run['failed'] . PHP_EOL);

@@ -90,6 +90,17 @@ try {
   for (let i = 0; i < 40 && !t.loaded.length; i++) { await t.page.clock.runFor(1000); await new Promise(r => setTimeout(r, 25)); }
   await t.isNew();
   assert.equal(t.asked.length, 3);
+  // Should that one get no answer, this page does not call its results new.
+  t = await open(['recent', 'running', 'failed']);
+  await t.settle();
+  await t.now.click();
+  for (let i = 0; i < 40 && !t.loaded.length; i++) { await t.page.clock.runFor(1000); await new Promise(r => setTimeout(r, 25)); }
+  await t.page.getByText('Bitdefender did not answer. See the note below.').waitFor();
+
+  t = await open(['no_client']);
+  await t.settle();
+  await t.now.click();
+  await t.page.getByText('This client has no Bitdefender connection to check yet.').waitFor();
 
   // Someone is typing: nothing is taken away, and the new results wait for a click.
   t = await open(['held']);

@@ -16,9 +16,14 @@ if ($client===null || !mp_bd_customer_uuid_valid($client['suite_customer_id'] ??
 $raw=cfg('security_gateway',[]); $config=is_array($raw)?mp_bd_provision_config($raw):null;
 $slug=bd_deploy_tenant_slug(db(),$tid);
 if ($config===null || $slug===null || !mp_security_gateway_tenant_allowed($slug,$config)) { http_response_code(403); exit('Package recovery is unavailable'); }
+// Bitdefender can take a while to answer. The person's other pages must not wait for it.
+tenant_bind($tid); session_write_close();
 $result=mp_security_gateway_request($slug,'customer_provision_review',$config,null,null,null,$client['suite_customer_id'].'/'.$ref,
     ['actor'=>['type'=>'milepost_user','id'=>(string)(int)$user['id'],'role'=>'admin'],'correlation_id'=>'mp-review-'.bin2hex(random_bytes(12))]);
 $review=$result['ok']?mp_bd_provision_review($result['data']['review'] ?? null,$slug,$client['suite_customer_id'],$ref):null;
+// The form needs the session again, and only someone who is still an administrator may have it.
+session_start_secure(); header('Cache-Control: no-store, private');
+if (!bd_request_still_allowed(db(),$user,['admin'])) { http_response_code(403); exit('Administrator access required'); }
 $token=null;
 if ($review!==null) {
     $owner=['tenant_id'=>$tid,'tenant_slug'=>$slug,'client_id'=>$clientId,'customer_id'=>$client['suite_customer_id'],'user_id'=>(int)$user['id'],'operation_ref'=>$ref];

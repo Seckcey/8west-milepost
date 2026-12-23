@@ -89,7 +89,8 @@
         show(fresh);
       }
       const said = { saved: 'Results updated.', failed: 'Bitdefender did not answer. See the note below.', recent: 'Checked a moment ago. These are the newest results.',
-        running: 'A check is still running. Try again in a minute.', queued: 'This check takes a while, so it runs in the background. Look again in 5 to 10 minutes.', off: 'Bitdefender checks are switched off.' };
+        running: 'A check is still running. Try again in a minute.', queued: 'This check takes a while, so it runs in the background. Look again in 5 to 10 minutes.',
+        no_client: 'This client has no Bitdefender connection to check yet.', off: 'Bitdefender checks are switched off.' };
       note.textContent = now ? said[result] || FAILED : '';
     } catch {
       // A visit that could not ask leaves the page as it was: it already says how old its results are.

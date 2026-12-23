@@ -92,6 +92,7 @@ $transport = static function (string $url, array $headers, int $timeout, int $ma
     };
 };
 $refresh = static fn(int $scope, string $kind, int $minAge = 0): string => mp_bd_saved_refresh($pdo, '8west', $raw, $scope, $kind, $minAge, $transport)['result'];
+$background = static fn(int $scope, string $kind): string => mp_bd_saved_refresh($pdo, '8west', $raw, $scope, $kind, null, $transport)['result'];
 $read = static fn(int $scope, string $kind, ?int $now = null): ?array => mp_bd_saved_read($pdo, $source, $scope > 0 ? [$scope] : [], [$kind], $now)[$scope][$kind] ?? null;
 $age = static function (int $seconds) use ($pdo): void { $pdo->exec("UPDATE bitdefender_saved_status SET checked_at = checked_at - INTERVAL $seconds SECOND, attempted_at = attempted_at - INTERVAL $seconds SECOND, due_at = due_at - INTERVAL $seconds SECOND"); };
 
@@ -141,7 +142,8 @@ $before = $read(1, 'computers');
 $waits = [];
 foreach ([[409, 'busy'], [502, 'provider_timeout'], [500, null], [409, 'authorization_changed']] as $n => $failure) {
     $g->fail = ['status-computers' => $failure];
-    ft_same('failed', $refresh(1, 'computers'), 'a refused read is a failure');
+    $pdo->exec("UPDATE bitdefender_saved_status SET due_at = NULL WHERE scope_id=1 AND kind='computers'");
+    ft_same('failed', $background(1, 'computers'), 'a refused read is a failure');
     $after = $read(1, 'computers');
     ft_same([$before['payload'], $before['checked_at'], 'ok'], [$after['payload'], $after['checked_at'], $after['state']], 'the answer and its time stay');
     ft_same(['busy', 'slow', 'unavailable', 'changed'][$n], $after['failure_code'], 'the failure is told apart');
@@ -153,6 +155,30 @@ ft_same('failed', $refresh(1, 'computers'), 'a body that is no answer is a failu
 $g->fail = [];
 ft_same('saved', $refresh(1, 'computers'), 'it recovers');
 ft_same([null, ''], [$read(1, 'computers')['failed_at'], $read(1, 'computers')['failure_code']], 'an answer ends the failure');
+// A new client with many computers: nobody knows yet that a visit is too short for it.
+$turn = static fn(): ?string => $one("SELECT due_at FROM bitdefender_saved_status WHERE scope_id=1 AND kind='computers'");
+$open = static function () use ($pdo, $raw, $transport): array {
+    $told = mp_bd_saved_visit($pdo, '8west', $raw, 'computers', 1, false, $transport);
+    return [$told['result'], $told['failure']];
+};
+$pdo->exec("DELETE FROM bitdefender_saved_status WHERE scope_id=1 AND kind='computers'");
+$g->fail = ['status-computers' => [502, 'provider_timeout']];
+foreach (['the first visit', 'the next one'] as $visit) {
+    ft_same(['failed', 'slow'], $open(), "$visit runs out of time");
+    ft_same([null, [1, 'computers']], [$turn(), mp_bd_saved_due($pdo, '8west', $raw, time())[0]], 'the background check, which has more time, takes it first');
+    $age(200);
+}
+ft_same('failed', $background(1, 'computers'), 'should that fail as well');
+$next = strtotime($turn() . ' UTC') - time();
+ft_check($next > 290 && $next <= 300, "it waits for the first time only: $next");
+$later = $turn();
+foreach ([[502, 'provider_timeout'], [409, 'busy']] as $g->fail['status-computers']) {
+    $pdo->exec("UPDATE bitdefender_saved_status SET attempted_at = attempted_at - INTERVAL 200 SECOND WHERE kind='computers'");
+    ft_same(['failed', $later], [$open()[0], $turn()], 'and people who open the page meanwhile do not put it off');
+}
+$g->fail = [];
+ft_same('recent', $background(1, 'computers'), 'nor does it come before its time');
+ft_same('saved', $refresh(1, 'computers'), 'a visit that gets an answer ends all that');
 
 /* ── Not connected is an answer ── */
 unset($g->mapped[3]);
@@ -250,6 +276,30 @@ ft_check($total['calls'] > 0 && $slept / 1e9 >= ($total['calls'] - 12) / 3, "{$t
 $g->asked = [];
 ft_same(0, mp_bd_saved_pass($pdo, '8west', $raw, 3600 * 1_000_000_000, $transport, $tick, $sleep)['calls'], 'nothing is due yet');
 ft_same([], $g->asked, 'nothing was asked');
+// While it reads one client, someone opens the page of another that is due as well.
+$g->mapped[3] = 3;
+$refresh(0, 'companies');
+$pdo->exec("UPDATE bitdefender_saved_status SET due_at = UTC_TIMESTAMP() - INTERVAL 5 MINUTE WHERE kind='computers'");
+$g->asked = [];
+$g->during = static function () use ($refresh): void { ft_same('saved', $refresh(3, 'computers'), 'a visit reads client 3'); };
+$total = mp_bd_saved_pass($pdo, '8west', $raw, $clock + 3600 * 1_000_000_000, $transport, $tick, $sleep);
+ft_same(['GET 1 status-computers', 'GET 3 status-computers'], $g->asked, 'the pass does not ask that again');
+ft_same([1, 1], [$total['saved'], $total['skipped']], 'and says so');
+unset($g->mapped[3]);
+$refresh(0, 'companies');
+$refresh(3, 'computers');
+$g->asked = [];
+// A question that ran out of time may have cost as many calls as fit into that time.
+$pdo->exec("UPDATE bitdefender_saved_status SET due_at = UTC_TIMESTAMP() - INTERVAL IF(scope_id=1, 9, 5) MINUTE WHERE kind='computers' OR (scope_id=0 AND kind='companies')");
+$g->fail = ['status-computers' => [502, 'provider_timeout']];
+$g->during = static function () use (&$clock): void { $clock += 84 * 1_000_000_000; };
+$slept = 0;
+$total = mp_bd_saved_pass($pdo, '8west', $raw, $clock + 3600 * 1_000_000_000, $transport, $tick, $sleep);
+ft_check($total['failed'] === 1 && $total['calls'] >= 300 && $total['calls'] <= 310, "84 seconds without an answer count as about 300 calls: {$total['calls']}");
+ft_check($slept / 1e9 >= 15, 'so the next question waits: ' . round($slept / 1e9) . ' seconds');
+$g->fail = [];
+$refresh(1, 'computers');
+$g->asked = [];
 $pdo->exec("UPDATE bitdefender_saved_status SET due_at = UTC_TIMESTAMP() - INTERVAL 5 MINUTE WHERE scope_id=1 AND kind='packages'");
 $pdo->exec("UPDATE bitdefender_saved_status SET due_at = UTC_TIMESTAMP() - INTERVAL 9 MINUTE WHERE scope_id=1 AND kind='computers'");
 ft_same([[1, 'computers'], [1, 'packages']], mp_bd_saved_due($pdo, '8west', $raw, time()), 'the longest overdue comes first');
@@ -295,8 +345,30 @@ ft_same(['saved', ['GET 1 status-computers']], $visit(), 'a client with one comp
 $age(200);
 $g->fail = ['status-computers' => [409, 'busy']];
 ft_same('failed', $visit()[0], 'what the visit was about failed, whatever the account answered');
+ft_same(['failed', []], $visit(), 'whoever comes a moment later hears the same, not that the results are new');
 $g->fail = [];
 $refresh(1, 'computers');
+// Which failures a tab tells: those of the answers it shows.
+$tell = static function (string $tab, int $client) use ($pdo, $raw, $transport, $age): array {
+    $age(200);
+    $told = mp_bd_saved_visit($pdo, '8west', $raw, $tab, $client, false, $transport);
+    return [$told['result'], $told['failure']];
+};
+$g->fail = ['endpoints' => [500, null], 'customer-companies' => [409, 'busy']];
+ft_same(['saved', ''], $tell('computers', 1), 'a connected client has its own list');
+ft_same(['failed', 'unavailable'], $tell('computers', 3), 'one that is not connected is shown from the account\'s list');
+ft_same(['failed', 'busy'], $tell('setup', 1), 'Client setup shows the company list beside the plan and the creations');
+$g->fail = [];
+ft_same(['saved', ''], $tell('setup', 1), 'and says so when all three are there');
+ft_same(['saved', ''], $tell('computers', 3), 'as here');
+$age(200);
+$told = mp_bd_saved_visit($pdo, '8west', ['customer_companies_enabled' => false] + $raw, 'computers', 1, false, $transport);
+ft_same('saved', $told['result'], 'while client connections are switched off the account\'s list is what the page shows');
+$g->during = static function () use ($pdo): void { mp_bd_saved_ask_again($pdo, 1, ['packages']); };
+ft_same(['queued', ''], $tell('products', 1), 'an answer that something changed under: the background check takes it first');
+ft_same(['no_client', ''], $tell('products', 4), 'a client that Bitdefender cannot know yet');
+$refresh(1, 'packages');
+$pdo->exec('UPDATE bitdefender_saved_status SET due_at = UTC_TIMESTAMP() + INTERVAL 1 HOUR');
 // A package question walks the whole company list. With 100 companies that is too much to wait for as well.
 $mapped = $g->mapped;
 $g->mapped = array_combine(range(1, 100), range(1, 100));
@@ -400,6 +472,17 @@ $again = $list(1, [], $now);
 ft_same('protected', $expected['computers'][10]['key'], 'the live verdict');
 ft_same($expected['computers'][10], array_column($again['rows'], 'state', 'name')['PC-1'], 'the same verdict from saved status');
 ft_same([['NOT-OURS', 'unlinked']], array_map(static fn(array $e): array => [$e['name'], $e['mapping_state']], $again['unlinked']), 'and only the unknown computer is not linked');
+// After a reinstall Bitdefender can list one computer twice. The record that is online speaks for it, else the one seen last.
+$pdo->exec("DELETE FROM bitdefender_match_decisions WHERE decision='old_record'");
+$g->computers[1][2] = $computer(3, 'PC-1', ['online_state' => 'offline', 'last_seen_at' => gmdate('Y-m-d\TH:i:s\Z', $now - 86400), 'product_outdated' => true]);
+$refresh(1, 'computers');
+$live = bd_customer_read('8west', $customer(1), 'endpoints', $raw, $transport);
+$report = ['checked_at' => gmdate('c', $read(1, 'computers')['checked_at'])] + mp_bd_protection_from_read($clients[array_search(1, array_column($clients, 'id'))], $live);
+$twice = mp_bd_protection_client(mp_bd_protection_local($pdo, 1), $report, null, 1)['computers'][10];
+ft_same('protected', $twice['key'], 'two records of one computer: the live verdict');
+ft_same($twice, array_column($list(1)['rows'], 'state', 'name')['PC-1'], 'and the same verdict from saved status');
+$g->computers[1][2] = $computer(3, 'NOT-OURS');
+$refresh(1, 'computers');
 $pdo->exec('DELETE FROM bitdefender_deployments');
 $pdo->exec("DELETE FROM bitdefender_match_decisions WHERE decision='old_record'");
 $pdo->exec('DELETE FROM agents WHERE id=18');
@@ -441,6 +524,32 @@ foreach (['summary', 'companies', 'account_computers'] as $kind) $refresh(0, $ki
 $refresh(1, 'computers');
 ft_check(str_contains($list(1, ['q' => 'pc-6'])['rows'][0]['state']['why'], 'not connected'), 'a client that is not connected');
 ft_same('not_connected', $list(1)['report'], 'is told apart from one that was not read');
+// For its computers the account's own list can speak. Then the time of that list counts, not the time of the page.
+$agent(19, 4, 'PC-7');
+$seen = gmdate('Y-m-d\TH:i:s\Z', time() - 60);
+foreach ([12 => 'PC-3', 19 => 'PC-7'] as $id => $name) {
+    $g->account[] = ['tenant_id' => '8west', 'provider' => 'bitdefender', 'endpoint_ref' => $ref($id), 'milepost_linked' => true, 'milepost_agent_id' => $id, 'name' => $name,
+        'machine_type' => 'computer', 'protection_state' => 'agent_current', 'product_outdated' => false, 'last_seen_at' => $seen, 'observed_at' => $seen];
+}
+$refresh(0, 'account_computers');
+$pdo->exec("UPDATE bitdefender_saved_status SET checked_at=checked_at - INTERVAL 2 HOUR WHERE kind='account_computers'");
+$at = $read(0, 'account_computers')['checked_at'];
+foreach ([1 => 'PC-3', 4 => 'PC-7'] as $id => $name) {
+    $told = $list($id);
+    $state = array_column($told['rows'], 'state', 'name')[$name];
+    ft_same(['protected', true], [$state['key'], str_contains($state['why'], '(checked ' . gmdate('H:i', $at) . ' UTC)')], "$name: the account's list with its own time");
+    ft_same([$at, 1, 0], [$told['oldest'], $told['late'], count($told['failed'])], 'and the page says how old it is');
+}
+$g->fail = ['endpoints' => [409, 'busy']];
+$refresh(0, 'account_computers');
+$g->fail = [];
+ft_same(['unavailable', 'unavailable'], [$list(1)['failed'][1]['code'], $list(0)['failed'][4]['code']], 'and that it could not be read again');
+$pdo->exec("UPDATE bitdefender_saved_status SET checked_at=checked_at - INTERVAL 1 DAY WHERE kind='account_computers'");
+$told = $list(4);
+ft_same(['unknown', null, 0], [$told['rows'][0]['state']['key'], $told['oldest'], $told['late']], 'a list older than a day says nothing');
+$g->account = [];
+$pdo->exec('DELETE FROM agents WHERE id=19');
+$refresh(0, 'account_computers');
 // Without company connections the account's own list is the only check there is, whatever was saved about a client before.
 $off = static fn(int $client = 1): array => mp_bd_saved_computers($pdo, $source, $clients, $client, false);
 $pdo->exec("UPDATE bitdefender_saved_status SET checked_at=checked_at - INTERVAL 600 SECOND WHERE kind='account_computers'");

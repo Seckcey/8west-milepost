@@ -14,6 +14,8 @@ const MP_BD_SAVED_VISIT_SECONDS = 25;
 const MP_BD_SAVED_SECONDS_PER_CALL = 0.28;
 /** What is read every few hours and was never read waits behind everything that is this long overdue. */
 const MP_BD_SAVED_FIRST_ROUND_SECONDS = 900;
+/** The background check begins this often (cron/bitdefender_status_refresh.php). */
+const MP_BD_SAVED_RUN_SECONDS = 300;
 
 /** The configuration a question needs, or null when it is switched off for this tenant. */
 function mp_bd_saved_config(string $slug, array $raw, string $kind): ?array
@@ -88,12 +90,13 @@ function mp_bd_saved_seconds(string $kind, ?array $companies, ?array $answer): i
 }
 
 /**
- * Ask one question again and save what came back. $companies is the saved company list. It says what a question
- * costs and, while it is current, who is not connected: asking Bitdefender once more would only repeat that list.
+ * Ask one question again and save what came back. $minAge as in mp_bd_saved_begin(): null for the background check.
+ * $companies is the saved company list. It says what a question costs and, while it is current, who is not
+ * connected: asking Bitdefender once more would only repeat that list.
  *
  * @return array{result:string,calls:int} saved, failed, running, recent, no_client, dropped or off
  */
-function mp_bd_saved_refresh(PDO $pdo, string $slug, array $raw, int $scope, string $kind, int $minAge = 0,
+function mp_bd_saved_refresh(PDO $pdo, string $slug, array $raw, int $scope, string $kind, ?int $minAge = 0,
     ?callable $transport = null, int $seconds = MP_BD_SAVED_BACKGROUND_SECONDS, ?array $companies = null): array
 {
     $config = mp_bd_saved_config($slug, $raw, $kind);
@@ -179,8 +182,9 @@ function mp_bd_saved_pass(PDO $pdo, string $slug, array $raw, int $deadline, ?ca
             break;
         }
         if ($wait > 0) $sleep($wait);
+        $began = $clock();
         try {
-            $done = mp_bd_saved_refresh($pdo, $slug, $raw, $scope, $kind, 0, $transport, intdiv($left, 1_000_000_000), $companies);
+            $done = mp_bd_saved_refresh($pdo, $slug, $raw, $scope, $kind, null, $transport, intdiv($left, 1_000_000_000), $companies);
         } catch (TenantScopeMissing|TenantNotScoped $e) {
             throw $e;
         } catch (Throwable $e) {
@@ -190,9 +194,23 @@ function mp_bd_saved_pass(PDO $pdo, string $slug, array $raw, int $deadline, ?ca
             $done = ['result' => 'failed', 'calls' => 0];
         }
         $total[in_array($done['result'], ['saved', 'failed'], true) ? $done['result'] : 'skipped']++;
+        // One that failed does not say how far it came, so it counts as the calls that fit into its time.
+        if ($done['result'] === 'failed' && mp_bd_saved_calls($kind, 0, 0) > 0) {
+            $done['calls'] = max($done['calls'], (int)ceil(($clock() - $began) / 1e9 / MP_BD_SAVED_SECONDS_PER_CALL));
+        }
         $total['calls'] += $done['calls'];
     }
     return $total;
+}
+
+/**
+ * The tenants whose status is kept, in the order of this run. Every run begins with another one: a tenant with many
+ * clients can use up the time, and the others must not wait for it every time.
+ */
+function mp_bd_saved_turns(array $tenants, int $now): array
+{
+    $first = $tenants === [] ? 0 : intdiv($now, MP_BD_SAVED_RUN_SECONDS) % count($tenants);
+    return [...array_slice($tenants, $first), ...array_slice($tenants, 0, $first)];
 }
 
 /** What each Protection tab shows: questions about the account, then about the chosen client. */
@@ -211,7 +229,7 @@ const MP_BD_SAVED_CHECK_NOW_AGE = 15;
  * asks only about the account; it never starts a sweep over all clients. All questions share one time limit.
  * What takes longer (a client with many computers) is left to the background check, which then takes it first.
  *
- * @return array{result:string,checked_at:?int,failure:string} result: queued, running, failed, saved, recent or off
+ * @return array{result:string,checked_at:?int,failure:string} result: queued, running, failed, saved, recent, no_client or off
  */
 function mp_bd_saved_visit(PDO $pdo, string $slug, array $raw, string $tab, int $clientId, bool $checkNow = false, ?callable $transport = null): array
 {
@@ -236,23 +254,25 @@ function mp_bd_saved_visit(PDO $pdo, string $slug, array $raw, string $tab, int 
         }
         $results[$kind] = mp_bd_saved_refresh($pdo, $slug, $raw, $scope, $kind, $minAge, $transport, $left)['result'];
     }
+    $saved = mp_bd_saved_read($pdo, $source, $clients, array_keys($results));
+    // Every answer the tab shows counts. A connected client's computers need nothing from the account.
+    if (($results['computers'] ?? 'off') !== 'off' && ($saved[$clientId]['computers']['state'] ?? '') === 'ok') $results = ['computers' => $results['computers']];
     $out = ['result' => 'off', 'checked_at' => null, 'failure' => ''];
-    // What the visit was about decides: the client, when there is one. The account's part is extra.
-    $words = ['queued', 'running', 'failed', 'saved', 'recent'];
-    $about = array_intersect(array_intersect_key($results, array_flip($client)), $words) ?: $results;
-    foreach ($words as $result) {
-        if (in_array($result, $about, true)) {
+    foreach ($results as $kind => $result) {
+        $answer = $saved[in_array($kind, $client, true) ? $clientId : 0][$kind] ?? null;
+        // Someone else asked a moment ago and got no answer: that is still the news.
+        if ($result === 'recent' && ($answer['failed_at'] ?? null) !== null) $results[$kind] = 'failed';
+        // Something changed while Bitdefender answered. The background check now takes this question first.
+        if ($result === 'dropped') $results[$kind] = 'queued';
+        // The oldest of the answers: nothing on the page is older than the time it shows.
+        if (($answer['checked_at'] ?? null) !== null) $out['checked_at'] = min($out['checked_at'] ?? PHP_INT_MAX, $answer['checked_at']);
+        if ($out['failure'] === '') $out['failure'] = $answer['failure_code'] ?? '';
+    }
+    foreach (['queued', 'running', 'failed', 'saved', 'recent', 'no_client'] as $result) {
+        if (in_array($result, $results, true)) {
             $out['result'] = $result;
             break;
         }
-    }
-    $saved = mp_bd_saved_read($pdo, $source, $clients, array_keys($results));
-    foreach (array_keys($results) as $kind) {
-        $answer = $saved[in_array($kind, $client, true) ? $clientId : 0][$kind] ?? null;
-        if ($answer === null) continue;
-        // The oldest of the answers: nothing on the page is older than the time it shows.
-        if ($answer['checked_at'] !== null) $out['checked_at'] = min($out['checked_at'] ?? PHP_INT_MAX, $answer['checked_at']);
-        if ($out['failure'] === '') $out['failure'] = $answer['failure_code'];
     }
     return $out;
 }
