@@ -227,7 +227,7 @@ $sameName=['tenant_id'=>'8west','provider'=>'bitdefender','endpoint_ref'=>'ep_'.
     'security_agent'=>['product_version'=>'8.test','signatures_outdated'=>'no'],'modules'=>$package['modules'],'license_state'=>'active','product_outdated'=>false,
     'online_state'=>'online','malware'=>['detected_last_24h'=>'no','infected'=>'no']];
 $earlier=bd_test_form($reviewPage($agentB),'replacement_install');
-check($earlier!==null && $earlier['buttons']===['Install moved protection'],'the review offers the recorded replacement');
+check($earlier!==null && $earlier['buttons']===['Install replacement on '.($agentB['display_name']?:$agentB['hostname'])],'the review offers the recorded replacement');
 $another=$reviewPage($agentB,2);
 check(bd_test_form($another,'replacement_install')===null && str_contains($another,e(mp_cprp_reason_text('replacement_other_requester'))),
     'someone else is told who can install it, without a button');
@@ -274,7 +274,7 @@ check(str_contains($moved,'<h2>Install Bitdefender on ') && !str_contains($moved
 // Through the real form and its dispatch: the confirmation comes before any Gateway call.
 $gw['calls']=[];
 ob_start();
-bd_customer_replacement_render(['installationReplacement'=>$viewed()],['may_request'=>true,'packages'=>[$package]]);
+bd_customer_replacement_render(['installationAgent'=>$agentB,'installationReplacement'=>$viewed()],['may_request'=>true,'packages'=>[$package]]);
 $installForm=bd_test_form($installHtml=(string)ob_get_clean(),'replacement_install')['fields'];
 check(str_contains($installHtml,'<strong>8 West protection</strong>') && str_contains($installHtml,bd_install_package_text($package)),
     'the form names the recorded package and what it does');
@@ -528,11 +528,11 @@ foreach(['Wrong desk'=>$agentX,'Right desk'=>$right] as $name=>$old) $p->prepare
 [$level]=$propose($agentY,(string)$agentX['id']);
 $seen=$reviewPage($agentY,1,str_repeat('b',48));
 $early=bd_test_form($seen,'replacement_install')['fields'];
-check(str_contains($seen,'Old computer: <strong>Wrong desk</strong>') && bd_test_button_confirms($seen,'replacement_propose','Record replacement')
+check(str_contains($seen,' replaces Wrong desk. Nothing is installed yet. Next is step 3.') && bd_test_button_confirms($seen,'replacement_propose','Record replacement')
     && str_contains($seen,'<option value="'.(int)$right['id'].'">Right desk</option>'),'whoever recorded it sees which computer it names, and can choose another one there at once');
 $corrected=['replaces_agent_id'=>(string)$right['id']]+bd_test_form($seen,'replacement_propose')['fields'];
 [$changed]=$propose($agentY,$corrected['replaces_agent_id']);
-check(mp_cprp_form_valid($corrected,['csrf'=>csrf_token()]) && str_contains($reviewPage($agentY),'Old computer: <strong>Right desk</strong>'),'the form of that page records it');
+check(mp_cprp_form_valid($corrected,['csrf'=>csrf_token()]) && str_contains($reviewPage($agentY),' replaces Right desk. Nothing is installed yet. Next is step 3.'),'the form of that page records it');
 $gw['calls']=[];
 [$refused,$message]=mp_cprp_handle_post($p,$agentY,['id'=>1],$early,null,$transport);
 check([$level,$changed,$refused,$message,$gw['calls']]===['ok','ok','err',mp_cprp_reason_text('replacement_not_pending'),[]] && $jobs($agentY)===0,

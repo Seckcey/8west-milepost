@@ -42,7 +42,7 @@ if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
             mp_cpr_replaces_agent_id($_POST['replaces_agent_id'],12);
             $state['step']=['step_ref'=>str_repeat('6',32),'state'=>'proposed','from_agent_id'=>(int)$_POST['replaces_agent_id'],
                 'from_name'=>[11=>'Front desk (old)',13=>'Reception <laptop>'][(int)$_POST['replaces_agent_id']]];
-            $flash='The replacement is recorded. Nothing was installed yet.';
+            $flash='Recorded. Nothing was installed.';
         }elseif($_POST['action']==='replacement_install'){
             if(($state['step']['step_ref']??null)!==$_POST['step_ref'])throw new MpCbpRefused('replacement_not_pending');
             $state['step']['state']='job_created';$flash='The installation on this computer was started.';
@@ -56,9 +56,11 @@ if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
 }
 header('Cache-Control: no-store, private');
 $flash=$_SESSION['flash']??null;unset($_SESSION['flash']);
-$model=['clientId'=>1,'installationAgent'=>['id'=>12],'installationReview'=>str_repeat('b',48),'installationReplacement'=>['enabled'=>$state['enabled'],'step'=>$state['step'],
+$model=['clientId'=>1,'installationAgent'=>['id'=>12,'display_name'=>'FRONT-DESK-2','hostname'=>'FRONT-DESK-2'],'installationReview'=>str_repeat('b',48),'installationReplacement'=>['enabled'=>$state['enabled'],'step'=>$state['step'],
     'candidates'=>[['agent_id'=>11,'name'=>'Front desk (old)'],['agent_id'=>13,'name'=>'Reception <laptop>']]]];
-$context=['may_request'=>true,'packages'=>[['package_ref'=>'pkg_'.str_repeat('c',32),'name'=>'8 West protection']]];
+$facts=['modules'=>array_fill_keys(array_keys(mp_bd_workspace_module_labels()),'enabled'),'removes_competitors'=>'yes','warnings'=>[]];
+$context=['may_request'=>true,'deployment'=>($state['step']['state']??null)==='job_created'?['state'=>'installing']:null,
+    'packages'=>[['package_ref'=>'pkg_'.str_repeat('c',32),'name'=>'8 West protection']+$facts,['package_ref'=>'pkg_'.str_repeat('d',32),'name'=>'Without firewall']+$facts]];
 ?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Replacement computer</title>
 <link rel="stylesheet" href="assets/w365/w365.css"><link rel="stylesheet" href="assets/css/app.css"></head><body><main class="container" style="max-width:1200px;margin:auto;padding:24px">
 <?php if($flash!==null):?><p role="alert" class="bd-notice"><?=e($flash)?></p><?php endif;?>
@@ -82,9 +84,9 @@ try {
     tab.on('pageerror',e=>errors.push(e.message));
     await tab.goto(base+'/bitdefender.php');
     assert.ok(await tab.getByRole('heading',{name:'Replacement computer'}).isVisible());
-    const old=tab.getByLabel('Computer this one replaces');
+    const old=tab.getByLabel('Old computer');
     assert.equal(await old.inputValue(),'','the OLD computer choice starts blank');
-    assert.deepEqual(await old.locator('option').allInnerTexts(),['Choose the computer this one replaces','Front desk (old)','Reception <laptop>'],
+    assert.deepEqual(await old.locator('option').allInnerTexts(),['Choose the old computer','Front desk (old)','Reception <laptop>'],
       'every candidate is listed by its escaped name');
     // The button is the confirmation: there is nothing to type and no phrase to read.
     const nothingToType=async()=>{
@@ -99,35 +101,34 @@ try {
     await tab.reload();
     assert.equal(await tab.locator('#posts').innerText(),'','loading the page performs nothing');
     // Record, then reload: one named POST, redirected (303), never resubmitted.
-    await tab.getByLabel('Computer this one replaces').selectOption('13');
+    await tab.getByLabel('Old computer').selectOption('13');
     await tab.getByLabel('8 West protection').check();
     await tab.getByRole('button',{name:'Record replacement'}).click();
-    await tab.getByRole('alert').filter({hasText:'The replacement is recorded'}).waitFor({state:'visible',timeout:5000});
-    assert.ok(await tab.getByRole('status').filter({hasText:'Replacement recorded. Not installed yet.'}).isVisible());
+    await tab.getByRole('alert').filter({hasText:'Recorded. Nothing was installed.'}).waitFor({state:'visible',timeout:5000});
+    assert.ok(await tab.getByRole('status').filter({hasText:'Recorded: FRONT-DESK-2 replaces Reception <laptop>. Nothing is installed yet. Next is step 3.'}).isVisible(),'the page names the old computer');
     await tab.reload();
     assert.equal(await tab.locator('#posts').innerText(),'replacement_propose','a reload after the redirect does not resubmit');
     assert.equal(await tab.getByRole('button',{name:'Record replacement'}).count(),0,'a recorded step shows no second proposal');
     // The wrong old computer: the page names it, and the same person records another one there.
-    assert.ok(await tab.getByText('Old computer: Reception <laptop>').isVisible(),'the page names the old computer');
     await tab.getByText('Choose another old computer or package').click();
-    assert.equal(await tab.getByLabel('Computer this one replaces').inputValue(),'','the choice starts blank again');
-    await tab.getByLabel('Computer this one replaces').selectOption('11');
+    assert.equal(await tab.getByLabel('Old computer').inputValue(),'','the choice starts blank again');
+    await tab.getByLabel('Old computer').selectOption('11');
     await tab.getByLabel('8 West protection').check();
     await tab.getByRole('button',{name:'Record replacement'}).click();
-    await tab.getByText('Old computer: Front desk (old)').waitFor({state:'visible',timeout:5000});
+    await tab.getByText('Recorded: FRONT-DESK-2 replaces Front desk (old).').waitFor({state:'visible',timeout:5000});
     assert.equal(await tab.locator('#posts').innerText(),'replacement_propose,replacement_propose','corrected with one more named POST');
     await tab.screenshot({path:path.join(shots,'replacement-recorded-'+width+'.png'),fullPage:true});
     // INSTALL needs its own confirmation; a request with another value is refused with a plain explanation.
     await nothingToType();
-    await tab.locator('form',{has:tab.getByRole('button',{name:'Install moved protection'})}).locator('input[name="confirm"]').evaluate(field=>{field.value='install';});
-    await tab.getByRole('button',{name:'Install moved protection'}).click();
+    await tab.locator('form',{has:tab.getByRole('button',{name:'Install replacement on FRONT-DESK-2',exact:true})}).locator('input[name="confirm"]').evaluate(field=>{field.value='install';});
+    await tab.getByRole('button',{name:'Install replacement on FRONT-DESK-2',exact:true}).click();
     await tab.getByRole('alert').filter({hasText:'The installation was not confirmed. Open the page again and press the confirm button.'}).waitFor({state:'visible',timeout:5000});
-    assert.ok(await tab.getByRole('status').filter({hasText:'Replacement recorded. Not installed yet.'}).isVisible(),'a refused INSTALL changes nothing');
+    assert.ok(await tab.getByRole('status').filter({hasText:'Nothing is installed yet. Next is step 3.'}).isVisible(),'a refused INSTALL changes nothing');
     // A script may submit the form without its button. The confirmation is in the form itself.
-    await tab.locator('form',{has:tab.getByRole('button',{name:'Install moved protection'})}).evaluate(form=>form.requestSubmit());
+    await tab.locator('form',{has:tab.getByRole('button',{name:'Install replacement on FRONT-DESK-2',exact:true})}).evaluate(form=>form.requestSubmit());
     await tab.getByRole('alert').filter({hasText:'installation on this computer was started'}).waitFor({state:'visible',timeout:5000});
-    assert.ok(await tab.getByRole('status').filter({hasText:'Installation started for the moved protection'}).isVisible());
-    assert.equal(await tab.getByRole('button',{name:'Install moved protection'}).count(),0,'a step with its job offers no second INSTALL');
+    assert.ok(await tab.getByRole('status').filter({hasText:'Bitdefender is being installed on FRONT-DESK-2. Next is step 4.'}).isVisible());
+    assert.equal(await tab.getByRole('button',{name:'Install replacement on FRONT-DESK-2',exact:true}).count(),0,'a step with its job offers no second INSTALL');
     // This session's real CSRF token, as the page rendered it: the role and action refusals below must not rest on CSRF.
     const csrf=await tab.locator('input[name="csrf"]').first().inputValue();
     assert.match(csrf,/^[a-f0-9]{64}$/,'the page carries the session CSRF token');

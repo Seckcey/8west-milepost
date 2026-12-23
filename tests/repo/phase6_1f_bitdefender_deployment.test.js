@@ -474,7 +474,9 @@ test('an unexpected install creation failure logs only the exception class', () 
 test('the client install confirmation form tells the operator how long the review lasts', () => {
   const view = read('portal/lib/bitdefender_customer_install_view.php');
   const form = view.match(/name="action" value="install_computer"([\s\S]*?)<\/form>/);
-  assert.ok(form && form[1].includes('This review is valid for 15 minutes.'), 'show the expiry in the reviewed install form');
+  assert.ok(form && form[1].includes('bd_install_button_text('), 'show the expiry in the reviewed install form');
+  const text = view.match(/function bd_install_button_text\([\s\S]*?\n\}/);
+  assert.ok(text && text[0].includes('Press within 15 minutes') && text[0].includes('This review is valid for 15 minutes.'), 'both sentences name the 15 minutes');
 });
 
 test('no installer link can reach the endpoint page', () => {

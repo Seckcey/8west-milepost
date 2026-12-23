@@ -121,7 +121,7 @@ foreach ([10 => $admin, 11 => $tech] as $id => $user) {
     ft_same($user['id'], (int)$entry['user_id'], 'requester');
     ft_same("deployment={$row['id']} job={$row['job_id']} package={$package['package_ref']} removes_competitors=unknown basis=staff_direct role={$user['role']}",
         $entry['detail'], 'live role');
-    ft_same(['ok', 'This installation request is already recorded. No second job was created.', 'recorded'],
+    ft_same(['ok', 'This installation was already started. Nothing was started twice.', 'recorded'],
         $install($id, $user, $post), 'exact retry');
     $n = $id - 9;
     ft_same([$n, $n, $n, 0, 0, 0], $counts(), 'one ordinary seat per computer, no intent, binding or alias');
@@ -340,7 +340,7 @@ foreach ([19 => 'staff_direct', 20 => 'included', 21 => 'ordinary', 22 => null] 
     ft_same($id, (int)$issued['owner']['id'], 'review is for the selected computer');
     if ($expected === 'staff_direct') {
         // What the browser sends when someone presses the button, and nothing they would have to type.
-        ft_check(bd_test_button_confirms($html, 'install_computer', 'Install Bitdefender'), 'the button alone confirms');
+        ft_check(bd_test_button_confirms($html, 'install_computer', "Install on Sample-$id"), 'the button alone confirms');
         $body = http_build_query(bd_test_form($html, 'install_computer')['fields']);
         [$status, , $headers] = ft_test_request($route, 'POST', $body, ['Content-Type: application/x-www-form-urlencoded', ...$cookie]);
         ft_same(303, $status, 'review confirmation redirects');
@@ -447,7 +447,7 @@ foreach (['change' => 26, 'answer' => 27] as $step => $id) {
     };
     ft_same([303, $jobs + 1], [$submit($step, $route, $form, $cookie, $twice), $counts()[1]], "two confirmations at the same time make one job ($step)");
     $html = ft_test_request(mp_bd_workspace_url('computers', 1), 'GET', null, $cookie)[1];
-    ft_same([1, 1], [substr_count($html, "<strong>Installation started on Sample-$id.</strong>"), substr_count($html, '1 was already recorded.')], "and the list tells of one new installation ($step)");
+    ft_same([1, 1], [substr_count($html, "<strong>Installation started on Sample-$id.</strong>"), substr_count($html, '1 was already started by this review.')], "and the list tells of one new installation ($step)");
     $passed("two confirmations at the same time ($step)");
 }
 unlink("$app/allocation");

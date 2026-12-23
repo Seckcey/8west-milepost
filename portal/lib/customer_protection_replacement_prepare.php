@@ -500,7 +500,7 @@ function mp_cprp_handle_propose(PDO $pdo, array $ctx, array $agentRow, array $us
     } catch (Throwable) {
         return ['err', 'The replacement could not be recorded. Nothing was sent to either computer.', null];
     }
-    return ['ok', 'The replacement is recorded. Nothing was installed yet: choose Install on this computer when the old computer no longer has the protection. Milepost asks the Security Gateway to confirm that first.', (string)$new['intent_id']];
+    return ['ok', 'Recorded. Nothing was installed. Next: press Install replacement below. You have 15 minutes, counted from when you opened the page to record it.', (string)$new['intent_id']];
 }
 
 /** The step named on a staff form for THIS (NEW) computer, or a refusal. */
@@ -645,7 +645,7 @@ function mp_cprp_handle_install(PDO $pdo, array $agentRow, array $user, mixed $s
     } catch (Throwable) {
         return ['err', 'The replacement installation could not be started. Nothing was sent to either computer.', null];
     }
-    return ['ok', 'The Security Gateway confirmed the old computer no longer has the protection, and the installation on this computer was started. It runs at the next agent check-in. The protection moves when this computer is confirmed protected; then choose Finish replacement.',
+    return ['ok', 'Bitdefender confirmed the old computer no longer has the protection, and the installation on this computer was started. It runs at the next agent check-in. The protection moves when this computer is confirmed protected; then choose Finish replacement.',
         'step=' . (string)$stepRef . ' deployment=' . (int)$created['deployment_id']];
 }
 
@@ -904,10 +904,10 @@ function mp_cprp_reason_text(string $reason): string
         'replacement_expired' => 'The review of this replacement is more than 15 minutes old, so it can no longer be installed. Nothing was sent.',
         'replacement_not_started' => 'This replacement has not been installed yet, so it cannot be finished. Nothing was changed.',
         'replacement_old_not_free' => 'Bitdefender still shows the protection installed or licensed on the old computer, or could not confirm it just now. Remove it there and try again. Nothing was sent to this computer.',
-        'replacement_grant_invalid', 'replacement_commit_invalid' => 'The Security Gateway answer could not be verified. Nothing was changed.',
+        'replacement_grant_invalid', 'replacement_commit_invalid' => 'Milepost could not check with Bitdefender. Nothing was changed.',
         'replacement_grant_expired' => 'The confirmation that the old computer is free expired before it could be used. Try again. Nothing was sent.',
         'replacement_unproven' => 'The move is not proved yet: this computer must show as installed, licensed and current, and the old one as free. Nothing moved; try again after the next check-in.',
-        'replacement_outcome_unknown' => 'The Security Gateway outcome is not known yet. Try again later; the same request is read back and nothing happens twice.',
+        'replacement_outcome_unknown' => 'Milepost could not check with Bitdefender, so the outcome is not known yet. Try again later; the same request is read back and nothing happens twice.',
         'benefit_lease_expired' => 'The confirmation that the old computer is free expired before the installation could be created. Try again. Nothing was sent.',
         default => mp_cpr_reason_text($reason),
     };

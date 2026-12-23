@@ -67,7 +67,7 @@ function bd_session_reopen(PDO $pdo, array $user, array $roles = ['admin', 'tech
 }
 
 /** The answer to a confirmation that already has its installation. */
-const BD_DEPLOY_ALREADY_RECORDED = 'This installation request is already recorded. No second job was created.';
+const BD_DEPLOY_ALREADY_RECORDED = 'This installation was already started. Nothing was started twice.';
 
 /** The columns a caller may read. No ticket, no link, ever. */
 const MP_BD_DEPLOY_COLUMNS =
