@@ -66,7 +66,7 @@ function bd_deploy_known_text(string $code): ?string
         'platform_not_allowed', 'unknown_platform' => 'Bitdefender deployment from Milepost is for Windows computers only.',
         'endpoint_archived' => 'This computer is archived.',
         'unknown_job_type' => 'This computer does not support the requested installation.',
-        'review_changed' => 'The client connection or package changed. Review the installation again.',
+        'review_changed' => 'The client connection, the package, the name of this computer or an answer about it changed. Review the installation again.',
         'review_expired' => 'That review expired. Reviews last 15 minutes. Review the installation again.',
         'benefit_refused' => 'The request for included protection was refused.',
         'replacement_requires_preparation' => 'Record the replacement computer before installing its protection.',

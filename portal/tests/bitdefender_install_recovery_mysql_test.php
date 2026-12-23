@@ -856,36 +856,49 @@ $passed('a rename or a changed answer during or after the check stops the instal
 
 /* ── 20. Installations from before client receipts, and a rejected record ── */
 $legacy = static function (int $agent, ?string $ref) use ($waitingFor, $pdo): int {
+    $pdo->prepare("UPDATE bitdefender_deployments SET state='failed', state_reason='staff_not_installed' WHERE agent_id=? AND active_agent_id IS NOT NULL")->execute([$agent]);
     $id = $waitingFor($agent);
     $pdo->prepare('DELETE FROM bitdefender_customer_deployments WHERE deployment_id=?')->execute([$id]);
     $pdo->prepare("UPDATE bitdefender_deployments SET idempotency_key=CONCAT('idem-',LPAD(id,16,'0')), endpoint_ref=?, match_confidence=? WHERE id=?")->execute([$ref, $ref === null ? 'none' : 'high', $id]);
     return $id;
 };
 $listed = $endpoint('d', 'Sample-68');
-$reconcile = static fn(int $id): array => bd_deploy_reconcile($pdo, $agentRow(68), bd_deploy_by_id($pdo, $id), '8west',
-    static fn(): array => ['ok' => true, 'data' => [$listed]], static fn(): array => ['ok' => true, 'data' => $listed + ['observed_at' => gmdate('c')]]);
+$account = static fn(string $mode, int $age, array $items = []): array => ['account' => ['mode' => $mode, 'age' => $age, 'items' => array_map(
+    static fn(array $item): array => ['observed_at' => gmdate('Y-m-d\TH:i:s\Z')] + array_diff_key($item, array_flip(['detail_state', 'online_state', 'policy', 'security_agent', 'modules', 'license_state', 'malware'])), $items)]];
+$reconcile = static fn(int $id, ?callable $meanwhile = null): array => bd_deploy_reconcile($pdo, $agentRow(68), bd_deploy_by_id($pdo, $id), '8west',
+    static fn(): array => ['ok' => true, 'data' => [$listed]],
+    static function () use ($listed, $meanwhile): array { if ($meanwhile !== null) $meanwhile(); return ['ok' => true, 'data' => $listed + ['observed_at' => gmdate('c')]]; });
+$rejected = static fn(string $when): string => "UPDATE bitdefender_match_decisions SET decided_at=UTC_TIMESTAMP() $when INTERVAL 1 MINUTE WHERE agent_id=68";
 foreach ([null, $listed['endpoint_ref']] as $ref) {
     $id = $legacy(68, $ref);
     $found = $reconcile($id);
     ft_same(['awaiting_enrollment', null, [], [$listed['endpoint_ref']]], [$record($id)['state'], $record($id)['endpoint_ref'], $found['advanced'], array_column($found['choices'], 'endpoint_ref')],
         'after a rejection the account list only offers the record to a person');
-    $pdo->prepare("UPDATE bitdefender_deployments SET endpoint_ref=?, match_confidence='confirmed' WHERE id=?")->execute([$listed['endpoint_ref'], $id]);
-    $reconcile($id);
-    $is($id, 'succeeded', 'provider_confirmed', 'whose choice counts');
-    $pdo->prepare("UPDATE bitdefender_deployments SET endpoint_ref=NULL, match_confidence='none' WHERE id=?")->execute([$id]);
 }
+$gatewayIs($account('live', 60, [$listed]));
+$confirm = static fn(): string => bd_deploy_handle_match_confirmation($pdo, $agentRow(68), $tech, ['endpoint_ref' => $listed['endpoint_ref']], $raw)[0];
+ft_same('ok', $confirm(), 'a person links the record');
+$pdo->exec($rejected('+'));
+$found = $reconcile($id);
+ft_same(['awaiting_enrollment', null, 1], [$record($id)['state'], $record($id)['endpoint_ref'], count($found['choices'])], 'a rejection after that choice asks again');
+$pdo->exec($rejected('-'));
+ft_same('ok', $confirm(), 'a person links the record again');
+$reconcile($id, static fn() => $second->exec($rejected('+')));
+$is($id, 'awaiting_enrollment', '', 'a rejection of a chosen record during the read counts too');
+$pdo->exec($rejected('-'));
+$reconcile($id);
+$is($id, 'succeeded', 'provider_confirmed', 'the last choice counts');
+$gatewayIs();
+$pdo->prepare("UPDATE bitdefender_deployments SET endpoint_ref=NULL, match_confidence='none' WHERE id=?")->execute([$id]);
 $id = $legacy(68, $listed['endpoint_ref']);
 $pdo->exec('UPDATE bitdefender_match_decisions SET agent_id=20 WHERE agent_id=68');
-bd_deploy_reconcile($pdo, $agentRow(68), bd_deploy_by_id($pdo, $id), '8west', static fn(): array => ['ok' => false],
-    static function () use ($second, $listed): array { $second->exec('UPDATE bitdefender_match_decisions SET agent_id=68 WHERE agent_id=20'); return ['ok' => true, 'data' => $listed + ['observed_at' => gmdate('c')]]; });
-$is($id, 'awaiting_enrollment', '', 'a rejection during the read counts too');
+$reconcile($id, static fn() => $second->exec('UPDATE bitdefender_match_decisions SET agent_id=68 WHERE agent_id=20'));
+$is($id, 'awaiting_enrollment', '', 'a rejection during the read counts for a link by name');
 $passed('an account-wide list cannot bring back a record staff rejected');
 
 /* ── 21. What "not installed" needs ── */
 $pdo->prepare("UPDATE bitdefender_deployments SET state='pending_verification', state_reason='enrollment_overdue', endpoint_ref=NULL, match_confidence='none' WHERE id=?")->execute([$id]);
 $pdo->prepare("UPDATE jobs SET status='done', output='outcome=ok' WHERE id=?")->execute([$record($id)['job_id']]);
-$account = static fn(string $mode, int $age, array $items = []): array => ['account' => ['mode' => $mode, 'age' => $age, 'items' => array_map(
-    static fn(array $item): array => ['observed_at' => gmdate('Y-m-d\TH:i:s\Z')] + array_diff_key($item, array_flip(['detail_state', 'online_state', 'policy', 'security_agent', 'modules', 'license_state', 'malware'])), $items)]];
 foreach (['a test connection' => $account('mock', 60), 'an old report' => $account('live', 7200), 'no report' => []] as $label => $over) {
     $gatewayIs($over);
     ft_same('err', $settle(68, $id, $tech)[0], "$label is no evidence");

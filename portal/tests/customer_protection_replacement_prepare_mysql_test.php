@@ -1,6 +1,8 @@
 <?php
 /** Real MySQL conserved-unit replacement preparation: the plain-SQL migration, the staff paths, the bridge reads and an independent connection. */
 declare(strict_types=1);
+// One case needs a session id. PHP lets a script set one after its first output only without cookies.
+ini_set('session.use_cookies','0');
 define('WESTY_QUEUE_TEST_BOOTSTRAP',true);
 require __DIR__.'/repair_execution_mysql_test.php';
 $p->exec("UPDATE tenants SET slug='8west' WHERE id=1");
@@ -178,6 +180,15 @@ foreach(["UPDATE users SET is_active=0 WHERE id=1"=>'revoked',"UPDATE users SET 
         && mp_cprp_state(mp_cprp_events($p,$stepB['step_id']))==='proposed' && $intentRow((string)$intentB)['disposition']==='recorded',
         'the same INSTALL caller '.$label.' during the Gateway wait: no deployment, job or installation handoff');
 }
+// The account stays an active admin, but the person signed out, or the session became someone else's, during the wait.
+session_id('replacement-caller');
+foreach(['signed out'=>static function():void{$GLOBALS['s1_fixture_user']=null;},'another person'=>static function():void{$_SESSION['uid']=2;}] as $label=>$change) {
+    $GLOBALS['s1_fixture_user']=['id'=>1];$_SESSION=['uid'=>1];
+    [$level,$message]=mp_cprp_handle_install($p,$agentB,['id'=>1],$stepB['step_id'],$during($change));
+    check($level==='err' && $message===mp_cprp_reason_text('customer_authorization_changed') && $jobs($agentB)===0 && $count('bitdefender_deployments')===$deployments
+        && mp_cprp_state(mp_cprp_events($p,$stepB['step_id']))==='proposed',$label.' during the Gateway wait: no deployment or job');
+}
+session_id('');$GLOBALS['s1_fixture_user']=null;$_SESSION=[];
 // Replacement admission switched off through the supported configuration seam during the same wait: no new effect.
 [$level,$message]=mp_cprp_handle_install($p,$agentB,['id'=>1],$stepB['step_id'],
     $during(static function():void { $GLOBALS['CONFIG']['customer_protection']['replacement_enabled']=false; }));
@@ -400,5 +411,35 @@ foreach(['prepared'=>$grantProof,'job_created'=>$jobProof,'link_prepared'=>$jobP
     foreach(array_keys($grantProof) as $field) check(!$eventAccepted($kind,[$field=>null]+$proof),'a '.$kind.' event with a partial grant (no '.$field.') is refused');
 }
 check(array_column(mp_cprp_events($p,$stepD['step_id']),'event_kind')===['proposed','prepared','job_created','completed'],'the probes left the history unchanged');
+
+// 14. Staff answered that a Bitdefender record is an old one, and the request was recorded. An answer that changes after that stops its start.
+$answer=static function(array $agent,string $decision,int $ago)use($p,$benefitCustomer):void {
+    $p->prepare('REPLACE INTO bitdefender_match_decisions (tenant_id,agent_id,client_id,company_ref,endpoint_ref,decision,decided_by,decided_at) VALUES (1,?,1,?,?,?,1,?)')
+        ->execute([$agent['id'],$benefitCustomer['binding']['company_ref'],'ep_'.str_repeat('a',32),$decision,gmdate('Y-m-d H:i:s',time()-$ago)]);
+};
+$startIncluded=static function(array $agent,callable $meanwhile)use($p,$context,$benefitCustomer,$package,$review,$customer):?string {
+    $intent=mp_cbp_record_intent($p,$context($agent),$agent,['id'=>1],$benefitCustomer,$package,$review(),time());
+    $meanwhile();
+    $start=json_encode(['version'=>1,'action'=>'start','tenant_key'=>'8west','customer_id'=>$customer,'allocation_request_key'=>$intent['allocation_request_key'],
+        'allocation_id'=>bin2hex(random_bytes(16)),'protection_resource_id'=>bin2hex(random_bytes(16)),'device_identity_sha256'=>$intent['device_identity_sha256'],
+        'request_sha256'=>$intent['request_sha256'],'allocation_revision'=>'2','lease_expires_at'=>time()+120,'intent_revision'=>(string)$intent['intent_revision']],
+        JSON_UNESCAPED_SLASHES);
+    try { mp_cbp_bridge_dispatch($p,mp_cbp_bridge_request($start),time(),true);return null; }
+    catch(MpCbpRefused $e){ return $e->reason; }
+};
+$agentP=$device();$answer($agentP,'old_record',60);
+check($startIncluded($agentP,static fn()=>$answer($agentP,'same_computer',0))==='review_changed' && $jobs($agentP)===0,
+    'an answer changed after the included request was recorded: the Gateway\'s start creates no job');
+$agentQ=$device();$answer($agentQ,'old_record',60);
+check($startIncluded($agentQ,static function():void {})===null && $jobs($agentQ)===1,'an answer given before the included request does not stop it');
+[$agentR]=$originalUnit();$agentS=$device();$answer($agentS,'old_record',60);
+[$level]=$propose($agentS,(string)$agentR['id']);$stepS=$latestStep($agentS);
+$answer($agentS,'same_computer',0);
+[$refused,$message]=mp_cprp_handle_install($p,$agentS,['id'=>1],$stepS['step_id'],$transport);
+check($level==='ok' && $refused==='err' && $message===mp_cprp_reason_text('review_changed') && $jobs($agentS)===0
+    && mp_cprp_state(mp_cprp_events($p,$stepS['step_id']))==='proposed','an answer changed after the replacement was recorded: no job');
+$answer($agentS,'old_record',60);
+[$level]=mp_cprp_handle_install($p,$agentS,['id'=>1],$stepS['step_id'],$transport);
+check($level==='ok' && $jobs($agentS)===1,'the same replacement starts while the answer stands');
 unset($GLOBALS['CONFIG']['customer_protection']);
 echo "PASS customer protection replacement prepare MySQL: $pass assertions\n";

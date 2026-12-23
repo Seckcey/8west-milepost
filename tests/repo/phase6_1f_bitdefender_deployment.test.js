@@ -118,12 +118,14 @@ test('only provider evidence, read by the reconcile loop, moves a deployment pas
 test('an ambiguous match is settled only by an authorized operator choosing from what the rule offered', () => {
   assert.match(STORE, /function bd_deploy_handle_match_confirmation\(/);
   assert.match(STORE, /if \(!bd_deploy_role_allowed\(\$user, \$rawConfig\)\) \{\n        return \['err', 'Only an admin or technician can link/);
-  assert.match(STORE, /bd_deploy_match_confirmable\(\$agentRow, \$endpoints, \$endpointRef, \$mustAsk\)/);
-  // When Milepost itself cannot be sure — another agent shares the hostname, or the provider
-  // listing hit its cap — a name match is never auto-linked: the same question at both sites.
-  assert.equal((STORE.match(/\$mustAsk = bd_deploy_must_ask\(\$pdo, \$agentRow, \$listing\['data'\]\);/g) || []).length, 2);
-  assert.match(STORE, /bd_deploy_match_confidence\(\$agentRow, \$endpoints, \$mustAsk\)/);
-  assert.match(STORE, /bd_deploy_match_choices\(\$agentRow, \$endpoints, \$mustAsk\)/);
+  // $computer is the row read again under its lock, after Bitdefender answered.
+  assert.match(STORE, /bd_deploy_match_confirmable\(\$computer, \$endpoints, \$endpointRef, \$mustAsk\)/);
+  // When Milepost itself cannot be sure — another agent shares the hostname, the provider listing hit
+  // its cap, or staff rejected a record of this computer — a name match is never auto-linked: the same
+  // question at both sites.
+  assert.equal((STORE.match(/\$mustAsk = bd_deploy_must_ask\(\$pdo, \$computer, \$listing\['data'\]\) \|\| bd_match_account_unsure\(/g) || []).length, 2);
+  assert.match(STORE, /bd_deploy_match_confidence\(\$computer, \$endpoints, \$mustAsk\)/);
+  assert.match(STORE, /bd_deploy_match_choices\(\$computer, \$endpoints, \$mustAsk\)/);
   assert.match(STORE, /count\(\$listing\) >= MP_SECURITY_GATEWAY_MAX_ENDPOINTS/);
   assert.match(STORE, /\$pdo->prepare\('SELECT COUNT\(\*\) FROM agents\n\s+WHERE tenant_id = :tenant AND id <> :id AND LOWER\(hostname\) = LOWER\(:hostname\)'\)/,
     'agents is not seam-registered: the read must be a direct prepare that still carries the tenant predicate');
@@ -133,12 +135,12 @@ test('an ambiguous match is settled only by an authorized operator choosing from
   assert.match(read('portal/lib/bitdefender_match_store.php'),
     /function bd_match_items\([\s\S]*?bd_deploy_apply_ledger_links\(\$endpoints, bd_deploy_ledger_links\(\$pdo, \$companyRef\), \$agentId\)/);
   assert.equal(
-    (STORE.match(/\$endpoints = bd_match_items\(\$pdo, \(int\)\$agentRow\['id'\], \$listing\['data'\], null\);/g) || []).length,
+    (STORE.match(/\$endpoints = bd_match_items\(\$pdo, (?:\$agentId|\(int\)\$computer\['id'\]), \$listing\['data'\], null\);/g) || []).length,
     2,
     'both the reconcile and the confirmation must apply the ledger before scoring',
   );
   assert.match(STORE, /SELECT agent_id, endpoint_ref FROM bitdefender_deployments\n\s+WHERE tenant_id = :tenant AND endpoint_ref IS NOT NULL/);
-  assert.ok(!STORE.includes("bd_deploy_match_confidence($agentRow, $listing['data'])"), 'never score the raw listing');
+  assert.ok(!/bd_deploy_match_confidence\(\$(?:agentRow|computer), \$listing/.test(STORE), 'never score the raw listing');
   assert.match(STORE, /\['confidence' => 'confirmed', 'endpoint_ref' => \(string\)\$endpointRef\], true\)/);
   assert.match(AGENT_PAGE, /\$action === 'bitdefender_confirm_match'/);
   assert.match(AGENT_PAGE, /bd_deploy_handle_match_confirmation\(db\(\), \$agent, \$user, \$_POST\)/);

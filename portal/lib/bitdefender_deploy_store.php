@@ -511,10 +511,10 @@ function bd_deploy_reconcile(
     $agentId = (int)$agentRow['id'];
     try {
         $ref = $deployment['endpoint_ref'] ?? null;
-        if (is_string($ref) && $deployment['match_confidence'] !== 'confirmed' && bd_match_account_unsure($pdo, $agentId)) {
-            // Linked by name alone, and staff rejected a record with this name since. A person chooses again.
-            bd_deploy_with_evidence_locks($pdo, $deployment, static function (array $computer, array $current) use ($pdo, $id): void {
-                if ($current['match_confidence'] !== 'confirmed') bd_deploy_clear_unverified_match($pdo, $id);
+        if (is_string($ref) && bd_match_account_unsure($pdo, $agentId, $deployment)) {
+            // Linked by name alone, or before staff rejected a record with this name. A person chooses again.
+            bd_deploy_with_evidence_locks($pdo, $deployment, static function (array $computer, array $current) use ($pdo, $id, $agentId): void {
+                if (bd_match_account_unsure($pdo, $agentId, $current)) bd_deploy_clear_unverified_match($pdo, $id);
             });
             $result['deployment'] = $deployment = bd_deploy_by_id($pdo, $id) ?? $deployment;
             $ref = $deployment['endpoint_ref'] ?? null;
@@ -551,9 +551,9 @@ function bd_deploy_reconcile(
             $result['endpoint'] = $detail['data'];
             bd_deploy_with_evidence_locks($pdo, $deployment, static function (array $computer, array $current) use ($pdo, $id, $agentId, $agentRow, $ref, $detail, &$result): void {
                 if ($current['endpoint_ref'] !== $ref) return;
-                // A link by name holds only while the name is the same and no record of that name was rejected.
-                if ($current['match_confidence'] !== 'confirmed' && (strcasecmp((string)$computer['hostname'], (string)($agentRow['hostname'] ?? '')) !== 0
-                    || bd_match_account_unsure($pdo, $agentId))) return;
+                // No link outlives a later rejection, and a link by name holds only while the name is the same.
+                if (bd_match_account_unsure($pdo, $agentId, $current) || ($current['match_confidence'] !== 'confirmed'
+                    && strcasecmp((string)$computer['hostname'], (string)($agentRow['hostname'] ?? '')) !== 0)) return;
                 foreach (bd_deploy_reconcile_steps((string)$current['state'], bd_deploy_evidence_state($detail['data'])) as $to) {
                     if (!bd_deploy_transition($pdo, $id, $to, bd_deploy_reconcile_reason($to), null, 'reconcile')) break;
                     $result['advanced'][] = $to;
@@ -859,6 +859,8 @@ function bd_deploy_handle_request(
             return bd_deploy_refuse($user, $agentRow, 'benefit_refused', mp_cbp_reason_text($e->reason), $e->reason);
         }
         if ($benefit !== null) {
+            // The member check asked 8 West ID, which can take a while too.
+            if (!bd_request_still_allowed($pdo, $user)) return bd_deploy_refuse($user, $agentRow, 'customer_authorization_changed');
             // A replacement is only ever the staff proposal of the replacement section: it names the
             // customer computer it replaces and records this computer's request and the step, with no
             // job. The job needs a fresh Gateway grant later (replacement_install); a direct request is refused.

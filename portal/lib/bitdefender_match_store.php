@@ -49,11 +49,18 @@ function bd_match_decisions(PDO $pdo, int $agentId, ?string $companyRef): array
 
 /**
  * Account-wide lists name a record differently from a client's list, so an old record rejected there
- * cannot be recognised here. For a computer with a rejected record a person must choose.
+ * cannot be recognised here. For a computer with a rejected record a person must choose. For a linked
+ * $deployment only a choice made after the last rejection still holds.
  */
-function bd_match_account_unsure(PDO $pdo, int $agentId): bool
+function bd_match_account_unsure(PDO $pdo, int $agentId, ?array $deployment = null): bool
 {
-    return in_array('old_record', bd_match_decisions($pdo, $agentId, null), true);
+    $rejected = array_column(array_filter(bd_match_decision_rows($pdo),
+        static fn(array $row): bool => $row['agent_id'] === $agentId && $row['decision'] === 'old_record'), 'decided_at');
+    if ($rejected === [] || ($deployment['match_confidence'] ?? null) !== 'confirmed') return $rejected !== [];
+    $st = tenant_prepare($pdo, 'SELECT MAX(occurred_at) FROM bitdefender_deployment_events
+        WHERE tenant_id = :tenant AND deployment_id = :deployment AND reason_code = \'match_confirmed\'');
+    $st->execute(['tenant' => tenant_require(), 'deployment' => (int)$deployment['id']]);
+    return max($rejected) >= (string)$st->fetchColumn();
 }
 
 /**
