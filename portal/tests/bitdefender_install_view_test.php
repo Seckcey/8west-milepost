@@ -25,7 +25,7 @@ $page = static function (array $context = [], array $model = [], string $os = 'M
     $model += ['clientId' => 6, 'client' => ['name' => 'North & Co'], 'installationReview' => str_repeat('a', 48), 'installationOnline' => true,
         'installationAgent' => ['id' => 11, 'client_id' => 6, 'display_name' => '<b>Desk</b>', 'hostname' => 'DESK', 'os_name' => $os],
         'installationContext' => $context + ['eligibility' => ['ok' => true], 'may_request' => true, 'may_review_client' => true, 'deployment' => null, 'provider_endpoint' => null,
-            'packages' => [$package('a', 'North - Windows')], 'protection' => ['other_av' => []]] + $standard('a')];
+            'packages' => [$package('a', 'North - Windows')], 'protection' => ['other_av' => []], 'customer' => ['client_id' => 6]] + $standard('a')];
     ob_start();
     bd_customer_install_render($model);
     return (string)ob_get_clean();
@@ -48,7 +48,7 @@ install_check(bd_test_button_confirms($html, 'install_computer', 'Install Bitdef
 $form = bd_test_form($html, 'install_computer')['fields'];
 install_check([$form['package_ref'], $form['review_token'], $form['csrf']] === ['pkg_' . str_repeat('a', 32), str_repeat('a', 48), str_repeat('c', 64)] && $radios($html) === [],
     'the standard package is chosen already, and the form sends this review');
-install_check(str_contains($seen, 'Package: <strong>North - Windows</strong>') && str_contains($seen, 'Parts that are on: ' . e($labels['antimalware']) . '. It does not remove other antivirus'), 'the package and what it does');
+install_check(str_contains($seen, 'Package: <strong>North - Windows</strong>') && str_contains($seen, 'Parts that are on: Antimalware. Not confirmed: Firewall. All other parts are off. It does not remove other antivirus'), 'the package and what it does');
 install_check(str_contains($seen, '<p>Installing takes up to 30 minutes and may need a restart. This review is valid for 15 minutes.</p>'), 'how long it takes, and how long there is to decide');
 foreach (['offline', 'Windows server', 'already has', 'included protection', 'Watch progress'] as $rare) install_check(!str_contains($seen, $rare), "nothing about '$rare' when there is nothing to say");
 foreach (['receipt', 'Provider', 'exact', 'Competing', 'enrollment', 'modules', 'Confirm installation'] as $old) install_check(!str_contains($html, $old), "no '$old'");
@@ -67,31 +67,61 @@ install_check($radios($page(['standard_package' => null] + $two)) === ['a' => fa
 $html = $page(['standard_package' => null]);
 install_check($radios($html) === ['a' => false] && !str_contains($html, 'type="hidden" name="package_ref"'), 'even from a single one');
 install_check(str_contains($page(['package_preparing' => true]), e(MP_BD_EDR_PREPARING)), 'a replacement that is being made is announced');
-$silent = $package('a', 'North - Windows');
-$silent['modules'] = array_fill_keys(array_keys($silent['modules']), 'unknown');
-install_check(str_contains($page(['packages' => [$silent]]), 'Bitdefender has not confirmed which parts are on. It does not remove'), 'no empty list of parts');
+// Every part is on, not confirmed or off, and none of the three reads like another.
+$all = static fn(string $state): array => array_fill_keys(array_keys($labels), $state);
+foreach (['Bitdefender has not confirmed which parts are on.' => $all('unknown'), 'Every part of this package is off.' => $all('disabled'),
+    'Parts that are on: ' . implode(', ', $labels) . '.' => $all('enabled'),
+    'Parts that are on: Antimalware. All other parts are off.' => ['antimalware' => 'enabled'] + $all('disabled'),
+    'Parts that are on: Antimalware. Not confirmed: ' . implode(', ', array_diff($labels, ['Antimalware'])) . '.' => ['antimalware' => 'enabled'] + $all('unknown'),
+    'Bitdefender has not confirmed which parts are on. Not confirmed: Firewall. All other parts are off.' => ['firewall' => 'unknown'] + $all('disabled')] as $text => $modules) {
+    install_check(str_contains($page(['packages' => [['modules' => $modules] + $package('a', 'North - Windows')]]), '<p class="bd-help">' . e($text) . ' It does not remove'), "parts: $text");
+}
 
 // Another antivirus on this computer.
-$html = $page(['protection' => ['other_av' => ['Sophos <1>', 'Microsoft Defender', 'Avast']]]);
-install_check(preg_match('~data-bd-other-av><strong>This computer already has Sophos &lt;1&gt; and Avast\.</strong>~', $html) === 1
-    && str_contains($html, 'It does not remove Sophos &lt;1&gt; and Avast, which may stop the installation.'), 'it is named, with what this package does to it');
+$sophos = ['protection' => ['other_av' => ['Sophos <1>', 'Microsoft Defender', 'Avast']]];
+/** In sight without opening anything, and before the button that installs. */
+$before = static function (string $html, string $text) use ($parts): bool {
+    [$seen] = $parts($html);
+    return str_contains($seen, $text) && strpos($seen, $text) < strpos($seen, '>Install Bitdefender</button>');
+};
+$html = $page($sophos);
+install_check($before($html, 'data-bd-other-av><strong>This computer already has Sophos &lt;1&gt; and Avast.</strong>')
+    && $before($html, 'It does not remove Sophos &lt;1&gt; and Avast, which may stop the installation.'), 'it is named, with what this package does to it');
 install_check(!str_contains($page(['protection' => ['other_av' => ['Microsoft Defender']]]), 'data-bd-other-av'), 'Windows turns Microsoft Defender off by itself');
 
 // A computer that is away, a server, and a client with 8 West ID.
 install_check(str_contains($page(model: ['installationOnline' => false]), '<p>This computer is offline. The installation starts when it is back.</p>'), 'an installation can wait for a computer');
 $html = $page(os: 'Microsoft Windows Server 2022 Standard');
-install_check(str_contains($html, '<strong>This is a Windows server.</strong> Installing on a server from Milepost has not been tested yet. Do not install on a domain controller.')
-    && bd_test_button_confirms($html, 'install_computer', 'Install Bitdefender'), 'a server says what was never tested');
+$server = '<strong>This is a Windows server.</strong> Installing on a server from Milepost has not been tested yet. Do not install on a domain controller.';
+install_check($before($html, $server) && bd_test_button_confirms($html, 'install_computer', 'Install Bitdefender'), 'a server says what was never tested');
 [$seen] = $parts($page(model: ['basis' => 'staff_direct']));
 install_check(preg_match('~<p role="note"[^>]* data-bd-basis="staff_direct">[^<]+</p>\s*<button~', $seen) === 1, 'a staff installation says so right above its button');
 
+// An open question comes first. Until someone has answered it there is nothing to press.
+$question = ['match_question' => [['endpoint_ref' => 'ep_first', 'name' => 'Front <desk>', 'fqdn' => '', 'last_seen_at' => null, 'answer' => null]]];
+[$seen, $folded] = $parts($page(['eligibility' => ['ok' => false, 'reason' => 'match_needs_answer'], 'may_request' => false, 'protection' => ['other_av' => [], 'name_only' => true]] + $question, ['installationReview' => null]));
+install_check(str_contains($seen, 'Is this the same computer?') && str_contains($seen, '<strong>Front &lt;desk&gt;</strong>') && str_contains($seen, 'value="same_computer"') && str_contains($seen, 'value="old_record"')
+    && !str_contains($folded, 'Is this the same computer?'), 'the question is in sight');
+install_check(!str_contains($seen . $folded, 'Install Bitdefender</button>') && !str_contains($seen . $folded, 'install_computer') && !str_contains($seen . $folded, 'review_token'), 'and no installation until it is answered');
+install_check(substr_count($folded, '<dd>Not linked to this computer yet</dd>') === 2, 'its report is not this computer\'s own yet');
+$html = $page($question);
+install_check($before($html, 'Is this the same computer?'), 'an answered one can still be changed, above the button');
+
 // No installation now: only the reason, and what to do.
-$refused = static fn(string $reason, array $more = []): string => $page(['eligibility' => ['ok' => false, 'reason' => $reason], 'may_request' => false,
-    'protection' => ['other_av' => ['Avast']]] + $more, ['installationReview' => null]);
+$refused = static fn(string $reason, array $more = []): string => $page($more + ['eligibility' => ['ok' => false, 'reason' => $reason], 'may_request' => false,
+    'protection' => ['other_av' => ['Avast']]], ['installationReview' => null]);
 [$seen, $folded] = $parts($refused('already_protected', ['provider_endpoint' => ['protection_state' => 'agent_current', 'license_state' => 'active']]));
 install_check(str_contains($seen, e(bd_deploy_reason_text('already_protected'))), 'why not');
 foreach (['<form', 'Package:', 'data-bd-other-av', '30 minutes', 'Watch progress'] as $needless) install_check(!str_contains($seen, $needless), "a refused installation shows no '$needless'");
 install_check(str_contains($folded, e(mp_security_gateway_protection_label('agent_current'))) && !str_contains($folded, 'usually within a minute'), 'and its report below');
+// What Bitdefender says about a computer does not depend on Milepost having installed it.
+$record = ['protection_state' => 'agent_current', 'license_state' => 'active', 'detail_state' => 'complete'];
+$facts = static fn(array $context): array => preg_match('~<dt>License</dt><dd>([^<]*)</dd>.*?<dt>Bitdefender\'s report</dt><dd>([^<]*)</dd>~s', $refused('already_protected', $context), $found) === 1 ? [$found[1], $found[2]] : [];
+install_check($facts(['protection' => ['other_av' => [], 'record' => $record]]) === ['Active', 'Security software current'], 'a record someone linked, without any installation from Milepost');
+install_check($facts(['protection' => ['other_av' => [], 'record' => $record], 'provider_endpoint' => ['protection_state' => 'stale', 'license_state' => 'expired', 'detail_state' => 'complete']])
+    === ['Active', 'Security software current'], 'the current record counts, not the one of an earlier installation');
+install_check($facts([]) === ['No report for this computer', 'No report for this computer'], 'the client was read, and this computer is not in it');
+install_check($facts(['customer' => null]) === ['Not known right now', 'Not known right now'], 'nobody could read the client');
 $open = $refused('deployment_in_flight', ['deployment' => ['id' => 5, 'state' => 'installing', 'package_name' => 'North - Windows']]);
 [$seen, $folded] = $parts($open);
 install_check(preg_match('~<a class="btn-ghost" target="mp-bd-progress-11" rel="noopener"\s+href="bitdefender_progress_view\.php\?id=11">Watch progress</a>~', $seen) === 1, 'a running one can be watched');
@@ -107,6 +137,21 @@ $replacement = static fn(?array $step): array => ['installationReplacement' => [
 install_check(str_contains($folded, 'value="replacement_propose"') && !str_contains($seen, 'client-replacement'), 'offered under Details');
 [$seen, $folded] = $parts($page(model: $replacement(['state' => 'prepared', 'step_ref' => str_repeat('6', 32)])));
 install_check(str_contains($seen, 'value="replacement_install"') && !str_contains($folded, 'client-replacement'), 'and in sight once it is recorded');
+// It installs the package that was recorded with it. That one can differ from the one chosen for an ordinary installation.
+$recorded = $replacement(['state' => 'proposed', 'step_ref' => str_repeat('6', 32), 'package' => $package('b', 'By <hand>', 'yes', ['sample_warning'])]);
+foreach (['both possible' => $page($sophos, $recorded), 'only the replacement' => $page(['eligibility' => ['ok' => false, 'reason' => 'no_package_available'], 'may_request' => false] + $sophos, ['installationReview' => null] + $recorded)] as $case => $html) {
+    [$seen] = $parts($html);
+    install_check(preg_match('~<form(?:(?!</form>).)*value="replacement_install"(?:(?!</form>).)*</form>~s', $seen, $found) === 1, "$case: the form of the replacement");
+    $button = strpos($found[0], '>Install moved protection</button>');
+    foreach (['By &lt;hand&gt;', 'It removes Sophos &lt;1&gt; and Avast.', 'This computer already has Sophos &lt;1&gt; and Avast.', e(bd_deploy_warning_text('sample_warning'))] as $text) {
+        install_check(str_contains($found[0], $text) && strpos($found[0], $text) < $button, "$case: before its button: $text");
+    }
+    install_check(!str_contains($found[0], 'North - Windows') && !str_contains($found[0], 'does not remove'), "$case: nothing of the other package");
+    install_check(str_contains($seen, 'value="install_computer"') === ($case === 'both possible') && str_contains($seen, 'It does not remove Sophos') === ($case === 'both possible'), "$case: the ordinary installation keeps its own");
+}
+install_check(str_contains($page(['eligibility' => ['ok' => false, 'reason' => 'no_package_available'], 'may_request' => false], ['installationReview' => null] + $recorded, 'Microsoft Windows Server 2022 Standard'), $server)
+    && !str_contains($page(['eligibility' => ['ok' => false, 'reason' => 'no_package_available'], 'may_request' => false], ['installationReview' => null], 'Microsoft Windows Server 2022 Standard'), $server),
+    'a server warns whenever something can be installed on it');
 
 // What the last try said comes first.
 $html = $page(model: ['installationFlash' => ['err', 'Nothing <was> installed.']]);

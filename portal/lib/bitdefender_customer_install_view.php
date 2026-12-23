@@ -12,12 +12,24 @@ function bd_customer_install_action(array $m): string
     return strtok(bd_customer_install_url((int)($m['clientId'] ?? 0), (int)($m['installationAgent']['id'] ?? 0)), '#');
 }
 
-/** What a package does, in one line. $otherAv names the other antivirus on the one computer it is for. */
+/**
+ * What a package does, in one line. Every part of it is on, not confirmed or off, and the line says which.
+ * $otherAv names the other antivirus on the one computer it is for.
+ */
 function bd_install_package_text(array $package, array $otherAv = []): string
 {
-    $on = array_intersect_key(mp_bd_workspace_module_labels(), array_filter($package['modules'], static fn(string $state): bool => $state === 'enabled'));
+    $in = static fn(string $state): array => array_intersect_key(mp_bd_workspace_module_labels(),
+        array_filter($package['modules'], static fn(string $is): bool => $is === $state));
+    [$on, $unsure, $off] = [$in('enabled'), $in('unknown'), $in('disabled')];
+    $parts = [match (true) {
+        $on !== [] => 'Parts that are on: ' . implode(', ', $on) . '.',
+        $unsure !== [] => 'Bitdefender has not confirmed which parts are on.',
+        default => 'Every part of this package is off.',
+    }];
+    if ($unsure !== [] && ($on !== [] || $off !== [])) $parts[] = 'Not confirmed: ' . implode(', ', $unsure) . '.';
+    if ($off !== [] && ($on !== [] || $unsure !== [])) $parts[] = 'All other parts are off.';
     $other = $otherAv === [] ? 'other antivirus' : implode(' and ', $otherAv);
-    return implode(' ', [$on === [] ? 'Bitdefender has not confirmed which parts are on.' : 'Parts that are on: ' . implode(', ', $on) . '.', match ($package['removes_competitors']) {
+    return implode(' ', [...$parts, match ($package['removes_competitors']) {
         'yes' => "It removes $other.",
         'no' => "It does not remove $other, which may stop the installation.",
         default => "Bitdefender has not confirmed whether it removes $other.",
@@ -44,6 +56,25 @@ function bd_install_packages_render(array $packages, ?string $standard, string $
     <?php
 }
 
+/** The other antivirus on this computer. Windows turns Microsoft Defender off by itself, so no package decides about it. */
+function bd_install_other_av(array $context): array
+{
+    return array_values(array_diff($context['protection']['other_av'] ?? [], ['Microsoft Defender']));
+}
+
+function bd_install_other_av_render(array $otherAv): void
+{
+    if ($otherAv === []) return; ?>
+            <p role="note" class="bd-notice" data-bd-other-av><strong>This computer already has <?= e(implode(' and ', $otherAv)) ?>.</strong> The package decides what happens to it.</p>
+    <?php
+}
+
+/** Is a replacement recorded for this computer, with its installation still to come? It has a button of its own then. */
+function bd_replacement_waits(?array $replacement): bool
+{
+    return !empty($replacement['enabled']) && in_array($replacement['step']['state'] ?? null, ['proposed', 'prepared'], true);
+}
+
 /** The review of one computer: what is installed, on what, and one button. Everything else is folded or left out. */
 function bd_customer_install_render(array $m): void
 {
@@ -61,10 +92,17 @@ function bd_customer_install_render(array $m): void
       <p><?= e($m['client']['name']) ?> · <?= e($agent['os_name']) ?></p>
       <?php if ($context === null): ?><p>Installing from Milepost is not set up yet.</p>
       <?php else: ?>
-        <?php $receipt = $context['deployment']; $detail = $context['provider_endpoint'];
+        <?php $receipt = $context['deployment'];
+        // What Bitdefender's own list says about this computer now, whoever installed it. The last installation's record is second.
+        $detail = $context['protection']['record'] ?? $context['provider_endpoint'];
+        $noReport = match (true) {
+            !empty($context['protection']['name_only']) => 'Not linked to this computer yet',
+            ($context['customer'] ?? null) !== null => 'No report for this computer',   // the list was read, and it is not on it
+            default => 'Not known right now',
+        };
         $canInstall = $context['eligibility']['ok'] && $context['may_request'] && !empty($m['installationReview']);
         $moving = ($m['installationReplacement']['step'] ?? null) !== null; ?>
-        <?php if ($context['eligibility']['ok'] && mp_os_name_is_server((string)$agent['os_name'])): ?>
+        <?php if (($context['eligibility']['ok'] || bd_replacement_waits($m['installationReplacement'] ?? null)) && mp_os_name_is_server((string)$agent['os_name'])): ?>
           <p role="note" class="bd-notice"><strong>This is a Windows server.</strong> Installing on a server from Milepost has not been tested yet. Do not install on a domain controller.</p>
         <?php endif; ?>
         <?php if (($context['match_question'] ?? []) !== []) bd_match_render_question($context['match_question'], $agent, csrf_token(), true); ?>
@@ -77,17 +115,13 @@ function bd_customer_install_render(array $m): void
         <?php elseif (!$context['may_request']): ?>
           <p>An admin or technician must install Bitdefender on this computer.</p>
         <?php elseif ($canInstall): ?>
-          <?php // Windows turns Microsoft Defender off by itself, so no package decides about it.
-          $otherAv = array_values(array_diff($context['protection']['other_av'] ?? [], ['Microsoft Defender'])); ?>
           <form method="post" action="<?= e(bd_customer_install_action($m)) ?>" data-bd-install-form="<?= (int)($agent['id'] ?? 0) ?>" data-bd-since="<?= time() ?>">
             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
             <input type="hidden" name="action" value="install_computer">
             <input type="hidden" name="confirm" value="<?= e(bd_deploy_confirmation()) ?>">
             <input type="hidden" name="review_token" value="<?= e($m['installationReview']) ?>">
-            <?php if ($otherAv !== []): ?>
-              <p role="note" class="bd-notice" data-bd-other-av><strong>This computer already has <?= e(implode(' and ', $otherAv)) ?>.</strong> The package decides what happens to it.</p>
-            <?php endif; ?>
-            <?php bd_install_packages_render($context['packages'], $context['standard_package']['package_ref'] ?? null, otherAv: $otherAv); ?>
+            <?php bd_install_other_av_render(bd_install_other_av($context));
+            bd_install_packages_render($context['packages'], $context['standard_package']['package_ref'] ?? null, otherAv: bd_install_other_av($context)); ?>
             <?php if (($m['installationOnline'] ?? true) === false): ?><p>This computer is offline. The installation starts when it is back.</p><?php endif; ?>
             <p>Installing takes up to 30 minutes and may need a restart. This review is valid for 15 minutes.</p>
             <?php if (($m['basis'] ?? null) === 'staff_direct'): ?>
@@ -99,8 +133,8 @@ function bd_customer_install_render(array $m): void
         <?php if ($moving) bd_customer_replacement_render($m, $context); ?>
         <details class="bd-install-details"><summary>Details</summary>
           <dl class="bd-facts">
-            <div><dt>License</dt><dd><?= e(mp_bd_workspace_license($detail)) ?></dd></div>
-            <div><dt>Bitdefender's report</dt><dd><?= $detail === null ? 'No report for this computer' : e(mp_security_gateway_protection_label($detail['protection_state'])) ?></dd></div>
+            <div><dt>License</dt><dd><?= e($detail === null ? $noReport : mp_bd_workspace_license($detail)) ?></dd></div>
+            <div><dt>Bitdefender's report</dt><dd><?= e($detail === null ? $noReport : mp_security_gateway_protection_label($detail['protection_state'])) ?></dd></div>
             <div><dt>Last installation from Milepost</dt><dd><?= $receipt === null ? 'None' : e(bd_deploy_state_text((string)$receipt['state'])) ?></dd></div>
           </dl>
           <?php if ($canInstall): ?>
@@ -134,12 +168,17 @@ function bd_customer_replacement_render(array $m, array $context): void
             'completed' => 'Replacement finished. The protection belongs to this computer.',
             default => 'This replacement was withdrawn by a newer one. Nothing was installed for it.',
         }) ?></p>
-        <?php if (in_array($step['state'], ['proposed', 'prepared'], true) && $replacement['enabled']): ?>
+        <?php if (bd_replacement_waits($replacement)): ?>
           <form method="post" action="<?= e(bd_customer_install_action($m)) ?>" data-bd-install-form="<?= (int)($m['installationAgent']['id'] ?? 0) ?>" data-bd-since="<?= time() ?>">
             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
             <input type="hidden" name="action" value="replacement_install">
             <input type="hidden" name="confirm" value="<?= e(bd_deploy_confirmation()) ?>">
             <input type="hidden" name="step_ref" value="<?= e($step['step_ref']) ?>">
+            <?php // The package was chosen when the replacement was recorded. What is chosen above does not change it.
+            if (isset($step['package'])): bd_install_other_av_render(bd_install_other_av($context)); ?>
+              <p>Package for the moved protection: <strong><?= e($step['package']['name']) ?></strong></p>
+              <p class="bd-help"><?= e(bd_install_package_text($step['package'], bd_install_other_av($context))) ?></p>
+            <?php endif; ?>
             <p>Milepost first asks the Security Gateway to confirm the old computer no longer has the protection. Only then is the installation created.</p>
             <button type="submit" class="btn-primary">Install moved protection</button>
           </form>

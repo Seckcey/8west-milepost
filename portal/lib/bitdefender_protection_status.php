@@ -162,7 +162,8 @@ function mp_bd_protection_status(array $evidence, ?int $now = null): array
         }
         $account = $evidence['account_endpoint'] ?? null;
         if (mp_bd_protection_account_current($account, $now)) {
-            $endpoint = $account;
+            // Account summaries have no detail_state. Only a fresh, live account read can supply one here.
+            $endpoint = $account + ['detail_state' => 'complete'];
             $notes[] = 'From the 8 West account report; this client is not connected.';
         }
     }
@@ -171,8 +172,7 @@ function mp_bd_protection_status(array $evidence, ?int $now = null): array
         $about = static fn(string $key, string $why): array => $verdict($key, $why, $observed, $notes) + ['record' => $endpoint];
         $look = static fn(string $why): array => $about('look', $why);
         if (($endpoint['malware']['infected'] ?? '') === 'yes') return $look('Bitdefender reports an infection on this computer.');
-        // Account summaries have no detail_state. Only a fresh, live account read can supply one here.
-        if (($endpoint['detail_state'] ?? ($state === 'not_connected' ? 'complete' : 'unavailable')) !== 'complete') {
+        if (($endpoint['detail_state'] ?? 'unavailable') !== 'complete') {
             return $look('Bitdefender has this computer, but its details could not be read (' . ($observed ?? 'date not reported') . ').');
         }
         if (($endpoint['security_agent']['signatures_outdated'] ?? '') === 'yes') {

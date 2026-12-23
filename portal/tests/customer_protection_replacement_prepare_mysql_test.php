@@ -203,8 +203,10 @@ check($level==='err' && $message===mp_cprp_reason_text('replacement_not_admitted
 $gw['calls']=[];
 if(!function_exists('csrf_token')) { function csrf_token():string { return str_repeat('a',64); } }
 ob_start();
-bd_customer_replacement_render(['installationReplacement'=>['enabled'=>true,'candidates'=>[],'step'=>['step_ref'=>$stepB['step_id'],'state'=>'proposed']]],['may_request'=>true,'packages'=>[]]);
-$installForm=bd_test_form((string)ob_get_clean(),'replacement_install')['fields'];
+bd_customer_replacement_render(['installationReplacement'=>mp_cprp_view($p,$agentB)],['may_request'=>true,'packages'=>[]]);
+$installForm=bd_test_form($installHtml=(string)ob_get_clean(),'replacement_install')['fields'];
+check(str_contains($installHtml,'<strong>8 West protection</strong>') && str_contains($installHtml,bd_install_package_text($package)),
+    'the form names the recorded package and what it does, whatever is offered now');
 foreach([['confirm'=>'install'],['confirm'=>'']] as $wrong) {
     [$level,$message]=mp_cprp_handle_post($p,$agentB,['id'=>1],$wrong+$installForm,null,$transport);
     check($level==='err' && $gw['calls']===[] && $jobs($agentB)===0 && $message==='The installation was not confirmed. Open the page again and press the confirm button.',

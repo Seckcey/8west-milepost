@@ -697,7 +697,8 @@ function mp_cprp_handle_post(PDO $pdo, array $agentRow, array $user, array $post
 
 /**
  * The replacement section of one computer's installation page: the customer computers whose included
- * protection could move here, and this computer's latest step with its state. Store reads only.
+ * protection could move here, and this computer's latest step with its state and the package it will install.
+ * Store reads only.
  */
 function mp_cprp_view(PDO $pdo, array $agentRow): ?array
 {
@@ -720,7 +721,8 @@ function mp_cprp_view(PDO $pdo, array $agentRow): ?array
         }
     }
     return ['enabled' => $enabled, 'candidates' => $candidates, 'step' => is_array($step) ? ['step_ref' => (string)$step['step_id'],
-        'state' => mp_cprp_state(mp_cprp_events($pdo, (string)$step['step_id'])), 'from_agent_id' => (int)$step['from_agent_id']] : null];
+        'state' => mp_cprp_state(mp_cprp_events($pdo, (string)$step['step_id'])), 'from_agent_id' => (int)$step['from_agent_id'],
+        'package' => json_decode((string)(mp_cprp_intent($pdo, (string)$step['new_intent_id'])['package_facts'] ?? ''), true) ?: null] : null];
 }
 
 // ---- first installation link of a replacement job (bd_install.php) ---------------------------------
