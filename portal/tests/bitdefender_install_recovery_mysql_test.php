@@ -1183,10 +1183,16 @@ $second->query('SELECT id FROM tenants WHERE id=1 FOR UPDATE')->fetchAll();
 });
 ft_same([401, 'running', null], [$status, $one('SELECT status FROM jobs WHERE id=?', [$made['job_id']]), $one('SELECT output FROM jobs WHERE id=?', [$made['job_id']])], 'a result sent with the earlier key ends nothing');
 $pdo->prepare('UPDATE agents SET auth_token_hash=? WHERE id=52')->execute([hash('sha256', $tokens[52])]);
-// The agent's patience cut to two seconds, and a database that takes three.
+// The agent's patience cut to two seconds, and a database that takes three. Only for the request that is held back:
+// on a busy machine an ordinary answer can take longer than two seconds.
 $recovery = file_get_contents("$app/lib/bitdefender_install_recovery.php");
-core_test_put("$app/lib/bitdefender_install_recovery.php", str_replace('BD_AGENT_WAIT_SECONDS = 24', 'BD_AGENT_WAIT_SECONDS = 2', $recovery, $count));
+$shorter = str_replace('BD_AGENT_WAIT_SECONDS = 24', 'BD_AGENT_WAIT_SECONDS = 2', $recovery, $count);
 ft_same(1, $count, 'shorter wait');
+$impatient = static function (callable $request) use ($app, $recovery, $shorter): mixed {
+    core_test_put("$app/lib/bitdefender_install_recovery.php", $shorter);
+    try { return $request(); }
+    finally { core_test_put("$app/lib/bitdefender_install_recovery.php", $recovery); }
+};
 $stuck = mp_job_insert($pdo, 53, 1, 'message', 'running too long');
 $pdo->prepare("UPDATE jobs SET status='running', picked_at=UTC_TIMESTAMP() - INTERVAL 45 MINUTE WHERE id=?")->execute([$stuck]);
 $made = $create(53);
@@ -1195,11 +1201,11 @@ $hold = static function (string $sql) use ($second): callable {
     $second->query($sql)->fetchAll();
     return static function () use ($second): void { sleep(3); $second->commit(); };
 };
-[$status, $wire] = $during('jobs.php', 53, null, $hold("SELECT id FROM jobs WHERE id=$stuck FOR UPDATE"));
+[$status, $wire] = $impatient(static fn() => $during('jobs.php', 53, null, $hold("SELECT id FROM jobs WHERE id=$stuck FOR UPDATE")));
 ft_same([200, null, 'queued'], [$status, $wire['job'], $one('SELECT status FROM jobs WHERE id=?', [$made['job_id']])], 'an agent that stopped waiting during the clean-up gets no installation');
 ft_same($made['job_id'], $poll(53)['id'] ?? null, 'the next poll does');
 $asked = count($calls('link'));
-[$status] = $during('bd_install.php', 53, json_encode(['job_id' => $made['job_id'], 'action' => 'link', 'ticket' => $made['ticket']]), $hold('SELECT id FROM tenants WHERE id=1 FOR UPDATE'));
+[$status] = $impatient(static fn() => $during('bd_install.php', 53, json_encode(['job_id' => $made['job_id'], 'action' => 'link', 'ticket' => $made['ticket']]), $hold('SELECT id FROM tenants WHERE id=1 FOR UPDATE')));
 ft_same([503, 'authorized', $asked], [$status, $record($made['deployment_id'])['state'], count($calls('link'))], 'nor a link: Bitdefender is not asked and nothing changes');
 $free = static function (int $agent) use ($pdo): void {
     $pdo->exec("UPDATE jobs SET status='expired' WHERE agent_id=$agent AND status IN ('queued','running')");
@@ -1209,13 +1215,13 @@ $free = static function (int $agent) use ($pdo): void {
 $free(53);
 $gatewayIs(['slow' => ['link' => 1]]);
 $made = $running(53);
-[$status] = $during('bd_install.php', 53, json_encode(['job_id' => $made['job_id'], 'action' => 'link', 'ticket' => $made['ticket']]), static function () use ($second): void {
+[$status] = $impatient(static fn() => $during('bd_install.php', 53, json_encode(['job_id' => $made['job_id'], 'action' => 'link', 'ticket' => $made['ticket']]), static function () use ($second): void {
     usleep(700000);
     $second->beginTransaction();
     $second->query('SELECT id FROM tenants WHERE id=1 FOR UPDATE')->fetchAll();
     sleep(3);
     $second->commit();
-});
+}));
 ft_same([503, null], [$status, $record($made['deployment_id'])['link_delivered_at']], 'a link that would reach nobody is not delivered');
 $finish(53, $made['job_id'], 'link_unavailable', 1);
 $worker();
@@ -1225,18 +1231,17 @@ $free(53);
 $made = $running(53);
 $pdo->exec("CREATE TRIGGER test_slow_write BEFORE UPDATE ON bitdefender_deployments FOR EACH ROW
     BEGIN IF NEW.agent_id=53 AND NEW.state='delivered' THEN DO SLEEP(3); END IF; END");
-ft_same([503, null], [$ask(53, $made['job_id'], $made['ticket']), $record($made['deployment_id'])['link_delivered_at']], 'nor is one that takes too long to record');
+ft_same([503, null], [$impatient(static fn() => $ask(53, $made['job_id'], $made['ticket'])), $record($made['deployment_id'])['link_delivered_at']], 'nor is one that takes too long to record');
 $pdo->exec('DROP TRIGGER test_slow_write');
 $free(53);
 $made = $create(53);
-[$status, $wire] = $during('jobs.php', 53, null, $hold('SELECT id FROM users WHERE id=3 FOR UPDATE'));
+[$status, $wire] = $impatient(static fn() => $during('jobs.php', 53, null, $hold('SELECT id FROM users WHERE id=3 FOR UPDATE')));
 ft_same([200, null, 'queued', 0], [$status, $wire['job'], $one('SELECT status FROM jobs WHERE id=?', [$made['job_id']]), (int)($exchange($made['deployment_id'])['claim_failures'] ?? 0)],
     'nor an installation whose pickup took too long, which is not a failed check');
 $message = mp_job_insert($pdo, 91, 1, 'message', 'for an agent that is gone');
-[$status, $wire] = $during('jobs.php', 91, null, $hold('SELECT id FROM tenants WHERE id=1 FOR UPDATE'));
+[$status, $wire] = $impatient(static fn() => $during('jobs.php', 91, null, $hold('SELECT id FROM tenants WHERE id=1 FOR UPDATE')));
 ft_same([200, null, 'queued'], [$status, $wire['job'], $one('SELECT status FROM jobs WHERE id=?', [$message])], 'any other work stays queued as well');
 ft_same($message, $poll(91)['id'] ?? null, 'until the agent asks again');
-core_test_put("$app/lib/bitdefender_install_recovery.php", $recovery);
 $passed('one damaged, slow or outdated part never misleads or blocks the rest of a poll');
 
 /* ── 23. Real waits: the agent gives up after 30 seconds ── */
