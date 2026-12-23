@@ -130,6 +130,16 @@ progress_case('a waiting installation asks nobody to try again', static function
     }
     return true;
 });
+progress_case('a waiting installation does not say that its approval is over', static function () use ($deployment, $agent, $now) {
+    foreach (['customer_mapping_changed', 'customer_package_changed'] as $reason) {
+        $shown = bd_progress_view(['state' => 'authorized'] + $deployment, [], $agent, $now, $reason)['deployment']['reason_text'];
+        if (str_contains($shown, 'no longer counts') || !str_ends_with($shown, '.')) return false;
+    }
+    return str_contains(bd_progress_view(['state' => 'failed', 'state_reason' => 'customer_mapping_changed'] + $deployment, [], $agent, $now)['deployment']['reason_text'], 'no longer counts');
+});
+progress_case('two packages with one name are something a person can fix', static fn() =>
+    str_contains(bd_deploy_outcome_text('customer_package_changed'), 'have the same name')
+    && !str_contains(bd_deploy_outcome_text('customer_mapping_changed'), 'have the same name'));
 progress_case('failure explains its reason in a sentence', static function () use ($agent, $deployment, $now) {
     $view = bd_progress_view(['state' => 'failed', 'state_reason' => 'download_failed'] + $deployment, [], $agent, $now);
     $reason = $view['deployment']['reason_text'];

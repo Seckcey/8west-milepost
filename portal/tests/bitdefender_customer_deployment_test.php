@@ -70,7 +70,7 @@ foreach ([null, true, false] as $bound) {
 }
 // The Gateway's own reason decides. Only not_mapped, or no reason and a verified list without the client, means "not linked".
 foreach (['not_mapped' => 'customer_company_not_linked', 'authorization_changed' => 'customer_mapping_changed',
-    'package_changed' => 'customer_mapping_changed', 'busy' => 'customer_gateway_busy', 'provider_timeout' => 'customer_gateway_slow',
+    'package_changed' => 'customer_package_changed', 'busy' => 'customer_gateway_busy', 'provider_timeout' => 'customer_gateway_slow',
     'evidence_stale' => 'customer_gateway_unavailable', 'connection_required' => 'customer_gateway_unavailable',
     'conflict' => 'customer_gateway_unavailable', 'service_failure' => 'customer_gateway_unavailable'] as $why => $reason) {
     foreach ([null, true, false] as $bound) {
@@ -87,6 +87,12 @@ $answer = static fn(string $body, int $status = 409): array => mp_security_gatew
     static fn(): array => ['status' => $status, 'error' => '', 'body' => $body], null, null, $uuid);
 customer_check($answer('{"error":{"message":"private text","reason":"busy"}}') === ['ok' => false, 'error' => 'conflict', 'reason' => 'busy'],
     'the closed reason is kept and the message is dropped');
+foreach (['package_changed' => 'customer_package_changed', 'authorization_changed' => 'customer_mapping_changed'] as $why => $reason) {
+    foreach ([409, 502] as $status) {
+        customer_check(bd_customer_evidence_reason($owner, $answer('{"error":{"message":"private text","reason":"' . $why . '"}}', $status), $goodRead) === $reason,
+            "$why means the same with HTTP $status");
+    }
+}
 foreach (['', '{}', 'x', '{"error":"busy"}'] as $body) {
     customer_check($answer($body) === ['ok' => false, 'error' => 'conflict'], 'a missing reason stays missing');
 }

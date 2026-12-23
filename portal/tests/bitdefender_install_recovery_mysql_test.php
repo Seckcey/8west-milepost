@@ -33,7 +33,7 @@ $pdo->exec("INSERT INTO clients(id,tenant_id,name,suite_customer_id) VALUES(3,1,
 $tokens = [];
 $newAgent = $pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,agent_uid,auth_token_hash,hostname,os_name,agent_version,capabilities_json,last_seen_at)
     VALUES(?,?,?,UUID(),?,?,'Windows 11','1.32.0',JSON_ARRAY('bitdefender_install','powershell_jobs'),UTC_TIMESTAMP())");
-foreach (range(10, 126) as $id) {
+foreach (range(10, 129) as $id) {
     $tokens[$id] = bin2hex(random_bytes(32));
     $newAgent->execute([$id, $id === 70 ? 2 : 1, $id === 70 ? 2 : 1, hash('sha256', $tokens[$id]), "Sample-$id"]);
 }
@@ -295,6 +295,15 @@ $made = $create(17);
 $reads = count($calls());
 ft_same($first, $poll(17)['id'] ?? null, 'older work first');
 ft_same($reads, count($calls()), 'without asking the Gateway');
+// Two polls of one computer overlap, as after a restart of the agent: the second one picks the job up while the first still waits.
+$made = $create(127);
+$overtaken = static function () use ($poll, $made): array {
+    ft_same($made['job_id'], $poll(127)['id'] ?? null, 'the second poll picks the job up');
+    return ['status' => 0, 'error' => 'timeout', 'body' => ''];
+};
+ft_same(false, bd_claim_evidence($pdo, 127, $raw, $overtaken)['read']['ok'], 'then the first one gives up');
+ft_same(['0', '', null], [(string)$exchange($made['deployment_id'])['claim_failures'], bd_claim_wait_reason($pdo, bd_deploy_by_id($pdo, $made['deployment_id'])), $exchange($made['deployment_id'])['claim_retry_at']],
+    'which does not make a running installation look like a waiting one');
 $passed('a failed check waits 1 to 15 minutes, says why and never blocks other work');
 
 /* ── 4. A real change refuses the job before it is sent ── */
@@ -418,9 +427,9 @@ $asked = count($calls('link'));
 ft_same(200, $ask(29, $made['job_id'], $made['ticket']), 'busy once');
 $sent = array_slice($calls('link'), $asked);
 ft_same([2, 1], [count($sent), count(array_unique(array_column($sent, 2)))], 'asked again with the same body');
-foreach ([30 => ['provider_timeout', 'customer_gateway_slow'], 31 => ['package_changed', 'customer_package_changed'], 32 => [null, 'link_unavailable']] as $agent => [$reason, $code]) {
+foreach ([30 => [504, 'provider_timeout', 'customer_gateway_slow'], 31 => [502, 'package_changed', 'customer_package_changed'], 32 => [409, null, 'link_unavailable']] as $agent => [$status, $reason, $code]) {
     $made = $running($agent);
-    core_test_put("$app/once-link", json_encode([$agent === 30 ? 504 : 409, $reason]));
+    core_test_put("$app/once-link", json_encode([$status, $reason]));
     ft_same(502, $ask($agent, $made['job_id'], $made['ticket']), "$code: no link");
     $is($made['deployment_id'], 'failed', $code, 'the record says why');
     ft_same(200, $finish($agent, $made['job_id'], 'link_unavailable', 1), 'the agent ends its job');
@@ -460,6 +469,31 @@ ft_same([true, $link], [$first['ok'], bd_link_exchange($pdo, $agentRow(33), $mad
 $sent = array_column(array_slice($calls('link'), -2), 2);
 ft_same([$sent[0], false], [$sent[1], isset(json_decode($sent[0], true)['workflow'])], 'with the same request, so the Gateway accepts it');
 $passed('older and newer Gateways, with and without the staff workflow');
+
+// The portal stopped after it had asked with the staff workflow. Then the switch went off and the older Gateway came back.
+foreach ([128 => 'the computer asks again', 129 => 'the computer gives up'] as $agent => $then) {
+    $made = $running($agent);
+    $deployment = bd_deploy_by_id($pdo, $made['deployment_id']);
+    $asked = count($calls('link'));
+    bd_customer_installation_link($deployment, bd_customer_receipt($pdo, $deployment), $raw, ['id' => 3, 'role' => 'tech'], null, 'staff_install');
+    $interrupt($made['deployment_id'], 'contacted', 121);
+    $pdo->prepare("UPDATE bitdefender_install_exchanges SET workflow='staff_install' WHERE deployment_id=?")->execute([$made['deployment_id']]);
+    $gatewayIs(['old' => true]);
+    if ($agent === 128) ft_same(502, $ask($agent, $made['job_id'], $made['ticket']), "$then: the older Gateway refuses that request");
+    ft_same(200, $finish($agent, $made['job_id'], 'link_unavailable', 1), "$then: its job ends");
+    $worker();
+    $is($made['deployment_id'], 'failed', 'link_unavailable', "$then: the installation is over");
+    ft_same([null, 'settled'], [$record($made['deployment_id'])['link_delivered_at'], $exchange($made['deployment_id'])['phase']], "$then: no link left Milepost and no request is open");
+    ft_same('ok', $review($agent)[0][0], "$then: a person starts again");
+    $wire = $poll($agent);
+    ft_same(200, $ask($agent, $wire['id'], json_decode($wire['payload'], true)['ticket']), "$then: and this installation gets its link");
+    $sent = array_slice(array_column($calls('link'), 2), $asked);
+    $new = json_decode(array_pop($sent), true);
+    ft_same([1, 'staff_install'], [count(array_unique($sent)), json_decode($sent[0], true)['workflow']], "$then: the first key was only ever sent with its own request");
+    ft_same([false, false], [$new['idempotency_key'] === json_decode($sent[0], true)['idempotency_key'], isset($new['workflow'])], "$then: the new one has its own key and no workflow");
+    $gatewayIs();
+}
+$passed('an installation interrupted before the staff workflow was switched off ends, and a new one starts without it');
 
 /* ── 9. What the computer reports ── */
 $made = $running(38);

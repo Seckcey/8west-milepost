@@ -89,18 +89,6 @@ function bd_exchange_settle(PDO $pdo, int $deploymentId, string $phase = 'settle
 
 /* ── Claim: the Gateway read happens before the claim transaction, never under its locks ───── */
 
-/** The refusal code for a customer read that failed. */
-function bd_customer_read_failure_code(array $read): string
-{
-    return match (mp_bd_customer_failure($read)) {
-        'not_mapped' => 'customer_company_not_linked',
-        'changed' => ($read['reason'] ?? '') === 'package_changed' ? 'customer_package_changed' : 'customer_mapping_changed',
-        'busy' => 'customer_gateway_busy',
-        'slow' => 'customer_gateway_slow',
-        default => 'customer_gateway_unavailable',
-    };
-}
-
 /**
  * Read the client's packages for the installation job this poll may claim, before any lock.
  * One read per poll at most, and none while an older job of another kind goes first. A failed read is
@@ -151,12 +139,12 @@ function bd_claim_evidence(PDO $pdo, int $agentId, array $raw, ?callable $transp
     return $none;
 }
 
-/** A failed read sets the next attempt 1, 2, 4 … 15 minutes out. */
+/** A failed read sets the next attempt 1, 2, 4 … 15 minutes out, unless another poll picked the job up in the meantime. */
 function bd_claim_backoff(PDO $pdo, int $deploymentId, string $reason, bool $lock): void
 {
     $failures = min(20, (int)bd_exchange_lock($pdo, $deploymentId, $lock)['claim_failures'] + 1);
     tenant_prepare($pdo, 'UPDATE bitdefender_install_exchanges SET claim_failures = :failures, claim_reason = :reason, claim_retry_at = :retry
-          WHERE tenant_id = :tenant AND deployment_id = :deployment')
+          WHERE tenant_id = :tenant AND deployment_id = :deployment AND claimed_at IS NULL')
         ->execute(['failures' => $failures, 'reason' => $reason, 'retry' => bd_utc(60 * min(BD_CLAIM_MAX_WAIT_MINUTES, 2 ** ($failures - 1))),
             'tenant' => tenant_require(), 'deployment' => $deploymentId]);
 }

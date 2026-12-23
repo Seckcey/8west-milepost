@@ -62,7 +62,8 @@ function bd_deploy_known_text(string $code): ?string
         'customer_deployment_not_connected' => 'Client deployment is not connected yet. The existing account package cannot be used for this client.',
         'customer_evidence_unavailable' => 'Current client packages and computer evidence are unavailable. Verify the client connection and deployment storage, then refresh.',
         'customer_ownership_changed' => 'This computer was moved or archived. Review its current client before starting another installation.',
-        'customer_mapping_changed', 'customer_package_changed', 'customer_request_changed' => 'The client connection or its packages changed. An approval from before that no longer counts.',
+        'customer_mapping_changed', 'customer_request_changed' => 'The client connection or its packages changed. An approval from before that no longer counts.',
+        'customer_package_changed' => 'The Bitdefender packages of this client changed, or two of them have the same name. Check them in GravityZone.',
         'customer_authorization_changed' => 'The requesting operator no longer has permission to install.',
         'agent_version_unsupported' => 'This computer needs agent 1.25.2 or newer for a supported Bitdefender installation. Update the Milepost agent first.',
         'platform_not_allowed', 'unknown_platform' => 'Bitdefender deployment from Milepost is for Windows computers only.',
@@ -121,8 +122,8 @@ function bd_progress_view(?array $deployment, array $events, array $agentRow, in
     $waiting = $state === 'authorized' && $waitReason !== '';
     $reason = $waiting ? $waitReason : $deployment['state_reason'] ?? '';
     $why = $reason === '' ? '' : bd_deploy_outcome_text($reason);
-    // Milepost tries again by itself, and the window says so. Nobody else has to.
-    if ($waiting) $why = (string)preg_replace('/ Try again [^.]*\.$/', '', $why);
+    // Milepost tries again by itself, and the window says so. Nobody else has to, and the approval still counts.
+    if ($waiting) $why = (string)preg_replace('/ (?:Try again|An approval) [^.]*\.$/', '', $why);
     $package = (string)$deployment['package_name'];
     if (preg_match('~://|www\.~i', $package)) $package = '';
     $view['deployment'] = [

@@ -32,17 +32,29 @@ function bd_customer_binding_same(array $a, array $b): bool
         && $a['company_ref'] === $b['company_ref'] && $a['mapping_revision'] === $b['mapping_revision'];
 }
 
+/** The refusal code for a customer read that failed. The Gateway's reason decides, whatever HTTP status it came with. */
+function bd_customer_read_failure_code(array $read, ?bool $bound = null): string
+{
+    return match (mp_bd_customer_failure($read, $bound)) {
+        'not_mapped' => 'customer_company_not_linked',
+        'changed' => ($read['reason'] ?? '') === 'package_changed' ? 'customer_package_changed' : 'customer_mapping_changed',
+        'busy' => 'customer_gateway_busy',
+        'slow' => 'customer_gateway_slow',
+        default => 'customer_gateway_unavailable',
+    };
+}
+
 /** Explain why the two customer-scoped reads cannot be used to offer an installation. */
 function bd_customer_evidence_reason(?array $owner, array $catalogue, array $inventory, ?bool $bound = null): ?string
 {
     if ($owner === null) return 'customer_evidence_unavailable';
     $failures = [];
     foreach ([$catalogue, $inventory] as $read) {
-        if (($read['ok'] ?? false) !== true) $failures[mp_bd_customer_failure($read, $bound)] = true;
+        if (($read['ok'] ?? false) !== true) $failures[] = bd_customer_read_failure_code($read, $bound);
     }
-    foreach (['not_mapped' => 'customer_company_not_linked', 'changed' => 'customer_mapping_changed', 'busy' => 'customer_gateway_busy',
-        'slow' => 'customer_gateway_slow', 'unavailable' => 'customer_gateway_unavailable'] as $failure => $reason) {
-        if (isset($failures[$failure])) return $reason;
+    foreach (['customer_company_not_linked', 'customer_mapping_changed', 'customer_package_changed', 'customer_gateway_busy',
+        'customer_gateway_slow', 'customer_gateway_unavailable'] as $reason) {
+        if (in_array($reason, $failures, true)) return $reason;
     }
     return bd_customer_binding_same($catalogue['binding'] ?? [], $inventory['binding'] ?? []) ? null : 'customer_mapping_changed';
 }
