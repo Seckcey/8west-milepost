@@ -172,10 +172,14 @@ $installUrl = explode('#', bd_customer_install_url(1, 7))[0];
 refusal_check($status === 303 && file_get_contents("$app/refusal") === 'reason=benefit_refused sub=customer_request_changed',
     'benefit refusal inside the request preserves the specific reason');
 $state['test_other_user'] = 4;
+unset($state['bd_install_notice']);
 core_test_put($session, serialize($state));
 [$status] = ft_test_request($installUrl, 'POST', http_build_query($post), $headers);
-refusal_check($status === 303 && file_get_contents("$app/refusal") === 'reason=customer_authorization_changed',
+refusal_check($status === 403 && file_get_contents("$app/refusal") === 'reason=customer_authorization_changed',
     'a session that belongs to someone else after the wait installs nothing');
+[$computerStatus] = ft_test_request('agent.php?id=7', 'POST', http_build_query(['csrf' => $csrf, 'action' => 'bitdefender_deploy', 'confirm' => 'wrong']), $headers);
+refusal_check($computerStatus === 403 && array_intersect_key(unserialize(file_get_contents($session), ['allowed_classes' => false]), ['bd_install_notice' => 1, 'bd_deploy_notice' => 1]) === [],
+    'and is told nothing about it, on neither page');
 unset($state['test_other_user']);
 core_test_put($session, serialize($state));
 $proposal = ['action' => 'replacement_propose', 'replaces_agent_id' => '6'] + $post;

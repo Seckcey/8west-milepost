@@ -152,7 +152,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             'bitdefender_not_installed' => bd_deploy_handle_not_installed(db(), $agent, $user, $_POST),
             default => bd_deploy_handle_request(db(), $agent, $user, $_POST),
         };
-        session_start_secure();
+        bd_session_reopen(db(), $user);
         $toReview = $action === 'bitdefender_match_answer' && ($_POST['return'] ?? '') === 'review' && (int)$agent['client_id'] > 0;
         $_SESSION[$toReview ? 'bd_install_notice' : 'bd_deploy_notice'] = ['tenant' => $bdTenant, 'client' => (int)$agent['client_id'], 'agent' => $id, 'flash' => [$level, $message]];
         header('Location: ' . ($toReview ? bd_customer_install_url((int)$agent['client_id'], $id)
@@ -165,7 +165,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         tenant_bind(tenant_require());
         session_write_close();
         [$level, $message] = bd_deploy_handle_match_confirmation(db(), $agent, $user, $_POST);
-        session_start_secure();
+        bd_session_reopen(db(), $user);
         $_SESSION['mp_flash'] = [$level, $message];
     } elseif ($action === 'run_script') {
         // Run a saved library script on this device (DESTRUCTIVE → admin-only; the click is the approval).

@@ -24,7 +24,7 @@ $pdo->exec('CREATE TABLE customer_security_orders(id INT, tenant_id INT, agent_i
     superseded_by_id INT, state VARCHAR(32))');
 $insert = $pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,agent_uid,auth_token_hash,hostname,os_name,agent_version,capabilities_json,last_seen_at)
     VALUES(?,1,1,UUID(),?,?,'Windows 11','1.32.0',JSON_ARRAY('bitdefender_install'),UTC_TIMESTAMP())");
-foreach (range(10, 23) as $id) $insert->execute([$id, bin2hex(random_bytes(32)), "Sample-$id"]);
+foreach (range(10, 25) as $id) $insert->execute([$id, bin2hex(random_bytes(32)), "Sample-$id"]);
 
 // Only replace the remote dependencies. Serve normal package and endpoint reads, count even caught outages.
 foreach (['customer_portal.php' => 'mp_cp_authorized', 'security_gateway.php' => 'mp_security_gateway_transport'] as $file => $fn) {
@@ -109,7 +109,8 @@ foreach ([10 => $admin, 11 => $tech] as $id => $user) {
     $post = $review($id, 'staff_direct');
     // Simulate stale session authority in both directions. The live role must win in the audit.
     $sessionUser = ['role' => $id === 10 ? 'tech' : 'admin'] + $user;
-    ft_same('ok', $install($id, $sessionUser, $post)[0], "install $id");
+    $answer = $install($id, $sessionUser, $post);
+    ft_same(['ok', 'started'], [$answer[0], $answer[2]], "install $id");
     $row = li_test_row($pdo, "SELECT d.id,d.job_id FROM bitdefender_deployments d
         JOIN jobs j ON j.id=d.job_id AND j.agent_id=d.agent_id AND j.job_type='bitdefender_install'
         JOIN bitdefender_customer_deployments c ON c.deployment_id=d.id AND c.tenant_id=d.tenant_id AND c.job_id=j.id
@@ -120,7 +121,7 @@ foreach ([10 => $admin, 11 => $tech] as $id => $user) {
     ft_same($user['id'], (int)$entry['user_id'], 'requester');
     ft_same("deployment={$row['id']} job={$row['job_id']} package={$package['package_ref']} removes_competitors=unknown basis=staff_direct role={$user['role']}",
         $entry['detail'], 'live role');
-    ft_same(['ok', 'This installation request is already recorded. No second job was created.'],
+    ft_same(['ok', 'This installation request is already recorded. No second job was created.', 'recorded'],
         $install($id, $user, $post), 'exact retry');
     $n = $id - 9;
     ft_same([$n, $n, $n, 0, 0, 0], $counts(), 'one ordinary seat per computer, no intent, binding or alias');
@@ -257,8 +258,17 @@ function mp_cp_authorized(): void
 }
 function mp_security_gateway_transport(string $url, array $headers, int $timeout, int $max, string $method, string $body): array
 {
-    if ($method !== 'GET') unexpected_service();
     $route = basename(parse_url($url, PHP_URL_PATH));
+    if ($method !== 'GET') {
+        hold_at('change');
+        if ($route !== 'allocations' || !is_file(__DIR__ . '/allocation')) unexpected_service();
+        $outcome = file_get_contents(__DIR__ . '/allocation');
+        $key = json_decode($body, true)['allocation_request_key'];
+        return ['status' => 200, 'error' => '', 'body' => json_encode(['allocation_request_key' => $key, 'allocation' => ['allocation_id' => bin2hex(random_bytes(16)),
+            'canonical_allocation_request_key' => $outcome === 'shared' ? str_repeat('2', 32) : $key, 'allocation_revision' => '3',
+            'state' => $outcome === 'started' ? 'started' : 'active', 'allocation_unit' => 'household_device', 'offer_key' => 'home_family_care_2',
+            'authority_basis' => 'trial', 'lease_expires_at' => time() + 50, 'protection_resource_id' => bin2hex(random_bytes(16))]], JSON_THROW_ON_ERROR)];
+    }
     hold_at($route);
     [$binding, $package] = json_decode(file_get_contents(__DIR__ . '/catalogue.json'), true, 16, JSON_THROW_ON_ERROR);
     $at = gmdate('c');
@@ -376,14 +386,18 @@ $reviewed = static function (int $id) use ($signIn, $reviewUrl): array {
         'confirm' => 'INSTALL BITDEFENDER'], $cookie, $file];
 };
 core_test_put("$app/member-active", '1');
+/** The signed-in people whose session still holds what became of a request. */
+$told = static fn(string $notice): array => array_values(array_filter(array_map(static fn(string $file): ?int => str_contains($data = file_get_contents($file), $notice)
+    ? (int)(unserialize($data)['uid'] ?? 0) : null, glob("$app/sess_*")), is_int(...)));
 $before = $counts();
 foreach (['endpoints' => 12, 'member' => 20] as $step => $id) {
     foreach (['a sign-out' => $signOut, 'another person in the session' => static fn(array $cookie, string $file) =>
         core_test_put($file, serialize(['uid' => 1, 'auth_origin' => 'local']))] as $label => $change) {
         [$route, $form, $cookie, $file] = $reviewed($id);
         $status = $submit($step, $route, $form, $cookie, static fn() => $change($cookie, $file));
-        ft_same([303, 'bitdefender_deploy_refused', 'reason=customer_authorization_changed', 3],
+        ft_same([403, 'bitdefender_deploy_refused', 'reason=customer_authorization_changed', 3],
             [$status, $audit($id)['action'], $audit($id)['detail'], (int)$audit($id)['user_id']], "$label at $step");
+        ft_same([], $told('bd_install_notice'), "$label at $step tells nobody else about it");
         ft_same($before, $counts(), "$label at $step starts nothing");
         ft_check(!file_exists("$app/unexpected-service"), "$label at $step asks for no allocation");
         $passed("$label during the installation request ($step)");
@@ -393,6 +407,25 @@ foreach (['endpoints' => 12, 'member' => 20] as $step => $id) {
 ft_same(303, $submit('endpoints', $route, $form, $cookie, $nobody), 'the same wait without a change');
 ft_same('bitdefender_deploy_request', $audit(12)['action'], 'starts the installation');
 $passed('a slow answer alone changes nothing');
+
+// Included protection can need no installation of its own. The list then says why, and never that one started.
+foreach ([20 => ['active', 'This computer already has its protection allocation. No second job was created.'],
+    24 => ['shared', 'This computer already uses its household protection allocation. No second job or seat was created.'], 25 => ['started', null]] as $id => [$outcome, $why]) {
+    core_test_put("$app/allocation", $outcome);
+    if ($id !== 20) $request($id);   // only now: each allocation asks the customer again which computers are new
+    [$route, $form, $cookie] = $reviewed($id);
+    $jobs = $counts()[1];
+    [$status, , $headers] = ft_test_request($route, 'POST', http_build_query($form), ['Content-Type: application/x-www-form-urlencoded', ...$cookie]);
+    ft_same([303, mp_bd_workspace_url('computers', 1), $jobs], [$status, $headers['location'] ?? '', $counts()[1]], "$outcome goes on in the list");
+    $html = ft_test_request(mp_bd_workspace_url('computers', 1), 'GET', null, $cookie)[1];
+    ft_same($why === null, str_contains($html, "<strong>Installation started on Sample-$id.</strong>"), "what the list says first when the allocation is $outcome");
+    if ($why !== null) {
+        ft_check(str_contains($html, '<strong>No new installation started.</strong>') && str_contains($html, "<strong>Sample-$id</strong>: $why")
+            && !str_contains($html, 'Installation started'), "why nothing started when the allocation is $outcome");
+    }
+    $passed("the list tells the truth about an allocation that is $outcome");
+}
+unlink("$app/allocation");
 
 foreach (['2026-12-07_bitdefender_provision_requests.sql', '2026-12-08_bitdefender_client_protection.sql'] as $migration) {
     mp_test_execute_sql_file($pdo, mp_test_migration($migration));
@@ -419,5 +452,10 @@ $connect = static function (int $user) use ($signIn, $route, $binding, $app): ar
 ft_same([403, false], $connect(3), 'a technician connects no company');
 ft_same([303, true], $connect(1), 'a signed-in admin\'s connection is sent at once');
 $passed('only an administrator connects a company, and nothing is asked first');
-ft_same(30, $cases, 'all staff install cases ran');
+[$cookie, $csrf, $file] = $signIn(1);
+$known = $told('bd_provision_notice');
+ft_same([403, $known], [$submit('change', $route, ['action' => 'connect_client', 'csrf' => $csrf, 'company_ref' => $binding['company_ref'], 'confirmation' => MP_BD_CUSTOMER_CONFIRMATION],
+    $cookie, static fn() => core_test_put($file, serialize(['uid' => 3, 'auth_origin' => 'local']))), $told('bd_provision_notice')], 'another person in the session is not told about the connection');
+$passed('what became of a client setup is told to the administrator who asked, or to nobody');
+ft_same(34, $cases, 'all staff install cases ran');
 echo "$cases staff install cases ran and passed\n";

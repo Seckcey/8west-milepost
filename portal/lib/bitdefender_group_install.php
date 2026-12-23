@@ -77,7 +77,7 @@ function bd_group_refusal(PDO $pdo, ?array $agent, int $clientId, string $custom
 
 /**
  * What the review of several computers shows. It creates nothing. It waits for Bitdefender, so the page closes the
- * session first. Afterwards the page opens it, checks bd_request_still_allowed() and keeps the review with
+ * session first. Afterwards the page opens it with bd_session_reopen() and keeps the review with
  * bd_customer_group_review($_SESSION, $view['binding'], $view['packages'], $view['computers']).
  *
  * @return array{error:?string,binding:?array,packages:list<array>,current_package_name:?string,package_preparing:bool,standard_package:?array,
@@ -135,9 +135,8 @@ function bd_group_review_context(PDO $pdo, array $user, int $clientId, mixed $ag
  * The page checks the form token before and closes the session. $post is that form: review_token, package_ref and
  * agent_ids, the computers that are still ticked. Nothing else may ride along. The button is the confirmation.
  *
- * @return array{error:?string,computers:list<array{agent_id:int,name:?string,ok:bool,recorded:bool,message:string}>}
+ * @return array{error:?string,computers:list<array{agent_id:int,name:?string,ok:bool,outcome:?string,message:string}>}
  *   error: one sentence when the whole request is refused, and then no computers.
- *   recorded: this review started it earlier, whatever became of it since.
  */
 function bd_group_handle_request(PDO $pdo, array $user, int $clientId, array $post, ?array $rawConfig = null, ?callable $transport = null): array
 {
@@ -161,16 +160,22 @@ function bd_group_handle_request(PDO $pdo, array $user, int $clientId, array $po
         $agent = $agents[$id] ?? null;
         try {
             $reason = bd_group_refusal($pdo, $agent, $clientId, $customerId, $review['computers'][$id]['idempotency_key'] ?? null);
-            [$level, $message] = $reason !== null ? bd_deploy_refuse($user, $agent ?? [], $reason)
+            $answer = $reason !== null ? bd_deploy_refuse($user, $agent ?? [], $reason)
                 : bd_deploy_handle_request($pdo, $agent, $user, $form, $raw, $transport, $reads);
         } catch (Throwable $e) {
             // The next computer must not join a transaction this one left open.
             if ($pdo->inTransaction()) $pdo->rollBack();
             error_log($e::class);
-            [$level, $message] = bd_deploy_refuse($user, $agent ?? [], 'create_failed');
+            $answer = bd_deploy_refuse($user, $agent ?? [], 'create_failed');
         }
-        $lines[] = ['agent_id' => $id, 'name' => $agent === null ? null : (string)($agent['display_name'] ?: $agent['hostname']),
-            'ok' => $level === 'ok', 'recorded' => $message === BD_DEPLOY_ALREADY_RECORDED, 'message' => $message];
+        $lines[] = bd_group_line($id, $agent, $answer);
     }
     return ['error' => null, 'computers' => $lines];
+}
+
+/** One computer in the result: what bd_deploy_handle_request() answered. Only the outcome 'started' is a new installation. */
+function bd_group_line(int $id, ?array $agent, array $answer): array
+{
+    return ['agent_id' => $id, 'name' => $agent === null ? null : (string)($agent['display_name'] ?: $agent['hostname']),
+        'ok' => $answer[0] === 'ok', 'outcome' => $answer[2] ?? null, 'message' => $answer[1]];
 }

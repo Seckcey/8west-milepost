@@ -59,7 +59,7 @@ view_check(substr_count($html, "They do not use the client's included protection
 // The package.
 view_check($radios($html) === [] && str_contains($html, '<input type="hidden" name="package_ref" value="pkg_' . str_repeat('a', 32) . '">')
     && str_contains($html, 'Package: <strong>North - Windows</strong>'), 'the only package is the standard one, so there is nothing to choose');
-view_check(str_contains($html, 'Parts that are on: ' . e(mp_bd_workspace_module_labels()['antimalware']) . '. It removes other antivirus.'), 'its parts and what it does to other antivirus');
+view_check(str_contains($html, 'Parts that are on: Antimalware. Not confirmed: Firewall. All other parts are off. It removes other antivirus.'), 'its parts and what it does to other antivirus');
 $html = $page(['computers' => $three, 'packages' => [$package('a', 'By hand')]]);
 view_check($radios($html) === ['a' => false] && !str_contains($html, 'type="hidden" name="package_ref"') && str_contains($html, 'Choose one package'), 'a single package that is not the standard one is never chosen for the person');
 $two = ['computers' => $three, 'packages' => [$package('a', 'North <1>', 'no'), $package('b', 'By hand', 'unknown')]];
@@ -90,19 +90,24 @@ $html = $page(['error' => 'No <answer>.']);
 view_check(str_contains($html, '<p role="alert" class="alert">No &lt;answer&gt;.</p>') && !str_contains($html, '<form') && !str_contains($html, 'Not in this'), 'one sentence when nothing can be reviewed');
 
 // The result.
-$line = static fn(?string $name, bool $ok, bool $recorded = false): array => ['agent_id' => 1, 'name' => $name, 'ok' => $ok, 'recorded' => $recorded,
-    'message' => $recorded ? BD_DEPLOY_ALREADY_RECORDED : 'Why <not>.'];
-$html = $draw(bd_group_result_render(...), ['error' => null, 'computers' => [$line('A', true), $line('B', true)]]);
+$line = static fn(?string $name, ?string $outcome = null): array => bd_group_line(1, $name === null ? null : ['display_name' => $name, 'hostname' => 'PC'], [$outcome === null ? 'err' : 'ok',
+    $outcome === 'recorded' ? BD_DEPLOY_ALREADY_RECORDED : 'Why <not>.', ...($outcome === null ? [] : [$outcome])]);
+view_check(bd_group_line(7, ['display_name' => '', 'hostname' => 'DESK'], ['ok', 'Done.', 'started'])
+    === ['agent_id' => 7, 'name' => 'DESK', 'ok' => true, 'outcome' => 'started', 'message' => 'Done.'] && $line(null)['name'] === null, 'one line for one answer');
+$html = $draw(bd_group_result_render(...), ['error' => null, 'computers' => [$line('A', 'started'), $line('B', 'started')]]);
 view_check(str_contains($html, 'role="status"') && str_contains($html, 'Installation started on 2 of 2 computers.') && substr_count($html, 'Started.') === 2, 'all started');
-$html = $draw(bd_group_result_render(...), ['error' => null, 'computers' => [$line('A <1>', true), $line('B', false), $line(null, false)]]);
+$html = $draw(bd_group_result_render(...), ['error' => null, 'computers' => [$line('A <1>', 'started'), $line('B'), $line(null)]]);
 view_check(str_contains($html, 'role="alert"') && str_contains($html, 'Installation started on 1 of 3 computers.') && str_contains($html, '<strong>A &lt;1&gt;</strong>: Started.')
     && str_contains($html, '<strong>B</strong>: Why &lt;not&gt;.') && str_contains($html, '<strong>Unknown computer</strong>'), 'one line for each computer');
-view_check(str_contains($draw(bd_group_result_render(...), ['error' => null, 'computers' => [$line('B', false)]]), 'No new installation started.'), 'none started');
-$html = $draw(bd_group_result_render(...), ['error' => null, 'computers' => [12 => $line('A <1>', true)]]);
+view_check(str_contains($draw(bd_group_result_render(...), ['error' => null, 'computers' => [$line('B')]]), 'No new installation started.'), 'none started');
+$html = $draw(bd_group_result_render(...), ['error' => null, 'computers' => [$line('A <1>', 'started')]]);
 view_check(str_contains($html, 'role="status"') && str_contains($html, '<strong>Installation started on A &lt;1&gt;.</strong>') && !str_contains($html, '<li>') && !str_contains($html, ' of '), 'one computer is one sentence with its name');
-$html = $draw(bd_group_result_render(...), ['error' => null, 'computers' => [12 => $line('A', true, true)]]);
+$html = $draw(bd_group_result_render(...), ['error' => null, 'computers' => [$line('A', 'not_needed')]]);
+view_check(str_contains($html, 'role="status"') && str_contains($html, 'No new installation started.') && str_contains($html, '<strong>A</strong>: Why &lt;not&gt;.')
+    && !str_contains($html, 'Started.') && !str_contains($html, 'recorded'), 'an accepted request that needed no installation says why');
+$html = $draw(bd_group_result_render(...), ['error' => null, 'computers' => [$line('A', 'recorded')]]);
 view_check(str_contains($html, 'No new installation started.') && str_contains($html, '<strong>A</strong>: ' . BD_DEPLOY_ALREADY_RECORDED), 'the same one sent again');
-$html = $draw(bd_group_result_render(...), ['error' => null, 'computers' => [$line('A', true, true), $line('B', true), $line('C', true, true)]]);
+$html = $draw(bd_group_result_render(...), ['error' => null, 'computers' => [$line('A', 'recorded'), $line('B', 'started'), $line('C', 'recorded')]]);
 view_check(str_contains($html, 'role="status"') && str_contains($html, 'Installation started on 1 of 3 computers.') && str_contains($html, '2 were already recorded.')
     && substr_count($html, 'Started.') === 1 && str_contains($html, '<strong>A</strong>: ' . BD_DEPLOY_ALREADY_RECORDED), 'sent again: what is new, and what was recorded before');
 $session = [];

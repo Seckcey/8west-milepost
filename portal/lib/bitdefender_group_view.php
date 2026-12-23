@@ -72,12 +72,7 @@ function bd_group_review_render(array $m): void
 /** Back to the client's list, which says what came of a confirmation and follows it. Whoever signed out meanwhile leaves no result behind. */
 function bd_group_return(PDO $pdo, array $user, int $tenantId, int $clientId, array $result): never
 {
-    session_start_secure();
-    header('Cache-Control: no-store, private');
-    if (!bd_request_still_allowed($pdo, $user)) {
-        http_response_code(403);
-        exit('Unavailable');
-    }
+    bd_session_reopen($pdo, $user);
     bd_group_keep_result($_SESSION, $tenantId, $clientId, $result);
     header('Location: ' . mp_bd_workspace_url('computers', $clientId), true, 303);
     exit;
@@ -107,15 +102,16 @@ function bd_group_result_render(array $result): void
     }
     $all = count($result['computers']);
     $fine = count(array_filter(array_column($result['computers'], 'ok')));
-    $recorded = count(array_filter(array_column($result['computers'], 'recorded')));
-    $new = $fine - $recorded;
+    $outcomes = array_column($result['computers'], 'outcome');
+    $new = count(array_keys($outcomes, 'started', true));
+    $recorded = count(array_keys($outcomes, 'recorded', true));
     $name = static fn(array $line): string => $line['name'] ?? 'Unknown computer';
     $where = $all === 1 ? $name(reset($result['computers'])) : "$new of $all computers"; ?>
     <section class="bd-notice" role="<?= $fine === $all ? 'status' : 'alert' ?>">
       <p><strong><?= $new === 0 ? 'No new installation started.' : e("Installation started on $where.") ?></strong>
         <?= match ($recorded) { 0 => '', 1 => '1 was already recorded.', default => "$recorded were already recorded." } ?></p>
       <?php if ($all > 1 || $new === 0): ?><ul><?php foreach ($result['computers'] as $line): ?>
-        <li><strong><?= e($name($line)) ?></strong>: <?= e($line['ok'] && !$line['recorded'] ? 'Started.' : $line['message']) ?></li>
+        <li><strong><?= e($name($line)) ?></strong>: <?= e($line['outcome'] === 'started' ? 'Started.' : $line['message']) ?></li>
       <?php endforeach; ?></ul><?php endif; ?>
     </section>
     <?php

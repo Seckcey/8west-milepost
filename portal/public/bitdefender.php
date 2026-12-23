@@ -69,9 +69,8 @@ if ($method === 'POST') {
         || $client === null || isset($query['fragment']) || $query['tab'] !== ($installationPost ? 'computers' : 'setup')) {
         http_response_code(403); exit('Unavailable');
     }
-    $installationRedirect = static function (int $agentId, array $flash) use ($tenantId, $clientId): never {
-        session_start_secure();
-        header('Cache-Control: no-store, private');
+    $installationRedirect = static function (int $agentId, array $flash) use ($user, $tenantId, $clientId): never {
+        bd_session_reopen(db(), $user);
         $_SESSION['bd_install_notice'] = ['tenant' => $tenantId, 'client' => $clientId, 'agent' => $agentId, 'flash' => $flash];
         header('Location: ' . bd_customer_install_url($clientId, $agentId), true, 303);
         exit(e($flash[1]));
@@ -101,18 +100,15 @@ if ($method === 'POST') {
     if ($installationPost) {
         $answer = $replacementPost ? mp_cprp_handle_post(db(), $computer, $user, $_POST, $rawConfig)
             : bd_deploy_handle_request(db(), $computer, $user, $_POST, $rawConfig);
-        // An installation that started goes on in the client's list. Everything else is said where the person can act on it.
+        // An accepted installation goes on in the client's list. Everything else is said where the person can act on it.
         if (!$replacementPost && $answer[0] === 'ok') {
-            bd_group_return(db(), $user, $tenantId, $clientId, ['error' => null, 'computers' => [(int)$computer['id'] => [
-                'name' => (string)($computer['display_name'] ?: $computer['hostname']), 'ok' => true,
-                'recorded' => $answer[1] === BD_DEPLOY_ALREADY_RECORDED, 'message' => $answer[1]]]]);
+            bd_group_return(db(), $user, $tenantId, $clientId, ['error' => null, 'computers' => [bd_group_line((int)$computer['id'], $computer, $answer)]]);
         }
         $installationRedirect((int)$computer['id'], $answer);
     }
     $done = mp_bd_setup_submit(db(), $slug, $rawConfig, $user, $client, $_POST);
     if (isset($done['refused'])) { http_response_code(403); exit($done['refused']); }
-    session_start_secure();
-    header('Cache-Control: no-store, private');
+    bd_session_reopen(db(), $user, ['admin']);
     $_SESSION['bd_provision_notice'] = ['tenant_id' => $tenantId, 'client_id' => $clientId] + $done;
     header('Location: ' . mp_bd_workspace_url('setup', $clientId), true, 303);
     exit;

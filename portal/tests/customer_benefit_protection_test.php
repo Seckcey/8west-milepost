@@ -428,10 +428,13 @@ $transport = static function (string $url, array $headers, int $timeout, int $ma
         'state' => 'started', 'allocation_unit' => 'household_device', 'offer_key' => 'home_family_care_2', 'authority_basis' => 'trial',
         'lease_expires_at' => time() + 50, 'protection_resource_id' => $started['protection_resource_id']]])];
 };
-[$level, , $loopId] = mp_cbp_handle_request($pdo, $ctxFor(13), $row(13), $tech, $customer, $package, $review(), $transport);
+$loopReview = $review();
+[$level, , $loopId, $outcome] = mp_cbp_handle_request($pdo, $ctxFor(13), $row(13), $tech, $customer, $package, $loopReview, $transport);
 $loop = tenant_query($pdo, 'SELECT * FROM customer_benefit_protection_intents WHERE tenant_id = ? AND intent_id = ?', [7, $loopId])->fetch();
-benefit_check($level === 'ok' && $loop['disposition'] === 'job_created' && $loop['gateway_outcome'] === 'started' && benefit_count($pdo, 'jobs') === 2,
+benefit_check($level === 'ok' && $outcome === 'started' && $loop['disposition'] === 'job_created' && $loop['gateway_outcome'] === 'started' && benefit_count($pdo, 'jobs') === 2,
     'the Gateway start inside the allocation call creates exactly one job, and the outcome is recorded');
+benefit_check(mp_cbp_handle_request($pdo, $ctxFor(13), $row(13), $tech, $customer, $package, $loopReview, $transport) === ['ok', BD_DEPLOY_ALREADY_RECORDED, $loopId, 'recorded']
+    && benefit_count($pdo, 'jobs') === 2, 'the same confirmation again says that its installation was recorded before');
 $unknownReview = $review();
 $lost = static function (): array { throw new RuntimeException('connection reset'); };
 [$level, , $unknownId] = mp_cbp_handle_request($pdo, $ctxFor(14), $row(14), $tech, $customer, $package, $unknownReview, $lost);

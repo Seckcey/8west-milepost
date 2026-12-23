@@ -129,7 +129,7 @@ $submit = static function (array $post, array $user, int $client = 1) use ($pdo,
 /** agent id => did it start, or is it recorded already */
 $lines = static fn(array $result): array => array_map(static fn(array $line): bool => $line['ok'], array_column($result['computers'], null, 'agent_id'));
 /** The computers this review started earlier. */
-$recorded = static fn(array $result): array => array_column(array_filter($result['computers'], static fn(array $line): bool => $line['recorded']), 'agent_id');
+$recorded = static fn(array $result): array => array_column(array_filter($result['computers'], static fn(array $line): bool => $line['outcome'] === 'recorded'), 'agent_id');
 $cases = 0;
 $passed = static function (string $label) use (&$cases): void { $cases++; echo "PASS  $label\n"; };
 $creates = static function (int $expected, callable $step, string $label) use ($counts): mixed {

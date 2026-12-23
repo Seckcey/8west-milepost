@@ -721,7 +721,8 @@ function mp_cbp_record_outcome(PDO $pdo, array $intent, array $result, int $now)
  * The benefit-backed branch of bd_deploy_handle_request, after the exact package and review
  * checks: record the intent, ask the Gateway for the original allocation once, report truthfully.
  * The job, if any, was created by the Gateway's typed start during that call.
- * @return array{0:string,1:string,2:?string,3?:string} [flash level, message, intent id, optional refusal code]
+ * @return array{0:string,1:string,2:?string,3?:string} [flash level, message, intent id, refusal code or what became
+ *   of an accepted request: 'started', 'recorded' or 'not_needed']
  */
 function mp_cbp_handle_request(PDO $pdo, array $ctx, array $agentRow, array $user, array $customer, array $package, array $review, ?callable $transport = null): array
 {
@@ -732,6 +733,7 @@ function mp_cbp_handle_request(PDO $pdo, array $ctx, array $agentRow, array $use
     } catch (BdMatchAnswersUnavailable) {
         return ['err', bd_deploy_reason_text('customer_evidence_unavailable'), null, 'customer_evidence_unavailable'];
     }
+    $before = $intent['disposition'];
     $result = mp_cbp_gateway_allocate($ctx['config'], $intent, $transport);
     try {
         $intent = mp_cbp_record_outcome($pdo, $intent, $result, time());
@@ -739,9 +741,10 @@ function mp_cbp_handle_request(PDO $pdo, array $ctx, array $agentRow, array $use
         // The Gateway outcome stays readable by the same original key; nothing is retried here.
     }
     return match ($result['status']) {
-        'started' => ['ok', 'Protection was allocated and the installation was started. It runs on this computer at the next agent check-in.', $intent['intent_id']],
-        'active' => ['ok', 'This computer already has its protection allocation. No second job was created.', $intent['intent_id']],
-        'shared' => ['ok', 'This computer already uses its household protection allocation. No second job or seat was created.', $intent['intent_id']],
+        'started' => $before === 'job_created' ? ['ok', BD_DEPLOY_ALREADY_RECORDED, $intent['intent_id'], 'recorded']
+            : ['ok', 'Protection was allocated and the installation was started. It runs on this computer at the next agent check-in.', $intent['intent_id'], 'started'],
+        'active' => ['ok', 'This computer already has its protection allocation. No second job was created.', $intent['intent_id'], 'not_needed'],
+        'shared' => ['ok', 'This computer already uses its household protection allocation. No second job or seat was created.', $intent['intent_id'], 'not_needed'],
         'refused' => ['err', 'The customer benefit does not currently allow protection for this computer. Nothing was sent to it.', $intent['intent_id']],
         'conflict' => ['err', 'This computer or request conflicts with an existing protection allocation. Nothing new was started.', $intent['intent_id']],
         default => ['err', 'The protection outcome is not known yet. Refresh later: Milepost reads back this same request and will not start a second one.', $intent['intent_id']],

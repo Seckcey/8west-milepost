@@ -53,6 +53,19 @@ function bd_request_still_allowed(PDO $pdo, array $user, array $roles = ['admin'
     return $actor !== null && in_array($actor['role'], $roles, true);
 }
 
+/**
+ * The session again, once Bitdefender has answered. What is kept in it is for the person who asked. When it is
+ * nobody's or someone else's by now, the request ends here and nothing is kept.
+ */
+function bd_session_reopen(PDO $pdo, array $user, array $roles = ['admin', 'tech']): void
+{
+    session_start_secure();
+    header('Cache-Control: no-store, private');
+    if (bd_request_still_allowed($pdo, $user, $roles)) return;
+    http_response_code(403);
+    exit('Unavailable');
+}
+
 /** The answer to a confirmation that already has its installation. */
 const BD_DEPLOY_ALREADY_RECORDED = 'This installation request is already recorded. No second job was created.';
 
@@ -866,7 +879,8 @@ function bd_deploy_refuse(array $user, array $agentRow, string $code, ?string $m
 }
 
 /**
- * Handle one submitted deployment request. Returns a [level, message] flash pair.
+ * Handle one submitted deployment request. Returns a [level, message] flash pair, and for an accepted installation
+ * what became of it: 'started', 'recorded' (this review started it before) or 'not_needed' (nothing was started).
  *
  * The browser's package reference is never trusted. It must still be present in the catalogue the
  * gateway returns right now, and the name and competitor-removal fact that get recorded come from
@@ -876,7 +890,7 @@ function bd_deploy_refuse(array $user, array $agentRow, string $code, ?string $m
  * $clientReads are the lists a group read a moment ago for all its computers, instead of one live read each.
  *
  * @param ?array{packages:array,endpoints:array} $clientReads
- * @return array{0:string,1:string}
+ * @return array{0:string,1:string,2?:string}
  */
 function bd_deploy_handle_request(
     PDO $pdo,
@@ -967,7 +981,7 @@ function bd_deploy_handle_request(
                 audit((int)$user['id'], (int)$agentRow['id'], $replaces === null ? 'bitdefender_benefit_request' : 'bitdefender_benefit_replacement_proposal',
                     'intent=' . $intentId . ' package=' . $packageRef . ' removes_competitors=' . (string)$chosen['removes_competitors']);
             }
-            return [$level, $message];
+            return $level === 'ok' && isset($result[3]) ? [$level, $message, $result[3]] : [$level, $message];
         }
     }
     // Only included protection moves to a replacement computer: on any other install the request is refused, never ignored.
@@ -1007,8 +1021,8 @@ function bd_deploy_handle_request(
         return bd_deploy_refuse($user, $agentRow, 'create_failed');
     }
 
-    if ($duplicate) return ['ok', BD_DEPLOY_ALREADY_RECORDED];
-    return ['ok', 'Bitdefender deployment started. It runs on this computer at the next agent check-in.'];
+    if ($duplicate) return ['ok', BD_DEPLOY_ALREADY_RECORDED, 'recorded'];
+    return ['ok', 'Bitdefender deployment started. It runs on this computer at the next agent check-in.', 'started'];
 }
 
 /**

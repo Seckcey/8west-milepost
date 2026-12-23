@@ -269,7 +269,7 @@ $html = $show($computers());
 bd_workspace_check(preg_match('~<details class="bd-abilities"><summary>What Milepost can and can.t do with Bitdefender</summary>(.*?)</details>~s', $html, $abilities) === 1
     && str_contains($abilities[1], 'up to 10 of one client at once. Admins and technicians can do that.') && substr_count($abilities[1], '<h2>Milepost can') === 2, 'what Milepost can and can\'t do is one click away');
 bd_workspace_check($hasSection($html, 'computers', 21) && !str_contains($html, 'data-bd-panel-src') && !str_contains($html, 'bitdefender-panel.js'), 'the list alone has no review');
-$said = ['error' => null, 'computers' => [['agent_id' => 4, 'name' => '<i>pc</i>', 'ok' => true, 'recorded' => false, 'message' => ''], ['agent_id' => 5, 'name' => 'pc-5', 'ok' => false, 'recorded' => false, 'message' => 'It has an <b>open</b> question.']]];
+$said = ['error' => null, 'computers' => [['agent_id' => 4, 'name' => '<i>pc</i>', 'ok' => true, 'outcome' => 'started', 'message' => ''], ['agent_id' => 5, 'name' => 'pc-5', 'ok' => false, 'outcome' => null, 'message' => 'It has an <b>open</b> question.']]];
 $started = $show($computers(['groupResults' => [$said, ['error' => 'Choose at most 10 computers at a time.', 'computers' => []]]]));
 bd_workspace_check(str_contains($started, 'Installation started on 1 of 2 computers.') && str_contains($started, 'It has an &lt;b&gt;open&lt;/b&gt; question.') && str_contains($started, 'Choose at most 10 computers at a time.')
     && strpos($started, 'Installation started') < strpos($started, 'id="client-computers"') && !str_contains($html, 'Installation started'), 'what came of several installations stands above the list, once');

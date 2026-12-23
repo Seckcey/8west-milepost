@@ -263,7 +263,7 @@ $asked();
 
 /* ── What came of installing on several computers waits for the client's own list ── */
 $session = unserialize(file_get_contents($sessions[3]));
-bd_group_keep_result($session, 1, 1, ['error' => null, 'computers' => [['agent_id' => 10, 'name' => 'PC <10>', 'ok' => true, 'recorded' => false, 'message' => 'Queued.'], ['agent_id' => 11, 'name' => 'PC-11', 'ok' => false, 'recorded' => false, 'message' => 'Not now.']]]);
+bd_group_keep_result($session, 1, 1, ['error' => null, 'computers' => [['agent_id' => 10, 'name' => 'PC <10>', 'ok' => true, 'outcome' => 'started', 'message' => 'Queued.'], ['agent_id' => 11, 'name' => 'PC-11', 'ok' => false, 'outcome' => null, 'message' => 'Not now.']]]);
 core_test_put($sessions[3], serialize($session));
 $started = 'Installation started on 1 of 2 computers.';
 foreach (['tab=products&client_id=1', 'tab=computers&client_id=3', 'tab=computers&client_id=0', 'tab=computers&client_id=1&fragment=computers'] as $other) ft_check(!str_contains($send(3, "bitdefender.php?$other")[1], $started), "not shown on $other");

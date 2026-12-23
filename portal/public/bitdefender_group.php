@@ -42,12 +42,7 @@ $model = null;
 try {
     $view = bd_group_review_context(db(), $user, $clientId, $_GET['agent_ids'] ?? null);
     // Every Bitdefender answer is in. The review needs the session again.
-    session_start_secure();
-    header('Cache-Control: no-store, private');
-    if (!bd_request_still_allowed(db(), $user)) {
-        http_response_code(403);
-        exit('Unavailable');
-    }
+    bd_session_reopen(db(), $user);
     $model = ['clientId' => $clientId, 'client' => $client, 'view' => $view, 'facts' => bd_group_facts(db(), $clientId, array_keys($view['computers'])),
         'token' => $view['computers'] === [] ? null : bd_customer_group_review($_SESSION, $view['binding'], $view['packages'], $view['computers'])];
 } catch (Throwable $e) {
