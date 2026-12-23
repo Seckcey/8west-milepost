@@ -205,7 +205,7 @@ function mp_bd_saved_pass(PDO $pdo, string $slug, array $raw, int $deadline, ?ca
         $total[in_array($done['result'], ['saved', 'failed'], true) ? $done['result'] : 'skipped']++;
         // One that failed does not say how far it came, so it counts as the most calls that fit into its time.
         if ($done['result'] === 'failed' && mp_bd_saved_calls($kind, 0, 0) > 0) {
-            $done['calls'] = max($done['calls'], (int)ceil(($clock() - $began) / 1e9 / MP_BD_SAVED_FASTEST_CALL));
+            $done['calls'] = (int)ceil(($clock() - $began) / 1e9 / MP_BD_SAVED_FASTEST_CALL);
         }
         $total['calls'] += $done['calls'];
     }

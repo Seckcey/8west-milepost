@@ -298,7 +298,13 @@ $slept = 0;
 $total = mp_bd_saved_pass($pdo, '8west', $raw, $clock + 3600 * 1_000_000_000, $transport, $tick, $sleep);
 ft_check($total['failed'] === 1 && $total['calls'] >= 467 && $total['calls'] <= 475, "84 seconds without an answer count as the most calls that fit: {$total['calls']}");
 ft_check($slept / 1e9 >= 71, 'so the next question waits: ' . round($slept / 1e9) . ' seconds');
+// One that is refused at once cannot have cost more than that moment allows, whatever it asks for when it works.
+$pdo->exec("UPDATE bitdefender_saved_status SET due_at = UTC_TIMESTAMP() - INTERVAL 5 MINUTE WHERE scope_id=1 AND kind='packages'");
+$g->fail = ['packages' => [502, 'provider_unavailable']];
+$g->during = static function () use (&$clock): void { $clock += 300_000_000; };
+ft_same(['failed' => 1, 'calls' => 2], array_intersect_key(mp_bd_saved_pass($pdo, '8west', $raw, $clock + 3600 * 1_000_000_000, $transport, $tick, $sleep), ['failed' => 1, 'calls' => 1]), 'refused after 0.3 seconds');
 $g->fail = [];
+$refresh(1, 'packages');
 $refresh(1, 'computers');
 $g->asked = [];
 $pdo->exec("UPDATE bitdefender_saved_status SET due_at = UTC_TIMESTAMP() - INTERVAL 5 MINUTE WHERE scope_id=1 AND kind='packages'");
