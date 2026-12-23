@@ -3,7 +3,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/bitdefender_workspace.php';
 
 const MP_BD_STATE_TAGS = [
-    'protected' => 'tag-st-resolved', 'look' => 'tag-st-acked', 'unprotected' => '', 'unknown' => '',
+    'protected' => 'tag-st-resolved', 'look' => 'tag-st-acked', 'installing' => 'tag-running', 'unprotected' => '', 'unknown' => '',
 ];
 const MP_BD_NO_AV = 'No antivirus seen';
 
@@ -124,7 +124,7 @@ function mp_bd_protection_facts(array $evidence, int $now): array
         'av_status' => $av, 'other_av' => $other, 'notes' => $notes];
 }
 
-/** @return array{key:string,label:string,why:string,since:?string,notes:list<string>,other_av:list<string>,av_status:?string,may_install:bool,report_unavailable?:true,name_only?:true} */
+/** @return array{key:string,label:string,why:string,since:?string,notes:list<string>,other_av:list<string>,av_status:?string,may_install:bool,report_unavailable?:true,name_only?:true,record?:array} */
 function mp_bd_protection_status(array $evidence, ?int $now = null): array
 {
     $now ??= time();
@@ -168,7 +168,8 @@ function mp_bd_protection_status(array $evidence, ?int $now = null): array
     }
     if ($endpoint !== null) {
         $observed = mp_bd_protection_date($endpoint['observed_at'] ?? $endpoint['last_seen_at'] ?? null);
-        $look = static fn(string $why): array => $verdict('look', $why, $observed, $notes);
+        $about = static fn(string $key, string $why): array => $verdict($key, $why, $observed, $notes) + ['record' => $endpoint];
+        $look = static fn(string $why): array => $about('look', $why);
         if (($endpoint['malware']['infected'] ?? '') === 'yes') return $look('Bitdefender reports an infection on this computer.');
         // Account summaries have no detail_state. Only a fresh, live account read can supply one here.
         if (($endpoint['detail_state'] ?? ($state === 'not_connected' ? 'complete' : 'unavailable')) !== 'complete') {
@@ -192,7 +193,7 @@ function mp_bd_protection_status(array $evidence, ?int $now = null): array
         if ($licence === 'pending_authentication') return $look('Bitdefender is installed but its licence is waiting for activation.');
         return match ($endpoint['protection_state'] ?? 'unknown') {
             'unknown' => $look('Bitdefender is installed, but it has not confirmed that every protection check is passing. Open the report.'),
-            'agent_current' => $verdict('protected', "Bitdefender reports this computer is protected and up to date (checked $clock UTC).", $observed, $notes),
+            'agent_current' => $about('protected', "Bitdefender reports this computer is protected and up to date (checked $clock UTC)."),
             default => $look('Bitdefender is installed and reports a problem. Open the report.'),
         };
     }

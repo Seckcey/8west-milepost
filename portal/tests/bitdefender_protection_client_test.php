@@ -72,13 +72,13 @@ foreach ($clients as $client) {
 protection_check($calls === array_column($clients, 'suite_customer_id'), 'one endpoint read per connected client');
 $states = $fixture(1) + $fixture(2) + $fixture(3);
 protection_check(array_column($states, 'key') === ['unprotected', 'look', 'unprotected'], 'readable company reports resolve every computer');
-protection_check($states[101]['label'] === 'No managed Bitdefender' && in_array(
+protection_check($states[101]['label'] === 'No 8 West Bitdefender' && in_array(
     'An earlier Bitdefender record for this computer is no longer current.', $states[101]['notes'], true),
     'a dead receipt becomes a note, never a verdict');
-protection_check($states[102]['label'] === 'Needs a look' && $states[102]['why'] ===
+protection_check($states[102]['label'] === 'Needs attention' && $states[102]['why'] ===
     'Bitdefender is installed. This computer has been offline since Dec 11, so its virus definitions are from Dec 10. It should update when it is back online.',
     'the linked computer explains the offline signature age');
-protection_check($states[103]['label'] === 'No managed Bitdefender', 'an empty, readable company report is meaningful');
+protection_check($states[103]['label'] === 'No 8 West Bitdefender', 'an empty, readable company report is meaningful');
 $failed = $clients[2]['suite_customer_id'];
 $outage = $fixture(1) + $fixture(2) + $fixture(3);
 protection_check($outage[102]['key'] === 'unknown' && $outage[101] === $states[101] && $outage[103] === $states[103],
@@ -191,13 +191,13 @@ protection_check(array_keys($unknown) === [101, 104], 'both computers are repres
 foreach ($unknown as $verdict) {
     protection_check($verdict['key'] === 'unknown' && $verdict['may_install'] === false
         && $verdict['why'] === mp_bd_protection_unavailable('14:25')
-        && mp_bd_protection_next($capable, $verdict)['text'] === 'Open client report', 'interruption cannot offer installation');
+        && mp_bd_protection_install_step($capable, $verdict) === null, 'interruption cannot offer installation');
 }
 protection_check(mp_bd_protection_client($local, $unlinked, $account, 7, $now)['computers'][101]['key'] === 'protected',
     'confirmed missing link permits fresh account evidence');
-protection_check(mp_bd_protection_next($capable, $states[101])['text'] === 'Install protection'
-    && mp_bd_protection_next(['agent_version' => '1.24.0'] + $capable, $states[101])['text'] === 'Update Milepost agent'
-    && mp_bd_protection_next($capable, $states[102])['text'] !== 'Install protection', 'both capability and verdict must allow installation');
+protection_check(mp_bd_protection_install_step($capable, $states[101]) === 'install'
+    && mp_bd_protection_install_step(['agent_version' => '1.24.0'] + $capable, $states[101]) === 'update_agent'
+    && mp_bd_protection_install_step($capable, $states[102]) === null, 'both capability and verdict must allow installation');
 $sameName = ['name' => $agents[0]['hostname'], 'milepost_linked' => true, 'milepost_agent_id' => 104] + $offline;
 $twin = ['id' => 104] + $agents[0];
 $otherReport = ['state' => 'ok', 'endpoints' => [$sameName]];
@@ -219,4 +219,20 @@ foreach ([[$earlier, $well], [$well, $earlier]] as $records) {
 }
 $hint = $verdict([['name' => 'FRONT-DESK'] + $well], ['links' => []], ['display_name' => 'Front-desk']);
 protection_check($hint['key'] === 'look' && ($hint['name_only'] ?? false) === true && !$hint['may_install'], 'a shared display name is a hint, and the verdict says so');
+// The live review asks only about the computer's own name (bd_match_result()), so only then may the list offer a question.
+protection_check($hint['own_name'] === false, 'nobody is asked about a display name');
+$stranger = ['milepost_linked' => false] + $well;
+$ask = static fn(array $record, array $more = [], array $agent = []): array => $verdict([$record + $stranger], $more + ['links' => []], $agent);
+protection_check($ask([])['name_only'] && $ask([])['own_name'], 'a record with the computer\'s own name is asked about');
+protection_check($ask(['name' => 'X', 'fqdn' => 'lab-101.example.test'])['own_name'], 'also when only its DNS name says so');
+$old = ['answers' => [['agent_id' => 101, 'endpoint_ref' => $live, 'decision' => 'old_record']]];
+protection_check($ask([], $old)['key'] === 'unprotected', 'an answered record asks nothing more');
+$two = $verdict([$stranger, ['endpoint_ref' => $dead, 'name' => 'FRONT-DESK'] + $stranger], ['links' => []] + $old, ['display_name' => 'Front-desk']);
+protection_check($two['name_only'] && !$two['own_name'], 'the own name is answered, and the display name still only a hint');
+// A verdict that rests on one record names it.
+protection_check($verdict([$well], [])['record']['endpoint_ref'] === $live && $ask([], ['links' => [['agent_id' => 101, 'endpoint_ref' => $live]]])['record']['name'] === 'LAB-101', 'the record this is about');
+protection_check(!isset($hint['record']) && !isset($ask([])['record']) && !isset($rejected['record']), 'a hint or a rejected record is not the computer\'s own');
+$both = ['links' => [['agent_id' => 101, 'endpoint_ref' => $live]], 'evidence' => [101 => ['software' => [['name' => 'Bitdefender Endpoint Security Tools']], 'software_at' => '2026-12-13 03:00:00']]];
+$apart = mp_bd_protection_client($both + ['client_id' => 1, 'agents' => [$agents[0]]], ['state' => 'not_connected'], $account, 7, $now)['computers'][101];
+protection_check($apart['key'] === 'look' && !isset($apart['record']), 'nor is an account record behind a verdict from the software list');
 echo "BITDEFENDER PROTECTION CLIENT TESTS PASSED\n";

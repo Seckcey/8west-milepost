@@ -9,10 +9,12 @@ declare(strict_types=1);
  */
 require_once __DIR__ . '/bitdefender_workspace.php';
 require_once __DIR__ . '/bitdefender_progress.php';
+require_once __DIR__ . '/capabilities.php';
 
+/** In the order of the list: what needs someone comes first. */
 const MP_BD_COMPUTER_STATUSES = [
-    'unprotected' => 'No 8 West Bitdefender', 'look' => 'Needs attention', 'installing' => 'Installing',
-    'protected' => 'Protected', 'unknown' => "Can't tell",
+    'unprotected' => MP_BD_COMPUTER_STATES['unprotected'], 'look' => MP_BD_COMPUTER_STATES['look'], 'installing' => 'Installing',
+    'protected' => MP_BD_COMPUTER_STATES['protected'], 'unknown' => MP_BD_COMPUTER_STATES['unknown'],
 ];
 
 const MP_BD_COMPUTER_BUTTONS = [
@@ -76,10 +78,10 @@ const MP_BD_REFUSALS_WITHOUT_STATUS = [
 
 /**
  * @param array $verdict what mp_bd_protection_status() says
- * @param ?array $installation this computer's latest installation: state and state_reason
- * @param array{report?:string,platform?:string,endpoint?:?array,online?:bool,refusal?:?string,missing_parts?:?array} $computer
- *   report: the state of the client's report; endpoint: the Bitdefender record the verdict is about, if there is one;
- *   refusal: why Milepost would not install here, if it already knows; missing_parts: what bd_customer_missing_parts() found
+ * @param ?array $installation this computer's latest installation: state, state_reason and updated_at
+ * @param array{report?:string,checked_at?:?int,platform?:string,online?:bool,refusal?:?string,missing_parts?:?array} $computer
+ *   report: the state of the client's report, and checked_at when it was read; refusal: why Milepost would not install here,
+ *   if it already knows; missing_parts: what bd_customer_missing_parts() found
  * @return array{key:string,label:string,sentence:string,button:?string,notes:list<string>}
  */
 function mp_bd_computer_status(array $verdict, ?array $installation, array $computer): array
@@ -94,6 +96,10 @@ function mp_bd_computer_status(array $verdict, ?array $installation, array $comp
         }
         $missing = isset($computer['missing_parts']) ? bd_missing_parts_text($computer['missing_parts']) : '';
         if ($missing !== '' && in_array($state, BD_MISSING_PARTS_STATES, true)) $row[2] = $missing;
+    } elseif ($state === 'succeeded' && in_array($verdict['key'] ?? null, ['unprotected', 'look'], true) && isset($computer['checked_at'])
+        && strtotime($installation['updated_at'] . ' UTC') >= $computer['checked_at'] && ($verdict['record']['malware']['infected'] ?? '') !== 'yes') {
+        // The last check was before the end of this installation, so it cannot know it. An infection is told at once.
+        $row = ['installing', 'check_now', 'Installed. The next check shows whether it is protected.'];
     } else {
         $row = mp_bd_computer_report_row($verdict, $computer);
         if ($state !== null && $state !== 'succeeded' && $row[0] !== 'protected') {
@@ -119,7 +125,7 @@ function mp_bd_computer_report_row(array $verdict, array $computer): array
         case 'look':
             // Milepost asks only about the computer's own name. A shared display name is a hint without a question.
             if (!empty($verdict['name_only'])) return $refusal === 'match_needs_answer' ? MP_BD_REFUSAL_STATUS[$refusal] : ['look', 'open_computer', $why];
-            return mp_bd_computer_look_row($why, $computer['endpoint'] ?? null, $report);
+            return mp_bd_computer_look_row($why, $verdict['record'] ?? null, $report);
         case 'unprotected':
             if (in_array($platform, ['macos', 'linux'], true)) return MP_BD_REFUSAL_STATUS['platform_not_allowed'];
             if ($platform !== 'windows') return MP_BD_REFUSAL_STATUS['unknown_platform'];
@@ -153,4 +159,23 @@ function mp_bd_computer_look_row(string $why, ?array $endpoint, string $report):
         return ['look', 'open_report', $why . ' Check the licence in GravityZone.'];
     }
     return ['look', 'open_report', preg_replace('/ Open the report\.$/D', '', $why) . ' Open the report to see what to do.'];
+}
+
+/** Where a button leads. Nothing happens there without a check of its own. */
+function mp_bd_computer_button_url(string $button, array $agent): string
+{
+    $id = (int)$agent['id'];
+    $clientId = (int)($agent['client_id'] ?? 0);
+    $computer = 'agent.php?id=' . $id;
+    return match ($button) {
+        'install', 'answer' => bd_customer_install_url($clientId, $id),
+        'update_agent' => $computer . '&tab=details#agent-update',
+        'set_up_client' => mp_bd_workspace_url('setup', $clientId),
+        'open_packages' => mp_bd_workspace_url('products', $clientId),
+        'check_now' => mp_bd_workspace_url('computers', $clientId) . '#client-computers',
+        'watch_progress' => 'bitdefender_progress_view.php?id=' . $id,
+        // Only a client's Windows computer has a Bitdefender card.
+        'open_report', 'open_computer', 'check_computer' => $computer
+            . ($clientId > 0 && mp_agent_platform($agent) === 'windows' ? '&tab=actions#bitdefender-deploy' : ''),
+    };
 }

@@ -118,7 +118,7 @@ function mp_bd_workspace_package_results(array $m): void
               <div><dt>Reported</dt><dd><?= e(mp_bd_workspace_time($package['observed_at'])) ?></dd></div>
             </dl>
             <p><a class="btn-primary" href="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>">Choose a computer</a></p>
-            <p class="bd-help">Choose one computer to review this package and confirm installation. An administrator and a compatible agent are required.</p>
+            <p class="bd-help">Choose one computer, or up to <?= BD_GROUP_MAX_COMPUTERS ?> of one client, to review this package and install it. Admins and technicians can do that.</p>
           </details>
         <?php endforeach; ?>
       </div>
@@ -237,13 +237,38 @@ function mp_bd_workspace_render_choice(array $m): void
 <?php
 }
 
+/** What Milepost can and can't do with Bitdefender, for whoever wonders. */
+function mp_bd_workspace_render_abilities(): void
+{
+    ?>
+  <details class="bd-abilities"><summary>What Milepost can and can't do with Bitdefender</summary>
+    <div>
+      <section><h2>Milepost can</h2><ul>
+        <li>Show which computers Bitdefender protects, for every client.</li>
+        <li>Connect a client to Bitdefender and create its installation package. An admin does that.</li>
+        <li>Install Bitdefender on Windows computers, on up to <?= BD_GROUP_MAX_COMPUTERS ?> of one client at once. Admins and technicians can do that.</li>
+        <li>Wait up to 7 days for a computer that is offline, then install on it.</li>
+        <li>Show how an installation is going and what stopped it.</li>
+        <li>Start a Quick Scan on computers in your own Bitdefender account. See Detailed reports.</li>
+      </ul></section>
+      <section><h2>Milepost can't</h2><ul>
+        <li>Install Bitdefender on Macs or Linux computers.</li>
+        <li>Promise that it works on a Windows server. That has not been tested yet.</li>
+        <li>Promise that another antivirus is removed. That depends on the package and on that product.</li>
+        <li>Uninstall Bitdefender.</li>
+        <li>Change policies, plans, licenses or existing packages, or show the details of an incident. Use GravityZone for that.</li>
+      </ul></section>
+    </div></details>
+<?php
+}
+
 function mp_bd_workspace_render(array $m): void
 {
     $tab = $m['query']['tab'];
     $clientId = $m['clientId'];
     $name = (string)($m['client']['name'] ?? '');
     ?>
-<link rel="stylesheet" href="assets/css/bitdefender.css?v=14">
+<link rel="stylesheet" href="assets/css/bitdefender.css?v=15">
 <div class="bd-workspace">
   <?php /* For one client, the client's crumb and row of tabs (client_dashboard_lead(), the route's), above
            Protection's own head and row; for all clients, nothing. */ ?>
@@ -263,11 +288,13 @@ function mp_bd_workspace_render(array $m): void
       </select><button class="btn-ghost" type="submit">View</button></div>
     </form>
   </div>
+<?php mp_bd_workspace_render_abilities(); ?>
   <?php /* Protection's five parts (MP_BD_WORKSPACE_TABS) and its detailed reports, in the row of tabs
            security.php shows too; the page has already refused anyone else. */ ?>
   <?= mp_tabs('Protection sections', mp_tab_family('protection', (array)($m['user'] ?? []), [], ['client' => (int)$clientId]), $tab) ?>
   <?php if ($clientId > 0): ?><p class="bd-scope">Viewing <?= e($name) ?></p><?php endif; ?>
   <?php if ($m['notice'] !== null): ?><p class="bd-notice" role="<?= $m['notice']['ok'] ? 'status' : 'alert' ?>"><?= e($m['notice']['message']) ?></p><?php endif; ?>
+  <?php foreach ($m['groupResults'] ?? [] as $result) bd_group_result_render($result); ?>
   <?php if (!$m['connected'] && in_array($tab, ['computers', 'billing'], true)): ?>
     <div class="bd-notice"><strong>Bitdefender reports are unavailable.</strong>
       <p>An administrator needs to check this workspace's connection and access.<?= $tab === 'computers' ? ' Your computers are still listed below.' : '' ?></p></div>

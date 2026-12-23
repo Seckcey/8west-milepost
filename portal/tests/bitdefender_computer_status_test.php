@@ -9,16 +9,15 @@ $same = static function (mixed $expected, mixed $actual, string $name) use (&$pa
     $passed++;
 };
 $now = strtotime('2026-12-13T14:25:00Z');
-$facts = ['report' => 'ok', 'platform' => 'windows', 'endpoint' => null, 'online' => true, 'refusal' => null];
+$facts = ['report' => 'ok', 'platform' => 'windows', 'online' => true, 'refusal' => null];
 /** The real verdict on this evidence, and the facts that belong to it. */
 $verdict = static function (array $evidence) use ($now): array {
     return mp_bd_protection_status($evidence + ['platform' => 'windows', 'agent_last_seen_at' => '2026-12-13 14:24:00',
         'report' => ['state' => 'ok', 'checked_at' => gmdate('c', $now)]], $now);
 };
 $status = static function (array $evidence = [], array $over = [], ?array $installation = null) use ($verdict, $facts): array {
-    $state = $evidence['report']['state'] ?? 'ok';
-    return mp_bd_computer_status($verdict($evidence), $installation, $over + ['report' => $state, 'platform' => $evidence['platform'] ?? 'windows',
-        'endpoint' => $evidence[$state === 'ok' ? 'endpoint' : 'account_endpoint'] ?? null] + $facts);
+    return mp_bd_computer_status($verdict($evidence), $installation,
+        $over + ['report' => $evidence['report']['state'] ?? 'ok', 'platform' => $evidence['platform'] ?? 'windows'] + $facts);
 };
 $short = static fn(array $s): array => [$s['label'], $s['button'] === null ? null : MP_BD_COMPUTER_BUTTONS[$s['button']], $s['sentence']];
 $row = static function (array $expected, array $actual, string $name) use ($same, $short): void { $same($expected, $short($actual), $name); };
@@ -127,6 +126,22 @@ foreach (['failed', 'canceled', 'unknown'] as $state) {
     $same([$unknown, 'check_now'], [$s['label'], $s['button']], "$state offers no Install while nobody can tell");
     $same([], $status(['endpoint' => $current], [], $installation($state, 'download_failed'))['notes'], "$state is old news once Bitdefender protects the computer");
 }
+
+/* An installation that ended after the last check. That check cannot know it, so it must not say that nothing is there. */
+$ended = static fn(string $state): array => ['updated_at' => gmdate('Y-m-d H:i:s', $now - 60)] + $installation($state, 'download_failed');
+$notChecked = ['Installing', 'Check now', 'Installed. The next check shows whether it is protected.'];
+foreach (['not listed' => [], 'only in the software list' => $managed, 'listed before every part was on' => ['endpoint' => ['protection_state' => 'attention_required'] + $current]] as $name => $evidence) {
+    foreach ([300, 60] as $age) $row($notChecked, $status($evidence, ['checked_at' => $now - $age], $ended('succeeded')), "$name, and installed since");
+    $same($status($evidence), $status($evidence, ['checked_at' => $now - 59], $ended('succeeded')), "$name, checked after the installation");
+}
+$same($status(['endpoint' => $current]), $status(['endpoint' => $current], ['checked_at' => $now - 300], $ended('succeeded')), 'Protected needs no other check');
+$infection = ['endpoint' => ['malware' => ['infected' => 'yes']] + $current];
+$same($status($infection), $status($infection, ['checked_at' => $now - 300], $ended('succeeded')), 'an infection waits for no other check');
+$unavailable = ['report' => ['state' => 'unavailable']];
+$same($status($unavailable), $status($unavailable, ['checked_at' => $now - 300], $ended('succeeded')), 'without a report nobody can tell');
+foreach (['failed', 'canceled', 'unknown'] as $state) {
+    $same($status([], [], $installation($state, 'download_failed')), $status([], ['checked_at' => $now - 300], $ended($state)), "$state is no reason to wait for a check");
+}
 foreach (['', 'something_new'] as $reason) {
     $same(['The last installation did not finish.'], $status([], [], $installation('failed', $reason))['notes'], 'a reason nobody knows is not repeated');
 }
@@ -176,7 +191,7 @@ foreach (MP_BD_REFUSALS_WITHOUT_STATUS as $code) $row([$none, 'Install', $notLis
 
 /* Every key in the code has its place, and only one. */
 $sorted = static function (array $keys): array { sort($keys); return $keys; };
-$same([], array_diff(array_keys(MP_BD_COMPUTER_STATES), array_keys(MP_BD_COMPUTER_STATUSES)), 'every answer of the report has a label');
+$same(true, MP_BD_COMPUTER_STATES == array_diff_key(MP_BD_COMPUTER_STATUSES, ['installing' => '']), 'the report and the list use the same words');
 foreach (array_keys(MP_BD_COMPUTER_STATES) as $key) {
     $s = mp_bd_computer_status(['key' => $key, 'why' => 'Sample.', 'other_av' => [], 'may_install' => false], null, $facts);
     $same([$key, MP_BD_COMPUTER_STATUSES[$key], true], [$s['key'], $s['label'], $s['sentence'] !== ''], "the report's $key keeps its meaning");
@@ -202,5 +217,18 @@ foreach ($unsure as $name => $evidence) {
 }
 $same(['unknown', 'check_now'], [($s = mp_bd_computer_status(['key' => 'something_new'], null, $facts))['key'], $s['button']], 'an answer nobody knows is not a missing Bitdefender');
 $same(['unknown', 'check_now'], [($s = mp_bd_computer_status([], null, []))['key'], $s['button']], 'and neither is no answer');
+
+/* Where each button leads. */
+$pc = ['id' => 11, 'client_id' => 6, 'os_name' => 'Windows 11 Pro'];
+$card = 'agent.php?id=11&tab=actions#bitdefender-deploy';
+$review = 'bitdefender.php?tab=computers&client_id=6&agent_id=11#client-installation';
+$places = ['install' => $review, 'update_agent' => 'agent.php?id=11&tab=details#agent-update', 'set_up_client' => 'bitdefender.php?tab=setup&client_id=6',
+    'open_packages' => 'bitdefender.php?tab=products&client_id=6', 'open_report' => $card, 'check_now' => 'bitdefender.php?tab=computers&client_id=6#client-computers',
+    'answer' => $review, 'open_computer' => $card, 'watch_progress' => 'bitdefender_progress_view.php?id=11', 'check_computer' => $card];
+$same(array_keys(MP_BD_COMPUTER_BUTTONS), array_keys($places), 'every button has a place');
+foreach ($places as $button => $url) $same($url, mp_bd_computer_button_url($button, $pc), $button);
+foreach (['a Mac has no Bitdefender card' => ['os_name' => 'macOS 15'], 'without a client there is nothing on it' => ['client_id' => null]] as $name => $other) {
+    $same('agent.php?id=11', mp_bd_computer_button_url('open_computer', $other + $pc), $name);
+}
 
 echo "$passed checks\nBITDEFENDER COMPUTER STATUS TESTS PASSED\n";

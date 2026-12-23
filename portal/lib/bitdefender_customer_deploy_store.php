@@ -242,15 +242,16 @@ function bd_customer_record_proves(array $record, array $receipt, array $deploym
 
 /**
  * The parts that are on in the approved package, but off or not reported on the computer. For showing only:
- * bd_customer_evidence_ready() alone says when an installation is finished. Only a complete and current report,
- * from after the approval, may name a part.
+ * bd_customer_evidence_ready() alone says when an installation is finished. Only a complete report that was current
+ * when it was read, from after the approval, may name a part.
  *
+ * @param ?int $readAt when a saved report was read
  * @return array{off:list<string>,unreported:list<string>} module keys
  */
-function bd_customer_missing_parts(array $record, array $receipt, array $deployment): array
+function bd_customer_missing_parts(array $record, array $receipt, array $deployment, ?int $readAt = null): array
 {
     $parts = ['off' => [], 'unreported' => []];
-    if (($record['detail_state'] ?? '') !== 'complete' || !bd_customer_fresh($record['observed_at'] ?? null)
+    if (($record['detail_state'] ?? '') !== 'complete' || !bd_customer_fresh($record['observed_at'] ?? null, $readAt)
         || !in_array($record['protection_state'] ?? '', ['agent_current', 'attention_required'], true)
         || ($record['security_agent']['product_version'] ?? '') === ''
         || !bd_deploy_record_seen_since($record, (string)$deployment['created_at'])) return $parts;

@@ -9,6 +9,7 @@ require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/bitdefender_workspace_store.php';
 require_once __DIR__ . '/../lib/bitdefender_workspace_view.php';
 require_once __DIR__ . '/../lib/bitdefender_saved_computers.php';
+require_once __DIR__ . '/../lib/bitdefender_group_view.php';   // what came of installing on several computers
 require_once __DIR__ . '/../lib/bitdefender_setup_actions.php';
 require_once __DIR__ . '/../lib/client_dashboard.php';   // client_dashboard_lead(), for one client's Protection
 
@@ -183,6 +184,7 @@ if (is_array($flash) && ($flash['tenant_id'] ?? null) === $tenantId && ($flash['
     unset($_SESSION['bd_provision_notice']);
 }
 if ($installNotice !== null) unset($_SESSION['bd_install_notice']);
+$model['groupResults'] = $tab === 'computers' && $clientId > 0 ? bd_group_take_results($_SESSION, $tenantId, $clientId) : [];
 // The live review of one computer puts its one-time review_token on this page, so that page is drawn as a
 // secret page from the start: no Westy script beside the token, no search, nothing cached, and its scripts
 // may ask for that review and nothing else.

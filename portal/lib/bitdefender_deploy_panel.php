@@ -5,6 +5,7 @@ require_once __DIR__ . '/bitdefender_deploy_store.php';
 require_once __DIR__ . '/bitdefender_workspace.php';
 require_once __DIR__ . '/bitdefender_install_reason_view.php';
 require_once __DIR__ . '/bitdefender_protection_store.php';
+require_once __DIR__ . '/bitdefender_computer_status.php';
 
 function bd_deploy_panel_heading(array $user): string
 {
@@ -132,8 +133,8 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?ar
       <?php if (!$unavailable || !in_array($context['eligibility']['reason'], ['customer_gateway_unavailable', 'customer_gateway_busy', 'customer_gateway_slow'], true)): ?>
         <p class="muted"><?php bd_customer_install_render_reason($context, (int)($agent['client_id'] ?? 0)); ?></p>
       <?php endif; ?>
-      <?php if ($installStep === 'update_agent'): $next = mp_bd_protection_next($agent, $status); ?>
-        <p><a href="<?= e($next['href']) ?>"><?= e($next['text']) ?></a></p>
+      <?php if ($installStep === 'update_agent'): ?>
+        <p><a href="<?= e(mp_bd_computer_button_url('update_agent', $agent)) ?>"><?= e(MP_BD_COMPUTER_BUTTONS['update_agent']) ?></a></p>
       <?php endif; ?>
     <?php elseif ($context['catalogue_error'] !== null): ?>
       <p class="muted">Milepost could not read the installation packages right now. Try again shortly.</p>

@@ -106,7 +106,8 @@ foreach (MP_BD_SAVED_KINDS as $kind => [$aboutClient]) {
     ft_check(is_array($answer['payload']) && $answer['payload'] !== [] || $kind === 'account_computers', "$kind has its answer");
 }
 $stored = implode("\n", $pdo->query('SELECT payload FROM bitdefender_saved_status')->fetchAll(PDO::FETCH_COLUMN));
-foreach (['Private policy name', str_repeat('c', 64), 'product_version', 'facts_hash', 'http'] as $private) ft_check(!str_contains($stored, $private), "$private is not stored");
+foreach (['Private policy name', str_repeat('c', 64), 'facts_hash', 'http'] as $private) ft_check(!str_contains($stored, $private), "$private is not stored");
+ft_same(['8.test', $modules], [$read(1, 'computers')['payload'][0]['security_agent']['product_version'], $read(1, 'computers')['payload'][0]['modules']], 'what names a part that is still off');
 ft_same($company(1), $read(1, 'computers')['company_ref'], 'an answer remembers whose company it is about');
 ft_same('PC-1', $read(1, 'computers')['payload'][0]['name'], 'the computer is there');
 ft_same(['GET'], array_values(array_unique(array_map(static fn(string $asked): string => strtok($asked, ' '), $g->asked))), 'a refresh only ever reads');
@@ -482,16 +483,19 @@ $saved = $list(1, [], $now);
 $live = bd_customer_read('8west', $customer(1), 'endpoints', $raw, $transport);
 $report = ['checked_at' => gmdate('c', $read(1, 'computers')['checked_at'])] + mp_bd_protection_from_read($clients[array_search(1, array_column($clients, 'id'))], $live);
 $expected = mp_bd_protection_client(mp_bd_protection_local($pdo, 1), $report, null, 1, $now);
-ft_same($expected['counts'], $saved['counts'], 'the same counts as the live page');
-foreach ($saved['rows'] as $row) {
-    ft_same($expected['computers'][(int)$row['agent']['id']], $row['state'], 'the same verdict as the live page for ' . $row['name']);
-    ft_same(mp_bd_protection_next($row['agent'], $row['state']), $row['next'], 'and the same next step');
-}
+// A saved record keeps fewer fields than a live one.
+$said = static fn(array $state): array => ['record' => $state['record']['endpoint_ref'] ?? null] + $state;
+foreach ($saved['rows'] as $row) ft_same($said($expected['computers'][(int)$row['agent']['id']]), $said($row['state']), 'the same verdict as the live page for ' . $row['name']);
+$steps = static fn(array $list): array => array_map(static fn(array $status): array => [$status['key'], $status['button']], array_column($list['rows'], 'status', 'name'));
+ft_same(['PC-3' => ['unprotected', 'install'], 'PC-4' => ['unprotected', 'install'], 'PC-5' => ['unprotected', 'install'], 'PC-6' => ['unprotected', 'install'],
+    'PC-2' => ['look', 'open_report'], 'PC-1' => ['protected', 'open_report']], $steps($saved), 'each computer with its status and its button, what needs someone first');
+ft_same(['unprotected' => 4, 'look' => 1, 'installing' => 0, 'protected' => 1, 'unknown' => 0], $saved['counts'], 'counted by status');
+ft_same(['Other antivirus: Norton 360'], array_column($saved['rows'], 'status', 'name')['PC-6']['notes'], 'with what else protects it');
 ft_same([6, 6, 1, 3, 3], [$saved['total'], $saved['covered'], $saved['counts']['protected'], $saved['reported'], $saved['active_licenses']], 'the totals of one client');
 ft_same(['NOT-OURS'], array_column($saved['unlinked'], 'name'), 'a Bitdefender computer Milepost does not know');
 ft_same(['ok', 'live', null], [$saved['report'], $saved['account']['payload']['last_source_mode'], $saved['chosen']], 'where the client and the account stand');
 $chosen = $list(1, ['agent' => 12, 'q' => 'pc-1'])['chosen'];
-ft_same([12, $expected['computers'][12]], [(int)$chosen['agent']['id'], $chosen['state']], 'one chosen computer, whatever the list is filtered by');
+ft_same([12, $said($expected['computers'][12])], [(int)$chosen['agent']['id'], $said($chosen['state'])], 'one chosen computer, whatever the list is filtered by');
 ft_same(null, $list(3, ['agent' => 12])['chosen'], 'but none of another client');
 // An archived computer's link and a record someone called an old one count as little here as on the computer's own page.
 $agent(18, 1, 'GONE');
@@ -504,7 +508,7 @@ $pdo->prepare("INSERT INTO bitdefender_match_decisions(tenant_id,agent_id,client
 $expected = mp_bd_protection_client(mp_bd_protection_local($pdo, 1), $report, null, 1, $now);
 $again = $list(1, [], $now);
 ft_same('protected', $expected['computers'][10]['key'], 'the live verdict');
-ft_same($expected['computers'][10], array_column($again['rows'], 'state', 'name')['PC-1'], 'the same verdict from saved status');
+ft_same($said($expected['computers'][10]), $said(array_column($again['rows'], 'state', 'name')['PC-1']), 'the same verdict from saved status');
 ft_same([['NOT-OURS', 'unlinked']], array_map(static fn(array $e): array => [$e['name'], $e['mapping_state']], $again['unlinked']), 'and only the unknown computer is not linked');
 // After a reinstall Bitdefender can list one computer twice. The record that is online speaks for it, else the one seen last.
 $pdo->exec("DELETE FROM bitdefender_match_decisions WHERE decision='old_record'");
@@ -514,16 +518,88 @@ $live = bd_customer_read('8west', $customer(1), 'endpoints', $raw, $transport);
 $report = ['checked_at' => gmdate('c', $read(1, 'computers')['checked_at'])] + mp_bd_protection_from_read($clients[array_search(1, array_column($clients, 'id'))], $live);
 $twice = mp_bd_protection_client(mp_bd_protection_local($pdo, 1), $report, null, 1)['computers'][10];
 ft_same('protected', $twice['key'], 'two records of one computer: the live verdict');
-ft_same($twice, array_column($list(1)['rows'], 'state', 'name')['PC-1'], 'and the same verdict from saved status');
+ft_same($said($twice), $said(array_column($list(1)['rows'], 'state', 'name')['PC-1']), 'and the same verdict from saved status');
 $g->computers[1][2] = $computer(3, 'NOT-OURS');
 $refresh(1, 'computers');
 $pdo->exec('DELETE FROM bitdefender_deployments');
 $pdo->exec("DELETE FROM bitdefender_match_decisions WHERE decision='old_record'");
 $pdo->exec('DELETE FROM agents WHERE id=18');
 
+/* ── An installation comes before the report ── */
+$insertInstallation = $pdo->prepare("INSERT INTO bitdefender_deployments(tenant_id,agent_id,package_ref,package_name,state,state_reason,correlation_id,idempotency_key,requested_by,ticket_hash,endpoint_ref,
+    match_confidence,created_at,updated_at) VALUES(1,?,?,'Package',?,?,UUID(),UUID(),1,SHA2(UUID(),256),?,'none',UTC_TIMESTAMP() - INTERVAL 1 HOUR,UTC_TIMESTAMP() - INTERVAL ? SECOND)");
+$installation = static function (int $agent, string $state, int $age = 1800, string $reason = '', ?string $endpoint = null) use ($pdo, $insertInstallation): int {
+    $insertInstallation->execute([$agent, 'pkg_' . str_repeat('1', 32), $state, $reason, $endpoint, $age]);
+    return (int)$pdo->lastInsertId();
+};
+$status = static fn(string $name, int $client = 1, ?int $now = null): array => array_column($list($client, [], $now)['rows'], 'status', 'name')[$name];
+$short = static fn(array $status): array => [$status['key'], $status['button'], $status['sentence'], $status['notes']];
+$waits = ['installing', 'watch_progress', 'Waiting for the computer to check in.', []];
+$open = $installation(12, 'requested');
+ft_same($waits, $short($status('PC-3')), 'an installation that waits');
+$installation(12, 'failed', 60, 'download_failed');
+ft_same($waits, $short($status('PC-3')), 'the open one counts, not the newest');
+$busy = $list(1);
+ft_same([['unprotected' => 3, 'look' => 1, 'installing' => 1, 'protected' => 1, 'unknown' => 0], ['PC-4', 'PC-5', 'PC-6', 'PC-2', 'PC-3', 'PC-1']],
+    [$busy['counts'], array_column($busy['rows'], 'name')], 'it is counted once, behind what needs someone');
+ft_same(['PC-3'], array_column($list(0, ['state' => 'installing'])['rows'], 'name'), 'and can be shown alone');
+$pdo->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP() - INTERVAL 1 DAY WHERE id=12');
+ft_same('This computer is offline. The installation starts when it is back.', $status('PC-3')['sentence'], 'what an offline computer waits for');
+$pdo->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP() WHERE id=12');
+$pdo->exec("DELETE FROM bitdefender_deployments WHERE id=$open");
+$failed = $status('PC-3');
+ft_same(['unprotected', 'install', true], [$failed['key'], $failed['button'], str_starts_with($failed['notes'][0], 'The last installation did not finish: ')], 'a failed one is told next to the report');
+$installation(12, 'succeeded', 3000);
+ft_check(!str_contains(implode(' ', $status('PC-3')['notes']), 'did not finish'), 'until a later one worked');
+// This one ended after the last check. That check says nothing about it.
+$installation(12, 'succeeded', 0);
+ft_same(['installing', 'check_now', 'Installed. The next check shows whether it is protected.', []], $short($status('PC-3')), 'installed, and not checked since');
+$pdo->exec('UPDATE bitdefender_deployments SET updated_at=UTC_TIMESTAMP() - INTERVAL 5 SECOND WHERE updated_at > UTC_TIMESTAMP() - INTERVAL 5 SECOND');
+$refresh(1, 'computers');
+ft_same(['unprotected', 'install'], $steps($list(1))['PC-3'], 'after the next check that check decides');
+$pdo->exec('DELETE FROM bitdefender_deployments');
+// The part of the package that keeps an installation open, from the saved report.
+$pdo->exec("INSERT INTO jobs(id,agent_id,job_type,payload,status) VALUES(900,10,'bitdefender_install','{}','done')");
+$parts = $installation(10, 'policy_applied', 600, '', $ref(1));
+$receipt = $pdo->prepare("INSERT INTO bitdefender_customer_deployments(deployment_id,tenant_id,client_id,job_id,tenant_slug,customer_id,company_ref,mapping_revision,package_facts) VALUES(?,1,1,900,'8west',?,?,1,?)");
+$receipt->execute([$parts, $customer(1), $company(1), json_encode(['name' => 'Package', 'modules' => $modules])]);
+$confirming = 'Installed. Waiting for Bitdefender to confirm it.';
+ft_same(['installing', 'watch_progress', $confirming, []], $short($status('PC-1')), 'every part is on, and Bitdefender has not confirmed the installation');
+$g->computers[1][0] = $computer(1, 'PC-1', ['last_seen_at' => gmdate('Y-m-d\TH:i:s\Z'), 'modules' => ['edr_sensor' => 'disabled'] + $modules]);
+$refresh(1, 'computers');
+$off = 'Bitdefender is on this computer, but these parts of the package are still off: EDR sensor.';
+ft_check(str_starts_with($status('PC-1')['sentence'], $off), 'the part that is off');
+ft_check(str_starts_with($status('PC-1', now: $read(1, 'computers')['checked_at'] + 3000)['sentence'], $off), 'as long as that check is shown');
+$pdo->exec("UPDATE bitdefender_saved_status SET payload=JSON_REMOVE(payload,'$.d[0].security_agent.product_version','$.d[0].modules') WHERE kind='computers' AND scope_id=1");
+ft_same($confirming, $status('PC-1')['sentence'], 'an answer saved before names were kept names none');
+$pdo->exec('DELETE FROM bitdefender_customer_deployments');
+$refresh(1, 'computers');
+ft_same($confirming, $status('PC-1')['sentence'], 'nor does an installation whose package nobody knows');
+$pdo->exec('DELETE FROM bitdefender_deployments');
+$g->computers[1][0] = $computer(1, 'PC-1');
+// What keeps Milepost from installing.
+$g->computers[1][] = $computer(5, 'PC-5');
+$refresh(1, 'computers');
+$pdo->exec("UPDATE agents SET agent_version='1.0.0' WHERE id=13");
+$pdo->exec("UPDATE agents SET os_name='macOS 15' WHERE id=15");
+ft_same(['PC-3' => ['unprotected', 'install'], 'PC-4' => ['unprotected', 'update_agent'], 'PC-6' => ['unprotected', null], 'PC-2' => ['look', 'open_report'], 'PC-5' => ['look', 'answer'],
+    'PC-1' => ['protected', 'open_report']], $steps($list(1)), 'an old agent, a Mac, and a record with this computer\'s name');
+$pdo->exec("UPDATE agents SET agent_version='1.32.0', os_name='Windows 11' WHERE id IN (13,15)");
+array_pop($g->computers[1]);
+$refresh(1, 'computers');
+// "No antivirus seen" counts where nothing is being done about it.
+$pdo->prepare('UPDATE inventory SET data_json=?, updated_at=UTC_TIMESTAMP() - INTERVAL 20 SECOND WHERE agent_id=15')->execute([$software('Private Tool')]);
+ft_same([1, 'PC-6'], [($bare = $list(1))['no_av'], $bare['rows'][0]['name']], 'a computer without any antivirus comes first');
+$installation(15, 'installing');
+ft_same([0, 'installing'], [($bare = $list(1))['no_av'], array_column($bare['rows'], 'status', 'name')['PC-6']['key']], 'but not while Bitdefender is being installed there');
+$pdo->exec('DELETE FROM bitdefender_deployments');
+$pdo->prepare('UPDATE inventory SET data_json=? WHERE agent_id=15')->execute([$software('Norton 360')]);
+$pdo->exec('DELETE FROM bitdefender_saved_software WHERE agent_id=15');
+
 $all = $list(0);
 ft_same([7, 6, null, null], [$all['total'], $all['covered'], $all['unlinked'], $all['report']], 'all clients: the computer without a client is listed and not covered');
 ft_same('Unassigned', array_column($all['rows'], 'client', 'name')['LOOSE'], 'and named so');
+ft_same(['unknown', 'open_computer'], $steps($all)['LOOSE'], 'nobody can tell before it has a client');
 ft_same(1, $list(0, ['q' => 'pc-3'])['matches'], 'search by computer');
 ft_same(6, $list(0, ['q' => ' ONE '])['matches'], 'search by client');
 foreach (['%', '_', "'", '\\', '<b>'] as $odd) ft_same(0, $list(0, ['q' => $odd])['matches'], "$odd is plain text");
@@ -533,7 +609,7 @@ ft_same(['PC-1'], array_column($list(0, ['state' => 'protected'])['rows'], 'name
 // A computer that moved to another client since the check.
 $pdo->exec('UPDATE agents SET client_id=3 WHERE id=10');
 $moved = array_column($list(0)['rows'], null, 'name')['PC-1'];
-ft_same(['Three', 'look'], [$moved['client'], $moved['state']['key']], 'it is listed under its client of today and takes nothing from the old one');
+ft_same(['Three', 'look', 'open_computer'], [$moved['client'], $moved['status']['key'], $moved['status']['button']], 'it is listed under its client of today and takes nothing from the old one');
 $pdo->exec('UPDATE agents SET client_id=1 WHERE id=10');
 
 // Failures, old answers and no answers.
@@ -555,7 +631,7 @@ ft_same([6, 0, null, $read(1, 'computers')['checked_at']], [$expired['counts']['
 ft_check(str_starts_with($expired['rows'][0]['state']['why'], 'Last checked ') && !$expired['rows'][0]['state']['may_install'], 'with the time of the last check, and nothing to install');
 $pdo->exec('DELETE FROM bitdefender_saved_status WHERE scope_id=1');
 $none = $list(1);
-ft_same([6, 0, null], [$none['counts']['unknown'], $none['covered'], $none['reported']], 'never checked: cannot tell');
+ft_same([6, 0, null, 'check_now'], [$none['counts']['unknown'], $none['covered'], $none['reported'], $none['rows'][0]['status']['button']], 'never checked: cannot tell');
 ft_check(str_starts_with($none['rows'][0]['state']['why'], 'Not checked yet.'), 'and says so');
 
 // Not connected clients, and a test connection.
@@ -564,6 +640,7 @@ foreach (['summary', 'companies', 'account_computers'] as $kind) $refresh(0, $ki
 $refresh(1, 'computers');
 ft_check(str_contains($list(1, ['q' => 'pc-6'])['rows'][0]['state']['why'], 'not connected'), 'a client that is not connected');
 ft_same('not_connected', $list(1)['report'], 'is told apart from one that was not read');
+ft_same(['unprotected', 'set_up_client'], $steps($list(1))['PC-6'], 'and connecting it comes first');
 // For its computers the account's own list can speak. Then the time of that list counts, not the time of the page.
 $agent(19, 4, 'PC-7');
 $seen = gmdate('Y-m-d\TH:i:s\Z', time() - 60);
@@ -608,7 +685,7 @@ ft_check(str_starts_with($off()['rows'][0]['state']['why'], 'Not checked yet.'),
 $refresh(0, 'account_computers');
 $g->mode = 'mock';
 $refresh(0, 'summary');
-ft_same('This connection returns test data, not a real report.', $list(1)['rows'][0]['state']['why'], 'a test connection is no report');
+ft_same('This connection returns test data, not a real report.', $list(1)['rows'][0]['status']['sentence'], 'a test connection is no report');
 
 $pdo->exec('DELETE FROM clients WHERE id=3');
 ft_same(0, (int)$one('SELECT COUNT(*) FROM bitdefender_saved_status WHERE scope_id=3'), 'a deleted client leaves nothing');

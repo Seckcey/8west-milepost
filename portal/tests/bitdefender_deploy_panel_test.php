@@ -154,7 +154,7 @@ panel_check(preg_match('~<section class="card" id="bitdefender-deploy">\s*<div d
     && str_contains($html, e($protection['notes'][0])) && strpos($html, e($protection['why'])) < strpos($html, 'An admin or technician must confirm'),
     'the same verdict as the directory comes first, even without installation rights');
 $blocked = $render(['customer' => ['client_id' => 23], 'protection' => mp_bd_protection_status(['report' => ['state' => 'mock']])]);
-panel_check(str_contains($blocked, 'Cannot tell') && !str_contains($blocked, 'Review client installation') && $noControls($blocked),
+panel_check(str_contains($blocked, 'Can&#039;t tell') && !str_contains($blocked, 'Review client installation') && $noControls($blocked),
     'an installation link requires a verdict that allows installation');
 $hint = mp_bd_protection_status(['report' => $report, 'platform' => 'windows', 'possible_match' => true], strtotime($report['checked_at']));
 $html = $render(['customer' => ['client_id' => 23], 'protection' => $hint]);
@@ -216,7 +216,7 @@ panel_check(str_contains($failedPanel, e("Milepost could not read this client's 
     && !str_contains($failedPanel, bd_deploy_reason_text('customer_gateway_unavailable')) && $noControls($failedPanel),
     'a failed report explains how to reload once without offering installation');
 $unread = $render(['protection' => $unknown] + $match);
-panel_check(str_contains($unread, 'Cannot tell') && str_contains($unread, 'Installation history')
+panel_check(str_contains($unread, 'Can&#039;t tell') && str_contains($unread, 'Installation history')
     && str_contains($unread, 'bitdefender_confirm_match') && str_contains($unread, 'Back desk')
     && str_contains($render(['protection' => $unknown]), 'bitdefender_deploy'), 'a report failure keeps the normal receipt, choices and eligible forms');
 panel_check(bd_deploy_reason_text('already_protected') === 'Bitdefender is already installed, so Milepost will not install it again.',

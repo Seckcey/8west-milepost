@@ -1,13 +1,15 @@
 <?php
 declare(strict_types=1);
 /**
- * The list of computers on the Protection pages: every managed computer with its verdict from the saved
+ * The list of computers on the Protection pages: every managed computer with its status from the saved
  * answers and Milepost's own data, counted over the whole list and shown one page at a time.
  */
+require_once __DIR__ . '/render.php';   // agent_is_online()
 require_once __DIR__ . '/bitdefender_saved_status.php';
 require_once __DIR__ . '/bitdefender_saved_software.php';
 require_once __DIR__ . '/bitdefender_protection_store.php';
 require_once __DIR__ . '/bitdefender_match_store.php';
+require_once __DIR__ . '/bitdefender_computer_status.php';
 
 const MP_BD_COMPUTERS_PER_PAGE = 100;
 
@@ -33,6 +35,32 @@ function mp_bd_saved_links(PDO $pdo): array
         WHERE d.tenant_id = :tenant AND d.endpoint_ref IS NOT NULL AND a.is_archived = 0');
     $st->execute(['tenant' => tenant_require(), 'agent_tenant' => tenant_require()]);
     return $st->fetchAll(PDO::FETCH_ASSOC);
+}
+
+/** Each computer's installation, as its own page picks it: the open one, else the newest. The package's parts only while one can keep it open. */
+function mp_bd_saved_installations(PDO $pdo, int $clientId): array
+{
+    $in = static fn(array $states): string => "d.state IN ('" . implode("','", $states) . "')";
+    $st = tenant_prepare($pdo, "SELECT d.agent_id, d.state, d.state_reason, d.created_at, d.updated_at, JSON_EXTRACT(r.package_facts, '$.modules') AS modules
+        FROM bitdefender_deployments d JOIN agents a ON a.id = d.agent_id AND a.tenant_id = :agent_tenant
+        LEFT JOIN bitdefender_customer_deployments r ON r.tenant_id = d.tenant_id AND r.deployment_id = d.id AND " . $in(BD_MISSING_PARTS_STATES) . '
+        WHERE d.tenant_id = :tenant AND a.is_archived = 0' . ($clientId > 0 ? ' AND a.client_id = :client' : '') . '
+        ORDER BY d.agent_id, ' . $in(bd_deploy_terminal_states()) . ', d.id DESC');
+    $st->execute(['tenant' => tenant_require(), 'agent_tenant' => tenant_require()] + ($clientId > 0 ? ['client' => $clientId] : []));
+    $out = [];
+    while ($row = $st->fetch(PDO::FETCH_ASSOC)) $out[(int)$row['agent_id']] ??= $row;
+    return $out;
+}
+
+/** What Milepost knows about one computer beside the report's verdict. $checkedAt is when that report was read. */
+function mp_bd_saved_facts(array $agent, array $verdict, ?array $installation, string $report, int $checkedAt): array
+{
+    $decision = mp_agent_job_decision($agent, 'bitdefender_install');
+    $modules = json_decode((string)($installation['modules'] ?? ''), true);
+    return ['report' => $report, 'checked_at' => $checkedAt, 'platform' => mp_agent_platform($agent), 'online' => agent_is_online($agent),
+        'refusal' => !empty($verdict['own_name']) ? 'match_needs_answer' : ($decision['ok'] ? null : $decision['reason']),
+        'missing_parts' => is_array($modules) && isset($verdict['record'])
+            ? bd_customer_missing_parts($verdict['record'], ['package' => ['modules' => $modules]], $installation, $checkedAt) : null];
 }
 
 /**
@@ -66,7 +94,9 @@ function mp_bd_saved_report(?array $client, ?array $answer, bool $customersOn, ?
  * report is where one client stands (ok, not_connected, unavailable, mock), account the saved account report,
  * chosen the computer named in $view, whatever the list shows.
  *
- * @param array{state?:string,q?:string,page?:int,agent?:int} $view one state, a search text, a page from 1, one computer
+ * A row's state is the report's verdict, its status what the list says about the computer. Everything is counted by status.
+ *
+ * @param array{state?:string,q?:string,page?:int,agent?:int} $view one status, a search text, a page from 1, one computer
  * @return array{rows:list<array>,counts:array<string,int>,total:int,covered:int,no_av:int,matches:int,page:int,pages:int,
  *   oldest:?int,newest:?int,expired:?int,late:int,failed:array<int,array{at:int,code:string,shown:bool}>,unlinked:?list<array>,reported:?int,active_licenses:?int,
  *   report:?string,account:?array,chosen:?array{agent:array,state:array}}
@@ -84,6 +114,7 @@ function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $cl
     $groups = $clientId > 0 ? [$clientId => []] : [];
     foreach (mp_bd_saved_agents($pdo, $clientId) as $agent) $groups[(int)$agent['client_id']][(int)$agent['id']] = $agent;
     $software = mp_bd_software_facts($pdo, $clientId > 0 ? $clientId : null);
+    $installations = mp_bd_saved_installations($pdo, $clientId);
     $linksByRef = $linksByAgent = $answersByAgent = $answersByRef = [];
     foreach (mp_bd_saved_links($pdo) as $link) {
         $linksByRef[$link['endpoint_ref']][] = $link;
@@ -96,8 +127,8 @@ function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $cl
         }
     } catch (BdMatchAnswersUnavailable) { /* This only words a status. Every decision reads the answers itself. */ }
 
-    $order = array_flip(array_keys(MP_BD_COMPUTER_STATES));
-    $result = ['counts' => array_fill_keys(array_keys(MP_BD_COMPUTER_STATES), 0), 'total' => 0, 'covered' => 0, 'no_av' => 0,
+    $order = array_flip(array_keys(MP_BD_COMPUTER_STATUSES));
+    $result = ['counts' => array_fill_keys(array_keys(MP_BD_COMPUTER_STATUSES), 0), 'total' => 0, 'covered' => 0, 'no_av' => 0,
         'oldest' => null, 'newest' => null, 'expired' => null, 'late' => 0, 'failed' => [], 'unlinked' => null, 'reported' => null, 'active_licenses' => null,
         'report' => null, 'account' => $answers[0]['summary'] ?? null, 'chosen' => null];
     $rows = [];
@@ -146,16 +177,18 @@ function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $cl
         foreach ($agents as $agent => $row) {
             $state = $states[$agent];
             if ($unread !== null) $state = ['why' => $unread, 'since' => null] + $state;
-            $result['total']++;
-            $result['counts'][$state['key']]++;
-            if ($read) $result['covered']++;
-            $warning = $state['av_status'] === 'none_seen';
-            if ($warning) $result['no_av']++;
-            $name = (string)($row['display_name'] ?: $row['hostname']);
             unset($row['rtp'], $row['sampled_at']);
+            $installation = $installations[$agent] ?? null;
+            $status = mp_bd_computer_status($state, $installation, mp_bd_saved_facts($row, $state, $installation, $report['state'], strtotime($report['checked_at'])));
+            $result['total']++;
+            $result['counts'][$status['key']]++;
+            if ($read) $result['covered']++;
+            $noAv = $status['key'] === 'unprotected' && $state['av_status'] === 'none_seen';
+            if ($noAv) $result['no_av']++;
+            $name = (string)($row['display_name'] ?: $row['hostname']);
             if ($agent === ($view['agent'] ?? 0)) $result['chosen'] = ['agent' => $row, 'state' => $state];
-            $rows[] = ['agent' => $row, 'state' => $state, 'client' => (string)($client['name'] ?? 'Unassigned'), 'name' => $name,
-                'sort' => [$order[$state['key']], !$warning, mb_strtolower($name), $agent]];
+            $rows[] = ['agent' => $row, 'state' => $state, 'status' => $status, 'no_av' => $noAv, 'client' => (string)($client['name'] ?? 'Unassigned'), 'name' => $name,
+                'sort' => [$order[$status['key']], !$noAv, mb_strtolower($name), $agent]];
         }
         if ($clientId > 0 && $report['state'] === 'ok') {
             $refs = array_column($endpoints, null, 'endpoint_ref');
@@ -174,15 +207,11 @@ function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $cl
 
     $search = mb_strtolower(trim((string)($view['q'] ?? '')));
     $only = $view['state'] ?? '';
-    $rows = array_values(array_filter($rows, static fn(array $row): bool => ($only === '' || $row['state']['key'] === $only)
+    $rows = array_values(array_filter($rows, static fn(array $row): bool => ($only === '' || $row['status']['key'] === $only)
         && ($search === '' || str_contains(mb_strtolower($row['name'] . "\n" . $row['agent']['hostname'] . "\n" . $row['client']), $search))));
     usort($rows, static fn(array $a, array $b): int => $a['sort'] <=> $b['sort']);
     $pages = max(1, (int)ceil(count($rows) / MP_BD_COMPUTERS_PER_PAGE));
     $page = min($pages, max(1, (int)($view['page'] ?? 1)));
     $shown = array_slice($rows, ($page - 1) * MP_BD_COMPUTERS_PER_PAGE, MP_BD_COMPUTERS_PER_PAGE);
-    foreach ($shown as &$row) {
-        unset($row['sort']);
-        $row['next'] = mp_bd_protection_next($row['agent'], $row['state']);
-    }
-    return ['rows' => $shown, 'matches' => count($rows), 'page' => $page, 'pages' => $pages] + $result;
+    return ['rows' => array_map(static fn(array $row): array => array_diff_key($row, ['sort' => true]), $shown), 'matches' => count($rows), 'page' => $page, 'pages' => $pages] + $result;
 }

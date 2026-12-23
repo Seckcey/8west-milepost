@@ -9,8 +9,6 @@ declare(strict_types=1);
  */
 require_once __DIR__ . '/bitdefender_deploy_store.php';
 
-const BD_GROUP_MAX_COMPUTERS = 10;
-
 /** The chosen computers without repeats, or null when this is not a list of them. A form without a tick sends none. */
 function bd_group_ids(mixed $posted): ?array
 {

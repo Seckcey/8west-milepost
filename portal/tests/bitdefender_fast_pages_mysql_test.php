@@ -171,11 +171,11 @@ $get = static function (string $query) use ($cookies, $app): array {
 $rows = static fn(string $html): array => preg_match_all('~<a class="bd-device-name" href="agent\.php\?id=(\d+)~', $html, $m) ? array_map('intval', $m[1]) : [];
 $counts = static function (array $ids) use ($truth): array {
     $found = array_count_values(array_intersect_key($truth, array_flip($ids)));
-    return array_map(static fn(string $state): int => $found[$state] ?? 0, array_combine($states = array_keys(MP_BD_COMPUTER_STATES), $states));
+    return array_map(static fn(string $state): int => $found[$state] ?? 0, array_combine($states = array_keys(MP_BD_COMPUTER_STATUSES), $states));
 };
 $tiles = static function (string $html): array {
     $found = [];
-    foreach (MP_BD_COMPUTER_STATES as $key => $label) $found[$key] = preg_match('~aria-label="' . preg_quote($label, '~') . ': (\d+)\. Show these computers"~', $html, $m) === 1 ? (int)$m[1] : null;
+    foreach (MP_BD_COMPUTER_STATUSES as $key => $label) $found[$key] = preg_match('~aria-label="' . preg_quote($label, '~') . ': (\d+)\. Show these computers"~', $html, $m) === 1 ? (int)$m[1] : null;
     return $found;
 };
 
@@ -193,7 +193,7 @@ foreach ([1000, 1299, 1300, 2999] as $id) ft_same([$id], $rows($get("tab=compute
 foreach ([100, 150, 195, 199] as $c) {
     $ids = array_keys($owner, $c, true);
     $html = $get("tab=computers&client_id=$c")[0];
-    ft_same([min(100, count($ids)), $ids === [] ? array_fill_keys(array_keys(MP_BD_COMPUTER_STATES), null) : $counts($ids)], [count($rows($html)), $tiles($html)], "the computers of client $c");
+    ft_same([min(100, count($ids)), $ids === [] ? array_fill_keys(array_keys(MP_BD_COMPUTER_STATUSES), null) : $counts($ids)], [count($rows($html)), $tiles($html)], "the computers of client $c");
 }
 
 /* ── How long a page takes until everything is in it ── */

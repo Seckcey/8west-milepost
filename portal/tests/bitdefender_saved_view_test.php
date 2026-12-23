@@ -14,15 +14,14 @@ function sv_check(bool $ok, string $what): void
     $passed++;
 }
 $now = gmmktime(14, 31, 0, 12, 22, 2026);
-$row = static fn(int $id, string $key, string $name, array $state = [], array $next = []): array => [
-    'agent' => ['id' => $id, 'client_id' => 21, 'hostname' => $name, 'os_name' => 'Windows 11', 'agent_version' => '1.40.2', 'last_seen_at' => '2026-12-22 14:20:00', 'capabilities_json' => '["powershell_jobs"]'],
-    'state' => $state + ['key' => $key, 'label' => MP_BD_COMPUTER_STATES[$key], 'why' => 'Because.', 'since' => null, 'av_status' => null, 'notes' => []],
-    'client' => 'Dune & Co', 'name' => $name,
-    'next' => $next + ['text' => 'Review protection', 'href' => 'agent.php?id=' . $id . '&tab=actions#bitdefender-deploy']];
-$list = ['rows' => [
-        $row(1, 'unprotected', '<b>front</b>', ['av_status' => 'none_seen', 'notes' => ['A "note" <i>here</i>']], ['text' => 'Install protection', 'href' => 'bitdefender.php?tab=computers&client_id=21&agent_id=1#client-installation']),
-        $row(2, 'protected', 'back-office')],
-    'counts' => ['unprotected' => 1, 'look' => 0, 'protected' => 200, 'unknown' => 9], 'total' => 210, 'covered' => 205, 'no_av' => 1, 'matches' => 210, 'page' => 2, 'pages' => 3,
+$row = static fn(int $id, string $key, string $name, ?string $button = 'open_report', array $status = [], bool $noAv = false, string $os = 'Windows 11'): array => [
+    'agent' => ['id' => $id, 'client_id' => 21, 'hostname' => $name, 'os_name' => $os, 'agent_version' => '1.40.2', 'last_seen_at' => '2026-12-22 14:20:00', 'capabilities_json' => '["powershell_jobs"]'],
+    'state' => ['key' => 'unknown'], 'status' => $status + ['key' => $key, 'label' => MP_BD_COMPUTER_STATUSES[$key], 'sentence' => 'Because.', 'button' => $button, 'notes' => []],
+    'no_av' => $noAv, 'client' => 'Dune & Co', 'name' => $name];
+$front = $row(1, 'unprotected', '<b>front</b>', 'install', ['sentence' => 'Not <u>listed</u>.', 'notes' => ['A "note" <i>here</i>']], true);
+$installing = $row(3, 'installing', 'till-3', 'watch_progress');
+$list = ['rows' => [$front, $row(4, 'unprotected', 'till-4', 'install'), $installing, $row(2, 'protected', 'back-office')],
+    'counts' => ['unprotected' => 2, 'look' => 0, 'installing' => 1, 'protected' => 200, 'unknown' => 7], 'total' => 210, 'covered' => 205, 'no_av' => 1, 'matches' => 210, 'page' => 2, 'pages' => 3,
     'oldest' => $now - 360, 'newest' => $now - 360, 'late' => 0, 'failed' => [], 'unlinked' => null, 'reported' => null, 'active_licenses' => null];
 $names = [21 => 'Dune & Co', 22 => 'Harbor', 23 => 'alpha', 24 => 'Bay', 25 => 'Cove', 26 => 'Dock', 27 => 'Echo'];
 $plain = ['state' => '', 'q' => '', 'page' => 1];
@@ -32,13 +31,17 @@ $draw = static function (array $change = [], array $view = [], int $client = 21,
     return (string)ob_get_clean();
 };
 if (in_array('--html', $argv, true)) {
-    echo json_encode(['page' => $draw(), 'fresh' => $draw(['oldest' => $now, 'newest' => $now, 'matches' => 211, 'total' => 211], whole: false), 'all' => $draw(client: 0)], JSON_THROW_ON_ERROR);
+    $many = array_map(static fn(int $id): array => $row($id, 'unprotected', "pc-$id", 'install'), range(1, 11));
+    $quiet = [$row(1, 'unknown', 'front', 'check_now'), $row(2, 'protected', 'back-office')];
+    echo json_encode(['page' => $draw(['rows' => $quiet]), 'fresh' => $draw(['rows' => $quiet, 'oldest' => $now, 'newest' => $now, 'matches' => 211, 'total' => 211], whole: false),
+        'all' => $draw(['rows' => $quiet], client: 0), 'installing' => $draw(), 'done' => $draw(['rows' => [$row(3, 'protected', 'till-3')]], whole: false), 'many' => $draw(['rows' => $many])], JSON_THROW_ON_ERROR);
     exit;
 }
 
 /* ── The address ── */
 sv_check(mp_bd_saved_list_query([]) === $plain, 'nothing chosen');
 sv_check(mp_bd_saved_list_query(['state' => 'look', 'q' => '  50%_"x ', 'page' => '7']) === ['state' => 'look', 'q' => '50%_"x', 'page' => 7], 'state, search and page');
+foreach (array_keys(MP_BD_COMPUTER_STATUSES) as $state) sv_check(mp_bd_saved_list_query(['state' => $state])['state'] === $state, "every status can be chosen: $state");
 sv_check(mb_strlen(mp_bd_saved_list_query(['q' => str_repeat('é', 500)])['q']) === MP_BD_SAVED_SEARCH_MAX, 'a long search is cut between characters');
 foreach ([['state' => 'other'], ['state' => ['look']], ['q' => ['a']], ['q' => "\xff"], ['page' => '0'], ['page' => '-1'], ['page' => '01'], ['page' => ['1']], ['page' => '9999999']] as $bad) {
     sv_check(mp_bd_saved_list_query($bad) === null, 'refused: ' . json_encode($bad, JSON_PARTIAL_OUTPUT_ON_ERROR));
@@ -64,23 +67,43 @@ $many = $draw(['failed' => array_fill_keys(array_keys($names), ['at' => $now, 'c
 sv_check(str_contains($many, 'failed for 7 clients: alpha, Bay, Cove, Dock, Dune &amp; Co and 2 more.'), 'failed clients are named, five at most');
 
 /* ── The list ── */
-sv_check(!str_contains($html, '<b>front') && str_contains($html, '&lt;b&gt;front&lt;/b&gt;') && !str_contains($html, '<i>here') && str_contains($html, 'data-bd-csrf="token&quot;x"'), 'every text is escaped');
-sv_check(substr_count($html, 'data-bd-computer-row') === 2 && str_contains($html, MP_BD_NO_AV) && str_contains($html, 'of 205 checked') && str_contains($html, '5 without a current check'), 'rows and totals');
-sv_check(str_contains($html, 'class="btn-ghost btn-sm" href="bitdefender.php?tab=computers&amp;client_id=21&amp;agent_id=1#client-installation">Install protection'), 'the next step');
+sv_check(!str_contains($html, '<b>front') && str_contains($html, '&lt;b&gt;front&lt;/b&gt;') && !str_contains($html, '<i>here') && !str_contains($html, '<u>listed') && str_contains($html, 'data-bd-csrf="token&quot;x"'), 'every text is escaped');
+sv_check(substr_count($html, 'data-bd-computer-row') === 4 && substr_count($html, MP_BD_NO_AV) === 1 && str_contains($html, 'of 205 checked') && str_contains($html, '5 without a current check'), 'rows and totals');
+$rows = static fn(string $html): array => array_slice(explode('<tr data-bd-computer-row', $html), 1);
+sv_check(str_starts_with($rows($html)[0], ' data-bd-state="unprotected">') && str_contains($rows($html)[0], '<small>Not &lt;u&gt;listed&lt;/u&gt;.</small>') && str_contains($rows($html)[0], '<small>A &quot;note&quot; &lt;i&gt;here&lt;/i&gt;</small>'),
+    'one computer: its status, one sentence and what else matters');
+$button = static fn(string $row): array => preg_match_all('~<a class="btn-ghost btn-sm" href="([^"]+)"([^>]*)>([^<]+)</a>~', $row, $m, PREG_SET_ORDER) ? array_map(static fn(array $one): array => [html_entity_decode($one[1]), trim($one[2]), $one[3]], $m) : [];
+sv_check($button($rows($html)[0]) === [['bitdefender.php?tab=computers&client_id=21&agent_id=1#client-installation', '', 'Install']], 'one button');
+sv_check($button($rows($html)[2]) === [['bitdefender_progress_view.php?id=3', 'target="mp-bd-progress-3" rel="noopener"', 'Watch progress']], 'progress has a window of its own');
+sv_check($button($rows($draw(['rows' => [$row(5, 'unknown', 'x', 'check_now')]]))[0]) === [['bitdefender.php?tab=computers&client_id=21#client-computers', 'data-bd-check-row', 'Check now']], 'a row that needs a check asks for the client');
+sv_check($button($rows($draw(['rows' => [$row(5, 'unprotected', 'mac', null, os: 'macOS 15')]]))[0]) === [], 'and none where Milepost can do nothing');
+foreach (MP_BD_COMPUTER_STATUSES as $key => $label) {
+    sv_check(str_contains($html, 'aria-label="' . e($label) . ': ' . $list['counts'][$key] . '. Show these computers"') && str_contains($html, 'state=' . $key . '#client-computers"'), "a tile and a filter for $label");
+}
+sv_check(!str_contains($html, 'Dune &amp; Co</td>') && str_contains($draw(client: 0), '<td data-label="Client">Dune &amp; Co</td>'), 'the client is named where there are several');
 sv_check(preg_match('/<form(?![^>]*method="get")/', $html) === 0, 'the list can submit nothing but a search');
 $view = ['state' => 'protected', 'q' => 'a&"b', 'page' => 2];
 $filtered = $draw(['matches' => 130], $view);
 sv_check(str_contains($filtered, '130 of 210 computers match.') && str_contains($filtered, 'value="a&amp;&quot;b"') && str_contains($filtered, '<input type="hidden" name="state" value="protected">'), 'the search keeps the state');
 sv_check(str_contains($filtered, 'rel="next" href="bitdefender.php?tab=computers&amp;client_id=21&amp;state=protected&amp;q=a%26%22b&amp;page=3#client-computers"'), 'the next page keeps state and search');
 sv_check(str_contains($filtered, 'rel="prev" href="bitdefender.php?tab=computers&amp;client_id=21&amp;state=protected&amp;q=a%26%22b#client-computers"'), 'the first page has no number');
-sv_check(preg_match('/href="([^"]+)"[^>]*>Cannot tell/', $filtered, $m) === 1 && !str_contains($m[1], 'page=') && str_contains($m[1], 'q=a'), 'another state starts at its first page');
+sv_check(preg_match('/href="([^"]+)"[^>]*>Can&#039;t tell/', $filtered, $m) === 1 && !str_contains($m[1], 'page=') && str_contains($m[1], 'q=a'), 'another state starts at its first page');
 sv_check(substr_count($filtered, 'aria-current="true"') === 1, 'one state is marked');
 sv_check(!str_contains($draw(['page' => 1, 'pages' => 1]), 'Pages of computers'), 'no pager for one page');
 sv_check(str_contains($draw(['rows' => [], 'matches' => 0], ['q' => 'zzz']), 'No computers match this filter and search.'), 'nothing found');
-$zero = $draw(['rows' => [], 'matches' => 0, 'total' => 0, 'covered' => 0, 'oldest' => null, 'newest' => null, 'counts' => array_fill_keys(array_keys(MP_BD_COMPUTER_STATES), 0)]);
+$zero = $draw(['rows' => [], 'matches' => 0, 'total' => 0, 'covered' => 0, 'oldest' => null, 'newest' => null, 'counts' => array_fill_keys(array_keys(MP_BD_COMPUTER_STATUSES), 0)]);
 sv_check(str_contains($zero, 'No managed computers in this view.') && !str_contains($zero, 'type="search"'), 'a client without computers');
 $other = $draw(['unlinked' => [['name' => '<u>spare</u>', 'mapping_state' => 'needs_review', 'protection_state' => 'agent_current', 'detail_state' => 'complete', 'license_state' => 'active']], 'reported' => 3, 'active_licenses' => 2]);
 sv_check(str_contains($other, '1 computer in Bitdefender is') && str_contains($other, '&lt;u&gt;spare') && str_contains($other, 'Two links disagree') && str_contains($other, 'License: Active'), 'computers only Bitdefender knows');
+
+/* ── Choosing several computers for one installation ── */
+$box = static fn(int $id, string $name): string => '<input type="checkbox" form="bd-group" name="agent_ids[]" value="' . $id . '" aria-label="Choose ' . $name . '">';
+sv_check(str_contains($rows($html)[0], $box(1, '&lt;b&gt;front&lt;/b&gt;')) && str_contains($rows($html)[1], $box(4, 'till-4')) && substr_count($html, 'type="checkbox"') === 2, 'only computers Milepost would install on can be ticked, and none is ticked before');
+sv_check(preg_match('~<form id="bd-group"[^>]*method="get" action="bitdefender_group.php" data-bd-max="10">\s*<input type="hidden" name="client_id" value="21">.*?up to 10 .*?<button[^>]*type="submit">Review installation</button>\s*</form>~s', $html) === 1, 'what is ticked goes to the one review');
+$server = $row(6, 'unprotected', 'dc', 'install', os: 'Windows Server 2022');
+$one = $draw(['rows' => [$front, $server, $installing]]);
+sv_check(!str_contains($one, 'type="checkbox"') && !str_contains($one, 'bd-group') && $button($rows($one)[1])[0][2] === 'Install', 'a server is installed by itself, and one computer alone needs no list');
+sv_check(!str_contains($draw(client: 0), 'type="checkbox"') && !str_contains($draw(client: 0), 'bd-group'), 'computers of several clients cannot be put together');
 
 /* ── The client's connection and the account ── */
 $unconnected = $draw(['report' => 'not_connected']);

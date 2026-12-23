@@ -19,30 +19,30 @@ $check = static function (array $e, string $label, string $why, array $notes = [
     }
     return $s;
 };
-$check(['report' => ['state' => 'mock'], 'endpoint' => $current], 'Cannot tell', 'This connection returns test data, not a real report.');
-$check(['report' => ['state' => 'no_client']], 'Cannot tell', 'This computer is not assigned to a client, so no Bitdefender report covers it.');
-$check(['report' => ['state' => 'unavailable'], 'account_endpoint' => $current] + $managed, 'Cannot tell',
+$check(['report' => ['state' => 'mock'], 'endpoint' => $current], "Can't tell", 'This connection returns test data, not a real report.');
+$check(['report' => ['state' => 'no_client']], "Can't tell", 'This computer is not assigned to a client, so no Bitdefender report covers it.');
+$check(['report' => ['state' => 'unavailable'], 'account_endpoint' => $current] + $managed, "Can't tell",
     "Milepost could not read this client's Bitdefender report just now (14:25 UTC). Try again.",
     ['Its software list (Dec 11) shows Bitdefender Endpoint Security Tools installed.']);
 $check(['endpoint' => ['malware' => ['infected' => 'yes'], 'detail_state' => 'stale'] + $signatures],
-    'Needs a look', 'Bitdefender reports an infection on this computer.');
+    'Needs attention', 'Bitdefender reports an infection on this computer.');
 foreach (['stale', 'unavailable', 'partial', ''] as $detail) {
-    $check(['endpoint' => ['detail_state' => $detail] + $current], 'Needs a look',
+    $check(['endpoint' => ['detail_state' => $detail] + $current], 'Needs attention',
         'Bitdefender has this computer, but its details could not be read (Dec 13).');
 }
-$check(['endpoint' => $signatures, 'agent_last_seen_at' => '2026-12-11 22:01:00'], 'Needs a look',
+$check(['endpoint' => $signatures, 'agent_last_seen_at' => '2026-12-11 22:01:00'], 'Needs attention',
     'Bitdefender is installed. This computer has been offline since Dec 11, so its virus definitions are from Dec 9. It should update when it is back online.');
-$check(['endpoint' => $signatures], 'Needs a look',
+$check(['endpoint' => $signatures], 'Needs attention',
     'Bitdefender is installed but its virus definitions are out of date (last update Dec 9) although the computer is online.');
-$check(['endpoint' => ['product_outdated' => true] + $current], 'Needs a look', 'Bitdefender is installed but the program itself is out of date.');
+$check(['endpoint' => ['product_outdated' => true] + $current], 'Needs attention', 'Bitdefender is installed but the program itself is out of date.');
 foreach (['expired' => 'expired', 'pending_authentication' => 'waiting for activation'] as $code => $word) {
-    $check(['endpoint' => ['license_state' => $code] + $current], 'Needs a look', "Bitdefender is installed but its licence is $word.");
+    $check(['endpoint' => ['license_state' => $code] + $current], 'Needs attention', "Bitdefender is installed but its licence is $word.");
 }
 foreach (['attention_required', 'not_enrolled', 'stale', 'something_new'] as $state) {
-    $check(['endpoint' => ['protection_state' => $state] + $current], 'Needs a look',
+    $check(['endpoint' => ['protection_state' => $state] + $current], 'Needs attention',
         'Bitdefender is installed and reports a problem. Open the report.');
 }
-$check(['endpoint' => ['protection_state' => 'unknown'] + $current], 'Needs a look',
+$check(['endpoint' => ['protection_state' => 'unknown'] + $current], 'Needs attention',
     'Bitdefender is installed, but it has not confirmed that every protection check is passing. Open the report.');
 $healthy = 'Bitdefender reports this computer is protected and up to date (checked 14:25 UTC).';
 $check(['endpoint' => $current], 'Protected', $healthy);
@@ -50,27 +50,27 @@ $check(['endpoint' => $current], 'Protected', $healthy);
 foreach (['2026-12-13T02:26:00Z' => '02:26', '2026-12-13T02:25:00Z' => 'Dec 13, 02:25', '2026-12-12T20:00:00Z' => 'Dec 12, 20:00'] as $at => $said) {
     $old = ['report' => ['state' => 'ok', 'checked_at' => $at]];
     $check($old + ['endpoint' => $current], 'Protected', "Bitdefender reports this computer is protected and up to date (checked $said UTC).");
-    $check($old + ['software' => [], 'software_at' => '2026-12-11 03:00:00', 'has_software' => true], 'No managed Bitdefender',
+    $check($old + ['software' => [], 'software_at' => '2026-12-11 03:00:00', 'has_software' => true], 'No 8 West Bitdefender',
         "This client's Bitdefender report (checked $said UTC) does not list this computer.", ['No other antivirus seen in its software list (Dec 11).'], true);
 }
-$check(['possible_match' => true] + $managed, 'Needs a look',
+$check(['possible_match' => true] + $managed, 'Needs attention',
     "Not linked: a computer in this client's Bitdefender has this name. Check before installing.");
-$check($managed, 'Needs a look',
+$check($managed, 'Needs attention',
     "The software list (Dec 11) shows Bitdefender Endpoint Security Tools, but this client's Bitdefender report does not list this computer.");
 $account = ['last_seen_at' => gmdate('c', $now - 30 * 86400), 'protection_state' => 'agent_current'];
-$check($disconnected + $managed + ['account_endpoint' => $account], 'Needs a look',
+$check($disconnected + $managed + ['account_endpoint' => $account], 'Needs attention',
     'Bitdefender Endpoint Security Tools is installed (Dec 11), but this client is not connected to Bitdefender, so Milepost cannot confirm it is working.');
 $check($disconnected + ['account_endpoint' => $account], 'Protected', $healthy,
     ['From the 8 West account report; this client is not connected.']);
-$none = 'No managed Bitdefender';
+$none = 'No 8 West Bitdefender';
 $check(['account_endpoint' => $account], $none, $missing, ['No software list from this computer yet.'], true);
 $check($disconnected + ['software' => ['Sample editor'], 'software_at' => gmdate('c', $now - 14 * 86400)], $none,
     "No Bitdefender from 8 West in this computer's software list (Nov 29). This client is not connected to Bitdefender.",
     ['No other antivirus seen in its software list (Nov 29).']);
-$check($disconnected + ['software_at' => gmdate('c', $now - 14 * 86400 - 1)], 'Cannot tell',
+$check($disconnected + ['software_at' => gmdate('c', $now - 14 * 86400 - 1)], "Can't tell",
     'This client is not connected to Bitdefender, and this computer last sent a software list on Nov 29.');
 $check($disconnected + ['account_endpoint' => ['last_seen_at' => gmdate('c', $now - 30 * 86400 - 1)] + $account],
-    'Cannot tell', 'This client is not connected to Bitdefender, and this computer has never sent a software list.');
+    "Can't tell", 'This client is not connected to Bitdefender, and this computer has never sent a software list.');
 foreach (['macos', 'linux'] as $platform) {
     $check(['platform' => $platform], $none, "Not in this client's Bitdefender report. Milepost installs Bitdefender on Windows only.",
         ['No software list from this computer yet.']);
