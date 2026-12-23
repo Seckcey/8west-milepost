@@ -56,10 +56,10 @@ sv_check(str_contains($draw(['late' => 3], [], 0), 'The checks of 3 clients are 
 $none = $draw(['oldest' => null, 'newest' => null, 'covered' => 0]);
 sv_check(str_contains($none, 'There is no current check to show.') && str_contains($none, '210 without a current check'), 'no check is said');
 sv_check(!str_contains($draw(['oldest' => null, 'newest' => null, 'covered' => 210]), 'no current check'), 'a client that is not connected misses no check');
-$failed = $draw(['failed' => [21 => ['at' => $now - 60, 'code' => 'busy']]]);
+$failed = $draw(['failed' => [21 => ['at' => $now - 60, 'code' => 'busy', 'shown' => true]]]);
 sv_check(str_contains($failed, 'Checked 6 minutes ago') && str_contains($failed, 'The last try, 1 minute ago (14:30 UTC), failed: Bitdefender was busy. The earlier answer is shown.'), 'a failure stands apart from the answer');
-sv_check(!str_contains($draw(['oldest' => null, 'newest' => null, 'covered' => 0, 'failed' => [21 => ['at' => $now, 'code' => 'slow']]]), 'earlier answer'), 'no earlier answer is claimed when there is none');
-$many = $draw(['failed' => array_fill_keys(array_keys($names), ['at' => $now, 'code' => 'slow'])], [], 0);
+sv_check(!str_contains($draw(['failed' => [21 => ['at' => $now, 'code' => 'slow', 'shown' => false]]]), 'earlier answer'), 'no earlier answer is claimed when there is none');
+$many = $draw(['failed' => array_fill_keys(array_keys($names), ['at' => $now, 'code' => 'slow', 'shown' => true])], [], 0);
 sv_check(str_contains($many, 'failed for 7 clients: alpha, Bay, Cove, Dock, Dune &amp; Co and 2 more.'), 'failed clients are named, five at most');
 
 /* ── The list ── */

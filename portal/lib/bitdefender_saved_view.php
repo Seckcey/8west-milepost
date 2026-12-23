@@ -105,7 +105,7 @@ function mp_bd_saved_words(array $list, int $clientId, array $clientNames, int $
     if ($list['failed'] !== []) {
         if ($clientId > 0) {
             $failure = reset($list['failed']);
-            $out['failed'] = mp_bd_saved_failure($failure['at'], $failure['code'], $list['oldest'] !== null, $now);
+            $out['failed'] = mp_bd_saved_failure($failure['at'], $failure['code'], $failure['shown'], $now);
         } else {
             $names = array_map(static fn(int $id): string => (string)($clientNames[$id] ?? 'Unassigned'), array_keys($list['failed']));
             sort($names, SORT_NATURAL | SORT_FLAG_CASE);

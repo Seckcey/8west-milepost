@@ -34,7 +34,7 @@ try {
         fwrite(STDOUT, "Bitdefender status: the previous run is still working.\n"); $mpHeartbeat?->finish(0); exit(0);
     }
     $total = ['software' => 0, 'saved' => 0, 'failed' => 0, 'skipped' => 0, 'calls' => 0, 'left' => 0];
-    $answered = false;
+    $answered = null;   // whether any tenant got an answer lately; null while no tenant was looked at
     $slug = static function (int $tenant) use ($pdo, $config): ?string {
         $slug = bd_deploy_tenant_slug($pdo, $tenant);
         return $slug !== null && mp_security_gateway_tenant_allowed($slug, $config) ? $slug : null;
@@ -47,8 +47,9 @@ try {
     fwrite(STDOUT, 'Bitdefender status:');
     foreach ($total as $key => $value) fwrite(STDOUT, " $key=$value");
     fwrite(STDOUT, ' failed_tenants=' . $run['failed'] . PHP_EOL);
-    // What fails shows on its own page, also when it fails every time. No answer to anything for a while is a problem of this job.
-    $exitCode = $run['exit_code'] !== 0 || ($total['failed'] > 0 && !$answered) ? 1 : 0;
+    // What fails shows on its own page, also when it fails every time. No answer to anything for a while is a problem of
+    // this job, also in a run that asks nothing because every question waits after its failures.
+    $exitCode = $run['exit_code'] !== 0 || $answered === false ? 1 : 0;
     $mpHeartbeat?->finish($exitCode); exit($exitCode);
 } catch (Throwable $e) {
     fwrite(STDERR, "Bitdefender status refresh failed.\n"); $mpHeartbeat?->finish(1); exit(1);

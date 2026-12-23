@@ -68,7 +68,7 @@ function mp_bd_saved_report(?array $client, ?array $answer, bool $customersOn, ?
  *
  * @param array{state?:string,q?:string,page?:int,agent?:int} $view one state, a search text, a page from 1, one computer
  * @return array{rows:list<array>,counts:array<string,int>,total:int,covered:int,no_av:int,matches:int,page:int,pages:int,
- *   oldest:?int,newest:?int,late:int,failed:array<int,array{at:int,code:string}>,unlinked:?list<array>,reported:?int,active_licenses:?int,
+ *   oldest:?int,newest:?int,late:int,failed:array<int,array{at:int,code:string,shown:bool}>,unlinked:?list<array>,reported:?int,active_licenses:?int,
  *   report:?string,account:?array,chosen:?array{agent:array,state:array}}
  */
 function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $clientId, bool $customersOn, array $view = [], ?int $now = null): array
@@ -136,8 +136,11 @@ function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $cl
             $result['newest'] = max($result['newest'] ?? 0, ...$times);
             if (in_array('late', array_column($used, 'level'), true)) $result['late']++;
         }
-        foreach ($used as $one) {
-            if ($one['failed_at'] !== null) $result['failed'][$id] ??= ['at' => $one['failed_at'], 'code' => $one['failure_code']];
+        // Whatever could speak for this client and failed is told, also when it has no earlier answer to show.
+        $asked = $customersOn && $report['state'] !== 'not_connected' ? [$answer] : [$answer, $answers[0]['account_computers'] ?? null, $answers[0]['summary'] ?? null];
+        foreach ($asked as $one) {
+            if (($one['failed_at'] ?? null) === null) continue;
+            $result['failed'][$id] ??= ['at' => $one['failed_at'], 'code' => $one['failure_code'], 'shown' => in_array($one['level'], ['current', 'late'], true)];
         }
         foreach ($agents as $agent => $row) {
             $state = $states[$agent];

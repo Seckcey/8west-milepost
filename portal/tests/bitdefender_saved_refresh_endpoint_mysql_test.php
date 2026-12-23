@@ -143,6 +143,8 @@ $pdo->exec('UPDATE bitdefender_saved_status SET checked_at=checked_at - INTERVAL
 $pdo->exec($again);
 ft_same(1, $run()[0], 'half an hour without any answer is one');
 $asked();
+[$exit, $said] = $run();
+ft_same([1, true, []], [$exit, str_contains($said, ' saved=0 failed=0 '), $asked()], 'and stays one while every question waits after its failures: ' . $said);
 $pdo->exec('DELETE FROM bitdefender_saved_status');
 $pdo->query("SELECT GET_LOCK('milepost:bd-status-refresh', 0)")->fetchColumn();
 ft_same([0, "Bitdefender status: the previous run is still working.\n"], $run(), 'a second run leaves at once');
@@ -166,6 +168,9 @@ foreach ([0 => ['8west', 'two'], 300 => ['two', '8west'], 599 => ['two', '8west'
     ft_same($order, array_values(array_unique(file("$app/tenants.log", FILE_IGNORE_NEW_LINES))), "after $at seconds: who is asked first ($said)");
 }
 core_test_put("$app/cron/bitdefender_status_refresh.php", $job);
+$settings['security_gateway']['tenant_slugs'] = ['gone'];
+core_test_put("$app/config/config.php", '<?php return ' . var_export($settings, true) . ';');
+ft_same([0, "Bitdefender status: software=0 saved=0 failed=0 skipped=0 calls=0 left=0 failed_tenants=0\n"], $run(), 'nothing to ask for anyone is no problem');
 core_test_put("$app/config/config.php", $own);
 $asked();
 
