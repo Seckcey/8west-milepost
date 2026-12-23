@@ -238,8 +238,16 @@ basis changes, review the installation again.
    `bitdefender_install`. The technical capability floor remains 1.25.0; the earlier
    1.25.0/1.25.1 installers predate the canary fixes, so use the accepted build.
    The installation page names the computer's other antivirus.
-   Existing protection, ambiguous or stale evidence, another active request, an unavailable package,
-   a changed client assignment or an archived computer blocks installation.
+   The client's current Bitdefender report decides first. A missing or incomplete report, a listed
+   computer, a name match nobody has answered, another installation that is running or waits for a
+   check, an unavailable package, a changed client assignment or an archived computer blocks
+   installation. Milepost then looks at the Bitdefender record of the computer's last installation,
+   in the lists where that record was found: an earlier client's company, or 8 West's own company
+   (the account) for an installation from before client connections existed. The old record blocks
+   only while such a list still shows it or another record that may be this computer, or while
+   Milepost cannot check the list. Otherwise staff can review and start a new installation. This
+   holds for staff installations, included protection and replacements. Paid customer orders have
+   their own check.
    If only the computer's display name matches a Bitdefender record, its page says "Check before
    installing" and links to the installation review.
    If Bitdefender lists a record with the computer's name, staff answer **Is this the same computer?**
@@ -404,6 +412,9 @@ protection with an earlier immediate replacement record is not continued here.
 | Package problem or duplicate name | "The Bitdefender packages of this client changed, or two of them have the same name. Check them in GravityZone." appears when an installation cannot start, when a queued one waits (it goes out by itself once the packages are fine again), and when an installation ended because its package changed. Check the client's Windows packages in GravityZone. |
 | No compatible package | Review the client's Windows package in GravityZone; confirm modules and removal behavior. |
 | Update Milepost agent link | Opens that computer's Device details tab at Monitoring software version in Advanced device details. The destination remains available when the existing update button is unavailable; update eligibility is unchanged. |
+| Old record under another client | "Bitdefender still lists a computer that may be this one, but not under this client. Check its current and previous names in Bitdefender. If you cannot identify the record, contact 8 West IT." Look the computer up in GravityZone, also under earlier names. If Bitdefender is still installed from the other company, uninstall it first. If the record is only a leftover, delete it in GravityZone. The account's own list follows with its next sync, a client's list within minutes. |
+| Old record, report out of date | "Bitdefender information about this computer is out of date, so Milepost cannot tell whether it is already protected. Wait for the next sync." The report of the account's own company is late or incomplete. The next Gateway sync settles it; one runs every 15 minutes. |
+| Old record cannot be checked | "Milepost could not check this computer's earlier Bitdefender record, so it cannot install yet. Try again shortly. If you still see this, contact 8 West IT." Check that the Gateway reaches Bitdefender, that the account and its scheduled sync are switched on, and that the account's own list has fewer than 500 records. The Gateway keeps every record of that list. |
 | Job remains queued | Check that `portal/db/migrations/2026-12-22_bitdefender_install_recovery.sql` is applied; without it, Bitdefender jobs stay queued and no link is requested. Check agent presence, version and capability. If Milepost cannot check Bitdefender before sending the job, only that installation waits, 1 to 15 minutes between tries, while other work on the computer continues. The progress window shows why and adds "Milepost tries again by itself. Other work on this computer continues." |
 | Ownership, mapping, review, role or approval changed | Resolve the assignment, package, match answer or role change and review a new installation; do not replay an old confirmation. Someone who signs out or loses their role while Milepost waits for Bitdefender starts nothing and changes nothing. A requester role change after the first link request ends the installation. A damaged approval ends an installation that has no delivered link, or moves one with a delivered link to `pending_verification`. |
 | Awaiting enrollment, name match or re-enrolled computer | Check the exact company in GravityZone and wait for fresh provider evidence. Details of a switched-off computer count only when Bitdefender last saw it after the approval. Answer **Is this the same computer?** (or **Link this computer** on the computer page) when Bitdefender lists a matching name. If only the display name matches, follow "Check before installing" to the installation review. For a re-enrolled computer, archive its old Milepost entry first so its Bitdefender record becomes a question for the new entry. After 24 hours in `awaiting_enrollment` or `reboot_required` without confirmation, the installation moves to `pending_verification`. |
@@ -447,9 +458,13 @@ link yet ends without one when its computer asks. Paid customer orders have thei
 To roll back the portal by hand:
 
 1. Switch off `security_gateway.customer_companies_enabled` and `security_gateway.deploy_enabled`.
-2. Run `deploy.sh --rollback`.
-3. Leave the three tables and three triggers from
+2. Stop the SNMP network monitoring if it is on. `deploy.sh` refuses to start, for a rollback too,
+   while it is running or stopping. Record the active choices first and stop it the way
+   [deploy/README.md](../deploy/README.md) describes for an SNMP release.
+3. Run `deploy.sh --rollback`.
+4. Leave the three tables and three triggers from
    `portal/db/migrations/2026-12-22_bitdefender_install_recovery.sql` in place.
+5. Turn SNMP network monitoring on again after the rollback, with the choices recorded before.
 
 Computers in `pending_verification` stay reserved until the newer version is back. A computer that
 got its link and then ends without proof joins them. If those switches stay on during a rollback,

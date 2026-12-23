@@ -31,7 +31,7 @@ function progress_case(string $name, callable $check): void
 $refusals = [
     'role_not_allowed', 'confirmation_mismatch', 'package_ref_invalid', 'tenant_not_enabled', 'form_invalid',
     'endpoint_archived', 'unknown_job_type', 'unknown_platform', 'platform_not_allowed', 'capability_missing',
-    'agent_version_unsupported', 'deployment_in_flight', 'already_protected', 'provider_evidence_stale',
+    'agent_version_unsupported', 'deployment_in_flight', 'already_protected', 'record_elsewhere', 'record_unread', 'provider_evidence_stale',
     'provider_evidence_unknown', 'customer_evidence_unavailable', 'customer_company_not_linked',
     'customer_gateway_unavailable', 'customer_gateway_busy', 'customer_gateway_slow', 'customer_mapping_changed',
     'match_needs_answer', 'no_package_available', 'package_not_offered',
@@ -57,6 +57,12 @@ progress_case('an unknown refusal still tells staff the installation was refused
     $message = 'This computer cannot receive a Bitdefender deployment right now.';
     return bd_deploy_reason_text('unrecognized') === $message
         && bd_deploy_outcome_text('unrecognized') === 'No further installation details are available.';
+});
+progress_case('only the refusal that a sync can settle asks staff to wait for one', static function () {
+    $waits = array_filter(bd_deploy_refusal_codes(), static fn(string $code): bool => stripos(bd_deploy_reason_text($code), 'sync') !== false);
+    return array_values($waits) === ['provider_evidence_stale']
+        && bd_deploy_reason_text('record_unread') === 'Milepost could not check this computer\'s earlier Bitdefender record, so it cannot install yet. Try again shortly. If you still see this, contact 8 West IT.'
+        && bd_deploy_reason_text('record_elsewhere') === 'Bitdefender still lists a computer that may be this one, but not under this client. Check its current and previous names in Bitdefender. If you cannot identify the record, contact 8 West IT.';
 });
 foreach (['agent_version_unsupported', 'capability_missing'] as $code) {
     progress_case("$code names the supported version", static fn() =>
