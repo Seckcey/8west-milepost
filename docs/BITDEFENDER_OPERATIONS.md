@@ -643,6 +643,11 @@ To stop staff installations, included protection and replacements without a roll
 link yet ends without one when its computer asks. Paid customer orders have their own switch,
 `customer_security_orders.enabled`; see [Customer security orders](CUSTOMER_SECURITY_ORDERS.md).
 
+**Threats** has a switch of its own, `security_gateway.customer_incidents_enabled` (boolean `true`),
+beside `customer_companies_enabled`. The Security Gateway needs `GATEWAY_CUSTOMER_INCIDENTS_ENABLED`
+as well. While Milepost's switch is off, the tab, its links and its addresses are gone and Bitdefender
+is not asked for incidents.
+
 To roll back the portal by hand:
 
 1. Switch off `security_gateway.customer_companies_enabled` and `security_gateway.deploy_enabled`.

@@ -10,6 +10,7 @@ declare(strict_types=1);
  */
 require_once __DIR__ . '/tenancy.php';
 require_once __DIR__ . '/bitdefender_customer_deployment.php';
+require_once __DIR__ . '/bitdefender_incidents.php';
 
 const MP_BD_SAVED_VERSION = 1;              // raise it whenever a stored shape changes
 const MP_BD_SAVED_LATE_SECONDS = 3600;      // older than usual: shown, with a notice
@@ -18,10 +19,16 @@ const MP_BD_SAVED_LEASE_SECONDS = 120;      // longer than any one refresh may t
 const MP_BD_SAVED_BACKOFF_SECONDS = [300, 600, 1200, 1800];
 const MP_BD_SAVED_SILENT_SECONDS = 1800;    // no answer to anything for this long: the background check itself has a problem
 
-/** Kind => [about one client?, seconds until it is asked again]. */
+/** Bitdefender does not let Milepost read this at all: an answer too, and it seldom changes. */
+const MP_BD_SAVED_REFUSED_SECONDS = 21600;
+
+/**
+ * Kind => [about one client?, seconds until it is asked again]. The background check runs every 300 seconds. The
+ * incidents come due a little earlier, so that every run asks for them and not every other one.
+ */
 const MP_BD_SAVED_KINDS = [
     'summary' => [false, 600], 'companies' => [false, 600], 'account_computers' => [false, 600], 'account_packages' => [false, 3600],
-    'computers' => [true, 600], 'creations' => [true, 21600], 'packages' => [true, 21600], 'plan' => [true, 21600],
+    'computers' => [true, 600], 'incidents' => [true, 240], 'creations' => [true, 21600], 'packages' => [true, 21600], 'plan' => [true, 21600],
 ];
 
 /** The fields a page shows. Anything else a read returns, package hashes included, is not stored. */
@@ -60,6 +67,8 @@ function mp_bd_saved_project(string $kind, array $data): array
         'packages', 'account_packages' => array_map($only(MP_BD_SAVED_PACKAGE_FIELDS), array_values($data)),
         'plan' => ['subscription' => $only(['protection_model', 'expired', 'observed_at'])($data['subscription']), 'changeable_to' => $data['changeable_to']],
         'creations' => array_map($only(['operation_ref', 'kind', 'name', 'state', 'error_code', 'rejection_code']), array_values($data)),
+        // The list only. The details of an incident hold command lines and names of people and are never saved.
+        'incidents' => ['open_total' => $data['open_total'], 'total' => $data['total'], 'items' => array_map($only(MP_BD_INCIDENT_FIELDS), $data['items'])],
     };
 }
 
@@ -79,6 +88,9 @@ function mp_bd_saved_level(string $state, ?int $checked, int $now, int $interval
  * The saved answers of the bound tenant: [scope][kind] => state, payload, company_ref, checked_at, level,
  * failed_at, failure_code. Times are Unix times. $clientIds null means every client; the account is always
  * included. A question nobody asked yet has no entry, and one that no longer counts has the level "none".
+ *
+ * The state is none, ok, not_connected or refused: Bitdefender does not let Milepost read this client's incidents. The
+ * table knows the first three. A refusal stands there as ok with the payload {"refused":true}.
  */
 function mp_bd_saved_read(PDO $pdo, string $source, ?array $clientIds, array $kinds, ?int $now = null): array
 {
@@ -108,10 +120,11 @@ function mp_bd_saved_read(PDO $pdo, string $source, ?array $clientIds, array $ki
         }
         $payload = $row['payload'] === null ? null : json_decode($row['payload'], true);
         if ($row['state'] === 'ok' && (($payload['v'] ?? null) !== MP_BD_SAVED_VERSION || !is_array($payload['d'] ?? null))) $row['state'] = 'none';
+        if ($row['state'] === 'ok' && $payload['d'] === ['refused' => true]) $row['state'] = 'refused';
         $checked = $row['state'] === 'none' ? null : $time($row['checked_at']);
         $out[$scope][$row['kind']] = ['state' => $row['state'], 'payload' => $row['state'] === 'ok' ? $payload['d'] : null,
             'company_ref' => $row['company_ref'], 'customer_id' => $row['customer_id'], 'checked_at' => $checked,
-            'level' => mp_bd_saved_level($row['state'], $checked, $now, MP_BD_SAVED_KINDS[$row['kind']][1]),
+            'level' => mp_bd_saved_level($row['state'], $checked, $now, $row['state'] === 'refused' ? MP_BD_SAVED_REFUSED_SECONDS : MP_BD_SAVED_KINDS[$row['kind']][1]),
             'failed_at' => $time($row['failed_at']), 'failure_code' => $row['failure_code']];
     }
     $companies = $out[0]['companies'] ?? null;
@@ -211,17 +224,19 @@ function mp_bd_saved_leave(PDO $pdo, array $ticket): bool
  * Save what the owner of a refresh found. False when it no longer owns the question or the client has
  * another customer identity by now; then nothing of the answer is kept.
  *
- * @param array{state?:string,data?:array,company_ref?:string,checked_at?:int,failure?:string} $outcome
+ * @param array{state?:string,data?:array,company_ref?:string,checked_at?:int,failure?:string} $outcome state: ok, not_connected or refused
  */
 function mp_bd_saved_finish(PDO $pdo, array $ticket, array $outcome, ?int $now = null): bool
 {
     $failure = $outcome['failure'] ?? null;
+    $refused = ($outcome['state'] ?? '') === 'refused';
+    if ($refused) $outcome = ['state' => 'ok', 'data' => ['refused' => true]] + $outcome;
     $payload = ($outcome['state'] ?? '') !== 'ok' ? null
-        : json_encode(['v' => MP_BD_SAVED_VERSION, 'd' => mp_bd_saved_project($ticket['kind'], $outcome['data'])], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+        : json_encode(['v' => MP_BD_SAVED_VERSION, 'd' => $refused ? $outcome['data'] : mp_bd_saved_project($ticket['kind'], $outcome['data'])], JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     if ($payload !== null && (mp_security_gateway_contains_installation_link($outcome['data']) || strlen($payload) > MP_SECURITY_GATEWAY_MAX_RESPONSE_BYTES)) {
         [$failure, $payload] = ['unavailable', null];
     }
-    return mp_bd_saved_transaction($pdo, static function () use ($pdo, $ticket, $outcome, $failure, $payload, $now): bool {
+    return mp_bd_saved_transaction($pdo, static function () use ($pdo, $ticket, $outcome, $failure, $refused, $payload, $now): bool {
         $now ??= time();
         $moved = $ticket['scope'] > 0 && mp_bd_saved_customer($pdo, $ticket['scope']) !== $ticket['customer_id'];
         $st = tenant_prepare($pdo, 'SELECT failures FROM bitdefender_saved_status
@@ -246,7 +261,7 @@ function mp_bd_saved_finish(PDO $pdo, array $ticket, array $outcome, ?int $now =
             $checked = $outcome['checked_at'] ?? $ticket['started'];
             $set = "state = ?, company_ref = ?, payload = ?, checked_at = ?, failed_at = NULL, failure_code = '', failures = 0, due_at = ?";
             $values = [$outcome['state'], $outcome['company_ref'] ?? '', $payload, mp_bd_saved_utc($checked),
-                mp_bd_saved_utc($checked + MP_BD_SAVED_KINDS[$ticket['kind']][1])];
+                mp_bd_saved_utc($checked + ($refused ? MP_BD_SAVED_REFUSED_SECONDS : MP_BD_SAVED_KINDS[$ticket['kind']][1]))];
         }
         tenant_prepare($pdo, "UPDATE bitdefender_saved_status SET $set, refresh_owner = NULL, refresh_started_at = NULL
             WHERE tenant_id = ? AND scope_id = ? AND kind = ? AND refresh_owner = ?")->execute([...$values, ...$key]);

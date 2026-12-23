@@ -27,6 +27,7 @@ function mp_bd_saved_config(string $slug, array $raw, string $kind): ?array
         'summary', 'account_computers' => mp_security_gateway_config($raw),
         'account_packages' => mp_security_gateway_deploy_config($raw),
         'companies', 'computers' => $customer,
+        'incidents' => mp_bd_incidents_config($slug, $raw),
         'packages' => $customer !== null && mp_security_gateway_tenant_allowed($slug, $customer) ? mp_security_gateway_deploy_config($raw) : null,
         'plan' => mp_bd_auto_config($raw),   // shown only beside the choice about EDR, which belongs to automatic setup
         'creations' => mp_bd_provision_config($raw),
@@ -43,7 +44,10 @@ function mp_bd_saved_transport(int $seconds, ?callable $transport = null): calla
         $method === 'GET' ? $within($url, $headers, $seconds, $max, $method, $body) : ['status' => 0, 'body' => '', 'error' => 'transport_error'];
 }
 
-/** One live read as an outcome for mp_bd_saved_finish(). "Not connected" is an answer, not a failure. */
+/** Questions about the company a client is connected to. Without one, "not connected" is their answer. */
+const MP_BD_SAVED_ABOUT_COMPANY = ['computers', 'incidents', 'packages', 'plan'];
+
+/** One live read as an outcome for mp_bd_saved_finish(). "Not connected" and "refused" are answers, not failures. */
 function mp_bd_saved_ask(string $slug, array $raw, string $kind, string $customer, array $config, callable $transport): array
 {
     $read = match ($kind) {
@@ -55,6 +59,7 @@ function mp_bd_saved_ask(string $slug, array $raw, string $kind, string $custome
         'packages' => bd_customer_read($slug, $customer, 'packages', $raw, $transport),
         'plan' => mp_bd_subscription_read($slug, $customer, $config, $transport),
         'creations' => mp_bd_provision_operations($slug, $customer, $config, $transport),
+        'incidents' => mp_bd_incidents_read($slug, $customer, $raw, $transport),
     };
     $asked = [];
     if ($kind === 'computers' && ($read['error'] ?? '') === 'not_found' && !isset($read['reason'])) {
@@ -66,8 +71,10 @@ function mp_bd_saved_ask(string $slug, array $raw, string $kind, string $custome
         $binding = $kind === 'plan' ? $read['data']['binding'] : ($read['binding'] ?? null);
         return $asked + ['state' => 'ok', 'data' => $kind === 'creations' ? $read['data']['operations'] : $read['data'], 'company_ref' => $binding['company_ref'] ?? ''];
     }
+    // Our key has no right to this client's incidents, or its plan has none. Asking again soon would not change that.
+    if (($read['reason'] ?? '') === 'incidents_refused') return ['state' => 'refused'];
     // An older Gateway refuses without a reason. Only the company list can then say "not connected".
-    $about = in_array($kind, ['computers', 'packages', 'plan'], true);
+    $about = in_array($kind, MP_BD_SAVED_ABOUT_COMPANY, true);
     $bound = $about && mp_bd_customer_failure_ambiguous($read) ? mp_bd_customer_bound($slug, $customer, $raw, $transport) : null;
     $failure = mp_bd_customer_failure($read, $bound);
     return $asked + ($about && $failure === 'not_mapped' ? ['state' => 'not_connected'] : ['failure' => $failure === 'not_mapped' ? 'unavailable' : $failure]);
@@ -82,6 +89,7 @@ function mp_bd_saved_calls(string $kind, int $companies, int $items): int
         'companies' => 3 + $companies,
         'plan' => 4 + $companies,
         'computers' => 2 + $items,   // the client's own company, the list, then each computer
+        'incidents' => 3,            // the client's own company, the open ones, the ones that changed last
         default => 4 + $companies + $items,
     };
 }
@@ -112,7 +120,7 @@ function mp_bd_saved_refresh(PDO $pdo, string $slug, array $raw, int $scope, str
     }
     if (isset($ticket['skip'])) return ['result' => $ticket['skip'], 'calls' => 0];
     $current = ($companies['state'] ?? '') === 'ok' && time() - $companies['checked_at'] <= 2 * MP_BD_SAVED_KINDS['companies'][1];
-    if ($current && in_array($kind, ['computers', 'packages', 'plan'], true) && !isset($companies['payload']['bindings'][$ticket['customer_id']])) {
+    if ($current && in_array($kind, MP_BD_SAVED_ABOUT_COMPANY, true) && !isset($companies['payload']['bindings'][$ticket['customer_id']])) {
         $outcome = ['state' => 'not_connected', 'checked_at' => $companies['checked_at']];
         $calls = 0;
     } else {
@@ -125,6 +133,11 @@ function mp_bd_saved_refresh(PDO $pdo, string $slug, array $raw, int $scope, str
         } catch (Throwable $e) {
             error_log("Bitdefender status \"$kind\" could not be checked. " . get_class($e));
             $outcome = ['failure' => 'unavailable'];
+        }
+        // A refusal does not name the company it is about. The company list does.
+        if (($outcome['state'] ?? '') === 'refused') {
+            $known = $companies ?? mp_bd_saved_read($pdo, $ticket['source'], [], ['companies'])[0]['companies'] ?? null;
+            $outcome['company_ref'] = $known['payload']['bindings'][$ticket['customer_id']]['company_ref'] ?? '';
         }
         // Ended by our own time limit, which looks like a lost connection.
         if (($outcome['failure'] ?? '') === 'unavailable' && hrtime(true) >= $end) $outcome['failure'] = 'slow';
@@ -225,6 +238,7 @@ function mp_bd_saved_turns(array $tenants, int $now): array
 /** What each Protection tab shows: questions about the account, then about the chosen client. */
 const MP_BD_SAVED_TABS = [
     'computers' => [['summary', 'account_computers'], ['computers']],
+    'threats' => [[], ['incidents']],
     'products' => [['account_packages'], ['packages']],
     'billing' => [['summary'], []],
     'setup' => [['companies'], ['plan', 'creations']],
