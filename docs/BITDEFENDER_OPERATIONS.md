@@ -120,12 +120,13 @@ connected, or no button on Mac and Linux). A missing package is found only by th
 A saved answer only words a status on the page and never allows an installation. Saved-status
 refreshes (the background job, page visits and **Check now**) only read from Bitdefender and never
 start, change or recover an installation. Opening a computer for installation shows what is known
-"From the last check:" and "Reading this computer's live Bitdefender report…" (or an **Open the
-live review** link without JavaScript) while `bitdefender_review.php` loads the live review;
-nothing can be installed until that live review is there. Choosing a package, approving, starting
-and recovering an installation always ask Bitdefender live and never use a saved answer. Changes on
-**Client setup** ask Bitdefender live too. Opening the computer panel or the live review still
-recovers and reconciles existing installations. Installation remains Windows-only.
+under "From the last check, 4 minutes ago (21:07 UTC):", for example, and "Reading this computer's
+live Bitdefender report…" (or an **Open the live review** link without JavaScript) while
+`bitdefender_review.php` loads the live review; nothing can be installed until that live review is
+there. Choosing a package, approving, starting and recovering an installation always ask Bitdefender
+live and never use a saved answer. Changes on **Client setup** ask Bitdefender live too. Opening the
+computer panel or the live review still recovers and reconciles existing installations. Installation
+remains Windows-only.
 
 ## Connect a new client
 
