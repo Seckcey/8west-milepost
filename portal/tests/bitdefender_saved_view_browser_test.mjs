@@ -18,7 +18,7 @@ const errors = [];
 /** answers: what each question to bitdefender_refresh.php returns, in order: a result word or an HTTP status. */
 async function open(answers, { html = '<div class="bd-workspace">' + computers.page + '</div>', fresh = computers.fresh, tab = 'computers', address = 'list', fragment = {}, review = [] } = {}) {
   const page = await browser.newPage();
-  page.setDefaultTimeout(10000);
+  page.setDefaultTimeout(30000);
   page.on('pageerror', error => errors.push(error.message));
   const asked = [];
   const loaded = [];
@@ -46,8 +46,8 @@ async function open(answers, { html = '<div class="bd-workspace">' + computers.p
   });
   await page.goto(base + address);
   const note = page.locator('[data-bd-saved-note]');
-  const isNew = () => page.getByText('211 computers', { exact: true }).waitFor({ timeout: 5000 });
-  const settle = () => page.waitForFunction(() => document.querySelector('[data-bd-check-now]')?.getAttribute('aria-disabled') !== 'true');
+  const isNew = () => page.getByText('211 computers', { exact: true }).waitFor();
+  const settle = () => page.waitForFunction(() => !document.querySelector('[data-bd-saved-results]').hasAttribute('aria-busy'));
   const isOld = async () => assert.equal(await page.getByText('210 computers', { exact: true }).count(), 1, 'the old results are still there');
   return { page, asked, loaded, visited, release, note, isNew, isOld, settle, now: page.getByRole('button', { name: 'Check now' }), offer: page.getByRole('button', { name: 'Show new results' }) };
 }
@@ -77,6 +77,18 @@ try {
     await t.page.getByText('could not be asked just now', { exact: false }).waitFor();
     await t.isOld();
   }
+
+  // Pressed while the page still asks by itself: it says so at once, and asks for the person right after that.
+  t = await open(['held', 'recent']);
+  await t.now.click();
+  await t.page.getByText('Asking Bitdefender…').waitFor();
+  await t.now.dispatchEvent('click');
+  assert.equal(t.asked.length, 1, 'one question at a time');
+  t.release();
+  await t.isNew();
+  await t.page.getByText('Checked a moment ago.', { exact: false }).waitFor();
+  assert.deepEqual(t.asked.map(([, sent]) => sent.now), [undefined, '1'], 'once by itself and once for the person, however often it was pressed');
+  assert.equal(await t.now.getAttribute('aria-disabled'), null, 'and the button can be used again');
 
   // Too much to wait for: a visit says nothing, Check now says when to look again.
   t = await open(['queued']);

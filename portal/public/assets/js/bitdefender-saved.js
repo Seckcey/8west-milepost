@@ -11,6 +11,7 @@
   const RUNNING_TRIES = 20;   // longer than one check may take
   const FAILED = 'Bitdefender could not be asked just now. The results below are from the last check.';
   let busy = false;
+  let pressed = false;
   let waiting = null;
   const results = () => root.querySelector('[data-bd-saved-results]');
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -71,10 +72,9 @@
     showNew.hidden = true;
   }
 
+  /** now: a person waits for this one, so it says what came of it. */
   async function check(now) {
-    if (busy) return;
-    busy = true;
-    if (checkNow) checkNow.setAttribute('aria-disabled', 'true');
+    results().setAttribute('aria-busy', 'true');
     if (now) note.textContent = 'Asking Bitdefender…';
     try {
       const result = await ask(now);
@@ -91,14 +91,32 @@
       const said = { saved: 'Results updated.', failed: 'Not everything could be checked. See the note below.', recent: 'Checked a moment ago. These are the newest results.',
         running: 'A check is still running. Try again in a minute.', queued: 'This check takes a while, so it runs in the background. Look again in 5 to 10 minutes.',
         no_client: 'This client has no Bitdefender connection to check yet.', off: 'Bitdefender checks are switched off.' };
-      note.textContent = now ? said[result] || FAILED : '';
+      if (now) note.textContent = said[result] || FAILED;
     } catch {
       // A visit that could not ask leaves the page as it was: it already says how old its results are.
-      note.textContent = now ? FAILED : '';
+      if (now) note.textContent = FAILED;
     } finally {
-      busy = false;
-      if (checkNow) checkNow.removeAttribute('aria-disabled');
+      results().removeAttribute('aria-busy');
     }
+  }
+
+  /** One check at a time. Check now, pressed while the page still asks by itself, has its turn right after that. */
+  async function start(now) {
+    if (now) {
+      if (pressed) return;
+      pressed = true;
+      checkNow.setAttribute('aria-disabled', 'true');
+      note.textContent = 'Asking Bitdefender…';
+    }
+    if (busy) return;
+    busy = true;
+    if (!pressed) await check(false);
+    if (pressed) {
+      await check(true);
+      pressed = false;
+      checkNow.removeAttribute('aria-disabled');
+    }
+    busy = false;
   }
 
   showNew.addEventListener('click', () => {
@@ -112,7 +130,7 @@
   });
   if (checkNow) {
     checkNow.hidden = false;
-    checkNow.addEventListener('click', () => check(true));
+    checkNow.addEventListener('click', () => start(true));
   }
-  check(false);
+  start(false);
 })();
