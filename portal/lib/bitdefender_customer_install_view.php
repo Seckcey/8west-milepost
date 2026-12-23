@@ -154,7 +154,7 @@ function bd_customer_replacement_render(array $m, array $context): void
     // A recorded one can be installed only while any other installation could start. What stops only it is said before anyone presses.
     $waits = $replacement['enabled'] && $context['may_request'] && in_array($step['state'] ?? null, ['proposed', 'prepared'], true);
     $refusal = $waits ? $step['refusal'] ?? null : null;
-    $mayRecord = ($step === null || ($waits && $replacement['candidates'] !== [])) && $context['may_request'] && !empty($m['installationReview']);
+    $mayRecord = ($step === null || ($waits && !empty($replacement['candidates']))) && $context['may_request'] && !empty($m['installationReview']);
     $corrects = $mayRecord && $step !== null && $refusal === null;   // the recorded one can be installed, so recording another comes second
     ?>
     <section id="client-replacement" class="bd-package" aria-labelledby="client-replacement-title">
