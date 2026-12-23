@@ -1,7 +1,7 @@
 {
   "format": "8west-help-index-v1",
   "index": "staff",
-  "version": "0.5.5",
+  "version": "0.5.6",
   "articles": [
     {
       "id": "mp-find-computer",
@@ -1847,7 +1847,7 @@
       "legacy_guide": false,
       "last_verified": {
         "date": "2026-12-23",
-        "commit": "53739d4b18e859ec974f68762b2a6326a7e094e7"
+        "commit": "63d1459536d56962195484be5cd5ce68507efe5c"
       },
       "body": {
         "format": "blocks",
@@ -1860,8 +1860,8 @@
             "type": "steps",
             "items": [
               "Open the computer's page. On **Run**, find **Bitdefender protection** and wait for its report to load.",
-              "If the card offers **Review client installation in Protection**, choose it. Check that the heading **Install on** names the right computer. Under **Choose the exact installation package**, select a package. Read **Competing antivirus:** and any warnings. The page says **This review is valid for 15 minutes.** If it says **This is a staff installation. It does not use the client's included protection.**, staff can continue without a client request. Type `INSTALL BITDEFENDER` and choose **Confirm installation**.",
-              "If the card shows a form instead, choose an **Installation package** and read its warnings. Type `INSTALL BITDEFENDER` and choose **Deploy Bitdefender**. In **Install Bitdefender on this computer?**, choose **Install Bitdefender**.",
+              "If the card offers **Review client installation in Protection**, choose it. The page opens right away with what the last check found, and the live report appears a moment later. Wait for the live report before choosing a package. Check that the heading **Install on** names the right computer. Under **Choose the exact installation package**, select a package. Read **Competing antivirus:** and any warnings. The page says **This review is valid for 15 minutes.** If it says **This is a staff installation. It does not use the client's included protection.**, staff can continue without a client request. Choose **Confirm installation**. That one press starts the installation, and nothing is asked after it.",
+              "If the card shows a form instead, choose an **Installation package** and read its warnings. Choose **Deploy Bitdefender**. In **Install Bitdefender on this computer?**, choose **Install Bitdefender**.",
               "The progress window opens when you submit. If your browser blocks it, use **Watch progress** on the card while the installation is running. The window shows **Requested**, **Picked up by the computer**, **Downloading the installer**, **Installer checked**, **Installing**, and **Waiting for Bitdefender to confirm**. **Installation verified** appears after success. Each step may say **Done**, **In progress**, **Stopped**, **Pending**, **Needs a check**, or **Not reported**. **Not reported** means nobody reported that step. **Installation history** shows each change, its time, and who reported it.",
               "If the computer is offline, wait for it to check in. Installing can take up to 30 minutes. If a restart is required, restart the computer to finish."
             ]
@@ -1908,7 +1908,7 @@
           },
           {
             "type": "paragraph",
-            "text": "**Type INSTALL BITDEFENDER exactly to confirm this deployment.** Correct the entry and retry."
+            "text": "**The installation was not confirmed. Open the page again and press the confirm button.** Open the page again and choose the button."
           },
           {
             "type": "paragraph",
@@ -1970,7 +1970,7 @@
       },
       "approval": {
         "approved_by": "opus-5.6",
-        "verdict": "Every step, label and message checked against the Milepost code at 53739d4b: install page, computer card, progress window, same-computer question and refusals."
+        "verdict": "Every step, label and message checked against the Milepost code at 63d14595: saved page and live review, one-press confirmation, computer card, same-computer question and refusals."
       }
     },
     {
