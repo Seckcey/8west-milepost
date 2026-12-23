@@ -1,0 +1,178 @@
+<?php
+declare(strict_types=1);
+/** Asks Bitdefender again and saves the answer. Only ever reads: no request here can change or install anything. */
+require_once __DIR__ . '/bitdefender_saved_status.php';
+require_once __DIR__ . '/bitdefender_provisioning.php';
+require_once __DIR__ . '/bitdefender_edr_choice.php';
+
+/** Bitdefender allows 10 calls per second for the whole key. People and installations need most of them. */
+const MP_BD_SAVED_CALLS_PER_SECOND = 3;
+/** The background check can wait as long as the Gateway may take; a page visit cannot. */
+const MP_BD_SAVED_BACKGROUND_SECONDS = 90;
+const MP_BD_SAVED_VISIT_SECONDS = 25;
+
+/** The configuration a question needs, or null when it is switched off for this tenant. */
+function mp_bd_saved_config(string $slug, array $raw, string $kind): ?array
+{
+    $customer = mp_bd_customer_config($raw);
+    $config = match ($kind) {
+        'summary', 'account_computers' => mp_security_gateway_config($raw),
+        'account_packages' => mp_security_gateway_deploy_config($raw),
+        'companies', 'computers' => $customer,
+        'packages' => $customer !== null && mp_security_gateway_tenant_allowed($slug, $customer) ? mp_security_gateway_deploy_config($raw) : null,
+        'plan', 'creations' => mp_bd_provision_config($raw),
+        default => null,
+    };
+    return $config !== null && mp_security_gateway_tenant_allowed($slug, $config) ? $config : null;
+}
+
+/** GET only, with one time limit for everything this refresh asks. */
+function mp_bd_saved_transport(int $seconds, ?callable $transport = null): callable
+{
+    $within = mp_security_gateway_within(mp_security_gateway_deadline($seconds), $transport);
+    return static fn(string $url, array $headers, int $timeout, int $max, string $method = 'GET', string $body = ''): array =>
+        $method === 'GET' ? $within($url, $headers, $seconds, $max, $method, $body) : ['status' => 0, 'body' => '', 'error' => 'transport_error'];
+}
+
+/** One live read as an outcome for mp_bd_saved_finish(). "Not connected" is an answer, not a failure. */
+function mp_bd_saved_ask(string $slug, array $raw, string $kind, string $customer, array $config, callable $transport): array
+{
+    $read = match ($kind) {
+        'summary' => mp_security_gateway_read_summary($slug, $raw, $transport),
+        'account_computers' => mp_security_gateway_read_endpoints($slug, $raw, $transport),
+        'account_packages' => mp_security_gateway_read_packages($slug, $raw, $transport),
+        'companies' => mp_bd_customer_read($slug, $raw, $transport),
+        'computers' => bd_customer_read($slug, $customer, 'endpoints', $raw, $transport),
+        'packages' => bd_customer_read($slug, $customer, 'packages', $raw, $transport),
+        'plan' => mp_bd_subscription_read($slug, $customer, $config, $transport),
+        'creations' => mp_bd_provision_operations($slug, $customer, $config, $transport),
+    };
+    if ($read['ok']) {
+        $binding = $kind === 'plan' ? $read['data']['binding'] : ($read['binding'] ?? null);
+        return ['state' => 'ok', 'data' => $kind === 'creations' ? $read['data']['operations'] : $read['data'], 'company_ref' => $binding['company_ref'] ?? ''];
+    }
+    // An older Gateway refuses without a reason. Only the company list can then say "not connected".
+    $about = in_array($kind, ['computers', 'packages', 'plan'], true);
+    $bound = $about && mp_bd_customer_failure_ambiguous($read) ? mp_bd_customer_bound($slug, $customer, $raw, $transport) : null;
+    $failure = mp_bd_customer_failure($read, $bound);
+    return $about && $failure === 'not_mapped' ? ['state' => 'not_connected'] : ['failure' => $failure === 'not_mapped' ? 'unavailable' : $failure];
+}
+
+/** About how many Bitdefender calls one refresh causes: the company list with every company, then the client itself. */
+function mp_bd_saved_calls(string $kind, int $companies, int $items): int
+{
+    return match ($kind) {
+        'summary', 'account_computers', 'creations' => 0,   // the Gateway answers these from its own records
+        'account_packages' => 1 + $items,
+        'companies' => 3 + $companies,
+        'plan' => 4 + $companies,
+        default => 4 + $companies + $items,
+    };
+}
+
+/**
+ * Ask one question again and save what came back. $companies is the saved company list, when it is current:
+ * a client it does not name is not connected, and asking Bitdefender once more would only repeat that list.
+ *
+ * @return array{result:string,calls:int} saved, failed, running, recent, no_client, dropped or off
+ */
+function mp_bd_saved_refresh(PDO $pdo, string $slug, array $raw, int $scope, string $kind, int $minAge = 0,
+    ?callable $transport = null, int $seconds = MP_BD_SAVED_BACKGROUND_SECONDS, ?array $companies = null): array
+{
+    $config = mp_bd_saved_config($slug, $raw, $kind);
+    if ($config === null) return ['result' => 'off', 'calls' => 0];
+    try {
+        $ticket = mp_bd_saved_begin($pdo, mp_bd_saved_source($slug, $raw), $scope, $kind, $minAge);
+    } catch (PDOException $e) {
+        if (mp_bd_saved_storage_missing($e)) return ['result' => 'off', 'calls' => 0];
+        throw $e;
+    }
+    if (isset($ticket['skip'])) return ['result' => $ticket['skip'], 'calls' => 0];
+    if ($companies !== null && in_array($kind, ['computers', 'packages', 'plan'], true)
+        && !isset($companies['payload']['bindings'][$ticket['customer_id']])) {
+        $outcome = ['state' => 'not_connected', 'checked_at' => $companies['checked_at']];
+        $calls = 0;
+    } else {
+        try {
+            $outcome = mp_bd_saved_ask($slug, $raw, $kind, $ticket['customer_id'], $config, mp_bd_saved_transport(min($seconds, MP_BD_SAVED_BACKGROUND_SECONDS), $transport));
+        } catch (TenantScopeMissing|TenantNotScoped $e) {
+            throw $e;
+        } catch (Throwable) {
+            $outcome = ['failure' => 'unavailable'];
+        }
+        $calls = mp_bd_saved_calls($kind, $kind === 'companies' ? count($outcome['data']['companies'] ?? []) : count($companies['payload']['companies'] ?? []),
+            is_array($outcome['data'] ?? null) && array_is_list($outcome['data']) ? count($outcome['data']) : 0);
+    }
+    $saved = mp_bd_saved_finish($pdo, $ticket, $outcome);
+    return ['result' => !$saved ? 'dropped' : (isset($outcome['failure']) ? 'failed' : 'saved'), 'calls' => $calls];
+}
+
+/** Every question of the bound tenant whose time has come, the longest overdue first. */
+function mp_bd_saved_due(PDO $pdo, string $slug, array $raw, int $now): array
+{
+    $source = mp_bd_saved_source($slug, $raw);
+    $st = tenant_prepare($pdo, 'SELECT scope_id, kind, customer_id, source_hash, due_at FROM bitdefender_saved_status WHERE tenant_id = ?');
+    $st->execute([tenant_require()]);
+    $known = [];
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $row) $known[$row['scope_id'] . ' ' . $row['kind']] = $row;
+    $st = tenant_prepare($pdo, 'SELECT id, suite_customer_id FROM clients WHERE tenant_id = ? AND suite_customer_id IS NOT NULL ORDER BY id');
+    $st->execute([tenant_require()]);
+    $customers = array_filter($st->fetchAll(PDO::FETCH_KEY_PAIR), 'mp_bd_customer_uuid_valid');
+    $due = [];
+    $order = 0;
+    foreach (MP_BD_SAVED_KINDS as $kind => [$aboutClient]) {
+        if (mp_bd_saved_config($slug, $raw, $kind) === null) continue;
+        foreach ($aboutClient ? $customers : [0 => ''] as $scope => $customer) {
+            $row = $known["$scope $kind"] ?? null;
+            // Never asked, or asked for another customer or Gateway: first of all.
+            $at = $row === null || $row['due_at'] === null || $row['customer_id'] !== $customer || $row['source_hash'] !== $source
+                ? 0 : strtotime($row['due_at'] . ' UTC');
+            if ($at <= $now) $due[] = [$at, $order++, (int)$scope, $kind];
+        }
+    }
+    sort($due);
+    return array_map(static fn(array $row): array => [$row[2], $row[3]], $due);
+}
+
+/**
+ * One background pass for the bound tenant, until everything due was asked or $deadline (hrtime) is near.
+ * It waits between questions so that it stays under MP_BD_SAVED_CALLS_PER_SECOND on average.
+ *
+ * @return array{saved:int,failed:int,skipped:int,calls:int,left:int}
+ */
+function mp_bd_saved_pass(PDO $pdo, string $slug, array $raw, int $deadline, ?callable $transport = null, ?callable $clock = null, ?callable $sleep = null): array
+{
+    $clock ??= static fn(): int => hrtime(true);
+    $sleep ??= static fn(int $ns) => usleep(intdiv($ns, 1000));
+    $total = ['saved' => 0, 'failed' => 0, 'skipped' => 0, 'calls' => 0, 'left' => 0];
+    $started = $clock();
+    $source = mp_bd_saved_source($slug, $raw);
+    $due = mp_bd_saved_due($pdo, $slug, $raw, time());
+    foreach ($due as $index => [$scope, $kind]) {
+        $wait = $started + intdiv($total['calls'] * 1_000_000_000, MP_BD_SAVED_CALLS_PER_SECOND) - $clock();
+        $left = $deadline - $clock() - max(0, $wait);
+        // A question that could not finish in time is left for the next pass.
+        if ($left < MP_BD_SAVED_VISIT_SECONDS * 1_000_000_000) {
+            $total['left'] = count($due) - $index;
+            break;
+        }
+        if ($wait > 0) $sleep($wait);
+        $companies = null;
+        if (MP_BD_SAVED_KINDS[$kind][0]) {
+            $list = mp_bd_saved_read($pdo, $source, [], ['companies'])[0]['companies'] ?? null;
+            if (($list['state'] ?? '') === 'ok' && time() - $list['checked_at'] <= 2 * MP_BD_SAVED_KINDS['companies'][1]) $companies = $list;
+        }
+        try {
+            $done = mp_bd_saved_refresh($pdo, $slug, $raw, $scope, $kind, 0, $transport, intdiv($left, 1_000_000_000), $companies);
+        } catch (TenantScopeMissing|TenantNotScoped $e) {
+            throw $e;
+        } catch (Throwable) {
+            // One damaged or contended row must not keep the others from being checked.
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            $done = ['result' => 'failed', 'calls' => 0];
+        }
+        $total[in_array($done['result'], ['saved', 'failed'], true) ? $done['result'] : 'skipped']++;
+        $total['calls'] += $done['calls'];
+    }
+    return $total;
+}

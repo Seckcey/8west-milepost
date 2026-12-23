@@ -159,6 +159,8 @@ function tenant_scoped_tables(): array
         'bitdefender_install_exchanges',
         'bitdefender_match_decisions',
         'bitdefender_match_reviews',
+        'bitdefender_saved_software',
+        'bitdefender_saved_status',
         'business_customer_signups',
         'central_device_accounts',
         'client_autonomy_consents',
