@@ -151,6 +151,7 @@ jobs:
           php portal/tests/bitdefender_protection_status_test.php
           php portal/tests/bitdefender_protection_client_test.php
           php portal/tests/bitdefender_workspace_test.php
+          php portal/tests/bitdefender_saved_view_test.php
           php portal/tests/bitdefender_customers_test.php
           php portal/tests/alert_ignore_test.php
           php portal/tests/work_queue_page_test.php
