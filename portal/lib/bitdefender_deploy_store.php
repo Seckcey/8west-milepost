@@ -463,16 +463,28 @@ function bd_deploy_recover_from_job(PDO $pdo, array $deployment): array
  */
 function bd_deploy_ledger_links(PDO $pdo, ?string $companyRef = null): array
 {
+    return bd_deploy_links_from(bd_deploy_linked_installations($pdo), bd_match_decision_rows($pdo), $companyRef);
+}
+
+/** Every installation here that has a record, except on archived computers. */
+function bd_deploy_linked_installations(PDO $pdo): array
+{
     $st = tenant_prepare($pdo, 'SELECT d.agent_id, d.endpoint_ref, d.state, d.match_confidence FROM bitdefender_deployments d
          JOIN agents a ON a.id = d.agent_id AND a.tenant_id = :agent_tenant
          WHERE d.tenant_id = :tenant AND d.endpoint_ref IS NOT NULL AND a.is_archived = 0');
     $st->execute(['tenant' => tenant_require(), 'agent_tenant' => tenant_require()]);
+    return $st->fetchAll(PDO::FETCH_ASSOC);
+}
+
+/** bd_deploy_ledger_links() from those installations and the staff answers, for a caller that has read both. */
+function bd_deploy_links_from(array $installations, array $answers, ?string $companyRef): array
+{
     $links = $old = [];
-    foreach (bd_match_decision_rows($pdo) as $row) {
+    foreach ($answers as $row) {
         if ($row['decision'] === 'old_record') $old[$row['agent_id']][$row['endpoint_ref']] = true;
         elseif ($companyRef === null || $row['company_ref'] === $companyRef) $links[] = ['agent_id' => $row['agent_id'], 'endpoint_ref' => $row['endpoint_ref'], 'proven' => true];
     }
-    foreach ($st->fetchAll() ?: [] as $row) {
+    foreach ($installations as $row) {
         if (isset($old[(int)$row['agent_id']][$row['endpoint_ref']])) continue;
         $links[] = ['agent_id' => (int)$row['agent_id'], 'endpoint_ref' => (string)$row['endpoint_ref'],
             'proven' => $row['match_confidence'] === 'confirmed' || in_array($row['state'], ['policy_applied', 'edr_active', 'modules_active', 'succeeded'], true)];

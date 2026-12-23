@@ -139,7 +139,7 @@ test('an ambiguous match is settled only by an authorized operator choosing from
   // Milepost's own ledger outranks the provider's mapping flag (off in this release): a reference
   // another deployment recorded is removed before scoring, wherever a match can be made.
   assert.match(read('portal/lib/bitdefender_match_store.php'),
-    /function bd_match_items\([\s\S]*?bd_deploy_ledger_links\(\$pdo, \$companyRef\)[\s\S]*?bd_deploy_apply_ledger_links\(\$endpoints, \$links, \$agentId\)/);
+    /function bd_match_items\([^)]*\): array\n\{\n    return bd_match_items_from\(bd_deploy_linked_installations\(\$pdo\), bd_match_decision_rows\(\$pdo\), \$agentId, \$endpoints, \$companyRef, \$ownLinks\);\n\}[\s\S]*?function bd_match_items_from\([\s\S]*?bd_deploy_links_from\(\$installations, \$answers, \$companyRef\)[\s\S]*?bd_deploy_apply_ledger_links\(\$endpoints, \$links, \$agentId\)/);
   assert.match(STORE, /\$endpoints = bd_match_items\(\$pdo, \(int\)\$computer\['id'\], \$listing, null, !\$unsure\);/,
     'the ledger must be applied before scoring');
   assert.match(STORE, /SELECT d\.agent_id, d\.endpoint_ref, d\.state, d\.match_confidence FROM bitdefender_deployments d\n\s+JOIN agents a ON a\.id = d\.agent_id AND a\.tenant_id = :agent_tenant\n\s+WHERE d\.tenant_id = :tenant AND d\.endpoint_ref IS NOT NULL AND a\.is_archived = 0'/,

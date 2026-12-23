@@ -580,9 +580,23 @@ $refresh(1, 'computers');
 ft_same($confirming, $status('PC-1')['sentence'], 'two records with this name: nobody knows which one it is');
 $g->computers[1][2] = $computer(3, 'NOT-OURS');
 $refresh(1, 'computers');
-$pdo->exec("UPDATE agents SET hostname='PC-3' WHERE id=10");
-ft_same($confirming, $status('PC-3')['sentence'], 'nor when another computer here has the name too');
-$pdo->exec("UPDATE agents SET hostname='PC-1' WHERE id=10");
+$sentence = static fn(int $agent): string => array_values(array_filter($list(1)['rows'], static fn(array $row): bool => (int)$row['agent']['id'] === $agent))[0]['status']['sentence'];
+$pdo->exec("UPDATE agents SET hostname='pc-1' WHERE id=12");
+ft_same($confirming, $sentence(10), 'nor when another computer here has the name too');
+$pdo->exec('UPDATE agents SET is_archived=1 WHERE id=12');
+ft_same($confirming, $sentence(10), 'an archived one counts as well');
+$pdo->exec("UPDATE agents SET hostname='PC-3', is_archived=0 WHERE id=12");
+$pdo->exec("INSERT INTO bitdefender_match_reviews(tenant_id,review_key,evidence) SELECT 1, idempotency_key, '{\"hostname\":\"PC-OLD\"}' FROM bitdefender_deployments");
+ft_same($confirming, $sentence(10), 'nor when this computer had another name when it was approved');
+$pdo->exec("UPDATE bitdefender_match_reviews SET evidence='{\"hostname\":\"pc-1\"}'");
+ft_check(str_starts_with($sentence(10), $off), 'large and small letters are the same name');
+$answer = $pdo->prepare('INSERT INTO bitdefender_match_decisions(tenant_id,agent_id,client_id,company_ref,endpoint_ref,decision) VALUES(1,?,1,?,?,?)');
+foreach ([[10, 'old_record', 'nor when someone called that record an old one'], [12, 'same_computer', 'or another computer']] as [$agentId, $said, $why]) {
+    $answer->execute([$agentId, $company(1), $ref(1), $said]);
+    ft_same($confirming, $sentence(10), $why);
+    $pdo->exec("DELETE FROM bitdefender_match_decisions WHERE agent_id=$agentId AND endpoint_ref='" . $ref(1) . "'");
+}
+ft_check(str_starts_with($sentence(10), $off), 'without those answers it is this computer again');
 // The package belongs to the client and the company it was approved for. After a move nothing of it is even read.
 $approved = static fn(int $client): array => array_intersect_key(mp_bd_saved_installations($pdo, $client)[10], ['state' => 1, 'company_ref' => 1]) + ['parts' => isset(mp_bd_saved_installations($pdo, $client)[10]['modules'])];
 $known = ['state' => 'policy_applied', 'company_ref' => $company(1), 'parts' => true];

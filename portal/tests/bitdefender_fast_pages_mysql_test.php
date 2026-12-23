@@ -239,5 +239,33 @@ foreach (['all clients' => 0, 'the largest client' => 100] as $name => $c) {
     printf("%s: own processor time %.0f ms\n", $name, $work[5]);
     ft_check($work[5] < 400, "$name costs too much processor time");
 }
+
+/* ── Ten first installations that wait for Bitdefender, each found by its name, cost no more database reads than one ── */
+$payload = json_decode((string)$pdo->query("SELECT payload FROM bitdefender_saved_status WHERE kind='computers' AND scope_id=100")->fetchColumn(), true, 32, JSON_THROW_ON_ERROR);
+$seen = gmdate('Y-m-d\TH:i:s\Z');
+foreach ($payload['d'] as &$record) $record = ['observed_at' => $seen, 'last_seen_at' => $seen, 'modules' => ['edr_sensor' => 'disabled'] + $record['modules']] + $record;
+unset($record);
+$pdo->prepare("UPDATE bitdefender_saved_status SET payload=?, checked_at=UTC_TIMESTAMP() WHERE kind='computers' AND scope_id=100")->execute([json_encode($payload, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)]);
+$wait = static function (int $id) use ($pdo, $customer, $company, $modules): void {
+    $pdo->exec("DELETE FROM bitdefender_match_decisions WHERE agent_id=$id");
+    $job = mp_job_insert($pdo, $id, 1, 'bitdefender_install', '{}');
+    $pdo->exec("INSERT INTO bitdefender_deployments(tenant_id,agent_id,package_ref,package_name,state,correlation_id,idempotency_key,requested_by,ticket_hash,created_at)
+        VALUES(1,$id,'pkg_" . str_repeat('a', 32) . "','Sample','policy_applied',UUID(),UUID(),1,SHA2(UUID(),256),UTC_TIMESTAMP() - INTERVAL 1 HOUR)");
+    $pdo->prepare("INSERT INTO bitdefender_customer_deployments(deployment_id,tenant_id,client_id,job_id,tenant_slug,customer_id,company_ref,mapping_revision,package_facts) VALUES(?,1,100,?,'8west',?,?,1,?)")
+        ->execute([$pdo->lastInsertId(), $job, $customer(100), $company(100), json_encode(['name' => 'Sample', 'modules' => $modules])]);
+};
+$cost = static function () use ($pdo, $source, $clients): array {
+    $asked = static fn(): int => (int)$pdo->query("SHOW SESSION STATUS LIKE 'Questions'")->fetch(PDO::FETCH_NUM)[1];
+    $before = $asked();
+    $rows = mp_bd_saved_computers($pdo, $source, $clients, 100, true)['rows'];
+    return [$asked() - $before, count(array_filter($rows, static fn(array $row): bool => str_contains($row['status']['sentence'], 'these parts of the package are still off: EDR sensor')))];
+};
+$waiting = array_slice(array_filter(array_keys($owner, 100, true), static fn(int $id): bool => $id % 5 !== 0), 0, 10);
+$wait(array_shift($waiting));
+[$reads, $found] = $cost();
+ft_same(1, $found, 'the part that is off, before the record is linked');
+array_walk($waiting, $wait);
+ft_same([$reads, 10], $cost(), 'the same for ten, and not one database read more');
+printf("database reads for the list of one client: %d\n", $reads - 1);
 printf("memory: %.0f MB\n", memory_get_peak_usage(true) / 1048576);
 echo "PASS bitdefender fast pages\n";

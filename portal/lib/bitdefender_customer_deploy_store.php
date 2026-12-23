@@ -275,8 +275,13 @@ function bd_customer_owned_proof(array $agent, array $records, array $receipt, a
 /** A shared name is a question, and so is a name this computer got after its approval: another computer may have had it until then. */
 function bd_customer_must_ask(PDO $pdo, array $deployment, array $computer, array $records): bool
 {
-    $approved = bd_match_saved_review($pdo, (string)$deployment['idempotency_key'])['hostname'] ?? $computer['hostname'];
-    return strcasecmp(trim((string)$approved), trim((string)$computer['hostname'])) !== 0 || bd_deploy_must_ask($pdo, $computer, $records);
+    return bd_customer_renamed(bd_match_saved_review($pdo, (string)$deployment['idempotency_key']), $computer) || bd_deploy_must_ask($pdo, $computer, $records);
+}
+
+/** Has this computer another name now than when it was approved? $review is what was kept then. */
+function bd_customer_renamed(?array $review, array $computer): bool
+{
+    return strcasecmp(trim((string)($review['hostname'] ?? $computer['hostname'])), trim((string)$computer['hostname'])) !== 0;
 }
 
 /** Move a locked installation whose record proves it to its verified end. Returns the steps it made. */
