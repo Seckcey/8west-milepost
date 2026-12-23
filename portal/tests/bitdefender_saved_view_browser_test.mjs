@@ -260,6 +260,10 @@ try {
     if (chosen === null) assert.equal(await t.page.locator('#bd-group').count(), 0);
     else {
       assert.deepEqual([await front(t).isChecked(), await t.page.getByLabel('Choose till-5').isChecked(), await t.page.locator('[data-bd-picked]').textContent()], [true, false, chosen]);
+      // Whoever ticks again has read it. The rest of the note stays.
+      await t.page.getByLabel('Choose till-5').check();
+      assert.deepEqual([await t.note.textContent(), await t.page.locator('[data-bd-picked]').textContent()],
+        ['Checked a moment ago. These are the newest results.', '2 computers chosen']);
     }
   }
 

@@ -42,7 +42,7 @@ function mp_bd_saved_installations(PDO $pdo, int $clientId): array
         LEFT JOIN clients c ON c.id = a.client_id AND c.tenant_id = :client_tenant
         LEFT JOIN bitdefender_customer_deployments r ON r.tenant_id = d.tenant_id AND r.deployment_id = d.id
             AND r.client_id = c.id AND r.customer_id = c.suite_customer_id AND " . $in(BD_MISSING_PARTS_STATES) . '
-        LEFT JOIN bitdefender_match_reviews v ON v.tenant_id = r.tenant_id AND v.review_key = CONVERT(d.idempotency_key USING ascii)
+        LEFT JOIN bitdefender_match_reviews v ON v.tenant_id = r.tenant_id AND v.review_key = CAST(d.idempotency_key AS CHAR CHARACTER SET ascii)
         LEFT JOIN (SELECT LOWER(hostname) AS name FROM agents WHERE tenant_id = :name_tenant GROUP BY LOWER(hostname) HAVING COUNT(*) > 1) s ON s.name = LOWER(a.hostname)
         WHERE d.tenant_id = :tenant AND a.is_archived = 0' . ($clientId > 0 ? ' AND a.client_id = :client' : '') . '
         ORDER BY d.agent_id, ' . $in(bd_deploy_terminal_states()) . ', d.id DESC');

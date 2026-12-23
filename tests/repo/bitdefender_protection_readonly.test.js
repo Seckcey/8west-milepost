@@ -127,6 +127,13 @@ test('after Bitdefender answered, a page takes its session back only for the per
     assert.match(closed ?? '', /bd_session_reopen\(db\(\),|bd_group_return\(db\(\),/, page);
     assert.doesNotMatch(closed, /session_start/, page);
   }
+  // The two ways an answer goes back are written before the wait, so the search above does not see them.
+  assert.match(code(read('public/bitdefender.php')), /\$installationRedirect = static function \([^{]*\{\s*bd_session_reopen\(db\(\), \$user\);\s*\$_SESSION\['bd_install_notice'\] =/);
+  assert.match(code(read('lib/bitdefender_group_view.php')), /function bd_group_return\(PDO \$pdo, array \$user,[^{]*\{\s*bd_session_reopen\(\$pdo, \$user\);\s*bd_group_keep_result\(\$_SESSION,/);
+  // The computer page asks Bitdefender in two places.
+  const waits = code(read('public/agent.php')).split('session_write_close();').slice(1);
+  assert.equal(waits.length, 2);
+  for (const after of waits) assert.match(after, /^(?:(?!\$_SESSION|session_start)[\s\S])*?bd_session_reopen\(db\(\), \$user\);/);
 });
 
 test('the scripts show what the server drew, ask only this site, and never build markup from text', () => {

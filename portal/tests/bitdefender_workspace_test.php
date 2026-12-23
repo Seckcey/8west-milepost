@@ -383,6 +383,9 @@ foreach (['proposed' => 'replacement_install', 'prepared' => 'replacement_instal
         bd_workspace_check(bd_test_button_confirms($html, $action, 'Install moved protection'), 'the button alone confirms the installation of a ' . $state . ' step');
     }
 }
+$model = $replacementModel; $model['installationReplacement']['step'] = ['step_ref' => str_repeat('6', 32), 'state' => 'proposed', 'from_agent_id' => 11];
+$html = $render($model, ['may_request' => false] + $replacementContext);
+bd_workspace_check(str_contains($html, 'Replacement recorded. Not installed yet.') && !str_contains($html, 'method="post"'), 'a computer that cannot be installed now offers no installation of a recorded step');
 foreach (['completed', 'withdrawn'] as $state) {
     $model = $replacementModel; $model['installationReplacement']['step'] = ['step_ref' => str_repeat('6', 32), 'state' => $state, 'from_agent_id' => 11];
     bd_workspace_check(!str_contains($render($model, $replacementContext), 'method="post"'), 'a ' . $state . ' step offers no action');

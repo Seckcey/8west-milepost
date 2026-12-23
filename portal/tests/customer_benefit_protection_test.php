@@ -448,6 +448,27 @@ $accepted = static function (string $url, array $headers, int $timeout, int $max
 };
 mp_cbp_handle_request($pdo, $ctxFor(14), $row(14), $tech, $customer, $package, $unknownReview, $accepted);
 benefit_check($keys === [$unknown['allocation_request_key']], 'the same review retries with the same original key, never a new one');
+// The same confirmation twice at the same time: both find nothing started and get the same answer. One of them started it, the other says so.
+$owner(16);
+[$together, $other] = [$review(), null];
+$meanwhile = static function (mixed ...$sent) use (&$other, $pdo, $ctxFor, $row, $tech, $customer, $package, $together, $transport): array {
+    $other = mp_cbp_handle_request($pdo, $ctxFor(16), $row(16), $tech, $customer, $package, $together, $transport);
+    return $transport(...$sent);
+};
+$first = mp_cbp_handle_request($pdo, $ctxFor(16), $row(16), $tech, $customer, $package, $together, $meanwhile);
+benefit_check([$first[0], $first[3], $other[0], $other[3]] === ['ok', 'recorded', 'ok', 'started'] && $first[1] === BD_DEPLOY_ALREADY_RECORDED && $first[2] === $other[2]
+    && benefit_count($pdo, 'jobs') === 3, 'two confirmations at the same time tell of one new installation');
+// The first of them loses its answer after the installation was started. The second got one, so that is where it is told.
+$pdo->exec("UPDATE bitdefender_deployments SET state = 'canceled' WHERE agent_id = 16");
+[$together, $other] = [$review(), null];
+$lostAnswer = static function (mixed ...$sent) use (&$other, $pdo, $ctxFor, $row, $tech, $customer, $package, $together, $transport): array {
+    $other = mp_cbp_handle_request($pdo, $ctxFor(16), $row(16), $tech, $customer, $package, $together, $transport);
+    throw new RuntimeException('connection reset');
+};
+$first = mp_cbp_handle_request($pdo, $ctxFor(16), $row(16), $tech, $customer, $package, $together, $lostAnswer);
+$again = mp_cbp_handle_request($pdo, $ctxFor(16), $row(16), $tech, $customer, $package, $together, $transport);
+benefit_check([$first[0], $other[3], $again[3]] === ['err', 'started', 'recorded'] && benefit_count($pdo, 'jobs') === 4,
+    'an answer that is lost and asked for again starts and tells nothing twice');
 
 // 4i. One current statement per computer: a newer request supersedes (retained); the member is never
 //     chosen among several. The same request key replays and cannot change its statement.

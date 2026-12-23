@@ -37,6 +37,12 @@ require_once __DIR__.'/bitdefender_form_fixture.php';
 $bridgeKeyHex=str_repeat('ab',32); $bridgeKey=(string)hex2bin($bridgeKeyHex);
 $GLOBALS['CONFIG']['customer_protection']=['enabled'=>true,'bridge_key'=>$bridgeKeyHex,'replacement_enabled'=>true,
     'gateway'=>['origin'=>'https://gateway.example.test','key_id'=>'milepost-customer-allocations','secret'=>str_repeat('k',40)]];
+// Bitdefender's lists of the client come from here. Every installation reads them again first.
+mp_test_execute_sql_file($p,mp_test_migration('2026-12-22_bitdefender_install_recovery.sql'));
+$GLOBALS['CONFIG']['security_gateway']=['enabled'=>true,'base_url'=>'https://links.example.test','tenant_slugs'=>['8west'],'key_id'=>'reader',
+    'hmac_secret'=>str_repeat('a1',32),'customer_companies_enabled'=>true,'customer_tenant_slugs'=>['8west'],'deploy_enabled'=>true,
+    'deploy_key_id'=>'deployer','deploy_hmac_secret'=>str_repeat('b2',32),'staff_install_workflow'=>true];
+if(!function_exists('csrf_token')) { function csrf_token():string { return str_repeat('a',64); } }
 // A second current admin of the same tenant: a different staff member, never the proposer's authority.
 $p->exec("INSERT INTO users VALUES (2,1,1,'admin','auto')");
 $benefitCustomer=['binding'=>['tenant'=>'8west','customer_id'=>$customer,'company_ref'=>'cmp_'.str_repeat('a',32),'mapping_revision'=>1],'client_id'=>1];
@@ -82,12 +88,20 @@ $latestStep=static fn(array $newAgent):array|false=>$p->query('SELECT * FROM cus
 // The synthetic Security Gateway: the reconcile, prepare and finalize routes over a fake transport. It
 // reads each step back through the REAL bridge (replacement-prepare-read / replacement-read-v2) and
 // signs with the bridge key, exactly as the Gateway composition does; nothing here is a real supplier.
-$gw=['revision'=>[],'prepare'=>200,'grant'=>null,'calls'=>[],'commit'=>null];
+// 'lists' is what Bitdefender says about the client at that moment.
+$gw=['revision'=>[],'prepare'=>200,'grant'=>null,'calls'=>[],'commit'=>null,
+    'lists'=>['status'=>200,'binding'=>$benefitCustomer['binding'],'packages'=>[$package],'endpoints'=>[]]];
 $transport=static function(string $url,array $headers,int $timeout,int $max,string $method,string $body)use(&$gw,$p,$customer,$bridgeKey):array {
     $gw['calls'][]=$method.' '.parse_url($url,PHP_URL_PATH);
     $in=json_decode($body,true);
+    if($method==='GET') {
+        check(preg_match('#^https://links\.example\.test/v1/tenants/8west/customers/([a-f0-9-]{36})/(packages|endpoints)$#D',$url,$m)===1,'only the two lists of one client are read: '.$url);
+        if($gw['lists']['status']!==200)return ['status'=>$gw['lists']['status'],'error'=>'','body'=>''];
+        return ['status'=>200,'error'=>'','body'=>json_encode(['binding'=>['customer_id'=>$m[1]]+$gw['lists']['binding'],'source_mode'=>'live','observed_at'=>gmdate('c'),
+            'items'=>array_map(static fn(array $item):array=>['observed_at'=>gmdate('c')]+$item,$gw['lists'][$m[2]])],JSON_UNESCAPED_SLASHES)];
+    }
     check(str_starts_with($url,'https://gateway.example.test/v1/tenants/8west/customers/'.$customer.'/') && $method==='POST'
-        && in_array('X-8West-Key-Id: milepost-customer-allocations',$headers,true),'every Gateway call is Milepost\'s own signed customer-allocations POST');
+        && in_array('X-8West-Key-Id: milepost-customer-allocations',$headers,true),'every change is asked for by Milepost\'s own signed customer-allocations POST');
     preg_match('#/allocations/([a-f0-9]{32})/([a-z-]+)$#',(string)parse_url($url,PHP_URL_PATH),$m);
     $view=static fn(string $id,string $state,string $revision,string $key,string $resource):array=>['allocation_id'=>$id,'canonical_allocation_request_key'=>$key,
         'allocation_revision'=>$revision,'state'=>$state,'allocation_unit'=>'household_device','offer_key'=>'home_family_care_2','authority_basis'=>'trial',
@@ -198,12 +212,62 @@ $GLOBALS['CONFIG']['customer_protection']['replacement_enabled']=true;
 check($level==='err' && $message===mp_cprp_reason_text('replacement_not_admitted') && $jobs($agentB)===0 && $count('bitdefender_deployments')===$deployments
     && mp_cprp_state(mp_cprp_events($p,$stepB['step_id']))==='proposed','replacement admission off during the INSTALL wait: no job, deployment or event');
 
+// 4b. The review of the NEW computer, as its page draws it, is the same as for any other installation. It is read again before a recorded
+//     replacement is installed, whatever an earlier review showed. No refusal reaches the OLD computer's protection.
+$reviewPage=static function(array $agent)use($p,$transport):string {
+    $seen=bd_deploy_page_context($p,$agent,['id'=>1,'role'=>'admin'],null,$transport,protection:[]);
+    ob_start();
+    bd_customer_install_render(['clientId'=>(int)$agent['client_id'],'client'=>['name'=>'Synthetic business'],'installationAgent'=>$agent,'installationContext'=>$seen,
+        'installationReview'=>null,'installationReplacement'=>mp_cprp_view($p,$agent,$seen['customer'])]);
+    return (string)ob_get_clean();
+};
+$usual=$gw['lists'];
+$sameName=['tenant_id'=>'8west','provider'=>'bitdefender','endpoint_ref'=>'ep_'.str_repeat('d',32),'name'=>(string)$agentB['hostname'],'fqdn'=>'','machine_type'=>'computer',
+    'milepost_linked'=>false,'milepost_agent_id'=>null,'detail_state'=>'complete','protection_state'=>'agent_current','policy'=>['state'=>'applied'],
+    'security_agent'=>['product_version'=>'8.test','signatures_outdated'=>'no'],'modules'=>$package['modules'],'license_state'=>'active','product_outdated'=>false,
+    'online_state'=>'online','malware'=>['detected_last_24h'=>'no','infected'=>'no']];
+$earlier=bd_test_form($reviewPage($agentB),'replacement_install');
+check($earlier!==null && $earlier['buttons']===['Install moved protection'],'the review offers the recorded replacement');
+$gw['lists']=['endpoints'=>[$sameName]]+$usual;
+$asks=$reviewPage($agentB);
+check(str_contains($asks,'Is this the same computer?') && str_contains($asks,'Replacement recorded. Not installed yet.') && bd_test_form($asks,'replacement_install')===null,
+    'a computer with the same name appeared since: the question, and nothing to install before it is answered');
+foreach(['a computer with the same name appeared since'=>[['endpoints'=>[$sameName]],'match_needs_answer'],
+    'the recorded package changed'=>[['packages'=>[['facts_hash'=>str_repeat('e',64)]+$package]],'customer_package_changed'],
+    'the recorded package is gone'=>[['packages'=>[['package_ref'=>'pkg_'.str_repeat('e',32)]+$package]],'customer_package_changed'],
+    'the client has no package'=>[['packages'=>[]],'no_package_available'],
+    'the client is connected to another company'=>[['binding'=>['company_ref'=>'cmp_'.str_repeat('e',32)]+$usual['binding']],'customer_mapping_changed'],
+    'the client has another kind of connection than Milepost knows'=>[['binding'=>['mapping_revision'=>2]+$usual['binding']],'customer_gateway_unavailable'],
+    'Bitdefender\'s lists cannot be read'=>[['status'=>503],'customer_gateway_unavailable']] as $label=>[$now,$reason]) {
+    $gw['lists']=$now+$usual;$gw['calls']=[];
+    [$level,$message]=mp_cprp_handle_post($p,$agentB,['id'=>1],$earlier['fields'],null,$transport);
+    check([$level,$message]===['err',mp_cprp_reason_text($reason)] && preg_grep('/^POST /',$gw['calls'])===[] && $jobs($agentB)===0
+        && $count('bitdefender_deployments')===$deployments && mp_cprp_state(mp_cprp_events($p,$stepB['step_id']))==='proposed',$label.': '.$message);
+}
+$gw['lists']=$usual;
+
+// 4c. What was recorded belongs to one client with one company. A computer that is somewhere else by now shows nothing of it.
+$elsewhere='44444444-4444-4444-8444-444444444444';
+foreach([['client_id'=>4],['binding'=>['customer_id'=>$elsewhere]],['binding'=>['company_ref'=>'cmp_'.str_repeat('e',32)]],['binding'=>['mapping_revision'=>2]]] as $change) {
+    check(mp_cprp_view($p,$agentB,array_replace_recursive($benefitCustomer,$change))['step']===null,'nothing recorded is shown for '.json_encode($change));
+}
+check(mp_cprp_view($p,$agentB,$benefitCustomer)['step']['step_ref']===$stepB['step_id'],'the client it was recorded for still sees it');
+check(array_column(mp_cprp_view($p,$agentB,$benefitCustomer)['candidates'],'agent_id')===[(int)$agentA['id']]
+    && mp_cprp_view($p,$agentB,array_replace_recursive($benefitCustomer,['binding'=>['customer_id'=>$elsewhere]]))['candidates']===[],'and only its own computers can be replaced');
+$p->prepare('INSERT INTO clients (id,tenant_id,suite_customer_id) VALUES (4,1,?)')->execute([$elsewhere]);
+$p->exec('UPDATE agents SET client_id=4 WHERE id='.(int)$agentB['id']);
+$gw['lists']=['binding'=>['company_ref'=>'cmp_'.str_repeat('e',32)]+$usual['binding'],'packages'=>[['name'=>'Another package']+$package]]+$usual;
+$moved=$reviewPage(['client_id'=>4]+$agentB);
+$p->exec('UPDATE agents SET client_id=1 WHERE id='.(int)$agentB['id']);
+$gw['lists']=$usual;
+check(str_contains($moved,'<h2>Install Bitdefender on ') && !str_contains($moved,'eplacement') && !str_contains($moved,'8 West protection'),
+    'the review of a computer that moved to another client says nothing about the first one');
+
 // 5. INSTALL: a fresh grant, then the one canonical job for the CURRENT leaf's allocation and the ROOT resource.
 // Through the real form and its dispatch: the confirmation comes before any Gateway call.
 $gw['calls']=[];
-if(!function_exists('csrf_token')) { function csrf_token():string { return str_repeat('a',64); } }
 ob_start();
-bd_customer_replacement_render(['installationReplacement'=>mp_cprp_view($p,$agentB)],['may_request'=>true,'packages'=>[]]);
+bd_customer_replacement_render(['installationReplacement'=>mp_cprp_view($p,$agentB,$benefitCustomer)],['may_request'=>true,'packages'=>[]]);
 $installForm=bd_test_form($installHtml=(string)ob_get_clean(),'replacement_install')['fields'];
 check(str_contains($installHtml,'<strong>8 West protection</strong>') && str_contains($installHtml,bd_install_package_text($package)),
     'the form names the recorded package and what it does, whatever is offered now');
@@ -224,8 +288,8 @@ $installAudit=$p->query('SELECT user_id,action FROM audit_log ORDER BY id DESC L
 check((int)bd_deploy_by_id($p,(int)$newB['deployment_id'])['requested_by']===1 && array_map('intval',array_column(array_slice($events,1),'actor_user_id'))===[1,1]
     && $count('audit_log')===$audits+1 && (int)$installAudit['user_id']===1 && $installAudit['action']==='bitdefender_benefit_replacement_install',
     'the same requester A names both events, the job\'s deployment (replayed at the first link) and the INSTALL audit');
-check($gw['calls']===['POST /v1/tenants/8west/customers/'.$customer.'/allocations/'.$rootA['allocation_id'].'/reconcile',
-    'POST /v1/tenants/8west/customers/'.$customer.'/allocations/'.$rootA['allocation_id'].'/replacement-prepare'],'INSTALL reads back the leaf, then prepares, nothing else');
+check($gw['calls']===array_map(static fn(string $call):string=>strtr($call,[' '=>' /v1/tenants/8west/customers/'.$customer.'/','LEAF'=>'allocations/'.$rootA['allocation_id']]),
+    ['GET packages','GET endpoints','POST LEAF/reconcile','POST LEAF/replacement-prepare']),'INSTALL reviews the computer, reads back the leaf, then prepares, nothing else');
 check($newB['disposition']==='job_created' && $newB['allocation_id']===$rootA['allocation_id'] && $newB['protection_resource_id']===$rootA['protection_resource_id'],
     'the NEW job carries the current leaf allocation and the ROOT resource, never a new unit');
 check($events[2]['current_allocation_revision']==='2' && (int)$events[2]['expires_at']-(int)$events[2]['observed_at']<=30 && (int)$events[2]['deployment_id']===(int)$newB['deployment_id'],
@@ -236,7 +300,6 @@ check($level==='err' && $jobs($agentB)===1,'a second INSTALL of the same step cr
 // 6. The first link: a fresh grant outside the locks, rechecked under the handoff transaction.
 $deploymentB=bd_deploy_by_id($p,(int)$newB['deployment_id']);
 // The staff workflow is for ordinary staff installs only: a replacement's link request never carries it.
-mp_test_execute_sql_file($p,mp_test_migration('2026-12-22_bitdefender_install_recovery.sql'));
 require_once $root.'/lib/bitdefender_link_exchange.php';
 $jobB=$p->query('SELECT id,payload FROM jobs WHERE id='.(int)$deploymentB['job_id'])->fetch(PDO::FETCH_ASSOC);
 $p->exec("UPDATE jobs SET status='running',picked_at=UTC_TIMESTAMP() WHERE id=".(int)$jobB['id']);
@@ -247,9 +310,6 @@ $reservedB=bd_link_reserve($p,$keyB,(int)$jobB['id'],(int)$deploymentB['id'],$ti
 check($reservedB['workflow']==='' && $reservedB['benefit']!==null && $p->query('SELECT workflow FROM bitdefender_install_exchanges WHERE deployment_id='.(int)$deploymentB['id'])->fetchColumn()==='',
     'a replacement never asks for the staff workflow, even when it is switched on');
 // The whole exchange with a Gateway that answers slowly: a grant that runs out during the wait hands over nothing.
-$GLOBALS['CONFIG']['security_gateway']=['enabled'=>true,'base_url'=>'https://links.example.test','tenant_slugs'=>['8west'],'key_id'=>'reader',
-    'hmac_secret'=>str_repeat('a1',32),'customer_companies_enabled'=>true,'customer_tenant_slugs'=>['8west'],'deploy_enabled'=>true,
-    'deploy_key_id'=>'deployer','deploy_hmac_secret'=>str_repeat('b2',32),'staff_install_workflow'=>true];
 $linkBodies=[];
 $linkDelay=12;
 $linkTransport=static function(string $url,array $headers,int $timeout,int $max,string $method,string $body)use($transport,$benefitCustomer,$package,&$linkBodies,&$linkDelay):array {

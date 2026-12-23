@@ -24,7 +24,7 @@ $pdo->exec('CREATE TABLE customer_security_orders(id INT, tenant_id INT, agent_i
     superseded_by_id INT, state VARCHAR(32))');
 $insert = $pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,agent_uid,auth_token_hash,hostname,os_name,agent_version,capabilities_json,last_seen_at)
     VALUES(?,1,1,UUID(),?,?,'Windows 11','1.32.0',JSON_ARRAY('bitdefender_install'),UTC_TIMESTAMP())");
-foreach (range(10, 25) as $id) $insert->execute([$id, bin2hex(random_bytes(32)), "Sample-$id"]);
+foreach (range(10, 26) as $id) $insert->execute([$id, bin2hex(random_bytes(32)), "Sample-$id"]);
 
 // Only replace the remote dependencies. Serve normal package and endpoint reads, count even caught outages.
 foreach (['customer_portal.php' => 'mp_cp_authorized', 'security_gateway.php' => 'mp_security_gateway_transport'] as $file => $fn) {
@@ -264,10 +264,19 @@ function mp_security_gateway_transport(string $url, array $headers, int $timeout
         if ($route !== 'allocations' || !is_file(__DIR__ . '/allocation')) unexpected_service();
         $outcome = file_get_contents(__DIR__ . '/allocation');
         $key = json_decode($body, true)['allocation_request_key'];
-        return ['status' => 200, 'error' => '', 'body' => json_encode(['allocation_request_key' => $key, 'allocation' => ['allocation_id' => bin2hex(random_bytes(16)),
+        [$allocation, $resource] = [md5("allocation $key"), md5("resource $key")];   // the same answer for the same request
+        if ($outcome === 'started') {
+            // The real Gateway has Milepost create the job before it answers.
+            $intent = tenant_query(db(), 'SELECT * FROM customer_benefit_protection_intents WHERE tenant_id = ? AND allocation_request_key = ?', [tenant_require(), $key])->fetch();
+            mp_cbp_bridge_dispatch(db(), mp_cbp_bridge_request(json_encode(['version' => 1, 'action' => 'start', 'tenant_key' => '8west', 'customer_id' => $intent['customer_id'],
+                'allocation_request_key' => $key, 'allocation_id' => $allocation, 'protection_resource_id' => $resource, 'device_identity_sha256' => $intent['device_identity_sha256'],
+                'request_sha256' => $intent['request_sha256'], 'allocation_revision' => '2', 'lease_expires_at' => time() + 50,
+                'intent_revision' => (string)$intent['intent_revision']], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)), time(), true);
+        }
+        return ['status' => 200, 'error' => '', 'body' => json_encode(['allocation_request_key' => $key, 'allocation' => ['allocation_id' => $allocation,
             'canonical_allocation_request_key' => $outcome === 'shared' ? str_repeat('2', 32) : $key, 'allocation_revision' => '3',
             'state' => $outcome === 'started' ? 'started' : 'active', 'allocation_unit' => 'household_device', 'offer_key' => 'home_family_care_2',
-            'authority_basis' => 'trial', 'lease_expires_at' => time() + 50, 'protection_resource_id' => bin2hex(random_bytes(16))]], JSON_THROW_ON_ERROR)];
+            'authority_basis' => 'trial', 'lease_expires_at' => time() + 50, 'protection_resource_id' => $resource]], JSON_THROW_ON_ERROR)];
     }
     hold_at($route);
     [$binding, $package] = json_decode(file_get_contents(__DIR__ . '/catalogue.json'), true, 16, JSON_THROW_ON_ERROR);
@@ -416,7 +425,7 @@ foreach ([20 => ['active', 'This computer already has its protection allocation.
     [$route, $form, $cookie] = $reviewed($id);
     $jobs = $counts()[1];
     [$status, , $headers] = ft_test_request($route, 'POST', http_build_query($form), ['Content-Type: application/x-www-form-urlencoded', ...$cookie]);
-    ft_same([303, mp_bd_workspace_url('computers', 1), $jobs], [$status, $headers['location'] ?? '', $counts()[1]], "$outcome goes on in the list");
+    ft_same([303, mp_bd_workspace_url('computers', 1), $jobs + ($why === null ? 1 : 0)], [$status, $headers['location'] ?? '', $counts()[1]], "$outcome goes on in the list");
     $html = ft_test_request(mp_bd_workspace_url('computers', 1), 'GET', null, $cookie)[1];
     ft_same($why === null, str_contains($html, "<strong>Installation started on Sample-$id.</strong>"), "what the list says first when the allocation is $outcome");
     if ($why !== null) {
@@ -425,6 +434,19 @@ foreach ([20 => ['active', 'This computer already has its protection allocation.
     }
     $passed("the list tells the truth about an allocation that is $outcome");
 }
+// The same form twice at the same time: the second is answered while the first still waits for the Gateway. Both get the same answer.
+$request(26);
+[$route, $form, $cookie] = $reviewed(26);
+$jobs = $counts()[1];
+$twice = static function () use ($free, $holding, $route, $form, $cookie): void {
+    $GLOBALS['address'] = $free;
+    try { $status = ft_test_request($route, 'POST', http_build_query($form), ['Content-Type: application/x-www-form-urlencoded', ...$cookie])[0]; } finally { $GLOBALS['address'] = $holding; }
+    ft_same(303, $status, 'the second of two is answered first');
+};
+ft_same([303, $jobs + 1], [$submit('change', $route, $form, $cookie, $twice), $counts()[1]], 'two confirmations at the same time make one job');
+$html = ft_test_request(mp_bd_workspace_url('computers', 1), 'GET', null, $cookie)[1];
+ft_same([1, 1], [substr_count($html, '<strong>Installation started on Sample-26.</strong>'), substr_count($html, '1 was already recorded.')], 'and the list tells of one new installation');
+$passed('two confirmations at the same time');
 unlink("$app/allocation");
 
 foreach (['2026-12-07_bitdefender_provision_requests.sql', '2026-12-08_bitdefender_client_protection.sql'] as $migration) {
@@ -457,5 +479,5 @@ $known = $told('bd_provision_notice');
 ft_same([403, $known], [$submit('change', $route, ['action' => 'connect_client', 'csrf' => $csrf, 'company_ref' => $binding['company_ref'], 'confirmation' => MP_BD_CUSTOMER_CONFIRMATION],
     $cookie, static fn() => core_test_put($file, serialize(['uid' => 3, 'auth_origin' => 'local']))), $told('bd_provision_notice')], 'another person in the session is not told about the connection');
 $passed('what became of a client setup is told to the administrator who asked, or to nobody');
-ft_same(34, $cases, 'all staff install cases ran');
+ft_same(35, $cases, 'all staff install cases ran');
 echo "$cases staff install cases ran and passed\n";

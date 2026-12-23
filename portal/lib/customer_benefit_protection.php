@@ -697,10 +697,13 @@ function mp_cbp_gateway_allocate(array $config, array $intent, ?callable $transp
     };
 }
 
-/** Record the observed Gateway outcome on the intent. Job facts are never changed here. */
-function mp_cbp_record_outcome(PDO $pdo, array $intent, array $result, int $now): array
+/**
+ * Record the observed Gateway outcome on the intent. Job facts are never changed here.
+ * @return bool whether nobody had recorded this outcome yet
+ */
+function mp_cbp_record_outcome(PDO $pdo, array $intent, array $result, int $now): bool
 {
-    return mp_active_tenant_write($pdo, (int)$intent['tenant_id'], static function () use ($pdo, $intent, $result, $now): array {
+    return mp_active_tenant_write($pdo, (int)$intent['tenant_id'], static function () use ($pdo, $intent, $result, $now): bool {
         $row = mp_cbp_intent_lock($pdo, (string)$intent['intent_id']);
         $a = $result['allocation'];
         $change = ['gateway_outcome' => $result['status']];
@@ -712,8 +715,8 @@ function mp_cbp_record_outcome(PDO $pdo, array $intent, array $result, int $now)
             }
             $change += ['allocation_id' => $a['allocation_id'], 'protection_resource_id' => $a['protection_resource_id']];
         }
-        foreach ($change as $k => $v) if ((string)$row[$k] !== (string)$v) return mp_cbp_intent_update($pdo, $row, $change, $now);
-        return $row;
+        if (array_diff_assoc($change, $row) !== []) mp_cbp_intent_update($pdo, $row, $change, $now);
+        return $row['gateway_outcome'] !== $result['status'];
     });
 }
 
@@ -733,16 +736,17 @@ function mp_cbp_handle_request(PDO $pdo, array $ctx, array $agentRow, array $use
     } catch (BdMatchAnswersUnavailable) {
         return ['err', bd_deploy_reason_text('customer_evidence_unavailable'), null, 'customer_evidence_unavailable'];
     }
-    $before = $intent['disposition'];
+    // The same confirmation twice, at the same time or later, starts one installation. Whoever records its start first tells of it.
+    $new = $intent['disposition'] !== 'job_created';
     $result = mp_cbp_gateway_allocate($ctx['config'], $intent, $transport);
     try {
-        $intent = mp_cbp_record_outcome($pdo, $intent, $result, time());
+        $new = mp_cbp_record_outcome($pdo, $intent, $result, time()) && $new;
     } catch (Throwable) {
         // The Gateway outcome stays readable by the same original key; nothing is retried here.
     }
     return match ($result['status']) {
-        'started' => $before === 'job_created' ? ['ok', BD_DEPLOY_ALREADY_RECORDED, $intent['intent_id'], 'recorded']
-            : ['ok', 'Protection was allocated and the installation was started. It runs on this computer at the next agent check-in.', $intent['intent_id'], 'started'],
+        'started' => $new ? ['ok', 'Protection was allocated and the installation was started. It runs on this computer at the next agent check-in.', $intent['intent_id'], 'started']
+            : ['ok', BD_DEPLOY_ALREADY_RECORDED, $intent['intent_id'], 'recorded'],
         'active' => ['ok', 'This computer already has its protection allocation. No second job was created.', $intent['intent_id'], 'not_needed'],
         'shared' => ['ok', 'This computer already uses its household protection allocation. No second job or seat was created.', $intent['intent_id'], 'not_needed'],
         'refused' => ['err', 'The customer benefit does not currently allow protection for this computer. Nothing was sent to it.', $intent['intent_id']],

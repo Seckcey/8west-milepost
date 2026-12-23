@@ -533,8 +533,28 @@ function mp_cprp_leaf_facts(PDO $pdo, array $step): array
 }
 
 /**
- * INSTALL of a proposed step: outside every lock, the current leaf's revision (reconcile) and a fresh
- * prepare grant (the Gateway's current OLD-off read); then, under the unit's ROOT intent lock, the step
+ * The review of the NEW computer, read again: a step is installed only while an ordinary installation could be, for the
+ * same connection of its client and with the recorded package. A computer with its name may have appeared in Bitdefender since.
+ */
+function mp_cprp_recheck(PDO $pdo, array $agentRow, array $actor, array $step, ?array $rawConfig, ?callable $transport): void
+{
+    $context = bd_deploy_page_context($pdo, $agentRow, $actor, $rawConfig,
+        mp_security_gateway_within(mp_security_gateway_deadline(BD_DEPLOY_SUBMIT_SECONDS), $transport), protection: []);
+    if ($context === null) throw new MpBitdefenderDeployRefused('tenant_not_enabled');
+    if (!$context['eligibility']['ok']) throw new MpBitdefenderDeployRefused($context['eligibility']['reason']);
+    $binding = $context['customer']['binding'] ?? null;
+    if ($binding === null || $binding['customer_id'] !== $step['customer_id'] || $binding['company_ref'] !== $step['company_ref']
+        || (int)$binding['mapping_revision'] !== (int)$step['mapping_revision']) {
+        throw new MpBitdefenderDeployRefused('customer_mapping_changed');
+    }
+    $offered = array_column($context['packages'], 'facts_hash', 'package_ref');
+    if (($offered[$step['package_ref']] ?? null) !== $step['package_facts_hash']) throw new MpBitdefenderDeployRefused('customer_package_changed');
+    if (!$context['may_request']) throw new MpBitdefenderDeployRefused('role_not_allowed');
+}
+
+/**
+ * INSTALL of a proposed step: outside every lock, the NEW computer's review, the current leaf's revision (reconcile) and
+ * a fresh prepare grant (the Gateway's current OLD-off read); then, under the unit's ROOT intent lock, the step
  * must still be the unit's pending, unprepared step, and the NEW computer's one canonical job is created
  * through bd_deploy_create for the CURRENT leaf's allocation and the ROOT resource, its lease the
  * grant's expiry. A refusal anywhere creates nothing.
@@ -545,7 +565,7 @@ function mp_cprp_leaf_facts(PDO $pdo, array $step): array
  * admission is rechecked under the locks too: a switch turned off during the Gateway waits creates nothing.
  * @return array{0:string,1:string,2:?string} [flash level, message, audit detail]
  */
-function mp_cprp_handle_install(PDO $pdo, array $agentRow, array $user, mixed $stepRef, ?callable $transport = null): array
+function mp_cprp_handle_install(PDO $pdo, array $agentRow, array $user, mixed $stepRef, ?callable $transport = null, ?array $rawConfig = null): array
 {
     try {
         if (!mp_cprp_replacement_enabled()) throw new MpCbpRefused('replacement_not_admitted');
@@ -557,6 +577,7 @@ function mp_cprp_handle_install(PDO $pdo, array $agentRow, array $user, mixed $s
             throw new MpCbpRefused('replacement_not_pending');
         }
         if ((int)strtotime((string)$step['review_expires_at'] . ' UTC') <= time()) throw new MpCbpRefused('customer_request_changed');
+        mp_cprp_recheck($pdo, $agentRow, $actor, $step, $rawConfig, $transport);   // before the grant, which lasts only seconds
         $current = mp_cprp_reconcile($config, mp_cprp_leaf_facts($pdo, $step), (string)$step['from_allocation_id'], $transport);
         $prepared = mp_cprp_prepare($config, $step, $current['allocation_revision'], $transport);
         if (!bd_request_still_allowed($pdo, $user)) throw new MpCbpRefused('customer_authorization_changed');
@@ -684,7 +705,7 @@ function mp_cprp_handle_post(PDO $pdo, array $agentRow, array $user, array $post
         return ['err', bd_deploy_reason_text('confirmation_mismatch')];
     }
     [$level, $message, $detail] = match ($action) {
-        'replacement_install' => mp_cprp_handle_install($pdo, $agentRow, $user, $post['step_ref'], $transport),
+        'replacement_install' => mp_cprp_handle_install($pdo, $agentRow, $user, $post['step_ref'], $transport, $rawConfig),
         'replacement_finalize' => mp_cprp_handle_finalize($pdo, $agentRow, $user, $post['step_ref'], $transport),
         default => ['err', 'That action is not available.', null],
     };
@@ -698,24 +719,27 @@ function mp_cprp_handle_post(PDO $pdo, array $agentRow, array $user, array $post
 /**
  * The replacement section of one computer's installation page: the customer computers whose included
  * protection could move here, and this computer's latest step with its state and the package it will install.
- * Store reads only.
+ * Both only for $customer, the client and company it belongs to now: a computer can move to another client. Store reads only.
  */
-function mp_cprp_view(PDO $pdo, array $agentRow): ?array
+function mp_cprp_view(PDO $pdo, array $agentRow, array $customer): ?array
 {
     if (!mp_cbp_storage_ready($pdo) || !mp_cprp_storage_ready($pdo)) return null;
     $enabled = mp_cprp_replacement_enabled();
-    $step = tenant_query($pdo, 'SELECT * FROM customer_protection_replacement_steps WHERE tenant_id = ? AND new_agent_id = ? ORDER BY id DESC LIMIT 1',
-        [tenant_require(), (int)$agentRow['id']])->fetch(PDO::FETCH_ASSOC);
+    $clientId = (int)$customer['client_id'];
+    $binding = $customer['binding'];
+    $step = tenant_query($pdo, 'SELECT * FROM customer_protection_replacement_steps WHERE tenant_id = ? AND new_agent_id = ?
+            AND client_id = ? AND customer_id = ? AND company_ref = ? AND mapping_revision = ? ORDER BY id DESC LIMIT 1',
+        [tenant_require(), (int)$agentRow['id'], $clientId, $binding['customer_id'], $binding['company_ref'], (int)$binding['mapping_revision']])->fetch(PDO::FETCH_ASSOC);
     $candidates = [];
     if ($enabled) {
         $rows = tenant_query($pdo, "SELECT i.agent_id FROM customer_benefit_protection_intents i
             JOIN customer_physical_binding_aliases a ON a.tenant_id = i.tenant_id AND a.binding_id = i.physical_binding_id
               AND a.agent_id = i.agent_id AND a.id = i.physical_binding_revision AND a.superseded_at IS NULL
-            WHERE i.tenant_id = ? AND i.client_id = ? AND i.agent_id <> ? AND i.disposition = 'job_created' AND i.protection_resource_id IS NOT NULL
-            ORDER BY i.agent_id", [tenant_require(), (int)$agentRow['client_id'], (int)$agentRow['id']])->fetchAll(PDO::FETCH_COLUMN);
+            WHERE i.tenant_id = ? AND i.client_id = ? AND i.customer_id = ? AND i.agent_id <> ? AND i.disposition = 'job_created' AND i.protection_resource_id IS NOT NULL
+            ORDER BY i.agent_id", [tenant_require(), $clientId, $binding['customer_id'], (int)$agentRow['id']])->fetchAll(PDO::FETCH_COLUMN);
         $names = $pdo->prepare('SELECT id, hostname, display_name FROM agents WHERE tenant_id = ? AND client_id = ? AND id = ?');
         foreach (array_unique(array_map('intval', $rows)) as $agentId) {
-            $names->execute([tenant_require(), (int)$agentRow['client_id'], $agentId]);
+            $names->execute([tenant_require(), $clientId, $agentId]);
             $agent = $names->fetch(PDO::FETCH_ASSOC);
             if (is_array($agent)) $candidates[] = ['agent_id' => $agentId, 'name' => (string)($agent['display_name'] ?: $agent['hostname'])];
         }

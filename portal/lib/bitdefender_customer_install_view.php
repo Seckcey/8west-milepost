@@ -69,10 +69,10 @@ function bd_install_other_av_render(array $otherAv): void
     <?php
 }
 
-/** Is a replacement recorded for this computer, with its installation still to come? It has a button of its own then. */
-function bd_replacement_waits(?array $replacement): bool
+/** Can the replacement recorded for this computer be installed now? Only while any other installation could be. */
+function bd_replacement_offered(?array $replacement, array $context): bool
 {
-    return !empty($replacement['enabled']) && in_array($replacement['step']['state'] ?? null, ['proposed', 'prepared'], true);
+    return $context['may_request'] && !empty($replacement['enabled']) && in_array($replacement['step']['state'] ?? null, ['proposed', 'prepared'], true);
 }
 
 /** The review of one computer: what is installed, on what, and one button. Everything else is folded or left out. */
@@ -93,8 +93,8 @@ function bd_customer_install_render(array $m): void
       <?php if ($context === null): ?><p>Installing from Milepost is not set up yet.</p>
       <?php else: ?>
         <?php $receipt = $context['deployment'];
-        // What Bitdefender's own list says about this computer now, whoever installed it. The last installation's record is second.
-        $detail = $context['protection']['record'] ?? $context['provider_endpoint'];
+        // Only a record that is known to be this computer's. The last installation's can be one that merely shares its name.
+        $detail = $context['protection']['record'] ?? null;
         $noReport = match (true) {
             !empty($context['protection']['name_only']) => 'Not linked to this computer yet',
             ($context['customer'] ?? null) !== null => 'No report for this computer',   // the list was read, and it is not on it
@@ -102,7 +102,7 @@ function bd_customer_install_render(array $m): void
         };
         $canInstall = $context['eligibility']['ok'] && $context['may_request'] && !empty($m['installationReview']);
         $moving = ($m['installationReplacement']['step'] ?? null) !== null; ?>
-        <?php if (($context['eligibility']['ok'] || bd_replacement_waits($m['installationReplacement'] ?? null)) && mp_os_name_is_server((string)$agent['os_name'])): ?>
+        <?php if ($context['eligibility']['ok'] && mp_os_name_is_server((string)$agent['os_name'])): ?>
           <p role="note" class="bd-notice"><strong>This is a Windows server.</strong> Installing on a server from Milepost has not been tested yet. Do not install on a domain controller.</p>
         <?php endif; ?>
         <?php if (($context['match_question'] ?? []) !== []) bd_match_render_question($context['match_question'], $agent, csrf_token(), true); ?>
@@ -168,7 +168,7 @@ function bd_customer_replacement_render(array $m, array $context): void
             'completed' => 'Replacement finished. The protection belongs to this computer.',
             default => 'This replacement was withdrawn by a newer one. Nothing was installed for it.',
         }) ?></p>
-        <?php if (bd_replacement_waits($replacement)): ?>
+        <?php if (bd_replacement_offered($replacement, $context)): ?>
           <form method="post" action="<?= e(bd_customer_install_action($m)) ?>" data-bd-install-form="<?= (int)($m['installationAgent']['id'] ?? 0) ?>" data-bd-since="<?= time() ?>">
             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
             <input type="hidden" name="action" value="replacement_install">

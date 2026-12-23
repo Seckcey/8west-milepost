@@ -20,10 +20,14 @@
   let pressed = false;
   let waiting = null;   // new results that nobody has looked at yet, and what came of their check
   let lost = 0;         // computers someone ticked that new results took away
+  let message = '';     // what the note says besides that
   const results = () => root.querySelector('[data-bd-saved-results]');
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
   // A check that ends later says so beside the lost ticks. They are told until that person ticks again or presses Check now.
-  const say = text => { note.textContent = text + (lost === 0 ? '' : ` ${lost} ${lost === 1 ? 'computer' : 'computers'} you ticked can no longer be chosen.`); };
+  const say = text => {
+    message = text;
+    note.textContent = text + (lost === 0 ? '' : ` ${lost} ${lost === 1 ? 'computer' : 'computers'} you ticked can no longer be chosen.`);
+  };
 
   async function request(address, options, ms) {
     const controller = new AbortController();
@@ -169,7 +173,10 @@
   });
   root.addEventListener('change', event => {
     if (!event.target.matches('[name="agent_ids[]"]')) return;
-    lost = 0;
+    if (lost !== 0) {
+      lost = 0;
+      say(message);
+    }
     picked(event.target.form);
   });
   root.addEventListener('submit', event => {
