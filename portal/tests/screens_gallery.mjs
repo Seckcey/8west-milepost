@@ -364,13 +364,14 @@ const SCREEN_STATES = {
     { state: 'failed', query: 'id={agent.bd_consumer}', dataset: 'progress', waitFor: '#bd-steps li.failed' },
     { state: 'needs-check', query: 'id={agent.bd_no_av}', dataset: 'progress', waitFor: '#bd-steps li.current' },
   ],
-  // Saved status: "full" holds none, "connected" one complete check, "progress" one where client 20 failed after an earlier answer.
+  // Saved status: "full" holds none, "connected" one complete check, "progress" one where client 20 failed after an
+  // earlier answer. The page asks again when that is over 2 minutes old, so for its pictures client 20 keeps failing.
   'bitdefender.php': [{ state: 'default' }, { state: 'connected', connected: true },
     { state: 'connected-no-js', connected: true, own: true, noJS: true, roles: ['tech'] },
     { state: 'connected-needs-a-look', query: 'tab=computers&state=look', connected: true, roles: ['tech'] },
     { state: 'connected-search', query: 'tab=computers&q=nothing-like-this', connected: true, roles: ['tech'] },
-    { state: 'one-failed', dataset: 'progress', connected: true, roles: ['tech'] },
-    { state: 'one-client-failed', query: 'tab=computers&client_id=20', dataset: 'progress', connected: true, roles: ['tech'] },
+    { state: 'one-failed', dataset: 'progress', connected: true, own: true, bdFail: '20', roles: ['tech'] },
+    { state: 'one-client-failed', query: 'tab=computers&client_id=20', dataset: 'progress', connected: true, own: true, bdFail: '20', roles: ['tech'] },
     { state: 'companies-off', connected: true, own: true, roles: ['tech'] },
     { state: 'connected-one-client', query: 'tab=computers&client_id=10', connected: true },
     { state: 'unconnected-one-client', query: 'tab=computers&client_id=40', connected: true, roles: ['tech'] },
