@@ -54,14 +54,17 @@ wire protocol: [realtime/PROTOCOL.md](realtime/PROTOCOL.md).
 
 ## Continuous integration
 
-Every pull request and every push to `main` runs all five jobs of
+Every pull request and every push to `main` runs all jobs of
 **[Milepost CI](.github/workflows/ci.yml)**: the repository guards (secret scan, tenant-isolation
 scanners and the safety checks around them), the PHP tests, the MySQL tests (two-tenant isolation and
-the other database suites, on one throwaway in-memory MySQL), ShellCheck, and the real-time backend
-tests. The platform checks have their own workflows and run when their files change:
+the other database suites), ShellCheck, the real-time backend tests, and the recipe checks on Windows
+PowerShell. The database suites run in five parts at the same time, each on its own runner with its
+own throwaway in-memory MySQL; the final `MySQL tests` check is green only when all five succeeded.
+The platform checks have their own workflows and run when their files change:
 [Windows agent](.github/workflows/windows-agent.yml), [macOS agent](.github/workflows/macos-agent.yml),
 [Linux agent](.github/workflows/linux-agent.yml) and [portal browser tests](.github/workflows/browser.yml).
-GitHub will not merge a pull request while one of the five CI jobs is red.
+GitHub will not merge a pull request while one of the five required checks
+(`Repository guards`, `PHP tests`, `MySQL tests`, `ShellCheck`, `Real-time backend tests`) is red.
 
 On pull requests and pushes, the Windows agent workflow runs its installer jobs only when changed files match
 their input paths in `tools/ci/windows-agent-scope.mjs`, which also lists the harness inputs. Manual runs and
