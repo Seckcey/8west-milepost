@@ -51,6 +51,8 @@ export function scanWrappedButtons() {
 export function buttonProblems(manifest, screens = ONE_LINE_BUTTON_SCREENS) {
   const shots = Array.isArray(manifest && manifest.shots) ? manifest.shots : [];
   const problems = [];
+  // The gallery reads 1280 in its light desktop view only; a gallery of other views does not owe it.
+  const owes1280 = !Array.isArray(manifest && manifest.views) || manifest.views.includes('desktop-light');
   const report = (screen, s, reading, width) => {
     const where = `${screen} (${s.role}, ${s.state}, ${width} wide, ${s.theme})`;
     if (!reading || !Array.isArray(reading.wrapped)) { problems.push(`${where}: the manifest has no button reading`); return; }
@@ -64,7 +66,7 @@ export function buttonProblems(manifest, screens = ONE_LINE_BUTTON_SCREENS) {
       report(screen, s, s.wrapped_buttons, String(s.viewport || '').split('x')[0] || '?');
       if (s.wrapped_buttons_at_1280 !== undefined) { at1280 = true; report(screen, s, s.wrapped_buttons_at_1280, '1280'); }
     }
-    if (!at1280) problems.push(`${screen}: no reading at 1280 wide`);
+    if (owes1280 && !at1280) problems.push(`${screen}: no reading at 1280 wide`);
   }
   return problems;
 }
@@ -81,5 +83,5 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].replace(/\\/g, '
     for (const p of problems) console.error('  - ' + p);
     process.exit(1);
   }
-  console.log(`Every button is one line at 1440, 1280 and 390 wide on: ${ONE_LINE_BUTTON_SCREENS.join(', ')}`);
+  console.log(`Every button is one line in ${(manifest.views || ['every view']).join(', ')} on: ${ONE_LINE_BUTTON_SCREENS.join(', ')}`);
 }
