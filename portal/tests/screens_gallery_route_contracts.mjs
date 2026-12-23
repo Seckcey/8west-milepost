@@ -66,6 +66,9 @@ export async function galleryRouteContracts(page, { screen, state, role, respons
     } else if (state === 'unconnected-one-client') {
       assert.match(words, /This client is not connected to a Bitdefender company yet\./);
       assert.equal(await page.locator('[data-bd-failed]').count(), 0, 'not connected is an answer, not a failure');
+    } else if (state === 'setup-plan-failed') {
+      assert.match(await page.locator('[data-bd-failed]').textContent(), /^The last try to read the plan, .+ failed: .+ Milepost keeps trying\.$/);
+      assert.match(words, /Plan: Bitdefender could not be read for this yet\./);
     } else if (state === 'install-no-answer') {
       assert.equal(await page.locator('#client-installation .tag:has-text("Cannot tell")').count(), 1);
       assert.equal(await page.locator('#client-installation [data-bd-last-known]').count(), 1);

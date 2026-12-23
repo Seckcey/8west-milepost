@@ -365,7 +365,8 @@ const SCREEN_STATES = {
     { state: 'needs-check', query: 'id={agent.bd_no_av}', dataset: 'progress', waitFor: '#bd-steps li.current' },
   ],
   // Saved status: "full" holds none, "connected" one complete check, "progress" one where client 20 failed after an
-  // earlier answer. The page asks again when that is over 2 minutes old, so for its pictures client 20 keeps failing.
+  // earlier answer and its plan was never read. The page asks again when that is over 2 minutes old, so for its pictures
+  // client 20 keeps failing.
   'bitdefender.php': [{ state: 'default' }, { state: 'connected', connected: true },
     { state: 'connected-no-js', connected: true, own: true, noJS: true, roles: ['tech'] },
     { state: 'connected-needs-a-look', query: 'tab=computers&state=look', connected: true, roles: ['tech'] },
@@ -385,7 +386,8 @@ const SCREEN_STATES = {
     { state: 'connected-licenses', query: 'tab=billing', connected: true, roles: ['tech'] },
     { state: 'setup-all-clients', query: 'tab=setup', connected: true, roles: ['admin'] },
     { state: 'setup-connected-client', query: 'tab=setup&client_id=10', connected: true },
-    { state: 'setup-new-client', query: 'tab=setup&client_id=40', connected: true, roles: ['admin'] }],
+    { state: 'setup-new-client', query: 'tab=setup&client_id=40', connected: true, roles: ['admin'] },
+    { state: 'setup-plan-failed', query: 'tab=setup&client_id=20', dataset: 'progress', connected: true, roles: ['admin'] }],
   'bitdefender_review.php': [{ state: 'live', query: 'client_id=10&agent_id={agent.bd_other_av}', connected: true, roles: ['tech'] }],
   'unifi_account.php': [{ state: 'default' }, { state: 'connected', connected: true }],
   // A newly provisioned MSP that is still in onboarding, signed in through 8 West ID (a gallery-signed token).
@@ -1181,10 +1183,10 @@ async function main() {
   seed.client10 = { customer_id: '6a1b000a-0d1e-4a5b-9c2d-5ca1ab1e000a' };
   await startServer();
   log(`serving ${root} at ${BASE}`);
-  for (const [dataset, fail] of [['connected', ''], ['progress', ''], ['progress', '20']]) {
+  for (const [dataset, fail, failures] of [['connected', '', 0], ['progress', '', 1], ['progress', '20', 1]]) {
     const r = await fetch(`${BASE}/__gallery_bitdefender.php`, { headers: { Cookie: `mp_gallery_dataset=${dataset}; mp_gallery_setup=1; mp_gallery_bd_fail=${fail}` } });
     const checked = await r.text();
-    if (r.status !== 200 || JSON.parse(checked).failed !== (fail ? 1 : 0)) throw new Error(`the gallery could not check Bitdefender for ${dataset}${fail && ` with client ${fail} failing`}: ${r.status} ${checked.slice(0, 300)}`);
+    if (r.status !== 200 || JSON.parse(checked).failed !== failures) throw new Error(`the gallery could not check Bitdefender for ${dataset}${fail && ` with client ${fail} failing`}: ${r.status} ${checked.slice(0, 300)}`);
   }
   if (SERVE) {
     log(`sign in: ${BASE}/__gallery_signin.php?uid=1 (administrator) or ?uid=2 (technician), then open any page`);

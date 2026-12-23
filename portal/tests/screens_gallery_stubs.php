@@ -178,6 +178,7 @@ function mp_gallery_bitdefender_company(string $tenant, string $resource, callab
         $binding = ['customer_id' => $uuid, 'company_ref' => $ref, 'mapping_revision' => 1];
         $bindings[] = $binding + ['created_at' => $iso(86400)];
         if ($resource === "customers/$uuid/subscription") {
+            if ($id === 20 && ($_COOKIE['mp_gallery_dataset'] ?? '') === 'progress') return $reply([], 503);
             return $reply(['binding' => $binding + ['tenant' => $tenant], 'source_mode' => 'live', 'changeable_to' => [],
                 'subscription' => ['protection_model' => 'mspSecurePlus', 'expired' => false, 'observed_at' => $iso(60)]]);
         }
