@@ -59,7 +59,7 @@ function bd_customer_install_render(array $m): void
       <?php if ($agent === null): ?></section><?php return; endif; ?>
       <h2>Install Bitdefender on <?= e((string)($agent['display_name'] ?: $agent['hostname'])) ?></h2>
       <p><?= e($m['client']['name']) ?> · <?= e($agent['os_name']) ?></p>
-      <?php if ($context === null): ?><p>Installing from Milepost is not set up for this workspace.</p>
+      <?php if ($context === null): ?><p>Installing from Milepost is not set up yet.</p>
       <?php else: ?>
         <?php $receipt = $context['deployment']; $detail = $context['provider_endpoint'];
         $canInstall = $context['eligibility']['ok'] && $context['may_request'] && !empty($m['installationReview']);
@@ -89,7 +89,7 @@ function bd_customer_install_render(array $m): void
             <?php endif; ?>
             <?php bd_install_packages_render($context['packages'], $context['standard_package']['package_ref'] ?? null, otherAv: $otherAv); ?>
             <?php if (($m['installationOnline'] ?? true) === false): ?><p>This computer is offline. The installation starts when it is back.</p><?php endif; ?>
-            <p>Installing takes up to 30 minutes and may need a restart.</p>
+            <p>Installing takes up to 30 minutes and may need a restart. This review is valid for 15 minutes.</p>
             <?php if (($m['basis'] ?? null) === 'staff_direct'): ?>
               <p role="note" class="bd-help" data-bd-basis="staff_direct"><?= e("This client uses 8 West ID and has not asked for included protection on this computer. This is a staff installation. It does not use the client's included protection.") ?></p>
             <?php endif; ?>
@@ -104,7 +104,7 @@ function bd_customer_install_render(array $m): void
             <div><dt>Last installation from Milepost</dt><dd><?= $receipt === null ? 'None' : e(bd_deploy_state_text((string)$receipt['state'])) ?></dd></div>
           </dl>
           <?php if ($canInstall): ?>
-            <p class="bd-help">The installation starts when this computer next checks in, usually within a minute, and runs with full system rights. It counts as finished once Bitdefender reports every part of the package. You can confirm it within 15 minutes of opening this page. Choosing a package does not buy a license.</p>
+            <p class="bd-help">The installation starts when this computer next checks in, usually within a minute, and runs with full system rights. It counts as finished once Bitdefender reports every part of the package. Choosing a package does not buy a license.</p>
           <?php endif; ?>
           <?php if ($receipt !== null): ?><p><a href="agent.php?id=<?= (int)$agent['id'] ?>&amp;tab=actions#bitdefender-deploy">Open this computer's installation history</a></p><?php endif; ?>
           <?php if (!$moving) bd_customer_replacement_render($m, $context); ?>

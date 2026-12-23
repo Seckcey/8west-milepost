@@ -52,6 +52,7 @@ view_check(substr_count($html, 'Offline.') === 1 && strpos($html, 'Offline.') > 
 view_check(substr_count($html, '<form') === 1 && str_contains($html, 'action="bitdefender_group.php?client_id=6"') && str_contains($html, 'North &amp; Co'), 'one form for this client');
 view_check(str_contains($html, 'name="csrf" value="' . str_repeat('c', 64) . '"') && str_contains($html, 'name="review_token" value="' . str_repeat('a', 48) . '"'), 'with the form token and the review');
 view_check(!str_contains($html, 'included protection'), 'no note about included protection');
+view_check(str_contains($html, '<p>Installing takes up to 30 minutes and may need a restart. This review is valid for 15 minutes.</p>'), 'how long it takes, and how long there is to decide');
 $html = $page(['computers' => [11 => $computer(11, 'A', 'staff_direct'), 12 => $computer(12, 'B')], 'packages' => [$package('a', 'North - Windows')]] + $standard('a'));
 view_check(substr_count($html, "They do not use the client's included protection.") + substr_count($html, 'They do not use the client&#039;s included protection.') === 1, 'one note about included protection');
 

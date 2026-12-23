@@ -51,7 +51,7 @@ function bd_group_review_render(array $m): void
               <?php if (!$online): ?><small>Offline. The installation starts when it is back.</small><?php endif; ?></span></label>
           <?php endforeach; ?></fieldset>
           <?php bd_install_packages_render($view['packages'], $view['standard_package']['package_ref'] ?? null, ' for all of them'); ?>
-          <p>Installing takes up to 30 minutes and may need a restart.</p>
+          <p>Installing takes up to 30 minutes and may need a restart. This review is valid for 15 minutes.</p>
           <?php if (in_array('staff_direct', array_column($view['computers'], 'basis'), true)): ?>
             <p class="bd-help">This client uses 8 West ID and has not asked for included protection on these computers. These are staff installations. They do not use the client's included protection.</p>
           <?php endif; ?>

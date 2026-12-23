@@ -49,11 +49,11 @@ $form = bd_test_form($html, 'install_computer')['fields'];
 install_check([$form['package_ref'], $form['review_token'], $form['csrf']] === ['pkg_' . str_repeat('a', 32), str_repeat('a', 48), str_repeat('c', 64)] && $radios($html) === [],
     'the standard package is chosen already, and the form sends this review');
 install_check(str_contains($seen, 'Package: <strong>North - Windows</strong>') && str_contains($seen, 'Parts that are on: ' . e($labels['antimalware']) . '. It does not remove other antivirus'), 'the package and what it does');
-install_check(str_contains($seen, '<p>Installing takes up to 30 minutes and may need a restart.</p>'), 'how long it takes');
+install_check(str_contains($seen, '<p>Installing takes up to 30 minutes and may need a restart. This review is valid for 15 minutes.</p>'), 'how long it takes, and how long there is to decide');
 foreach (['offline', 'Windows server', 'already has', 'included protection', 'Watch progress'] as $rare) install_check(!str_contains($seen, $rare), "nothing about '$rare' when there is nothing to say");
 foreach (['receipt', 'Provider', 'exact', 'Competing', 'enrollment', 'modules', 'Confirm installation'] as $old) install_check(!str_contains($html, $old), "no '$old'");
 install_check(str_contains($folded, '<dt>License</dt>') && str_contains($folded, '<dt>Last installation from Milepost</dt><dd>None</dd>') && str_contains($folded, 'No report for this computer')
-    && str_contains($folded, '15 minutes') && !str_contains($folded, '<form'), 'the rest is there for whoever looks for it');
+    && str_contains($folded, 'usually within a minute') && !str_contains($folded, '<form'), 'the rest is there for whoever looks for it');
 install_check(str_contains($html, 'data-bd-install-form="11"') && preg_match('/data-bd-since="\d+"/', $html) === 1, 'the progress window belongs to this computer');
 
 // The package, when there is more to say.
@@ -91,7 +91,7 @@ $refused = static fn(string $reason, array $more = []): string => $page(['eligib
 [$seen, $folded] = $parts($refused('already_protected', ['provider_endpoint' => ['protection_state' => 'agent_current', 'license_state' => 'active']]));
 install_check(str_contains($seen, e(bd_deploy_reason_text('already_protected'))), 'why not');
 foreach (['<form', 'Package:', 'data-bd-other-av', '30 minutes', 'Watch progress'] as $needless) install_check(!str_contains($seen, $needless), "a refused installation shows no '$needless'");
-install_check(str_contains($folded, e(mp_security_gateway_protection_label('agent_current'))) && !str_contains($folded, '15 minutes'), 'and its report below');
+install_check(str_contains($folded, e(mp_security_gateway_protection_label('agent_current'))) && !str_contains($folded, 'usually within a minute'), 'and its report below');
 $open = $refused('deployment_in_flight', ['deployment' => ['id' => 5, 'state' => 'installing', 'package_name' => 'North - Windows']]);
 [$seen, $folded] = $parts($open);
 install_check(preg_match('~<a class="btn-ghost" target="mp-bd-progress-11" rel="noopener"\s+href="bitdefender_progress_view\.php\?id=11">Watch progress</a>~', $seen) === 1, 'a running one can be watched');
@@ -99,7 +99,7 @@ install_check(str_contains($folded, e(bd_deploy_state_text('installing'))) && st
 install_check(!str_contains($refused('already_protected', ['deployment' => ['id' => 5, 'state' => 'succeeded', 'package_name' => 'A']]), 'Watch progress'), 'a finished one cannot');
 install_check(str_contains($page(['may_request' => false]), 'An admin or technician must'), 'and who may install');
 $html = $page(model: ['installationContext' => null]);
-install_check(str_contains($html, 'Installing from Milepost is not set up for this workspace.') && !str_contains($html, '<details'), 'nothing to install from');
+install_check(str_contains($html, 'Installing from Milepost is not set up yet.') && !str_contains($html, '<details'), 'nothing to install from');
 
 // Moving a customer's included protection: rare, so it is folded until someone has started it.
 $replacement = static fn(?array $step): array => ['installationReplacement' => ['enabled' => true, 'step' => $step, 'candidates' => [['agent_id' => 12, 'name' => 'Old desk']]]];
