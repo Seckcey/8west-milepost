@@ -373,6 +373,8 @@ check($level==='ok' && $stepC['predecessor_step_id']===$stepB['step_id'] && $ste
     'the second step moves the unit from B with the root unchanged');
 [$level]=$propose($agentC,(string)$agentA['id']);
 check($level==='err' && $count('customer_protection_replacement_steps')===2,'a computer that no longer holds the current leaf has nothing to move');
+$movable=array_column(mp_cprp_view($p,$agentC,$benefitCustomer,1,[$package])['candidates'],'agent_id');
+check(in_array((int)$agentB['id'],$movable,true) && !in_array((int)$agentA['id'],$movable,true),'and is not offered as an old computer any more');
 $agentD=$device();
 [$level,$message]=$propose($agentD,(string)$agentB['id']);
 $stepD=$latestStep($agentD);
@@ -530,11 +532,16 @@ $agentZ=$device();
 $offered=$reviewPage($agentY,1,str_repeat('b',48));
 check([$first,$level]===['ok','ok'] && mp_cprp_state(mp_cprp_events($p,$latestStep($agentY)['step_id']))==='withdrawn' && bd_test_form($offered,'replacement_install')===null
     && bd_test_button_confirms($offered,'replacement_propose','Record replacement') && str_contains($offered,'<option value="'.$agentX['id'].'">'),'the computer whose replacement was withdrawn can be recorded again');
+$fields=bd_test_form($offered,'replacement_propose')['fields'];
+check(mp_cprp_form_valid(['replaces_agent_id'=>(string)$agentX['id']]+$fields,['csrf'=>csrf_token()]) && $fields['package_ref']===$package['package_ref'],'with a complete form of its own');
 [$level,$message]=$propose($agentY,(string)$agentX['id']);
 check($level==='ok' && mp_cprp_state(mp_cprp_events($p,$latestStep($agentZ)['step_id']))==='withdrawn','which withdraws the other one: '.$message);
 $sent=bd_test_form($reviewPage($agentY,1,str_repeat('b',48)),'replacement_install')['fields'];
 [$level,$message]=mp_cprp_handle_post($p,$agentY,['id'=>1],$sent,null,$transport);
 check($level==='ok' && $jobs($agentY)===1 && $jobs($agentZ)===0,'and only there it is installed: '.$message);
+$late=$reviewPage($agentZ,1,str_repeat('b',48));
+check(str_contains($late,'This replacement was withdrawn by a newer one.') && !str_contains($late,'record it again') && !str_contains($late,'<option value="'.$agentX['id'].'">'),
+    'once that installation started, the other page no longer offers what can only be refused');
 
 // 13c. Recorded for the wrong old computer first, then for the right one: the record made last for this computer counts, whoever still has the earlier page.
 [$agentX]=$originalUnit();[$right]=$originalUnit();$agentY=$device();

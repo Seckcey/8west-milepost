@@ -769,10 +769,17 @@ function mp_cprp_view(PDO $pdo, array $agentRow, array $customer, int $userId, a
     };
     $candidates = [];
     if ($enabled) {
+        // The computer that has the protection now (the latest head names it once it has moved), while nothing is being installed for another one.
         $rows = tenant_query($pdo, "SELECT i.agent_id FROM customer_benefit_protection_intents i
             JOIN customer_physical_binding_aliases a ON a.tenant_id = i.tenant_id AND a.binding_id = i.physical_binding_id
               AND a.agent_id = i.agent_id AND a.id = i.physical_binding_revision AND a.superseded_at IS NULL
+            LEFT JOIN customer_protection_replacement_heads h ON h.tenant_id = i.tenant_id AND h.protection_resource_id = i.protection_resource_id
+              AND h.head_revision = (SELECT MAX(n.head_revision) FROM customer_protection_replacement_heads n
+                WHERE n.tenant_id = i.tenant_id AND n.protection_resource_id = i.protection_resource_id)
             WHERE i.tenant_id = ? AND i.client_id = ? AND i.customer_id = ? AND i.agent_id <> ? AND i.disposition = 'job_created' AND i.protection_resource_id IS NOT NULL
+              AND (h.current_intent_id IS NULL OR h.current_intent_id = i.intent_id)
+              AND NOT EXISTS (SELECT 1 FROM customer_protection_replacement_step_events e
+                WHERE e.tenant_id = i.tenant_id AND e.step_id = h.pending_step_id AND e.event_kind = 'job_created')
             ORDER BY i.agent_id", [tenant_require(), $clientId, $binding['customer_id'], (int)$agentRow['id']])->fetchAll(PDO::FETCH_COLUMN);
         foreach (array_unique(array_map('intval', $rows)) as $agentId) {
             if (($called = $name($agentId)) !== null) $candidates[] = ['agent_id' => $agentId, 'name' => $called];
