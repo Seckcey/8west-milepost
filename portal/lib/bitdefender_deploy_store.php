@@ -989,9 +989,11 @@ function bd_deploy_handle_request(
                     . ($created['basis'] === 'staff_direct' ? ' basis=staff_direct' : '') . ' role=' . $created['staff_role']);
         }
         $pdo->commit();
+    } catch (MpBitdefenderDeployRefused $e) {
+        $pdo->rollBack();
+        return bd_deploy_refuse($user, $agentRow, $e->getMessage(), bd_deploy_reason_text($e->getMessage()));
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
-        if ($e instanceof MpBitdefenderDeployRefused) return bd_deploy_refuse($user, $agentRow, $e->getMessage(), bd_deploy_reason_text($e->getMessage()));
         error_log($e::class);
         return bd_deploy_refuse($user, $agentRow, 'create_failed');
     }

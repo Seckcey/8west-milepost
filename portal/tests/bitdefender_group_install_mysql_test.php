@@ -342,8 +342,8 @@ $passed('earlier records');
 /* ── The records of one computer cannot be read ── */
 $columns = implode(',', array_column($pdo->query('SHOW COLUMNS FROM bitdefender_deployments')->fetchAll(PDO::FETCH_ASSOC), 'Field'));
 $pdo->exec('RENAME TABLE bitdefender_deployments TO test_deployments');
-// More than one user is no value for a column, so reading this row is an error.
-$pdo->exec('CREATE VIEW bitdefender_deployments AS SELECT ' . str_replace('package_name', 'IF(agent_id=12,(SELECT u.id FROM users u WHERE u.id<>agent_id),package_name) AS package_name', $columns)
+// "12x" is no JSON, so reading this one row is an error.
+$pdo->exec('CREATE VIEW bitdefender_deployments AS SELECT ' . str_replace('package_name', "IF(agent_id=12,JSON_LENGTH(CONCAT(agent_id,'x')),package_name) AS package_name", $columns)
     . ' FROM test_deployments');
 $view = $look([42, 12, 43], $tech);
 ft_same([[42, 43], [12 => 'customer_evidence_unavailable']], [array_keys($view['computers']), array_map(static fn(array $line): string => $line['reason'], $view['refused'])],
