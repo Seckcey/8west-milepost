@@ -32,6 +32,7 @@ foreach($prepareTables as $table) {
 
 // 2. Canonical fixtures: the actual owner requests, intents, physical bindings and the Gateway's typed start.
 require_once $root.'/lib/bitdefender_deploy_store.php';
+require_once $root.'/lib/bitdefender_reconcile_worker.php';
 require_once $root.'/lib/bitdefender_customer_install_view.php';
 require_once __DIR__.'/bitdefender_form_fixture.php';
 $bridgeKeyHex=str_repeat('ab',32); $bridgeKey=(string)hex2bin($bridgeKeyHex);
@@ -88,8 +89,8 @@ $latestStep=static fn(array $newAgent):array|false=>$p->query('SELECT * FROM cus
 // The synthetic Security Gateway: the reconcile, prepare and finalize routes over a fake transport. It
 // reads each step back through the REAL bridge (replacement-prepare-read / replacement-read-v2) and
 // signs with the bridge key, exactly as the Gateway composition does; nothing here is a real supplier.
-// 'lists' is what Bitdefender says about the client at that moment.
-$gw=['revision'=>[],'prepare'=>200,'grant'=>null,'calls'=>[],'commit'=>null,
+// 'lists' is what Bitdefender says about the client at that moment, 'proved' whether it proves a move, 'done' the finished moves.
+$gw=['revision'=>[],'state'=>[],'proved'=>true,'done'=>[],'reconcile'=>200,'prepare'=>200,'grant'=>null,'calls'=>[],'commit'=>null,
     'lists'=>['status'=>200,'binding'=>$benefitCustomer['binding'],'packages'=>[$package],'endpoints'=>[]]];
 $transport=static function(string $url,array $headers,int $timeout,int $max,string $method,string $body)use(&$gw,$p,$customer,$bridgeKey):array {
     $gw['calls'][]=$method.' '.parse_url($url,PHP_URL_PATH);
@@ -108,9 +109,10 @@ $transport=static function(string $url,array $headers,int $timeout,int $max,stri
         'lease_expires_at'=>time()+60,'protection_resource_id'=>$resource];
     if($m[2]==='reconcile'){
         $gw['revision'][$m[1]]??='2';
-        $resource=(string)$p->query('SELECT protection_resource_id FROM customer_protection_replacement_steps WHERE from_allocation_id='.$p->quote($m[1]).' ORDER BY id DESC LIMIT 1')->fetchColumn();
-        return ['status'=>200,'error'=>'','headers'=>[],'body'=>json_encode(['allocation_request_key'=>$in['allocation_request_key'],
-            'allocation'=>$view($m[1],'active',$gw['revision'][$m[1]],$in['allocation_request_key'],$resource)],JSON_UNESCAPED_SLASHES)];
+        $resource=(string)($p->query('SELECT protection_resource_id FROM customer_protection_replacement_steps WHERE from_allocation_id='.$p->quote($m[1]).' ORDER BY id DESC LIMIT 1')->fetchColumn()
+            ?:$p->query('SELECT protection_resource_id FROM customer_benefit_protection_intents WHERE allocation_id='.$p->quote($m[1]))->fetchColumn());
+        return ['status'=>$gw['reconcile'],'error'=>'','headers'=>[],'body'=>json_encode(['allocation_request_key'=>$in['allocation_request_key'],
+            'allocation'=>$view($m[1],$gw['state'][$m[1]]??'active',$gw['revision'][$m[1]],$in['allocation_request_key'],$resource)],JSON_UNESCAPED_SLASHES)];
     }
     $rootKey=(string)$p->query('SELECT root_request_key FROM customer_protection_replacement_steps WHERE step_request_key='.$p->quote($in['request_key']))->fetchColumn();
     $stepId=(string)$p->query('SELECT step_id FROM customer_protection_replacement_steps WHERE step_request_key='.$p->quote($in['request_key']))->fetchColumn();
@@ -136,8 +138,16 @@ $transport=static function(string $url,array $headers,int $timeout,int $max,stri
     // replacements: finalize the step from its v2 read and sign the result.
     $read=mp_cbp_bridge_dispatch($p,mp_cbp_bridge_request(json_encode(['version'=>1,'action'=>'replacement-read-v2','tenant_key'=>'8west',
         'customer_id'=>$customer,'allocation_request_key'=>$rootKey,'relationship_ref'=>$stepId],JSON_UNESCAPED_SLASHES)),time(),false);
-    check($read['step']['state']==='job_created' && $read['job']!==null && $in['old_revision']===$gw['revision'][$m[1]],
-        'finalization reads the step, its consumed grant and the leaf revision the job was prepared at');
+    check($read['step']['state']==='job_created' && $read['job']!==null,'finalization reads the step and its consumed grant');
+    // The real Gateway looks at the request key before the revision. A try without proof marks the old allocation unresolved and raises its revision.
+    if(!isset($gw['done'][$in['request_key']])) {
+        if($in['old_revision']!==$gw['revision'][$m[1]])return ['status'=>409,'error'=>'','headers'=>[],'body'=>'{"error":"stale"}'];
+        $moves=$gw['proved'];
+        if($moves || ($gw['state'][$m[1]]??'active')==='active')$gw['revision'][$m[1]]=(string)((int)$gw['revision'][$m[1]]+1);
+        $gw['state'][$m[1]]=$moves?'replaced':'unresolved';
+        if(!$moves)return ['status'=>409,'error'=>'','headers'=>[],'body'=>'{"error":"unproven"}'];
+        $gw['done'][$in['request_key']]=true;
+    }
     $gw['commit']??=bin2hex(random_bytes(16));
     $bytes=json_encode(['replacement_request_key'=>$in['request_key'],
         'old_allocation'=>$view($m[1],'replaced','3',$read['step']['root_request_key'],$read['step']['protection_resource_id']),
@@ -345,6 +355,10 @@ $link=mp_cprp_link_prepare($p,mp_cprp_link_step($p,$deploymentB),$transport);
 $slow=$link;$slow['prepared']['grant']['expires_at']=time();
 $p->beginTransaction();$refused=denied(fn()=>mp_cprp_link_recheck($p,$slow));$p->rollBack();
 check($refused && bd_deploy_by_id($p,(int)$newB['deployment_id'])['link_delivered_at']===null,'an expired replacement grant delivers no link');
+// Finish pressed before the computer fetched its installation: the Gateway is not asked, so the old allocation stays as the link needs it.
+$gw['calls']=[];
+[$level,$message]=mp_cprp_handle_finalize($p,$agentB,['id'=>1],$stepB['step_id'],$transport);
+check([$level,$message,$gw['calls']]===['err',mp_cprp_reason_text('replacement_unproven'),[]],'Finish replacement before the installation asks nobody');
 $p->exec("UPDATE jobs SET status='running',picked_at=UTC_TIMESTAMP() WHERE id=".(int)$jobB['id']);
 $p->exec('UPDATE bitdefender_install_exchanges SET contacted_at=UTC_TIMESTAMP()-INTERVAL 121 SECOND WHERE deployment_id='.(int)$deploymentB['id']);
 check($exchangeB()==='https://download.example.test/replacement' && bd_deploy_by_id($p,(int)$newB['deployment_id'])['state']==='delivered'
@@ -354,6 +368,22 @@ check(denied(fn()=>mp_cprp_link_prepare($p,mp_cprp_link_step($p,$deploymentB),$t
 check(mp_cprp_link_step($p,bd_deploy_by_id($p,(int)$rootA['deployment_id']))===null,'any other deployment is not a replacement job');
 
 // 7. Finish: the signed Gateway result moves the unit; the head now names B's intent and the successor.
+// Two tries without proof, then a move whose answer is lost: each try asks for the present revision and keeps its own request key.
+$gw['proved']=false;$gw['calls']=[];
+foreach(['3','3'] as $revision) {
+    [$level,$message]=mp_cprp_handle_finalize($p,$agentB,['id'=>1],$stepB['step_id'],$transport);
+    check([$level,$message]===['err',mp_cprp_reason_text('replacement_unproven')] && $gw['revision'][$rootA['allocation_id']]===$revision
+        && $gw['state'][$rootA['allocation_id']]==='unresolved' && mp_cprp_state(mp_cprp_events($p,$stepB['step_id']))==='job_created','a try without proof moves nothing');
+}
+check(array_map(static fn(string $call):string=>basename($call),$gw['calls'])===['reconcile','replacements','reconcile','replacements'],'the present revision is read before each try, and nothing else is asked');
+$gw['reconcile']=503;$gw['calls']=[];
+[$level,$message]=mp_cprp_handle_finalize($p,$agentB,['id'=>1],$stepB['step_id'],$transport);
+check([$level,$message,count($gw['calls'])]===['err',mp_cprp_reason_text('replacement_outcome_unknown'),1],'without the present revision nothing is finished');
+$gw['reconcile']=200;$gw['proved']=true;
+$lostAnswer=static function(string $url,mixed ...$rest)use($transport):array { $answer=$transport($url,...$rest);return str_ends_with($url,'/replacements')?throw new RuntimeException('connection reset'):$answer; };
+[$level,$message]=mp_cprp_handle_finalize($p,$agentB,['id'=>1],$stepB['step_id'],$lostAnswer);
+check([$level,$message]===['err',mp_cprp_reason_text('replacement_outcome_unknown')] && $gw['state'][$rootA['allocation_id']]==='replaced'
+    && mp_cprp_state(mp_cprp_events($p,$stepB['step_id']))==='job_created','the Gateway finished, and only its answer was lost');
 [$level,$message]=mp_cprp_handle_finalize($p,$agentB,['id'=>1],$stepB['step_id'],$transport);
 $head=mp_cprp_head($p,(string)$rootA['protection_resource_id']);
 $successorB=$gw['commit'];
@@ -409,6 +439,8 @@ $agentE=$device();
 [$level]=$propose($agentE,(string)$agentB['id']);
 check($level==='err' && $jobs($agentE)===0 && $latestStep($agentE)===false,'a pending step with its job blocks any other proposal');
 // The begun step D is finished and read back with replacement admission off: OFF stops only NEW effects.
+$link=mp_cprp_link_prepare($p,mp_cprp_link_step($p,$deploymentD),$transport);
+$p->beginTransaction();mp_cprp_link_recheck($p,$link);$p->commit();
 $GLOBALS['CONFIG']['customer_protection']['replacement_enabled']=false;
 [$level]=mp_cprp_handle_finalize($p,$agentD,['id'=>1],$stepD['step_id'],$transport);
 $head=mp_cprp_head($p,(string)$rootA['protection_resource_id']);
@@ -501,7 +533,7 @@ foreach(['prepared'=>$grantProof,'job_created'=>$jobProof,'link_prepared'=>$jobP
     check(!$eventAccepted($kind,array_intersect_key($proof,['deployment_id'=>true])),'a '.$kind.' event with all grant proof missing is refused');
     foreach(array_keys($grantProof) as $field) check(!$eventAccepted($kind,[$field=>null]+$proof),'a '.$kind.' event with a partial grant (no '.$field.') is refused');
 }
-check(array_column(mp_cprp_events($p,$stepD['step_id']),'event_kind')===['proposed','prepared','job_created','completed'],'the probes left the history unchanged');
+check(array_column(mp_cprp_events($p,$stepD['step_id']),'event_kind')===['proposed','prepared','job_created','link_prepared','completed'],'the probes left the history unchanged');
 
 // 13b. The 15 minutes of a recorded replacement are over. Its page says so and lets someone record it again, and that one is installed.
 [$agentX]=$originalUnit();$agentY=$device();
@@ -630,5 +662,20 @@ check([$refused,$message,$gw['calls']]===['err',mp_cprp_reason_text('review_chan
 $p->exec("UPDATE agents SET hostname='Synthetic computer' WHERE id=".(int)$agentS['id']);
 [$level]=$starts();
 check($level==='ok' && $jobs($agentS)===1,'the same replacement starts while the answers stand');
+
+// 15. The five-minute job confirms an allocation while Bitdefender is still there, so that it can be replaced one day.
+[,$rootK]=$originalUnit($seen);
+$p->exec("UPDATE bitdefender_deployments SET state='succeeded',updated_at=UTC_TIMESTAMP()+INTERVAL 1 SECOND WHERE id=".(int)$rootK['deployment_id']);
+$p->exec("UPDATE bitdefender_deployments SET state='succeeded' WHERE id IN (".(int)$newB['deployment_id'].','.(int)$intentOf($agentD)['deployment_id'].')');
+$p->exec("UPDATE customer_benefit_protection_intents SET intent_revision=intent_revision+1,updated_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR WHERE intent_id IN ("
+    .$p->quote($newB['intent_id']).','.$p->quote($intentOf($agentD)['intent_id']).')');
+$everything=static fn():array=>[$count('jobs'),$p->query('SELECT id,state,updated_at FROM bitdefender_deployments ORDER BY id')->fetchAll(PDO::FETCH_NUM),$count('customer_protection_replacement_step_events')];
+$unchanged=$everything();$gw['calls']=[];$gw['reconcile']=202;
+check(bd_worker_confirm_included($p,$transport)===['asked'=>1,'confirmed'=>0] && $gw['calls']===['POST /v1/tenants/8west/customers/'.$customer.'/allocations/'.$rootK['allocation_id'].'/reconcile']
+    && $intentRow($rootK['intent_id'])['gateway_outcome']==='pending','one whose installation succeeded is asked about; a computer that took over another one\'s protection never');
+$p->exec("UPDATE customer_benefit_protection_intents SET intent_revision=intent_revision+1,updated_at=UTC_TIMESTAMP()-INTERVAL 61 MINUTE WHERE intent_id=".$p->quote($rootK['intent_id']));
+$gw['reconcile']=200;
+check(bd_worker_confirm_included($p,$transport)===['asked'=>1,'confirmed'=>1] && $intentRow($rootK['intent_id'])['gateway_outcome']==='active'
+    && bd_worker_confirm_included($p,$transport)===['asked'=>0,'confirmed'=>0] && $everything()===$unchanged,'confirmed an hour later, once, and no installation was started or changed');
 unset($GLOBALS['CONFIG']['customer_protection']);
 echo "PASS customer protection replacement prepare MySQL: $pass assertions\n";

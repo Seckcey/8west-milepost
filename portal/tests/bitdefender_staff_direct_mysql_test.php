@@ -24,7 +24,7 @@ $pdo->exec('CREATE TABLE customer_security_orders(id INT, tenant_id INT, agent_i
     superseded_by_id INT, state VARCHAR(32))');
 $insert = $pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,agent_uid,auth_token_hash,hostname,os_name,agent_version,capabilities_json,last_seen_at)
     VALUES(?,1,1,UUID(),?,?,'Windows 11','1.32.0',JSON_ARRAY('bitdefender_install'),UTC_TIMESTAMP())");
-foreach (range(10, 27) as $id) $insert->execute([$id, bin2hex(random_bytes(32)), "Sample-$id"]);
+foreach (range(10, 28) as $id) $insert->execute([$id, bin2hex(random_bytes(32)), "Sample-$id"]);
 
 // Only replace the remote dependencies. Serve normal package and endpoint reads, count even caught outages.
 foreach (['customer_portal.php' => 'mp_cp_authorized', 'security_gateway.php' => 'mp_security_gateway_transport'] as $file => $fn) {
@@ -274,9 +274,9 @@ function mp_security_gateway_transport(string $url, array $headers, int $timeout
                 'intent_revision' => (string)$intent['intent_revision']], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)), time(), true);
             hold_at('answer');
         }
-        return ['status' => 200, 'error' => '', 'body' => json_encode(['allocation_request_key' => $key, 'allocation' => ['allocation_id' => $allocation,
+        return ['status' => $outcome === 'refused' ? 422 : 200, 'error' => '', 'body' => json_encode(['allocation_request_key' => $key, 'allocation' => ['allocation_id' => $allocation,
             'canonical_allocation_request_key' => $outcome === 'shared' ? str_repeat('2', 32) : $key, 'allocation_revision' => '3',
-            'state' => $outcome === 'started' ? 'started' : 'active', 'allocation_unit' => 'household_device', 'offer_key' => 'home_family_care_2',
+            'state' => match ($outcome) { 'started' => 'started', 'refused', 'refused before' => 'rejected', default => 'active' }, 'allocation_unit' => 'household_device', 'offer_key' => 'home_family_care_2',
             'authority_basis' => 'trial', 'lease_expires_at' => time() + 50, 'protection_resource_id' => $resource]], JSON_THROW_ON_ERROR)];
     }
     hold_at($route);
@@ -435,6 +435,25 @@ foreach ([20 => ['active', 'This computer already has its protection allocation.
     }
     $passed("the list tells the truth about an allocation that is $outcome");
 }
+// The client's plan at Bitdefender does not fit. The same form again (the back button) gets the stored refusal, which starts nothing either.
+$request(28);
+[$route, $form, $cookie] = $reviewed(28);
+$jobs = $counts()[1];
+foreach (['refused', 'refused before'] as $outcome) {
+    core_test_put("$app/allocation", $outcome);
+    [$status, , $headers] = ft_test_request($route, 'POST', http_build_query($form), ['Content-Type: application/x-www-form-urlencoded', ...$cookie]);
+    ft_same([303, bd_customer_install_url(1, 28), $jobs], [$status, $headers['location'] ?? '', $counts()[1]], "$outcome goes back to the computer");
+    $html = ft_test_request(explode('#', bd_customer_install_url(1, 28))[0], 'GET', null, $cookie)[1];
+    ft_check(str_contains($html, 'plan or package at Bitdefender does not fit the included protection. Nothing was sent to this computer.')
+        && !str_contains($html, 'Installation started'), "$outcome says what is wrong and starts nothing");
+}
+$list = ft_test_request(mp_bd_workspace_url('computers', 1), 'GET', null, $cookie);
+ft_check($list[0] === 200 && str_contains($list[1], 'Sample-28') && !str_contains($list[1], 'Installation started on Sample-28'), 'the list of the client is as before');
+core_test_put("$app/allocation", 'started');
+[$route, $form, $cookie] = $reviewed(28);   // the page offers the installation again
+[$status, , $headers] = ft_test_request($route, 'POST', http_build_query($form), ['Content-Type: application/x-www-form-urlencoded', ...$cookie]);
+ft_same([303, mp_bd_workspace_url('computers', 1), $jobs + 1], [$status, $headers['location'] ?? '', $counts()[1]], 'after the correction a new review starts normally');
+$passed('a refused request starts nothing and blocks nothing');
 // The same form twice at the same time: the second is answered while the first still waits for the Gateway, before or after its job was created.
 foreach (['change' => 26, 'answer' => 27] as $step => $id) {
     $request($id);
@@ -482,5 +501,5 @@ $known = $told('bd_provision_notice');
 ft_same([403, $known], [$submit('change', $route, ['action' => 'connect_client', 'csrf' => $csrf, 'company_ref' => $binding['company_ref'], 'confirmation' => MP_BD_CUSTOMER_CONFIRMATION],
     $cookie, static fn() => core_test_put($file, serialize(['uid' => 3, 'auth_origin' => 'local']))), $told('bd_provision_notice')], 'another person in the session is not told about the connection');
 $passed('what became of a client setup is told to the administrator who asked, or to nobody');
-ft_same(36, $cases, 'all staff install cases ran');
+ft_same(37, $cases, 'all staff install cases ran');
 echo "$cases staff install cases ran and passed\n";

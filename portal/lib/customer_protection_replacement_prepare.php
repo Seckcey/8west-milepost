@@ -226,9 +226,9 @@ function mp_cprp_gateway(array $config, string $operation, string $customerId, s
 
 /**
  * The CURRENT leaf's Gateway allocation, read back or confirmed by its original four facts. It never
- * reserves, starts or releases anything at the Gateway.
+ * reserves, starts or releases anything at the Gateway. $orReplaced also accepts one whose unit has moved on.
  */
-function mp_cprp_reconcile(array $config, array $facts, string $allocationId, ?callable $transport): array
+function mp_cprp_reconcile(array $config, array $facts, string $allocationId, ?callable $transport, bool $orReplaced = false): array
 {
     $r = mp_cprp_gateway($config, 'allocation_reconcile', $facts['customer_id'], $allocationId, ['identity_tenant' => $facts['identity_tenant'],
         'member_subject' => $facts['member_subject'], 'device_identity_sha256' => $facts['device_identity_sha256'],
@@ -240,7 +240,9 @@ function mp_cprp_reconcile(array $config, array $facts, string $allocationId, ?c
         throw new MpCbpRefused($r['status'] === 0 || $r['status'] >= 500 || $r['status'] === 202 ? 'replacement_outcome_unknown' : 'replacement_changed',
             $r['status'] === 0 || $r['status'] >= 500 ? 503 : 409);
     }
-    if (!in_array($allocation['state'], ['active', 'unresolved'], true)) throw new MpCbpRefused('replacement_original_unavailable');
+    if (!in_array($allocation['state'], $orReplaced ? ['active', 'unresolved', 'replaced'] : ['active', 'unresolved'], true)) {
+        throw new MpCbpRefused('replacement_original_unavailable');
+    }
     return $allocation;
 }
 
@@ -653,8 +655,9 @@ function mp_cprp_handle_install(PDO $pdo, array $agentRow, array $user, mixed $s
  * Finalization of a step with its one job: the Gateway's signed finalization (current OLD-off read and
  * NEW installed, licensed and current), verified here; then, under the unit's ROOT intent lock, the
  * completion is appended and a head revision names the NEW intent and successor allocation. An unknown
- * outcome is retried with the same request key; Milepost never fabricates a completion. It needs only
- * the existing Gateway identity, not NEW admission.
+ * outcome is retried with the same request key; Milepost never fabricates a completion. A try without
+ * proof raises the old allocation's revision at the Gateway, so each try reads the present one first.
+ * It needs only the existing Gateway identity, not NEW admission.
  * @return array{0:string,1:string,2:?string} [flash level, message, audit detail]
  */
 function mp_cprp_handle_finalize(PDO $pdo, array $agentRow, array $user, mixed $stepRef, ?callable $transport = null): array
@@ -669,9 +672,13 @@ function mp_cprp_handle_finalize(PDO $pdo, array $agentRow, array $user, mixed $
         if ($state === 'completed') return ['ok', 'This replacement is already finished. Nothing was changed.', null];
         $job = mp_cprp_event($events, 'job_created');
         if ($state !== 'job_created' || $job === null) throw new MpCbpRefused('replacement_not_started');
+        // Without its link nothing is installed. A try now would only raise the revision that the link still needs.
+        if (mp_cprp_event($events, 'link_prepared') === null) throw new MpCbpRefused('replacement_unproven');
+        // 'replaced': the Gateway finished before and its answer was lost. The same request key brings that result again.
+        $current = mp_cprp_reconcile($config, mp_cprp_leaf_facts($pdo, $step), (string)$step['from_allocation_id'], $transport, true);
         $r = mp_cprp_gateway($config, 'replacement_finalize', (string)$step['customer_id'], (string)$step['from_allocation_id'], [
             'identity_tenant' => (string)$step['identity_tenant'], 'request_key' => (string)$step['step_request_key'],
-            'old_revision' => (string)$job['current_allocation_revision'], 'new_device_identity_sha256' => (string)$step['new_device_identity_sha256']],
+            'old_revision' => $current['allocation_revision'], 'new_device_identity_sha256' => (string)$step['new_device_identity_sha256']],
             $transport);
         if ($r['status'] !== 200) {
             throw match ($r['status']) {
