@@ -1,7 +1,7 @@
 {
   "format": "8west-help-index-v1",
   "index": "staff",
-  "version": "0.5.4",
+  "version": "0.5.5",
   "articles": [
     {
       "id": "mp-find-computer",
@@ -1807,12 +1807,17 @@
         "msp_admin"
       ],
       "title": "Install Bitdefender on one computer",
-      "summary": "Start an installation, watch its progress, and respond to common problems.",
+      "summary": "Start an installation, confirm a matching computer, watch progress, and handle checks or problems.",
       "keywords": [
         "Bitdefender not installing",
         "antivirus install",
         "progress",
-        "security software"
+        "security software",
+        "same computer",
+        "old record",
+        "needs a check",
+        "not installed",
+        "duplicate package"
       ],
       "ui_labels": [
         "Installation package",
@@ -1823,7 +1828,13 @@
         "Installation history",
         "Bitdefender protection",
         "Choose the exact installation package",
-        "Confirm installation"
+        "Confirm installation",
+        "Is this the same computer?",
+        "It is this computer",
+        "It is an old record",
+        "Milepost needs to check this computer",
+        "Record as not installed",
+        "Installation verified"
       ],
       "related": [
         "mp-computer-page",
@@ -1835,8 +1846,8 @@
       "order": 231,
       "legacy_guide": false,
       "last_verified": {
-        "date": "2026-12-20",
-        "commit": "9969193158c2e0a272ca0d709752334fdb047047"
+        "date": "2026-12-23",
+        "commit": "53739d4b18e859ec974f68762b2a6326a7e094e7"
       },
       "body": {
         "format": "blocks",
@@ -1849,9 +1860,9 @@
             "type": "steps",
             "items": [
               "Open the computer's page. On **Run**, find **Bitdefender protection** and wait for its report to load.",
-              "If the card offers **Review client installation in Protection**, choose it. Under **Install on**, find the computer. Under **Choose the exact installation package**, select a package. Read **Competing antivirus:** and any warnings. The page says **This review is valid for 15 minutes.** If it says **This is a staff installation. It does not use the client's included protection.**, staff can continue without a client request. Type `INSTALL BITDEFENDER` and choose **Confirm installation**.",
+              "If the card offers **Review client installation in Protection**, choose it. Check that the heading **Install on** names the right computer. Under **Choose the exact installation package**, select a package. Read **Competing antivirus:** and any warnings. The page says **This review is valid for 15 minutes.** If it says **This is a staff installation. It does not use the client's included protection.**, staff can continue without a client request. Type `INSTALL BITDEFENDER` and choose **Confirm installation**.",
               "If the card shows a form instead, choose an **Installation package** and read its warnings. Type `INSTALL BITDEFENDER` and choose **Deploy Bitdefender**. In **Install Bitdefender on this computer?**, choose **Install Bitdefender**.",
-              "The progress window opens when you submit. If your browser blocks it, use **Watch progress** on the card while the installation is running. The window shows **Requested**, **Picked up by the computer**, **Downloading the installer**, **Installer checked**, **Installing**, and **Waiting for Bitdefender to confirm**. **Protected** appears after success. Each step may say **Done**, **In progress**, **Stopped**, or **Pending**. **Installation history** shows each change, its time, and who reported it.",
+              "The progress window opens when you submit. If your browser blocks it, use **Watch progress** on the card while the installation is running. The window shows **Requested**, **Picked up by the computer**, **Downloading the installer**, **Installer checked**, **Installing**, and **Waiting for Bitdefender to confirm**. **Installation verified** appears after success. Each step may say **Done**, **In progress**, **Stopped**, **Pending**, **Needs a check**, or **Not reported**. **Not reported** means nobody reported that step. **Installation history** shows each change, its time, and who reported it.",
               "If the computer is offline, wait for it to check in. Installing can take up to 30 minutes. If a restart is required, restart the computer to finish."
             ]
           },
@@ -1869,7 +1880,7 @@
           },
           {
             "type": "paragraph",
-            "text": "**Bitdefender information about this computer is out of date** means Milepost cannot confirm protection. Wait for the next sync."
+            "text": "**Bitdefender information about this computer is out of date** means Milepost cannot confirm protection. Wait for the next sync. If the message is still there the next day, ask 8 West IT."
           },
           {
             "type": "paragraph",
@@ -1877,7 +1888,19 @@
           },
           {
             "type": "paragraph",
-            "text": "**A Bitdefender deployment is already running on this computer.** Wait for it to finish."
+            "text": "**Is this the same computer?** appears when Bitdefender lists a computer that may be this one. Check its name and when Bitdefender last saw it, then choose **It is this computer** or **It is an old record**. After **It is this computer**, Milepost will not install it again. Neither choice starts an installation, and you can change your answer unless an installation is running."
+          },
+          {
+            "type": "paragraph",
+            "text": "**An earlier Bitdefender installation on this computer is still running or needs a check, so no other one can start.** Wait for it, or settle the check."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Milepost needs to check this computer** means Milepost cannot confirm the installation yet. No new installation can start, and Milepost keeps checking by itself. You can also check the computer: if Bitdefender is not on it, type `NOT INSTALLED` and choose **Record as not installed**. That does not start an installation. In the first hour, the page may ask you to answer later because the installer may still be running."
+          },
+          {
+            "type": "paragraph",
+            "text": "**Milepost tries again by itself. Other work on this computer continues.** Milepost could not check Bitdefender just now, so the installation waits and goes out later. You do not need to do anything."
           },
           {
             "type": "paragraph",
@@ -1893,7 +1916,7 @@
           },
           {
             "type": "paragraph",
-            "text": "**The client connection or package changed. Review the installation again.** Start a fresh review."
+            "text": "**The client connection, the package, the name of this computer or an answer about it changed. Review the installation again.** Start a fresh review."
           },
           {
             "type": "paragraph",
@@ -1905,11 +1928,23 @@
           },
           {
             "type": "paragraph",
+            "text": "**The Bitdefender packages of this client changed, or two of them have the same name. Check them in GravityZone.** Rename or remove the duplicate package there, or review the installation again."
+          },
+          {
+            "type": "paragraph",
             "text": "**This client is not linked to a Bitdefender company, or the link needs review. An admin links it in Protection.** Ask an administrator to review the link."
           },
           {
             "type": "paragraph",
+            "text": "Milepost could not check Bitdefender just now. You may see **Milepost is already checking Bitdefender for this client.**, **Bitdefender took too long to answer for this client.**, or **Milepost could not reach Bitdefender for this client right now.** Try again in a minute. The client connection is fine."
+          },
+          {
+            "type": "paragraph",
             "text": "**Deployment is not available for this computer right now.** Ask an administrator to review the setup."
+          },
+          {
+            "type": "paragraph",
+            "text": "**This computer already has** appears when the installation page names another antivirus. Read under **Competing antivirus:** to see what the package does with it."
           },
           {
             "type": "paragraph",
@@ -1934,8 +1969,8 @@
         ]
       },
       "approval": {
-        "approved_by": "fable-5.2",
-        "verdict": "Run-tab card, client review and on-page form paths, staff installation note, progress steps and all quoted refusals checked verbatim against Milepost 99691931."
+        "approved_by": "opus-5.6",
+        "verdict": "Every step, label and message checked against the Milepost code at 53739d4b: install page, computer card, progress window, same-computer question and refusals."
       }
     },
     {
