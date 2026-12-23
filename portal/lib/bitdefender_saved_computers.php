@@ -11,14 +11,15 @@ require_once __DIR__ . '/bitdefender_match_store.php';
 
 const MP_BD_COMPUTERS_PER_PAGE = 100;
 
-/** $clientId 0 is every client here. Newest protection sample per computer included. */
+/** $clientId 0 is every client here. Newest protection sample per computer included: the grouped read takes one index step per computer. */
 function mp_bd_saved_agents(PDO $pdo, int $clientId): array
 {
     $st = $pdo->prepare("SELECT a.id, a.tenant_id, a.client_id, a.is_archived, a.hostname, a.display_name, a.os_name,
             a.agent_version, a.capabilities_json, a.last_seen_at, a.heartbeat_secs, m.value AS rtp, m.sampled_at
-        FROM agents a LEFT JOIN agent_metric_samples m ON m.agent_id = a.id AND m.metric_key = 'av_rtp_enabled' AND m.instance = ''
-          AND m.sampled_at = (SELECT MAX(s.sampled_at) FROM agent_metric_samples s
-              WHERE s.agent_id = a.id AND s.metric_key = 'av_rtp_enabled' AND s.instance = '')
+        FROM agents a
+        LEFT JOIN (SELECT agent_id, MAX(sampled_at) AS sampled_at FROM agent_metric_samples
+            WHERE metric_key = 'av_rtp_enabled' AND instance = '' GROUP BY agent_id) n ON n.agent_id = a.id
+        LEFT JOIN agent_metric_samples m ON m.agent_id = a.id AND m.metric_key = 'av_rtp_enabled' AND m.instance = '' AND m.sampled_at = n.sampled_at
         WHERE a.tenant_id = :tenant AND a.is_archived = 0" . ($clientId > 0 ? ' AND a.client_id = :client' : '') . ' ORDER BY a.id');
     $st->execute(['tenant' => tenant_require()] + ($clientId > 0 ? ['client' => $clientId] : []));
     return $st->fetchAll(PDO::FETCH_ASSOC);
