@@ -443,6 +443,17 @@ bd_customer_install_render(['installationContext' => $installContext, 'installat
 $html = ob_get_clean();
 bd_workspace_check(substr_count($html, ' checked') === 1 && preg_match('/value="current"[^>]* checked/', $html) === 1
     && str_contains($html, '(current package for this client)') && str_contains($html, '&lt;b&gt;AV&lt;/b&gt;'), 'install review preselects only the exact escaped current package');
+$installPage = static function (string $os) use ($installContext): string {
+    ob_start();
+    bd_customer_install_render(['installationContext' => $installContext, 'installationAgent' => ['display_name' => 'Desk', 'os_name' => $os],
+        'installationReview' => 'review', 'client' => ['name' => 'Harbor']]);
+    return (string)ob_get_clean();
+};
+$serverNotice = '<strong>This is a Windows server.</strong> Installing on a server from Milepost has not been tested yet. Do not install on a domain controller.';
+$html = $installPage('Microsoft Windows Server 2022 Standard');
+bd_workspace_check(str_contains($html, $serverNotice) && str_contains($html, 'Type <strong>INSTALL BITDEFENDER</strong>') && str_contains($html, 'Confirm installation'),
+    'a Windows server that can be installed says what was never tested, and still asks for the typed phrase');
+bd_workspace_check(!str_contains($installPage('Microsoft Windows 11 Pro'), 'Windows server'), 'Windows 11 gets no server notice');
 $settingsModel = ['user' => ['role' => 'admin'], 'autoVisible' => true, 'edrChoice' => ['edr_mode' => 'off'], 'clientSubscription' => null,
     'autoRequests' => [['kind' => 'package', 'state' => 'done', 'reason_code' => 'verified', 'template_reason' => 'edr_off_license']]] + $selected;
 $html = $show($settingsModel);
