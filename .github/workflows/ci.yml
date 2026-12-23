@@ -495,6 +495,7 @@ jobs:
           php portal/tests/bitdefender_deployments_migration_mysql_test.php
           php portal/tests/bitdefender_progress_endpoint_mysql_test.php
           php portal/tests/bitdefender_staff_direct_mysql_test.php
+          php portal/tests/bitdefender_group_install_mysql_test.php
           php portal/tests/bitdefender_install_recovery_mysql_test.php
           php portal/tests/agent_volumes_mysql_test.php
           php portal/tests/agent_jobs_command_mysql_test.php

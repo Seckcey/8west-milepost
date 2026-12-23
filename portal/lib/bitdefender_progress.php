@@ -77,6 +77,11 @@ function bd_deploy_known_text(string $code): ?string
         'benefit_refused' => 'The request for included protection was refused.',
         'replacement_requires_preparation' => 'Record the replacement computer before installing its protection.',
         'replacement_not_included' => 'This replacement does not qualify for included protection.',
+        'group_too_many' => 'Choose at most 10 computers at a time.',
+        'group_other_client' => 'This computer does not belong to this client.',
+        'group_server' => 'This is a Windows server. Installing on a server from Milepost has not been tested yet, so review it by itself.',
+        'group_included' => 'A request for included protection or a replacement names this computer. Review it by itself.',
+        'group_old_record' => 'Bitdefender has an earlier record of this computer that must be looked up first. Review it by itself.',
         'create_failed' => 'Milepost could not save this installation request. Check its progress before you try again.',
         default => null,
     };
