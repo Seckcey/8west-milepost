@@ -49,11 +49,11 @@ if(($_SERVER['REQUEST_METHOD']??'GET')==='POST'){
         }
     }catch(MpCbpRefused $e){$flash=mp_cprp_reason_text($e->reason);}
     file_put_contents($file,json_encode($state));
-    $_SESSION['flash']=$flash;header('Location: replacement.php',true,303);exit;
+    $_SESSION['flash']=$flash;header('Location: bitdefender.php',true,303);exit;
 }
 header('Cache-Control: no-store, private');
 $flash=$_SESSION['flash']??null;unset($_SESSION['flash']);
-$model=['installationReview'=>str_repeat('b',48),'installationReplacement'=>['enabled'=>$state['enabled'],'step'=>$state['step'],
+$model=['clientId'=>1,'installationAgent'=>['id'=>12],'installationReview'=>str_repeat('b',48),'installationReplacement'=>['enabled'=>$state['enabled'],'step'=>$state['step'],
     'candidates'=>[['agent_id'=>11,'name'=>'Front desk (old)'],['agent_id'=>13,'name'=>'Reception <laptop>']]]];
 $context=['may_request'=>true,'packages'=>[['package_ref'=>'pkg_'.str_repeat('c',32),'name'=>'8 West protection']]];
 ?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Replacement computer</title>
@@ -66,18 +66,18 @@ try {
   await cp(path.join(portal,'lib'),path.join(root,'lib'),{recursive:true});
   await writeFile(path.join(root,'lib','fixture.php'),fixture);
   for(const name of ['tenancy','bootstrap']) await writeFile(path.join(root,'lib',name+'.php'),"<?php require_once __DIR__.'/fixture.php';");
-  await writeFile(path.join(root,'public','replacement.php'),page);
+  await writeFile(path.join(root,'public','bitdefender.php'),page);
   await cp(path.join(portal,'public','assets'),path.join(root,'public','assets'),{recursive:true});
   server=spawn(process.env.MP_PHP_BINARY||'php',['-S','127.0.0.1:18985','-t',path.join(root,'public')],{stdio:['ignore','ignore','pipe']});
   let stderr=''; server.stderr.on('data',v=>stderr+=v);
   const base='http://127.0.0.1:18985';
-  for(let i=0;i<50;i++){try{if((await fetch(base+'/replacement.php')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));if(i===49)throw Error(stderr);}
+  for(let i=0;i<50;i++){try{if((await fetch(base+'/bitdefender.php')).ok)break;}catch{}await new Promise(r=>setTimeout(r,100));if(i===49)throw Error(stderr);}
   browser=await chromium.launch({headless:true});
   for(const width of [1440,390]) {
     await rm(path.join(root,'state.json'),{force:true});
     const context=await browser.newContext({viewport:{width,height:1000}}); const tab=await context.newPage();
     tab.on('pageerror',e=>errors.push(e.message));
-    await tab.goto(base+'/replacement.php');
+    await tab.goto(base+'/bitdefender.php');
     assert.ok(await tab.getByRole('heading',{name:'Replacement computer'}).isVisible());
     const old=tab.getByLabel('Computer this one replaces');
     assert.equal(await old.inputValue(),'','the OLD computer choice starts blank');
@@ -139,10 +139,10 @@ try {
       [finish,{'X-Fixture-Role':'viewer'},'a viewer with a valid CSRF token'],
       [{...finish,action:'install_computer'},{},'another action with a valid CSRF token'],
     ]) {
-      assert.equal((await context.request.post(base+'/replacement.php',{form,headers,maxRedirects:0})).status(),403,'refused: '+label);
+      assert.equal((await context.request.post(base+'/bitdefender.php',{form,headers,maxRedirects:0})).status(),403,'refused: '+label);
     }
     assert.equal(await tab.reload().then(()=>tab.locator('#posts').innerText()),accepted,'the refusals recorded nothing');
-    assert.equal((await context.request.post(base+'/replacement.php',{form:finish,headers:{'X-Fixture-Role':'tech'},maxRedirects:0})).status(),303,
+    assert.equal((await context.request.post(base+'/bitdefender.php',{form:finish,headers:{'X-Fixture-Role':'tech'},maxRedirects:0})).status(),303,
       'accepted control: the same valid-CSRF request from a technician passes the form check');
     assert.equal(await tab.reload().then(()=>tab.locator('#posts').innerText()),accepted+',replacement_finalize',
       'only the accepted named actions were recorded, the control exactly once');

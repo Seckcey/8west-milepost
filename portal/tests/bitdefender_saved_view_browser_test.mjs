@@ -1,4 +1,4 @@
-/** The script of the saved Computers list, in a real browser on synthetic markup. Nothing leaves this process. */
+/** The scripts of the Protection page, in a real browser on synthetic markup. Nothing leaves this process. */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -8,50 +8,55 @@ import { fileURLToPath } from 'node:url';
 
 const { chromium } = createRequire(import.meta.url)('playwright');
 const here = path.dirname(fileURLToPath(import.meta.url));
-const html = JSON.parse(execFileSync('php', [path.join(here, 'bitdefender_saved_view_test.php'), '--html'], { encoding: 'utf8', maxBuffer: 1 << 24 }));
-const script = readFileSync(path.join(here, '../public/assets/js/bitdefender-saved.js'), 'utf8');
+const markup = test => JSON.parse(execFileSync('php', [path.join(here, test), '--html'], { encoding: 'utf8', maxBuffer: 1 << 24 }));
+const computers = markup('bitdefender_saved_view_test.php');
+const tabs = markup('bitdefender_workspace_test.php');
 const base = 'http://milepost.test/';
 const browser = await chromium.launch({ headless: true });
 const errors = [];
 
 /** answers: what each question to bitdefender_refresh.php returns, in order: a result word or an HTTP status. */
-async function open(answers, { which = 'page', fragment = {} } = {}) {
+async function open(answers, { html = '<div class="bd-workspace">' + computers.page + '</div>', fresh = computers.fresh, tab = 'computers', address = 'list', fragment = {}, review = [] } = {}) {
   const page = await browser.newPage();
+  page.setDefaultTimeout(10000);
   page.on('pageerror', error => errors.push(error.message));
   const asked = [];
   const loaded = [];
+  const visited = [];
   let release;
   const gate = new Promise(resolve => { release = resolve; });
   await page.clock.install();
   await page.route('**/*', async route => {
     const request = route.request();
     const url = new URL(request.url());
-    if (url.pathname.endsWith('/bitdefender-saved.js')) return route.fulfill({ contentType: 'text/javascript', body: script });
+    if (url.pathname.startsWith('/assets/js/')) return route.fulfill({ contentType: 'text/javascript', body: readFileSync(path.join(here, '../public', url.pathname), 'utf8') });
     if (url.pathname === '/bitdefender_refresh.php') {
       asked.push([request.method(), Object.fromEntries(new URLSearchParams(request.postData()))]);
       const answer = answers[Math.min(asked.length, answers.length) - 1];
       if (answer === 'held') { await gate; return route.fulfill({ json: { result: 'saved' } }); }
       return typeof answer === 'number' ? route.fulfill({ status: answer }) : route.fulfill({ json: { result: answer, checked_at: null, failure: '' } });
     }
-    if (url.searchParams.get('fragment') === 'computers') {
-      loaded.push(url.search);
-      return route.fulfill({ contentType: 'text/html', headers: { 'X-Milepost-Fragment': 'bitdefender-computers' }, body: html.fresh, ...fragment });
+    if (url.searchParams.has('fragment')) {
+      loaded.push(url.pathname + url.search);
+      const answer = url.pathname === '/bitdefender_review.php' ? review[Math.min(loaded.length, review.length) - 1] : fragment;
+      return route.fulfill({ contentType: 'text/html', headers: { 'X-Milepost-Fragment': 'bitdefender-' + tab }, body: fresh, ...answer });
     }
-    return url.pathname === '/list' ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><meta charset="utf-8"><div class="bd-workspace">' + html[which] + '</div>' }) : route.fulfill({ status: 404 });
+    if (request.isNavigationRequest()) visited.push(url.pathname + url.search);
+    return request.isNavigationRequest() ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><meta charset="utf-8">' + html }) : route.fulfill({ status: 404 });
   });
-  await page.goto(base + 'list');
+  await page.goto(base + address);
   const note = page.locator('[data-bd-saved-note]');
   const isNew = () => page.getByText('211 computers', { exact: true }).waitFor({ timeout: 5000 });
   const settle = () => page.waitForFunction(() => document.querySelector('[data-bd-check-now]')?.getAttribute('aria-disabled') !== 'true');
   const isOld = async () => assert.equal(await page.getByText('210 computers', { exact: true }).count(), 1, 'the old results are still there');
-  return { page, asked, loaded, release, note, isNew, isOld, settle, now: page.getByRole('button', { name: 'Check now' }), offer: page.getByRole('button', { name: 'Show new results' }) };
+  return { page, asked, loaded, visited, release, note, isNew, isOld, settle, now: page.getByRole('button', { name: 'Check now' }), offer: page.getByRole('button', { name: 'Show new results' }) };
 }
 
 try {
   let t = await open(['saved']);
   await t.isNew();
   assert.deepEqual(t.asked, [['POST', { csrf: 'token"x', tab: 'computers', client_id: '21' }]], 'a visit asks once');
-  assert.deepEqual(t.loaded, ['?tab=computers&client_id=21&fragment=computers']);
+  assert.deepEqual(t.loaded, ['/bitdefender.php?tab=computers&client_id=21&fragment=computers']);
   assert.equal(await t.note.textContent(), '', 'a visit says nothing');
 
   t = await open(['recent']);
@@ -73,6 +78,13 @@ try {
     await t.isOld();
   }
 
+  // Too much to wait for: a visit says nothing, Check now says when to look again.
+  t = await open(['queued']);
+  await t.settle();
+  assert.deepEqual([t.loaded.length, await t.note.textContent()], [0, '']);
+  await t.now.click();
+  await t.page.getByText('it runs in the background. Look again in 5 to 10 minutes.', { exact: false }).waitFor();
+
   // The answer of someone else's check is waited for.
   t = await open(['running', 'running', 'recent']);
   for (let i = 0; i < 40 && !t.loaded.length; i++) { await t.page.clock.runFor(1000); await new Promise(r => setTimeout(r, 25)); }
@@ -93,19 +105,101 @@ try {
   assert.equal(await t.page.evaluate(() => document.activeElement.hasAttribute('data-bd-computer-count')), true, 'the keyboard stays in the results');
 
   // A sign-in page or anything else in place of the results is not shown.
-  for (const fragment of [{ headers: {} }, { body: '<p>Sign in</p>' }, { body: html.fresh + '<p>more</p>' }, { status: 500 }]) {
+  for (const fragment of [{ headers: {} }, { body: '<p>Sign in</p>' }, { body: computers.fresh + '<p>more</p>' }, { status: 500 }]) {
     t = await open(['saved'], { fragment });
     await t.settle();
     await t.isOld();
     assert.equal(t.loaded.length, 1);
   }
 
-  t = await open(['saved'], { which: 'all' });
+  t = await open(['saved'], { html: computers.all });
   await t.isNew();
   assert.equal(t.asked[0][1].client_id, '0');
   assert.equal(await t.now.count(), 0, 'all clients cannot be checked at once');
+
+  // The other tabs ask for themselves, and their filters work on what a check brings.
+  const shown = async (locator, count, message) => assert.equal(await locator.filter({ visible: true }).count(), count, message);
+  t = await open(['saved'], { html: tabs.products.page, fresh: tabs.products.fresh, tab: 'products' });
+  const packages = t.page.locator('.bd-package-list > details');
+  await packages.nth(2).waitFor();
+  assert.deepEqual(t.asked, [['POST', { csrf: 'a'.repeat(64), tab: 'products', client_id: '21' }]]);
+  assert.deepEqual(t.loaded, ['/bitdefender.php?tab=products&client_id=21&fragment=products']);
+  await t.page.getByLabel('EDR sensor').check();
+  await shown(packages, 2, 'the filter covers the new packages');
+  assert.equal(await t.page.locator('[data-bd-filter-count]').textContent(), '2 packages match');
+
+  // A chosen filter, a chosen company and a chosen connection state are all work in progress.
+  t = await open(['held'], { html: tabs.products.page, fresh: tabs.products.fresh, tab: 'products' });
+  await t.page.getByLabel('EDR sensor').check();
+  await t.page.getByRole('heading', { name: 'Packages and add-ons' }).click();
+  t.release();
+  await t.offer.waitFor();
+  await shown(t.page.locator('.bd-package-list > details'), 1, 'the filtered packages stay');
+  await t.offer.click();
+  await shown(t.page.locator('.bd-package-list > details'), 3, 'the new packages start without a filter');
+  assert.equal(await t.page.evaluate(() => document.activeElement.textContent), 'Available installation packages', 'the keyboard stays with the section');
+
+  t = await open(['held'], { html: tabs.setup.page, fresh: tabs.setup.fresh, tab: 'setup' });
+  await t.page.getByLabel('Bitdefender company', { exact: true }).selectOption({ label: 'Free <u>Co</u>' });
+  await t.page.evaluate(() => document.activeElement.blur());
+  t.release();
+  await t.offer.waitFor();
+  assert.equal(await t.page.getByText('Fresh Co').count(), 0, 'the chosen company stays');
+
+  // Creation results are open from the start, so they alone do not hold anything back.
+  t = await open(['saved'], { html: tabs.setup.page, fresh: tabs.setup.fresh, tab: 'setup' });
+  await t.page.getByText('Fresh Co').waitFor({ state: 'attached' });
+  assert.equal(t.asked[0][1].tab, 'setup');
+
+  t = await open(['held'], { html: tabs.clients.page, fresh: tabs.clients.fresh, tab: 'setup' });
+  const clients = t.page.locator('[data-bd-client-row]');
+  await t.page.getByLabel('Search clients or companies').fill('mine');
+  await shown(clients, 1, 'a company name finds its client');
+  await t.page.getByLabel('Search clients or companies').fill('');
+  await t.page.getByLabel('Show').selectOption('needs_setup');
+  await shown(clients, 1, 'a connection state');
+  await t.page.evaluate(() => document.activeElement.blur());
+  t.release();
+  await t.offer.waitFor();
+  await t.offer.click();
+  await shown(clients, 3, 'the new list starts without a filter');
+  await t.page.getByLabel('Search clients or companies').fill('mead');
+  await shown(clients, 1, 'the filter covers the new clients');
+
+  // Earlier links to the company connection lead to its own tab, and stay there.
+  t = await open(['recent'], { html: tabs.computer.page, address: 'bitdefender.php?tab=computers&client_id=21#client-connection' });
+  await t.page.waitForURL(base + 'bitdefender.php?tab=setup&client_id=21');
+  t = await open(['recent'], { html: tabs.clients.page, tab: 'setup', address: 'bitdefender.php?tab=setup&client_id=0#client-connections' });
+  await t.settle();
+  assert.equal(t.visited.length, 1);
+
+  // One chosen computer: its live review replaces what was known, and takes the notice of the last try along.
+  const review = { headers: { 'X-Milepost-Fragment': 'bitdefender-review' }, body: tabs.computer.review };
+  const install = 'bitdefender.php?tab=computers&client_id=21&agent_id=4#client-installation';
+  t = await open([], { html: tabs.computer.page, address: install, review: [review] });
+  await t.page.getByText('Choose the exact installation package').waitFor();
+  assert.deepEqual([t.loaded, t.asked], [['/bitdefender_review.php?client_id=21&agent_id=4&fragment=1'], []], 'only the review is asked for');
+  assert.equal(await t.page.locator('#client-installation').count(), 1);
+  assert.equal(await t.page.locator('#client-installation > [data-bd-notice]:first-child').textContent(), 'Nothing was installed.');
+  assert.equal(await t.page.locator('[data-bd-last-known]').count(), 0, 'the live answer replaces the last known one');
+
+  // Anything else in its place changes nothing, and can be asked again.
+  for (const wrong of [{ status: 503 }, { headers: {} }, { headers: { 'X-Milepost-Fragment': 'bitdefender-panel' } }, { body: '<p>Sign in</p>' }]) {
+    t = await open([], { html: tabs.computer.page, address: install, review: [{ ...review, ...wrong }, review] });
+    await t.page.getByText('Cannot tell', { exact: true }).waitFor();
+    assert.equal(await t.page.locator('[data-bd-last-known]').count(), 1);
+    assert.equal(await t.page.getByText('INSTALL BITDEFENDER').count(), 0, 'nothing can be installed without the live review');
+    await t.page.getByRole('button', { name: 'Try again' }).click();
+    await t.page.getByText('Choose the exact installation package').waitFor();
+    assert.equal(await t.page.evaluate(() => document.activeElement.id), 'client-installation');
+  }
+
+  // The computer page keeps its own panel.
+  const panel = '<section id="bitdefender-deploy" data-bd-panel-src="agent_bitdefender.php?id=4&fragment=1" data-bd-failure="No answer ({time})."><p aria-live="polite">Checking…</p></section><script src="/assets/js/bitdefender-panel.js"></script>';
+  t = await open([], { html: panel, tab: 'panel', fresh: '<section id="bitdefender-deploy">The panel</section>' });
+  await t.page.getByText('The panel').waitFor();
   assert.deepEqual(errors, []);
-  console.log('PASS bitdefender saved view in the browser');
+  console.log('PASS the Protection page scripts in the browser');
 } finally {
   await browser.close();
 }

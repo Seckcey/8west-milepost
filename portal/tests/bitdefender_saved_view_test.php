@@ -81,9 +81,30 @@ sv_check(str_contains($zero, 'No managed computers in this view.') && !str_conta
 $other = $draw(['unlinked' => [['name' => '<u>spare</u>', 'mapping_state' => 'needs_review', 'protection_state' => 'agent_current', 'detail_state' => 'complete', 'license_state' => 'active']], 'reported' => 3, 'active_licenses' => 2]);
 sv_check(str_contains($other, '1 computer in Bitdefender is') && str_contains($other, '&lt;u&gt;spare') && str_contains($other, 'Two links disagree') && str_contains($other, 'License: Active'), 'computers only Bitdefender knows');
 
+/* ── The client's connection and the account ── */
+$unconnected = $draw(['report' => 'not_connected']);
+sv_check(str_contains($unconnected, 'is not connected to a Bitdefender company yet.') && str_contains($unconnected, '<a href="bitdefender.php?tab=setup&amp;client_id=21">Open Client setup</a>'), 'a client that is not connected: where to connect it');
+sv_check(!str_contains($html, 'Client setup') && !str_contains($html, 'Account report'), 'nothing of it otherwise');
+$account = static fn(array $payload, array $more = []): array => ['account' => $more + ['state' => 'ok', 'level' => 'current', 'checked_at' => $now - 60, 'failed_at' => null, 'failure_code' => '',
+    'payload' => $payload + ['configured' => true, 'enabled' => true, 'last_source_mode' => 'live', 'sync_health' => ['last_success_at' => '2026-12-22T14:00:00Z']]]];
+$known = $draw($account([]));
+sv_check(str_contains($known, 'Account report: Connected account · Last account refresh Dec 22, 2026 14:00 UTC') && !str_contains($known, 'Test evidence'), 'the account report and its time');
+sv_check(str_contains($draw($account(['last_source_mode' => 'mock'])), '<strong>Test evidence</strong>'), 'test data says so');
+sv_check(str_contains($draw($account([], ['level' => 'expired', 'checked_at' => $now - 90000])), 'Account report: Last checked Dec 21, 13:31 UTC. That is too long ago to show.'), 'an account report that is too old is not shown');
+sv_check(str_contains($draw($account([], ['level' => 'none', 'checked_at' => null, 'failed_at' => $now, 'failure_code' => 'busy'])), 'Account report: Bitdefender could not be read for this yet.'), 'nor one that was never read');
+
+/* ── A few answers shown together ── */
+$one = static fn(string $level, ?int $checked, ?int $failed = null): array => ['level' => $level, 'checked_at' => $checked, 'failed_at' => $failed, 'failure_code' => 'slow'];
+sv_check(mp_bd_saved_answer_words([$one('current', $now - 60), null, $one('late', $now - 7200)], $now) === ['checked' => 'Checked 2 hours ago (12:31 UTC).', 'late' => 'This check is older than usual.', 'failed' => ''],
+    'the oldest time speaks for all of them');
+sv_check(mp_bd_saved_answer_words([$one('expired', $now - 90000), $one('none', null, $now - 60)], $now) === ['checked' => '', 'late' => '',
+    'failed' => 'The last try, 1 minute ago (14:30 UTC), failed: Bitdefender took too long to answer. Milepost keeps trying.'], 'an answer nobody sees gives no time, and is not called shown');
+sv_check(str_contains(mp_bd_saved_answer_words([$one('current', $now, $now)], $now)['failed'], 'The earlier answer is shown.'), 'one that is shown is');
+sv_check(mp_bd_saved_missing($one('late', $now)) === null && mp_bd_saved_missing(null) === 'Not checked yet. Milepost checks this in the background.', 'what to say instead of an answer');
+
 /* ── What the script gets ── */
 $all = $draw([], [], 0);
-sv_check(str_contains($html, 'data-bd-check-now hidden') && !str_contains($all, 'data-bd-check-now') && str_contains($all, 'Open a client to check it now.'), 'one client can be checked now, all clients cannot');
+sv_check(str_contains($html, 'data-bd-tab="computers" data-bd-client="21"') && str_contains($html, 'data-bd-check-now hidden') && !str_contains($all, 'data-bd-check-now') && str_contains($all, 'Open a client to check it now.'), 'one client can be checked now, all clients cannot');
 sv_check(str_contains($draw([], $view), 'data-bd-src="bitdefender.php?tab=computers&amp;client_id=21&amp;state=protected&amp;q=a%26%22b&amp;page=2&amp;fragment=computers"'), 'newer results come from the same address');
 $part = trim($draw(whole: false));
 sv_check(str_starts_with($part, '<div data-bd-saved-results>') && str_ends_with($part, '</div>') && !str_contains($part, 'token') && !str_contains($part, '<script'), 'a fragment is the results alone');

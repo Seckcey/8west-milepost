@@ -35,12 +35,15 @@ function mp_bd_saved_links(PDO $pdo): array
     return $st->fetchAll(PDO::FETCH_ASSOC);
 }
 
-/** The saved answer about one client as the report mp_bd_protection_client() takes, and what to say when there is none. */
+/**
+ * The saved answer about one client as the report mp_bd_protection_client() takes, and what to say when there is none.
+ * Without client connections $answer is the account's own list: then no client is connected, and that list speaks for all.
+ */
 function mp_bd_saved_report(?array $client, ?array $answer, bool $customersOn, ?array $summary, int $now): array
 {
     $report = ['client_id' => (int)($client['id'] ?? 0), 'checked_at' => gmdate('c', $answer['checked_at'] ?? $now), 'endpoints' => []];
     if ($client === null) return [['state' => 'no_client'] + $report, null];
-    if (!$customersOn || !mp_bd_customer_uuid_valid($client['suite_customer_id'] ?? null)) $state = 'not_connected';
+    if ($customersOn && !mp_bd_customer_uuid_valid($client['suite_customer_id'] ?? null)) $state = 'not_connected';
     else {
         $level = $answer['level'] ?? 'none';
         if ($level === 'none') {
@@ -52,7 +55,7 @@ function mp_bd_saved_report(?array $client, ?array $answer, bool $customersOn, ?
             return [['state' => 'unavailable'] + $report,
                 'Last checked ' . gmdate('M j, H:i', $answer['checked_at']) . ' UTC. That is too long ago to say whether this computer is protected.'];
         }
-        $state = $answer['state'];
+        $state = $customersOn ? $answer['state'] : 'not_connected';
     }
     // Only a live connection may speak for a computer. A test connection says so instead.
     if ($state !== 'ok' && ($summary['payload']['last_source_mode'] ?? '') === 'mock') $state = 'mock';
@@ -60,9 +63,13 @@ function mp_bd_saved_report(?array $client, ?array $answer, bool $customersOn, ?
 }
 
 /**
- * @param array{state?:string,q?:string,page?:int} $view one state, a search text, a page from 1
+ * report is where one client stands (ok, not_connected, unavailable, mock), account the saved account report,
+ * chosen the computer named in $view, whatever the list shows.
+ *
+ * @param array{state?:string,q?:string,page?:int,agent?:int} $view one state, a search text, a page from 1, one computer
  * @return array{rows:list<array>,counts:array<string,int>,total:int,covered:int,no_av:int,matches:int,page:int,pages:int,
- *   oldest:?int,newest:?int,late:int,failed:array<int,array{at:int,code:string}>,unlinked:?list<array>,reported:?int,active_licenses:?int}
+ *   oldest:?int,newest:?int,late:int,failed:array<int,array{at:int,code:string}>,unlinked:?list<array>,reported:?int,active_licenses:?int,
+ *   report:?string,account:?array,chosen:?array{agent:array,state:array}}
  */
 function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $clientId, bool $customersOn, array $view = [], ?int $now = null): array
 {
@@ -89,12 +96,14 @@ function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $cl
 
     $order = array_flip(array_keys(MP_BD_COMPUTER_STATES));
     $result = ['counts' => array_fill_keys(array_keys(MP_BD_COMPUTER_STATES), 0), 'total' => 0, 'covered' => 0, 'no_av' => 0,
-        'oldest' => null, 'newest' => null, 'late' => 0, 'failed' => [], 'unlinked' => null, 'reported' => null, 'active_licenses' => null];
+        'oldest' => null, 'newest' => null, 'late' => 0, 'failed' => [], 'unlinked' => null, 'reported' => null, 'active_licenses' => null,
+        'report' => null, 'account' => $answers[0]['summary'] ?? null, 'chosen' => null];
     $rows = [];
     foreach ($groups as $id => $agents) {
         $client = $id > 0 ? ($clients[$id] ?? null) : null;
-        $answer = $answers[$id]['computers'] ?? null;
+        $answer = $customersOn ? ($answers[$id]['computers'] ?? null) : ($answers[0]['account_computers'] ?? null);
         [$report, $unread] = mp_bd_saved_report($client, $answer, $customersOn, $summary, $now);
+        if ($clientId > 0 && $customersOn) $result['report'] = $report['state'];
         $endpoints = $report['state'] === 'ok' ? $report['endpoints'] : ($report['state'] === 'not_connected' ? ($account ?? []) : []);
         // Only claims on these records or by these computers can matter for this client.
         $links = $decisions = [];
@@ -130,6 +139,7 @@ function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $cl
             if ($warning) $result['no_av']++;
             $name = (string)($row['display_name'] ?: $row['hostname']);
             unset($row['rtp'], $row['sampled_at']);
+            if ($agent === ($view['agent'] ?? 0)) $result['chosen'] = ['agent' => $row, 'state' => $state];
             $rows[] = ['agent' => $row, 'state' => $state, 'client' => (string)($client['name'] ?? 'Unassigned'), 'name' => $name,
                 'sort' => [$order[$state['key']], !$warning, mb_strtolower($name), $agent]];
         }

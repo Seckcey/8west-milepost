@@ -1,7 +1,14 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/bitdefender_workspace.php';
 require_once __DIR__ . '/bitdefender_install_reason_view.php';
 require_once __DIR__ . '/bitdefender_edr_choice.php';
+
+/** Where every form here goes. The review is also a page of its own, and that page only reads. */
+function bd_customer_install_action(array $m): string
+{
+    return strtok(bd_customer_install_url((int)($m['clientId'] ?? 0), (int)($m['installationAgent']['id'] ?? 0)), '#');
+}
 
 function bd_customer_install_render(array $m): void
 {
@@ -40,7 +47,7 @@ function bd_customer_install_render(array $m): void
         <?php elseif (!$context['may_request']): ?>
           <p>An admin or technician must review an available package and confirm installation.</p>
         <?php elseif ($canChoose): ?>
-          <form method="post" data-bd-install-form="<?= (int)($agent['id'] ?? 0) ?>" data-bd-since="<?= time() ?>">
+          <form method="post" action="<?= e(bd_customer_install_action($m)) ?>" data-bd-install-form="<?= (int)($agent['id'] ?? 0) ?>" data-bd-since="<?= time() ?>">
             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
             <input type="hidden" name="action" value="install_computer">
             <input type="hidden" name="review_token" value="<?= e($m['installationReview']) ?>">
@@ -96,7 +103,7 @@ function bd_customer_replacement_render(array $m, array $context): void
             default => 'This replacement was withdrawn by a newer one. Nothing was installed for it.',
         }) ?></p>
         <?php if (in_array($step['state'], ['proposed', 'prepared'], true) && $replacement['enabled']): ?>
-          <form method="post" data-bd-install-form="<?= (int)($m['installationAgent']['id'] ?? 0) ?>" data-bd-since="<?= time() ?>">
+          <form method="post" action="<?= e(bd_customer_install_action($m)) ?>" data-bd-install-form="<?= (int)($m['installationAgent']['id'] ?? 0) ?>" data-bd-since="<?= time() ?>">
             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
             <input type="hidden" name="action" value="replacement_install">
             <input type="hidden" name="step_ref" value="<?= e($step['step_ref']) ?>">
@@ -106,7 +113,7 @@ function bd_customer_replacement_render(array $m, array $context): void
             <button type="submit" class="btn-primary">Install moved protection</button>
           </form>
         <?php elseif ($step['state'] === 'job_created'): ?>
-          <form method="post">
+          <form method="post" action="<?= e(bd_customer_install_action($m)) ?>">
             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
             <input type="hidden" name="action" value="replacement_finalize">
             <input type="hidden" name="step_ref" value="<?= e($step['step_ref']) ?>">
@@ -114,7 +121,7 @@ function bd_customer_replacement_render(array $m, array $context): void
           </form>
         <?php endif; ?>
       <?php elseif ($context['may_request'] && !empty($m['installationReview'])): ?>
-        <form method="post">
+        <form method="post" action="<?= e(bd_customer_install_action($m)) ?>">
           <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
           <input type="hidden" name="action" value="replacement_propose">
           <input type="hidden" name="review_token" value="<?= e($m['installationReview']) ?>">

@@ -53,7 +53,9 @@ test('the loader checks status and the exact marker before reading and replacing
   const inject = js.indexOf('replaceWith(');
   assert.ok(marker >= 0 && marker < body && body < inject, 'only read and insert a verified panel');
   assert.match(js.slice(0, body), /response\.status !== 200 && response\.status !== 503/);
-  assert.match(js.slice(marker, body), /!== 'bitdefender-panel'\)\s*\{\s*throw\b/);
+  assert.match(js.slice(marker, body), /!== kind\)\s*\{\s*throw\b/);
+  assert.match(js, /const kind = card\.dataset\.bdPanel \|\| 'bitdefender-panel';/, 'the computer page names no other panel');
+  assert.match(js.slice(body, inject), /panel\.id !== card\.id \|\| panel\.nextElementSibling\) \{\s*throw\b/);
   assert.match(js, /redirect: 'error'/);
   assert.match(js, /credentials: 'same-origin'/);
   assert.match(js, /cache: 'no-store'/);
@@ -67,7 +69,7 @@ test('the loader checks status and the exact marker before reading and replacing
   assert.match(js, /status\.textContent = .*bdFailure/);
   assert.doesNotMatch(js, /innerHTML|outerHTML|insertAdjacentHTML/);
   assert.match(js, /Try again/);
-  assert.match(js, /location\.hash === '#bitdefender-deploy'[\s\S]*?scrollIntoView\(/);
+  assert.match(js, /location\.hash === '#' \+ card\.id\)[\s\S]*?scrollIntoView\(/);
 });
 
 test('newly inserted workspace forms keep the Run tab on submit and use the delegated confirmation', () => {

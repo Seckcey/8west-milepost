@@ -82,7 +82,7 @@ test('step 3 keeps checking only when asked, for a bounded time, without reloadi
   // A page that names its status file may connect to that one file. Only a page that passes true (the
   // native job views) opens this whole origin, and so does step 3 only where this portal's own address
   // cannot be named (it is being served from another address than the configured one).
-  assert.ok(render.includes("const MP_SENSITIVE_POLL_ENDPOINTS = ['setup_status.php', 'api/script_runs.php'];"), 'only the setup-status and script-run APIs may be named');
+  assert.ok(render.includes("const MP_SENSITIVE_POLL_ENDPOINTS = ['setup_status.php', 'api/script_runs.php', 'bitdefender_review.php'];"), 'only these addresses may be named');
   assert.ok(render.includes("if ($pollSource !== '') $sensitivePolicy = str_replace(\"connect-src 'none'\", 'connect-src ' . $pollSource, $sensitivePolicy);"));
   assert.match(render, /\} elseif \(\$allowSensitiveLocalPolling\) \{\s+\$sensitivePolicy = str_replace\("connect-src 'none'", "connect-src 'self'", \$sensitivePolicy\);/);
   assert.strictEqual(render.split("\"connect-src 'self'\", $sensitivePolicy)").length - 1, 2, 'two places keep the whole origin, and no third');

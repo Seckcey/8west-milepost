@@ -29,7 +29,7 @@ if ($review!==null) {
 layout_header('Review existing Bitdefender package',$user,false,true);
 ?>
 <?php mp_page_head('Review existing package for ' . (string)$client['name'], [
-    'crumbs' => [['Protection', 'bitdefender.php'], ['Packages', mp_bd_workspace_url('products', $clientId)]],
+    'crumbs' => [['Protection', 'bitdefender.php'], ['Client setup', mp_bd_workspace_url('setup', $clientId)]],
 ]); ?>
 <section class="card">
   <?php if ($review===null): ?>

@@ -123,16 +123,18 @@ eval(tabs_source());
 $client = ['id' => 6, 'name' => 'New Client', 'suite_customer_id' => $uuid];
 $companyRef = 'cmp_' . str_repeat('b', 32);
 ob_start();
-mp_bd_workspace_render(['query' => ['tab' => 'products'], 'user' => $admin, 'clientId' => 6, 'client' => $client,
-    'clients' => [$client], 'summary' => null, 'connected' => true, 'packages' => [], 'canProvision' => true,
-    'customerCatalogue' => ['bindings' => [$uuid => ['company_ref' => $companyRef]],
-        'companies' => [$companyRef => ['display_name' => $client['name'], 'available' => true]]],
-    'provisionOperations' => $list['data']['operations'], 'provisionNotice' => mp_bd_provision_status($create['data']['operation']['state'])]);
+$saved = static fn(array $payload): array => ['state' => 'ok', 'level' => 'current', 'checked_at' => time(), 'failed_at' => null, 'failure_code' => '', 'payload' => $payload];
+mp_bd_workspace_render(['query' => ['tab' => 'setup'], 'user' => $admin, 'clientId' => 6, 'client' => $client, 'clients' => [$client], 'now' => time(), 'csrf' => csrf_token(),
+    'connected' => true, 'customerVisible' => true, 'customerCanMap' => true, 'canProvision' => true, 'autoVisible' => false, 'autoRequests' => [], 'edrChoice' => null,
+    'companies' => $saved(['bindings' => [$uuid => ['company_ref' => $companyRef]], 'assigned' => [$companyRef => true],
+        'companies' => [$companyRef => ['display_name' => $client['name'], 'available' => true, 'verified_at' => gmdate('c')]]]),
+    'plan' => null, 'creations' => $saved($list['data']['operations']),
+    'notice' => ['ok' => true, 'message' => mp_bd_provision_status($create['data']['operation']['state'])]]);
 $html = ob_get_clean();
 provision_check(str_contains($html, '<summary>Creation results</summary>') && str_contains($html, '<strong>Client Windows</strong>')
     && str_contains($html, 'role="status">Created in Bitdefender') && str_contains($html, 'placeholder="CREATE BITDEFENDER PACKAGE"')
     && str_contains($html, 'action="bitdefender_provision.php"'),
-    'Protection renders legacy history, the manual creation notice and the package form');
+    'Client setup renders legacy history, the manual creation notice and the package form');
 foreach ([400 => 2, 403 => 1, 429 => 1, 503 => 1] as $status => $expected) {
     $attempts = 0;
     $refuse = static function () use (&$attempts, $status, $legacyQueryRefusal): array {

@@ -115,7 +115,7 @@ $renderInstallation = static function (array $overrides, ?int $clientId = 23) us
 };
 foreach ([
     'customer_company_not_linked' => ['This client is not linked to a Bitdefender company, or the link needs review. An admin links it in Protection.',
-        'href="bitdefender.php?tab=computers&amp;client_id=23#client-connection"'],
+        'href="bitdefender.php?tab=setup&amp;client_id=23"'],
     'no_package_available' => ['Bitdefender has no installation package for this client yet. Create one in GravityZone or in Protection, then refresh.',
         'href="bitdefender.php?tab=products&amp;client_id=23"'],
     'customer_gateway_unavailable' => ['Milepost could not reach Bitdefender for this client right now. Try again shortly.', null],

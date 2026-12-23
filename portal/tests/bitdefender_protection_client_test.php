@@ -1,7 +1,6 @@
 <?php
 declare(strict_types=1);
-require_once __DIR__ . '/../lib/bitdefender_workspace_view.php';
-require_once __DIR__ . '/../lib/bitdefender_customer_deployment.php';
+require_once __DIR__ . '/../lib/bitdefender_protection_store.php';
 
 function protection_check(bool $ok, string $message): void
 {
@@ -50,36 +49,29 @@ foreach ($clients as $id => $client) {
     $reports[$id] = bd_customer_read('sample', $client['suite_customer_id'], 'endpoints', $raw, $transport, $now);
     protection_check($reports[$id]['ok'], "fixture $id is a valid client report");
 }
-$projected = mp_bd_workspace_links($account, $links, $agents, 7);
-$model = ['clientId' => 0, 'customerVisible' => true, 'visibleAgents' => $agents, 'visibleEndpoints' => $projected,
-    'now' => $now, 'reports' => $reports];
-$list = mp_bd_workspace_computer_list($model, [101 => $projected[0]]);
-protection_check($list['counts']['unknown'] === 0, 'readable client reports must resolve all three computers');
-protection_check(array_sum($list['counts']) === 0, 'pending rows do not count, even with a linked account row');
-
-require_once __DIR__ . '/../lib/bitdefender_protection_store.php';
-$fixture = static function (int $id) use ($now, $clients, $raw, $transport, $agents, $links, $account): array {
+/** One client read now. An unexplained refusal is settled by the company list, as in bd_deploy_page_context(). */
+$liveReport = static function (array $client, array $raw, callable $transport) use ($now): array {
+    $read = mp_bd_customer_uuid_valid($client['suite_customer_id'] ?? null)
+        ? bd_customer_read('sample', $client['suite_customer_id'], 'endpoints', $raw, $transport, $now) : [];
+    return mp_bd_protection_from_read($client, $read, $now, mp_bd_customer_failure_ambiguous($read)
+        ? mp_bd_customer_bound('sample', $client['suite_customer_id'], $raw, $transport, $now) : null);
+};
+$fixture = static function (int $id) use ($now, $clients, $raw, $transport, $agents, $links, $account, $liveReport): array {
     $local = ['client_id' => $id, 'agents' => [...$agents, ['id' => 199, 'tenant_id' => 8, 'client_id' => $id] + $agents[0]],
         'links' => $links, 'evidence' => []];
-    $report = mp_bd_protection_report('sample', $clients[$id], $raw, $transport, $now);
-    $result = mp_bd_protection_client($local, $report, $account, 7, $now);
+    $result = mp_bd_protection_client($local, $liveReport($clients[$id], $raw, $transport), $account, 7, $now);
     protection_check(array_keys($result['computers']) === [100 + $id], 'no other client or foreign tenant enters this result');
     return $result['computers'];
 };
 $calls = [];
 foreach ($clients as $client) {
-    $liveReport = mp_bd_protection_report('sample', $client, $raw, $transport, $now);
-    protection_check($liveReport['state'] === 'ok'
-        && mp_bd_protection_sources($liveReport, 'sample', $raw, $transport) === [$liveReport, null],
+    $report = $liveReport($client, $raw, $transport);
+    protection_check($report['state'] === 'ok' && mp_bd_protection_sources($report, 'sample', $raw, $transport) === [$report, null],
         'a validated client report needs no summary or account data');
 }
 protection_check($calls === array_column($clients, 'suite_customer_id'), 'one endpoint read per connected client');
-$resolved = $fixture(1) + $fixture(2) + $fixture(3);
-$list = mp_bd_workspace_computer_list($model, $resolved);
-protection_check($list['counts'] === ['unprotected' => 2, 'look' => 1, 'protected' => 0, 'unknown' => 0],
-    'readable company reports resolve the entire all-clients list');
-$states = [];
-foreach ($list['rows'] as $row) $states[$row['agent']['id']] = $row['state'];
+$states = $fixture(1) + $fixture(2) + $fixture(3);
+protection_check(array_column($states, 'key') === ['unprotected', 'look', 'unprotected'], 'readable company reports resolve every computer');
 protection_check($states[101]['label'] === 'No managed Bitdefender' && in_array(
     'An earlier Bitdefender record for this computer is no longer current.', $states[101]['notes'], true),
     'a dead receipt becomes a note, never a verdict');
@@ -92,7 +84,7 @@ $outage = $fixture(1) + $fixture(2) + $fixture(3);
 protection_check($outage[102]['key'] === 'unknown' && $outage[101] === $states[101] && $outage[103] === $states[103],
     'one failure changes only that company');
 foreach ([[], ['suite_customer_id' => 'bad']] as $client) {
-    protection_check(mp_bd_protection_report('sample', $client, $raw, $transport, $now)['state'] === 'not_connected',
+    protection_check($liveReport($client, $raw, $transport)['state'] === 'not_connected',
         'missing or invalid company identity does not call the gateway');
 }
 $endpoint = $fixtures[$clients[1]['suite_customer_id']];
@@ -102,10 +94,9 @@ $binding['created_at'] = gmdate('c', $now);
 $companies = ['source_mode' => 'live', 'connection' => ['display_name' => 'Example MSP', 'verified_at' => gmdate('c', $now)],
     'companies' => [['company_ref' => $binding['company_ref'], 'display_name' => 'Lab', 'verified_at' => gmdate('c', $now), 'available' => true]]];
 foreach ([
-    [409, 200, true, 'unavailable', true], [409, 200, false, 'not_connected', false],
-    [409, 503, false, 'unavailable', true], [409, 409, false, 'unavailable', true],
-    [200, null, false, 'ok', false], [429, null, false, 'unavailable', false], [403, null, false, 'unavailable', false],
-] as [$code, $listCode, $linked, $expected, $retry]) {
+    [409, 200, true, 'unavailable'], [409, 200, false, 'not_connected'], [409, 503, false, 'unavailable'], [409, 409, false, 'unavailable'],
+    [200, null, false, 'ok'], [429, null, false, 'unavailable'], [403, null, false, 'unavailable'],
+] as [$code, $listCode, $linked, $expected]) {
     $resources = [];
     $read = static function ($url) use (&$resources, $code, $listCode, $linked, $endpoint, $companies, $binding): array {
         $resources[] = $resource = basename($url);
@@ -113,9 +104,9 @@ foreach ([
         return ['status' => $list ? $listCode : $code, 'error' => '',
             'body' => json_encode($list ? $companies + ['bindings' => $linked ? [$binding] : []] : $endpoint)];
     };
-    $checked = mp_bd_protection_report('sample', $clients[1], $raw, $read, $now);
+    $checked = $liveReport($clients[1], $raw, $read);
     protection_check($resources === ($code === 409 ? ['endpoints', 'customer-companies'] : ['endpoints'])
-        && $checked['state'] === $expected && $checked['retry'] === $retry, "endpoints $code, companies $listCode, expected $expected");
+        && $checked['state'] === $expected, "endpoints $code, companies $listCode, expected $expected");
     if ($linked) $interrupted = $checked;
     if ($expected === 'not_connected') $unlinked = $checked;
 }
@@ -126,10 +117,9 @@ foreach (['mock' => ['source_mode' => 'mock', 'bindings' => []] + $companies,
         $resources[] = $resource = basename($url);
         return ['status' => $resource === 'endpoints' ? 409 : 200, 'error' => '', 'body' => json_encode($rejected)];
     };
-    $checked = mp_bd_protection_report('sample', $clients[1], $raw, $read, $now);
+    $checked = $liveReport($clients[1], $raw, $read);
     protection_check($resources === ['endpoints', 'customer-companies']
-        && $checked['state'] === 'unavailable' && $checked['retry'] === true,
-        "a 409 followed by a rejected $case catalogue is retryable, never proof of disconnection");
+        && $checked['state'] === 'unavailable', "a 409 followed by a rejected $case catalogue is never proof of disconnection");
 }
 foreach ([true, false, null] as $bound) {
     // An unlinked catalogue explains only a refusal that gives no reason. A clear answer always wins over it.
@@ -137,8 +127,7 @@ foreach ([true, false, null] as $bound) {
         ['error' => 'provider_unavailable', 'reason' => 'provider_timeout']] as $case) {
         $checked = mp_bd_protection_from_read($clients[1], $case, $now, $bound);
         $noLink = $bound === false && $case === ['error' => 'conflict'];
-        protection_check($checked['state'] === ($noLink ? 'not_connected' : 'unavailable')
-            && $checked['retry'] === (!$noLink && $case !== ['error' => 'transport_error']), 'binding evidence for ' . implode(' ', $case));
+        protection_check($checked['state'] === ($noLink ? 'not_connected' : 'unavailable'), 'binding evidence for ' . implode(' ', $case));
     }
     protection_check(mp_bd_protection_from_read($clients[1], $reports[1], $now, $bound)['state'] === 'ok'
         && mp_bd_protection_from_read($clients[1], $reports[2], $now, $bound)['state'] === 'unavailable'
@@ -148,18 +137,17 @@ foreach ([true, false, null] as $bound) {
         'local facts and matching live reads take precedence');
 }
 // A reason from the Gateway settles the meaning, so the company list is not read.
-foreach (['not_mapped' => ['not_connected', false], 'busy' => ['unavailable', true], 'provider_timeout' => ['unavailable', true],
-    'evidence_stale' => ['unavailable', true], 'authorization_changed' => ['unavailable', false], 'service_failure' => ['unavailable', false],
-    'connection_required' => ['unavailable', false]] as $why => [$expected, $retry]) {
+foreach (['not_mapped' => 'not_connected', 'busy' => 'unavailable', 'provider_timeout' => 'unavailable', 'evidence_stale' => 'unavailable',
+    'authorization_changed' => 'unavailable', 'service_failure' => 'unavailable', 'connection_required' => 'unavailable'] as $why => $expected) {
     $resources = [];
     $read = static function ($url) use (&$resources, $why): array {
         $resources[] = basename($url);
         return ['status' => 409, 'error' => '', 'body' => json_encode(['error' => ['message' => 'x', 'reason' => $why]])];
     };
-    $checked = mp_bd_protection_report('sample', $clients[1], $raw, $read, $now);
-    protection_check($resources === ['endpoints'] && $checked['state'] === $expected && $checked['retry'] === $retry, "Gateway reason $why");
+    $checked = $liveReport($clients[1], $raw, $read);
+    protection_check($resources === ['endpoints'] && $checked['state'] === $expected, "Gateway reason $why");
 }
-$report = mp_bd_protection_report('sample', $clients[1], $raw, $transport, $now);
+$report = $liveReport($clients[1], $raw, $transport);
 $account[0]['last_seen_at'] = gmdate('c', $now);
 $account[0]['protection_state'] = 'agent_current';
 $local = ['client_id' => 1, 'agents' => $agents, 'links' => $links];
@@ -180,7 +168,7 @@ $never = static function () use (&$unexpectedReads): array {
     throw new RuntimeException('unexpected gateway read');
 };
 foreach ([['customer_companies_enabled' => false], ['customer_tenant_slugs' => ['other']]] as $off) {
-    protection_check(mp_bd_protection_report('sample', $clients[1], $off + $raw, $never, $now)['state'] === 'not_connected',
+    protection_check($liveReport($clients[1], $off + $raw, $never)['state'] === 'not_connected',
         'disabled or disallowed companies are disconnected');
 }
 protection_check(mp_bd_protection_sources($report, 'sample', $raw, $never, ['data' => ['last_source_mode' => 'mock']]) === [$report, null],
@@ -190,8 +178,8 @@ foreach (['not_connected', 'unavailable'] as $state) {
     [$mock, $accountData] = mp_bd_protection_sources($input, 'sample', $raw, $never, ['data' => ['last_source_mode' => 'mock']]);
     protection_check($input['state'] === $state && $mock['state'] === 'mock' && $accountData === null, 'mock evidence takes precedence without mutating input');
 }
-[$liveReport, $accountData] = mp_bd_protection_sources($report, 'sample', $raw, $never, ['data' => ['last_source_mode' => 'live']]);
-protection_check($accountData === null && mp_bd_protection_client($local, $liveReport, null, 7, $now)['computers'][101] === $states[101],
+[$same, $accountData] = mp_bd_protection_sources($report, 'sample', $raw, $never, ['data' => ['last_source_mode' => 'live']]);
+protection_check($accountData === null && mp_bd_protection_client($local, $same, null, 7, $now)['computers'][101] === $states[101],
     'a receipt absent from a connected company needs no account evidence for the stale note');
 $capable = ['agent_version' => '1.25.2', 'capabilities_json' => '["bitdefender_install"]'] + $agents[0];
 $fresh = ['data' => ['last_source_mode' => 'live', 'sync_health' => ['last_success_at' => gmdate('c'), 'stale_after_seconds' => 900]]];

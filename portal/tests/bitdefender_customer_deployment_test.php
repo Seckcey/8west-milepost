@@ -101,6 +101,21 @@ foreach (['{"error":{"reason":"private-code"}}', '{"error":{"reason":["busy"]}}'
     customer_check($new === ['ok' => false, 'error' => 'conflict', 'reason' => 'unrecognized'] && !mp_bd_customer_failure_ambiguous($new)
         && mp_bd_customer_failure($new, false) === 'unavailable', 'an unknown reason is neither repeated nor read as "not connected"');
 }
+// The background check's cheaper question about one client's computers: the same answer from another address.
+$gateway = ['enabled' => true, 'base_url' => 'https://gateway.example.test', 'tenant_slugs' => ['tenant-a'], 'customer_tenant_slugs' => ['tenant-a'],
+    'customer_companies_enabled' => true, 'key_id' => 'reader', 'hmac_secret' => str_repeat('s', 32)];
+$statusRead = static function (int $status, array $body) use ($gateway, $uuid, &$statusUrl): array {
+    return bd_customer_read('tenant-a', $uuid, 'status_computers', $gateway, static function (string $url, array $headers, int $timeout, int $max, string $method) use ($status, $body, &$statusUrl): array {
+        $statusUrl = "$method $url";
+        return ['status' => $status, 'error' => '', 'body' => json_encode($body)];
+    });
+};
+$computers = ['binding' => $binding, 'source_mode' => 'live', 'observed_at' => gmdate('c'), 'items' => []];
+customer_check($statusRead(200, $computers) === ['ok' => true, 'data' => [], 'binding' => $binding, 'observed_at' => $computers['observed_at']]
+    && $statusUrl === "GET https://gateway.example.test/v1/tenants/tenant-a/customers/$uuid/status-computers", 'the same answer from its own address');
+customer_check($statusRead(200, ['binding' => ['customer_id' => $uuid2] + $binding] + $computers) === ['ok' => false, 'error' => 'invalid_response'], 'another customer\'s answer is refused');
+customer_check($statusRead(409, ['error' => ['message' => 'x', 'reason' => 'busy']]) === ['ok' => false, 'error' => 'conflict', 'reason' => 'busy'], 'with the same reasons');
+customer_check($statusRead(404, ['error' => ['message' => 'not found']]) === ['ok' => false, 'error' => 'not_found'], 'an older Gateway does not know the address');
 customer_check(bd_customer_evidence_reason($owner, $outage, $goodRead) === 'customer_gateway_unavailable'
     && bd_customer_evidence_reason($owner, $goodRead, $outage) === 'customer_gateway_unavailable', 'either unavailable read identifies the gateway');
 customer_check(bd_customer_evidence_reason($owner, $goodRead, $otherCompany) === 'customer_mapping_changed', 'successful reads from different companies require a fresh mapping review');

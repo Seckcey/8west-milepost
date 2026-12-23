@@ -20,7 +20,7 @@ const MP_BD_SAVED_BACKOFF_SECONDS = [300, 600, 1200, 1800];
 /** Kind => [about one client?, seconds until it is asked again]. */
 const MP_BD_SAVED_KINDS = [
     'summary' => [false, 600], 'companies' => [false, 600], 'account_computers' => [false, 600], 'account_packages' => [false, 3600],
-    'computers' => [true, 600], 'packages' => [true, 3600], 'plan' => [true, 21600], 'creations' => [true, 21600],
+    'computers' => [true, 600], 'packages' => [true, 21600], 'plan' => [true, 21600], 'creations' => [true, 21600],
 ];
 
 /** The fields a page shows. Anything else a read returns, package hashes included, is not stored. */
@@ -61,14 +61,14 @@ function mp_bd_saved_project(string $kind, array $data): array
     };
 }
 
-/** none: nothing usable. current, late: shown with its time. expired: only the time is worth showing. */
-function mp_bd_saved_level(string $state, ?int $checked, int $now): string
+/** none: nothing usable. current, late: shown with its time. expired: only the time is worth showing. $interval is how often it is asked. */
+function mp_bd_saved_level(string $state, ?int $checked, int $now, int $interval): string
 {
     if ($state === 'none' || $checked === null) return 'none';
     $age = $now - $checked;
     return match (true) {
         $age < -5, $age > MP_BD_SAVED_EXPIRED_SECONDS => 'expired',
-        $age > MP_BD_SAVED_LATE_SECONDS => 'late',
+        $age > max(MP_BD_SAVED_LATE_SECONDS, 2 * $interval) => 'late',
         default => 'current',
     };
 }
@@ -109,7 +109,8 @@ function mp_bd_saved_read(PDO $pdo, string $source, ?array $clientIds, array $ki
         $checked = $row['state'] === 'none' ? null : $time($row['checked_at']);
         $out[$scope][$row['kind']] = ['state' => $row['state'], 'payload' => $row['state'] === 'ok' ? $payload['d'] : null,
             'company_ref' => $row['company_ref'], 'customer_id' => $row['customer_id'], 'checked_at' => $checked,
-            'level' => mp_bd_saved_level($row['state'], $checked, $now), 'failed_at' => $time($row['failed_at']), 'failure_code' => $row['failure_code']];
+            'level' => mp_bd_saved_level($row['state'], $checked, $now, MP_BD_SAVED_KINDS[$row['kind']][1]),
+            'failed_at' => $time($row['failed_at']), 'failure_code' => $row['failure_code']];
     }
     $companies = $out[0]['companies'] ?? null;
     if (($companies['state'] ?? '') === 'ok') {
@@ -227,6 +228,18 @@ function mp_bd_saved_finish(PDO $pdo, array $ticket, array $outcome, ?int $now =
             WHERE tenant_id = ? AND scope_id = ? AND kind = ? AND refresh_owner = ?")->execute([...$values, ...$key]);
         return !$moved;
     });
+}
+
+/** Something was created for a client: keep its answers, ask again at the next visit. A refresh that is running now lost its question. */
+function mp_bd_saved_ask_again(PDO $pdo, int $clientId, array $kinds): void
+{
+    try {
+        tenant_prepare($pdo, 'UPDATE bitdefender_saved_status SET due_at = NULL, attempted_at = NULL, refresh_owner = NULL, refresh_started_at = NULL
+            WHERE tenant_id = ? AND scope_id = ? AND kind IN (' . implode(',', array_fill(0, count($kinds), '?')) . ')')
+            ->execute([tenant_require(), $clientId, ...$kinds]);
+    } catch (PDOException $e) {
+        if (!mp_bd_saved_storage_missing($e)) throw $e;
+    }
 }
 
 /** After a client's connection changed: forget its answers and the company list, and ask again soon. */

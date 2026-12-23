@@ -81,7 +81,7 @@ function bd_customer_read(string $tenant, string $customer, string $kind, array 
 {
     $customerConfig = mp_bd_customer_config($raw);
     $config = $kind === 'packages' ? mp_security_gateway_deploy_config($raw) : $customerConfig;
-    if (!in_array($kind, ['packages', 'endpoints'], true) || $config === null || $customerConfig === null
+    if (!in_array($kind, ['packages', 'endpoints', 'status_computers'], true) || $config === null || $customerConfig === null
         || !mp_security_gateway_tenant_allowed($tenant, $customerConfig) || !mp_bd_customer_uuid_valid($customer)) return ['ok' => false, 'error' => 'customer_connection_unavailable'];
     $config['timeout_seconds'] = 15;
     $response = mp_security_gateway_request($tenant, 'customer_' . $kind, $config, $transport, $now, null, $customer);

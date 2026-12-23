@@ -43,7 +43,7 @@ function secret_shell_finish(): never
 
 define('MP_ASSET_VER', 'test');
 define('MP_SINGLE_TENANT_ID', 1);   // the house tenant; the user below belongs to another MSP
-const MP_SENSITIVE_POLL_ENDPOINTS = ['setup_status.php'];
+const MP_SENSITIVE_POLL_ENDPOINTS = ['setup_status.php', 'bitdefender_review.php'];
 
 $portal = dirname(__DIR__);
 $webRoot = $portal . '/public';

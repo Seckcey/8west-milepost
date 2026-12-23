@@ -29,6 +29,7 @@ $one = static fn(string $sql, array $args = []): mixed => ($found = li_test_row(
 /* ── Before the migration ran ── */
 ft_same([], mp_bd_saved_read($pdo, $source, null, ['computers']), 'without the tables nothing is saved');
 mp_bd_saved_forget($pdo, 1);
+mp_bd_saved_ask_again($pdo, 1, ['packages']);
 require_once "$app/lib/bitdefender_saved_refresh.php";
 $never = static function (): array { throw new LogicException('Bitdefender was asked'); };
 ft_same('off', mp_bd_saved_refresh($pdo, '8west', $raw, 1, 'computers', 0, $never)['result'], 'without the tables nothing is refreshed');
@@ -48,7 +49,7 @@ $computer = static fn(int $n, string $name, array $over = []): array => array_re
     'milepost_linked' => false, 'milepost_agent_id' => null, 'detail_state' => 'complete', 'protection_state' => 'agent_current',
     'policy' => ['state' => 'applied', 'name' => 'Private policy name'], 'security_agent' => ['product_version' => '8.test', 'signatures_outdated' => 'no'], 'modules' => $modules,
     'license_state' => 'active', 'product_outdated' => false, 'online_state' => 'online', 'malware' => ['detected_last_24h' => 'no', 'infected' => 'no']], $over);
-$g = (object)['computers' => [1 => [$computer(1, 'PC-1')], 3 => []], 'mapped' => [1 => 1, 3 => 3], 'fail' => [], 'mode' => 'live', 'account' => [], 'asked' => [], 'during' => null, 'old' => false];
+$g = (object)['computers' => [1 => [$computer(1, 'PC-1')], 3 => []], 'mapped' => [1 => 1, 3 => 3], 'fail' => [], 'mode' => 'live', 'account' => [], 'asked' => [], 'during' => null, 'old' => false, 'direct' => true];
 $transport = static function (string $url, array $headers, int $timeout, int $max, string $method, string $body) use ($g, $customer, $company, $modules): array {
     $route = basename($url);
     $about = preg_match('~/customers/0*(\d+)-~', $url, $m) ? (int)$m[1] : 0;
@@ -79,12 +80,13 @@ $transport = static function (string $url, array $headers, int $timeout, int $ma
     }
     if ($route === 'provisions' || str_starts_with($route, 'provisions?')) return $ok(['operations' => [['operation_ref' => 'op_' . str_repeat('b', 32), 'customer_id' => $customer($about),
         'kind' => 'package', 'name' => 'Made', 'state' => 'succeeded', 'created_at' => $now, 'updated_at' => $now]]]);
+    if ($route === 'status-computers' && ($g->old || !$g->direct)) return $refuse(404, null);
     if (!isset($g->mapped[$about])) return $refuse(409, 'not_mapped');
     $binding = ['tenant' => '8west', 'customer_id' => $customer($about), 'company_ref' => $company($g->mapped[$about]), 'mapping_revision' => 1];
     $package = ['package_ref' => 'pkg_' . str_repeat('a', 32), 'name' => 'Sample', 'description' => 'Fixture', 'platform' => 'windows', 'modules' => $modules,
         'removes_competitors' => 'unknown', 'warnings' => [], 'facts_hash' => str_repeat('c', 64), 'observed_at' => $now];
     return match ($route) {
-        'endpoints' => $ok(['binding' => $binding, 'source_mode' => 'live', 'observed_at' => $now, 'items' => array_map(static fn(array $c): array => $c + ['observed_at' => $now], $g->computers[$about] ?? [])]),
+        'endpoints', 'status-computers' => $ok(['binding' => $binding, 'source_mode' => 'live', 'observed_at' => $now, 'items' => array_map(static fn(array $c): array => $c + ['observed_at' => $now], $g->computers[$about] ?? [])]),
         'packages' => $ok(['binding' => $binding, 'source_mode' => 'live', 'observed_at' => $now, 'items' => [$package]]),
         'subscription' => $ok(['binding' => $binding, 'source_mode' => 'live', 'subscription' => ['protection_model' => 'mspSecurePlus', 'expired' => false, 'observed_at' => $now], 'changeable_to' => ['mspSecure']]),
     };
@@ -112,11 +114,33 @@ $link = mp_bd_saved_begin($pdo, $source, 1, 'packages');
 mp_bd_saved_finish($pdo, $link, ['state' => 'ok', 'data' => [['name' => 'x', 'installation_link' => 'https://private.example.invalid/']]]);
 ft_same(['ok', 'unavailable'], [$read(1, 'packages')['state'], $read(1, 'packages')['failure_code']], 'an answer that carries a link is refused whole, and the earlier one stays');
 
+/* ── The cheaper question about one client's computers, and a Gateway that does not know it ── */
+$names = static fn(): array => array_column($read(1, 'computers')['payload'], 'name');
+$counted = static function () use ($pdo, $raw, $transport, $g): array {
+    $g->asked = [];
+    return [mp_bd_saved_refresh($pdo, '8west', $raw, 1, 'computers', 0, $transport, companies: ['payload' => ['companies' => range(1, 9), 'bindings' => array_fill_keys([$GLOBALS['customer'](1)], [])]]), $g->asked];
+};
+ft_same([['result' => 'saved', 'calls' => 3], ['GET 1 status-computers']], $counted(), 'the company\'s own record, the list and one computer');
+ft_same(['PC-1'], $names(), 'the computer is saved');
+foreach ([[false, false], [true, true]] as [$g->old, $g->direct]) {
+    $pdo->exec("UPDATE bitdefender_saved_status SET payload = NULL WHERE kind='computers'");
+    ft_same([['result' => 'saved', 'calls' => 14], ['GET 1 status-computers', 'GET 1 endpoints']], $counted(), 'an older Gateway is asked the way it knows, and that costs the whole company list');
+    ft_same(['PC-1'], $names(), 'with the same answer');
+}
+[$g->old, $g->direct] = [false, true];
+$g->fail = ['status-computers' => [409, 'busy']];
+ft_same([['result' => 'failed', 'calls' => 2], ['GET 1 status-computers']], $counted(), 'a refusal is not asked again the dearer way');
+$g->fail = ['status-computers' => [404, 'not_mapped']];
+ft_same([['result' => 'saved', 'calls' => 2], ['GET 1 status-computers']], $counted(), 'nor is an answer');
+ft_same('not_connected', $read(1, 'computers')['state'], 'which here says not connected');
+$g->fail = [];
+$refresh(1, 'computers');
+
 /* ── A failure never touches the answer or its time ── */
 $before = $read(1, 'computers');
 $waits = [];
 foreach ([[409, 'busy'], [502, 'provider_timeout'], [500, null], [409, 'authorization_changed']] as $n => $failure) {
-    $g->fail = ['endpoints' => $failure];
+    $g->fail = ['status-computers' => $failure];
     ft_same('failed', $refresh(1, 'computers'), 'a refused read is a failure');
     $after = $read(1, 'computers');
     ft_same([$before['payload'], $before['checked_at'], 'ok'], [$after['payload'], $after['checked_at'], $after['state']], 'the answer and its time stay');
@@ -124,7 +148,7 @@ foreach ([[409, 'busy'], [502, 'provider_timeout'], [500, null], [409, 'authoriz
     $waits[] = (int)$one('SELECT TIMESTAMPDIFF(SECOND, attempted_at, due_at) FROM bitdefender_saved_status WHERE scope_id=1 AND kind=\'computers\'');
 }
 ft_check(max(array_map(static fn(int $a, int $b): int => abs($a - $b), $waits, [300, 600, 1200, 1800])) <= 2, 'the wait after a failure grows to half an hour: ' . implode(' ', $waits));
-$g->fail = ['endpoints' => '{"not":"an answer"}'];
+$g->fail = ['status-computers' => '{"not":"an answer"}'];
 ft_same('failed', $refresh(1, 'computers'), 'a body that is no answer is a failure');
 $g->fail = [];
 ft_same('saved', $refresh(1, 'computers'), 'it recovers');
@@ -146,6 +170,10 @@ ft_same('saved', $refresh(1, 'computers'), 'client 1 again');
 $checked = $read(1, 'computers')['checked_at'];
 foreach ([[3540, 'current'], [3660, 'late'], [86400, 'late'], [90000, 'expired'], [-60, 'expired']] as [$later, $level]) {
     ft_same($level, $read(1, 'computers', $checked + $later)['level'], "after $later seconds");
+}
+$checked = $read(1, 'plan')['checked_at'];
+foreach ([[43200, 'current'], [43260, 'late'], [90000, 'expired']] as [$later, $level]) {
+    ft_same($level, $read(1, 'plan', $checked + $later)['level'], "asked every six hours: $later seconds are $level");
 }
 ft_same('none', mp_bd_saved_read($pdo, mp_bd_saved_source('8west', ['base_url' => 'https://other.example.invalid']), [1], ['computers'])[1]['computers']['level'], 'another Gateway');
 $pdo->exec("UPDATE bitdefender_saved_status SET payload = REPLACE(payload, '\"v\":1', '\"v\":0') WHERE kind='packages'");
@@ -170,9 +198,11 @@ tenant_scope(2, static function () use ($pdo, $source): void {
     ft_same([], mp_bd_saved_read($pdo, $source, [1], ['computers']), 'nor by asking for the client');
     ft_same(['skip' => 'no_client'], mp_bd_saved_begin($pdo, $source, 1, 'computers'), 'nor may it refresh the client');
     mp_bd_saved_forget($pdo, 1);
+    mp_bd_saved_ask_again($pdo, 1, ['computers']);
 });
 tenant_bind(1);
 ft_same('current', $read(1, 'computers')['level'], 'nor can it delete anything');
+ft_same('recent', $refresh(1, 'computers', 3600), 'nor have it asked again');
 
 /* ── One refresh at a time ── */
 $g->asked = [];
@@ -189,6 +219,14 @@ ft_same('none', $read(1, 'computers')['level'], 'nothing of either answer is lef
 $g->during = static function () use ($pdo): void { mp_bd_saved_forget($pdo, 1); };
 ft_same('dropped', $refresh(1, 'computers'), 'the connection changed during the read');
 ft_same(null, $read(1, 'computers'), 'nothing is saved');
+// Something was created or changed for the client: its answers stay, but nobody waits before asking again.
+$refresh(1, 'packages');
+$answer = $read(1, 'packages');
+ft_same('recent', $refresh(1, 'packages', 120), 'asked a moment ago');
+$g->during = static function () use ($pdo): void { mp_bd_saved_ask_again($pdo, 1, ['creations', 'packages']); };
+ft_same('dropped', $refresh(1, 'packages'), 'an answer from before the change is not kept');
+ft_same($answer, $read(1, 'packages'), 'the earlier one stays, with its time');
+ft_same('saved', $refresh(1, 'packages', 120), 'and it is asked again at once');
 $dead = mp_bd_saved_begin($pdo, $source, 1, 'computers');
 ft_same('running', $refresh(1, 'computers'), 'a refresh whose process died still holds its question');
 $pdo->exec("UPDATE bitdefender_saved_status SET refresh_started_at = refresh_started_at - INTERVAL 121 SECOND WHERE scope_id=1");
@@ -206,7 +244,7 @@ $sleep = static function (int $ns) use (&$clock, &$slept): void { $clock += $ns;
 $total = mp_bd_saved_pass($pdo, '8west', $raw, 3600 * 1_000_000_000, $transport, $tick, $sleep);
 ft_same(0, $total['left'], 'everything was asked');
 ft_same(['not_connected', 'not_connected', 'not_connected'], array_map(static fn(string $kind): string => $read(3, $kind)['state'], ['computers', 'packages', 'plan']), 'client 3 is not connected');
-ft_same([], array_values(array_filter($g->asked, static fn(string $asked): bool => preg_match('/ 3 (endpoints|packages|subscription)$/', $asked) === 1)), 'the company list had said so already');
+ft_same([], array_values(array_filter($g->asked, static fn(string $asked): bool => preg_match('/ 3 (status-computers|endpoints|packages|subscription)$/', $asked) === 1)), 'the company list had said so already');
 ft_same($read(0, 'companies')['checked_at'], $read(3, 'computers')['checked_at'], 'and gives the time');
 ft_check($total['calls'] > 0 && $slept / 1e9 >= ($total['calls'] - 12) / 3, "{$total['calls']} calls were spread over " . round($slept / 1e9) . ' seconds');
 $g->asked = [];
@@ -217,6 +255,66 @@ $pdo->exec("UPDATE bitdefender_saved_status SET due_at = UTC_TIMESTAMP() - INTER
 ft_same([[1, 'computers'], [1, 'packages']], mp_bd_saved_due($pdo, '8west', $raw, time()), 'the longest overdue comes first');
 ft_same(['saved' => 0, 'left' => 2], array_intersect_key(mp_bd_saved_pass($pdo, '8west', $raw, $clock + 20 * 1_000_000_000, $transport, $tick, $sleep), ['left' => 1, 'saved' => 1]), 'too little time is left for a question');
 ft_same([], $g->asked, 'so it is not begun');
+// What nobody asked yet does not push aside what is long overdue; what someone waits for does.
+$pdo->exec("DELETE FROM bitdefender_saved_status WHERE scope_id=1 AND kind='plan'");
+$due = static fn(int $overdue): array => (static function () use ($pdo, $raw, $overdue): array {
+    $pdo->exec("UPDATE bitdefender_saved_status SET due_at = UTC_TIMESTAMP() - INTERVAL $overdue SECOND WHERE scope_id=1 AND kind='computers'");
+    return array_column(mp_bd_saved_due($pdo, '8west', $raw, time()), 1);
+})();
+ft_same([['plan', 'computers', 'packages'], ['computers', 'plan', 'packages']], [$due(600), $due(1200)], 'a plan nobody asked for yet waits behind computers that are 15 minutes overdue');
+mp_bd_saved_ask_again($pdo, 1, ['packages']);
+ft_same(['packages', 'computers', 'plan'], $due(1200), 'something that just changed comes first');
+$pdo->exec("DELETE FROM bitdefender_saved_status WHERE scope_id=1 AND kind='computers'");
+ft_same(['computers', 'packages', 'plan'], $due(0), 'as do computers nobody asked about yet');
+$refresh(1, 'plan');
+$refresh(1, 'packages');
+
+/* ── A question that takes longer than a person waits ── */
+$few = $g->computers[1];
+$g->computers[1] = array_map(static fn(int $n): array => $computer($n, "PC-$n"), range(100, 199));
+ft_same('saved', $refresh(1, 'computers'), 'a client with 100 computers');
+$visit = static function (bool $now = false) use ($pdo, $raw, $transport, $g): array {
+    $g->asked = [];
+    return [mp_bd_saved_visit($pdo, '8west', $raw, 'computers', 1, $now, $transport)['result'], array_values(array_filter($g->asked, static fn(string $asked): bool => !str_contains($asked, ' 0 ')))];
+};
+ft_same(['recent', []], $visit(true), 'was read a moment ago');
+$age(200);
+$before = $read(1, 'computers');
+ft_same(['queued', []], $visit(), 'a visit leaves it to the background check');
+ft_same(['queued', []], $visit(true), 'Check now too');
+ft_same([$before, [1, 'computers']], [$read(1, 'computers'), mp_bd_saved_due($pdo, '8west', $raw, time())[0]], 'which takes it first; the answer and its time stay');
+$pdo->exec("UPDATE bitdefender_saved_status SET due_at = UTC_TIMESTAMP() + INTERVAL 1 HOUR WHERE NOT (scope_id=1 AND kind='computers')");
+$pass = static fn(int $seconds): array => array_intersect_key(mp_bd_saved_pass($pdo, '8west', $raw, $clock + $seconds * 1_000_000_000, $transport, $tick, $sleep), ['saved' => 1, 'left' => 1]);
+ft_same(['saved' => 0, 'left' => 1], $pass(30), 'and does not begin it when it could not finish');
+$g->during = static function () use ($visit): void { ft_same(['running', []], $visit(true), 'while it runs, a visit waits for it'); };
+ft_same(['saved' => 1, 'left' => 0], $pass(40), 'but when it can');
+$g->computers[1] = $few;
+$refresh(1, 'computers');
+$age(200);
+ft_same(['saved', ['GET 1 status-computers']], $visit(), 'a client with one computer is read at once');
+$age(200);
+$g->fail = ['status-computers' => [409, 'busy']];
+ft_same('failed', $visit()[0], 'what the visit was about failed, whatever the account answered');
+$g->fail = [];
+$refresh(1, 'computers');
+// A package question walks the whole company list. With 100 companies that is too much to wait for as well.
+$mapped = $g->mapped;
+$g->mapped = array_combine(range(1, 100), range(1, 100));
+$refresh(0, 'companies');
+$age(200);
+$g->asked = [];
+ft_same(['queued', []], [mp_bd_saved_visit($pdo, '8west', $raw, 'products', 1, true, $transport)['result'], $g->asked], 'packages with 100 companies');
+$g->mapped = $mapped;
+$refresh(0, 'companies');
+ft_same('saved', mp_bd_saved_visit($pdo, '8west', $raw, 'products', 1, true, $transport)['result'], 'and with two');
+// A company list that is no longer current says nothing about who is connected, but still what a question costs.
+$pdo->exec("UPDATE bitdefender_saved_status SET checked_at = checked_at - INTERVAL 1 HOUR WHERE kind='companies'");
+$pdo->exec("UPDATE bitdefender_saved_status SET due_at = UTC_TIMESTAMP() - INTERVAL 1 MINUTE WHERE scope_id=3 AND kind='packages'");
+$g->asked = [];
+$total = mp_bd_saved_pass($pdo, '8west', $raw, $clock + 3600 * 1_000_000_000, $transport, $tick, $sleep);
+ft_same([mp_bd_saved_calls('packages', count($read(0, 'companies')['payload']['companies']), 0), true], [$total['calls'], in_array('GET 3 packages', $g->asked, true)], 'an old company list');
+$refresh(0, 'companies');
+
 $off = ['deploy_enabled' => false, 'customer_provisioning_enabled' => false] + $raw;
 ft_same(['off', 'off', 'off'], array_map(static fn(string $kind): string => mp_bd_saved_refresh($pdo, '8west', $off, 1, $kind, 0, $never)['result'], ['packages', 'plan', 'creations']), 'what is switched off is not asked');
 ft_same('off', mp_bd_saved_refresh($pdo, 'stranger', $raw, 1, 'computers', 0, $never)['result'], 'nor for a tenant that is not on the list');
@@ -285,6 +383,10 @@ foreach ($saved['rows'] as $row) {
 }
 ft_same([6, 6, 1, 3, 3], [$saved['total'], $saved['covered'], $saved['counts']['protected'], $saved['reported'], $saved['active_licenses']], 'the totals of one client');
 ft_same(['NOT-OURS'], array_column($saved['unlinked'], 'name'), 'a Bitdefender computer Milepost does not know');
+ft_same(['ok', 'live', null], [$saved['report'], $saved['account']['payload']['last_source_mode'], $saved['chosen']], 'where the client and the account stand');
+$chosen = $list(1, ['agent' => 12, 'q' => 'pc-1'])['chosen'];
+ft_same([12, $expected['computers'][12]], [(int)$chosen['agent']['id'], $chosen['state']], 'one chosen computer, whatever the list is filtered by');
+ft_same(null, $list(3, ['agent' => 12])['chosen'], 'but none of another client');
 // An archived computer's link and a record someone called an old one count as little here as on the computer's own page.
 $agent(18, 1, 'GONE');
 $pdo->exec('UPDATE agents SET is_archived=1 WHERE id=18');
@@ -303,7 +405,7 @@ $pdo->exec("DELETE FROM bitdefender_match_decisions WHERE decision='old_record'"
 $pdo->exec('DELETE FROM agents WHERE id=18');
 
 $all = $list(0);
-ft_same([7, 6, null], [$all['total'], $all['covered'], $all['unlinked']], 'all clients: the computer without a client is listed and not covered');
+ft_same([7, 6, null, null], [$all['total'], $all['covered'], $all['unlinked'], $all['report']], 'all clients: the computer without a client is listed and not covered');
 ft_same('Unassigned', array_column($all['rows'], 'client', 'name')['LOOSE'], 'and named so');
 ft_same(1, $list(0, ['q' => 'pc-3'])['matches'], 'search by computer');
 ft_same(6, $list(0, ['q' => ' ONE '])['matches'], 'search by client');
@@ -318,7 +420,7 @@ ft_same(['Three', 'look'], [$moved['client'], $moved['state']['key']], 'it is li
 $pdo->exec('UPDATE agents SET client_id=1 WHERE id=10');
 
 // Failures, old answers and no answers.
-$g->fail = ['endpoints' => [409, 'busy']];
+$g->fail = ['status-computers' => [409, 'busy']];
 $refresh(1, 'computers');
 $g->fail = [];
 $failing = $list(1);
@@ -338,6 +440,15 @@ unset($g->mapped[3], $g->mapped[1]);
 foreach (['summary', 'companies', 'account_computers'] as $kind) $refresh(0, $kind);
 $refresh(1, 'computers');
 ft_check(str_contains($list(1, ['q' => 'pc-6'])['rows'][0]['state']['why'], 'not connected'), 'a client that is not connected');
+ft_same('not_connected', $list(1)['report'], 'is told apart from one that was not read');
+// Without company connections the account's own list is the only check there is, whatever was saved about a client before.
+$off = static fn(int $client = 1): array => mp_bd_saved_computers($pdo, $source, $clients, $client, false);
+$pdo->exec("UPDATE bitdefender_saved_status SET checked_at=checked_at - INTERVAL 600 SECOND WHERE kind='account_computers'");
+ft_same([null, $read(0, 'account_computers')['checked_at'], 6], [$off()['report'], $off()['oldest'], $off()['covered']], 'without company connections there is nothing to connect, and the time is the account list\'s');
+$pdo->exec("DELETE FROM bitdefender_saved_status WHERE kind='account_computers'");
+ft_same([null, 0, 6], [$off()['oldest'], $off()['covered'], $off()['counts']['unknown']], 'without that list nothing was checked');
+ft_check(str_starts_with($off()['rows'][0]['state']['why'], 'Not checked yet.'), 'and every computer says so');
+$refresh(0, 'account_computers');
 $g->mode = 'mock';
 $refresh(0, 'summary');
 ft_same('This connection returns test data, not a real report.', $list(1)['rows'][0]['state']['why'], 'a test connection is no report');

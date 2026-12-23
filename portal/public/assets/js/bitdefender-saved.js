@@ -3,6 +3,7 @@
   'use strict';
   const root = document.querySelector('[data-bd-saved]');
   if (!root) return;
+  const tab = root.dataset.bdTab;
   const note = root.querySelector('[data-bd-saved-note]');
   const checkNow = root.querySelector('[data-bd-check-now]');
   const showNew = root.querySelector('[data-bd-show-new]');
@@ -27,7 +28,7 @@
   }
 
   async function ask(now) {
-    const body = new URLSearchParams({ csrf: root.dataset.bdCsrf, tab: 'computers', client_id: root.dataset.bdClient });
+    const body = new URLSearchParams({ csrf: root.dataset.bdCsrf, tab, client_id: root.dataset.bdClient });
     if (now) body.set('now', '1');
     let waited = false;
     for (let i = 0; i < RUNNING_TRIES; i++) {
@@ -43,23 +44,29 @@
 
   async function load() {
     const { headers, body } = await request(root.dataset.bdSrc, { headers: { Accept: 'text/html' } }, 30000);
-    if (headers.get('X-Milepost-Fragment') !== 'bitdefender-computers') throw new Error('Unexpected answer');
+    if (headers.get('X-Milepost-Fragment') !== 'bitdefender-' + tab) throw new Error('Unexpected answer');
     const fresh = new DOMParser().parseFromString(body, 'text/html').body.firstElementChild;
     if (!fresh || !fresh.matches('[data-bd-saved-results]') || fresh.nextElementSibling) throw new Error('Missing results');
     return fresh;
   }
 
+  function changed(field) {
+    if (field.matches('select')) return field.selectedIndex !== Math.max(0, Array.from(field.options).findIndex(option => option.defaultSelected));
+    return field.matches('[type="checkbox"], [type="radio"]') ? field.checked !== field.defaultChecked : field.value !== field.defaultValue;
+  }
+
   function inUse() {
     const now = results();
     const selection = document.getSelection();
-    const search = now.querySelector('input[type="search"]');
-    return now.contains(document.activeElement) || now.querySelector('details[open]') !== null
-      || (search !== null && search.value !== search.defaultValue)
+    // data-bd-open: open from the start, so not opened by anyone.
+    return now.contains(document.activeElement) || now.querySelector('details[open]:not([data-bd-open])') !== null
+      || Array.from(now.querySelectorAll('input, select, textarea')).some(changed)
       || (selection !== null && !selection.isCollapsed && now.contains(selection.anchorNode));
   }
 
   function show(fresh) {
     results().replaceWith(fresh);
+    fresh.dispatchEvent(new CustomEvent('bd-results-shown', { bubbles: true }));
     waiting = null;
     showNew.hidden = true;
   }
@@ -82,7 +89,7 @@
         show(fresh);
       }
       const said = { saved: 'Results updated.', failed: 'Bitdefender did not answer. See the note below.', recent: 'Checked a moment ago. These are the newest results.',
-        running: 'A check is still running. Try again in a minute.', off: 'Bitdefender checks are switched off.' };
+        running: 'A check is still running. Try again in a minute.', queued: 'This check takes a while, so it runs in the background. Look again in 5 to 10 minutes.', off: 'Bitdefender checks are switched off.' };
       note.textContent = now ? said[result] || FAILED : '';
     } catch {
       // A visit that could not ask leaves the page as it was: it already says how old its results are.
@@ -97,11 +104,10 @@
     if (!waiting) return;
     show(waiting);
     note.textContent = 'Results updated.';
-    const count = results().querySelector('[data-bd-computer-count]');
-    if (count) {
-      count.tabIndex = -1;
-      count.focus({ preventScroll: true });
-    }
+    // The button is gone, so the keyboard goes to the results.
+    const place = results().querySelector('[data-bd-computer-count]') || root.querySelector('h2');
+    place.tabIndex = -1;
+    place.focus({ preventScroll: true });
   });
   if (checkNow) {
     checkNow.hidden = false;

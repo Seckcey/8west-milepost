@@ -120,7 +120,7 @@ const SKIP = {
   'script_run_export.php': 'private CSV download; exercised from script run results',
   'agent_bitdefender.php': 'HTML fragment for the Bitdefender panel on the computer page',
   'bitdefender_refresh.php': 'POST-only JSON for the Protection pages, covered by its own MySQL and browser tests',
-  'bitdefender_status.php': 'JSON read by the Protection computer list, exercised through that page',
+
   'bitdefender_progress.php': 'JSON read by the installation progress window, exercised through that window',
   'agent_jobs.php': 'JSON endpoint (job list for the device page)',
   'agent_live.php': 'JSON endpoint (live device status)',
@@ -364,21 +364,28 @@ const SCREEN_STATES = {
     { state: 'failed', query: 'id={agent.bd_consumer}', dataset: 'progress', waitFor: '#bd-steps li.failed' },
     { state: 'needs-check', query: 'id={agent.bd_no_av}', dataset: 'progress', waitFor: '#bd-steps li.current' },
   ],
-  // Exercise the production queue and rendered fragment with the gallery's synthetic reader.
+  // Saved status: "full" holds none, "connected" one complete check, "progress" one where client 20 failed after an earlier answer.
   'bitdefender.php': [{ state: 'default' }, { state: 'connected', connected: true },
-    { state: 'connected-mid-load', connected: true, holdTimers: true, waitFor: '[data-bd-state="protected"]', roles: ['tech'] },
-    { state: 'connected-all-computers', connected: true, waitFor: '[data-bd-progress]:has-text("Read 4 of 4 clients.")', click: '[data-bd-state-filter="all"]' },
-    { state: 'connected-one-failed', connected: true, own: true, bdFail: '20', waitFor: '[data-bd-progress]:has-text("Read 3 of 4 clients. 1 could not be read.")', roles: ['tech'] },
-    { state: 'connected-one-interrupted', connected: true, own: true, bdConflict: '20', waitFor: '[data-bd-progress]:has-text("Read 3 of 4 clients. 1 could not be read.")', roles: ['tech'] },
-    { state: 'companies-off', connected: true, own: true, waitFor: '[data-bd-progress]:has-text("Read 4 of 4 clients.")', roles: ['tech'] },
     { state: 'connected-no-js', connected: true, own: true, noJS: true, roles: ['tech'] },
-    { state: 'connected-needs-a-look', connected: true, click: '[data-bd-state-tile="look"]' },
+    { state: 'connected-needs-a-look', query: 'tab=computers&state=look', connected: true, roles: ['tech'] },
+    { state: 'connected-search', query: 'tab=computers&q=nothing-like-this', connected: true, roles: ['tech'] },
+    { state: 'one-failed', dataset: 'progress', connected: true, roles: ['tech'] },
+    { state: 'one-client-failed', query: 'tab=computers&client_id=20', dataset: 'progress', connected: true, roles: ['tech'] },
+    { state: 'companies-off', connected: true, own: true, roles: ['tech'] },
     { state: 'connected-one-client', query: 'tab=computers&client_id=10', connected: true },
     { state: 'unconnected-one-client', query: 'tab=computers&client_id=40', connected: true, roles: ['tech'] },
-    { state: 'install-other-antivirus', query: 'client_id=10&agent_id={agent.bd_other_av}', connected: true, roles: ['tech'] },
+    { state: 'install-other-antivirus', query: 'client_id=10&agent_id={agent.bd_other_av}', connected: true, waitFor: '#client-installation form', roles: ['tech'] },
     { state: 'install-same-name', query: 'client_id=10&agent_id={agent.bd_other_av}', connected: true, own: true, bdSameName: '1003',
       waitFor: 'input[value="bitdefender_match_answer"]', roles: ['tech'] },
-    { state: 'connected-packages', query: 'tab=products', connected: true }],
+    { state: 'install-no-answer', query: 'client_id=10&agent_id={agent.bd_other_av}', connected: true, waitFor: '#client-installation button:has-text("Try again")', roles: ['tech'] },
+    { state: 'connected-packages', query: 'tab=products', connected: true },
+    { state: 'connected-client-packages', query: 'tab=products&client_id=10', connected: true, roles: ['tech'] },
+    { state: 'connected-history', query: 'tab=deployments', dataset: 'progress', connected: true, roles: ['tech'] },
+    { state: 'connected-licenses', query: 'tab=billing', connected: true, roles: ['tech'] },
+    { state: 'setup-all-clients', query: 'tab=setup', connected: true, roles: ['admin'] },
+    { state: 'setup-connected-client', query: 'tab=setup&client_id=10', connected: true },
+    { state: 'setup-new-client', query: 'tab=setup&client_id=40', connected: true, roles: ['admin'] }],
+  'bitdefender_review.php': [{ state: 'live', query: 'client_id=10&agent_id={agent.bd_other_av}', connected: true, roles: ['tech'] }],
   'unifi_account.php': [{ state: 'default' }, { state: 'connected', connected: true }],
   // A newly provisioned MSP that is still in onboarding, signed in through 8 West ID (a gallery-signed token).
   // Get set up at every point of the first-run path, each a different new MSP.
@@ -641,7 +648,9 @@ function db(): PDO
     // Bitdefender pages read the gateway at an unreachable address, so they show their real "cannot reach" states.
     security_gateway: { enabled: true, base_url: 'https://gallery-blocked.invalid', key_id: 'gallery-reader', hmac_secret: randomKey(), tenant_slugs: ['8west'], timeout_seconds: 1,
       customer_companies_enabled: true, customer_tenant_slugs: ['8west'],
-      deploy_enabled: true, deploy_key_id: 'gallery-packages', deploy_hmac_secret: randomKey() },
+      deploy_enabled: true, deploy_key_id: 'gallery-packages', deploy_hmac_secret: randomKey(),
+      customer_mapping_enabled: true, customer_mapping_key_id: 'gallery-companies', customer_mapping_hmac_secret: randomKey(),
+      customer_provisioning_enabled: true, customer_provisioning_key_id: 'gallery-creations', customer_provisioning_hmac_secret: randomKey() },
   };
   await writeFile(path.join(root, 'config', 'gallery-overrides.json'), JSON.stringify(overrides, null, 2));
   await writeFile(path.join(root, 'config', 'config.php'), `<?php
@@ -652,7 +661,7 @@ array_walk_recursive($c, static function (&$v): void {
 });
 $overrides = json_decode((string)file_get_contents(__DIR__ . '/gallery-overrides.json'), true, 32, JSON_THROW_ON_ERROR);
 if (($_COOKIE['mp_gallery_setup'] ?? '') !== '1') {
-    unset($overrides['security_gateway']['deploy_enabled'], $overrides['security_gateway']['customer_companies_enabled']);
+    unset($overrides['security_gateway']['deploy_enabled'], $overrides['security_gateway']['customer_companies_enabled']); // and with it mapping and creating
 }
 if (isset($_COOKIE['mp_gallery_companies_off'])) $overrides['security_gateway']['customer_companies_enabled'] = false;
 return array_replace_recursive($c, $overrides);
@@ -698,6 +707,23 @@ foreach (['script' => scripts_list(), 'schedule' => schedules_list(), 'automatio
     }
 }
 echo 'recorded ' . $n;
+`);
+
+  // The background check of the Protection pages, run for real against the stand-in Gateway (the copy's public folder;
+  // never in the repo tree). With the cookie mp_gallery_bd_fail it asks about that client once more, and fails.
+  await writeFile(path.join(root, 'public', '__gallery_bitdefender.php'), `<?php
+declare(strict_types=1);
+require_once __DIR__ . '/../lib/auth.php';
+require_once __DIR__ . '/../lib/bitdefender_deploy_store.php';
+require_once __DIR__ . '/../lib/bitdefender_saved_refresh.php';
+require_once __DIR__ . '/../lib/bitdefender_saved_software.php';
+header('Content-Type: application/json');
+echo json_encode(tenant_scope(1, static function (): array {
+    $fail = (int)($_COOKIE['mp_gallery_bd_fail'] ?? 0);
+    if ($fail > 0) mp_bd_saved_ask_again(db(), $fail, ['computers']);
+    else mp_bd_software_refresh(db(), 500);
+    return mp_bd_saved_pass(db(), '8west', cfg('security_gateway'), hrtime(true) + 3600 * 1_000_000_000, null, null, static fn(int $ns) => null);
+}));
 `);
 
   // Synthetic sign-in for the seeded people only (the copy's public folder; never in the repo tree).
@@ -798,7 +824,7 @@ function fill(query, seed) {
   });
 }
 
-async function signedInContext(role, view, dataset, { state, connected = false, sso = null, noJS = false, bdFail = null, bdConflict = null, bdSameName = null, reviewFlash, query } = {}) {
+async function signedInContext(role, view, dataset, { state, connected = false, sso = null, noJS = false, bdFail = null, bdSameName = null, reviewFlash, query } = {}) {
   const context = await browser.newContext({
     javaScriptEnabled: !noJS,
     viewport: { width: view.width, height: view.height }, colorScheme: view.theme, reducedMotion: 'reduce',
@@ -808,7 +834,6 @@ async function signedInContext(role, view, dataset, { state, connected = false, 
   if (connected) cookies.push({ name: 'mp_gallery_setup', value: '1', url: BASE });
   if (state === 'companies-off') cookies.push({ name: 'mp_gallery_companies_off', value: '1', url: BASE });
   if (bdFail) cookies.push({ name: 'mp_gallery_bd_fail', value: bdFail, url: BASE });
-  if (bdConflict) cookies.push({ name: 'mp_gallery_bd_conflict', value: bdConflict, url: BASE });
   if (bdSameName) cookies.push({ name: 'mp_gallery_bd_same_name', value: bdSameName, url: BASE });
   if (sso) cookies.push({ name: 'ewid_token', value: suiteToken(sso), url: BASE });
   await context.addCookies(cookies);
@@ -909,21 +934,14 @@ async function capture(ctx, { screen, role, state, dataset, view, query, openDet
       });
     }
     // Stop at a deterministic in-flight frame without delaying the shared PHP server.
-    if (state === 'connected-mid-load' || state === 'bitdefender-placeholder' || state === 'bitdefender-load-failed') {
+    if (['bitdefender-placeholder', 'bitdefender-load-failed', 'install-no-answer'].includes(state)) {
       await page.addInitScript((scenario) => {
         const send = window.fetch.bind(window);
-        let statusReads = 0;
         window.fetch = (input, options) => {
           const url = new URL(input instanceof Request ? input.url : input, location.href);
-          if (scenario === 'bitdefender-load-failed' && url.origin === location.origin && url.pathname === '/agent_bitdefender.php') {
-            return Promise.resolve(new Response('', { status: 503, headers: { 'X-Milepost-Fragment': 'bitdefender-panel' } }));
-          }
-          if (url.origin === location.origin && (scenario === 'bitdefender-placeholder'
-            ? url.pathname === '/agent_bitdefender.php'
-            : url.pathname === '/bitdefender_status.php' && ++statusReads > 1)) {
-            return new Promise(() => {});
-          }
-          return send(input, options);
+          if (url.origin !== location.origin || !['/agent_bitdefender.php', '/bitdefender_review.php'].includes(url.pathname)) return send(input, options);
+          return scenario === 'bitdefender-placeholder' ? new Promise(() => {}) : Promise.resolve(new Response('', { status: 503,
+            headers: { 'X-Milepost-Fragment': url.pathname === '/agent_bitdefender.php' ? 'bitdefender-panel' : 'bitdefender-review' } }));
         };
       }, state);
     }
@@ -1162,6 +1180,11 @@ async function main() {
   seed.client10 = { customer_id: '6a1b000a-0d1e-4a5b-9c2d-5ca1ab1e000a' };
   await startServer();
   log(`serving ${root} at ${BASE}`);
+  for (const [dataset, fail] of [['connected', ''], ['progress', ''], ['progress', '20']]) {
+    const r = await fetch(`${BASE}/__gallery_bitdefender.php`, { headers: { Cookie: `mp_gallery_dataset=${dataset}; mp_gallery_setup=1; mp_gallery_bd_fail=${fail}` } });
+    const checked = await r.text();
+    if (r.status !== 200 || JSON.parse(checked).failed !== (fail ? 1 : 0)) throw new Error(`the gallery could not check Bitdefender for ${dataset}${fail && ` with client ${fail} failing`}: ${r.status} ${checked.slice(0, 300)}`);
+  }
   if (SERVE) {
     log(`sign in: ${BASE}/__gallery_signin.php?uid=1 (administrator) or ?uid=2 (technician), then open any page`);
     log(`a new MSP on the first-run path: ${BASE}/__gallery_signin.php?who=msp-new (nothing set up), msp-admin (a client), msp-waiting (a setup link), msp-reporting (first computer)`);

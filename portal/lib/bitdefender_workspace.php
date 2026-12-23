@@ -6,7 +6,7 @@ require_once __DIR__ . '/security_gateway.php';
 // The list of computers is the landing view. The keys are the URLs other pages link to: they do not change.
 const MP_BD_WORKSPACE_TABS = [
     'computers' => 'Computers', 'products' => 'Packages',
-    'deployments' => 'Install history', 'billing' => 'Licenses',
+    'deployments' => 'Install history', 'billing' => 'Licenses', 'setup' => 'Client setup',
 ];
 
 /** The four answers to "is this computer protected", in the order the filter shows them. */
@@ -14,11 +14,13 @@ const MP_BD_COMPUTER_STATES = [
     'unprotected' => 'No managed Bitdefender', 'look' => 'Needs a look', 'protected' => 'Protected', 'unknown' => 'Cannot tell',
 ];
 
+/** state, q and page belong to the list of computers; mp_bd_saved_list_query() reads them. fragment asks for a tab's results alone. */
 function mp_bd_workspace_query(array $query): ?array
 {
-    if (array_diff(array_keys($query), ['client_id', 'tab', 'agent_id']) !== []) return null;
     $tab = $query['tab'] ?? 'computers';
     if (!is_string($tab) || !isset(MP_BD_WORKSPACE_TABS[$tab])) return null;
+    $list = $tab === 'computers' && !isset($query['agent_id']) ? ['state', 'q', 'page'] : [];
+    if (array_diff(array_keys($query), ['client_id', 'tab', 'agent_id', 'fragment', ...$list]) !== []) return null;
     $value = $query['client_id'] ?? '0';
     if (!is_string($value) || preg_match('/^(?:0|[1-9][0-9]{0,9})$/D', $value) !== 1) return null;
     $out = ['tab' => $tab, 'client_id' => (int)$value];
@@ -26,6 +28,11 @@ function mp_bd_workspace_query(array $query): ?array
         if ($tab !== 'computers' || (int)$value <= 0 || !is_string($query['agent_id'])
             || preg_match('/^[1-9][0-9]{0,9}$/D', $query['agent_id']) !== 1) return null;
         $out['agent_id'] = (int)$query['agent_id'];
+    }
+    if (isset($query['fragment'])) {
+        // Install history is Milepost's own data: it has no saved answers that could get newer.
+        if ($query['fragment'] !== $tab || $tab === 'deployments' || isset($query['agent_id'])) return null;
+        $out['fragment'] = $tab;
     }
     return $out;
 }
@@ -93,10 +100,13 @@ function mp_bd_workspace_links(array $endpoints, array $links, array $agents, in
     return $result;
 }
 
-function mp_bd_workspace_client_endpoints(array $endpoints, int $clientId): array
+function mp_bd_workspace_protection_text(array $endpoint): string
 {
-    return array_values(array_filter($endpoints, static fn(array $endpoint): bool =>
-        $clientId === 0 || ($endpoint['client_id'] ?? null) === $clientId));
+    return match ($endpoint['detail_state'] ?? '') {
+        'complete' => mp_security_gateway_protection_label($endpoint['protection_state'] ?? 'unknown'),
+        'stale' => 'Report is out of date',
+        default => 'Protection evidence unavailable',
+    };
 }
 
 /** Never derive this device's license from a finished installer or a company entitlement. */

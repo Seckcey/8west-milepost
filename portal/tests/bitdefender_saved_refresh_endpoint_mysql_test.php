@@ -30,7 +30,8 @@ function mp_security_gateway_transport(string $url, array $headers, int $timeout
     if (is_file(__DIR__ . '/busy')) return ['status' => 409, 'error' => '', 'body' => '{"error":{"message":"private provider text","reason":"busy"}}'];
     $now = gmdate('Y-m-d\TH:i:s\Z');
     $data = match (basename($url)) {
-        'endpoints' => str_contains($url, '/customers/') ? ['binding' => $binding, 'source_mode' => 'live', 'observed_at' => $now, 'items' => []] : ['items' => [], 'count' => 0, 'limit' => 500],
+        'status-computers' => ['binding' => $binding, 'source_mode' => 'live', 'observed_at' => $now, 'items' => []],
+        'endpoints' => ['items' => [], 'count' => 0, 'limit' => 500],
         'customer-companies' => ['source_mode' => 'live', 'connection' => ['display_name' => 'Partner', 'verified_at' => $now],
             'companies' => [['company_ref' => $binding['company_ref'], 'display_name' => 'Company', 'verified_at' => $now, 'available' => true]],
             'bindings' => [['customer_id' => $binding['customer_id'], 'company_ref' => $binding['company_ref'], 'mapping_revision' => 1, 'created_at' => $now]]],
@@ -75,7 +76,7 @@ ft_same([], $asked(), 'none of these reached Bitdefender');
 ft_same([200, 'saved', 'failure'], [$status, $answer['result'], array_key_last($answer)], 'a technician may ask');
 ft_same(['result', 'checked_at', 'failure'], array_keys($answer), 'only this is told');
 ft_check(abs(strtotime($answer['checked_at']) - time()) < 10, 'with the time of the check');
-ft_same(['GET endpoints', 'GET summary', 'GET endpoints'], $asked(), 'the client first, then what the tab shows of the account');
+ft_same(['GET status-computers', 'GET summary', 'GET endpoints'], $asked(), 'the client first, then what the tab shows of the account');
 ft_same('recent', $post(1, ['tab' => 'computers', 'client_id' => '1'])[1]['result'], 'an administrator right after it');
 $asked();
 $pdo->exec("UPDATE bitdefender_saved_status SET attempted_at=attempted_at - INTERVAL 60 SECOND, checked_at=checked_at - INTERVAL 60 SECOND");
@@ -129,7 +130,7 @@ ft_same(0, $exit, 'the job ends well: ' . $said);
 ft_check(preg_match('/^Bitdefender status: software=1 saved=\d+ failed=1 skipped=0 calls=\d+ left=0 failed_tenants=0\n$/D', $said) === 1, 'and says what it did: ' . $said);
 $log = $asked();
 sort($log);
-ft_same(['GET customer-companies', 'GET endpoints', 'GET endpoints', 'GET summary'], $log, 'each question once, all of them reads');
+ft_same(['GET customer-companies', 'GET endpoints', 'GET status-computers', 'GET summary'], $log, 'each question once, all of them reads');
 ft_same(0, (int)$pdo->query('SELECT COUNT(*) FROM jobs')->fetchColumn(), 'no job was made');
 ft_same([0, []], [$run()[0], $asked()], 'nothing is due in the next run');
 $pdo->exec('DELETE FROM bitdefender_saved_status');
@@ -139,4 +140,18 @@ ft_same([], $asked(), 'and asks nothing');
 $pdo->query("SELECT RELEASE_LOCK('milepost:bd-status-refresh')")->fetchColumn();
 core_test_put("$app/busy", '1');
 ft_same(1, $run()[0], 'when nothing can be read the job reports a problem');
+unlink("$app/busy");
+
+/* ── What breaks on our own side is in the log, without any detail ── */
+$path = "$app/lib/bitdefender_customers.php";
+core_test_put($path, str_replace('function mp_bd_customer_read(', "function mp_bd_customer_read(mixed ...\$any): array { throw new LogicException('private'); }\nfunction unused_mp_bd_customer_read(", file_get_contents($path), $count));
+ft_same(1, $count, 'the company list breaks');
+$pdo->exec("CREATE TRIGGER broken BEFORE UPDATE ON bitdefender_saved_status FOR EACH ROW
+    IF NEW.kind = 'account_computers' AND NEW.checked_at IS NOT NULL THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'private'; END IF");
+$pdo->exec('DELETE FROM bitdefender_saved_status');
+@unlink("$app/php-errors");
+ft_check(str_contains($said = $run()[1], ' saved=1 failed=3 '), "the other questions are still asked: $said");
+$log = (string)@file_get_contents("$app/php-errors");
+ft_same([true, true, false], [str_contains($log, 'Bitdefender status "companies" could not be checked. LogicException'),
+    str_contains($log, 'Bitdefender status "account_computers" could not be saved. PDOException'), str_contains($log, 'private')], "the log names the question and the kind of error: $log");
 echo "PASS bitdefender saved refresh endpoint and job\n";

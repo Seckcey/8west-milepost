@@ -1,12 +1,11 @@
 <?php
 declare(strict_types=1);
 /**
- * The Computers tab drawn from saved status. mp_bd_saved_render() draws all of it; the page's script asks for
- * newer status in the background and replaces only what mp_bd_saved_render_results() draws.
+ * What the Protection tabs share to show saved status, and the list of computers. mp_bd_saved_section() draws a tab's
+ * results with their controls; the page's script asks for newer status in the background and replaces only the results.
  */
 require_once __DIR__ . '/asset_version.php';
-require_once __DIR__ . '/bitdefender_saved_computers.php';
-require_once __DIR__ . '/bitdefender_workspace_view.php';   // mp_bd_workspace_protection_text()
+require_once __DIR__ . '/bitdefender_protection_status.php';
 require_once __DIR__ . '/capabilities.php';
 
 const MP_BD_SAVED_SEARCH_MAX = 100;
@@ -44,6 +43,44 @@ function mp_bd_saved_when(int $at, int $now): string
     return $ago . ' (' . gmdate(gmdate('Y-m-d', $at) === gmdate('Y-m-d', $now) ? 'H:i' : 'M j, H:i', $at) . ' UTC)';
 }
 
+function mp_bd_saved_usable(?array $answer): bool
+{
+    return in_array($answer['level'] ?? '', ['current', 'late'], true);
+}
+
+/** What to say instead of an answer that cannot be shown. Null when it can. */
+function mp_bd_saved_missing(?array $answer): ?string
+{
+    return match (true) {
+        mp_bd_saved_usable($answer) => null,
+        ($answer['level'] ?? '') === 'expired' => 'Last checked ' . gmdate('M j, H:i', $answer['checked_at']) . ' UTC. That is too long ago to show.',
+        ($answer['failed_at'] ?? null) !== null => 'Bitdefender could not be read for this yet.',
+        default => 'Not checked yet. Milepost checks this in the background.',
+    };
+}
+
+function mp_bd_saved_failure(int $at, string $code, bool $shown, int $now): string
+{
+    return 'The last try, ' . mp_bd_saved_when($at, $now) . ', failed: ' . match ($code) {
+        'busy' => 'Bitdefender was busy',
+        'slow' => 'Bitdefender took too long to answer',
+        'changed' => 'the connection changed during the check',
+        default => 'Bitdefender could not be reached',
+    } . '.' . ($shown ? ' The earlier answer is shown.' : '') . ' Milepost keeps trying.';
+}
+
+/** The three lines of mp_bd_saved_words() for a few answers shown together. The oldest time counts, so nothing is older than it says. */
+function mp_bd_saved_answer_words(array $answers, int $now): array
+{
+    $answers = array_filter($answers);
+    $shown = array_filter($answers, 'mp_bd_saved_usable');
+    $failed = array_filter($answers, static fn(array $answer): bool => $answer['failed_at'] !== null);
+    $failure = reset($failed);
+    return ['checked' => $shown === [] ? '' : 'Checked ' . mp_bd_saved_when(min(array_column($shown, 'checked_at')), $now) . '.',
+        'late' => in_array('late', array_column($shown, 'level'), true) ? 'This check is older than usual.' : '',
+        'failed' => $failure === false ? '' : mp_bd_saved_failure($failure['failed_at'], $failure['failure_code'], mp_bd_saved_usable($failure), $now)];
+}
+
 /** @return array{checked:string,late:string,failed:string} the time of the answers, and apart from it what went wrong since */
 function mp_bd_saved_words(array $list, int $clientId, array $clientNames, int $now): array
 {
@@ -61,15 +98,8 @@ function mp_bd_saved_words(array $list, int $clientId, array $clientNames, int $
     }
     if ($list['failed'] !== []) {
         if ($clientId > 0) {
-            $failure = $list['failed'][$clientId] ?? reset($list['failed']);
-            $why = match ($failure['code']) {
-                'busy' => 'Bitdefender was busy',
-                'slow' => 'Bitdefender took too long to answer',
-                'changed' => 'the connection changed during the check',
-                default => 'Bitdefender could not be reached',
-            };
-            $out['failed'] = 'The last try, ' . mp_bd_saved_when($failure['at'], $now) . ', failed: ' . $why . '.'
-                . ($list['oldest'] !== null ? ' The earlier answer is shown.' : '') . ' Milepost keeps trying.';
+            $failure = reset($list['failed']);
+            $out['failed'] = mp_bd_saved_failure($failure['at'], $failure['code'], $list['oldest'] !== null, $now);
         } else {
             $names = array_map(static fn(int $id): string => (string)($clientNames[$id] ?? 'Unassigned'), array_keys($list['failed']));
             sort($names, SORT_NATURAL | SORT_FLAG_CASE);
@@ -81,8 +111,55 @@ function mp_bd_saved_words(array $list, int $clientId, array $clientNames, int $
     return $out;
 }
 
+/** @param array{checked:string,late:string,failed:string} $words */
+function mp_bd_saved_render_words(array $words): void
+{
+    ?>
+    <?php if ($words['checked'] !== ''): ?><p class="bd-help" data-bd-checked><?= e($words['checked']) ?></p><?php endif; ?>
+    <?php if ($words['late'] !== ''): ?><p class="bd-notice"><?= e($words['late']) ?></p><?php endif; ?>
+    <?php if ($words['failed'] !== ''): ?><p class="bd-notice" data-bd-failed><?= e($words['failed']) ?></p><?php endif; ?>
+<?php
+}
+
+/** Where the connected account stands, and whether its data is real. Nothing before it was ever asked. */
+function mp_bd_saved_render_account(?array $answer): void
+{
+    if ($answer === null) return;
+    $missing = mp_bd_saved_missing($answer);
+    $summary = $missing === null ? $answer['payload'] : null;
+    ?>
+    <p class="bd-connection">Account report: <?= e($missing ?? mp_bd_workspace_connection($summary) . ' · Last account refresh ' . mp_bd_workspace_time($summary['sync_health']['last_success_at'] ?? null)) ?></p>
+    <?php if (($summary['last_source_mode'] ?? '') === 'mock'): ?>
+      <div class="bd-notice"><strong>Test evidence</strong><p>This connection is returning mock data. It is not production protection or billing evidence.</p></div>
+    <?php endif; ?>
+<?php
+}
+
 /**
- * Everything that newer status can change.
+ * A tab's saved results with their controls. Newer results come from the address $src.
+ *
+ * @param callable $results prints one element with data-bd-saved-results
+ */
+function mp_bd_saved_section(string $tab, int $clientId, string $heading, string $src, string $csrf, callable $results): void
+{
+    $id = $tab === 'computers' ? 'client-computers' : 'bd-saved-title';
+    ?>
+<section class="bd-saved" aria-labelledby="<?= $id ?>" data-bd-saved data-bd-tab="<?= e($tab) ?>" data-bd-client="<?= $clientId ?>" data-bd-csrf="<?= e($csrf) ?>"
+    data-bd-src="<?= e($src) ?>">
+    <div class="bd-section-head"><h2 id="<?= $id ?>"><?= e($heading) ?></h2>
+      <?php /* Only one client's computers can be checked at once. Every other tab asks one or two questions. */ ?>
+      <?php if ($tab !== 'computers' || $clientId > 0): ?><button type="button" class="btn-ghost btn-sm" data-bd-check-now hidden>Check now</button>
+      <?php else: ?><span>Milepost checks every client in the background. Open a client to check it now.</span><?php endif; ?></div>
+    <p class="bd-help" role="status" data-bd-saved-note></p>
+    <button type="button" class="btn-ghost btn-sm" data-bd-show-new hidden>Show new results</button>
+<?php $results(); ?>
+</section>
+<script src="assets/js/bitdefender-saved.js?v=<?= e(MP_ASSET_VER) ?>" defer></script>
+<?php
+}
+
+/**
+ * Everything on the list of computers that newer status can change.
  *
  * @param array $list what mp_bd_saved_computers() returned
  * @param array{state:string,q:string,page:int} $view what mp_bd_saved_list_query() returned
@@ -90,7 +167,6 @@ function mp_bd_saved_words(array $list, int $clientId, array $clientNames, int $
 function mp_bd_saved_render_results(array $list, array $view, int $clientId, array $clientNames, ?int $now = null): void
 {
     $now ??= time();
-    $words = mp_bd_saved_words($list, $clientId, $clientNames, $now);
     $total = $list['total'];
     $counts = $list['counts'];
     $unchecked = $total - $list['covered'];
@@ -98,9 +174,11 @@ function mp_bd_saved_render_results(array $list, array $view, int $clientId, arr
     $tile = static fn(string $state): string => '<a href="' . $to(['state' => $state, 'q' => '']) . '" aria-label="' . e(MP_BD_COMPUTER_STATES[$state] . ': ' . $counts[$state] . '. Show these computers') . '">' . (int)$counts[$state] . '</a>';
     ?>
 <div data-bd-saved-results>
-    <?php if ($words['checked'] !== ''): ?><p class="bd-help" data-bd-checked><?= e($words['checked']) ?></p><?php endif; ?>
-    <?php if ($words['late'] !== ''): ?><p class="bd-notice"><?= e($words['late']) ?></p><?php endif; ?>
-    <?php if ($words['failed'] !== ''): ?><p class="bd-notice" data-bd-failed><?= e($words['failed']) ?></p><?php endif; ?>
+<?php mp_bd_saved_render_words(mp_bd_saved_words($list, $clientId, $clientNames, $now)); ?>
+<?php mp_bd_saved_render_account($list['account'] ?? null); ?>
+    <?php if (($list['report'] ?? null) === 'not_connected'): ?>
+      <p class="bd-notice">This client is not connected to a Bitdefender company yet. <a href="<?= e(mp_bd_workspace_url('setup', $clientId)) ?>">Open Client setup</a></p>
+    <?php endif; ?>
     <?php if ($total === 0): ?>
       <div class="bd-empty"><strong>No managed computers in this view.</strong><p>Computers appear here once they are added to Milepost<?= $clientId > 0 ? ' for this client' : '' ?>.</p></div>
     <?php else: ?>
@@ -173,19 +251,14 @@ function mp_bd_saved_render_results(array $list, array $view, int $clientId, arr
 <?php
 }
 
-/** The results with their controls. Only one client can be checked at once, so the list of all clients has no "Check now". */
+function mp_bd_saved_list_heading(int $clientId, array $clientNames): string
+{
+    return 'Computers' . ($clientId > 0 ? ' for ' . (string)($clientNames[$clientId] ?? 'this client') : '');
+}
+
+/** The list of computers with its controls. */
 function mp_bd_saved_render(array $list, array $view, int $clientId, array $clientNames, string $csrf, ?int $now = null): void
 {
-    ?>
-<section class="bd-saved" aria-labelledby="client-computers" data-bd-saved data-bd-client="<?= $clientId ?>" data-bd-csrf="<?= e($csrf) ?>"
-    data-bd-src="<?= e(mp_bd_saved_list_url($clientId, $view, true)) ?>">
-    <div class="bd-section-head"><h2 id="client-computers">Computers<?= $clientId > 0 ? ' for ' . e((string)($clientNames[$clientId] ?? 'this client')) : '' ?></h2>
-      <?php if ($clientId > 0): ?><button type="button" class="btn-ghost btn-sm" data-bd-check-now hidden>Check now</button>
-      <?php else: ?><span>Milepost checks every client in the background. Open a client to check it now.</span><?php endif; ?></div>
-    <p class="bd-help" role="status" data-bd-saved-note></p>
-    <button type="button" class="btn-ghost btn-sm" data-bd-show-new hidden>Show new results</button>
-<?php mp_bd_saved_render_results($list, $view, $clientId, $clientNames, $now); ?>
-</section>
-<script src="assets/js/bitdefender-saved.js?v=<?= e(MP_ASSET_VER) ?>" defer></script>
-<?php
+    mp_bd_saved_section('computers', $clientId, mp_bd_saved_list_heading($clientId, $clientNames), mp_bd_saved_list_url($clientId, $view, true), $csrf,
+        static fn() => mp_bd_saved_render_results($list, $view, $clientId, $clientNames, $now));
 }

@@ -149,6 +149,7 @@ function mp_security_gateway_transport(
             ],
         ],
         $resource === 'endpoints' => ['items' => $endpoints, 'count' => count($endpoints), 'limit' => 500],
+        $resource === 'packages' => ['items' => [mp_gallery_bitdefender_package($iso)]],
         $resource === 'sync-runs' => ['items' => [
             ['sync_run_ref' => 'sync_' . str_repeat('1', 32), 'kind' => 'scheduled', 'status' => 'succeeded', 'source_mode' => 'live', 'started_at' => $iso(600), 'completed_at' => $iso(597)],
             ['sync_run_ref' => 'sync_' . str_repeat('2', 32), 'kind' => 'scheduled', 'status' => 'succeeded', 'source_mode' => 'live', 'started_at' => $iso(1500), 'completed_at' => $iso(1496)],
@@ -163,6 +164,7 @@ function mp_security_gateway_transport(
 /** One deliberately disconnected company, plus an optional single-client transport failure. */
 function mp_gallery_bitdefender_company(string $tenant, string $resource, callable $iso): array
 {
+    require_once __DIR__ . '/../lib/bitdefender_workspace.php';   // the module names; not every page has them loaded
     $reply = static fn(array $body, int $status = 200): array => ['status' => $status, 'body' => json_encode($body), 'error' => ''];
     $st = tenant_prepare(db(), 'SELECT id, suite_customer_id FROM clients WHERE tenant_id = :tenant ORDER BY id');
     $st->execute(['tenant' => tenant_require()]);
@@ -175,15 +177,16 @@ function mp_gallery_bitdefender_company(string $tenant, string $resource, callab
         $companies[] = ['company_ref' => $ref, 'display_name' => 'Sample company ' . $id, 'available' => true, 'verified_at' => $iso(60)];
         $binding = ['customer_id' => $uuid, 'company_ref' => $ref, 'mapping_revision' => 1];
         $bindings[] = $binding + ['created_at' => $iso(86400)];
-        if (!in_array($resource, ["customers/$uuid/endpoints", "customers/$uuid/packages"], true)) continue;
+        if ($resource === "customers/$uuid/subscription") {
+            return $reply(['binding' => $binding + ['tenant' => $tenant], 'source_mode' => 'live', 'changeable_to' => [],
+                'subscription' => ['protection_model' => 'mspSecurePlus', 'expired' => false, 'observed_at' => $iso(60)]]);
+        }
+        if (!in_array($resource, ["customers/$uuid/endpoints", "customers/$uuid/status-computers", "customers/$uuid/packages"], true)) continue;
         $modules = array_fill_keys(array_keys(mp_bd_workspace_module_labels()), 'enabled');
         if (str_ends_with($resource, '/packages')) {
-            $items = [['package_ref' => 'pkg_' . str_repeat('1', 32), 'name' => 'Sample Windows protection',
-                'platform' => 'windows', 'modules' => $modules, 'removes_competitors' => 'no', 'warnings' => [],
-                'observed_at' => $iso(60), 'facts_hash' => str_repeat('a', 64)]];
+            $items = [mp_gallery_bitdefender_package($iso) + ['facts_hash' => str_repeat('a', 64)]];
         } else {
             if (($_COOKIE['mp_gallery_bd_fail'] ?? '') === (string)$id) return $reply([], 503);
-            if (($_COOKIE['mp_gallery_bd_conflict'] ?? '') === (string)$id) return $reply([], 409);
             $items = [];
             $sameName = (int)($_COOKIE['mp_gallery_bd_same_name'] ?? 0);
             foreach (mp_gallery_bitdefender_endpoints($tenant, $iso, $id) as $row) {
@@ -201,9 +204,20 @@ function mp_gallery_bitdefender_company(string $tenant, string $resource, callab
         }
         return $reply(['binding' => $binding + ['tenant' => $tenant], 'source_mode' => 'live', 'observed_at' => $iso(60), 'items' => $items]);
     }
+    if (preg_match('~^customers/([^/]+)/provisions$~', $resource, $m) === 1) {
+        $made = static fn(string $kind, string $state): array => ['operation_ref' => 'op_' . substr(hash('sha256', $m[1] . $kind), 0, 32), 'customer_id' => $m[1],
+            'kind' => $kind, 'name' => $kind === 'company' ? 'Sample company' : 'Sample Windows protection', 'state' => $state, 'created_at' => $iso(7200), 'updated_at' => $iso(3600)];
+        return $reply(['operations' => in_array($m[1], array_column($bindings, 'customer_id'), true) ? [$made('company', 'succeeded'), $made('package', 'unknown')] : []]);
+    }
     if ($resource !== 'customer-companies') return $reply([], 409);
     return $reply(['source_mode' => 'live', 'connection' => ['display_name' => 'Sample account', 'verified_at' => $iso(60)],
         'companies' => $companies, 'bindings' => $bindings]);
+}
+
+function mp_gallery_bitdefender_package(callable $iso): array
+{
+    return ['package_ref' => 'pkg_' . str_repeat('1', 32), 'name' => 'Sample Windows protection', 'platform' => 'windows',
+        'modules' => array_fill_keys(array_keys(mp_bd_workspace_module_labels()), 'enabled'), 'removes_competitors' => 'no', 'warnings' => [], 'observed_at' => $iso(60)];
 }
 
 /** Bitdefender's view of the gallery's Windows computers, linked by Milepost agent id. */
