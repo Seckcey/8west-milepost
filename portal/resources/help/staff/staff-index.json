@@ -1,7 +1,7 @@
 {
   "format": "8west-help-index-v1",
   "index": "staff",
-  "version": "0.5.7",
+  "version": "0.5.8",
   "articles": [
     {
       "id": "mp-find-computer",
@@ -1996,7 +1996,6 @@
         "Needs attention",
         "No 8 West Bitdefender",
         "Can't tell",
-        "No antivirus seen",
         "Check now",
         "stale check",
         "failed check",
@@ -2182,7 +2181,7 @@
         "blocks": [
           {
             "type": "paragraph",
-            "text": "**Purpose and prerequisites.** Use this guide when a new Windows computer replaces an old one for a client whose agreement includes Bitdefender protection. A technician or administrator can do this, and only the person who records the replacement can install it. First, the client's owner or administrator must ask for protection on the new computer in the customer portal and state that it is a different computer; otherwise Milepost refuses the replacement."
+            "text": "**Purpose and prerequisites.** Use this guide when a new Windows computer replaces an old one for a client whose agreement includes Bitdefender protection. A technician or administrator can do this, and only the person who records the replacement can install it. First, the client's owner or administrator must ask for protection on the new computer in the client portal and state that it is a different computer; otherwise Milepost refuses the replacement."
           },
           {
             "type": "steps",
