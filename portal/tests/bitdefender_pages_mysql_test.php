@@ -1,0 +1,350 @@
+<?php
+/**
+ * The Protection pages as people open them: every tab comes from saved status and asks Bitdefender nothing,
+ * a change made in Client setup is checked live, and one computer's live review has an address of its own.
+ */
+declare(strict_types=1);
+require_once __DIR__ . '/computer_read_mysql_fixture.php';
+$secret = static fn(): string => bin2hex(random_bytes(32));
+$gateway = ['enabled' => true, 'base_url' => 'https://gateway.example.invalid', 'tenant_slugs' => ['8west'], 'key_id' => 'reader', 'hmac_secret' => $secret(),
+    'customer_companies_enabled' => true, 'customer_tenant_slugs' => ['8west'],
+    'customer_mapping_enabled' => true, 'customer_mapping_key_id' => 'mapper', 'customer_mapping_hmac_secret' => $secret(),
+    'deploy_enabled' => true, 'deploy_key_id' => 'deployer', 'deploy_hmac_secret' => $secret(),
+    'customer_provisioning_enabled' => true, 'customer_provisioning_key_id' => 'maker', 'customer_provisioning_hmac_secret' => $secret(),
+    'customer_auto_provision_enabled' => true];
+[$pdo, $app] = computer_test_portal(['bitdefender', 'bitdefender_refresh', 'bitdefender_review', 'bitdefender_provision', 'bitdefender_provision_review'], ['security_gateway' => $gateway]);
+foreach (glob(__DIR__ . '/../lib/tenant_ai/*.php') as $file) core_test_put("$app/lib/tenant_ai/" . basename($file), file_get_contents($file));
+foreach (['2026-09-11_bitdefender_deployments.sql', '2026-09-14_bitdefender_customer_deployments.sql', '2026-10-15_customer_benefit_protection.sql',
+    '2026-12-07_bitdefender_provision_requests.sql', '2026-12-08_bitdefender_client_protection.sql', '2026-12-22_bitdefender_install_recovery.sql',
+    '2026-12-23_bitdefender_saved_status.sql'] as $migration) mp_test_execute_sql_file($pdo, mp_test_migration($migration));
+$pdo->exec('ALTER TABLE clients ADD suite_customer_id CHAR(36)');
+$pdo->exec('CREATE TABLE agent_metric_samples(agent_id INT UNSIGNED, metric_key VARCHAR(40), instance VARCHAR(64), value DOUBLE, sampled_at DATETIME, PRIMARY KEY(agent_id,metric_key,instance,sampled_at))');
+$customer = static fn(int $n): string => sprintf('%08d-89ab-4def-8123-456789abcdef', $n);
+$company = static fn(int $n): string => 'cmp_' . sprintf('%032d', $n);
+$pdo->prepare("UPDATE clients SET name='Client <One>', suite_customer_id=? WHERE id=1")->execute([$customer(1)]);
+$pdo->prepare('UPDATE clients SET suite_customer_id=? WHERE id=2')->execute([$customer(2)]);
+$pdo->prepare("INSERT INTO clients(id,tenant_id,name,suite_customer_id) VALUES(3,1,'Client Three',?),(4,1,'Client Four',NULL)")->execute([$customer(3)]);
+
+$agent = $pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,agent_uid,auth_token_hash,hostname,os_name,agent_version,capabilities_json,last_seen_at,is_archived)
+    VALUES(?,1,?,UUID(),?,?,'Windows 11','1.32.0',JSON_ARRAY('bitdefender_install','powershell_jobs'),UTC_TIMESTAMP(),?)");
+foreach ([[10, 1, 0], [11, 1, 0], [12, 1, 1], [30, 3, 0]] as [$id, $client, $archived]) $agent->execute([$id, $client, bin2hex(random_bytes(32)), "PC-$id", $archived]);
+$pdo->prepare("INSERT INTO bitdefender_match_decisions(tenant_id,agent_id,client_id,company_ref,endpoint_ref,decision) VALUES(1,11,1,?,?,'same_computer')")
+    ->execute([$company(1), 'ep_' . sprintf('%032d', 11)]);
+$csrf = $secret();
+$cookies = $sessions = [];
+foreach ([1, 3] as $uid) {
+    $sid = bin2hex(random_bytes(16));
+    $cookies[$uid] = ['Cookie: EIGHTWEST_RMM=' . $sid];
+    $sessions[$uid] = "$app/sess_$sid";
+    core_test_put($sessions[$uid], serialize(['uid' => $uid, 'auth_origin' => 'local', 'csrf' => $csrf]));
+}
+
+/* ── A stand-in for the Gateway, shared by this process and the pages ── */
+$path = "$app/lib/security_gateway.php";
+core_test_put($path, str_replace('function mp_security_gateway_transport(', 'function unused_mp_security_gateway_transport(', file_get_contents($path), $count));
+ft_same(1, $count, 'Gateway transport replaced');
+core_test_put("$app/fake_gateway.php", <<<'PHP_FAKE'
+<?php
+function mp_security_gateway_transport(string $url, array $headers, int $timeout, int $max, string $method, string $body): array
+{
+    $route = basename((string)parse_url($url, PHP_URL_PATH));
+    $client = preg_match('~/customers/0*(\d+)-~', $url, $m) ? (int)$m[1] : 0;
+    file_put_contents(__DIR__ . '/gateway.log', "$method $client $route\n", FILE_APPEND);
+    if (is_file(__DIR__ . '/slow')) sleep(3);
+    if (is_file(__DIR__ . '/down')) return ['status' => 0, 'error' => 'timeout', 'body' => ''];
+    $refuse = static fn(int $status, string $reason): array => ['status' => $status, 'error' => '', 'body' => json_encode(['error' => ['message' => 'private text', 'reason' => $reason]])];
+    if (is_file(__DIR__ . "/refuse-$route")) return $refuse(409, 'busy');
+    $ok = static fn(array $data): array => ['status' => 200, 'error' => '', 'body' => json_encode($data)];
+    $now = gmdate('Y-m-d\TH:i:s\Z');
+    $bound = json_decode((string)file_get_contents(__DIR__ . '/bound.json'), true);
+    $customer = static fn(int $n): string => sprintf('%08d-89ab-4def-8123-456789abcdef', $n);
+    $company = static fn(int $n): string => 'cmp_' . sprintf('%032d', $n);
+    $row = static fn(int $n): array => ['customer_id' => $customer($n), 'company_ref' => $company($n), 'mapping_revision' => 1, 'created_at' => $now];
+    if ($method === 'PUT') {
+        file_put_contents(__DIR__ . '/bound.json', json_encode([...$bound, $client]));
+        return $ok(['binding' => $row($client), 'duplicate' => false]);
+    }
+    $complete = ['state' => 'complete'];
+    if ($route === 'summary') return $ok(['tenant_id' => '8west', 'provider' => 'bitdefender', 'configured' => true, 'enabled' => true, 'endpoint_status' => $complete,
+        'incident_status' => $complete, 'usage_status' => $complete, 'last_source_mode' => 'live', 'sync_health' => ['scheduler_enabled' => true, 'in_progress' => false,
+        'consecutive_failures' => 0, 'stale_after_seconds' => 3600, 'last_success_at' => $now], 'license_evidence' => ['state' => 'unknown', 'edr_available' => 'unknown',
+        'mdr_service_state' => 'unknown', 'mdr_company_enrollment_state' => 'unknown'], 'usage_by_product' => (object)[], 'usage_month' => '', 'endpoint_count' => 0,
+        'agent_current_count' => 0, 'attention_count' => 0, 'stale_count' => 0, 'active_incident_count' => 0, 'secure_plan_usage' => 0, 'minimum_endpoint_commitment' => 0]);
+    if ($route === 'customer-companies') return $ok(['source_mode' => 'live', 'connection' => ['display_name' => 'Partner', 'verified_at' => $now],
+        'companies' => array_map(static fn(int $n): array => ['company_ref' => $company($n), 'display_name' => "Company <$n>", 'verified_at' => $now, 'available' => true], [1, 3]),
+        'bindings' => array_map($row, $bound)]);
+    if ($client === 0) return $ok($route === 'endpoints' ? ['items' => [], 'count' => 0, 'limit' => 500] : ['items' => []]);
+    $operation = (is_file(__DIR__ . '/operation.json') ? json_decode((string)file_get_contents(__DIR__ . '/operation.json'), true) : [])
+        + ['operation_ref' => 'op_' . str_repeat('b', 32), 'customer_id' => $customer($client), 'kind' => 'package', 'name' => 'Made <here>', 'state' => 'created', 'created_at' => $now, 'updated_at' => $now];
+    if ($route === 'provisions') return $ok(['operations' => [$operation]]);
+    if (in_array($route, ['reconcile', 'adopt'], true) || ($method === 'POST' && $route === 'packages')) return $ok(['operation' => $operation]);
+    if ($route === 'review') return $ok(['review' => ['operation_ref' => $operation['operation_ref'], 'package_ref' => 'pkg_' . str_repeat('a', 32), 'facts_hash' => str_repeat('d', 64),
+        'binding' => ['tenant' => '8west', 'customer_id' => $customer($client), 'company_ref' => $company($client), 'mapping_revision' => 1],
+        'evidence' => ['name' => 'Found <here>', 'description' => 'Fixture', 'product_type' => 0, 'modules' => array_fill_keys(array_keys(MP_BD_PROVISION_MODULES), true),
+            'remove_competitors' => false, 'scan_before_install' => false], 'unknown_modules' => [], 'reviewed_at' => $now, 'expires_at' => gmdate('Y-m-d\TH:i:s\Z', strtotime($now) + 300)]]);
+    if (!in_array($client, $bound, true)) return $refuse(409, 'not_mapped');
+    $binding = ['tenant' => '8west', 'customer_id' => $customer($client), 'company_ref' => $company($client), 'mapping_revision' => 1];
+    if ($route === 'subscription') return $ok(['binding' => $binding, 'source_mode' => 'live', 'subscription' => ['protection_model' => 'mspSecurePlus', 'expired' => false, 'observed_at' => $now], 'changeable_to' => []]);
+    $modules = array_fill_keys(['antimalware', 'advanced_threat_control', 'advanced_anti_exploit', 'network_attack_defense', 'firewall', 'content_control', 'device_control', 'edr_sensor'], 'enabled');
+    return $ok(['binding' => $binding, 'source_mode' => 'live', 'observed_at' => $now, 'items' => $route === 'packages'
+        ? [['package_ref' => 'pkg_' . str_repeat('a', 32), 'name' => 'Package <A>', 'description' => 'Fixture', 'platform' => 'windows', 'modules' => $modules,
+            'removes_competitors' => 'unknown', 'warnings' => [], 'facts_hash' => str_repeat('c', 64), 'observed_at' => $now]]
+        : ($client === 1 ? [['tenant_id' => '8west', 'provider' => 'bitdefender', 'endpoint_ref' => 'ep_' . sprintf('%032d', 11), 'name' => 'PC-11', 'fqdn' => 'pc-11.example.invalid',
+            'machine_type' => 'computer', 'milepost_linked' => false, 'milepost_agent_id' => null, 'detail_state' => 'complete', 'protection_state' => 'agent_current',
+            'policy' => ['state' => 'applied', 'name' => 'Policy'], 'security_agent' => ['product_version' => '8.test', 'signatures_outdated' => 'no'], 'modules' => $modules,
+            'license_state' => 'active', 'product_outdated' => false, 'online_state' => 'online', 'malware' => ['detected_last_24h' => 'no', 'infected' => 'no'], 'observed_at' => $now]] : [])]);
+}
+PHP_FAKE);
+core_test_put("$app/bound.json", '[1]');
+require_once "$app/fake_gateway.php";
+require_once "$app/lib/bootstrap.php";
+require_once "$app/lib/bitdefender_saved_refresh.php";
+tenant_bind(1);
+$raw = cfg('security_gateway');
+$asked = static function () use ($app): array {
+    $log = is_file("$app/gateway.log") ? file("$app/gateway.log", FILE_IGNORE_NEW_LINES) : [];
+    @unlink("$app/gateway.log");
+    return $log;
+};
+/** What the background job does, without waiting between its questions. */
+$job = static function () use ($pdo, $raw, $asked): void {
+    $pdo->exec('UPDATE bitdefender_saved_status SET due_at=NULL');
+    $total = mp_bd_saved_pass($pdo, '8west', $raw, PHP_INT_MAX, null, static fn(): int => 0, static function (): void {});
+    ft_same([0, 0], [$total['failed'], $total['left']], 'the background job read everything');
+    $pdo->exec('UPDATE bitdefender_saved_status SET checked_at=checked_at - INTERVAL 380 SECOND');
+    $asked();
+};
+putenv('PHP_CLI_SERVER_WORKERS=4');
+$address = ft_test_http_start($app, ['-d', "auto_prepend_file=$app/fake_gateway.php", '-d', 'session.serialize_handler=php_serialize']);
+// The pages read their settings from a file that a case can change.
+$settings = ['base_url' => "https://$address"] + require "$app/config/config.php";
+$with = static fn(array $change) => core_test_put("$app/config/settings.json", json_encode(['security_gateway' => $change + $gateway] + $settings, JSON_THROW_ON_ERROR));
+$with([]);
+core_test_put("$app/config/config.php", '<?php return json_decode((string)file_get_contents(__DIR__ . "/settings.json"), true);');
+$send = static function (?int $uid, string $route, ?array $post = null) use ($app, $cookies): array {
+    $answer = ft_test_request($route, $post === null ? 'GET' : 'POST', $post === null ? null : http_build_query($post),
+        [...($uid === null ? [] : $cookies[$uid]), 'Content-Type: application/x-www-form-urlencoded']);
+    $problems = trim((string)@file_get_contents("$app/php-errors"));
+    if ($answer[0] >= 500 || $problems !== '') throw new RuntimeException("$route: $answer[0] " . substr($answer[1], 0, 300) . "\n" . substr($problems, 0, 3000));
+    return $answer;
+};
+$tabs = ['computers' => 'Computers', 'products' => 'Available installation packages', 'deployments' => 'Install history', 'billing' => 'Licenses &', 'setup' => 'Bitdefender'];
+$sections = static fn(string $html): int => substr_count($html, 'data-bd-saved-results');
+
+/* ── Before anything was checked, and while Bitdefender is down ── */
+core_test_put("$app/down", '1');
+foreach ([1, 3] as $uid) foreach ($tabs as $tab => $heading) foreach ([0, 1, 3, 4] as $client) {
+    [$status, $html, $headers] = $send($uid, "bitdefender.php?tab=$tab&client_id=$client");
+    ft_same([200, true], [$status, str_ends_with(trim($html), '</html>')], "$tab of client $client opens for user $uid");
+    ft_check(str_contains($html, $heading) && substr_count($html, 'aria-current="page"') >= 1, "$tab shows what it is about");
+    ft_check(str_starts_with($headers['cache-control'] ?? '', 'no-store'), 'never cached');
+}
+ft_check(str_contains($send(3, 'bitdefender.php?client_id=1')[1], 'Computers for Client &lt;One&gt;'), 'the list comes first');
+ft_check(str_contains($send(3, 'bitdefender.php?tab=products&client_id=1')[1], 'Not checked yet. Milepost checks this in the background.'), 'what nobody knows yet says so');
+ft_same([], $asked(), 'no page asked Bitdefender anything');
+unlink("$app/down");
+
+/* ── With saved answers ── */
+$job();
+$shown = [];
+foreach ([1, 3] as $uid) foreach ($tabs as $tab => $heading) foreach ([0, 1, 3, 4] as $client) $shown[$uid][$tab][$client] = $send($uid, "bitdefender.php?tab=$tab&client_id=$client")[1];
+ft_same([], $asked(), 'still nothing');
+ft_check(preg_match('~href="agent\.php\?id=11&amp;[^"]*">PC-11</a>(?:(?!</tr>).)*<span class="tag[^"]*">Protected</span>~s', $shown[3]['computers'][1]) === 1, 'the saved verdict');
+ft_check(str_contains($shown[3]['computers'][1], 'Checked 6 minutes ago ('), 'and when it was read');
+ft_check(str_contains($shown[3]['computers'][3], 'is not connected to a Bitdefender company yet.') && str_contains($shown[3]['computers'][4], 'is not connected to a Bitdefender company yet.'), 'a client that is not connected');
+ft_check(str_contains($shown[3]['products'][1], 'Package &lt;A&gt;') && str_contains($shown[3]['products'][3], 'Client installation packages are not connected yet.'), 'a client\'s packages');
+ft_check(str_contains($shown[3]['products'][0], 'No eligible Windows packages were reported.'), 'the account\'s packages');
+ft_check(str_contains($shown[3]['billing'][0], 'Account report: Connected account'), 'licenses');
+ft_check(str_contains($shown[1]['setup'][0], 'Company &lt;1&gt;') && str_contains($shown[1]['setup'][0], '<strong>1</strong> connected'), 'which clients are connected');
+ft_check(str_contains($shown[1]['setup'][1], 'Connected and verified') && str_contains($shown[1]['setup'][1], 'Plan: Secure Plus') && str_contains($shown[1]['setup'][1], 'Made &lt;here&gt;'), 'one client: the company, the plan and what was created');
+ft_check(str_contains($shown[1]['setup'][3], 'name="company_ref"') && str_contains($shown[1]['setup'][3], 'Company &lt;3&gt;'), 'a free company can be chosen');
+ft_check(!str_contains($shown[3]['setup'][3], 'name="company_ref"') && !str_contains($shown[3]['setup'][1], 'Made &lt;here&gt;'), 'by an administrator only');
+foreach ($tabs as $tab => $heading) ft_same($tab === 'deployments' ? 0 : 1, $sections($shown[1][$tab][0]), "$tab: one part that newer answers replace");
+
+/* ── That part alone ── */
+foreach (['computers', 'products', 'billing', 'setup'] as $tab) foreach ($tab === 'billing' ? [0] : [0, 1, 3] as $client) {
+    [$status, $part, $headers] = $send(1, "bitdefender.php?tab=$tab&client_id=$client&fragment=$tab");
+    ft_same([200, "bitdefender-$tab", 'text/html; charset=utf-8'], [$status, $headers['x-milepost-fragment'] ?? '', strtolower($headers['content-type'] ?? '')], "$tab part of client $client");
+    ft_check(str_contains($shown[1][$tab][$client], trim($part)) && str_starts_with(trim($part), '<div data-bd-saved-results>'), 'is exactly what the page shows');
+    ft_check(str_starts_with($headers['cache-control'] ?? '', 'no-store') && isset($headers['content-security-policy']), 'under the same rules');
+}
+ft_check(str_contains($send(3, 'bitdefender.php?tab=computers&client_id=1&q=pc-10&fragment=computers')[1], 'PC-10') && !str_contains($send(3, 'bitdefender.php?tab=computers&client_id=1&q=pc-10')[1], 'PC-11'), 'a search');
+ft_same([], $asked(), 'the parts ask nothing either');
+
+/* ── Bitdefender answers everything about a client except its plan ── */
+$check = static function (int $uid) use ($pdo, $send, $csrf, $asked): array {
+    $pdo->exec('UPDATE bitdefender_saved_status SET attempted_at=NULL');
+    return [json_decode($send($uid, 'bitdefender_refresh.php', ['csrf' => $csrf, 'tab' => 'setup', 'client_id' => '1', 'now' => '1'])[1], true)['result'], $asked()];
+};
+$pdo->exec("DELETE FROM bitdefender_saved_status WHERE kind='plan'");
+core_test_put("$app/refuse-subscription", '1');
+ft_same(['saved', ['GET 0 customer-companies']], $check(3), 'a technician checks what a technician sees there');
+ft_same(['failed', ['GET 1 subscription', 'GET 1 provisions', 'GET 0 customer-companies']], $check(1), 'an administrator checks the plan and the creations too');
+$html = $send(1, 'bitdefender.php?tab=setup&client_id=1')[1];
+ft_check(str_contains($html, 'Connected and verified') && str_contains($html, 'Made &lt;here&gt;') && str_contains($html, 'Checked less than a minute ago ('), 'the rest is shown with its time');
+ft_check(str_contains($html, 'Plan: not known yet. You can save the EDR choice without it.') && preg_match('~data-bd-plan-failed>The last try, less than a minute ago \(~', $html) === 1 && !str_contains($html, 'data-bd-failed'), 'and the plan is what is missing');
+$with(['customer_auto_provision_enabled' => false]);
+ft_same(['saved', ['GET 1 provisions', 'GET 0 customer-companies']], $check(1), 'without automatic setup nobody sees the plan, so nobody asks for it');
+ft_check(!str_contains($send(1, 'bitdefender.php?tab=setup&client_id=1')[1], 'The last try'), 'nor does the page say that it is missing');
+$with([]);
+unlink("$app/refuse-subscription");
+$job();
+
+/* ── Who may open what ── */
+foreach (['tab=computers&client_id=2', 'tab=computers&client_id=999', 'tab=other', 'client_id=01', 'tab=setup&state=look', 'tab=deployments&client_id=1&fragment=deployments', 'tab=setup&client_id=1&fragment=products',
+    'tab=computers&client_id=1&state=other', 'tab=computers&client_id=1&page=0', 'tab=computers&client_id=1&agent_id=2', 'tab=computers&client_id=1&agent_id=30', 'tab=computers&client_id=1&agent_id=12',
+    'tab=computers&client_id=1&agent_id=10&fragment=computers', 'tab=setup&client_id=1&agent_id=10', 'tab=computers&client_id=1&extra=1'] as $bad) {
+    ft_same(404, $send(1, "bitdefender.php?$bad")[0], $bad);
+}
+foreach (['bitdefender.php?client_id=1', 'bitdefender_review.php?client_id=1&agent_id=10'] as $route) ft_same(302, $send(null, $route)[0], "$route: nobody signed in");
+ft_same([], $asked(), 'Bitdefender heard of none of it');
+
+/* ── One computer: the page at once, its live review from its own address ── */
+$one = 'bitdefender.php?tab=computers&client_id=1&agent_id=10';
+$live = 'bitdefender_review.php?client_id=1&agent_id=10';
+[$status, $html, $headers] = $send(3, $one);
+ft_same([200, []], [$status, $asked()], 'the page of one computer asks nothing');
+ft_check(str_contains($html, 'data-bd-panel-src="bitdefender_review.php?client_id=1&amp;agent_id=10&amp;fragment=1"') && str_contains($html, 'From the last check:') && !str_contains($html, 'review_token'), 'it knows the last check and offers no installation');
+preg_match('/connect-src ([^;]+)/', $headers['content-security-policy'] ?? '', $connect);
+ft_check(str_ends_with($connect[1] ?? '', '/bitdefender_review.php') && !str_contains($connect[1], ' '), 'its script may ask for the review and nothing else: ' . ($connect[1] ?? ''));
+ft_check(!str_contains($headers['content-security-policy'], 'westy.8westit.com') && !str_contains($html, 'name="q" type="search" placeholder="Search Milepost'), 'in the shell for pages with secrets');
+[$status, $part, $headers] = $send(3, "$live&fragment=1");
+ft_same([200, 'bitdefender-review'], [$status, $headers['x-milepost-fragment'] ?? ''], 'the live review');
+ft_same(['GET 1 packages', 'GET 1 endpoints'], $asked(), 'reads the client now');
+ft_check(str_starts_with(trim($part), '<section id="client-installation"') && str_ends_with(trim($part), '</section>') && !str_contains($part, '<html'), 'one section');
+ft_check(preg_match('~<form method="post" action="bitdefender\.php\?tab=computers&amp;client_id=1&amp;agent_id=10"[^>]*data-bd-install-form="10"~', $part) === 1, 'whose form goes to the page');
+ft_check(preg_match('/name="review_token" value="([a-f0-9]{48})"/', $part, $token) === 1, 'with this review');
+[$status, $whole, $headers] = $send(3, $live);
+ft_check($status === 200 && str_ends_with(trim($whole), '</html>') && str_contains($whole, 'name="review_token"') && str_contains($whole, 'assets/js/bitdefender-panel.js') && str_contains($headers['content-security-policy'], "connect-src 'none'"),
+    'without a script it is a page of its own, and that page connects to nothing');
+$asked();
+foreach (['client_id=1&agent_id=2', 'client_id=1&agent_id=30', 'client_id=1&agent_id=12', 'client_id=2&agent_id=2', 'client_id=3&agent_id=10', 'client_id=1', 'client_id=1&agent_id=10&extra=1', 'client_id=1&agent_id=010', 'client_id=1&agent_id=10&fragment=2'] as $bad) {
+    ft_same(404, $send(1, "bitdefender_review.php?$bad")[0], "review: $bad");
+}
+[$status, , $headers] = $send(1, $live, ['csrf' => $csrf]);
+ft_same([405, 'GET', []], [$status, $headers['allow'] ?? '', $asked()], 'the review only reads');
+
+/* ── Installing from it ── */
+$install = ['csrf' => $csrf, 'action' => 'install_computer', 'review_token' => $token[1], 'package_ref' => 'pkg_' . str_repeat('a', 32), 'confirm' => 'install'];
+[$status, , $headers] = $send(3, $one, $install);
+ft_same([303, "$one#client-installation"], [$status, $headers['location'] ?? ''], 'a refused installation returns to the computer');
+$asked();
+$html = $send(3, $one)[1];
+ft_check(preg_match('~<section id="client-installation"[^>]*>\s*<div data-bd-notice><p role="alert" class="alert">[^<]+</p></div>~', $html) === 1, 'and says why, at the top');
+ft_check(!str_contains($send(3, $one)[1], 'role="alert"'), 'once');
+[$status] = $send(3, $one, ['confirm' => 'INSTALL BITDEFENDER'] + $install);
+ft_same([303, 1, 'bitdefender_install'], [$status, (int)$pdo->query('SELECT COUNT(*) FROM jobs WHERE agent_id=10')->fetchColumn(), $pdo->query('SELECT job_type FROM jobs WHERE agent_id=10')->fetchColumn()], 'a confirmed one is queued');
+$asked();
+ft_check(str_contains($send(3, $one)[1], '<div data-bd-notice><p role="status" class="bd-notice">'), 'which the page says');
+$send(3, $one, ['csrf' => 'wrong'] + $install);
+ft_same([403, 404], [$send(3, 'bitdefender.php?tab=setup&client_id=1', $install)[0], $send(3, "$one&fragment=computers", $install)[0]], 'not from another address');
+$gone = 'bitdefender.php?tab=computers&client_id=1&agent_id=12';
+ft_same(303, $send(3, $gone, $install)[0], 'a computer that is gone');
+$html = $send(3, $gone)[1];
+ft_check(str_contains($html, 'This computer is unavailable.') && !str_contains($html, 'data-bd-panel-src') && str_contains($html, 'PC-11'), 'the reason, and the client\'s list');
+ft_same(404, $send(3, $gone)[0], 'once');
+$asked();
+
+/* ── Client setup: every change is checked live, and the page shows the result once ── */
+$setup = 'bitdefender.php?tab=setup&client_id=3';
+$notice = static fn(string $html): ?array => preg_match('~<p class="bd-notice" role="(status|alert)">([^<]*)</p>~', $html, $m) === 1 ? [$m[1], html_entity_decode($m[2], ENT_QUOTES)] : null;
+$connect = ['csrf' => $csrf, 'action' => 'connect_client', 'company_ref' => $company(3), 'confirmation' => 'CONNECT BITDEFENDER CLIENT'];
+foreach ([[3, $setup, $connect], [1, 'bitdefender.php?tab=computers&client_id=3', $connect], [1, 'bitdefender.php?tab=products&client_id=3', $connect], [1, 'bitdefender.php?tab=setup&client_id=0', $connect],
+    [1, "$setup&fragment=setup", $connect], [1, $setup, ['csrf' => 'wrong'] + $connect], [1, $setup, ['extra' => '1'] + $connect], [1, $setup, ['action' => 'other'] + $connect],
+    [1, $setup, ['csrf' => $csrf, 'action' => 'retry_provision', 'kind' => 'company']], [1, $setup, ['csrf' => $csrf, 'action' => 'set_edr_choice', 'edr' => 'maybe']]] as $n => [$uid, $route, $fields]) {
+    ft_same(403, $send($uid, $route, $fields)[0], "refused change $n");
+}
+ft_same([], $asked(), 'none of these reached Bitdefender');
+[$status, , $headers] = $send(1, $setup, ['csrf' => $csrf, 'action' => 'setup_provision', 'kind' => 'company']);
+ft_same([303, $setup, []], [$status, $headers['location'] ?? '', $asked()], 'automatic setup is queued');
+$send(1, "$setup&fragment=setup");
+ft_same(['status', 'Bitdefender setup is queued.'], $notice($send(1, $setup)[1]), 'the page says so, whatever the script read first');
+ft_same(null, $notice($send(1, $setup)[1]), 'once');
+core_test_put("$app/refuse-company", '1');
+ft_same([303, ['PUT 3 company']], [$send(1, $setup, $connect)[0], $asked()], 'a connection that Bitdefender refuses');
+unlink("$app/refuse-company");
+ft_same(null, $pdo->query("SELECT attempted_at FROM bitdefender_saved_status WHERE scope_id=0 AND kind='companies'")->fetchColumn(), 'the company list is asked again at the next visit');
+ft_same(['alert', 'This company or client already has an assignment, or its verification changed. Refresh and review the connection.'], $notice($send(1, $setup)[1]), 'is told as a problem');
+[$status, , $headers] = $send(1, $setup, $connect);
+ft_same([303, $setup, ['PUT 3 company']], [$status, $headers['location'] ?? '', $asked()], 'a connection: one call');
+$html = $send(1, $setup)[1];
+ft_same(['status', 'Client connection saved. Deployment and licensing are checked separately.'], $notice($html), 'and its result');
+ft_check(str_contains($html, 'Not checked yet.') && !str_contains($html, 'name="company_ref"'), 'what was saved before no longer counts');
+$job();
+ft_check(str_contains($send(1, $setup)[1], 'Connected and verified'), 'the next check knows it');
+[$status, , $headers] = $send(1, $setup, ['csrf' => $csrf, 'action' => 'set_edr_choice', 'edr' => 'off']);
+ft_same([303, $setup, ['GET 0 customer-companies', 'GET 3 subscription']], [$status, $headers['location'] ?? '', $asked()], 'an EDR choice checks the company and the plan now');
+ft_check(str_starts_with($notice($send(1, $setup)[1])[1] ?? '', 'EDR choice saved.') && $pdo->query('SELECT edr_mode FROM bitdefender_client_protection WHERE client_id=3')->fetchColumn() === 'off', 'and is saved');
+$setup = 'bitdefender.php?tab=setup&client_id=1';
+$check = ['csrf' => $csrf, 'client_id' => '1', 'kind' => 'package', 'operation_ref' => 'op_' . str_repeat('b', 32)];
+[$status, , $headers] = $send(1, 'bitdefender_provision.php', $check);
+ft_same([303, $setup, ['POST 1 reconcile']], [$status, $headers['location'] ?? '', $asked()], 'checking a creation returns to Client setup');
+ft_same(['creations', 'packages'], $pdo->query("SELECT kind FROM bitdefender_saved_status WHERE scope_id=1 AND attempted_at IS NULL ORDER BY kind")->fetchAll(PDO::FETCH_COLUMN), 'where the next visit asks again');
+ft_check(str_contains($send(1, $setup)[1], 'Made &lt;here&gt;'), 'and the earlier list stays until then');
+// Only a company that is verified changes the client's connection. Anything else must not cost the others their results.
+$job();
+$left = static fn(): array => $pdo->query("SELECT CONCAT(scope_id, ' ', kind) FROM bitdefender_saved_status WHERE scope_id IN (0,1) AND state<>'none' ORDER BY scope_id, kind")->fetchAll(PDO::FETCH_COLUMN);
+$next = static fn(): array => $pdo->query("SELECT CONCAT(scope_id, ' ', kind) FROM bitdefender_saved_status WHERE scope_id IN (0,1) AND attempted_at IS NULL ORDER BY scope_id, kind")->fetchAll(PDO::FETCH_COLUMN);
+$all = $left();
+ft_check(count($all) === 8 && $next() === [], 'everything about client 1 and the account is saved: ' . implode(', ', $all));
+foreach (['creating', 'created', 'failed', 'unknown'] as $state) {
+    core_test_put("$app/operation.json", json_encode(['kind' => 'company', 'state' => $state]));
+    ft_same(303, $send(1, 'bitdefender_provision.php', ['kind' => 'company'] + $check)[0], "checking a company that is $state");
+    ft_same([$all, ['0 companies', '1 creations', '1 packages']], [$left(), $next()], 'the results stay, and what it may have changed is asked again');
+    $job();
+}
+core_test_put("$app/operation.json", json_encode(['kind' => 'company', 'state' => 'succeeded']));
+$send(1, 'bitdefender_provision.php', ['kind' => 'company'] + $check);
+ft_same(['0 account_computers', '0 account_packages', '0 summary'], $left(), 'a verified one: what was saved for the client no longer counts, nor who is connected');
+unlink("$app/operation.json");
+$job();
+
+/* ── Linking an existing package: the review is asked now and counts once ── */
+$review = 'bitdefender_provision_review.php?client_id=1&operation_ref=' . $check['operation_ref'];
+[$status, $html] = $send(1, $review);
+ft_check($status === 200 && $asked() === ['POST 1 review'] && str_contains($html, 'Found &lt;here&gt;') && preg_match('/name="review_token" value="([a-f0-9]{64})"/', $html, $token) === 1, 'the review of an existing package');
+$link = $check + ['review_token' => $token[1], 'confirmation' => 'LINK EXISTING BITDEFENDER PACKAGE'];
+[$status, , $headers] = $send(1, 'bitdefender_provision.php', $link);
+ft_same([303, $setup, ['POST 1 adopt']], [$status, $headers['location'] ?? '', $asked()], 'is confirmed with one call');
+ft_same(['status', 'Created in Bitdefender; verification or connection still pending'], $notice($send(1, $setup)[1]), 'whose result the page tells');
+ft_same([409, []], [$send(1, 'bitdefender_provision.php', $link)[0], $asked()], 'the same form again asks nothing');
+
+/* ── Nobody waits for Bitdefender in another window ── */
+core_test_put("$app/slow", '1');
+$slowly = static function (int $uid, string $route, ?array $post, callable $meanwhile) use ($app, $address, $cookies, $asked): string {
+    $asked();
+    $wait = stream_socket_client("tcp://$address");
+    $body = $post === null ? '' : http_build_query($post);
+    fwrite($wait, ($post === null ? 'GET' : 'POST') . " /$route HTTP/1.1\r\nHost: test\r\nX-Forwarded-Proto: https\r\n{$cookies[$uid][0]}\r\nContent-Type: application/x-www-form-urlencoded\r\nContent-Length: " . strlen($body) . "\r\nConnection: close\r\n\r\n$body");
+    for ($i = 0; $i < 200 && !is_file("$app/gateway.log"); $i++) { usleep(20000); clearstatcache(); }
+    $meanwhile();
+    $answer = (string)stream_get_contents($wait);
+    fclose($wait);
+    return $answer;
+};
+foreach (['the live review' => [3, "$live&fragment=1", null], 'a change' => [1, 'bitdefender.php?tab=setup&client_id=1', ['csrf' => $csrf, 'action' => 'set_edr_choice', 'edr' => 'off']],
+    'checking a creation' => [1, 'bitdefender_provision.php', $check], 'the review of an existing package' => [1, $review, null]] as $what => [$uid, $route, $post]) {
+    $answer = $slowly($uid, $route, $post, static function () use ($send, $uid, $what): void {
+        $started = hrtime(true);
+        ft_same(200, $send($uid, 'bitdefender.php?tab=deployments&client_id=1')[0], "$what: the same person's next page");
+        ft_check((hrtime(true) - $started) / 1e9 < 2.5, "$what: it does not wait");
+    });
+    ft_check(preg_match('~^HTTP/\S+ (200|303)~', $answer) === 1, "$what: the slow one ends too");
+}
+$answer = $slowly(1, $review, null, static fn() => $pdo->exec("UPDATE users SET role='tech' WHERE id=1"));
+$pdo->exec("UPDATE users SET role='admin' WHERE id=1");
+ft_check(preg_match('~^HTTP/\S+ 403~', $answer) === 1 && !str_contains($answer, 'review_token'), 'who is no longer an administrator when Bitdefender answers gets no form');
+unlink("$app/slow");
+$asked();
+
+/* ── What is switched off ── */
+$with(['enabled' => false]);
+foreach ($tabs as $tab => $heading) foreach ([0, 1] as $client) ft_same(200, $send(1, "bitdefender.php?tab=$tab&client_id=$client")[0], "$tab without the Gateway");
+$html = $send(1, 'bitdefender.php?tab=computers&client_id=1')[1];
+ft_check(str_contains($html, 'Bitdefender reports are unavailable.') && str_contains($html, 'PC-10') && preg_match('~<span class="tag[^"]*">Protected</span>~', $html) === 0, 'the computers stay, their old verdicts do not');
+ft_check(str_contains($send(1, 'bitdefender.php?tab=setup')[1], 'Company connections are not enabled.'), 'setup says so');
+$with(['customer_mapping_enabled' => false]);
+ft_same(403, $send(1, 'bitdefender.php?tab=setup&client_id=3', $connect)[0], 'a connection while connecting is switched off');
+$with([]);
+ft_same([], $asked(), 'nothing was asked');
+echo "PASS bitdefender pages\n";

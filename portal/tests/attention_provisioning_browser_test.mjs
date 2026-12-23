@@ -24,6 +24,9 @@ function enforce_https():void{}
 function require_login():array{return ['id'=>1,'role'=>$_SESSION['fixture_role']??'admin'];}
 function tenant_require():int{return 1;}
 function tenant_effective():int{return 1;}
+function tenant_bind(int $tenant):void{if($tenant!==1)throw new RuntimeException('foreign fixture tenant');}
+function session_start_secure():void{if(session_status()!==PHP_SESSION_ACTIVE)session_start();}
+function bd_request_still_allowed(PDO $db,array $user,array $roles=['admin','tech']):bool{return in_array($_SESSION['fixture_role']??'admin',$roles,true);}
 function cfg(...$args):array{if(($args[0]??null)==='ai')return ['enabled'=>false];return ['enabled'=>true,'base_url'=>'https://gateway.example.test','key_id'=>'reader','hmac_secret'=>str_repeat('r',32),'tenant_slugs'=>['tenant-a'],'customer_companies_enabled'=>true,'customer_tenant_slugs'=>['tenant-a'],'customer_provisioning_enabled'=>true,'customer_provisioning_key_id'=>'creator','customer_provisioning_hmac_secret'=>str_repeat('p',32)];}
 function tenant_prepare(PDO $db,string $sql,?int $t=null):PDOStatement{return $db->prepare($sql);}
 function tenant_query(PDO $db,string $sql,array $p):PDOStatement{$s=$db->prepare($sql);$s->execute($p);return $s;}
@@ -62,6 +65,7 @@ function mp_bd_workspace_url(string $tab,int $client):string{return 'bitdefender
 function mp_security_gateway_transport($url,$headers,$timeout,$max,$method,$body):array{
  $base='https://gateway.example.test/v1/tenants/tenant-a/customers/01234567-89ab-4def-8123-456789abcdef/provisions/op_'.str_repeat('a',32);
  if($method!=='POST'||!in_array($url,[$base.'/review',$base.'/adopt'],true))throw new RuntimeException('foreign fixture request');
+ if(session_status()===PHP_SESSION_ACTIVE)throw new RuntimeException('the session is held while Bitdefender answers');
  $payload=json_decode($body,true,32,JSON_THROW_ON_ERROR);
  $reply=static fn(int $status,array $data):array=>['status'=>$status,'error'=>'','body'=>json_encode($data,JSON_THROW_ON_ERROR)];
  if($url===$base.'/review'){
@@ -80,13 +84,14 @@ function mp_security_gateway_transport($url,$headers,$timeout,$max,$method,$body
   if(($payload['unknown_modules']??null)!==($settings?[]:['edrSensor'])||($payload['actor']['role']??'')!=='admin'
    ||($settings && $payload['unknown_settings']!==['description','scan_before_install']))throw new RuntimeException('unsafe fixture adoption');
   if(($_GET['fixture']??'')==='refused')return $reply(409,['error'=>['message'=>'PRIVATE-PROVIDER-TEXT','reason'=>'account_changed']]);
-  $_SESSION['fixture_adoptions']=($_SESSION['fixture_adoptions']??0)+1;
+  session_start();$_SESSION['fixture_adoptions']=($_SESSION['fixture_adoptions']??0)+1;session_write_close();
   return $reply(200,['operation'=>['operation_ref'=>'op_'.str_repeat('a',32),'customer_id'=>'01234567-89ab-4def-8123-456789abcdef','kind'=>'package','name'=>'Example Dental - Windows','state'=>'created','error_code'=>'package_verification_pending','object_ref'=>'pkg_'.str_repeat('c',32),'created_at'=>gmdate('Y-m-d\\TH:i:s\\Z'),'updated_at'=>gmdate('Y-m-d\\TH:i:s\\Z')]]);
  }
  throw new RuntimeException('Unexpected provider/network/mutation route in fixture');
 }
 `);
  await writeFile(path.join(root,'lib','bitdefender_workspace_store.php'),"<?php require_once __DIR__.'/fixture.php';require_once __DIR__.'/bitdefender_customers.php';");
+ await writeFile(path.join(root,'lib','bitdefender_saved_status.php'),'<?php function mp_bd_saved_forget(PDO $db,int $client):void{} function mp_bd_saved_ask_again(PDO $db,int $client,array $kinds):void{}');
  await copyFile(path.join(portal,'public','bitdefender_provision_review.php'),path.join(root,'public','bitdefender_provision_review.php'));
  await copyFile(path.join(portal,'public','bitdefender_provision.php'),path.join(root,'public','bitdefender_provision.php'));
  await writeFile(path.join(root,'public','fixture_control.php'),`<?php require_once __DIR__.'/../lib/fixture.php';$action=$_GET['action']??'';if($action==='expire')$_SESSION['bd_provision_review']['expires']=time()-1;if($action==='tech')$_SESSION['fixture_role']='tech';if($action==='admin')$_SESSION['fixture_role']='admin';if($action==='layout')db()->exec("INSERT OR IGNORE INTO alerts(id,agent_id,rule_key,status,severity,message,opened_at) VALUES(102,10,'mem_pct','open','info','Memory use needs a check',''),(103,11,'cpu_pct','open','critical','Processor is very busy','2026-09-22 12:00:00')");if($action==='layout_done')db()->exec('DELETE FROM alerts WHERE id IN (102,103)');if($action==='next_sample')db()->exec("INSERT INTO alerts(agent_id,rule_key,status,severity,message,opened_at) SELECT agent_id,rule_key,'open',severity,message,CURRENT_TIMESTAMP FROM alerts WHERE id IN (100,101)");header('Content-Type: application/json');echo json_encode(['adoptions'=>$_SESSION['fixture_adoptions']??0]);`);

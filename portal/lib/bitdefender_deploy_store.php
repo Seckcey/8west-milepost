@@ -870,7 +870,7 @@ function bd_deploy_handle_request(
         return bd_deploy_refuse($user, $agentRow, 'role_not_allowed', 'Only an admin or technician can install Bitdefender on a computer.');
     }
     if (!is_string($post['confirm'] ?? null) || !hash_equals(bd_deploy_confirmation(), trim($post['confirm']))) {
-        return bd_deploy_refuse($user, $agentRow, 'confirmation_mismatch', 'Type ' . bd_deploy_confirmation() . ' exactly to confirm this deployment.');
+        return bd_deploy_refuse($user, $agentRow, 'confirmation_mismatch');
     }
     $packageRef = $post['package_ref'] ?? null;
     if (!mp_security_gateway_reference_valid($packageRef, 'package')) {

@@ -441,11 +441,12 @@ function mp_tab_family(string $group, array $u, array $counts = [], array $conte
             $queue !== '' ? [['Alert queue', 'westy_queue.php?id=' . rawurlencode($queue)]] : []) : [],
         'reports' => array_merge([['Client reports', 'reports.php']],
             $admin && ($context['compliance'] ?? false) === true ? [['Compliance packs', 'reports.php?view=compliance']] : []),
-        'protection' => $staff ? [   // the four keys and labels are MP_BD_WORKSPACE_TABS (lib/bitdefender_workspace.php)
+        'protection' => $staff ? [   // the five keys and labels are MP_BD_WORKSPACE_TABS (lib/bitdefender_workspace.php)
             ['Computers', $protection('computers'), null, 'computers'],
             ['Packages', $protection('products'), null, 'products'],
             ['Install history', $protection('deployments'), null, 'deployments'],
             ['Licenses', $protection('billing'), null, 'billing'],
+            ['Client setup', $protection('setup'), null, 'setup'],
             ['Detailed reports', 'security.php'],
         ] : [],
         'updates' => [
@@ -607,8 +608,8 @@ function mp_shell_rebase(string $html, string $root): string
     return (string)preg_replace('#(?<=\s)(href|src)="(?![a-z][a-z0-9+.-]*:|/|\#|\?)([^"]+)"#i', '$1="' . $root . '$2"', $html);
 }
 
-/** The read-only status addresses and run API a sensitive page may ask, by path. Nothing else can be named. */
-const MP_SENSITIVE_POLL_ENDPOINTS = ['setup_status.php', 'api/script_runs.php'];
+/** The read-only status addresses, the run API and the live review of one computer a sensitive page may ask, by path. Nothing else can be named. */
+const MP_SENSITIVE_POLL_ENDPOINTS = ['setup_status.php', 'api/script_runs.php', 'bitdefender_review.php'];
 
 /**
  * PURE. The one address a secret-bearing page may connect to, as a Content-Security-Policy source:

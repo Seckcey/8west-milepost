@@ -28,7 +28,7 @@ const MP_SECURITY_GATEWAY_REVIEW_REFUSALS = [
 /** Why the Gateway refused a customer request. Any other text is dropped, never shown or stored. */
 const MP_SECURITY_GATEWAY_CUSTOMER_REASONS = ['not_mapped', 'authorization_changed', 'package_changed', 'evidence_stale',
     'connection_required', 'busy', 'conflict', 'provider_timeout', 'service_failure'];
-const MP_SECURITY_GATEWAY_CUSTOMER_REASON_ROUTES = ['customer_packages', 'customer_endpoints', 'customer_installation_link',
+const MP_SECURITY_GATEWAY_CUSTOMER_REASON_ROUTES = ['customer_packages', 'customer_endpoints', 'customer_status_computers', 'customer_installation_link',
     'customer_companies', 'customer_subscription', 'customer_binding'];
 
 /** Literal-true, default-off release gate. */
@@ -445,10 +445,10 @@ function mp_security_gateway_route(string $tenant, string $operation, ?string $r
         return ['method' => 'POST', 'path' => $root . '/customers/' . rawurlencode($parts[0])
             . '/packages/' . rawurlencode($parts[1]) . '/installation-link', 'success_statuses' => [200]];
     }
-    if (in_array($operation, ['customer_packages', 'customer_endpoints'], true)) {
+    $aboutCustomer = ['customer_packages' => '/packages', 'customer_endpoints' => '/endpoints', 'customer_status_computers' => '/status-computers'];
+    if (isset($aboutCustomer[$operation])) {
         if (!mp_security_gateway_reference_valid($reference, 'customer')) return null;
-        return ['method' => 'GET', 'path' => $root . '/customers/' . rawurlencode($reference)
-            . ($operation === 'customer_packages' ? '/packages' : '/endpoints'), 'success_statuses' => [200]];
+        return ['method' => 'GET', 'path' => $root . '/customers/' . rawurlencode($reference) . $aboutCustomer[$operation], 'success_statuses' => [200]];
     }
     $simple = [
         'summary' => 'summary',

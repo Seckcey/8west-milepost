@@ -111,6 +111,19 @@ The approved `8west` schedule in `portal/resources/milepost.crontab.manifest` ru
 The worker reads provider evidence for allowlisted tenants when `security_gateway.reconcile_enabled` is the boolean `true`.
 If the cron entry is missing, installs can stay at `awaiting_enrollment` until someone opens the affected computer's Bitdefender panel.
 
+## Status refresh cron (installed by ops, not deploy.sh)
+
+Ops installs the Bitdefender saved-status refresh in its own file, `/etc/cron.d/milepost-bitdefender-status-refresh`. Verify the entry and its cadence with `grep -r bitdefender_status_refresh /etc/cron.d/`; its output goes to syslog under the tag `milepost-bitdefender-status-refresh`.
+The schedule in `portal/resources/milepost.crontab.manifest` runs every five minutes.
+
+```cron
+*/5 * * * * eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/bitdefender_status_refresh.php 2>&1 | /usr/bin/logger -t milepost-bitdefender-status-refresh
+```
+
+The job reads Bitdefender status and updates saved computer software facts for active allowlisted tenants while the Security Gateway reader is configured; it only reads and never starts or changes an installation.
+If the cron entry is missing, Protection pages say "Not checked yet" or show older checks, and the cron heartbeat check reports a failure.
+Before rolling back to a version without `cron/bitdefender_status_refresh.php`, remove `/etc/cron.d/milepost-bitdefender-status-refresh` first so the entry does not fail every five minutes. Leave the `bitdefender_saved_status` and `bitdefender_saved_software` tables in place.
+
 ## Cron heartbeats and autonomous alert age
 
 `portal/db/migrations/2026-11-16_cron_heartbeats.sql` adds the application-wide

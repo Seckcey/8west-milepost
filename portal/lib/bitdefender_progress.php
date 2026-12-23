@@ -43,7 +43,7 @@ function bd_deploy_known_text(string $code): ?string
         'canceled' => 'The computer reported that the installation was canceled.',
         'unknown_error' => 'The computer reported an unidentified installation error.',
         'role_not_allowed' => 'Only an admin or technician can install Bitdefender on a computer.',
-        'confirmation_mismatch' => 'Type INSTALL BITDEFENDER exactly to confirm this deployment.',
+        'confirmation_mismatch' => 'The installation was not confirmed. Open the page again and press the confirm button.',
         'package_ref_invalid' => 'Choose an installation package.',
         'package_not_offered' => 'That installation package is no longer offered. Refresh the page and choose again.',
         'tenant_not_enabled' => 'Bitdefender installation is not enabled for this account.',

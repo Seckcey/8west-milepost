@@ -43,93 +43,42 @@ export async function galleryRouteContracts(page, { screen, state, role, respons
   }
   if (screen === 'bitdefender.php') {
     assert.equal(status, 200);
-    const rows = page.locator('[data-bd-computer-row]');
-    if (state === 'connected-mid-load') {
-      assert.ok(await rows.locator('[data-bd-verdict] .tag-st-resolved').count());
-      assert.ok(await page.locator('[data-bd-state="pending"]').count());
-      assert.equal(await page.locator('[data-bd-progress]').textContent(), 'Read 1 of 4 clients.');
-    } else if (state === 'connected-all-computers') {
-      assert.equal(await page.locator('[data-bd-state="pending"], [data-bd-retries] button').count(), 0);
-      const warnings = await rows.locator('[data-bd-verdict] strong.tag-st-open').count();
-      assert.ok(warnings > 0);
-      assert.equal(await page.locator('[data-bd-no-av]').textContent(), warnings + ' with no antivirus seen');
-      assert.equal(await rows.first().locator('strong').textContent(), 'No antivirus seen');
-      assert.equal(await page.locator('[data-bd-agent="1005"] strong.tag-st-open').count(), 1, 'Huntress alone is not antivirus');
-      assert.match(await page.locator('[data-bd-agent="1003"]').textContent(), /CrowdStrike Falcon Sensor/);
-      for (const id of [1007, 1008]) {
-        const row = page.locator('[data-bd-agent="' + id + '"]');
-        assert.equal(await row.getAttribute('data-bd-av'), 'unknown');
-        assert.match(await row.textContent(), /not known/);
-      }
-      assert.equal(await rows.filter({ hasText: /macOS|Linux|Ubuntu/i }).locator('strong.tag-st-open').count(), 0);
-      const get = id => page.request.get(new URL('bitdefender_status.php?client_id=' + id, page.url()).href, { maxRedirects: 0 });
-      const owned = await get(10);
-      assert.equal(owned.status(), 200);
-      assert.match(owned.headers()['cache-control'], /no-store/);
-      const data = await owned.json();
-      assert.equal(data.client_id, 10);
-      assert.equal(data.report.state, 'ok');
-      assert.equal(data.report.retry, false);
-      assert.equal(data.computers.length, await page.locator('[data-bd-client="10"]').count());
-      assert.doesNotMatch(JSON.stringify(data), /endpoint_ref|company_ref|customer_id|mapping_revision|provider/);
-      for (const item of data.computers) {
-        const row = page.locator('[data-bd-client="10"][data-bd-agent="' + item.agent_id + '"]');
-        assert.equal(await row.getAttribute('data-bd-state'), item.key);
-        assert.equal(await row.getAttribute('data-bd-av'), item.av_status || '');
-      }
-      for (const [id, expected] of [[40, 'not_connected'], [0, 'no_client']]) {
-        const result = await (await get(id)).json();
-        assert.equal(result.client_id, id);
-        assert.equal(result.report.state, expected);
-        assert.equal(result.report.retry, false);
-      }
-      for (const id of [50, 99999]) assert.equal((await get(id)).status(), 404, 'foreign and absent clients are indistinguishable');
-    } else if (state === 'connected-one-interrupted') {
-      const url = new URL('bitdefender_status.php?client_id=20', page.url()).href;
-      assert.equal(await page.evaluate(href => performance.getEntriesByName(href, 'resource').length, url), 2,
-        'the list retries an interrupted client exactly once');
-      const data = await (await page.request.get(url, { maxRedirects: 0 })).json();
-      assert.equal(data.client_id, 20);
-      assert.equal(data.report.state, 'unavailable');
-      assert.equal(data.report.retry, true);
-      const interrupted = page.locator('[data-bd-client="20"]');
-      assert.ok(await interrupted.count());
-      assert.equal(await interrupted.count(), await page.locator('[data-bd-client="20"][data-bd-state="unknown"]').count());
-      for (const text of await interrupted.allTextContents()) {
-        assert.match(text, /could not read/);
-        assert.doesNotMatch(text, /not connected to Bitdefender/);
-      }
-      assert.equal(await interrupted.locator('a:has-text("Install protection")').count(), 0);
-      assert.equal(await page.locator('[data-bd-retries] button:has-text("Try again")').count(), 1);
-      assert.equal(await page.locator('[data-bd-progress]').textContent(), 'Read 3 of 4 clients. 1 could not be read.');
-    } else if (state === 'connected-one-failed') {
-      assert.equal(await page.locator('[data-bd-progress]').textContent(), 'Read 3 of 4 clients. 1 could not be read.');
-      const unread = await page.locator('[data-bd-client="20"]').count();
-      assert.ok(unread > 0);
-      assert.equal(await page.locator('[data-bd-state-tile="unknown"] .bd-tile-note').textContent(), unread + ' not read');
-      const checked = await page.locator('[data-bd-computer-row]:not([data-bd-client="20"])').count();
-      assert.equal((await page.locator('.mp-stat-val small').textContent()).trim(), 'of ' + checked + ' checked');
-      const counts = await page.locator('[data-bd-state-tile] .mp-stat-val').allTextContents();
-      assert.equal(counts.reduce((sum, value) => sum + parseInt(value, 10), 0), checked);
-      assert.equal(await page.locator('[data-bd-retries] button').count(), 1);
-      assert.equal(await page.locator('[data-bd-client="20"]:not([data-bd-state="unknown"])').count(), 0);
-      assert.ok(await page.locator('[data-bd-client="10"][data-bd-state="protected"]').count());
-    } else if (state === 'connected-no-js') {
-      assert.ok(await rows.count());
-      assert.deepEqual(await page.locator('[data-bd-state-tile] .mp-stat-val').allTextContents(), Array(4).fill('—'));
-      assert.equal(await page.locator('[data-bd-no-av]').textContent(), '');
-      assert.deepEqual(await rows.locator('noscript').allTextContents(), Array(await rows.count()).fill('Not checked yet'));
-      assert.equal(await rows.locator('[data-bd-next] a:has-text("Open client report")').count(), await rows.count());
-    } else if (state === 'companies-off' || state === 'unconnected-one-client') {
-      assert.equal(await page.locator('[data-bd-retries] button').count(), 0);
-      assert.doesNotMatch(await page.locator('.bd-workspace').textContent(), /refresh this page before judging protection|just now/);
-      assert.ok(await rows.filter({ hasText: 'not connected to Bitdefender' }).count());
+    const words = await page.locator('.bd-workspace').textContent();
+    const row = id => page.locator('[data-bd-computer-row]').filter({ has: page.locator('a.bd-device-name[href^="agent.php?id=' + id + '"]') });
+    if (await page.locator('.bd-tiles').count()) {
+      const counts = (await page.locator('.bd-tiles .mp-stat-val a').allTextContents()).map(Number);
+      const all = Number(await page.locator('.bd-computer-tools .seg-btn small').first().textContent());
+      assert.ok(all > 0 && counts.length === 4 && counts.reduce((sum, count) => sum + count, 0) === all, 'every computer is counted once');
     }
-    if (state === 'connected-all-computers' || state === 'connected-one-client') {
-      const links = rows.locator('[data-bd-next] a');
-      assert.equal(await links.count(), await rows.count());
-      assert.deepEqual(await rows.locator('[data-bd-next] a.btn-ghost').allTextContents(),
-        await links.filter({ hasText: 'Install protection' }).allTextContents());
+    for (const circle of await page.locator('.bd-workspace input[type=radio]:visible').all()) {
+      const box = await circle.boundingBox();
+      assert.ok(Math.abs(box.width - box.height) < 1, 'a choice has a round circle');
+    }
+    if (state === 'default') {
+      assert.match(words, /There is no current check to show\./);
+      assert.equal(await page.locator('[data-bd-state="protected"], [data-bd-state="unprotected"]').count(), 0, 'nothing is claimed before a check');
+    } else if (state === 'connected' || state === 'connected-no-js') {
+      assert.match(words, /Oldest check|Checked/);
+      assert.equal(await row(1005).locator('strong.tag-st-open').textContent(), 'No antivirus seen', 'Huntress alone is not antivirus');
+      assert.match(await row(1003).textContent(), /CrowdStrike Falcon Sensor/);
+      assert.ok(await page.locator('[data-bd-state="protected"]').count());
+    } else if (state === 'one-failed') {
+      assert.match(await page.locator('[data-bd-failed]').textContent(), /^The last try failed for 1 client: .+Earlier answers are shown where there are any\. Milepost keeps trying\.$/);
+    } else if (state === 'one-client-failed') {
+      assert.match(await page.locator('[data-bd-failed]').textContent(), /^The last try, .+ failed: .+The earlier answer is shown\. Milepost keeps trying\.$/);
+      assert.ok(await page.locator('[data-bd-computer-row]:not([data-bd-state="unknown"])').count(), 'the earlier answer still counts');
+    } else if (state === 'unconnected-one-client') {
+      assert.match(await page.locator('[data-bd-saved-results] > :first-child').textContent(), /This client is not connected to a Bitdefender company yet\./);
+      assert.equal(await page.locator('[data-bd-failed]').count(), 0, 'not connected is an answer, not a failure');
+    } else if (state === 'setup-plan-failed') {
+      assert.equal(await page.locator('[data-bd-failed]').count(), 0, 'the rest was read');
+      assert.match(words, /Plan: not known yet\. You can save the EDR choice without it\./);
+      assert.match(await page.locator('[data-bd-plan-failed]').textContent(), /^The last try, .+ failed: .+ Milepost keeps trying\.$/);
+    } else if (state === 'install-no-answer') {
+      assert.match(await page.locator('#client-installation').textContent(), /Nothing can be installed until that works\./);
+      assert.equal(await page.locator('#client-installation > .tag').count(), 0, 'one status only: the one from the last check');
+      assert.equal(await page.locator('#client-installation [data-bd-last-known]').count(), 1);
+      assert.equal(await page.locator('#client-installation form').count(), 0, 'no installation without the live review');
     }
   }
   if (screen === 'clients.php' && role === 'admin') {

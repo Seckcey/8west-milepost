@@ -151,6 +151,7 @@ jobs:
           php portal/tests/bitdefender_protection_status_test.php
           php portal/tests/bitdefender_protection_client_test.php
           php portal/tests/bitdefender_workspace_test.php
+          php portal/tests/bitdefender_saved_view_test.php
           php portal/tests/bitdefender_customers_test.php
           php portal/tests/alert_ignore_test.php
           php portal/tests/work_queue_page_test.php
@@ -495,6 +496,10 @@ jobs:
           php portal/tests/bitdefender_progress_endpoint_mysql_test.php
           php portal/tests/bitdefender_staff_direct_mysql_test.php
           php portal/tests/bitdefender_install_recovery_mysql_test.php
+          php portal/tests/bitdefender_saved_status_mysql_test.php
+          php portal/tests/bitdefender_saved_refresh_endpoint_mysql_test.php
+          php portal/tests/bitdefender_fast_pages_mysql_test.php
+          php portal/tests/bitdefender_pages_mysql_test.php
           php portal/tests/agent_volumes_mysql_test.php
           php portal/tests/agent_jobs_command_mysql_test.php
           php portal/tests/bitdefender_customer_deployments_migration_mysql_test.php

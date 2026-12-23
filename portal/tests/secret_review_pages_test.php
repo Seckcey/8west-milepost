@@ -94,38 +94,34 @@ t('app.js: Reveal puts the key on screen as text, never as markup',
     str_contains($handler('data-reveal'), "code.textContent = code.getAttribute('data-secret') || '';")
     && !str_contains($handler('data-reveal'), 'innerHTML'));
 
-/* ── Protection: the secret-page shell while an install review is open, and only then. ──────────── */
+/* ── Protection: the secret-page shell while one computer is chosen, and only then. Its script puts the live
+      review, with the review's token, into the open page, so the shell is already that of a secret page. ── */
 $bd = secret_shell_read('public/bitdefender.php');
 $bdView = secret_shell_read('lib/bitdefender_customer_install_view.php');
-$flagAt = strpos($bd, '$secretPage = !empty($installationReview);');
+$bdReview = secret_shell_read('public/bitdefender_review.php');
+$flagAt = strpos($bd, "\$secretPage = isset(\$query['agent_id']);");
 $bdHeaders = preg_match_all('~layout_header\(([^;]*?)\);~', $bd, $bh);
 $bdFooters = preg_match_all('~layout_footer\(([^;]*?)\);~', $bd, $bf);
-t('bitdefender.php: one flag, set from the open review once the review is read and before the shell is drawn',
-    substr_count($bd, '$secretPage =') === 1 && $flagAt !== false && strrpos($bd, '$installationReview = ') < $flagAt
-    && $bdHeaders === 1 && $bh[1][0] === "'Protection', \$user, false, \$secretPage" && strpos($bd, 'layout_header(') > $flagAt
+t('bitdefender.php: one flag, set from the chosen computer before the shell is drawn, and one address its script may ask',
+    substr_count($bd, '$secretPage =') === 1 && $flagAt !== false && strpos($bd, 'layout_header(') > $flagAt
+    && $bdHeaders === 1 && $bh[1][0] === "'Protection', \$user, false, \$secretPage, '', \$secretPage ? 'bitdefender_review.php' : false"
     && $bdFooters === 1 && $bf[1][0] === '$secretPage');
 preg_match_all('~name="review_token" value="<\?= e\(([^)]*)\) \?>"~', $bdView, $printed);
-t('bitdefender.php: every review_token its install view prints is that open review, printed only when it is set',
+t('bitdefender_review.php: every review_token its install view prints is the open review, printed only when it is set',
     $printed[1] !== [] && array_unique($printed[1]) === ["\$m['installationReview']"]
     && substr_count($bdView, "!empty(\$m['installationReview'])") === count($printed[1])
-    && str_contains($bd, "'installationReview'"));   // the page hands its review to the view under that name
-preg_match('~\$secretPage = ([^;]+);~', $bd, $flagExpr);
-foreach (['an open review' => [bin2hex(random_bytes(24)), true], 'no review' => [null, false], 'an empty review' => ['', false]]
-    as $case => [$installationReview, $want]) {
-    $on = (bool)eval('return ' . ($flagExpr[1] ?? 'null') . ';');   // the page's own expression, with this review
-    t("bitdefender.php with $case: the flag is " . ($want ? 'on' : 'off'), $on === $want);
-    $headerArgs = str_replace('$secretPage', var_export($on, true), $bh[1][0] ?? '');
-    $footerArgs = str_replace('$secretPage', var_export($on, true), $bf[1][0] ?? '');
-    if ($want) {
-        secret_shell_checks("bitdefender.php with $case", 'bitdefender.php', $headerArgs, $footerArgs);
-    } else {
-        $html = draw('bitdefender.php', $headerArgs, $footerArgs);
-        $csp = (string)($GLOBALS['test_headers']['content-security-policy'] ?? '');
-        t("bitdefender.php with $case: the normal shell, as Protection had before (Westy, search, the 8 West ID picture)",
-            str_contains($csp, 'https://westy.8westit.com') && str_contains($html, 'https://westy.8westit.com/v1/westy-layout.js')
-            && str_contains($html, 'data-mp-palette-open') && str_contains($html, '<img class="w365-avatar"'));
-    }
-}
+    && str_contains($bdReview, "'installationReview' => \$review") && !str_contains($bd, 'installationReview'));
+secret_shell_checks('bitdefender_review.php', 'bitdefender_review.php', "'Protection', \$user, false, true", 'true');
+secret_shell_checks('bitdefender.php with a chosen computer', 'bitdefender.php', "'Protection', \$user, false, true", 'true');
+draw('bitdefender.php', str_replace('$secretPage', 'true', $bh[1][0] ?? ''), 'true');
+// The harness has no configured address, so the one address becomes this origin (setup_status_test.php names it).
+t('bitdefender.php with a chosen computer: the policy differs only in where a script may ask',
+    ($GLOBALS['test_headers']['content-security-policy'] ?? '') === str_replace("connect-src 'none'", "connect-src 'self'", SELF_ONLY_CSP));
+$html = draw('bitdefender.php', str_replace('$secretPage', 'false', $bh[1][0] ?? ''), 'false');
+$csp = (string)($GLOBALS['test_headers']['content-security-policy'] ?? '');
+t('bitdefender.php without one: the normal shell, as Protection had before (Westy, search, the 8 West ID picture)',
+    str_contains($csp, 'https://westy.8westit.com') && str_contains($html, 'https://westy.8westit.com/v1/westy-layout.js')
+    && str_contains($html, 'data-mp-palette-open') && str_contains($html, '<img class="w365-avatar"'));
 
 /* ── Coverage: every page that prints a secret asks for the secret-page shell. ───────────────────── */
 /**
@@ -223,7 +219,7 @@ $knownGaps = [];
 // A page that prints a secret only in one state draws the secret-page shell exactly in that state: each
 // layout_header() and layout_footer() call passes the page's one flag, which it sets once from that state.
 $conditional = [
-    // Protection holds a one-time review_token only while an install review is open (?agent_id=).
+    // Protection holds a one-time review_token only while a computer is chosen for installation (?agent_id=).
     'public/bitdefender.php' => '$secretPage',
 ];
 
@@ -238,7 +234,7 @@ ksort($secretPages);
 // The scan must find the pages this test already knows about; otherwise it is reading the wrong files.
 foreach (['public/enroll-keys.php', 'public/automation_approvals.php', 'public/repair_reconciliation.php',
     'public/execution_review.php',
-    'public/bitdefender_provision_review.php', 'public/remote.php', 'public/script_library.php'] as $known) {
+    'public/bitdefender_provision_review.php', 'public/bitdefender_review.php', 'public/remote.php', 'public/script_library.php'] as $known) {
     t("coverage: the scan finds $known", isset($secretPages[$known]));
 }
 foreach ($secretPages as $rel => $through) {

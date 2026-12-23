@@ -35,16 +35,13 @@ function mp_bd_customer_directory_render(array $m): void
     $canMap = ($m['customerCanMap'] ?? false) === true;
     ?>
     <section class="bd-client-connection" id="client-connections" aria-label="Client connections">
-      <div class="bd-section-head"><h2>Connect clients to Bitdefender</h2>
-        <?php if ($canMap): ?><a href="clients.php?add=1#add-client">Add a Milepost client</a><?php endif; ?>
-      </div>
-      <p>Choose a client, connect its Bitdefender company, then review packages and computers.</p>
+      <p>Choose a client, connect its Bitdefender company, then review packages and computers.<?php if ($canMap): ?> <a href="clients.php?add=1#add-client">Add a Milepost client</a><?php endif; ?></p>
       <div class="bd-mapping-counts" aria-label="Client connection counts">
         <span><strong><?= count($directory['rows']) ?></strong> clients</span>
         <span><strong><?= $directory['connected'] ?></strong> connected</span>
         <span><strong><?= $directory['needs_setup'] ?></strong> need setup or review</span>
       </div>
-      <?php if ($data === null): ?><p class="bd-notice" role="status">Company connections could not be refreshed. Client names remain available; connection status must be verified before mapping.</p><?php endif; ?>
+      <?php if ($data === null): ?><p class="bd-notice"><?= e($m['catalogueNote'] ?? '') ?></p><?php endif; ?>
       <?php if (!$canMap): ?><p class="bd-help">You can review client connections. An administrator with mapping access can save a new connection.</p><?php endif; ?>
       <?php if ($directory['truncated']): ?><p class="bd-help">Showing the first 1,000 clients. Counts and search cover these clients.</p><?php endif; ?>
       <div class="bd-client-search" data-bd-client-filters hidden>
@@ -58,8 +55,8 @@ function mp_bd_customer_directory_render(array $m): void
             <td data-bd-client-name><strong><?= e($row['name']) ?></strong></td>
             <td data-bd-company-name><?= $row['company'] === '' ? '—' : e($row['company']) ?></td>
             <td><?= e($row['label']) ?></td>
-            <td><a href="<?= e(mp_bd_workspace_url('computers', $row['id'])) ?>#client-connection"><?=
-                $row['state'] === 'not_connected' && $canMap ? 'Connect Bitdefender' : ($row['state'] === 'connected' ? 'View packages & computers' : 'Review setup') ?></a></td>
+            <td><a href="<?= e(mp_bd_workspace_url($row['state'] === 'connected' ? 'computers' : 'setup', $row['id'])) ?>"><?=
+                $row['state'] === 'not_connected' && $canMap ? 'Connect Bitdefender' : ($row['state'] === 'connected' ? 'View packages &amp; computers' : 'Review setup') ?></a></td>
           </tr>
         <?php endforeach; ?>
         <?php if ($directory['rows'] === []): ?><tr><td colspan="4">No clients yet. Add a client in Clients & computers, then return here to connect Bitdefender.</td></tr><?php endif; ?>
@@ -79,28 +76,27 @@ function mp_bd_customer_render(array $m): void
     $uuid = $client['suite_customer_id'] ?? null;
     ?>
     <section class="bd-client-connection" id="client-connection" aria-label="Client Bitdefender connection">
-      <p><a href="<?= e(mp_bd_workspace_url('computers')) ?>#client-connections">← All client connections</a></p>
+      <p><a href="<?= e(mp_bd_workspace_url('setup')) ?>">← All client connections</a></p>
       <h3>Bitdefender company for <?= e((string)$client['name']) ?></h3>
-      <?php if (($m['customerNotice'] ?? false) === true): ?><p class="bd-notice" role="status">Client connection saved. Deployment and licensing are checked separately.</p><?php endif; ?>
-      <?php if (is_string($m['customerError'] ?? null)): ?><p class="bd-notice" role="alert"><?= e($m['customerError']) ?></p><?php endif; ?>
+
       <?php if (!mp_bd_customer_uuid_valid($uuid)): ?>
         <p>This client's shared customer identity is not ready. An administrator must finish client setup before connecting Bitdefender.</p>
         <p><a href="client.php?id=<?= (int)$m['clientId'] ?>">Review client setup</a></p>
       <?php elseif ($data === null): ?>
-        <p>The company connection could not be verified. Refresh after an administrator checks the connection.</p>
+        <p><?= e($m['catalogueNote'] ?? '') ?></p>
       <?php elseif (isset($data['bindings'][$uuid])):
           $binding = $data['bindings'][$uuid]; $company = $data['companies'][$binding['company_ref']]; ?>
         <p><strong><?= e($company['display_name']) ?></strong> · <?= $company['available'] ? 'Connected and verified' : 'Connection needs review' ?></p>
         <p class="bd-help">Verified <?= e(mp_bd_workspace_time($company['verified_at'])) ?>. The company assignment is retained with this client's history. Changing it requires an administrator review.</p>
-        <?php if ($company['available']): ?><div class="bd-mapping-actions"><a class="btn-primary" href="<?= e(mp_bd_workspace_url('products', $m['clientId'])) ?>">Review this client's packages</a><a href="#client-computers">Choose a computer</a></div><?php endif; ?>
+        <?php if ($company['available']): ?><div class="bd-mapping-actions"><a class="btn-primary" href="<?= e(mp_bd_workspace_url('products', $m['clientId'])) ?>">Review this client's packages</a><a href="<?= e(mp_bd_workspace_url('computers', $m['clientId'])) ?>">Choose a computer</a></div><?php endif; ?>
       <?php else:
           $available = array_filter($data['companies'], static fn(array $c): bool => $c['available'] && !isset($data['assigned'][$c['company_ref']])); ?>
-        <p>Choose the existing Bitdefender company that belongs to this client. This saves the company assignment; product licenses and installations are separate steps.</p>
+        <?php if ($available !== []): ?><p>Choose the Bitdefender company that belongs to this client. This only saves which company it is. Licenses and installations are separate steps.</p>
+        <?php else: ?><p>There is no free Bitdefender company to choose. <?= ($m['canProvision'] ?? false) ? 'Press Create in GravityZone &amp; Connect to make one for this client.' : 'An administrator can enable company creation or refresh the company connection.' ?></p><?php endif; ?>
         <?php if (function_exists('mp_bd_provision_render')) mp_bd_provision_render($m,'company'); ?>
-        <?php if ($available === []): ?><p>No verified, unassigned companies are available. <?= ($m['canProvision'] ?? false) ? "Create this client's company using the form above." : 'An administrator can enable company creation or refresh the company connection.' ?></p>
-        <?php elseif (($m['customerCanMap'] ?? false) !== true): ?><p>An administrator can connect this client once mapping access is enabled.</p>
-        <?php else: ?>
-          <form method="post" action="<?= e(mp_bd_workspace_url('computers', $m['clientId'])) ?>" class="bd-company-form">
+        <?php if ($available !== [] && ($m['customerCanMap'] ?? false) !== true): ?><p>An administrator can connect this client once mapping access is enabled.</p>
+        <?php elseif ($available !== []): ?>
+          <form method="post" action="<?= e(mp_bd_workspace_url('setup', $m['clientId'])) ?>" class="bd-company-form">
             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
             <input type="hidden" name="action" value="connect_client">
             <label for="bd-company">Bitdefender company</label>
@@ -116,8 +112,8 @@ function mp_bd_customer_render(array $m): void
         <details class="bd-company-help"><summary>Company missing from the list?</summary>
           <ol><li>Open GravityZone with the partner account connected to this workspace. Confirm the client appears in its Companies list.</li>
             <li>If the client is new, prepare its managed company and intended license in GravityZone. If a short name is already taken, use a name that identifies both the client and your business.</li>
-            <li>Return here and refresh. Choose that client's verified company; a company already assigned to another client is not offered.</li></ol>
-          <div class="bd-mapping-actions"><a href="https://gravityzone.bitdefender.com/" target="_blank" rel="noopener noreferrer">Open GravityZone</a><a href="<?= e(mp_bd_workspace_url('computers', $m['clientId'])) ?>#client-connection">Refresh companies</a></div>
+            <li>Return here and press Check now. Choose that client's verified company; a company already assigned to another client is not offered.</li></ol>
+          <div class="bd-mapping-actions"><a href="https://gravityzone.bitdefender.com/" target="_blank" rel="noopener noreferrer">Open GravityZone</a></div>
         </details>
       <?php endif; ?>
     </section>

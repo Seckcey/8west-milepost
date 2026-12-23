@@ -116,7 +116,7 @@ bd_customer_check(str_contains($render($connected), 'Connected and verified') &&
 $linked['companies'][0]['available'] = false; $connected['customerCatalogue'] = mp_bd_customer_catalogue($linked, $now);
 bd_customer_check(str_contains($render($connected), 'Connection needs review'), 'unavailable company never appears verified');
 $other = $binding; $other['customer_id'] = '11234567-89ab-4def-8123-456789abcdef'; $linked = $catalogue; $linked['bindings'] = [$other]; $taken = $model; $taken['customerCatalogue'] = mp_bd_customer_catalogue($linked, $now);
-bd_customer_check(!str_contains($render($taken), '<form') && str_contains($render($taken), 'No verified, unassigned companies'), 'another client company is not offered');
+bd_customer_check(!str_contains($render($taken), '<form') && str_contains($render($taken), 'There is no free Bitdefender company to choose.'), 'another client company is not offered');
 $directoryClients = [
     ['id' => 21, 'name' => 'Customer <A>', 'suite_customer_id' => $uuid],
     ['id' => 22, 'name' => 'Customer B', 'suite_customer_id' => '11234567-89ab-4def-8123-456789abcdef'],
@@ -136,16 +136,19 @@ bd_customer_check($staleDirectory['connected'] === 0 && $staleDirectory['rows'][
 $directoryModel = ['customerVisible' => true, 'customerCanMap' => true, 'client' => null,
     'clients' => $directoryClients, 'customerCatalogue' => $directoryData];
 $html = $render($directoryModel);
-bd_customer_check(str_contains($html, 'client_id=22#client-connection') && str_contains($html, 'Connect Bitdefender'), 'unmapped client has a direct scoped connection action');
+bd_customer_check(str_contains($html, '<a href="bitdefender.php?tab=setup&amp;client_id=22">Connect Bitdefender</a>') && str_contains($html, '<a href="bitdefender.php?tab=setup&amp;client_id=23">Review setup</a>'), 'unmapped client has a direct scoped connection action');
+bd_customer_check(str_contains($html, '<a href="bitdefender.php?tab=computers&amp;client_id=21">View packages &amp; computers</a>'), 'a connected client opens its computers');
 bd_customer_check(str_contains($html, 'Customer &lt;A&gt;') && !str_contains($html, 'Customer <A>'), 'directory escapes client names');
 bd_customer_check(!str_contains($html, '<form') && !str_contains($html, $uuid), 'directory provides navigation only and cannot submit bulk mappings');
 $directoryModel['customerCanMap'] = false; $html = $render($directoryModel);
 bd_customer_check(!str_contains($html, 'Connect Bitdefender') && !str_contains($html, 'Add a Milepost client'), 'read-only staff see review actions without write controls');
-$directoryModel['customerCatalogue'] = null;
-bd_customer_check(str_contains($render($directoryModel), 'could not be refreshed'), 'directory explains unavailable verification');
-bd_customer_check(str_contains($render($model), 'Company missing from the list?') && str_contains($render($model), 'Refresh companies'), 'unmapped client has actionable company preparation and refresh guidance');
+$unread = ['customerCatalogue' => null, 'catalogueNote' => 'Not <checked> yet.'];
+bd_customer_check(str_contains($render($unread + $directoryModel), 'Not &lt;checked&gt; yet.') && str_contains($render($unread + $model), 'Not &lt;checked&gt; yet.')
+    && !str_contains($render($unread + $model), '<form'), 'an unread company list says why, and nothing can be chosen from it');
+bd_customer_check(str_contains($render($model), 'Company missing from the list?') && str_contains($render($model), 'press Check now'), 'unmapped client has actionable company preparation and refresh guidance');
+bd_customer_check(str_contains($render($model), 'method="post" action="bitdefender.php?tab=setup&amp;client_id=21"') && str_contains($render($model), '<a href="bitdefender.php?tab=setup&amp;client_id=0">'), 'the connection form and the way back stay in Client setup');
 $connected['customerCatalogue'] = $directoryData;
-bd_customer_check(str_contains($render($connected), 'tab=products&amp;client_id=21') && str_contains($render($connected), 'Choose a computer'), 'verified connection offers its own packages and computers');
+bd_customer_check(str_contains($render($connected), 'tab=products&amp;client_id=21') && str_contains($render($connected), '<a href="bitdefender.php?tab=computers&amp;client_id=21">Choose a computer</a>'), 'verified connection offers its own packages and computers');
 $many = array_fill(0, 1001, $directoryClients[1]);
 bd_customer_check(count(mp_bd_customer_directory($many, $directoryData)['rows']) === 1000 && mp_bd_customer_directory($many, $directoryData)['truncated'], 'directory bounds and labels displayed counts');
 

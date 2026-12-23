@@ -80,7 +80,7 @@ function mp_bd_provision_status(string $state, string $errorCode = ''): string
         'created'=>'Created in Bitdefender; verification or connection still pending',
         'creating'=>'Creation submitted; refresh to check the result',
         'failed'=>'Creation was not accepted. Review the connection and product, then submit the form again to retry',
-        default=>'Outcome unknown; review existing companies or packages before any further creation',
+        default=>'Not known whether this was created. Check Bitdefender before you create another.',
     };
 }
 
@@ -186,7 +186,7 @@ function mp_bd_provision_render(array $m,string $kind): void
 {
     if (($m['canProvision'] ?? false)!==true || ($m['client'] ?? null)===null) return;
     $client=$m['client']; $isCompany=$kind==='company';
-    $title=$isCompany?'Create in GravityZone & Connect':'Create Package';
+    $title=$isCompany?'Create in GravityZone & Connect':'Create package';
     $confirmation=$isCompany?'CREATE BITDEFENDER CLIENT':'CREATE BITDEFENDER PACKAGE';
     ?>
     <details class="bd-provision"><summary class="btn-primary"><?= e($title) ?></summary>

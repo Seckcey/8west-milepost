@@ -130,7 +130,9 @@ function mp_bd_protection_status(array $evidence, ?int $now = null): array
     $now ??= time();
     $report = $evidence['report'] ?? [];
     $state = $report['state'] ?? 'unavailable';
-    $clock = gmdate('H:i', mp_bd_protection_time($report['checked_at'] ?? null) ?? $now);
+    $checked = mp_bd_protection_time($report['checked_at'] ?? null) ?? $now;
+    // A saved report can be hours old. From 12 hours on its clock time alone could be taken for today's.
+    $clock = gmdate($now - $checked >= 12 * 3600 ? 'M j, H:i' : 'H:i', $checked);
     $facts = mp_bd_protection_facts($evidence, $now);
     $date = $facts['date'];
     $managed = $facts['managed'];

@@ -80,20 +80,9 @@ function mp_bd_protection_from_read(?array $client, array $read, ?int $now = nul
     };
     return ['state' => $state, 'client_id' => (int)($client['client_id'] ?? $client['id'] ?? 0),
         'code' => mp_security_gateway_safe_code($code, true), 'checked_at' => gmdate('c', $now ?? time()),
-        // One delayed second look, only for an answer that can change by itself.
-        'retry' => $state === 'unavailable' && (mp_bd_customer_failure_ambiguous($read)
-            || in_array($read['reason'] ?? null, ['busy', 'provider_timeout', 'evidence_stale'], true)),
         'endpoints' => $state === 'ok' ? $read['data'] : []];
 }
 
-function mp_bd_protection_report(string $slug, ?array $client, array $raw, ?callable $transport = null, ?int $now = null): array
-{
-    $read = mp_bd_customer_uuid_valid($client['suite_customer_id'] ?? null)
-        ? bd_customer_read($slug, $client['suite_customer_id'], 'endpoints', $raw, $transport, $now) : [];
-    $bound = mp_bd_customer_failure_ambiguous($read)
-        ? mp_bd_customer_bound($slug, $client['suite_customer_id'], $raw, $transport, $now) : null;
-    return mp_bd_protection_from_read($client, $read, $now, $bound);
-}
 
 /** All screens use the same connection mode. A live, disconnected company alone needs account endpoints. */
 function mp_bd_protection_sources(array $report, string $slug, array $raw, ?callable $transport = null, ?array $summaryResult = null): array
@@ -179,7 +168,7 @@ function mp_bd_protection_install_step(array $agent, ?array $status): ?string
     return mp_agent_job_decision($agent, 'bitdefender_install')['ok'] ? 'install' : 'update_agent';
 }
 
-/** Server-owned destinations for both the initial table and each asynchronous response. */
+/** The next step for one computer, and where it leads. */
 function mp_bd_protection_next(array $agent, ?array $status): array
 {
     $id = (int)$agent['id'];

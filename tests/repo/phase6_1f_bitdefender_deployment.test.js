@@ -415,11 +415,16 @@ test('unavailable deployment explains the next step without offering installatio
     'an unavailable computer gets an explanation, never installation controls');
 });
 
-test('the deployment form is CSRF-protected and requires the typed confirmation', () => {
+test('the deployment form is CSRF-protected and its button is the confirmation', () => {
   assert.match(PANEL, /name="csrf" value="<\?= e\(\$csrf\) \?>"/);
   assert.match(PANEL, /name="action" value="bitdefender_deploy"/);
-  assert.match(PANEL, /name="confirm"[^>]*required/);
-  assert.match(PANEL, /bd_deploy_confirmation\(\)/, 'the confirmation phrase must come from the one definition');
+  // Every form carries the phrase the server checks, from its one definition, and asks nobody to type it.
+  const hidden = '<input type="hidden" name="confirm" value="<?= e(bd_deploy_confirmation()) ?>">';
+  const view = read('portal/lib/bitdefender_customer_install_view.php');
+  assert.equal(PANEL.split(hidden).length - 1, 1, 'the form on the computer page');
+  assert.equal(view.split(hidden).length - 1, 3, 'the installation and both replacement forms');
+  assert.equal((PANEL + view).split('bd_deploy_confirmation()').length - 1, 4, 'the phrase is never shown');
+  assert.doesNotMatch(PANEL + view, /INSTALL BITDEFENDER/);
 });
 
 test('the browser can never choose the package facts that get recorded', () => {
@@ -448,14 +453,14 @@ test('the deployment action is admin-or-tech and confirmed before anything is mi
 
 test('invalid installation forms audit only the selected computer before the 403', () => {
   const page = read('portal/public/bitdefender.php');
-  const tab = page.indexOf("$query['tab'] !== 'computers'");
+  const tab = page.indexOf("$query['tab'] !== ($installationPost ? 'computers' : 'setup')");
   const form = page.indexOf('!mp_bd_customer_form_valid(');
   assert.ok(tab >= 0 && tab < form, 'check the installation destination before form validation');
   assert.match(page.slice(tab, form), /http_response_code\(403\);\s*exit\('Unavailable'\)/, 'a wrong tab exits before validating the form');
   assert.doesNotMatch(page.slice(tab, form), /bd_deploy_refuse\(/, 'a wrong tab does not record an invalid form');
   const validation = page.slice(page.indexOf('!mp_bd_customer_form_valid('), page.indexOf('csrf_check();'));
   assert.ok(validation.includes('bd_customer_install_form_valid('), 'the install form is validated before provider reads');
-  assert.ok(/if\s*\(\$installationPost && \$installationAgent !== null\)\s*\{\s*bd_deploy_refuse\(\$user, \$installationAgent, 'form_invalid', 'Unavailable'\);\s*\}\s*http_response_code\(403\)/.test(validation),
+  assert.ok(/if\s*\(\$installationPost && \$computer !== null\)\s*\{\s*bd_deploy_refuse\(\$user, \$computer, 'form_invalid', 'Unavailable'\);\s*\}\s*http_response_code\(403\)/.test(validation),
     'only an owned computer on an installation POST gets a form_invalid refusal');
 });
 

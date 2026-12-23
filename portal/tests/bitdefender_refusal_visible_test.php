@@ -186,7 +186,7 @@ refusal_check($status === 303 && file_get_contents("$app/refusal") === 'reason=b
 $post = ['csrf' => $csrf, 'action' => 'bitdefender_deploy', 'confirm' => 'wrong'];
 [$status, , $response] = ft_test_request('agent.php?id=7', 'POST', http_build_query($post), $headers);
 $notice = unserialize(file_get_contents($session), ['allowed_classes' => false])['bd_deploy_notice'] ?? [];
-$sentence = 'Type INSTALL BITDEFENDER exactly to confirm this deployment.';
+$sentence = 'The installation was not confirmed. Open the page again and press the confirm button.';
 refusal_check(in_array($status, [302, 303], true) && ($response['location'] ?? '') === 'agent.php?id=7&tab=actions#bitdefender-deploy'
     && str_contains(json_encode($notice), $sentence) && file_get_contents("$app/refusal") === 'reason=confirmation_mismatch',
     'computer refusal returns to the panel and preserves the ordinary audit detail');

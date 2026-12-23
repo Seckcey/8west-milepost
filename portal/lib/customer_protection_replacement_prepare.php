@@ -672,7 +672,7 @@ function mp_cprp_form_valid(array $post, array $session): bool
 
 /**
  * Dispatch one validated replacement form for THIS computer. The proposal reuses the exact reviewed
- * install request (package, review token, typed confirmation); INSTALL needs the same typed
+ * install request (package, review token, confirmation); INSTALL needs the same
  * confirmation; finishing needs none. Successful INSTALL and finishing are audited here.
  * @return array{0:string,1:string}
  */
@@ -681,7 +681,7 @@ function mp_cprp_handle_post(PDO $pdo, array $agentRow, array $user, array $post
     $action = $post['action'] ?? null;
     if ($action === 'replacement_propose') return bd_deploy_handle_request($pdo, $agentRow, $user, $post, $rawConfig);
     if ($action === 'replacement_install' && !hash_equals(bd_deploy_confirmation(), (string)$post['confirm'])) {
-        return ['err', 'Type ' . bd_deploy_confirmation() . ' exactly to confirm this installation.'];
+        return ['err', bd_deploy_reason_text('confirmation_mismatch')];
     }
     [$level, $message, $detail] = match ($action) {
         'replacement_install' => mp_cprp_handle_install($pdo, $agentRow, $user, $post['step_ref'], $transport),

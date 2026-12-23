@@ -159,6 +159,8 @@ function tenant_scoped_tables(): array
         'bitdefender_install_exchanges',
         'bitdefender_match_decisions',
         'bitdefender_match_reviews',
+        'bitdefender_saved_software',
+        'bitdefender_saved_status',
         'business_customer_signups',
         'central_device_accounts',
         'client_autonomy_consents',
@@ -2235,12 +2237,16 @@ function mp_active_tenants(?PDO $pdo = null): array
  * and stack are deliberately discarded. tenant_scope() owns structural cleanup, so the next callback
  * starts unbound even when the prior callback threw.
  *
+ * A job that shares one time limit between its tenants may say who goes first: $order gets the active
+ * tenants' ids and returns them in its own order, without those it has nothing to do for.
+ *
  * @return array{attempted:int,succeeded:int,failed:int,exit_code:int}
  */
-function mp_run_active_tenants(PDO $pdo, callable $callback): array
+function mp_run_active_tenants(PDO $pdo, callable $callback, ?callable $order = null): array
 {
     $result = ['attempted' => 0, 'succeeded' => 0, 'failed' => 0, 'exit_code' => 0];
-    foreach (mp_active_tenants($pdo) as $tenantId) {
+    $active = mp_active_tenants($pdo);
+    foreach ($order === null ? $active : array_intersect($order($active), $active) as $tenantId) {
         $result['attempted']++;
         try {
             tenant_scope((int)$tenantId, $callback);
