@@ -437,12 +437,6 @@ $packageFacts = ['modules' => array_fill_keys(array_keys(mp_bd_workspace_module_
 $installContext = ['deployment' => null, 'provider_endpoint' => null, 'eligibility' => ['ok' => true], 'may_request' => true,
     'packages' => [['name' => 'Manual', 'package_ref' => 'manual'] + $packageFacts, ['name' => '<b>AV</b>', 'package_ref' => 'current'] + $packageFacts],
     'current_package_name' => '<b>AV</b>'];
-ob_start();
-bd_customer_install_render(['installationContext' => $installContext, 'installationAgent' => ['display_name' => 'Desk', 'os_name' => 'Windows'],
-    'installationReview' => 'review', 'client' => ['name' => 'Harbor']]);
-$html = ob_get_clean();
-bd_workspace_check(substr_count($html, ' checked') === 1 && preg_match('/value="current"[^>]* checked/', $html) === 1
-    && str_contains($html, '(current package for this client)') && str_contains($html, '&lt;b&gt;AV&lt;/b&gt;'), 'install review preselects only the exact escaped current package');
 $installPage = static function (string $os) use ($installContext): string {
     ob_start();
     bd_customer_install_render(['installationContext' => $installContext, 'installationAgent' => ['display_name' => 'Desk', 'os_name' => $os],
@@ -454,6 +448,12 @@ $html = $installPage('Microsoft Windows Server 2022 Standard');
 bd_workspace_check(str_contains($html, $serverNotice) && str_contains($html, 'Type <strong>INSTALL BITDEFENDER</strong>') && str_contains($html, 'Confirm installation'),
     'a Windows server that can be installed says what was never tested, and still asks for the typed phrase');
 bd_workspace_check(!str_contains($installPage('Microsoft Windows 11 Pro'), 'Windows server'), 'Windows 11 gets no server notice');
+ob_start();
+bd_customer_install_render(['installationContext' => $installContext, 'installationAgent' => ['display_name' => 'Desk', 'os_name' => 'Windows'],
+    'installationReview' => 'review', 'client' => ['name' => 'Harbor']]);
+$html = ob_get_clean();
+bd_workspace_check(substr_count($html, ' checked') === 1 && preg_match('/value="current"[^>]* checked/', $html) === 1
+    && str_contains($html, '(current package for this client)') && str_contains($html, '&lt;b&gt;AV&lt;/b&gt;'), 'install review preselects only the exact escaped current package');
 $settingsModel = ['user' => ['role' => 'admin'], 'autoVisible' => true, 'edrChoice' => ['edr_mode' => 'off'], 'clientSubscription' => null,
     'autoRequests' => [['kind' => 'package', 'state' => 'done', 'reason_code' => 'verified', 'template_reason' => 'edr_off_license']]] + $selected;
 $html = $show($settingsModel);
