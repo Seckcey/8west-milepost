@@ -46,6 +46,13 @@ $check(['endpoint' => ['protection_state' => 'unknown'] + $current], 'Needs a lo
     'Bitdefender is installed, but it has not confirmed that every protection check is passing. Open the report.');
 $healthy = 'Bitdefender reports this computer is protected and up to date (checked 14:25 UTC).';
 $check(['endpoint' => $current], 'Protected', $healthy);
+// A saved answer can be hours old. From 12 hours on a clock time alone could be taken for today's.
+foreach (['2026-12-13T02:26:00Z' => '02:26', '2026-12-13T02:25:00Z' => 'Dec 13, 02:25', '2026-12-12T20:00:00Z' => 'Dec 12, 20:00'] as $at => $said) {
+    $old = ['report' => ['state' => 'ok', 'checked_at' => $at]];
+    $check($old + ['endpoint' => $current], 'Protected', "Bitdefender reports this computer is protected and up to date (checked $said UTC).");
+    $check($old + ['software' => [], 'software_at' => '2026-12-11 03:00:00', 'has_software' => true], 'No managed Bitdefender',
+        "This client's Bitdefender report (checked $said UTC) does not list this computer.", ['No other antivirus seen in its software list (Dec 11).'], true);
+}
 $check(['possible_match' => true] + $managed, 'Needs a look',
     "Not linked: a computer in this client's Bitdefender has this name. Check before installing.");
 $check($managed, 'Needs a look',

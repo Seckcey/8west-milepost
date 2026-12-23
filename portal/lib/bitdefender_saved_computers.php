@@ -25,12 +25,12 @@ function mp_bd_saved_agents(PDO $pdo, int $clientId): array
     return $st->fetchAll(PDO::FETCH_ASSOC);
 }
 
-/** Every claim on a Bitdefender record in this tenant. A claim by another client's computer can still veto one here. */
+/** Every claim on a Bitdefender record in this tenant, except by archived computers. A claim by another client's computer can still veto one here. */
 function mp_bd_saved_links(PDO $pdo): array
 {
     $st = tenant_prepare($pdo, 'SELECT d.agent_id, d.endpoint_ref
         FROM bitdefender_deployments d JOIN agents a ON a.id = d.agent_id AND a.tenant_id = :agent_tenant
-        WHERE d.tenant_id = :tenant AND d.endpoint_ref IS NOT NULL');
+        WHERE d.tenant_id = :tenant AND d.endpoint_ref IS NOT NULL AND a.is_archived = 0');
     $st->execute(['tenant' => tenant_require(), 'agent_tenant' => tenant_require()]);
     return $st->fetchAll(PDO::FETCH_ASSOC);
 }
@@ -135,8 +135,11 @@ function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $cl
         }
         if ($clientId > 0 && $report['state'] === 'ok') {
             $refs = array_column($endpoints, null, 'endpoint_ref');
-            $known = array_filter([...$links, ...array_filter($decisions, static fn(array $d): bool => $d['decision'] === 'same_computer')],
-                static fn(array $link): bool => isset($refs[$link['endpoint_ref']]));
+            // As in mp_bd_protection_client(): a link to a record staff called an old one counts no more.
+            $rejected = [];
+            foreach ($decisions as $decision) if ($decision['decision'] === 'old_record') $rejected[$decision['agent_id']][$decision['endpoint_ref']] = true;
+            $known = array_filter([...$links, ...$decisions], static fn(array $link): bool =>
+                isset($refs[$link['endpoint_ref']]) && !isset($rejected[(int)$link['agent_id']][$link['endpoint_ref']]));
             $result['unlinked'] = array_values(array_filter(mp_bd_workspace_links($endpoints, $known, $agents, $tenant),
                 static fn(array $endpoint): bool => !$endpoint['milepost_linked']));
             $result['reported'] = count($endpoints);

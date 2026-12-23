@@ -285,6 +285,23 @@ foreach ($saved['rows'] as $row) {
 }
 ft_same([6, 6, 1, 3, 3], [$saved['total'], $saved['covered'], $saved['counts']['protected'], $saved['reported'], $saved['active_licenses']], 'the totals of one client');
 ft_same(['NOT-OURS'], array_column($saved['unlinked'], 'name'), 'a Bitdefender computer Milepost does not know');
+// An archived computer's link and a record someone called an old one count as little here as on the computer's own page.
+$agent(18, 1, 'GONE');
+$pdo->exec('UPDATE agents SET is_archived=1 WHERE id=18');
+$install = $pdo->prepare("INSERT INTO bitdefender_deployments(tenant_id,agent_id,package_ref,package_name,state,correlation_id,idempotency_key,requested_by,ticket_hash,endpoint_ref,match_confidence)
+    VALUES(1,?,?,'Package','succeeded',UUID(),UUID(),1,SHA2(UUID(),256),?,'confirmed')");
+$install->execute([18, 'pkg_' . str_repeat('1', 32), $ref(1)]);
+$install->execute([10, 'pkg_' . str_repeat('1', 32), $ref(3)]);
+$pdo->prepare("INSERT INTO bitdefender_match_decisions(tenant_id,agent_id,client_id,company_ref,endpoint_ref,decision) VALUES(1,10,1,?,?,'old_record')")->execute([$company(1), $ref(3)]);
+$expected = mp_bd_protection_client(mp_bd_protection_local($pdo, 1), $report, null, 1, $now);
+$again = $list(1, [], $now);
+ft_same('protected', $expected['computers'][10]['key'], 'the live verdict');
+ft_same($expected['computers'][10], array_column($again['rows'], 'state', 'name')['PC-1'], 'the same verdict from saved status');
+ft_same([['NOT-OURS', 'unlinked']], array_map(static fn(array $e): array => [$e['name'], $e['mapping_state']], $again['unlinked']), 'and only the unknown computer is not linked');
+$pdo->exec('DELETE FROM bitdefender_deployments');
+$pdo->exec("DELETE FROM bitdefender_match_decisions WHERE decision='old_record'");
+$pdo->exec('DELETE FROM agents WHERE id=18');
+
 $all = $list(0);
 ft_same([7, 6, null], [$all['total'], $all['covered'], $all['unlinked']], 'all clients: the computer without a client is listed and not covered');
 ft_same('Unassigned', array_column($all['rows'], 'client', 'name')['LOOSE'], 'and named so');
