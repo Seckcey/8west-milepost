@@ -26,6 +26,7 @@ function customer_check(bool $ok, string $name): void { global $checks; if (!$ok
 $checks = 0;
 $pdo = new CustomerFixturePDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
 $pdo->sqliteCreateFunction('NOW', static fn(): string => gmdate('Y-m-d H:i:s'));
+$pdo->sqliteCreateFunction('ADDTIME', static fn(?string $at, string $add): ?string => $at === null ? null : gmdate('Y-m-d H:i:s', strtotime("$at UTC") + strtotime("1970-01-01 $add UTC")));
 $pdo->exec('CREATE TABLE tenants (id INTEGER PRIMARY KEY, slug TEXT, status TEXT)');
 $pdo->exec('CREATE TABLE clients (id INTEGER PRIMARY KEY, tenant_id INTEGER, suite_customer_id TEXT, name TEXT)');
 $pdo->exec('CREATE TABLE agents (id INTEGER PRIMARY KEY, tenant_id INTEGER, client_id INTEGER, is_archived INTEGER, hostname TEXT, display_name TEXT, os_name TEXT, agent_version TEXT, capabilities_json TEXT)');
@@ -303,7 +304,7 @@ $deployment=bd_deploy_by_id($pdo,$deployment['id']);
 $agent=$pdo->query('SELECT * FROM agents WHERE id=11')->fetch();
 $detail=['endpoint_ref'=>'ep_'.str_repeat('a',32),'name'=>'TEST-PC','fqdn'=>'test-pc.example.invalid','milepost_linked'=>false,'milepost_agent_id'=>null,
     'detail_state'=>'complete','observed_at'=>gmdate('c'),'protection_state'=>'attention_required','policy'=>['state'=>'applied'],
-    'security_agent'=>['product_version'=>'8.test'],'modules'=>$modules,'license_state'=>'unknown'];
+    'security_agent'=>['product_version'=>'8.test'],'modules'=>$modules,'license_state'=>'unknown','online_state'=>'online'];
 // No stored owner and no advertised install capability, so neither customer nor legacy mode reads a provider.
 $panelAgent = ['id' => 99, 'client_id' => 21, 'os_name' => 'Windows 11', 'capabilities_json' => '[]'];
 $mayReviewClient = static fn(string $role, array $raw): ?bool =>
@@ -314,7 +315,7 @@ customer_check($mayReviewClient('viewer', $config) === false, 'a viewer has no c
 customer_check($mayReviewClient('admin', array_replace($config, ['customer_companies_enabled' => false])) === false
     && $mayReviewClient('tech', array_replace($config, ['tenant_slugs' => ['tenant-a', 'tenant-b'], 'customer_tenant_slugs' => ['tenant-b']])) === false,
     'a disabled customer path or a path belonging only to another tenant offers no review link');
-$wireDetail=$detail+['tenant_id'=>'tenant-a','provider'=>'bitdefender','machine_type'=>'computer','product_outdated'=>false,'online_state'=>'online','malware'=>['detected_last_24h'=>'no','infected'=>'no']];
+$wireDetail=$detail+['tenant_id'=>'tenant-a','provider'=>'bitdefender','machine_type'=>'computer','product_outdated'=>false,'malware'=>['detected_last_24h'=>'no','infected'=>'no']];
 $wireDetail['security_agent']['signatures_outdated']='no';
 $catalogue=['binding'=>$binding,'source_mode'=>'live','observed_at'=>gmdate('c'),'items'=>[$wireDetail]];
 $transport=static function($url,$headers,$timeout,$max,$method,$body)use(&$catalogue,$uuid):array{
@@ -383,12 +384,14 @@ $pdo->exec('UPDATE users SET is_active=1 WHERE id=7');
 customer_check(bd_customer_confirm_match($pdo,$agent,$pending,$admin,$candidate['endpoint_ref'],'tenant-a',[],static fn()=>['ok'=>true,'binding'=>$badBinding,'data'=>[$candidate]])[0]==='err','match refuses changed customer binding');
 customer_check(bd_customer_confirm_match($pdo,$agent,$pending,$admin,$candidate['endpoint_ref'],'tenant-a',[],$ambiguousRead)[0]==='ok','technician can resolve a current offered ambiguity');
 $pdo->exec('UPDATE agents SET client_id=22 WHERE id=11');
-bd_worker_run_tenant($pdo,'tenant-a',static fn()=>throw new RuntimeException('legacy route used'),40,static fn()=>throw new RuntimeException('moved customer inventory read'));
+$asked=[];$presentRead=static function(string $t,string $u)use(&$asked):array{$asked[]=$u;return ['ok'=>false];};
+bd_worker_run_tenant($pdo,'tenant-a',static fn()=>throw new RuntimeException('legacy route used'),40,$presentRead);
 $moved=bd_deploy_by_id($pdo,$pending['id']);
-customer_check([$moved['state'],$moved['state_reason']]===['pending_verification','customer_ownership_changed'],'a moved computer whose installer may have run stays reserved, without provider reads');
+customer_check([$moved['state'],$moved['state_reason']]===['pending_verification','customer_ownership_changed'] && $asked===[$uuid2],
+    'a moved computer whose installer may have run stays reserved, and only its present client is read');
 $pdo->exec("UPDATE bitdefender_deployments SET state='authorized',link_delivered_at=NULL WHERE id=".(int)$pending['id']);
-bd_worker_run_tenant($pdo,'tenant-a',static fn()=>throw new RuntimeException('legacy route used'),40,static fn()=>throw new RuntimeException('moved customer inventory read'));
-customer_check(bd_deploy_by_id($pdo,$pending['id'])['state']==='failed','without a delivered link a moved computer is free again');
+bd_worker_run_tenant($pdo,'tenant-a',static fn()=>throw new RuntimeException('legacy route used'),40,$presentRead);
+customer_check(bd_deploy_by_id($pdo,$pending['id'])['state']==='failed' && $asked===[$uuid2],'without a delivered link a moved computer is free again, and no client is read');
 customer_check(bd_deploy_by_id($pdo,$historic['id'])['state']==='succeeded','containment does not rewrite historical success');
 tenant_unbind();tenant_bind(8);
 customer_check(bd_deploy_by_id($pdo,$deployment['id'])===null && mp_bd_workspace_deployments($pdo,0)===[],'other tenant cannot read receipts');

@@ -95,7 +95,7 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?ar
           // The question below covers the client's list. The whole account's list names its records differently,
           // so a choice from there stays visible next to it.
           $asked = ($context['match_question'] ?? []) !== []
-              && ($context['match_choices'] === [] || str_starts_with((string)$deployment['idempotency_key'], 'bdc-'));
+              && ($context['match_choices'] === [] || bd_customer_deployment($deployment));
           $several = count($context['match_choices']) > 1; ?>
         <?php if ($asked): ?>
         <?php elseif ($context['may_confirm_match']): ?>

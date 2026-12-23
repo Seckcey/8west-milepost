@@ -159,17 +159,18 @@ function bd_deploy_create(
         throw new RuntimeException('bd_deploy_create: could not start transaction');
     }
     try {
+        // The tenant comes before the person here too, or two installations could wait for each other.
+        $activeTenant = $pdo->prepare('SELECT status FROM tenants WHERE id = ? FOR UPDATE');
+        $activeTenant->execute([$tenantId]);
+        if ($activeTenant->fetchColumn() !== 'active') throw new MpBitdefenderDeployRefused('customer_ownership_changed');
         if ($customer !== null) {
-            $activeTenant = $pdo->prepare('SELECT status FROM tenants WHERE id = ? FOR UPDATE');
-            $activeTenant->execute([$tenantId]);
-            if ($activeTenant->fetchColumn() !== 'active') throw new MpBitdefenderDeployRefused('customer_ownership_changed');
             $owner = bd_customer_agent_owner($pdo, $agentId, true);
             if ($owner === null || !bd_customer_owner_matches($owner, $customer, bd_deploy_tenant_slug($pdo, $tenantId) ?? '')) throw new MpBitdefenderDeployRefused('customer_ownership_changed');
             $duplicate = tenant_prepare($pdo, 'SELECT ' . MP_BD_DEPLOY_COLUMNS . ' FROM bitdefender_deployments WHERE tenant_id = :tenant AND idempotency_key = :intent');
             $duplicate->execute(['tenant' => $tenantId, 'intent' => $idempotencyKey]);
             $previous = $duplicate->fetch();
             if (is_array($previous)) {
-                $prior = bd_customer_receipt($pdo, $previous);
+                $prior = bd_customer_sound_receipt($pdo, $previous);
                 if ((int)$previous['agent_id'] !== $agentId || (int)$previous['requested_by'] !== $userId
                     || $previous['package_ref'] !== $packageRef || $prior === null
                     || !bd_customer_binding_same($prior['binding'], $customer['binding'])
@@ -432,7 +433,8 @@ function bd_deploy_recover_from_job(PDO $pdo, array $deployment): array
 /**
  * Every (agent_id, endpoint_ref) this tenant's ledger holds — what the provider's mapping flag cannot
  * tell us — plus every record a person said is that same computer, in one company or in all of them.
- * proven: a person confirmed the link or Bitdefender's evidence did, so it is more than a shared name.
+ * proven: a person confirmed the link or Bitdefender's evidence did, so it is more than a shared name, and a
+ * later rename or a second computer with this name does not undo it.
  *
  * @return list<array{agent_id:int,endpoint_ref:string,proven:bool}>
  */
@@ -444,7 +446,7 @@ function bd_deploy_ledger_links(PDO $pdo, ?string $companyRef = null): array
     $links = [];
     foreach ($st->fetchAll() ?: [] as $row) {
         $links[] = ['agent_id' => (int)$row['agent_id'], 'endpoint_ref' => (string)$row['endpoint_ref'],
-            'proven' => $row['state'] === 'succeeded' || $row['match_confidence'] === 'confirmed'];
+            'proven' => $row['match_confidence'] === 'confirmed' || in_array($row['state'], ['policy_applied', 'edr_active', 'modules_active', 'succeeded'], true)];
     }
     foreach (bd_match_decision_rows($pdo) as $row) {
         if ($row['decision'] === 'same_computer' && ($companyRef === null || $row['company_ref'] === $companyRef)) {
@@ -528,9 +530,7 @@ function bd_deploy_reconcile(
     $state = (string)$deployment['state'];
     $result = ['deployment' => $deployment, 'endpoint' => null, 'choices' => [], 'advanced' => []];
     if (!in_array($state, bd_deploy_reconcile_states(), true)) return $result;
-    if (bd_customer_receipt($pdo, $deployment) !== null) {
-        return bd_customer_reconcile($pdo, $agentRow, $deployment, $slug, $readCustomer);
-    }
+    if (bd_customer_deployment($deployment)) return bd_customer_reconcile($pdo, $agentRow, $deployment, $slug, $readCustomer);
 
     $agentId = (int)$agentRow['id'];
     try {
@@ -578,7 +578,7 @@ function bd_deploy_reconcile(
                 }
                 $result['endpoint'] = $record;
                 // What Bitdefender saw before this installation says nothing about it.
-                if (strtotime((string)$record['observed_at']) < strtotime((string)$current['created_at'] . ' UTC')) return;
+                if (!bd_deploy_record_seen_since($record, (string)$current['created_at'])) return;
                 $steps = bd_deploy_reconcile_steps((string)$current['state'], bd_deploy_evidence_state($record));
                 if ($linked === null && array_diff($steps, ['awaiting_enrollment']) !== []) {
                     if (!bd_deploy_record_match($pdo, $id, ['confidence' => 'high', 'endpoint_ref' => $ref], true)) return;
@@ -697,9 +697,12 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
     // has never seen is eligible; one it reports on is never reinstalled over.
     $endpointRef = $deployment['endpoint_ref'] ?? null;
     if ($providerEndpoint === null && is_string($endpointRef) && mp_security_gateway_reference_valid($endpointRef, 'endpoint')) {
-        $receipt = bd_customer_receipt($pdo, $deployment);
-        $detail = $receipt === null ? mp_security_gateway_read_endpoint($slug, $endpointRef, $rawConfig, $transport)
-            : bd_customer_current_endpoint($pdo, $deployment, $receipt, $slug, $rawConfig, $readCustomer);
+        $receipt = bd_customer_sound_receipt($pdo, $deployment);
+        $detail = match (true) {
+            !bd_customer_deployment($deployment) => mp_security_gateway_read_endpoint($slug, $endpointRef, $rawConfig, $transport),
+            $receipt === null => ['ok' => false],
+            default => bd_customer_current_endpoint($pdo, $deployment, $receipt, $slug, $rawConfig, $readCustomer),
+        };
         if (($detail['ok'] ?? false) === true && is_array($detail['data'] ?? null)) {
             $providerEndpoint = $detail['data'];
         }
@@ -988,7 +991,7 @@ function bd_deploy_handle_match_confirmation(
     if (is_string($existing) && $existing !== '') {
         return ['err', 'This computer is already linked to its Bitdefender record.'];
     }
-    if (bd_customer_receipt($pdo, $deployment) !== null) return bd_customer_confirm_match($pdo, $agentRow, $deployment, $user, $post['endpoint_ref'] ?? null, $slug, $rawConfig);
+    if (bd_customer_deployment($deployment)) return bd_customer_confirm_match($pdo, $agentRow, $deployment, $user, $post['endpoint_ref'] ?? null, $slug, $rawConfig);
     $listing = mp_security_gateway_read_endpoints($slug, $rawConfig);
     if (($listing['ok'] ?? false) !== true || !is_array($listing['data'] ?? null)) {
         return ['err', 'Milepost could not read Bitdefender right now. Try again shortly.'];

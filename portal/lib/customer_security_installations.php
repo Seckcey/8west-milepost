@@ -64,6 +64,11 @@ function mp_csi_idle(PDO $pdo,int $agentId,?int $ownJob=null): void
         AND (status IN ('queued','running') OR (picked_at IS NOT NULL AND exit_code IS NULL)) LIMIT 1 FOR UPDATE");
     $q->execute([$agentId,$ownJob??0]);
     if ($q->fetchColumn()!==false) mp_cso_fail('installation_busy');
+    if ($ownJob===null) {
+        // A staff installation an earlier version closed without proof holds the computer before anyone looks at it again.
+        require_once __DIR__.'/bitdefender_install_recovery.php';
+        if (bd_deploy_unproven_ending($pdo,$agentId)!==null) mp_cso_fail('installation_busy');
+    }
     repair_execution_assert_idle($pdo,$agentId,false);
 }
 

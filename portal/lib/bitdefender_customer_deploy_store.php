@@ -22,12 +22,25 @@ function bd_customer_agent_owner(PDO $pdo, int $agentId, bool $lock = false): ?a
     $row = $st->fetch(); return is_array($row) && mp_bd_customer_uuid_valid($row['suite_customer_id']) ? $row : null;
 }
 
-/** The approval recorded with an installation is missing or does not fit it. Only a person can sort that out. */
+/** The approval recorded with an installation is missing or does not fit it. Nothing may start or be verified with it. */
 final class BdReceiptDamaged extends RuntimeException {}
+
+/** Was this installation approved for one client, with a receipt? Older ones used the whole account. */
+function bd_customer_deployment(array $deployment): bool
+{
+    return str_starts_with((string)($deployment['idempotency_key'] ?? ''), 'bdc-');
+}
+
+/** The same receipt, or null when it is damaged. */
+function bd_customer_sound_receipt(PDO $pdo, array $deployment): ?array
+{
+    try { return bd_customer_receipt($pdo, $deployment); }
+    catch (BdReceiptDamaged) { return null; }
+}
 
 function bd_customer_receipt(PDO $pdo, array $deployment): ?array
 {
-    if (!str_starts_with((string)($deployment['idempotency_key'] ?? ''), 'bdc-')) return null;
+    if (!bd_customer_deployment($deployment)) return null;
     $st = tenant_prepare($pdo, 'SELECT client_id, job_id, tenant_slug, customer_id, company_ref, mapping_revision, package_facts
         FROM bitdefender_customer_deployments WHERE tenant_id = :tenant AND deployment_id = :deployment');
     $st->execute(['tenant' => tenant_require(), 'deployment' => (int)$deployment['id']]);
@@ -64,7 +77,7 @@ function bd_customer_current_endpoint(PDO $pdo, array $deployment, array $receip
 /** An admin or tech may resolve only a freshly offered match in this receipt's company. */
 function bd_customer_confirm_match(PDO $pdo, array $agent, array $deployment, array $user, mixed $ref, string $slug, array $raw, ?callable $read = null): array
 {
-    $receipt = bd_customer_receipt($pdo, $deployment);
+    $receipt = bd_customer_sound_receipt($pdo, $deployment);
     if ($receipt === null || !in_array($user['role'] ?? '', ['admin', 'tech'], true)) return ['err', 'Admin or technician confirmation required.'];
     $listing = $read === null ? bd_customer_read($slug, $receipt['binding']['customer_id'], 'endpoints', $raw) : $read($slug, $receipt['binding']['customer_id']);
     if (($listing['ok'] ?? false) !== true || !bd_customer_binding_same($receipt['binding'], $listing['binding'] ?? [])) return ['err', 'Current client evidence is unavailable. Refresh and review the connection.'];
@@ -95,7 +108,8 @@ function bd_customer_confirm_match(PDO $pdo, array $agent, array $deployment, ar
  */
 function bd_customer_validate_binding(PDO $pdo, array $deployment, bool $lock = false): array
 {
-    $receipt = bd_customer_receipt($pdo, $deployment);
+    try { $receipt = bd_customer_receipt($pdo, $deployment); }
+    catch (BdReceiptDamaged) { return ['ok' => false, 'error' => 'customer_request_changed']; }
     // The caller holds the job lock. A locking read sees the payload as it is now, never an older snapshot.
     $job = $pdo->prepare('SELECT j.payload FROM jobs j JOIN agents a ON a.id = j.agent_id WHERE j.id = :job AND j.agent_id = :agent
         AND a.tenant_id = :tenant AND j.job_type = \'bitdefender_install\'' . ($lock ? ' FOR UPDATE' : ''));
@@ -193,40 +207,89 @@ function bd_customer_review_selection(array $session, mixed $token, array $owner
     return null;
 }
 
-/** Background and page reconciliation use precisely the receipt's customer, never account caches. */
+/** Does this record show the approved package at work on the computer, seen after the approval? */
+function bd_customer_record_proves(array $record, array $receipt, array $deployment): bool
+{
+    return bd_customer_evidence_ready($record, $receipt['package']) && bd_deploy_record_seen_since($record, (string)$deployment['created_at']);
+}
+
+/** Move a locked installation whose record proves it to its verified end. Returns the steps it made. */
+function bd_customer_record_verified(PDO $pdo, array $deployment): array
+{
+    $made = [];
+    $ladder = bd_deploy_provider_ladder((string)$deployment['state'], 'modules_active');
+    $start = array_search($deployment['state'], $ladder, true);
+    if ($start !== false) foreach (array_slice($ladder, $start + 1) as $to) {
+        if (!bd_deploy_transition($pdo, (int)$deployment['id'], $to, $to === 'succeeded' ? 'provider_confirmed' : 'provider_modules_confirmed', null, 'reconcile')) break;
+        $made[] = $to;
+    }
+    return $made;
+}
+
+/**
+ * Background and page reconciliation use precisely the receipt's customer, never account caches.
+ *
+ * After a move, or when the client was connected to another company, the approved company's records say
+ * nothing about this computer any more. An installation that needs a check is then settled from the list of
+ * the client the computer has now, and only by a record that is known to be this computer.
+ */
 function bd_customer_reconcile(PDO $pdo, array $agent, array $deployment, string $slug, ?callable $read = null, ?array $raw = null): array
 {
     $out = ['deployment' => $deployment, 'endpoint' => null, 'choices' => [], 'advanced' => [], 'provider_available' => false];
-    $receipt = bd_customer_receipt($pdo, $deployment);
-    if ($receipt === null) return $out;
-    if (bd_deploy_owner_lost($pdo, $deployment)) {
-        // The earlier client's evidence says nothing about this computer any more.
-        $out['deployment'] = bd_deploy_investigate($pdo, $deployment); return $out;
-    }
-    if (!in_array($deployment['state'], bd_deploy_reconcile_states(), true)) return $out;
+    if (!bd_customer_deployment($deployment)) return $out;
+    $lost = bd_deploy_approval_lost($pdo, $deployment);
+    if ($lost !== null) $out['deployment'] = $deployment = bd_deploy_investigate($pdo, $deployment);
+    $receipt = bd_customer_sound_receipt($pdo, $deployment);
+    if ($receipt === null || !in_array($deployment['state'], bd_deploy_reconcile_states(), true)) return $out;
+    $customerId = $lost === null ? $receipt['binding']['customer_id']
+        : bd_customer_agent_owner($pdo, (int)$deployment['agent_id'])['suite_customer_id'] ?? null;
+    if ($customerId === null) return $out;
     $raw ??= cfg('security_gateway', []);
-    $response = $read === null ? bd_customer_read($slug, $receipt['binding']['customer_id'], 'endpoints', $raw)
-        : $read($slug, $receipt['binding']['customer_id']);
+    $response = $read === null ? bd_customer_read($slug, $customerId, 'endpoints', $raw) : $read($slug, $customerId);
     if (($response['ok'] ?? false) !== true) return $out;
     $mapped = bd_customer_binding_same($receipt['binding'], $response['binding'] ?? []);
-    $out['provider_available'] = $mapped;
+    $out['provider_available'] = $mapped || $deployment['state'] === 'pending_verification';
     $ownTransaction = !$pdo->inTransaction();
     if ($ownTransaction) $pdo->beginTransaction();
     try {
         $active = bd_deploy_lock_scope($pdo, (int)$deployment['agent_id']);
         // The computer may have been renamed during the read. Only its name now can match anything.
         $agent = bd_deploy_locked_computer($pdo, (int)$deployment['agent_id']);
-        $lost = !$active || $agent === null || bd_deploy_owner_lost($pdo, $deployment, true);
+        $lost = !$active || $agent === null ? 'customer_ownership_changed' : bd_deploy_approval_lost($pdo, $deployment, true);
+        // Does this list belong to the client the computer has now?
+        $present = $active && $agent !== null
+            && (bd_customer_agent_owner($pdo, (int)$agent['id'], true)['suite_customer_id'] ?? null) === ($response['binding']['customer_id'] ?? '');
         // Bitdefender took its time to answer: a person or the computer may have settled this record since.
         $current = bd_deploy_lock($pdo, (int)$deployment['id']);
-        if ($current !== null && in_array($current['state'], bd_deploy_reconcile_states(), true) && ($lost || !$mapped)) {
-            $found = bd_deploy_scope_lost($current, $lost ? 'customer_ownership_changed' : 'customer_mapping_changed');
+        $waiting = $current !== null && in_array($current['state'], bd_deploy_reconcile_states(), true);
+        if ($waiting && ($lost !== null || !$mapped)) {
+            $reason = $lost ?? ($present ? 'customer_mapping_changed' : null);
+            $found = $reason === null ? null : bd_deploy_scope_lost($current, $reason);
             if ($found !== null) bd_deploy_apply($pdo, (int)$current['id'], $found, 'reconcile');
-        } elseif ($current !== null && in_array($current['state'], bd_deploy_reconcile_states(), true)) {
+            elseif ($present && $current['state'] === 'pending_verification') {
+                // A name settles nothing here: only a record staff called this computer, or one that was proven before.
+                foreach (bd_match_items($pdo, (int)$agent['id'], $response['data'], $response['binding']['company_ref']) as $detail) {
+                    $ref = bd_deploy_match_candidates($agent, [$detail])['owned'];
+                    if ($ref === null || !bd_customer_record_proves($detail, $receipt, $current)) continue;
+                    bd_deploy_clear_unverified_match($pdo, (int)$current['id']);
+                    if (bd_deploy_record_match($pdo, (int)$current['id'], ['confidence' => 'high', 'endpoint_ref' => $ref], true)) {
+                        $out['endpoint'] = $detail;
+                        $out['advanced'] = bd_customer_record_verified($pdo, $current);
+                    }
+                    break;
+                }
+            }
+        } elseif ($waiting) {
             $deployment = $current;
             // An answered old record is gone here, so it can never verify this installation.
             $items = bd_match_items($pdo, (int)$agent['id'], $response['data'], $receipt['binding']['company_ref']);
             $ref = $deployment['endpoint_ref'] ?? null;
+            if ($ref !== null && $deployment['match_confidence'] !== 'confirmed'
+                && in_array($deployment['state'], ['pending_verification', 'reboot_required', 'awaiting_enrollment'], true)) {
+                // Earlier versions kept a shared name as the link. Without proof it is only a name again.
+                bd_deploy_clear_unverified_match($pdo, (int)$deployment['id']);
+                $ref = null;
+            }
             $match = null;
             if (!mp_security_gateway_reference_valid($ref, 'endpoint')) {
                 $mustAsk = bd_deploy_hostname_shared($pdo, $agent);
@@ -240,15 +303,10 @@ function bd_customer_reconcile(PDO $pdo, array $agent, array $deployment, string
             foreach ($items as $detail) {
                 if ($detail['endpoint_ref'] !== $ref) continue;
                 $out['endpoint'] = $detail;
-                if (!bd_customer_evidence_ready($detail, $receipt['package'])
-                    || strtotime($detail['observed_at']) < strtotime((string)$deployment['created_at'] . ' UTC')) break;
                 // A name alone is not kept: only a record that proves this installation becomes its link.
-                if ($match !== null && !bd_deploy_record_match($pdo, (int)$deployment['id'], $match, true)) break;
-                $ladder = bd_deploy_provider_ladder((string)$deployment['state'], 'modules_active');
-                $start = array_search($deployment['state'], $ladder, true);
-                if ($start !== false) foreach (array_slice($ladder, $start + 1) as $to) {
-                    if (!bd_deploy_transition($pdo, (int)$deployment['id'], $to, $to === 'succeeded' ? 'provider_confirmed' : 'provider_modules_confirmed', null, 'reconcile')) break;
-                    $out['advanced'][] = $to;
+                if (bd_customer_record_proves($detail, $receipt, $deployment)
+                    && ($match === null || bd_deploy_record_match($pdo, (int)$deployment['id'], $match, true))) {
+                    $out['advanced'] = bd_customer_record_verified($pdo, $deployment);
                 }
                 break;
             }

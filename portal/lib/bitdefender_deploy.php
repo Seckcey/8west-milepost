@@ -535,6 +535,17 @@ function bd_deploy_apply_ledger_links(array $endpoints, array $links, int $agent
 
 /* ── Agent reports: the agent-side ladder, walked in the agent's own order ──────────── */
 
+/**
+ * Does this record say anything about the computer after its installation was approved? Bitdefender keeps
+ * the last details of a computer that is offline, so a fresh read alone does not make them recent.
+ */
+function bd_deploy_record_seen_since(array $record, string $approvedAt): bool
+{
+    $since = strtotime($approvedAt . ' UTC');
+    $contact = ($record['online_state'] ?? null) === 'online' ? $record['observed_at'] ?? null : $record['last_seen_at'] ?? null;
+    return is_string($contact) && strtotime($contact) >= $since && strtotime((string)($record['observed_at'] ?? '')) >= $since;
+}
+
 /** The agent-side states a stage or outcome report may walk, once the link has been delivered. */
 function bd_deploy_agent_ladder(): array
 {

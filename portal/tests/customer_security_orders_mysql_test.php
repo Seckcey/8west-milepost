@@ -643,6 +643,22 @@ foreach([
         : $held['ok']===false && $held['reason']===$reason && $after===[0,0,0,0,1,'recorded']),
         ($reason===null?'exactly one job after ':'no deployment, job, customer receipt or start event after ').$name);
 }
+// A staff installation an earlier version closed as failed, although its computer had said that the installer finished. The next
+// paid installer waits until that is settled. A paid job that is already on its way keeps its own rules.
+$closed=order_device();
+$p->prepare("INSERT INTO bitdefender_deployments(tenant_id,agent_id,package_ref,package_name,correlation_id,idempotency_key,requested_by,ticket_hash,state,state_reason,link_delivered_at,installer_exit_code)
+    VALUES(1,?,'pkg_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','Staff package','synthetic-closed','synthetic-closed',1,?,'failed','installer_exit_nonzero',UTC_TIMESTAMP()-INTERVAL 9 DAY,5)")
+    ->execute([$closed['id'],str_repeat('b',64)]);
+$closedId=(int)$p->lastInsertId();
+$free=static function(?int $own=null)use($p,$closed):bool {
+    $p->beginTransaction();
+    try { mp_csi_idle($p,(int)$closed['id'],$own);return true; }
+    catch(CustomerPortalRefused $e) { check($e->getMessage()==='installation_busy','the refusal names the reason');return false; }
+    finally { $p->rollBack(); }
+};
+check($free(),'a proven staff failure leaves the computer free for a paid installation');
+$p->prepare("INSERT INTO bitdefender_deployment_events(tenant_id,deployment_id,from_state,to_state,source) VALUES(1,?,'installing','awaiting_enrollment','agent')")->execute([$closedId]);
+check(!$free() && $free(PHP_INT_MAX),'one its own history contradicts does not, and a paid job already on its way keeps its rules');
 unset($GLOBALS['CONFIG']['customer_protection']);
 unset($GLOBALS['CONFIG']['customer_security_orders']['physical_binding']);$transport=$baseTransport;
 echo "PASS customer security order MySQL authority and commercial progression: $pass assertions\n";

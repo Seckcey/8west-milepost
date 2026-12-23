@@ -115,12 +115,12 @@ $pdo->beginTransaction();
 try {
     bd_link_lock_agent($pdo, $agent);
     $stored = bd_deploy_job_state($pdo, $deployment, true)['code'];
-    $lost = bd_deploy_owner_lost($pdo, $deployment, true);
+    $lost = bd_deploy_approval_lost($pdo, $deployment, true);
     $locked = bd_deploy_lock($pdo, $deploymentId);
     // The computer found Bitdefender on itself. No move to another client makes that untrue.
     $present = $stage === null && $outcome === 'already_installed';
-    if ($locked !== null && $lost && $locked['link_delivered_at'] === null && !$present) {
-        $found = bd_deploy_scope_lost($locked, 'customer_ownership_changed');
+    if ($locked !== null && $lost !== null && $locked['link_delivered_at'] === null && !$present) {
+        $found = bd_deploy_scope_lost($locked, $lost);
         if ($found !== null) bd_deploy_apply($pdo, $deploymentId, $found, 'agent');
         $refusal = true;
     } elseif ($locked !== null) {

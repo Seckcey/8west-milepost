@@ -307,9 +307,20 @@ $deploymentD=bd_deploy_by_id($p,(int)$intentOf($agentD)['deployment_id']);
 $jobD=$p->query('SELECT * FROM jobs WHERE id='.(int)$deploymentD['job_id'])->fetch(PDO::FETCH_ASSOC);
 $p->exec("UPDATE jobs SET status='running',picked_at=UTC_TIMESTAMP() WHERE id=".(int)$jobD['id']);
 $keyD=$p->query('SELECT * FROM agents WHERE id='.(int)$agentD['id'])->fetch(PDO::FETCH_ASSOC);
+$exchangeD=static fn(callable $transport):string=>bd_link_exchange($p,$keyD,(int)$jobD['id'],$deploymentD,json_decode($jobD['payload'],true)['ticket'],$GLOBALS['CONFIG']['security_gateway'],$transport);
+// Both Gateway answers came within their own limits, but together they took longer than the agent waits.
+$linkDelay=13;
+$slowGrant=static function(string $url,mixed ...$rest)use($linkTransport):array { if(str_ends_with($url,'/replacement-prepare'))sleep(17);return $linkTransport($url,...$rest); };
+$asked=count($linkBodies);
+check(denied(fn()=>$exchangeD($slowGrant)) && count($linkBodies)===$asked+1,'a link that would reach a computer that gave up is not handed over');
+$lateD=bd_deploy_by_id($p,(int)$deploymentD['id']);
+check([$lateD['state'],$lateD['state_reason'],$lateD['link_delivered_at']]===['failed','link_unavailable',null]
+    && array_column(mp_cprp_events($p,$stepD['step_id']),'event_kind')===['proposed','prepared','job_created'],'and neither the installation nor the replacement step says that it was');
+// The same installation once more, as if nothing had been asked yet.
+$p->exec("UPDATE bitdefender_deployments SET state='authorized',state_reason='' WHERE id=".(int)$deploymentD['id']);
+$p->exec('DELETE FROM bitdefender_install_exchanges WHERE deployment_id='.(int)$deploymentD['id']);
 $linkDelay=40;$began=hrtime(true);
-check(denied(fn()=>bd_link_exchange($p,$keyD,(int)$jobD['id'],$deploymentD,json_decode($jobD['payload'],true)['ticket'],$GLOBALS['CONFIG']['security_gateway'],$linkTransport))
-    && (hrtime(true)-$began)/1e9<24,'a silent Gateway is given up before the agent gives up');
+check(denied(fn()=>$exchangeD($linkTransport)) && (hrtime(true)-$began)/1e9<24,'a silent Gateway is given up before the agent gives up');
 $p->exec("UPDATE jobs SET status='error',exit_code=1,output='outcome=link_unavailable' WHERE id=".(int)$jobD['id']);
 bd_deploy_recover_from_job($p,bd_deploy_by_id($p,(int)$deploymentD['id']));
 $endedD=bd_deploy_by_id($p,(int)$deploymentD['id']);

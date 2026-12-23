@@ -25,7 +25,7 @@ function bd_deploy_known_text(string $code): ?string
         'result_missing' => 'Milepost sent the installer link, but the computer never said what happened.',
         'delivery_unconfirmed' => 'Milepost sent the installer link, but the computer says it never arrived.',
         'report_conflict' => 'The computer sent reports about this installation that contradict each other.',
-        'enrollment_overdue' => 'The installer finished, but Bitdefender has not confirmed this computer for a day.',
+        'enrollment_overdue' => 'The installer finished, but Bitdefender has not confirmed this computer for a day. It may still need a restart.',
         'staff_not_installed' => 'Your team checked this computer: Bitdefender is not installed.',
         'download_failed' => 'The computer could not download the installer.',
         'download_too_large' => 'The installer exceeded the download size limit.',

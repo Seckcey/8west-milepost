@@ -153,11 +153,19 @@ function bd_match_without_old(array $endpoints, array $answers): array
     return array_values(array_filter($endpoints, static fn(array $item): bool => ($answers[$item['endpoint_ref'] ?? ''] ?? null) !== 'old_record'));
 }
 
+/** The record that verified the computer's installation. Bitdefender proved whose it is, so it is not up for an answer. */
+function bd_match_verified_record(?array $deployment): ?string
+{
+    return ($deployment['state'] ?? '') === 'succeeded' ? $deployment['endpoint_ref'] : null;
+}
+
 /** Ask while a match is open, and keep a given answer in view so it can be changed. */
 function bd_match_question(array $match, ?array $deployment): array
 {
     if ($deployment !== null && bd_deploy_state_in_flight((string)$deployment['state']) && $deployment['state'] !== 'pending_verification') return [];
-    return $match['result'] === 'possible' || array_filter(array_column($match['choices'], 'answer')) !== [] ? $match['choices'] : [];
+    $verified = bd_match_verified_record($deployment);
+    $choices = array_values(array_filter($match['choices'], static fn(array $choice): bool => $choice['endpoint_ref'] !== $verified));
+    return $match['result'] === 'possible' || array_filter(array_column($choices, 'answer')) !== [] ? $choices : [];
 }
 
 /**
@@ -240,8 +248,7 @@ function bd_match_handle_answer(PDO $pdo, array $agentRow, array $user, array $p
         $saved = ['err', 'That record is no longer offered for this computer. Refresh the page and look again.'];
         if ($active && $actor !== null && $current !== null && (int)$current['client_id'] === (int)$owner['client_id']
             && $current['suite_customer_id'] === $owner['suite_customer_id'] && isset($offered[$ref])
-            // The record that already verified an installation is not up for an answer.
-            && (($deployment['endpoint_ref'] ?? null) !== $ref || $unverified === $ref)) {
+            && bd_match_verified_record($deployment) !== $ref) {
             if ($decision === 'old_record' && $unverified === $ref) bd_deploy_clear_unverified_match($pdo, (int)$deployment['id']);
             // The tenant lock makes this the only writer. An answer from the computer's former client is replaced too.
             $known = tenant_prepare($pdo, 'SELECT id FROM bitdefender_match_decisions

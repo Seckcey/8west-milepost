@@ -214,7 +214,7 @@ panel_check(bd_deploy_reason_text('already_protected') === 'Bitdefender is alrea
     'an installed product may still require attention');
 $match['may_confirm_match'] = false;
 $html = $render($match);
-panel_check(str_contains($html, 'An admin or technician needs to pick') && $noControls($html), 'matching requires the existing role permission');
+panel_check(str_contains($html, 'An admin or technician needs to decide') && $noControls($html), 'matching requires the existing role permission');
 
 $placeholder = bd_deploy_render_panel_placeholder(['id' => '17" onclick="bad'], null, $tech);
 $facts = bd_deploy_render_panel_placeholder($agent, $local, $tech);

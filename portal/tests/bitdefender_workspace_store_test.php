@@ -58,6 +58,7 @@ foreach (['idempotency_key','package_ref','removes_competitors','job_id','correl
 }
 $pdo->exec('CREATE TABLE bitdefender_deployment_events (tenant_id INTEGER, deployment_id INTEGER, from_state TEXT, to_state TEXT, reason_code TEXT, actor_user_id INTEGER, source TEXT, occurred_at TEXT)');
 $pdo->sqliteCreateFunction('NOW', static fn(): string => '2026-09-13 12:01:00');
+$pdo->sqliteCreateFunction('ADDTIME', static fn(?string $at, string $add): ?string => $at === null ? null : gmdate('Y-m-d H:i:s', strtotime("$at UTC") + strtotime("1970-01-01 $add UTC")));
 $ref = 'ep_' . str_repeat('a', 32);
 $pdo->prepare("UPDATE bitdefender_deployments SET state='awaiting_enrollment', endpoint_ref=?")->execute([$ref]);
 tenant_bind(7);
@@ -85,7 +86,7 @@ $stale = bd_worker_run_tenant($pdo, 'tenant-seven', static function (string $slu
 workspace_store_check($stale['checked'] === 1 && $stale['advanced'] === 0 && $stale['unavailable'] === 1, 'stale evidence never advances or fails an installation');
 workspace_store_check(bd_deploy_by_id($pdo,1)['state'] === 'awaiting_enrollment', 'stale receipt remains pending');
 $good = static fn(string $slug,string $requestedRef,string $observed='2026-09-13T12:00:30Z'): array => ['ok'=>true,'data'=>[
-    'detail_state'=>'complete','endpoint_ref'=>$requestedRef,'name'=>'computer-11','fqdn'=>'','observed_at'=>$observed,'protection_state'=>'agent_current','product_outdated'=>false,
+    'detail_state'=>'complete','endpoint_ref'=>$requestedRef,'name'=>'computer-11','fqdn'=>'','observed_at'=>$observed,'online_state'=>'online','protection_state'=>'agent_current','product_outdated'=>false,
     'policy'=>['state'=>'applied'],'modules'=>['antimalware'=>'enabled','edr_sensor'=>'enabled']]];
 $early = bd_worker_run_tenant($pdo,'tenant-seven',static fn(string $slug,string $requestedRef): array => $good($slug,$requestedRef,'2026-09-13T11:59:59Z'));
 workspace_store_check($early['advanced'] === 0 && bd_deploy_by_id($pdo,1)['state'] === 'awaiting_enrollment', 'what Bitdefender saw before the installation proves nothing about it');

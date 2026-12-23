@@ -21,6 +21,7 @@ require_once __DIR__ . '/bitdefender_install_recovery.php';
 require_once __DIR__ . '/capabilities.php';
 
 const BD_LINK_STALE_SECONDS = 120;
+const BD_LINK_REPLACEMENT_EXTRA_SECONDS = 5; // a replacement asks twice, so it may use almost all of the agent's 30 seconds
 const BD_LINK_STAFF_WORKFLOW = 'staff_install';
 
 /** A refused link request. $reason ends the installation as failed; null leaves the record as it is. */
@@ -212,7 +213,7 @@ function bd_link_exchange(PDO $pdo, array $agent, int $jobId, array $deployment,
 
     // A replacement job's first link needs a fresh Gateway grant for the same step, read after the
     // agent's wait and outside every lock: the old computer must still show no installed or licensed
-    // protection. A refusal or unknown outcome delivers nothing. Its own time limits are unchanged.
+    // protection. A refusal or unknown outcome delivers nothing. The link then gets its own full time.
     $replacement = null;
     try {
         $step = mp_cprp_link_step($pdo, $reserved['deployment']);
@@ -220,7 +221,7 @@ function bd_link_exchange(PDO $pdo, array $agent, int $jobId, array $deployment,
     } catch (Throwable) { throw new BdLinkRefused(409); }
     if ($replacement !== null) {
         $deadline = mp_security_gateway_deadline(BD_DEPLOY_LINK_SECONDS);
-        $answerBy = null;
+        $answerBy += BD_LINK_REPLACEMENT_EXTRA_SECONDS * 1_000_000_000;
     }
 
     bd_link_contact($pdo, $id, $owner);
@@ -232,15 +233,15 @@ function bd_link_exchange(PDO $pdo, array $agent, int $jobId, array $deployment,
         if (!$answer['ok']) throw new BdLinkRefused(502, bd_link_failure_reason($answer));
         if ($checked['actor'] !== $reserved['actor']) throw new BdLinkRefused(409, 'customer_authorization_changed');
         if ($checked['benefit'] !== $reserved['benefit'] || $checked['receipt'] !== $reserved['receipt']) throw new BdLinkRefused(409, 'customer_request_changed');
+        // The agent has stopped waiting, so this link would reach nobody.
+        if (hrtime(true) > $answerBy) throw new BdLinkRefused(503, 'link_unavailable');
         // The same step, its same job and an unexpired grant, rechecked under these locks.
         if ($replacement !== null) mp_cprp_link_recheck($pdo, $replacement);
-        // The agent has stopped waiting, so this link would reach nobody.
-        if ($answerBy !== null && hrtime(true) > $answerBy) throw new BdLinkRefused(503, 'link_unavailable');
         bd_deploy_mark_link_issued($pdo, $id);
         if (!bd_deploy_consume_ticket($pdo, $id, (int)$agent['id'], $ticket)) throw new RuntimeException('Ticket unavailable');
         bd_exchange_settle($pdo, $id, 'delivered');
         // The last moment to take it all back: nothing is recorded as delivered to an agent that is gone.
-        if ($answerBy !== null && hrtime(true) > $answerBy) throw new RuntimeException('Installer link too late');
+        if (hrtime(true) > $answerBy) throw new RuntimeException('Installer link too late');
     });
     return $answer['data']['installation_link'];
 }

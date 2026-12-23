@@ -83,7 +83,7 @@ function bd_worker_check(PDO $pdo, string $slug, array $candidate, callable $rea
     bd_deploy_reopen_unproven($pdo, (int)$candidate['agent_id']);
     $deployment = bd_deploy_by_id($pdo, $id);
     if ($deployment !== null) $deployment = bd_deploy_recover_from_job($pdo, $deployment);
-    if ($deployment !== null && str_starts_with((string)($deployment['idempotency_key'] ?? ''), 'bdc-')) {
+    if ($deployment !== null && bd_customer_deployment($deployment)) {
         $waiting = in_array($deployment['state'], bd_deploy_reconcile_states(), true);
         $reconciled = bd_customer_reconcile($pdo, is_array($agent) ? $agent : [], $deployment, $slug, $customer);
         $result['checked']++; $result['advanced'] += count($reconciled['advanced']);
