@@ -189,8 +189,8 @@ function mp_bd_protection_status(array $evidence, ?int $now = null): array
         }
         if (!empty($endpoint['product_outdated'])) return $look('Bitdefender is installed but the program itself is out of date.');
         $licence = $endpoint['license_state'] ?? '';
-        if ($licence === 'expired') return $look('Bitdefender is installed but its licence is expired.');
-        if ($licence === 'pending_authentication') return $look('Bitdefender is installed but its licence is waiting for activation.');
+        if ($licence === 'expired') return $look('Bitdefender is installed but its license is expired.');
+        if ($licence === 'pending_authentication') return $look('Bitdefender is installed but its license is waiting for activation.');
         return match ($endpoint['protection_state'] ?? 'unknown') {
             'unknown' => $look('Bitdefender is installed, but it has not confirmed that every protection check is passing. Open the report.'),
             'agent_current' => $about('protected', "Bitdefender reports this computer is protected and up to date (checked $clock UTC)."),

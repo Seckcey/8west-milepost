@@ -36,7 +36,7 @@ $check(['endpoint' => $signatures], 'Needs attention',
     'Bitdefender is installed but its virus definitions are out of date (last update Dec 9) although the computer is online.');
 $check(['endpoint' => ['product_outdated' => true] + $current], 'Needs attention', 'Bitdefender is installed but the program itself is out of date.');
 foreach (['expired' => 'expired', 'pending_authentication' => 'waiting for activation'] as $code => $word) {
-    $check(['endpoint' => ['license_state' => $code] + $current], 'Needs attention', "Bitdefender is installed but its licence is $word.");
+    $check(['endpoint' => ['license_state' => $code] + $current], 'Needs attention', "Bitdefender is installed but its license is $word.");
 }
 foreach (['attention_required', 'not_enrolled', 'stale', 'something_new'] as $state) {
     $check(['endpoint' => ['protection_state' => $state] + $current], 'Needs attention',

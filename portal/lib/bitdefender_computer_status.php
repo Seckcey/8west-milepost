@@ -156,7 +156,7 @@ function mp_bd_computer_look_row(string $why, ?array $endpoint, string $report):
     }
     $outdated = ($endpoint['security_agent']['signatures_outdated'] ?? '') === 'yes' || !empty($endpoint['product_outdated']);
     if (!$infected && !$outdated && in_array($endpoint['license_state'] ?? '', ['expired', 'pending_authentication'], true)) {
-        return ['look', 'open_report', $why . ' Check the licence in GravityZone.'];
+        return ['look', 'open_report', $why . ' Check the license in GravityZone.'];
     }
     return ['look', 'open_report', preg_replace('/ Open the report\.$/D', '', $why) . ' Open the report to see what to do.'];
 }

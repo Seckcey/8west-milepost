@@ -52,8 +52,8 @@ foreach ([
     'old definitions and an expired licence' => [['security_agent' => ['signatures_outdated' => 'yes', 'last_update_at' => '2026-12-09T11:00:00Z'], 'license_state' => 'expired'],
         'Bitdefender is installed but its virus definitions are out of date (last update Dec 9) although the computer is online.' . $seeReport],
     'old program' => [['product_outdated' => true], 'Bitdefender is installed but the program itself is out of date.' . $seeReport],
-    'licence expired' => [['license_state' => 'expired'], 'Bitdefender is installed but its licence is expired. Check the licence in GravityZone.'],
-    'licence waiting' => [['license_state' => 'pending_authentication'], 'Bitdefender is installed but its licence is waiting for activation. Check the licence in GravityZone.'],
+    'licence expired' => [['license_state' => 'expired'], 'Bitdefender is installed but its license is expired. Check the license in GravityZone.'],
+    'licence waiting' => [['license_state' => 'pending_authentication'], 'Bitdefender is installed but its license is waiting for activation. Check the license in GravityZone.'],
 ] as $name => [$over, $sentence]) {
     $row([$look, 'Open report', $sentence], $status(['endpoint' => $over + $current]), $name);
 }

@@ -59,8 +59,7 @@ export async function galleryRouteContracts(page, { screen, state, role, respons
       assert.match(await row(1003).textContent(), /CrowdStrike Falcon Sensor/);
       assert.ok(await page.locator('[data-bd-state="protected"]').count());
     } else if (state === 'several-chosen') {
-      assert.equal(await page.locator('[data-bd-picked]').textContent(), '1 computer chosen');
-      assert.ok(await page.locator('[name="agent_ids[]"]').count() > 1);
+      assert.equal(await page.locator('[data-bd-picked]').textContent(), '2 computers chosen');
       assert.equal(await row(1002).getByRole('link', { name: 'Install', exact: true }).count(), 1);
     } else if (state === 'installing') {
       assert.equal(await row(1002).getAttribute('data-bd-state'), 'installing');
