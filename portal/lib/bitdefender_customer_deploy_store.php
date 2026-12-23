@@ -22,6 +22,9 @@ function bd_customer_agent_owner(PDO $pdo, int $agentId, bool $lock = false): ?a
     $row = $st->fetch(); return is_array($row) && mp_bd_customer_uuid_valid($row['suite_customer_id']) ? $row : null;
 }
 
+/** The approval recorded with an installation is missing or does not fit it. Only a person can sort that out. */
+final class BdReceiptDamaged extends RuntimeException {}
+
 function bd_customer_receipt(PDO $pdo, array $deployment): ?array
 {
     if (!str_starts_with((string)($deployment['idempotency_key'] ?? ''), 'bdc-')) return null;
@@ -29,14 +32,14 @@ function bd_customer_receipt(PDO $pdo, array $deployment): ?array
         FROM bitdefender_customer_deployments WHERE tenant_id = :tenant AND deployment_id = :deployment');
     $st->execute(['tenant' => tenant_require(), 'deployment' => (int)$deployment['id']]);
     $row = $st->fetch();
-    if (!is_array($row) || (int)$row['job_id'] !== (int)$deployment['job_id']) throw new RuntimeException('Customer deployment receipt missing');
+    if (!is_array($row) || (int)$row['job_id'] !== (int)$deployment['job_id']) throw new BdReceiptDamaged('Customer deployment receipt missing');
     $binding = ['tenant' => $row['tenant_slug'], 'customer_id' => $row['customer_id'], 'company_ref' => $row['company_ref'], 'mapping_revision' => (int)$row['mapping_revision']];
     $package = json_decode((string)$row['package_facts'], true);
     // Historical package observation timestamps are intentionally retained, not made current.
     if (!bd_customer_binding_valid($binding) || !is_array($package)
         || ($package = bd_customer_package($package, strtotime((string)($package['observed_at'] ?? '')) ?: 0)) === null
         || $package['package_ref'] !== $deployment['package_ref'] || $package['name'] !== $deployment['package_name']
-        || $package['removes_competitors'] !== $deployment['removes_competitors']) throw new RuntimeException('Customer deployment receipt invalid');
+        || $package['removes_competitors'] !== $deployment['removes_competitors']) throw new BdReceiptDamaged('Customer deployment receipt invalid');
     return ['binding' => $binding, 'package' => $package, 'client_id' => (int)$row['client_id']];
 }
 
@@ -72,11 +75,12 @@ function bd_customer_confirm_match(PDO $pdo, array $agent, array $deployment, ar
         $owner = bd_customer_agent_owner($pdo, (int)$agent['id'], true);
         $actor = bd_deploy_current_actor($pdo, (int)$user['id'], true);
         $current = bd_deploy_lock($pdo, (int)$deployment['id']);
-        if ($tenant->fetchColumn() !== 'active' || $owner === null || !bd_customer_owner_matches($owner, $receipt, $slug)
+        $computer = bd_deploy_locked_computer($pdo, (int)$agent['id']);
+        if ($tenant->fetchColumn() !== 'active' || $computer === null || $owner === null || !bd_customer_owner_matches($owner, $receipt, $slug)
             || $actor === null || $current === null || (int)$current['agent_id'] !== (int)$agent['id']
             || !in_array($current['state'], bd_deploy_reconcile_states(), true) || !empty($current['endpoint_ref'])) throw new MpBitdefenderDeployRefused('Match changed');
         $items = bd_match_items($pdo, (int)$agent['id'], $listing['data'], $receipt['binding']['company_ref']);
-        if (!bd_deploy_match_confirmable($agent, $items, $ref, bd_deploy_must_ask($pdo, $agent, $items))
+        if (!bd_deploy_match_confirmable($computer, $items, $ref, bd_deploy_must_ask($pdo, $computer, $items))
             || !bd_deploy_record_match($pdo, (int)$current['id'], ['confidence' => 'confirmed', 'endpoint_ref' => $ref], true)) throw new MpBitdefenderDeployRefused('Match changed');
         bd_deploy_record_event($pdo, (int)$current['id'], $current['state'], $current['state'], 'match_confirmed', (int)$user['id'], 'portal');
         $pdo->commit();
@@ -210,7 +214,9 @@ function bd_customer_reconcile(PDO $pdo, array $agent, array $deployment, string
     if ($ownTransaction) $pdo->beginTransaction();
     try {
         $active = bd_deploy_lock_scope($pdo, (int)$deployment['agent_id']);
-        $lost = !$active || bd_deploy_owner_lost($pdo, $deployment, true);
+        // The computer may have been renamed during the read. Only its name now can match anything.
+        $agent = bd_deploy_locked_computer($pdo, (int)$deployment['agent_id']);
+        $lost = !$active || $agent === null || bd_deploy_owner_lost($pdo, $deployment, true);
         // Bitdefender took its time to answer: a person or the computer may have settled this record since.
         $current = bd_deploy_lock($pdo, (int)$deployment['id']);
         if ($current !== null && in_array($current['state'], bd_deploy_reconcile_states(), true) && ($lost || !$mapped)) {

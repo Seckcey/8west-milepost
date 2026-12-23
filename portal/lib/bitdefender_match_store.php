@@ -19,13 +19,13 @@ final class BdMatchAnswersUnavailable extends RuntimeException {}
  * The one reader of staff answers: tenant, computer, the client the computer still belongs to, company
  * and record. Before the table exists nobody can have answered; any other failure is not "no answers".
  *
- * @return list<array{agent_id:int,company_ref:string,endpoint_ref:string,decision:string}>
+ * @return list<array{agent_id:int,company_ref:string,endpoint_ref:string,decision:string,decided_at:string}>
  * @throws BdMatchAnswersUnavailable
  */
 function bd_match_decision_rows(PDO $pdo): array
 {
     try {
-        $st = tenant_prepare($pdo, 'SELECT m.agent_id, m.company_ref, m.endpoint_ref, m.decision FROM bitdefender_match_decisions m
+        $st = tenant_prepare($pdo, 'SELECT m.agent_id, m.company_ref, m.endpoint_ref, m.decision, m.decided_at FROM bitdefender_match_decisions m
             JOIN agents a ON a.id = m.agent_id AND a.tenant_id = :agent_tenant AND a.client_id = m.client_id
             WHERE m.tenant_id = :tenant ORDER BY m.agent_id, m.company_ref, m.endpoint_ref');
         $st->execute(['tenant' => tenant_require(), 'agent_tenant' => tenant_require()]);
@@ -45,6 +45,30 @@ function bd_match_decisions(PDO $pdo, int $agentId, ?string $companyRef): array
         if ($row['agent_id'] === $agentId && ($companyRef === null || $row['company_ref'] === $companyRef)) $answers[$row['endpoint_ref']] = $row['decision'];
     }
     return $answers;
+}
+
+/**
+ * Account-wide lists name a record differently from a client's list, so an old record rejected there
+ * cannot be recognised here. For a computer with a rejected record a person must choose.
+ */
+function bd_match_account_unsure(PDO $pdo, int $agentId): bool
+{
+    return in_array('old_record', bd_match_decisions($pdo, $agentId, null), true);
+}
+
+/**
+ * Under the creation locks: are the computer's name and the staff answers still the ones this installation
+ * was reviewed with? A start that comes later than its review passes 'reviewed_at' instead of the answers.
+ */
+function bd_match_review_holds(PDO $pdo, int $agentId, array $customer): bool
+{
+    if (isset($customer['hostname']) && (bd_deploy_locked_computer($pdo, $agentId)['hostname'] ?? null) !== $customer['hostname']) return false;
+    $company = $customer['binding']['company_ref'];
+    if (isset($customer['answers']) && $customer['answers'] !== bd_match_decisions($pdo, $agentId, $company)) return false;
+    if (isset($customer['reviewed_at'])) foreach (bd_match_decision_rows($pdo) as $row) {
+        if ($row['agent_id'] === $agentId && $row['company_ref'] === $company && $row['decided_at'] >= $customer['reviewed_at']) return false;
+    }
+    return true;
 }
 
 /** The records that may still say something about this computer: ledger links applied, old records removed. */
@@ -73,7 +97,7 @@ function bd_match_question(array $match, ?array $deployment): array
  * $unverified is a record an installation that needs a check was linked to without proof. It is only a
  * name again, so a person can say whose it is.
  *
- * @return array{result:string,candidates:array,choices:list<array>}
+ * @return array{result:string,candidates:array,choices:list<array>,answers:array<string,string>} answers are the ones this verdict used
  */
 function bd_match_result(PDO $pdo, array $agentRow, array $endpoints, ?string $companyRef, ?string $unverified = null): array
 {
@@ -103,7 +127,7 @@ function bd_match_result(PDO $pdo, array $agentRow, array $endpoints, ?string $c
         $open => 'possible',
         in_array('old_record', array_column($choices, 'answer'), true) => 'old',
         default => 'none',
-    }, 'candidates' => $candidates, 'choices' => $choices];
+    }, 'candidates' => $candidates, 'choices' => $choices, 'answers' => $answers];
 }
 
 /**

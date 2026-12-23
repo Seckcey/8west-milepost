@@ -47,7 +47,8 @@ function bd_request_still_allowed(PDO $pdo, array $user, array $roles = ['admin'
     $open = session_status() === PHP_SESSION_ACTIVE;
     $now = current_user();
     if (!$open && session_status() === PHP_SESSION_ACTIVE) session_write_close();
-    if ($now === null || (int)$now['id'] !== (int)$user['id']) return false;
+    // current_user() keeps the row it read first, so the reopened session's own user counts too.
+    if ($now === null || (int)$now['id'] !== (int)$user['id'] || (int)($_SESSION['uid'] ?? 0) !== (int)$user['id']) return false;
     $actor = bd_deploy_current_actor($pdo, (int)$user['id']);
     return $actor !== null && in_array($actor['role'], $roles, true);
 }
@@ -194,10 +195,8 @@ function bd_deploy_create(
                 throw new MpBitdefenderDeployRefused('customer_request_changed');
             }
         }
-        // Someone may have answered "is this the same computer" since this installation was checked.
-        if (isset($customer['answers']) && $customer['answers'] !== bd_match_decisions($pdo, $agentId, $customer['binding']['company_ref'])) {
-            throw new MpBitdefenderDeployRefused('review_changed');
-        }
+        // Someone may have answered "is this the same computer" or renamed it since this installation was checked.
+        if ($customer !== null && !bd_match_review_holds($pdo, $agentId, $customer)) throw new MpBitdefenderDeployRefused('review_changed');
         // Last check before the deployment and job: intent, physical alias, review window and the Gateway's committing lease.
         if ($benefit !== null) mp_cbp_start_guard($pdo, $benefit, $agentId, $userId, $idempotencyKey, time());
         $insert = tenant_prepare($pdo, 'INSERT INTO bitdefender_deployments
@@ -509,43 +508,59 @@ function bd_deploy_reconcile(
         return bd_customer_reconcile($pdo, $agentRow, $deployment, $slug, $readCustomer);
     }
 
-    $ref = $deployment['endpoint_ref'] ?? null;
-    if (!is_string($ref) || !mp_security_gateway_reference_valid($ref, 'endpoint')) {
-        $listing = $readEndpoints($slug);
-        if (($listing['ok'] ?? false) !== true || !is_array($listing['data'] ?? null)) return $result;
-        // Milepost's own ledger outranks the provider's mapping flag (off in this release): a
-        // reference another deployment already recorded is never a candidate here.
-        // A record staff called old is never one either.
-        try { $endpoints = bd_match_items($pdo, (int)$agentRow['id'], $listing['data'], null); }
-        catch (BdMatchAnswersUnavailable) { return $result; }
-        $mustAsk = bd_deploy_must_ask($pdo, $agentRow, $listing['data']);
-        $match = bd_deploy_match_confidence($agentRow, $endpoints, $mustAsk);
-        if (bd_deploy_match_autolink($match)) {
-            if (bd_deploy_record_match($pdo, $id, $match, true)) {
-                bd_deploy_record_event($pdo, $id, $state, $state, 'endpoint_matched', null, 'reconcile');
-            }
-            $linked = (bd_deploy_by_id($pdo, $id) ?? $deployment)['endpoint_ref'] ?? null;
-            $ref = is_string($linked) && $linked !== '' ? $linked : (string)$match['endpoint_ref'];
-        } else {
-            // Unsure, or nothing yet. Record "low" once so the page can ask; never pick one.
-            if ($match['confidence'] === 'low' && (string)($deployment['match_confidence'] ?? '') !== 'low') {
-                bd_deploy_record_match($pdo, $id, $match, true);
-            }
-            $result['choices'] = bd_deploy_match_choices($agentRow, $endpoints, $mustAsk);
+    $agentId = (int)$agentRow['id'];
+    try {
+        $ref = $deployment['endpoint_ref'] ?? null;
+        if (is_string($ref) && $deployment['match_confidence'] !== 'confirmed' && bd_match_account_unsure($pdo, $agentId)) {
+            // Linked by name alone, and staff rejected a record with this name since. A person chooses again.
+            bd_deploy_with_evidence_locks($pdo, $deployment, static function (array $computer, array $current) use ($pdo, $id): void {
+                if ($current['match_confidence'] !== 'confirmed') bd_deploy_clear_unverified_match($pdo, $id);
+            });
+            $result['deployment'] = $deployment = bd_deploy_by_id($pdo, $id) ?? $deployment;
+            $ref = $deployment['endpoint_ref'] ?? null;
+        }
+        if (!is_string($ref) || !mp_security_gateway_reference_valid($ref, 'endpoint')) {
+            $listing = $readEndpoints($slug);
+            if (($listing['ok'] ?? false) !== true || !is_array($listing['data'] ?? null)) return $result;
+            $ref = null;
+            // Bitdefender took its time to answer, so the computer and the answers are read again under locks.
+            bd_deploy_with_evidence_locks($pdo, $deployment, static function (array $computer, array $current) use ($pdo, $id, $agentId, $listing, &$ref, &$result): void {
+                // Milepost's own ledger outranks the provider's mapping flag (off in this release): a
+                // reference another deployment already recorded is never a candidate here.
+                $endpoints = bd_match_items($pdo, $agentId, $listing['data'], null);
+                $mustAsk = bd_deploy_must_ask($pdo, $computer, $listing['data']) || bd_match_account_unsure($pdo, $agentId);
+                $match = bd_deploy_match_confidence($computer, $endpoints, $mustAsk);
+                if (bd_deploy_match_autolink($match)) {
+                    if (bd_deploy_record_match($pdo, $id, $match, true)) {
+                        bd_deploy_record_event($pdo, $id, $current['state'], $current['state'], 'endpoint_matched', null, 'reconcile');
+                    }
+                    $linked = (bd_deploy_lock($pdo, $id) ?? $current)['endpoint_ref'];
+                    $ref = is_string($linked) && $linked !== '' ? $linked : (string)$match['endpoint_ref'];
+                    return;
+                }
+                // Unsure, or nothing yet. Record "low" once so the page can ask; never pick one.
+                if ($match['confidence'] === 'low' && (string)$current['match_confidence'] !== 'low') bd_deploy_record_match($pdo, $id, $match, true);
+                $result['choices'] = bd_deploy_match_choices($computer, $endpoints, $mustAsk);
+            });
             $result['deployment'] = bd_deploy_by_id($pdo, $id) ?? $deployment;
-            return $result;
+            if ($ref === null) return $result;
         }
-    }
 
-    $detail = $readEndpoint($slug, $ref);
-    if (($detail['ok'] ?? false) === true && is_array($detail['data'] ?? null)) {
-        $result['endpoint'] = $detail['data'];
-        $current = (string)((bd_deploy_by_id($pdo, $id) ?? $deployment)['state']);
-        foreach (bd_deploy_reconcile_steps($current, bd_deploy_evidence_state($detail['data'])) as $to) {
-            if (!bd_deploy_transition($pdo, $id, $to, bd_deploy_reconcile_reason($to), null, 'reconcile')) break;
-            $result['advanced'][] = $to;
+        $detail = $readEndpoint($slug, $ref);
+        if (($detail['ok'] ?? false) === true && is_array($detail['data'] ?? null)) {
+            $result['endpoint'] = $detail['data'];
+            bd_deploy_with_evidence_locks($pdo, $deployment, static function (array $computer, array $current) use ($pdo, $id, $agentId, $agentRow, $ref, $detail, &$result): void {
+                if ($current['endpoint_ref'] !== $ref) return;
+                // A link by name holds only while the name is the same and no record of that name was rejected.
+                if ($current['match_confidence'] !== 'confirmed' && (strcasecmp((string)$computer['hostname'], (string)($agentRow['hostname'] ?? '')) !== 0
+                    || bd_match_account_unsure($pdo, $agentId))) return;
+                foreach (bd_deploy_reconcile_steps((string)$current['state'], bd_deploy_evidence_state($detail['data'])) as $to) {
+                    if (!bd_deploy_transition($pdo, $id, $to, bd_deploy_reconcile_reason($to), null, 'reconcile')) break;
+                    $result['advanced'][] = $to;
+                }
+            });
         }
-    }
+    } catch (BdMatchAnswersUnavailable) { /* Without the staff answers no record may prove anything. */ }
     $result['deployment'] = bd_deploy_by_id($pdo, $id) ?? $deployment;
     return $result;
 }
@@ -687,7 +702,8 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
                 $match = bd_match_result($pdo, $agentRow, $inventory['data'], $company,
                     ($deployment['state'] ?? '') === 'pending_verification' ? $deployment['endpoint_ref'] : null);
                 $customer = ['binding' => $catalogue['binding'], 'client_id' => (int)$owner['client_id'], 'owner' => $owner,
-                    'answers' => bd_match_decisions($pdo, (int)$agentRow['id'], $company)];
+                    // What this verdict was based on. The creation locks compare both again.
+                    'answers' => $match['answers'], 'hostname' => $agentRow['hostname'] ?? null];
                 $eligibility = bd_deploy_catalogue_eligibility($eligibility, $packages, $match['candidates']);
                 $matchQuestion = bd_match_question($match, $deployment);
             } catch (BdMatchAnswersUnavailable) {
@@ -944,18 +960,22 @@ function bd_deploy_handle_match_confirmation(
     }
     if (!bd_request_still_allowed($pdo, $user)) return ['err', bd_deploy_reason_text('customer_authorization_changed')];
     $endpointRef = $post['endpoint_ref'] ?? null;
-    try { $endpoints = bd_match_items($pdo, (int)$agentRow['id'], $listing['data'], null); }
-    catch (BdMatchAnswersUnavailable) { return ['err', 'Milepost could not read the earlier answers right now. Try again shortly.']; }
-    $mustAsk = bd_deploy_must_ask($pdo, $agentRow, $listing['data']);
-    if (!bd_deploy_match_confirmable($agentRow, $endpoints, $endpointRef, $mustAsk)) {
-        return ['err', 'That choice is no longer offered. Refresh the page and choose again.'];
-    }
     $id = (int)$deployment['id'];
-    $state = (string)$deployment['state'];
-    if (!bd_deploy_record_match($pdo, $id, ['confidence' => 'confirmed', 'endpoint_ref' => (string)$endpointRef], true)) {
-        return ['err', 'This computer was linked a moment ago by someone else. Refresh the page.'];
-    }
-    bd_deploy_record_event($pdo, $id, $state, $state, 'match_confirmed', (int)$user['id'], 'portal');
+    $refused = ['err', 'That choice is no longer offered. Refresh the page and choose again.'];
+    try {
+        bd_deploy_with_evidence_locks($pdo, $deployment, static function (array $computer, array $current) use ($pdo, $id, $user, $listing, $endpointRef, &$refused): void {
+            $endpoints = bd_match_items($pdo, (int)$computer['id'], $listing['data'], null);
+            $mustAsk = bd_deploy_must_ask($pdo, $computer, $listing['data']) || bd_match_account_unsure($pdo, (int)$computer['id']);
+            if (!bd_deploy_match_confirmable($computer, $endpoints, $endpointRef, $mustAsk)) return;
+            if (!bd_deploy_record_match($pdo, $id, ['confidence' => 'confirmed', 'endpoint_ref' => (string)$endpointRef], true)) {
+                $refused = ['err', 'This computer was linked a moment ago by someone else. Refresh the page.'];
+                return;
+            }
+            bd_deploy_record_event($pdo, $id, $current['state'], $current['state'], 'match_confirmed', (int)$user['id'], 'portal');
+            $refused = null;
+        });
+    } catch (BdMatchAnswersUnavailable) { return ['err', 'Milepost could not read the earlier answers right now. Try again shortly.']; }
+    if ($refused !== null) return $refused;
     audit(
         (int)$user['id'],
         (int)$agentRow['id'],

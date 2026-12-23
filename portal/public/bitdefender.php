@@ -206,6 +206,8 @@ if ($autoVisible && $canProvision && !$installPage && $mapping !== null && ($met
     $clientSubscription = mp_bd_edr_bound_subscription($binding, $provisionConfig);
 }
 if ($setEdrChoice) {
+    // The plan check may have taken a while. The person must still be a signed-in admin.
+    if (!bd_request_still_allowed(db(), $user, ['admin'])) { http_response_code(403); exit('Unavailable'); }
     // A failed catalogue cannot establish that the company is unbound. A failed G1 read still retains its catalogue binding.
     $saved = $customerCatalogue === null && mp_bd_customer_uuid_valid($client['suite_customer_id'] ?? null)
         ? ['code' => 'catalogue_unavailable']

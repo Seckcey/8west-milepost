@@ -407,6 +407,8 @@ function bd_deploy_report_decision(array $deployment, string $code, bool $instal
     $state = (string)$deployment['state'];
     $final = in_array($target, ['failed', 'canceled'], true);
     if (($deployment['link_delivered_at'] ?? null) === null) {
+        // The computer said Bitdefender is already on it. A run without a link proves nothing against that.
+        if ($state === 'pending_verification') return null;
         // No installer can come from a link that never left Milepost.
         if ($code === 'already_installed' || $final) return [$target, $code];
         return $target === 'pending_verification' ? ['failed', $code] : null;

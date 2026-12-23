@@ -86,8 +86,13 @@ $answer = static fn(string $body, int $status = 409): array => mp_security_gatew
     static fn(): array => ['status' => $status, 'error' => '', 'body' => $body], null, null, $uuid);
 customer_check($answer('{"error":{"message":"private text","reason":"busy"}}') === ['ok' => false, 'error' => 'conflict', 'reason' => 'busy'],
     'the closed reason is kept and the message is dropped');
-foreach (['', '{}', 'x', '{"error":"busy"}', '{"error":{"reason":"private-code"}}', '{"error":{"reason":["busy"]}}'] as $body) {
-    customer_check($answer($body) === ['ok' => false, 'error' => 'conflict'], 'a missing or unknown reason stays unknown');
+foreach (['', '{}', 'x', '{"error":"busy"}'] as $body) {
+    customer_check($answer($body) === ['ok' => false, 'error' => 'conflict'], 'a missing reason stays missing');
+}
+foreach (['{"error":{"reason":"private-code"}}', '{"error":{"reason":["busy"]}}'] as $body) {
+    $new = $answer($body);
+    customer_check($new === ['ok' => false, 'error' => 'conflict', 'reason' => 'unrecognized'] && !mp_bd_customer_failure_ambiguous($new)
+        && mp_bd_customer_failure($new, false) === 'unavailable', 'an unknown reason is neither repeated nor read as "not connected"');
 }
 customer_check(bd_customer_evidence_reason($owner, $outage, $goodRead) === 'customer_gateway_unavailable'
     && bd_customer_evidence_reason($owner, $goodRead, $outage) === 'customer_gateway_unavailable', 'either unavailable read identifies the gateway');

@@ -577,6 +577,7 @@ function mp_cbp_record_intent(PDO $pdo, array $ctx, array $agentRow, array $user
             }
             return $existing;
         }
+        if (!bd_match_review_holds($pdo, (int)$agentRow['id'], $customer)) throw new MpCbpRefused('review_changed');
         $agent = mp_cbp_agent_for_update($pdo, (int)$agentRow['id']);
         // The owner request read before these locks must still be this computer's current one, with the
         // same requesting actor and the same (or no) employee attribution.
@@ -893,7 +894,7 @@ function mp_cbp_bridge_start(PDO $pdo, array $row, array $r, int $now): array
     }
     $package = json_decode((string)$row['package_facts'], true);
     $customer = ['binding' => ['tenant' => '8west', 'customer_id' => (string)$row['customer_id'], 'company_ref' => (string)$row['company_ref'],
-        'mapping_revision' => (int)$row['mapping_revision']], 'client_id' => (int)$row['client_id']];
+        'mapping_revision' => (int)$row['mapping_revision']], 'client_id' => (int)$row['client_id'], 'reviewed_at' => (string)$row['created_at']];
     $benefit = ['intent_id' => (string)$row['intent_id'], 'intent_revision' => $r['intent_revision'], 'allocation_id' => $r['allocation_id'],
         'protection_resource_id' => $r['protection_resource_id'], 'lease_expires_at' => $r['lease_expires_at']];
     try {

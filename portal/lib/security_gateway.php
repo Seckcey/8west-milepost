@@ -608,6 +608,8 @@ function mp_security_gateway_request(
         if ($known !== [] && strlen($response['body']) <= MP_SECURITY_GATEWAY_MAX_RESPONSE_BYTES) {
             $reason = json_decode($response['body'], true, 8)['error']['reason'] ?? null;
             if (is_string($reason) && in_array($reason, $known, true)) $failure['reason'] = $reason;
+            // A newer Gateway may give a reason this version does not know. That is not the same as giving none.
+            elseif ($reason !== null) $failure['reason'] = 'unrecognized';
         }
         return $failure;
     }

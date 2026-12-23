@@ -14,7 +14,11 @@ if (!defined('MP_SQL_NOT_AN_ALIAS')) {
     define('MP_SQL_NOT_AN_ALIAS', $words[1]);
 }
 require_once __DIR__ . '/../lib/bitdefender_workspace_store.php';
-$pdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
+// The real SQL with only MySQL's locking suffix removed.
+class WorkspaceFixturePDO extends PDO {
+    public function prepare(string $query, array $options = []): PDOStatement|false { return parent::prepare(str_replace(' FOR UPDATE', '', $query), $options); }
+}
+$pdo = new WorkspaceFixturePDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
 $pdo->exec('CREATE TABLE clients (id INTEGER, tenant_id INTEGER, name TEXT, suite_customer_id TEXT)');
 $pdo->exec('CREATE TABLE agents (id INTEGER, tenant_id INTEGER, client_id INTEGER, hostname TEXT, display_name TEXT, os_name TEXT, agent_version TEXT, capabilities_json TEXT, last_seen_at TEXT, is_archived INTEGER)');
 $pdo->exec('CREATE TABLE bitdefender_deployments (id INTEGER, tenant_id INTEGER, agent_id INTEGER, package_name TEXT, state TEXT, state_reason TEXT, created_at TEXT, updated_at TEXT, endpoint_ref TEXT)');
@@ -62,8 +66,9 @@ $pdo->exec('UPDATE bitdefender_deployments SET endpoint_ref=NULL WHERE id=2');
 workspace_store_check(array_column(bd_worker_candidates($pdo), 'id') === [1,2], 'an old installation without a linked endpoint still gets its interruption check');
 $pdo->exec('CREATE TABLE jobs (id INTEGER, agent_id INTEGER, status TEXT, exit_code INTEGER, output TEXT, picked_at TEXT)');
 $pdo->exec('CREATE TABLE tenants (id INTEGER, slug TEXT, status TEXT)');
-$pdo->exec('CREATE TABLE bitdefender_match_decisions (id INTEGER, tenant_id INTEGER, agent_id INTEGER, client_id INTEGER, company_ref TEXT, endpoint_ref TEXT, decision TEXT)');
-$pdo->exec('CREATE TABLE bitdefender_install_exchanges (tenant_id INTEGER, deployment_id INTEGER, claim_failures INTEGER DEFAULT 0, claim_retry_at TEXT, claim_reason TEXT DEFAULT \'\',
+$pdo->exec("INSERT INTO tenants VALUES (7,'tenant-seven','active')");
+$pdo->exec('CREATE TABLE bitdefender_match_decisions (id INTEGER, tenant_id INTEGER, agent_id INTEGER, client_id INTEGER, company_ref TEXT, endpoint_ref TEXT, decision TEXT, decided_at TEXT)');
+$pdo->exec('CREATE TABLE bitdefender_install_exchanges (tenant_id INTEGER, deployment_id INTEGER, claim_failures INTEGER DEFAULT 0, claim_retry_at TEXT, claim_reason TEXT DEFAULT \'\', claimed_at TEXT,
     phase TEXT DEFAULT \'idle\', workflow TEXT DEFAULT \'\', actor_role TEXT DEFAULT \'\', exchange_owner TEXT, reserved_at TEXT, contacted_at TEXT, settled_at TEXT, checked_at TEXT,
     PRIMARY KEY (tenant_id, deployment_id))');
 $pdo->exec("INSERT INTO bitdefender_install_exchanges (tenant_id, deployment_id, checked_at) VALUES (7,1,'2026-09-13 11:00:00'),(8,2,'2026-09-01 00:00:00')");

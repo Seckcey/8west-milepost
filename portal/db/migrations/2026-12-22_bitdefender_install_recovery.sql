@@ -1,5 +1,5 @@
 /* Additive and repeatable. Two new tables for recovering interrupted Bitdefender installations and
-   one guard on bitdefender_deployments. No existing row, column, trigger or feature switch changes.
+   two guards on bitdefender_deployments. No existing row, column, trigger or feature switch changes.
    No private installer link, ticket, provider text or credential is ever stored here.
 
    bitdefender_install_exchanges: one row per deployment, created on first use. It holds the wait
@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS bitdefender_install_exchanges (
  claim_failures SMALLINT UNSIGNED NOT NULL DEFAULT 0,
  claim_retry_at DATETIME NULL,
  claim_reason VARCHAR(80) NOT NULL DEFAULT '',
+ claimed_at DATETIME NULL,
  phase VARCHAR(16) NOT NULL DEFAULT 'idle',
  workflow VARCHAR(32) NOT NULL DEFAULT '',
  actor_role VARCHAR(16) NOT NULL DEFAULT '',
@@ -63,6 +64,21 @@ BEGIN
     SELECT 1 FROM bitdefender_match_decisions m JOIN agents a ON a.id = m.agent_id AND a.client_id = m.client_id
      WHERE m.tenant_id = NEW.tenant_id AND m.agent_id = NEW.agent_id AND m.endpoint_ref = NEW.endpoint_ref AND m.decision = 'old_record') THEN
     SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Staff said this Bitdefender record is not this computer';
+  END IF;
+END$$
+
+/* That code also calls an installation failed, which frees the computer, when the computer only said that
+   the installer took too long, the link never came or it does not know. After a link was delivered an
+   installer may be running, so failed holds only for an outcome that rules that out. Anything else keeps
+   the computer reserved. The code of this release never writes such a row itself. */
+DROP TRIGGER IF EXISTS bd_deployment_unproven_failure$$
+CREATE TRIGGER bd_deployment_unproven_failure BEFORE UPDATE ON bitdefender_deployments FOR EACH ROW
+BEGIN
+  IF NEW.state IN ('failed','unknown') AND OLD.state NOT IN ('failed','unknown','canceled','succeeded') AND OLD.link_delivered_at IS NOT NULL
+    AND NEW.state_reason NOT IN ('download_failed','download_too_large','signature_untrusted_or_invalid','signer_not_allowed',
+      'installer_exit_nonzero','prerequisite_missing','incompatible_security_software','insufficient_disk_space',
+      'another_install_in_progress','staff_not_installed') THEN
+    SET NEW.state = 'pending_verification';
   END IF;
 END$$
 DELIMITER ;

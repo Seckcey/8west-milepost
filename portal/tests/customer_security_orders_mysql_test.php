@@ -159,7 +159,17 @@ check($claimed && count(array_filter($remote->calls,fn($v)=>$v==='gateway:instal
 $i=mp_csi_for_job($p,$device['id'],(int)$job['id']);
 $stage=mp_csi_report($p,$i,['job_id'=>(int)$job['id'],'action'=>'progress','outcome'=>'ok','stage'=>'downloading']);
 check($stage['state']==='claimed','early agent progress cannot consume ticket or skip delivery');
-$slowly=static function(string $url,...$rest)use($transport):array { if(str_ends_with($url,'installation-link'))sleep(3);return $transport($url,...$rest); };
+// The provider has 65 seconds for a paid order. No answer in that time delivers nothing and leaves the order as it was.
+$limit=null;
+$silent=static function(string $url,array $headers,int $timeout,...$rest)use($transport,&$limit):array {
+    if(!str_ends_with($url,'installation-link'))return $transport($url,$headers,$timeout,...$rest);
+    $limit=$timeout;return ['status'=>0,'error'=>'timeout','body'=>''];
+};
+$asked=['job_id'=>(int)$job['id'],'action'=>'link','ticket'=>$payload['ticket']];
+check(denied(fn()=>mp_csi_link($p,$i,$asked,$silent)) && $limit===65 && mp_csi_for_job($p,$device['id'],(int)$job['id'])['link_delivered_at']===null
+    && mp_csi_for_job($p,$device['id'],(int)$job['id'])['state']==='claimed','a provider that never answers a paid order hands over nothing');
+// Longer than the agent waits. A paid order keeps its own time limits.
+$slowly=static function(string $url,...$rest)use($transport):array { if(str_ends_with($url,'installation-link'))sleep(31);return $transport($url,...$rest); };
 $response=mp_csi_link($p,$i,['job_id'=>(int)$job['id'],'action'=>'link','ticket'=>$payload['ticket']],$slowly);
 check($response['installation_link']==='https://download.invalid/customer-private-never-persist','private URL returned only to claimed exact ticket');
 check($p->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='bitdefender_install_exchanges'")->fetchColumn()==0,

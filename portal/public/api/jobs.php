@@ -386,6 +386,11 @@ if ($method === 'GET') {
                 }
             }
         }
+        // Last look at the clock: an installation is not picked up by an agent that stopped waiting.
+        if (($job['job_type'] ?? null) === 'bitdefender_install' && ($customerInstall ?? null) === null && hrtime(true) > $installEvidence['until']) {
+            $pdo->rollBack();
+            json_out(['ok' => true, 'job' => null]);
+        }
         if (!$pdo->commit()) throw new RuntimeException('job claim commit failed');
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();
@@ -525,8 +530,12 @@ if ($method === 'POST') {
                     $output = cr_result_text($pdo, (int)$agent['id'], $jobId, $status, $exit);
                 }
                 if ($jobType === 'bitdefender_install') {
+                    // The same rule as for the link and the progress report: after a new enrollment the
+                    // computer's earlier key may not say how this installation ended.
+                    require_once __DIR__ . '/../../lib/bitdefender_link_exchange.php';
+                    try { bd_link_lock_agent($pdo, $agent); }
+                    catch (BdLinkRefused $refused) { throw new DesktopRefused('credential_changed', $refused->status); }
                     // Agent text could repeat the private link, so only the outcome code is kept.
-                    require_once __DIR__ . '/../../lib/bitdefender_deploy.php';
                     $output = bd_deploy_job_output($output);
                 }
                 if ($jobType === 'lan_install') {

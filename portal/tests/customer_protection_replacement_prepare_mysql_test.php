@@ -227,14 +227,16 @@ $GLOBALS['CONFIG']['security_gateway']=['enabled'=>true,'base_url'=>'https://lin
     'hmac_secret'=>str_repeat('a1',32),'customer_companies_enabled'=>true,'customer_tenant_slugs'=>['8west'],'deploy_enabled'=>true,
     'deploy_key_id'=>'deployer','deploy_hmac_secret'=>str_repeat('b2',32),'staff_install_workflow'=>true];
 $linkBodies=[];
-$linkTransport=static function(string $url,array $headers,int $timeout,int $max,string $method,string $body)use($transport,$benefitCustomer,$package,&$linkBodies):array {
+$linkDelay=12;
+$linkTransport=static function(string $url,array $headers,int $timeout,int $max,string $method,string $body)use($transport,$benefitCustomer,$package,&$linkBodies,&$linkDelay):array {
     if(!str_ends_with($url,'/installation-link'))return $transport($url,$headers,$timeout,$max,$method,$body);
     $linkBodies[]=json_decode($body,true);
-    sleep(3);
+    sleep(min($timeout,$linkDelay));
+    if($linkDelay>$timeout)return ['status'=>0,'error'=>'timeout','body'=>''];
     return ['status'=>200,'error'=>'','body'=>json_encode(['binding'=>$benefitCustomer['binding'],'package'=>['observed_at'=>gmdate('c')]+$package,
         'installation_link'=>'https://download.example.test/replacement'])];
 };
-$gw['grant']=['expires_at'=>time()+2];
+$gw['grant']=['expires_at'=>time()+10];
 $exchangeB=static fn():string=>bd_link_exchange($p,$keyB,(int)$jobB['id'],$deploymentB,$ticketB,$GLOBALS['CONFIG']['security_gateway'],$linkTransport);
 check(denied($exchangeB) && count($linkBodies)===1 && !isset($linkBodies[0]['workflow']) && bd_deploy_by_id($p,(int)$newB['deployment_id'])['link_delivered_at']===null
     && mp_cprp_state(mp_cprp_events($p,$stepB['step_id']))==='job_created','a replacement grant that expires during the link request delivers no link');
@@ -289,6 +291,18 @@ check($level==='ok' && mp_cprp_state(mp_cprp_events($p,$stepC['step_id']))==='wi
 check($level==='err' && $jobs($agentC)===0,'a withdrawn step is never installed');
 [$level]=mp_cprp_handle_install($p,$agentD,['id'=>1],$stepD['step_id'],$transport);
 check($level==='ok' && $jobs($agentD)===1 && $intentOf($agentD)['allocation_id']===$successorB,'D\'s job carries B\'s successor allocation (the current leaf)');
+// A Gateway that never answers D's link request: given up inside the agent's 30 seconds, nothing handed over, the reason stays.
+$deploymentD=bd_deploy_by_id($p,(int)$intentOf($agentD)['deployment_id']);
+$jobD=$p->query('SELECT * FROM jobs WHERE id='.(int)$deploymentD['job_id'])->fetch(PDO::FETCH_ASSOC);
+$p->exec("UPDATE jobs SET status='running',picked_at=UTC_TIMESTAMP() WHERE id=".(int)$jobD['id']);
+$keyD=$p->query('SELECT * FROM agents WHERE id='.(int)$agentD['id'])->fetch(PDO::FETCH_ASSOC);
+$linkDelay=40;$began=hrtime(true);
+check(denied(fn()=>bd_link_exchange($p,$keyD,(int)$jobD['id'],$deploymentD,json_decode($jobD['payload'],true)['ticket'],$GLOBALS['CONFIG']['security_gateway'],$linkTransport))
+    && (hrtime(true)-$began)/1e9<24,'a silent Gateway is given up before the agent gives up');
+$p->exec("UPDATE jobs SET status='error',exit_code=1,output='outcome=link_unavailable' WHERE id=".(int)$jobD['id']);
+bd_deploy_recover_from_job($p,bd_deploy_by_id($p,(int)$deploymentD['id']));
+$endedD=bd_deploy_by_id($p,(int)$deploymentD['id']);
+check($endedD['state']==='failed' && $endedD['link_delivered_at']===null,'no link left Milepost and the agent\'s later result changes nothing: '.$endedD['state_reason']);
 $agentE=$device();
 [$level]=$propose($agentE,(string)$agentB['id']);
 check($level==='err' && $jobs($agentE)===0 && $latestStep($agentE)===false,'a pending step with its job blocks any other proposal');

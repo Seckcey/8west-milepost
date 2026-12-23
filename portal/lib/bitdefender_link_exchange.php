@@ -133,8 +133,9 @@ function bd_link_reserve(PDO $pdo, array $agent, int $jobId, int $deploymentId, 
         $row = $checked['exchange'];
         if ($row['phase'] === 'idle') {
             $row['actor_role'] = $checked['actor']['role'];
-            // Included and replacement installations have their own proof and never carry the staff workflow.
-            $row['workflow'] = $staffWorkflow && $checked['receipt'] !== null && $checked['benefit'] === null
+            // Included and replacement installations have their own proof and never carry the staff workflow. Neither does a
+            // job an earlier version picked up: that version may have asked already, and every request must be the same.
+            $row['workflow'] = $staffWorkflow && $row['claimed_at'] !== null && $checked['receipt'] !== null && $checked['benefit'] === null
                 && mp_cprp_link_step($pdo, $checked['deployment']) === null ? BD_LINK_STAFF_WORKFLOW : '';
         } elseif ($row['actor_role'] !== $checked['actor']['role']) {
             throw new BdLinkRefused(409, 'customer_authorization_changed');
@@ -155,7 +156,7 @@ function bd_link_contact(PDO $pdo, int $deploymentId, string $owner): void
 {
     $st = tenant_prepare($pdo, 'UPDATE bitdefender_install_exchanges SET phase = \'contacted\', contacted_at = :now
         WHERE tenant_id = :tenant AND deployment_id = :deployment AND exchange_owner = :owner AND phase = \'reserved\'');
-    $st->execute(['now' => bd_utc(), 'tenant' => tenant_require(), 'deployment' => $deploymentId, 'owner' => $owner]);
+    bd_with_lock_wait($pdo, static fn() => $st->execute(['now' => bd_utc(), 'tenant' => tenant_require(), 'deployment' => $deploymentId, 'owner' => $owner]));
     if ($st->rowCount() !== 1) throw new BdLinkRefused(409);
 }
 
@@ -192,9 +193,9 @@ function bd_link_failure_reason(array $answer): string
  */
 function bd_link_exchange(PDO $pdo, array $agent, int $jobId, array $deployment, string $ticket, array $raw, ?callable $transport = null): string
 {
-    // Both limits start here, so waiting for the database counts too.
-    $deadline = mp_security_gateway_deadline(BD_DEPLOY_LINK_SECONDS);
-    $answerBy = mp_security_gateway_deadline(BD_AGENT_WAIT_SECONDS);
+    // Waiting for the database counts too, and the agent's own wait started when its request came in.
+    $answerBy = bd_agent_deadline();
+    $deadline = min($answerBy, mp_security_gateway_deadline(BD_DEPLOY_LINK_SECONDS));
     $id = (int)$deployment['id'];
     // An operator who switches installation off stops queued work too. Nothing was delivered.
     $config = mp_security_gateway_deploy_config($raw);
@@ -238,6 +239,8 @@ function bd_link_exchange(PDO $pdo, array $agent, int $jobId, array $deployment,
         bd_deploy_mark_link_issued($pdo, $id);
         if (!bd_deploy_consume_ticket($pdo, $id, (int)$agent['id'], $ticket)) throw new RuntimeException('Ticket unavailable');
         bd_exchange_settle($pdo, $id, 'delivered');
+        // The last moment to take it all back: nothing is recorded as delivered to an agent that is gone.
+        if ($answerBy !== null && hrtime(true) > $answerBy) throw new RuntimeException('Installer link too late');
     });
     return $answer['data']['installation_link'];
 }
