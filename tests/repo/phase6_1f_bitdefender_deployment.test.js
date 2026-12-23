@@ -138,7 +138,8 @@ test('an ambiguous match is settled only by an authorized operator choosing from
     /function bd_match_items\([\s\S]*?bd_deploy_ledger_links\(\$pdo, \$companyRef\)[\s\S]*?bd_deploy_apply_ledger_links\(\$endpoints, \$links, \$agentId\)/);
   assert.match(STORE, /\$endpoints = bd_match_items\(\$pdo, \(int\)\$computer\['id'\], \$listing, null, !\$unsure\);/,
     'the ledger must be applied before scoring');
-  assert.match(STORE, /SELECT agent_id, endpoint_ref, state, match_confidence FROM bitdefender_deployments\n\s+WHERE tenant_id = :tenant AND endpoint_ref IS NOT NULL/);
+  assert.match(STORE, /SELECT d\.agent_id, d\.endpoint_ref, d\.state, d\.match_confidence FROM bitdefender_deployments d\n\s+JOIN agents a ON a\.id = d\.agent_id AND a\.tenant_id = :agent_tenant\n\s+WHERE d\.tenant_id = :tenant AND d\.endpoint_ref IS NOT NULL AND a\.is_archived = 0'/,
+    'the ledger stays inside the tenant, and an archived computer owns nothing');
   assert.ok(!/bd_deploy_match_confidence\(\$(?:agentRow|computer), \$listing/.test(STORE), 'never score the raw listing');
   assert.match(STORE, /\['confidence' => 'confirmed', 'endpoint_ref' => \(string\)\$endpointRef\], true\)/);
   assert.match(AGENT_PAGE, /\$action === 'bitdefender_confirm_match'/);

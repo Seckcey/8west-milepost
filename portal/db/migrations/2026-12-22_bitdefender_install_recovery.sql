@@ -9,8 +9,9 @@
    bitdefender_match_decisions: what a person answered about one Bitdefender record that has this
    computer's name: the same computer, or an old record.
 
-   bitdefender_match_reviews: the computer name, answers and record owners an approval was given with, for
-   an installation that starts later than its approval (included protection and replacements). */
+   bitdefender_match_reviews: the computer name, answers and record owners an approval was given with. An
+   installation that starts later than its approval (included protection and replacements) is compared
+   with them, and so is the name a computer has when Bitdefender's evidence is checked. */
 SET NAMES utf8mb4;
 SET time_zone = '+00:00';
 
