@@ -77,6 +77,7 @@ function bd_deploy_known_text(string $code): ?string
         'benefit_refused' => 'The request for included protection was refused.',
         'replacement_requires_preparation' => 'Record the replacement computer before installing its protection.',
         'replacement_not_included' => 'This replacement does not qualify for included protection.',
+        'group_none' => 'No computer was ticked, so nothing was installed. Tick at least one.',
         'group_too_many' => 'Choose at most 10 computers at a time.',
         'group_other_client' => 'This computer does not belong to this client.',
         'group_server' => 'This is a Windows server, or Milepost cannot tell. Installing on a server from Milepost has not been tested yet, so review it by itself.',

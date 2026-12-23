@@ -150,6 +150,7 @@ jobs:
           php portal/tests/bitdefender_deploy_panel_test.php
           php portal/tests/bitdefender_protection_status_test.php
           php portal/tests/bitdefender_computer_status_test.php
+          php portal/tests/bitdefender_group_view_test.php
           php portal/tests/bitdefender_protection_client_test.php
           php portal/tests/bitdefender_workspace_test.php
           php portal/tests/bitdefender_customers_test.php

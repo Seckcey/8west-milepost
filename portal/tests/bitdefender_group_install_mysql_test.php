@@ -1,12 +1,12 @@
 <?php
-/** One review and one submission for up to ten computers of one client, against the real ledger, jobs and audit log. */
+/** One review and one submission for up to ten computers of one client, against the real ledger, jobs and audit log, and the page with real sessions. */
 declare(strict_types=1);
 require_once __DIR__ . '/computer_read_mysql_fixture.php';
 $gateway = ['enabled' => true, 'base_url' => 'https://gateway.example.invalid', 'tenant_slugs' => ['8west'],
     'key_id' => 'reader', 'hmac_secret' => bin2hex(random_bytes(32)), 'customer_companies_enabled' => true,
     'customer_tenant_slugs' => ['8west'], 'deploy_enabled' => true, 'deploy_key_id' => 'deployer',
     'deploy_hmac_secret' => bin2hex(random_bytes(32))];
-[$pdo, $app] = computer_test_portal([], ['security_gateway' => $gateway, 'customer_protection' => [
+[$pdo, $app] = computer_test_portal(['bitdefender_group'], ['security_gateway' => $gateway, 'customer_protection' => [
     'enabled' => true, 'bridge_key' => bin2hex(random_bytes(32)), 'gateway' => ['origin' => $gateway['base_url'],
         'key_id' => 'milepost-customer-allocations', 'secret' => bin2hex(random_bytes(32))]]]);
 foreach (['2026-09-11_bitdefender_deployments.sql', '2026-09-14_bitdefender_customer_deployments.sql',
@@ -73,8 +73,7 @@ PHP);
 $errors = "$app/errors.log";
 ini_set('error_log', $errors);
 require "$app/gateway.php";
-require_once "$app/lib/bitdefender_group_install.php";
-require_once "$app/lib/bitdefender_workspace.php";
+require_once "$app/lib/bitdefender_group_view.php";
 $binding = ['tenant' => '8west', 'customer_id' => $customerId, 'company_ref' => 'cmp_' . str_repeat('a', 32), 'mapping_revision' => 1];
 $modules = array_fill_keys(array_keys(mp_bd_workspace_module_labels()), 'disabled');
 $modules['antimalware'] = 'enabled';
@@ -395,7 +394,9 @@ $eleven = range(30, 40);
 $calls = [];
 $refused(['agent_ids' => array_map('strval', $eleven)] + $post, $tech, 'group_too_many');
 ft_same([bd_deploy_reason_text('group_too_many'), []], [($view = $look($eleven, $tech))['error'], $view['computers']], 'no review of eleven either');
-foreach ([[], ['30', 'x'], '30', ['30', ['31']], ['0']] as $ids) $refused(['agent_ids' => $ids] + $post, $tech, 'form_invalid');
+foreach ([['30', 'x'], '30', ['30', ['31']], ['0']] as $ids) $refused(['agent_ids' => $ids] + $post, $tech, 'form_invalid');
+$refused(['agent_ids' => []] + $post, $tech, 'group_none');
+$refused(array_diff_key($post, ['agent_ids' => 1]), $tech, 'group_none');
 $refused($post, ['role' => 'viewer'] + $tech, 'role_not_allowed');
 $refused(['review_token' => str_repeat('a', 48)] + $post, $tech, 'review_expired');
 $view = $look([30, 31], $tech);
@@ -445,6 +446,100 @@ ft_same('deployment_in_flight', $look([47], $tech)['refused'][47]['reason'] ?? n
 $pdo->exec("UPDATE customer_security_installations SET state='refused' WHERE agent_id=47");
 ft_same([47], array_keys($look([47], $tech)['computers']), 'afterwards it can be chosen');
 $passed('a computer that a paid order holds');
+
+/* ── The page, with real sessions ── */
+$pdo->exec('CREATE TABLE IF NOT EXISTS inventory(agent_id INT UNSIGNED PRIMARY KEY, data_json JSON, updated_at DATETIME)');
+$pdo->prepare('INSERT INTO inventory(agent_id,data_json,updated_at) VALUES(57,?,UTC_TIMESTAMP())')->execute([json_encode(['software' => [['name' => 'Sophos Endpoint Agent']]])]);
+$pdo->exec("UPDATE agents SET display_name='Front <b>desk</b>' WHERE id=56");
+$pdo->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP()-INTERVAL 1 HOUR WHERE id=58');
+// The Gateway notes whether the person's session is free while it answers. Something else can happen meanwhile.
+core_test_put("$app/page.php", <<<'PHP'
+<?php
+function mp_security_gateway_transport(string $url, array $headers, int $timeout, int $max, string $method, string $body): array
+{
+    $state = unserialize(file_get_contents(__DIR__ . '/page-state'));
+    $list = basename($url);
+    $session = @fopen(__DIR__ . '/sess_' . $_COOKIE['EIGHTWEST_RMM'], 'r');
+    file_put_contents(__DIR__ . '/page-calls', "$method $list" . ($session === false || flock($session, LOCK_EX | LOCK_NB) ? '' : ' while the session is held') . "\n", FILE_APPEND);
+    if ($session !== false) fclose($session);
+    require_once __DIR__ . '/meanwhile.php';
+    if ($method !== 'GET' || !isset($state[$list])) return ['status' => 504, 'error' => '', 'body' => '{"error":{"message":"refused"}}'];
+    return ['status' => 200, 'error' => '', 'body' => json_encode(['binding' => $state['binding'], 'source_mode' => 'live',
+        'observed_at' => gmdate('c'), 'items' => $state[$list]], JSON_THROW_ON_ERROR)];
+}
+PHP);
+$address = ft_test_http_start($app, ['-d', "auto_prepend_file=$app/page.php", '-d', 'session.serialize_handler=php_serialize']);
+$signIn = static function (int $uid) use ($app): array {
+    $sid = bin2hex(random_bytes(16));
+    core_test_put("$app/sess_$sid", serialize(['uid' => $uid, 'auth_origin' => 'local', 'csrf' => $csrf = bin2hex(random_bytes(32))]));
+    return ['file' => "$app/sess_$sid", 'cookie' => "Cookie: EIGHTWEST_RMM=$sid", 'csrf' => $csrf];
+};
+$kept = static fn(array $person): array => is_file($person['file']) ? unserialize(file_get_contents($person['file']), ['allowed_classes' => false]) : [];
+$visit = static function (string $route, array $person, ?array $form = null, string $meanwhile = '', array $lists = []) use ($app, $binding, $package, &$shown): array {
+    core_test_put("$app/page-state", serialize($lists + ['binding' => $binding, 'packages' => [$package], 'endpoints' => []]));
+    core_test_put("$app/meanwhile.php", "<?php\n$meanwhile");
+    core_test_put("$app/page-calls", '');
+    $answer = ft_test_request($route, $form === null ? 'GET' : 'POST', $form === null ? null : http_build_query($form + ['csrf' => $person['csrf']]),
+        [$person['cookie'], 'Content-Type: application/x-www-form-urlencoded']);
+    $shown[] = [$answer[1], $answer[2]];
+    return [...$answer, file("$app/page-calls", FILE_IGNORE_NEW_LINES)];
+};
+$both = ['GET packages', 'GET endpoints'];
+$person = $signIn(3);
+[$status, $html, $headers, $calls] = $creates(0, static fn() => $visit(bd_group_url(1, [56, 57, 58, 72]), $person), 'opening the review creates nothing');
+ft_same([200, $both, true], [$status, $calls, str_contains($headers['cache-control'], 'no-store')], 'it reads each list once, and other pages do not wait for it');
+preg_match_all('/name="agent_ids\[\]" value="(\d+)"( checked)?>/', $html, $boxes, PREG_SET_ORDER);
+ft_same([56 => true, 57 => false, 58 => true], array_map(static fn(array $box): bool => isset($box[2]), array_column($boxes, null, 1)), 'the one with other antivirus starts without a tick');
+foreach (['Front &lt;b&gt;desk&lt;/b&gt;', 'Already has Sophos Endpoint Agent', 'Offline.', 'Sample AV', e(bd_deploy_reason_text('group_server')),
+    e(bd_customer_install_url(1, 72))] as $text) ft_check(str_contains($html, $text), "the page says $text");
+ft_same(1, preg_match('/name="review_token" value="([a-f0-9]{48})"/', $html, $token), 'one review');
+ft_same([56, 57, 58], array_keys($kept($person)['bd_customer_reviews'][$token[1]]['computers'] ?? []), 'the session keeps the three that can be installed');
+$passed('the review page');
+
+$form = ['review_token' => $token[1], 'package_ref' => $package['package_ref'], 'agent_ids' => ['56', '58']];
+$list = bd_group_url(1);
+$to = mp_bd_workspace_url('computers', 1);
+$notice = static fn(): ?array => $kept($person)['bd_group_notice'] ?? null;
+foreach ([[['csrf' => str_repeat('0', 64)] + $form, 403, null], [array_diff_key($form, ['agent_ids' => 1]), 303, 'group_none']] as [$wrong, $expected, $reason]) {
+    [$status, , $headers, $calls] = $creates(0, static fn() => $visit($list, $person, $wrong), 'nothing is created');
+    ft_same([$expected, [], $reason === null ? null : bd_deploy_reason_text($reason)], [$status, $calls, $notice()['result']['error'] ?? null], 'and Bitdefender is not asked');
+}
+$passed('a wrong form token, or no computer ticked');
+foreach ([2 => 'they start', 0 => 'sent again it adds nothing'] as $new => $label) {
+    [$status, , $headers, $calls] = $creates($new, static fn() => $visit($list, $person, $form), $label);
+    ft_same([303, $to, $both], [$status, $headers['location'], $calls], 'back to the client');
+    ft_same(['tenant' => 1, 'client' => 1], array_diff_key($notice(), ['result' => 1]), 'the result waits for this client');
+    ft_same([null, [56 => true, 58 => true]], [$notice()['result']['error'], $lines($notice()['result'])], $label);
+}
+ft_same([1, 0, 1], [$complete(56), $installs(57), $complete(58)], 'only the ticked computers');
+$passed('the confirmation');
+
+$end = ['signed out' => "@unlink(__DIR__ . '/sess_' . \$_COOKIE['EIGHTWEST_RMM']);", 'without rights' => "db()->exec('UPDATE users SET is_active=0 WHERE id=3');"];
+foreach ($end as $label => $meanwhile) {
+    $person = $signIn(3);
+    [$status, $html, , $calls] = $creates(0, static fn() => $visit(bd_group_url(1, [59, 60]), $person, null, $meanwhile), "$label during the review");
+    ft_same([403, false, $both, false], [$status, str_contains($html, 'review_token'), $calls, isset($kept($person)['bd_customer_reviews'])], "$label: no review is shown or kept");
+    $pdo->exec('UPDATE users SET is_active=1 WHERE id=3');
+    $person = $signIn(3);
+    [, $html] = $visit(bd_group_url(1, [59, 60]), $person);
+    ft_same(1, preg_match('/name="review_token" value="([a-f0-9]{48})"/', $html, $token), 'a review');
+    $seen = $newest();
+    $creates(0, static fn() => $visit($list, $person, ['review_token' => $token[1], 'agent_ids' => ['59', '60']] + $form, $meanwhile), "$label during the installation");
+    ft_same(array_fill(0, 2, 'reason=customer_authorization_changed'), [$refusal(59), $refusal(60)], "$label: nothing starts");
+    $pdo->exec('UPDATE users SET is_active=1 WHERE id=3');
+    $passed("$label while Bitdefender answers");
+}
+
+[$status, $html, , $calls] = $visit(bd_group_url(1, [59]), $person = $signIn(1), null, '', ['endpoints' => null]);
+ft_same([200, true, false], [$status, str_contains($html, e(bd_deploy_reason_text('customer_gateway_unavailable'))), str_contains($html, '<form method="post" action="bitdefender_group')], 'an unread list offers nothing');
+$route = bd_group_url(1, [59]);
+foreach ([[bd_group_url(2, [59]), $person, 404], ["$route&agent_id=59", $person, 404], ['bitdefender_group.php', $person, 404],
+    [$route, ['cookie' => 'Cookie: EIGHTWEST_RMM=' . str_repeat('0', 32)] + $person, 302]] as $try => [$address_of, $who, $expected]) {
+    [$status, , , $calls] = $visit($address_of, $who);
+    ft_same([$expected, []], [$status, $calls], "refused before Bitdefender is asked, try $try");
+}
+ft_same(405, ft_test_request($route, 'PUT', '', [$person['cookie']])[0], 'only GET and POST');
+$passed('who may open it, and for which client');
 
 /* ── No private data where it does not belong ── */
 $tickets = array_map(static fn(string $payload): string => json_decode($payload, true)['ticket'], $pdo->query('SELECT payload FROM jobs')->fetchAll(PDO::FETCH_COLUMN));

@@ -208,7 +208,7 @@ $expect = [
     'customer_monitoring.php' => 'clients.php', 'network_integrations.php' => 'clients.php', 'suite_customer_metadata.php' => 'clients.php',
     'onboarding.php' => 'index.php', 'westy_diag.php' => 'westy.php', 'security.php' => 'bitdefender.php',
     // a client's report and its compliance pack are tabs of the client (D7): they light Clients & computers, as their crumb says
-    'bitdefender_provision_review.php' => 'bitdefender.php', 'client_report.php' => 'clients.php', 'compliance_pack.php' => 'clients.php',
+    'bitdefender_provision_review.php' => 'bitdefender.php', 'bitdefender_group.php' => 'bitdefender.php', 'client_report.php' => 'clients.php', 'compliance_pack.php' => 'clients.php',
     'script_catalog.php' => 'automation.php', 'script_library_import.php' => 'automation.php', 'automation_approvals.php' => 'automation.php',
     'policy_preview.php' => 'policies.php', 'email_test.php' => 'tenants.php', 'android_devices.php' => 'mobile_devices.php',
     'android_enrollment.php' => 'mobile_devices.php', 'android_reconcile.php' => 'mobile_devices.php',

@@ -11,10 +11,10 @@ require_once __DIR__ . '/bitdefender_deploy_store.php';
 
 const BD_GROUP_MAX_COMPUTERS = 10;
 
-/** The chosen computers without repeats, or null when this is not a list of them. */
+/** The chosen computers without repeats, or null when this is not a list of them. A form without a tick sends none. */
 function bd_group_ids(mixed $posted): ?array
 {
-    if (!is_array($posted) || $posted === []) return null;
+    if (!is_array($posted ??= [])) return null;
     $ids = [];
     foreach ($posted as $id) {
         if (!(is_int($id) || is_string($id)) || preg_match('/^[1-9][0-9]{0,9}$/D', (string)$id) !== 1) return null;
@@ -28,6 +28,7 @@ function bd_group_request_refusal(PDO $pdo, array $user, ?array $ids, array $raw
 {
     if (!bd_deploy_role_allowed($user, $raw)) return 'role_not_allowed';
     if ($ids === null) return 'form_invalid';
+    if ($ids === []) return 'group_none';
     if (count($ids) > BD_GROUP_MAX_COMPUTERS) return 'group_too_many';
     $slug = bd_deploy_allowed_tenant_slug($pdo, $raw);
     if ($slug === null) return 'tenant_not_enabled';
