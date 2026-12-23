@@ -33,7 +33,7 @@ $pdo->exec("INSERT INTO clients(id,tenant_id,name,suite_customer_id) VALUES(3,1,
 $tokens = [];
 $newAgent = $pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,agent_uid,auth_token_hash,hostname,os_name,agent_version,capabilities_json,last_seen_at)
     VALUES(?,?,?,UUID(),?,?,'Windows 11','1.32.0',JSON_ARRAY('bitdefender_install','powershell_jobs'),UTC_TIMESTAMP())");
-foreach (range(10, 129) as $id) {
+foreach (range(10, 134) as $id) {
     $tokens[$id] = bin2hex(random_bytes(32));
     $newAgent->execute([$id, $id === 70 ? 2 : 1, $id === 70 ? 2 : 1, hash('sha256', $tokens[$id]), "Sample-$id"]);
 }
@@ -47,6 +47,8 @@ core_test_put("$app/fake_gateway.php", <<<'PHP'
 function mp_security_gateway_transport(string $url, array $headers, int $timeout, int $max, string $method, string $body): array
 {
     $g = json_decode(file_get_contents(__DIR__ . '/gateway.json'), true, 64, JSON_THROW_ON_ERROR);
+    // Another client with a Bitdefender company of its own, when a case provides one.
+    if (isset($g['second']) && str_contains($url, $g['second']['binding']['customer_id'])) $g = $g['second'] + $g;
     $route = str_ends_with($url, '/installation-link') ? 'link' : basename($url);
     file_put_contents(__DIR__ . '/gateway.log', json_encode([$route, $method, $body]) . "\n", FILE_APPEND);
     $fail = static fn(int $status, ?string $reason): array => ['status' => $status, 'error' => '',
@@ -60,6 +62,7 @@ function mp_security_gateway_transport(string $url, array $headers, int $timeout
     sleep(min($slow, $timeout));
     if ($slow > $timeout) return ['status' => 0, 'error' => 'timeout', 'body' => ''];
     // The account's own company, when a case provides it.
+    if (($g['account']['down'] ?? false) && !str_contains($url, '/customers/') && (isset($g['account']['details'][$route]) || in_array($route, ['summary', 'endpoints'], true))) return $fail(504, null);
     if (isset($g['account']['details'][$route])) return ['status' => 200, 'error' => '', 'body' => json_encode(['endpoint' => $g['account']['details'][$route]])];
     if (isset($g['account']) && !str_contains($url, '/customers/') && in_array($route, ['summary', 'endpoints'], true)) {
         if ($route === 'endpoints') return ['status' => 200, 'error' => '', 'body' => json_encode(['items' => $g['account']['items'], 'count' => count($g['account']['items']), 'limit' => MP_SECURITY_GATEWAY_MAX_ENDPOINTS])];
@@ -73,7 +76,7 @@ function mp_security_gateway_transport(string $url, array $headers, int $timeout
             'minimum_endpoint_commitment' => 0])];
     }
     if ($route === 'customer-companies' && isset($g['companies'])) return ['status' => 200, 'error' => '', 'body' => json_encode($g['companies'])];
-    // Only the first client has a Bitdefender company.
+    // Only the first client has a Bitdefender company, unless a case says otherwise.
     if (!str_contains($url, $g['binding']['customer_id'])) return $fail(409, 'not_mapped');
     $envelope = ['binding' => $g['binding'], 'source_mode' => 'live', 'observed_at' => gmdate('c')];
     if ($method === 'GET' && in_array($route, ['packages', 'endpoints'], true)) {
@@ -1787,6 +1790,99 @@ $pdo->exec("UPDATE customer_security_installations SET state='refused' WHERE age
 ft_same(['ok', ['pending_verification', null, 'none']], [$says(125, $refOf(125), 'old_record'), $linked($id)], 'afterwards it is saved');
 $gatewayIs();
 $passed('an answer never reopens an installation while a paid order holds the computer');
+
+/* ── 28. An old record and a new installation ── */
+// Bitdefender verified an installation in the account's own company and later stopped listing the computer. The Gateway
+// keeps such a record for good, so nothing but the account's latest complete report can say that it is gone.
+$verified = static function (int $agent) use ($legacy, $reconcile, $recordOf, $refOf, $linked, $record, $pdo): int {
+    $id = $legacy($agent, null);
+    $pdo->prepare("UPDATE jobs SET status='done', output='outcome=ok' WHERE id=?")->execute([$record($id)['job_id']]);
+    $reconcile($id, null, $agent, $recordOf($agent));
+    ft_same(['succeeded', $refOf($agent), 'high'], $linked($id), "an earlier installation on $agent is verified");
+    return $id;
+};
+$lost = static function (int $agent, array $over = [], array $also = []) use ($account, $recordOf, $refOf, $forgotten): array {
+    $report = $account('live', 120, [$forgotten + $recordOf($agent), $recordOf(99), ...$also])['account'];
+    return ['account' => $over + $report + ['details' => [$refOf($agent) => $forgotten + $recordOf($agent, ['detail_state' => 'stale', 'detail_reason' => 'freshness_expired'])]]];
+};
+/** The page and a confirmed form give the same reason, and no job appears. */
+$refuses = static function (int $agent, array $over, string $why, string $label) use ($gatewayIs, $screen, $review, $installs): void {
+    $gatewayIs($over);
+    $jobs = $installs($agent);
+    ft_same([$why, ['err', bd_deploy_reason_text($why)], $jobs], [$screen($agent)['eligibility']['reason'], $review($agent)[0], $installs($agent)], $label);
+};
+$verified(130);
+$gatewayIs($lost(130));
+$page = $screen(130);
+ft_same([['ok' => true, 'reason' => 'ok'], true, null, 'unprotected'], [$page['eligibility'], $page['may_request'], $page['provider_endpoint'], $page['protection']['key']],
+    'a record that is in no current report holds nothing');
+ft_same(['ok', 2], [$review(130)[0][0], $installs(130)], 'the new installation starts');
+$wire = $poll(130);
+ft_same('ok', $run(130, $wire['id'], json_decode($wire['payload'], true)['ticket']), 'and runs to its end on the computer');
+$gatewayIs(['endpoints' => [$recordOf(130, ['endpoint_ref' => $other(130)])]] + $lost(130));
+$worker();
+$id = (int)$row('SELECT MAX(id) id FROM bitdefender_deployments WHERE agent_id=130')['id'];
+ft_same([['succeeded', $other(130), 'high'], 'already_protected'], [$linked($id), $screen(130)['eligibility']['reason']], 'the new record verifies it');
+$passed('a computer Bitdefender no longer lists gets a new installation, from the form to the verified record');
+
+$verified(131);
+$current = $account('live', 120, [$recordOf(131)])['account'];
+foreach (['no answer for the client' => [['fail' => ['endpoints' => [504, 'provider_timeout']]] + $lost(131), 'customer_gateway_slow'],
+    'a client without a company' => [['fail' => ['endpoints' => [409, 'not_mapped'], 'packages' => [409, 'not_mapped']]] + $lost(131), 'customer_company_not_linked'],
+    'a client report with a damaged record' => [['endpoints' => [['machine_type' => 'toaster'] + $recordOf(99)]] + $lost(131), 'customer_gateway_unavailable'],
+    'its name in the client report' => [['endpoints' => [$recordOf(131, ['endpoint_ref' => $other(131)])]] + $lost(131), 'match_needs_answer'],
+    'an account that still sees it' => [['account' => $current + ['details' => [$refOf(131) => $recordOf(131, ['observed_at' => $current['at']])]]], 'already_protected'],
+    'an account report from two hours ago' => [$lost(131, ['at' => gmdate('Y-m-d\TH:i:s\Z', time() - 7200)]), 'provider_evidence_stale'],
+    'an account report that says it is incomplete' => [$lost(131, ['status' => 'stale']), 'provider_evidence_stale'],
+    'an account report with fewer computers than it counts' => [$lost(131, ['count' => 3]), 'provider_evidence_stale'],
+    'another record with its name in the account' => [$lost(131, [], [$recordOf(131, ['endpoint_ref' => $other(131)])]), 'record_elsewhere'],
+    'an account nobody can read' => [$lost(131, ['down' => true]), 'customer_gateway_unavailable']] as $label => [$over, $why]) {
+    $refuses(131, $over, $why, "$label still blocks");
+}
+// The client's list names this record its own way, so an answer there decides about that record only.
+$gatewayIs(['endpoints' => [$recordOf(131, ['endpoint_ref' => $other(131)])]] + $lost(131));
+ft_same('ok', $says(131, $other(131), 'same_computer'), 'staff know that record');
+ft_same('already_protected', $screen(131)['eligibility']['reason'], 'the client report lists this computer');
+ft_same(['ok', 'ok'], [$says(131, $other(131), 'old_record'), $screen(131)['eligibility']['reason']], 'and an old record in both lists blocks nothing');
+$gatewayIs(['fail' => [$refOf(131) => [404, null]]] + $lost(131, ['status' => 'stale']));
+ft_same('ok', $screen(131)['eligibility']['reason'], 'nor does a record the Gateway never heard of, as before');
+// Accounts without client companies have only the account's report.
+$whole = static fn(): string => bd_deploy_page_context(db(), $agentRow(131), $tech, ['customer_companies_enabled' => false] + $raw)['eligibility']['reason'];
+$gatewayIs($lost(131));
+ft_same('ok', $whole(), 'the same rule without client companies');
+$gatewayIs($lost(131, ['status' => 'stale']));
+ft_same('provider_evidence_stale', $whole(), 'and the same limit');
+$create(131);
+$refuses(131, $lost(131), 'deployment_in_flight', 'an open installation still blocks');
+$id = $legacy(132, $refOf(132));
+$refuses(132, $lost(132), 'deployment_in_flight', 'an installation that waits for proof still blocks');
+$pdo->prepare("UPDATE bitdefender_deployments SET state='unknown', state_reason='enrollment_overdue', endpoint_ref=? WHERE id=?")->execute([$refOf(132), $id]);
+$refuses(132, $lost(132), 'deployment_in_flight', 'and so does one an earlier release closed without proof');
+$passed('an old record blocks only while a report can still show this computer');
+
+// The computer belongs to another client now. Its record stays in the company it was installed for.
+$moved = ['second' => ['binding' => ['customer_id' => '11234567-89ab-4def-8123-456789abcdef', 'company_ref' => 'cmp_' . str_repeat('b', 32)] + $binding, 'endpoints' => [], 'fail' => []]];
+$id = $waitingFor(133);
+$gatewayIs(['endpoints' => [$recordOf(133)]]);
+$worker();
+ft_same(['succeeded', $refOf(133), 'high'], $linked($id), 'installed and verified for the first client');
+$pdo->exec('UPDATE agents SET client_id=3 WHERE id=133');
+$refuses(133, $moved + ['endpoints' => [$recordOf(133)]], 'record_elsewhere', 'the former client still lists it');
+$refuses(133, $moved + ['endpoints' => [$recordOf(133, ['endpoint_ref' => $other(133)])]], 'record_elsewhere', 'or a record with its name');
+$refuses(133, $moved + ['fail' => ['endpoints' => [504, 'provider_timeout']]], 'customer_gateway_unavailable', 'a former client nobody can read is no answer');
+$gatewayIs($moved);
+ft_same([true, null], [$screen(133)['may_request'], $screen(133)['provider_endpoint']], 'the former client no longer lists it');
+$gatewayIs($moved + ['fail' => ['endpoints' => [409, 'not_mapped']]]);
+ft_same(true, $screen(133)['may_request'], 'a former client without a company has no list');
+$gatewayIs();
+$asked = count($calls('endpoints'));
+ft_same(true, $screen(134)['may_request'], 'a computer without an earlier installation');
+ft_same(1, count($calls('endpoints')) - $asked, "costs one look at its client's list, as before");
+$pdo->exec('UPDATE agents SET client_id=1 WHERE id=133');
+$refuses(133, ['endpoints' => [$recordOf(133)]], 'already_protected', 'back with the first client it is the protected computer again');
+$gatewayIs();
+ft_same(true, $screen(133)['may_request'], "until that client's report no longer lists it, as before");
+$passed('a computer that moved to another client is checked with the company that has its record');
 
 /* ── Never stored, never repeated ── */
 foreach ($pdo->query("SELECT table_name t FROM information_schema.tables WHERE table_schema=DATABASE()")->fetchAll(PDO::FETCH_COLUMN) as $table) {

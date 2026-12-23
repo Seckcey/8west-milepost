@@ -557,6 +557,33 @@ function bd_deploy_settlement_lists(PDO $pdo, array $deployment, ?array $owner, 
 }
 
 /**
+ * Why the record of this computer's last installation still blocks a new one, or null. The Gateway keeps every record of
+ * the account's own company for good, and a computer can move to another client. So an old record counts only while the
+ * list it belongs to shows it, or another one that may be this computer. Without that list nobody knows.
+ *
+ * $company is the present client's Bitdefender company. The caller has read that list itself.
+ */
+function bd_deploy_old_record_reason(PDO $pdo, array $computer, array $deployment, ?string $company, string $slug, array $raw, ?callable $transport): ?string
+{
+    if (bd_customer_deployment($deployment)) {
+        $receipt = bd_customer_sound_receipt($pdo, $deployment);
+        if ($receipt === null || $receipt['binding']['company_ref'] === $company) return null;
+        $read = bd_customer_read_explained($slug, $receipt['binding']['customer_id'], 'endpoints', $raw, $transport);
+        // Without a client that has that company, its list can never be read again.
+        if (($read['ok'] ?? false) !== true) return mp_bd_customer_failure($read) === 'not_mapped' ? null : 'customer_gateway_unavailable';
+        $company = $read['binding']['company_ref'];
+    } else {
+        $read = bd_deploy_account_list($slug, $raw, $transport);
+        if (!$read['ok']) return 'customer_gateway_unavailable';
+        if (!$read['complete']) return 'provider_evidence_stale';
+        $company = null;
+    }
+    try {
+        return in_array(bd_match_result($pdo, $computer, $read['data'], $company)['result'], ['installed', 'possible'], true) ? 'record_elsewhere' : null;
+    } catch (BdMatchAnswersUnavailable) { return 'customer_evidence_unavailable'; }
+}
+
+/**
  * An admin or technician checked the computer itself. Accepted only for a computer waiting to be checked,
  * with its job over and fresh lists without a possible match. When Milepost can never ask the installation's
  * own company again, the person has to say in other words that nothing but their own look counts: a computer
