@@ -191,7 +191,9 @@ function bd_customer_replacement_render(array $m, array $context): void
     // A recorded one can be installed only while any other installation could start. What stops only it is said before anyone presses.
     $waits = $replacement['enabled'] && $context['may_request'] && in_array($step['state'] ?? null, ['proposed', 'prepared'], true);
     $refusal = $waits ? $step['refusal'] ?? null : null;
-    $mayRecord = ($step === null || ($waits && !empty($replacement['candidates']))) && $context['may_request'] && !empty($m['installationReview']);
+    // A withdrawn one leaves this computer as free as before: another was chosen meanwhile, and it may have been this one after all.
+    $mayRecord = (in_array($step['state'] ?? null, [null, 'withdrawn'], true) || $waits) && $replacement['enabled'] && !empty($replacement['candidates'])
+        && $context['may_request'] && !empty($m['installationReview']);
     $next = bd_customer_replacement_next($replacement, $context);
     $corrects = $mayRecord && $next === 'install';   // the recorded one can be installed, so recording another comes second
     $name = (string)($m['installationAgent']['display_name'] ?: $m['installationAgent']['hostname']);
@@ -216,7 +218,7 @@ function bd_customer_replacement_render(array $m, array $context): void
             'job_created' => $installing ? "Bitdefender is being installed on $name. Next is step 4. Until then the included protection has not moved."
                 : 'Installation started for the moved protection. Finish the replacement once this computer is protected.',
             'completed' => "Replacement finished. The client's included protection now belongs to $name.",
-            default => 'This replacement was withdrawn by a newer one. Nothing was installed for it.',
+            default => 'This replacement was withdrawn by a newer one. Nothing was installed for it.' . ($mayRecord ? ' If this is the right computer after all, record it again.' : ''),
         }) ?></p>
         <?php if ($from !== '' && !$named): ?><p>Old computer: <strong><?= e($from) ?></strong></p><?php endif; ?>
         <?php if ($refusal !== null): ?>

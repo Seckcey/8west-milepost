@@ -522,6 +522,20 @@ $sent=bd_test_form($reviewPage($agentY,1,str_repeat('b',48)),'replacement_instal
 [$level,$message]=mp_cprp_handle_post($p,$agentY,['id'=>1],$sent,null,$transport);
 check($sent['step_ref']===$again['step_id'] && $level==='ok' && $jobs($agentY)===1,'and this one is installed: '.$message);
 
+// 13b2. Recorded on Y, then on Z, then it was Y after all: Y's page has the form again, and what it sends is installed there.
+[$agentX]=$originalUnit();$agentY=$device();
+[$first]=$propose($agentY,(string)$agentX['id']);
+$agentZ=$device();
+[$level]=$propose($agentZ,(string)$agentX['id']);
+$offered=$reviewPage($agentY,1,str_repeat('b',48));
+check([$first,$level]===['ok','ok'] && mp_cprp_state(mp_cprp_events($p,$latestStep($agentY)['step_id']))==='withdrawn' && bd_test_form($offered,'replacement_install')===null
+    && bd_test_button_confirms($offered,'replacement_propose','Record replacement') && str_contains($offered,'<option value="'.$agentX['id'].'">'),'the computer whose replacement was withdrawn can be recorded again');
+[$level,$message]=$propose($agentY,(string)$agentX['id']);
+check($level==='ok' && mp_cprp_state(mp_cprp_events($p,$latestStep($agentZ)['step_id']))==='withdrawn','which withdraws the other one: '.$message);
+$sent=bd_test_form($reviewPage($agentY,1,str_repeat('b',48)),'replacement_install')['fields'];
+[$level,$message]=mp_cprp_handle_post($p,$agentY,['id'=>1],$sent,null,$transport);
+check($level==='ok' && $jobs($agentY)===1 && $jobs($agentZ)===0,'and only there it is installed: '.$message);
+
 // 13c. Recorded for the wrong old computer first, then for the right one: the record made last for this computer counts, whoever still has the earlier page.
 [$agentX]=$originalUnit();[$right]=$originalUnit();$agentY=$device();
 foreach(['Wrong desk'=>$agentX,'Right desk'=>$right] as $name=>$old) $p->prepare('UPDATE agents SET display_name=? WHERE id=?')->execute([$name,(int)$old['id']]);

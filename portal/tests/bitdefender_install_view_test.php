@@ -200,12 +200,21 @@ install_check(!str_contains($html, 'Old computer: <strong>') && !str_contains($h
 install_check(preg_match('~<details class="bd-install-details"><summary>Choose another old computer or package</summary>((?:(?!</details>).)*)</details>~s', $seen, $found) === 1
     && bd_test_button_confirms($found[1], 'replacement_propose', 'Record replacement') && !str_contains($found[1], 'replacement_install')
     && bd_test_button_confirms($html, 'replacement_install', 'Install replacement on <b>Desk</b>'), 'folded, with a form of its own');
-foreach (['job_created', 'completed', 'withdrawn'] as $state) {
+foreach (['job_created', 'completed'] as $state) {
     $html = $page(model: $named(['state' => $state]));
     install_check(str_contains($html, 'Old computer: <strong>Old &lt;desk&gt;</strong>') && !str_contains($html, 'replacement_propose'), "$state: named, and no longer to be corrected");
 }
-foreach (['no review' => ['installationReview' => null] + $named(), 'no computer to replace' => ['installationReplacement' => ['candidates' => []] + $named()['installationReplacement']]] as $without => $model) {
-    install_check(!str_contains($page(model: $model), 'replacement_propose'), "$without: no form that can only be refused");
+// Another computer was chosen meanwhile. If it was this one after all, the same form is here again, in the open.
+$html = $page(model: $named(['state' => 'withdrawn']));
+install_check($inOrder($html, 'This replacement was withdrawn by a newer one. Nothing was installed for it. If this is the right computer after all, record it again.', 'Old computer: <strong>Old &lt;desk&gt;</strong>', 'Record replacement</button>')
+    && bd_test_button_confirms($html, 'replacement_propose', 'Record replacement') && !str_contains($html, 'Choose another old computer or package') && !str_contains($html, 'replacement_install'),
+    'withdrawn: it can be recorded again, and not installed');
+foreach (['proposed', 'withdrawn'] as $state) {
+    foreach (['no review' => ['installationReview' => null], 'no computer to replace' => ['installationReplacement' => ['candidates' => []] + $named(['state' => $state])['installationReplacement']],
+        'switched off' => ['installationReplacement' => ['enabled' => false] + $named(['state' => $state])['installationReplacement']]] as $without => $model) {
+        $html = $page(model: $model + $named(['state' => $state]));
+        install_check(!str_contains($html, 'replacement_propose') && !str_contains($html, 'record it again'), "$state, $without: no form that can only be refused");
+    }
 }
 install_check(!str_contains($page(model: $recorded), 'Old computer:'), 'nothing about an old computer that is not known any more');
 // The order of the work, and one primary button. What can go on now stands above the ordinary form, anything else below it.
