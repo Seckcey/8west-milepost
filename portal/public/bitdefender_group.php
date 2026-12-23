@@ -35,10 +35,10 @@ if ($method === 'POST') csrf_check();
 tenant_bind($tenantId);
 session_write_close();
 if ($method === 'POST') {
-    $result = bd_group_handle_request(db(), $user, $_POST);
+    $result = bd_group_handle_request(db(), $user, $clientId, $_POST);
     session_start_secure();
     header('Cache-Control: no-store, private');
-    $_SESSION['bd_group_notice'] = ['tenant' => $tenantId, 'client' => $clientId, 'result' => $result];
+    bd_group_keep_result($_SESSION, $clientId, $result);
     header('Location: ' . mp_bd_workspace_url('computers', $clientId), true, 303);
     exit;
 }

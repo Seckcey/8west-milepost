@@ -67,7 +67,7 @@ $pdo = db();
 echo 'READY ', $pdo->query('SELECT CONNECTION_ID()')->fetchColumn(), "\n";
 fgets(STDIN);
 $from = microtime(true);
-$result = bd_group_handle_request($pdo, $user, $post);
+$result = bd_group_handle_request($pdo, $user, 1, $post);
 echo json_encode(['from' => $from, 'to' => microtime(true), 'result' => $result], JSON_THROW_ON_ERROR), "\n";
 PHP);
 $errors = "$app/errors.log";
@@ -121,13 +121,15 @@ $review = static function (array $ids, array $user) use ($look, $keep): array {
     ft_same([null, $ids, []], [$view['error'], array_keys($view['computers']), $view['refused']], 'every chosen computer is in the review');
     return ['review_token' => $keep($view), 'agent_ids' => array_map('strval', $ids), 'package_ref' => $view['packages'][0]['package_ref']];
 };
-$submit = static function (array $post, array $user) use ($pdo, $newest, &$shown, &$seen): array {
+$submit = static function (array $post, array $user, int $client = 1) use ($pdo, $newest, &$shown, &$seen): array {
     $seen = $newest();
-    $shown[] = $result = bd_group_handle_request($pdo, $user, $post);
+    $shown[] = $result = bd_group_handle_request($pdo, $user, $client, $post);
     return $result;
 };
 /** agent id => did it start, or is it recorded already */
 $lines = static fn(array $result): array => array_map(static fn(array $line): bool => $line['ok'], array_column($result['computers'], null, 'agent_id'));
+/** The computers this review started earlier. */
+$recorded = static fn(array $result): array => array_column(array_filter($result['computers'], static fn(array $line): bool => $line['recorded']), 'agent_id');
 $cases = 0;
 $passed = static function (string $label) use (&$cases): void { $cases++; echo "PASS  $label\n"; };
 $creates = static function (int $expected, callable $step, string $label) use ($counts): mixed {
@@ -171,7 +173,7 @@ ft_same(['package_ref' => $package['package_ref'], 'why' => 'only'], end($shown)
 $calls = [];
 $result = $creates(5, static fn() => $submit($post, $tech), 'five approvals, jobs, receipts and kept reviews');
 ft_same(['GET packages', 'GET endpoints'], $calls, 'the submission reads each list once and asks for no link');
-ft_same([null, array_fill_keys($five, true)], [$result['error'], $lines($result)], 'five started');
+ft_same([null, array_fill_keys($five, true), []], [$result['error'], $lines($result), $recorded($result)], 'five started');
 ft_same('Sample-10', $result['computers'][0]['name'], 'the line names its computer');
 $rows = $pdo->query("SELECT d.agent_id, d.id, d.job_id, d.idempotency_key, d.correlation_id, d.requested_by, d.state FROM bitdefender_deployments d
     JOIN jobs j ON j.id=d.job_id AND j.agent_id=d.agent_id AND j.job_type='bitdefender_install'
@@ -187,11 +189,11 @@ foreach ($rows as $row) {
 }
 $passed('five computers, five separate installations');
 $again = $creates(0, static fn() => $submit($post, $tech), 'the same review twice creates nothing');
-ft_same(array_fill_keys($five, true), $lines($again), 'the second click reads as recorded, not as a failure');
+ft_same([array_fill_keys($five, true), $five], [$lines($again), $recorded($again)], 'the second click reads as recorded, not as a failure and not as started');
 ft_same(array_fill_keys($five, 1), array_combine($five, array_map($requests, $five)), 'still one audit line per computer');
 // The computer took its job and failed meanwhile. The old review must not start it a second time.
 $pdo->exec("UPDATE bitdefender_deployments SET state='failed', state_reason='download_failed' WHERE agent_id=12");
-$creates(0, static fn() => $submit($post, $tech), 'the same review never starts a failed one again');
+ft_same($five, $recorded($creates(0, static fn() => $submit($post, $tech), 'the same review never starts a failed one again')), 'nor does it say so');
 $passed('the same review twice');
 
 /* ── The process dies after two, then the review is sent again ── */
@@ -213,7 +215,7 @@ $creates(2, static function () use ($pdo, $start, $until, $asleep, $post, $admin
 $pdo->exec('DROP TRIGGER test_slow');
 ft_same([1, 1, 0, 0, 0], array_map($requests, $next), 'both with their audit line');
 $result = $creates(3, static fn() => $submit($post, $admin), 'only the missing three');
-ft_same(array_fill_keys($next, true), $lines($result), 'all five are recorded');
+ft_same([array_fill_keys($next, true), [15, 16]], [$lines($result), $recorded($result)], 'all five are recorded, two of them earlier');
 ft_same([1, 1, 1, 1, 1], array_map($requests, $next), 'one audit line each');
 $passed('a submission whose process died after two');
 
@@ -383,8 +385,8 @@ $pdo->exec('RENAME TABLE test_deployments TO bitdefender_deployments');
 $passed('one unreadable computer does not stop the review');
 
 /* ── The whole request ── */
-$refused = static function (array $post, array $user, string $reason) use ($creates, $submit, $refusal, $passed): void {
-    $result = $creates(0, static fn() => $submit($post, $user), "$reason creates nothing");
+$refused = static function (array $post, array $user, string $reason, int $client = 1) use ($creates, $submit, $refusal, $passed): void {
+    $result = $creates(0, static fn() => $submit($post, $user, $client), "$reason creates nothing");
     ft_same([bd_deploy_reason_text($reason), []], [$result['error'], $result['computers']], "one answer for $reason");
     ft_same("reason=$reason", $refusal(null), "audited $reason");
     $passed("$reason refuses the whole request");
@@ -402,6 +404,8 @@ $refused(['review_token' => str_repeat('a', 48)] + $post, $tech, 'review_expired
 $view = $look([30, 31], $tech);
 $refused(['review_token' => $keep($view, time() - 901)] + $post, $tech, 'review_expired');
 $refused(['package_ref' => 'pkg_x'] + $post, $tech, 'package_ref_invalid');
+foreach (['replaces_agent_id' => '31', 'action' => 'install_computer', 'confirm' => bd_deploy_confirmation()] as $field => $value) $refused($post + [$field => $value], $tech, 'form_invalid');
+$refused($post, $tech, 'form_invalid', 4);
 $single = bd_customer_review($_SESSION, $view['computers'][30]['owner'], $binding, $packages, basis: 'staff_direct', evidence: $view['computers'][30]['evidence']);
 $refused(['review_token' => $single, 'agent_ids' => ['30', '31']] + $post, $tech, 'review_expired');
 ft_same([], $calls = array_slice($calls, 2), 'none of these asks Bitdefender anything');
@@ -481,7 +485,9 @@ $visit = static function (string $route, array $person, ?array $form = null, str
     core_test_put("$app/page-calls", '');
     $answer = ft_test_request($route, $form === null ? 'GET' : 'POST', $form === null ? null : http_build_query($form + ['csrf' => $person['csrf']]),
         [$person['cookie'], 'Content-Type: application/x-www-form-urlencoded']);
-    $shown[] = [$answer[1], $answer[2]];
+    // The frame around it has ordinary links of its own.
+    preg_match('~<section id="group-installation".*?</section>~s', $answer[1], $section);
+    $shown[] = [$section[0] ?? '', $answer[2]['location'] ?? ''];
     return [...$answer, file("$app/page-calls", FILE_IGNORE_NEW_LINES)];
 };
 $both = ['GET packages', 'GET endpoints'];
@@ -499,17 +505,25 @@ $passed('the review page');
 $form = ['review_token' => $token[1], 'package_ref' => $package['package_ref'], 'agent_ids' => ['56', '58']];
 $list = bd_group_url(1);
 $to = mp_bd_workspace_url('computers', 1);
-$notice = static fn(): ?array => $kept($person)['bd_group_notice'] ?? null;
-foreach ([[['csrf' => str_repeat('0', 64)] + $form, 403, null], [array_diff_key($form, ['agent_ids' => 1]), 303, 'group_none']] as [$wrong, $expected, $reason]) {
-    [$status, , $headers, $calls] = $creates(0, static fn() => $visit($list, $person, $wrong), 'nothing is created');
-    ft_same([$expected, [], $reason === null ? null : bd_deploy_reason_text($reason)], [$status, $calls, $notice()['result']['error'] ?? null], 'and Bitdefender is not asked');
+$results = static function () use ($kept, &$person): array {
+    $session = $kept($person);
+    return bd_group_take_results($session, 1);
+};
+foreach ([[$list, ['csrf' => str_repeat('0', 64)], 403, null], [$list, ['agent_ids' => []], 303, 'group_none'], [$list, ['replaces_agent_id' => '57'], 303, 'form_invalid'],
+    [bd_group_url(4), [], 303, null]] as [$where, $change, $expected, $reason]) {
+    $said = count($results());
+    [$status, , , $calls] = $creates(0, static fn() => $visit($where, $person, $change + $form), 'nothing is created');
+    ft_same([$expected, [], $reason === null ? [] : [bd_deploy_reason_text($reason)]], [$status, $calls, array_column(array_slice($results(), $said), 'error')], 'and Bitdefender is not asked');
 }
-$passed('a wrong form token, or no computer ticked');
+$session = $kept($person);
+ft_same([bd_deploy_reason_text('form_invalid')], array_column(bd_group_take_results($session, 4), 'error'), "this client's review on another client's page is refused there");
+$passed('a wrong form token, no computer ticked, a field that does not belong there, another client');
 foreach ([2 => 'they start', 0 => 'sent again it adds nothing'] as $new => $label) {
     [$status, , $headers, $calls] = $creates($new, static fn() => $visit($list, $person, $form), $label);
     ft_same([303, $to, $both], [$status, $headers['location'], $calls], 'back to the client');
-    ft_same(['tenant' => 1, 'client' => 1], array_diff_key($notice(), ['result' => 1]), 'the result waits for this client');
-    ft_same([null, [56 => true, 58 => true]], [$notice()['result']['error'], $lines($notice()['result'])], $label);
+    $all = $results();
+    $last = end($all);
+    ft_same([null, [56 => true, 58 => true], $new === 0 ? [56, 58] : []], [$last['error'], $lines($last), $recorded($last)], "$label, and the result waits for this client");
 }
 ft_same([1, 0, 1], [$complete(56), $installs(57), $complete(58)], 'only the ticked computers');
 $passed('the confirmation');
@@ -551,7 +565,8 @@ foreach (['bitdefender_deployments', 'bitdefender_deployment_events', 'bitdefend
 $log = (string)file_get_contents($errors);
 ft_check(str_contains($log, 'PDOException'), 'the failed creation left its class in the log');
 $places = ['database' => $database, 'session' => json_encode($_SESSION, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
-    'answers' => json_encode($shown, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), 'log' => $log];
+    'page sessions' => implode("\n", array_map(file_get_contents(...), glob("$app/sess_*"))),
+    'answers' => json_encode($shown, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), 'log' => $log, 'page log' => implode("\n", ft_test_errors($app))];
 $payloads = implode("\n", $pdo->query('SELECT payload FROM jobs')->fetchAll(PDO::FETCH_COLUMN));
 foreach ($places + ['jobs' => $payloads] as $place => $text) ft_check(preg_match('~https?:|installation_link|setupdownloader~i', $text) === 0, "no link in the $place");
 foreach ($places as $place => $text) foreach ($tickets as $ticket) ft_check(!str_contains($text, $ticket), "no ticket in the $place");

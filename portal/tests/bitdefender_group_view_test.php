@@ -42,7 +42,8 @@ $radios = static function (string $html): array {
 
 // The computers.
 $three = [11 => $computer(11, ''), 12 => $computer(12, '<b>Desk</b>'), 13 => $computer(13, 'Away')];
-$html = $page(['computers' => $three, 'packages' => [$package('a', 'North - Windows')]],
+$standard = static fn(string $letter): array => ['standard_package' => ['package_ref' => 'pkg_' . str_repeat($letter, 32), 'why' => 'automatic']];
+$html = $page(['computers' => $three, 'packages' => [$package('a', 'North - Windows')]] + $standard('a'),
     [12 => ['other_av' => ['Sophos <1>', 'Avast']], 13 => ['online' => false]]);
 view_check($ticks($html) === [11 => true, 12 => false, 13 => true], 'a computer with other antivirus starts without a tick');
 view_check(str_contains($html, '<strong>HOST-11</strong>') && str_contains($html, '<strong>&lt;b&gt;Desk&lt;/b&gt;</strong>'), 'the display name, else the hostname, escaped');
@@ -51,20 +52,22 @@ view_check(substr_count($html, 'Offline.') === 1 && strpos($html, 'Offline.') > 
 view_check(substr_count($html, '<form') === 1 && str_contains($html, 'action="bitdefender_group.php?client_id=6"') && str_contains($html, 'North &amp; Co'), 'one form for this client');
 view_check(str_contains($html, 'name="csrf" value="' . str_repeat('c', 64) . '"') && str_contains($html, 'name="review_token" value="' . str_repeat('a', 48) . '"'), 'with the form token and the review');
 view_check(!str_contains($html, 'included protection'), 'no note about included protection');
-$html = $page(['computers' => [11 => $computer(11, 'A', 'staff_direct'), 12 => $computer(12, 'B')], 'packages' => [$package('a', 'North - Windows')]]);
+$html = $page(['computers' => [11 => $computer(11, 'A', 'staff_direct'), 12 => $computer(12, 'B')], 'packages' => [$package('a', 'North - Windows')]] + $standard('a'));
 view_check(substr_count($html, "They do not use the client's included protection.") + substr_count($html, 'They do not use the client&#039;s included protection.') === 1, 'one note about included protection');
 
 // The package.
-view_check($radios($html) === [] && str_contains($html, '<input type="hidden" name="package_ref" value="pkg_' . str_repeat('a', 32) . '">'), 'the only package needs no choice');
+view_check($radios($html) === [] && str_contains($html, '<input type="hidden" name="package_ref" value="pkg_' . str_repeat('a', 32) . '">')
+    && str_contains($html, 'Package: <strong>North - Windows</strong>'), 'the only package is the standard one, so there is nothing to choose');
 view_check(str_contains($html, 'Parts that are on: ' . e(mp_bd_workspace_module_labels()['antimalware']) . '. It removes other antivirus.'), 'its parts and what it does to other antivirus');
+$html = $page(['computers' => $three, 'packages' => [$package('a', 'By hand')]]);
+view_check($radios($html) === ['a' => false] && !str_contains($html, 'type="hidden" name="package_ref"') && str_contains($html, 'Choose one package'), 'a single package that is not the standard one is never chosen for the person');
 $two = ['computers' => $three, 'packages' => [$package('a', 'North <1>', 'no'), $package('b', 'By hand', 'unknown')]];
-$html = $page(['standard_package' => ['package_ref' => 'pkg_' . str_repeat('b', 32), 'why' => 'automatic']] + $two);
-view_check($radios($html) === ['a' => false, 'b' => true], 'the standard package is chosen');
-view_check(str_contains($html, '<p>Package: <strong>By hand</strong></p>') && !str_contains($html, 'Package: <strong>North'), 'and is the one shown');
-view_check(strpos($html, '<details><summary>Use another package') < strpos($html, 'type="radio"') && strpos($html, '</details>') > strrpos($html, 'type="radio"'), 'the others are folded away');
-view_check(!str_contains($html, 'type="hidden" name="package_ref"'), 'one field for the package');
+$html = $page($standard('b') + $two);
+view_check($radios($html) === ['a' => false, 'b' => true] && str_contains($html, '<strong>By hand</strong> (standard)') && substr_count($html, '(standard)') === 1, 'the standard package is chosen and named');
+view_check(!str_contains($html, '<details') && !str_contains($html, 'Package: <strong>') && !str_contains($html, 'type="hidden" name="package_ref"'),
+    'nothing is folded away or said twice, so the page never shows another package than the chosen one');
 $html = $page($two);
-view_check($radios($html) === ['a' => false, 'b' => false] && !str_contains($html, '<details>') && !str_contains($html, 'Package: <strong>'), 'without a standard one the person picks');
+view_check($radios($html) === ['a' => false, 'b' => false] && !str_contains($html, '(standard)'), 'without a standard one the person picks');
 view_check(str_contains($html, 'North &lt;1&gt;') && str_contains($html, 'It does not remove other antivirus, which may stop the installation.')
     && str_contains($html, 'Bitdefender has not confirmed whether it removes other antivirus.'), 'every package says what it does to other antivirus');
 $warning = 'sample_warning';
@@ -86,13 +89,24 @@ $html = $page(['error' => 'No <answer>.']);
 view_check(str_contains($html, '<p role="alert" class="alert">No &lt;answer&gt;.</p>') && !str_contains($html, '<form') && !str_contains($html, 'Not in this'), 'one sentence when nothing can be reviewed');
 
 // The result.
-$line = static fn(?string $name, bool $ok, string $message = 'Why <not>.'): array => ['agent_id' => 1, 'name' => $name, 'ok' => $ok, 'message' => $message];
+$line = static fn(?string $name, bool $ok, bool $recorded = false): array => ['agent_id' => 1, 'name' => $name, 'ok' => $ok, 'recorded' => $recorded,
+    'message' => $recorded ? BD_DEPLOY_ALREADY_RECORDED : 'Why <not>.'];
 $html = $draw(bd_group_result_render(...), ['error' => null, 'computers' => [$line('A', true), $line('B', true)]]);
 view_check(str_contains($html, 'role="status"') && str_contains($html, 'Installation started on 2 of 2 computers.') && substr_count($html, 'Started.') === 2, 'all started');
 $html = $draw(bd_group_result_render(...), ['error' => null, 'computers' => [$line('A <1>', true), $line('B', false), $line(null, false)]]);
 view_check(str_contains($html, 'role="alert"') && str_contains($html, 'Installation started on 1 of 3 computers.') && str_contains($html, '<strong>A &lt;1&gt;</strong>: Started.')
     && str_contains($html, '<strong>B</strong>: Why &lt;not&gt;.') && str_contains($html, '<strong>Unknown computer</strong>'), 'one line for each computer');
-view_check(str_contains($draw(bd_group_result_render(...), ['error' => null, 'computers' => [$line('B', false)]]), 'No installation started.'), 'none started');
+view_check(str_contains($draw(bd_group_result_render(...), ['error' => null, 'computers' => [$line('B', false)]]), 'No new installation started.'), 'none started');
+$html = $draw(bd_group_result_render(...), ['error' => null, 'computers' => [$line('A', true, true), $line('B', true), $line('C', true, true)]]);
+view_check(str_contains($html, 'role="status"') && str_contains($html, 'Installation started on 1 of 3 computers.') && str_contains($html, '2 were already recorded.')
+    && substr_count($html, 'Started.') === 1 && str_contains($html, '<strong>A</strong>: ' . BD_DEPLOY_ALREADY_RECORDED), 'sent again: what is new, and what was recorded before');
+$session = [];
+foreach ([6 => 'first', 7 => 'other client'] as $client => $error) bd_group_keep_result($session, $client, ['error' => $error]);
+bd_group_keep_result($session, 6, ['error' => 'second']);
+view_check(bd_group_take_results($session, 6) === [['error' => 'first'], ['error' => 'second']] && bd_group_take_results($session, 6) === []
+    && bd_group_take_results($session, 7) === [['error' => 'other client']], 'two results at the same moment are both shown, once, and only for their client');
+foreach (range(1, 9) as $n) bd_group_keep_result($session, 6, ['error' => (string)$n]);
+view_check(array_column(bd_group_take_results($session, 6), 'error') === ['5', '6', '7', '8', '9'], 'the session keeps five at most');
 view_check($draw(bd_group_result_render(...), ['error' => 'Whole <no>.', 'computers' => []]) !== '' && trim($draw(bd_group_result_render(...), ['error' => 'Whole <no>.', 'computers' => []]))
     === '<p role="alert" class="alert">Whole &lt;no&gt;.</p>', 'the whole request refused');
 view_check(bd_group_url(6, [11, 12]) === 'bitdefender_group.php?client_id=6&agent_ids%5B0%5D=11&agent_ids%5B1%5D=12' && bd_group_url(6) === 'bitdefender_group.php?client_id=6', 'the address of a review');

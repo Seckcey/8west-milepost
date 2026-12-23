@@ -134,24 +134,26 @@ function bd_group_review_context(PDO $pdo, array $user, int $clientId, mixed $ag
  * The confirmed review: start each chosen computer by itself. A refusal or failure of one changes nothing for the
  * others. Sent again, the same review finds what it created and adds only what is missing.
  *
- * The page checks the form token before and closes the session. $post needs review_token, package_ref and agent_ids, the
- * computers that are still ticked. The button is the confirmation.
+ * The page checks the form token before and closes the session. $post is that form: review_token, package_ref and
+ * agent_ids, the computers that are still ticked. Nothing else may ride along. The button is the confirmation.
  *
- * @return array{error:?string,computers:list<array{agent_id:int,name:?string,ok:bool,message:string}>}
+ * @return array{error:?string,computers:list<array{agent_id:int,name:?string,ok:bool,recorded:bool,message:string}>}
  *   error: one sentence when the whole request is refused, and then no computers.
+ *   recorded: this review started it earlier, whatever became of it since.
  */
-function bd_group_handle_request(PDO $pdo, array $user, array $post, ?array $rawConfig = null, ?callable $transport = null): array
+function bd_group_handle_request(PDO $pdo, array $user, int $clientId, array $post, ?array $rawConfig = null, ?callable $transport = null): array
 {
     $raw = $rawConfig ?? (is_array($configured = cfg('security_gateway', [])) ? $configured : []);
     $ids = bd_group_ids($post['agent_ids'] ?? null);
     $review = bd_customer_live_review($_SESSION ?? [], $post['review_token'] ?? null, null);
     $reason = bd_group_request_refusal($pdo, $user, $ids, $raw) ?? match (true) {
+        array_diff(array_keys($post), ['csrf', 'review_token', 'package_ref', 'agent_ids']) !== [] => 'form_invalid',
         !mp_security_gateway_reference_valid($post['package_ref'] ?? null, 'package') => 'package_ref_invalid',
         empty($review['computers']) => 'review_expired',
+        (int)reset($review['computers'])['owner']['client_id'] !== $clientId => 'form_invalid',
         default => null,
     };
     if ($reason !== null) return ['error' => bd_deploy_refuse($user, [], $reason)[1], 'computers' => []];
-    $clientId = (int)reset($review['computers'])['owner']['client_id'];
     $customerId = $review['binding']['customer_id'];
     $reads = bd_group_reads($pdo, $customerId, $raw, $transport);
     $agents = bd_group_agents($pdo, $ids);
@@ -170,7 +172,7 @@ function bd_group_handle_request(PDO $pdo, array $user, array $post, ?array $raw
             [$level, $message] = bd_deploy_refuse($user, $agent ?? [], 'create_failed');
         }
         $lines[] = ['agent_id' => $id, 'name' => $agent === null ? null : (string)($agent['display_name'] ?: $agent['hostname']),
-            'ok' => $level === 'ok', 'message' => $message];
+            'ok' => $level === 'ok', 'recorded' => $message === BD_DEPLOY_ALREADY_RECORDED, 'message' => $message];
     }
     return ['error' => null, 'computers' => $lines];
 }

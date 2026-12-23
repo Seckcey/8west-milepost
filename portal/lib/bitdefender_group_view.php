@@ -38,26 +38,24 @@ function bd_group_package_text(array $package): string
     }, ...array_map(bd_deploy_warning_text(...), $package['warnings'])]);
 }
 
-/** One package for all computers: the standard one, or the person picks. */
+/**
+ * One package for all computers. The standard one is chosen already. Without a standard one the person picks, even
+ * from a single package. What is chosen stays in sight, so nothing here is folded away.
+ */
 function bd_group_packages_render(array $packages, ?string $standard): void
 {
-    foreach ($packages as $package) {
-        if ($package['package_ref'] !== $standard && count($packages) > 1) continue; ?>
-        <p>Package: <strong><?= e($package['name']) ?></strong></p>
-        <p class="bd-help"><?= e(bd_group_package_text($package)) ?></p>
-        <?php
-    }
-    if (count($packages) === 1) { ?>
-        <input type="hidden" name="package_ref" value="<?= e($packages[0]['package_ref']) ?>">
+    if (count($packages) === 1 && $packages[0]['package_ref'] === $standard) { ?>
+        <input type="hidden" name="package_ref" value="<?= e($standard) ?>">
+        <p>Package: <strong><?= e($packages[0]['name']) ?></strong></p>
+        <p class="bd-help"><?= e(bd_group_package_text($packages[0])) ?></p>
         <?php return;
-    }
-    if ($standard !== null) echo '<details><summary>Use another package</summary>'; ?>
-    <fieldset><legend>Choose one package for all of them</legend>
-    <?php foreach ($packages as $package): ?>
-      <label><input type="radio" name="package_ref" value="<?= e($package['package_ref']) ?>" required<?= $package['package_ref'] === $standard ? ' checked' : '' ?>>
-        <span><strong><?= e($package['name']) ?></strong> <small><?= e(bd_group_package_text($package)) ?></small></span></label>
+    } ?>
+    <fieldset><legend><?= $standard === null ? 'Choose one package for all of them' : 'One package for all of them' ?></legend>
+    <?php foreach ($packages as $package): $chosen = $package['package_ref'] === $standard; ?>
+      <label><input type="radio" name="package_ref" value="<?= e($package['package_ref']) ?>" required<?= $chosen ? ' checked' : '' ?>>
+        <span><strong><?= e($package['name']) ?></strong><?= $chosen ? ' (standard)' : '' ?> <small><?= e(bd_group_package_text($package)) ?></small></span></label>
     <?php endforeach; ?></fieldset>
-    <?php if ($standard !== null) echo '</details>';
+    <?php
 }
 
 /** @param array{clientId:int,client:array,view:array,facts:array,token:?string} $m view: bd_group_review_context(), facts: bd_group_facts() */
@@ -101,19 +99,36 @@ function bd_group_review_render(array $m): void
     <?php
 }
 
-/** What came of the confirmation: one line for each computer. $result is what bd_group_handle_request() returned. */
+/** What came of a confirmation waits in the session for the client's Computers list. Two of them can end together. */
+function bd_group_keep_result(array &$session, int $clientId, array $result): void
+{
+    $session['bd_group_results'] = array_slice([...($session['bd_group_results'] ?? []), ['client' => $clientId, 'result' => $result]], -5);
+}
+
+/** Everything that waits for this client. It is shown once. */
+function bd_group_take_results(array &$session, int $clientId): array
+{
+    $waiting = $session['bd_group_results'] ?? [];
+    $session['bd_group_results'] = array_values(array_filter($waiting, static fn(array $one): bool => $one['client'] !== $clientId));
+    return array_column(array_filter($waiting, static fn(array $one): bool => $one['client'] === $clientId), 'result');
+}
+
+/** What came of a confirmation: one line for each computer. $result is what bd_group_handle_request() returned. */
 function bd_group_result_render(array $result): void
 {
     if ($result['error'] !== null) { ?>
         <p role="alert" class="alert"><?= e($result['error']) ?></p>
         <?php return;
     }
-    $started = count(array_filter(array_column($result['computers'], 'ok')));
-    $all = count($result['computers']); ?>
-    <section id="group-result" class="bd-notice" role="<?= $started === $all ? 'status' : 'alert' ?>">
-      <p><strong><?= $started === 0 ? 'No installation started.' : "Installation started on $started of $all computers." ?></strong></p>
+    $all = count($result['computers']);
+    $fine = count(array_filter(array_column($result['computers'], 'ok')));
+    $recorded = count(array_filter(array_column($result['computers'], 'recorded')));
+    $new = $fine - $recorded; ?>
+    <section class="bd-notice" role="<?= $fine === $all ? 'status' : 'alert' ?>">
+      <p><strong><?= $new === 0 ? 'No new installation started.' : "Installation started on $new of $all computers." ?></strong>
+        <?= match ($recorded) { 0 => '', 1 => '1 was already recorded.', default => "$recorded were already recorded." } ?></p>
       <ul><?php foreach ($result['computers'] as $line): ?>
-        <li><strong><?= e($line['name'] ?? 'Unknown computer') ?></strong>: <?= e($line['ok'] ? 'Started.' : $line['message']) ?></li>
+        <li><strong><?= e($line['name'] ?? 'Unknown computer') ?></strong>: <?= e($line['ok'] && !$line['recorded'] ? 'Started.' : $line['message']) ?></li>
       <?php endforeach; ?></ul>
     </section>
     <?php

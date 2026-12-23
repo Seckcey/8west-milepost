@@ -53,6 +53,9 @@ function bd_request_still_allowed(PDO $pdo, array $user, array $roles = ['admin'
     return $actor !== null && in_array($actor['role'], $roles, true);
 }
 
+/** The answer to a confirmation that already has its installation. */
+const BD_DEPLOY_ALREADY_RECORDED = 'This installation request is already recorded. No second job was created.';
+
 /** The columns a caller may read. No ticket, no link, ever. */
 const MP_BD_DEPLOY_COLUMNS =
     'id, tenant_id, agent_id, idempotency_key, package_ref, package_name, removes_competitors, state, state_reason,
@@ -1004,7 +1007,7 @@ function bd_deploy_handle_request(
         return bd_deploy_refuse($user, $agentRow, 'create_failed');
     }
 
-    if ($duplicate) return ['ok', 'This installation request is already recorded. No second job was created.'];
+    if ($duplicate) return ['ok', BD_DEPLOY_ALREADY_RECORDED];
     return ['ok', 'Bitdefender deployment started. It runs on this computer at the next agent check-in.'];
 }
 
