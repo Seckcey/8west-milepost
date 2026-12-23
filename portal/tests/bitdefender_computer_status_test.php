@@ -67,7 +67,9 @@ $row(['Protected', 'Open report', 'Bitdefender reports this computer is protecte
 $row([$look, 'Open report', 'Bitdefender is installed and reports a problem.' . $seeReport],
     $status($disconnected + ['account_endpoint' => $accountRow + ['protection_state' => 'attention_required']]), 'an account record has no detail state');
 $nameOnly = 'Bitdefender lists a computer with this name. Say whether it is this one.';
-$row([$look, 'Answer the question', $nameOnly], $status(['possible_match' => true]), 'only the name matches');
+$row([$look, 'Answer the question', $nameOnly], $status(['possible_match' => true], ['refusal' => 'match_needs_answer']), 'Milepost asks about this name');
+$row([$look, 'Open computer', "Not linked: a computer in this client's Bitdefender has this name. Check before installing."],
+    $status(['possible_match' => true]), 'a shared display name leads to no question');
 $elsewhere = "Bitdefender is on this computer, but not in this client's report. Check which company it reports to.";
 $row([$look, 'Open computer', $elsewhere], $status($managed), 'the software list shows it, the report does not');
 $row([$look, 'Set up client', 'Bitdefender is on this computer, but this client is not connected to Bitdefender. An admin connects it first.'],

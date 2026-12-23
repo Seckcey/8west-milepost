@@ -61,16 +61,17 @@ function bd_group_refusal(PDO $pdo, ?array $agent, int $clientId, string $custom
 {
     if ($agent === null || (int)$agent['client_id'] !== $clientId) return 'group_other_client';
     if ((int)$agent['is_archived'] === 1) return 'endpoint_archived';
-    if (mp_os_name_is_server((string)$agent['os_name'])) return 'group_server';
+    if (mp_agent_platform($agent) === 'windows' && !mp_os_name_is_workstation((string)$agent['os_name'])) return 'group_server';
     $id = (int)$agent['id'];
-    try {
-        if (mp_cbp_install_basis($pdo, $agent, ['client_id' => $clientId, 'binding' => ['customer_id' => $customerId]]) === 'included') return 'group_included';
-    } catch (MpCbpRefused) { /* The usual check refuses it with the reason. */ }
-    if (mp_cbp_storage_ready($pdo) && mp_cprp_storage_ready($pdo)) {
-        $step = tenant_query($pdo, 'SELECT step_id FROM customer_protection_replacement_steps
-            WHERE tenant_id = ? AND (new_agent_id = ? OR from_agent_id = ?) ORDER BY id DESC LIMIT 1', [tenant_require(), $id, $id])->fetchColumn();
+    if (mp_cbp_storage_ready($pdo)) {
+        // A member's request counts even while included protection is switched off.
+        if (tenant_query($pdo, 'SELECT 1 FROM customer_benefit_owner_requests WHERE tenant_id = ? AND agent_id = ? AND superseded_at IS NULL LIMIT 1',
+            [tenant_require(), $id])->fetchColumn() !== false) return 'group_included';
+        $step = mp_cprp_storage_ready($pdo) ? tenant_query($pdo, 'SELECT step_id FROM customer_protection_replacement_steps
+            WHERE tenant_id = ? AND (new_agent_id = ? OR from_agent_id = ?) ORDER BY id DESC LIMIT 1', [tenant_require(), $id, $id])->fetchColumn() : false;
         if ($step !== false && !in_array(mp_cprp_state(mp_cprp_events($pdo, (string)$step)), ['completed', 'withdrawn'], true)) return 'group_included';
     }
+    if (bd_paid_installation_open($pdo, $id)) return 'deployment_in_flight';
     $deployment = bd_deploy_latest_for_agent($pdo, $id);
     if ($deployment === null) return null;
     if ($deployment['idempotency_key'] !== $ownKey
@@ -109,20 +110,25 @@ function bd_group_review_context(PDO $pdo, array $user, int $clientId, mixed $ag
     foreach ($ids as $id) {
         $agent = $agents[$id] ?? null;
         $message = null;
-        $reason = bd_group_refusal($pdo, $agent, $clientId, $customerId);
-        if ($reason === null) {
-            $context = bd_deploy_page_context($pdo, $agent, $user, $raw, $transport, $reads['endpoints'], protection: [], packagesRead: $reads['packages']);
-            if ($context === null || !$context['eligibility']['ok']) {
-                $reason = $context['eligibility']['reason'] ?? 'tenant_not_enabled';
-            } else try {
+        try {
+            $reason = bd_group_refusal($pdo, $agent, $clientId, $customerId);
+            $context = $reason === null ? bd_deploy_page_context($pdo, $agent, $user, $raw, $transport, $reads['endpoints'],
+                protection: [], packagesRead: $reads['packages']) : null;
+            if ($reason === null && empty($context['eligibility']['ok'])) $reason = $context['eligibility']['reason'] ?? 'tenant_not_enabled';
+            if ($reason === null) {
                 $customer = $context['customer'];
                 $view['computers'][$id] = ['agent' => $agent, 'owner' => $customer['owner'],
                     'basis' => mp_cbp_install_basis($pdo, $agent, $customer), 'evidence' => $customer['evidence']];
                 // The offers belong to the client, so they are the same for every computer.
                 foreach (['packages', 'current_package_name', 'package_preparing'] as $key) $view[$key] = $context[$key];
-            } catch (MpCbpRefused $e) {
-                [$reason, $message] = ['benefit_refused', mp_cbp_reason_text($e->reason)];
             }
+        } catch (MpCbpRefused $e) {
+            [$reason, $message] = ['benefit_refused', mp_cbp_reason_text($e->reason)];
+        } catch (Throwable $e) {
+            // Its records could not be read. The next computer must not join a transaction this one left open.
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            error_log($e::class);
+            $reason = 'customer_evidence_unavailable';
         }
         if ($reason !== null) $view['refused'][$id] = ['agent' => $agent, 'reason' => $reason, 'message' => $message ?? bd_deploy_reason_text($reason)];
     }

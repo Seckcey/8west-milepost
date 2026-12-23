@@ -190,9 +190,9 @@ $passed('included protection stays included through a Gateway outage');
 $CONFIG['customer_protection']['enabled'] = false;
 ft_same('ok', $install(18, $admin, $review(18, 'ordinary'))[0], 'ordinary install');
 $row = bd_deploy_latest_for_agent($pdo, 18);
-ft_same("deployment={$row['id']} job={$row['job_id']} package={$package['package_ref']} removes_competitors=unknown",
-    $audit(18)['detail'], 'unchanged ordinary audit');
-$passed('ordinary audit unchanged');
+ft_same("deployment={$row['id']} job={$row['job_id']} package={$package['package_ref']} removes_competitors=unknown role=admin",
+    $audit(18)['detail'], 'the ordinary audit names the role too');
+$passed('ordinary audit with the role');
 
 // The HTTP process loads its own enabled settings. Exercise the real workspace, session review,
 // form validation and install handler. Only the remote catalogue and identity services are local.

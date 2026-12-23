@@ -93,7 +93,7 @@ function mp_bd_computer_status(array $verdict, ?array $installation, array $comp
             $row[2] = 'This computer is offline. The installation starts when it is back.';
         }
         $missing = isset($computer['missing_parts']) ? bd_missing_parts_text($computer['missing_parts']) : '';
-        if ($missing !== '' && in_array($state, ['awaiting_enrollment', 'policy_applied', 'edr_active', 'modules_active'], true)) $row[2] = $missing;
+        if ($missing !== '' && in_array($state, BD_MISSING_PARTS_STATES, true)) $row[2] = $missing;
     } else {
         $row = mp_bd_computer_report_row($verdict, $computer);
         if ($state !== null && $state !== 'succeeded' && $row[0] !== 'protected') {
@@ -117,7 +117,9 @@ function mp_bd_computer_report_row(array $verdict, array $computer): array
         case 'protected':
             return ['protected', 'open_report', 'Bitdefender reports this computer is protected and up to date.'];
         case 'look':
-            return mp_bd_computer_look_row($why, !empty($verdict['name_only']), $computer['endpoint'] ?? null, $report);
+            // Milepost asks only about the computer's own name. A shared display name is a hint without a question.
+            if (!empty($verdict['name_only'])) return $refusal === 'match_needs_answer' ? MP_BD_REFUSAL_STATUS[$refusal] : ['look', 'open_computer', $why];
+            return mp_bd_computer_look_row($why, $computer['endpoint'] ?? null, $report);
         case 'unprotected':
             if (in_array($platform, ['macos', 'linux'], true)) return MP_BD_REFUSAL_STATUS['platform_not_allowed'];
             if ($platform !== 'windows') return MP_BD_REFUSAL_STATUS['unknown_platform'];
@@ -135,9 +137,8 @@ function mp_bd_computer_report_row(array $verdict, array $computer): array
 }
 
 /** What to do about a computer that needs attention. The order is that of mp_bd_protection_status(). */
-function mp_bd_computer_look_row(string $why, bool $nameOnly, ?array $endpoint, string $report): array
+function mp_bd_computer_look_row(string $why, ?array $endpoint, string $report): array
 {
-    if ($nameOnly) return MP_BD_REFUSAL_STATUS['match_needs_answer'];
     if ($endpoint === null) {
         if ($report === 'not_connected') return ['look', 'set_up_client', 'Bitdefender is on this computer, but this client is not connected to Bitdefender. An admin connects it first.'];
         return ['look', 'open_computer', "Bitdefender is on this computer, but not in this client's report. Check which company it reports to."];

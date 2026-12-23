@@ -125,7 +125,7 @@ function bd_deploy_history(PDO $pdo, int $deploymentId, int $limit = 50): array
  * @param array{package_ref:string,name:string,removes_competitors:string} $package
  * @param ?array{intent_id:string,intent_revision:string,allocation_id:string,protection_resource_id:string,lease_expires_at:int} $benefit
  *        The Gateway's typed bridge start for one recorded benefit intent (customer receipt path only).
- * @return array{deployment_id:int,job_id:int,ticket:string,duplicate?:bool,staff_role?:string}
+ * @return array{deployment_id:int,job_id:int,ticket:string,duplicate?:bool,staff_role?:string,basis?:?string}
  */
 function bd_deploy_create(
     PDO $pdo,
@@ -265,9 +265,7 @@ function bd_deploy_create(
         if ($ownTransaction && !$pdo->commit()) {
             throw new RuntimeException('bd_deploy_create: commit failed');
         }
-        $created = ['deployment_id' => $deploymentId, 'job_id' => $jobId, 'ticket' => $ticket];
-        if ($basis === 'staff_direct') $created['staff_role'] = $actor['role'];
-        return $created;
+        return ['deployment_id' => $deploymentId, 'job_id' => $jobId, 'ticket' => $ticket, 'staff_role' => $actor['role'], 'basis' => $basis];
     } catch (Throwable $e) {
         if ($ownTransaction && $pdo->inTransaction()) $pdo->rollBack();
         // A duplicate on the active-agent unique key is the containment rule firing, not a bug.
@@ -716,9 +714,9 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
     }
     $history = $deployment === null ? [] : bd_deploy_history($pdo, (int)$deployment['id'], 25);
 
-    // Which part of the package keeps an installation open. Before a restart that is no news yet.
+    // Which part of the package keeps an installation open.
     $missingParts = null;
-    if ($providerEndpoint !== null && !in_array($deployment['state'], ['reboot_required', ...bd_deploy_terminal_states()], true)) {
+    if ($providerEndpoint !== null && in_array($deployment['state'], BD_MISSING_PARTS_STATES, true)) {
         $receipt = bd_customer_sound_receipt($pdo, $deployment);
         if ($receipt !== null) $missingParts = bd_customer_missing_parts($providerEndpoint, $receipt, $deployment);
     }
@@ -969,6 +967,8 @@ function bd_deploy_handle_request(
     }
 
     try {
+        // The installation and its audit line are saved together or not at all.
+        $pdo->beginTransaction();
         $created = bd_deploy_create(
             $pdo,
             (int)$agentRow['id'],
@@ -981,22 +981,22 @@ function bd_deploy_handle_request(
             $review['correlation_id'] ?? mp_security_gateway_intent_id('corr'),
             $context['customer']
         );
-    } catch (MpBitdefenderDeployRefused $e) {
-        return bd_deploy_refuse($user, $agentRow, $e->getMessage(), bd_deploy_reason_text($e->getMessage()));
+        $duplicate = ($created['duplicate'] ?? false) === true;
+        if (!$duplicate) {
+            mp_audit_write($pdo, tenant_require(), (int)$user['id'], (int)$agentRow['id'], 'bitdefender_deploy_request',
+                'deployment=' . $created['deployment_id'] . ' job=' . $created['job_id']
+                    . ' package=' . $packageRef . ' removes_competitors=' . (string)$chosen['removes_competitors']
+                    . ($created['basis'] === 'staff_direct' ? ' basis=staff_direct' : '') . ' role=' . $created['staff_role']);
+        }
+        $pdo->commit();
     } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        if ($e instanceof MpBitdefenderDeployRefused) return bd_deploy_refuse($user, $agentRow, $e->getMessage(), bd_deploy_reason_text($e->getMessage()));
         error_log($e::class);
         return bd_deploy_refuse($user, $agentRow, 'create_failed');
     }
 
-    if (($created['duplicate'] ?? false) === true) return ['ok', 'This installation request is already recorded. No second job was created.'];
-    audit(
-        (int)$user['id'],
-        (int)$agentRow['id'],
-        'bitdefender_deploy_request',
-        'deployment=' . $created['deployment_id'] . ' job=' . $created['job_id']
-            . ' package=' . $packageRef . ' removes_competitors=' . (string)$chosen['removes_competitors']
-            . (isset($created['staff_role']) ? ' basis=staff_direct role=' . $created['staff_role'] : '')
-    );
+    if ($duplicate) return ['ok', 'This installation request is already recorded. No second job was created.'];
     return ['ok', 'Bitdefender deployment started. It runs on this computer at the next agent check-in.'];
 }
 

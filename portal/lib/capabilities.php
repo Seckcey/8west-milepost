@@ -321,6 +321,12 @@ function mp_os_name_is_server(string $osName): bool
     return stripos($osName, 'server') !== false;
 }
 
+/** An agent that cannot read the edition reports just "Windows", which may be a server too. */
+function mp_os_name_is_workstation(string $osName): bool
+{
+    return !mp_os_name_is_server($osName) && preg_match('/\bwindows [0-9]{1,2}\b/i', $osName) === 1;
+}
+
 /**
  * Normalize a legacy agents.os_name value into the closed platform vocabulary. PURE.
  *

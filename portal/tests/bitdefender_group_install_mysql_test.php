@@ -27,7 +27,8 @@ $pdo->exec('CREATE TABLE customer_security_orders(id INT, tenant_id INT, agent_i
 $insert = $pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,agent_uid,auth_token_hash,hostname,os_name,agent_version,capabilities_json,last_seen_at)
     VALUES(?,1,?,UUID(),?,?,?,'1.32.0',JSON_ARRAY('bitdefender_install'),UTC_TIMESTAMP())");
 foreach (range(10, 79) as $id) {
-    $insert->execute([$id, $id === 71 ? 4 : 1, bin2hex(random_bytes(32)), "Sample-$id", $id === 72 ? 'Windows Server 2022 Standard' : 'Windows 11']);
+    $os = [69 => 'Windows', 72 => 'Windows Server 2022 Standard'][$id] ?? 'Microsoft Windows 11 Pro';
+    $insert->execute([$id, $id === 71 ? 4 : 1, bin2hex(random_bytes(32)), "Sample-$id", $os]);
 }
 $pdo->exec('UPDATE agents SET is_archived=1 WHERE id=70');
 
@@ -36,6 +37,8 @@ $path = "$app/lib/security_gateway.php";
 core_test_put($path, str_replace('function mp_security_gateway_transport(', 'function unused_mp_security_gateway_transport(', file_get_contents($path), $count));
 ft_same(1, $count, 'Gateway transport replaced');
 $calls = $posted = [];
+core_test_put("$app/gateway.php", <<<'PHP'
+<?php
 function mp_security_gateway_transport(string $url, array $headers, int $timeout, int $max, string $method, string $body): array
 {
     global $calls, $posted, $binding, $packages, $endpoints, $down;
@@ -47,8 +50,28 @@ function mp_security_gateway_transport(string $url, array $headers, int $timeout
     return ['status' => 200, 'error' => '', 'body' => json_encode(['binding' => $binding, 'source_mode' => 'live',
         'observed_at' => gmdate('c'), 'items' => $items], JSON_THROW_ON_ERROR)];
 }
+PHP);
+// Another person's request at the same time: a process with its own session and database connection.
+core_test_put("$app/worker.php", <<<'PHP'
+<?php
+foreach (unserialize(file_get_contents($argv[1])) as $name => $value) $$name = $value;
+$_SESSION = $session;
+$calls = $posted = [];
+require __DIR__ . '/gateway.php';
+require_once __DIR__ . '/lib/bootstrap.php';
+require_once __DIR__ . '/lib/bitdefender_group_install.php';
+require_once __DIR__ . '/lib/bitdefender_workspace.php';
+tenant_bind(1);
+$pdo = db();
+echo "READY\n";
+fgets(STDIN);
+$from = microtime(true);
+$result = bd_group_handle_request($pdo, $user, $post);
+echo json_encode(['from' => $from, 'to' => microtime(true), 'result' => $result], JSON_THROW_ON_ERROR), "\n";
+PHP);
 $errors = "$app/errors.log";
 ini_set('error_log', $errors);
+require "$app/gateway.php";
 require_once "$app/lib/bitdefender_group_install.php";
 require_once "$app/lib/bitdefender_workspace.php";
 $binding = ['tenant' => '8west', 'customer_id' => $customerId, 'company_ref' => 'cmp_' . str_repeat('a', 32), 'mapping_revision' => 1];
@@ -75,7 +98,12 @@ $one = static fn(string $sql, array $args = []): mixed => ($row = li_test_row($p
 $counts = static fn(): array => array_map(static fn(string $table): int => (int)$one("SELECT COUNT(*) FROM $table"),
     ['bitdefender_deployments', 'jobs', 'bitdefender_customer_deployments', 'bitdefender_match_reviews']);
 $requests = static fn(int $id): int => (int)$one("SELECT COUNT(*) FROM audit_log WHERE tenant_id=1 AND agent_id=? AND action='bitdefender_deploy_request'", [$id]);
-$refusal = static fn(?int $id): ?string => $one("SELECT detail FROM audit_log WHERE tenant_id=1 AND agent_id <=> ? AND action='bitdefender_deploy_refused' ORDER BY id DESC LIMIT 1", [$id]);
+/** The audited reason, from the last submission only. */
+$seen = 0;
+$refusal = static function (?int $id) use ($one, &$seen): ?string {
+    return $one("SELECT detail FROM audit_log WHERE tenant_id=1 AND agent_id <=> ? AND action='bitdefender_deploy_refused' AND id > ? ORDER BY id DESC LIMIT 1", [$id, $seen]);
+};
+$newest = static fn(): int => (int)$one('SELECT COALESCE(MAX(id), 0) FROM audit_log');
 $installs = static fn(int $id): int => (int)$one('SELECT COUNT(*) FROM bitdefender_deployments WHERE tenant_id=1 AND agent_id=?', [$id]);
 /** What the page will do: read, then keep the review in the session. */
 $look = static function (array $ids, array $user) use ($pdo, &$shown): array {
@@ -88,7 +116,8 @@ $review = static function (array $ids, array $user) use ($look, $keep): array {
     ft_same([null, $ids, []], [$view['error'], array_keys($view['computers']), $view['refused']], 'every chosen computer is in the review');
     return ['review_token' => $keep($view), 'agent_ids' => array_map('strval', $ids), 'package_ref' => $view['packages'][0]['package_ref']];
 };
-$submit = static function (array $post, array $user) use ($pdo, &$shown): array {
+$submit = static function (array $post, array $user) use ($pdo, $newest, &$shown, &$seen): array {
+    $seen = $newest();
     $shown[] = $result = bd_group_handle_request($pdo, $user, $post);
     return $result;
 };
@@ -101,6 +130,23 @@ $creates = static function (int $expected, callable $step, string $label) use ($
     $result = $step();
     ft_same(array_map(static fn(int $n): int => $n + $expected, $before), $counts(), $label);
     return $result;
+};
+
+/** The same submission from another process. It waits for a line on its input. */
+$start = static function (array $post, array $user) use ($app, $errors): array {
+    global $binding, $packages, $endpoints, $down;
+    $session = $_SESSION;
+    $file = "$app/request-" . bin2hex(random_bytes(8));
+    core_test_put($file, serialize(compact('binding', 'packages', 'endpoints', 'down', 'session', 'user', 'post')));
+    $process = proc_open([PHP_BINARY, '-d', 'xdebug.mode=off', '-d', 'display_errors=0', '-d', 'log_errors=1', '-d', "error_log=$errors", "$app/worker.php", $file],
+        [['pipe', 'r'], ['pipe', 'w'], ['file', $errors, 'a']], $pipes);
+    stream_set_timeout($pipes[1], 60);
+    ft_same("READY\n", fgets($pipes[1]), 'the other process is ready');
+    return [$process, $pipes];
+};
+$until = static function (callable $done, string $label): void {
+    for ($try = 0; $try < 300 && !$done(); $try++) usleep(100000);
+    ft_check($done(), $label);
 };
 
 /* ── Five computers, one submission ── */
@@ -134,29 +180,49 @@ $pdo->exec("UPDATE bitdefender_deployments SET state='failed', state_reason='dow
 $creates(0, static fn() => $submit($post, $tech), 'the same review never starts a failed one again');
 $passed('the same review twice');
 
-/* ── Broken off after two, then sent again ── */
-$six = range(15, 19);
-$post = $review($six, $admin);
-$creates(2, static fn() => $submit(['agent_ids' => ['15', '16']] + $post, $admin), 'it broke off after two');
+/* ── The process dies after two, then the review is sent again ── */
+$next = range(15, 19);
+$post = $review($next, $admin);
+// The third computer's job is saved so slowly that the process can be killed right there.
+$pdo->exec('CREATE TRIGGER test_slow BEFORE INSERT ON jobs FOR EACH ROW BEGIN IF NEW.agent_id=17 THEN DO SLEEP(300); END IF; END');
+$asleep = static fn(): mixed => $one("SELECT id FROM information_schema.processlist WHERE db=DATABASE() AND state='User sleep'");
+$creates(2, static function () use ($pdo, $start, $until, $asleep, $post, $admin): void {
+    [$process, $pipes] = $start($post, $admin);
+    fwrite($pipes[0], "go\n");
+    $until(static fn(): bool => $asleep() !== null, 'the third one is being saved');
+    proc_terminate($process, 9);
+    $pdo->exec('KILL ' . (int)$asleep());
+    array_map(fclose(...), $pipes);
+    proc_close($process);
+    $until(static fn(): bool => $asleep() === null, 'the database gave up on it');
+}, 'two were saved, and nothing of the third');
+$pdo->exec('DROP TRIGGER test_slow');
+ft_same([1, 1, 0, 0, 0], array_map($requests, $next), 'both with their audit line');
 $result = $creates(3, static fn() => $submit($post, $admin), 'only the missing three');
-ft_same(array_fill_keys($six, true), $lines($result), 'all five are recorded');
-$passed('a review that broke off after two');
+ft_same(array_fill_keys($next, true), $lines($result), 'all five are recorded');
+ft_same([1, 1, 1, 1, 1], array_map($requests, $next), 'one audit line each');
+$passed('a submission whose process died after two');
 
-/* ── One refusal, one failure ── */
+/* ── One refusal, two failures ── */
 $set = range(20, 24);
 $post = $review($set, $tech);
 $pdo->exec("UPDATE agents SET agent_version='1.24.0' WHERE id=22");
 $pdo->exec("CREATE TRIGGER test_broken BEFORE INSERT ON jobs FOR EACH ROW
     BEGIN IF NEW.agent_id=21 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='https://private.example.invalid/broken'; END IF; END");
-$result = $creates(3, static fn() => $submit($post, $tech), 'the others start');
-ft_same([20 => true, 21 => false, 22 => false, 23 => true, 24 => true], $lines($result), 'one line each');
-ft_same(['reason=create_failed', 'reason=agent_version_unsupported'], [$refusal(21), $refusal(22)], 'own reasons in the audit log');
+$pdo->exec("CREATE TRIGGER test_no_audit BEFORE INSERT ON audit_log FOR EACH ROW
+    BEGIN IF NEW.agent_id=23 AND NEW.action='bitdefender_deploy_request' THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='https://private.example.invalid/broken'; END IF; END");
+$result = $creates(2, static fn() => $submit($post, $tech), 'the others start');
+ft_same([20 => true, 21 => false, 22 => false, 23 => false, 24 => true], $lines($result), 'one line each');
+ft_same(['reason=create_failed', 'reason=agent_version_unsupported', 'reason=create_failed'], array_map($refusal, [21, 22, 23]), 'own reasons in the audit log');
+ft_same([0, 0], [$installs(23), $requests(23)], 'no installation without its audit line');
 ft_same([bd_deploy_reason_text('create_failed'), bd_deploy_reason_text('agent_version_unsupported')],
     [$result['computers'][1]['message'], $result['computers'][2]['message']], 'own reasons on the page');
-$pdo->exec('DROP TRIGGER test_broken');
+foreach (['test_broken', 'test_no_audit'] as $trigger) $pdo->exec("DROP TRIGGER $trigger");
 $pdo->exec("UPDATE agents SET agent_version='1.32.0' WHERE id=22");
-$result = $creates(2, static fn() => $submit($post, $tech), 'sent again, only the two missing ones start');
+$result = $creates(3, static fn() => $submit($post, $tech), 'sent again, only the three missing ones start');
 ft_same(array_fill_keys($set, true), $lines($result), 'all five are recorded');
+ft_same([1, 1, 1, 1, 1], array_map($requests, $set), 'one audit line each');
 // A failure outside the creation itself: Milepost cannot write down that this computer's job expired.
 $pdo->exec("UPDATE jobs SET status='expired' WHERE agent_id=21");
 $pdo->exec("CREATE TRIGGER test_broken BEFORE UPDATE ON bitdefender_deployments FOR EACH ROW
@@ -165,7 +231,7 @@ $result = $creates(0, static fn() => $submit($post, $tech), 'nothing new');
 ft_same(['reason=create_failed', false], [$refusal(21), $pdo->inTransaction()], 'it is refused and leaves nothing open');
 ft_same([20 => true, 21 => false, 22 => true, 23 => true, 24 => true], $lines($result), 'the ones after it still get their answer');
 $pdo->exec('DROP TRIGGER test_broken');
-$passed('one refused and one failed, the others start');
+$passed('one refused and two failed, the others start');
 
 /* ── Two technicians ── */
 $first = $review([25, 26, 27], $admin);
@@ -174,7 +240,32 @@ $creates(3, static fn() => $submit($first, $admin), 'the first starts three');
 $result = $creates(1, static fn() => $submit($second, $tech), 'the second starts the rest');
 ft_same([26 => false, 27 => false, 28 => true], $lines($result), 'shared computers are refused');
 ft_same(['reason=deployment_in_flight', 1, 1], [$refusal(26), $installs(26), $installs(27)], 'one open installation per computer');
-$passed('two people with overlapping choices');
+$passed('two people with overlapping choices, one after the other');
+// Now at the same moment. Each job takes a while to save, so both are in the middle of it.
+$first = $review([50, 51, 52], $admin);
+$second = $review([53, 52, 51], $tech);
+$pdo->exec('CREATE TRIGGER test_slow BEFORE INSERT ON jobs FOR EACH ROW BEGIN DO SLEEP(0.3); END');
+$seen = $newest();
+$both = $creates(4, static function () use ($start, $first, $second, $admin, $tech): array {
+    $people = [$start($first, $admin), $start($second, $tech)];
+    foreach ($people as [, $pipes]) fwrite($pipes[0], "go\n");
+    return array_map(static function (array $person): array {
+        [$process, $pipes] = $person;
+        $answer = json_decode((string)fgets($pipes[1]), true, 16, JSON_THROW_ON_ERROR);
+        array_map(fclose(...), $pipes);
+        ft_same(0, proc_close($process), 'the other process ended well');
+        return $answer;
+    }, $people);
+}, 'four computers, four installations');
+$pdo->exec('DROP TRIGGER test_slow');
+ft_check(max(array_column($both, 'from')) < min(array_column($both, 'to')), 'both ran at the same time');
+[$byAdmin, $byTech] = [$lines($both[0]['result']), $lines($both[1]['result'])];
+ft_same([true, true], [$byAdmin[50], $byTech[53]], 'each starts the one that only they chose');
+foreach ([51, 52] as $id) {
+    ft_same([1, 1, 1], [(int)$byAdmin[$id] + (int)$byTech[$id], $installs($id), $requests($id)], "one of them starts $id");
+    ft_same('reason=deployment_in_flight', $refusal($id), "the other is refused $id");
+}
+$passed('two people with overlapping choices, at the same moment');
 
 /* ── Not part of a group ── */
 $pdo->exec("INSERT INTO customer_benefit_owner_requests (tenant_id, client_id, customer_id, agent_id, identity_tenant, member_subject,
@@ -227,15 +318,39 @@ ft_same([79 => true], $lines($creates(1, static fn() => $submit(['agent_ids' => 
 $result = $creates(0, static fn() => $submit(['agent_ids' => ['30']] + $forged, $tech), 'a computer nobody reviewed');
 ft_same([[30 => false], 'reason=review_changed'], [$lines($result), $refusal(30)], 'needs a review first');
 $endpoints = [];
+// The agent could not read which Windows this is, and included protection does not work for this client at the moment.
+$pdo->exec('DELETE FROM managed_customer_identity_bindings');
+$computers = [69 => $entry(69), 73 => $entry(73)];
+$forged = ['review_token' => bd_customer_group_review($_SESSION, $binding, $packages, $computers), 'agent_ids' => ['69', '73']] + $forged;
+$view = $look([69, 73, 46], $tech);
+ft_same([[46], ['group_server', 'group_included']], [array_keys($view['computers']), array_column($view['refused'], 'reason')], 'what nobody can rule out stays out');
+$creates(0, static fn() => $submit($forged, $tech), 'neither starts');
+ft_same(['reason=group_server', 'reason=group_included'], [$refusal(69), $refusal(73)], 'with the same reasons');
+$pdo->prepare("INSERT INTO managed_customer_identity_bindings VALUES(1,?,'sample-id')")->execute([$customerId]);
 $passed('computers that are not part of a group');
 
 /* ── Its last installation failed, and only this client's own list matters ── */
 $post = $review([12], $tech);
 $pdo->exec("UPDATE bitdefender_deployments SET endpoint_ref='ep_" . str_repeat('9', 32) . "', match_confidence='high' WHERE agent_id=12");
+$calls = [];
 ft_same([12], array_keys($look([12], $tech)['computers']), 'a record that is gone from the only list it was in needs no other look');
+ft_same(['GET packages', 'GET endpoints'], $calls, 'and no read of its own');
 $pdo->prepare('UPDATE bitdefender_customer_deployments SET customer_id=? WHERE deployment_id=(SELECT id FROM bitdefender_deployments WHERE agent_id=12)')->execute([$otherCustomerId]);
 ft_same('group_old_record', $look([12], $tech)['refused'][12]['reason'] ?? null, 'a record of a former client has to be looked up there');
 $passed('earlier records');
+
+/* ── The records of one computer cannot be read ── */
+$columns = implode(',', array_column($pdo->query('SHOW COLUMNS FROM bitdefender_deployments')->fetchAll(PDO::FETCH_ASSOC), 'Field'));
+$pdo->exec('RENAME TABLE bitdefender_deployments TO test_deployments');
+// More than one user is no value for a column, so reading this row is an error.
+$pdo->exec('CREATE VIEW bitdefender_deployments AS SELECT ' . str_replace('package_name', 'IF(agent_id=12,(SELECT u.id FROM users u WHERE u.id<>agent_id),package_name) AS package_name', $columns)
+    . ' FROM test_deployments');
+$view = $look([42, 12, 43], $tech);
+ft_same([[42, 43], [12 => 'customer_evidence_unavailable']], [array_keys($view['computers']), array_map(static fn(array $line): string => $line['reason'], $view['refused'])],
+    'only that computer is left out');
+$pdo->exec('DROP VIEW bitdefender_deployments');
+$pdo->exec('RENAME TABLE test_deployments TO bitdefender_deployments');
+$passed('one unreadable computer does not stop the review');
 
 /* ── The whole request ── */
 $refused = static function (array $post, array $user, string $reason) use ($creates, $submit, $refusal, $passed): void {
@@ -283,6 +398,23 @@ $result = $creates(8, static fn() => $submit($post, $tech), 'the untouched eight
 ft_same(['reason=group_other_client', 'reason=review_changed'], [$refusal(30), $refusal(31)], 'moved and renamed computers need a new review');
 $passed('ten at a time, less the two that changed');
 
+/* ── A paid order holds a computer ── */
+$post = $review([47, 48], $tech);
+$pdo->exec('DROP TABLE customer_security_orders');
+mp_test_execute_sql_file($pdo, mp_test_migration('2026-10-03_customer_security_orders.sql'));
+$pdo->prepare("INSERT INTO customer_security_orders(tenant_id,client_id,agent_id,customer_id,identity_tenant_slug,issuer_subject,issuer_session_version,issuer_role,
+    device_identity_sha256,reference,request_hash,state,created_at,expires_at,accepted_at,commercial_reference,commercial_receipt_hash)
+    VALUES(1,1,47,?,'sample','t1u1','1.1','client_owner',REPEAT('a',64),REPEAT('b',32),REPEAT('c',64),'accepted',UTC_TIMESTAMP(),UTC_TIMESTAMP()+INTERVAL 5 MINUTE,
+    UTC_TIMESTAMP(),REPEAT('d',32),REPEAT('e',64))")->execute([$customerId]);
+$pdo->prepare("INSERT INTO customer_security_installations(tenant_id,order_id,agent_id,package_ref,package_facts_hash,ticket_hash,state,created_at,updated_at)
+    VALUES(1,?,47,?,REPEAT('a',64),REPEAT('b',64),'queued',UTC_TIMESTAMP(),UTC_TIMESTAMP())")->execute([$pdo->lastInsertId(), $package['package_ref']]);
+$result = $creates(1, static fn() => $submit($post, $tech), 'only the other one starts');
+ft_same([[47 => false, 48 => true], 'reason=deployment_in_flight'], [$lines($result), $refusal(47)], 'with the reason, not as a failure');
+ft_same('deployment_in_flight', $look([47], $tech)['refused'][47]['reason'] ?? null, 'a review says it before the click');
+$pdo->exec("UPDATE customer_security_installations SET state='refused' WHERE agent_id=47");
+ft_same([47], array_keys($look([47], $tech)['computers']), 'afterwards it can be chosen');
+$passed('a computer that a paid order holds');
+
 /* ── No private data where it does not belong ── */
 $tickets = array_map(static fn(string $payload): string => json_decode($payload, true)['ticket'], $pdo->query('SELECT payload FROM jobs')->fetchAll(PDO::FETCH_COLUMN));
 ft_check(count($tickets) > 20 && !in_array('', $tickets, true), 'every job has its one-time ticket');
@@ -293,10 +425,10 @@ foreach (['bitdefender_deployments', 'bitdefender_deployment_events', 'bitdefend
 $log = (string)file_get_contents($errors);
 ft_check(str_contains($log, 'PDOException'), 'the failed creation left its class in the log');
 $places = ['database' => $database, 'session' => json_encode($_SESSION, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES),
-    'page' => json_encode($shown, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), 'log' => $log];
+    'answers' => json_encode($shown, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES), 'log' => $log];
 $payloads = implode("\n", $pdo->query('SELECT payload FROM jobs')->fetchAll(PDO::FETCH_COLUMN));
 foreach ($places + ['jobs' => $payloads] as $place => $text) ft_check(preg_match('~https?:|installation_link|setupdownloader~i', $text) === 0, "no link in the $place");
 foreach ($places as $place => $text) foreach ($tickets as $ticket) ft_check(!str_contains($text, $ticket), "no ticket in the $place");
 ft_check($posted === [], 'nothing was ever posted to the Gateway');
-$passed('no link and no ticket in the database, the session, the page or the log');
+$passed('no link was asked for, and neither a link nor a ticket is in the database, the session, the answers or the log');
 echo "\nBITDEFENDER GROUP INSTALL TESTS PASSED ($cases cases)\n";

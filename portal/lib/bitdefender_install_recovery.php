@@ -397,6 +397,13 @@ function bd_paid_installations_known(PDO $pdo): bool
     catch (PDOException) { return false; }
 }
 
+/** Does a paid order hold this computer? The database refuses any other installation until its own is settled. */
+function bd_paid_installation_open(PDO $pdo, int $agentId): bool
+{
+    return bd_paid_installations_known($pdo) && tenant_query($pdo, "SELECT 1 FROM customer_security_installations
+        WHERE tenant_id = ? AND agent_id = ? AND state NOT IN ('installed','refused') LIMIT 1", [tenant_require(), $agentId])->fetchColumn() !== false;
+}
+
 /** Could the installer of another installation still be running? Earlier releases let a new one start right after such an end. */
 function bd_deploy_other_may_run(PDO $pdo, array $deployment): bool
 {
