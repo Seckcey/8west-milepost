@@ -11,8 +11,8 @@ $gateway = ['enabled' => true, 'base_url' => 'https://gateway.example.invalid', 
         'key_id' => 'milepost-customer-allocations', 'secret' => bin2hex(random_bytes(32))]]]);
 foreach (['2026-09-11_bitdefender_deployments.sql', '2026-09-14_bitdefender_customer_deployments.sql',
     '2026-10-15_customer_benefit_protection.sql', '2026-10-19_customer_protection_replacements.sql',
-    '2026-10-21_customer_protection_replacement_prepares.sql', '2026-12-08_bitdefender_client_protection.sql',
-    '2026-12-22_bitdefender_install_recovery.sql'] as $migration) {
+    '2026-10-21_customer_protection_replacement_prepares.sql', '2026-12-07_bitdefender_provision_requests.sql',
+    '2026-12-08_bitdefender_client_protection.sql', '2026-12-22_bitdefender_install_recovery.sql'] as $migration) {
     mp_test_execute_sql_file($pdo, mp_test_migration($migration));
 }
 $customerId = '01234567-89ab-4def-8123-456789abcdef';

@@ -162,6 +162,10 @@ foreach ([
     'still being made, the earlier one left' => [[$old], $unrecorded, null],
     'still being made, one other left' => [['Manual'], $unrecorded, null],
     'not made, the earlier one left' => [[$old], ['package_state' => 'needs_admin'] + $unrecorded, null],
+    'the first one still being made, one by hand' => [['Manual'], ['package_state' => 'submitted'], null],
+    'the first one waits its turn, one by hand' => [['Manual'], ['package_state' => 'queued'], null],
+    'the first one just made, one by hand' => [['Manual', $old], ['package_state' => 'submitted'], [$old, 'automatic']],
+    'the first one not made, one by hand' => [['Manual'], ['package_state' => 'needs_admin'], ['Manual', 'only']],
 ] as $label => [$names, $choice, $expected]) {
     $offered = array_map(static fn(string $name): array => ['name' => $name, 'package_ref' => 'ref of ' . $name], $names);
     if ($expected !== null) $expected = ['package_ref' => 'ref of ' . $expected[0], 'why' => $expected[1]];

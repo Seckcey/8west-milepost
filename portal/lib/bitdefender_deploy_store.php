@@ -814,14 +814,12 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
         require_once __DIR__ . '/bitdefender_auto_provision.php';
         try {
             $settings = mp_bd_edr_settings($pdo, $customer['client_id']);
-            if (($settings['package_generation'] ?? 0) > 0) {
-                $settings['package_state'] = tenant_query($pdo, "SELECT r.state FROM bitdefender_provision_requests r
-                    JOIN clients c ON c.id = r.client_id AND c.tenant_id = r.tenant_id
-                    WHERE r.tenant_id = ? AND r.client_id = ? AND r.kind = 'package'",
-                    [tenant_require(), $customer['client_id']])->fetchColumn();
-            }
+            $settings['package_state'] = tenant_query($pdo, "SELECT r.state FROM bitdefender_provision_requests r
+                JOIN clients c ON c.id = r.client_id AND c.tenant_id = r.tenant_id
+                WHERE r.tenant_id = ? AND r.client_id = ? AND r.kind = 'package'",
+                [tenant_require(), $customer['client_id']])->fetchColumn();
             $clientName = tenant_query($pdo, 'SELECT name FROM clients WHERE tenant_id = ? AND id = ?', [tenant_require(), $customer['client_id']])->fetchColumn();
-            if (is_string($clientName)) $automaticName = mp_bd_auto_row_package_name(['name' => $clientName] + ($settings ?? []));
+            if (is_string($clientName)) $automaticName = mp_bd_auto_row_package_name(['name' => $clientName] + $settings);
         } catch (PDOException) {
             // An unreadable choice leaves the full catalogue available. An unreadable queue only hides the progress notice.
             // Either way only a recorded package can be the standard one.
