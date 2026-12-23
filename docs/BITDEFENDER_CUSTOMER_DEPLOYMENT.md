@@ -12,7 +12,8 @@ below precedes the RPM installation and must be read with that later acceptance.
 
 The branded workspace reads packages for the selected client's verified company. It shows exact
 modules, warnings and competing-antivirus removal before an admin or technician chooses one compatible
-Windows computer and types `INSTALL BITDEFENDER`. Existing CSRF, role, tenant, capability and
+Windows computer and presses **Confirm installation** (the form sends `INSTALL BITDEFENDER`, which
+the server and Security Gateway still check). Existing CSRF, role, tenant, capability and
 version checks remain. No company, package, policy, license or add-on is created or modified.
 
 An immutable `bitdefender_customer_deployments` sidecar retains tenant slug, local client ID,

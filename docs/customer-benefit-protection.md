@@ -41,8 +41,9 @@ A current request always selects **included** protection and requires the checks
    computer's included protection and states which computer it is: a different computer from the
    ones listed, or the same computer as one of them. That request is the member attribution and
    the physical resolution basis. It installs nothing and grants nothing.
-2. A current tenant admin or technician uses the existing endpoint review and types
-   `INSTALL BITDEFENDER`. For an included installation, that records an immutable
+2. A current tenant admin or technician uses the existing endpoint review and presses
+   **Confirm installation** (the form sends `INSTALL BITDEFENDER`, which the server checks).
+   For an included installation, that records an immutable
    intent (customer, ID tenant, member, the owner request, original allocation key, request
    digest, physical binding and its alias revision, requester and role, company mapping, package
    facts, review expiry and confirmation reference). It creates no job.
@@ -149,14 +150,17 @@ for life. Its CURRENT leaf is the intent and Gateway allocation holding it now. 
 unit from that leaf to a new computer in three named staff actions. The protection unit, and so the
 capacity it uses, is conserved: no second unit, license or purchase is created. The Gateway does record
 a successor allocation for the same unit when the move finishes, and the old allocation is retained as
-replaced. The three actions are on the new computer's installation page (`bitdefender.php`, admin or technician,
+replaced. The three actions are shown by the live review (`bitdefender_review.php`) that the new
+computer's installation page loads, and their forms are sent to `bitdefender.php` (admin or technician,
 CSRF-checked; reloading the page does none of them):
 1. **Record replacement** (`replacement_propose`). The customer's owner or administrator has stated
    that the new computer is a different computer. The staff member reviews its package, chooses the
-   computer it replaces (the choice starts blank) and types `INSTALL BITDEFENDER`. Milepost records the
+   computer it replaces (the choice starts blank) and presses **Record replacement** (the form sends
+   `INSTALL BITDEFENDER`, which the server checks). Milepost records the
    new computer's intent with the unchanged install seam and one immutable step
    (`customer_protection_replacement_steps`). It creates no job and calls nothing.
-2. **Install moved protection** (`replacement_install`, `INSTALL BITDEFENDER` again). Only the staff
+2. **Install moved protection** (`replacement_install`; pressing **Install moved protection** sends
+   `INSTALL BITDEFENDER` again). Only the staff
    member who recorded this replacement can perform this step; another operator does not inherit that
    staff member's installation authority. Outside every lock, Milepost reads back the current leaf's
    allocation revision (`/reconcile`) and asks the Gateway

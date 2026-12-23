@@ -50,11 +50,15 @@ export async function galleryRouteContracts(page, { screen, state, role, respons
       const all = Number(await page.locator('.bd-computer-tools .seg-btn small').first().textContent());
       assert.ok(all > 0 && counts.length === 5 && counts.reduce((sum, count) => sum + count, 0) === all, 'every computer is counted once');
     }
+    for (const circle of await page.locator('.bd-workspace input[type=radio]:visible').all()) {
+      const box = await circle.boundingBox();
+      assert.ok(Math.abs(box.width - box.height) < 1, 'a choice has a round circle');
+    }
     if (state === 'default') {
       assert.match(words, /There is no current check to show\./);
       assert.equal(await page.locator('[data-bd-state="protected"], [data-bd-state="unprotected"]').count(), 0, 'nothing is claimed before a check');
     } else if (state === 'connected' || state === 'connected-no-js') {
-      assert.match(words, /Newest check|Checked/);
+      assert.match(words, /Oldest check|Checked/);
       assert.equal(await row(1005).locator('strong.tag-st-open').textContent(), 'No antivirus seen', 'Huntress alone is not antivirus');
       assert.match(await row(1003).textContent(), /CrowdStrike Falcon Sensor/);
       assert.ok(await page.locator('[data-bd-state="protected"]').count());
@@ -72,13 +76,15 @@ export async function galleryRouteContracts(page, { screen, state, role, respons
       assert.match(await page.locator('[data-bd-failed]').textContent(), /^The last try, .+ failed: .+The earlier answer is shown\. Milepost keeps trying\.$/);
       assert.ok(await page.locator('[data-bd-computer-row]:not([data-bd-state="unknown"])').count(), 'the earlier answer still counts');
     } else if (state === 'unconnected-one-client') {
-      assert.match(words, /This client is not connected to a Bitdefender company yet\./);
+      assert.match(await page.locator('[data-bd-saved-results] > :first-child').textContent(), /This client is not connected to a Bitdefender company yet\./);
       assert.equal(await page.locator('[data-bd-failed]').count(), 0, 'not connected is an answer, not a failure');
     } else if (state === 'setup-plan-failed') {
-      assert.match(await page.locator('[data-bd-failed]').textContent(), /^The last try to read the plan, .+ failed: .+ Milepost keeps trying\.$/);
-      assert.match(words, /Plan: Bitdefender could not be read for this yet\./);
+      assert.equal(await page.locator('[data-bd-failed]').count(), 0, 'the rest was read');
+      assert.match(words, /Plan: not known yet\. You can save the EDR choice without it\./);
+      assert.match(await page.locator('[data-bd-plan-failed]').textContent(), /^The last try, .+ failed: .+ Milepost keeps trying\.$/);
     } else if (state === 'install-no-answer') {
-      assert.equal(await page.locator('#client-installation .tag:has-text("Can\'t tell")').count(), 1);
+      assert.match(await page.locator('#client-installation').textContent(), /Nothing can be installed until that works\./);
+      assert.equal(await page.locator('#client-installation > .tag').count(), 0, 'one status only: the one from the last check');
       assert.equal(await page.locator('#client-installation [data-bd-last-known]').count(), 1);
       assert.equal(await page.locator('#client-installation form').count(), 0, 'no installation without the live review');
     }

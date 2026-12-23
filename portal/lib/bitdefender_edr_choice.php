@@ -225,9 +225,11 @@ function mp_bd_edr_choice_render(array $m): void
         }
     }
     ?>
-    <section class="bd-package" aria-labelledby="bd-edr-title">
+    <section class="bd-package bd-edr" aria-labelledby="bd-edr-title">
       <h2 id="bd-edr-title">EDR for this client</h2>
-      <?php if ($isAdmin): ?><p><?= e($label === null ? $m['planNote'] ?? 'Plan could not be read from Bitdefender.' : 'Plan: ' . $label) ?></p><?php endif; ?>
+      <?php if ($isAdmin): ?><p><?= e($label === null ? $m['planNote'] ?? 'Plan could not be read from Bitdefender.' : 'Plan: ' . $label) ?></p>
+        <?php if (($m['planFailed'] ?? '') !== ''): ?><p class="bd-help" data-bd-plan-failed><?= e($m['planFailed']) ?></p><?php endif; ?>
+      <?php endif; ?>
       <p><?= e($status) ?></p>
       <?php if (!$on && $package === null): ?><p><?= e(MP_BD_EDR_OFF_NOTICE) ?></p><?php endif; ?>
       <?php if ($isAdmin): ?>

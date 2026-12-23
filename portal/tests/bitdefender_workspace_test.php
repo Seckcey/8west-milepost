@@ -139,7 +139,7 @@ $hasSection = static fn(string $html, string $name, int $client): bool => str_co
 $history = $tab('deployments', ['deployments' => [], 'waitingRequests' => null], 21);
 $html = $show($history);
 bd_workspace_check(!str_contains($html, 'data-bd-saved') && !str_contains($html, 'Account report') && !str_contains($html, 'hecked')
-    && str_contains($html, 'No deployment receipts in this view.'), 'Install history shows Milepost\'s own data only');
+    && str_contains($html, 'No deployment receipts in this view.') && str_contains($html, 'A finished installation does not prove that the computer is protected now.'), 'Install history shows Milepost\'s own data only');
 bd_workspace_check(str_contains($show(['deployments' => null] + $history), 'Deployment history is unavailable.'), 'an unreadable history says so');
 bd_workspace_check(!str_contains($html, '<b>Dental') && str_contains($html, '<p class="bd-scope">Viewing Harbor &lt;b&gt;Dental&lt;/b&gt;</p>'), 'client names are escaped');
 $rowFor = static fn(array $m): string => preg_match('~<nav class="seg mp-tabs"[^>]*>.*?</nav>~s', $show($m), $found) === 1 ? $found[0] : '';
@@ -186,6 +186,8 @@ $package = ['package_ref' => 'pkg_' . str_repeat('c', 32), 'name' => 'AV <i>one<
 $html = $show($tab('products', ['packages' => $answer([$package]), 'deployEnabled' => true], 21));
 bd_workspace_check($hasSection($html, 'products', 21) && str_contains($html, 'AV &lt;i&gt;one&lt;/i&gt;') && !str_contains($html, '<i>one') && str_contains($html, 'data-bd-modules="antimalware"')
     && str_contains($html, 'Checked 6 minutes ago (') && !str_contains($html, 'Account report') && !str_contains($html, 'method="post"'), 'saved packages, and nothing to submit');
+bd_workspace_check(str_contains($html, 'data-bd-filter-count aria-live="polite">1 package</p>')
+    && str_contains($show($tab('products', ['packages' => $answer([$package, $package]), 'deployEnabled' => true], 21)), 'aria-live="polite">2 packages</p>'), 'one package is not "1 packages"');
 foreach ([[$answer(null), 'Client installation packages are not connected yet.'], [null, 'Not checked yet.'], [$failedOnly, 'Bitdefender could not be read for this yet.'],
     [$answer([$package], $expired), 'That is too long ago to show.'], [$answer([]), 'No eligible Windows packages were reported.']] as [$saved, $said]) {
     $html = $show($tab('products', ['packages' => $saved, 'deployEnabled' => true], 21));
@@ -215,21 +217,42 @@ preg_match_all('~<form method="post" action="([^"]*)"~', $html, $actions);
 bd_workspace_check(array_values(array_unique($actions[1])) === ['bitdefender_provision.php', 'bitdefender.php?tab=setup&amp;client_id=21'] || array_values(array_unique($actions[1])) === ['bitdefender.php?tab=setup&amp;client_id=21', 'bitdefender_provision.php'],
     'changes are submitted to Client setup and to the creation page only');
 bd_workspace_check(str_contains($html, 'value="connect_client"') && str_contains($html, 'Create in GravityZone &amp; Connect') && str_contains($html, 'value="setup_provision"')
-    && !str_contains($html, '<summary class="btn-primary">Create Package</summary>'), 'an unconnected client: choose a company, create one, or let Milepost set it up');
+    && !str_contains($html, '<summary class="btn-primary">Create package</summary>') && str_contains($html, 'Choose the Bitdefender company that belongs to this client.'), 'an unconnected client: choose a company, create one, or let Milepost set it up');
+$none = $answer(['companies' => [], 'bindings' => [], 'assigned' => []]);
+$html = $show($setup(['companies' => $none]));
+bd_workspace_check(str_contains($html, 'There is no free Bitdefender company to choose. Press Create in GravityZone &amp; Connect to make one for this client.') && !str_contains($html, 'Choose the Bitdefender company')
+    && !str_contains($html, 'form above'), 'nothing to choose from: only what can be done is said');
+$html = $show($setup(['companies' => $none, 'canProvision' => false]));
+bd_workspace_check(str_contains($html, 'There is no free Bitdefender company to choose. An administrator can enable company creation or refresh the company connection.') && !str_contains($html, 'Create in GravityZone'),
+    'and who can change it when nobody may create one here');
+$html = $show($setup());
 bd_workspace_check(str_contains($html, 'EDR: Off') && str_contains($html, 'Plan: Secure Plus') && str_contains($html, 'Save EDR choice') && str_contains($html, 'EDR is off for this client. An administrator chose this.'),
     'the EDR choice with the saved plan');
 $html = $show($setup(['companies' => $bound, 'creations' => $answer([$op('package', 'unknown'), $op('company', 'succeeded')])]));
 bd_workspace_check(str_contains($html, 'Mine Co') && str_contains($html, 'Connected and verified') && !str_contains($html, 'value="connect_client"') && !str_contains($html, 'value="setup_provision"')
-    && str_contains($html, '<summary class="btn-primary">Create Package</summary>'), 'a connected client can get a package, not another company');
+    && str_contains($html, '<summary class="btn-primary">Create package</summary>') && !str_contains($html, 'Create Package'), 'a connected client can get a package, not another company');
 bd_workspace_check(str_contains($html, 'Made &lt;b&gt;package&lt;/b&gt;') && substr_count($html, '>Review existing package</a>') === 1 && substr_count($html, '>Check result</button>') === 1
-    && str_contains($html, '<details class="bd-provision-history" open data-bd-open>'), 'creation results with the next step of an unfinished one');
+    && str_contains($html, '<details class="bd-package bd-provision-history" open data-bd-open>'), 'creation results with the next step of an unfinished one');
 $html = $show($setup(['companies' => null, 'plan' => null, 'creations' => $failedOnly]));
-bd_workspace_check(!str_contains($html, 'value="connect_client"') && !str_contains($html, 'value="setup_provision"') && str_contains($html, 'Not checked yet.') && str_contains($html, 'Plan: not checked yet.')
+bd_workspace_check(!str_contains($html, 'value="connect_client"') && !str_contains($html, 'value="setup_provision"') && str_contains($html, 'Not checked yet.') && str_contains($html, 'Plan: not checked yet. Milepost checks this in the background. You can save the EDR choice without it.')
     && str_contains($html, 'What was created before is not known yet.'), 'nothing is offered on a connection nobody checked');
+// What went wrong with the plan stands where the plan does, and nowhere else.
+$planPart = static fn(string $html): string => preg_match('~<section class="bd-package bd-edr".*?</section>~s', $html, $found) === 1 ? $found[0] : '';
+$tried = 'The last try, 1 minute ago (' . gmdate('H:i', $now - 60) . ' UTC), failed: Bitdefender was busy.';
+$html = $show($setup(['companies' => $bound, 'plan' => $failedOnly]));
+bd_workspace_check(str_contains($planPart($html), '<p>Plan: not known yet. You can save the EDR choice without it.</p>') && str_contains($planPart($html), $tried . ' Milepost keeps trying.')
+    && substr_count($html, 'The last try') === 1 && !str_contains($html, 'data-bd-failed') && str_contains($html, 'Save EDR choice'), 'a plan that could not be read is said beside the EDR choice only');
+$html = $show($setup(['companies' => $bound, 'plan' => ['failed_at' => $now - 60, 'failure_code' => 'busy'] + $plan]));
+bd_workspace_check(str_contains($planPart($html), 'Plan: Secure Plus') && str_contains($planPart($html), $tried . ' The earlier answer is shown. Milepost keeps trying.') && !str_contains($html, 'without it')
+    && !str_contains($html, 'data-bd-failed'), 'an earlier plan stays, with what went wrong since');
+$html = $show($setup(['companies' => $bound, 'plan' => ['checked_at' => $now - 7200, 'level' => 'late'] + $plan]));
+bd_workspace_check(str_contains($html, 'Checked 2 hours ago (') && str_contains($html, 'This check is older than usual.'), 'an older plan is never shown under a newer time');
+$html = $show($setup(['companies' => ['failed_at' => $now - 60, 'failure_code' => 'busy'] + $bound, 'plan' => $failedOnly]));
+bd_workspace_check(str_contains($html, 'data-bd-failed>The last try to read the company list, 1 minute ago (') && substr_count($html, 'The last try') === 2, 'the notice above is about the rest');
 $html = $show($setup(['companies' => ['level' => 'expired', 'checked_at' => $now - 90000] + $bound]));
 bd_workspace_check(!str_contains($html, 'Connected and verified') && str_contains($html, 'That is too long ago to show.'), 'an old connection is not shown as verified');
-$tech = $show(['user' => ['role' => 'tech'], 'customerCanMap' => false, 'canProvision' => false] + $setup());
-bd_workspace_check(!str_contains($tech, 'method="post"') && str_contains($tech, 'EDR: Off') && !str_contains($tech, 'Creation results') && !str_contains($tech, 'What was created'), 'a technician sees the state and changes nothing');
+$tech = $show(['user' => ['role' => 'tech'], 'customerCanMap' => false, 'canProvision' => false] + $setup(['plan' => $failedOnly]));
+bd_workspace_check(!str_contains($tech, 'method="post"') && !str_contains($tech, 'Plan:') && !str_contains($tech, 'The last try') && str_contains($tech, 'EDR: Off') && !str_contains($tech, 'Creation results') && !str_contains($tech, 'What was created'), 'a technician sees the state and changes nothing');
 $html = $show($tab('setup', ['companies' => $bound]));
 bd_workspace_check($hasSection($html, 'setup', 0) && str_contains($html, 'Harbor &lt;b&gt;Dental&lt;/b&gt;') && str_contains($html, 'Mine Co') && !str_contains($html, 'method="post"')
     && !str_contains($html, '#client-connection'), 'all clients: where each one stands, and nothing to submit');
@@ -253,6 +276,8 @@ $chosen = $computers(['query' => ['tab' => 'computers', 'client_id' => 21, 'agen
 $html = $show($chosen);
 bd_workspace_check(str_contains($html, '<section id="client-installation" class="bd-package" data-bd-panel-src="bitdefender_review.php?client_id=21&amp;agent_id=4&amp;fragment=1" data-bd-panel="bitdefender-review"')
     && str_contains($html, '<noscript><a class="btn-primary" href="bitdefender_review.php?client_id=21&amp;agent_id=4">Open the live review</a></noscript>'), 'the live review is loaded from its own address, or opened there without a script');
+bd_workspace_check(str_contains($html, 'data-bd-failure="Milepost could not read this client&#039;s Bitdefender report just now ({time} UTC). Nothing can be installed until that works."')
+    && strpos($html, '<p class="sr-only" role="status" data-bd-announce="The live review of &lt;i&gt;pc&lt;/i&gt; is ready."></p>') < strpos($html, '<section id="client-installation"'), 'what is said when it fails, and when it is there, outside the part it replaces');
 bd_workspace_check(str_contains($html, 'Install Bitdefender on &lt;i&gt;pc&lt;/i&gt;') && str_contains($html, 'data-bd-last-known') && str_contains($html, 'Not &lt;b&gt;listed&lt;/b&gt;.') && str_contains($html, 'Checked 6 minutes ago ('), 'until then the page shows what is known and when it was checked');
 bd_workspace_check(!str_contains($html, 'method="post"') && !str_contains($html, 'review_token') && !str_contains($html, 'package_ref') && !str_contains($html, 'INSTALL BITDEFENDER'), 'before the review there is no package choice and nothing to submit');
 bd_workspace_check(!str_contains($html, 'assets/js/bitdefender-saved.js') && str_contains($html, 'assets/js/bitdefender-panel.js') && str_contains($html, '<h2 id="client-computers">'), 'the client\'s list stays below, without its background check');

@@ -30,7 +30,7 @@ function mp_bd_auto_render_queue(?array $requests, int $clientId, bool $canRetry
     if ($items === []) return;
     $states = ['queued' => 'Queued', 'submitted' => 'Checking result', 'done' => 'Ready', 'needs_admin' => 'Needs an administrator'];
     ?>
-    <section class="bd-provision-history" aria-label="Automatic Bitdefender setup">
+    <section class="bd-package bd-provision-history" aria-label="Automatic Bitdefender setup">
       <h2>Automatic Bitdefender setup</h2>
       <?php foreach ($items as $request):
           $kind = $request['kind'] ?? ''; $state = $request['state'] ?? '';
@@ -43,17 +43,20 @@ function mp_bd_auto_render_queue(?array $requests, int $clientId, bool $canRetry
               'edr_off_license' => "Created without EDR: Bitdefender rejected the EDR setting for this client's license.",
               default => null,
           };
-          $discovered = ($request['discovered'] ?? false) === true; ?>
+          $discovered = ($request['discovered'] ?? false) === true;
+          $button = $discovered ? 'Set up now' : 'Retry now';
+          $retry = $canRetry && $state === 'needs_admin';
+          $reason = (string)($request['reason_code'] ?? ''); ?>
         <div class="bd-provision-result">
           <strong><?= $kind === 'company' ? 'GravityZone company' : 'Windows package' ?></strong>
-          <span><?= e($states[$state]) ?>. <?= e(mp_bd_auto_reason_text((string)($request['reason_code'] ?? ''))) ?></span>
+          <span><?= e($retry && $reason === 'admin_required' ? "Waiting for an administrator. Press $button to take it over." : $states[$state] . '. ' . mp_bd_auto_reason_text($reason)) ?></span>
           <?php if ($templateNotice !== null): ?><span><?= e($templateNotice) ?></span><?php endif; ?>
-          <?php if ($canRetry && $state === 'needs_admin'): ?>
+          <?php if ($retry): ?>
             <form method="post" action="<?= e(mp_bd_workspace_url('setup', $clientId)) ?>">
               <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
               <input type="hidden" name="action" value="<?= $discovered ? 'setup_provision' : 'retry_provision' ?>">
               <input type="hidden" name="kind" value="<?= e($kind) ?>">
-              <button class="btn-ghost" type="submit"><?= $discovered ? 'Set up now' : 'Retry now' ?></button>
+              <button class="btn-ghost" type="submit"><?= $button ?></button>
             </form>
           <?php endif; ?>
         </div>
@@ -106,7 +109,7 @@ function mp_bd_workspace_package_results(array $m): void
       <fieldset class="bd-module-filters"><legend>Find packages with these included modules</legend>
         <?php foreach (mp_bd_workspace_module_labels() as $key => $label): ?><label><input type="checkbox" data-bd-filter="<?= e($key) ?>"> <?= e($label) ?></label><?php endforeach; ?>
       </fieldset>
-      <p class="bd-filter-count" data-bd-filter-count aria-live="polite"><?= count($packages) ?> packages</p>
+      <p class="bd-filter-count" data-bd-filter-count aria-live="polite"><?= count($packages) ?> <?= count($packages) === 1 ? 'package' : 'packages' ?></p>
       <div class="bd-package-list">
         <?php foreach ($packages as $package): ?>
           <details class="bd-package" data-bd-modules="<?= e(implode(' ', array_keys(array_filter($package['modules'], static fn(string $value): bool => $value === 'enabled')))) ?>">
@@ -137,6 +140,7 @@ function mp_bd_workspace_license_results(array $m): void
     <?php if ($missing !== null): ?><div class="bd-empty"><?= e($missing) ?></div>
     <?php else: $summary = $m['summary']['payload']; $license = $summary['license_evidence']; $usage = mp_bd_workspace_usage($summary, $m['now']); ?>
 <?php mp_bd_saved_render_account($m['summary']); ?>
+<?php mp_bd_saved_render_test_notice($m['summary']); ?>
       <p class="bd-help">Usage period: <?= e($usage['month'] ?: 'not reported') ?></p>
       <div class="bd-metrics"><section><span>Reported license slots used</span><strong><?= $license['used_slots'] === null ? 'Not reported' : (int)$license['used_slots'] ?></strong><small>Account evidence · <?= e(ucfirst($license['state'])) ?></small></section>
         <section><span>Reported slot allocation</span><strong><?= $license['total_slots'] === null ? 'Not reported' : (int)$license['total_slots'] ?></strong><small>Not a device inventory count</small></section>
@@ -165,10 +169,14 @@ function mp_bd_workspace_setup_results(array $m): void
     $canProvision = $clientId > 0 && $m['canProvision'];
     $plan = $canProvision && $m['autoVisible'] ? $m['plan'] : null;
     $creations = $canProvision ? $m['creations'] : null;
+    // The time is about everything shown. What went wrong with the plan is said beside the plan.
+    $answers = ['the company list' => $companies, 'the creation results' => $creations];
+    $words = mp_bd_saved_answer_words($answers + ['the plan' => $plan], $m['now']);
+    $words['failed'] = mp_bd_saved_answer_words($answers, $m['now'])['failed'];
     ?>
 <div data-bd-saved-results>
 <?php
-    mp_bd_saved_render_words(mp_bd_saved_answer_words(['the company list' => $companies, 'the plan' => $plan, 'the creation results' => $creations], $m['now']));
+    mp_bd_saved_render_words($words);
     mp_bd_customer_render($m);
     if ($clientId > 0) {
         $connected = isset($m['customerCatalogue']['bindings'][$m['client']['suite_customer_id'] ?? '']);
@@ -177,13 +185,17 @@ function mp_bd_workspace_setup_results(array $m): void
         $planMissing = mp_bd_saved_missing($plan);
         mp_bd_edr_choice_render(['clientSubscription' => $planMissing === null ? $plan['payload'] : null, 'planNote' => match (true) {
             !$canProvision => null,
-            $planMissing !== null => 'Plan: ' . (str_starts_with($planMissing, 'Bitdefender') ? $planMissing : lcfirst($planMissing)),
+            $planMissing !== null => 'Plan: ' . (str_starts_with($planMissing, 'Bitdefender') ? 'not known yet.' : lcfirst($planMissing)) . ' You can save the EDR choice without it.',
             $plan['state'] === 'not_connected' => 'Plan: none, because no company is connected.',
             default => null,
-        }] + $m);
+        }, 'planFailed' => mp_bd_saved_answer_words([$plan], $m['now'])['failed']] + $m);
         if ($canProvision) {
             mp_bd_workspace_render_creations(mp_bd_saved_usable($creations) ? $creations['payload'] : null, $clientId);
-            if ($connected) mp_bd_provision_render($m, 'package');
+            if ($connected) {
+                echo '<section class="bd-package" aria-label="Create a package">';
+                mp_bd_provision_render($m, 'package');
+                echo '</section>';
+            }
         }
     }
     ?>
@@ -200,7 +212,7 @@ function mp_bd_workspace_render_creations(?array $creations, int $clientId): voi
         return;
     }
     ?>
-    <details class="bd-provision-history" open data-bd-open><summary>Creation results</summary>
+    <details class="bd-package bd-provision-history" open data-bd-open><summary>Creation results</summary>
       <?php foreach ($creations as $op): ?>
         <div class="bd-provision-result"><strong><?= e($op['name']) ?></strong><span><?= e(mp_bd_provision_status($op['state'], $op['error_code'] ?? '')) ?></span>
           <?php if ($op['kind'] === 'package' && $op['state'] === 'unknown'): ?><a class="btn-ghost" href="bitdefender_provision_review.php?client_id=<?= $clientId ?>&amp;operation_ref=<?= e($op['operation_ref']) ?>">Review existing package</a><?php endif; ?>
@@ -219,7 +231,9 @@ function mp_bd_workspace_render_choice(array $m): void
     $review = 'bitdefender_review.php?client_id=' . $m['clientId'] . '&agent_id=' . (int)($agent['id'] ?? 0);
     $known = $m['list']['chosen']['state'] ?? null;
     ?>
-  <section id="client-installation" class="bd-package"<?php if ($agent !== null): ?> data-bd-panel-src="<?= e($review . '&fragment=1') ?>" data-bd-panel="bitdefender-review" data-bd-failure="<?= e(mp_bd_protection_unavailable('{time}')) ?>"<?php endif; ?>>
+  <?php /* The script replaces the section, so what a screen reader is told about it stands outside. */ ?>
+  <?php if ($agent !== null): ?><p class="sr-only" role="status" data-bd-announce="<?= e('The live review of ' . ($agent['display_name'] ?: $agent['hostname']) . ' is ready.') ?>"></p><?php endif; ?>
+  <section id="client-installation" class="bd-package"<?php if ($agent !== null): ?> data-bd-panel-src="<?= e($review . '&fragment=1') ?>" data-bd-panel="bitdefender-review" data-bd-failure="<?= e("Milepost could not read this client's Bitdefender report just now ({time} UTC). Nothing can be installed until that works.") ?>"<?php endif; ?>>
     <?php /* The script moves this notice into the live review, so it is not lost with this section. */ ?>
     <?php if ($notice !== null): ?><div data-bd-notice><p <?= $notice[0] === 'err' ? 'role="alert" class="alert"' : 'role="status" class="bd-notice"' ?>><?= e($notice[1]) ?></p></div><?php endif; ?>
     <?php if ($agent !== null): ?>
@@ -324,7 +338,7 @@ function mp_bd_workspace_render(array $m): void
       <?php else: ?><?php if (count($m['waitingRequests']) > 100): ?><p class="bd-help">Showing the oldest 100 waiting requests.</p><?php endif; ?><?php mp_cbrn_render_open($m['waitingRequests']); ?><?php endif; ?>
     <?php endif; ?>
     <div class="bd-section-head"><h2>Install history</h2><a href="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>">Choose a computer</a></div>
-    <p class="bd-help">Installation receipts and current protection are separate. Open an in-progress computer to reconcile its latest provider evidence.</p>
+    <p class="bd-help">A finished installation does not prove that the computer is protected now. Open a computer that is still installing to see its latest status.</p>
     <?php if ($m['deployments'] === null): ?><div class="bd-empty">Deployment history is unavailable.</div>
     <?php else: ?>
       <?php if (count($m['deployments']) > 100): ?><p class="bd-help">Showing the latest 100 deployments.</p><?php endif; ?>

@@ -93,9 +93,9 @@ function mp_bd_saved_words(array $list, int $clientId, array $clientNames, int $
 {
     $out = ['checked' => '', 'late' => '', 'failed' => ''];
     if ($list['oldest'] !== null) {
-        $out['checked'] = $clientId > 0 || $list['oldest'] === $list['newest']
-            ? 'Checked ' . mp_bd_saved_when($list['oldest'], $now) . '.'
-            : 'Newest check ' . mp_bd_saved_when($list['newest'], $now) . ', oldest ' . mp_bd_saved_when($list['oldest'], $now) . '.';
+        $oldest = mp_bd_saved_when($list['oldest'], $now);
+        $newest = mp_bd_saved_when($list['newest'], $now);
+        $out['checked'] = $clientId > 0 || $oldest === $newest ? "Checked $oldest." : "Oldest check $oldest, newest $newest.";
     } elseif ($list['covered'] < $list['total']) {
         $out['checked'] = ($list['expired'] ?? null) === null ? 'There is no current check to show.'
             : ($clientId > 0 ? 'Last checked ' : 'Newest check ') . mp_bd_saved_when($list['expired'], $now) . '. That is too long ago to show.';
@@ -129,7 +129,7 @@ function mp_bd_saved_render_words(array $words): void
 <?php
 }
 
-/** Where the connected account stands, and whether its data is real. Nothing before it was ever asked. */
+/** Where the connected account stands. Nothing before it was ever asked. */
 function mp_bd_saved_render_account(?array $answer): void
 {
     if ($answer === null) return;
@@ -137,9 +137,15 @@ function mp_bd_saved_render_account(?array $answer): void
     $summary = $missing === null ? $answer['payload'] : null;
     ?>
     <p class="bd-connection">Account report: <?= e($missing ?? mp_bd_workspace_connection($summary) . ' · Last account refresh ' . mp_bd_workspace_time($summary['sync_health']['last_success_at'] ?? null)) ?></p>
-    <?php if (($summary['last_source_mode'] ?? '') === 'mock'): ?>
-      <div class="bd-notice"><strong>Test evidence</strong><p>This connection is returning mock data. It is not production protection or billing evidence.</p></div>
-    <?php endif; ?>
+<?php
+}
+
+/** Test data says so. */
+function mp_bd_saved_render_test_notice(?array $answer): void
+{
+    if (!mp_bd_saved_usable($answer) || ($answer['payload']['last_source_mode'] ?? '') !== 'mock') return;
+    ?>
+    <div class="bd-notice"><strong>Test evidence</strong><p>This connection is returning mock data. It is not production protection or billing evidence.</p></div>
 <?php
 }
 
@@ -192,19 +198,20 @@ function mp_bd_saved_render_results(array $list, array $view, int $clientId, arr
     $unchecked = $total - $list['covered'];
     $to = static fn(array $change): string => e(mp_bd_saved_list_url($clientId, $change + ['page' => 1] + $view) . '#client-computers');
     $tiles = ['unprotected' => (int)$list['no_av'] . ' with no antivirus seen', 'look' => 'each one says what to do', 'installing' => 'started, not finished yet',
-        'protected' => 'of ' . (int)$list['covered'] . ' checked', 'unknown' => $unchecked > 0 ? (int)$unchecked . ' without a current check' : 'not enough evidence to decide'];
+        'protected' => $list['covered'] > 0 ? 'of ' . (int)$list['covered'] . ' checked' : 'no current check', 'unknown' => 'not enough evidence to decide'];
     // Servers are installed one at a time, and one computer alone has its own button.
     $pick = static fn(array $row): bool => $choosing && $clientId > 0 && $row['status']['button'] === 'install' && mp_os_name_is_workstation((string)$row['agent']['os_name']);
     $picking = count(array_filter($list['rows'], $pick)) > 1;
     ?>
 <div data-bd-saved-results>
-<?php mp_bd_saved_render_words(mp_bd_saved_words($list, $clientId, $clientNames, $now)); ?>
-<?php mp_bd_saved_render_account($list['account'] ?? null); ?>
     <?php if (($list['report'] ?? null) === 'not_connected'): ?>
-      <p class="bd-notice">This client is not connected to a Bitdefender company yet. <a href="<?= e(mp_bd_workspace_url('setup', $clientId)) ?>">Open Client setup</a></p>
+      <p class="bd-notice">This client is not connected to a Bitdefender company yet. <?= $list['oldest'] === null ? '' : 'Until then, Milepost looks for its computers in the list of your whole Bitdefender account. ' ?><a href="<?= e(mp_bd_workspace_url('setup', $clientId)) ?>">Open Client setup</a></p>
     <?php endif; ?>
+<?php mp_bd_saved_render_words(mp_bd_saved_words($list, $clientId, $clientNames, $now)); ?>
+<?php mp_bd_saved_render_test_notice($list['account'] ?? null); ?>
     <?php if ($total === 0): ?>
       <div class="bd-empty"><strong>No managed computers in this view.</strong><p>Computers appear here once they are added to Milepost<?= $clientId > 0 ? ' for this client' : '' ?>.</p></div>
+<?php mp_bd_saved_render_account($list['account'] ?? null); ?>
     <?php else: ?>
     <div class="mp-cards bd-tiles">
       <?php foreach (MP_BD_COMPUTER_STATUSES as $key => $label): ?>
@@ -214,9 +221,14 @@ function mp_bd_saved_render_results(array $list, array $view, int $clientId, arr
       <?php endforeach; ?>
     </div>
     <p class="bd-help bd-caution">Protected means Bitdefender reports its software is current. It does not prove a computer is free of threats.</p>
+    <?php /* When there is no check at all, the first line says so. */ ?>
+    <?php if ($unchecked > 0 && $list['covered'] > 0): ?>
+      <p class="bd-help bd-caution" data-bd-unchecked><?= $unchecked === 1 ? '1 computer has no current check. For it,' : (int)$unchecked . ' computers have no current check. For those,' ?> Milepost shows only what it knows itself.</p>
+    <?php endif; ?>
     <?php if ($list['reported'] !== null): ?>
       <p class="bd-help bd-client-facts">Computers in Bitdefender: <strong><?= (int)$list['reported'] ?></strong> · Active licenses reported: <strong><?= (int)$list['active_licenses'] ?></strong></p>
     <?php endif; ?>
+<?php mp_bd_saved_render_account($list['account'] ?? null); ?>
     <div class="bd-computer-tools">
       <nav class="seg" aria-label="Show computers">
         <a class="seg-btn<?= $view['state'] === '' ? ' is-on' : '' ?>" href="<?= $to(['state' => '']) ?>"<?= $view['state'] === '' ? ' aria-current="true"' : '' ?>>All <small><?= (int)$total ?></small></a>
@@ -235,7 +247,11 @@ function mp_bd_saved_render_results(array $list, array $view, int $clientId, arr
     <p class="bd-help" data-bd-computer-count><?= $view['state'] !== '' || $view['q'] !== ''
         ? (int)$list['matches'] . ' of ' . (int)$total . ' computers match. <a href="' . $to(['state' => '', 'q' => '']) . '">Show all</a>'
         : (int)$total . ($total === 1 ? ' computer' : ' computers') ?></p>
-    <?php if ($list['rows'] === []): ?><p class="bd-empty">No computers match this filter and search.</p>
+    <?php if ($list['rows'] === []): ?><p class="bd-empty"><?= match (true) {
+        $view['q'] === '' => 'No computers match this filter.',
+        $view['state'] === '' => 'No computers match your search.',
+        default => 'No computers match this filter and search.',
+    } ?></p>
     <?php else: ?>
     <?php if ($picking): ?>
     <form id="bd-group" class="bd-group-bar" method="get" action="bitdefender_group.php" data-bd-max="<?= BD_GROUP_MAX_COMPUTERS ?>">

@@ -14,18 +14,18 @@ unknown, so this UI acceptance does not establish new endpoint protection.
 
 | Operation | Who can initiate it | Behavior |
 | --- | --- | --- |
-| Browse clients, protection, packages and receipts | Tenant admin or tech | Scoped reads; unavailable/stale evidence stays visible |
+| Browse clients, protection, packages and receipts | Tenant admin or tech | Scoped reads from saved status and Milepost records; each page shows when it was checked, older checks carry a notice, checks over a day old are not shown and failed tries appear separately |
 | Connect a Milepost client to a GravityZone company | Tenant admin | Exact verified company, stable suite customer identity, typed `CONNECT BITDEFENDER CLIENT` |
 | Create a GravityZone customer and connect it | Active tenant admin | Review monthly product, type `CREATE BITDEFENDER CLIENT`; durable result and verified automatic mapping |
 | Create a client-specific installer package | Active tenant admin | Explicit modules/settings, type `CREATE BITDEFENDER PACKAGE`; verified result, no installation |
 | Choose EDR for a client's automatic Windows packages | Active tenant admin | Choose **EDR on** or **EDR off** on the client's Protection page. Technicians can view the choice. |
 | Check a creation result | Active tenant admin | Read-back and pending mapping only; never repeats a creation mutation |
-| Install BEST on a selected managed Windows computer | Active tenant admin or tech | Review exact client/package/modules and removal behavior, then type `INSTALL BITDEFENDER` |
+| Install BEST on a selected managed Windows computer | Active tenant admin or tech | Review exact client/package/modules and removal behavior from a live check, then press **Confirm installation** (or **Deploy Bitdefender** and confirm the dialog on the computer page) |
 | Resolve an ambiguous installed-computer match | Active tenant admin or tech | Choose only from freshly offered endpoints in the receipt's company |
 | Say whether a Bitdefender record is this computer | Active tenant admin or tech | Choose **It is this computer** or **It is an old record**; starts nothing and can be changed later |
 | Record that Bitdefender is not installed on a computer that needs a check | Active tenant admin or tech | Type `NOT INSTALLED` (or `I CHECKED THE COMPUTER` when the original company can no longer be read) and choose **Record as not installed**; starts nothing |
 | Quick Scan from the existing endpoint action surface | Authorized admin or tech | Separate action identity/gate, exact confirmation and provider task receipt |
-| Check an already-requested installation | Page load or approved receipt worker | Reads provider evidence; creates no installation job |
+| Check an already-requested installation | Computer panel, live installation review or approved receipt worker | Reads live provider evidence (never saved status); recovers and reconciles existing installations and creates no installation job |
 | Edit company/package/policy/license or MDR setup | Authorized GravityZone operator | GravityZone owns these settings; Milepost does not sell or edit them |
 
 **There is no automatic installation across a client's computers.** Client creation, mapping,
@@ -35,9 +35,44 @@ explicit admin/tech decision, a reviewable target list and individual receipts.
 
 ## How status is decided
 
-**Protection → Computers** checks one client at a time and retries an interrupted check once. Tile counts exclude pending
-computers and those whose client report failed. If a report fails, use **Try again** for that client. Without JavaScript, open the
-client report. The time on a failure is the time of the attempt.
+Protection pages (**Computers**, **Packages**, **Licenses** and **Client setup**) open at once from
+the last saved answer and Milepost's own data. A five-minute background job and a background check
+on each visit keep those answers current. Every page says when its status was checked ("Checked ….").
+For all clients on **Computers**, the page gives the oldest and newest check ("Oldest check …,
+newest …."). When a saved answer is older than 1 hour or twice its refresh interval, whichever is
+longer (1 hour for computers, account summary and company list; 2 hours for account packages; 12
+hours for a client's packages, plan and creation results), it stays visible with "This check is
+older than usual." (or "The check of 1 client is older than usual." / "The checks of N clients are
+older than usual." for all clients). After 24 hours, an answer is too old to show as current
+status: only the time is shown, with "Last checked …. That is too long ago to show." for one
+client or tab and "Newest check …. That is too long ago to show." for all clients when no client
+has a current check.
+
+A failed try is stored and shown apart from the last good answer, so a failure never erases an
+earlier check or its time ("The last try, …, failed: …. The earlier answer is shown. Milepost keeps
+trying."). On **Client setup**, when only one part failed while the rest worked, the note names that
+part ("The last try to read the company list, …, failed: …" or "The last try to read the creation
+results, …, failed: …"). What went wrong with a client's plan stands beside **EDR for this client**
+instead, visible only to an administrator: "Plan: not known yet. You can save the EDR choice without
+it." (or "Plan: not checked yet. Milepost checks this in the background. You can save the EDR choice
+without it." before the first check), with its failed-try note underneath. On **Computers**, a
+client that is not connected says so first: "This client is not connected to a Bitdefender company
+yet. Until then, Milepost looks for its computers in the list of your whole Bitdefender account."
+When some computers have a current check and others do not, one sentence counts the unchecked ones:
+"5 computers have no current check. For those, Milepost shows only what it knows itself." (or
+"1 computer has no current check. For it, Milepost shows only what it knows itself.").
+
+With JavaScript, opening a tab asks Bitdefender in the background when the saved answer is at least
+2 minutes old, and replaces the results automatically unless someone is using them (then it shows
+"Newer results are ready." and **Show new results**). Without JavaScript, the saved page is complete
+as rendered. **Check now** checks the chosen client on **Computers**, or what **Packages**,
+**Licenses** or **Client setup** shows, and skips only what was checked within the last 15 seconds.
+On **Computers** for all clients there is no **Check now** button ("Milepost checks every client in
+the background. Open a client to check it now."). If a check takes longer than the 25-second page
+limit, Milepost hands it to the background job and says "This check takes a while, so it runs in the
+background. Look again in 5 to 10 minutes." When part of a tab finished in time and the rest was
+handed off, it says "This check takes a while, so part of it runs in the background. Look again in
+5 to 10 minutes." and the page already shows the part that was read.
 
 The client's report takes priority. **Protected** requires a linked computer that Bitdefender
 reports as current. Outdated definitions, incomplete checks, a possible name match or a managed
@@ -51,8 +86,14 @@ are supporting details only. **No antivirus seen** highlights Windows computers 
 showing no recognized antivirus and no recent Defender reading showing it on. They come first
 and have a separate count. Empty, old or missing lists and Mac or Linux inventories never trigger that warning.
 **Cannot tell** means evidence is missing, unreadable or simulated.
-The status endpoint only reads reports. Opening the computer panel still recovers and reconciles
-existing installations. Installation remains Windows-only.
+Saved-status refreshes (the background job, page visits and **Check now**) only read from
+Bitdefender and never start, change or recover an installation. Opening a computer for installation
+shows what is known "From the last check:" and "Reading this computer's live Bitdefender report…"
+(or an **Open the live review** link without JavaScript) while `bitdefender_review.php` loads the
+live review; nothing can be installed until that live review is there. Choosing a package,
+approving, starting and recovering an installation always ask Bitdefender live and never use a saved
+answer. Changes on **Client setup** ask Bitdefender live too. Opening the computer panel or the live
+review still recovers and reconciles existing installations. Installation remains Windows-only.
 
 ## Connect a new client
 
@@ -258,7 +299,11 @@ basis changes, review the installation again.
    Milepost is archived, its record becomes a question for the new entry. While the old entry is still
    in use, the record stays with it, so archive the old entry first.
 2. Review modules and the provider's competing-antivirus removal disclosure. Choose the exact
-   package and type `INSTALL BITDEFENDER`. The review expires after 15 minutes. It binds that
+   package and press **Confirm installation** (on the computer page when client connections are not
+   in use, press **Deploy Bitdefender** and confirm the dialog). The form sends
+   `INSTALL BITDEFENDER`, and the server and Security Gateway still check it; a request without it
+   gets "The installation was not confirmed. Open the page again and press the confirm button." The
+   review expires after 15 minutes. It binds that
    computer, its name, the company mapping revision, package facts, staff answers for its records and
    which computers own those listed records. If an answer, the owner of a listed record, the computer's
    name, the package or the client connection changes after a review, the installation does not start
@@ -373,18 +418,43 @@ The production entry (approved five-minute `8west` schedule):
 */5 * * * * eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/bitdefender_reconcile.php 2>&1 | /usr/bin/logger -t milepost-bitdefender-reconcile
 ```
 
+## Status refresh cron (installed by ops, not deploy.sh)
+
+Ops manages this entry in its own file, `/etc/cron.d/milepost-bitdefender-status-refresh`. Check for it with `grep -r bitdefender_status_refresh /etc/cron.d/`; output goes to syslog under the tag `milepost-bitdefender-status-refresh`.
+Without the entry, Protection pages say "Not checked yet" or show older checks (and stop showing them after 24 hours), and the cron heartbeat check raises a heartbeat alarm.
+
+Every five minutes, the job updates saved antivirus software summaries for up to 500 changed computers per tenant and asks Bitdefender for every due status answer, longest overdue first, at most 3 Bitdefender calls per second on average within a 4-minute run limit. With several allowlisted tenants, every run begins with the next tenant in turn so a tenant with many clients does not starve the others. It only reads from Bitdefender and never starts, repeats or changes an installation.
+
+Each kind of answer is asked on its own interval (when its feature is enabled for the tenant):
+
+- Every 10 minutes: account summary, account computers, company list and each client's computers.
+- Every hour: account packages.
+- Every 6 hours: each client's packages, creation results and plan (a client's plan is asked only while automatic setup is on).
+
+When the current company list shows a client is not connected, Milepost records that without calling Bitdefender again for that client's computers, packages or plan. A question that fails is tried again after 5, 10, 20, then every 30 minutes. Failing questions show on their own pages; the job itself reports an error (exit code 1, shown by the heartbeat check) only when nothing at all was read for 30 minutes (or when a tenant pass fails), and then in every run until something is read again.
+
+Each normal run writes one line to syslog: `Bitdefender status: software=0 saved=0 failed=0 skipped=0 calls=0 left=0 failed_tenants=0`. `software` is the number of computers whose saved antivirus software summary was updated from Milepost inventory; `saved` is the number of status questions answered and saved; `failed` is the number of questions whose check or save failed; `skipped` is the number of due questions skipped (already running, checked recently, dropped, missing client or switched off); `calls` is the estimated number of Bitdefender API calls made (Gateway-only reads count as 0); `left` is the number of due questions left for the next run when the 4-minute limit was reached; and `failed_tenants` is the number of tenants whose whole pass threw an error. When the reader is off, the line is `Bitdefender status checks disabled.`; when the previous run still holds the lock, it is `Bitdefender status: the previous run is still working.`
+
+The production entry (five-minute schedule):
+
+```cron
+*/5 * * * * eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/bitdefender_status_refresh.php 2>&1 | /usr/bin/logger -t milepost-bitdefender-status-refresh
+```
+
 ## Move included protection to a replacement computer
 
 Only a customer's included protection moves, and only when `customer_protection.replacement_enabled`
 is on. Work from the NEW computer's installation page; the old computer keeps its history.
 
 1. **Record replacement.** The customer has stated in the portal that the new computer is a different
-   computer. Choose the computer it replaces (the choice starts blank), review the package and type
-   `INSTALL BITDEFENDER`. This records the request only: nothing is installed or sent.
+   computer. Choose the computer it replaces (the choice starts blank), review the package and press
+   **Record replacement** (the form sends `INSTALL BITDEFENDER`, which the server checks). This records
+   the request only: nothing is installed or sent.
 2. Remove Bitdefender from the old computer through the normal provider process.
 3. **Install moved protection.** Only the staff member who recorded this replacement can perform this
-   step; another administrator or technician cannot install that recorded step on their behalf. Type
-   `INSTALL BITDEFENDER` again. Milepost asks the Security Gateway first. If Bitdefender still shows the
+   step; another administrator or technician cannot install that recorded step on their behalf. Press
+   **Install moved protection** (the form sends `INSTALL BITDEFENDER` again). Milepost asks the Security
+   Gateway first. If Bitdefender still shows the
    old computer installed or licensed, or cannot confirm it within
    30 seconds, nothing is created; try again after it is removed. If a staff match answer, the owner of
    a listed record, the computer's name, the package or the client connection changed after step 1, the
@@ -407,6 +477,10 @@ protection with an earlier immediate replacement record is not continued here.
 
 | Symptom | Next action |
 | --- | --- |
+| "Not checked yet" | **Technician:** Wait a few minutes for the background job, or open one client (or **Packages**, **Licenses** or **Client setup**) and press **Check now**. If **Check now** says "This check takes a while, so it runs in the background. Look again in 5 to 10 minutes.", look again later. Opening a computer to install still runs a live check. **Operator:** Check that `/etc/cron.d/milepost-bitdefender-status-refresh` is installed (`grep -r bitdefender_status_refresh /etc/cron.d/`), inspect syslog tag `milepost-bitdefender-status-refresh` and `cron_heartbeat_check.php`, confirm `bitdefender_saved_status` and `bitdefender_saved_software` exist, and check `security_gateway` reader settings and tenant allowlists. |
+| "The last try … failed" | **Technician:** The earlier saved answer stays visible while Milepost keeps trying. If the note names a part (such as "The last try to read the company list, …, failed: …" or "The last try to read the creation results, …, failed: …"), everything else on the page is still right. Wait for the retry or press **Check now** after a minute; do not reconnect the client for busy or slow answers. **Operator:** Check syslog tag `milepost-bitdefender-status-refresh` for `failed=` and `left=`, check Gateway reachability and Bitdefender rate limits or timeouts, and check `cron_heartbeat_check.php` (the job exits 1 if nothing at all was read for 30 minutes). Failing questions back off to 5, 10, 20, then every 30 minutes. |
+| "Plan: not known yet" on **Client setup** | Only an administrator sees the plan line ("Plan: not known yet. You can save the EDR choice without it.") and its failed-try note beside **EDR for this client**; technicians do not see them. **Administrator:** You can save **EDR on** or **EDR off** without waiting (saving asks Bitdefender live), or press **Check now**. **Operator:** Check that automatic setup (`security_gateway.customer_auto_provision_enabled`) and the provisioning identity are enabled and allowlisted for the tenant (the background job asks for a client's plan only while automatic setup is on), and confirm the Security Gateway serves the customer subscription route and reaches Bitdefender. |
+| "This check is older than usual" | **Technician:** The saved answer is still shown, but is older than 1 hour or twice its refresh interval, whichever is longer (and still under 24 hours; after 24 hours it says "That is too long ago to show."). Press **Check now** for that client or tab if you need fresher status now, or open a computer to run a live installation check. **Operator:** Check that `/etc/cron.d/milepost-bitdefender-status-refresh` is installed and running, run `cron_heartbeat_check.php`, and inspect syslog tag `milepost-bitdefender-status-refresh` for `left=` backlog, `failed=` backoff, `failed_tenants=`, or "Bitdefender status: the previous run is still working." lock delays, plus Gateway response times. |
 | Client not linked or not connected | "This client is not linked to a Bitdefender company, or the link needs review. An admin links it in Protection." and "This client is not connected to Bitdefender." appear only when that is certain. Verify onboarding, exact parent/customer and mapping, then refresh the verified catalogue. |
 | Gateway busy, slow or out of reach | "Milepost is already checking Bitdefender for this client. Try again in a minute.", "Bitdefender took too long to answer for this client. Try again in a minute." and "Milepost could not reach Bitdefender for this client right now. Try again shortly." mean the client connection is fine. Nothing has to be linked again. Wait and try again. |
 | Package problem or duplicate name | "The Bitdefender packages of this client changed, or two of them have the same name. Check them in GravityZone." appears when an installation cannot start, when a queued one waits (it goes out by itself once the packages are fine again), and when an installation ended because its package changed. Check the client's Windows packages in GravityZone. |
@@ -461,10 +535,13 @@ To roll back the portal by hand:
 2. Stop the SNMP network monitoring if it is on. `deploy.sh` refuses to start, for a rollback too,
    while it is running or stopping. Record the active choices first and stop it the way
    [deploy/README.md](../deploy/README.md) describes for an SNMP release.
-3. Run `deploy.sh --rollback`.
-4. Leave the three tables and three triggers from
-   `portal/db/migrations/2026-12-22_bitdefender_install_recovery.sql` in place.
-5. Turn SNMP network monitoring on again after the rollback, with the choices recorded before.
+3. Remove `/etc/cron.d/milepost-bitdefender-status-refresh`, because the older version has no
+   `cron/bitdefender_status_refresh.php` file and the entry would fail every five minutes.
+4. Run `deploy.sh --rollback`.
+5. Leave the three tables and three triggers from
+   `portal/db/migrations/2026-12-22_bitdefender_install_recovery.sql` and the tables
+   `bitdefender_saved_status` and `bitdefender_saved_software` in place.
+6. Turn SNMP network monitoring on again after the rollback, with the choices recorded before.
 
 Computers in `pending_verification` stay reserved until the newer version is back. A computer that
 got its link and then ends without proof joins them. If those switches stay on during a rollback,

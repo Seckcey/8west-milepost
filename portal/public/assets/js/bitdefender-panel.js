@@ -69,6 +69,8 @@
         if (notice) panel.prepend(notice);
         const hadFocus = document.activeElement === retry;
         card.replaceWith(panel);
+        const announce = document.querySelector('[data-bd-announce]');
+        if (announce) announce.textContent = announce.dataset.bdAnnounce;
         if (hadFocus) {
           panel.tabIndex = -1;
           panel.focus({ preventScroll: true });
@@ -83,7 +85,8 @@
           panel.scrollIntoView({ block: 'start' });
         }
       } catch {
-        status.before(tag);
+        // The computer page has no other status. The Protection page shows the one from the last check.
+        if (kind === 'bitdefender-panel') status.before(tag);
         status.textContent = card.dataset.bdFailure.replace('{time}', new Date().toISOString().slice(11, 16));
         retry.removeAttribute('aria-disabled');
         if (!retry.isConnected) status.after(retry);
