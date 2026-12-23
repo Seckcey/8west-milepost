@@ -375,9 +375,9 @@ $packageFacts = ['modules' => array_fill_keys(array_keys(mp_bd_workspace_module_
 $installContext = ['deployment' => null, 'provider_endpoint' => null, 'eligibility' => ['ok' => true], 'may_request' => true,
     'packages' => [['name' => 'Manual', 'package_ref' => 'manual'] + $packageFacts, ['name' => '<b>AV</b>', 'package_ref' => 'current'] + $packageFacts],
     'standard_package' => ['package_ref' => 'current', 'why' => 'recorded']];
-$installPage = static function (string $os) use ($installContext): string {
+$installPage = static function (string $os, array $agent = ['display_name' => 'Desk'], int $client = 0) use ($installContext): string {
     ob_start();
-    bd_customer_install_render(['installationContext' => $installContext, 'installationAgent' => ['display_name' => 'Desk', 'os_name' => $os],
+    bd_customer_install_render(['clientId' => $client, 'installationContext' => $installContext, 'installationAgent' => ['os_name' => $os] + $agent,
         'installationReview' => 'review', 'client' => ['name' => 'Harbor']]);
     return (string)ob_get_clean();
 };
@@ -388,10 +388,7 @@ bd_workspace_check(str_contains($html, $serverNotice) && bd_test_button_confirms
 $html = $installPage('Microsoft Windows 11 Pro');
 bd_workspace_check(!str_contains($html, 'Windows server') && bd_test_button_confirms($html, 'install_computer', 'Install Bitdefender'),
     'Windows 11 gets no server notice, and the button alone confirms');
-ob_start();
-bd_customer_install_render(['installationContext' => $installContext, 'installationAgent' => ['display_name' => 'Desk', 'os_name' => 'Windows'],
-    'installationReview' => 'review', 'client' => ['name' => 'Harbor']]);
-$html = ob_get_clean();
+$html = $installPage('Windows');
 bd_workspace_check(substr_count($html, ' checked') === 1 && preg_match('/value="current"[^>]* checked/', $html) === 1
     && str_contains($html, '<strong>&lt;b&gt;AV&lt;/b&gt;</strong> (standard)') && substr_count($html, '(standard)') === 1, 'install review preselects only the exact escaped standard package');
 // The same synthetic pages for the browser test (bitdefender_saved_view_browser_test.mjs). "fresh" is what a new check brings.
@@ -401,12 +398,13 @@ if (in_array('--html', $argv, true)) {
     $clients = [...$tab('setup')['clients'], ['id' => 22, 'name' => 'Lakeside', 'suite_customer_id' => null]];
     $all = static fn(array $clients): array => $tab('setup', ['companies' => $bound, 'clients' => $clients]);
     $created = ['creations' => $answer([$op('company', 'unknown')])];
+    $till = ['display_name' => 'till-4'] + $pc;   // the same computer as in the list of bitdefender_saved_view_test.php
     $new = ['companies' => $answer(['companies' => [$company('e', '')['company_ref'] => $company('e', 'Fresh Co')], 'bindings' => [], 'assigned' => []])];
     echo json_encode([
         'products' => ['page' => $show($products([$package, $edr])), 'fresh' => $part($products([$package, $edr, ['name' => 'Third'] + $edr]))],
         'setup' => ['page' => $show($setup($created)), 'fresh' => $part($setup($new + $created))],
         'clients' => ['page' => $show($all($clients)), 'fresh' => $part($all([...$clients, ['id' => 23, 'name' => 'Meadow', 'suite_customer_id' => null]]))],
-        'computer' => ['page' => $show(['installNotice' => ['err', 'Nothing was installed.']] + $chosen), 'review' => $html],
+        'computer' => ['page' => $show(['installNotice' => ['err', 'Nothing was installed.'], 'computer' => $till] + $chosen), 'review' => $installPage('Windows 11', $till, 21)],
     ], JSON_THROW_ON_ERROR);
     exit;
 }

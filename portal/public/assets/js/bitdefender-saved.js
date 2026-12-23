@@ -10,6 +10,7 @@
   const RUNNING_WAIT_MS = 5000;
   const RUNNING_TRIES = 20;   // longer than one check may take
   const FOLLOW_MS = 30000;
+  const ASKING = 'Asking Bitdefender…';
   const FAILED = 'Bitdefender could not be asked just now. The results below are from the last check.';
   const SAID = { saved: 'Results updated.', failed: 'Not everything could be checked. See the note below.', recent: 'Checked a moment ago. These are the newest results.',
     running: 'A check is still running. Try again in a minute.', queued: 'This check takes a while, so it runs in the background. Look again in 5 to 10 minutes.',
@@ -18,8 +19,11 @@
   let busy = false;
   let pressed = false;
   let waiting = null;   // new results that nobody has looked at yet, and what came of their check
+  let lost = 0;         // computers someone ticked that new results took away
   const results = () => root.querySelector('[data-bd-saved-results]');
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+  // A check that ends later says so beside the lost ticks. They are told until that person ticks again or presses Check now.
+  const say = text => { note.textContent = text + (lost === 0 ? '' : ` ${lost} ${lost === 1 ? 'computer' : 'computers'} you ticked can no longer be chosen.`); };
 
   async function request(address, options, ms) {
     const controller = new AbortController();
@@ -70,23 +74,23 @@
       || (selection !== null && !selection.isCollapsed && now.contains(selection.anchorNode));
   }
 
-  /** Computers someone ticked stay ticked. Returns how many of them can no longer be chosen. */
+  /** Computers someone ticked stay ticked, as far as they can still be chosen. */
   function show(fresh) {
     const ticked = Array.from(results().querySelectorAll('[name="agent_ids[]"]:checked'), box => fresh.querySelector(`[name="agent_ids[]"][value="${box.value}"]`));
     const left = ticked.filter(Boolean);
     for (const box of left) box.checked = true;
+    lost += ticked.length - left.length;
     results().replaceWith(fresh);
     if (left.length) picked(fresh.querySelector('#bd-group'));
     fresh.dispatchEvent(new CustomEvent('bd-results-shown', { bubbles: true }));
     waiting = null;
     showNew.hidden = true;
-    return ticked.length - left.length;
   }
 
   /** now: a person waits for this one, so it says what came of it. */
   async function check(now) {
     results().setAttribute('aria-busy', 'true');
-    if (now) note.textContent = 'Asking Bitdefender…';
+    if (now) say(ASKING);
     try {
       const result = await ask(now);
       const said = SAID[result] || FAILED;
@@ -95,16 +99,16 @@
         if (inUse()) {
           waiting = { fresh, said };
           showNew.hidden = false;
-          note.textContent = 'Newer results are ready.';
+          say('Newer results are ready.');
           return;
         }
         show(fresh);
       }
-      if (now) note.textContent = said;
+      if (now) say(said);
     } catch {
       // A visit that could not ask leaves the page as it was: it already says how old its results are.
       if (now) {
-        note.textContent = FAILED;
+        say(FAILED);
         if (waiting) waiting.said = FAILED;   // still true when those results are shown
       }
     } finally {
@@ -139,7 +143,8 @@
     if (pressed) return;
     pressed = true;
     checkNow.setAttribute('aria-disabled', 'true');
-    note.textContent = 'Asking Bitdefender…';
+    lost = 0;
+    say(ASKING);
     turn();
   }
 
@@ -155,16 +160,17 @@
   showNew.addEventListener('click', () => {
     if (!waiting) return;
     const { fresh, said } = waiting;
-    const gone = show(fresh);
-    // Check now may still be asking. It says itself what came of it.
-    note.textContent = (pressed ? note.textContent : said) + (gone === 0 ? '' : ` ${gone} ${gone === 1 ? 'computer' : 'computers'} you ticked can no longer be chosen.`);
+    show(fresh);
+    say(pressed ? ASKING : said);   // Check now says itself what came of it
     // The button is gone, so the keyboard goes to the results.
     const place = results().querySelector('[data-bd-computer-count]') || root.querySelector('h2');
     place.tabIndex = -1;
     place.focus({ preventScroll: true });
   });
   root.addEventListener('change', event => {
-    if (event.target.matches('[name="agent_ids[]"]')) picked(event.target.form);
+    if (!event.target.matches('[name="agent_ids[]"]')) return;
+    lost = 0;
+    picked(event.target.form);
   });
   root.addEventListener('submit', event => {
     if (event.target.id === 'bd-group' && !picked(event.target)) event.preventDefault();
