@@ -148,6 +148,29 @@ try {
     await t.isNew();
     assert.equal(await t.note.textContent(), said);
   }
+  // The last thing that happened is the news. Here the page's own results wait, and then Check now cannot ask.
+  t = await open(['held', 503]);
+  await t.page.getByLabel('Search computers').fill('front');
+  t.release();
+  await t.offer.waitFor();
+  await t.settle();
+  await t.now.click();
+  const lost = 'Bitdefender could not be asked just now. The results below are from the last check.';
+  await t.page.getByText(lost, { exact: true }).waitFor();
+  await t.offer.click();
+  await t.isNew();
+  assert.equal(await t.note.textContent(), lost, 'newer results do not hide that');
+  // And while Check now is still asking, the results that wait do not call it done.
+  t = await open(['held', 'running']);
+  await t.page.getByLabel('Search computers').fill('front');
+  t.release();
+  await t.offer.waitFor();
+  await t.settle();
+  await t.now.click();
+  await t.page.getByText('Asking Bitdefender…', { exact: true }).waitFor();
+  await t.offer.click();
+  await t.isNew();
+  assert.equal(await t.note.textContent(), 'Asking Bitdefender…');
 
   // A sign-in page or anything else in place of the results is not shown.
   for (const fragment of [{ headers: {} }, { body: '<p>Sign in</p>' }, { body: computers.fresh + '<p>more</p>' }, { status: 500 }]) {

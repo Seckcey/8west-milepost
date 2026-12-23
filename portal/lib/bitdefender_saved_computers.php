@@ -53,7 +53,7 @@ function mp_bd_saved_report(?array $client, ?array $answer, bool $customersOn, ?
         }
         if ($level === 'expired') {
             return [['state' => 'unavailable'] + $report,
-                'Last checked ' . gmdate('M j, H:i', $answer['checked_at']) . ' UTC. That is too long ago to say whether this computer is protected.'];
+                ($answer['state'] === 'ok' ? 'Last checked ' : "This client's connection was last checked ") . gmdate('M j, H:i', $answer['checked_at']) . ' UTC. That is too long ago to say whether this computer is protected.'];
         }
         $state = $customersOn ? $answer['state'] : 'not_connected';
     }
@@ -63,8 +63,9 @@ function mp_bd_saved_report(?array $client, ?array $answer, bool $customersOn, ?
 }
 
 /**
+ * A check is a list of computers from Bitdefender. That a client is not connected is no check.
  * covered is how many computers a check speaks for that still counts; oldest, newest and late are about those checks.
- * expired is the newest check that is too old to count.
+ * expired is the newest check that is too old to count. failed says for each client whether a check is shown all the same.
  * report is where one client stands (ok, not_connected, unavailable, mock), account the saved account report,
  * chosen the computer named in $view, whatever the list shows.
  *
@@ -109,12 +110,8 @@ function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $cl
         $answer = $customersOn ? $own : $accountList;
         [$report, $unread] = mp_bd_saved_report($client, $answer, $customersOn, $summary, $now);
         if ($clientId > 0 && $customersOn) $result['report'] = $report['state'];
-        // What the verdicts rest on. That a client is not connected says nothing about its computers: only the account's list does.
-        $used = match ($report['state']) {
-            'ok' => [$own],
-            'not_connected' => $account === null ? [] : array_filter([$own, $account]),
-            default => [],
-        };
+        // The one list that this client's verdicts rest on. All that is said about its check is about this list.
+        $check = match ($report['state']) { 'ok' => $own, 'not_connected' => $account, default => null };
         $endpoints = $report['endpoints'];
         if ($report['state'] === 'not_connected' && $account !== null) {
             $endpoints = $account['payload'];
@@ -137,26 +134,24 @@ function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $cl
         }
         $local = ['client_id' => $id, 'agents' => $agents, 'evidence' => $evidence, 'links' => $links, 'answers' => $decisions];
         $states = mp_bd_protection_client($local, $report, $account['payload'] ?? null, $tenant, $now)['computers'];
-        if ($used !== []) {
-            $times = array_filter(array_column($used, 'checked_at'));   // an answer that counts no more has none
-            $result['oldest'] = min($result['oldest'] ?? PHP_INT_MAX, ...$times);
-            $result['newest'] = max($result['newest'] ?? 0, ...$times);
-            if (in_array('late', array_column($used, 'level'), true)) $result['late']++;
+        if ($check !== null) {
+            $result['oldest'] = min($result['oldest'] ?? PHP_INT_MAX, $check['checked_at']);
+            $result['newest'] = max($result['newest'] ?? 0, $check['checked_at']);
+            if ($check['level'] === 'late') $result['late']++;
         }
-        // The lists that could speak for this client. The account's own state decides whether its list counts, so its failure matters too.
-        $lists = $customersOn && $report['state'] !== 'not_connected' ? [$own] : [$own, $accountList];
-        foreach ($lists as $one) if (($one['level'] ?? '') === 'expired') $result['expired'] = max($result['expired'] ?? 0, $one['checked_at']);
-        // Whatever failed is told, also when it has no earlier answer to show.
-        foreach (count($lists) === 1 ? $lists : [...$lists, $answers[0]['summary'] ?? null] as $one) {
-            if (($one['failed_at'] ?? null) === null) continue;
-            $result['failed'][$id] ??= ['at' => $one['failed_at'], 'code' => $one['failure_code'], 'shown' => in_array($one['level'], ['current', 'late'], true)];
+        $byAccount = !$customersOn || $report['state'] === 'not_connected';
+        $last = $byAccount ? $accountList : (($own['state'] ?? '') === 'ok' ? $own : null);
+        if (($last['level'] ?? '') === 'expired') $result['expired'] = max($result['expired'] ?? 0, $last['checked_at']);
+        // Whatever this client depends on and failed is told, also when no check is shown. The account's own report decides whether its list counts.
+        foreach ($byAccount ? [$own, $accountList, $answers[0]['summary'] ?? null] : [$own] as $one) {
+            if (($one['failed_at'] ?? null) !== null) $result['failed'][$id] ??= ['at' => $one['failed_at'], 'code' => $one['failure_code'], 'shown' => $check !== null];
         }
         foreach ($agents as $agent => $row) {
             $state = $states[$agent];
             if ($unread !== null) $state = ['why' => $unread, 'since' => null] + $state;
             $result['total']++;
             $result['counts'][$state['key']]++;
-            if ($used !== []) $result['covered']++;
+            if ($check !== null) $result['covered']++;
             $warning = $state['av_status'] === 'none_seen';
             if ($warning) $result['no_av']++;
             $name = (string)($row['display_name'] ?: $row['hostname']);

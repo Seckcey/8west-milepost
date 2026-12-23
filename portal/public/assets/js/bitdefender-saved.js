@@ -96,7 +96,10 @@
       if (now) note.textContent = said;
     } catch {
       // A visit that could not ask leaves the page as it was: it already says how old its results are.
-      if (now) note.textContent = FAILED;
+      if (now) {
+        note.textContent = FAILED;
+        if (waiting) waiting.said = FAILED;   // still true when those results are shown
+      }
     } finally {
       results().removeAttribute('aria-busy');
     }
@@ -125,7 +128,7 @@
     if (!waiting) return;
     const { fresh, said } = waiting;
     show(fresh);
-    note.textContent = said;
+    if (!pressed) note.textContent = said;   // else Check now is still asking, and says itself what came of it
     // The button is gone, so the keyboard goes to the results.
     const place = results().querySelector('[data-bd-computer-count]') || root.querySelector('h2');
     place.tabIndex = -1;
