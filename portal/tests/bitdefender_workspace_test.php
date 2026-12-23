@@ -147,6 +147,7 @@ $row = $rowFor($history);
 bd_workspace_check(substr_count($row, 'client_id=21') === 5 && str_contains($row, '<a class="seg-btn is-on" href="bitdefender.php?tab=deployments&amp;client_id=21" data-tab="deployments" aria-current="page">Install history</a>')
     && str_contains($row, 'href="bitdefender.php?tab=setup&amp;client_id=21" data-tab="setup">Client setup</a><a class="seg-btn" href="security.php">Detailed reports</a>'),
     'for one client every part keeps that client, the part showing is marked, and Client setup comes before the detailed reports');
+bd_workspace_check(str_contains($rowFor(['provider' => 'North & Co'] + $history), 'href="security.php">North &amp; Co&#039;s own account</a>'), 'they are named for the account they cover');
 bd_workspace_check($rowFor(['user' => ['role' => 'viewer']] + $history) === '', 'a reader the rail would not show Protection to is offered no row');
 $lead = '<div class="client-lead no-print"><nav class="mp-crumbs" aria-label="Breadcrumb"></nav><nav class="seg mp-tabs" aria-label="Harbor Dental">the client row</nav></div>';
 $led = $show(['clientLead' => $lead] + $history);

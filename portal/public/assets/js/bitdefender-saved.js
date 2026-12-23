@@ -9,6 +9,7 @@
   const showNew = root.querySelector('[data-bd-show-new]');
   const RUNNING_WAIT_MS = 5000;
   const RUNNING_TRIES = 20;   // longer than one check may take
+  const FOLLOW_MS = 30000;
   const FAILED = 'Bitdefender could not be asked just now. The results below are from the last check.';
   const SAID = { saved: 'Results updated.', failed: 'Not everything could be checked. See the note below.', recent: 'Checked a moment ago. These are the newest results.',
     running: 'A check is still running. Try again in a minute.', queued: 'This check takes a while, so it runs in the background. Look again in 5 to 10 minutes.',
@@ -102,23 +103,44 @@
     }
   }
 
-  /** One check at a time. Check now, pressed while the page still asks by itself, has its turn right after that. */
-  async function start(now) {
-    if (now) {
-      if (pressed) return;
-      pressed = true;
-      checkNow.setAttribute('aria-disabled', 'true');
-      note.textContent = 'Asking Bitdefender…';
-    }
+  /** An installation goes on without this page, so its row does too. This asks Milepost only. */
+  async function follow() {
+    const idle = () => !document.hidden && !waiting && !inUse();
+    if (!idle() || !results().querySelector('[data-bd-state="installing"]')) return;
+    try {
+      const fresh = await load();
+      if (idle()) show(fresh);
+    } catch { /* The next time may bring an answer. */ }
+  }
+
+  /** One thing at a time. Check now, pressed during another one, has its turn right after that. */
+  async function turn(work) {
     if (busy) return;
     busy = true;
-    if (!pressed) await check(false);
+    await work?.();
     if (pressed) {
       await check(true);
       pressed = false;
       checkNow.removeAttribute('aria-disabled');
     }
     busy = false;
+  }
+
+  function press() {
+    if (pressed) return;
+    pressed = true;
+    checkNow.setAttribute('aria-disabled', 'true');
+    note.textContent = 'Asking Bitdefender…';
+    turn();
+  }
+
+  /** The computers ticked for one installation: how many, and whether that many can be installed at once. */
+  function picked(form) {
+    const count = results().querySelectorAll('[name="agent_ids[]"]:checked').length;
+    const most = Number(form.dataset.bdMax);
+    form.querySelector('[data-bd-picked]').textContent = count === 0 ? 'Tick at least one computer first.'
+      : count + (count === 1 ? ' computer chosen' : ' computers chosen') + (count > most ? `. At most ${most} can be installed at once.` : '');
+    return count > 0 && count <= most;
   }
 
   showNew.addEventListener('click', () => {
@@ -131,9 +153,23 @@
     place.tabIndex = -1;
     place.focus({ preventScroll: true });
   });
+  root.addEventListener('change', event => {
+    if (event.target.matches('[name="agent_ids[]"]')) picked(event.target.form);
+  });
+  root.addEventListener('submit', event => {
+    if (event.target.id === 'bd-group' && !picked(event.target)) event.preventDefault();
+  });
   if (checkNow) {
     checkNow.hidden = false;
-    checkNow.addEventListener('click', () => start(true));
+    checkNow.addEventListener('click', press);
+    // A row's own Check now asks about the whole client, as this button does.
+    root.addEventListener('click', event => {
+      if (!event.target.closest('[data-bd-check-row]')) return;
+      event.preventDefault();
+      checkNow.focus();
+      press();
+    });
   }
-  start(false);
+  turn(() => check(false));
+  setInterval(() => turn(follow), FOLLOW_MS);
 })();

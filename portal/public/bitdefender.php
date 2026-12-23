@@ -53,6 +53,9 @@ if (isset($query['agent_id'])) {
 $rawConfig = cfg('security_gateway', []);
 $rawConfig = is_array($rawConfig) ? $rawConfig : [];
 $slug = bd_deploy_tenant_slug(db(), $tenantId);
+$st = db()->prepare('SELECT name FROM tenants WHERE id = ?');
+$st->execute([$tenantId]);
+$provider = trim((string)$st->fetchColumn());   // whose own account the detailed reports cover
 
 // Validate role, owned client, form and CSRF before anything is asked or changed.
 if ($method === 'POST') {
@@ -167,7 +170,7 @@ $csrf = csrf_token();
 // One client's Protection is a tab of that client: its crumb and row of tabs lead the page, with
 // Protection marked, above Protection's own head and row. All clients' Protection has no client row.
 $clientLead = $clientId > 0 && $client !== null ? client_dashboard_lead($user, $client, mp_bd_workspace_url('computers', $clientId)) : '';
-$model = compact('user', 'clientLead', 'query', 'clientId', 'client', 'clients', 'clientNames', 'now', 'csrf', 'connected') + $access + $data;
+$model = compact('user', 'clientLead', 'provider', 'query', 'clientId', 'client', 'clients', 'clientNames', 'now', 'csrf', 'connected') + $access + $data;
 
 // The page's script asks for the results alone after a check. A notice waits for the page itself.
 if (isset($query['fragment'])) {

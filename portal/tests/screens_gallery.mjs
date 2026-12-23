@@ -283,7 +283,7 @@ const SCREEN_STATES = {
       ['consumer', 'bd_consumer', '[data-bd-protection]:has-text("a home product")'],
       ['no-antivirus', 'bd_no_av', '[data-bd-protection] strong:has-text("No antivirus seen")'],
       ['empty-list', 'bd_empty', '[data-bd-protection]:has-text("not known")'],
-      ['failed', 'online_windows', '[data-bd-protection] .tag:has-text("Cannot tell")'],
+      ['failed', 'online_windows', '[data-bd-protection] .tag:has-text("Can\'t tell")'],
       ['load-failed', 'online_windows', '[data-bd-panel-src] button:has-text("Try again")'],
     ].map(([scenario, agent, waitFor]) => ({
       state: 'bitdefender-' + scenario, query: 'id={agent.' + agent + '}&tab=actions#bitdefender-deploy',
@@ -375,6 +375,9 @@ const SCREEN_STATES = {
     { state: 'one-client-failed', query: 'tab=computers&client_id=20', dataset: 'progress', connected: true, own: true, bdFail: '20', roles: ['tech'] },
     { state: 'companies-off', connected: true, own: true, roles: ['tech'] },
     { state: 'connected-one-client', query: 'tab=computers&client_id=10', connected: true },
+    { state: 'several-chosen', query: 'tab=computers&client_id=10', connected: true, click: '[name="agent_ids[]"]', roles: ['tech'] },
+    { state: 'what-milepost-can-do', query: 'tab=computers&client_id=10', connected: true, click: '.bd-abilities > summary', roles: ['tech'] },
+    { state: 'installing', query: 'tab=computers&client_id=10', dataset: 'progress', connected: true, roles: ['tech'] },
     { state: 'unconnected-one-client', query: 'tab=computers&client_id=40', connected: true, roles: ['tech'] },
     { state: 'install-other-antivirus', query: 'client_id=10&agent_id={agent.bd_other_av}', connected: true, waitFor: '#client-installation form', roles: ['tech'] },
     { state: 'install-same-name', query: 'client_id=10&agent_id={agent.bd_other_av}', connected: true, own: true, bdSameName: '1003',
@@ -388,6 +391,9 @@ const SCREEN_STATES = {
     { state: 'setup-connected-client', query: 'tab=setup&client_id=10', connected: true },
     { state: 'setup-new-client', query: 'tab=setup&client_id=40', connected: true, roles: ['admin'] },
     { state: 'setup-plan-failed', query: 'tab=setup&client_id=20', dataset: 'progress', connected: true, roles: ['admin'] }],
+  // Four computers that can be installed on together, and a server that has to be installed on by itself.
+  'bitdefender_group.php': [{ state: 'review', connected: true, roles: ['tech'],
+    query: 'client_id=10&' + ['bd_sophos', 'bd_other_av', 'bd_consumer', 'bd_no_av', 'server'].map((name) => 'agent_ids%5B%5D={agent.' + name + '}').join('&') }],
   'bitdefender_review.php': [{ state: 'live', query: 'client_id=10&agent_id={agent.bd_other_av}', connected: true, roles: ['tech'] }],
   'unifi_account.php': [{ state: 'default' }, { state: 'connected', connected: true }],
   // A newly provisioned MSP that is still in onboarding, signed in through 8 West ID (a gallery-signed token).

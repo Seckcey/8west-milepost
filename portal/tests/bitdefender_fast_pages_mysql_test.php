@@ -67,6 +67,13 @@ $inventory->execute([json_encode(['software' => [...$programs, ['name' => 'Bitde
 ft_check(strlen(json_encode(['software' => $programs])) > 38000, 'realistic software lists');
 $digits = implode(' UNION ALL ', array_map(static fn(int $d): string => "SELECT $d d", range(0, 9)));
 $pdo->exec("INSERT INTO agent_metric_samples SELECT a.id,'av_rtp_enabled','',1,UTC_TIMESTAMP() - INTERVAL n.n HOUR FROM agents a JOIN (SELECT d.d * 10 + e.d + 1 n FROM ($digits) d JOIN ($digits) e) n");
+// Twice in the past an installation ended on every computer, and three of client 150 are being installed on right now.
+$insertInstallations = static fn(string $states, string $where): int => $pdo->exec("INSERT INTO bitdefender_deployments(tenant_id,agent_id,package_ref,package_name,state,correlation_id,idempotency_key,requested_by,ticket_hash,created_at,updated_at)
+    SELECT 1,a.id,'pkg_" . str_repeat('a', 32) . "','Sample',s.state,UUID(),UUID(),1,SHA2(UUID(),256),UTC_TIMESTAMP() - INTERVAL 30 DAY,UTC_TIMESTAMP() - INTERVAL 30 DAY FROM agents a JOIN ($states) s WHERE a.tenant_id=1 AND $where");
+ft_same(4000, $insertInstallations("SELECT 'failed' state UNION ALL SELECT 'succeeded'", '1=1'), 'earlier installations');
+$installing = array_slice(array_keys($owner, 150, true), 0, 3);
+ft_same(3, $insertInstallations("SELECT 'installing' state", 'a.id IN (' . implode(',', $installing) . ')'), 'open installations');
+foreach ($installing as $id) $truth[$id] = 'installing';
 $pdo->commit();
 tenant_bind(1);
 $started = hrtime(true);
@@ -151,7 +158,7 @@ mp_bd_saved_pass($pdo, '8west', $raw, PHP_INT_MAX, $transport, static fn(): int 
 $pdo->exec('UPDATE bitdefender_saved_status SET checked_at=UTC_TIMESTAMP() - INTERVAL 380 SECOND, attempted_at=UTC_TIMESTAMP() - INTERVAL 380 SECOND');
 $largest = (int)$pdo->query('SELECT MAX(LENGTH(payload)) FROM bitdefender_saved_status')->fetchColumn();
 ft_check($largest * 500 / 240 < 1048576, "500 computers of one client fit in 1 MiB: 240 take $largest bytes");
-$pdo->query('ANALYZE TABLE agents, inventory, agent_metric_samples, bitdefender_saved_status, bitdefender_saved_software, bitdefender_match_decisions')->fetchAll();
+$pdo->query('ANALYZE TABLE agents, inventory, agent_metric_samples, bitdefender_saved_status, bitdefender_saved_software, bitdefender_match_decisions, bitdefender_deployments')->fetchAll();
 
 /* ── The pages, while Bitdefender answers nobody ── */
 $path = "$app/lib/security_gateway.php";
@@ -175,7 +182,7 @@ $counts = static function (array $ids) use ($truth): array {
 };
 $tiles = static function (string $html): array {
     $found = [];
-    foreach (MP_BD_COMPUTER_STATUSES as $key => $label) $found[$key] = preg_match('~aria-label="' . preg_quote($label, '~') . ': (\d+)\. Show these computers"~', $html, $m) === 1 ? (int)$m[1] : null;
+    foreach (MP_BD_COMPUTER_STATUSES as $key => $label) $found[$key] = preg_match('~aria-label="' . preg_quote(e($label), '~') . ': (\d+)\. Show these computers"~', $html, $m) === 1 ? (int)$m[1] : null;
     return $found;
 };
 

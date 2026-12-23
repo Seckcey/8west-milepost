@@ -249,7 +249,7 @@ function mp_bd_workspace_render_abilities(): void
         <li>Install Bitdefender on Windows computers, on up to <?= BD_GROUP_MAX_COMPUTERS ?> of one client at once. Admins and technicians can do that.</li>
         <li>Wait up to 7 days for a computer that is offline, then install on it.</li>
         <li>Show how an installation is going and what stopped it.</li>
-        <li>Start a Quick Scan on computers in your own Bitdefender account. See Detailed reports.</li>
+        <li>Start a Quick Scan on the computers in your company's own Bitdefender account. That is the last tab on this page.</li>
       </ul></section>
       <section><h2>Milepost can't</h2><ul>
         <li>Install Bitdefender on Macs or Linux computers.</li>
@@ -291,7 +291,7 @@ function mp_bd_workspace_render(array $m): void
 <?php mp_bd_workspace_render_abilities(); ?>
   <?php /* Protection's five parts (MP_BD_WORKSPACE_TABS) and its detailed reports, in the row of tabs
            security.php shows too; the page has already refused anyone else. */ ?>
-  <?= mp_tabs('Protection sections', mp_tab_family('protection', (array)($m['user'] ?? []), [], ['client' => (int)$clientId]), $tab) ?>
+  <?= mp_tabs('Protection sections', mp_tab_family('protection', (array)($m['user'] ?? []), [], ['client' => (int)$clientId, 'provider' => $m['provider'] ?? '']), $tab) ?>
   <?php if ($clientId > 0): ?><p class="bd-scope">Viewing <?= e($name) ?></p><?php endif; ?>
   <?php if ($m['notice'] !== null): ?><p class="bd-notice" role="<?= $m['notice']['ok'] ? 'status' : 'alert' ?>"><?= e($m['notice']['message']) ?></p><?php endif; ?>
   <?php foreach ($m['groupResults'] ?? [] as $result) bd_group_result_render($result); ?>

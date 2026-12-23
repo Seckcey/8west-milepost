@@ -21,14 +21,14 @@ export async function galleryRouteContracts(page, { screen, state, role, respons
     const panel = page.locator('#bitdefender-deploy');
     assert.equal(status, 200);
     if (state === 'bitdefender-load-failed') {
-      assert.equal(await panel.locator('.tag').textContent(), 'Cannot tell');
+      assert.equal(await panel.locator('.tag').textContent(), "Can't tell");
       assert.equal(await panel.locator('button.btn-ghost.cp-gap-8').textContent(), 'Try again');
       const retry = await panel.locator('button.btn-ghost').boundingBox();
       const facts = await panel.locator('button.btn-ghost + div').boundingBox();
       assert.ok(facts.y >= retry.y + retry.height + 8, 'leave space between retry and local facts');
       assert.match(await panel.textContent(), /Last seen by Milepost/);
     } else if (state === 'bitdefender-failed') {
-      assert.equal(await panel.locator('[data-bd-protection] .tag').textContent(), 'Cannot tell');
+      assert.equal(await panel.locator('[data-bd-protection] .tag').textContent(), "Can't tell");
       assert.match(await panel.locator('[data-bd-why]').textContent(), /just now \(\d\d:\d\d UTC\)\. Reload the page to try again\.$/);
       assert.doesNotMatch(await panel.textContent(), /could not reach Bitdefender|Try again shortly/);
       assert.equal(await panel.locator('a:has-text("Open Protection")').count(), 1);
@@ -48,7 +48,7 @@ export async function galleryRouteContracts(page, { screen, state, role, respons
     if (await page.locator('.bd-tiles').count()) {
       const counts = (await page.locator('.bd-tiles .mp-stat-val a').allTextContents()).map(Number);
       const all = Number(await page.locator('.bd-computer-tools .seg-btn small').first().textContent());
-      assert.ok(all > 0 && counts.length === 4 && counts.reduce((sum, count) => sum + count, 0) === all, 'every computer is counted once');
+      assert.ok(all > 0 && counts.length === 5 && counts.reduce((sum, count) => sum + count, 0) === all, 'every computer is counted once');
     }
     if (state === 'default') {
       assert.match(words, /There is no current check to show\./);
@@ -58,6 +58,15 @@ export async function galleryRouteContracts(page, { screen, state, role, respons
       assert.equal(await row(1005).locator('strong.tag-st-open').textContent(), 'No antivirus seen', 'Huntress alone is not antivirus');
       assert.match(await row(1003).textContent(), /CrowdStrike Falcon Sensor/);
       assert.ok(await page.locator('[data-bd-state="protected"]').count());
+    } else if (state === 'several-chosen') {
+      assert.equal(await page.locator('[data-bd-picked]').textContent(), '1 computer chosen');
+      assert.ok(await page.locator('[name="agent_ids[]"]').count() > 1);
+      assert.equal(await row(1002).getByRole('link', { name: 'Install', exact: true }).count(), 1);
+    } else if (state === 'installing') {
+      assert.equal(await row(1002).getAttribute('data-bd-state'), 'installing');
+      assert.match(await row(1002).textContent(), /Installing\. This can take up to 30 minutes\.[\s\S]*Watch progress/);
+      assert.match(await row(1005).textContent(), /Milepost can't confirm what happened\./, 'nobody knows how that one ended');
+      assert.equal(await row(1005).getByRole('link', { name: 'Install', exact: true }).count(), 0);
     } else if (state === 'one-failed') {
       assert.match(await page.locator('[data-bd-failed]').textContent(), /^The last try failed for 1 client: .+Earlier answers are shown where there are any\. Milepost keeps trying\.$/);
     } else if (state === 'one-client-failed') {
@@ -70,10 +79,16 @@ export async function galleryRouteContracts(page, { screen, state, role, respons
       assert.match(await page.locator('[data-bd-failed]').textContent(), /^The last try to read the plan, .+ failed: .+ Milepost keeps trying\.$/);
       assert.match(words, /Plan: Bitdefender could not be read for this yet\./);
     } else if (state === 'install-no-answer') {
-      assert.equal(await page.locator('#client-installation .tag:has-text("Cannot tell")').count(), 1);
+      assert.equal(await page.locator('#client-installation .tag:has-text("Can\'t tell")').count(), 1);
       assert.equal(await page.locator('#client-installation [data-bd-last-known]').count(), 1);
       assert.equal(await page.locator('#client-installation form').count(), 0, 'no installation without the live review');
     }
+  }
+  if (screen === 'bitdefender_group.php') {
+    assert.equal(status, 200);
+    assert.equal(await page.locator('#group-installation input[type="checkbox"]').count(), 4);
+    assert.match(await page.locator('#group-installation h3 + ul').textContent(), /Practice server/, 'the server is named with its reason');
+    assert.equal(await page.getByRole('button', { name: 'Install Bitdefender' }).count(), 1);
   }
   if (screen === 'clients.php' && role === 'admin') {
     if (state === 'add-client-more-options') {

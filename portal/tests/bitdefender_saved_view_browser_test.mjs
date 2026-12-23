@@ -157,6 +157,65 @@ try {
     assert.equal(t.loaded.length, 1);
   }
 
+  // An installation goes on by itself, so its row does too. That asks Milepost only, and disturbs nobody.
+  const workspace = part => '<div class="bd-workspace">' + part + '</div>';
+  const tick = async (t, seconds) => { await t.page.clock.runFor(seconds * 1000); await new Promise(resolve => setTimeout(resolve, 60)); };
+  t = await open(['recent'], { html: workspace(computers.installing), fresh: computers.done });
+  await t.settle();
+  await tick(t, 29);
+  assert.equal(t.loaded.length, 0, 'not all the time');
+  await tick(t, 2);
+  await t.page.locator('[data-bd-state="protected"]').first().waitFor();
+  assert.equal(await t.page.locator('[data-bd-state="installing"]').count(), 0);
+  assert.deepEqual([t.loaded.length, t.asked.length], [1, 1], 'Bitdefender was asked for the visit only');
+  await tick(t, 120);
+  assert.equal(t.loaded.length, 1, 'nothing is installing any more, so nothing is followed');
+  t = await open(['recent'], { html: workspace(computers.installing), fragment: { status: 503 } });
+  await t.settle();
+  for (let i = 1; i <= 3; i++) {
+    await tick(t, 30);
+    assert.equal(t.loaded.length, i, 'one that gets no answer is asked again');
+  }
+  assert.equal(await t.note.textContent(), '');
+  assert.equal(await t.page.locator('[data-bd-state="installing"]').count(), 1);
+
+  // Choosing several computers for one installation. What is ticked stays ticked.
+  t = await open(['recent'], { html: workspace(computers.installing), fresh: computers.done });
+  await t.settle();
+  const picked = t.page.locator('[data-bd-picked]');
+  const together = () => t.page.getByRole('button', { name: 'Review installation' }).click();
+  await together();
+  assert.equal(await picked.textContent(), 'Tick at least one computer first.');
+  await t.page.getByLabel('Choose <b>front</b>').check();
+  assert.equal(await picked.textContent(), '1 computer chosen');
+  await t.page.getByLabel('Choose till-4').check();
+  assert.equal(await picked.textContent(), '2 computers chosen');
+  await t.page.evaluate(() => document.activeElement.blur());
+  await tick(t, 65);
+  assert.equal(t.loaded.length, 0, 'a chosen computer is work in progress');
+  assert.equal(t.visited.length, 1);
+  await together();
+  await t.page.waitForURL(url => url.pathname === '/bitdefender_group.php');
+  assert.equal(decodeURIComponent(t.visited[1]), '/bitdefender_group.php?client_id=21&agent_ids[]=1&agent_ids[]=4');
+  t = await open(['recent'], { html: workspace(computers.many) });
+  await t.settle();
+  for (let i = 1; i <= 11; i++) await t.page.getByLabel(`Choose pc-${i}`, { exact: true }).check();
+  assert.equal(await t.page.locator('[data-bd-picked]').textContent(), '11 computers chosen. At most 10 can be installed at once.');
+  await together();
+  await t.page.getByLabel('Choose pc-3', { exact: true }).uncheck();
+  assert.equal(t.visited.length, 1, 'eleven are too many');
+  assert.equal(await t.page.locator('[data-bd-picked]').textContent(), '10 computers chosen');
+  await together();
+  await t.page.waitForURL(url => url.pathname === '/bitdefender_group.php');
+
+  // A row that needs a check uses the page's own button. Results that arrive meanwhile are not held back by it.
+  t = await open(['recent', 'saved']);
+  await t.settle();
+  await t.page.locator('[data-bd-check-row]').click();
+  await t.isNew();
+  assert.deepEqual([t.asked.length, t.asked[1][1].now, t.visited.length], [2, '1', 1]);
+  assert.equal(await t.page.evaluate(() => document.activeElement.hasAttribute('data-bd-check-now')), true, 'the keyboard goes to that button');
+
   t = await open(['saved'], { html: computers.all });
   await t.isNew();
   assert.equal(t.asked[0][1].client_id, '0');
@@ -232,7 +291,7 @@ try {
   const confirm = t => t.page.getByRole('button', { name: 'Confirm installation' });
   for (const wrong of [{ status: 503 }, { headers: {} }, { headers: { 'X-Milepost-Fragment': 'bitdefender-panel' } }, { body: '<p>Sign in</p>' }]) {
     t = await open([], { html: tabs.computer.page, address: install, review: [{ ...review, ...wrong }, review] });
-    await t.page.getByText('Cannot tell', { exact: true }).waitFor();
+    await t.page.getByText("Can't tell", { exact: true }).waitFor();
     assert.equal(await t.page.locator('[data-bd-last-known]').count(), 1);
     assert.equal(await confirm(t).count(), 0, 'nothing can be installed without the live review');
     await t.page.getByRole('button', { name: 'Try again' }).click();

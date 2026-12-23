@@ -99,6 +99,7 @@ core_test_put("$app/bound.json", '[1]');
 require_once "$app/fake_gateway.php";
 require_once "$app/lib/bootstrap.php";
 require_once "$app/lib/bitdefender_saved_refresh.php";
+require_once "$app/lib/bitdefender_group_view.php";
 tenant_bind(1);
 $raw = cfg('security_gateway');
 $asked = static function () use ($app): array {
@@ -140,6 +141,8 @@ foreach ([1, 3] as $uid) foreach ($tabs as $tab => $heading) foreach ([0, 1, 3, 
     ft_check(str_starts_with($headers['cache-control'] ?? '', 'no-store'), 'never cached');
 }
 ft_check(str_contains($send(3, 'bitdefender.php?client_id=1')[1], 'Computers for Client &lt;One&gt;'), 'the list comes first');
+$pdo->exec("UPDATE tenants SET name='North <Lake>' WHERE id=1");
+ft_check(str_contains($send(3, 'bitdefender.php?client_id=1')[1], 'href="security.php">North &lt;Lake&gt;&#039;s own account</a>'), 'the detailed reports say whose account they cover');
 ft_check(str_contains($send(3, 'bitdefender.php?tab=products&client_id=1')[1], 'Not checked yet. Milepost checks this in the background.'), 'what nobody knows yet says so');
 ft_same([], $asked(), 'no page asked Bitdefender anything');
 unlink("$app/down");
@@ -236,6 +239,11 @@ ft_check(!str_contains($send(3, $one)[1], 'role="alert"'), 'once');
 ft_same([303, 1, 'bitdefender_install'], [$status, (int)$pdo->query('SELECT COUNT(*) FROM jobs WHERE agent_id=10')->fetchColumn(), $pdo->query('SELECT job_type FROM jobs WHERE agent_id=10')->fetchColumn()], 'a confirmed one is queued');
 $asked();
 ft_check(str_contains($send(3, $one)[1], '<div data-bd-notice><p role="status" class="bd-notice">'), 'which the page says');
+$pdo->exec('UPDATE agents SET last_seen_at=UTC_TIMESTAMP() WHERE id=10');
+$row = static fn(string $html, string $name): string => preg_match('~<tr data-bd-computer-row(?:(?!</tr>).)*>' . $name . '</a>(?:(?!</tr>).)*~s', $html, $m) === 1 ? $m[0] : '';
+$list = $row($send(3, 'bitdefender.php?tab=computers&client_id=1')[1], 'PC-10');
+ft_check(str_contains($list, 'data-bd-state="installing"') && str_contains($list, 'Waiting for the computer to check in.') && str_contains($list, '>Watch progress</a>') && !str_contains($list, '>Install</a>'),
+    'and so does the client\'s list, before Bitdefender knows anything: ' . $list);
 $send(3, $one, ['csrf' => 'wrong'] + $install);
 ft_same([403, 404], [$send(3, 'bitdefender.php?tab=setup&client_id=1', $install)[0], $send(3, "$one&fragment=computers", $install)[0]], 'not from another address');
 $gone = 'bitdefender.php?tab=computers&client_id=1&agent_id=12';
@@ -244,6 +252,17 @@ $html = $send(3, $gone)[1];
 ft_check(str_contains($html, 'This computer is unavailable.') && !str_contains($html, 'data-bd-panel-src') && str_contains($html, 'PC-11'), 'the reason, and the client\'s list');
 ft_same(404, $send(3, $gone)[0], 'once');
 $asked();
+
+/* ── What came of installing on several computers waits for the client's own list ── */
+$session = unserialize(file_get_contents($sessions[3]));
+bd_group_keep_result($session, 1, 1, ['error' => null, 'computers' => [['agent_id' => 10, 'name' => 'PC <10>', 'ok' => true, 'recorded' => false, 'message' => 'Queued.']]]);
+core_test_put($sessions[3], serialize($session));
+$started = 'Installation started on 1 of 1 computers.';
+foreach (['tab=products&client_id=1', 'tab=computers&client_id=3', 'tab=computers&client_id=0', 'tab=computers&client_id=1&fragment=computers'] as $other) ft_check(!str_contains($send(3, "bitdefender.php?$other")[1], $started), "not shown on $other");
+$html = $send(3, 'bitdefender.php?tab=computers&client_id=1')[1];
+ft_check(str_contains($html, $started) && str_contains($html, '<strong>PC &lt;10&gt;</strong>: Started.') && strpos($html, $started) < strpos($html, 'data-bd-saved-results'), 'above the list');
+ft_check(!str_contains($send(3, 'bitdefender.php?tab=computers&client_id=1')[1], $started), 'once');
+ft_same([], $asked(), 'without asking Bitdefender');
 
 /* ── Client setup: every change is checked live, and the page shows the result once ── */
 $setup = 'bitdefender.php?tab=setup&client_id=3';

@@ -395,8 +395,8 @@ function mp_tabs(string $label, array $tabs, string $current, string $class = ''
  * - platform:   the MSPs this Milepost serves and its email delivery
  * - westy:      Westy's overview, troubleshooting, and the alert queue while one is open to this reader
  * - reports:    the clients' reports, and their compliance packs while that feature is on
- * - protection: Protection's own four parts (in bitdefender.php, by key, for one client or all) and its
- *               detailed reports (security.php)
+ * - protection: Protection's own five parts (in bitdefender.php, by key, for one client or all) and its
+ *               detailed reports (security.php), named for whose Bitdefender account they cover
  * - updates:    Updates' own three parts (in patches.php, by key): every client's status, the update
  *               plans and the update rules
  * - client:     one client's own pages (audit D, D7): its computers (client.php), its alerts and its
@@ -409,10 +409,10 @@ function mp_tabs(string $label, array $tabs, string $current, string $class = ''
  * $context holds what only the page knows, never who may see a tab: 'queue', the id of the alert queue
  * this reader may open now (westy_queue_open_for()); 'compliance', true while compliance packs are
  * turned on; 'client', the client Protection is showing (0 or absent for all clients), or the client
- * whose pages the client group is.
+ * whose pages the client group is; 'provider', the signed-in MSP's own name.
  *
  * @param array<string,int> $counts a quiet number for a tab, by its key or address
- * @param array{queue?:?string,compliance?:bool,client?:int} $context
+ * @param array{queue?:?string,compliance?:bool,client?:int,provider?:string} $context
  */
 function mp_tab_family(string $group, array $u, array $counts = [], array $context = []): array
 {
@@ -447,7 +447,7 @@ function mp_tab_family(string $group, array $u, array $counts = [], array $conte
             ['Install history', $protection('deployments'), null, 'deployments'],
             ['Licenses', $protection('billing'), null, 'billing'],
             ['Client setup', $protection('setup'), null, 'setup'],
-            ['Detailed reports', 'security.php'],
+            [is_string($context['provider'] ?? null) && $context['provider'] !== '' ? $context['provider'] . "'s own account" : 'Detailed reports', 'security.php'],
         ] : [],
         'updates' => [
             ['Status', 'patches.php', null, 'status'],

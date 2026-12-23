@@ -331,7 +331,7 @@ layout_header('Detailed reports', $user, false);
     'crumbs' => [['Protection', 'bitdefender.php']],
     'note' => static function () use ($providerName): void { ?><p class="page-sub">These reports cover only the computers in <?= e(($providerName === '' ? 'your company' : $providerName) . "'s") ?> own Bitdefender account. For client computers, open <a href="bitdefender.php">Computers</a>. Select a computer to see what needs a closer look.</p><?php },
 ]); ?>
-<?= mp_tabs('Protection sections', mp_tab_family('protection', $user), 'security.php') ?>
+<?= mp_tabs('Protection sections', mp_tab_family('protection', $user, [], ['provider' => $providerName]), 'security.php') ?>
 <p class="security-scope">Current software does not confirm a computer is threat-free. Opening this page does not run a scan or change protection.
   <a href="#security-provider-details">What Milepost can show and do</a></p>
 <?php if (is_array($summary)):

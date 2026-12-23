@@ -190,7 +190,7 @@ function mp_bd_saved_render_results(array $list, array $view, int $clientId, arr
     $counts = $list['counts'];
     $unchecked = $total - $list['covered'];
     $to = static fn(array $change): string => e(mp_bd_saved_list_url($clientId, $change + ['page' => 1] + $view) . '#client-computers');
-    $tiles = ['unprotected' => (int)$list['no_av'] . ' with no antivirus seen', 'look' => 'each one says what to do', 'installing' => 'the list follows them by itself',
+    $tiles = ['unprotected' => (int)$list['no_av'] . ' with no antivirus seen', 'look' => 'each one says what to do', 'installing' => 'this list updates by itself',
         'protected' => 'of ' . (int)$list['covered'] . ' checked', 'unknown' => $unchecked > 0 ? (int)$unchecked . ' without a current check' : 'not enough evidence to decide'];
     // Servers are installed one at a time, and one computer alone has its own button.
     $pick = static fn(array $row): bool => $clientId > 0 && $row['status']['button'] === 'install' && mp_os_name_is_workstation((string)$row['agent']['os_name']);
