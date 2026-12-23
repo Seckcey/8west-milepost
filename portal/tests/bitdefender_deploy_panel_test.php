@@ -9,6 +9,7 @@ try {
 }
 require_once __DIR__ . '/../lib/bitdefender_deploy_panel.php';
 require_once __DIR__ . '/../lib/bitdefender_customer_install_view.php';
+require_once __DIR__ . '/bitdefender_form_fixture.php';
 
 function panel_check(bool $ok, string $name): void
 {
@@ -115,7 +116,7 @@ $renderInstallation = static function (array $overrides, ?int $clientId = 23, st
 };
 foreach ([
     'customer_company_not_linked' => ['This client is not linked to a Bitdefender company, or the link needs review. An admin links it in Protection.',
-        'href="bitdefender.php?tab=computers&amp;client_id=23#client-connection"'],
+        'href="bitdefender.php?tab=setup&amp;client_id=23"'],
     'no_package_available' => ['Bitdefender has no installation package for this client yet. Create one in GravityZone or in Protection, then refresh.',
         'href="bitdefender.php?tab=products&amp;client_id=23"'],
     'customer_gateway_unavailable' => ['Milepost could not reach Bitdefender for this client right now. Try again shortly.', null],
@@ -189,7 +190,7 @@ panel_check(str_contains($html, 'value="pkg_first"') && str_contains($html, 'val
 panel_check(str_contains($html, bd_deploy_warning_text('removes_competing_software'))
     && str_contains($html, bd_deploy_warning_text('edr_sensor_not_included')), 'the chosen packages retain their warnings');
 panel_check(str_contains($html, 'data-cp-confirm="Install Bitdefender on this computer?"')
-    && str_contains($html, 'name="confirm"') && str_contains($html, '<code>INSTALL BITDEFENDER</code>'), 'installation asks for both confirmations');
+    && bd_test_button_confirms($html, 'bitdefender_deploy', 'Deploy Bitdefender'), 'the button and its dialog confirm an installation, with nothing to type');
 
 $match = [
     'deployment' => ['state' => 'awaiting_enrollment', 'package_name' => 'Windows AV', 'created_at' => '2026-12-04', 'state_reason' => ''],
@@ -229,6 +230,7 @@ $check = ['deployment' => ['id' => 41, 'state' => 'pending_verification'] + $mat
 $html = $render($check);
 panel_check(str_contains($html, 'Milepost cannot confirm this installation yet') && !str_contains($html, 'checks Bitdefender each time this page loads')
     && strpos($html, 'Is this the same computer?') < strpos($html, 'value="bitdefender_not_installed"'), 'the open question comes before the answer it blocks');
+panel_check(bd_test_form($html, 'bitdefender_not_installed')['typed'] === ['confirm'], 'the answer that Bitdefender is not installed is still typed');
 $answerFirst = 'No installation can start until you answer the question above.';
 $withoutQuestion = $render(['match_question' => []] + $check);
 panel_check(str_contains($html, $answerFirst) && !str_contains($html, bd_deploy_reason_text('match_needs_answer'))

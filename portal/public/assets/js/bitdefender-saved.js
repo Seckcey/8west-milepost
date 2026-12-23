@@ -1,0 +1,137 @@
+/** The page is complete without this. It asks for newer status in the background and shows it when that disturbs nobody. */
+(() => {
+  'use strict';
+  const root = document.querySelector('[data-bd-saved]');
+  if (!root) return;
+  const tab = root.dataset.bdTab;
+  const note = root.querySelector('[data-bd-saved-note]');
+  const checkNow = root.querySelector('[data-bd-check-now]');
+  const showNew = root.querySelector('[data-bd-show-new]');
+  const RUNNING_WAIT_MS = 5000;
+  const RUNNING_TRIES = 20;   // longer than one check may take
+  const FAILED = 'Bitdefender could not be asked just now. The results below are from the last check.';
+  let busy = false;
+  let pressed = false;
+  let waiting = null;
+  const results = () => root.querySelector('[data-bd-saved-results]');
+  const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+  async function request(address, options, ms) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), ms);
+    try {
+      const response = await fetch(address, { credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store', signal: controller.signal, ...options });
+      if (!response.ok) throw new Error('Unexpected answer');
+      return { headers: response.headers, body: await response.text() };
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  async function ask(now) {
+    const body = new URLSearchParams({ csrf: root.dataset.bdCsrf, tab, client_id: root.dataset.bdClient });
+    if (now) body.set('now', '1');
+    let waited = false;
+    for (let i = 0; i < RUNNING_TRIES; i++) {
+      const { result } = JSON.parse((await request('bitdefender_refresh.php', { method: 'POST', body, headers: { Accept: 'application/json' } }, 70000)).body);
+      if (result !== 'running') return waited && result === 'recent' ? 'saved' : result;
+      // Another page or the background job is asking the same thing. Wait for its answer.
+      waited = true;
+      body.delete('now');
+      await pause(RUNNING_WAIT_MS);
+    }
+    return 'running';
+  }
+
+  async function load() {
+    const { headers, body } = await request(root.dataset.bdSrc, { headers: { Accept: 'text/html' } }, 30000);
+    if (headers.get('X-Milepost-Fragment') !== 'bitdefender-' + tab) throw new Error('Unexpected answer');
+    const fresh = new DOMParser().parseFromString(body, 'text/html').body.firstElementChild;
+    if (!fresh || !fresh.matches('[data-bd-saved-results]') || fresh.nextElementSibling) throw new Error('Missing results');
+    return fresh;
+  }
+
+  function changed(field) {
+    if (field.matches('select')) return field.selectedIndex !== Math.max(0, Array.from(field.options).findIndex(option => option.defaultSelected));
+    return field.matches('[type="checkbox"], [type="radio"]') ? field.checked !== field.defaultChecked : field.value !== field.defaultValue;
+  }
+
+  function inUse() {
+    const now = results();
+    const selection = document.getSelection();
+    // data-bd-open: open from the start, so not opened by anyone.
+    return now.contains(document.activeElement) || now.querySelector('details[open]:not([data-bd-open])') !== null
+      || Array.from(now.querySelectorAll('input, select, textarea')).some(changed)
+      || (selection !== null && !selection.isCollapsed && now.contains(selection.anchorNode));
+  }
+
+  function show(fresh) {
+    results().replaceWith(fresh);
+    fresh.dispatchEvent(new CustomEvent('bd-results-shown', { bubbles: true }));
+    waiting = null;
+    showNew.hidden = true;
+  }
+
+  /** now: a person waits for this one, so it says what came of it. */
+  async function check(now) {
+    results().setAttribute('aria-busy', 'true');
+    if (now) note.textContent = 'Asking Bitdefender…';
+    try {
+      const result = await ask(now);
+      if (result === 'saved' || result === 'partly' || result === 'failed' || now) {
+        const fresh = await load();
+        if (inUse()) {
+          waiting = fresh;
+          showNew.hidden = false;
+          note.textContent = 'Newer results are ready.';
+          return;
+        }
+        show(fresh);
+      }
+      const said = { saved: 'Results updated.', failed: 'Not everything could be checked. See the note below.', recent: 'Checked a moment ago. These are the newest results.',
+        running: 'A check is still running. Try again in a minute.', queued: 'This check takes a while, so it runs in the background. Look again in 5 to 10 minutes.',
+        partly: 'This check takes a while, so part of it runs in the background. Look again in 5 to 10 minutes.',
+        no_client: 'This client has no Bitdefender connection to check yet.', off: 'Bitdefender checks are switched off.' };
+      if (now) note.textContent = said[result] || FAILED;
+    } catch {
+      // A visit that could not ask leaves the page as it was: it already says how old its results are.
+      if (now) note.textContent = FAILED;
+    } finally {
+      results().removeAttribute('aria-busy');
+    }
+  }
+
+  /** One check at a time. Check now, pressed while the page still asks by itself, has its turn right after that. */
+  async function start(now) {
+    if (now) {
+      if (pressed) return;
+      pressed = true;
+      checkNow.setAttribute('aria-disabled', 'true');
+      note.textContent = 'Asking Bitdefender…';
+    }
+    if (busy) return;
+    busy = true;
+    if (!pressed) await check(false);
+    if (pressed) {
+      await check(true);
+      pressed = false;
+      checkNow.removeAttribute('aria-disabled');
+    }
+    busy = false;
+  }
+
+  showNew.addEventListener('click', () => {
+    if (!waiting) return;
+    show(waiting);
+    note.textContent = 'Results updated.';
+    // The button is gone, so the keyboard goes to the results.
+    const place = results().querySelector('[data-bd-computer-count]') || root.querySelector('h2');
+    place.tabIndex = -1;
+    place.focus({ preventScroll: true });
+  });
+  if (checkNow) {
+    checkNow.hidden = false;
+    checkNow.addEventListener('click', () => start(true));
+  }
+  start(false);
+})();

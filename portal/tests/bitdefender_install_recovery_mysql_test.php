@@ -7,6 +7,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/computer_read_mysql_fixture.php';
+require_once __DIR__ . '/bitdefender_form_fixture.php';
 $gateway = ['enabled' => true, 'base_url' => 'https://gateway.example.invalid', 'tenant_slugs' => ['8west'],
     'key_id' => 'reader', 'hmac_secret' => bin2hex(random_bytes(32)), 'customer_companies_enabled' => true,
     'customer_tenant_slugs' => ['8west'], 'deploy_enabled' => true, 'deploy_key_id' => 'deployer',
@@ -1889,13 +1890,22 @@ $allows(135, $unknown + $lost(135), 'a lost record in no report holds nothing');
 $verified(136);
 $accountOnly = ['customer_companies_enabled' => false] + $raw;
 $offered = ['packages' => [array_diff_key($wirePackage, ['facts_hash' => 1]) + ['observed_at' => gmdate('c')]]];
-$accountForm = static fn(): array => bd_deploy_handle_request(db(), $agentRow(136), $tech, ['package_ref' => $package['package_ref'], 'confirm' => 'INSTALL BITDEFENDER'], $accountOnly);
+$accountForm = static fn(?array $sent = null): array => bd_deploy_handle_request(db(), $agentRow(136), $tech,
+    $sent ?? ['package_ref' => $package['package_ref'], 'confirm' => 'INSTALL BITDEFENDER'], $accountOnly);
 $gatewayIs($lost(136, $offered + ['status' => 'stale']));
 ft_same([['err', bd_deploy_reason_text('provider_evidence_stale')], 1], [$accountForm(), $installs(136)], 'without client companies an incomplete report still blocks');
 $gatewayIs($lost(136, $offered));
 $page = bd_deploy_page_context(db(), $agentRow(136), $tech, $accountOnly);
 ft_same([['ok' => true, 'reason' => 'ok'], true], [$page['eligibility'], $page['may_request']], 'and a complete one without the computer frees it');
-ft_same(['ok', 2], [$accountForm()[0], $installs(136)], 'for one new installation');
+// The form on the computer's page, sent the way a browser sends it after its dialog.
+$html = bd_deploy_render_panel($page, str_repeat('a', 64), $agentRow(136), null, $tech);
+ft_check(bd_test_button_confirms($html, 'bitdefender_deploy', 'Deploy Bitdefender'), 'the button and its dialog confirm, with nothing to type');
+$sent = bd_test_form($html, 'bitdefender_deploy')['fields'];
+foreach ([['confirm' => 'install'] + $sent, array_diff_key($sent, ['confirm' => 1])] as $unconfirmed) {
+    ft_same([['err', 'The installation was not confirmed. Open the page again and press the confirm button.'], 1],
+        [$accountForm($unconfirmed), $installs(136)], 'a request without the confirmation starts nothing');
+}
+ft_same(['ok', 2], [$accountForm($sent)[0], $installs(136)], 'for one new installation');
 $id = $legacy(132, $refOf(132));
 $refuses(132, $lost(132), 'deployment_in_flight', 'an installation that waits for proof still blocks');
 $pdo->prepare("UPDATE bitdefender_deployments SET state='unknown', state_reason='enrollment_overdue', endpoint_ref=? WHERE id=?")->execute([$refOf(132), $id]);

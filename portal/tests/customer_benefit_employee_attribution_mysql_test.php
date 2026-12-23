@@ -720,7 +720,8 @@ $deployConfig = ['enabled' => true, 'base_url' => 'https://gateway.example.inval
 $newAudit = $p->prepare('SELECT tenant_id, user_id, agent_id, action, detail FROM audit_log WHERE id > ? ORDER BY id');
 foreach ([
     [" \tINSTALL BITDEFENDER\r\n", 'unrecognized package ' . str_repeat('x', 43), 'package_ref_invalid', 'Choose an installation package.'],
-    ['install bitdefender', $package['package_ref'], 'confirmation_mismatch', 'Type INSTALL BITDEFENDER exactly to confirm this deployment.'],
+    ['install bitdefender', $package['package_ref'], 'confirmation_mismatch', 'The installation was not confirmed. Open the page again and press the confirm button.'],
+    [null, $package['package_ref'], 'confirmation_mismatch', 'The installation was not confirmed. Open the page again and press the confirm button.'],
 ] as [$confirm, $postedRef, $reason, $expectedMessage]) {
     $lastAudit = (int)$p->query('SELECT COALESCE(MAX(id), 0) FROM audit_log')->fetchColumn();
     $answer = tenant_scope(1, static fn(): array => bd_deploy_handle_request($p, $agentRow(316), ['id' => 9, 'role' => 'tech'],

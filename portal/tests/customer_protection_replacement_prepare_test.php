@@ -153,6 +153,19 @@ prepare_check(!mp_cprp_form_valid(['step_ref' => [str_repeat('6', 32)]] + $forms
     && !mp_cprp_form_valid(['action' => 'install_computer'] + $forms['replacement_finalize'], ['csrf' => $csrf]),
     'only a 32-hex server reference names a step, and no other action borrows the forms');
 prepare_check(MP_CPRP_ACTIONS === array_keys($forms), 'exactly three named replacement actions');
+// The forms of the page itself, sent as a browser sends them without any button's own value.
+require_once __DIR__ . '/../lib/bitdefender_customer_install_view.php';
+require_once __DIR__ . '/bitdefender_form_fixture.php';
+if (!function_exists('csrf_token')) { function csrf_token(): string { return $GLOBALS['csrf']; } }
+foreach (['replacement_propose' => null, 'replacement_install' => ['step_ref' => str_repeat('6', 32), 'state' => 'proposed']] as $pageAction => $pageStep) {
+    ob_start();
+    bd_customer_replacement_render(['installationReview' => str_repeat('b', 48), 'installationReplacement' => ['enabled' => true, 'step' => $pageStep,
+        'candidates' => [['agent_id' => 11, 'name' => 'Old computer']]]],
+        ['may_request' => true, 'packages' => [['package_ref' => 'pkg_' . str_repeat('c', 32), 'name' => 'Sample AV']]]);
+    $sent = bd_test_form((string)ob_get_clean(), $pageAction);
+    prepare_check($sent['typed'] === [] && $sent['fields']['confirm'] === bd_deploy_confirmation() && mp_cprp_form_valid($sent['fields'], ['csrf' => $csrf]),
+        'the server accepts the page\'s own form with nothing typed: ' . $pageAction);
+}
 
 // 6. State is derived only from the append-only history.
 $history = static fn(string ...$kinds): array => array_map(static fn(string $k): array => ['event_kind' => $k], $kinds);

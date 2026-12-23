@@ -149,6 +149,7 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?ar
       <form method="post" action="<?= e($action) ?>" data-bd-install-form="<?= e((string)(int)$agent['id']) ?>" data-bd-since="<?= e((string)time()) ?>" data-cp-confirm="Install Bitdefender on this computer?" data-cp-confirm-body="It installs the package chosen on the page on this one computer." data-cp-confirm-ok="Install Bitdefender">
         <input type="hidden" name="csrf" value="<?= e($csrf) ?>">
         <input type="hidden" name="action" value="bitdefender_deploy">
+        <input type="hidden" name="confirm" value="<?= e(bd_deploy_confirmation()) ?>">
         <label class="lbl" for="bd-package">Installation package</label>
         <select id="bd-package" name="package_ref" required>
           <?php foreach ($context['packages'] as $package): $current = $package['name'] === ($context['current_package_name'] ?? null); ?>
@@ -175,9 +176,6 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?ar
           restart. Milepost does not remove other security software; only the package itself can,
           and any package that does is listed above.</p>
 
-        <label class="lbl" for="bd-confirm">Type <code><?= e(bd_deploy_confirmation()) ?></code> to confirm</label>
-        <input id="bd-confirm" name="confirm" class="mp-confirm-input" autocomplete="off" required
-               placeholder="<?= e(bd_deploy_confirmation()) ?>">
         <button class="btn-primary" type="submit">Deploy Bitdefender</button>
       </form>
     <?php endif; ?>

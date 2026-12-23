@@ -552,7 +552,7 @@ bd_t('P1 the deploy identity sends the installation-link POST and gets the link 
     && str_ends_with($sentRequests[0]['url'], '/packages/' . $packageRef . '/installation-link')
     && ($issued['data']['installation_link'] ?? '') !== '');
 $sentBody = json_decode($sentRequests[0]['body'] ?? '{}', true);
-bd_t('P2 the request names the human actor, the typed confirmation and both intents',
+bd_t('P2 the request names the human actor, the confirmation and both intents',
     ($sentBody['actor']['role'] ?? '') === 'admin' && ($sentBody['actor']['id'] ?? '') === '7'
     && ($sentBody['confirmation'] ?? '') === 'INSTALL BITDEFENDER'
     && ($sentBody['idempotency_key'] ?? '') === 'bd-deploy-000000000002'

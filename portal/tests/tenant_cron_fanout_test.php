@@ -134,6 +134,13 @@ check($visited === [3, 4] && $clean['attempted'] === 2 && $clean['succeeded'] ==
       'clean fan-out preserves zero status and visits every tenant');
 check(tenant_bound() === null, 'scope is clear after the clean pass');
 
+$visited = [];
+$chosen = mp_run_active_tenants(new TenantFanoutPdo([1, 2, 3]), static function () use (&$visited): void {
+    $visited[] = tenant_require();
+}, static fn(array $tenants): array => [$tenants[2], 9, $tenants[0]]);
+check($visited === [3, 1] && $chosen['attempted'] === 2 && $chosen['succeeded'] === 2 && $chosen['exit_code'] === 0,
+      'a job may leave tenants out and say who goes first, but not add one that is not active');
+
 $secret = 'agent=71 tenant=22 PDO-password=/private/path';
 $visited = [];
 ob_start();

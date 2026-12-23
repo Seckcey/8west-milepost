@@ -18,6 +18,8 @@
   function init() {
     const card = document.querySelector('[data-bd-panel-src]');
     if (!card) return;
+    // The computer page has one panel, the Protection page another. Each comes from its own address and names itself.
+    const kind = card.dataset.bdPanel || 'bitdefender-panel';
     const status = card.querySelector('[aria-live]');
     const checking = status.textContent;
     const tag = document.createElement('span');
@@ -43,13 +45,13 @@
           headers: { Accept: 'text/html' }, signal: controller.signal
         });
         if ((response.status !== 200 && response.status !== 503)
-            || response.headers.get('X-Milepost-Fragment') !== 'bitdefender-panel') {
+            || response.headers.get('X-Milepost-Fragment') !== kind) {
           throw new Error('Unexpected Bitdefender response');
         }
         if (response.status === 503) throw new Error('Report unavailable');
         const parsed = new DOMParser().parseFromString(await response.text(), 'text/html');
         const panel = parsed.body.firstElementChild;
-        if (!panel || !panel.matches('section#bitdefender-deploy') || panel.nextElementSibling) {
+        if (!panel || panel.id !== card.id || panel.nextElementSibling) {
           throw new Error('Missing Bitdefender panel');
         }
         // The workspace adds this return tab to forms that were present at page load.
@@ -62,18 +64,21 @@
             form.append(tab);
           }
         }
+        // What the last try said still counts.
+        const notice = card.querySelector('[data-bd-notice]');
+        if (notice) panel.prepend(notice);
         const hadFocus = document.activeElement === retry;
         card.replaceWith(panel);
         if (hadFocus) {
           panel.tabIndex = -1;
           panel.focus({ preventScroll: true });
         }
-        if (location.hash === '#bitdefender-deploy') {
+        if (location.hash === '#' + card.id) {
           const tab = document.getElementById('ws-tab-actions');
           if (tab && tab.getAttribute('aria-selected') === 'false') {
             tab.click();
             // The workspace tab switch updates the query and clears the hash.
-            history.replaceState(history.state, '', '#bitdefender-deploy');
+            history.replaceState(history.state, '', '#' + card.id);
           }
           panel.scrollIntoView({ block: 'start' });
         }

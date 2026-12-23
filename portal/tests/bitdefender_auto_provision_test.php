@@ -221,6 +221,7 @@ ob_start(); mp_bd_auto_render_queue([], 7, true, false); $emptyHtml = ob_get_cle
 auto_check($emptyHtml === '', 'empty queue with discovery off renders nothing');
 foreach ([true, false] as $canSetup) {
     ob_start(); mp_bd_auto_render_queue([], 7, $canSetup, true); $discHtml = ob_get_clean();
+    auto_check(str_contains($discHtml, 'action="bitdefender.php?tab=setup&amp;client_id=7"') === $canSetup, 'the setup request goes to Client setup');
     auto_check(str_contains($discHtml, 'GravityZone company') && str_contains($discHtml, 'Needs an administrator')
         && str_contains($discHtml, 'Set up now') === $canSetup
         && str_contains($discHtml, 'name="action" value="setup_provision"') === $canSetup
@@ -250,25 +251,24 @@ auto_check(str_contains($operatorSource, "(int)(\$result['client_id'] ?? 0)"), '
 $cron = file_get_contents($portal . '/cron/bitdefender_reconcile.php');
 auto_check(str_contains($cron, 'bd_worker_run_tenant(') && str_contains($cron, 'mp_bd_auto_run_tenant('), 'one cron drives both workers');
 $page = file_get_contents($portal . '/public/bitdefender.php');
-$retry = strpos($page, 'mp_bd_auto_retry(');
-$setup = strpos($page, 'mp_bd_auto_setup(');
+$actions = file_get_contents($portal . '/lib/bitdefender_setup_actions.php');
 $csrfCheck = strpos($page, 'csrf_check();');
-$choiceSave = strpos($page, 'mp_bd_edr_choice_save(');
-$choiceValidator = strpos($page, 'mp_bd_edr_form_valid($_POST, $_SESSION)');
-auto_check($choiceValidator !== false && $csrfCheck !== false && $choiceSave !== false && $choiceValidator < $csrfCheck && $csrfCheck < $choiceSave,
-    'EDR choice uses its strict validator and CSRF before saving');
-auto_check(str_contains($page, "if (\$autoVisible && \$canProvision && !\$installPage && \$mapping !== null && (\$method === 'GET' || \$setEdrChoice))")
-    && substr_count($page, 'mp_bd_edr_bound_subscription(') === 1, 'only a single bound client with a provisioning admin can trigger the plan read');
+$submit = strpos($page, 'mp_bd_setup_submit(');
+foreach (['mp_bd_customer_form_valid', 'mp_bd_edr_form_valid', 'mp_bd_auto_retry_form_valid'] as $validator) {
+    $valid = strpos($page, $validator . '($_POST, $_SESSION)');
+    auto_check($valid !== false && $valid < $csrfCheck && $csrfCheck < $submit, "$validator and CSRF come before any change");
+}
+foreach (['mp_bd_customer_connect(', 'mp_bd_auto_setup(', 'mp_bd_auto_retry(', 'mp_bd_edr_choice_save('] as $change) {
+    auto_check(!str_contains($page, $change) && substr_count($actions, $change) === 1, "$change) runs only behind the page's checks");
+}
+auto_check(str_contains($actions, "\$subscription = \$mapping === null || !\$access['canProvision'] ? null : mp_bd_edr_bound_subscription(")
+    && substr_count($actions, 'mp_bd_edr_bound_subscription(') === 1, 'only a single bound client with a provisioning admin can trigger the plan read');
 $gen = ['package_generation' => 1, 'edr_mode' => 'off', 'kind' => 'package'] + $row;
 auto_check(mp_bd_auto_next($gen, $error('conflict'), [['name' => 'Harbor - Windows']], $now)['reason_code'] === 'gateway_refused'
     && mp_bd_auto_next($gen, $error('conflict'), [['name' => 'HARBOR - WINDOWS - EDR OFF (2)']], $now)['reason_code'] === 'package_name_exists',
     '409 conflict must identify the actual current generation');
 auto_check(mp_bd_auto_next($gen, $receipt('succeeded', ['kind' => 'package', 'name' => 'Harbor - Windows']), null, $now)['reason_code'] === 'receipt_unavailable',
     'a retired success cannot complete a later generation during reconciliation');
-$historyRead = strpos($page, 'mp_bd_provision_operations(');
-auto_check($retry !== false && $setup !== false && $csrfCheck !== false && $historyRead !== false
-    && $csrfCheck < $setup && $csrfCheck < $retry && max($retry, $setup) < $historyRead,
-    'retry and setup are handled after CSRF and before page Gateway reads');
-auto_check(preg_match('/mp_bd_auto_close_bound_company\([^;]+;\s*\}\s*catch\s*\([^}]*Throwable\b/s', $page) === 1,
+auto_check(preg_match('/mp_bd_auto_close_bound_company\([^;]+;\s*\}\s*catch\s*\([^}]*Throwable\b/s', $actions) === 1,
     'manual connect closeout catches Throwable so a best-effort failure never fails connect');
 echo "BITDEFENDER AUTO PROVISION TESTS PASSED\n";

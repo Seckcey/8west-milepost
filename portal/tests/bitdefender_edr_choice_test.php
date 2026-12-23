@@ -185,6 +185,7 @@ edr_check(str_contains($html, 'Plan: Secure Essentials') && str_contains($html, 
     && !str_contains($html, '<p>EDR: On</p>') && str_contains($html, 'Save EDR choice')
     && preg_match('/<input[^>]*value="on"[^>]*disabled/', $html) === 1
     && str_contains($html, 'EDR needs the Secure Plus plan; change it in GravityZone.'), 'default on explains the Essentials package and keeps the plan block');
+edr_check(str_contains($html, 'method="post" action="bitdefender.php?tab=setup&amp;client_id=7"'), 'the choice is saved in Client setup');
 $html = $render(['edrChoice' => ['edr_mode' => 'on']] + $model);
 edr_check(str_contains($html, 'Plan: Secure Essentials') && str_contains($html, '<p>EDR: On</p>') && str_contains($html, 'Save EDR choice')
     && preg_match('/<input[^>]*value="on"[^>]*disabled/', $html) === 1
@@ -205,6 +206,8 @@ $html = $render(['clientSubscription' => null, 'client' => ['name' => '<script>'
 edr_check(str_contains($html, 'Plan could not be read from Bitdefender.')
     && str_contains(html_entity_decode($html, ENT_QUOTES, 'UTF-8'), "EDR: On by default. The current package was made without EDR because Bitdefender rejected it for this client's license.")
     && !str_contains($html, ' disabled') && !str_contains($html, '<script>'), 'unknown plan still offers on; legacy fallback is explained safely');
+edr_check(str_contains($render(['clientSubscription' => null, 'planNote' => 'Plan: not <checked> yet.'] + $model), '<p>Plan: not &lt;checked&gt; yet.</p>')
+    && str_contains($render(['planNote' => 'Plan: not checked yet.'] + $model), 'Plan: Secure Essentials'), 'a plan nobody read says why; a known plan is shown');
 $detail = 'client=7 edr=off previous=default generation=1 package=new';
 edr_check(mp_audit_action_label('bitdefender_edr_choice', $detail) === 'Changed the EDR choice for a client'
     && mp_audit_subject('bitdefender_edr_choice', $detail, [7 => 'Harbor'], []) === 'Harbor', 'the audit trail names the EDR action and its client');

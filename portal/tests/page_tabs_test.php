@@ -101,15 +101,15 @@ t('B10: Reports: client reports for everyone; compliance packs for administrator
     && $hrefs(mp_tab_family('reports', $admin, [], ['compliance' => 1])) === ['reports.php']
     && $hrefs(mp_tab_family('reports', $admin, [], ['compliance' => true])) === ['reports.php', 'reports.php?view=compliance']
     && mp_tabs('Reports', mp_tab_family('reports', $tech), 'reports.php') === '');
-$parts = array_slice(mp_tab_family('protection', $tech, [], ['client' => 21]), 0, 4);
-t('B11: Protection: its four parts are MP_BD_WORKSPACE_TABS, by key, at the addresses bitdefender.php gives them, for one client or all',
+$parts = array_slice(mp_tab_family('protection', $tech, [], ['client' => 21]), 0, 5);
+t('B11: Protection: its five parts are MP_BD_WORKSPACE_TABS, by key, at the addresses bitdefender.php gives them, for one client or all',
     array_map(static fn(array $t): string => (string)$t[3], $parts) === array_keys(MP_BD_WORKSPACE_TABS)
     && array_map(static fn(array $t): string => $t[0], $parts) === array_values(MP_BD_WORKSPACE_TABS)
     && $hrefs($parts) === array_map(static fn(string $k): string => mp_bd_workspace_url($k, 21), array_keys(MP_BD_WORKSPACE_TABS))
-    && $hrefs(array_slice(mp_tab_family('protection', $admin), 0, 4)) === array_map(static fn(string $k): string => mp_bd_workspace_url($k), array_keys(MP_BD_WORKSPACE_TABS))
-    && $hrefs(array_slice(mp_tab_family('protection', $admin, [], ['client' => -3]), 0, 4)) === array_map(static fn(string $k): string => mp_bd_workspace_url($k), array_keys(MP_BD_WORKSPACE_TABS)));
+    && $hrefs(array_slice(mp_tab_family('protection', $admin), 0, 5)) === array_map(static fn(string $k): string => mp_bd_workspace_url($k), array_keys(MP_BD_WORKSPACE_TABS))
+    && $hrefs(array_slice(mp_tab_family('protection', $admin, [], ['client' => -3]), 0, 5)) === array_map(static fn(string $k): string => mp_bd_workspace_url($k), array_keys(MP_BD_WORKSPACE_TABS)));
 t('B12: Protection ends with its detailed reports, and only administrators and technicians are offered it',
-    array_slice(mp_tab_family('protection', $tech), 4) === [['Detailed reports', 'security.php']] && mp_tab_family('protection', $viewer) === []);
+    array_slice(mp_tab_family('protection', $tech), 5) === [['Detailed reports', 'security.php']] && mp_tab_family('protection', $viewer) === []);
 t('B13: Updates: its three parts, by key, for everyone who can open it',
     array_map(static fn(array $t): array => [$t[0], $t[1], $t[3]], mp_tab_family('updates', $viewer)) === [['Status', 'patches.php', 'status'],
         ['Update plans', 'patches.php?tab=plans', 'plans'], ['Update rules', 'patches.php?tab=rules', 'rules']]

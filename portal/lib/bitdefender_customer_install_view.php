@@ -1,8 +1,16 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/bitdefender_workspace.php';
+require_once __DIR__ . '/bitdefender_deploy.php';
 require_once __DIR__ . '/bitdefender_install_reason_view.php';
 require_once __DIR__ . '/bitdefender_edr_choice.php';
 require_once __DIR__ . '/capabilities.php';
+
+/** Where every form here goes. The review is also a page of its own, and that page only reads. */
+function bd_customer_install_action(array $m): string
+{
+    return strtok(bd_customer_install_url((int)($m['clientId'] ?? 0), (int)($m['installationAgent']['id'] ?? 0)), '#');
+}
 
 function bd_customer_install_render(array $m): void
 {
@@ -44,9 +52,10 @@ function bd_customer_install_render(array $m): void
         <?php elseif (!$context['may_request']): ?>
           <p>An admin or technician must review an available package and confirm installation.</p>
         <?php elseif ($canChoose): ?>
-          <form method="post" data-bd-install-form="<?= (int)($agent['id'] ?? 0) ?>" data-bd-since="<?= time() ?>">
+          <form method="post" action="<?= e(bd_customer_install_action($m)) ?>" data-bd-install-form="<?= (int)($agent['id'] ?? 0) ?>" data-bd-since="<?= time() ?>">
             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
             <input type="hidden" name="action" value="install_computer">
+            <input type="hidden" name="confirm" value="<?= e(bd_deploy_confirmation()) ?>">
             <input type="hidden" name="review_token" value="<?= e($m['installationReview']) ?>">
             <fieldset><legend>Choose the exact installation package</legend>
             <?php foreach ($context['packages'] as $package): $current = $package['name'] === ($context['current_package_name'] ?? null); ?>
@@ -67,8 +76,6 @@ function bd_customer_install_render(array $m): void
             <?php if (($m['basis'] ?? null) === 'staff_direct'): ?>
               <p role="note" data-bd-basis="staff_direct"><?= e("This client uses 8 West ID and has not asked for included protection on this computer. This is a staff installation. It does not use the client's included protection.") ?></p>
             <?php endif; ?>
-            <label for="bd-customer-confirm">Type <strong>INSTALL BITDEFENDER</strong> to confirm installation on this computer.</label>
-            <input id="bd-customer-confirm" name="confirm" class="mp-confirm-input" autocomplete="off" required>
             <button type="submit" class="btn-primary">Confirm installation</button>
           </form>
         <?php endif; ?>
@@ -100,17 +107,16 @@ function bd_customer_replacement_render(array $m, array $context): void
             default => 'This replacement was withdrawn by a newer one. Nothing was installed for it.',
         }) ?></p>
         <?php if (in_array($step['state'], ['proposed', 'prepared'], true) && $replacement['enabled']): ?>
-          <form method="post" data-bd-install-form="<?= (int)($m['installationAgent']['id'] ?? 0) ?>" data-bd-since="<?= time() ?>">
+          <form method="post" action="<?= e(bd_customer_install_action($m)) ?>" data-bd-install-form="<?= (int)($m['installationAgent']['id'] ?? 0) ?>" data-bd-since="<?= time() ?>">
             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
             <input type="hidden" name="action" value="replacement_install">
+            <input type="hidden" name="confirm" value="<?= e(bd_deploy_confirmation()) ?>">
             <input type="hidden" name="step_ref" value="<?= e($step['step_ref']) ?>">
             <p>Milepost first asks the Security Gateway to confirm the old computer no longer has the protection. Only then is the installation created.</p>
-            <label for="bd-replacement-install-confirm">Type <strong>INSTALL BITDEFENDER</strong> to install the moved protection on this computer.</label>
-            <input id="bd-replacement-install-confirm" name="confirm" class="mp-confirm-input" autocomplete="off" required>
             <button type="submit" class="btn-primary">Install moved protection</button>
           </form>
         <?php elseif ($step['state'] === 'job_created'): ?>
-          <form method="post">
+          <form method="post" action="<?= e(bd_customer_install_action($m)) ?>">
             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
             <input type="hidden" name="action" value="replacement_finalize">
             <input type="hidden" name="step_ref" value="<?= e($step['step_ref']) ?>">
@@ -118,9 +124,10 @@ function bd_customer_replacement_render(array $m, array $context): void
           </form>
         <?php endif; ?>
       <?php elseif ($context['may_request'] && !empty($m['installationReview'])): ?>
-        <form method="post">
+        <form method="post" action="<?= e(bd_customer_install_action($m)) ?>">
           <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
           <input type="hidden" name="action" value="replacement_propose">
+          <input type="hidden" name="confirm" value="<?= e(bd_deploy_confirmation()) ?>">
           <input type="hidden" name="review_token" value="<?= e($m['installationReview']) ?>">
           <label for="bd-replacement-old">Computer this one replaces</label>
           <select id="bd-replacement-old" name="replaces_agent_id" required>
@@ -133,8 +140,6 @@ function bd_customer_replacement_render(array $m, array $context): void
           <?php foreach ($context['packages'] as $package): $current = $package['name'] === ($context['current_package_name'] ?? null); ?>
             <label><input type="radio" name="package_ref" value="<?= e($package['package_ref']) ?>" required<?= $current ? ' checked' : '' ?>> <span><?= e($package['name']) ?><?= $current ? ' (current package for this client)' : '' ?></span></label>
           <?php endforeach; ?></fieldset>
-          <label for="bd-replacement-confirm">Type <strong>INSTALL BITDEFENDER</strong> to record this replacement.</label>
-          <input id="bd-replacement-confirm" name="confirm" class="mp-confirm-input" autocomplete="off" required>
           <button type="submit">Record replacement</button>
         </form>
       <?php endif; ?>

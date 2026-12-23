@@ -4,18 +4,95 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { REPO_ROOT } = require('./_helpers');
-const read = file => fs.readFileSync(path.join(REPO_ROOT, 'portal', file), 'utf8').replace(/\r\n/g, '\n');
+const PORTAL = path.join(REPO_ROOT, 'portal');
+const read = file => fs.readFileSync(path.join(PORTAL, file), 'utf8').replace(/\r\n/g, '\n');
+const code = source => source.replace(/^\s*(?:\/\*\*?[\s\S]*?\*\/|\/\/.*)$/gm, '');
 
-test('protection evidence and the status route only read, with no reconciliation or scheduling', () => {
-  for (const file of ['lib/bitdefender_protection_status.php', 'lib/bitdefender_protection_store.php', 'public/bitdefender_status.php']) {
+// Every function in lib/ with its body. A piece of code can reach the functions it names, called or passed on by name, and all that those name.
+const functions = new Map();
+for (const file of fs.readdirSync(path.join(PORTAL, 'lib')).filter(file => file.endsWith('.php'))) {
+  for (const [source, , name] of code(read(`lib/${file}`)).matchAll(/^([ \t]*)function &?(\w+)\((?:.*\}$|[\s\S]*?^\1\})/gm)) {
+    functions.set(name, source.slice(source.indexOf('(')));
+  }
+}
+const named = source => new Set([...source.matchAll(/(?<![\w>$:\\])(\w+)(?=\(|')/g)].map(([, name]) => name).filter(name => functions.has(name)));
+/** The first way from this source to a function that fits, as readable text; '' when there is none. */
+function way(source, fits) {
+  const seen = new Set();
+  const next = [...named(source)].map(name => [name]);
+  while (next.length) {
+    const steps = next.shift();
+    const name = steps.at(-1);
+    if (seen.has(name)) continue;
+    seen.add(name);
+    if (fits(name)) return steps.join(' > ');
+    for (const inner of named(functions.get(name))) next.push([...steps, inner]);
+  }
+  return '';
+}
+const online = name => /\b(?:curl_exec|curl_multi_exec|fsockopen|stream_socket_client)\s*\(/.test(functions.get(name));
+// What starts, repeats, links or recovers an installation, or changes a client's Bitdefender setup.
+const CHANGES = ['bd_deploy_handle_request', 'bd_deploy_create', 'bd_deploy_transition', 'bd_deploy_record_match', 'bd_deploy_recover_from_job',
+  'bd_deploy_reconcile', 'bd_worker_run_tenant', 'mp_cprp_handle_post', 'mp_bd_customer_connect', 'mp_bd_provision_create', 'mp_bd_auto_enqueue',
+  'mp_bd_auto_setup', 'mp_bd_auto_retry', 'mp_bd_auto_run_tenant', 'mp_bd_edr_choice_save'];
+const changes = name => CHANGES.includes(name);
+
+const page = code(read('public/bitdefender.php'));
+const post = page.slice(page.indexOf("\nif ($method === 'POST') {"), page.indexOf('\n}\n', page.indexOf("\nif ($method === 'POST') {")));
+
+test('opening a Protection page asks nobody: only a submitted change or installation can reach Bitdefender', () => {
+  assert.ok(functions.size > 1000 && online('mp_security_gateway_transport'), 'the functions and the way out were found');
+  assert.ok(post.length > 1000 && post.includes('session_write_close();'), 'the submitted part was found');
+  assert.equal(way(page.replace(post, ''), online), '');
+  assert.deepEqual([...named(post)].filter(name => online(name) || way(functions.get(name), online)).sort(),
+    ['bd_deploy_handle_request', 'mp_bd_setup_submit', 'mp_cprp_handle_post']);
+});
+
+test('saved status is only for showing: installation, claim, link and recovery code never sees it', () => {
+  const saved = /mp_bd_saved_|mp_bd_software_|MP_BD_SAVED_|bitdefender_saved_/;
+  const files = ['lib', 'public', 'cron'].flatMap(folder => fs.readdirSync(path.join(PORTAL, folder), { recursive: true })
+    .map(file => `${folder}/${String(file).replace(/\\/g, '/')}`)).filter(file => file.endsWith('.php') && saved.test(code(read(file))));
+  assert.deepEqual(files.sort(), ['cron/bitdefender_status_refresh.php', 'lib/bitdefender_saved_computers.php', 'lib/bitdefender_saved_refresh.php',
+    'lib/bitdefender_saved_software.php', 'lib/bitdefender_saved_status.php', 'lib/bitdefender_saved_view.php', 'lib/bitdefender_setup_actions.php',
+    'lib/bitdefender_workspace_view.php', 'lib/tenancy.php', 'public/bitdefender.php', 'public/bitdefender_provision.php', 'public/bitdefender_refresh.php']);
+  assert.doesNotMatch(post, saved, 'nothing submitted is decided from it');
+  // After a change these two only ask again, or forget the answers about a client that has a new company.
+  for (const file of ['lib/bitdefender_setup_actions.php', 'public/bitdefender_provision.php']) {
+    const used = new Set(read(file).match(/\bmp_bd_(?:saved|software)_\w+(?=\()/g));
+    assert.deepEqual([...used].filter(name => !['mp_bd_saved_ask_again', 'mp_bd_saved_forget'].includes(name)), [], file);
+  }
+});
+
+test('only the status check asks the Gateway the cheaper question, whose answer may decide nothing', () => {
+  const files = ['lib', 'public', 'cron'].flatMap(folder => fs.readdirSync(path.join(PORTAL, folder), { recursive: true })
+    .map(file => `${folder}/${String(file).replace(/\\/g, '/')}`)).filter(file => file.endsWith('.php') && /status[_-]computers/.test(code(read(file))));
+  assert.deepEqual(files.sort(), ['lib/bitdefender_customer_deployment.php', 'lib/bitdefender_saved_refresh.php', 'lib/security_gateway.php']);
+  const reads = file => [...code(read(file)).matchAll(/bd_customer_read\([^;]*?, '(\w+)', \$\w+/g)].map(([, kind]) => kind);
+  assert.deepEqual(reads('lib/bitdefender_saved_refresh.php'), ['status_computers', 'packages', 'endpoints']);
+  assert.equal((code(read('lib/bitdefender_customer_deployment.php')).match(/status_computers/g) ?? []).length, 1, 'there it is only a name bd_customer_read() accepts');
+});
+
+test('checking status and drawing it changes nothing at Bitdefender and starts nothing on a computer', () => {
+  for (const name of CHANGES) assert.ok(functions.has(name), `${name} is still the name to look for`);
+  for (const file of ['public/bitdefender_refresh.php', 'cron/bitdefender_status_refresh.php', 'lib/bitdefender_saved_refresh.php',
+    'lib/bitdefender_saved_computers.php', 'lib/bitdefender_saved_status.php', 'lib/bitdefender_saved_software.php', 'lib/bitdefender_workspace_view.php']) {
+    const source = code(read(file));
+    assert.equal(way(source, changes), '', file);
+    assert.doesNotMatch(source, /\bjobs\b|\bmp_job_\w+\s*\(|\b(?:audit|mp_audit_write)\s*\(/, file);
+  }
+  assert.equal(way(page.replace(post, ''), changes), '');
+  assert.doesNotMatch(read('cron/bitdefender_reconcile.php'), /bitdefender_protection_|mp_bd_protection_/);
+});
+
+test('protection evidence only reads, and only this tenant', () => {
+  for (const file of ['lib/bitdefender_protection_status.php', 'lib/bitdefender_protection_store.php']) {
     const source = read(file);
     assert.doesNotMatch(source, /\b(?:INSERT|UPDATE|DELETE|REPLACE|ALTER|DROP|TRUNCATE)\b/, file);
     assert.doesNotMatch(source, /\b(?:(?:insert|replace)\s+into|delete\s+from|update\s+\w+\s+set|(?:alter|drop|truncate)\s+table)\b/i, file);
-    assert.doesNotMatch(source, /\b(?:bd_deploy_(?:create|reconcile|record_match|recover_from_job)|mp_bd_customer_connect|audit|mp_audit_write|mp_job_\w+)\s*\(|\bjobs\b|->(?:exec|query)\s*\(/i, file);
+    assert.doesNotMatch(source, /\bjobs\b|\bmp_job_\w+\s*\(|\b(?:audit|mp_audit_write)\s*\(|->(?:exec|query)\s*\(/i, file);
+    assert.equal(way(source, changes), '', file);
   }
-  assert.doesNotMatch(read('cron/bitdefender_reconcile.php'), /bitdefender_protection_|mp_bd_protection_/);
   const store = read('lib/bitdefender_protection_store.php');
-  assert.match(store, /bd_customer_read\(\$slug, \$client\['suite_customer_id'\], 'endpoints'/);
   assert.match(store, /\$tenant = tenant_require\(\)/);
   assert.match(store, /a\.tenant_id = :tenant AND a\.is_archived = 0/);
   assert.match(store, /a\.client_id IS NULL[\s\S]*a\.client_id = :client/);
@@ -25,42 +102,32 @@ test('protection evidence and the status route only read, with no reconciliation
   assert.match(store, /d\.tenant_id = :tenant AND d\.agent_id = :selected\s+ORDER BY d\.state IN \([^)]*\), d\.id DESC LIMIT 1/);
   assert.doesNotMatch(store, /&\$report\b/);
   assert.match(store, /\$report\['state'\] === 'not_connected' && mp_bd_workspace_report_fresh\(\$summary\)\s*\? \(mp_security_gateway_read_endpoints\(/);
-  for (const path of ['public/bitdefender.php', 'public/bitdefender_status.php', 'lib/bitdefender_deploy_store.php']) {
-    assert.match(read(path), /mp_bd_protection_sources\(/, path);
+  assert.match(read('lib/bitdefender_deploy_store.php'), /mp_bd_protection_sources\(/);
+});
+
+test('the live review needs a signed-in operator, a plain GET and an owned computer before it unlocks the session and asks', () => {
+  const source = code(read('public/bitdefender_review.php'));
+  const steps = ['enforce_https();', '$user = require_login();', "['admin', 'tech'], true)", "!== 'GET'", "header('Allow: GET');", 'http_response_code(405);',
+    "header('Cache-Control: no-store, private');", "array_diff(array_keys($_GET), ['client_id', 'agent_id', 'fragment']) === []",
+    'WHERE a.id = :agent AND a.client_id = :client AND a.tenant_id = :tenant AND a.is_archived = 0', 'http_response_code(404);',
+    'tenant_bind($tenantId);', 'session_write_close();', 'bd_deploy_page_context(', 'session_start_secure();', 'bd_request_still_allowed(', 'bd_customer_review('];
+  const places = steps.map(step => source.indexOf(step));
+  assert.ok(places.every(place => place >= 0), `missing: ${steps.filter((step, i) => places[i] < 0).join(', ')}`);
+  assert.deepEqual(places, [...places].sort((a, b) => a - b), 'in this order');
+  assert.match(source, /JOIN clients c ON c\.id = a\.client_id AND c\.tenant_id = :client_tenant/);
+  assert.doesNotMatch(source, /\$_POST|\$_REQUEST|\$_COOKIE/);
+  assert.equal(way(source, name => ['bd_deploy_handle_request', 'bd_deploy_create', 'mp_cprp_handle_post'].includes(name)), '', 'it installs nothing');
+});
+
+test('the scripts show what the server drew, ask only this site, and never build markup from text', () => {
+  for (const [file, addresses] of [['bitdefender.js', []], ['bitdefender-saved.js', ["'bitdefender_refresh.php'", 'root.dataset.bdSrc']]]) {
+    const script = read(`public/assets/js/${file}`);
+    assert.doesNotMatch(script, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|protection_state|signatures_outdated/, file);
+    assert.deepEqual([...script.matchAll(/\brequest\(([^,()]+),/g)].map(([, address]) => address).filter(address => address !== 'address'), addresses, file);
+    assert.equal((script.match(/\bfetch\(/g) ?? []).length, addresses.length ? 1 : 0, file);
   }
-  assert.doesNotMatch(read('public/bitdefender.php'), /mp_security_gateway_read_endpoints\(/);
-  assert.match(read('public/bitdefender.php'), /bd_deploy_page_context\([^;]*clientBound: \$clientBound/);
-});
-
-test('status requires a signed-in operator, canonical GET and owned client before unlocking the session', () => {
-  const source = read('public/bitdefender_status.php');
-  assert.match(source, /require_once .*\/auth\.php'/);
-  assert.match(source, /enforce_https\(\);[\s\S]*current_user\(\)[\s\S]*401/);
-  assert.match(source, /in_array\(\$user\['role'\] \?\? '', \['admin', 'tech'\], true\)[^\n]*403/);
-  assert.match(source, /REQUEST_METHOD[^\n]*!== 'GET'[\s\S]*Allow: GET[\s\S]*405/);
-  assert.match(source, /array_keys\(\$_GET\) !== \['client_id'\]/);
-  assert.match(source, /Cache-Control: no-store/);
-  assert.match(source, /tenant_require\(\)[\s\S]*FROM clients WHERE tenant_id = :tenant AND id = :client[\s\S]*'tenant' => \$tenantId[\s\S]*404/);
-  const unlock = source.indexOf('session_write_close()');
-  assert.ok(unlock > source.indexOf('404') && unlock < source.indexOf('mp_bd_protection_report('));
-  assert.match(source, /mp_bd_protection_client\(/);
-  assert.ok(source.includes("'av_status' => $status['av_status']"));
-  assert.ok(source.includes("'retry' => $report['state'] === 'unavailable' && ($report['retry'] ?? false) === true"));
-  assert.doesNotMatch(source.slice(source.indexOf('$computers =')), /endpoint_ref|suite_customer_id|company_ref|binding|provider|client_name/);
-});
-
-test('the browser only fills text and same-origin links from server verdicts, one client at a time', () => {
-  const script = read('public/assets/js/bitdefender.js');
-  assert.doesNotMatch(script, /innerHTML|outerHTML|insertAdjacentHTML|protection_state|signatures_outdated|agent_current/);
-  assert.match(script, /bitdefender_status\.php\?client_id=/);
-  assert.match(script, /active < 1/);
-  assert.match(script, /report\.retry === true/);
-  assert.match(script, /controller\.abort\(\), 30_?000/);
-  assert.match(script, /credentials: 'same-origin'/);
-  assert.match(script, /Try again/);
-  assert.match(script, /document\.createElement\(/);
-  assert.match(script, /textContent/);
-  assert.match(script, /item\.av_status/);
-  assert.match(script, /data-bd-no-av/);
-  assert.doesNotMatch(script, /item\.other_av\??\.length|software_at|av_rtp_enabled/);
+  const saved = read('public/assets/js/bitdefender-saved.js');
+  assert.match(saved, /fetch\(address, \{ credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store'/);
+  const marker = saved.indexOf("headers.get('X-Milepost-Fragment') !== 'bitdefender-' + tab");
+  assert.ok(marker > 0 && marker < saved.indexOf('new DOMParser()'), 'the answer names the tab before it is read');
 });

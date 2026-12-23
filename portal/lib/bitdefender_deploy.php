@@ -22,7 +22,7 @@ declare(strict_types=1);
  */
 require_once __DIR__ . '/capabilities.php';
 
-/** The exact phrase an operator types. Deliberately not the Quick Scan phrase. */
+/** The exact phrase the confirm button sends and the Gateway requires. Nobody types it. Deliberately not the Quick Scan phrase. */
 function bd_deploy_confirmation(): string
 {
     return 'INSTALL BITDEFENDER';

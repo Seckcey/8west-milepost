@@ -4,19 +4,24 @@ import { readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
 const page = readFileSync('portal/public/bitdefender.php', 'utf8');
+const actions = readFileSync('portal/lib/bitdefender_setup_actions.php', 'utf8');
 test('client connection executes its scoped contract and display tests', () => {
   assert.match(execFileSync('php', ['portal/tests/bitdefender_customers_test.php'], {encoding:'utf8'}), /BITDEFENDER CUSTOMER TESTS PASSED/);
 });
-test('client mapping uses the owned selected client and validates the session before gateway calls', () => {
+test('client mapping uses the owned selected client and validates the session before anything is asked', () => {
   assert.match(page, /\$clients = mp_bd_workspace_clients\(db\(\)\)/);
   assert.match(page, /\$clientId > 0 && \$client === null/);
   assert.match(page, /\$installationPost \? \['admin', 'tech'\] : \['admin'\]/);
-  assert.match(page, /\$customerCanMap = \(\$user\['role'\] \?\? ''\) === 'admin'/);
-  const csrf = page.indexOf('mp_bd_customer_form_valid($_POST, $_SESSION)');
-  assert.ok(csrf > 0 && csrf < page.indexOf('mp_bd_customer_connect('));
-  assert.ok(csrf < page.indexOf('mp_bd_customer_read('));
-  assert.match(page, /mp_bd_customer_connect\(\$slug, \$client, \$user,/);
-  assert.doesNotMatch(page, /\$_(?:GET|POST)\[['"](?:tenant|tenant_id|customer_id|suite_customer_id|actor|role)['"]\]/);
+  const form = page.indexOf('mp_bd_customer_form_valid($_POST, $_SESSION)');
+  assert.ok(form > 0 && form < page.indexOf('csrf_check();') && page.indexOf('csrf_check();') < page.indexOf('mp_bd_setup_submit('));
+  assert.match(page, /mp_bd_setup_submit\(db\(\), \$slug, \$rawConfig, \$user, \$client, \$_POST\)/);
+  // The connection is made in one place, for an administrator of an enabled tenant, and for the page's own client.
+  assert.match(actions, /\$admin = \(\$user\['role'\] \?\? ''\) === 'admin';/);
+  assert.match(actions, /'customerCanMap' => \$admin && \$on\(mp_bd_customer_config\(\$raw, true\)\)/);
+  assert.match(actions, /'connect_client' => \$access\['customerCanMap'\] \? mp_bd_setup_connect\(/);
+  assert.match(actions, /mp_bd_customer_connect\(\$slug, \$client, \$user,/);
+  assert.doesNotMatch(page + actions, /mp_bd_customer_connect\([\s\S]*mp_bd_customer_connect\(/);
+  assert.doesNotMatch(page + actions, /\$(?:_GET|_POST|post)\[['"](?:tenant|tenant_id|customer_id|suite_customer_id|actor|role)['"]\]/);
 });
 test('customer mode requires customer storage and both scoped catalogues before enabling installation', () => {
   const source = readFileSync('portal/lib/bitdefender_deploy_store.php','utf8');
