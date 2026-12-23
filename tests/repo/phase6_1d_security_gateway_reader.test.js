@@ -73,7 +73,7 @@ test('the browser surface exposes only tenant-scoped, CSRF-checked, audited Quic
   assert.ok(requestAuditAt >= 0 && quickScanAt > requestAuditAt,
     'the durable tenant audit must precede the provider action transport');
   assert.match(PAGE, /tenant_require\(\)/);
-  assert.match(PAGE, /SELECT slug FROM tenants WHERE id = \? AND status = \?/);
+  assert.match(PAGE, /SELECT slug, name FROM tenants WHERE id = \? AND status = \?/);
   assert.match(PAGE, /\$action !== 'quick_scan'/);
   assert.match(PAGE, /hash_equals\('QUICK SCAN', \$confirmation\)/);
   assert.match(PAGE, /isset\(\$endpointIndex\[\$endpointRef\]\)/);

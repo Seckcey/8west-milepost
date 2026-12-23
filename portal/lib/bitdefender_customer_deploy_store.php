@@ -175,13 +175,34 @@ function bd_customer_validate_job(PDO $pdo, array $deployment, array $raw, bool 
 /** Server-side review snapshot binds the confirmation to what the operator saw, the computer's name and possible records included. */
 function bd_customer_review(array &$session, array $owner, array $binding, array $packages, ?int $now = null, string $basis = 'ordinary', ?array $evidence = null): string
 {
+    return bd_customer_keep_review($session, ['owner' => $owner, 'binding' => $binding, 'packages' => $packages, 'basis' => $basis, 'evidence' => $evidence]
+        + bd_customer_review_keys(), $now);
+}
+
+/**
+ * One review of several computers of one client. Each keeps its own approval: what it rests on, and keys of its own.
+ *
+ * @param array<int,array{owner:array,basis:string,evidence:array}> $computers by agent id, from bd_group_review_context()
+ */
+function bd_customer_group_review(array &$session, array $binding, array $packages, array $computers, ?int $now = null): string
+{
+    return bd_customer_keep_review($session, ['binding' => $binding, 'packages' => $packages, 'computers' => array_map(static fn(array $computer): array =>
+        ['owner' => $computer['owner'], 'basis' => $computer['basis'], 'evidence' => $computer['evidence']] + bd_customer_review_keys(), $computers)], $now);
+}
+
+function bd_customer_review_keys(): array
+{
+    return ['idempotency_key' => 'bdc-' . bin2hex(random_bytes(16)), 'correlation_id' => mp_security_gateway_intent_id('corr')];
+}
+
+function bd_customer_keep_review(array &$session, array $review, ?int $now): string
+{
     $now ??= time();
     $bucket = is_array($session['bd_customer_reviews'] ?? null) ? $session['bd_customer_reviews'] : [];
     foreach ($bucket as $key => $value) if (!is_array($value) || ($value['expires'] ?? 0) < $now) unset($bucket[$key]);
     while (count($bucket) >= 8) array_shift($bucket);
     $token = bin2hex(random_bytes(24));
-    $bucket[$token] = ['owner' => $owner, 'binding' => $binding, 'packages' => $packages, 'basis' => $basis, 'evidence' => $evidence, 'expires' => $now + 900,
-        'idempotency_key' => 'bdc-' . bin2hex(random_bytes(16)), 'correlation_id' => mp_security_gateway_intent_id('corr')];
+    $bucket[$token] = $review + ['expires' => $now + 900];
     $session['bd_customer_reviews'] = $bucket; return $token;
 }
 
@@ -200,6 +221,10 @@ function bd_customer_review_refusal(array $session, mixed $token, ?int $now = nu
 function bd_customer_review_selection(array $session, mixed $token, array $owner, array $binding, array $package, ?int $now = null, ?array $evidence = null): ?array
 {
     $review = bd_customer_live_review($session, $token, $now);
+    if (isset($review['computers'])) {
+        $entry = $review['computers'][(int)$owner['id']] ?? null;
+        $review = $entry === null ? null : $entry + $review;
+    }
     if ($review === null || ($review['evidence'] ?? null) !== $evidence || !bd_customer_binding_same($binding, $review['binding'] ?? [])
         || (int)$owner['id'] !== (int)$review['owner']['id'] || (int)$owner['client_id'] !== (int)$review['owner']['client_id']
         || (int)$owner['tenant_id'] !== (int)$review['owner']['tenant_id'] || $owner['suite_customer_id'] !== $review['owner']['suite_customer_id']) return null;
@@ -215,6 +240,29 @@ function bd_customer_record_proves(array $record, array $receipt, array $deploym
     return bd_customer_evidence_ready($record, $receipt['package']) && bd_deploy_record_seen_since($record, (string)$deployment['created_at']);
 }
 
+/**
+ * The parts that are on in the approved package, but off or not reported on the computer. For showing only:
+ * bd_customer_evidence_ready() alone says when an installation is finished. Only a complete report that was current
+ * when it was read, from after the approval, may name a part.
+ *
+ * @param ?int $readAt when a saved report was read
+ * @return array{off:list<string>,unreported:list<string>} module keys
+ */
+function bd_customer_missing_parts(array $record, array $receipt, array $deployment, ?int $readAt = null): array
+{
+    $parts = ['off' => [], 'unreported' => []];
+    if (($record['detail_state'] ?? '') !== 'complete' || !bd_customer_fresh($record['observed_at'] ?? null, $readAt)
+        || !in_array($record['protection_state'] ?? '', ['agent_current', 'attention_required'], true)
+        || ($record['security_agent']['product_version'] ?? '') === ''
+        || !bd_deploy_record_seen_since($record, (string)$deployment['created_at'])) return $parts;
+    foreach (array_keys(mp_bd_workspace_module_labels()) as $key) {
+        $state = $record['modules'][$key] ?? 'unknown';
+        if (($receipt['package']['modules'][$key] ?? '') !== 'enabled' || $state === 'enabled') continue;
+        $parts[$state === 'disabled' ? 'off' : 'unreported'][] = $key;
+    }
+    return $parts;
+}
+
 /** The first record known to be this computer that proves its installation. Staff can say that of more than one record. */
 function bd_customer_owned_proof(array $agent, array $records, array $receipt, array $deployment): ?array
 {
@@ -227,8 +275,13 @@ function bd_customer_owned_proof(array $agent, array $records, array $receipt, a
 /** A shared name is a question, and so is a name this computer got after its approval: another computer may have had it until then. */
 function bd_customer_must_ask(PDO $pdo, array $deployment, array $computer, array $records): bool
 {
-    $approved = bd_match_saved_review($pdo, (string)$deployment['idempotency_key'])['hostname'] ?? $computer['hostname'];
-    return strcasecmp(trim((string)$approved), trim((string)$computer['hostname'])) !== 0 || bd_deploy_must_ask($pdo, $computer, $records);
+    return bd_customer_renamed(bd_match_saved_review($pdo, (string)$deployment['idempotency_key']), $computer) || bd_deploy_must_ask($pdo, $computer, $records);
+}
+
+/** Has this computer another name now than when it was approved? $review is what was kept then. */
+function bd_customer_renamed(?array $review, array $computer): bool
+{
+    return strcasecmp(trim((string)($review['hostname'] ?? $computer['hostname'])), trim((string)$computer['hostname'])) !== 0;
 }
 
 /** Move a locked installation whose record proves it to its verified end. Returns the steps it made. */

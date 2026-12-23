@@ -169,18 +169,39 @@ function mp_bd_edr_confirm_package(PDO $pdo, array $row, ?string $name): void
         [$name, tenant_require(), $row['client_id'], $row['package_generation'], $row['edr_mode']]);
 }
 
-/** Only retire exact recorded names after the confirmed successor is visible in this customer's live catalogue. */
-function mp_bd_edr_package_offers(array $packages, ?array $settings): array
+/**
+ * Only retire exact recorded names after the confirmed successor is visible in this customer's live catalogue.
+ *
+ * The standard package is the one a person gets without picking: the recorded current one, else the one with the name
+ * Milepost gives its own ($automaticName), else the only one there is, unless Milepost is still making its own.
+ * Otherwise null, and the person picks one. A retired package is never the standard one. Without $automaticName the
+ * caller could not read what Milepost made for this client, and only the recorded one is sure.
+ *
+ * @return array{packages:list<array>,current_package_name:?string,package_preparing:bool,
+ *   standard_package:?array{package_ref:string,why:'recorded'|'automatic'|'only'}}
+ */
+function mp_bd_edr_package_offers(array $packages, ?array $settings, ?string $automaticName = null): array
 {
     $name = $settings['current_package_name'] ?? null;
     $current = $name !== null && in_array($name, array_column($packages, 'name'), true);
+    $retired = mp_bd_edr_retired_names($settings);
     if ($current) {
-        $retired = mp_bd_edr_retired_names($settings);
         $packages = array_values(array_filter($packages, static fn(array $p): bool => $p['name'] === $name || !in_array($p['name'], $retired, true)));
     }
+    $making = in_array($settings['package_state'] ?? null, ['queued', 'submitted'], true);
+    $standard = null;
+    foreach ($packages as $package) {
+        $why = match (true) {
+            $current => $package['name'] === $name ? 'recorded' : null,
+            $automaticName === null, in_array($package['name'], $retired, true) => null,
+            $package['name'] === $automaticName => 'automatic',
+            default => count($packages) === 1 && !$making ? 'only' : null,
+        };
+        if ($why !== null) $standard = ['package_ref' => $package['package_ref'], 'why' => $why];
+    }
+    // Only a replacement is announced, never the first package.
     return ['packages' => $packages, 'current_package_name' => $current ? $name : null,
-        'package_preparing' => !$current && (int)($settings['package_generation'] ?? 0) > 0
-            && in_array($settings['package_state'] ?? null, ['queued', 'submitted'], true)];
+        'package_preparing' => !$current && (int)($settings['package_generation'] ?? 0) > 0 && $making, 'standard_package' => $standard];
 }
 
 function mp_bd_edr_choice_render(array $m): void

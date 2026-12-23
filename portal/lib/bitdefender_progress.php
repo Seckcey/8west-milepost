@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/bitdefender_deploy.php';
+require_once __DIR__ . '/bitdefender_workspace.php';
 
 // Progress can lack detail without the installation being refused.
 function bd_deploy_outcome_text(string $code): string
@@ -67,7 +68,7 @@ function bd_deploy_known_text(string $code): ?string
         'customer_mapping_changed', 'customer_request_changed' => 'The client connection or its packages changed. An approval from before that no longer counts.',
         'customer_package_changed' => 'The Bitdefender packages of this client changed, or two of them have the same name. Check them in GravityZone.',
         'customer_authorization_changed' => 'The requesting operator no longer has permission to install.',
-        'agent_version_unsupported' => 'This computer needs agent 1.25.2 or newer for a supported Bitdefender installation. Update the Milepost agent first.',
+        'agent_version_unsupported' => 'The Milepost agent on this computer is too old to install Bitdefender. It needs 1.25.2 or newer. Update it first.',
         'platform_not_allowed', 'unknown_platform' => 'Milepost installs Bitdefender on Windows only.',
         'endpoint_archived' => 'This computer is archived.',
         'unknown_job_type' => 'This computer does not support the requested installation.',
@@ -76,9 +77,28 @@ function bd_deploy_known_text(string $code): ?string
         'benefit_refused' => 'The request for included protection was refused.',
         'replacement_requires_preparation' => 'Record the replacement computer before installing its protection.',
         'replacement_not_included' => 'This replacement does not qualify for included protection.',
+        'group_none' => 'No computer was ticked, so nothing was installed. Tick at least one.',
+        'group_too_many' => 'Choose at most 10 computers at a time.',
+        'group_other_client' => 'This computer does not belong to this client.',
+        'group_server' => 'This is a Windows server, or Milepost can\'t tell which Windows it runs. Installing on a server from Milepost has not been tested yet, so review it by itself.',
+        'group_included' => 'A request for included protection or a replacement names this computer. Review it by itself.',
+        'group_old_record' => 'Bitdefender has an earlier record of this computer that must be looked up first. Review it by itself.',
         'create_failed' => 'Milepost could not save this installation request. Check its progress before you try again.',
         default => null,
     };
+}
+
+/** Only here is a missing part news: before a restart it is not, and an installation in question needs a person first. */
+const BD_MISSING_PARTS_STATES = ['awaiting_enrollment', 'policy_applied', 'edr_active', 'modules_active'];
+
+/** Name the parts bd_customer_missing_parts() found. Empty when there are none. */
+function bd_missing_parts_text(array $parts): string
+{
+    $names = static fn(array $keys): string => implode(', ', array_map(static fn(string $key): string => mp_bd_workspace_module_labels()[$key], $keys));
+    $text = [];
+    if ($parts['off'] !== []) $text[] = 'Bitdefender is on this computer, but these parts of the package are still off: ' . $names($parts['off']) . '. Right after an installation this can take a few minutes. If they stay off, turn them on in GravityZone.';
+    if ($parts['unreported'] !== []) $text[] = 'Bitdefender has not reported these parts yet: ' . $names($parts['unreported']) . '.';
+    return implode(' ', $text);
 }
 
 // List progress step keys and their display labels in order.

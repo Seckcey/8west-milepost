@@ -48,6 +48,6 @@ else {
     mp_bd_saved_ask_again(db(),$clientId,['creations','packages']);
     if ($company) mp_bd_saved_ask_again(db(),0,['companies']);
 }
-session_start_secure();
+bd_session_reopen(db(),$user,['admin']);
 $_SESSION['bd_provision_notice']=['tenant_id'=>$tid,'client_id'=>$clientId,'ok'=>$operation!==null,'message'=>$message];
 header('Location: '.mp_bd_workspace_url('setup',$clientId),true,303);

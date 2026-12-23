@@ -159,9 +159,10 @@ require_once __DIR__ . '/bitdefender_form_fixture.php';
 if (!function_exists('csrf_token')) { function csrf_token(): string { return $GLOBALS['csrf']; } }
 foreach (['replacement_propose' => null, 'replacement_install' => ['step_ref' => str_repeat('6', 32), 'state' => 'proposed']] as $pageAction => $pageStep) {
     ob_start();
-    bd_customer_replacement_render(['installationReview' => str_repeat('b', 48), 'installationReplacement' => ['enabled' => true, 'step' => $pageStep,
+    bd_customer_replacement_render(['installationAgent' => ['id' => 12, 'display_name' => 'Desk', 'hostname' => 'DESK'], 'installationReview' => str_repeat('b', 48), 'installationReplacement' => ['enabled' => true, 'step' => $pageStep,
         'candidates' => [['agent_id' => 11, 'name' => 'Old computer']]]],
-        ['may_request' => true, 'packages' => [['package_ref' => 'pkg_' . str_repeat('c', 32), 'name' => 'Sample AV']]]);
+        ['may_request' => true, 'packages' => [['package_ref' => 'pkg_' . str_repeat('c', 32), 'name' => 'Sample AV',
+            'modules' => array_fill_keys(array_keys(mp_bd_workspace_module_labels()), 'enabled'), 'removes_competitors' => 'yes', 'warnings' => []]]]);
     $sent = bd_test_form((string)ob_get_clean(), $pageAction);
     prepare_check($sent['typed'] === [] && $sent['fields']['confirm'] === bd_deploy_confirmation() && mp_cprp_form_valid($sent['fields'], ['csrf' => $csrf]),
         'the server accepts the page\'s own form with nothing typed: ' . $pageAction);
@@ -272,7 +273,7 @@ prepare_refused(fn() => mp_cprp_bridge_read($pdo, $newRow, ['allocation_request_
 prepare_check((int)$pdo->query('SELECT COUNT(*) FROM customer_protection_replacement_step_events')->fetchColumn() === 4, 'the reads wrote nothing');
 
 // 10. Plain-language refusals; everything else falls back to the earlier texts.
-foreach (['replacement_not_admitted', 'replacement_legacy_history', 'replacement_pending', 'replacement_not_pending', 'replacement_other_requester', 'replacement_old_not_free',
+foreach (['replacement_not_admitted', 'replacement_legacy_history', 'replacement_pending', 'replacement_started', 'replacement_not_pending', 'replacement_other_requester', 'replacement_expired', 'replacement_old_not_free',
     'replacement_grant_invalid', 'replacement_grant_expired', 'replacement_unproven', 'replacement_outcome_unknown', 'replacement_requires_preparation'] as $reason) {
     $text = mp_cprp_reason_text($reason);
     prepare_check(!str_contains($text, $reason) && (str_contains($text, 'Nothing') || str_contains($text, 'nothing')),

@@ -69,7 +69,7 @@ function mp_bd_auto_render_queue(?array $requests, int $clientId, bool $canRetry
 function mp_bd_workspace_results(array $m): void
 {
     match ($m['query']['tab']) {
-        'computers' => mp_bd_saved_render_results($m['list'], $m['view'], $m['clientId'], $m['clientNames'], $m['now']),
+        'computers' => mp_bd_saved_render_results($m['list'], $m['view'], $m['clientId'], $m['clientNames'], $m['now'], !isset($m['query']['agent_id'])),
         'products' => mp_bd_workspace_package_results($m),
         'billing' => mp_bd_workspace_license_results($m),
         'setup' => mp_bd_workspace_setup_results($m),
@@ -121,7 +121,7 @@ function mp_bd_workspace_package_results(array $m): void
               <div><dt>Reported</dt><dd><?= e(mp_bd_workspace_time($package['observed_at'])) ?></dd></div>
             </dl>
             <p><a class="btn-primary" href="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>">Choose a computer</a></p>
-            <p class="bd-help">Choose one computer to review this package and confirm installation. An administrator and a compatible agent are required.</p>
+            <p class="bd-help">Choose one computer, or up to <?= BD_GROUP_MAX_COMPUTERS ?> of one client, to review this package and install it. Admins and technicians can do that.</p>
           </details>
         <?php endforeach; ?>
       </div>
@@ -230,6 +230,7 @@ function mp_bd_workspace_render_choice(array $m): void
     if ($agent === null && $notice === null) return;
     $review = 'bitdefender_review.php?client_id=' . $m['clientId'] . '&agent_id=' . (int)($agent['id'] ?? 0);
     $known = $m['list']['chosen']['state'] ?? null;
+    $checkedAt = $m['list']['oldest'];
     ?>
   <?php /* The script replaces the section, so what a screen reader is told about it stands outside. */ ?>
   <?php if ($agent !== null): ?><p class="sr-only" role="status" data-bd-announce="<?= e('The live review of ' . ($agent['display_name'] ?: $agent['hostname']) . ' is ready.') ?>"></p><?php endif; ?>
@@ -237,17 +238,43 @@ function mp_bd_workspace_render_choice(array $m): void
     <?php /* The script moves this notice into the live review, so it is not lost with this section. */ ?>
     <?php if ($notice !== null): ?><div data-bd-notice><p <?= $notice[0] === 'err' ? 'role="alert" class="alert"' : 'role="status" class="bd-notice"' ?>><?= e($notice[1]) ?></p></div><?php endif; ?>
     <?php if ($agent !== null): ?>
-    <h2>Install on <?= e((string)($agent['display_name'] ?: $agent['hostname'])) ?></h2>
-    <p><?= e((string)$m['client']['name']) ?> · One computer · <?= e((string)$agent['os_name']) ?></p>
+    <h2>Install Bitdefender on <?= e((string)($agent['display_name'] ?: $agent['hostname'])) ?></h2>
+    <p><?= e((string)$m['client']['name']) ?> · <?= e((string)$agent['os_name']) ?></p>
     <p aria-live="polite">Reading this computer's live Bitdefender report…</p>
     <?php if ($known !== null): ?>
-    <div class="bd-help" data-bd-last-known><strong>From the last check:</strong> <span class="<?= e(trim('tag ' . MP_BD_STATE_TAGS[$known['key']])) ?>"><?= e($known['label']) ?></span> <?= e($known['why']) ?>
-      <?= $m['list']['oldest'] === null ? '' : 'Checked ' . e(mp_bd_saved_when($m['list']['oldest'], $m['now'])) . '.' ?></div>
+    <div class="bd-help" data-bd-last-known><strong>From the last check<?= $checkedAt === null ? '' : ', ' . e(mp_bd_saved_when($checkedAt, $m['now'])) ?>:</strong> <span class="<?= e(trim('tag ' . MP_BD_STATE_TAGS[$known['key']])) ?>"><?= e($known['label']) ?></span>
+      <?php /* The verdict gives the same time again. */ ?>
+      <?= e($checkedAt === null ? $known['why'] : preg_replace('/( report)? \(checked [^()]+ UTC\)/', '', $known['why'])) ?></div>
     <?php endif; ?>
     <noscript><a class="btn-primary" href="<?= e($review) ?>">Open the live review</a></noscript>
     <?php endif; ?>
   </section>
   <?php if ($agent !== null): ?><script src="assets/js/bitdefender-panel.js?v=<?= e(MP_ASSET_VER) ?>" defer></script><?php endif; ?>
+<?php
+}
+
+/** What Milepost can and can't do with Bitdefender, for whoever wonders. */
+function mp_bd_workspace_render_abilities(): void
+{
+    ?>
+  <details class="bd-abilities"><summary>What Milepost can and can't do with Bitdefender</summary>
+    <div>
+      <section><h2>Milepost can</h2><ul>
+        <li>Show which computers Bitdefender protects, for every client.</li>
+        <li>Connect a client to Bitdefender and create its installation package. An admin does that.</li>
+        <li>Install Bitdefender on Windows computers, on up to <?= BD_GROUP_MAX_COMPUTERS ?> of one client at once. Admins and technicians can do that.</li>
+        <li>Install on a computer that is offline as soon as it is back, for up to 7 days.</li>
+        <li>Show how an installation is going and what stopped it.</li>
+        <li>Start a Quick Scan on the computers in your company's own Bitdefender account. That is the last tab on this page.</li>
+      </ul></section>
+      <section><h2>Milepost can't</h2><ul>
+        <li>Install Bitdefender on Macs or Linux computers.</li>
+        <li>Promise that it works on a Windows server. That has not been tested yet.</li>
+        <li>Promise that another antivirus is removed. That depends on the package and on that product.</li>
+        <li>Uninstall Bitdefender.</li>
+        <li>Change policies, plans, licenses or existing packages, or show the details of an incident. Use GravityZone for that.</li>
+      </ul></section>
+    </div></details>
 <?php
 }
 
@@ -257,7 +284,7 @@ function mp_bd_workspace_render(array $m): void
     $clientId = $m['clientId'];
     $name = (string)($m['client']['name'] ?? '');
     ?>
-<link rel="stylesheet" href="assets/css/bitdefender.css?v=14">
+<link rel="stylesheet" href="assets/css/bitdefender.css?v=16">
 <div class="bd-workspace">
   <?php /* For one client, the client's crumb and row of tabs (client_dashboard_lead(), the route's), above
            Protection's own head and row; for all clients, nothing. */ ?>
@@ -277,11 +304,14 @@ function mp_bd_workspace_render(array $m): void
       </select><button class="btn-ghost" type="submit">View</button></div>
     </form>
   </div>
+<?php mp_bd_workspace_render_abilities(); ?>
   <?php /* Protection's five parts (MP_BD_WORKSPACE_TABS) and its detailed reports, in the row of tabs
            security.php shows too; the page has already refused anyone else. */ ?>
-  <?= mp_tabs('Protection sections', mp_tab_family('protection', (array)($m['user'] ?? []), [], ['client' => (int)$clientId]), $tab) ?>
-  <?php if ($clientId > 0): ?><p class="bd-scope">Viewing <?= e($name) ?></p><?php endif; ?>
+  <?= mp_tabs('Protection sections', mp_tab_family('protection', (array)($m['user'] ?? []), [], ['client' => (int)$clientId, 'provider' => $m['provider'] ?? '']), $tab) ?>
+  <?php /* The heading of the list names the client. */ ?>
+  <?php if ($clientId > 0 && $tab !== 'computers'): ?><p class="bd-scope">Viewing <?= e($name) ?></p><?php endif; ?>
   <?php if ($m['notice'] !== null): ?><p class="bd-notice" role="<?= $m['notice']['ok'] ? 'status' : 'alert' ?>"><?= e($m['notice']['message']) ?></p><?php endif; ?>
+  <?php foreach ($m['groupResults'] ?? [] as $result) bd_group_result_render($result); ?>
   <?php if (!$m['connected'] && in_array($tab, ['computers', 'billing'], true)): ?>
     <div class="bd-notice"><strong>Bitdefender reports are unavailable.</strong>
       <p>An administrator needs to check this workspace's connection and access.<?= $tab === 'computers' ? ' Your computers are still listed below.' : '' ?></p></div>

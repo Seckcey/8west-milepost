@@ -2,13 +2,13 @@
 
 Scope confirmed by Frankie on September 14, 2026 UTC: close out the operational integration.
 Client connections, customer-specific packages, one-computer installation and provider verification
-are accepted, including RPM-STEPH. The admin/tech authorization amendment is merged, deployed
+are accepted for one selected computer. The admin/tech authorization amendment is merged, deployed
 and verified; exact CI, deployment and post-release evidence is recorded below.
 The [roadmap](MILEPOST_PRODUCT_ROADMAP.md) is the authority for the current production revision.
 The selected-client dashboard's updated source/freshness/attention presentation shipped with the
 September 25 Milepost release.
-Signed-in product, directory and RPM client views rendered; RPM's provider detail status remained
-unknown, so this UI acceptance does not establish new endpoint protection.
+Signed-in product, directory and selected-client views rendered; that client's provider detail status
+remained unknown, so this UI acceptance does not establish new endpoint protection.
 
 ## Supported operations and permissions
 
@@ -20,7 +20,8 @@ unknown, so this UI acceptance does not establish new endpoint protection.
 | Create a client-specific installer package | Active tenant admin | Explicit modules/settings, type `CREATE BITDEFENDER PACKAGE`; verified result, no installation |
 | Choose EDR for a client's automatic Windows packages | Active tenant admin | Choose **EDR on** or **EDR off** on the client's Protection page. Technicians can view the choice. |
 | Check a creation result | Active tenant admin | Read-back and pending mapping only; never repeats a creation mutation |
-| Install BEST on a selected managed Windows computer | Active tenant admin or tech | Review exact client/package/modules and removal behavior from a live check, then press **Confirm installation** (or **Deploy Bitdefender** and confirm the dialog on the computer page) |
+| Install BEST on a selected managed Windows computer | Active tenant admin or tech | Press **Install** in the client's **Computers** list (or **Install Bitdefender** on the computer page for a connected client) to open the live review panel, check the package (the standard package is chosen already when there is one), its modules and removal behavior, then press **Install on** followed by the computer's name (on the computer page when client connections are not in use, press **Deploy Bitdefender** and confirm the dialog) |
+| Install BEST on up to ten Windows computers of one client | Active tenant admin or tech | Tick up to ten eligible Windows workstations in the client's **Computers** list, press **Review installation**, review the named computers, one package (with its modules and removal behavior) and any other antivirus from a live check, then press **Install on the ticked computers**; Milepost reads the client's packages and computers live once more, checks every ticked computer separately against them, and gives each its own approval, job, receipt and audit line |
 | Resolve an ambiguous installed-computer match | Active tenant admin or tech | Choose only from freshly offered endpoints in the receipt's company |
 | Say whether a Bitdefender record is this computer | Active tenant admin or tech | Choose **It is this computer** or **It is an old record**; starts nothing and can be changed later |
 | Record that Bitdefender is not installed on a computer that needs a check | Active tenant admin or tech | Type `NOT INSTALLED` (or `I CHECKED THE COMPUTER` when the original company can no longer be read) and choose **Record as not installed**; starts nothing |
@@ -30,8 +31,12 @@ unknown, so this UI acceptance does not establish new endpoint protection.
 
 **There is no automatic installation across a client's computers.** Client creation, mapping,
 agent enrollment, policy evaluation, scheduled sync and page reads do not create BEST jobs.
-A bulk installation UI is not implemented. Any future multi-computer workflow must retain an
-explicit admin/tech decision, a reviewable target list and individual receipts.
+An admin or tech can tick up to ten Windows computers of one client in **Computers**, review
+every named computer and one package on one page, and start them with **Install on the ticked
+computers**. Milepost reads the client's packages and computers live once more, checks every
+ticked computer separately against them, and gives each its own approval, job, receipt and audit
+line. One refusal or failure does not stop the others. Sending the same review again only adds
+what is missing.
 
 ## How status is decided
 
@@ -74,31 +79,60 @@ background. Look again in 5 to 10 minutes." When part of a tab finished in time 
 handed off, it says "This check takes a while, so part of it runs in the background. Look again in
 5 to 10 minutes." and the page already shows the part that was read.
 
-The client's report takes priority. **Protected** requires a linked computer that Bitdefender
-reports as current. Outdated definitions, incomplete checks, a possible name match or a managed
-installation missing from the report mean **Needs a look**. An old account receipt can explain
-an earlier installation but cannot override the client's report.
+Every computer on **Computers** has one of five statuses, one sentence and at most one button,
+ordered with what needs someone first. An installation that is still open decides first. Otherwise
+Bitdefender's report decides, with the client's report taking priority over any old account
+receipt. Milepost's own reason not to install only refines **No 8 West Bitdefender** (for example,
+**Update Milepost agent** when the agent is too old, **Set up client** when the client is not
+connected, or no button on Mac and Linux). A missing package is found only by the live review.
 
-For a disconnected client, Milepost can use a linked, current account record seen within 30 days.
-A nonempty software list up to 14 days old can establish **No managed Bitdefender**. A managed installation
-in that list still needs review. Other products and Defender observations from the last 24 hours
-are supporting details only. **No antivirus seen** highlights Windows computers with a current list
-showing no recognized antivirus and no recent Defender reading showing it on. They come first
-and have a separate count. Empty, old or missing lists and Mac or Linux inventories never trigger that warning.
-**Cannot tell** means evidence is missing, unreadable or simulated.
-Saved-status refreshes (the background job, page visits and **Check now**) only read from
-Bitdefender and never start, change or recover an installation. Opening a computer for installation
-shows what is known "From the last check:" and "Reading this computer's live Bitdefender report…"
-(or an **Open the live review** link without JavaScript) while `bitdefender_review.php` loads the
-live review; nothing can be installed until that live review is there. Choosing a package,
-approving, starting and recovering an installation always ask Bitdefender live and never use a saved
-answer. Changes on **Client setup** ask Bitdefender live too. Opening the computer panel or the live
-review still recovers and reconciles existing installations. Installation remains Windows-only.
+- **No 8 West Bitdefender**: The client's Bitdefender report does not list this computer, or (for
+  a disconnected client) a nonempty software list up to 14 days old shows no managed Bitdefender.
+  Eligible Windows computers of a connected client show **Install** (and a note if another
+  antivirus is seen). **No antivirus seen** highlights Windows computers in this status whose
+  current software list shows no recognized antivirus and no Microsoft Defender reading from the
+  last 24 hours showing real-time scanning on. They come first and have a separate count. Empty,
+  old or missing lists and Mac or Linux inventories never trigger that warning.
+- **Needs attention**: Something requires action or review: an open installation waiting for a
+  restart ("Restart this computer to finish the installation.", **Open computer**) or a check
+  ("Milepost can't confirm how the last installation ended. Check the computer before anyone
+  installs again.", **Check this computer**); or, from the report, an infection, incomplete
+  details, outdated definitions or program, an expired or pending license, an unconfirmed or
+  problem protection state, a possible name match (**Answer the question** for the computer's own
+  name on Windows, **Open computer** for a shared display name), or managed Bitdefender in the
+  software list missing from this client's report or on an unconnected client. An earlier record
+  under another client is found only by the live review.
+- **Installing**: An installation is queued, installing or waiting for Bitdefender to confirm it
+  (**Watch progress**; offline computers say "This computer is offline. The installation starts
+  when it is back.", and missing package parts are named while awaiting confirmation). A finished
+  installation that ended at or after the last saved check also shows **Installing** ("Installed.
+  The next check shows whether it is protected.", **Check now**) until a newer check arrives,
+  unless Bitdefender already reports an infection.
+- **Protected**: A linked computer that Bitdefender reports as protected and up to date
+  ("Bitdefender reports this computer is protected and up to date.", **Open report** on Windows).
+  For a disconnected client, Milepost can use a linked, current account record seen within 30 days.
+  **Protected** means Bitdefender reports its software is current; it does not prove a computer is
+  free of threats.
+- **Can't tell**: Evidence is missing, unreadable, out of date or simulated, the computer has no
+  client or an unknown platform, or the client is not connected and the computer sent no current
+  software list. **Can't tell** never becomes **No 8 West Bitdefender**.
+
+A saved answer only words a status on the page and never allows an installation. Saved-status
+refreshes (the background job, page visits and **Check now**) only read from Bitdefender and never
+start, change or recover an installation. Opening a computer for installation shows what is known
+under "From the last check, 4 minutes ago (21:07 UTC):", for example, and "Reading this computer's
+live Bitdefender report…" (or an **Open the live review** link without JavaScript) while
+`bitdefender_review.php` loads the live review; nothing can be installed until that live review is
+there. Choosing a package, approving, starting and recovering an installation always ask Bitdefender
+live and never use a saved answer. Changes on **Client setup** ask Bitdefender live too. Opening the
+computer panel or the live review still recovers and reconciles existing installations. Installation
+remains Windows-only.
 
 ## Connect a new client
 
-1. In Milepost, open **Protection → Clients & computers**. Search the client directory and use
-   its setup/review filter. The counters distinguish connected clients from those needing setup.
+1. In Milepost, open **Protection**, choose **All clients**, and open **Client setup**. Search the
+   client directory and use its setup/review filter. The counters distinguish connected clients from
+   those needing setup.
 2. Select the exact client. If its suite customer identity is missing, finish the client's
    normal 8 West onboarding before mapping it; never invent a customer UUID or tenant.
 3. An admin selects an available company from the verified GravityZone catalogue and confirms
@@ -274,11 +308,20 @@ customer request for this computer. It uses an ordinary seat and leaves the cust
 protection unused. A current request selects **included** and requires a verified member. If the
 basis changes, review the installation again.
 
-1. An admin or tech opens the selected client's computer and reviews its offered packages.
+1. In **Protection → Computers**, an admin or tech presses **Install** on a Windows computer (or
+   **Answer the question** when its name matches a Bitdefender record) to open its live review
+   panel. For a connected client, the computer's own page has no install form of its own; its
+   **Install Bitdefender** link opens this same review panel. The panel shows the package, its
+   modules, what it does to another antivirus, any other antivirus found on the computer (other than
+   Microsoft Defender, which Windows turns off by itself) and one button, **Install on** followed by
+   the computer's name. License, Bitdefender's report, last installation from Milepost and
+   installation history are under **Details** (labeled **Details, and replacing an old computer**
+   when **Record replacement** is offered there, as long as no replacement was recorded for this
+   computer with its present client and company and the client has another computer whose included
+   protection can move).
    Use the accepted signed agent 1.25.2 or newer, active on Windows and advertising
    `bitdefender_install`. The technical capability floor remains 1.25.0; the earlier
    1.25.0/1.25.1 installers predate the canary fixes, so use the accepted build.
-   The installation page names the computer's other antivirus.
    The client's current Bitdefender report decides first. A missing or incomplete report, a listed
    computer, a name match nobody has answered, another installation that is running or waits for a
    check, an unavailable package, a changed client assignment or an archived computer blocks
@@ -289,8 +332,9 @@ basis changes, review the installation again.
    Milepost cannot check the list. Otherwise staff can review and start a new installation. This
    holds for staff installations, included protection and replacements. Paid customer orders have
    their own check.
-   If only the computer's display name matches a Bitdefender record, its page says "Check before
-   installing" and links to the installation review.
+   If only the computer's display name matches a Bitdefender record, the page says "Not linked: a
+   computer in this client's Bitdefender has this name. Check before installing." (**Open computer**
+   in **Computers**; **Install Bitdefender** on the computer page opens the review panel).
    If Bitdefender lists a record with the computer's name, staff answer **Is this the same computer?**
    with **It is this computer** or **It is an old record**. Both answers can be changed later, except
    while an installation is running, and the latest answer counts. An old record can never prove a new
@@ -298,9 +342,17 @@ basis changes, review the installation again.
    An archived computer keeps no Bitdefender record. When a computer enrolls again and its old entry in
    Milepost is archived, its record becomes a question for the new entry. While the old entry is still
    in use, the record stays with it, so archive the old entry first.
-2. Review modules and the provider's competing-antivirus removal disclosure. Choose the exact
-   package and press **Confirm installation** (on the computer page when client connections are not
-   in use, press **Deploy Bitdefender** and confirm the dialog). The form sends
+2. Review the package, its modules and what it does to another antivirus. The client's standard
+   package is chosen already: first the recorded current package, else the package with the name
+   Milepost gives its automatic package, else the only package offered (unless Milepost is still
+   making a package for this client). A retired package is never chosen as the standard one. If
+   there is no standard package, nothing is chosen for the person and they pick one (even when only
+   one package is offered).
+   Press **Install on** followed by the computer's name to start the installation. An accepted
+   installation returns to the client's **Computers** list, which says what started. A refused one
+   returns to the computer's review with the reason. **Deploy Bitdefender** with its confirmation
+   dialog ("Install Bitdefender on this computer?") stays only on the computer's own page for
+   tenants where client connections are not in use. The form sends
    `INSTALL BITDEFENDER`, and the server and Security Gateway still check it; a request without it
    gets "The installation was not confirmed. Open the page again and press the confirm button." The
    review expires after 15 minutes. It binds that
@@ -406,6 +458,40 @@ basis changes, review the installation again.
    updates and MDR activation need their own provider evidence. Do not reinstall an enrolled endpoint
    to hide an alert or an unknown result.
 
+### Install on several computers of one client
+
+When client connections are in use, an active admin or tech can install Bitdefender on up to ten
+Windows computers of one client at once:
+
+1. Open that client in **Protection → Computers**. When more than one eligible Windows workstation
+   on the page shows **Install**, checkboxes appear beside them with **Review installation** ("Tick
+   up to 10 computers to install on all of them at once.").
+2. Tick up to ten computers and press **Review installation**. Milepost reads the client's packages
+   and computers live once and opens **Install Bitdefender on several computers**.
+3. Check the computers under **Install on**. Any computer that already has another antivirus (other
+   than Microsoft Defender) is not ticked at first; the page shows a notice above the computers
+   (for example, "Milepost left 3 computers unticked because they already have another antivirus.
+   Tick one only if you want to install on it anyway.") and "Has …." under each such computer.
+   Offline computers show "Offline. The installation starts when it is back."
+4. Check **Not in this installation** for computers left out of the batch: Windows servers (or
+   Windows computers Milepost cannot confirm as workstations), computers named by a current request
+   for included protection or an open replacement, computers with an earlier Bitdefender record that
+   must be looked up first, computers whose Milepost agent is too old or lacks `bitdefender_install`,
+   and computers with an open question (or another ordinary refusal such as already protected or an
+   installation already open). The page gives the reason for each one. **Review this computer**
+   leads to its own review, except for an archived computer or one of another client. Some can be
+   installed there; others first need an answer, a newer agent or the end of an open installation.
+5. Check the package for all ticked computers (the client's standard package is chosen already by
+   the same rule above when there is one) and press **Install on the ticked computers**. The review
+   lasts 15 minutes.
+
+Milepost creates no group record. Milepost reads the client's packages and computers live once more,
+checks every ticked computer separately against them, and gives each its own approval, job, receipt
+and audit line. One refusal or failure does not stop the others. Sending the same review again
+reuses any job already created and only adds what is missing. Milepost returns to the client's
+**Computers** list and reports what started ("Installation started on …." or "No new installation
+started.") with a line for each computer.
+
 ## Reconcile cron (installed by ops, not deploy.sh)
 
 Ops manages this entry in its own file, `/etc/cron.d/milepost-bitdefender-reconcile` (installed and verified live 2026-11-17). Check for it with `grep -r bitdefender_reconcile /etc/cron.d/`; output goes to syslog under the tag `milepost-bitdefender-reconcile`.
@@ -444,23 +530,49 @@ The production entry (five-minute schedule):
 ## Move included protection to a replacement computer
 
 Only a customer's included protection moves, and only when `customer_protection.replacement_enabled`
-is on. Work from the NEW computer's installation page; the old computer keeps its history.
+is on. Work from the new computer's live review panel; the old computer keeps its history. The
+replacement section shows only what was recorded for the client (and company connection) the
+computer belongs to now.
 
-1. **Record replacement.** The customer has stated in the portal that the new computer is a different
-   computer. Choose the computer it replaces (the choice starts blank), review the package and press
-   **Record replacement** (the form sends `INSTALL BITDEFENDER`, which the server checks). This records
-   the request only: nothing is installed or sent.
-2. Remove Bitdefender from the old computer through the normal provider process.
-3. **Install moved protection.** Only the staff member who recorded this replacement can perform this
-   step; another administrator or technician cannot install that recorded step on their behalf. Press
-   **Install moved protection** (the form sends `INSTALL BITDEFENDER` again). Milepost asks the Security
-   Gateway first. If Bitdefender still shows the
-   old computer installed or licensed, or cannot confirm it within
-   30 seconds, nothing is created; try again after it is removed. If a staff match answer, the owner of
-   a listed record, the computer's name, the package or the client connection changed after step 1, the
-   installation does not start, and the replacement has to be recorded again from step 1 with a new
-   review. Otherwise the new computer's one job is
-   created for the same protection. Its first download link is checked the same way once more.
+1. Remove Bitdefender from the old computer through the normal provider process first. A review
+   lasts 15 minutes, so removing Bitdefender from the old computer before recording the replacement
+   saves recording it twice.
+2. **Record replacement.** The customer has stated in the portal that the new computer is a different
+   computer. As long as no replacement was recorded for this computer with its present client and
+   company, **Record replacement** is under **Details, and replacing an old computer**, if the
+   client has another computer whose included protection can move. A recorded replacement stands
+   above it, and can be recorded again until its installation has started, or after another
+   replacement has withdrawn it. After a finished replacement the panel shows only that result.
+   Under **Old computer**, choose the computer it replaces (the choice starts blank), choose the
+   package and press **Record replacement** (the form sends `INSTALL BITDEFENDER`, which the server
+   checks). This records the request only: nothing is installed or sent. The review lasts 15 minutes.
+3. **Install replacement on** followed by the computer's name. Once recorded, the replacement
+   section appears directly on the review panel. It names the old computer ("Old computer: …"), and
+   its form names the package it will install ("Package for the moved protection: …", with its
+   modules and antivirus-removal behavior). The **Install replacement on** button is shown only
+   while any other installation could start, never beside an open question.
+   A recorded replacement that cannot be installed says so on the page at once and has no button
+   then: somebody else recorded it ("Only the staff member who recorded this replacement can install
+   it. Nothing was sent."), its review is more than 15 minutes old ("The review of this replacement
+   is more than 15 minutes old, so it can no longer be installed. Nothing was sent."), the recorded
+   package changed or is gone ("The Bitdefender packages of this client changed, or two of them have
+   the same name. Check them in GravityZone."), or something the review rested on changed, such as
+   the computer's name or an answer about it ("The client connection, the package, the name of this
+   computer or an answer about it changed. Review the installation again."). The page then offers
+   **Record replacement** again ("Record it again to go on. That replaces the earlier record.").
+   Whoever chose the wrong old computer or package opens **Choose another old computer or package**
+   below that button and records it again, until the installation has started.
+   Pressing **Install replacement on** followed by the computer's name sends `INSTALL BITDEFENDER`
+   again. Only the staff member who recorded this replacement can perform this step; another
+   administrator or technician cannot install it on their behalf. Milepost first reads this client's
+   packages and computers from Bitdefender again, before asking the Security Gateway to check the
+   old computer and prepare the move. It refuses the installation for the same reasons as an ordinary installation, or when the
+   client's connection or the recorded package changed. Next, Milepost asks the Security Gateway to
+   confirm the old computer is free. If Bitdefender still shows the old computer installed or
+   licensed, or cannot confirm it within 30 seconds, nothing is created; try again after it is
+   removed. Otherwise the new computer's one job is created for the same protection. Its first
+   download link is checked the same way once more. Once the installation has started, nothing else
+   can be recorded for that computer before **Finish replacement**.
 4. **Finish replacement** after the new computer shows installed, licensed and current protection.
    The Gateway checks both computers again; until it proves the move, nothing moves and the request can
    be finished later with the same request.
@@ -470,7 +582,9 @@ cannot start it again, and no other replacement can be recorded for that protect
 rely on **Finish replacement** then. It cannot complete a failed replacement, not even after somebody
 installs Bitdefender by hand. A failed replacement needs a repair of its records by hand.
 
-A newer request replaces an uninstalled one; one with its installation must be finished first. A
+The replacement recorded last for a computer counts, also when it names another old computer. A
+newer request for the same protection replaces an uninstalled one; once an installation has started,
+nothing else can be recorded for that computer or that protection before **Finish replacement**. A
 protection with an earlier immediate replacement record is not continued here.
 
 ## Troubleshooting and rollback
@@ -481,7 +595,7 @@ protection with an earlier immediate replacement record is not continued here.
 | "The last try … failed" | **Technician:** The earlier saved answer stays visible while Milepost keeps trying. If the note names a part (such as "The last try to read the company list, …, failed: …" or "The last try to read the creation results, …, failed: …"), everything else on the page is still right. Wait for the retry or press **Check now** after a minute; do not reconnect the client for busy or slow answers. **Operator:** Check syslog tag `milepost-bitdefender-status-refresh` for `failed=` and `left=`, check Gateway reachability and Bitdefender rate limits or timeouts, and check `cron_heartbeat_check.php` (the job exits 1 if nothing at all was read for 30 minutes). Failing questions back off to 5, 10, 20, then every 30 minutes. |
 | "Plan: not known yet" on **Client setup** | Only an administrator sees the plan line ("Plan: not known yet. You can save the EDR choice without it.") and its failed-try note beside **EDR for this client**; technicians do not see them. **Administrator:** You can save **EDR on** or **EDR off** without waiting (saving asks Bitdefender live), or press **Check now**. **Operator:** Check that automatic setup (`security_gateway.customer_auto_provision_enabled`) and the provisioning identity are enabled and allowlisted for the tenant (the background job asks for a client's plan only while automatic setup is on), and confirm the Security Gateway serves the customer subscription route and reaches Bitdefender. |
 | "This check is older than usual" | **Technician:** The saved answer is still shown, but is older than 1 hour or twice its refresh interval, whichever is longer (and still under 24 hours; after 24 hours it says "That is too long ago to show."). Press **Check now** for that client or tab if you need fresher status now, or open a computer to run a live installation check. **Operator:** Check that `/etc/cron.d/milepost-bitdefender-status-refresh` is installed and running, run `cron_heartbeat_check.php`, and inspect syslog tag `milepost-bitdefender-status-refresh` for `left=` backlog, `failed=` backoff, `failed_tenants=`, or "Bitdefender status: the previous run is still working." lock delays, plus Gateway response times. |
-| Client not linked or not connected | "This client is not linked to a Bitdefender company, or the link needs review. An admin links it in Protection." and "This client is not connected to Bitdefender." appear only when that is certain. Verify onboarding, exact parent/customer and mapping, then refresh the verified catalogue. |
+| Client not linked or not connected | "This client is not linked to a Bitdefender company, or the link needs review. An admin links it in Protection.", "This client is not connected to Bitdefender. An admin connects it first." (with **Set up client**) and "This client is not connected to Bitdefender." appear only when that is certain. Verify onboarding, exact parent/customer and mapping, then refresh the verified catalogue. |
 | Gateway busy, slow or out of reach | "Milepost is already checking Bitdefender for this client. Try again in a minute.", "Bitdefender took too long to answer for this client. Try again in a minute." and "Milepost could not reach Bitdefender for this client right now. Try again shortly." mean the client connection is fine. Nothing has to be linked again. Wait and try again. |
 | Package problem or duplicate name | "The Bitdefender packages of this client changed, or two of them have the same name. Check them in GravityZone." appears when an installation cannot start, when a queued one waits (it goes out by itself once the packages are fine again), and when an installation ended because its package changed. Check the client's Windows packages in GravityZone. |
 | No compatible package | Review the client's Windows package in GravityZone; confirm modules and removal behavior. |
@@ -491,8 +605,8 @@ protection with an earlier immediate replacement record is not continued here.
 | Old record cannot be checked | "Milepost could not check this computer's earlier Bitdefender record, so it cannot install yet. Try again shortly. If you still see this, contact 8 West IT." Check that the Gateway reaches Bitdefender, that the account and its scheduled sync are switched on, and that the account's own list has fewer than 500 records. The Gateway keeps every record of that list. |
 | Job remains queued | Check that `portal/db/migrations/2026-12-22_bitdefender_install_recovery.sql` is applied; without it, Bitdefender jobs stay queued and no link is requested. Check agent presence, version and capability. If Milepost cannot check Bitdefender before sending the job, only that installation waits, 1 to 15 minutes between tries, while other work on the computer continues. The progress window shows why and adds "Milepost tries again by itself. Other work on this computer continues." |
 | Ownership, mapping, review, role or approval changed | Resolve the assignment, package, match answer or role change and review a new installation; do not replay an old confirmation. Someone who signs out or loses their role while Milepost waits for Bitdefender starts nothing and changes nothing. A requester role change after the first link request ends the installation. A damaged approval ends an installation that has no delivered link, or moves one with a delivered link to `pending_verification`. |
-| Awaiting enrollment, name match or re-enrolled computer | Check the exact company in GravityZone and wait for fresh provider evidence. Details of a switched-off computer count only when Bitdefender last saw it after the approval. Answer **Is this the same computer?** (or **Link this computer** on the computer page) when Bitdefender lists a matching name. If only the display name matches, follow "Check before installing" to the installation review. For a re-enrolled computer, archive its old Milepost entry first so its Bitdefender record becomes a question for the new entry. After 24 hours in `awaiting_enrollment` or `reboot_required` without confirmation, the installation moves to `pending_verification`. |
-| `pending_verification` ("Milepost needs to check this computer") | The computer stays reserved and no new installation can start. In the progress window, the current step says "Needs a check" and unreported steps say "Not reported". Wait for Bitdefender to confirm or a late result to arrive, answer any open record questions on the computer page, or inspect the computer itself. If Bitdefender is not on it, an active admin or tech types `NOT INSTALLED` and chooses **Record as not installed**. That answer starts nothing and is refused for one hour after link delivery while an installer may still run. If Milepost can no longer read the original company, the page asks for `I CHECKED THE COMPUTER` instead. It is still refused while the present company lists a computer with that name or cannot be read; a client with no Bitdefender company is no obstacle. If an earlier client still lists that name after a move, check that record in Bitdefender first. |
+| Awaiting enrollment, name match or re-enrolled computer | Check the exact company in GravityZone and wait for fresh provider evidence. Details of a switched-off computer count only when Bitdefender last saw it after the approval. Answer **Is this the same computer?** (from **Answer the question** in **Computers**, or **Link this computer** on the computer page) when Bitdefender lists a matching name. If only the display name matches, open the computer (the page says "Not linked: a computer in this client's Bitdefender has this name. Check before installing.") and choose **Install Bitdefender** to open the installation review. For a re-enrolled computer, archive its old Milepost entry first so its Bitdefender record becomes a question for the new entry. After 24 hours in `awaiting_enrollment` or `reboot_required` without confirmation, the installation moves to `pending_verification`. |
+| `pending_verification` ("Milepost needs to check this computer") | The computer stays reserved and no new installation can start. In **Computers**, the row shows **Needs attention** with "Milepost can't confirm how the last installation ended. Check the computer before anyone installs again." and **Check this computer**. In the progress window, the current step says "Needs a check" and unreported steps say "Not reported". Wait for Bitdefender to confirm or a late result to arrive, answer any open record questions on the computer page, or inspect the computer itself. If Bitdefender is not on it, an active admin or tech types `NOT INSTALLED` and chooses **Record as not installed**. That answer starts nothing and is refused for one hour after link delivery while an installer may still run. If Milepost can no longer read the original company, the page asks for `I CHECKED THE COMPUTER` instead. It is still refused while the present company lists a computer with that name or cannot be read; a client with no Bitdefender company is no obstacle. If an earlier client still lists that name after a move, check that record in Bitdefender first. |
 | Receipt succeeded but protection needs review | Treat current evidence as authoritative; troubleshoot policy, modules, updates and licensing in GravityZone. If a computer has two Bitdefender records of its own, Protection shows what the one in contact last says. If the confirming record was not this computer, change **It is this computer** to **It is an old record** to put the installation back to `pending_verification` (`record_rejected`); refused while a paid order is open. |
 
 Common states and reasons for interrupted or unclear installations:
@@ -554,11 +668,10 @@ reviewed operation; they are not release rollback steps.
 
 ## Accepted endpoint and explicit limits
 
-RPM-STEPH, tenant `8west`, RPM client 1, agent 7: receipt 6 / job 4353 reached `succeeded` at
-**2026-09-14 04:30:04 UTC**. The exact **RPM - 8 West IT** company and **RPM - Windows Workstation -
-Secure Plus** package were verified. BEST 8.26.9.664 was licensed, product/signatures current,
-AV/EDR enabled and the MDR recommended workstation policy applied. GravityZone independently
-showed **Active — MDR Foundations for MSP**.
+One selected computer in tenant `8west` reached `succeeded` at **2026-09-14 04:30:04 UTC**. That
+client's GravityZone company and Secure Plus workstation package were verified. BEST 8.26.9.664
+was licensed, product/signatures current, AV/EDR enabled and the MDR recommended workstation policy
+applied. GravityZone independently showed **Active — MDR Foundations for MSP**.
 This evidence does not certify CMMC/NIST compliance or test SOC incident response.
 
 Incident retrieval/Event Push reporting, policy/package/license editing in Milepost, uninstall,
@@ -600,16 +713,16 @@ mounts/network/security settings, health/readiness and retained-container rollba
 See the [Gateway release record](https://github.com/Seckcey/8_west_it_security/blob/main/docs/BITDEFENDER_OPERATIONS.md).
 
 At **2026-09-14 05:53:09 UTC**, live PHP/HMAC reads confirmed both permitted roles, viewer refusal and the
-requester's current database authority. RPM-STEPH remained `succeeded`, licensed and
+requester's current database authority. That computer remained `succeeded`, licensed and
 `agent_current`, BEST 8.26.9.664, applied policy and enabled AV/EDR. The five historical
-installation jobs remained unchanged in count; latest job is still 4353. The RPM package and
+installation jobs remained unchanged in count; latest job is still 4353. That client's package and
 two verified client mappings remained readable. Configuration fingerprints were unchanged:
 Gateway environment `ca2e40b862297dd1d7dc2907752caaad2f23019f8da97fd8cedf24a97f4a956b`,
 portal config `85e524f822c7efc6e57d11207e37f3df36ae394998309d57d0a9793eb51a6ec1`.
 
 Actual-view synthetic admin/tech/unauthorized-role previews passed on desktop and at 390px,
 including module/removal review and exact confirmation, with no browser warnings/errors.
-Signed-in production acceptance confirmed RPM's current report, receipt and reinstall refusal.
+Signed-in production acceptance confirmed that client's current report, receipt and reinstall refusal.
 The role amendment was verified without a new installation or a real technician account rollout.
 Both repositories' open PR lists were reviewed; implementation and documentation PRs were merged
 only after their selected checks passed. Historical source-only/pending-installation notes now
@@ -626,9 +739,9 @@ protection, and the selected-client overview no longer promotes an all-client ma
 Stale or unavailable endpoint detail cannot display security software as current in the computer list.
 Managed-computer rows stack with labels on narrow screens and have visible keyboard focus.
 
-The signed-in RPM baseline showed four managed computers, one provider report with unknown
-protection, and one active license. The existing overview warned about the provider report but
-did not call out the three managed computers without linked evidence. At 390px, the computer
+The signed-in baseline for that client showed four managed computers, one provider report with
+unknown protection, and one active license. The existing overview warned about the provider report
+but did not call out the three managed computers without linked evidence. At 390px, the computer
 table required horizontal scrolling (480px content in 339px). Client selection and Review
 computers navigation worked; no console warnings/errors were captured.
 
@@ -636,7 +749,7 @@ computers navigation worked; no console warnings/errors were captured.
 other-computer links, empty/unavailable provider evidence and the rendered missing-report warning.
 These tests do not establish current endpoint protection. The paragraph above records the
 pre-release baseline. After the protected release, signed-in Chrome desktop and 390px checks
-confirmed RPM's new missing-report warning and labelled computer rows, without horizontal
+confirmed that client's new missing-report warning and labelled computer rows, without horizontal
 page overflow or captured application console errors. The earlier rejected synthetic preview
 was not retried. The release changes no licensing, provider configuration, company
 assignments, installation permissions or endpoint jobs.

@@ -62,7 +62,7 @@ test('the loader checks status and the exact marker before reading and replacing
   assert.match(js, /Accept: 'text\/html'/);
   assert.match(js, /abort\(\), 60_?000\)/);
   assert.match(js, /response\.status === 503[\s\S]*?throw[\s\S]*?replaceWith\(/);
-  assert.match(js, /Cannot tell/);
+  assert.match(js, /Can't tell/);
   assert.match(js, /className = 'tag'/);
   assert.match(js, /retry\.className = 'btn-ghost btn-sm cp-gap-8'/);
   assert.doesNotMatch(js, /data-bd-unavailable/);

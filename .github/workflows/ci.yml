@@ -149,6 +149,9 @@ jobs:
           php portal/tests/bitdefender_deploy_store_seam_test.php
           php portal/tests/bitdefender_deploy_panel_test.php
           php portal/tests/bitdefender_protection_status_test.php
+          php portal/tests/bitdefender_computer_status_test.php
+          php portal/tests/bitdefender_group_view_test.php
+          php portal/tests/bitdefender_install_view_test.php
           php portal/tests/bitdefender_protection_client_test.php
           php portal/tests/bitdefender_workspace_test.php
           php portal/tests/bitdefender_saved_view_test.php
@@ -415,10 +418,17 @@ jobs:
         if: ${{ !cancelled() }}
         run: php portal/tests/westy_hardware_test.php
 
+  # The database suites in five parts at the same time, each on its own runner with its own MySQL. A
+  # suite is in exactly one part (tests/repo/mysql_parts.test.js). The parts are balanced by time, about
+  # six to ten minutes each; suites that need each other stay in one part, in their order.
   mysql:
-    name: MySQL tests
+    name: MySQL tests, part ${{ matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5]
     env:
       DB_PASS: milepost-ci-throwaway
       MILEPOST_TEST_DB_HOST: 127.0.0.1
@@ -447,6 +457,7 @@ jobs:
           docker logs mysql
           exit 1
       - name: Automatic customer signup with a restricted database account
+        if: matrix.part == 1
         env:
           CUSTOMER_SIGNUP_TEST_DSN: mysql:host=127.0.0.1;port=3306;dbname=signup_test_milepost;charset=utf8mb4
           CUSTOMER_SIGNUP_TEST_PASS: milepost-ci-throwaway
@@ -454,10 +465,12 @@ jobs:
           mysql --protocol=tcp -h 127.0.0.1 -uroot -pmilepost-ci-throwaway -e 'CREATE DATABASE signup_test_milepost CHARACTER SET utf8mb4 COLLATE utf8mb4_bin'
           sudo --preserve-env=CUSTOMER_SIGNUP_TEST_DSN,CUSTOMER_SIGNUP_TEST_PASS php portal/tests/customer_signup_db_test.php
       - name: Customer mobile isolation
+        if: matrix.part == 1
         env:
           MILEPOST_TEST_DB_NAME: milepost_mobile_test
         run: php portal/tests/customer_mobile_test.php
-      - name: Two-tenant isolation and the other MySQL suites
+      - name: Two-tenant isolation, installs, protection and enrollment
+        if: matrix.part == 1
         run: |
           php portal/tests/remote_readiness_db_test.php
           php portal/tests/tenancy_db_test.php
@@ -495,6 +508,7 @@ jobs:
           php portal/tests/bitdefender_deployments_migration_mysql_test.php
           php portal/tests/bitdefender_progress_endpoint_mysql_test.php
           php portal/tests/bitdefender_staff_direct_mysql_test.php
+          php portal/tests/bitdefender_group_install_mysql_test.php
           php portal/tests/bitdefender_install_recovery_mysql_test.php
           php portal/tests/bitdefender_saved_status_mysql_test.php
           php portal/tests/bitdefender_saved_refresh_endpoint_mysql_test.php
@@ -529,6 +543,11 @@ jobs:
           php portal/tests/enroll_exchange_mysql_test.php
           php portal/tests/enroll_credential_mysql_test.php
           php portal/tests/agent_modules_mysql_test.php
+          # Uses the database that tenancy_db_test.php above leaves behind.
+          php portal/tests/linux_inventory_db_test.php
+      - name: Customer access, workspaces and security orders
+        if: matrix.part == 2
+        run: |
           # Exercise customer authority against the actual pre-feature rollback runtime.
           git cat-file -e d72fd0a8ca4bed8868e7ac6c11f075b9b2da944f^{commit}
           legacy_root="$(mktemp -d)"
@@ -555,10 +574,26 @@ jobs:
           php portal/tests/endpoint_terminal_policy_test.php
           php portal/tests/endpoint_terminal_material_test.php
           php portal/tests/westy_adaptive_test.php
+      - name: Remote shell, terminal, desktop control and Westy cases
+        if: matrix.part == 3
+        run: |
           sudo install -d -m 0700 /run/8west-westy-test
           # Each independent synthetic process gets an empty, genuine no-swap tmpfs.
           trap 'if mountpoint -q /run/8west-westy-test; then sudo umount /run/8west-westy-test; fi' EXIT
-          for desktop_suite in customer_access_desktop_mysql_test customer_staff_access_mysql_test desktop_simple_signin_mysql_test endpoint_shell_mysql_test endpoint_shell_alert_mysql_test endpoint_terminal_mysql_test desktop_control_v2_mysql_test endpoint_terminal_alert_mysql_test westy_autonomy_mysql_test westy_s1_mysql_test westy_case_verdict_mysql_test westy_eventlog_case_mysql_test westy_mac_services_mysql_test repair_memory_helper_mysql_test repair_cpu_helper_mysql_test ai_staff_mysql_test westy_recipe_first_mysql_test westy_autonomy_s4_mysql_test desktop_connection_mysql_test desktop_seat_mysql_test desktop_lock_order_mysql_test westy_self_recovery_mysql_test westy_handoff_recovery_mysql_test repair_baseline_helper_mysql_test; do
+          for desktop_suite in customer_access_desktop_mysql_test customer_staff_access_mysql_test desktop_simple_signin_mysql_test endpoint_shell_mysql_test endpoint_shell_alert_mysql_test endpoint_terminal_mysql_test desktop_control_v2_mysql_test endpoint_terminal_alert_mysql_test westy_autonomy_mysql_test westy_s1_mysql_test westy_case_verdict_mysql_test westy_eventlog_case_mysql_test westy_mac_services_mysql_test repair_memory_helper_mysql_test; do
+            sudo mount -t tmpfs -o rw,nosuid,nodev,noexec,noswap,mode=0700,size=16m tmpfs /run/8west-westy-test
+            sudo chown "$(id -u):$(id -g)" /run/8west-westy-test
+            php "portal/tests/${desktop_suite}.php"
+            sudo umount /run/8west-westy-test
+          done
+          trap - EXIT
+      - name: Westy recovery, repairs and Windows updates
+        if: matrix.part == 4
+        run: |
+          sudo install -d -m 0700 /run/8west-westy-test
+          # Each independent synthetic process gets an empty, genuine no-swap tmpfs.
+          trap 'if mountpoint -q /run/8west-westy-test; then sudo umount /run/8west-westy-test; fi' EXIT
+          for desktop_suite in repair_cpu_helper_mysql_test ai_staff_mysql_test westy_recipe_first_mysql_test westy_autonomy_s4_mysql_test desktop_connection_mysql_test desktop_seat_mysql_test desktop_lock_order_mysql_test westy_self_recovery_mysql_test westy_handoff_recovery_mysql_test repair_baseline_helper_mysql_test; do
             sudo mount -t tmpfs -o rw,nosuid,nodev,noexec,noswap,mode=0700,size=16m tmpfs /run/8west-westy-test
             sudo chown "$(id -u):$(id -g)" /run/8west-westy-test
             php "portal/tests/${desktop_suite}.php"
@@ -582,6 +617,9 @@ jobs:
           php portal/tests/repair_component_cleanup_mysql_test.php
           php portal/tests/westy_recipe_allow_mysql_test.php
           php portal/tests/client_westy_switch_mysql_test.php
+      - name: Repair rollback, Westy queue and logs, network monitoring
+        if: matrix.part == 5
+        run: |
           php portal/tests/repair_service_restart_mysql_test.php
           php portal/tests/self_heal_device_wide_migration_mysql_test.php
           php portal/tests/self_heal_baseline_migration_mysql_test.php
@@ -673,13 +711,13 @@ jobs:
           php portal/tests/network_map_db_test.php
           php portal/tests/network_map_designer_migration_mysql_test.php
           php portal/tests/network_inventory_db_test.php
-          php portal/tests/linux_inventory_db_test.php
       - name: Hardware cleanup evidence on MySQL
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 5 }}
         run: MP_HARDWARE_MYSQL=YES php portal/tests/westy_hardware_test.php
       # The real Stop parent is root:eightwest-milepost. Extras also read config.php through cfg()
       # and a root-owned admission, with no explicit settings array passed to a producer.
       - name: SNMP collector moves and ongoing health extras
+        if: matrix.part == 5
         run: |
           sudo groupadd -f eightwest-milepost
           getent passwd mpdeploy >/dev/null || sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin mpdeploy
@@ -689,6 +727,22 @@ jobs:
             sudo apt-get install --yes acl
           fi
           sudo --preserve-env=MILEPOST_TEST_DB_HOST,MILEPOST_TEST_DB_PORT,MILEPOST_TEST_DB_USER,MILEPOST_TEST_DB_PASS,MILEPOST_TEST_DB_NAME,MILEPOST_TEST_DB_ALLOW_DROP php portal/tests/snmp_ongoing_extras_db_test.php
+
+  # The check GitHub requires before a merge: green only when every part above succeeded. It always
+  # runs, because GitHub lets a skipped required check pass.
+  mysql-result:
+    name: MySQL tests
+    needs: mysql
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every part succeeded
+        env:
+          PARTS_RESULT: ${{ needs.mysql.result }}
+        run: |
+          echo "MySQL parts: $PARTS_RESULT"
+          test "$PARTS_RESULT" = success
 
   shellcheck:
     name: ShellCheck

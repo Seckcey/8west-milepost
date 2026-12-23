@@ -22,8 +22,7 @@ $result=mp_security_gateway_request($slug,'customer_provision_review',$config,nu
     ['actor'=>['type'=>'milepost_user','id'=>(string)(int)$user['id'],'role'=>'admin'],'correlation_id'=>'mp-review-'.bin2hex(random_bytes(12))]);
 $review=$result['ok']?mp_bd_provision_review($result['data']['review'] ?? null,$slug,$client['suite_customer_id'],$ref):null;
 // The form needs the session again, and only someone who is still an administrator may have it.
-session_start_secure(); header('Cache-Control: no-store, private');
-if (!bd_request_still_allowed(db(),$user,['admin'])) { http_response_code(403); exit('Administrator access required'); }
+bd_session_reopen(db(),$user,['admin']);
 $token=null;
 if ($review!==null) {
     $owner=['tenant_id'=>$tid,'tenant_slug'=>$slug,'client_id'=>$clientId,'customer_id'=>$client['suite_customer_id'],'user_id'=>(int)$user['id'],'operation_ref'=>$ref];

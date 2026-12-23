@@ -110,13 +110,30 @@ test('the live review needs a signed-in operator, a plain GET and an owned compu
   const steps = ['enforce_https();', '$user = require_login();', "['admin', 'tech'], true)", "!== 'GET'", "header('Allow: GET');", 'http_response_code(405);',
     "header('Cache-Control: no-store, private');", "array_diff(array_keys($_GET), ['client_id', 'agent_id', 'fragment']) === []",
     'WHERE a.id = :agent AND a.client_id = :client AND a.tenant_id = :tenant AND a.is_archived = 0', 'http_response_code(404);',
-    'tenant_bind($tenantId);', 'session_write_close();', 'bd_deploy_page_context(', 'session_start_secure();', 'bd_request_still_allowed(', 'bd_customer_review('];
+    'tenant_bind($tenantId);', 'session_write_close();', 'bd_deploy_page_context(', 'bd_session_reopen(db(), $user);', 'bd_customer_review('];
   const places = steps.map(step => source.indexOf(step));
   assert.ok(places.every(place => place >= 0), `missing: ${steps.filter((step, i) => places[i] < 0).join(', ')}`);
   assert.deepEqual(places, [...places].sort((a, b) => a - b), 'in this order');
   assert.match(source, /JOIN clients c ON c\.id = a\.client_id AND c\.tenant_id = :client_tenant/);
   assert.doesNotMatch(source, /\$_POST|\$_REQUEST|\$_COOKIE/);
   assert.equal(way(source, name => ['bd_deploy_handle_request', 'bd_deploy_create', 'mp_cprp_handle_post'].includes(name)), '', 'it installs nothing');
+});
+
+test('after Bitdefender answered, a page takes its session back only for the person who asked', () => {
+  const store = code(read('lib/bitdefender_deploy_store.php'));
+  assert.match(store, /function bd_session_reopen\([^)]*\): void\s*\{\s*session_start_secure\(\);[^}]*if \(bd_request_still_allowed\(\$pdo, \$user, \$roles\)\) return;\s*http_response_code\(403\);\s*exit\('Unavailable'\);\s*\}/);
+  for (const page of ['bitdefender', 'bitdefender_group', 'bitdefender_review', 'bitdefender_provision', 'bitdefender_provision_review']) {
+    const [, closed] = code(read(`public/${page}.php`)).split(/session_write_close\(\);([\s\S]*)/);
+    assert.match(closed ?? '', /bd_session_reopen\(db\(\),|bd_group_return\(db\(\),/, page);
+    assert.doesNotMatch(closed, /session_start/, page);
+  }
+  // The two ways an answer goes back are written before the wait, so the search above does not see them.
+  assert.match(code(read('public/bitdefender.php')), /\$installationRedirect = static function \([^{]*\{\s*bd_session_reopen\(db\(\), \$user\);\s*\$_SESSION\['bd_install_notice'\] =/);
+  assert.match(code(read('lib/bitdefender_group_view.php')), /function bd_group_return\(PDO \$pdo, array \$user,[^{]*\{\s*bd_session_reopen\(\$pdo, \$user\);\s*bd_group_keep_result\(\$_SESSION,/);
+  // The computer page asks Bitdefender in two places.
+  const waits = code(read('public/agent.php')).split('session_write_close();').slice(1);
+  assert.equal(waits.length, 2);
+  for (const after of waits) assert.match(after, /^(?:(?!\$_SESSION|session_start)[\s\S])*?bd_session_reopen\(db\(\), \$user\);/);
 });
 
 test('the scripts show what the server drew, ask only this site, and never build markup from text', () => {

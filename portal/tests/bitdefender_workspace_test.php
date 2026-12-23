@@ -1,7 +1,12 @@
 <?php
 declare(strict_types=1);
+define('MP_BOOTSTRAP_THROW_ON_MISSING_CONFIG', true);
+try { require_once __DIR__ . '/../lib/tenancy.php'; } catch (RuntimeException $e) {
+    if ($e->getMessage() !== 'configuration unavailable') throw $e;
+}
 require_once __DIR__ . '/../lib/bitdefender_workspace.php';
 require_once __DIR__ . '/../lib/bitdefender_workspace_view.php';
+require_once __DIR__ . '/../lib/bitdefender_group_view.php';
 require_once __DIR__ . '/../lib/bitdefender_customer_install_view.php';
 require_once __DIR__ . '/bitdefender_form_fixture.php';
 $passed = 0;
@@ -137,18 +142,20 @@ bd_workspace_check(!str_contains($html, 'data-bd-saved') && !str_contains($html,
     && str_contains($html, 'No deployment receipts in this view.') && str_contains($html, 'A finished installation does not prove that the computer is protected now.'), 'Install history shows Milepost\'s own data only');
 bd_workspace_check(str_contains($show(['deployments' => null] + $history), 'Deployment history is unavailable.'), 'an unreadable history says so');
 bd_workspace_check(!str_contains($html, '<b>Dental') && str_contains($html, '<p class="bd-scope">Viewing Harbor &lt;b&gt;Dental&lt;/b&gt;</p>'), 'client names are escaped');
+bd_workspace_check(!str_contains($show(['deployments' => []] + $tab('deployments', ['waitingRequests' => null])), 'bd-scope'), 'all clients are not named as one');
 $rowFor = static fn(array $m): string => preg_match('~<nav class="seg mp-tabs"[^>]*>.*?</nav>~s', $show($m), $found) === 1 ? $found[0] : '';
 $row = $rowFor($history);
 bd_workspace_check(substr_count($row, 'client_id=21') === 5 && str_contains($row, '<a class="seg-btn is-on" href="bitdefender.php?tab=deployments&amp;client_id=21" data-tab="deployments" aria-current="page">Install history</a>')
     && str_contains($row, 'href="bitdefender.php?tab=setup&amp;client_id=21" data-tab="setup">Client setup</a><a class="seg-btn" href="security.php">Detailed reports</a>'),
     'for one client every part keeps that client, the part showing is marked, and Client setup comes before the detailed reports');
+bd_workspace_check(str_contains($rowFor(['provider' => 'North & Co'] + $history), 'href="security.php">North &amp; Co&#039;s own account</a>'), 'they are named for the account they cover');
 bd_workspace_check($rowFor(['user' => ['role' => 'viewer']] + $history) === '', 'a reader the rail would not show Protection to is offered no row');
 $lead = '<div class="client-lead no-print"><nav class="mp-crumbs" aria-label="Breadcrumb"></nav><nav class="seg mp-tabs" aria-label="Harbor Dental">the client row</nav></div>';
 $led = $show(['clientLead' => $lead] + $history);
 bd_workspace_check(substr_count($led, $lead) === 1 && strpos($led, $lead) < strpos($led, '<div class="bd-heading">')
     && strpos($led, '<div class="bd-heading">') < strpos($led, 'aria-label="Protection sections"') && !str_contains($show(['clientLead' => ['not', 'markup']] + $history), 'client-lead'),
     'one client\'s crumb and row lead the page, above Protection\'s head and its own row');
-bd_workspace_check(str_contains($html, 'assets/css/bitdefender.css?v=14') && str_contains($html, 'assets/js/bitdefender.js?v=8'), 'the changed stylesheet and script have new versions');
+bd_workspace_check(str_contains($html, 'assets/css/bitdefender.css?v=16') && str_contains($html, 'assets/js/bitdefender.js?v=8'), 'the changed stylesheet and script have new versions');
 foreach ([[true, 'status'], [false, 'alert']] as [$ok, $role]) {
     bd_workspace_check(str_contains($show(['notice' => ['ok' => $ok, 'message' => 'Said <i>so</i>.']] + $history), '<p class="bd-notice" role="' . $role . '">Said &lt;i&gt;so&lt;/i&gt;.</p>'), 'what a change said, as ' . $role);
 }
@@ -263,7 +270,7 @@ foreach ([$setup(), $tab('billing', ['summary' => $answer($account)]), $tab('pro
 // One chosen computer: what is known already, and the place for the live review. Nothing can be installed from this page itself.
 $pc = ['id' => 4, 'client_id' => 21, 'tenant_id' => 7, 'is_archived' => 0, 'display_name' => '', 'hostname' => '<i>pc</i>', 'os_name' => 'Windows 11', 'agent_version' => '1.40.2', 'last_seen_at' => null, 'capabilities_json' => '[]'];
 $state = ['key' => 'unprotected', 'label' => MP_BD_COMPUTER_STATES['unprotected'], 'why' => 'Not <b>listed</b>.', 'since' => null, 'av_status' => null, 'notes' => []];
-$list = ['rows' => [], 'counts' => array_fill_keys(array_keys(MP_BD_COMPUTER_STATES), 0), 'total' => 0, 'covered' => 0, 'no_av' => 0, 'matches' => 0, 'page' => 1, 'pages' => 1, 'oldest' => $now - 360, 'newest' => $now - 360,
+$list = ['rows' => [], 'counts' => array_fill_keys(array_keys(MP_BD_COMPUTER_STATUSES), 0), 'total' => 0, 'covered' => 0, 'no_av' => 0, 'matches' => 0, 'page' => 1, 'pages' => 1, 'oldest' => $now - 360, 'newest' => $now - 360,
     'late' => 0, 'failed' => [], 'unlinked' => null, 'reported' => null, 'active_licenses' => null, 'report' => 'ok', 'account' => null, 'chosen' => ['agent' => $pc, 'state' => $state]];
 $computers = static fn(array $more = []): array => $more + $tab('computers', ['list' => $list, 'view' => ['state' => '', 'q' => '', 'page' => 1], 'computer' => null, 'installNotice' => null], 21);
 $chosen = $computers(['query' => ['tab' => 'computers', 'client_id' => 21, 'agent_id' => 4], 'computer' => $pc]);
@@ -271,15 +278,40 @@ $html = $show($chosen);
 bd_workspace_check(str_contains($html, '<section id="client-installation" class="bd-package" data-bd-panel-src="bitdefender_review.php?client_id=21&amp;agent_id=4&amp;fragment=1" data-bd-panel="bitdefender-review"')
     && str_contains($html, '<noscript><a class="btn-primary" href="bitdefender_review.php?client_id=21&amp;agent_id=4">Open the live review</a></noscript>'), 'the live review is loaded from its own address, or opened there without a script');
 bd_workspace_check(str_contains($html, 'data-bd-failure="Milepost could not read this client&#039;s Bitdefender report just now ({time} UTC). Nothing can be installed until that works."')
-    && strpos($html, '<p class="sr-only" role="status" data-bd-announce="The live review of &lt;i&gt;pc&lt;/i&gt; is ready."></p>') < strpos($html, '<section id="client-installation"'), 'what is said when it fails, and when it is there, outside the part it replaces');
-bd_workspace_check(str_contains($html, 'Install on &lt;i&gt;pc&lt;/i&gt;') && str_contains($html, 'data-bd-last-known') && str_contains($html, 'Not &lt;b&gt;listed&lt;/b&gt;.') && str_contains($html, 'Checked 6 minutes ago ('), 'until then the page shows what is known and when it was checked');
+    && str_contains(explode('<section id="client-installation"', $html)[0], '<p class="sr-only" role="status" data-bd-announce="The live review of &lt;i&gt;pc&lt;/i&gt; is ready."></p>'), 'what is said when it fails, and when it is there, outside the part it replaces');
+bd_workspace_check(str_contains($html, 'Install Bitdefender on &lt;i&gt;pc&lt;/i&gt;') && str_contains($html, 'data-bd-last-known') && str_contains($html, 'Not &lt;b&gt;listed&lt;/b&gt;.') && preg_match('~<strong>From the last check, 6 minutes ago \(\d\d:\d\d UTC\):</strong>~', $html) === 1, 'until then the page shows what is known and when it was checked');
+$knownLine = static function (?int $checked, string $why) use ($show, $chosen, $list, $pc, $state): string {
+    $html = $show(['list' => ['oldest' => $checked, 'newest' => $checked, 'chosen' => ['agent' => $pc, 'state' => ['why' => $why] + $state]] + $list] + $chosen);
+    return preg_match('~data-bd-last-known>(.*?)</div>~s', $html, $found) === 1 ? trim(preg_replace('/\s+/', ' ', strip_tags($found[1]))) : '';
+};
+$clock = gmdate('H:i', $now - 360);
+foreach (["This client's Bitdefender report (checked $clock UTC) does not list this computer." => "This client's Bitdefender does not list this computer.",
+    'Bitdefender reports this computer is protected and up to date (checked Dec 21, 18:31 UTC).' => 'Bitdefender reports this computer is protected and up to date.',
+    'Bitdefender is installed, but its license is expired.' => 'Bitdefender is installed, but its license is expired.'] as $why => $said) {
+    bd_workspace_check(html_entity_decode($knownLine($now - 360, $why), ENT_QUOTES) === "From the last check, 6 minutes ago ($clock UTC): No 8 West Bitdefender $said", "the time is given once: $said");
+}
+bd_workspace_check($knownLine(null, 'Not checked yet.') === 'From the last check: No 8 West Bitdefender Not checked yet.', 'and none where there was no check');
 bd_workspace_check(!str_contains($html, 'method="post"') && !str_contains($html, 'review_token') && !str_contains($html, 'package_ref') && !str_contains($html, 'INSTALL BITDEFENDER'), 'before the review there is no package choice and nothing to submit');
 bd_workspace_check(!str_contains($html, 'assets/js/bitdefender-saved.js') && str_contains($html, 'assets/js/bitdefender-panel.js') && str_contains($html, '<h2 id="client-computers">'), 'the client\'s list stays below, without its background check');
+$installable = static fn(int $id): array => ['agent' => ['id' => $id] + $pc, 'state' => $state, 'no_av' => false, 'client' => 'Dune', 'name' => "pc-$id",
+    'status' => ['key' => 'unprotected', 'label' => 'No 8 West Bitdefender', 'sentence' => 'Not listed.', 'button' => 'install', 'notes' => []]];
+$two = ['rows' => [$installable(4), $installable(5)], 'total' => 2, 'matches' => 2] + $list;
+bd_workspace_check(substr_count($show($computers(['list' => $two])), 'name="agent_ids[]"') === 2, 'several computers can be chosen in the client\'s list');
+$below = $show(['list' => $two] + $chosen);
+bd_workspace_check(!str_contains($below, 'agent_ids') && !str_contains($below, 'bd-group') && substr_count($below, 'data-bd-computer-row') === 2, 'but not below a chosen computer: the script that counts them is not on that page');
 bd_workspace_check(str_contains($show(['installNotice' => ['ok', 'Queued <b>now</b>.']] + $chosen), '<p role="status" class="bd-notice">Queued &lt;b&gt;now&lt;/b&gt;.</p>'), 'what the installation said is shown at once');
 $gone = $show(['installNotice' => ['err', 'This computer is unavailable.'], 'computer' => null] + $chosen);
 bd_workspace_check(str_contains($gone, '<p role="alert" class="alert">This computer is unavailable.</p>') && !str_contains($gone, 'data-bd-panel-src') && !str_contains($gone, 'bitdefender-panel.js'), 'a computer that is gone has a notice and no review');
 $html = $show($computers());
+bd_workspace_check(!str_contains($html, 'bd-scope') && str_contains($html, 'Computers for Harbor &lt;b&gt;Dental&lt;/b&gt;</h2>'), 'the list names its client in its heading, and only there');
+bd_workspace_check(preg_match('~<details class="bd-abilities"><summary>What Milepost can and can.t do with Bitdefender</summary>(.*?)</details>~s', $html, $abilities) === 1
+    && str_contains($abilities[1], 'Install on a computer that is offline as soon as it is back, for up to 7 days.')
+    && str_contains($abilities[1], 'up to 10 of one client at once. Admins and technicians can do that.') && substr_count($abilities[1], '<h2>Milepost can') === 2, 'what Milepost can and can\'t do is one click away');
 bd_workspace_check($hasSection($html, 'computers', 21) && !str_contains($html, 'data-bd-panel-src') && !str_contains($html, 'bitdefender-panel.js'), 'the list alone has no review');
+$said = ['error' => null, 'computers' => [['agent_id' => 4, 'name' => '<i>pc</i>', 'ok' => true, 'outcome' => 'started', 'message' => ''], ['agent_id' => 5, 'name' => 'pc-5', 'ok' => false, 'outcome' => null, 'message' => 'It has an <b>open</b> question.']]];
+$started = $show($computers(['groupResults' => [$said, ['error' => 'Choose at most 10 computers at a time.', 'computers' => []]]]));
+bd_workspace_check(str_contains($started, 'Installation started on 1 of 2 computers.') && str_contains($started, 'It has an &lt;b&gt;open&lt;/b&gt; question.') && str_contains($started, 'Choose at most 10 computers at a time.')
+    && strpos($started, 'Installation started') < strpos($started, 'id="client-computers"') && !str_contains($html, 'Installation started'), 'what came of several installations stands above the list, once');
 bd_workspace_check(str_contains($show($computers(['connected' => false])), 'Bitdefender reports are unavailable.') && !str_contains($html, 'Bitdefender reports are unavailable.'), 'a workspace without a connection says so above its list');
 
 $script = str_replace("\r\n", "\n", (string)file_get_contents(__DIR__ . '/../public/assets/js/bitdefender.js'));
@@ -320,12 +352,12 @@ foreach ([null, gmdate('c', $at - 31 * 86400)] as $seen) {
 }
 bd_workspace_check($key(['protection_state' => 'attention_required'], $ok) === 'look' && $key([], $ok) === 'look', 'a row that says anything else, or nothing, is a look');
 bd_workspace_check($key(null, $ok) === 'unprotected' && $verdict(null, $ok)['why'] === "This client's Bitdefender report (checked 08:00 UTC) does not list this computer.", 'a readable report names the product and check time');
-bd_workspace_check($key(null, ['report' => ['state' => 'unavailable']]) === 'unknown' && $key(null, []) === 'unknown', 'reports not read: Cannot tell');
+bd_workspace_check($key(null, ['report' => ['state' => 'unavailable']]) === 'unknown' && $key(null, []) === 'unknown', 'reports not read: nobody can tell');
 bd_workspace_check($key(null, ['report' => ['state' => 'no_client']]) === 'unknown', 'a computer with no client has no report');
 foreach ([null, $row, $detail('complete', 'agent_current')] as $any) {
     bd_workspace_check($key($any, ['report' => ['state' => 'mock']]) === 'unknown', 'test data cannot establish coverage');
 }
-bd_workspace_check(array_keys(MP_BD_STATE_TAGS) == array_keys(array_flip(['protected', 'look', 'unprotected', 'unknown']))
+bd_workspace_check(array_diff_key(MP_BD_COMPUTER_STATUSES, MP_BD_STATE_TAGS) === [] && count(MP_BD_STATE_TAGS) === count(MP_BD_COMPUTER_STATUSES)
     && array_keys(MP_BD_COMPUTER_STATES) === ['unprotected', 'look', 'protected', 'unknown']
     && count(array_keys(MP_BD_STATE_TAGS, 'tag-st-resolved', true)) === 1 && MP_BD_STATE_TAGS['protected'] === 'tag-st-resolved', 'every state has a tag and only Protected is green');
 
@@ -345,29 +377,36 @@ bd_workspace_check(!mp_bd_workspace_links($endpoints, $oneLink, [$twoClients[0]]
     'another client\'s linked computer is unlinked only when its owner is left out of the list');
 
 // The actual replacement section: three named POST forms only, a blank OLD choice, no form while off.
-$replacementContext = ['may_request' => true, 'packages' => [['package_ref' => 'pkg_' . str_repeat('c', 32), 'name' => '<b>AV</b>']]];
-$replacementModel = ['installationReview' => str_repeat('b', 48), 'installationReplacement' => ['enabled' => true, 'step' => null,
+$packageFacts = ['modules' => array_fill_keys(array_keys(mp_bd_workspace_module_labels()), 'unknown'), 'warnings' => [], 'removes_competitors' => 'no'];
+$replacementContext = ['may_request' => true, 'packages' => [['package_ref' => 'pkg_' . str_repeat('c', 32), 'name' => '<b>AV</b>'] + $packageFacts, ['package_ref' => 'pkg_' . str_repeat('f', 32), 'name' => 'Other'] + $packageFacts]];
+$replacementModel = ['installationAgent' => ['id' => 12, 'display_name' => '', 'hostname' => 'NEW-PC'], 'installationReview' => str_repeat('b', 48), 'installationReplacement' => ['enabled' => true, 'step' => null,
     'candidates' => [['agent_id' => 11, 'name' => '<script>old</script>']]]];
 $render = static function (array $model, array $context): string { ob_start(); bd_customer_replacement_render($model, $context); return (string)ob_get_clean(); };
 $html = $render($replacementModel, $replacementContext);
 bd_workspace_check(substr_count($html, 'method="post"') === 1 && str_contains($html, 'name="action" value="replacement_propose"')
-    && str_contains($html, '<option value="" selected>Choose the computer this one replaces</option>') && str_contains($html, 'name="replaces_agent_id" required')
+    && str_contains($html, '<option value="" selected>Choose the old computer</option>') && str_contains($html, 'name="replaces_agent_id" required')
     && str_contains($html, '&lt;script&gt;old&lt;/script&gt;') && !str_contains($html, '<script>old</script>'),
     'the proposal form starts with a blank OLD choice and escapes computer names');
 bd_workspace_check(bd_test_button_confirms($html, 'replacement_propose', 'Record replacement'), 'the button alone confirms the record of a replacement');
 foreach (['proposed' => 'replacement_install', 'prepared' => 'replacement_install', 'job_created' => 'replacement_finalize'] as $state => $action) {
     $model = $replacementModel; $model['installationReplacement']['step'] = ['step_ref' => str_repeat('6', 32), 'state' => $state, 'from_agent_id' => 11];
     $html = $render($model, $replacementContext);
-    bd_workspace_check(substr_count($html, 'method="post"') === 1 && str_contains($html, 'name="action" value="' . $action . '"')
-        && str_contains($html, 'name="step_ref" value="' . str_repeat('6', 32) . '"') && !str_contains($html, 'replacement_propose'),
-        'a ' . $state . ' step offers exactly its next named action');
+    $corrects = $action === 'replacement_install';   // until its installation has started
+    bd_workspace_check(substr_count($html, 'method="post"') === ($corrects ? 2 : 1) && str_contains($html, 'name="action" value="' . $action . '"')
+        && str_contains($html, 'name="step_ref" value="' . str_repeat('6', 32) . '"') && str_contains($html, 'replacement_propose') === $corrects,
+        'a ' . $state . ' step offers exactly its next named action' . ($corrects ? ' and its correction' : ''));
     if ($action === 'replacement_install') {
-        bd_workspace_check(bd_test_button_confirms($html, $action, 'Install moved protection'), 'the button alone confirms the installation of a ' . $state . ' step');
+        bd_workspace_check(bd_test_button_confirms($html, $action, 'Install replacement on NEW-PC'), 'the button alone confirms the installation of a ' . $state . ' step');
     }
 }
-foreach (['completed', 'withdrawn'] as $state) {
+$model = $replacementModel; $model['installationReplacement']['step'] = ['step_ref' => str_repeat('6', 32), 'state' => 'proposed', 'from_agent_id' => 11];
+$html = $render($model, ['may_request' => false] + $replacementContext);
+bd_workspace_check(str_contains($html, 'Replacement recorded. Not installed yet.') && !str_contains($html, 'method="post"'), 'a computer that cannot be installed now offers no installation of a recorded step');
+foreach (['completed' => 0, 'withdrawn' => 1] as $state => $forms) {
     $model = $replacementModel; $model['installationReplacement']['step'] = ['step_ref' => str_repeat('6', 32), 'state' => $state, 'from_agent_id' => 11];
-    bd_workspace_check(!str_contains($render($model, $replacementContext), 'method="post"'), 'a ' . $state . ' step offers no action');
+    $html = $render($model, $replacementContext);
+    bd_workspace_check(substr_count($html, 'method="post"') === $forms && substr_count($html, 'replacement_propose') === $forms,
+        'a ' . $state . ' step offers ' . ($forms ? 'only to record it again' : 'no action'));
 }
 $model = $replacementModel; $model['installationReplacement']['enabled'] = false; $model['installationReplacement']['step'] = ['step_ref' => str_repeat('6', 32),
     'state' => 'proposed', 'from_agent_id' => 11];
@@ -375,32 +414,29 @@ bd_workspace_check(!str_contains($render($model, $replacementContext), 'replacem
 $model['installationReplacement']['step'] = null;
 bd_workspace_check($render($model, $replacementContext) === '', 'replacement admission off and no step: no section at all');
 $replacementContext['current_package_name'] = '<b>AV</b>';
+$replacementContext['standard_package'] = ['package_ref' => 'pkg_' . str_repeat('c', 32), 'why' => 'recorded'];
 $html = $render($replacementModel, $replacementContext);
-bd_workspace_check(str_contains($html, '(current package for this client)') && preg_match('/<input[^>]*name="package_ref"[^>]*checked/', $html) === 1
-    && str_contains($html, '&lt;b&gt;AV&lt;/b&gt;'), 'replacement preselects and escapes the current package');
-$packageFacts = ['modules' => array_fill_keys(array_keys(mp_bd_workspace_module_labels()), 'unknown'), 'warnings' => [], 'removes_competitors' => 'no'];
+bd_workspace_check(str_contains($html, '<strong>&lt;b&gt;AV&lt;/b&gt;</strong> (standard)') && preg_match('/<input[^>]*name="package_ref"[^>]*checked/', $html) === 1
+    && substr_count($html, ' checked') === 1, 'replacement preselects and escapes the current package');
 $installContext = ['deployment' => null, 'provider_endpoint' => null, 'eligibility' => ['ok' => true], 'may_request' => true,
     'packages' => [['name' => 'Manual', 'package_ref' => 'manual'] + $packageFacts, ['name' => '<b>AV</b>', 'package_ref' => 'current'] + $packageFacts],
-    'current_package_name' => '<b>AV</b>'];
-$installPage = static function (string $os) use ($installContext): string {
+    'standard_package' => ['package_ref' => 'current', 'why' => 'recorded']];
+$installPage = static function (string $os, array $agent = ['display_name' => 'Desk'], int $client = 0) use ($installContext): string {
     ob_start();
-    bd_customer_install_render(['installationContext' => $installContext, 'installationAgent' => ['display_name' => 'Desk', 'os_name' => $os],
+    bd_customer_install_render(['clientId' => $client, 'installationContext' => $installContext, 'installationAgent' => ['os_name' => $os] + $agent,
         'installationReview' => 'review', 'client' => ['name' => 'Harbor']]);
     return (string)ob_get_clean();
 };
 $serverNotice = '<strong>This is a Windows server.</strong> Installing on a server from Milepost has not been tested yet. Do not install on a domain controller.';
 $html = $installPage('Microsoft Windows Server 2022 Standard');
-bd_workspace_check(str_contains($html, $serverNotice) && bd_test_button_confirms($html, 'install_computer', 'Confirm installation'),
+bd_workspace_check(str_contains($html, $serverNotice) && bd_test_button_confirms($html, 'install_computer', 'Install on Desk'),
     'a Windows server that can be installed says what was never tested, and its button works the same');
 $html = $installPage('Microsoft Windows 11 Pro');
-bd_workspace_check(!str_contains($html, 'Windows server') && bd_test_button_confirms($html, 'install_computer', 'Confirm installation'),
+bd_workspace_check(!str_contains($html, 'Windows server') && bd_test_button_confirms($html, 'install_computer', 'Install on Desk'),
     'Windows 11 gets no server notice, and the button alone confirms');
-ob_start();
-bd_customer_install_render(['installationContext' => $installContext, 'installationAgent' => ['display_name' => 'Desk', 'os_name' => 'Windows'],
-    'installationReview' => 'review', 'client' => ['name' => 'Harbor']]);
-$html = ob_get_clean();
+$html = $installPage('Windows');
 bd_workspace_check(substr_count($html, ' checked') === 1 && preg_match('/value="current"[^>]* checked/', $html) === 1
-    && str_contains($html, '(current package for this client)') && str_contains($html, '&lt;b&gt;AV&lt;/b&gt;'), 'install review preselects only the exact escaped current package');
+    && str_contains($html, '<strong>&lt;b&gt;AV&lt;/b&gt;</strong> (standard)') && substr_count($html, '(standard)') === 1, 'install review preselects only the exact escaped standard package');
 // The same synthetic pages for the browser test (bitdefender_saved_view_browser_test.mjs). "fresh" is what a new check brings.
 if (in_array('--html', $argv, true)) {
     $edr = ['name' => 'With EDR', 'package_ref' => 'pkg_' . str_repeat('d', 32), 'modules' => ['edr_sensor' => 'enabled'] + $package['modules']] + $package;
@@ -408,12 +444,13 @@ if (in_array('--html', $argv, true)) {
     $clients = [...$tab('setup')['clients'], ['id' => 22, 'name' => 'Lakeside', 'suite_customer_id' => null]];
     $all = static fn(array $clients): array => $tab('setup', ['companies' => $bound, 'clients' => $clients]);
     $created = ['creations' => $answer([$op('company', 'unknown')])];
+    $till = ['display_name' => 'till-4'] + $pc;   // the same computer as in the list of bitdefender_saved_view_test.php
     $new = ['companies' => $answer(['companies' => [$company('e', '')['company_ref'] => $company('e', 'Fresh Co')], 'bindings' => [], 'assigned' => []])];
     echo json_encode([
         'products' => ['page' => $show($products([$package, $edr])), 'fresh' => $part($products([$package, $edr, ['name' => 'Third'] + $edr]))],
         'setup' => ['page' => $show($setup($created)), 'fresh' => $part($setup($new + $created))],
         'clients' => ['page' => $show($all($clients)), 'fresh' => $part($all([...$clients, ['id' => 23, 'name' => 'Meadow', 'suite_customer_id' => null]]))],
-        'computer' => ['page' => $show(['installNotice' => ['err', 'Nothing was installed.']] + $chosen), 'review' => $html],
+        'computer' => ['page' => $show(['installNotice' => ['err', 'Nothing was installed.'], 'computer' => $till] + $chosen), 'review' => $installPage('Windows 11', $till, 21)],
     ], JSON_THROW_ON_ERROR);
     exit;
 }

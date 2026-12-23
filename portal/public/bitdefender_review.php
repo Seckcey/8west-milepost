@@ -28,7 +28,7 @@ $fragment = isset($_GET['fragment']);
 $agent = null;
 if (array_diff(array_keys($_GET), ['client_id', 'agent_id', 'fragment']) === [] && (!$fragment || $_GET['fragment'] === '1')) {
     $st = tenant_prepare(db(), 'SELECT a.id, a.tenant_id, a.client_id, a.hostname, a.display_name, a.os_name, a.agent_version,
-            a.capabilities_json, a.last_seen_at, a.is_archived, c.name AS client_name
+            a.capabilities_json, a.last_seen_at, a.heartbeat_secs, a.is_archived, c.name AS client_name
         FROM agents a JOIN clients c ON c.id = a.client_id AND c.tenant_id = :client_tenant
         WHERE a.id = :agent AND a.client_id = :client AND a.tenant_id = :tenant AND a.is_archived = 0');
     $st->execute(['agent' => $id('agent_id'), 'client' => $clientId, 'tenant' => $tenantId, 'client_tenant' => $tenantId]);
@@ -47,9 +47,7 @@ session_write_close();
 try {
     $context = bd_deploy_page_context(db(), $agent, $user);
     // Every Bitdefender answer is in. The review and its forms need the session again.
-    session_start_secure();
-    header('Cache-Control: no-store, private');
-    if (!bd_request_still_allowed(db(), $user)) { http_response_code(403); exit('Unavailable'); }
+    bd_session_reopen(db(), $user);
     $customer = $context['customer'] ?? null;
     if ($customer !== null && $context['may_request']) {
         try {
@@ -61,13 +59,13 @@ try {
         }
     }
     // Store reads only: no Gateway or provider call happens for the replacement section.
-    if ($customer !== null) $replacement = mp_cprp_view(db(), $agent);
+    if ($customer !== null) $replacement = mp_cprp_view(db(), $agent, $customer, (int)$user['id'], $context['packages']);
 } catch (Throwable $e) {
     error_log('The live Bitdefender review failed. ' . get_class($e));
     http_response_code(503);
     $failed = true;
 }
-$model = ['clientId' => $clientId, 'client' => ['name' => $agent['client_name']], 'installationAgent' => $agent, 'installationContext' => $context,
+$model = ['clientId' => $clientId, 'client' => ['name' => $agent['client_name']], 'installationAgent' => $agent, 'installationOnline' => agent_is_online($agent), 'installationContext' => $context,
     'installationReview' => $review, 'installationFlash' => $flash, 'installationReplacement' => $replacement, 'basis' => $basis];
 if ($fragment) {
     security_headers();
@@ -75,7 +73,7 @@ if ($fragment) {
     header('X-Milepost-Fragment: bitdefender-review');
 } else {
     layout_header('Protection', $user, false, true);
-    echo '<link rel="stylesheet" href="assets/css/bitdefender.css?v=14"><div class="bd-workspace"><p><a href="'
+    echo '<link rel="stylesheet" href="assets/css/bitdefender.css?v=16"><div class="bd-workspace"><p><a href="'
         . e(mp_bd_workspace_url('computers', $clientId)) . '">← Computers</a></p><h1>Protection</h1>';
 }
 if ($failed) echo '<section id="client-installation" class="bd-package"><p role="alert" class="alert">The live Bitdefender report could not be read. Open it again in a moment.</p></section>';

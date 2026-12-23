@@ -10,6 +10,7 @@ try {
     if ($e->getMessage() !== 'configuration unavailable') throw $e;
 }
 require_once __DIR__ . '/../lib/bitdefender_deploy_store.php';
+require_once __DIR__ . '/../lib/bitdefender_deploy_panel.php';
 
 $pass = $fail = 0;
 function progress_case(string $name, callable $check): void
@@ -66,7 +67,7 @@ progress_case('only the refusal that a sync can settle asks staff to wait for on
 });
 foreach (['agent_version_unsupported', 'capability_missing'] as $code) {
     progress_case("$code names the supported version", static fn() =>
-        str_contains(bd_deploy_outcome_text($code), 'needs agent 1.25.2 or newer'));
+        str_contains(bd_deploy_outcome_text($code), $code === 'capability_missing' ? 'needs agent 1.25.2 or newer' : 'is too old to install Bitdefender. It needs 1.25.2 or newer. Update it first.'));
 }
 
 foreach (bd_deploy_recovery_reasons() as $code) {
@@ -177,6 +178,54 @@ progress_case('package names with a web address are hidden', static function () 
     $view = bd_progress_view(['state' => 'installing', 'package_name' => 'Visit WWW.example.invalid'] + $deployment, [], $agent, $now);
     return $view['deployment']['package_name'] === '';
 });
+
+// A part of the package that is off or not reported on the computer: only a complete and current report may name it.
+$labels = mp_bd_workspace_module_labels();
+$approved = gmdate('Y-m-d H:i:s', time() - 3600);
+$receipt = ['package' => ['modules' => ['antimalware' => 'enabled', 'edr_sensor' => 'enabled', 'firewall' => 'enabled', 'device_control' => 'disabled', 'content_control' => 'unknown']
+    + array_fill_keys(array_keys($labels), 'disabled')]];
+$partsReport = static fn(array $modules = [], array $over = []): array => $over + ['detail_state' => 'complete', 'observed_at' => gmdate('c'), 'last_seen_at' => gmdate('c'),
+    'protection_state' => 'agent_current', 'policy' => ['state' => 'applied'], 'security_agent' => ['product_version' => '8.test'],
+    'modules' => $modules + ['device_control' => 'disabled', 'content_control' => 'disabled'] + array_fill_keys(array_keys($labels), 'enabled')];
+$missing = static fn(array $record): array => bd_customer_missing_parts($record, $receipt, ['created_at' => $approved]);
+$nothing = ['off' => [], 'unreported' => []];
+$offText = static fn(string $names): string => "Bitdefender is on this computer, but these parts of the package are still off: $names. Right after an installation this can take a few minutes. If they stay off, turn them on in GravityZone.";
+$unreportedText = static fn(string $names): string => "Bitdefender has not reported these parts yet: $names.";
+foreach ([
+    'one part off' => [['edr_sensor' => 'disabled'], ['edr_sensor'], [], $offText('EDR sensor')],
+    'two parts off' => [['edr_sensor' => 'disabled', 'firewall' => 'disabled'], ['edr_sensor', 'firewall'], [], $offText('EDR sensor, Firewall')],
+    'one part not reported' => [['firewall' => 'unknown'], [], ['firewall'], $unreportedText('Firewall')],
+    'one off and one not reported' => [['edr_sensor' => 'disabled', 'firewall' => 'unknown'], ['edr_sensor'], ['firewall'], $offText('EDR sensor') . ' ' . $unreportedText('Firewall')],
+    'every part on' => [[], [], [], ''],
+] as $name => [$modules, $off, $unreported, $sentence]) {
+    progress_case("the missing-part sentence: $name", static fn(): bool => $missing($partsReport($modules)) === ['off' => $off, 'unreported' => $unreported]
+        && bd_missing_parts_text($missing($partsReport($modules))) === $sentence);
+    progress_case("the rule for finished is unchanged: $name", static fn(): bool => bd_customer_evidence_ready($partsReport($modules), $receipt['package']) === ($sentence === ''));
+}
+$off = ['edr_sensor' => 'disabled'];
+$before = gmdate('c', time() - 7200);
+foreach ([
+    'an old report' => ['observed_at' => gmdate('c', time() - 901)],
+    'an incomplete report' => ['detail_state' => 'unavailable'],
+    'a stale report' => ['detail_state' => 'stale'],
+    'a computer Bitdefender lost sight of' => ['protection_state' => 'stale'],
+    'a computer without the program' => ['security_agent' => ['product_version' => '']],
+    'a computer not seen since the approval' => ['last_seen_at' => $before],
+] as $name => $over) {
+    progress_case("$name names no part", static fn(): bool => $missing($partsReport($off, $over)) === $nothing);
+}
+progress_case('a problem or a missing policy does not hide the part', static fn(): bool => $missing($partsReport($off, ['protection_state' => 'attention_required',
+    'policy' => ['state' => 'unknown']])) === ['off' => ['edr_sensor'], 'unreported' => []]);
+$partsPanel = static fn(?array $parts): string => bd_deploy_render_panel(['deployment' => ['id' => 1, 'state' => 'policy_applied', 'state_reason' => '',
+    'package_name' => 'Sample', 'created_at' => $approved], 'missing_parts' => $parts, 'history' => [], 'customer' => null, 'catalogue_error' => null, 'packages' => [],
+    'eligibility' => ['ok' => false, 'reason' => 'deployment_in_flight'], 'may_request' => false, 'may_confirm_match' => false, 'match_choices' => []],
+    'csrf', ['id' => 7, 'client_id' => 2, 'os_name' => 'Windows 11'], null, ['role' => 'tech']);
+progress_case('the page of the computer names the part and still waits', static function () use ($partsPanel, $offText): bool {
+    $html = $partsPanel(['off' => ['edr_sensor'], 'unreported' => []]);
+    return str_contains($html, '<p data-bd-missing>' . $offText('EDR sensor') . '</p>') && str_contains($html, 'Watch progress')
+        && !str_contains($html, bd_deploy_state_text('succeeded'));
+});
+progress_case('and says nothing when there is nothing to name', static fn(): bool => !str_contains($partsPanel($GLOBALS['nothing']) . $partsPanel(null), 'data-bd-missing'));
 
 echo "\n$pass passed, $fail failed\n";
 exit($fail ? 1 : 0);

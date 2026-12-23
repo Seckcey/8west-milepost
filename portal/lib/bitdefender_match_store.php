@@ -49,8 +49,14 @@ function bd_match_decision_rows(PDO $pdo): array
 /** The answers for one computer, keyed by record. Without a company (the account's own list) every answer counts. */
 function bd_match_decisions(PDO $pdo, int $agentId, ?string $companyRef): array
 {
+    return bd_match_decisions_from(bd_match_decision_rows($pdo), $agentId, $companyRef);
+}
+
+/** The same from answers that are already read. */
+function bd_match_decisions_from(array $rows, int $agentId, ?string $companyRef): array
+{
     $answers = [];
-    foreach (bd_match_decision_rows($pdo) as $row) {
+    foreach ($rows as $row) {
         if ($row['agent_id'] === $agentId && ($companyRef === null || $row['company_ref'] === $companyRef)) $answers[$row['endpoint_ref']] = $row['decision'];
     }
     return $answers;
@@ -159,8 +165,14 @@ function bd_match_review_holds(PDO $pdo, int $agentId, array $customer, ?string 
  */
 function bd_match_items(PDO $pdo, int $agentId, array $endpoints, ?string $companyRef, bool $ownLinks = true): array
 {
-    $links = array_filter(bd_deploy_ledger_links($pdo, $companyRef), static fn(array $link): bool => $link['agent_id'] !== $agentId || ($ownLinks && $link['proven']));
-    return bd_match_without_old(bd_deploy_apply_ledger_links($endpoints, $links, $agentId), bd_match_decisions($pdo, $agentId, $companyRef));
+    return bd_match_items_from(bd_deploy_linked_installations($pdo), bd_match_decision_rows($pdo), $agentId, $endpoints, $companyRef, $ownLinks);
+}
+
+/** The same from the linked installations and the answers that are already read. */
+function bd_match_items_from(array $installations, array $answers, int $agentId, array $endpoints, ?string $companyRef, bool $ownLinks = true): array
+{
+    $links = array_filter(bd_deploy_links_from($installations, $answers, $companyRef), static fn(array $link): bool => $link['agent_id'] !== $agentId || ($ownLinks && $link['proven']));
+    return bd_match_without_old(bd_deploy_apply_ledger_links($endpoints, $links, $agentId), bd_match_decisions_from($answers, $agentId, $companyRef));
 }
 
 function bd_match_without_old(array $endpoints, array $answers): array

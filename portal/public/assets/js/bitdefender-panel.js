@@ -24,7 +24,7 @@
     const checking = status.textContent;
     const tag = document.createElement('span');
     tag.className = 'tag';
-    tag.textContent = 'Cannot tell';
+    tag.textContent = "Can't tell";
     const retry = document.createElement('button');
     retry.type = 'button';
     retry.className = 'btn-ghost btn-sm cp-gap-8';

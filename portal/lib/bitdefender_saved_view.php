@@ -6,17 +6,18 @@ declare(strict_types=1);
  */
 require_once __DIR__ . '/asset_version.php';
 require_once __DIR__ . '/bitdefender_protection_status.php';
+require_once __DIR__ . '/bitdefender_computer_status.php';
 require_once __DIR__ . '/capabilities.php';
 
 const MP_BD_SAVED_SEARCH_MAX = 100;
 
-/** The list's own part of the address: one state, a search text and a page. Null when it is not one of ours. */
+/** The list's own part of the address: one status, a search text and a page. Null when it is not one of ours. */
 function mp_bd_saved_list_query(array $query): ?array
 {
     $state = $query['state'] ?? '';
     $search = $query['q'] ?? '';
     $page = $query['page'] ?? '1';
-    if (!is_string($state) || ($state !== '' && !isset(MP_BD_COMPUTER_STATES[$state]))) return null;
+    if (!is_string($state) || ($state !== '' && !isset(MP_BD_COMPUTER_STATUSES[$state]))) return null;
     if (!is_string($search) || !mb_check_encoding($search, 'UTF-8')) return null;
     if (!is_string($page) || preg_match('/^[1-9][0-9]{0,5}$/D', $page) !== 1) return null;
     return ['state' => $state, 'q' => mb_substr(trim($search), 0, MP_BD_SAVED_SEARCH_MAX), 'page' => (int)$page];
@@ -171,23 +172,41 @@ function mp_bd_saved_section(string $tab, int $clientId, string $heading, string
 <?php
 }
 
+/** The one button of a computer in the list. Progress has a window of its own, the same one as on the computer's page. */
+function mp_bd_saved_render_button(string $button, array $agent): void
+{
+    $more = match ($button) {
+        'watch_progress' => ' target="mp-bd-progress-' . (int)$agent['id'] . '" rel="noopener"',
+        'check_now' => ' data-bd-check-row',
+        default => '',
+    };
+    echo '<a class="btn-ghost btn-sm" href="' . e(mp_bd_computer_button_url($button, $agent)) . '"' . $more . '>' . e(MP_BD_COMPUTER_BUTTONS[$button]) . '</a>';
+}
+
 /**
  * Everything on the list of computers that newer status can change.
  *
  * @param array $list what mp_bd_saved_computers() returned
  * @param array{state:string,q:string,page:int} $view what mp_bd_saved_list_query() returned
+ * @param bool $choosing whether several computers can be ticked here: that needs the list's script
  */
-function mp_bd_saved_render_results(array $list, array $view, int $clientId, array $clientNames, ?int $now = null): void
+function mp_bd_saved_render_results(array $list, array $view, int $clientId, array $clientNames, ?int $now = null, bool $choosing = true): void
 {
     $now ??= time();
     $total = $list['total'];
     $counts = $list['counts'];
     $unchecked = $total - $list['covered'];
     $to = static fn(array $change): string => e(mp_bd_saved_list_url($clientId, $change + ['page' => 1] + $view) . '#client-computers');
-    $tile = static fn(string $state): string => '<a href="' . $to(['state' => $state, 'q' => '']) . '" aria-label="' . e(MP_BD_COMPUTER_STATES[$state] . ': ' . $counts[$state] . '. Show these computers') . '">' . (int)$counts[$state] . '</a>';
+    $tiles = ['unprotected' => (int)$list['no_av'] . ' with no antivirus seen', 'look' => 'each one says what to do', 'installing' => 'started, not finished yet',
+        'protected' => $list['covered'] > 0 ? 'of ' . (int)$list['covered'] . ' checked' : 'no current check', 'unknown' => 'not enough evidence to decide'];
+    // Servers are installed one at a time, and one computer alone has its own button.
+    $pick = static fn(array $row): bool => $choosing && $clientId > 0 && $row['status']['button'] === 'install' && mp_os_name_is_workstation((string)$row['agent']['os_name']);
+    // One client that is not connected has the link to Client setup above the counts, so its rows do not repeat it.
+    $connectAbove = ($list['report'] ?? null) === 'not_connected';
+    $picking = count(array_filter($list['rows'], $pick)) > 1;
     ?>
 <div data-bd-saved-results>
-    <?php if (($list['report'] ?? null) === 'not_connected'): ?>
+    <?php if ($connectAbove): ?>
       <p class="bd-notice">This client is not connected to a Bitdefender company yet. <?= $list['oldest'] === null ? '' : 'Until then, Milepost looks for its computers in the list of your whole Bitdefender account. ' ?><a href="<?= e(mp_bd_workspace_url('setup', $clientId)) ?>">Open Client setup</a></p>
     <?php endif; ?>
 <?php mp_bd_saved_render_words(mp_bd_saved_words($list, $clientId, $clientNames, $now)); ?>
@@ -197,15 +216,11 @@ function mp_bd_saved_render_results(array $list, array $view, int $clientId, arr
 <?php mp_bd_saved_render_account($list['account'] ?? null); ?>
     <?php else: ?>
     <div class="mp-cards bd-tiles">
-      <div class="mp-stat"><span class="mp-stat-label">Protected</span>
-        <span class="mp-stat-val"><?= $tile('protected') ?> <small><?= $list['covered'] > 0 ? 'of ' . (int)$list['covered'] . ' checked' : 'no current check' ?></small></span>
-        <progress class="bd-meter" max="<?= max(1, $list['covered']) ?>" value="<?= (int)$counts['protected'] ?>" aria-hidden="true"></progress></div>
-      <div class="mp-stat"><span class="mp-stat-label">Needs a look</span>
-        <span class="mp-stat-val"><?= $tile('look') ?></span><span class="bd-tile-note">out of date, or the report needs a review</span></div>
-      <div class="mp-stat"><span class="mp-stat-label">No managed Bitdefender</span>
-        <span class="mp-stat-val"><?= $tile('unprotected') ?></span><span class="bd-tile-note"><?= (int)$list['no_av'] ?> with no antivirus seen</span></div>
-      <div class="mp-stat"><span class="mp-stat-label">Cannot tell</span>
-        <span class="mp-stat-val"><?= $tile('unknown') ?></span><span class="bd-tile-note">not enough evidence to decide</span></div>
+      <?php foreach (MP_BD_COMPUTER_STATUSES as $key => $label): ?>
+      <div class="mp-stat"><span class="mp-stat-label"><?= e($label) ?></span>
+        <span class="mp-stat-val"><a href="<?= $to(['state' => $key, 'q' => '']) ?>" aria-label="<?= e($label . ': ' . $counts[$key] . '. Show these computers') ?>"><?= (int)$counts[$key] ?></a></span>
+        <span class="bd-tile-note"><?= e($tiles[$key]) ?></span></div>
+      <?php endforeach; ?>
     </div>
     <p class="bd-help bd-caution">Protected means Bitdefender reports its software is current. It does not prove a computer is free of threats.</p>
     <?php /* When there is no check at all, the first line says so. */ ?>
@@ -219,7 +234,7 @@ function mp_bd_saved_render_results(array $list, array $view, int $clientId, arr
     <div class="bd-computer-tools">
       <nav class="seg" aria-label="Show computers">
         <a class="seg-btn<?= $view['state'] === '' ? ' is-on' : '' ?>" href="<?= $to(['state' => '']) ?>"<?= $view['state'] === '' ? ' aria-current="true"' : '' ?>>All <small><?= (int)$total ?></small></a>
-        <?php foreach (MP_BD_COMPUTER_STATES as $key => $label): $on = $view['state'] === $key; ?>
+        <?php foreach (MP_BD_COMPUTER_STATUSES as $key => $label): $on = $view['state'] === $key; ?>
           <a class="seg-btn<?= $on ? ' is-on' : '' ?>" href="<?= $to(['state' => $key]) ?>"<?= $on ? ' aria-current="true"' : '' ?>><?= e($label) ?> <small><?= (int)$counts[$key] ?></small></a>
         <?php endforeach; ?>
       </nav>
@@ -240,16 +255,25 @@ function mp_bd_saved_render_results(array $list, array $view, int $clientId, arr
         default => 'No computers match this filter and search.',
     } ?></p>
     <?php else: ?>
-    <div class="bd-table-scroll bd-computer-directory"><table><caption class="sr-only">Managed computers, their protection and the next step</caption><thead><tr><th scope="col">Computer</th><th scope="col">Client</th><th scope="col">Protection</th><th scope="col">Last seen</th><th scope="col">Next step</th></tr></thead><tbody>
-      <?php foreach ($list['rows'] as $row): $agent = $row['agent']; $state = $row['state']; $next = $row['next']; ?>
-        <tr data-bd-computer-row data-bd-state="<?= e($state['key']) ?>">
-          <td><a class="bd-device-name" href="agent.php?id=<?= (int)$agent['id'] ?><?= mp_agent_platform($agent) === 'windows' ? '&amp;tab=actions#bitdefender-deploy' : '' ?>"><?= e($row['name']) ?></a><small><?= e((string)$agent['os_name']) ?> · Agent <?= e((string)$agent['agent_version']) ?></small></td>
-          <td><?= e($row['client']) ?></td>
-          <td data-bd-verdict><span class="<?= e(trim('tag ' . MP_BD_STATE_TAGS[$state['key']])) ?>"><?= e($state['label']) ?></span><small><?= e($state['why']) ?></small>
-            <?php if ($state['av_status'] === 'none_seen'): ?><strong class="tag tag-st-open"><?= e(MP_BD_NO_AV) ?></strong><?php endif; ?>
-            <?php foreach ($state['notes'] as $note): ?><small><?= e($note) ?></small><?php endforeach; ?></td>
-          <td><?= e(mp_bd_workspace_time($agent['last_seen_at'] ?? null)) ?></td>
-          <td><a<?= $next['text'] === 'Install protection' ? ' class="btn-ghost btn-sm"' : '' ?> href="<?= e($next['href']) ?>"><?= e($next['text']) ?></a></td></tr>
+    <?php if ($picking): ?>
+    <form id="bd-group" class="bd-group-bar" method="get" action="bitdefender_group.php" data-bd-max="<?= BD_GROUP_MAX_COMPUTERS ?>">
+      <input type="hidden" name="client_id" value="<?= $clientId ?>">
+      <span role="status" data-bd-picked>Tick up to <?= BD_GROUP_MAX_COMPUTERS ?> computers to install on all of them at once. Servers are installed one at a time.</span>
+      <button class="btn-ghost btn-sm" type="submit">Review installation</button>
+    </form>
+    <?php endif; ?>
+    <div class="bd-table-scroll bd-computer-directory"><table><caption class="sr-only">Managed computers, their protection and the next step</caption><thead><tr><?php if ($picking): ?><th scope="col" data-bd-pick><span class="sr-only">Choose</span></th><?php endif; ?><th scope="col">Computer</th><?php if ($clientId === 0): ?><th scope="col">Client</th><?php endif; ?><th scope="col">Protection</th><th scope="col">Last seen</th><th scope="col">Next step</th></tr></thead><tbody>
+      <?php foreach ($list['rows'] as $row): $agent = $row['agent']; $status = $row['status']; ?>
+        <tr data-bd-computer-row data-bd-state="<?= e($status['key']) ?>">
+          <?php if ($picking): ?><td data-bd-pick><?php if ($pick($row)): ?><label><input type="checkbox" form="bd-group" name="agent_ids[]" value="<?= (int)$agent['id'] ?>" aria-label="Choose <?= e($row['name']) ?>"></label><?php endif; ?></td><?php endif; ?>
+          <td><a class="bd-device-name" href="<?= e(mp_bd_computer_button_url('open_computer', $agent)) ?>"><?= e($row['name']) ?></a><small><?= e((string)$agent['os_name']) ?> · Agent <?= e((string)$agent['agent_version'] ?: 'not reported') ?></small></td>
+          <?php if ($clientId === 0): ?><td data-label="Client"><?= e($row['client']) ?></td><?php endif; ?>
+          <td data-bd-verdict><span class="<?= e(trim('tag ' . MP_BD_STATE_TAGS[$status['key']])) ?>"><?= e($status['label']) ?></span><small><?= e($status['sentence']) ?></small>
+            <?php if ($row['no_av']): ?><strong class="tag tag-st-open"><?= e(MP_BD_NO_AV) ?></strong><?php endif; ?>
+            <?php foreach ($status['notes'] as $note): ?><small><?= e($note) ?></small><?php endforeach; ?>
+            <?php if ($status['button'] === 'install' && mp_os_name_is_server((string)$agent['os_name'])): ?><small>Windows server. Installing on a server from Milepost has not been tested yet.</small><?php endif; ?></td>
+          <td data-label="Last seen"><?= e(mp_bd_workspace_time($agent['last_seen_at'] ?? null)) ?></td>
+          <td><?php if ($status['button'] !== null && !($connectAbove && $status['button'] === 'set_up_client')) mp_bd_saved_render_button($status['button'], $agent); ?></td></tr>
       <?php endforeach; ?>
     </tbody></table></div>
     <?php if ($list['pages'] > 1): ?>

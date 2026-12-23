@@ -1,20 +1,26 @@
 # Client-specific Bitdefender installation
 
-Current role rules and operational closeout: [Bitdefender operations](BITDEFENDER_OPERATIONS.md). Mapping never starts an installation; an admin or tech must confirm one selected computer. Historical release records below retain their original scopes and counts.
+Current role rules and operational closeout: [Bitdefender operations](BITDEFENDER_OPERATIONS.md). Mapping never starts an installation; an admin or tech must confirm the selected computer, or up to ten selected computers of one client. Historical release records below retain their original scopes and counts.
 
 September 14, 2026 UTC. Source implementation and the exact production activation packet below
-are approved and deployed. The subsequently authorized RPM-STEPH installation succeeded with fresh
+are approved and deployed. The subsequently authorized installation succeeded with fresh
 provider evidence at 04:30:04 UTC.
 Any further endpoint installation remains separately scoped. The historical activation evidence
-below precedes the RPM installation and must be read with that later acceptance.
+below precedes that installation and must be read with that later acceptance.
 
 ## Implemented behavior
 
-The branded workspace reads packages for the selected client's verified company. It shows exact
-modules, warnings and competing-antivirus removal before an admin or technician chooses one compatible
-Windows computer and presses **Confirm installation** (the form sends `INSTALL BITDEFENDER`, which
-the server and Security Gateway still check). Existing CSRF, role, tenant, capability and
-version checks remain. No company, package, policy, license or add-on is created or modified.
+From **Protection → Computers**, an admin or technician opens one compatible Windows computer with
+**Install** (or **Install Bitdefender** on its computer page) to load its live review panel, or
+ticks up to ten compatible Windows workstations of one client and presses **Review installation**
+to review them on one page. The live review reads the selected client's verified company and
+packages, preselects the client's standard package when there is one, and shows the package's
+modules, warnings and competing-antivirus removal (plus any other antivirus on the computer) before
+the admin or technician presses **Install on** followed by the computer's name (or **Install on the
+ticked computers** for several computers; the form sends `INSTALL BITDEFENDER` for one computer,
+and the server supplies it for each ticked computer in a multi-computer review; the server and
+Security Gateway still check it). Existing CSRF, role, tenant, capability and version checks
+remain. No company, package, policy, license or add-on is created or modified.
 
 An immutable `bitdefender_customer_deployments` sidecar retains tenant slug, local client ID,
 suite customer UUID, mapping revision, opaque company reference and exact package/module facts,
@@ -48,10 +54,11 @@ small pilot worker's limits remain; fleet expansion is outside scope.
 
 Frankie approved **$15/device/month** as the standard Secure Plus price for AV/EPP, EDR and MDR
 Foundations. The corrected Rain quote supports a **provisional $5.70 supplier allowance including
-its fee**; actual recurring supplier terms still need verification. RPM's assigned `mspSecurePlus`
-and active MDR Foundations service were verified during the authorized endpoint acceptance. Supplier cost
-remains configurable in future Coastmark commercial records, never a hard-coded Milepost billing
-rule. Included components must not be charged again as add-ons. No invoices or charges are authorized.
+its fee**; actual recurring supplier terms still need verification. That client's assigned
+`mspSecurePlus` and active MDR Foundations service were verified during the authorized endpoint
+acceptance. Supplier cost remains configurable in future Coastmark commercial records, never a
+hard-coded Milepost billing rule. Included components must not be charged again as add-ons. No
+invoices or charges are authorized.
 
 ## Validation and release
 
@@ -228,16 +235,16 @@ adoption rather than reinstalled merely to test this path. Current protection an
 remain unproven by the infrastructure activation; supplier terms/bundle assignment and billing
 remain outside this slice.
 
-## Subsequently authorized RPM-STEPH installation accepted
+## Subsequently authorized installation accepted
 
-Frankie named RPM-STEPH and authorized getting RPM ready. Its signed native agent update to
-1.25.2 succeeded at **2026-09-14T04:02:43Z**, with `bitdefender_install` advertised and the
+Frankie named one computer and authorized getting that client ready. Its signed native agent update
+to 1.25.2 succeeded at **2026-09-14T04:02:43Z**, with `bitdefender_install` advertised and the
 one-computer opt-in consumed. Original updater config and MSI bytes were restored. Fresh
 Defender telemetry reports active real-time/tamper protection and current signatures.
-After Frankie signed in, company ownership checks led to the qualified **RPM - 8 West IT**
+After Frankie signed in, company ownership checks led to that client's qualified GravityZone
 company and its own Secure Plus workstation package. The normal signed-in connection and install
-flow submitted only RPM-STEPH, receipt 6 / job 4353. Customer claim, private-link delivery and fresh
-provider reconciliation completed; the receipt **succeeded at 04:30:04 UTC**. BEST 8.26.9.664 is
-licensed, product/signatures current, AV/EDR enabled, and the MDR recommended workstation policy
+flow submitted only that computer, receipt 6 / job 4353. Customer claim, private-link delivery and
+fresh provider reconciliation completed; the receipt **succeeded at 04:30:04 UTC**. BEST 8.26.9.664
+is licensed, product/signatures current, AV/EDR enabled, and the MDR recommended workstation policy
 applied. GravityZone independently lists MDR Foundations active. No SOC response or compliance
 certification is inferred.

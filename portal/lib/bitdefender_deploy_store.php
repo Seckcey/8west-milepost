@@ -53,6 +53,22 @@ function bd_request_still_allowed(PDO $pdo, array $user, array $roles = ['admin'
     return $actor !== null && in_array($actor['role'], $roles, true);
 }
 
+/**
+ * The session again, once Bitdefender has answered. What is kept in it is for the person who asked. When it is
+ * nobody's or someone else's by now, the request ends here and nothing is kept.
+ */
+function bd_session_reopen(PDO $pdo, array $user, array $roles = ['admin', 'tech']): void
+{
+    session_start_secure();
+    header('Cache-Control: no-store, private');
+    if (bd_request_still_allowed($pdo, $user, $roles)) return;
+    http_response_code(403);
+    exit('Unavailable');
+}
+
+/** The answer to a confirmation that already has its installation. */
+const BD_DEPLOY_ALREADY_RECORDED = 'This installation was already started. Nothing was started twice.';
+
 /** The columns a caller may read. No ticket, no link, ever. */
 const MP_BD_DEPLOY_COLUMNS =
     'id, tenant_id, agent_id, idempotency_key, package_ref, package_name, removes_competitors, state, state_reason,
@@ -123,9 +139,10 @@ function bd_deploy_history(PDO $pdo, int $deploymentId, int $limit = 50): array
  * checked a moment earlier.
  *
  * @param array{package_ref:string,name:string,removes_competitors:string} $package
+ * @param ?array $customer the approved client, with 'group' => true when several computers are installed at once
  * @param ?array{intent_id:string,intent_revision:string,allocation_id:string,protection_resource_id:string,lease_expires_at:int} $benefit
  *        The Gateway's typed bridge start for one recorded benefit intent (customer receipt path only).
- * @return array{deployment_id:int,job_id:int,ticket:string,duplicate?:bool,staff_role?:string}
+ * @return array{deployment_id:int,job_id:int,ticket:string,duplicate?:bool,staff_role?:string,basis?:?string}
  */
 function bd_deploy_create(
     PDO $pdo,
@@ -183,6 +200,8 @@ function bd_deploy_create(
         }
         $actor = bd_deploy_current_actor($pdo, $userId, true);
         if ($actor === null) throw new MpBitdefenderDeployRefused('customer_authorization_changed');
+        // Someone may have asked for included protection since the group was checked.
+        if (($customer['group'] ?? false) === true && mp_cbp_computer_included($pdo, $agentId)) throw new MpBitdefenderDeployRefused('group_included');
         // bd_customer_agent_owner locked the same agent as mp_co_agent in both customer request paths.
         // Recheck before writing anything, without calling the member feed or the allocation service.
         $basis = null;
@@ -265,9 +284,7 @@ function bd_deploy_create(
         if ($ownTransaction && !$pdo->commit()) {
             throw new RuntimeException('bd_deploy_create: commit failed');
         }
-        $created = ['deployment_id' => $deploymentId, 'job_id' => $jobId, 'ticket' => $ticket];
-        if ($basis === 'staff_direct') $created['staff_role'] = $actor['role'];
-        return $created;
+        return ['deployment_id' => $deploymentId, 'job_id' => $jobId, 'ticket' => $ticket, 'staff_role' => $actor['role'], 'basis' => $basis];
     } catch (Throwable $e) {
         if ($ownTransaction && $pdo->inTransaction()) $pdo->rollBack();
         // A duplicate on the active-agent unique key is the containment rule firing, not a bug.
@@ -446,16 +463,28 @@ function bd_deploy_recover_from_job(PDO $pdo, array $deployment): array
  */
 function bd_deploy_ledger_links(PDO $pdo, ?string $companyRef = null): array
 {
+    return bd_deploy_links_from(bd_deploy_linked_installations($pdo), bd_match_decision_rows($pdo), $companyRef);
+}
+
+/** Every installation here that has a record, except on archived computers. */
+function bd_deploy_linked_installations(PDO $pdo): array
+{
     $st = tenant_prepare($pdo, 'SELECT d.agent_id, d.endpoint_ref, d.state, d.match_confidence FROM bitdefender_deployments d
          JOIN agents a ON a.id = d.agent_id AND a.tenant_id = :agent_tenant
          WHERE d.tenant_id = :tenant AND d.endpoint_ref IS NOT NULL AND a.is_archived = 0');
     $st->execute(['tenant' => tenant_require(), 'agent_tenant' => tenant_require()]);
+    return $st->fetchAll(PDO::FETCH_ASSOC);
+}
+
+/** bd_deploy_ledger_links() from those installations and the staff answers, for a caller that has read both. */
+function bd_deploy_links_from(array $installations, array $answers, ?string $companyRef): array
+{
     $links = $old = [];
-    foreach (bd_match_decision_rows($pdo) as $row) {
+    foreach ($answers as $row) {
         if ($row['decision'] === 'old_record') $old[$row['agent_id']][$row['endpoint_ref']] = true;
         elseif ($companyRef === null || $row['company_ref'] === $companyRef) $links[] = ['agent_id' => $row['agent_id'], 'endpoint_ref' => $row['endpoint_ref'], 'proven' => true];
     }
-    foreach ($st->fetchAll() ?: [] as $row) {
+    foreach ($installations as $row) {
         if (isset($old[(int)$row['agent_id']][$row['endpoint_ref']])) continue;
         $links[] = ['agent_id' => (int)$row['agent_id'], 'endpoint_ref' => (string)$row['endpoint_ref'],
             'proven' => $row['match_confidence'] === 'confirmed' || in_array($row['state'], ['policy_applied', 'edr_active', 'modules_active', 'succeeded'], true)];
@@ -664,6 +693,9 @@ function bd_deploy_allowed_tenant_slug(PDO $pdo, ?array $rawConfig): ?string
  * A caller supplying $clientRead has already checked the companies list. In that case,
  * a null $clientBound means the caller could not tell whether the client is linked.
  *
+ * $packagesRead comes with $clientRead: one read of both lists serves every computer of a group, and this
+ * computer asks for neither again.
+ *
  * @return array{
  *   packages:list<array<string,mixed>>, eligibility:array{ok:bool,reason:string},
  *   deployment:?array<string,mixed>, history:list<array<string,mixed>>,
@@ -671,7 +703,8 @@ function bd_deploy_allowed_tenant_slug(PDO $pdo, ?array $rawConfig): ?string
  * }|null
  */
 function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $rawConfig = null,
-    ?callable $transport = null, ?array $clientRead = null, ?array $protection = null, ?bool $clientBound = null): ?array
+    ?callable $transport = null, ?array $clientRead = null, ?array $protection = null, ?bool $clientBound = null,
+    ?array $packagesRead = null): ?array
 {
     if ($rawConfig === null) {
         $configured = cfg('security_gateway', []);
@@ -688,7 +721,9 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
     // it, and only that evidence can close it. The page shows what the ledger says afterwards.
     $providerEndpoint = null;
     $choices = [];
-    $readCustomer = static fn(string $tenant, string $customerId): array => bd_customer_read($tenant, $customerId, 'endpoints', $rawConfig, $transport);
+    $readCustomer = $packagesRead === null
+        ? static fn(string $tenant, string $customerId): array => bd_customer_read($tenant, $customerId, 'endpoints', $rawConfig, $transport)
+        : static fn(string $tenant, string $customerId): array => ($clientRead['binding']['customer_id'] ?? null) === $customerId ? $clientRead : ['ok' => false];
     // A deployment the agent's progress reports never settled is recovered from its job first, so
     // the provider reconcile below can pick it up in the same request.
     if ($deployment !== null && bd_deploy_state_in_flight((string)$deployment['state'])) {
@@ -709,6 +744,13 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
         $choices = $reconciled['choices'];
     }
     $history = $deployment === null ? [] : bd_deploy_history($pdo, (int)$deployment['id'], 25);
+
+    // Which part of the package keeps an installation open.
+    $missingParts = null;
+    if ($providerEndpoint !== null && in_array($deployment['state'], BD_MISSING_PARTS_STATES, true)) {
+        $receipt = bd_customer_sound_receipt($pdo, $deployment);
+        if ($receipt !== null) $missingParts = bd_customer_missing_parts($providerEndpoint, $receipt, $deployment);
+    }
 
     // Provider evidence for THIS device, when the gateway already knows it. A device the provider
     // has never seen is eligible; one it reports on is never reinstalled over.
@@ -736,7 +778,8 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
     $catalogueError = null;
     if (mp_bd_customer_deployment_pending($rawConfig, $slug)) {
         $owner = bd_customer_storage_ready($pdo) ? bd_customer_agent_owner($pdo, (int)$agentRow['id']) : null;
-        $catalogue = $owner === null ? ['ok' => false] : bd_customer_read($slug, $owner['suite_customer_id'], 'packages', $rawConfig, $transport);
+        $catalogue = $owner === null ? ['ok' => false] : ($packagesRead
+            ?? bd_customer_read($slug, $owner['suite_customer_id'], 'packages', $rawConfig, $transport));
         $inventory = $owner === null ? ['ok' => false] : ($clientRead
             ?? bd_customer_read($slug, $owner['suite_customer_id'], 'endpoints', $rawConfig, $transport));
         if (!empty($inventory['ok']) && ($inventory['binding']['customer_id'] ?? null) !== $owner['suite_customer_id']) {
@@ -794,21 +837,23 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
 
     $roleAllowed = bd_deploy_role_allowed($user, $rawConfig);
     $customerConfig = mp_bd_customer_config($rawConfig);
-    $settings = null;
+    $settings = $automaticName = null;
     if ($customer !== null) {
+        require_once __DIR__ . '/bitdefender_auto_provision.php';
         try {
             $settings = mp_bd_edr_settings($pdo, $customer['client_id']);
-            if (($settings['package_generation'] ?? 0) > 0) {
-                $settings['package_state'] = tenant_query($pdo, "SELECT r.state FROM bitdefender_provision_requests r
-                    JOIN clients c ON c.id = r.client_id AND c.tenant_id = r.tenant_id
-                    WHERE r.tenant_id = ? AND r.client_id = ? AND r.kind = 'package'",
-                    [tenant_require(), $customer['client_id']])->fetchColumn();
-            }
+            $settings['package_state'] = tenant_query($pdo, "SELECT r.state FROM bitdefender_provision_requests r
+                JOIN clients c ON c.id = r.client_id AND c.tenant_id = r.tenant_id
+                WHERE r.tenant_id = ? AND r.client_id = ? AND r.kind = 'package'",
+                [tenant_require(), $customer['client_id']])->fetchColumn();
+            $clientName = tenant_query($pdo, 'SELECT name FROM clients WHERE tenant_id = ? AND id = ?', [tenant_require(), $customer['client_id']])->fetchColumn();
+            if (is_string($clientName)) $automaticName = mp_bd_auto_row_package_name(['name' => $clientName] + $settings);
         } catch (PDOException) {
             // An unreadable choice leaves the full catalogue available. An unreadable queue only hides the progress notice.
+            // Either way only a recorded package can be the standard one.
         }
     }
-    $offers = mp_bd_edr_package_offers($packages, $settings);
+    $offers = mp_bd_edr_package_offers($packages, $settings, $automaticName);
     return $offers + [
         'protection' => $protection,
         'customer' => $customer,
@@ -817,6 +862,7 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
         'history' => $history,
         'catalogue_error' => $catalogueError,
         'provider_endpoint' => $providerEndpoint,
+        'missing_parts' => $missingParts,
         // Authorized admin or tech, gate on, eligible, with a currently offered package.
         'may_request' => $roleAllowed && $eligibility['ok'] && $offers['packages'] !== [],
         'may_review_client' => $roleAllowed && $customerConfig !== null && mp_security_gateway_tenant_allowed($slug, $customerConfig),
@@ -845,14 +891,18 @@ function bd_deploy_refuse(array $user, array $agentRow, string $code, ?string $m
 }
 
 /**
- * Handle one submitted deployment request. Returns a [level, message] flash pair.
+ * Handle one submitted deployment request. Returns a [level, message] flash pair, and for an accepted installation
+ * what became of it: 'started', 'recorded' (this review started it before) or 'not_needed' (nothing was started).
  *
  * The browser's package reference is never trusted. It must still be present in the catalogue the
  * gateway returns right now, and the name and competitor-removal fact that get recorded come from
  * THAT response rather than from the form. A stale or forged reference therefore cannot smuggle a
  * different package, and cannot record a reassuring warning for a package that does remove things.
  *
- * @return array{0:string,1:string}
+ * $clientReads are the lists a group read a moment ago for all its computers, instead of one live read each.
+ *
+ * @param ?array{packages:array,endpoints:array} $clientReads
+ * @return array{0:string,1:string,2?:string}
  */
 function bd_deploy_handle_request(
     PDO $pdo,
@@ -860,7 +910,8 @@ function bd_deploy_handle_request(
     array $user,
     array $post,
     ?array $rawConfig = null,
-    ?callable $transport = null
+    ?callable $transport = null,
+    ?array $clientReads = null
 ): array {
     if ($rawConfig === null) {
         $configured = cfg('security_gateway', []);
@@ -878,8 +929,9 @@ function bd_deploy_handle_request(
     }
 
     // The screens' protection verdict decides nothing here, so its reads are skipped.
-    $context = bd_deploy_page_context($pdo, $agentRow, $user, $rawConfig,
-        mp_security_gateway_within(mp_security_gateway_deadline(BD_DEPLOY_SUBMIT_SECONDS), $transport), protection: []);
+    $context = $clientReads === null ? bd_deploy_page_context($pdo, $agentRow, $user, $rawConfig,
+        mp_security_gateway_within(mp_security_gateway_deadline(BD_DEPLOY_SUBMIT_SECONDS), $transport), protection: [])
+        : bd_deploy_page_context($pdo, $agentRow, $user, $rawConfig, $transport, $clientReads['endpoints'], protection: [], packagesRead: $clientReads['packages']);
     if ($context === null) {
         return bd_deploy_refuse($user, $agentRow, 'tenant_not_enabled');
     }
@@ -915,6 +967,7 @@ function bd_deploy_handle_request(
             $basis = mp_cbp_install_basis($pdo, $agentRow, $context['customer']);
             if ($basis !== $review['basis']) return bd_deploy_refuse($user, $agentRow, 'review_changed');
             $context['customer']['basis'] = $basis;
+            if ($clientReads !== null) $context['customer']['group'] = true;
             $benefit = $basis === 'staff_direct' ? null : mp_cbp_context($pdo, $agentRow, $context['customer']);
         } catch (MpCbpRefused $e) {
             return bd_deploy_refuse($user, $agentRow, 'benefit_refused', mp_cbp_reason_text($e->reason), $e->reason);
@@ -940,7 +993,7 @@ function bd_deploy_handle_request(
                 audit((int)$user['id'], (int)$agentRow['id'], $replaces === null ? 'bitdefender_benefit_request' : 'bitdefender_benefit_replacement_proposal',
                     'intent=' . $intentId . ' package=' . $packageRef . ' removes_competitors=' . (string)$chosen['removes_competitors']);
             }
-            return [$level, $message];
+            return $level === 'ok' && isset($result[3]) ? [$level, $message, $result[3]] : [$level, $message];
         }
     }
     // Only included protection moves to a replacement computer: on any other install the request is refused, never ignored.
@@ -949,6 +1002,8 @@ function bd_deploy_handle_request(
     }
 
     try {
+        // The installation and its audit line are saved together or not at all.
+        $pdo->beginTransaction();
         $created = bd_deploy_create(
             $pdo,
             (int)$agentRow['id'],
@@ -961,23 +1016,25 @@ function bd_deploy_handle_request(
             $review['correlation_id'] ?? mp_security_gateway_intent_id('corr'),
             $context['customer']
         );
+        $duplicate = ($created['duplicate'] ?? false) === true;
+        if (!$duplicate) {
+            mp_audit_write($pdo, tenant_require(), (int)$user['id'], (int)$agentRow['id'], 'bitdefender_deploy_request',
+                'deployment=' . $created['deployment_id'] . ' job=' . $created['job_id']
+                    . ' package=' . $packageRef . ' removes_competitors=' . (string)$chosen['removes_competitors']
+                    . ($created['basis'] === 'staff_direct' ? ' basis=staff_direct' : '') . ' role=' . $created['staff_role']);
+        }
+        $pdo->commit();
     } catch (MpBitdefenderDeployRefused $e) {
+        $pdo->rollBack();
         return bd_deploy_refuse($user, $agentRow, $e->getMessage(), bd_deploy_reason_text($e->getMessage()));
     } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
         error_log($e::class);
         return bd_deploy_refuse($user, $agentRow, 'create_failed');
     }
 
-    if (($created['duplicate'] ?? false) === true) return ['ok', 'This installation request is already recorded. No second job was created.'];
-    audit(
-        (int)$user['id'],
-        (int)$agentRow['id'],
-        'bitdefender_deploy_request',
-        'deployment=' . $created['deployment_id'] . ' job=' . $created['job_id']
-            . ' package=' . $packageRef . ' removes_competitors=' . (string)$chosen['removes_competitors']
-            . (isset($created['staff_role']) ? ' basis=staff_direct role=' . $created['staff_role'] : '')
-    );
-    return ['ok', 'Bitdefender deployment started. It runs on this computer at the next agent check-in.'];
+    if ($duplicate) return ['ok', BD_DEPLOY_ALREADY_RECORDED, 'recorded'];
+    return ['ok', 'Bitdefender deployment started. It runs on this computer at the next agent check-in.', 'started'];
 }
 
 /**

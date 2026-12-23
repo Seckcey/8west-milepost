@@ -55,7 +55,8 @@ function mp_bd_saved_project(string $kind, array $data): array
             'bindings' => array_map($only(['customer_id', 'company_ref', 'mapping_revision']), $data['bindings']), 'assigned' => $data['assigned']],
         'computers', 'account_computers' => array_map(static fn(array $row): array => $only(MP_BD_SAVED_COMPUTER_FIELDS)($row)
             + (isset($row['malware']) ? ['malware' => ['infected' => $row['malware']['infected']]] : [])
-            + (isset($row['security_agent']) ? ['security_agent' => $only(['signatures_outdated', 'last_update_at'])($row['security_agent'])] : []), array_values($data)),
+            + (isset($row['security_agent']) ? ['security_agent' => $only(['signatures_outdated', 'last_update_at', 'product_version'])($row['security_agent'])] : [])
+            + (isset($row['modules']) ? ['modules' => $row['modules']] : []), array_values($data)),
         'packages', 'account_packages' => array_map($only(MP_BD_SAVED_PACKAGE_FIELDS), array_values($data)),
         'plan' => ['subscription' => $only(['protection_model', 'expired', 'observed_at'])($data['subscription']), 'changeable_to' => $data['changeable_to']],
         'creations' => array_map($only(['operation_ref', 'kind', 'name', 'state', 'error_code', 'rejection_code']), array_values($data)),

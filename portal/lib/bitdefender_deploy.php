@@ -40,6 +40,7 @@ function bd_deploy_refusal_codes(): array
         'match_needs_answer', 'no_package_available', 'package_not_offered', 'review_expired', 'review_changed', 'benefit_refused', 'replacement_requires_preparation', 'replacement_not_included',
         'customer_authorization_changed', 'customer_ownership_changed', 'customer_request_changed', 'customer_package_changed',
         'customer_deployment_not_connected', 'create_failed',
+        'group_none', 'group_too_many', 'group_other_client', 'group_server', 'group_included', 'group_old_record',
     ];
 }
 

@@ -139,7 +139,7 @@ test('an ambiguous match is settled only by an authorized operator choosing from
   // Milepost's own ledger outranks the provider's mapping flag (off in this release): a reference
   // another deployment recorded is removed before scoring, wherever a match can be made.
   assert.match(read('portal/lib/bitdefender_match_store.php'),
-    /function bd_match_items\([\s\S]*?bd_deploy_ledger_links\(\$pdo, \$companyRef\)[\s\S]*?bd_deploy_apply_ledger_links\(\$endpoints, \$links, \$agentId\)/);
+    /function bd_match_items\([^)]*\): array\n\{\n    return bd_match_items_from\(bd_deploy_linked_installations\(\$pdo\), bd_match_decision_rows\(\$pdo\), \$agentId, \$endpoints, \$companyRef, \$ownLinks\);\n\}[\s\S]*?function bd_match_items_from\([\s\S]*?bd_deploy_links_from\(\$installations, \$answers, \$companyRef\)[\s\S]*?bd_deploy_apply_ledger_links\(\$endpoints, \$links, \$agentId\)/);
   assert.match(STORE, /\$endpoints = bd_match_items\(\$pdo, \(int\)\$computer\['id'\], \$listing, null, !\$unsure\);/,
     'the ledger must be applied before scoring');
   assert.match(STORE, /SELECT d\.agent_id, d\.endpoint_ref, d\.state, d\.match_confidence FROM bitdefender_deployments d\n\s+JOIN agents a ON a\.id = d\.agent_id AND a\.tenant_id = :agent_tenant\n\s+WHERE d\.tenant_id = :tenant AND d\.endpoint_ref IS NOT NULL AND a\.is_archived = 0'/,
@@ -474,7 +474,9 @@ test('an unexpected install creation failure logs only the exception class', () 
 test('the client install confirmation form tells the operator how long the review lasts', () => {
   const view = read('portal/lib/bitdefender_customer_install_view.php');
   const form = view.match(/name="action" value="install_computer"([\s\S]*?)<\/form>/);
-  assert.ok(form && form[1].includes('This review is valid for 15 minutes.'), 'show the expiry in the reviewed install form');
+  assert.ok(form && form[1].includes('bd_install_button_text('), 'show the expiry in the reviewed install form');
+  const text = view.match(/function bd_install_button_text\([\s\S]*?\n\}/);
+  assert.ok(text && text[0].includes('Press within 15 minutes') && text[0].includes('This review is valid for 15 minutes.'), 'both sentences name the 15 minutes');
 });
 
 test('no installer link can reach the endpoint page', () => {

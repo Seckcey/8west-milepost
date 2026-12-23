@@ -103,6 +103,13 @@ foreach (['already_protected', 'customer_evidence_unavailable', 'customer_compan
     $html = $render(['eligibility' => ['ok' => false, 'reason' => $reason]]);
     panel_check(str_contains($html, bd_deploy_reason_text($reason)) && $noControls($html), "$reason shows its reason without packages or a form");
 }
+// The license line is about this computer now. The record an installation once found can be one that staff called old later.
+$mine = ['license_state' => 'active', 'detail_state' => 'complete', 'protection_state' => 'agent_current', 'observed_at' => '2026-12-13T14:25:00Z'];
+$installed = ['provider_endpoint' => ['license_state' => 'expired', 'observed_at' => '2026-10-02T14:25:00Z'] + $mine,
+    'deployment' => ['id' => 5, 'state' => 'succeeded', 'state_reason' => '', 'package_name' => 'Desk', 'created_at' => '2026-10-01 01:00:00']];
+$license = static fn(array $overrides): string => preg_match('~Current computer license:\s*<b>([^<]*)</b>\.\s*Observed ([^<]*?)\.\s~', $render($overrides + $installed), $m) === 1 ? "$m[1], $m[2]" : '';
+panel_check($license(['protection' => ['record' => $mine] + $protection]) === 'Active, Dec 13, 2026 14:25 UTC', "the card's license comes from this computer's own record");
+panel_check($license([]) === 'Unavailable, Not reported', 'and from no other record when it has none');
 $renderInstallation = static function (array $overrides, ?int $clientId = 23, string $os = 'Windows') use ($agent, $context): string {
     ob_start();
     try {
@@ -141,9 +148,9 @@ $html = $renderInstallation(['eligibility' => ['ok' => false, 'reason' => 'alrea
 panel_check(str_contains($html, bd_deploy_reason_text('already_protected')) && !str_contains($html, 'This is a Windows server'),
     'a server that cannot be installed shows only the reason');
 foreach (['capability_missing', 'agent_version_unsupported'] as $reason) {
-    panel_check(str_contains(bd_deploy_reason_text($reason), 'needs agent 1.25.2 or newer'), "$reason names the supported agent version");
+    panel_check(str_contains(bd_deploy_reason_text($reason), $reason === 'capability_missing' ? 'needs agent 1.25.2 or newer' : 'is too old to install Bitdefender. It needs 1.25.2 or newer. Update it first.'), "$reason names the supported agent version");
 }
-panel_check(str_contains($renderInstallation(['may_request' => false]), 'An admin or technician must review an available package'),
+panel_check(str_contains($renderInstallation(['may_request' => false]), 'An admin or technician must install Bitdefender on this computer.'),
     'Protection still explains the role needed for an otherwise available installation');
 $html = $render(['catalogue_error' => 'unavailable']);
 panel_check(str_contains($html, 'could not read the installation packages') && $noControls($html), 'catalogue failure explains the problem');
@@ -154,12 +161,12 @@ panel_check(preg_match('~<section class="card" id="bitdefender-deploy">\s*<div d
     && str_contains($html, e($protection['notes'][0])) && strpos($html, e($protection['why'])) < strpos($html, 'An admin or technician must confirm'),
     'the same verdict as the directory comes first, even without installation rights');
 $blocked = $render(['customer' => ['client_id' => 23], 'protection' => mp_bd_protection_status(['report' => ['state' => 'mock']])]);
-panel_check(str_contains($blocked, 'Cannot tell') && !str_contains($blocked, 'Review client installation') && $noControls($blocked),
+panel_check(str_contains($blocked, 'Can&#039;t tell') && !str_contains($blocked, '#client-installation') && $noControls($blocked),
     'an installation link requires a verdict that allows installation');
 $hint = mp_bd_protection_status(['report' => $report, 'platform' => 'windows', 'possible_match' => true], strtotime($report['checked_at']));
 $html = $render(['customer' => ['client_id' => 23], 'protection' => $hint]);
-panel_check(str_contains($html, 'Check before installing.') && str_contains($html, 'Review client installation in Protection'), 'a shared display name is a hint, not a dead end');
-panel_check(!str_contains($render(['customer' => ['client_id' => 23], 'protection' => $hint, 'eligibility' => ['ok' => false, 'reason' => 'match_needs_answer']]), 'Review client installation'),
+panel_check(str_contains($html, 'Check before installing.') && str_contains($html, '#client-installation">Install Bitdefender</a>'), 'a shared display name is a hint, not a dead end');
+panel_check(!str_contains($render(['customer' => ['client_id' => 23], 'protection' => $hint, 'eligibility' => ['ok' => false, 'reason' => 'match_needs_answer']]), '#client-installation'),
     'a shared computer name needs an answer first');
 $oldAgent = bd_deploy_render_panel(['customer' => ['client_id' => 23],
     'eligibility' => ['ok' => false, 'reason' => 'agent_version_unsupported']] + $context,
@@ -177,8 +184,8 @@ panel_check(str_contains($html, 'href="bitdefender.php?tab=computers&amp;client_
 
 $html = $render([]);
 $currentPanel = $render(['customer' => ['client_id' => 23], 'current_package_name' => $packageName]);
-panel_check(str_contains($currentPanel, 'Current package for this client') && str_contains($currentPanel, e($packageName))
-    && !str_contains($currentPanel, $packageName) && !str_contains($currentPanel, 'name="package_ref"'), 'agent panel identifies the current client package beside its review link');
+panel_check(!str_contains($currentPanel, e($packageName)) && !str_contains($currentPanel, $packageName) && !str_contains($currentPanel, 'name="package_ref"'),
+    'the computer page only leads to the review, which names the package');
 foreach ([$render(['package_preparing' => true]), $renderInstallation(['package_preparing' => true])] as $pending) {
     panel_check(str_contains($pending, 'A new package is being prepared. Until it is ready, the earlier package is still offered.'), 'both install views explain a pending choice');
 }
@@ -216,7 +223,7 @@ panel_check(str_contains($failedPanel, e("Milepost could not read this client's 
     && !str_contains($failedPanel, bd_deploy_reason_text('customer_gateway_unavailable')) && $noControls($failedPanel),
     'a failed report explains how to reload once without offering installation');
 $unread = $render(['protection' => $unknown] + $match);
-panel_check(str_contains($unread, 'Cannot tell') && str_contains($unread, 'Installation history')
+panel_check(str_contains($unread, 'Can&#039;t tell') && str_contains($unread, 'Installation history')
     && str_contains($unread, 'bitdefender_confirm_match') && str_contains($unread, 'Back desk')
     && str_contains($render(['protection' => $unknown]), 'bitdefender_deploy'), 'a report failure keeps the normal receipt, choices and eligible forms');
 panel_check(bd_deploy_reason_text('already_protected') === 'Bitdefender is already installed, so Milepost will not install it again.',
@@ -229,7 +236,7 @@ $check = ['deployment' => ['id' => 41, 'state' => 'pending_verification'] + $mat
     'match_question' => [['endpoint_ref' => 'ep_first', 'name' => 'Front desk', 'fqdn' => '', 'last_seen_at' => null, 'answer' => null]]];
 $html = $render($check);
 panel_check(str_contains($html, 'Milepost cannot confirm this installation yet') && !str_contains($html, 'checks Bitdefender each time this page loads')
-    && strpos($html, 'Is this the same computer?') < strpos($html, 'value="bitdefender_not_installed"'), 'the open question comes before the answer it blocks');
+    && str_contains($html, 'Is this the same computer?') && strpos($html, 'Is this the same computer?') < strpos($html, 'value="bitdefender_not_installed"'), 'the open question comes before the answer it blocks');
 panel_check(bd_test_form($html, 'bitdefender_not_installed')['typed'] === ['confirm'], 'the answer that Bitdefender is not installed is still typed');
 $answerFirst = 'No installation can start until you answer the question above.';
 $withoutQuestion = $render(['match_question' => []] + $check);

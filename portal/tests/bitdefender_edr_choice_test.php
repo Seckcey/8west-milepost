@@ -148,6 +148,34 @@ edr_check(mp_bd_edr_package_offers($items, null)['packages'] === $items, 'client
 edr_check(!mp_bd_edr_package_offers($items, ['current_package_name' => null, 'package_generation' => 0] + $settings)['package_preparing'],
     'a first-generation package is never announced as a replacement');
 
+// Which package a person gets without picking one.
+$unrecorded = ['current_package_name' => null] + $settings;
+foreach ([
+    'recorded and offered' => [[$old, 'Manual', $on], $settings, [$on, 'recorded']],
+    'recorded, gone, one other left' => [['Manual'], ['package_state' => 'done'] + $settings, ['Manual', 'only']],
+    'recorded, gone, several others left' => [['Manual', 'Other'], ['package_state' => 'done'] + $settings, null],
+    'one package, no choice made' => [['Manual'], null, ['Manual', 'only']],
+    'several, one with the name Milepost gives' => [['Manual', $old], null, [$old, 'automatic']],
+    'several without that name' => [['Manual', 'Other'], null, null],
+    'none' => [[], null, null],
+    'made, but not recorded yet' => [[$old, $on, 'Manual'], $unrecorded, [$on, 'automatic']],
+    'still being made, the earlier one left' => [[$old], $unrecorded, null],
+    'still being made, one other left' => [['Manual'], $unrecorded, null],
+    'not made, the earlier one left' => [[$old], ['package_state' => 'needs_admin'] + $unrecorded, null],
+    'the first one still being made, one by hand' => [['Manual'], ['package_state' => 'submitted'], null],
+    'the first one waits its turn, one by hand' => [['Manual'], ['package_state' => 'queued'], null],
+    'the first one just made, one by hand' => [['Manual', $old], ['package_state' => 'submitted'], [$old, 'automatic']],
+    'the first one not made, one by hand' => [['Manual'], ['package_state' => 'needs_admin'], ['Manual', 'only']],
+] as $label => [$names, $choice, $expected]) {
+    $offered = array_map(static fn(string $name): array => ['name' => $name, 'package_ref' => 'ref of ' . $name], $names);
+    if ($expected !== null) $expected = ['package_ref' => 'ref of ' . $expected[0], 'why' => $expected[1]];
+    $offers = mp_bd_edr_package_offers($offered, $choice, mp_bd_auto_row_package_name($client + (array)$choice));
+    edr_check($offers['standard_package'] === $expected, "standard package: $label");
+    // What Milepost made for the client could not be read: then only the recorded package is sure.
+    edr_check(mp_bd_edr_package_offers($offered, $choice)['standard_package'] === (($expected['why'] ?? null) === 'recorded' ? $expected : null),
+        "standard package, client unread: $label");
+}
+
 $model = ['clientId' => 7, 'client' => $client, 'user' => $admin, 'autoVisible' => true, 'edrChoice' => null,
     'clientSubscription' => $view, 'autoRequests' => []];
 $render = static function (array $m): string { ob_start(); mp_bd_edr_choice_render($m); return ob_get_clean(); };

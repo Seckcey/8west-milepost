@@ -26,7 +26,7 @@ function tenant_require():int{return 1;}
 function tenant_effective():int{return 1;}
 function tenant_bind(int $tenant):void{if($tenant!==1)throw new RuntimeException('foreign fixture tenant');}
 function session_start_secure():void{if(session_status()!==PHP_SESSION_ACTIVE)session_start();}
-function bd_request_still_allowed(PDO $db,array $user,array $roles=['admin','tech']):bool{return in_array($_SESSION['fixture_role']??'admin',$roles,true);}
+function bd_session_reopen(PDO $db,array $user,array $roles=['admin','tech']):void{session_start_secure();if(!in_array($_SESSION['fixture_role']??'admin',$roles,true)){http_response_code(403);exit('Unavailable');}}
 function cfg(...$args):array{if(($args[0]??null)==='ai')return ['enabled'=>false];return ['enabled'=>true,'base_url'=>'https://gateway.example.test','key_id'=>'reader','hmac_secret'=>str_repeat('r',32),'tenant_slugs'=>['tenant-a'],'customer_companies_enabled'=>true,'customer_tenant_slugs'=>['tenant-a'],'customer_provisioning_enabled'=>true,'customer_provisioning_key_id'=>'creator','customer_provisioning_hmac_secret'=>str_repeat('p',32)];}
 function tenant_prepare(PDO $db,string $sql,?int $t=null):PDOStatement{return $db->prepare($sql);}
 function tenant_query(PDO $db,string $sql,array $p):PDOStatement{$s=$db->prepare($sql);$s->execute($p);return $s;}

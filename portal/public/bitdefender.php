@@ -9,6 +9,7 @@ require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/bitdefender_workspace_store.php';
 require_once __DIR__ . '/../lib/bitdefender_workspace_view.php';
 require_once __DIR__ . '/../lib/bitdefender_saved_computers.php';
+require_once __DIR__ . '/../lib/bitdefender_group_view.php';   // what came of an installation
 require_once __DIR__ . '/../lib/bitdefender_setup_actions.php';
 require_once __DIR__ . '/../lib/client_dashboard.php';   // client_dashboard_lead(), for one client's Protection
 
@@ -52,6 +53,9 @@ if (isset($query['agent_id'])) {
 $rawConfig = cfg('security_gateway', []);
 $rawConfig = is_array($rawConfig) ? $rawConfig : [];
 $slug = bd_deploy_tenant_slug(db(), $tenantId);
+$st = db()->prepare('SELECT name FROM tenants WHERE id = ?');
+$st->execute([$tenantId]);
+$provider = trim((string)$st->fetchColumn());   // whose own account the detailed reports cover
 
 // Validate role, owned client, form and CSRF before anything is asked or changed.
 if ($method === 'POST') {
@@ -65,9 +69,8 @@ if ($method === 'POST') {
         || $client === null || isset($query['fragment']) || $query['tab'] !== ($installationPost ? 'computers' : 'setup')) {
         http_response_code(403); exit('Unavailable');
     }
-    $installationRedirect = static function (int $agentId, array $flash) use ($tenantId, $clientId): never {
-        session_start_secure();
-        header('Cache-Control: no-store, private');
+    $installationRedirect = static function (int $agentId, array $flash) use ($user, $tenantId, $clientId): never {
+        bd_session_reopen(db(), $user);
         $_SESSION['bd_install_notice'] = ['tenant' => $tenantId, 'client' => $clientId, 'agent' => $agentId, 'flash' => $flash];
         header('Location: ' . bd_customer_install_url($clientId, $agentId), true, 303);
         exit(e($flash[1]));
@@ -95,14 +98,17 @@ if ($method === 'POST') {
     tenant_bind($tenantId);
     session_write_close();
     if ($installationPost) {
-        $installationRedirect((int)$computer['id'], $replacementPost
-            ? mp_cprp_handle_post(db(), $computer, $user, $_POST, $rawConfig)
-            : bd_deploy_handle_request(db(), $computer, $user, $_POST, $rawConfig));
+        $answer = $replacementPost ? mp_cprp_handle_post(db(), $computer, $user, $_POST, $rawConfig)
+            : bd_deploy_handle_request(db(), $computer, $user, $_POST, $rawConfig);
+        // An accepted installation goes on in the client's list. Everything else is said where the person can act on it.
+        if (!$replacementPost && $answer[0] === 'ok') {
+            bd_group_return(db(), $user, $tenantId, $clientId, ['error' => null, 'computers' => [bd_group_line((int)$computer['id'], $computer, $answer)]]);
+        }
+        $installationRedirect((int)$computer['id'], $answer);
     }
     $done = mp_bd_setup_submit(db(), $slug, $rawConfig, $user, $client, $_POST);
     if (isset($done['refused'])) { http_response_code(403); exit($done['refused']); }
-    session_start_secure();
-    header('Cache-Control: no-store, private');
+    bd_session_reopen(db(), $user, ['admin']);
     $_SESSION['bd_provision_notice'] = ['tenant_id' => $tenantId, 'client_id' => $clientId] + $done;
     header('Location: ' . mp_bd_workspace_url('setup', $clientId), true, 303);
     exit;
@@ -166,7 +172,7 @@ $csrf = csrf_token();
 // One client's Protection is a tab of that client: its crumb and row of tabs lead the page, with
 // Protection marked, above Protection's own head and row. All clients' Protection has no client row.
 $clientLead = $clientId > 0 && $client !== null ? client_dashboard_lead($user, $client, mp_bd_workspace_url('computers', $clientId)) : '';
-$model = compact('user', 'clientLead', 'query', 'clientId', 'client', 'clients', 'clientNames', 'now', 'csrf', 'connected') + $access + $data;
+$model = compact('user', 'clientLead', 'provider', 'query', 'clientId', 'client', 'clients', 'clientNames', 'now', 'csrf', 'connected') + $access + $data;
 
 // The page's script asks for the results alone after a check. A notice waits for the page itself.
 if (isset($query['fragment'])) {
@@ -183,6 +189,7 @@ if (is_array($flash) && ($flash['tenant_id'] ?? null) === $tenantId && ($flash['
     unset($_SESSION['bd_provision_notice']);
 }
 if ($installNotice !== null) unset($_SESSION['bd_install_notice']);
+$model['groupResults'] = $tab === 'computers' && $clientId > 0 ? bd_group_take_results($_SESSION, $tenantId, $clientId) : [];
 // The live review of one computer puts its one-time review_token on this page, so that page is drawn as a
 // secret page from the start: no Westy script beside the token, no search, nothing cached, and its scripts
 // may ask for that review and nothing else.

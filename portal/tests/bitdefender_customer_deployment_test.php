@@ -228,10 +228,19 @@ $fullCatalogue = static fn(array $context): bool => $context['customer']['client
     && $context['current_package_name'] === null && $context['package_preparing'] === false
     && array_column($context['packages'], 'package_ref') === [$package['package_ref'], $otherPackage['package_ref']];
 $firstPanel = $picker();
+customer_check($calls === ['packages', 'endpoints'], 'the panel reuses the customer report without reading the account summary or endpoints');
 customer_check($fullCatalogue($firstPanel), 'a missing choice table still offers every package in the bound customer catalogue');
+$automaticPackage = ['package_ref' => 'pkg_' . str_repeat('c',32), 'name' => 'North - Windows'] + $package;
+/** No package is standard, neither the only one nor the one with the automatic name. */
+$noStandard = static function () use ($picker, $package, $automaticPackage, &$visible): bool {
+    [$before, $found] = [$visible, []];
+    foreach ([[$package], [$package, $automaticPackage]] as $visible) $found[] = $picker()['standard_package'];
+    $visible = $before;
+    return $found === [null, null];
+};
+customer_check($noStandard(), 'without the choice table none of them is the standard one');
 customer_check($firstPanel['protection']['key'] === 'unprotected' && $firstPanel['protection']['av_status'] === 'seen',
     'the readable customer report and local Sophos evidence suffice');
-customer_check($calls === ['packages', 'endpoints'], 'the panel reuses the customer report without reading the account summary or endpoints');
 $company = ['company_ref' => $binding['company_ref'], 'display_name' => 'North', 'verified_at' => gmdate('c'), 'available' => true];
 $link = ['customer_id' => $uuid, 'company_ref' => $binding['company_ref'], 'mapping_revision' => 1, 'created_at' => gmdate('c')];
 foreach ([
@@ -284,6 +293,7 @@ $pdo->exec('CREATE TABLE bitdefender_client_protection (tenant_id INTEGER, clien
 $pdo->prepare('INSERT INTO bitdefender_client_protection VALUES (7,21,?,1,?,?,7)')->execute(['on', $otherPackage['name'], json_encode([$package['name']])]);
 $pdo->choiceReadError = new PDOException('choice table read denied');
 customer_check($fullCatalogue($picker()), 'an unreadable choice table keeps the same customer catalogue available');
+customer_check($noStandard(), 'an unreadable choice makes none of them the standard one');
 foreach ([new TenantScopeMissing(), new TenantNotScoped()] as $scopeError) {
     $pdo->choiceReadError = $scopeError;
     try {
@@ -318,10 +328,29 @@ customer_check($context['current_package_name'] === $otherPackage['name'] && !$c
     && bd_customer_review_selection($session, $earlierReview, $context['customer']['owner'], $binding, $package) !== null
     && !in_array($post['package_ref'], array_column($context['packages'], 'package_ref'), true),
     'even a ref from a valid older review is absent from the fresh POST catalogue');
+customer_check($context['standard_package'] === ['package_ref' => $otherPackage['package_ref'], 'why' => 'recorded'], 'the recorded package is the standard one');
+$pdo->exec('CREATE TEMP TABLE kept AS SELECT * FROM bitdefender_client_protection');
+$pdo->exec('DELETE FROM bitdefender_client_protection');
+$visible[] = $automaticPackage;
+customer_check($picker()['standard_package'] === ['package_ref' => $automaticPackage['package_ref'], 'why' => 'automatic'], 'without a choice it is the one Milepost named after the client');
+$visible = [$package];
+customer_check($picker()['standard_package'] === ['package_ref' => $package['package_ref'], 'why' => 'only'], 'or the only one there is');
+$pdo->exec("UPDATE bitdefender_provision_requests SET state='submitted' WHERE tenant_id=7 AND client_id=21 AND kind='package'");
+$context = $picker();
+customer_check([$context['standard_package'], $context['package_preparing']] === [null, false], 'but not while Milepost makes the first one');
+$pdo->exec('ALTER TABLE bitdefender_provision_requests RENAME TO queue_away');
+customer_check($noStandard(), 'an unreadable queue makes none of them the standard one');
+$pdo->exec('ALTER TABLE queue_away RENAME TO bitdefender_provision_requests');
+$pdo->exec("UPDATE bitdefender_provision_requests SET state='done' WHERE tenant_id=7 AND client_id=21 AND kind='package'");
+$visible = [$package, $otherPackage];
+customer_check($picker()['standard_package'] === null, 'with several others a person picks one');
+$pdo->exec('INSERT INTO bitdefender_client_protection SELECT * FROM kept');
+$pdo->exec('DROP TABLE kept');
 $pdo->exec('DROP TABLE bitdefender_provision_requests');
 $context = $picker();
 customer_check($context['current_package_name'] === $otherPackage['name'] && $context['package_preparing'] === false
-    && array_column($context['packages'], 'name') === [$otherPackage['name']], 'losing queue storage still honors the confirmed choice and retired package list');
+    && array_column($context['packages'], 'name') === [$otherPackage['name']]
+    && $context['standard_package'] === ['package_ref' => $otherPackage['package_ref'], 'why' => 'recorded'], 'losing queue storage still honors the confirmed choice and retired package list');
 customer_check(bd_customer_validate_job($pdo, $deployment, [], false, $readPackages)['ok'], 'retirement preserves the original queued job and its package receipt');
 customer_check(bd_deploy_consume_ticket($pdo,$deployment['id'],11,$created['ticket']),'private ticket delivered once');
 customer_check(!bd_deploy_consume_ticket($pdo,$deployment['id'],11,$created['ticket']),'ticket replay refused');

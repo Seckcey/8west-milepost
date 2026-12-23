@@ -107,6 +107,8 @@ $modules['antimalware'] = $modules['edr_sensor'] = 'enabled';
 $wirePackage = ['package_ref' => 'pkg_' . str_repeat('a', 32), 'name' => 'Sample AV and EDR', 'description' => 'Fixture', 'platform' => 'windows',
     'modules' => $modules, 'removes_competitors' => 'unknown', 'warnings' => [], 'facts_hash' => str_repeat('a', 64)];
 $package = bd_customer_package($wirePackage + ['observed_at' => gmdate('c')]);
+// Milepost refuses a package read more than 15 minutes ago, and this file takes longer than that on a busy machine.
+$fresh = static fn(): array => array_replace($package, ['observed_at' => gmdate('c')]);
 $link = 'https://download.example.invalid/private-fixture-link';
 $endpoint = static fn(string $letter, string $name, array $over = []): array => array_replace(['tenant_id' => '8west', 'provider' => 'bitdefender',
     'endpoint_ref' => 'ep_' . str_repeat($letter, 32), 'name' => $name, 'fqdn' => strtolower($name) . '.example.invalid', 'machine_type' => 'computer',
@@ -141,8 +143,8 @@ $is = static function (int $id, string $state, string $reason, string $label) us
 };
 /** What a review of this computer rests on while Bitdefender lists nothing with its name. */
 $reviewed = static fn(int $agent, array $refs = []): array => bd_match_evidence($pdo, $agentRow($agent), $binding['company_ref'], $refs);
-$create = static function (int $agent, array $user = ['id' => 3]) use ($pdo, $package, $binding, $reviewed): array {
-    return bd_deploy_create($pdo, $agent, $package, $user['id'], 'bdc-' . bin2hex(random_bytes(16)), 'corr-' . bin2hex(random_bytes(16)),
+$create = static function (int $agent, array $user = ['id' => 3]) use ($pdo, $fresh, $binding, $reviewed): array {
+    return bd_deploy_create($pdo, $agent, $fresh(), $user['id'], 'bdc-' . bin2hex(random_bytes(16)), 'corr-' . bin2hex(random_bytes(16)),
         ['binding' => $binding, 'client_id' => 1, 'evidence' => $reviewed($agent)]);
 };
 $poll = static function (int $agent): ?array {
@@ -216,9 +218,9 @@ $cases = 0;
 $passed = static function (string $label) use (&$cases): void { $cases++; echo "PASS  $label\n"; };
 $screen = static fn(int $agent): array => bd_deploy_page_context(db(), $agentRow($agent), $tech, $raw);
 /** Opening the review page keeps what it was shown with. A page that offers nothing opens none, so then the form is an older one. */
-$open = static function (int $agent) use ($pdo, $screen, $binding, $package): string {
+$open = static function (int $agent) use ($pdo, $screen, $binding, $fresh): string {
     $page = $screen($agent);
-    return bd_customer_review($_SESSION, bd_customer_agent_owner($pdo, $agent), $page['customer']['binding'] ?? $binding, $page['packages'] ?: [$package], null, 'ordinary', $page['customer']['evidence'] ?? null);
+    return bd_customer_review($_SESSION, bd_customer_agent_owner($pdo, $agent), $page['customer']['binding'] ?? $binding, $page['packages'] ?: [$fresh()], null, 'ordinary', $page['customer']['evidence'] ?? null);
 };
 // The computers used below never share a name with a listed record unless a case says so.
 $review = static function (int $agent, array $user = ['id' => 3, 'role' => 'tech'], ?string $token = null) use ($agentRow, $package, $open): array {
@@ -247,7 +249,7 @@ $passed('installations queued or running before the upgrade, and a repeatable mi
 /* ── 2. The whole path: review, one job, one link, one installer, selected modules ── */
 [$flash, $token] = $review(12);
 ft_same('ok', $flash[0], 'confirmed installation');
-ft_same(['ok', 'This installation request is already recorded. No second job was created.'], $review(12, $tech, $token)[0], 'confirming twice');
+ft_same(['ok', 'This installation was already started. Nothing was started twice.', 'recorded'], $review(12, $tech, $token)[0], 'confirming twice');
 $d = $row('SELECT * FROM bitdefender_deployments WHERE agent_id=12');
 $wire = $poll(12);
 ft_same($d['job_id'], $wire['id'], 'the agent gets that job');
@@ -262,6 +264,18 @@ ft_same(404, $ask(12, $wire['id'], $payload['ticket']), 'the same ticket never w
 $gatewayIs(['endpoints' => [$endpoint('1', 'Sample-12', ['modules' => ['edr_sensor' => 'disabled'] + $modules])]]);
 $worker();
 ft_check($record((int)$d['id'])['state'] !== 'succeeded', 'a missing selected module is not a verified installation');
+require_once "$app/lib/bitdefender_deploy_panel.php";
+$partsPage = static fn(): string => bd_deploy_render_panel($screen(12), 'csrf', $agentRow(12), null, $tech);
+$partOff = 'these parts of the package are still off: EDR sensor.';
+$before = count($calls());
+ft_check(str_contains($partsPage(), $partOff), 'the page of the computer names the missing module');
+ft_same(['endpoints', 'packages', 'endpoints'], array_column(array_slice($calls(), $before), 0), 'from the reads the page makes anyway');
+$is((int)$d['id'], 'awaiting_enrollment', '', 'naming it changes no state');
+$pdo->exec("UPDATE bitdefender_deployments SET state='pending_verification', state_reason='enrollment_overdue' WHERE id={$d['id']}");
+ft_check(!str_contains($partsPage(), 'data-bd-missing'), 'nothing is named while a person has to check the computer first');
+$pdo->exec("UPDATE bitdefender_deployments SET state='awaiting_enrollment', state_reason='' WHERE id={$d['id']}");
+$gatewayIs(['endpoints' => [$endpoint('1', 'Sample-12', ['modules' => ['edr_sensor' => 'disabled'] + $modules, 'detail_state' => 'stale'])]]);
+ft_check(!str_contains($partsPage(), 'data-bd-missing'), 'a report that is not complete names nothing');
 $gatewayIs(['endpoints' => [$endpoint('1', 'Sample-12')]]);
 $worker();
 $is((int)$d['id'], 'succeeded', 'provider_confirmed', 'every selected module confirmed');
@@ -592,7 +606,7 @@ ft_same('ok', $answer(50, $admin, '4', 'old_record')[0], 'an answer can be chang
 ft_same([1, 'old_record', 1], [(int)$one('SELECT COUNT(*) n FROM bitdefender_match_decisions'), $one('SELECT decision FROM bitdefender_match_decisions'),
     (int)$one('SELECT decided_by FROM bitdefender_match_decisions')], 'one answer, with who gave it');
 ft_same(2, (int)$one("SELECT COUNT(*) n FROM audit_log WHERE action='bitdefender_match_answer' AND agent_id=50"), 'every answer is audited');
-try { bd_deploy_create($pdo, 50, $package, 3, 'bdc-' . bin2hex(random_bytes(16)), 'corr-' . bin2hex(random_bytes(16)), ['binding' => $binding, 'client_id' => 1,
+try { bd_deploy_create($pdo, 50, $fresh(), 3, 'bdc-' . bin2hex(random_bytes(16)), 'corr-' . bin2hex(random_bytes(16)), ['binding' => $binding, 'client_id' => 1,
     'evidence' => ['answers' => []] + $reviewed(50)]);
     throw new RuntimeException('an outdated check started an installation'); }
 catch (MpBitdefenderDeployRefused $e) { ft_same('review_changed', $e->getMessage(), 'an answer given after the check stops the installation'); }
@@ -917,10 +931,10 @@ $submit = static function (int $agent, callable $change) use ($agentRow, $tech, 
 $jobs = $installs(68);
 ft_same('err', $submit(68, static fn() => $second->exec("UPDATE agents SET hostname='Renamed-68' WHERE id=68"))[0], 'a rename during the check stops the installation');
 $pdo->exec("UPDATE agents SET hostname='Sample-68' WHERE id=68");
-$start = static function (array $extra) use ($pdo, $package, $binding): string {
+$start = static function (array $extra) use ($pdo, $fresh, $binding): string {
     try {
         $pdo->beginTransaction();
-        bd_deploy_create($pdo, 68, $package, 3, 'bdc-' . bin2hex(random_bytes(16)), 'corr-' . bin2hex(random_bytes(16)), ['binding' => $binding, 'client_id' => 1] + $extra);
+        bd_deploy_create($pdo, 68, $fresh(), 3, 'bdc-' . bin2hex(random_bytes(16)), 'corr-' . bin2hex(random_bytes(16)), ['binding' => $binding, 'client_id' => 1] + $extra);
         return 'created';
     } catch (MpBitdefenderDeployRefused $e) { return $e->getMessage(); }
     finally { $pdo->rollBack(); }
@@ -1169,10 +1183,16 @@ $second->query('SELECT id FROM tenants WHERE id=1 FOR UPDATE')->fetchAll();
 });
 ft_same([401, 'running', null], [$status, $one('SELECT status FROM jobs WHERE id=?', [$made['job_id']]), $one('SELECT output FROM jobs WHERE id=?', [$made['job_id']])], 'a result sent with the earlier key ends nothing');
 $pdo->prepare('UPDATE agents SET auth_token_hash=? WHERE id=52')->execute([hash('sha256', $tokens[52])]);
-// The agent's patience cut to two seconds, and a database that takes three.
+// The agent's patience cut to two seconds, and a database that takes three. Only for the request that is held back:
+// on a busy machine an ordinary answer can take longer than two seconds.
 $recovery = file_get_contents("$app/lib/bitdefender_install_recovery.php");
-core_test_put("$app/lib/bitdefender_install_recovery.php", str_replace('BD_AGENT_WAIT_SECONDS = 24', 'BD_AGENT_WAIT_SECONDS = 2', $recovery, $count));
+$shorter = str_replace('BD_AGENT_WAIT_SECONDS = 24', 'BD_AGENT_WAIT_SECONDS = 2', $recovery, $count);
 ft_same(1, $count, 'shorter wait');
+$impatient = static function (callable $request) use ($app, $recovery, $shorter): mixed {
+    core_test_put("$app/lib/bitdefender_install_recovery.php", $shorter);
+    try { return $request(); }
+    finally { core_test_put("$app/lib/bitdefender_install_recovery.php", $recovery); }
+};
 $stuck = mp_job_insert($pdo, 53, 1, 'message', 'running too long');
 $pdo->prepare("UPDATE jobs SET status='running', picked_at=UTC_TIMESTAMP() - INTERVAL 45 MINUTE WHERE id=?")->execute([$stuck]);
 $made = $create(53);
@@ -1181,11 +1201,11 @@ $hold = static function (string $sql) use ($second): callable {
     $second->query($sql)->fetchAll();
     return static function () use ($second): void { sleep(3); $second->commit(); };
 };
-[$status, $wire] = $during('jobs.php', 53, null, $hold("SELECT id FROM jobs WHERE id=$stuck FOR UPDATE"));
+[$status, $wire] = $impatient(static fn() => $during('jobs.php', 53, null, $hold("SELECT id FROM jobs WHERE id=$stuck FOR UPDATE")));
 ft_same([200, null, 'queued'], [$status, $wire['job'], $one('SELECT status FROM jobs WHERE id=?', [$made['job_id']])], 'an agent that stopped waiting during the clean-up gets no installation');
 ft_same($made['job_id'], $poll(53)['id'] ?? null, 'the next poll does');
 $asked = count($calls('link'));
-[$status] = $during('bd_install.php', 53, json_encode(['job_id' => $made['job_id'], 'action' => 'link', 'ticket' => $made['ticket']]), $hold('SELECT id FROM tenants WHERE id=1 FOR UPDATE'));
+[$status] = $impatient(static fn() => $during('bd_install.php', 53, json_encode(['job_id' => $made['job_id'], 'action' => 'link', 'ticket' => $made['ticket']]), $hold('SELECT id FROM tenants WHERE id=1 FOR UPDATE')));
 ft_same([503, 'authorized', $asked], [$status, $record($made['deployment_id'])['state'], count($calls('link'))], 'nor a link: Bitdefender is not asked and nothing changes');
 $free = static function (int $agent) use ($pdo): void {
     $pdo->exec("UPDATE jobs SET status='expired' WHERE agent_id=$agent AND status IN ('queued','running')");
@@ -1195,13 +1215,13 @@ $free = static function (int $agent) use ($pdo): void {
 $free(53);
 $gatewayIs(['slow' => ['link' => 1]]);
 $made = $running(53);
-[$status] = $during('bd_install.php', 53, json_encode(['job_id' => $made['job_id'], 'action' => 'link', 'ticket' => $made['ticket']]), static function () use ($second): void {
+[$status] = $impatient(static fn() => $during('bd_install.php', 53, json_encode(['job_id' => $made['job_id'], 'action' => 'link', 'ticket' => $made['ticket']]), static function () use ($second): void {
     usleep(700000);
     $second->beginTransaction();
     $second->query('SELECT id FROM tenants WHERE id=1 FOR UPDATE')->fetchAll();
     sleep(3);
     $second->commit();
-});
+}));
 ft_same([503, null], [$status, $record($made['deployment_id'])['link_delivered_at']], 'a link that would reach nobody is not delivered');
 $finish(53, $made['job_id'], 'link_unavailable', 1);
 $worker();
@@ -1211,18 +1231,17 @@ $free(53);
 $made = $running(53);
 $pdo->exec("CREATE TRIGGER test_slow_write BEFORE UPDATE ON bitdefender_deployments FOR EACH ROW
     BEGIN IF NEW.agent_id=53 AND NEW.state='delivered' THEN DO SLEEP(3); END IF; END");
-ft_same([503, null], [$ask(53, $made['job_id'], $made['ticket']), $record($made['deployment_id'])['link_delivered_at']], 'nor is one that takes too long to record');
+ft_same([503, null], [$impatient(static fn() => $ask(53, $made['job_id'], $made['ticket'])), $record($made['deployment_id'])['link_delivered_at']], 'nor is one that takes too long to record');
 $pdo->exec('DROP TRIGGER test_slow_write');
 $free(53);
 $made = $create(53);
-[$status, $wire] = $during('jobs.php', 53, null, $hold('SELECT id FROM users WHERE id=3 FOR UPDATE'));
+[$status, $wire] = $impatient(static fn() => $during('jobs.php', 53, null, $hold('SELECT id FROM users WHERE id=3 FOR UPDATE')));
 ft_same([200, null, 'queued', 0], [$status, $wire['job'], $one('SELECT status FROM jobs WHERE id=?', [$made['job_id']]), (int)($exchange($made['deployment_id'])['claim_failures'] ?? 0)],
     'nor an installation whose pickup took too long, which is not a failed check');
 $message = mp_job_insert($pdo, 91, 1, 'message', 'for an agent that is gone');
-[$status, $wire] = $during('jobs.php', 91, null, $hold('SELECT id FROM tenants WHERE id=1 FOR UPDATE'));
+[$status, $wire] = $impatient(static fn() => $during('jobs.php', 91, null, $hold('SELECT id FROM tenants WHERE id=1 FOR UPDATE')));
 ft_same([200, null, 'queued'], [$status, $wire['job'], $one('SELECT status FROM jobs WHERE id=?', [$message])], 'any other work stays queued as well');
 ft_same($message, $poll(91)['id'] ?? null, 'until the agent asks again');
-core_test_put("$app/lib/bitdefender_install_recovery.php", $recovery);
 $passed('one damaged, slow or outdated part never misleads or blocks the rest of a poll');
 
 /* ── 23. Real waits: the agent gives up after 30 seconds ── */

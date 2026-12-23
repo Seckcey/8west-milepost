@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/bitdefender_protection_status.php';
 require_once __DIR__ . '/bitdefender_customer_deployment.php';
+require_once __DIR__ . '/bitdefender_deploy.php';
 require_once __DIR__ . '/capabilities.php';
 
 /** Client zero is the unassigned group, never a wildcard. Only scoped agents can supply local facts. */
@@ -131,16 +132,17 @@ function mp_bd_protection_client(array $local, array $report, ?array $accountEnd
         if ($connected && !isset($refs[$link['endpoint_ref']])) $old[(int)$link['agent_id']] = true;
     }
     $links = array_filter($links, static fn(array $link): bool => isset($refs[$link['endpoint_ref']]));
-    $claimed = array_column($links, 'agent_id', 'endpoint_ref');
-    $linked = $loose = [];
+    $claims = [];
+    foreach ($links as $link) $claims[$link['endpoint_ref']][(int)$link['agent_id']] = true;
+    $linked = $loose = $unclaimed = [];
     foreach (mp_bd_workspace_links($items, $links, $agents, $tenantId) as $item) {
         if ($item['milepost_linked']) {
             $linked[$item['milepost_agent_id']] = $item;
         } elseif ($connected) {
-            // The panel selects one agent. A different agent's link outside that selection is not a loose name.
             $ref = $item['endpoint_ref'];
-            if ($item['mapping_state'] !== 'needs_review' && (isset($claimed[$ref]) || !empty($refs[$ref]['milepost_linked']))) continue;
-            foreach (mp_bd_workspace_match_names($item['name'] ?? '', $item['fqdn'] ?? '') as $name) $loose[$name][$ref] = true;
+            if (!empty($refs[$ref]['milepost_linked'])) $claims[$ref][(int)$refs[$ref]['milepost_agent_id']] = true;
+            if (!isset($claims[$ref])) $unclaimed[$ref] = $item;
+            foreach (mp_bd_workspace_match_names($item['name'] ?? '', $item['fqdn'] ?? '') as $name) $loose[$name][$ref] = $claims[$ref] ?? [];
         }
     }
     $counts = array_fill_keys(array_keys(MP_BD_COMPUTER_STATES), 0);
@@ -148,13 +150,21 @@ function mp_bd_protection_client(array $local, array $report, ?array $accountEnd
     foreach ($agents as $agent) {
         $id = (int)$agent['id'];
         $names = mp_bd_workspace_match_names($agent['hostname'] ?? '', $agent['display_name'] ?? '');
-        $unanswered = static fn(array $byRef): bool => array_diff_key($byRef, $rejected[$id] ?? []) !== [];
+        // A record that only other computers claim says nothing about this one, whatever its name. The panel selects one agent,
+        // so the claiming one can be outside that selection.
+        $possible = static fn(array $byRef): bool => array_filter(array_diff_key($byRef, $rejected[$id] ?? []),
+            static fn(array $claims): bool => $claims === [] || isset($claims[$id])) !== [];
         $status = mp_bd_protection_status(['platform' => mp_agent_platform($agent),
             'agent_last_seen_at' => $agent['last_seen_at'] ?? null, 'heartbeat_secs' => $agent['heartbeat_secs'] ?? 60,
             'report' => $report, 'endpoint' => $connected ? ($linked[$id] ?? null) : null,
             'account_endpoint' => !$connected ? ($linked[$id] ?? null) : null,
-            'possible_match' => array_filter(array_intersect_key($loose, array_flip($names)), $unanswered) !== [],
+            'possible_match' => array_filter(array_intersect_key($loose, array_flip($names)), $possible) !== [],
             'stale_link' => isset($old[$id])] + ($local['evidence'][$id] ?? []), $now);
+        if (!empty($status['name_only'])) {
+            // As in bd_match_result(): the live review asks about the computer's own name only, and never about a claimed record.
+            $named = bd_deploy_match_candidates($agent, array_diff_key($unclaimed, $rejected[$id] ?? []));
+            $status['own_name'] = $named['name'] !== [] || $named['fqdn'] !== [];
+        }
         $computers[$id] = $status;
         $counts[$status['key']]++;
     }
@@ -166,22 +176,4 @@ function mp_bd_protection_install_step(array $agent, ?array $status): ?string
 {
     if (empty($status['may_install']) || empty($agent['client_id']) || mp_agent_platform($agent) !== 'windows') return null;
     return mp_agent_job_decision($agent, 'bitdefender_install')['ok'] ? 'install' : 'update_agent';
-}
-
-/** The next step for one computer, and where it leads. */
-function mp_bd_protection_next(array $agent, ?array $status): array
-{
-    $id = (int)$agent['id'];
-    $clientId = (int)($agent['client_id'] ?? 0);
-    if (!$clientId) return ['text' => 'Review computer', 'href' => 'agent.php?id=' . $id];
-    $review = bd_customer_install_url($clientId, $id);
-    if (mp_agent_platform($agent) !== 'windows' || ($status['key'] ?? '') === 'unknown') {
-        return ['text' => 'Open client report', 'href' => mp_bd_workspace_url('computers', $clientId)];
-    }
-    if ($status === null) return ['text' => 'Open client report', 'href' => $review];
-    return match (mp_bd_protection_install_step($agent, $status)) {
-        'install' => ['text' => 'Install protection', 'href' => $review],
-        'update_agent' => ['text' => 'Update Milepost agent', 'href' => 'agent.php?id=' . $id . '&tab=details#agent-update'],
-        default => ['text' => 'Review protection', 'href' => 'agent.php?id=' . $id . '&tab=actions#bitdefender-deploy'],
-    };
 }

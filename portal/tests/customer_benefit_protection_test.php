@@ -428,10 +428,13 @@ $transport = static function (string $url, array $headers, int $timeout, int $ma
         'state' => 'started', 'allocation_unit' => 'household_device', 'offer_key' => 'home_family_care_2', 'authority_basis' => 'trial',
         'lease_expires_at' => time() + 50, 'protection_resource_id' => $started['protection_resource_id']]])];
 };
-[$level, , $loopId] = mp_cbp_handle_request($pdo, $ctxFor(13), $row(13), $tech, $customer, $package, $review(), $transport);
+$loopReview = $review();
+[$level, , $loopId, $outcome] = mp_cbp_handle_request($pdo, $ctxFor(13), $row(13), $tech, $customer, $package, $loopReview, $transport);
 $loop = tenant_query($pdo, 'SELECT * FROM customer_benefit_protection_intents WHERE tenant_id = ? AND intent_id = ?', [7, $loopId])->fetch();
-benefit_check($level === 'ok' && $loop['disposition'] === 'job_created' && $loop['gateway_outcome'] === 'started' && benefit_count($pdo, 'jobs') === 2,
+benefit_check($level === 'ok' && $outcome === 'started' && $loop['disposition'] === 'job_created' && $loop['gateway_outcome'] === 'started' && benefit_count($pdo, 'jobs') === 2,
     'the Gateway start inside the allocation call creates exactly one job, and the outcome is recorded');
+benefit_check(mp_cbp_handle_request($pdo, $ctxFor(13), $row(13), $tech, $customer, $package, $loopReview, $transport) === ['ok', BD_DEPLOY_ALREADY_RECORDED, $loopId, 'recorded']
+    && benefit_count($pdo, 'jobs') === 2, 'the same confirmation again says that its installation was recorded before');
 $unknownReview = $review();
 $lost = static function (): array { throw new RuntimeException('connection reset'); };
 [$level, , $unknownId] = mp_cbp_handle_request($pdo, $ctxFor(14), $row(14), $tech, $customer, $package, $unknownReview, $lost);
@@ -445,6 +448,46 @@ $accepted = static function (string $url, array $headers, int $timeout, int $max
 };
 mp_cbp_handle_request($pdo, $ctxFor(14), $row(14), $tech, $customer, $package, $unknownReview, $accepted);
 benefit_check($keys === [$unknown['allocation_request_key']], 'the same review retries with the same original key, never a new one');
+// The same confirmation twice at the same time: both find nothing started and get the same answer. One of them started it, the other says so.
+$owner(16);
+[$together, $other] = [$review(), null];
+$meanwhile = static function (mixed ...$sent) use (&$other, $pdo, $ctxFor, $row, $tech, $customer, $package, $together, $transport): array {
+    $other = mp_cbp_handle_request($pdo, $ctxFor(16), $row(16), $tech, $customer, $package, $together, $transport);
+    return $transport(...$sent);
+};
+$first = mp_cbp_handle_request($pdo, $ctxFor(16), $row(16), $tech, $customer, $package, $together, $meanwhile);
+benefit_check([$first[0], $first[3], $other[0], $other[3]] === ['ok', 'recorded', 'ok', 'started'] && $first[1] === BD_DEPLOY_ALREADY_RECORDED && $first[2] === $other[2]
+    && benefit_count($pdo, 'jobs') === 3, 'two confirmations at the same time tell of one new installation');
+// The first of them loses its answer after the installation was started. The second got one, so that is where it is told.
+$pdo->exec("UPDATE bitdefender_deployments SET state = 'canceled' WHERE agent_id = 16");
+[$together, $other] = [$review(), null];
+$lostAnswer = static function (mixed ...$sent) use (&$other, $pdo, $ctxFor, $row, $tech, $customer, $package, $together, $transport): array {
+    $other = mp_cbp_handle_request($pdo, $ctxFor(16), $row(16), $tech, $customer, $package, $together, $transport);
+    throw new RuntimeException('connection reset');
+};
+$first = mp_cbp_handle_request($pdo, $ctxFor(16), $row(16), $tech, $customer, $package, $together, $lostAnswer);
+$again = mp_cbp_handle_request($pdo, $ctxFor(16), $row(16), $tech, $customer, $package, $together, $transport);
+benefit_check([$first[0], $other[3], $again[3]] === ['err', 'started', 'recorded'] && benefit_count($pdo, 'jobs') === 4,
+    'an answer that is lost and asked for again starts and tells nothing twice');
+// The installation is there already, and only the answer about it is still on its way to the first. The second finds it and leaves the telling to the first.
+$outcome = static fn(string $id): array => tenant_query($pdo, 'SELECT gateway_outcome, allocation_id IS NOT NULL AS allocated FROM customer_benefit_protection_intents WHERE tenant_id = ? AND intent_id = ?', [7, $id])->fetch(PDO::FETCH_NUM);
+foreach (['arrives' => [['ok', 'started'], 'started'], 'is lost' => [['err', null], 'unknown']] as $label => [$told, $stored]) foreach (['', ' after a try that reached nobody'] as $tried) {
+    $pdo->exec("UPDATE bitdefender_deployments SET state = 'canceled' WHERE agent_id = 16");
+    $jobs = benefit_count($pdo, 'jobs');
+    [$together, $other] = [$review(), null];
+    if ($tried !== '') benefit_check(mp_cbp_handle_request($pdo, $ctxFor(16), $row(16), $tech, $customer, $package, $together, $lost)[0] === 'err'
+        && benefit_count($pdo, 'jobs') === $jobs, 'a try that reached nobody starts nothing');
+    $underway = static function (mixed ...$sent) use (&$other, $label, $pdo, $ctxFor, $row, $tech, $customer, $package, $together, $transport): array {
+        $answer = $transport(...$sent);
+        $other = mp_cbp_handle_request($pdo, $ctxFor(16), $row(16), $tech, $customer, $package, $together, $transport);
+        return $label === 'arrives' ? $answer : throw new RuntimeException('connection reset');
+    };
+    $first = mp_cbp_handle_request($pdo, $ctxFor(16), $row(16), $tech, $customer, $package, $together, $underway);
+    benefit_check([$first[0], $first[3] ?? null] === $told && [$other[0], $other[3]] === ['ok', 'recorded'] && $first[2] === $other[2] && $outcome($first[2]) === [$stored, 1],
+        "the answer about an installation started$tried $label: the second confirmation says it was recorded, the first what became of it");
+    $again = mp_cbp_handle_request($pdo, $ctxFor(16), $row(16), $tech, $customer, $package, $together, $transport);
+    benefit_check($again[3] === 'recorded' && $outcome($first[2]) === ['started', 1] && benefit_count($pdo, 'jobs') === $jobs + 1, "the answer $label: asking again tells of no other one");
+}
 
 // 4i. One current statement per computer: a newer request supersedes (retained); the member is never
 //     chosen among several. The same request key replays and cannot change its statement.

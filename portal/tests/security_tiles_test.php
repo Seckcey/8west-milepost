@@ -11,12 +11,14 @@
  *   - with a list, each tile is the count of the list it links to, whatever the summary says;
  *   - with a full list, the total reads "500+" and the other tiles say they count the first 500;
  *   - with no list, the summary's figures stand in, are marked as such, and are not links;
- *   - a report that is not complete gives "Not available", never a number.
+ *   - a report that is not complete gives "Not available", never a number;
+ *   - the head names the provider whose own account the reports cover, from its record, never fixed text.
  * No network, no database. Every name here is made up.
  */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') exit(2);
 require_once __DIR__ . '/../lib/security_gateway.php';
+require_once __DIR__ . '/page_head_standin.php';
 function e(mixed $v): string { return htmlspecialchars((string)$v, ENT_QUOTES, 'UTF-8'); }
 $checks = 0;
 function tiles_check(bool $ok, string $why): void { global $checks; if (!$ok) throw new RuntimeException($why); ++$checks; }
@@ -81,5 +83,29 @@ $h = $tiles($summary(['endpoint_status' => ['state' => 'stale'], 'incident_statu
 tiles_check(substr_count($h, '<span class="mp-stat-val sec-na">Not available</span>') === 4 && preg_match('/<span class="mp-stat-val">/', $h) === 0 && !str_contains($h, '<a href='),
     'An inventory report that is not complete gives "Not available" on all three, and the incident report on the fourth');
 tiles_check(str_contains($h, '<script') === false && str_contains($tiles($summary(), [$computer(1, '"><b>x</b>')]), '<b>x</b>') === false, 'Nothing from a computer row is printed in the tiles');
+
+/* ── The head: whose computers these are ───────────────────────────────────────────────────────── */
+eval(render_functions_source(['mp_crumbs', 'mp_page_head']));
+tiles_check(preg_match('/<\?php \/\* Protection\'s detailed reports.*?\n\]\); \?>\n/s', $page, $headFound) === 1, 'The head can be read from the page');
+$headFile = tempnam(sys_get_temp_dir(), 'mp-sec-head-');
+file_put_contents($headFile, $headFound[0]);
+register_shutdown_function(static function () use ($headFile): void { @unlink($headFile); });
+$head = static function (string $providerName) use ($headFile): string {
+    ob_start();
+    include $headFile;
+    return (string)ob_get_clean();
+};
+$h = $head('Example Lakeside IT');
+$link = 'For client computers, open <a href="bitdefender.php">Computers</a>.';
+tiles_check(str_contains($h, '<h1>Detailed reports: Example Lakeside IT&#039;s own account</h1>'), 'The heading names the provider\'s own account');
+tiles_check(str_contains($h, '</h1><p class="page-sub">These reports cover only the computers in Example Lakeside IT&#039;s own Bitdefender account. ' . $link),
+    'The first sentence says which computers the reports cover, and links to the client computers');
+$h = $head('Other & <b>Sons</b>');
+tiles_check(str_contains($h, 'Detailed reports: Other &amp; &lt;b&gt;Sons&lt;/b&gt;&#039;s own account</h1>') && !str_contains($h, '<b>') && !str_contains($h, 'Lakeside'),
+    'Another provider\'s name is shown, and escaped');
+$h = $head('');
+tiles_check(str_contains($h, '<h1>Detailed reports</h1>') && str_contains($h, 'only the computers in your company&#039;s own Bitdefender account. ' . $link) && !str_contains($h, ' &#039;s'),
+    'With no name on record the heading stays Detailed reports, and the sentence still says what is covered');
+tiles_check(str_contains($page, "'SELECT slug, name FROM tenants WHERE id = ? AND status = ?'"), 'The name is read from the signed-in provider\'s own record');
 
 echo "Security tiles: $checks checks passed\n";

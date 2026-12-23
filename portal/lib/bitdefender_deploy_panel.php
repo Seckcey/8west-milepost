@@ -5,6 +5,7 @@ require_once __DIR__ . '/bitdefender_deploy_store.php';
 require_once __DIR__ . '/bitdefender_workspace.php';
 require_once __DIR__ . '/bitdefender_install_reason_view.php';
 require_once __DIR__ . '/bitdefender_protection_store.php';
+require_once __DIR__ . '/bitdefender_computer_status.php';
 
 function bd_deploy_panel_heading(array $user): string
 {
@@ -57,14 +58,16 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?ar
         <br><span class="muted small">Package: <?= e((string)$deployment['package_name']) ?> ·
           Started <?= e(mp_bd_workspace_time((string)$deployment['created_at'])) ?></span>
       </p>
+      <?php $missing = ($context['missing_parts'] ?? null) === null ? '' : bd_missing_parts_text($context['missing_parts']); ?>
+      <?php if ($missing !== ''): ?><p data-bd-missing><?= e($missing) ?></p><?php endif; ?>
       <?php if (bd_deploy_state_in_flight((string)$deployment['state'])): ?>
         <p><a class="btn-ghost" target="mp-bd-progress-<?= e((string)(int)$agent['id']) ?>" rel="noopener"
            href="bitdefender_progress_view.php?id=<?= e((string)(int)$agent['id']) ?>">Watch progress</a></p>
       <?php endif; ?>
       <?php if (in_array((string)$deployment['state'], ['succeeded', 'edr_active', 'policy_applied'], true)): ?>
         <p class="muted small">Current computer license:
-          <b><?= e(mp_bd_workspace_license($context['provider_endpoint'] ?? null)) ?></b>.
-          Observed <?= e(mp_bd_workspace_time($context['provider_endpoint']['observed_at'] ?? null)) ?>.
+          <b><?= e(mp_bd_workspace_license($status['record'] ?? null)) ?></b>.
+          Observed <?= e(mp_bd_workspace_time($status['record']['observed_at'] ?? null)) ?>.
           Licensing and current protection are separate from this installation receipt.</p>
       <?php elseif ((string)$deployment['state'] === 'failed'): ?>
         <p class="muted small">Nothing was left running. Fix the cause before anyone installs again.</p>
@@ -130,8 +133,8 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?ar
       <?php if (!$unavailable || !in_array($context['eligibility']['reason'], ['customer_gateway_unavailable', 'customer_gateway_busy', 'customer_gateway_slow'], true)): ?>
         <p class="muted"><?php bd_customer_install_render_reason($context, (int)($agent['client_id'] ?? 0)); ?></p>
       <?php endif; ?>
-      <?php if ($installStep === 'update_agent'): $next = mp_bd_protection_next($agent, $status); ?>
-        <p><a href="<?= e($next['href']) ?>"><?= e($next['text']) ?></a></p>
+      <?php if ($installStep === 'update_agent'): ?>
+        <p><a href="<?= e(mp_bd_computer_button_url('update_agent', $agent)) ?>"><?= e(MP_BD_COMPUTER_BUTTONS['update_agent']) ?></a></p>
       <?php endif; ?>
     <?php elseif ($context['catalogue_error'] !== null): ?>
       <p class="muted">Milepost could not read the installation packages right now. Try again shortly.</p>
@@ -140,8 +143,7 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?ar
     <?php elseif (($context['customer'] ?? null) !== null): ?>
       <?php // Milepost asks about a computer's own name only. A shared display name is a hint, and must not end here.
       if ($installStep === 'install' || !empty($status['name_only'])): ?>
-      <?php if (($context['current_package_name'] ?? null) !== null): ?><p>Current package for this client: <strong><?= e($context['current_package_name']) ?></strong></p><?php endif; ?>
-      <p><a class="btn-ghost" href="<?= e(bd_customer_install_url((int)$agent['client_id'], (int)$agent['id'])) ?>">Review client installation in Protection</a></p>
+      <p><a class="btn-primary" href="<?= e(bd_customer_install_url((int)$agent['client_id'], (int)$agent['id'])) ?>">Install Bitdefender</a></p>
       <?php endif; ?>
     <?php else: ?>
       <form method="post" action="<?= e($action) ?>" data-bd-install-form="<?= e((string)(int)$agent['id']) ?>" data-bd-since="<?= e((string)time()) ?>" data-cp-confirm="Install Bitdefender on this computer?" data-cp-confirm-body="It installs the package chosen on the page on this one computer." data-cp-confirm-ok="Install Bitdefender">

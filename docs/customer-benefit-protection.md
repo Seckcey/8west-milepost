@@ -41,8 +41,12 @@ A current request always selects **included** protection and requires the checks
    computer's included protection and states which computer it is: a different computer from the
    ones listed, or the same computer as one of them. That request is the member attribution and
    the physical resolution basis. It installs nothing and grants nothing.
-2. A current tenant admin or technician uses the existing endpoint review and presses
-   **Confirm installation** (the form sends `INSTALL BITDEFENDER`, which the server checks).
+2. A current tenant admin or technician opens the computer's live review panel (**Install** in
+   **Protection → Computers**, or **Install Bitdefender** on the computer's page; computers named
+   by a current request for included protection or an open replacement are reviewed one at a time),
+   checks the package (the client's standard package is chosen already when there is one) and
+   presses **Install on** followed by the computer's name (the form sends `INSTALL BITDEFENDER`,
+   which the server checks).
    For an included installation, that records an immutable
    intent (customer, ID tenant, member, the owner request, original allocation key, request
    digest, physical binding and its alias revision, requester and role, company mapping, package
@@ -50,7 +54,11 @@ A current request always selects **included** protection and requires the checks
 3. Milepost asks the Gateway once for the original allocation. Only the Gateway's typed bridge
    `start` for that intent creates the one canonical job, after the Gateway rechecks the current
    benefit and its lease and Milepost rechecks the lease, intent, physical alias, review window,
-   requester, owner, package and admission.
+   requester, owner, package and admission. If the Gateway reports that the protection is already
+   allocated or already shared in the household, Milepost returns to the client's **Computers**
+   list and shows "No new installation started." with the computer's name and the reason: "This
+   computer already has its protection allocation. No second job was created." or "This computer
+   already uses its household protection allocation. No second job or seat was created."
 Signup, mapping, enrollment, page loads, reconciliation and bridge `resolve`/`read` never create a job.
 
 The start's review-window and lease checks use the clock read after it holds the intent row and the physical alias
@@ -151,26 +159,53 @@ unit from that leaf to a new computer in three named staff actions. The protecti
 capacity it uses, is conserved: no second unit, license or purchase is created. The Gateway does record
 a successor allocation for the same unit when the move finishes, and the old allocation is retained as
 replaced. The three actions are shown by the live review (`bitdefender_review.php`) that the new
-computer's installation page loads, and their forms are sent to `bitdefender.php` (admin or technician,
-CSRF-checked; reloading the page does none of them):
+computer's installation panel loads, and their forms are sent to `bitdefender.php` (admin or
+technician, CSRF-checked; reloading the page does none of them). The replacement section shows only
+what was recorded for the client (and company connection) the computer belongs to now. As long as
+no replacement was recorded for this computer with its present client and company, **Record
+replacement** is under **Details, and replacing an old computer**, if the client has another
+computer whose included protection can move. A recorded replacement stands above it, names the old
+computer ("Old computer: …"), and can be recorded again until its installation has started, or
+after another replacement has withdrawn it. After a finished replacement the panel shows only that
+result:
 1. **Record replacement** (`replacement_propose`). The customer's owner or administrator has stated
-   that the new computer is a different computer. The staff member reviews its package, chooses the
-   computer it replaces (the choice starts blank) and presses **Record replacement** (the form sends
-   `INSTALL BITDEFENDER`, which the server checks). Milepost records the
-   new computer's intent with the unchanged install seam and one immutable step
+   that the new computer is a different computer. A review lasts 15 minutes, so removing Bitdefender
+   from the old computer first saves recording the replacement twice. Before a replacement is
+   recorded here, open **Details, and replacing an old computer**; under **Old computer**, choose
+   the computer it replaces (the choice starts blank), choose the package (when the client has only
+   its standard package, it is shown as text and chosen already) and press **Record replacement**
+   (the form sends `INSTALL BITDEFENDER`, which the server checks). Milepost records the new
+   computer's intent with the unchanged install seam and one immutable step
    (`customer_protection_replacement_steps`). It creates no job and calls nothing.
-2. **Install moved protection** (`replacement_install`; pressing **Install moved protection** sends
-   `INSTALL BITDEFENDER` again). Only the staff
-   member who recorded this replacement can perform this step; another operator does not inherit that
-   staff member's installation authority. Outside every lock, Milepost reads back the current leaf's
-   allocation revision (`/reconcile`) and asks the Gateway
+2. **Install replacement on** followed by the computer's name (`replacement_install`; pressing it
+   sends `INSTALL BITDEFENDER` again). The button is shown only while any other installation could
+   start, never beside an open question, and its form names the package it will install ("Package
+   for the moved protection: …", with its modules and antivirus-removal behavior). A recorded
+   replacement that cannot be installed says so on the page at once and has no button then: somebody
+   else recorded it ("Only the staff member who recorded this replacement can install it. Nothing
+   was sent."), its review is more than 15 minutes old ("The review of this replacement is more than
+   15 minutes old, so it can no longer be installed. Nothing was sent."), the recorded package
+   changed or is gone ("The Bitdefender packages of this client changed, or two of them have the
+   same name. Check them in GravityZone."), or something the review rested on changed, such as the
+   computer's name or an answer about it ("The client connection, the package, the name of this
+   computer or an answer about it changed. Review the installation again."). The page then offers
+   **Record replacement** again ("Record it again to go on. That replaces the earlier record.").
+   Whoever chose the wrong old computer or package opens **Choose another old computer or package**
+   below the button and records it again, until the installation has started.
+   Only the staff member who recorded this replacement can perform this step; another operator does
+   not inherit that staff member's installation authority. Outside every lock, Milepost first reads
+   this client's packages and computers from Bitdefender again and refuses the installation for the
+   same reasons as an ordinary installation, or when the client's connection or the recorded package
+   changed. Only then does Milepost read back the current leaf's allocation revision (`/reconcile`)
+   and ask the Gateway
    to prepare (`/replacement-prepare`). The Gateway reads the OLD computer's CURRENT supplier state and
    answers only when it shows explicit `managedWithBest=false`, explicit `licensed=6` and no installed
    product, read within 30 seconds. Milepost verifies the grant's MAC under the existing bridge key
    (`milepost-protection-replacement-prepare-v1`) and binds it to the step. Then, under the unit's
    root-intent lock, it creates the new computer's one canonical job for the CURRENT leaf's
    allocation and the ROOT resource. The job's lease is the grant's expiry, and the existing start
-   checks run after their locks.
+   checks run after their locks. Once the installation has started, nothing else can be recorded for
+   that computer before **Finish replacement**.
 3. **Finish replacement** (`replacement_finalize`). The Gateway finalizes (`/replacements`) from a
    fresh OLD-computer read and the new computer's installed, licensed and current protection. Milepost
    verifies the signed result (`milepost-protection-replacement-commit-v1`) and records the completion.
@@ -180,8 +215,10 @@ Before the job's first installation link, `bd_install.php` asks for one more fre
 step, outside every lock, and rechecks the step and the grant under the handoff locks. A refusal
 delivers nothing and the job stays retryable.
 
-- One pending step per unit. A newer proposal withdraws a pending step that has no job yet; a step
-  with its job blocks any other until it is finished.
+- One pending step per unit, and the replacement recorded last for a computer counts, also when it
+  names another old computer. A newer proposal for the same unit withdraws a pending step that has
+  no job yet; a step with its job blocks any other proposal for that unit or that computer until
+  **Finish replacement** finishes it.
 - Repeated replacements (A to B to C) move the same unit from its current leaf. The root and every
   step, event and head revision are retained.
 - A unit with a legacy `customer_protection_replacements` relationship is not adopted

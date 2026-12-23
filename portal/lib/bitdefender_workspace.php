@@ -9,9 +9,12 @@ const MP_BD_WORKSPACE_TABS = [
     'deployments' => 'Install history', 'billing' => 'Licenses', 'setup' => 'Client setup',
 ];
 
-/** The four answers to "is this computer protected", in the order the filter shows them. */
+/** On so many computers of one client one confirmation may install. */
+const BD_GROUP_MAX_COMPUTERS = 10;
+
+/** A report's four answers to "is this computer protected". The list of computers adds "Installing" (MP_BD_COMPUTER_STATUSES). */
 const MP_BD_COMPUTER_STATES = [
-    'unprotected' => 'No managed Bitdefender', 'look' => 'Needs a look', 'protected' => 'Protected', 'unknown' => 'Cannot tell',
+    'unprotected' => 'No 8 West Bitdefender', 'look' => 'Needs attention', 'protected' => 'Protected', 'unknown' => "Can't tell",
 ];
 
 /** state, q and page belong to the list of computers; mp_bd_saved_list_query() reads them. fragment asks for a tab's results alone. */

@@ -81,9 +81,10 @@ cron `/etc/cron.d/milepost`. The real-time backend runs on its own VPS; agents c
    Recorded: Mac agent 0.6.0 with Westy Companion for Mac 0.1 is approved for all clients
    (2026-10-18). `signingPolicy.gateStatus` in `agent/signing/signing-manifest.json` says CLOSED on
    purpose, so signing is never read as rollout approval. Do not "fix" it.
-8. **Bitdefender installs.** Only an active admin or technician of the tenant may install on one
-   selected computer, after reviewing the package and confirming. Client mapping, enrollment,
-   scheduled checks, policy evaluation and page views must never start installs across a fleet.
+8. **Bitdefender installs.** Only an active admin or technician of the tenant may install on up to
+   10 selected computers of one client at a time, after reviewing the package and confirming. Client
+   mapping, enrollment, scheduled checks, policy evaluation and page views must never start installs
+   across a fleet.
    Company mapping is admin-only. Keep the real requester's role in the audit record and recheck
    their authority before the job is delivered. How-to: [Bitdefender operations](docs/BITDEFENDER_OPERATIONS.md).
 9. **Mission Control's read-only access.** Mission Control keeps its existing read-only database
