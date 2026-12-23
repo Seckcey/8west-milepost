@@ -103,6 +103,13 @@ foreach (['already_protected', 'customer_evidence_unavailable', 'customer_compan
     $html = $render(['eligibility' => ['ok' => false, 'reason' => $reason]]);
     panel_check(str_contains($html, bd_deploy_reason_text($reason)) && $noControls($html), "$reason shows its reason without packages or a form");
 }
+// The license line is about this computer now. The record an installation once found can be one that staff called old later.
+$mine = ['license_state' => 'active', 'detail_state' => 'complete', 'protection_state' => 'agent_current', 'observed_at' => '2026-12-13T14:25:00Z'];
+$installed = ['provider_endpoint' => ['license_state' => 'expired', 'observed_at' => '2026-10-02T14:25:00Z'] + $mine,
+    'deployment' => ['id' => 5, 'state' => 'succeeded', 'state_reason' => '', 'package_name' => 'Desk', 'created_at' => '2026-10-01 01:00:00']];
+$license = static fn(array $overrides): string => preg_match('~Current computer license:\s*<b>([^<]*)</b>\.\s*Observed ([^<]*?)\.\s~', $render($overrides + $installed), $m) === 1 ? "$m[1], $m[2]" : '';
+panel_check($license(['protection' => ['record' => $mine] + $protection]) === 'Active, Dec 13, 2026 14:25 UTC', "the card's license comes from this computer's own record");
+panel_check($license([]) === 'Unavailable, Not reported', 'and from no other record when it has none');
 $renderInstallation = static function (array $overrides, ?int $clientId = 23, string $os = 'Windows') use ($agent, $context): string {
     ob_start();
     try {
