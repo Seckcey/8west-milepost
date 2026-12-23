@@ -248,7 +248,7 @@ function mp_bd_saved_render_results(array $list, array $view, int $clientId, arr
       <?php foreach ($list['rows'] as $row): $agent = $row['agent']; $status = $row['status']; ?>
         <tr data-bd-computer-row data-bd-state="<?= e($status['key']) ?>">
           <?php if ($picking): ?><td data-bd-pick><?php if ($pick($row)): ?><input type="checkbox" form="bd-group" name="agent_ids[]" value="<?= (int)$agent['id'] ?>" aria-label="Choose <?= e($row['name']) ?>"><?php endif; ?></td><?php endif; ?>
-          <td><a class="bd-device-name" href="<?= e(mp_bd_computer_button_url('open_computer', $agent)) ?>"><?= e($row['name']) ?></a><small><?= e((string)$agent['os_name']) ?> · Agent <?= e((string)$agent['agent_version']) ?></small></td>
+          <td><a class="bd-device-name" href="<?= e(mp_bd_computer_button_url('open_computer', $agent)) ?>"><?= e($row['name']) ?></a><small><?= e((string)$agent['os_name']) ?> · Agent <?= e((string)$agent['agent_version'] ?: 'not reported') ?></small></td>
           <?php if ($clientId === 0): ?><td data-label="Client"><?= e($row['client']) ?></td><?php endif; ?>
           <td data-bd-verdict><span class="<?= e(trim('tag ' . MP_BD_STATE_TAGS[$status['key']])) ?>"><?= e($status['label']) ?></span><small><?= e($status['sentence']) ?></small>
             <?php if ($row['no_av']): ?><strong class="tag tag-st-open"><?= e(MP_BD_NO_AV) ?></strong><?php endif; ?>

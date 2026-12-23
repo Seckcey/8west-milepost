@@ -72,6 +72,9 @@ sv_check(str_contains($many, 'failed for 7 clients: alpha, Bay, Cove, Dock, Dune
 /* ── The list ── */
 sv_check(!str_contains($html, '<b>front') && str_contains($html, '&lt;b&gt;front&lt;/b&gt;') && !str_contains($html, '<i>here') && !str_contains($html, '<u>listed') && str_contains($html, 'data-bd-csrf="token&quot;x"'), 'every text is escaped');
 sv_check(substr_count($html, 'data-bd-computer-row') === 4 && substr_count($html, MP_BD_NO_AV) === 1 && str_contains($html, 'of 205 checked') && str_contains($html, '5 without a current check'), 'rows and totals');
+$never = $row(5, 'unprotected', 'spare');
+$never['agent']['agent_version'] = '';
+sv_check(str_contains($html, 'Windows 11 · Agent 1.40.2</small>') && str_contains($draw(['rows' => [$never]]), 'Windows 11 · Agent not reported</small>'), 'the agent, also of a computer that never reported');
 $rows = static fn(string $html): array => array_slice(explode('<tr data-bd-computer-row', $html), 1);
 sv_check(str_starts_with($rows($html)[0], ' data-bd-state="unprotected">') && str_contains($rows($html)[0], '<small>Not &lt;u&gt;listed&lt;/u&gt;.</small>') && str_contains($rows($html)[0], '<small>A &quot;note&quot; &lt;i&gt;here&lt;/i&gt;</small>'),
     'one computer: its status, one sentence and what else matters');

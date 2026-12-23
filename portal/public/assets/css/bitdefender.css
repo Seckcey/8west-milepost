@@ -54,6 +54,7 @@
 .bd-package>p{font-size:14px;margin:15px 0 0}
 .bd-package>.bd-notice{margin-bottom:14px}
 .bd-package[data-bd-match]>form{margin-top:15px}
+.bd-package>form+h3{margin-top:24px}
 /* The review of one computer and of several: the same choices, the same button. */
 :is(#client-installation,#group-installation) form{margin-top:14px;font-size:14px}
 :is(#client-installation,#group-installation) fieldset{border:0;padding:0;margin:0 0 14px;min-width:0}

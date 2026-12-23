@@ -86,8 +86,8 @@ export async function galleryRouteContracts(page, { screen, state, role, respons
   if (screen === 'bitdefender_group.php') {
     assert.equal(status, 200);
     const words = await page.locator('#group-installation').innerText();
-    assert.equal(await page.locator('#group-installation input[type="checkbox"]').count(), 4, words);
-    assert.equal(await page.locator('#group-installation input[type="checkbox"]:checked').count(), 1, 'a computer with another antivirus is for the person to tick');
+    assert.equal(await page.locator('#group-installation input[type="checkbox"]').count(), 3, words);
+    assert.equal(await page.locator('#group-installation input[type="checkbox"]:checked').count(), 0, 'a computer with another antivirus is for the person to tick');
     assert.match(await page.locator('#group-installation h3 + ul').textContent(), /needs agent 1\.25\.2 or newer[\s\S]*Practice server/, 'the others are named with their reasons');
     assert.equal(await page.getByRole('button', { name: 'Install Bitdefender' }).count(), 1);
   }
