@@ -392,9 +392,9 @@ const SCREEN_STATES = {
     { state: 'setup-connected-client', query: 'tab=setup&client_id=10', connected: true },
     { state: 'setup-new-client', query: 'tab=setup&client_id=40', connected: true, roles: ['admin'] },
     { state: 'setup-plan-failed', query: 'tab=setup&client_id=20', dataset: 'progress', connected: true, roles: ['admin'] }],
-  // Four computers that can be installed on together, and a server that has to be installed on by itself.
+  // Computers that can be installed on together, one with an agent that is too old, and a server that has to be installed on by itself.
   'bitdefender_group.php': [{ state: 'review', connected: true, roles: ['tech'],
-    query: 'client_id=10&' + ['bd_sophos', 'bd_other_av', 'bd_consumer', 'bd_no_av', 'server'].map((name) => 'agent_ids%5B%5D={agent.' + name + '}').join('&') }],
+    query: 'client_id=10&' + ['bd_sophos', 'bd_other_av', 'bd_consumer', 'bd_empty', 'bd_no_av', 'server'].map((name) => 'agent_ids%5B%5D={agent.' + name + '}').join('&') }],
   'bitdefender_review.php': [{ state: 'live', query: 'client_id=10&agent_id={agent.bd_other_av}', connected: true, roles: ['tech'] }],
   'unifi_account.php': [{ state: 'default' }, { state: 'connected', connected: true }],
   // A newly provisioned MSP that is still in onboarding, signed in through 8 West ID (a gallery-signed token).

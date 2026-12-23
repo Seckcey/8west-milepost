@@ -132,17 +132,17 @@ function mp_bd_protection_client(array $local, array $report, ?array $accountEnd
         if ($connected && !isset($refs[$link['endpoint_ref']])) $old[(int)$link['agent_id']] = true;
     }
     $links = array_filter($links, static fn(array $link): bool => isset($refs[$link['endpoint_ref']]));
-    $claimed = array_column($links, 'agent_id', 'endpoint_ref');
-    $linked = $loose = $unowned = [];
+    $claims = [];
+    foreach ($links as $link) $claims[$link['endpoint_ref']][(int)$link['agent_id']] = true;
+    $linked = $loose = $unclaimed = [];
     foreach (mp_bd_workspace_links($items, $links, $agents, $tenantId) as $item) {
         if ($item['milepost_linked']) {
             $linked[$item['milepost_agent_id']] = $item;
         } elseif ($connected) {
-            // The panel selects one agent. A different agent's link outside that selection is not a loose name.
             $ref = $item['endpoint_ref'];
-            if ($item['mapping_state'] !== 'needs_review' && (isset($claimed[$ref]) || !empty($refs[$ref]['milepost_linked']))) continue;
-            $unowned[$ref] = $item;
-            foreach (mp_bd_workspace_match_names($item['name'] ?? '', $item['fqdn'] ?? '') as $name) $loose[$name][$ref] = true;
+            if (!empty($refs[$ref]['milepost_linked'])) $claims[$ref][(int)$refs[$ref]['milepost_agent_id']] = true;
+            if (!isset($claims[$ref])) $unclaimed[$ref] = $item;
+            foreach (mp_bd_workspace_match_names($item['name'] ?? '', $item['fqdn'] ?? '') as $name) $loose[$name][$ref] = $claims[$ref] ?? [];
         }
     }
     $counts = array_fill_keys(array_keys(MP_BD_COMPUTER_STATES), 0);
@@ -150,16 +150,19 @@ function mp_bd_protection_client(array $local, array $report, ?array $accountEnd
     foreach ($agents as $agent) {
         $id = (int)$agent['id'];
         $names = mp_bd_workspace_match_names($agent['hostname'] ?? '', $agent['display_name'] ?? '');
-        $unanswered = static fn(array $byRef): bool => array_diff_key($byRef, $rejected[$id] ?? []) !== [];
+        // A record that only other computers claim says nothing about this one, whatever its name. The panel selects one agent,
+        // so the claiming one can be outside that selection.
+        $possible = static fn(array $byRef): bool => array_filter(array_diff_key($byRef, $rejected[$id] ?? []),
+            static fn(array $claims): bool => $claims === [] || isset($claims[$id])) !== [];
         $status = mp_bd_protection_status(['platform' => mp_agent_platform($agent),
             'agent_last_seen_at' => $agent['last_seen_at'] ?? null, 'heartbeat_secs' => $agent['heartbeat_secs'] ?? 60,
             'report' => $report, 'endpoint' => $connected ? ($linked[$id] ?? null) : null,
             'account_endpoint' => !$connected ? ($linked[$id] ?? null) : null,
-            'possible_match' => array_filter(array_intersect_key($loose, array_flip($names)), $unanswered) !== [],
+            'possible_match' => array_filter(array_intersect_key($loose, array_flip($names)), $possible) !== [],
             'stale_link' => isset($old[$id])] + ($local['evidence'][$id] ?? []), $now);
         if (!empty($status['name_only'])) {
-            // The live review asks about the computer's own name only, as bd_match_result() does.
-            $named = bd_deploy_match_candidates($agent, array_diff_key($unowned, $rejected[$id] ?? []));
+            // As in bd_match_result(): the live review asks about the computer's own name only, and never about a claimed record.
+            $named = bd_deploy_match_candidates($agent, array_diff_key($unclaimed, $rejected[$id] ?? []));
             $status['own_name'] = $named['name'] !== [] || $named['fqdn'] !== [];
         }
         $computers[$id] = $status;

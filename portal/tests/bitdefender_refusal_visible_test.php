@@ -47,8 +47,8 @@ function db(): PDO
     static $db;
     if ($db) return $db;
     $db = new PDO('sqlite::memory:', null, null, [PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
-    $db->exec("CREATE TABLE tenants(id,slug,status);
-        INSERT INTO tenants VALUES(1,'8west','active');
+    $db->exec("CREATE TABLE tenants(id,slug,status,name);
+        INSERT INTO tenants VALUES(1,'8west','active','Sample IT');
         CREATE TABLE clients(id INTEGER,tenant_id INTEGER,name,suite_customer_id);
         INSERT INTO clients VALUES(1,1,'Sample',NULL);
         CREATE TABLE agents(id INTEGER,tenant_id INTEGER,client_id INTEGER,hostname,display_name,os_name,

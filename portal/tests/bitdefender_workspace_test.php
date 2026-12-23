@@ -256,6 +256,12 @@ bd_workspace_check(str_contains($html, '<section id="client-installation" class=
 bd_workspace_check(str_contains($html, 'Install on &lt;i&gt;pc&lt;/i&gt;') && str_contains($html, 'data-bd-last-known') && str_contains($html, 'Not &lt;b&gt;listed&lt;/b&gt;.') && str_contains($html, 'Checked 6 minutes ago ('), 'until then the page shows what is known and when it was checked');
 bd_workspace_check(!str_contains($html, 'method="post"') && !str_contains($html, 'review_token') && !str_contains($html, 'package_ref') && !str_contains($html, 'INSTALL BITDEFENDER'), 'before the review there is no package choice and nothing to submit');
 bd_workspace_check(!str_contains($html, 'assets/js/bitdefender-saved.js') && str_contains($html, 'assets/js/bitdefender-panel.js') && str_contains($html, '<h2 id="client-computers">'), 'the client\'s list stays below, without its background check');
+$installable = static fn(int $id): array => ['agent' => ['id' => $id] + $pc, 'state' => $state, 'no_av' => false, 'client' => 'Dune', 'name' => "pc-$id",
+    'status' => ['key' => 'unprotected', 'label' => 'No 8 West Bitdefender', 'sentence' => 'Not listed.', 'button' => 'install', 'notes' => []]];
+$two = ['rows' => [$installable(4), $installable(5)], 'total' => 2, 'matches' => 2] + $list;
+bd_workspace_check(substr_count($show($computers(['list' => $two])), 'name="agent_ids[]"') === 2, 'several computers can be chosen in the client\'s list');
+$below = $show(['list' => $two] + $chosen);
+bd_workspace_check(!str_contains($below, 'agent_ids') && !str_contains($below, 'bd-group') && substr_count($below, 'data-bd-computer-row') === 2, 'but not below a chosen computer: the script that counts them is not on that page');
 bd_workspace_check(str_contains($show(['installNotice' => ['ok', 'Queued <b>now</b>.']] + $chosen), '<p role="status" class="bd-notice">Queued &lt;b&gt;now&lt;/b&gt;.</p>'), 'what the installation said is shown at once');
 $gone = $show(['installNotice' => ['err', 'This computer is unavailable.'], 'computer' => null] + $chosen);
 bd_workspace_check(str_contains($gone, '<p role="alert" class="alert">This computer is unavailable.</p>') && !str_contains($gone, 'data-bd-panel-src') && !str_contains($gone, 'bitdefender-panel.js'), 'a computer that is gone has a notice and no review');

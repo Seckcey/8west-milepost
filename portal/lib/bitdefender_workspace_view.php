@@ -66,7 +66,7 @@ function mp_bd_auto_render_queue(?array $requests, int $clientId, bool $canRetry
 function mp_bd_workspace_results(array $m): void
 {
     match ($m['query']['tab']) {
-        'computers' => mp_bd_saved_render_results($m['list'], $m['view'], $m['clientId'], $m['clientNames'], $m['now']),
+        'computers' => mp_bd_saved_render_results($m['list'], $m['view'], $m['clientId'], $m['clientNames'], $m['now'], !isset($m['query']['agent_id'])),
         'products' => mp_bd_workspace_package_results($m),
         'billing' => mp_bd_workspace_license_results($m),
         'setup' => mp_bd_workspace_setup_results($m),

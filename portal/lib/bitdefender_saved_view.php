@@ -182,8 +182,9 @@ function mp_bd_saved_render_button(string $button, array $agent): void
  *
  * @param array $list what mp_bd_saved_computers() returned
  * @param array{state:string,q:string,page:int} $view what mp_bd_saved_list_query() returned
+ * @param bool $choosing whether several computers can be ticked here: that needs the list's script
  */
-function mp_bd_saved_render_results(array $list, array $view, int $clientId, array $clientNames, ?int $now = null): void
+function mp_bd_saved_render_results(array $list, array $view, int $clientId, array $clientNames, ?int $now = null, bool $choosing = true): void
 {
     $now ??= time();
     $total = $list['total'];
@@ -193,7 +194,7 @@ function mp_bd_saved_render_results(array $list, array $view, int $clientId, arr
     $tiles = ['unprotected' => (int)$list['no_av'] . ' with no antivirus seen', 'look' => 'each one says what to do', 'installing' => 'this list updates by itself',
         'protected' => 'of ' . (int)$list['covered'] . ' checked', 'unknown' => $unchecked > 0 ? (int)$unchecked . ' without a current check' : 'not enough evidence to decide'];
     // Servers are installed one at a time, and one computer alone has its own button.
-    $pick = static fn(array $row): bool => $clientId > 0 && $row['status']['button'] === 'install' && mp_os_name_is_workstation((string)$row['agent']['os_name']);
+    $pick = static fn(array $row): bool => $choosing && $clientId > 0 && $row['status']['button'] === 'install' && mp_os_name_is_workstation((string)$row['agent']['os_name']);
     $picking = count(array_filter($list['rows'], $pick)) > 1;
     ?>
 <div data-bd-saved-results>

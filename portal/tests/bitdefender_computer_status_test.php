@@ -83,6 +83,18 @@ $row([$unknown, 'Open computer', 'Assign this computer to a client first.'], $st
 $row([$unknown, 'Open computer', 'This connection returns test data, not a real report.'], $status(['report' => ['state' => 'mock']]), 'test data');
 $row([$unknown, 'Open computer', "Milepost doesn't know which system this computer runs."], $status(['platform' => 'unknown']), 'unknown system');
 
+/* Only a Windows computer has a Bitdefender card on its page. Nothing leads any other to one: its report is in GravityZone. */
+foreach (['macos', 'linux'] as $platform) {
+    $on = static fn(array $evidence, array $over = []): array => $status(['platform' => $platform] + $evidence, $over);
+    $row(['Protected', null, 'Bitdefender reports this computer is protected and up to date.'], $on(['endpoint' => $current]), "protected, $platform");
+    $row([$look, null, 'Bitdefender reports an infection on this computer. Look in GravityZone to see what to do.'], $on(['endpoint' => ['malware' => ['infected' => 'yes']] + $current]), "infection, $platform");
+    $row([$look, null, 'Bitdefender is installed but its license is expired. Check the license in GravityZone.'], $on(['endpoint' => ['license_state' => 'expired'] + $current]), "licence, $platform");
+    $row([$look, 'Check now', $unread], $on(['endpoint' => ['detail_state' => 'unavailable'] + $current]), "details unreadable, $platform");
+    foreach ([null, 'match_needs_answer'] as $refusal) {
+        $row([$look, null, 'Bitdefender lists a computer with this name. Check in GravityZone whether it is this one.'], $on(['possible_match' => true], ['refusal' => $refusal]), "a shared name, $platform");
+    }
+}
+
 /* An installation that is still open beats the report, also an old one that says something else. */
 $installation = static fn(string $state, string $reason = ''): array => ['state' => $state, 'state_reason' => $reason];
 $open = [
@@ -223,7 +235,7 @@ $pc = ['id' => 11, 'client_id' => 6, 'os_name' => 'Windows 11 Pro'];
 $card = 'agent.php?id=11&tab=actions#bitdefender-deploy';
 $review = 'bitdefender.php?tab=computers&client_id=6&agent_id=11#client-installation';
 $places = ['install' => $review, 'update_agent' => 'agent.php?id=11&tab=details#agent-update', 'set_up_client' => 'bitdefender.php?tab=setup&client_id=6',
-    'open_packages' => 'bitdefender.php?tab=products&client_id=6', 'open_report' => $card, 'check_now' => 'bitdefender.php?tab=computers&client_id=6#client-computers',
+    'open_packages' => 'bitdefender.php?tab=products&client_id=6', 'open_report' => $card, 'check_now' => 'bitdefender.php?tab=computers&client_id=6#check-now',
     'answer' => $review, 'open_computer' => $card, 'watch_progress' => 'bitdefender_progress_view.php?id=11', 'check_computer' => $card];
 $same(array_keys(MP_BD_COMPUTER_BUTTONS), array_keys($places), 'every button has a place');
 foreach ($places as $button => $url) $same($url, mp_bd_computer_button_url($button, $pc), $button);

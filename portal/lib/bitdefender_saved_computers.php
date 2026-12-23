@@ -37,30 +37,49 @@ function mp_bd_saved_links(PDO $pdo): array
     return $st->fetchAll(PDO::FETCH_ASSOC);
 }
 
-/** Each computer's installation, as its own page picks it: the open one, else the newest. The package's parts only while one can keep it open. */
+/**
+ * Each computer's installation, as its own page picks it: the open one, else the newest. The approved package's parts
+ * come along while one of them can keep it open, and only for the client that approved it: the computer may have moved.
+ */
 function mp_bd_saved_installations(PDO $pdo, int $clientId): array
 {
     $in = static fn(array $states): string => "d.state IN ('" . implode("','", $states) . "')";
-    $st = tenant_prepare($pdo, "SELECT d.agent_id, d.state, d.state_reason, d.created_at, d.updated_at, JSON_EXTRACT(r.package_facts, '$.modules') AS modules
+    $st = tenant_prepare($pdo, "SELECT d.agent_id, d.state, d.state_reason, d.idempotency_key, d.created_at, d.updated_at,
+            r.company_ref, JSON_EXTRACT(r.package_facts, '$.modules') AS modules
         FROM bitdefender_deployments d JOIN agents a ON a.id = d.agent_id AND a.tenant_id = :agent_tenant
-        LEFT JOIN bitdefender_customer_deployments r ON r.tenant_id = d.tenant_id AND r.deployment_id = d.id AND " . $in(BD_MISSING_PARTS_STATES) . '
+        LEFT JOIN clients c ON c.id = a.client_id AND c.tenant_id = :client_tenant
+        LEFT JOIN bitdefender_customer_deployments r ON r.tenant_id = d.tenant_id AND r.deployment_id = d.id
+            AND r.client_id = c.id AND r.customer_id = c.suite_customer_id AND " . $in(BD_MISSING_PARTS_STATES) . '
         WHERE d.tenant_id = :tenant AND a.is_archived = 0' . ($clientId > 0 ? ' AND a.client_id = :client' : '') . '
         ORDER BY d.agent_id, ' . $in(bd_deploy_terminal_states()) . ', d.id DESC');
-    $st->execute(['tenant' => tenant_require(), 'agent_tenant' => tenant_require()] + ($clientId > 0 ? ['client' => $clientId] : []));
+    $st->execute(['tenant' => tenant_require(), 'agent_tenant' => tenant_require(), 'client_tenant' => tenant_require()] + ($clientId > 0 ? ['client' => $clientId] : []));
     $out = [];
     while ($row = $st->fetch(PDO::FETCH_ASSOC)) $out[(int)$row['agent_id']] ??= $row;
     return $out;
 }
 
-/** What Milepost knows about one computer beside the report's verdict. $checkedAt is when that report was read. */
-function mp_bd_saved_facts(array $agent, array $verdict, ?array $installation, string $report, int $checkedAt): array
+/**
+ * The record of an installation that is not linked to one yet, chosen as the live check does (bd_customer_reconcile):
+ * the only one with this computer's name, unless Milepost would have to ask. For showing only, so nothing is saved.
+ */
+function mp_bd_saved_named_record(PDO $pdo, array $agent, array $installation, array $endpoints): ?array
+{
+    try {
+        $items = bd_match_items($pdo, (int)$agent['id'], $endpoints, $installation['company_ref']);
+        $match = bd_deploy_match_confidence($agent, $items, bd_customer_must_ask($pdo, $installation, $agent, $endpoints));
+    } catch (BdMatchAnswersUnavailable) { return null; }
+    return bd_deploy_match_autolink($match) ? array_column($items, null, 'endpoint_ref')[$match['endpoint_ref']] : null;
+}
+
+/** What Milepost knows about one computer beside the report's verdict. $checkedAt is when that report was read, $record this computer's part of it. */
+function mp_bd_saved_facts(array $agent, array $verdict, ?array $installation, ?array $record, string $report, int $checkedAt): array
 {
     $decision = mp_agent_job_decision($agent, 'bitdefender_install');
     $modules = json_decode((string)($installation['modules'] ?? ''), true);
     return ['report' => $report, 'checked_at' => $checkedAt, 'platform' => mp_agent_platform($agent), 'online' => agent_is_online($agent),
         'refusal' => !empty($verdict['own_name']) ? 'match_needs_answer' : ($decision['ok'] ? null : $decision['reason']),
-        'missing_parts' => is_array($modules) && isset($verdict['record'])
-            ? bd_customer_missing_parts($verdict['record'], ['package' => ['modules' => $modules]], $installation, $checkedAt) : null];
+        'missing_parts' => is_array($modules) && $record !== null
+            ? bd_customer_missing_parts($record, ['package' => ['modules' => $modules]], $installation, $checkedAt) : null];
 }
 
 /**
@@ -187,7 +206,9 @@ function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $cl
             if ($unread !== null) $state = ['why' => $unread, 'since' => null] + $state;
             unset($row['rtp'], $row['sampled_at']);
             $installation = $installations[$agent] ?? null;
-            $status = mp_bd_computer_status($state, $installation, mp_bd_saved_facts($row, $state, $installation, $report['state'], strtotime($report['checked_at'])));
+            if (($installation['company_ref'] ?? '') !== ($own['company_ref'] ?? '')) unset($installation['modules']);   // approved for another company than this report is about
+            $record = $state['record'] ?? (isset($installation['modules']) ? mp_bd_saved_named_record($pdo, $row, $installation, $endpoints) : null);
+            $status = mp_bd_computer_status($state, $installation, mp_bd_saved_facts($row, $state, $installation, $record, $report['state'], strtotime($report['checked_at'])));
             $result['total']++;
             $result['counts'][$status['key']]++;
             if ($used !== []) $result['covered']++;

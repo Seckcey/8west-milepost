@@ -229,6 +229,14 @@ $old = ['answers' => [['agent_id' => 101, 'endpoint_ref' => $live, 'decision' =>
 protection_check($ask([], $old)['key'] === 'unprotected', 'an answered record asks nothing more');
 $two = $verdict([$stranger, ['endpoint_ref' => $dead, 'name' => 'FRONT-DESK'] + $stranger], ['links' => []] + $old, ['display_name' => 'Front-desk']);
 protection_check($two['name_only'] && !$two['own_name'], 'the own name is answered, and the display name still only a hint');
+// Who claims a record decides whether its name may mean this computer. A claim can come from outside the selection, as 104 and 105 do.
+$claims = static fn(array $ids, array $record = []): array => $verdict([$record + $stranger],
+    ['links' => array_map(static fn(int $id): array => ['agent_id' => $id, 'endpoint_ref' => $live], $ids)]);
+foreach ([[104], [104, 105]] as $others) protection_check($claims($others)['key'] === 'unprotected' && $claims($others)['may_install'], count($others) . ' other computers claim it, so it says nothing about this one');
+foreach ([$claims([101, 104]), $claims([101], ['milepost_linked' => true, 'milepost_agent_id' => 104])] as $shared) {
+    protection_check($shared['key'] === 'look' && $shared['name_only'] && !$shared['may_install'], 'this computer claims it too: someone has to look');
+    protection_check(!$shared['own_name'], 'but the review asks nothing about a record that is claimed');
+}
 // A verdict that rests on one record names it.
 protection_check($verdict([$well], [])['record']['endpoint_ref'] === $live && $ask([], ['links' => [['agent_id' => 101, 'endpoint_ref' => $live]]])['record']['name'] === 'LAB-101', 'the record this is about');
 protection_check(!isset($hint['record']) && !isset($ask([])['record']) && !isset($rejected['record']), 'a hint or a rejected record is not the computer\'s own');

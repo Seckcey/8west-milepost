@@ -117,15 +117,18 @@ function mp_bd_computer_report_row(array $verdict, array $computer): array
     $report = $computer['report'] ?? 'unavailable';
     $platform = $computer['platform'] ?? 'unknown';
     $refusal = $computer['refusal'] ?? null;
+    // Only a Windows computer has a Bitdefender card on its page. For any other the report is in GravityZone alone.
+    $card = $platform === 'windows';
     $noReport = MP_BD_REFUSAL_STATUS['customer_evidence_unavailable'];
     $why = $verdict['why'] ?? $noReport[2];
     switch ($verdict['key'] ?? null) {
         case 'protected':
-            return ['protected', 'open_report', 'Bitdefender reports this computer is protected and up to date.'];
+            return ['protected', $card ? 'open_report' : null, 'Bitdefender reports this computer is protected and up to date.'];
         case 'look':
             // Milepost asks only about the computer's own name. A shared display name is a hint without a question.
+            if (!empty($verdict['name_only']) && !$card) return ['look', null, 'Bitdefender lists a computer with this name. Check in GravityZone whether it is this one.'];
             if (!empty($verdict['name_only'])) return $refusal === 'match_needs_answer' ? MP_BD_REFUSAL_STATUS[$refusal] : ['look', 'open_computer', $why];
-            return mp_bd_computer_look_row($why, $verdict['record'] ?? null, $report);
+            return mp_bd_computer_look_row($why, $verdict['record'] ?? null, $report, $card);
         case 'unprotected':
             if (in_array($platform, ['macos', 'linux'], true)) return MP_BD_REFUSAL_STATUS['platform_not_allowed'];
             if ($platform !== 'windows') return MP_BD_REFUSAL_STATUS['unknown_platform'];
@@ -143,7 +146,7 @@ function mp_bd_computer_report_row(array $verdict, array $computer): array
 }
 
 /** What to do about a computer that needs attention. The order is that of mp_bd_protection_status(). */
-function mp_bd_computer_look_row(string $why, ?array $endpoint, string $report): array
+function mp_bd_computer_look_row(string $why, ?array $endpoint, string $report, bool $card): array
 {
     if ($endpoint === null) {
         if ($report === 'not_connected') return ['look', 'set_up_client', 'Bitdefender is on this computer, but this client is not connected to Bitdefender. An admin connects it first.'];
@@ -156,9 +159,10 @@ function mp_bd_computer_look_row(string $why, ?array $endpoint, string $report):
     }
     $outdated = ($endpoint['security_agent']['signatures_outdated'] ?? '') === 'yes' || !empty($endpoint['product_outdated']);
     if (!$infected && !$outdated && in_array($endpoint['license_state'] ?? '', ['expired', 'pending_authentication'], true)) {
-        return ['look', 'open_report', $why . ' Check the license in GravityZone.'];
+        return ['look', $card ? 'open_report' : null, $why . ' Check the license in GravityZone.'];
     }
-    return ['look', 'open_report', preg_replace('/ Open the report\.$/D', '', $why) . ' Open the report to see what to do.'];
+    $why = preg_replace('/ Open the report\.$/D', '', $why);
+    return $card ? ['look', 'open_report', $why . ' Open the report to see what to do.'] : ['look', null, $why . ' Look in GravityZone to see what to do.'];
 }
 
 /** Where a button leads. Nothing happens there without a check of its own. */
@@ -172,7 +176,7 @@ function mp_bd_computer_button_url(string $button, array $agent): string
         'update_agent' => $computer . '&tab=details#agent-update',
         'set_up_client' => mp_bd_workspace_url('setup', $clientId),
         'open_packages' => mp_bd_workspace_url('products', $clientId),
-        'check_now' => mp_bd_workspace_url('computers', $clientId) . '#client-computers',
+        'check_now' => mp_bd_workspace_url('computers', $clientId) . '#check-now',   // bitdefender-saved.js asks at once
         'watch_progress' => 'bitdefender_progress_view.php?id=' . $id,
         // Only a client's Windows computer has a Bitdefender card.
         'open_report', 'open_computer', 'check_computer' => $computer

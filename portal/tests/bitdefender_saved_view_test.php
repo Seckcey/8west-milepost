@@ -33,8 +33,10 @@ $draw = static function (array $change = [], array $view = [], int $client = 21,
 if (in_array('--html', $argv, true)) {
     $many = array_map(static fn(int $id): array => $row($id, 'unprotected', "pc-$id", 'install'), range(1, 11));
     $quiet = [$row(1, 'unknown', 'front', 'check_now'), $row(2, 'protected', 'back-office')];
+    $later = [$front, $row(4, 'installing', 'till-4', 'watch_progress'), $row(5, 'unprotected', 'till-5', 'install'), $installing];
     echo json_encode(['page' => $draw(['rows' => $quiet]), 'fresh' => $draw(['rows' => $quiet, 'oldest' => $now, 'newest' => $now, 'matches' => 211, 'total' => 211], whole: false),
-        'all' => $draw(['rows' => $quiet], client: 0), 'installing' => $draw(), 'done' => $draw(['rows' => [$row(3, 'protected', 'till-3')]], whole: false), 'many' => $draw(['rows' => $many])], JSON_THROW_ON_ERROR);
+        'all' => $draw(['rows' => $quiet], client: 0), 'installing' => $draw(), 'done' => $draw(['rows' => [$row(3, 'protected', 'till-3')]], whole: false), 'many' => $draw(['rows' => $many]),
+        'later' => $draw(['rows' => $later], whole: false), 'last' => $draw(['rows' => [$front]], whole: false)], JSON_THROW_ON_ERROR);
     exit;
 }
 
@@ -76,11 +78,17 @@ sv_check(str_starts_with($rows($html)[0], ' data-bd-state="unprotected">') && st
 $button = static fn(string $row): array => preg_match_all('~<a class="btn-ghost btn-sm" href="([^"]+)"([^>]*)>([^<]+)</a>~', $row, $m, PREG_SET_ORDER) ? array_map(static fn(array $one): array => [html_entity_decode($one[1]), trim($one[2]), $one[3]], $m) : [];
 sv_check($button($rows($html)[0]) === [['bitdefender.php?tab=computers&client_id=21&agent_id=1#client-installation', '', 'Install']], 'one button');
 sv_check($button($rows($html)[2]) === [['bitdefender_progress_view.php?id=3', 'target="mp-bd-progress-3" rel="noopener"', 'Watch progress']], 'progress has a window of its own');
-sv_check($button($rows($draw(['rows' => [$row(5, 'unknown', 'x', 'check_now')]]))[0]) === [['bitdefender.php?tab=computers&client_id=21#client-computers', 'data-bd-check-row', 'Check now']], 'a row that needs a check asks for the client');
+sv_check($button($rows($draw(['rows' => [$row(5, 'unknown', 'x', 'check_now')]]))[0]) === [['bitdefender.php?tab=computers&client_id=21#check-now', 'data-bd-check-row', 'Check now']], 'a row that needs a check asks for the client');
 sv_check($button($rows($draw(['rows' => [$row(5, 'unprotected', 'mac', null, os: 'macOS 15')]]))[0]) === [], 'and none where Milepost can do nothing');
+preg_match('~<div class="mp-cards bd-tiles">.*?(?=<p )~s', $html, $tiles);
+preg_match('~<nav class="seg" aria-label="Show computers">.*?</nav>~s', $html, $filters);
 foreach (MP_BD_COMPUTER_STATUSES as $key => $label) {
-    sv_check(str_contains($html, 'aria-label="' . e($label) . ': ' . $list['counts'][$key] . '. Show these computers"') && str_contains($html, 'state=' . $key . '#client-computers"'), "a tile and a filter for $label");
+    $count = $list['counts'][$key];
+    $link = '<a %shref="bitdefender.php?tab=computers&amp;client_id=21&amp;state=' . $key . '#client-computers"';
+    sv_check(str_contains($tiles[0], sprintf($link, '') . ' aria-label="' . e($label) . ": $count. Show these computers\">$count</a>"), "a tile for $label");
+    sv_check(str_contains($filters[0], sprintf($link, 'class="seg-btn" ') . '>' . e($label) . " <small>$count</small></a>"), "a filter for $label");
 }
+sv_check(substr_count($tiles[0], '<a ') === 5 && substr_count($filters[0], '<a ') === 6 && str_contains($filters[0], '>All <small>210</small></a>'), 'and one for all of them');
 sv_check(!str_contains($html, 'Dune &amp; Co</td>') && str_contains($draw(client: 0), '<td data-label="Client">Dune &amp; Co</td>'), 'the client is named where there are several');
 sv_check(preg_match('/<form(?![^>]*method="get")/', $html) === 0, 'the list can submit nothing but a search');
 $view = ['state' => 'protected', 'q' => 'a&"b', 'page' => 2];
@@ -105,6 +113,10 @@ $server = $row(6, 'unprotected', 'dc', 'install', os: 'Windows Server 2022');
 $one = $draw(['rows' => [$front, $server, $installing]]);
 sv_check(!str_contains($one, 'type="checkbox"') && !str_contains($one, 'bd-group') && $button($rows($one)[1])[0][2] === 'Install', 'a server is installed by itself, and one computer alone needs no list');
 sv_check(!str_contains($draw(client: 0), 'type="checkbox"') && !str_contains($draw(client: 0), 'bd-group'), 'computers of several clients cannot be put together');
+ob_start();
+mp_bd_saved_render_results($list, $plain, 21, $names, $now, choosing: false);
+$below = (string)ob_get_clean();
+sv_check(!str_contains($below, 'type="checkbox"') && !str_contains($below, 'data-bd-pick') && !str_contains($below, 'bd-group') && $button($rows($below)[0])[0][2] === 'Install', 'without the script that counts them there is nothing to tick');
 
 /* ── The client's connection and the account ── */
 $unconnected = $draw(['report' => 'not_connected']);

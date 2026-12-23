@@ -70,11 +70,17 @@
       || (selection !== null && !selection.isCollapsed && now.contains(selection.anchorNode));
   }
 
+  /** Computers someone ticked stay ticked. Returns how many of them can no longer be chosen. */
   function show(fresh) {
+    const ticked = Array.from(results().querySelectorAll('[name="agent_ids[]"]:checked'), box => fresh.querySelector(`[name="agent_ids[]"][value="${box.value}"]`));
+    const left = ticked.filter(Boolean);
+    for (const box of left) box.checked = true;
     results().replaceWith(fresh);
+    if (left.length) picked(fresh.querySelector('#bd-group'));
     fresh.dispatchEvent(new CustomEvent('bd-results-shown', { bubbles: true }));
     waiting = null;
     showNew.hidden = true;
+    return ticked.length - left.length;
   }
 
   /** now: a person waits for this one, so it says what came of it. */
@@ -146,8 +152,8 @@
   showNew.addEventListener('click', () => {
     if (!waiting) return;
     const { fresh, said } = waiting;
-    show(fresh);
-    note.textContent = said;
+    const gone = show(fresh);
+    note.textContent = said + (gone === 0 ? '' : ` ${gone} ${gone === 1 ? 'computer' : 'computers'} you ticked can no longer be chosen.`);
     // The button is gone, so the keyboard goes to the results.
     const place = results().querySelector('[data-bd-computer-count]') || root.querySelector('h2');
     place.tabIndex = -1;
@@ -170,6 +176,14 @@
       press();
     });
   }
-  turn(() => check(false));
+  if (checkNow && location.hash === '#check-now') {
+    // Check now in the list of all clients leads here. A reload is an ordinary visit again.
+    const heading = root.querySelector('h2');
+    history.replaceState(history.state, '', '#' + heading.id);
+    heading.scrollIntoView();
+    press();
+  } else {
+    turn(() => check(false));
+  }
   setInterval(() => turn(follow), FOLLOW_MS);
 })();

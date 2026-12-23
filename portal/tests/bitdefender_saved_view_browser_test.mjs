@@ -15,7 +15,10 @@ const base = 'http://milepost.test/';
 const browser = await chromium.launch({ headless: true });
 const errors = [];
 
-/** answers: what each question to bitdefender_refresh.php returns, in order: a result word or an HTTP status. */
+/**
+ * answers: what each question to bitdefender_refresh.php returns, in order: a result word or an HTTP status.
+ * 'held' there, or held: true in fragment, waits for release(). html can depend on the address.
+ */
 async function open(answers, { html = '<div class="bd-workspace">' + computers.page + '</div>', fresh = computers.fresh, tab = 'computers', address = 'list', fragment = {}, review = [] } = {}) {
   const page = await browser.newPage();
   page.setDefaultTimeout(30000);
@@ -29,6 +32,7 @@ async function open(answers, { html = '<div class="bd-workspace">' + computers.p
   await page.route('**/*', async route => {
     const request = route.request();
     const url = new URL(request.url());
+    if (url.pathname.startsWith('/assets/css/')) return route.fulfill({ contentType: 'text/css', body: readFileSync(path.join(here, '../public', url.pathname), 'utf8') });
     if (url.pathname.startsWith('/assets/js/')) return route.fulfill({ contentType: 'text/javascript', body: readFileSync(path.join(here, '../public', url.pathname), 'utf8') });
     if (url.pathname === '/bitdefender_refresh.php') {
       asked.push([request.method(), Object.fromEntries(new URLSearchParams(request.postData()))]);
@@ -38,11 +42,12 @@ async function open(answers, { html = '<div class="bd-workspace">' + computers.p
     }
     if (url.searchParams.has('fragment')) {
       loaded.push(url.pathname + url.search);
-      const answer = url.pathname === '/bitdefender_review.php' ? review[Math.min(loaded.length, review.length) - 1] : fragment;
+      const { held, ...answer } = (url.pathname === '/bitdefender_review.php' ? review[Math.min(loaded.length, review.length) - 1] : fragment) ?? {};
+      if (held) await gate;
       return route.fulfill({ contentType: 'text/html', headers: { 'X-Milepost-Fragment': 'bitdefender-' + tab }, body: fresh, ...answer });
     }
     if (request.isNavigationRequest()) visited.push(url.pathname + url.search);
-    return request.isNavigationRequest() ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><meta charset="utf-8">' + html }) : route.fulfill({ status: 404 });
+    return request.isNavigationRequest() ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><meta charset="utf-8">' + (typeof html === 'function' ? html(url) : html) }) : route.fulfill({ status: 404 });
   });
   await page.goto(base + address);
   const note = page.locator('[data-bd-saved-note]');
@@ -207,6 +212,69 @@ try {
   assert.equal(await t.page.locator('[data-bd-picked]').textContent(), '10 computers chosen');
   await together();
   await t.page.waitForURL(url => url.pathname === '/bitdefender_group.php');
+
+  // Ticked while newer results are on their way, with Check now pressed as well: every tick stays, also in the new results.
+  const until = async done => { for (let i = 0; i < 400 && !done(); i++) await new Promise(resolve => setTimeout(resolve, 25)); };
+  const front = t => t.page.getByLabel('Choose <b>front</b>');
+  for (const [fresh, chosen, gone] of [[computers.later, '1 computer chosen', '1 computer you ticked can no longer be chosen.'], [computers.last, null, '2 computers you ticked can no longer be chosen.']]) {
+    t = await open(['saved', 'recent'], { html: workspace(computers.installing), fresh, fragment: { held: true } });
+    await until(() => t.loaded.length === 1);
+    await front(t).check();
+    await t.page.getByLabel('Choose till-4').check();
+    await t.now.click();
+    assert.equal(t.asked.length, 1, 'one question at a time');
+    t.release();
+    await t.page.waitForFunction(() => !document.querySelector('[data-bd-check-now]').hasAttribute('aria-disabled'));
+    assert.deepEqual([t.asked.length, t.loaded.length, await t.note.textContent()], [2, 2, 'Newer results are ready.']);
+    assert.deepEqual([await front(t).isChecked(), await t.page.getByLabel('Choose till-4').isChecked()], [true, true], 'nothing is taken away');
+    await t.offer.click();
+    assert.equal(await t.note.textContent(), 'Checked a moment ago. These are the newest results. ' + gone);
+    if (chosen === null) assert.equal(await t.page.locator('#bd-group').count(), 0);
+    else {
+      assert.deepEqual([await front(t).isChecked(), await t.page.getByLabel('Choose till-5').isChecked(), await t.page.locator('[data-bd-picked]').textContent()], [true, false, chosen]);
+    }
+  }
+
+  // The same while an installation is followed: a tick made after that request started stays, and Check now waits its turn.
+  t = await open(['recent'], { html: workspace(computers.installing), fresh: computers.done, fragment: { held: true } });
+  await t.settle();
+  await tick(t, 30);
+  await until(() => t.loaded.length === 1);
+  await front(t).check();
+  await t.now.click();
+  assert.equal(t.asked.length, 1, 'one thing at a time');
+  t.release();
+  await t.page.waitForFunction(() => !document.querySelector('[data-bd-check-now]').hasAttribute('aria-disabled'));
+  assert.deepEqual([t.asked.length, t.loaded.length, await t.note.textContent()], [2, 2, 'Newer results are ready.']);
+  assert.equal(await front(t).isChecked(), true);
+
+  // On a phone the box is big enough for a finger, and stands beside the name.
+  t = await open(['recent'], { html: '<link rel="stylesheet" href="/assets/css/bitdefender.css">' + workspace(computers.installing) });
+  await t.page.setViewportSize({ width: 390, height: 800 });
+  for (const row of await t.page.locator('[data-bd-computer-row]:has([name="agent_ids[]"])').all()) {
+    await row.locator('.bd-device-name').evaluate(name => { name.textContent = 'reception-'.repeat(12); });
+    const box = await row.locator('[name="agent_ids[]"]').boundingBox();
+    const name = await row.locator('.bd-device-name').boundingBox();
+    const line = await row.boundingBox();
+    assert.ok(box.width >= 24 && box.height >= 24, `a box of ${box.width} by ${box.height}`);
+    assert.ok(name.x + name.width <= box.x && box.x + box.width <= line.x + line.width, 'the name ends before the box, and the box within the row');
+    assert.ok(box.y >= line.y && box.y < name.y + name.height, 'on the line of the name');
+  }
+
+  // Check now in the list of all clients opens the client and checks it there. A reload after that is an ordinary visit.
+  t = await open(['recent', 'held', 'recent'], { html: url => workspace(url.searchParams.get('client_id') === '21' ? computers.page : computers.all) });
+  await t.settle();
+  await t.page.locator('[data-bd-check-row]').click();
+  await until(() => t.asked.length === 2);
+  assert.deepEqual(t.asked.map(([, sent]) => [sent.client_id, sent.now]), [['0', undefined], ['21', '1']], 'the click is the check');
+  assert.equal(await t.note.textContent(), 'Asking Bitdefender…');
+  t.release();
+  await t.isNew();
+  assert.equal(await t.note.textContent(), 'Results updated.');
+  assert.equal(new URL(t.page.url()).hash, '#client-computers');
+  await t.page.reload();
+  await t.settle();
+  assert.equal(t.asked[2][1].now, undefined);
 
   // A row that needs a check uses the page's own button. Results that arrive meanwhile are not held back by it.
   t = await open(['recent', 'saved']);

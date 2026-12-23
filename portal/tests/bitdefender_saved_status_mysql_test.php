@@ -11,7 +11,7 @@ $gateway = ['enabled' => true, 'base_url' => 'https://gateway.example.invalid', 
 foreach (['2026-09-11_bitdefender_deployments.sql', '2026-09-14_bitdefender_customer_deployments.sql', '2026-12-22_bitdefender_install_recovery.sql'] as $migration) {
     mp_test_execute_sql_file($pdo, mp_test_migration($migration));
 }
-$pdo->exec('ALTER TABLE clients ADD suite_customer_id CHAR(36)');
+$pdo->exec('ALTER TABLE clients ADD suite_customer_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL');   // as in production
 $pdo->exec('CREATE TABLE agent_metric_samples(agent_id INT UNSIGNED, metric_key VARCHAR(40), instance VARCHAR(64), value DOUBLE, sampled_at DATETIME, PRIMARY KEY(agent_id,metric_key,instance,sampled_at))');
 $customer = static fn(int $n): string => sprintf('%08d-89ab-4def-8123-456789abcdef', $n);
 $company = static fn(int $n): string => 'cmp_' . sprintf('%032d', $n);
@@ -559,10 +559,11 @@ $refresh(1, 'computers');
 ft_same(['unprotected', 'install'], $steps($list(1))['PC-3'], 'after the next check that check decides');
 $pdo->exec('DELETE FROM bitdefender_deployments');
 // The part of the package that keeps an installation open, from the saved report.
-$pdo->exec("INSERT INTO jobs(id,agent_id,job_type,payload,status) VALUES(900,10,'bitdefender_install','{}','done')");
+$job = mp_job_insert($pdo, 10, 1, 'bitdefender_install', '{}');
+$pdo->exec("UPDATE jobs SET status='done' WHERE id=$job");
 $parts = $installation(10, 'policy_applied', 600, '', $ref(1));
-$receipt = $pdo->prepare("INSERT INTO bitdefender_customer_deployments(deployment_id,tenant_id,client_id,job_id,tenant_slug,customer_id,company_ref,mapping_revision,package_facts) VALUES(?,1,1,900,'8west',?,?,1,?)");
-$receipt->execute([$parts, $customer(1), $company(1), json_encode(['name' => 'Package', 'modules' => $modules])]);
+$receipt = $pdo->prepare("INSERT INTO bitdefender_customer_deployments(deployment_id,tenant_id,client_id,job_id,tenant_slug,customer_id,company_ref,mapping_revision,package_facts) VALUES(?,1,1,?,'8west',?,?,1,?)");
+$receipt->execute([$parts, $job, $customer(1), $company(1), json_encode(['name' => 'Package', 'modules' => $modules])]);
 $confirming = 'Installed. Waiting for Bitdefender to confirm it.';
 ft_same(['installing', 'watch_progress', $confirming, []], $short($status('PC-1')), 'every part is on, and Bitdefender has not confirmed the installation');
 $g->computers[1][0] = $computer(1, 'PC-1', ['last_seen_at' => gmdate('Y-m-d\TH:i:s\Z'), 'modules' => ['edr_sensor' => 'disabled'] + $modules]);
@@ -570,6 +571,35 @@ $refresh(1, 'computers');
 $off = 'Bitdefender is on this computer, but these parts of the package are still off: EDR sensor.';
 ft_check(str_starts_with($status('PC-1')['sentence'], $off), 'the part that is off');
 ft_check(str_starts_with($status('PC-1', now: $read(1, 'computers')['checked_at'] + 3000)['sentence'], $off), 'as long as that check is shown');
+// A first installation is linked to no record yet. Like the computer's own page, the list then goes by its name, and names nothing where Milepost would ask.
+$pdo->exec('UPDATE bitdefender_deployments SET endpoint_ref=NULL');
+$pdo->exec('DELETE FROM bitdefender_match_decisions WHERE agent_id=10');
+ft_check(str_starts_with($status('PC-1')['sentence'], $off), 'the part that is off, before the record is linked');
+$g->computers[1][2] = $computer(3, 'PC-1');
+$refresh(1, 'computers');
+ft_same($confirming, $status('PC-1')['sentence'], 'two records with this name: nobody knows which one it is');
+$g->computers[1][2] = $computer(3, 'NOT-OURS');
+$refresh(1, 'computers');
+$pdo->exec("UPDATE agents SET hostname='PC-3' WHERE id=10");
+ft_same($confirming, $status('PC-3')['sentence'], 'nor when another computer here has the name too');
+$pdo->exec("UPDATE agents SET hostname='PC-1' WHERE id=10");
+// The package belongs to the client and the company it was approved for. After a move nothing of it is even read.
+$approved = static fn(int $client): array => array_intersect_key(mp_bd_saved_installations($pdo, $client)[10], ['state' => 1, 'company_ref' => 1]) + ['parts' => isset(mp_bd_saved_installations($pdo, $client)[10]['modules'])];
+$known = ['state' => 'policy_applied', 'company_ref' => $company(1), 'parts' => true];
+$nothing = ['company_ref' => null, 'parts' => false] + $known;
+ft_same($known, array_replace($known, $approved(1)), 'the approved package, for its own client');
+$pdo->exec('UPDATE agents SET client_id=3 WHERE id=10');
+ft_same($nothing, array_replace($nothing, $approved(3)), 'the installation goes along to another client, its package does not');
+ft_same(['installing', 'watch_progress', $confirming, []], $short($status('PC-1', 3)), 'and the row there says only what is known');
+$pdo->exec('UPDATE agents SET client_id=1 WHERE id=10');
+$pdo->prepare('UPDATE clients SET suite_customer_id=? WHERE id=1')->execute([$customer(8)]);
+ft_same($nothing, array_replace($nothing, $approved(1)), 'the same when this client is another customer by now');
+$pdo->prepare('UPDATE clients SET suite_customer_id=? WHERE id=1')->execute([$customer(1)]);
+$pdo->prepare('UPDATE bitdefender_customer_deployments SET company_ref=?')->execute([$company(8)]);
+ft_same($confirming, $status('PC-1')['sentence'], 'or was connected to another company when it was approved');
+$pdo->prepare('UPDATE bitdefender_customer_deployments SET company_ref=?')->execute([$company(1)]);
+$pdo->prepare("INSERT INTO bitdefender_match_decisions(tenant_id,agent_id,client_id,company_ref,endpoint_ref,decision) VALUES(1,10,1,?,?,'same_computer')")->execute([$company(1), $ref(1)]);
+$pdo->prepare('UPDATE bitdefender_deployments SET endpoint_ref=?')->execute([$ref(1)]);
 $pdo->exec("UPDATE bitdefender_saved_status SET payload=JSON_REMOVE(payload,'$.d[0].security_agent.product_version','$.d[0].modules') WHERE kind='computers' AND scope_id=1");
 ft_same($confirming, $status('PC-1')['sentence'], 'an answer saved before names were kept names none');
 $pdo->exec('DELETE FROM bitdefender_customer_deployments');
