@@ -66,6 +66,8 @@ const MP_BD_REFUSALS_WITHOUT_STATUS = [
     'confirmation_mismatch', 'package_ref_invalid', 'package_not_offered', 'form_invalid', 'review_expired', 'review_changed', 'create_failed',
     'role_not_allowed', 'customer_authorization_changed', 'customer_ownership_changed', 'customer_mapping_changed', 'customer_request_changed',
     'benefit_refused', 'replacement_requires_preparation', 'replacement_not_included',
+    // Only about installing on several at once.
+    'group_too_many', 'group_other_client', 'group_server', 'group_included', 'group_old_record',
     // About the whole account.
     'tenant_not_enabled', 'customer_deployment_not_connected',
     // Never in the list: archived computers are left out, and the other is a programming error.
