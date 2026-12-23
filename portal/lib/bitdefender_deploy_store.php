@@ -664,6 +664,9 @@ function bd_deploy_allowed_tenant_slug(PDO $pdo, ?array $rawConfig): ?string
  * A caller supplying $clientRead has already checked the companies list. In that case,
  * a null $clientBound means the caller could not tell whether the client is linked.
  *
+ * $packagesRead comes with $clientRead: one read of both lists serves every computer of a group, and this
+ * computer asks for neither again.
+ *
  * @return array{
  *   packages:list<array<string,mixed>>, eligibility:array{ok:bool,reason:string},
  *   deployment:?array<string,mixed>, history:list<array<string,mixed>>,
@@ -671,7 +674,8 @@ function bd_deploy_allowed_tenant_slug(PDO $pdo, ?array $rawConfig): ?string
  * }|null
  */
 function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $rawConfig = null,
-    ?callable $transport = null, ?array $clientRead = null, ?array $protection = null, ?bool $clientBound = null): ?array
+    ?callable $transport = null, ?array $clientRead = null, ?array $protection = null, ?bool $clientBound = null,
+    ?array $packagesRead = null): ?array
 {
     if ($rawConfig === null) {
         $configured = cfg('security_gateway', []);
@@ -688,7 +692,9 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
     // it, and only that evidence can close it. The page shows what the ledger says afterwards.
     $providerEndpoint = null;
     $choices = [];
-    $readCustomer = static fn(string $tenant, string $customerId): array => bd_customer_read($tenant, $customerId, 'endpoints', $rawConfig, $transport);
+    $readCustomer = $packagesRead === null
+        ? static fn(string $tenant, string $customerId): array => bd_customer_read($tenant, $customerId, 'endpoints', $rawConfig, $transport)
+        : static fn(string $tenant, string $customerId): array => ($clientRead['binding']['customer_id'] ?? null) === $customerId ? $clientRead : ['ok' => false];
     // A deployment the agent's progress reports never settled is recovered from its job first, so
     // the provider reconcile below can pick it up in the same request.
     if ($deployment !== null && bd_deploy_state_in_flight((string)$deployment['state'])) {
@@ -743,7 +749,8 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
     $catalogueError = null;
     if (mp_bd_customer_deployment_pending($rawConfig, $slug)) {
         $owner = bd_customer_storage_ready($pdo) ? bd_customer_agent_owner($pdo, (int)$agentRow['id']) : null;
-        $catalogue = $owner === null ? ['ok' => false] : bd_customer_read($slug, $owner['suite_customer_id'], 'packages', $rawConfig, $transport);
+        $catalogue = $owner === null ? ['ok' => false] : ($packagesRead
+            ?? bd_customer_read($slug, $owner['suite_customer_id'], 'packages', $rawConfig, $transport));
         $inventory = $owner === null ? ['ok' => false] : ($clientRead
             ?? bd_customer_read($slug, $owner['suite_customer_id'], 'endpoints', $rawConfig, $transport));
         if (!empty($inventory['ok']) && ($inventory['binding']['customer_id'] ?? null) !== $owner['suite_customer_id']) {
@@ -860,6 +867,9 @@ function bd_deploy_refuse(array $user, array $agentRow, string $code, ?string $m
  * THAT response rather than from the form. A stale or forged reference therefore cannot smuggle a
  * different package, and cannot record a reassuring warning for a package that does remove things.
  *
+ * $clientReads are the lists a group read a moment ago for all its computers, instead of one live read each.
+ *
+ * @param ?array{packages:array,endpoints:array} $clientReads
  * @return array{0:string,1:string}
  */
 function bd_deploy_handle_request(
@@ -868,7 +878,8 @@ function bd_deploy_handle_request(
     array $user,
     array $post,
     ?array $rawConfig = null,
-    ?callable $transport = null
+    ?callable $transport = null,
+    ?array $clientReads = null
 ): array {
     if ($rawConfig === null) {
         $configured = cfg('security_gateway', []);
@@ -886,8 +897,9 @@ function bd_deploy_handle_request(
     }
 
     // The screens' protection verdict decides nothing here, so its reads are skipped.
-    $context = bd_deploy_page_context($pdo, $agentRow, $user, $rawConfig,
-        mp_security_gateway_within(mp_security_gateway_deadline(BD_DEPLOY_SUBMIT_SECONDS), $transport), protection: []);
+    $context = $clientReads === null ? bd_deploy_page_context($pdo, $agentRow, $user, $rawConfig,
+        mp_security_gateway_within(mp_security_gateway_deadline(BD_DEPLOY_SUBMIT_SECONDS), $transport), protection: [])
+        : bd_deploy_page_context($pdo, $agentRow, $user, $rawConfig, $transport, $clientReads['endpoints'], protection: [], packagesRead: $clientReads['packages']);
     if ($context === null) {
         return bd_deploy_refuse($user, $agentRow, 'tenant_not_enabled');
     }

@@ -175,13 +175,34 @@ function bd_customer_validate_job(PDO $pdo, array $deployment, array $raw, bool 
 /** Server-side review snapshot binds the confirmation to what the operator saw, the computer's name and possible records included. */
 function bd_customer_review(array &$session, array $owner, array $binding, array $packages, ?int $now = null, string $basis = 'ordinary', ?array $evidence = null): string
 {
+    return bd_customer_keep_review($session, ['owner' => $owner, 'binding' => $binding, 'packages' => $packages, 'basis' => $basis, 'evidence' => $evidence]
+        + bd_customer_review_keys(), $now);
+}
+
+/**
+ * One review of several computers of one client. Each keeps its own approval: what it rests on, and keys of its own.
+ *
+ * @param array<int,array{owner:array,basis:string,evidence:array}> $computers by agent id, from bd_group_review_context()
+ */
+function bd_customer_group_review(array &$session, array $binding, array $packages, array $computers, ?int $now = null): string
+{
+    return bd_customer_keep_review($session, ['binding' => $binding, 'packages' => $packages, 'computers' => array_map(static fn(array $computer): array =>
+        ['owner' => $computer['owner'], 'basis' => $computer['basis'], 'evidence' => $computer['evidence']] + bd_customer_review_keys(), $computers)], $now);
+}
+
+function bd_customer_review_keys(): array
+{
+    return ['idempotency_key' => 'bdc-' . bin2hex(random_bytes(16)), 'correlation_id' => mp_security_gateway_intent_id('corr')];
+}
+
+function bd_customer_keep_review(array &$session, array $review, ?int $now): string
+{
     $now ??= time();
     $bucket = is_array($session['bd_customer_reviews'] ?? null) ? $session['bd_customer_reviews'] : [];
     foreach ($bucket as $key => $value) if (!is_array($value) || ($value['expires'] ?? 0) < $now) unset($bucket[$key]);
     while (count($bucket) >= 8) array_shift($bucket);
     $token = bin2hex(random_bytes(24));
-    $bucket[$token] = ['owner' => $owner, 'binding' => $binding, 'packages' => $packages, 'basis' => $basis, 'evidence' => $evidence, 'expires' => $now + 900,
-        'idempotency_key' => 'bdc-' . bin2hex(random_bytes(16)), 'correlation_id' => mp_security_gateway_intent_id('corr')];
+    $bucket[$token] = $review + ['expires' => $now + 900];
     $session['bd_customer_reviews'] = $bucket; return $token;
 }
 
@@ -200,6 +221,10 @@ function bd_customer_review_refusal(array $session, mixed $token, ?int $now = nu
 function bd_customer_review_selection(array $session, mixed $token, array $owner, array $binding, array $package, ?int $now = null, ?array $evidence = null): ?array
 {
     $review = bd_customer_live_review($session, $token, $now);
+    if (isset($review['computers'])) {
+        $entry = $review['computers'][(int)$owner['id']] ?? null;
+        $review = $entry === null ? null : $entry + $review;
+    }
     if ($review === null || ($review['evidence'] ?? null) !== $evidence || !bd_customer_binding_same($binding, $review['binding'] ?? [])
         || (int)$owner['id'] !== (int)$review['owner']['id'] || (int)$owner['client_id'] !== (int)$review['owner']['client_id']
         || (int)$owner['tenant_id'] !== (int)$review['owner']['tenant_id'] || $owner['suite_customer_id'] !== $review['owner']['suite_customer_id']) return null;
