@@ -178,7 +178,7 @@ foreach (['no_package_available', 'match_needs_answer', 'deployment_in_flight', 
     install_check($inOrder($seen, e(bd_deploy_reason_text($reason)), 'Replacement recorded. Not installed yet.'), "$reason: and why");
 }
 // What stops only the recorded one is said before anyone presses, and it can be recorded again there.
-foreach (['replacement_other_requester', 'replacement_expired', 'customer_package_changed'] as $reason) {
+foreach (['replacement_other_requester', 'replacement_expired', 'customer_package_changed', 'review_changed'] as $reason) {
     $stopped = $replacement(['refusal' => $reason] + $waits);
     $why = e(mp_cprp_reason_text($reason));
     $html = $page(model: $stopped);

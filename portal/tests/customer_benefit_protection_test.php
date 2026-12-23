@@ -471,10 +471,12 @@ benefit_check([$first[0], $other[3], $again[3]] === ['err', 'started', 'recorded
     'an answer that is lost and asked for again starts and tells nothing twice');
 // The installation is there already, and only the answer about it is still on its way to the first. The second finds it and leaves the telling to the first.
 $outcome = static fn(string $id): array => tenant_query($pdo, 'SELECT gateway_outcome, allocation_id IS NOT NULL AS allocated FROM customer_benefit_protection_intents WHERE tenant_id = ? AND intent_id = ?', [7, $id])->fetch(PDO::FETCH_NUM);
-foreach (['arrives' => [['ok', 'started'], 'started'], 'is lost' => [['err', null], 'unknown']] as $label => [$told, $stored]) {
+foreach (['arrives' => [['ok', 'started'], 'started'], 'is lost' => [['err', null], 'unknown']] as $label => [$told, $stored]) foreach (['', ' after a try that reached nobody'] as $tried) {
     $pdo->exec("UPDATE bitdefender_deployments SET state = 'canceled' WHERE agent_id = 16");
     $jobs = benefit_count($pdo, 'jobs');
     [$together, $other] = [$review(), null];
+    if ($tried !== '') benefit_check(mp_cbp_handle_request($pdo, $ctxFor(16), $row(16), $tech, $customer, $package, $together, $lost)[0] === 'err'
+        && benefit_count($pdo, 'jobs') === $jobs, 'a try that reached nobody starts nothing');
     $underway = static function (mixed ...$sent) use (&$other, $label, $pdo, $ctxFor, $row, $tech, $customer, $package, $together, $transport): array {
         $answer = $transport(...$sent);
         $other = mp_cbp_handle_request($pdo, $ctxFor(16), $row(16), $tech, $customer, $package, $together, $transport);
@@ -482,7 +484,7 @@ foreach (['arrives' => [['ok', 'started'], 'started'], 'is lost' => [['err', nul
     };
     $first = mp_cbp_handle_request($pdo, $ctxFor(16), $row(16), $tech, $customer, $package, $together, $underway);
     benefit_check([$first[0], $first[3] ?? null] === $told && [$other[0], $other[3]] === ['ok', 'recorded'] && $first[2] === $other[2] && $outcome($first[2]) === [$stored, 1],
-        "the answer about a started installation $label: the second confirmation says it was recorded, the first what became of it");
+        "the answer about an installation started$tried $label: the second confirmation says it was recorded, the first what became of it");
     $again = mp_cbp_handle_request($pdo, $ctxFor(16), $row(16), $tech, $customer, $package, $together, $transport);
     benefit_check($again[3] === 'recorded' && $outcome($first[2]) === ['started', 1] && benefit_count($pdo, 'jobs') === $jobs + 1, "the answer $label: asking again tells of no other one");
 }

@@ -986,7 +986,8 @@ function mp_cbp_record_start(PDO $pdo, array $benefit, int $deploymentId, int $j
     if ($row['disposition'] !== 'recorded' || (string)$row['intent_revision'] !== $benefit['intent_revision']) {
         throw new MpBitdefenderDeployRefused('customer_request_changed');
     }
-    mp_cbp_intent_update($pdo, $row, ['disposition' => 'job_created', 'allocation_id' => $benefit['allocation_id'],
+    // Whatever an earlier try was told, the answer about this start is still to come.
+    mp_cbp_intent_update($pdo, $row, ['disposition' => 'job_created', 'gateway_outcome' => 'pending', 'allocation_id' => $benefit['allocation_id'],
         'protection_resource_id' => $benefit['protection_resource_id'], 'deployment_id' => $deploymentId, 'job_id' => $jobId], time());
 }
 

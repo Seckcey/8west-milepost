@@ -513,16 +513,23 @@ function mp_cprp_form_step(PDO $pdo, array $agentRow, mixed $stepRef): array
 }
 
 /**
- * Why this person cannot install a recorded step, as far as Milepost knows by itself, or null. The page asks before it
- * offers the button, and the installation asks again. Another operator never borrows the authority of the one who recorded it.
- * @param ?array $packages the packages the client has now, or null before they were read
+ * Why this person cannot install a recorded step, as far as Milepost knows by itself, or null. The page asks before it offers
+ * the button, the installation before it asks the Gateway and again under the locks. The step recorded last for a computer
+ * counts, whichever old computer it names. Another operator never borrows the authority of the one who recorded it.
+ * @param ?array $packages the packages the client has now, or null when they were not read
  */
-function mp_cprp_step_refusal(array $step, int $userId, ?array $packages): ?string
+function mp_cprp_step_refusal(PDO $pdo, array $step, int $userId, ?array $packages = null): ?string
 {
+    $computer = (int)$step['new_agent_id'];
+    $last = tenant_query($pdo, 'SELECT step_id FROM customer_protection_replacement_steps WHERE tenant_id = ? AND new_agent_id = ? ORDER BY id DESC LIMIT 1',
+        [tenant_require(), $computer])->fetchColumn();
     return match (true) {
+        $last !== $step['step_id'] => 'replacement_not_pending',
         (int)$step['requested_by'] !== $userId => 'replacement_other_requester',
         (int)strtotime((string)$step['review_expires_at'] . ' UTC') <= time() => 'replacement_expired',
         $packages !== null && (array_column($packages, 'facts_hash', 'package_ref')[$step['package_ref']] ?? null) !== $step['package_facts_hash'] => 'customer_package_changed',
+        !bd_match_review_holds($pdo, $computer, ['binding' => ['company_ref' => (string)$step['company_ref']], 'reviewed_at' => (string)$step['created_at']],
+            (string)$step['review_reference']) => 'review_changed',
         default => null,
     };
 }
@@ -558,7 +565,7 @@ function mp_cprp_recheck(PDO $pdo, array $agentRow, array $actor, array $step, ?
         || (int)$binding['mapping_revision'] !== (int)$step['mapping_revision']) {
         throw new MpBitdefenderDeployRefused('customer_mapping_changed');
     }
-    $refusal = mp_cprp_step_refusal($step, $actor['id'], $context['packages']);
+    $refusal = mp_cprp_step_refusal($pdo, $step, $actor['id'], $context['packages']);
     if ($refusal !== null) throw new MpCbpRefused($refusal);
     if (!$context['may_request']) throw new MpBitdefenderDeployRefused('role_not_allowed');
 }
@@ -566,7 +573,7 @@ function mp_cprp_recheck(PDO $pdo, array $agentRow, array $actor, array $step, ?
 /**
  * INSTALL of a proposed step: outside every lock, the NEW computer's review, the current leaf's revision (reconcile) and
  * a fresh prepare grant (the Gateway's current OLD-off read); then, under the unit's ROOT intent lock, the step
- * must still be the unit's pending, unprepared step, and the NEW computer's one canonical job is created
+ * must still be the unit's pending, unprepared step and the last one recorded for the NEW computer, whose one canonical job is created
  * through bd_deploy_create for the CURRENT leaf's allocation and the ROOT resource, its lease the
  * grant's expiry. A refusal anywhere creates nothing.
  *
@@ -587,7 +594,7 @@ function mp_cprp_handle_install(PDO $pdo, array $agentRow, array $user, mixed $s
         if (!in_array(mp_cprp_state(mp_cprp_events($pdo, (string)$step['step_id'])), ['proposed', 'prepared'], true)) {
             throw new MpCbpRefused('replacement_not_pending');
         }
-        $refusal = mp_cprp_step_refusal($step, $actor['id'], null);
+        $refusal = mp_cprp_step_refusal($pdo, $step, $actor['id']);
         if ($refusal !== null) throw new MpCbpRefused($refusal);   // before anyone is asked
         mp_cprp_recheck($pdo, $agentRow, $actor, $step, $rawConfig, $transport);   // before the grant, which lasts only seconds
         $current = mp_cprp_reconcile($config, mp_cprp_leaf_facts($pdo, $step), (string)$step['from_allocation_id'], $transport);
@@ -605,6 +612,8 @@ function mp_cprp_handle_install(PDO $pdo, array $agentRow, array $user, mixed $s
                 || !in_array(mp_cprp_state($events), ['proposed', 'prepared'], true)) {
                 throw new MpCbpRefused('replacement_changed');
             }
+            $refusal = mp_cprp_step_refusal($pdo, $step, $locked['id']);
+            if ($refusal !== null) throw new MpCbpRefused($refusal);
             $now = time();
             if ($now >= $prepared['grant']['expires_at']) throw new MpCbpRefused('replacement_grant_expired');
             $facts = mp_cprp_grant_facts($prepared, $current['allocation_revision']);
@@ -760,7 +769,7 @@ function mp_cprp_view(PDO $pdo, array $agentRow, array $customer, int $userId, a
     return ['enabled' => $enabled, 'candidates' => $candidates, 'step' => is_array($step) ? ['step_ref' => (string)$step['step_id'],
         'state' => mp_cprp_state(mp_cprp_events($pdo, (string)$step['step_id'])), 'from_agent_id' => (int)$step['from_agent_id'],
         'package' => json_decode((string)(mp_cprp_intent($pdo, (string)$step['new_intent_id'])['package_facts'] ?? ''), true) ?: null,
-        'refusal' => mp_cprp_step_refusal($step, $userId, $packages)] : null];
+        'refusal' => mp_cprp_step_refusal($pdo, $step, $userId, $packages)] : null];
 }
 
 // ---- first installation link of a replacement job (bd_install.php) ---------------------------------

@@ -522,6 +522,25 @@ $sent=bd_test_form($reviewPage($agentY,1,str_repeat('b',48)),'replacement_instal
 [$level,$message]=mp_cprp_handle_post($p,$agentY,['id'=>1],$sent,null,$transport);
 check($sent['step_ref']===$again['step_id'] && $level==='ok' && $jobs($agentY)===1,'and this one is installed: '.$message);
 
+// 13c. Recorded for the wrong old computer first, then for the right one: the record made last for this computer counts, whoever still has the earlier page.
+[$agentX]=$originalUnit();[$right]=$originalUnit();$agentY=$device();
+[$level]=$propose($agentY,(string)$agentX['id']);
+$early=bd_test_form($reviewPage($agentY),'replacement_install')['fields'];
+[$changed]=$propose($agentY,(string)$right['id']);
+$gw['calls']=[];
+[$refused,$message]=mp_cprp_handle_post($p,$agentY,['id'=>1],$early,null,$transport);
+check([$level,$changed,$refused,$message,$gw['calls']]===['ok','ok','err',mp_cprp_reason_text('replacement_not_pending'),[]] && $jobs($agentY)===0,
+    'the page from before the change installs nothing, and nobody is asked: '.$message);
+$sent=bd_test_form($reviewPage($agentY),'replacement_install')['fields'];
+[$refused,$message]=mp_cprp_handle_install($p,$agentY,['id'=>1],$sent['step_ref'],$during(static function()use($propose,$agentY,$agentX):void{$propose($agentY,(string)$agentX['id']);}));
+check($refused==='err' && $message===mp_cprp_reason_text('replacement_not_pending') && $jobs($agentY)===0,'nor one that is recorded anew while the Gateway answers');
+[$changed]=$propose($agentY,(string)$right['id']);
+[$level,$message]=mp_cprp_handle_post($p,$agentY,['id'=>1],bd_test_form($reviewPage($agentY),'replacement_install')['fields'],null,$transport);
+check([$changed,$level]===['ok','ok'] && $jobs($agentY)===1 && (int)$latestStep($agentY)['from_agent_id']===(int)$right['id'],'the last one is installed, for the computer it names: '.$message);
+$agentZ=$device();
+[$level]=$propose($agentZ,(string)$agentX['id']);
+check($level==='ok' && bd_test_form($reviewPage($agentZ),'replacement_install')!==null,'the protection nobody moved can still move to another computer');
+
 // 14. Staff answered that a Bitdefender record is an old one, and the request was recorded. Whatever that approval rested on must still hold at its start.
 $record='ep_'.str_repeat('a',32);
 $seen=static fn(array $agent):array=>$benefitCustomer+['evidence'=>bd_match_evidence($p,$agent,$benefitCustomer['binding']['company_ref'],[$record])];
@@ -562,9 +581,13 @@ check($startIncluded($agentW,static fn()=>$answer($elsewhere,'old_record',0),fal
 $starts=static fn():array=>mp_cprp_handle_install($p,$agentS,['id'=>1],$stepS['step_id'],$transport);
 foreach(['its own answer'=>[$agentS,'same_computer','old_record'],'an answer about another computer'=>[$elsewhere,'same_computer','old_record']] as $label=>[$who,$changed,$back]) {
     $answer($who,$changed,0);
+    $fresh=$reviewPage($agentS,1,str_repeat('b',48));
+    check(bd_test_form($fresh,'replacement_install')===null && str_contains($fresh,e(mp_cprp_reason_text('review_changed'))) && bd_test_form($fresh,'replacement_propose')!==null,
+        $label.' changed after the replacement was recorded: the page says so and offers to record it again');
+    $gw['calls']=[];
     [$refused,$message]=$starts();
-    check($level==='ok' && $refused==='err' && $message===mp_cprp_reason_text('review_changed') && $jobs($agentS)===0
-        && mp_cprp_state(mp_cprp_events($p,$stepS['step_id']))==='proposed',$label.' changed after the replacement was recorded: no job');
+    check($level==='ok' && $refused==='err' && $message===mp_cprp_reason_text('review_changed') && $gw['calls']===[] && $jobs($agentS)===0
+        && mp_cprp_state(mp_cprp_events($p,$stepS['step_id']))==='proposed','an earlier page: no job, and nobody is asked');
     $answer($who,$back,60);
 }
 [$level]=$starts();

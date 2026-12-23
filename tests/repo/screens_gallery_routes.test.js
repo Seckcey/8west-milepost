@@ -53,7 +53,8 @@ test('the workflow renders every view of the gallery, each in its own job', () =
   assert.equal(views.length, 3);
   assert.deepEqual((job.match(/\n        view: \[([^\]]+)\]\n/)?.[1] || '').split(', '), views, 'one job for each view');
   assert.match(job, /\n      fail-fast: false\n/, 'a failed view does not stop the others');
-  assert.match(job, /screens_gallery\.mjs --views "\$GALLERY_VIEW" --out /, 'a job renders its own view only');
+  assert.match(job, /\n          GALLERY_VIEW: \$\{\{ matrix\.view \}\}\n/, 'a job gets its own view');
+  assert.match(job, /screens_gallery\.mjs --views "\$GALLERY_VIEW" --out /, 'and renders only that one');
   assert.match(job, /\n          name: screens-gallery-\$\{\{ matrix\.view \}\}\n/, 'and keeps its pictures under its own name');
 });
 
