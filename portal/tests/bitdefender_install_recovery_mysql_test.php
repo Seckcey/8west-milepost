@@ -720,6 +720,19 @@ ft_same(null, $record($id)['endpoint_ref'], 'the wrong link is gone');
 ft_same('ok', $settle(68, $id, $tech)[0], 'and the installation can be settled');
 $passed('only a record that proves the installation is linked, and a wrong link can be corrected');
 
+/* What code from before this release would write after a rollback. */
+$rejected = 'ep_' . str_repeat('9', 32);
+$old = $pdo->prepare("UPDATE bitdefender_deployments SET endpoint_ref=?, match_confidence='high' WHERE id=?");
+$id = $waitingFor(68);
+try { $old->execute([$rejected, $id]); throw new RuntimeException('a rejected record was linked'); }
+catch (PDOException $e) { ft_same(1644, $e->errorInfo[1], 'the database refuses the rejected record'); }
+$is($id, 'awaiting_enrollment', '', 'so the installation cannot be called protected by it');
+$old->execute(['ep_' . str_repeat('b', 32), $id]);
+$other = $waitingFor(20);
+$old->execute([$rejected, $other]);
+ft_same([$rejected, 'ep_' . str_repeat('b', 32)], [$record($other)['endpoint_ref'], $record($id)['endpoint_ref']], 'any other record or computer is not affected');
+$passed('a rejected record stays rejected for older code too');
+
 /* ── 18. Another transaction holds a lock ── */
 $made = $running(69);
 $second->beginTransaction();
@@ -731,6 +744,7 @@ catch (PDOException) { ft_check(hrtime(true) - $began < 8e9, 'a blocked request 
 $second->rollBack();
 $is($made['deployment_id'], 'authorized', '', 'and changes nothing');
 ft_same($asked, count($calls('link')), 'nor asks the Gateway');
+$worker();
 $first = (int)bd_worker_candidates($pdo)[0]['id'];
 $pdo->exec("UPDATE bitdefender_install_exchanges SET checked_at='2020-01-01'");
 $second->beginTransaction();

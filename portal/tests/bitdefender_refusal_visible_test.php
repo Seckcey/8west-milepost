@@ -7,7 +7,7 @@ require_once __DIR__ . '/../lib/bitdefender_workspace.php';
 $app = core_test_root() . '/app';
 // Substitute the database, signed-in technician, catalogue, benefit decision and audit sink.
 // Keep the POST handler, CSRF, review expiry, refusal and session code real.
-$replace = ['bootstrap.php' => ['db', 'audit'], 'auth.php' => ['require_login'],
+$replace = ['bootstrap.php' => ['db', 'audit'], 'auth.php' => ['require_login', 'current_user'],
     'customer_benefit_protection.php' => ['mp_cbp_context'], 'bitdefender_deploy_store.php' => ['bd_deploy_page_context']];
 foreach (glob(__DIR__ . '/../lib/*.php') as $file) {
     $name = basename($file);
@@ -54,6 +54,8 @@ function db(): PDO
         CREATE TABLE agents(id INTEGER,tenant_id INTEGER,client_id INTEGER,hostname,display_name,os_name,
             agent_version,capabilities_json,last_seen_at,is_archived);
         INSERT INTO agents VALUES(7,1,1,'Sample','Sample','Windows','1.32.0',NULL,NULL,0);
+        CREATE TABLE users(id INTEGER,tenant_id INTEGER,role,is_active);
+        INSERT INTO users VALUES(3,1,'tech',1);
         CREATE TABLE audit_log(tenant_id,user_id,agent_id,action,detail,ip,created_at)");
     return $db;
 }
@@ -62,6 +64,10 @@ function require_login(): array
     session_start_secure();
     tenant_bind(1);
     return ['id' => 3, 'tenant_id' => 1, 'role' => 'tech'];
+}
+function current_user(): ?array
+{
+    return require_login();
 }
 function audit($user, $agent, $action, $detail = ''): void
 {

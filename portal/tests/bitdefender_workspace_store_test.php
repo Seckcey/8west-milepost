@@ -62,13 +62,14 @@ $pdo->exec('UPDATE bitdefender_deployments SET endpoint_ref=NULL WHERE id=2');
 workspace_store_check(array_column(bd_worker_candidates($pdo), 'id') === [1,2], 'an old installation without a linked endpoint still gets its interruption check');
 $pdo->exec('CREATE TABLE jobs (id INTEGER, agent_id INTEGER, status TEXT, exit_code INTEGER, output TEXT, picked_at TEXT)');
 $pdo->exec('CREATE TABLE tenants (id INTEGER, slug TEXT, status TEXT)');
-$pdo->exec('CREATE TABLE bitdefender_match_decisions (id INTEGER, tenant_id INTEGER)');
+$pdo->exec('CREATE TABLE bitdefender_match_decisions (id INTEGER, tenant_id INTEGER, agent_id INTEGER, client_id INTEGER, company_ref TEXT, endpoint_ref TEXT, decision TEXT)');
 $pdo->exec('CREATE TABLE bitdefender_install_exchanges (tenant_id INTEGER, deployment_id INTEGER, claim_failures INTEGER DEFAULT 0, claim_retry_at TEXT, claim_reason TEXT DEFAULT \'\',
     phase TEXT DEFAULT \'idle\', workflow TEXT DEFAULT \'\', actor_role TEXT DEFAULT \'\', exchange_owner TEXT, reserved_at TEXT, contacted_at TEXT, settled_at TEXT, checked_at TEXT,
     PRIMARY KEY (tenant_id, deployment_id))');
 $pdo->exec("INSERT INTO bitdefender_install_exchanges (tenant_id, deployment_id, checked_at) VALUES (7,1,'2026-09-13 11:00:00'),(8,2,'2026-09-01 00:00:00')");
 workspace_store_check(array_column(bd_worker_candidates($pdo), 'id') === [2,1], 'the installation checked longest ago goes first, and another tenant\'s row changes nothing');
 $pdo->exec("UPDATE bitdefender_deployments SET state='succeeded' WHERE id=2");
+$pdo->exec("UPDATE bitdefender_deployments SET updated_at='" . gmdate('Y-m-d H:i:s') . "' WHERE id=1");
 $calls = 0;
 $stale = bd_worker_run_tenant($pdo, 'tenant-seven', static function (string $slug, string $requestedRef) use (&$calls,$ref): array {
     workspace_store_check($slug === 'tenant-seven' && $requestedRef === $ref, 'worker reads the bound tenant and exact opaque endpoint');

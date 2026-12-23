@@ -127,6 +127,7 @@ $storeSource = file_get_contents(__DIR__ . '/../lib/bitdefender_deploy_store.php
 edr_check(preg_match('/^function bd_deploy_refuse\(.*?^function bd_deploy_handle_request\(.*?^\}/ms', $storeSource, $handler) === 1,
     'load the actual submission and refusal handlers');
 eval($handler[0]);
+function bd_request_still_allowed(): bool { return true; }
 $postContext = ['eligibility' => ['ok' => true], 'packages' => $offers['packages'], 'customer' => ['binding' => $binding]];
 $noDb = new class extends PDO { public function __construct() {} };
 $deployConfig = $raw + ['deploy_enabled' => true, 'deploy_key_id' => 'deployer', 'deploy_hmac_secret' => str_repeat('d', 32)];

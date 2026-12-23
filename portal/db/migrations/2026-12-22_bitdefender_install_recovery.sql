@@ -1,6 +1,6 @@
-/* Additive and repeatable. Two new tables for recovering interrupted Bitdefender installations.
-   No existing row, column, trigger or feature switch changes. No private installer link, ticket,
-   provider text or credential is ever stored here.
+/* Additive and repeatable. Two new tables for recovering interrupted Bitdefender installations and
+   one guard on bitdefender_deployments. No existing row, column, trigger or feature switch changes.
+   No private installer link, ticket, provider text or credential is ever stored here.
 
    bitdefender_install_exchanges: one row per deployment, created on first use. It holds the wait
    between attempts to check a queued installation, the one owner of the installer link request, and
@@ -52,3 +52,17 @@ CREATE TABLE IF NOT EXISTS bitdefender_match_decisions (
  CONSTRAINT fk_bd_match_decision_user FOREIGN KEY (decided_by) REFERENCES users(id) ON DELETE SET NULL,
  CONSTRAINT ck_bd_match_decision CHECK (decision IN ('same_computer','old_record'))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+/* Code from before this change knows nothing about these answers. After a rollback it would link a
+   rejected record by its name and call the computer protected, so the database refuses that link. */
+DROP TRIGGER IF EXISTS bd_deployment_rejected_record;
+DELIMITER $$
+CREATE TRIGGER bd_deployment_rejected_record BEFORE UPDATE ON bitdefender_deployments FOR EACH ROW
+BEGIN
+  IF NEW.endpoint_ref IS NOT NULL AND NOT (NEW.endpoint_ref <=> OLD.endpoint_ref) AND EXISTS (
+    SELECT 1 FROM bitdefender_match_decisions m JOIN agents a ON a.id = m.agent_id AND a.client_id = m.client_id
+     WHERE m.tenant_id = NEW.tenant_id AND m.agent_id = NEW.agent_id AND m.endpoint_ref = NEW.endpoint_ref AND m.decision = 'old_record') THEN
+    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Staff said this Bitdefender record is not this computer';
+  END IF;
+END$$
+DELIMITER ;
