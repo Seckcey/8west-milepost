@@ -94,7 +94,7 @@ function mp_bd_computer_status(array $verdict, ?array $installation, array $comp
         if ($missing !== '' && in_array($state, ['awaiting_enrollment', 'policy_applied', 'edr_active', 'modules_active'], true)) $row[2] = $missing;
     } else {
         $row = mp_bd_computer_report_row($verdict, $computer);
-        if ($state !== null && $state !== 'succeeded') {
+        if ($state !== null && $state !== 'succeeded' && $row[0] !== 'protected') {
             $why = bd_deploy_known_text((string)($installation['state_reason'] ?? ''));
             $notes[] = 'The last installation did not finish' . ($why === null ? '.' : ': ' . $why);
         }
@@ -137,6 +137,7 @@ function mp_bd_computer_look_row(string $why, bool $nameOnly, ?array $endpoint, 
 {
     if ($nameOnly) return MP_BD_REFUSAL_STATUS['match_needs_answer'];
     if ($endpoint === null) {
+        if ($report === 'not_connected') return ['look', 'set_up_client', 'Bitdefender is on this computer, but this client is not connected to Bitdefender. An admin connects it first.'];
         return ['look', 'open_computer', "Bitdefender is on this computer, but not in this client's report. Check which company it reports to."];
     }
     $infected = ($endpoint['malware']['infected'] ?? '') === 'yes';

@@ -70,7 +70,8 @@ $nameOnly = 'Bitdefender lists a computer with this name. Say whether it is this
 $row([$look, 'Answer the question', $nameOnly], $status(['possible_match' => true]), 'only the name matches');
 $elsewhere = "Bitdefender is on this computer, but not in this client's report. Check which company it reports to.";
 $row([$look, 'Open computer', $elsewhere], $status($managed), 'the software list shows it, the report does not');
-$row([$look, 'Open computer', $elsewhere], $status($disconnected + $managed), 'the same for a client that is not connected');
+$row([$look, 'Set up client', 'Bitdefender is on this computer, but this client is not connected to Bitdefender. An admin connects it first.'],
+    $status($disconnected + $managed), 'a client that is not connected has no report to look in');
 $unknown = "Can't tell";
 $row([$unknown, 'Check now', "Milepost could not read this client's Bitdefender report just now (14:25 UTC). Try again."],
     $status(['report' => ['state' => 'unavailable', 'checked_at' => gmdate('c', $now)]]), 'report not read');
@@ -108,7 +109,7 @@ $partOff = ['missing_parts' => ['off' => ['edr_sensor'], 'unreported' => []]];
 $allOn = ['missing_parts' => ['off' => [], 'unreported' => []]];
 foreach ($open as $state => $expected) {
     $confirming = in_array($state, ['awaiting_enrollment', 'policy_applied', 'edr_active', 'modules_active'], true);
-    $row($confirming ? ['Installing', 'Watch progress', 'Bitdefender is on this computer, but these parts of the package are off: EDR sensor. Turn them on in GravityZone.'] : $expected,
+    $row($confirming ? ['Installing', 'Watch progress', 'Bitdefender is on this computer, but these parts of the package are still off: EDR sensor. Right after an installation this can take a few minutes. If they stay off, turn them on in GravityZone.'] : $expected,
         $status([], $partOff, $installation($state)), "$state with a part that is off");
     $row($expected, $status([], $allOn, $installation($state)), "$state with every part on");
 }
@@ -122,6 +123,7 @@ foreach (['failed', 'canceled', 'unknown'] as $state) {
     $same(['The last installation did not finish: The computer could not download the installer.'], $s['notes'], "$state says why");
     $s = $status(['report' => ['state' => 'unavailable']], [], $installation($state, 'download_failed'));
     $same([$unknown, 'check_now'], [$s['label'], $s['button']], "$state offers no Install while nobody can tell");
+    $same([], $status(['endpoint' => $current], [], $installation($state, 'download_failed'))['notes'], "$state is old news once Bitdefender protects the computer");
 }
 foreach (['', 'something_new'] as $reason) {
     $same(['The last installation did not finish.'], $status([], [], $installation('failed', $reason))['notes'], 'a reason nobody knows is not repeated');

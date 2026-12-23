@@ -263,7 +263,7 @@ $worker();
 ft_check($record((int)$d['id'])['state'] !== 'succeeded', 'a missing selected module is not a verified installation');
 require_once "$app/lib/bitdefender_deploy_panel.php";
 $partsPage = static fn(): string => bd_deploy_render_panel($screen(12), 'csrf', $agentRow(12), null, $tech);
-$partOff = 'these parts of the package are off: EDR sensor. Turn them on in GravityZone.';
+$partOff = 'these parts of the package are still off: EDR sensor.';
 $before = count($calls());
 ft_check(str_contains($partsPage(), $partOff), 'the page of the computer names the missing module');
 ft_same(['endpoints', 'packages', 'endpoints'], array_column(array_slice($calls(), $before), 0), 'from the reads the page makes anyway');

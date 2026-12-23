@@ -87,7 +87,7 @@ function bd_missing_parts_text(array $parts): string
 {
     $names = static fn(array $keys): string => implode(', ', array_map(static fn(string $key): string => mp_bd_workspace_module_labels()[$key], $keys));
     $text = [];
-    if ($parts['off'] !== []) $text[] = 'Bitdefender is on this computer, but these parts of the package are off: ' . $names($parts['off']) . '. Turn them on in GravityZone.';
+    if ($parts['off'] !== []) $text[] = 'Bitdefender is on this computer, but these parts of the package are still off: ' . $names($parts['off']) . '. Right after an installation this can take a few minutes. If they stay off, turn them on in GravityZone.';
     if ($parts['unreported'] !== []) $text[] = 'Bitdefender has not reported these parts yet: ' . $names($parts['unreported']) . '.';
     return implode(' ', $text);
 }

@@ -189,7 +189,7 @@ $partsReport = static fn(array $modules = [], array $over = []): array => $over 
     'modules' => $modules + ['device_control' => 'disabled', 'content_control' => 'disabled'] + array_fill_keys(array_keys($labels), 'enabled')];
 $missing = static fn(array $record): array => bd_customer_missing_parts($record, $receipt, ['created_at' => $approved]);
 $nothing = ['off' => [], 'unreported' => []];
-$offText = static fn(string $names): string => "Bitdefender is on this computer, but these parts of the package are off: $names. Turn them on in GravityZone.";
+$offText = static fn(string $names): string => "Bitdefender is on this computer, but these parts of the package are still off: $names. Right after an installation this can take a few minutes. If they stay off, turn them on in GravityZone.";
 $unreportedText = static fn(string $names): string => "Bitdefender has not reported these parts yet: $names.";
 foreach ([
     'one part off' => [['edr_sensor' => 'disabled'], ['edr_sensor'], [], $offText('EDR sensor')],
