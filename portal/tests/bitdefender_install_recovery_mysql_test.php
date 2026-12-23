@@ -1533,6 +1533,7 @@ foreach ([107, 108] as $agent) {
     $old = [$refOf($agent) => $forgotten + $recordOf($agent, ['detail_state' => 'stale'] + $lacking)];
     $shown = static fn(array $over): array => array_replace_recursive($account('live', 60, [$forgotten + $recordOf($agent)]), ['account' => ['details' => $old] + $over]);
     foreach (['a report that still saw it' => array_replace_recursive($account('live', 60, [$recordOf($agent)]), ['account' => ['details' => $old]]), 'an incomplete report' => $shown(['status' => 'stale']),
+        'an incomplete report without it' => array_replace_recursive($account('live', 60, [$recordOf(109)]), ['account' => ['details' => $old, 'count' => 2]]),
         'a report with more computers' => $shown(['count' => 2]), 'a failed read' => $shown([]) + ['fail' => ['summary' => [504, null]]]] as $label => $over) {
         $gatewayIs($over);
         $screen($agent);
@@ -1706,6 +1707,7 @@ $worker();
 $pass = $worker();
 ft_same($before, $pass['unavailable'], 'an installation nobody can be asked about is not a failed check');
 foreach ($alone as $agent => $id) $is($id, 'pending_verification', $agent === 119 ? 'customer_request_changed' : 'customer_ownership_changed', "it waits for a person, computer $agent");
+ft_same([117], array_values(array_diff(array_keys($alone), array_column(bd_worker_candidates($pdo), 'agent_id'))), 'only the archived computer takes no place in the next check');
 $gatewayIs(['old' => true, 'companies' => $catalogue]);
 ft_same($before, $worker()['unavailable'], 'nor when only the company catalogue says that a client has no company');
 $gatewayIs(['old' => true]);
