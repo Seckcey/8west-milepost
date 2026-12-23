@@ -138,7 +138,7 @@ $account = static fn(array $payload, array $more = []): array => ['account' => $
     'payload' => $payload + ['configured' => true, 'enabled' => true, 'last_source_mode' => 'live', 'sync_health' => ['last_success_at' => '2026-12-22T14:00:00Z']]]];
 $known = $draw($account([]));
 sv_check(str_contains($known, 'Account report: Connected account · Last account refresh Dec 22, 2026 14:00 UTC') && !str_contains($known, 'Test evidence'), 'the account report and its time');
-sv_check(strpos($known, 'data-bd-checked') < strpos($known, 'bd-tiles') && strpos($known, 'bd-tiles') < strpos($known, 'Account report:'), 'only the time of the list stands above the counts');
+sv_check(str_contains($known, 'data-bd-checked') && strpos($known, 'data-bd-checked') < strpos($known, 'bd-tiles') && strpos($known, 'bd-tiles') < strpos($known, 'Account report:'), 'only the time of the list stands above the counts');
 sv_check(str_contains($draw($account([]) + ['rows' => [], 'matches' => 0, 'total' => 0, 'covered' => 0]), 'Account report: Connected account'), 'a client without computers has it too');
 $mock = $draw($account(['last_source_mode' => 'mock']));
 sv_check(str_contains($mock, '<strong>Test evidence</strong>') && strpos($mock, 'Test evidence') < strpos($mock, 'bd-tiles'), 'test data says so before the counts');

@@ -69,12 +69,6 @@ function bd_install_other_av_render(array $otherAv): void
     <?php
 }
 
-/** Can the replacement recorded for this computer be installed now? Only while any other installation could be. */
-function bd_replacement_offered(?array $replacement, array $context): bool
-{
-    return $context['may_request'] && !empty($replacement['enabled']) && in_array($replacement['step']['state'] ?? null, ['proposed', 'prepared'], true);
-}
-
 /** The review of one computer: what is installed, on what, and one button. Everything else is folded or left out. */
 function bd_customer_install_render(array $m): void
 {
@@ -157,6 +151,11 @@ function bd_customer_replacement_render(array $m, array $context): void
     $replacement = $m['installationReplacement'] ?? null;
     if ($replacement === null || ($replacement['step'] === null && (!$replacement['enabled'] || $replacement['candidates'] === []))) return;
     $step = $replacement['step'];
+    // A recorded one can be installed only while any other installation could start. What stops only it is said before anyone presses.
+    $waits = $replacement['enabled'] && $context['may_request'] && in_array($step['state'] ?? null, ['proposed', 'prepared'], true);
+    $refusal = $waits ? $step['refusal'] ?? null : null;
+    $again = $refusal !== null && !empty($replacement['candidates']);
+    $mayRecord = ($step === null || $again) && $context['may_request'] && !empty($m['installationReview']);
     ?>
     <section id="client-replacement" class="bd-package" aria-labelledby="client-replacement-title">
       <h3 id="client-replacement-title">Replacement computer</h3>
@@ -168,7 +167,9 @@ function bd_customer_replacement_render(array $m, array $context): void
             'completed' => 'Replacement finished. The protection belongs to this computer.',
             default => 'This replacement was withdrawn by a newer one. Nothing was installed for it.',
         }) ?></p>
-        <?php if (bd_replacement_offered($replacement, $context)): ?>
+        <?php if ($refusal !== null): ?>
+          <p><?= e(mp_cprp_reason_text($refusal)) ?><?= $mayRecord ? ' Record it again to go on. That replaces the earlier record.' : '' ?></p>
+        <?php elseif ($waits): ?>
           <form method="post" action="<?= e(bd_customer_install_action($m)) ?>" data-bd-install-form="<?= (int)($m['installationAgent']['id'] ?? 0) ?>" data-bd-since="<?= time() ?>">
             <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
             <input type="hidden" name="action" value="replacement_install">
@@ -190,7 +191,8 @@ function bd_customer_replacement_render(array $m, array $context): void
             <button type="submit" class="btn-primary">Finish replacement</button>
           </form>
         <?php endif; ?>
-      <?php elseif ($context['may_request'] && !empty($m['installationReview'])): ?>
+      <?php endif; ?>
+      <?php if ($mayRecord): ?>
         <form method="post" action="<?= e(bd_customer_install_action($m)) ?>">
           <input type="hidden" name="csrf" value="<?= e(csrf_token()) ?>">
           <input type="hidden" name="action" value="replacement_propose">

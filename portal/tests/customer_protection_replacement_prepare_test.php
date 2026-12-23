@@ -271,8 +271,21 @@ prepare_refused(fn() => mp_cprp_bridge_read($pdo, $newRow, ['allocation_request_
     'a NEW intent is never itself a root key');
 prepare_check((int)$pdo->query('SELECT COUNT(*) FROM customer_protection_replacement_step_events')->fetchColumn() === 4, 'the reads wrote nothing');
 
+// 9b. What Milepost knows by itself before a recorded step is installed. The page and the installation ask the same question.
+$pending = ['review_expires_at' => gmdate('Y-m-d H:i:s', time() + 60)] + $step;
+$offer = ['package_ref' => $step['package_ref'], 'facts_hash' => $step['package_facts_hash']];
+foreach ([['in time, by the same person, with the same package', $pending, 7, [['package_ref' => 'pkg_' . str_repeat('0', 32)] + $offer, $offer], null],
+    ['before anyone read the packages', $pending, 7, null, null],
+    ['another person', $pending, 8, [$offer], 'replacement_other_requester'],
+    ['its review is over', ['review_expires_at' => gmdate('Y-m-d H:i:s', time())] + $pending, 7, [$offer], 'replacement_expired'],
+    ['its package changed', $pending, 7, [['facts_hash' => str_repeat('0', 64)] + $offer], 'customer_package_changed'],
+    ['its package is gone', $pending, 7, [['package_ref' => 'pkg_' . str_repeat('0', 32)] + $offer], 'customer_package_changed'],
+    ['no package at all', $pending, 7, [], 'customer_package_changed']] as [$label, $recorded, $person, $packages, $refusal]) {
+    prepare_check(mp_cprp_step_refusal($recorded, $person, $packages) === $refusal, 'a recorded step: ' . $label);
+}
+
 // 10. Plain-language refusals; everything else falls back to the earlier texts.
-foreach (['replacement_not_admitted', 'replacement_legacy_history', 'replacement_pending', 'replacement_not_pending', 'replacement_other_requester', 'replacement_old_not_free',
+foreach (['replacement_not_admitted', 'replacement_legacy_history', 'replacement_pending', 'replacement_not_pending', 'replacement_other_requester', 'replacement_expired', 'replacement_old_not_free',
     'replacement_grant_invalid', 'replacement_grant_expired', 'replacement_unproven', 'replacement_outcome_unknown', 'replacement_requires_preparation'] as $reason) {
     $text = mp_cprp_reason_text($reason);
     prepare_check(!str_contains($text, $reason) && (str_contains($text, 'Nothing') || str_contains($text, 'nothing')),

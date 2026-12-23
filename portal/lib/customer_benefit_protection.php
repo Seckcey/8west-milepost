@@ -706,7 +706,8 @@ function mp_cbp_record_outcome(PDO $pdo, array $intent, array $result, int $now)
     return mp_active_tenant_write($pdo, (int)$intent['tenant_id'], static function () use ($pdo, $intent, $result, $now): bool {
         $row = mp_cbp_intent_lock($pdo, (string)$intent['intent_id']);
         $a = $result['allocation'];
-        $change = ['gateway_outcome' => $result['status']];
+        // The job was there before this confirmation asked: the one that started it still waits for its own answer, and tells of it.
+        $change = $intent['disposition'] === 'job_created' && $row['gateway_outcome'] === 'pending' ? [] : ['gateway_outcome' => $result['status']];
         // A projection is bound only when it is a confirmed 200 for this key; 202 rows stay observations.
         if ($a !== null && in_array($result['status'], ['started', 'active', 'shared'], true)) {
             if (($row['allocation_id'] !== null && $row['allocation_id'] !== $a['allocation_id'])

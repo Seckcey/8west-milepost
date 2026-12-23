@@ -79,10 +79,20 @@ foreach (['Bitdefender has not confirmed which parts are on.' => $all('unknown')
 
 // Another antivirus on this computer.
 $sophos = ['protection' => ['other_av' => ['Sophos <1>', 'Microsoft Defender', 'Avast']]];
+/** All of them are there, one after the other. */
+$inOrder = static function (string $html, string ...$texts): bool {
+    $from = 0;
+    foreach ($texts as $text) {
+        $at = strpos($html, $text, $from);
+        if ($at === false) return false;
+        $from = $at + strlen($text);
+    }
+    return true;
+};
 /** In sight without opening anything, and before the button that installs. */
-$before = static function (string $html, string $text) use ($parts): bool {
+$before = static function (string $html, string $text) use ($parts, $inOrder): bool {
     [$seen] = $parts($html);
-    return str_contains($seen, $text) && strpos($seen, $text) < strpos($seen, '>Install Bitdefender</button>');
+    return $inOrder($seen, $text, '>Install Bitdefender</button>');
 };
 $html = $page($sophos);
 install_check($before($html, 'data-bd-other-av><strong>This computer already has Sophos &lt;1&gt; and Avast.</strong>')
@@ -147,8 +157,10 @@ install_check(str_contains($folded, 'value="replacement_propose"') && !str_conta
 [$seen, $folded] = $parts($page(model: $replacement(['state' => 'prepared', 'step_ref' => str_repeat('6', 32)])));
 install_check(str_contains($seen, 'value="replacement_install"') && !str_contains($folded, 'client-replacement'), 'and in sight once it is recorded');
 // It installs the package that was recorded with it. That one can differ from the one chosen for an ordinary installation.
-$recorded = $replacement(['state' => 'proposed', 'step_ref' => str_repeat('6', 32), 'package' => $package('b', 'By <hand>', 'yes', ['sample_warning'])]);
-[$seen] = $parts($page($sophos, $recorded));
+$byHand = $package('b', 'By <hand>', 'yes', ['sample_warning']);
+$waits = ['state' => 'proposed', 'step_ref' => str_repeat('6', 32), 'package' => $byHand, 'refusal' => null];
+$recorded = $replacement($waits);
+[$seen] = $parts($page($sophos + ['packages' => [$package('a', 'North - Windows'), $byHand]], $recorded));
 install_check(preg_match('~<form(?:(?!</form>).)*value="replacement_install"(?:(?!</form>).)*</form>~s', $seen, $found) === 1, 'the form of the replacement');
 $button = strpos($found[0], '>Install moved protection</button>');
 foreach (['By &lt;hand&gt;', 'It removes Sophos &lt;1&gt; and Avast.', 'This computer already has Sophos &lt;1&gt; and Avast.', e(bd_deploy_warning_text('sample_warning'))] as $text) {
@@ -163,8 +175,24 @@ foreach (['no_package_available', 'match_needs_answer', 'deployment_in_flight', 
     $html = $page(['eligibility' => ['ok' => false, 'reason' => $reason], 'may_request' => false], ['installationReview' => null] + $recorded, $os);
     [$seen, $folded] = $parts($html);
     install_check(!str_contains($html, 'replacement_install') && !str_contains($html, 'Install moved protection') && !str_contains($html, $server), "$reason: nothing is installed for the replacement either");
-    install_check(str_contains($seen, 'Replacement recorded. Not installed yet.') && strpos($seen, e(bd_deploy_reason_text($reason))) < strpos($seen, 'Replacement recorded.'), "$reason: and why");
+    install_check($inOrder($seen, e(bd_deploy_reason_text($reason)), 'Replacement recorded. Not installed yet.'), "$reason: and why");
 }
+// What stops only the recorded one is said before anyone presses, and it can be recorded again there.
+foreach (['replacement_other_requester', 'replacement_expired', 'customer_package_changed'] as $reason) {
+    $stopped = $replacement(['refusal' => $reason] + $waits);
+    $why = e(mp_cprp_reason_text($reason));
+    $html = $page(model: $stopped);
+    [$seen, $folded] = $parts($html);
+    install_check($inOrder($seen, 'Replacement recorded. Not installed yet.', $why, 'Record it again to go on. That replaces the earlier record.', 'Record replacement</button>') && !str_contains($folded, 'client-replacement'), "$reason: why, and how to go on");
+    install_check(!str_contains($html, 'replacement_install') && !str_contains($html, 'Install moved protection') && bd_test_button_confirms($html, 'replacement_propose', 'Record replacement')
+        && str_contains($seen, '<option value="12">Old desk</option>'), "$reason: no button that can only be refused");
+    install_check(bd_test_button_confirms($html, 'install_computer', 'Install Bitdefender'), "$reason: any other installation is not touched by it");
+    foreach (['no review' => $page(model: ['installationReview' => null] + $stopped), 'no computer to replace' => $page(model: ['installationReplacement' => ['candidates' => []] + $stopped['installationReplacement']])] as $without => $html) {
+        install_check(str_contains($html, $why) && !str_contains($html, 'Record it again') && !str_contains($html, 'replacement_propose'), "$reason, $without: only why");
+    }
+}
+$html = $page(['eligibility' => ['ok' => false, 'reason' => 'no_package_available'], 'may_request' => false], ['installationReview' => null] + $stopped);
+install_check(!str_contains($html, $why) && !str_contains($html, 'replacement_propose'), 'one reason is enough on a computer that can receive nothing now');
 
 // What the last try said comes first.
 $html = $page(model: ['installationFlash' => ['err', 'Nothing <was> installed.']]);

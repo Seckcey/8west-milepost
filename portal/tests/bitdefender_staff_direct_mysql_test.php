@@ -24,7 +24,7 @@ $pdo->exec('CREATE TABLE customer_security_orders(id INT, tenant_id INT, agent_i
     superseded_by_id INT, state VARCHAR(32))');
 $insert = $pdo->prepare("INSERT INTO agents(id,tenant_id,client_id,agent_uid,auth_token_hash,hostname,os_name,agent_version,capabilities_json,last_seen_at)
     VALUES(?,1,1,UUID(),?,?,'Windows 11','1.32.0',JSON_ARRAY('bitdefender_install'),UTC_TIMESTAMP())");
-foreach (range(10, 26) as $id) $insert->execute([$id, bin2hex(random_bytes(32)), "Sample-$id"]);
+foreach (range(10, 27) as $id) $insert->execute([$id, bin2hex(random_bytes(32)), "Sample-$id"]);
 
 // Only replace the remote dependencies. Serve normal package and endpoint reads, count even caught outages.
 foreach (['customer_portal.php' => 'mp_cp_authorized', 'security_gateway.php' => 'mp_security_gateway_transport'] as $file => $fn) {
@@ -272,6 +272,7 @@ function mp_security_gateway_transport(string $url, array $headers, int $timeout
                 'allocation_request_key' => $key, 'allocation_id' => $allocation, 'protection_resource_id' => $resource, 'device_identity_sha256' => $intent['device_identity_sha256'],
                 'request_sha256' => $intent['request_sha256'], 'allocation_revision' => '2', 'lease_expires_at' => time() + 50,
                 'intent_revision' => (string)$intent['intent_revision']], JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR)), time(), true);
+            hold_at('answer');
         }
         return ['status' => 200, 'error' => '', 'body' => json_encode(['allocation_request_key' => $key, 'allocation' => ['allocation_id' => $allocation,
             'canonical_allocation_request_key' => $outcome === 'shared' ? str_repeat('2', 32) : $key, 'allocation_revision' => '3',
@@ -434,19 +435,21 @@ foreach ([20 => ['active', 'This computer already has its protection allocation.
     }
     $passed("the list tells the truth about an allocation that is $outcome");
 }
-// The same form twice at the same time: the second is answered while the first still waits for the Gateway. Both get the same answer.
-$request(26);
-[$route, $form, $cookie] = $reviewed(26);
-$jobs = $counts()[1];
-$twice = static function () use ($free, $holding, $route, $form, $cookie): void {
-    $GLOBALS['address'] = $free;
-    try { $status = ft_test_request($route, 'POST', http_build_query($form), ['Content-Type: application/x-www-form-urlencoded', ...$cookie])[0]; } finally { $GLOBALS['address'] = $holding; }
-    ft_same(303, $status, 'the second of two is answered first');
-};
-ft_same([303, $jobs + 1], [$submit('change', $route, $form, $cookie, $twice), $counts()[1]], 'two confirmations at the same time make one job');
-$html = ft_test_request(mp_bd_workspace_url('computers', 1), 'GET', null, $cookie)[1];
-ft_same([1, 1], [substr_count($html, '<strong>Installation started on Sample-26.</strong>'), substr_count($html, '1 was already recorded.')], 'and the list tells of one new installation');
-$passed('two confirmations at the same time');
+// The same form twice at the same time: the second is answered while the first still waits for the Gateway, before or after its job was created.
+foreach (['change' => 26, 'answer' => 27] as $step => $id) {
+    $request($id);
+    [$route, $form, $cookie] = $reviewed($id);
+    $jobs = $counts()[1];
+    $twice = static function () use ($free, $holding, $route, $form, $cookie): void {
+        $GLOBALS['address'] = $free;
+        try { $status = ft_test_request($route, 'POST', http_build_query($form), ['Content-Type: application/x-www-form-urlencoded', ...$cookie])[0]; } finally { $GLOBALS['address'] = $holding; }
+        ft_same(303, $status, 'the second of two is answered first');
+    };
+    ft_same([303, $jobs + 1], [$submit($step, $route, $form, $cookie, $twice), $counts()[1]], "two confirmations at the same time make one job ($step)");
+    $html = ft_test_request(mp_bd_workspace_url('computers', 1), 'GET', null, $cookie)[1];
+    ft_same([1, 1], [substr_count($html, "<strong>Installation started on Sample-$id.</strong>"), substr_count($html, '1 was already recorded.')], "and the list tells of one new installation ($step)");
+    $passed("two confirmations at the same time ($step)");
+}
 unlink("$app/allocation");
 
 foreach (['2026-12-07_bitdefender_provision_requests.sql', '2026-12-08_bitdefender_client_protection.sql'] as $migration) {
@@ -479,5 +482,5 @@ $known = $told('bd_provision_notice');
 ft_same([403, $known], [$submit('change', $route, ['action' => 'connect_client', 'csrf' => $csrf, 'company_ref' => $binding['company_ref'], 'confirmation' => MP_BD_CUSTOMER_CONFIRMATION],
     $cookie, static fn() => core_test_put($file, serialize(['uid' => 3, 'auth_origin' => 'local']))), $told('bd_provision_notice')], 'another person in the session is not told about the connection');
 $passed('what became of a client setup is told to the administrator who asked, or to nobody');
-ft_same(35, $cases, 'all staff install cases ran');
+ft_same(36, $cases, 'all staff install cases ran');
 echo "$cases staff install cases ran and passed\n";

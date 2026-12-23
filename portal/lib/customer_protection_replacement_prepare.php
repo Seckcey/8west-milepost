@@ -500,11 +500,8 @@ function mp_cprp_handle_propose(PDO $pdo, array $ctx, array $agentRow, array $us
     return ['ok', 'The replacement is recorded. Nothing was installed yet: choose Install on this computer when the old computer no longer has the protection. Milepost asks the Security Gateway to confirm that first.', (string)$new['intent_id']];
 }
 
-/**
- * The step named on a staff form for THIS (NEW) computer, or a refusal. With $requester, only the staff
- * member who proposed it may select it: another operator never borrows the proposer's authority.
- */
-function mp_cprp_form_step(PDO $pdo, array $agentRow, mixed $stepRef, ?int $requester = null): array
+/** The step named on a staff form for THIS (NEW) computer, or a refusal. */
+function mp_cprp_form_step(PDO $pdo, array $agentRow, mixed $stepRef): array
 {
     if (!mp_cprp_storage_ready($pdo)) throw new MpCbpRefused('protection_unavailable', 503);
     if (!is_string($stepRef) || preg_match('/^[a-f0-9]{32}$/D', $stepRef) !== 1) throw new MpCbpRefused('replacement_unavailable');
@@ -512,8 +509,22 @@ function mp_cprp_form_step(PDO $pdo, array $agentRow, mixed $stepRef, ?int $requ
     if ($step === null || (int)$step['new_agent_id'] !== (int)$agentRow['id'] || (int)$step['client_id'] !== (int)$agentRow['client_id']) {
         throw new MpCbpRefused('replacement_unavailable');
     }
-    if ($requester !== null && (int)$step['requested_by'] !== $requester) throw new MpCbpRefused('replacement_other_requester');
     return $step;
+}
+
+/**
+ * Why this person cannot install a recorded step, as far as Milepost knows by itself, or null. The page asks before it
+ * offers the button, and the installation asks again. Another operator never borrows the authority of the one who recorded it.
+ * @param ?array $packages the packages the client has now, or null before they were read
+ */
+function mp_cprp_step_refusal(array $step, int $userId, ?array $packages): ?string
+{
+    return match (true) {
+        (int)$step['requested_by'] !== $userId => 'replacement_other_requester',
+        (int)strtotime((string)$step['review_expires_at'] . ' UTC') <= time() => 'replacement_expired',
+        $packages !== null && (array_column($packages, 'facts_hash', 'package_ref')[$step['package_ref']] ?? null) !== $step['package_facts_hash'] => 'customer_package_changed',
+        default => null,
+    };
 }
 
 /** The ORIGINAL four facts of the step's current leaf allocation: the root's for a first transfer, else its predecessor's. */
@@ -547,8 +558,8 @@ function mp_cprp_recheck(PDO $pdo, array $agentRow, array $actor, array $step, ?
         || (int)$binding['mapping_revision'] !== (int)$step['mapping_revision']) {
         throw new MpBitdefenderDeployRefused('customer_mapping_changed');
     }
-    $offered = array_column($context['packages'], 'facts_hash', 'package_ref');
-    if (($offered[$step['package_ref']] ?? null) !== $step['package_facts_hash']) throw new MpBitdefenderDeployRefused('customer_package_changed');
+    $refusal = mp_cprp_step_refusal($step, $actor['id'], $context['packages']);
+    if ($refusal !== null) throw new MpCbpRefused($refusal);
     if (!$context['may_request']) throw new MpBitdefenderDeployRefused('role_not_allowed');
 }
 
@@ -572,11 +583,12 @@ function mp_cprp_handle_install(PDO $pdo, array $agentRow, array $user, mixed $s
         $config = mp_cbp_config();
         $actor = bd_deploy_current_actor($pdo, (int)$user['id']);
         if ($actor === null) throw new MpCbpRefused('customer_authorization_changed');
-        $step = mp_cprp_form_step($pdo, $agentRow, $stepRef, $actor['id']);
+        $step = mp_cprp_form_step($pdo, $agentRow, $stepRef);
         if (!in_array(mp_cprp_state(mp_cprp_events($pdo, (string)$step['step_id'])), ['proposed', 'prepared'], true)) {
             throw new MpCbpRefused('replacement_not_pending');
         }
-        if ((int)strtotime((string)$step['review_expires_at'] . ' UTC') <= time()) throw new MpCbpRefused('customer_request_changed');
+        $refusal = mp_cprp_step_refusal($step, $actor['id'], null);
+        if ($refusal !== null) throw new MpCbpRefused($refusal);   // before anyone is asked
         mp_cprp_recheck($pdo, $agentRow, $actor, $step, $rawConfig, $transport);   // before the grant, which lasts only seconds
         $current = mp_cprp_reconcile($config, mp_cprp_leaf_facts($pdo, $step), (string)$step['from_allocation_id'], $transport);
         $prepared = mp_cprp_prepare($config, $step, $current['allocation_revision'], $transport);
@@ -718,10 +730,11 @@ function mp_cprp_handle_post(PDO $pdo, array $agentRow, array $user, array $post
 
 /**
  * The replacement section of one computer's installation page: the customer computers whose included
- * protection could move here, and this computer's latest step with its state and the package it will install.
+ * protection could move here, and this computer's latest step with its state, the package it will install and what stops
+ * this person from installing it, given the packages the client has now.
  * Both only for $customer, the client and company it belongs to now: a computer can move to another client. Store reads only.
  */
-function mp_cprp_view(PDO $pdo, array $agentRow, array $customer): ?array
+function mp_cprp_view(PDO $pdo, array $agentRow, array $customer, int $userId, array $packages): ?array
 {
     if (!mp_cbp_storage_ready($pdo) || !mp_cprp_storage_ready($pdo)) return null;
     $enabled = mp_cprp_replacement_enabled();
@@ -746,7 +759,8 @@ function mp_cprp_view(PDO $pdo, array $agentRow, array $customer): ?array
     }
     return ['enabled' => $enabled, 'candidates' => $candidates, 'step' => is_array($step) ? ['step_ref' => (string)$step['step_id'],
         'state' => mp_cprp_state(mp_cprp_events($pdo, (string)$step['step_id'])), 'from_agent_id' => (int)$step['from_agent_id'],
-        'package' => json_decode((string)(mp_cprp_intent($pdo, (string)$step['new_intent_id'])['package_facts'] ?? ''), true) ?: null] : null];
+        'package' => json_decode((string)(mp_cprp_intent($pdo, (string)$step['new_intent_id'])['package_facts'] ?? ''), true) ?: null,
+        'refusal' => mp_cprp_step_refusal($step, $userId, $packages)] : null];
 }
 
 // ---- first installation link of a replacement job (bd_install.php) ---------------------------------
@@ -864,6 +878,7 @@ function mp_cprp_reason_text(string $reason): string
         'replacement_pending' => 'This protection is already being installed on another replacement computer. Finish or review that one first. Nothing was sent.',
         'replacement_not_pending' => 'This replacement is no longer waiting to be installed. Refresh the page. Nothing was sent.',
         'replacement_other_requester' => 'Only the staff member who recorded this replacement can install it. Nothing was sent.',
+        'replacement_expired' => 'The review of this replacement is more than 15 minutes old, so it can no longer be installed. Nothing was sent.',
         'replacement_not_started' => 'This replacement has not been installed yet, so it cannot be finished. Nothing was changed.',
         'replacement_old_not_free' => 'Bitdefender still shows the protection installed or licensed on the old computer, or could not confirm it just now. Remove it there and try again. Nothing was sent to this computer.',
         'replacement_grant_invalid', 'replacement_commit_invalid' => 'The Security Gateway answer could not be verified. Nothing was changed.',

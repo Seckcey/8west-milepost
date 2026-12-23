@@ -236,7 +236,7 @@ $check = ['deployment' => ['id' => 41, 'state' => 'pending_verification'] + $mat
     'match_question' => [['endpoint_ref' => 'ep_first', 'name' => 'Front desk', 'fqdn' => '', 'last_seen_at' => null, 'answer' => null]]];
 $html = $render($check);
 panel_check(str_contains($html, 'Milepost cannot confirm this installation yet') && !str_contains($html, 'checks Bitdefender each time this page loads')
-    && strpos($html, 'Is this the same computer?') < strpos($html, 'value="bitdefender_not_installed"'), 'the open question comes before the answer it blocks');
+    && str_contains($html, 'Is this the same computer?') && strpos($html, 'Is this the same computer?') < strpos($html, 'value="bitdefender_not_installed"'), 'the open question comes before the answer it blocks');
 panel_check(bd_test_form($html, 'bitdefender_not_installed')['typed'] === ['confirm'], 'the answer that Bitdefender is not installed is still typed');
 $answerFirst = 'No installation can start until you answer the question above.';
 $withoutQuestion = $render(['match_question' => []] + $check);

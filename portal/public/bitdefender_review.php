@@ -59,7 +59,7 @@ try {
         }
     }
     // Store reads only: no Gateway or provider call happens for the replacement section.
-    if ($customer !== null) $replacement = mp_cprp_view(db(), $agent, $customer);
+    if ($customer !== null) $replacement = mp_cprp_view(db(), $agent, $customer, (int)$user['id'], $context['packages']);
 } catch (Throwable $e) {
     error_log('The live Bitdefender review failed. ' . get_class($e));
     http_response_code(503);
