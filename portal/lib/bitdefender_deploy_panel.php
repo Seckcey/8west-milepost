@@ -143,8 +143,7 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?ar
     <?php elseif (($context['customer'] ?? null) !== null): ?>
       <?php // Milepost asks about a computer's own name only. A shared display name is a hint, and must not end here.
       if ($installStep === 'install' || !empty($status['name_only'])): ?>
-      <?php if (($context['current_package_name'] ?? null) !== null): ?><p>Current package for this client: <strong><?= e($context['current_package_name']) ?></strong></p><?php endif; ?>
-      <p><a class="btn-ghost" href="<?= e(bd_customer_install_url((int)$agent['client_id'], (int)$agent['id'])) ?>">Review client installation in Protection</a></p>
+      <p><a class="btn-primary" href="<?= e(bd_customer_install_url((int)$agent['client_id'], (int)$agent['id'])) ?>">Install Bitdefender</a></p>
       <?php endif; ?>
     <?php else: ?>
       <form method="post" action="<?= e($action) ?>" data-bd-install-form="<?= e((string)(int)$agent['id']) ?>" data-bd-since="<?= e((string)time()) ?>" data-cp-confirm="Install Bitdefender on this computer?" data-cp-confirm-body="It installs the package chosen on the page on this one computer." data-cp-confirm-ok="Install Bitdefender">

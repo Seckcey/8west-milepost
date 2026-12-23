@@ -320,11 +320,11 @@ foreach ([19 => 'staff_direct', 20 => 'included', 21 => 'ordinary', 22 => null] 
     ft_same($id, (int)$issued['owner']['id'], 'review is for the selected computer');
     if ($expected === 'staff_direct') {
         // What the browser sends when someone presses the button, and nothing they would have to type.
-        ft_check(bd_test_button_confirms($html, 'install_computer', 'Confirm installation'), 'the button alone confirms');
+        ft_check(bd_test_button_confirms($html, 'install_computer', 'Install Bitdefender'), 'the button alone confirms');
         $body = http_build_query(bd_test_form($html, 'install_computer')['fields']);
         [$status, , $headers] = ft_test_request($route, 'POST', $body, ['Content-Type: application/x-www-form-urlencoded', ...$cookie]);
         ft_same(303, $status, 'review confirmation redirects');
-        ft_same($url, $headers['location'], 'return to selected computer');
+        ft_same(mp_bd_workspace_url('computers', 1), $headers['location'], 'on to the list, where the installation is followed');
         $entry = $audit($id);
         ft_same('bitdefender_deploy_request', $entry['action'], 'page token starts the reviewed install');
         ft_check(str_ends_with($entry['detail'], ' basis=staff_direct role=tech'), 'staff installation from the page');

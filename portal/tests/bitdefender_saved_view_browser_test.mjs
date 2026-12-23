@@ -26,6 +26,7 @@ async function open(answers, { html = '<div class="bd-workspace">' + computers.p
   const asked = [];
   const loaded = [];
   const visited = [];
+  const posted = [];
   let release;
   const gate = new Promise(resolve => { release = resolve; });
   await page.clock.install();
@@ -47,6 +48,7 @@ async function open(answers, { html = '<div class="bd-workspace">' + computers.p
       return route.fulfill({ contentType: 'text/html', headers: { 'X-Milepost-Fragment': 'bitdefender-' + tab }, body: fresh, ...answer });
     }
     if (request.isNavigationRequest()) visited.push(url.pathname + url.search);
+    if (request.method() === 'POST') posted.push([url.pathname, Object.fromEntries(new URLSearchParams(request.postData()))]);
     return request.isNavigationRequest() ? route.fulfill({ contentType: 'text/html', body: '<!doctype html><meta charset="utf-8">' + (typeof html === 'function' ? html(url) : html) }) : route.fulfill({ status: 404 });
   });
   await page.goto(base + address);
@@ -54,7 +56,7 @@ async function open(answers, { html = '<div class="bd-workspace">' + computers.p
   const isNew = () => page.getByText('211 computers', { exact: true }).waitFor();
   const settle = () => page.waitForFunction(() => !document.querySelector('[data-bd-saved-results]').hasAttribute('aria-busy'));
   const isOld = async () => assert.equal(await page.getByText('210 computers', { exact: true }).count(), 1, 'the old results are still there');
-  return { page, asked, loaded, visited, release, note, isNew, isOld, settle, now: page.getByRole('button', { name: 'Check now' }), offer: page.getByRole('button', { name: 'Show new results' }) };
+  return { page, asked, loaded, visited, posted, release, note, isNew, isOld, settle, now: page.getByRole('button', { name: 'Check now' }), offer: page.getByRole('button', { name: 'Show new results' }) };
 }
 
 try {
@@ -349,14 +351,15 @@ try {
   const review = { headers: { 'X-Milepost-Fragment': 'bitdefender-review' }, body: tabs.computer.review };
   const install = 'bitdefender.php?tab=computers&client_id=21&agent_id=4#client-installation';
   t = await open([], { html: tabs.computer.page, address: install, review: [review] });
-  await t.page.getByText('Choose the exact installation package').waitFor();
+  await t.page.getByRole('heading', { name: 'Install Bitdefender on Desk' }).waitFor();
+  await t.page.getByText('Installing takes up to 30 minutes').waitFor();
   assert.deepEqual([t.loaded, t.asked], [['/bitdefender_review.php?client_id=21&agent_id=4&fragment=1'], []], 'only the review is asked for');
   assert.equal(await t.page.locator('#client-installation').count(), 1);
   assert.equal(await t.page.locator('#client-installation > [data-bd-notice]:first-child').textContent(), 'Nothing was installed.');
   assert.equal(await t.page.locator('[data-bd-last-known]').count(), 0, 'the live answer replaces the last known one');
 
   // Anything else in its place changes nothing, and can be asked again.
-  const confirm = t => t.page.getByRole('button', { name: 'Confirm installation' });
+  const confirm = t => t.page.getByRole('button', { name: 'Install Bitdefender' });
   for (const wrong of [{ status: 503 }, { headers: {} }, { headers: { 'X-Milepost-Fragment': 'bitdefender-panel' } }, { body: '<p>Sign in</p>' }]) {
     t = await open([], { html: tabs.computer.page, address: install, review: [{ ...review, ...wrong }, review] });
     await t.page.getByText("Can't tell", { exact: true }).waitFor();
@@ -365,6 +368,20 @@ try {
     await t.page.getByRole('button', { name: 'Try again' }).click();
     await confirm(t).waitFor();
     assert.equal(await t.page.evaluate(() => document.activeElement.id), 'client-installation');
+  }
+
+  // From the list to a started installation: one screen, two clicks, nothing to type. The keyboard does the same.
+  const click = target => target.click();
+  const enter = async target => { await target.focus(); await target.press('Enter'); };
+  for (const use of [click, enter]) {
+    t = await open(['recent'], { html: url => url.searchParams.has('agent_id') ? tabs.computer.page : workspace(computers.installing), review: [review] });
+    await t.settle();
+    await use(t.page.locator('[data-bd-computer-row]').first().getByRole('link', { name: 'Install', exact: true }));
+    await confirm(t).waitFor();
+    assert.equal(await t.page.locator('#client-installation').locator('input:not([type="hidden"]):not([type="radio"]), textarea, select').count(), 0, 'nothing to type');
+    await use(confirm(t));
+    await until(() => t.posted.length > 0);
+    assert.deepEqual(t.posted, [['/bitdefender.php', { csrf: 'a'.repeat(64), action: 'install_computer', confirm: 'INSTALL BITDEFENDER', review_token: 'review', package_ref: 'current' }]]);
   }
 
   // The computer page keeps its own panel.

@@ -97,6 +97,10 @@ $html = $draw(bd_group_result_render(...), ['error' => null, 'computers' => [$li
 view_check(str_contains($html, 'role="alert"') && str_contains($html, 'Installation started on 1 of 3 computers.') && str_contains($html, '<strong>A &lt;1&gt;</strong>: Started.')
     && str_contains($html, '<strong>B</strong>: Why &lt;not&gt;.') && str_contains($html, '<strong>Unknown computer</strong>'), 'one line for each computer');
 view_check(str_contains($draw(bd_group_result_render(...), ['error' => null, 'computers' => [$line('B', false)]]), 'No new installation started.'), 'none started');
+$html = $draw(bd_group_result_render(...), ['error' => null, 'computers' => [12 => $line('A <1>', true)]]);
+view_check(str_contains($html, 'role="status"') && str_contains($html, '<strong>Installation started on A &lt;1&gt;.</strong>') && !str_contains($html, '<li>') && !str_contains($html, ' of '), 'one computer is one sentence with its name');
+$html = $draw(bd_group_result_render(...), ['error' => null, 'computers' => [12 => $line('A', true, true)]]);
+view_check(str_contains($html, 'No new installation started.') && str_contains($html, '<strong>A</strong>: ' . BD_DEPLOY_ALREADY_RECORDED), 'the same one sent again');
 $html = $draw(bd_group_result_render(...), ['error' => null, 'computers' => [$line('A', true, true), $line('B', true), $line('C', true, true)]]);
 view_check(str_contains($html, 'role="status"') && str_contains($html, 'Installation started on 1 of 3 computers.') && str_contains($html, '2 were already recorded.')
     && substr_count($html, 'Started.') === 1 && str_contains($html, '<strong>A</strong>: ' . BD_DEPLOY_ALREADY_RECORDED), 'sent again: what is new, and what was recorded before');

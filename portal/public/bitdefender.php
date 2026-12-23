@@ -9,7 +9,7 @@ require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/bitdefender_workspace_store.php';
 require_once __DIR__ . '/../lib/bitdefender_workspace_view.php';
 require_once __DIR__ . '/../lib/bitdefender_saved_computers.php';
-require_once __DIR__ . '/../lib/bitdefender_group_view.php';   // what came of installing on several computers
+require_once __DIR__ . '/../lib/bitdefender_group_view.php';   // what came of an installation
 require_once __DIR__ . '/../lib/bitdefender_setup_actions.php';
 require_once __DIR__ . '/../lib/client_dashboard.php';   // client_dashboard_lead(), for one client's Protection
 
@@ -99,9 +99,15 @@ if ($method === 'POST') {
     tenant_bind($tenantId);
     session_write_close();
     if ($installationPost) {
-        $installationRedirect((int)$computer['id'], $replacementPost
-            ? mp_cprp_handle_post(db(), $computer, $user, $_POST, $rawConfig)
-            : bd_deploy_handle_request(db(), $computer, $user, $_POST, $rawConfig));
+        $answer = $replacementPost ? mp_cprp_handle_post(db(), $computer, $user, $_POST, $rawConfig)
+            : bd_deploy_handle_request(db(), $computer, $user, $_POST, $rawConfig);
+        // An installation that started goes on in the client's list. Everything else is said where the person can act on it.
+        if (!$replacementPost && $answer[0] === 'ok') {
+            bd_group_return(db(), $user, $tenantId, $clientId, ['error' => null, 'computers' => [(int)$computer['id'] => [
+                'name' => (string)($computer['display_name'] ?: $computer['hostname']), 'ok' => true,
+                'recorded' => $answer[1] === BD_DEPLOY_ALREADY_RECORDED, 'message' => $answer[1]]]]);
+        }
+        $installationRedirect((int)$computer['id'], $answer);
     }
     $done = mp_bd_setup_submit(db(), $slug, $rawConfig, $user, $client, $_POST);
     if (isset($done['refused'])) { http_response_code(403); exit($done['refused']); }

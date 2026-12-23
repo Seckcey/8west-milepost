@@ -253,7 +253,7 @@ $chosen = $computers(['query' => ['tab' => 'computers', 'client_id' => 21, 'agen
 $html = $show($chosen);
 bd_workspace_check(str_contains($html, '<section id="client-installation" class="bd-package" data-bd-panel-src="bitdefender_review.php?client_id=21&amp;agent_id=4&amp;fragment=1" data-bd-panel="bitdefender-review"')
     && str_contains($html, '<noscript><a class="btn-primary" href="bitdefender_review.php?client_id=21&amp;agent_id=4">Open the live review</a></noscript>'), 'the live review is loaded from its own address, or opened there without a script');
-bd_workspace_check(str_contains($html, 'Install on &lt;i&gt;pc&lt;/i&gt;') && str_contains($html, 'data-bd-last-known') && str_contains($html, 'Not &lt;b&gt;listed&lt;/b&gt;.') && str_contains($html, 'Checked 6 minutes ago ('), 'until then the page shows what is known and when it was checked');
+bd_workspace_check(str_contains($html, 'Install Bitdefender on &lt;i&gt;pc&lt;/i&gt;') && str_contains($html, 'data-bd-last-known') && str_contains($html, 'Not &lt;b&gt;listed&lt;/b&gt;.') && str_contains($html, 'Checked 6 minutes ago ('), 'until then the page shows what is known and when it was checked');
 bd_workspace_check(!str_contains($html, 'method="post"') && !str_contains($html, 'review_token') && !str_contains($html, 'package_ref') && !str_contains($html, 'INSTALL BITDEFENDER'), 'before the review there is no package choice and nothing to submit');
 bd_workspace_check(!str_contains($html, 'assets/js/bitdefender-saved.js') && str_contains($html, 'assets/js/bitdefender-panel.js') && str_contains($html, '<h2 id="client-computers">'), 'the client\'s list stays below, without its background check');
 $installable = static fn(int $id): array => ['agent' => ['id' => $id] + $pc, 'state' => $state, 'no_av' => false, 'client' => 'Dune', 'name' => "pc-$id",
@@ -374,7 +374,7 @@ bd_workspace_check(str_contains($html, '(current package for this client)') && p
 $packageFacts = ['modules' => array_fill_keys(array_keys(mp_bd_workspace_module_labels()), 'unknown'), 'warnings' => [], 'removes_competitors' => 'no'];
 $installContext = ['deployment' => null, 'provider_endpoint' => null, 'eligibility' => ['ok' => true], 'may_request' => true,
     'packages' => [['name' => 'Manual', 'package_ref' => 'manual'] + $packageFacts, ['name' => '<b>AV</b>', 'package_ref' => 'current'] + $packageFacts],
-    'current_package_name' => '<b>AV</b>'];
+    'standard_package' => ['package_ref' => 'current', 'why' => 'recorded']];
 $installPage = static function (string $os) use ($installContext): string {
     ob_start();
     bd_customer_install_render(['installationContext' => $installContext, 'installationAgent' => ['display_name' => 'Desk', 'os_name' => $os],
@@ -383,17 +383,17 @@ $installPage = static function (string $os) use ($installContext): string {
 };
 $serverNotice = '<strong>This is a Windows server.</strong> Installing on a server from Milepost has not been tested yet. Do not install on a domain controller.';
 $html = $installPage('Microsoft Windows Server 2022 Standard');
-bd_workspace_check(str_contains($html, $serverNotice) && bd_test_button_confirms($html, 'install_computer', 'Confirm installation'),
+bd_workspace_check(str_contains($html, $serverNotice) && bd_test_button_confirms($html, 'install_computer', 'Install Bitdefender'),
     'a Windows server that can be installed says what was never tested, and its button works the same');
 $html = $installPage('Microsoft Windows 11 Pro');
-bd_workspace_check(!str_contains($html, 'Windows server') && bd_test_button_confirms($html, 'install_computer', 'Confirm installation'),
+bd_workspace_check(!str_contains($html, 'Windows server') && bd_test_button_confirms($html, 'install_computer', 'Install Bitdefender'),
     'Windows 11 gets no server notice, and the button alone confirms');
 ob_start();
 bd_customer_install_render(['installationContext' => $installContext, 'installationAgent' => ['display_name' => 'Desk', 'os_name' => 'Windows'],
     'installationReview' => 'review', 'client' => ['name' => 'Harbor']]);
 $html = ob_get_clean();
 bd_workspace_check(substr_count($html, ' checked') === 1 && preg_match('/value="current"[^>]* checked/', $html) === 1
-    && str_contains($html, '(current package for this client)') && str_contains($html, '&lt;b&gt;AV&lt;/b&gt;'), 'install review preselects only the exact escaped current package');
+    && str_contains($html, '<strong>&lt;b&gt;AV&lt;/b&gt;</strong> (standard)') && substr_count($html, '(standard)') === 1, 'install review preselects only the exact escaped standard package');
 // The same synthetic pages for the browser test (bitdefender_saved_view_browser_test.mjs). "fresh" is what a new check brings.
 if (in_array('--html', $argv, true)) {
     $edr = ['name' => 'With EDR', 'package_ref' => 'pkg_' . str_repeat('d', 32), 'modules' => ['edr_sensor' => 'enabled'] + $package['modules']] + $package;

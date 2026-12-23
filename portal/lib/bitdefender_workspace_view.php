@@ -223,8 +223,8 @@ function mp_bd_workspace_render_choice(array $m): void
     <?php /* The script moves this notice into the live review, so it is not lost with this section. */ ?>
     <?php if ($notice !== null): ?><div data-bd-notice><p <?= $notice[0] === 'err' ? 'role="alert" class="alert"' : 'role="status" class="bd-notice"' ?>><?= e($notice[1]) ?></p></div><?php endif; ?>
     <?php if ($agent !== null): ?>
-    <h2>Install on <?= e((string)($agent['display_name'] ?: $agent['hostname'])) ?></h2>
-    <p><?= e((string)$m['client']['name']) ?> · One computer · <?= e((string)$agent['os_name']) ?></p>
+    <h2>Install Bitdefender on <?= e((string)($agent['display_name'] ?: $agent['hostname'])) ?></h2>
+    <p><?= e((string)$m['client']['name']) ?> · <?= e((string)$agent['os_name']) ?></p>
     <p aria-live="polite">Reading this computer's live Bitdefender report…</p>
     <?php if ($known !== null): ?>
     <div class="bd-help" data-bd-last-known><strong>From the last check:</strong> <span class="<?= e(trim('tag ' . MP_BD_STATE_TAGS[$known['key']])) ?>"><?= e($known['label']) ?></span> <?= e($known['why']) ?>

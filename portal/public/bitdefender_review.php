@@ -28,7 +28,7 @@ $fragment = isset($_GET['fragment']);
 $agent = null;
 if (array_diff(array_keys($_GET), ['client_id', 'agent_id', 'fragment']) === [] && (!$fragment || $_GET['fragment'] === '1')) {
     $st = tenant_prepare(db(), 'SELECT a.id, a.tenant_id, a.client_id, a.hostname, a.display_name, a.os_name, a.agent_version,
-            a.capabilities_json, a.last_seen_at, a.is_archived, c.name AS client_name
+            a.capabilities_json, a.last_seen_at, a.heartbeat_secs, a.is_archived, c.name AS client_name
         FROM agents a JOIN clients c ON c.id = a.client_id AND c.tenant_id = :client_tenant
         WHERE a.id = :agent AND a.client_id = :client AND a.tenant_id = :tenant AND a.is_archived = 0');
     $st->execute(['agent' => $id('agent_id'), 'client' => $clientId, 'tenant' => $tenantId, 'client_tenant' => $tenantId]);
@@ -67,7 +67,7 @@ try {
     http_response_code(503);
     $failed = true;
 }
-$model = ['clientId' => $clientId, 'client' => ['name' => $agent['client_name']], 'installationAgent' => $agent, 'installationContext' => $context,
+$model = ['clientId' => $clientId, 'client' => ['name' => $agent['client_name']], 'installationAgent' => $agent, 'installationOnline' => agent_is_online($agent), 'installationContext' => $context,
     'installationReview' => $review, 'installationFlash' => $flash, 'installationReplacement' => $replacement, 'basis' => $basis];
 if ($fragment) {
     security_headers();

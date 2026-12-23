@@ -143,7 +143,7 @@ panel_check(str_contains($html, bd_deploy_reason_text('already_protected')) && !
 foreach (['capability_missing', 'agent_version_unsupported'] as $reason) {
     panel_check(str_contains(bd_deploy_reason_text($reason), 'needs agent 1.25.2 or newer'), "$reason names the supported agent version");
 }
-panel_check(str_contains($renderInstallation(['may_request' => false]), 'An admin or technician must review an available package'),
+panel_check(str_contains($renderInstallation(['may_request' => false]), 'An admin or technician must install Bitdefender on this computer.'),
     'Protection still explains the role needed for an otherwise available installation');
 $html = $render(['catalogue_error' => 'unavailable']);
 panel_check(str_contains($html, 'could not read the installation packages') && $noControls($html), 'catalogue failure explains the problem');
@@ -154,12 +154,12 @@ panel_check(preg_match('~<section class="card" id="bitdefender-deploy">\s*<div d
     && str_contains($html, e($protection['notes'][0])) && strpos($html, e($protection['why'])) < strpos($html, 'An admin or technician must confirm'),
     'the same verdict as the directory comes first, even without installation rights');
 $blocked = $render(['customer' => ['client_id' => 23], 'protection' => mp_bd_protection_status(['report' => ['state' => 'mock']])]);
-panel_check(str_contains($blocked, 'Can&#039;t tell') && !str_contains($blocked, 'Review client installation') && $noControls($blocked),
+panel_check(str_contains($blocked, 'Can&#039;t tell') && !str_contains($blocked, '#client-installation') && $noControls($blocked),
     'an installation link requires a verdict that allows installation');
 $hint = mp_bd_protection_status(['report' => $report, 'platform' => 'windows', 'possible_match' => true], strtotime($report['checked_at']));
 $html = $render(['customer' => ['client_id' => 23], 'protection' => $hint]);
-panel_check(str_contains($html, 'Check before installing.') && str_contains($html, 'Review client installation in Protection'), 'a shared display name is a hint, not a dead end');
-panel_check(!str_contains($render(['customer' => ['client_id' => 23], 'protection' => $hint, 'eligibility' => ['ok' => false, 'reason' => 'match_needs_answer']]), 'Review client installation'),
+panel_check(str_contains($html, 'Check before installing.') && str_contains($html, '#client-installation">Install Bitdefender</a>'), 'a shared display name is a hint, not a dead end');
+panel_check(!str_contains($render(['customer' => ['client_id' => 23], 'protection' => $hint, 'eligibility' => ['ok' => false, 'reason' => 'match_needs_answer']]), '#client-installation'),
     'a shared computer name needs an answer first');
 $oldAgent = bd_deploy_render_panel(['customer' => ['client_id' => 23],
     'eligibility' => ['ok' => false, 'reason' => 'agent_version_unsupported']] + $context,
@@ -177,8 +177,8 @@ panel_check(str_contains($html, 'href="bitdefender.php?tab=computers&amp;client_
 
 $html = $render([]);
 $currentPanel = $render(['customer' => ['client_id' => 23], 'current_package_name' => $packageName]);
-panel_check(str_contains($currentPanel, 'Current package for this client') && str_contains($currentPanel, e($packageName))
-    && !str_contains($currentPanel, $packageName) && !str_contains($currentPanel, 'name="package_ref"'), 'agent panel identifies the current client package beside its review link');
+panel_check(!str_contains($currentPanel, e($packageName)) && !str_contains($currentPanel, $packageName) && !str_contains($currentPanel, 'name="package_ref"'),
+    'the computer page only leads to the review, which names the package');
 foreach ([$render(['package_preparing' => true]), $renderInstallation(['package_preparing' => true])] as $pending) {
     panel_check(str_contains($pending, 'A new package is being prepared. Until it is ready, the earlier package is still offered.'), 'both install views explain a pending choice');
 }

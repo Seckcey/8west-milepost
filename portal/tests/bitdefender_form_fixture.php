@@ -42,6 +42,6 @@ function bd_test_button_confirms(string $html, string $action, string $button): 
 {
     $form = bd_test_form($html, $action);
     return $form !== null && $form['typed'] === [] && $form['buttons'] === [$button]
-        && stripos(strip_tags($html), 'INSTALL BITDEFENDER') === false
+        && !str_contains(strip_tags($html), 'INSTALL BITDEFENDER')
         && ($form['fields']['confirm'] ?? null) === 'INSTALL BITDEFENDER';
 }
