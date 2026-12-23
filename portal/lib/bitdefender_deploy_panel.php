@@ -57,6 +57,8 @@ function bd_deploy_render_panel(?array $context, string $csrf, array $agent, ?ar
         <br><span class="muted small">Package: <?= e((string)$deployment['package_name']) ?> ·
           Started <?= e(mp_bd_workspace_time((string)$deployment['created_at'])) ?></span>
       </p>
+      <?php $missing = ($context['missing_parts'] ?? null) === null ? '' : bd_missing_parts_text($context['missing_parts']); ?>
+      <?php if ($missing !== ''): ?><p data-bd-missing><?= e($missing) ?></p><?php endif; ?>
       <?php if (bd_deploy_state_in_flight((string)$deployment['state'])): ?>
         <p><a class="btn-ghost" target="mp-bd-progress-<?= e((string)(int)$agent['id']) ?>" rel="noopener"
            href="bitdefender_progress_view.php?id=<?= e((string)(int)$agent['id']) ?>">Watch progress</a></p>

@@ -215,6 +215,28 @@ function bd_customer_record_proves(array $record, array $receipt, array $deploym
     return bd_customer_evidence_ready($record, $receipt['package']) && bd_deploy_record_seen_since($record, (string)$deployment['created_at']);
 }
 
+/**
+ * The parts that are on in the approved package, but off or not reported on the computer. For showing only:
+ * bd_customer_evidence_ready() alone says when an installation is finished. Only a complete and current report,
+ * from after the approval, may name a part.
+ *
+ * @return array{off:list<string>,unreported:list<string>} module keys
+ */
+function bd_customer_missing_parts(array $record, array $receipt, array $deployment): array
+{
+    $parts = ['off' => [], 'unreported' => []];
+    if (($record['detail_state'] ?? '') !== 'complete' || !bd_customer_fresh($record['observed_at'] ?? null)
+        || !in_array($record['protection_state'] ?? '', ['agent_current', 'attention_required'], true)
+        || ($record['security_agent']['product_version'] ?? '') === ''
+        || !bd_deploy_record_seen_since($record, (string)$deployment['created_at'])) return $parts;
+    foreach (array_keys(mp_bd_workspace_module_labels()) as $key) {
+        $state = $record['modules'][$key] ?? 'unknown';
+        if (($receipt['package']['modules'][$key] ?? '') !== 'enabled' || $state === 'enabled') continue;
+        $parts[$state === 'disabled' ? 'off' : 'unreported'][] = $key;
+    }
+    return $parts;
+}
+
 /** The first record known to be this computer that proves its installation. Staff can say that of more than one record. */
 function bd_customer_owned_proof(array $agent, array $records, array $receipt, array $deployment): ?array
 {

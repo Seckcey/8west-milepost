@@ -75,9 +75,9 @@ const MP_BD_REFUSALS_WITHOUT_STATUS = [
 /**
  * @param array $verdict what mp_bd_protection_status() says
  * @param ?array $installation this computer's latest installation: state and state_reason
- * @param array{report?:string,platform?:string,endpoint?:?array,online?:bool,refusal?:?string} $computer
+ * @param array{report?:string,platform?:string,endpoint?:?array,online?:bool,refusal?:?string,missing_parts?:?array} $computer
  *   report: the state of the client's report; endpoint: the Bitdefender record the verdict is about, if there is one;
- *   refusal: why Milepost would not install here, if it already knows
+ *   refusal: why Milepost would not install here, if it already knows; missing_parts: what bd_customer_missing_parts() found
  * @return array{key:string,label:string,sentence:string,button:?string,notes:list<string>}
  */
 function mp_bd_computer_status(array $verdict, ?array $installation, array $computer): array
@@ -90,6 +90,8 @@ function mp_bd_computer_status(array $verdict, ?array $installation, array $comp
         if (in_array($state, ['requested', 'authorized'], true) && ($computer['online'] ?? true) === false) {
             $row[2] = 'This computer is offline. The installation starts when it is back.';
         }
+        $missing = isset($computer['missing_parts']) ? bd_missing_parts_text($computer['missing_parts']) : '';
+        if ($missing !== '' && in_array($state, ['awaiting_enrollment', 'policy_applied', 'edr_active', 'modules_active'], true)) $row[2] = $missing;
     } else {
         $row = mp_bd_computer_report_row($verdict, $computer);
         if ($state !== null && $state !== 'succeeded') {

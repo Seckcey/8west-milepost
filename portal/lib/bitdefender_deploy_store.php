@@ -710,6 +710,13 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
     }
     $history = $deployment === null ? [] : bd_deploy_history($pdo, (int)$deployment['id'], 25);
 
+    // Which part of the package keeps an installation open. Before a restart that is no news yet.
+    $missingParts = null;
+    if ($providerEndpoint !== null && !in_array($deployment['state'], ['reboot_required', ...bd_deploy_terminal_states()], true)) {
+        $receipt = bd_customer_sound_receipt($pdo, $deployment);
+        if ($receipt !== null) $missingParts = bd_customer_missing_parts($providerEndpoint, $receipt, $deployment);
+    }
+
     // Provider evidence for THIS device, when the gateway already knows it. A device the provider
     // has never seen is eligible; one it reports on is never reinstalled over.
     $endpointRef = $deployment['endpoint_ref'] ?? null;
@@ -817,6 +824,7 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
         'history' => $history,
         'catalogue_error' => $catalogueError,
         'provider_endpoint' => $providerEndpoint,
+        'missing_parts' => $missingParts,
         // Authorized admin or tech, gate on, eligible, with a currently offered package.
         'may_request' => $roleAllowed && $eligibility['ok'] && $offers['packages'] !== [],
         'may_review_client' => $roleAllowed && $customerConfig !== null && mp_security_gateway_tenant_allowed($slug, $customerConfig),

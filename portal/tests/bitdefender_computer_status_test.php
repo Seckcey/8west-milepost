@@ -104,6 +104,14 @@ foreach (['requested', 'authorized'] as $state) {
     $row(['Installing', 'Watch progress', 'This computer is offline. The installation starts when it is back.'], $status([], ['online' => false], $installation($state)), "$state, offline");
 }
 $row($open['installing'], $status([], ['online' => false], $installation('installing')), 'offline matters only before the start');
+$partOff = ['missing_parts' => ['off' => ['edr_sensor'], 'unreported' => []]];
+$allOn = ['missing_parts' => ['off' => [], 'unreported' => []]];
+foreach ($open as $state => $expected) {
+    $confirming = in_array($state, ['awaiting_enrollment', 'policy_applied', 'edr_active', 'modules_active'], true);
+    $row($confirming ? ['Installing', 'Watch progress', 'Bitdefender is on this computer, but these parts of the package are off: EDR sensor. Turn them on in GravityZone.'] : $expected,
+        $status([], $partOff, $installation($state)), "$state with a part that is off");
+    $row($expected, $status([], $allOn, $installation($state)), "$state with every part on");
+}
 $row($open['pending_verification'], $status([], [], $installation('something_new')), 'a state nobody knows is checked first');
 
 /* A finished one leaves it to the report. */

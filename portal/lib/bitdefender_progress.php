@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once __DIR__ . '/bitdefender_deploy.php';
+require_once __DIR__ . '/bitdefender_workspace.php';
 
 // Progress can lack detail without the installation being refused.
 function bd_deploy_outcome_text(string $code): string
@@ -79,6 +80,16 @@ function bd_deploy_known_text(string $code): ?string
         'create_failed' => 'Milepost could not save this installation request. Check its progress before you try again.',
         default => null,
     };
+}
+
+/** Name the parts bd_customer_missing_parts() found. Empty when there are none. */
+function bd_missing_parts_text(array $parts): string
+{
+    $names = static fn(array $keys): string => implode(', ', array_map(static fn(string $key): string => mp_bd_workspace_module_labels()[$key], $keys));
+    $text = [];
+    if ($parts['off'] !== []) $text[] = 'Bitdefender is on this computer, but these parts of the package are off: ' . $names($parts['off']) . '. Turn them on in GravityZone.';
+    if ($parts['unreported'] !== []) $text[] = 'Bitdefender has not reported these parts yet: ' . $names($parts['unreported']) . '.';
+    return implode(' ', $text);
 }
 
 // List progress step keys and their display labels in order.
