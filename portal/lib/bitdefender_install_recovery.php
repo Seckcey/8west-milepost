@@ -510,8 +510,9 @@ function bd_deploy_with_evidence_locks(PDO $pdo, array $deployment, callable $st
  * connection goes there. A client's computers are never in it, so it says nothing about them. The Gateway keeps
  * a computer in this list after Bitdefender lost it: only the ones its latest report saw count.
  *
- * @return array{ok:bool,data?:list<array>,complete?:bool} complete: from a live, recent and complete report of a
+ * @return array{ok:bool,data?:list<array>,complete?:bool,sync?:bool} complete: from a live, recent and complete report of a
  *         connection that still works, with as many computers as that report counts. Anything less proves nothing.
+ *         sync: the next one can still complete it. None comes when syncing is switched off, and none helps a full list.
  */
 function bd_deploy_account_list(string $slug, array $raw, ?callable $transport = null): array
 {
@@ -520,10 +521,11 @@ function bd_deploy_account_list(string $slug, array $raw, ?callable $transport =
     $read = mp_security_gateway_read_endpoints($slug, $raw, $transport);
     if (($read['ok'] ?? false) !== true || !is_array($read['data'] ?? null)) return ['ok' => false];
     $reported = strtotime((string)($summary['last_sync_at'] ?? ''));
-    $complete = $reported !== false && mp_bd_workspace_report_fresh($summary) && $summary['configured'] === true && $summary['enabled'] === true
-        && $summary['endpoint_status']['state'] === 'complete' && count($read['data']) === $summary['endpoint_count']
-        && count($read['data']) < MP_SECURITY_GATEWAY_MAX_ENDPOINTS;
-    return ['ok' => true, 'complete' => $complete, 'data' => !$complete ? $read['data']
+    $usable = $summary !== null && $summary['configured'] === true && $summary['enabled'] === true && count($read['data']) < MP_SECURITY_GATEWAY_MAX_ENDPOINTS;
+    $complete = $usable && $reported !== false && mp_bd_workspace_report_fresh($summary)
+        && $summary['endpoint_status']['state'] === 'complete' && count($read['data']) === $summary['endpoint_count'];
+    $sync = $usable && ($summary['sync_health']['scheduler_enabled'] || $summary['sync_health']['in_progress']);
+    return ['ok' => true, 'complete' => $complete, 'sync' => $sync, 'data' => !$complete ? $read['data']
         : array_values(array_filter($read['data'], static fn(array $item): bool => strtotime($item['observed_at']) >= $reported))];
 }
 
@@ -554,6 +556,36 @@ function bd_deploy_settlement_lists(PDO $pdo, array $deployment, ?array $owner, 
     $account = bd_deploy_account_list($slug, $raw, $transport);
     return ($account['complete'] ?? false) === true
         ? ['asked' => true, 'lists' => [...$lists, ['company' => null, 'customer' => null, 'items' => $account['data']]]] : null;
+}
+
+/**
+ * Why the record of this computer's last installation still blocks a new one, or null. The Gateway keeps every record of
+ * the account's own company for good, and a computer can move to another client. So an old record counts only while a
+ * list it was found in shows it, or another one that may be this computer. Without that list nobody knows.
+ *
+ * $present is the computer's client now. The caller has read that client's list itself.
+ */
+function bd_deploy_old_record_reason(PDO $pdo, array $computer, array $deployment, ?string $present, string $slug, array $raw, ?callable $transport): ?string
+{
+    $lists = [];
+    if (bd_customer_deployment($deployment)) {
+        foreach (array_diff(bd_match_record_customers($pdo, (int)$computer['id'], $deployment['endpoint_ref']), [$present]) as $customer) {
+            $read = bd_customer_read_explained($slug, $customer, 'endpoints', $raw, $transport);
+            if (($read['ok'] ?? false) === true) $lists[] = [$read['data'], $read['binding']['company_ref']];
+            // Without a client that has that company, its list can never be read again.
+            elseif (mp_bd_customer_failure($read) !== 'not_mapped') return 'record_unread';
+        }
+    } else {
+        $account = bd_deploy_account_list($slug, $raw, $transport);
+        if (($account['complete'] ?? false) !== true) return ($account['sync'] ?? false) ? 'provider_evidence_stale' : 'record_unread';
+        $lists[] = [$account['data'], null];
+    }
+    try {
+        foreach ($lists as [$items, $company]) {
+            if (in_array(bd_match_result($pdo, $computer, $items, $company)['result'], ['installed', 'possible'], true)) return 'record_elsewhere';
+        }
+    } catch (BdMatchAnswersUnavailable) { return 'customer_evidence_unavailable'; }
+    return null;
 }
 
 /**

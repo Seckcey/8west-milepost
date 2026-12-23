@@ -2,6 +2,7 @@
 declare(strict_types=1);
 require_once __DIR__ . '/bitdefender_install_reason_view.php';
 require_once __DIR__ . '/bitdefender_edr_choice.php';
+require_once __DIR__ . '/capabilities.php';
 
 function bd_customer_install_render(array $m): void
 {
@@ -28,6 +29,9 @@ function bd_customer_install_render(array $m): void
           <div><dt>Active protection</dt><dd><?= $detail === null ? 'Provider verification required' : e(mp_security_gateway_protection_label($detail['protection_state'])) ?></dd></div>
         </dl>
         <p class="bd-help">Package selection does not purchase a license. An installation receipt does not prove current protection or MDR monitoring.</p>
+        <?php if ($context['eligibility']['ok'] && mp_os_name_is_server((string)$agent['os_name'])): ?>
+          <p role="note" class="bd-notice"><strong>This is a Windows server.</strong> Installing on a server from Milepost has not been tested yet. Do not install on a domain controller.</p>
+        <?php endif; ?>
         <?php // Windows turns Microsoft Defender off by itself, so no package decides about it.
         $otherAv = array_values(array_diff($context['protection']['other_av'] ?? [], ['Microsoft Defender'])); ?>
         <?php if ($otherAv !== []): ?>

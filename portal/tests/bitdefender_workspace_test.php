@@ -437,6 +437,17 @@ $packageFacts = ['modules' => array_fill_keys(array_keys(mp_bd_workspace_module_
 $installContext = ['deployment' => null, 'provider_endpoint' => null, 'eligibility' => ['ok' => true], 'may_request' => true,
     'packages' => [['name' => 'Manual', 'package_ref' => 'manual'] + $packageFacts, ['name' => '<b>AV</b>', 'package_ref' => 'current'] + $packageFacts],
     'current_package_name' => '<b>AV</b>'];
+$installPage = static function (string $os) use ($installContext): string {
+    ob_start();
+    bd_customer_install_render(['installationContext' => $installContext, 'installationAgent' => ['display_name' => 'Desk', 'os_name' => $os],
+        'installationReview' => 'review', 'client' => ['name' => 'Harbor']]);
+    return (string)ob_get_clean();
+};
+$serverNotice = '<strong>This is a Windows server.</strong> Installing on a server from Milepost has not been tested yet. Do not install on a domain controller.';
+$html = $installPage('Microsoft Windows Server 2022 Standard');
+bd_workspace_check(str_contains($html, $serverNotice) && str_contains($html, 'Type <strong>INSTALL BITDEFENDER</strong>') && str_contains($html, 'Confirm installation'),
+    'a Windows server that can be installed says what was never tested, and still asks for the typed phrase');
+bd_workspace_check(!str_contains($installPage('Microsoft Windows 11 Pro'), 'Windows server'), 'Windows 11 gets no server notice');
 ob_start();
 bd_customer_install_render(['installationContext' => $installContext, 'installationAgent' => ['display_name' => 'Desk', 'os_name' => 'Windows'],
     'installationReview' => 'review', 'client' => ['name' => 'Harbor']]);

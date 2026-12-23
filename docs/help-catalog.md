@@ -2,7 +2,7 @@
 
 Milepost keeps one index and one `help-manifest.json` in each of
 `portal/resources/help/customer/` and `portal/resources/help/staff/`. The
-`v0.5.4` release contains 63 customer articles, 52 Milepost guides and 5 Safeharbor desk guides.
+`v0.5.5` release contains 63 customer articles, 52 Milepost guides and 5 Safeharbor desk guides.
 Both directories sit outside the web root and ship with the portal. The staff Help page filters Milepost and
 Safeharbor desk guides by the signed-in person's role. It also includes every non-legacy
 customer guide so staff can help clients. Search uses the same set. A page’s “?” link opens
@@ -16,14 +16,14 @@ From the Milepost repository root, use Bash, Python 3 and PHP CLI. This command
 downloads the release with an authenticated GitHub CLI.
 
 ```sh
-bash tools/help/sync-help-catalog.sh --tag v0.5.4
+bash tools/help/sync-help-catalog.sh --tag v0.5.5
 ```
 
 For an offline sync, point `--from` at the directory containing
-`help-customer-v0.5.4.zip` and `help-staff-v0.5.4.zip`.
+`help-customer-v0.5.5.zip` and `help-staff-v0.5.5.zip`.
 
 ```sh
-bash tools/help/sync-help-catalog.sh --tag v0.5.4 --from /path/to/release-zips
+bash tools/help/sync-help-catalog.sh --tag v0.5.5 --from /path/to/release-zips
 ```
 
 The sync verifies both manifests, exact LF bytes, versions, approvals and audiences

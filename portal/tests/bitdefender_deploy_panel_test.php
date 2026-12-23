@@ -102,11 +102,11 @@ foreach (['already_protected', 'customer_evidence_unavailable', 'customer_compan
     $html = $render(['eligibility' => ['ok' => false, 'reason' => $reason]]);
     panel_check(str_contains($html, bd_deploy_reason_text($reason)) && $noControls($html), "$reason shows its reason without packages or a form");
 }
-$renderInstallation = static function (array $overrides, ?int $clientId = 23) use ($agent, $context): string {
+$renderInstallation = static function (array $overrides, ?int $clientId = 23, string $os = 'Windows') use ($agent, $context): string {
     ob_start();
     try {
         bd_customer_install_render(['clientId' => $clientId, 'client' => ['name' => 'Example client'],
-            'installationAgent' => array_replace($agent, ['client_id' => $clientId, 'hostname' => 'TEST-PC', 'display_name' => '', 'os_name' => 'Windows']),
+            'installationAgent' => array_replace($agent, ['client_id' => $clientId, 'hostname' => 'TEST-PC', 'display_name' => '', 'os_name' => $os]),
             'installationContext' => array_replace($context, ['provider_endpoint' => null], $overrides)]);
         return (string)ob_get_contents();
     } finally {
@@ -136,6 +136,9 @@ foreach ([
         }
     }
 }
+$html = $renderInstallation(['eligibility' => ['ok' => false, 'reason' => 'already_protected']], 23, 'Microsoft Windows Server 2022 Standard');
+panel_check(str_contains($html, bd_deploy_reason_text('already_protected')) && !str_contains($html, 'This is a Windows server'),
+    'a server that cannot be installed shows only the reason');
 foreach (['capability_missing', 'agent_version_unsupported'] as $reason) {
     panel_check(str_contains(bd_deploy_reason_text($reason), 'needs agent 1.25.2 or newer'), "$reason names the supported agent version");
 }

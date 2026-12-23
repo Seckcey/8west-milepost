@@ -23,7 +23,7 @@ final class HelpCatalog {
         'id' => ['help-q', 'help-results'],
         'staff' => ['help-q', 'help-results'],
     ];
-    private const APPROVERS = ['gpt-6.2-astra', 'fable-5.2', 'sol-6.2', 'opus-5.5'];
+    private const APPROVERS = ['gpt-6.2-astra', 'fable-5.2', 'sol-6.2', 'opus-5.5', 'opus-5.6'];
     private static array $cached = [];
     private static ?string $root = null;
 

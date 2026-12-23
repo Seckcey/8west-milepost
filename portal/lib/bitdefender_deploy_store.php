@@ -713,6 +713,7 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
     // Provider evidence for THIS device, when the gateway already knows it. A device the provider
     // has never seen is eligible; one it reports on is never reinstalled over.
     $endpointRef = $deployment['endpoint_ref'] ?? null;
+    $unsettled = false;
     if ($providerEndpoint === null && is_string($endpointRef) && mp_security_gateway_reference_valid($endpointRef, 'endpoint')) {
         $receipt = bd_customer_sound_receipt($pdo, $deployment);
         $detail = match (true) {
@@ -723,9 +724,11 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
         if (($detail['ok'] ?? false) === true && is_array($detail['data'] ?? null)) {
             $providerEndpoint = $detail['data'];
         }
+        // An old record, or one nobody could read, decides last: the list it belongs to may not show this computer any more.
+        $unsettled = ($providerEndpoint['protection_state'] ?? 'stale') === 'stale';
     }
 
-    $eligibility = bd_deploy_eligibility($agentRow, $providerEndpoint, $deployment);
+    $eligibility = bd_deploy_eligibility($agentRow, $unsettled ? null : $providerEndpoint, $deployment);
     $customer = null;
     $matchQuestion = [];
     require_once __DIR__ . '/bitdefender_customers.php';
@@ -770,6 +773,11 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
         } else {
             $catalogueError = mp_security_gateway_safe_code($catalogue['error'] ?? null) ?? 'unavailable';
         }
+    }
+    if ($unsettled && $eligibility['ok']) {
+        $reason = bd_deploy_old_record_reason($pdo, $agentRow, $deployment, $customer['owner']['suite_customer_id'] ?? null, $slug, $rawConfig, $transport);
+        if ($reason !== null) $eligibility = ['ok' => false, 'reason' => $reason];
+        else $providerEndpoint = null;
     }
 
     if ($protection === null) {
