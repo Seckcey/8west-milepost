@@ -63,7 +63,7 @@ require_once __DIR__ . '/lib/bitdefender_group_install.php';
 require_once __DIR__ . '/lib/bitdefender_workspace.php';
 tenant_bind(1);
 $pdo = db();
-echo "READY\n";
+echo 'READY ', $pdo->query('SELECT CONNECTION_ID()')->fetchColumn(), "\n";
 fgets(STDIN);
 $from = microtime(true);
 $result = bd_group_handle_request($pdo, $user, $post);
@@ -146,8 +146,8 @@ $start = static function (array $post, array $user) use ($app, $errors): array {
     $process = proc_open([PHP_BINARY, '-d', 'xdebug.mode=off', '-d', 'display_errors=0', '-d', 'log_errors=1', '-d', "error_log=$errors", "$app/worker.php", $file],
         [['pipe', 'r'], ['pipe', 'w'], ['file', $errors, 'a']], $pipes);
     stream_set_timeout($pipes[1], 60);
-    ft_same("READY\n", fgets($pipes[1]), 'the other process is ready');
-    return [$process, $pipes];
+    ft_same(1, preg_match('/^READY (\d+)$/', (string)fgets($pipes[1]), $connection), 'the other process is ready');
+    return [$process, $pipes, (int)$connection[1]];
 };
 $until = static function (callable $done, string $label): void {
     for ($try = 0; $try < 300 && !$done(); $try++) usleep(100000);
@@ -345,7 +345,12 @@ $result = $creates(1, static function () use ($pdo, $one, $start, $answer, $unti
     $pdo->query('SELECT status FROM tenants WHERE id=1 FOR UPDATE')->fetchAll();
     $asks(54);
     fwrite($person[1][0], "go\n");
-    $until(static fn(): bool => $one("SELECT trx_id FROM information_schema.innodb_trx WHERE trx_state='LOCK WAIT'") !== null, 'the group waits');
+    $until(static fn(): bool => (int)$one("SELECT COUNT(*) FROM performance_schema.data_lock_waits w
+        JOIN performance_schema.data_locks l ON l.ENGINE_LOCK_ID=w.BLOCKING_ENGINE_LOCK_ID
+        JOIN information_schema.innodb_trx waiting ON waiting.trx_id=w.REQUESTING_ENGINE_TRANSACTION_ID
+        JOIN information_schema.innodb_trx holding ON holding.trx_id=w.BLOCKING_ENGINE_TRANSACTION_ID
+        WHERE waiting.trx_mysql_thread_id=? AND holding.trx_mysql_thread_id=CONNECTION_ID() AND l.OBJECT_NAME='tenants'", [$person[2]]) > 0,
+        'the group waits for the account, which the request holds');
     $pdo->commit();
     return $answer($person)['result'];
 }, 'only the other computer starts');
