@@ -379,7 +379,7 @@ $pinned = [
     'public/automation_approvals.php' => ['Approve this version', 'Confirm reject', "? 'All set!' : ('Setting up \"'"],
     'public/script_catalog.php'       => ["? 'All set!' : ('Setting up \"'"],
     'public/baselines.php'            => ['no <code>alerts.baseline</code> configured', 'alerting</b> is <b>on</b>', "layout_header('Baselines'"],
-    'public/security.php'             => ["mp_page_head('Detailed reports', [", "layout_header('Detailed reports'", 'pattern="QUICK SCAN"', "hash_equals('QUICK SCAN', \$confirmation)"],
+    'public/security.php'             => ["mp_page_head(\$providerName === '' ? 'Detailed reports' : \"Detailed reports: {\$providerName}'s own account\", [", "layout_header('Detailed reports'", 'pattern="QUICK SCAN"', "hash_equals('QUICK SCAN', \$confirmation)"],
     // the Fix library's pages are called what their tab is called (D4b)
     'public/script_library.php'       => ["mp_page_head('Fix library', [", "layout_header('Fix library'", '<dt>Publication</dt>', '<dt>Publisher</dt>'],
     'public/script_catalog.php'       => ["mp_page_head('Fix library', [", "layout_header('Fix library'"],

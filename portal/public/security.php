@@ -66,13 +66,16 @@ if (!is_array($rawConfig) || mp_security_gateway_config($rawConfig) === null) {
 // The tenant is always derived from the authenticated session. No browser tenant value is read.
 $tenantId = tenant_require();
 $tenantSlug = null;
+$providerName = '';   // whose own Bitdefender account these reports cover; empty when no name is on record
 try {
     if (!mp_tenant_registry_exists(db()) && tenant_mode() === 'single' && $tenantId === MP_SINGLE_TENANT_ID) {
         $tenantSlug = '8west';
     } else {
-        $st = db()->prepare('SELECT slug FROM tenants WHERE id = ? AND status = ?');
+        $st = db()->prepare('SELECT slug, name FROM tenants WHERE id = ? AND status = ?');
         $st->execute([$tenantId, 'active']);
-        $value = $st->fetchColumn();
+        $tenantRow = $st->fetch(PDO::FETCH_ASSOC) ?: [];
+        $value = $tenantRow['slug'] ?? null;
+        $providerName = trim((string)($tenantRow['name'] ?? ''));
         if (is_string($value) && mp_security_gateway_tenant_valid($value)) $tenantSlug = $value;
     }
 } catch (TenantScopeMissing|TenantNotScoped $e) {
@@ -324,9 +327,9 @@ layout_header('Detailed reports', $user, false);
 <link rel="stylesheet" href="assets/css/fleet-screens.css?v=<?= e(MP_ASSET_VER) ?>-fleet5">
 <div class="security-page">
 <?php /* Protection's detailed reports: named as its tab is, under Protection, which is the way back. */
-      mp_page_head('Detailed reports', [
+      mp_page_head($providerName === '' ? 'Detailed reports' : "Detailed reports: {$providerName}'s own account", [
     'crumbs' => [['Protection', 'bitdefender.php']],
-    'summary' => 'Review security software and the latest reports. Select a computer to see what needs a closer look.',
+    'note' => static function () use ($providerName): void { ?><p class="page-sub">These reports cover only the computers in <?= e(($providerName === '' ? 'your company' : $providerName) . "'s") ?> own Bitdefender account. For client computers, open <a href="bitdefender.php">Computers</a>. Select a computer to see what needs a closer look.</p><?php },
 ]); ?>
 <?= mp_tabs('Protection sections', mp_tab_family('protection', $user), 'security.php') ?>
 <p class="security-scope">Current software does not confirm a computer is threat-free. Opening this page does not run a scan or change protection.
