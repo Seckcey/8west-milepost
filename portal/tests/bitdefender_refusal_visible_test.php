@@ -7,7 +7,7 @@ require_once __DIR__ . '/../lib/bitdefender_workspace.php';
 $app = core_test_root() . '/app';
 // Substitute the database, signed-in technician, catalogue, benefit decision and audit sink.
 // Keep the POST handler, CSRF, review expiry, refusal and session code real.
-$replace = ['bootstrap.php' => ['db', 'audit'], 'auth.php' => ['require_login'],
+$replace = ['bootstrap.php' => ['db', 'audit'], 'auth.php' => ['require_login', 'current_user'],
     'customer_benefit_protection.php' => ['mp_cbp_context'], 'bitdefender_deploy_store.php' => ['bd_deploy_page_context']];
 foreach (glob(__DIR__ . '/../lib/*.php') as $file) {
     $name = basename($file);
@@ -54,6 +54,8 @@ function db(): PDO
         CREATE TABLE agents(id INTEGER,tenant_id INTEGER,client_id INTEGER,hostname,display_name,os_name,
             agent_version,capabilities_json,last_seen_at,is_archived);
         INSERT INTO agents VALUES(7,1,1,'Sample','Sample','Windows','1.32.0',NULL,NULL,0);
+        CREATE TABLE users(id INTEGER,tenant_id INTEGER,role,is_active);
+        INSERT INTO users VALUES(3,1,'tech',1);
         CREATE TABLE audit_log(tenant_id,user_id,agent_id,action,detail,ip,created_at)");
     return $db;
 }
@@ -62,6 +64,13 @@ function require_login(): array
     session_start_secure();
     tenant_bind(1);
     return ['id' => 3, 'tenant_id' => 1, 'role' => 'tech'];
+}
+function current_user(): ?array
+{
+    $user = require_login();
+    // The case where someone else signed in while the request was waiting: the row read first is still user 3.
+    $_SESSION['uid'] = $_SESSION['test_other_user'] ?? $user['id'];
+    return $user;
 }
 function audit($user, $agent, $action, $detail = ''): void
 {
@@ -72,14 +81,14 @@ function mp_cbp_context(): array
     if (!empty($_SESSION['test_benefit_context'])) return [];
     throw new MpCbpRefused('benefit_member_unresolved');
 }
-function bd_deploy_page_context(): array
+function bd_deploy_page_context(...$ignored): array
 {
     $customer = '00000000-0000-4000-8000-000000000001';
     $deployment = isset($_GET['state']) ? ['state' => $_GET['state'], 'state_reason' => '',
         'package_name' => 'Sample', 'created_at' => '2026-12-19 12:00:00'] : null;
     return ['customer' => str_contains($_SERVER['SCRIPT_NAME'], 'agent_bitdefender') ? null : [
         'owner' => ['id' => 7, 'tenant_id' => 1, 'client_id' => 1, 'suite_customer_id' => $customer],
-        'binding' => ['tenant' => '8west', 'customer_id' => $customer, 'mapping_revision' => 1, 'company_ref' => 'cmp_' . str_repeat('a', 32)]],
+        'binding' => ['tenant' => '8west', 'customer_id' => $customer, 'mapping_revision' => 1, 'company_ref' => 'cmp_' . str_repeat('a', 32)], 'evidence' => null],
         'deployment' => $deployment, 'history' => [], 'provider_endpoint' => null, 'catalogue_error' => null,
         'may_request' => true, 'eligibility' => ['ok' => true, 'reason' => ''],
         'packages' => [['package_ref' => 'pkg_' . str_repeat('a', 32), 'name' => 'Sample', 'facts_hash' => 'sample']]];
@@ -162,6 +171,13 @@ $installUrl = explode('#', bd_customer_install_url(1, 7))[0];
 [$status] = ft_test_request($installUrl, 'POST', http_build_query($post), $headers);
 refusal_check($status === 303 && file_get_contents("$app/refusal") === 'reason=benefit_refused sub=customer_request_changed',
     'benefit refusal inside the request preserves the specific reason');
+$state['test_other_user'] = 4;
+core_test_put($session, serialize($state));
+[$status] = ft_test_request($installUrl, 'POST', http_build_query($post), $headers);
+refusal_check($status === 303 && file_get_contents("$app/refusal") === 'reason=customer_authorization_changed',
+    'a session that belongs to someone else after the wait installs nothing');
+unset($state['test_other_user']);
+core_test_put($session, serialize($state));
 $proposal = ['action' => 'replacement_propose', 'replaces_agent_id' => '6'] + $post;
 [$status] = ft_test_request($installUrl, 'POST', http_build_query($proposal), $headers);
 refusal_check($status === 303 && file_get_contents("$app/refusal") === 'reason=benefit_refused sub=replacement_not_admitted',

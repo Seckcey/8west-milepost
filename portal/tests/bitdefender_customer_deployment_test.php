@@ -26,6 +26,7 @@ function customer_check(bool $ok, string $name): void { global $checks; if (!$ok
 $checks = 0;
 $pdo = new CustomerFixturePDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
 $pdo->sqliteCreateFunction('NOW', static fn(): string => gmdate('Y-m-d H:i:s'));
+$pdo->sqliteCreateFunction('ADDTIME', static fn(?string $at, string $add): ?string => $at === null ? null : gmdate('Y-m-d H:i:s', strtotime("$at UTC") + strtotime("1970-01-01 $add UTC")));
 $pdo->exec('CREATE TABLE tenants (id INTEGER PRIMARY KEY, slug TEXT, status TEXT)');
 $pdo->exec('CREATE TABLE clients (id INTEGER PRIMARY KEY, tenant_id INTEGER, suite_customer_id TEXT, name TEXT)');
 $pdo->exec('CREATE TABLE agents (id INTEGER PRIMARY KEY, tenant_id INTEGER, client_id INTEGER, is_archived INTEGER, hostname TEXT, display_name TEXT, os_name TEXT, agent_version TEXT, capabilities_json TEXT)');
@@ -66,6 +67,39 @@ foreach ([null, true, false] as $bound) {
         'link evidence cannot override a binding mismatch');
     customer_check(bd_customer_evidence_reason($owner, $goodRead, $goodRead, $bound) === null,
         'matching successful reads suffice regardless of link evidence');
+}
+// The Gateway's own reason decides. Only not_mapped, or no reason and a verified list without the client, means "not linked".
+foreach (['not_mapped' => 'customer_company_not_linked', 'authorization_changed' => 'customer_mapping_changed',
+    'package_changed' => 'customer_package_changed', 'busy' => 'customer_gateway_busy', 'provider_timeout' => 'customer_gateway_slow',
+    'evidence_stale' => 'customer_gateway_unavailable', 'connection_required' => 'customer_gateway_unavailable',
+    'conflict' => 'customer_gateway_unavailable', 'service_failure' => 'customer_gateway_unavailable'] as $why => $reason) {
+    foreach ([null, true, false] as $bound) {
+        foreach (['conflict', 'gateway_unavailable'] as $error) {
+            $refused = ['ok' => false, 'error' => $error, 'reason' => $why];
+            customer_check(bd_customer_evidence_reason($owner, $refused, $goodRead, $bound) === $reason
+                && bd_customer_evidence_reason($owner, $goodRead, $refused, $bound) === $reason, "Gateway reason $why is $reason");
+        }
+    }
+}
+$answer = static fn(string $body, int $status = 409): array => mp_security_gateway_request('tenant-a', 'customer_endpoints',
+    ['base_url' => 'https://gateway.example.test', 'key_id' => 'k', 'hmac_secret' => str_repeat('s', 32), 'timeout_seconds' => 5,
+        'tenant_slugs' => ['tenant-a']],
+    static fn(): array => ['status' => $status, 'error' => '', 'body' => $body], null, null, $uuid);
+customer_check($answer('{"error":{"message":"private text","reason":"busy"}}') === ['ok' => false, 'error' => 'conflict', 'reason' => 'busy'],
+    'the closed reason is kept and the message is dropped');
+foreach (['package_changed' => 'customer_package_changed', 'authorization_changed' => 'customer_mapping_changed'] as $why => $reason) {
+    foreach ([409, 502] as $status) {
+        customer_check(bd_customer_evidence_reason($owner, $answer('{"error":{"message":"private text","reason":"' . $why . '"}}', $status), $goodRead) === $reason,
+            "$why means the same with HTTP $status");
+    }
+}
+foreach (['', '{}', 'x', '{"error":"busy"}'] as $body) {
+    customer_check($answer($body) === ['ok' => false, 'error' => 'conflict'], 'a missing reason stays missing');
+}
+foreach (['{"error":{"reason":"private-code"}}', '{"error":{"reason":["busy"]}}'] as $body) {
+    $new = $answer($body);
+    customer_check($new === ['ok' => false, 'error' => 'conflict', 'reason' => 'unrecognized'] && !mp_bd_customer_failure_ambiguous($new)
+        && mp_bd_customer_failure($new, false) === 'unavailable', 'an unknown reason is neither repeated nor read as "not connected"');
 }
 customer_check(bd_customer_evidence_reason($owner, $outage, $goodRead) === 'customer_gateway_unavailable'
     && bd_customer_evidence_reason($owner, $goodRead, $outage) === 'customer_gateway_unavailable', 'either unavailable read identifies the gateway');
@@ -212,6 +246,11 @@ foreach ([
         && $panel['protection']['may_install'] === ($endpointsCode === 200),
         'a linked interruption stays unknown, and local software alone cannot authorize installation');
     $resources = [];
+    $explained = bd_customer_read_explained('tenant-a', $uuid, 'endpoints', $config, $interrupted);
+    customer_check($resources === ($endpointsCode === 200 ? ['endpoints'] : ['endpoints', 'customer-companies'])
+        && ($explained['reason'] ?? null) === ($linked || $endpointsCode === 200 ? null : 'not_mapped') && $explained['ok'] === ($endpointsCode === 200),
+        'a refusal without a reason means "no company" only when the companies list proves it');
+    $resources = [];
     $panel = bd_deploy_page_context($pdo, $newAgent, ['id'=>7,'role'=>'tech'], $config, $interrupted, clientBound: false);
     customer_check(!in_array('customer-companies', $resources, true) && $panel['eligibility']['reason'] === 'customer_company_not_linked',
         'caller already established there is no link');
@@ -276,7 +315,7 @@ $deployment=bd_deploy_by_id($pdo,$deployment['id']);
 $agent=$pdo->query('SELECT * FROM agents WHERE id=11')->fetch();
 $detail=['endpoint_ref'=>'ep_'.str_repeat('a',32),'name'=>'TEST-PC','fqdn'=>'test-pc.example.invalid','milepost_linked'=>false,'milepost_agent_id'=>null,
     'detail_state'=>'complete','observed_at'=>gmdate('c'),'protection_state'=>'attention_required','policy'=>['state'=>'applied'],
-    'security_agent'=>['product_version'=>'8.test'],'modules'=>$modules,'license_state'=>'unknown'];
+    'security_agent'=>['product_version'=>'8.test'],'modules'=>$modules,'license_state'=>'unknown','online_state'=>'online'];
 // No stored owner and no advertised install capability, so neither customer nor legacy mode reads a provider.
 $panelAgent = ['id' => 99, 'client_id' => 21, 'os_name' => 'Windows 11', 'capabilities_json' => '[]'];
 $mayReviewClient = static fn(string $role, array $raw): ?bool =>
@@ -287,7 +326,7 @@ customer_check($mayReviewClient('viewer', $config) === false, 'a viewer has no c
 customer_check($mayReviewClient('admin', array_replace($config, ['customer_companies_enabled' => false])) === false
     && $mayReviewClient('tech', array_replace($config, ['tenant_slugs' => ['tenant-a', 'tenant-b'], 'customer_tenant_slugs' => ['tenant-b']])) === false,
     'a disabled customer path or a path belonging only to another tenant offers no review link');
-$wireDetail=$detail+['tenant_id'=>'tenant-a','provider'=>'bitdefender','machine_type'=>'computer','product_outdated'=>false,'online_state'=>'online','malware'=>['detected_last_24h'=>'no','infected'=>'no']];
+$wireDetail=$detail+['tenant_id'=>'tenant-a','provider'=>'bitdefender','machine_type'=>'computer','product_outdated'=>false,'malware'=>['detected_last_24h'=>'no','infected'=>'no']];
 $wireDetail['security_agent']['signatures_outdated']='no';
 $catalogue=['binding'=>$binding,'source_mode'=>'live','observed_at'=>gmdate('c'),'items'=>[$wireDetail]];
 $transport=static function($url,$headers,$timeout,$max,$method,$body)use(&$catalogue,$uuid):array{
@@ -356,8 +395,14 @@ $pdo->exec('UPDATE users SET is_active=1 WHERE id=7');
 customer_check(bd_customer_confirm_match($pdo,$agent,$pending,$admin,$candidate['endpoint_ref'],'tenant-a',[],static fn()=>['ok'=>true,'binding'=>$badBinding,'data'=>[$candidate]])[0]==='err','match refuses changed customer binding');
 customer_check(bd_customer_confirm_match($pdo,$agent,$pending,$admin,$candidate['endpoint_ref'],'tenant-a',[],$ambiguousRead)[0]==='ok','technician can resolve a current offered ambiguity');
 $pdo->exec('UPDATE agents SET client_id=22 WHERE id=11');
-bd_worker_run_tenant($pdo,'tenant-a',static fn()=>throw new RuntimeException('legacy route used'),40,static fn()=>throw new RuntimeException('moved customer inventory read'));
-customer_check(bd_deploy_by_id($pdo,$pending['id'])['state']==='failed','background worker contains a moved pending computer before provider reads');
+$asked=[];$presentRead=static function(string $t,string $u)use(&$asked):array{$asked[]=$u;return ['ok'=>false];};
+bd_worker_run_tenant($pdo,'tenant-a',static fn()=>throw new RuntimeException('legacy route used'),40,$presentRead);
+$moved=bd_deploy_by_id($pdo,$pending['id']);
+customer_check([$moved['state'],$moved['state_reason']]===['pending_verification','customer_ownership_changed'] && $asked===[$uuid2],
+    'a moved computer whose installer may have run stays reserved, and only its present client is read');
+$pdo->exec("UPDATE bitdefender_deployments SET state='authorized',link_delivered_at=NULL WHERE id=".(int)$pending['id']);
+bd_worker_run_tenant($pdo,'tenant-a',static fn()=>throw new RuntimeException('legacy route used'),40,$presentRead);
+customer_check(bd_deploy_by_id($pdo,$pending['id'])['state']==='failed' && $asked===[$uuid2],'without a delivered link a moved computer is free again, and no client is read');
 customer_check(bd_deploy_by_id($pdo,$historic['id'])['state']==='succeeded','containment does not rewrite historical success');
 tenant_unbind();tenant_bind(8);
 customer_check(bd_deploy_by_id($pdo,$deployment['id'])===null && mp_bd_workspace_deployments($pdo,0)===[],'other tenant cannot read receipts');

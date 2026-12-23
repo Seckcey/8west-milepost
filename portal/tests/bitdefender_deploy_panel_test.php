@@ -119,6 +119,8 @@ foreach ([
     'no_package_available' => ['Bitdefender has no installation package for this client yet. Create one in GravityZone or in Protection, then refresh.',
         'href="bitdefender.php?tab=products&amp;client_id=23"'],
     'customer_gateway_unavailable' => ['Milepost could not reach Bitdefender for this client right now. Try again shortly.', null],
+    'customer_gateway_busy' => ['Milepost is already checking Bitdefender for this client. Try again in a minute.', null],
+    'customer_gateway_slow' => ['Bitdefender took too long to answer for this client. Try again in a minute.', null],
 ] as $reason => [$text, $link]) {
     $blocked = ['eligibility' => ['ok' => false, 'reason' => $reason], 'may_request' => false, 'packages' => []];
     foreach ([$render($blocked), $renderInstallation($blocked)] as $html) {
@@ -150,6 +152,11 @@ panel_check(preg_match('~<section class="card" id="bitdefender-deploy">\s*<div d
 $blocked = $render(['customer' => ['client_id' => 23], 'protection' => mp_bd_protection_status(['report' => ['state' => 'mock']])]);
 panel_check(str_contains($blocked, 'Cannot tell') && !str_contains($blocked, 'Review client installation') && $noControls($blocked),
     'an installation link requires a verdict that allows installation');
+$hint = mp_bd_protection_status(['report' => $report, 'platform' => 'windows', 'possible_match' => true], strtotime($report['checked_at']));
+$html = $render(['customer' => ['client_id' => 23], 'protection' => $hint]);
+panel_check(str_contains($html, 'Check before installing.') && str_contains($html, 'Review client installation in Protection'), 'a shared display name is a hint, not a dead end');
+panel_check(!str_contains($render(['customer' => ['client_id' => 23], 'protection' => $hint, 'eligibility' => ['ok' => false, 'reason' => 'match_needs_answer']]), 'Review client installation'),
+    'a shared computer name needs an answer first');
 $oldAgent = bd_deploy_render_panel(['customer' => ['client_id' => 23],
     'eligibility' => ['ok' => false, 'reason' => 'agent_version_unsupported']] + $context,
     $csrf, ['agent_version' => '1.24.0'] + $agent, null, $tech);
@@ -197,7 +204,7 @@ panel_check(substr_count($html, '<form') === 1 && str_contains($html, $formTarge
     && str_contains($html, 'name="action" value="bitdefender_confirm_match"')
     && str_contains($html, 'name="endpoint_ref" value="ep_first"') && str_contains($html, 'name="endpoint_ref" value="ep_second"')
     && str_contains($html, 'desk.example.test'), 'authorized matching presents both candidates and posts to this computer');
-panel_check(str_contains($html, 'Deployment history') && str_contains($html, 'installing &rarr; awaiting_enrollment')
+panel_check(str_contains($html, 'Installation history') && str_contains($html, '<td>' . e(bd_deploy_state_text('awaiting_enrollment')) . '</td>')
     && str_contains($html, '&lt;b&gt;reported&lt;/b&gt;') && !str_contains($html, '<b>reported</b>'), 'history is visible and its text is escaped');
 $unknown = mp_bd_protection_status(['report' => ['state' => 'unavailable']]);
 $failedPanel = $render(['protection' => $unknown, 'eligibility' => ['ok' => false, 'reason' => 'customer_gateway_unavailable']]);
@@ -205,14 +212,25 @@ panel_check(str_contains($failedPanel, e("Milepost could not read this client's 
     && !str_contains($failedPanel, bd_deploy_reason_text('customer_gateway_unavailable')) && $noControls($failedPanel),
     'a failed report explains how to reload once without offering installation');
 $unread = $render(['protection' => $unknown] + $match);
-panel_check(str_contains($unread, 'Cannot tell') && str_contains($unread, 'Deployment history')
+panel_check(str_contains($unread, 'Cannot tell') && str_contains($unread, 'Installation history')
     && str_contains($unread, 'bitdefender_confirm_match') && str_contains($unread, 'Back desk')
     && str_contains($render(['protection' => $unknown]), 'bitdefender_deploy'), 'a report failure keeps the normal receipt, choices and eligible forms');
 panel_check(bd_deploy_reason_text('already_protected') === 'Bitdefender is already installed, so Milepost will not install it again.',
     'an installed product may still require attention');
 $match['may_confirm_match'] = false;
 $html = $render($match);
-panel_check(str_contains($html, 'An admin or technician needs to pick') && $noControls($html), 'matching requires the existing role permission');
+panel_check(str_contains($html, 'An admin or technician needs to decide') && $noControls($html), 'matching requires the existing role permission');
+$check = ['deployment' => ['id' => 41, 'state' => 'pending_verification'] + $match['deployment'], 'may_settle' => true, 'history' => [], 'may_request' => false,
+    'eligibility' => ['ok' => false, 'reason' => 'match_needs_answer'],
+    'match_question' => [['endpoint_ref' => 'ep_first', 'name' => 'Front desk', 'fqdn' => '', 'last_seen_at' => null, 'answer' => null]]];
+$html = $render($check);
+panel_check(str_contains($html, 'Milepost cannot confirm this installation yet') && !str_contains($html, 'checks Bitdefender each time this page loads')
+    && strpos($html, 'Is this the same computer?') < strpos($html, 'value="bitdefender_not_installed"'), 'the open question comes before the answer it blocks');
+$answerFirst = 'No installation can start until you answer the question above.';
+$withoutQuestion = $render(['match_question' => []] + $check);
+panel_check(str_contains($html, $answerFirst) && !str_contains($html, bd_deploy_reason_text('match_needs_answer'))
+    && !str_contains($withoutQuestion, $answerFirst) && str_contains($withoutQuestion, bd_deploy_reason_text('match_needs_answer')),
+    'only someone who sees the question is sent to it');
 
 $placeholder = bd_deploy_render_panel_placeholder(['id' => '17" onclick="bad'], null, $tech);
 $facts = bd_deploy_render_panel_placeholder($agent, $local, $tech);

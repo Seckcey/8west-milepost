@@ -28,11 +28,11 @@ const labels = {
 
 function feed(state) {
   const at = '2026-12-19 12:00:00';
-  const computer = { online: state !== 'requested', last_seen_at: state === 'requested' ? null : at };
+  const computer = { online: !['requested', 'downloading'].includes(state), last_seen_at: state === 'requested' ? null : at };
   if (!state) return { found: false, computer, deployment: null, steps: [], events: [], step_seconds: 0 };
   const failed = state === 'failed';
   const final = failed || state === 'succeeded';
-  const current = { requested: 0, installing: 4, failed: 4, succeeded: 6 }[state];
+  const current = { requested: 0, downloading: 2, installing: 4, failed: 4, succeeded: 6 }[state];
   const steps = Object.entries(labels).map(([key, label], i) => ({
     key, label, at: i <= current ? at : null,
     status: i < current || state === 'succeeded' ? 'done' : i > current ? 'pending' : failed ? 'failed' : 'current',
@@ -145,7 +145,7 @@ try {
   await live.shows('Installing can take up to 30 minutes.');
   await live.shows('Time on this step: 3 seconds');
   assert.match(await live.body(), /Installer checked/);
-  assert.doesNotMatch(await live.body(), /\bProtected\b|This computer is offline/);
+  assert.doesNotMatch(await live.body(), /\bProtected\b|This computer is offline|Open this computer/);
   await live.page.clock.runFor(3000);
   await live.shows('Protected');
   assert.equal(live.reads(), 3);
@@ -153,20 +153,30 @@ try {
   assert.equal(live.reads(), 3, 'polling stops at success');
   await live.page.close();
 
+  const away = await open(['downloading']);
+  await away.shows('This computer is offline.');
+  assert.doesNotMatch(await away.body(), /starts when it checks in/, 'an installation that already started');
+  await away.page.close();
+
   const failed = await open(['failed']);
   await failed.shows('The installer stopped.');
+  assert.equal(await failed.page.getByRole('link', { name: 'Open this computer' }).getAttribute('href'), 'agent.php?id=' + id + '&tab=actions#bitdefender-deploy');
   assert.doesNotMatch(await failed.body(), /\bProtected\b/);
   await failed.page.clock.runFor(9000);
   assert.equal(failed.reads(), 1, 'polling stops at failure');
   await failed.page.close();
 
   const empty = await open([null]);
-  const message = 'Nothing was started. The reason is on the page you came from.';
+  const message = 'No installation request has been saved yet. The page you came from says what happened.';
   await empty.page.clock.runFor(29000);
   assert.ok(!(await empty.body()).includes(message));
   await empty.page.clock.runFor(1000);
   await empty.shows(message);
   assert.doesNotMatch(await empty.body(), /\bProtected\b/);
+  await empty.page.clock.runFor(275000);
+  const last = empty.reads();
+  await empty.page.clock.runFor(12000);
+  assert.equal(empty.reads(), last, 'the window stops asking once the page behind it has given up');
   await empty.page.close();
   assert.deepEqual(errors, []);
   process.stdout.write('PASS  progress advances, explains offline and missing starts, and stops at final states\n');

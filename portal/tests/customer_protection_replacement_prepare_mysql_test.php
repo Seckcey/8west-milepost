@@ -1,6 +1,8 @@
 <?php
 /** Real MySQL conserved-unit replacement preparation: the plain-SQL migration, the staff paths, the bridge reads and an independent connection. */
 declare(strict_types=1);
+// One case needs a session id. PHP lets a script set one after its first output only without cookies.
+ini_set('session.use_cookies','0');
 define('WESTY_QUEUE_TEST_BOOTSTRAP',true);
 require __DIR__.'/repair_execution_mysql_test.php';
 $p->exec("UPDATE tenants SET slug='8west' WHERE id=1");
@@ -60,9 +62,9 @@ $context=static fn(array $agent):array=>mp_cbp_context($p,$agent,$benefitCustome
 $intentRow=static fn(string $id):array=>$p->query('SELECT * FROM customer_benefit_protection_intents WHERE intent_id='.$p->quote($id))->fetch(PDO::FETCH_ASSOC);
 $intentOf=static fn(array $agent):array=>$p->query('SELECT * FROM customer_benefit_protection_intents WHERE agent_id='.(int)$agent['id'].' ORDER BY created_at DESC, intent_id LIMIT 1')->fetch(PDO::FETCH_ASSOC);
 // One started ORIGINAL unit: the canonical intent and the Gateway's typed start under its committing lease.
-$originalUnit=static function()use($p,$device,$context,$benefitCustomer,$package,$review,$intentRow,$customer):array {
+$originalUnit=static function(?callable $as=null)use($p,$device,$context,$benefitCustomer,$package,$review,$intentRow,$customer):array {
     $agent=$device();
-    $intent=mp_cbp_record_intent($p,$context($agent),$agent,['id'=>1],$benefitCustomer,$package,$review(),time());
+    $intent=mp_cbp_record_intent($p,$context($agent),$agent,['id'=>1],$as===null?$benefitCustomer:$as($agent),$package,$review(),time());
     $start=json_encode(['version'=>1,'action'=>'start','tenant_key'=>'8west','customer_id'=>$customer,'allocation_request_key'=>$intent['allocation_request_key'],
         'allocation_id'=>bin2hex(random_bytes(16)),'protection_resource_id'=>bin2hex(random_bytes(16)),'device_identity_sha256'=>$intent['device_identity_sha256'],
         'request_sha256'=>$intent['request_sha256'],'allocation_revision'=>'2','lease_expires_at'=>time()+120,'intent_revision'=>(string)$intent['intent_revision']],
@@ -70,7 +72,7 @@ $originalUnit=static function()use($p,$device,$context,$benefitCustomer,$package
     mp_cbp_bridge_dispatch($p,mp_cbp_bridge_request($start),time(),true);
     return [$agent,$intentRow((string)$intent['intent_id'])];
 };
-$propose=static fn(array $newAgent,mixed $replaces):array=>mp_cprp_handle_propose($p,$context($newAgent),$newAgent,['id'=>1],$benefitCustomer,$package,$review(),$replaces);
+$propose=static fn(array $newAgent,mixed $replaces,?array $customer=null):array=>mp_cprp_handle_propose($p,$context($newAgent),$newAgent,['id'=>1],$customer??$benefitCustomer,$package,$review(),$replaces);
 $count=static fn(string $table):int=>(int)$p->query('SELECT COUNT(*) FROM '.$table)->fetchColumn();
 $jobs=static fn(array $agent):int=>(int)$p->query('SELECT COUNT(*) FROM jobs WHERE agent_id='.(int)$agent['id'])->fetchColumn();
 $latestStep=static fn(array $newAgent):array|false=>$p->query('SELECT * FROM customer_protection_replacement_steps WHERE new_agent_id='.(int)$newAgent['id'].' ORDER BY id DESC LIMIT 1')->fetch(PDO::FETCH_ASSOC);
@@ -178,6 +180,15 @@ foreach(["UPDATE users SET is_active=0 WHERE id=1"=>'revoked',"UPDATE users SET 
         && mp_cprp_state(mp_cprp_events($p,$stepB['step_id']))==='proposed' && $intentRow((string)$intentB)['disposition']==='recorded',
         'the same INSTALL caller '.$label.' during the Gateway wait: no deployment, job or installation handoff');
 }
+// The account stays an active admin, but the person signed out, or the session became someone else's, during the wait.
+session_id('replacement-caller');
+foreach(['signed out'=>static function():void{$GLOBALS['s1_fixture_user']=null;},'another person'=>static function():void{$_SESSION['uid']=2;}] as $label=>$change) {
+    $GLOBALS['s1_fixture_user']=['id'=>1];$_SESSION=['uid'=>1];
+    [$level,$message]=mp_cprp_handle_install($p,$agentB,['id'=>1],$stepB['step_id'],$during($change));
+    check($level==='err' && $message===mp_cprp_reason_text('customer_authorization_changed') && $jobs($agentB)===0 && $count('bitdefender_deployments')===$deployments
+        && mp_cprp_state(mp_cprp_events($p,$stepB['step_id']))==='proposed',$label.' during the Gateway wait: no deployment or job');
+}
+session_id('');$GLOBALS['s1_fixture_user']=null;$_SESSION=[];
 // Replacement admission switched off through the supported configuration seam during the same wait: no new effect.
 [$level,$message]=mp_cprp_handle_install($p,$agentB,['id'=>1],$stepB['step_id'],
     $during(static function():void { $GLOBALS['CONFIG']['customer_protection']['replacement_enabled']=false; }));
@@ -211,6 +222,37 @@ check($level==='err' && $jobs($agentB)===1,'a second INSTALL of the same step cr
 
 // 6. The first link: a fresh grant outside the locks, rechecked under the handoff transaction.
 $deploymentB=bd_deploy_by_id($p,(int)$newB['deployment_id']);
+// The staff workflow is for ordinary staff installs only: a replacement's link request never carries it.
+mp_test_execute_sql_file($p,mp_test_migration('2026-12-22_bitdefender_install_recovery.sql'));
+require_once $root.'/lib/bitdefender_link_exchange.php';
+$jobB=$p->query('SELECT id,payload FROM jobs WHERE id='.(int)$deploymentB['job_id'])->fetch(PDO::FETCH_ASSOC);
+$p->exec("UPDATE jobs SET status='running',picked_at=UTC_TIMESTAMP() WHERE id=".(int)$jobB['id']);
+$p->exec("ALTER TABLE agents ADD auth_token_hash CHAR(64) NOT NULL DEFAULT '".str_repeat('7',64)."'");
+$ticketB=json_decode($jobB['payload'],true)['ticket'];
+$keyB=$p->query('SELECT * FROM agents WHERE id='.(int)$agentB['id'])->fetch(PDO::FETCH_ASSOC);
+$reservedB=bd_link_reserve($p,$keyB,(int)$jobB['id'],(int)$deploymentB['id'],$ticketB,true);
+check($reservedB['workflow']==='' && $reservedB['benefit']!==null && $p->query('SELECT workflow FROM bitdefender_install_exchanges WHERE deployment_id='.(int)$deploymentB['id'])->fetchColumn()==='',
+    'a replacement never asks for the staff workflow, even when it is switched on');
+// The whole exchange with a Gateway that answers slowly: a grant that runs out during the wait hands over nothing.
+$GLOBALS['CONFIG']['security_gateway']=['enabled'=>true,'base_url'=>'https://links.example.test','tenant_slugs'=>['8west'],'key_id'=>'reader',
+    'hmac_secret'=>str_repeat('a1',32),'customer_companies_enabled'=>true,'customer_tenant_slugs'=>['8west'],'deploy_enabled'=>true,
+    'deploy_key_id'=>'deployer','deploy_hmac_secret'=>str_repeat('b2',32),'staff_install_workflow'=>true];
+$linkBodies=[];
+$linkDelay=12;
+$linkTransport=static function(string $url,array $headers,int $timeout,int $max,string $method,string $body)use($transport,$benefitCustomer,$package,&$linkBodies,&$linkDelay):array {
+    if(!str_ends_with($url,'/installation-link'))return $transport($url,$headers,$timeout,$max,$method,$body);
+    $linkBodies[]=json_decode($body,true);
+    sleep(min($timeout,$linkDelay));
+    if($linkDelay>$timeout)return ['status'=>0,'error'=>'timeout','body'=>''];
+    return ['status'=>200,'error'=>'','body'=>json_encode(['binding'=>$benefitCustomer['binding'],'package'=>['observed_at'=>gmdate('c')]+$package,
+        'installation_link'=>'https://download.example.test/replacement'])];
+};
+$gw['grant']=['expires_at'=>time()+10];
+$exchangeB=static fn():string=>bd_link_exchange($p,$keyB,(int)$jobB['id'],$deploymentB,$ticketB,$GLOBALS['CONFIG']['security_gateway'],$linkTransport);
+check(denied($exchangeB) && count($linkBodies)===1 && !isset($linkBodies[0]['workflow']) && bd_deploy_by_id($p,(int)$newB['deployment_id'])['link_delivered_at']===null
+    && mp_cprp_state(mp_cprp_events($p,$stepB['step_id']))==='job_created','a replacement grant that expires during the link request delivers no link');
+$gw['grant']=null;
+$p->exec("UPDATE jobs SET status='queued',picked_at=NULL WHERE id=".(int)$jobB['id']);
 // Replacement admission switched off during the link's Gateway wait: the handoff recheck refuses, nothing is linked.
 $link=mp_cprp_link_prepare($p,mp_cprp_link_step($p,$deploymentB),
     $during(static function():void { $GLOBALS['CONFIG']['customer_protection']['replacement_enabled']=false; }));
@@ -219,7 +261,14 @@ $GLOBALS['CONFIG']['customer_protection']['replacement_enabled']=true;
 check($refused && array_column(mp_cprp_events($p,$stepB['step_id']),'event_kind')===['proposed','prepared','job_created']
     && bd_deploy_by_id($p,(int)$newB['deployment_id'])['link_delivered_at']===null,'replacement admission off during the first link\'s wait: no link_prepared and no handoff');
 $link=mp_cprp_link_prepare($p,mp_cprp_link_step($p,$deploymentB),$transport);
-$p->beginTransaction(); mp_cprp_link_recheck($p,$link); $p->commit();
+// The grant lasts 30 seconds. A Gateway answer that comes later than that hands over nothing.
+$slow=$link;$slow['prepared']['grant']['expires_at']=time();
+$p->beginTransaction();$refused=denied(fn()=>mp_cprp_link_recheck($p,$slow));$p->rollBack();
+check($refused && bd_deploy_by_id($p,(int)$newB['deployment_id'])['link_delivered_at']===null,'an expired replacement grant delivers no link');
+$p->exec("UPDATE jobs SET status='running',picked_at=UTC_TIMESTAMP() WHERE id=".(int)$jobB['id']);
+$p->exec('UPDATE bitdefender_install_exchanges SET contacted_at=UTC_TIMESTAMP()-INTERVAL 121 SECOND WHERE deployment_id='.(int)$deploymentB['id']);
+check($exchangeB()==='https://download.example.test/replacement' && bd_deploy_by_id($p,(int)$newB['deployment_id'])['state']==='delivered'
+    && !isset($linkBodies[1]['workflow']) && $linkBodies[0]===$linkBodies[1],'a fresh grant delivers the same request\'s link within its own time limits');
 check(array_column(mp_cprp_events($p,$stepB['step_id']),'event_kind')===['proposed','prepared','job_created','link_prepared'],'the first link records its own fresh grant');
 check(denied(fn()=>mp_cprp_link_prepare($p,mp_cprp_link_step($p,$deploymentB),$transport)),'only the first link is re-prepared');
 check(mp_cprp_link_step($p,bd_deploy_by_id($p,(int)$rootA['deployment_id']))===null,'any other deployment is not a replacement job');
@@ -253,6 +302,29 @@ check($level==='ok' && mp_cprp_state(mp_cprp_events($p,$stepC['step_id']))==='wi
 check($level==='err' && $jobs($agentC)===0,'a withdrawn step is never installed');
 [$level]=mp_cprp_handle_install($p,$agentD,['id'=>1],$stepD['step_id'],$transport);
 check($level==='ok' && $jobs($agentD)===1 && $intentOf($agentD)['allocation_id']===$successorB,'D\'s job carries B\'s successor allocation (the current leaf)');
+// A Gateway that never answers D's link request: given up inside the agent's 30 seconds, nothing handed over, the reason stays.
+$deploymentD=bd_deploy_by_id($p,(int)$intentOf($agentD)['deployment_id']);
+$jobD=$p->query('SELECT * FROM jobs WHERE id='.(int)$deploymentD['job_id'])->fetch(PDO::FETCH_ASSOC);
+$p->exec("UPDATE jobs SET status='running',picked_at=UTC_TIMESTAMP() WHERE id=".(int)$jobD['id']);
+$keyD=$p->query('SELECT * FROM agents WHERE id='.(int)$agentD['id'])->fetch(PDO::FETCH_ASSOC);
+$exchangeD=static fn(callable $transport):string=>bd_link_exchange($p,$keyD,(int)$jobD['id'],$deploymentD,json_decode($jobD['payload'],true)['ticket'],$GLOBALS['CONFIG']['security_gateway'],$transport);
+// Both Gateway answers came within their own limits, but together they took longer than the agent waits.
+$linkDelay=13;
+$slowGrant=static function(string $url,mixed ...$rest)use($linkTransport):array { if(str_ends_with($url,'/replacement-prepare'))sleep(17);return $linkTransport($url,...$rest); };
+$asked=count($linkBodies);
+check(denied(fn()=>$exchangeD($slowGrant)) && count($linkBodies)===$asked+1,'a link that would reach a computer that gave up is not handed over');
+$lateD=bd_deploy_by_id($p,(int)$deploymentD['id']);
+check([$lateD['state'],$lateD['state_reason'],$lateD['link_delivered_at']]===['failed','link_unavailable',null]
+    && array_column(mp_cprp_events($p,$stepD['step_id']),'event_kind')===['proposed','prepared','job_created'],'and neither the installation nor the replacement step says that it was');
+// The same installation once more, as if nothing had been asked yet.
+$p->exec("UPDATE bitdefender_deployments SET state='authorized',state_reason='' WHERE id=".(int)$deploymentD['id']);
+$p->exec('DELETE FROM bitdefender_install_exchanges WHERE deployment_id='.(int)$deploymentD['id']);
+$linkDelay=40;$began=hrtime(true);
+check(denied(fn()=>$exchangeD($linkTransport)) && (hrtime(true)-$began)/1e9<24,'a silent Gateway is given up before the agent gives up');
+$p->exec("UPDATE jobs SET status='error',exit_code=1,output='outcome=link_unavailable' WHERE id=".(int)$jobD['id']);
+bd_deploy_recover_from_job($p,bd_deploy_by_id($p,(int)$deploymentD['id']));
+$endedD=bd_deploy_by_id($p,(int)$deploymentD['id']);
+check($endedD['state']==='failed' && $endedD['link_delivered_at']===null,'no link left Milepost and the agent\'s later result changes nothing: '.$endedD['state_reason']);
 $agentE=$device();
 [$level]=$propose($agentE,(string)$agentB['id']);
 check($level==='err' && $jobs($agentE)===0 && $latestStep($agentE)===false,'a pending step with its job blocks any other proposal');
@@ -350,5 +422,53 @@ foreach(['prepared'=>$grantProof,'job_created'=>$jobProof,'link_prepared'=>$jobP
     foreach(array_keys($grantProof) as $field) check(!$eventAccepted($kind,[$field=>null]+$proof),'a '.$kind.' event with a partial grant (no '.$field.') is refused');
 }
 check(array_column(mp_cprp_events($p,$stepD['step_id']),'event_kind')===['proposed','prepared','job_created','completed'],'the probes left the history unchanged');
+
+// 14. Staff answered that a Bitdefender record is an old one, and the request was recorded. Whatever that approval rested on must still hold at its start.
+$record='ep_'.str_repeat('a',32);
+$seen=static fn(array $agent):array=>$benefitCustomer+['evidence'=>bd_match_evidence($p,$agent,$benefitCustomer['binding']['company_ref'],[$record])];
+$answer=static function(array $agent,string $decision,int $ago)use($p,$benefitCustomer,$record):void {
+    $p->prepare('REPLACE INTO bitdefender_match_decisions (tenant_id,agent_id,client_id,company_ref,endpoint_ref,decision,decided_by,decided_at) VALUES (1,?,1,?,?,?,1,?)')
+        ->execute([$agent['id'],$benefitCustomer['binding']['company_ref'],$record,$decision,gmdate('Y-m-d H:i:s',time()-$ago)]);
+};
+$startIncluded=static function(array $agent,callable $meanwhile,bool $kept=true)use($p,$context,$package,$review,$customer,$seen):?string {
+    $intent=mp_cbp_record_intent($p,$context($agent),$agent,['id'=>1],$seen($agent),$package,$review(),time());
+    if(!$kept) $p->prepare('DELETE FROM bitdefender_match_reviews WHERE review_key=?')->execute([$intent['confirmation_receipt_ref']]);
+    $meanwhile();
+    $start=json_encode(['version'=>1,'action'=>'start','tenant_key'=>'8west','customer_id'=>$customer,'allocation_request_key'=>$intent['allocation_request_key'],
+        'allocation_id'=>bin2hex(random_bytes(16)),'protection_resource_id'=>bin2hex(random_bytes(16)),'device_identity_sha256'=>$intent['device_identity_sha256'],
+        'request_sha256'=>$intent['request_sha256'],'allocation_revision'=>'2','lease_expires_at'=>time()+120,'intent_revision'=>(string)$intent['intent_revision']],
+        JSON_UNESCAPED_SLASHES);
+    try { mp_cbp_bridge_dispatch($p,mp_cbp_bridge_request($start),time(),true);return null; }
+    catch(MpCbpRefused $e){ return $e->reason; }
+};
+$agentP=$device();$answer($agentP,'old_record',60);
+check($startIncluded($agentP,static fn()=>$answer($agentP,'same_computer',0))==='review_changed' && $jobs($agentP)===0,
+    'an answer changed after the included request was recorded: the Gateway\'s start creates no job');
+$agentQ=$device();$answer($agentQ,'old_record',60);
+check($startIncluded($agentQ,static function():void {})===null && $jobs($agentQ)===1,'an answer given before the included request does not stop it');
+// The record that was open when this was approved turns out to be another computer, or this computer got another name.
+$agentT=$device();$elsewhere=$device();
+check($startIncluded($agentT,static fn()=>$answer($elsewhere,'same_computer',0))==='review_changed' && $jobs($agentT)===0,
+    'an answer about another computer changed after the included request was recorded: no job');
+$agentU=$device();
+check($startIncluded($agentU,static fn()=>$p->exec("UPDATE agents SET hostname='Renamed' WHERE id=".(int)$agentU['id']))==='review_changed' && $jobs($agentU)===0,
+    'a computer renamed after the included request was recorded: no job');
+$p->exec('UPDATE bitdefender_match_decisions SET decided_at=decided_at-INTERVAL 1 MINUTE');
+$agentV=$device();
+check($startIncluded($agentV,static function():void {},false)===null && $jobs($agentV)===1,'a request from before the upgrade starts while nobody answers anything');
+$agentW=$device();
+check($startIncluded($agentW,static fn()=>$answer($elsewhere,'old_record',0),false)==='review_changed' && $jobs($agentW)===0,'and not after any later answer in that company');
+[$agentR]=$originalUnit($seen);$agentS=$device();$answer($agentS,'old_record',60);
+[$level]=$propose($agentS,(string)$agentR['id'],$seen($agentS));$stepS=$latestStep($agentS);
+$starts=static fn():array=>mp_cprp_handle_install($p,$agentS,['id'=>1],$stepS['step_id'],$transport);
+foreach(['its own answer'=>[$agentS,'same_computer','old_record'],'an answer about another computer'=>[$elsewhere,'same_computer','old_record']] as $label=>[$who,$changed,$back]) {
+    $answer($who,$changed,0);
+    [$refused,$message]=$starts();
+    check($level==='ok' && $refused==='err' && $message===mp_cprp_reason_text('review_changed') && $jobs($agentS)===0
+        && mp_cprp_state(mp_cprp_events($p,$stepS['step_id']))==='proposed',$label.' changed after the replacement was recorded: no job');
+    $answer($who,$back,60);
+}
+[$level]=$starts();
+check($level==='ok' && $jobs($agentS)===1,'the same replacement starts while the answers stand');
 unset($GLOBALS['CONFIG']['customer_protection']);
 echo "PASS customer protection replacement prepare MySQL: $pass assertions\n";

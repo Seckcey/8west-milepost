@@ -33,7 +33,8 @@ $refusals = [
     'endpoint_archived', 'unknown_job_type', 'unknown_platform', 'platform_not_allowed', 'capability_missing',
     'agent_version_unsupported', 'deployment_in_flight', 'already_protected', 'provider_evidence_stale',
     'provider_evidence_unknown', 'customer_evidence_unavailable', 'customer_company_not_linked',
-    'customer_gateway_unavailable', 'customer_mapping_changed', 'no_package_available', 'package_not_offered',
+    'customer_gateway_unavailable', 'customer_gateway_busy', 'customer_gateway_slow', 'customer_mapping_changed',
+    'match_needs_answer', 'no_package_available', 'package_not_offered',
     'review_expired', 'review_changed', 'benefit_refused', 'replacement_requires_preparation', 'replacement_not_included',
     'customer_authorization_changed', 'customer_ownership_changed', 'customer_request_changed', 'customer_package_changed',
     'customer_deployment_not_connected', 'create_failed',
@@ -62,17 +63,21 @@ foreach (['agent_version_unsupported', 'capability_missing'] as $code) {
         str_contains(bd_deploy_outcome_text($code), 'needs agent 1.25.2 or newer'));
 }
 
+foreach (bd_deploy_recovery_reasons() as $code) {
+    progress_case("$code has its own words", static fn() => bd_deploy_outcome_text($code) !== bd_deploy_outcome_text('unrecognized'));
+}
+
 $labels = [
     'requested' => 'Requested', 'picked_up' => 'Picked up by the computer',
     'downloading' => 'Downloading the installer', 'verified' => 'Installer checked',
-    'installing' => 'Installing', 'awaiting' => 'Waiting for Bitdefender to confirm', 'protected' => 'Protected',
+    'installing' => 'Installing', 'awaiting' => 'Waiting for Bitdefender to confirm', 'protected' => 'Installation verified',
 ];
 progress_case('ordered step labels', static fn() => bd_progress_steps() === $labels);
 $states = [
     'requested' => 'requested', 'authorized' => 'requested', 'link_acquired' => 'picked_up', 'delivered' => 'picked_up',
     'downloading' => 'downloading', 'verified' => 'verified', 'installing' => 'installing',
     'reboot_required' => 'awaiting', 'awaiting_enrollment' => 'awaiting', 'policy_applied' => 'awaiting',
-    'edr_active' => 'awaiting', 'modules_active' => 'awaiting', 'succeeded' => 'protected',
+    'edr_active' => 'awaiting', 'modules_active' => 'awaiting', 'pending_verification' => 'awaiting', 'succeeded' => 'protected',
 ];
 $now = 1797700000;
 $at = gmdate('Y-m-d H:i:s', $now - 43);
@@ -92,6 +97,8 @@ foreach ($states as $state => $key) {
         $index = array_search($key, array_keys($labels), true);
         foreach ($steps as $i => $step) {
             $expected = $success || $i < $index ? 'done' : ($i === $index ? 'current' : 'pending');
+            // Without a record of these steps nobody may claim they happened.
+            if ($state === 'pending_verification' && in_array($step['key'], ['downloading', 'verified', 'installing'], true)) $expected = 'skipped';
             if ($step['status'] !== $expected || !array_key_exists('at', $step)) return false;
         }
         return true;
@@ -110,6 +117,29 @@ foreach ($states as $state => $key) {
         });
     }
 }
+progress_case('a check shows only the steps that were recorded', static function () use ($deployment, $event, $agent, $now) {
+    $events = [['from_state' => 'downloading', 'to_state' => 'pending_verification'] + $event, ['from_state' => 'delivered', 'to_state' => 'downloading'] + $event];
+    $statuses = array_column(bd_progress_view(['state' => 'pending_verification'] + $deployment, $events, $agent, $now)['steps'], 'status', 'key');
+    return [$statuses['downloading'], $statuses['verified'], $statuses['installing'], $statuses['awaiting']] === ['done', 'skipped', 'skipped', 'current'];
+});
+progress_case('a waiting installation asks nobody to try again', static function () use ($deployment, $agent, $now) {
+    foreach (['customer_gateway_unavailable', 'customer_gateway_busy', 'customer_gateway_slow'] as $reason) {
+        $shown = bd_progress_view(['state' => 'authorized'] + $deployment, [], $agent, $now, $reason)['deployment'];
+        if ($shown['waiting'] !== true || str_contains($shown['reason_text'], 'Try again') || !str_ends_with($shown['reason_text'], '.')
+            || !str_starts_with(bd_deploy_outcome_text($reason), $shown['reason_text'] . ' Try again')) return false;
+    }
+    return true;
+});
+progress_case('a waiting installation does not say that its approval is over', static function () use ($deployment, $agent, $now) {
+    foreach (['customer_mapping_changed', 'customer_package_changed'] as $reason) {
+        $shown = bd_progress_view(['state' => 'authorized'] + $deployment, [], $agent, $now, $reason)['deployment']['reason_text'];
+        if (str_contains($shown, 'no longer counts') || !str_ends_with($shown, '.')) return false;
+    }
+    return str_contains(bd_progress_view(['state' => 'failed', 'state_reason' => 'customer_mapping_changed'] + $deployment, [], $agent, $now)['deployment']['reason_text'], 'no longer counts');
+});
+progress_case('two packages with one name are something a person can fix', static fn() =>
+    str_contains(bd_deploy_outcome_text('customer_package_changed'), 'have the same name')
+    && !str_contains(bd_deploy_outcome_text('customer_mapping_changed'), 'have the same name'));
 progress_case('failure explains its reason in a sentence', static function () use ($agent, $deployment, $now) {
     $view = bd_progress_view(['state' => 'failed', 'state_reason' => 'download_failed'] + $deployment, [], $agent, $now);
     $reason = $view['deployment']['reason_text'];

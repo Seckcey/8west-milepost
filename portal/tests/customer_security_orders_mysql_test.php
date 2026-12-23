@@ -159,8 +159,21 @@ check($claimed && count(array_filter($remote->calls,fn($v)=>$v==='gateway:instal
 $i=mp_csi_for_job($p,$device['id'],(int)$job['id']);
 $stage=mp_csi_report($p,$i,['job_id'=>(int)$job['id'],'action'=>'progress','outcome'=>'ok','stage'=>'downloading']);
 check($stage['state']==='claimed','early agent progress cannot consume ticket or skip delivery');
-$response=mp_csi_link($p,$i,['job_id'=>(int)$job['id'],'action'=>'link','ticket'=>$payload['ticket']],$transport);
+// The provider has 65 seconds for a paid order. No answer in that time delivers nothing and leaves the order as it was.
+$limit=null;
+$silent=static function(string $url,array $headers,int $timeout,...$rest)use($transport,&$limit):array {
+    if(!str_ends_with($url,'installation-link'))return $transport($url,$headers,$timeout,...$rest);
+    $limit=$timeout;return ['status'=>0,'error'=>'timeout','body'=>''];
+};
+$asked=['job_id'=>(int)$job['id'],'action'=>'link','ticket'=>$payload['ticket']];
+check(denied(fn()=>mp_csi_link($p,$i,$asked,$silent)) && $limit===65 && mp_csi_for_job($p,$device['id'],(int)$job['id'])['link_delivered_at']===null
+    && mp_csi_for_job($p,$device['id'],(int)$job['id'])['state']==='claimed','a provider that never answers a paid order hands over nothing');
+// Longer than the agent waits. A paid order keeps its own time limits.
+$slowly=static function(string $url,...$rest)use($transport):array { if(str_ends_with($url,'installation-link'))sleep(31);return $transport($url,...$rest); };
+$response=mp_csi_link($p,$i,['job_id'=>(int)$job['id'],'action'=>'link','ticket'=>$payload['ticket']],$slowly);
 check($response['installation_link']==='https://download.invalid/customer-private-never-persist','private URL returned only to claimed exact ticket');
+check($p->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='bitdefender_install_exchanges'")->fetchColumn()==0,
+    'a paid order receives its one link after a slow answer, without the staff installation tables or their time limits');
 $calls=count($remote->calls);
 check(denied(fn()=>mp_csi_link($p,$i,['job_id'=>(int)$job['id'],'action'=>'link','ticket'=>$payload['ticket']],$transport)) && count($remote->calls)===$calls,'used ticket replay cannot reach provider');
 $i=mp_csi_for_job($p,$device['id'],(int)$job['id']);
@@ -629,6 +642,30 @@ foreach([
         ? $held['ok']===true && $held['disposition']==='job_created' && $after===[1,1,1,1,2,'job_created']
         : $held['ok']===false && $held['reason']===$reason && $after===[0,0,0,0,1,'recorded']),
         ($reason===null?'exactly one job after ':'no deployment, job, customer receipt or start event after ').$name);
+}
+// A staff installation an earlier version closed as failed, although its computer had said that the installer finished. The next
+// paid installer waits until that is settled. A paid job that is already on its way keeps its own rules.
+$closed=order_device();
+$p->prepare("INSERT INTO bitdefender_deployments(tenant_id,agent_id,package_ref,package_name,correlation_id,idempotency_key,requested_by,ticket_hash,state,state_reason,link_delivered_at,installer_exit_code)
+    VALUES(1,?,'pkg_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','Staff package','synthetic-closed','synthetic-closed',1,?,'failed','installer_exit_nonzero',UTC_TIMESTAMP()-INTERVAL 9 DAY,5)")
+    ->execute([$closed['id'],str_repeat('b',64)]);
+$closedId=(int)$p->lastInsertId();
+$free=static function(?int $own=null)use($p,$closed):bool {
+    $p->beginTransaction();
+    try { mp_csi_idle($p,(int)$closed['id'],$own);return true; }
+    catch(CustomerPortalRefused $e) { check($e->getMessage()==='installation_busy','the refusal names the reason');return false; }
+    finally { $p->rollBack(); }
+};
+check($free(),'a proven staff failure leaves the computer free for a paid installation');
+$p->prepare("INSERT INTO bitdefender_deployment_events(tenant_id,deployment_id,from_state,to_state,source) VALUES(1,?,'installing','awaiting_enrollment','agent')")->execute([$closedId]);
+check(!$free() && $free(PHP_INT_MAX),'one its own history contradicts does not, and a paid job already on its way keeps its rules');
+// Bitdefender confirmed this paid installation. That also answers for an installer that was started before it, not for a later one.
+$paid=$p->query("SELECT agent_id,link_delivered_at FROM customer_security_installations WHERE state='installed' AND tenant_id=1 ORDER BY id LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+foreach(['- INTERVAL 1 DAY'=>false,'+ INTERVAL 1 MINUTE'=>true] as $when=>$open) {
+    $p->prepare("INSERT INTO bitdefender_deployments(tenant_id,agent_id,package_ref,package_name,correlation_id,idempotency_key,requested_by,ticket_hash,state,state_reason,link_delivered_at,installer_exit_code)
+        VALUES(1,?,'pkg_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa','Staff package',?,?,1,?,'failed','installer_timeout',? $when,-777)")
+        ->execute([$paid['agent_id'],"synthetic-paid-$open","synthetic-paid-$open",str_repeat($open?'c':'d',64),$paid['link_delivered_at']]);
+    check((bd_deploy_unproven_ending($p,(int)$paid['agent_id'])!==null)===$open,$open?'a later staff installation without proof still holds the computer':'an earlier one is settled by the paid installation');
 }
 unset($GLOBALS['CONFIG']['customer_protection']);
 unset($GLOBALS['CONFIG']['customer_security_orders']['physical_binding']);$transport=$baseTransport;

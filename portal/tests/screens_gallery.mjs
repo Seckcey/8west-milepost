@@ -289,6 +289,11 @@ const SCREEN_STATES = {
       connected: true, own: true, waitFor, roles: ['tech'], views: ['desktop-light', 'mobile-light'],
       bdFail: scenario === 'failed' ? '10' : null, holdTimers: scenario === 'placeholder',
     })),
+    // Nobody knows how the installation ended; and a Bitdefender record that only shares the computer's name.
+    { state: 'bitdefender-needs-check', query: 'id={agent.bd_no_av}&tab=actions#bitdefender-deploy', dataset: 'progress', connected: true, own: true,
+      waitFor: 'input[value="bitdefender_not_installed"]', roles: ['tech'] },
+    { state: 'bitdefender-same-name', query: 'id={agent.bd_other_av}&tab=actions#bitdefender-deploy', connected: true, own: true, bdSameName: '1003',
+      waitFor: 'input[value="bitdefender_match_answer"]', roles: ['tech'] },
     { state: 'online', query: 'id={agent.online_windows}' },
     { state: 'offline', query: 'id={agent.offline_windows}', roles: ['admin'] },
     { state: 'server-disk-full', query: 'id={agent.server}', views: ['desktop-light', 'mobile-light'], roles: ['admin'] },
@@ -356,6 +361,7 @@ const SCREEN_STATES = {
   'bitdefender_progress_view.php': [
     { state: 'installing', query: 'id={agent.bd_sophos}', dataset: 'progress', waitFor: '#bd-steps li.current' },
     { state: 'failed', query: 'id={agent.bd_consumer}', dataset: 'progress', waitFor: '#bd-steps li.failed' },
+    { state: 'needs-check', query: 'id={agent.bd_no_av}', dataset: 'progress', waitFor: '#bd-steps li.current' },
   ],
   // Exercise the production queue and rendered fragment with the gallery's synthetic reader.
   'bitdefender.php': [{ state: 'default' }, { state: 'connected', connected: true },
@@ -368,6 +374,9 @@ const SCREEN_STATES = {
     { state: 'connected-needs-a-look', connected: true, click: '[data-bd-state-tile="look"]' },
     { state: 'connected-one-client', query: 'tab=computers&client_id=10', connected: true },
     { state: 'unconnected-one-client', query: 'tab=computers&client_id=40', connected: true, roles: ['tech'] },
+    { state: 'install-other-antivirus', query: 'client_id=10&agent_id={agent.bd_other_av}', connected: true, roles: ['tech'] },
+    { state: 'install-same-name', query: 'client_id=10&agent_id={agent.bd_other_av}', connected: true, own: true, bdSameName: '1003',
+      waitFor: 'input[value="bitdefender_match_answer"]', roles: ['tech'] },
     { state: 'connected-packages', query: 'tab=products', connected: true }],
   'unifi_account.php': [{ state: 'default' }, { state: 'connected', connected: true }],
   // A newly provisioned MSP that is still in onboarding, signed in through 8 West ID (a gallery-signed token).
@@ -788,7 +797,7 @@ function fill(query, seed) {
   });
 }
 
-async function signedInContext(role, view, dataset, { state, connected = false, sso = null, noJS = false, bdFail = null, bdConflict = null, reviewFlash, query } = {}) {
+async function signedInContext(role, view, dataset, { state, connected = false, sso = null, noJS = false, bdFail = null, bdConflict = null, bdSameName = null, reviewFlash, query } = {}) {
   const context = await browser.newContext({
     javaScriptEnabled: !noJS,
     viewport: { width: view.width, height: view.height }, colorScheme: view.theme, reducedMotion: 'reduce',
@@ -799,6 +808,7 @@ async function signedInContext(role, view, dataset, { state, connected = false, 
   if (state === 'companies-off') cookies.push({ name: 'mp_gallery_companies_off', value: '1', url: BASE });
   if (bdFail) cookies.push({ name: 'mp_gallery_bd_fail', value: bdFail, url: BASE });
   if (bdConflict) cookies.push({ name: 'mp_gallery_bd_conflict', value: bdConflict, url: BASE });
+  if (bdSameName) cookies.push({ name: 'mp_gallery_bd_same_name', value: bdSameName, url: BASE });
   if (sso) cookies.push({ name: 'ewid_token', value: suiteToken(sso), url: BASE });
   await context.addCookies(cookies);
   await context.addInitScript((theme) => { try { localStorage.setItem('mp-theme', theme); } catch {} }, view.theme);

@@ -8,6 +8,7 @@ header{display:flex;align-items:center;gap:12px}
 h1{font-size:1.45rem;margin:0}
 #bd-status{font-weight:650;margin:12px 0 4px}
 #bd-detail{white-space:pre-line;margin:0 0 18px;color:#435771}
+#bd-open{margin:-8px 0 18px}
 ol{padding:0;list-style:none;background:white;border-radius:12px}
 ol li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 14px}
 ol li+li{border-top:1px solid #dee5ee}

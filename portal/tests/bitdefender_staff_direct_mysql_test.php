@@ -6,11 +6,11 @@ $gateway = ['enabled' => true, 'base_url' => 'https://gateway.example.invalid', 
     'key_id' => 'reader', 'hmac_secret' => bin2hex(random_bytes(32)), 'customer_companies_enabled' => true,
     'customer_tenant_slugs' => ['8west'], 'deploy_enabled' => true, 'deploy_key_id' => 'deployer',
     'deploy_hmac_secret' => bin2hex(random_bytes(32))];
-[$pdo, $app] = computer_test_portal(['bitdefender'], ['security_gateway' => $gateway, 'customer_protection' => [
+[$pdo, $app] = computer_test_portal(['bitdefender', 'logout'], ['security_gateway' => $gateway, 'customer_protection' => [
     'enabled' => true, 'bridge_key' => bin2hex(random_bytes(32)), 'gateway' => ['origin' => $gateway['base_url'],
         'key_id' => 'milepost-customer-allocations', 'secret' => bin2hex(random_bytes(32))]]]);
 foreach (['2026-09-11_bitdefender_deployments.sql', '2026-09-14_bitdefender_customer_deployments.sql',
-    '2026-10-15_customer_benefit_protection.sql'] as $migration) {
+    '2026-10-15_customer_benefit_protection.sql', '2026-12-22_bitdefender_install_recovery.sql'] as $migration) {
     mp_test_execute_sql_file($pdo, mp_test_migration($migration));
 }
 $customerId = '01234567-89ab-4def-8123-456789abcdef';
@@ -64,9 +64,9 @@ $admin = ['id' => 1, 'role' => 'admin'];
 $tech = ['id' => 3, 'role' => 'tech'];
 $_SESSION = [];
 $agent = static fn(int $id) => li_test_row($pdo, 'SELECT * FROM agents WHERE tenant_id=1 AND id=?', [$id]);
-$review = static function (int $id, string $basis, ?int $now = null) use ($pdo, $binding, $package): array {
+$review = static function (int $id, string $basis, ?int $now = null) use ($pdo, $binding, $package, $agent): array {
     $owner = bd_customer_agent_owner($pdo, $id);
-    $token = bd_customer_review($_SESSION, $owner, $binding, [$package], $now, $basis);
+    $token = bd_customer_review($_SESSION, $owner, $binding, [$package], $now, $basis, bd_match_evidence($pdo, $agent($id), $binding['company_ref'], []));
     return ['action' => 'install_computer', 'review_token' => $token, 'package_ref' => $package['package_ref'],
         'confirm' => 'INSTALL BITDEFENDER'];
 };
@@ -206,19 +206,45 @@ core_test_put("$app/page-fixture.php", <<<'PHP'
 <?php
 require_once __DIR__ . '/lib/bootstrap.php';
 if (is_file(__DIR__ . '/missing-settings')) unset($CONFIG['customer_protection']['gateway']);
+if (is_file(__DIR__ . '/client-admin')) $CONFIG['security_gateway'] += json_decode(file_get_contents(__DIR__ . '/client-admin'), true);
+/** Hold the request at the step a test named, until the test releases it. */
+function hold_at(string $step): void
+{
+    if (!is_file(__DIR__ . "/hold-$step")) return;
+    rename(__DIR__ . "/hold-$step", __DIR__ . '/held');
+    for ($i = 0; $i < 400 && is_file(__DIR__ . '/held'); $i++) { usleep(20000); clearstatcache(); }
+}
 function unexpected_service(): never
 {
     file_put_contents(__DIR__ . '/unexpected-service', 'called');
     throw new RuntimeException('Unexpected allocation or member check');
 }
-function mp_cp_authorized(): void { unexpected_service(); }
+function mp_cp_authorized(): void
+{
+    if (!is_file(__DIR__ . '/member-active')) unexpected_service();
+    hold_at('member');
+}
 function mp_security_gateway_transport(string $url, array $headers, int $timeout, int $max, string $method, string $body): array
 {
     if ($method !== 'GET') unexpected_service();
+    $route = basename(parse_url($url, PHP_URL_PATH));
+    hold_at($route);
+    [$binding, $package] = json_decode(file_get_contents(__DIR__ . '/catalogue.json'), true, 16, JSON_THROW_ON_ERROR);
+    $at = gmdate('c');
+    $company = ['company_ref' => $binding['company_ref']];
+    $admin = is_file(__DIR__ . '/client-admin') ? match ($route) {
+        'customer-companies' => ['source_mode' => 'live', 'connection' => ['display_name' => 'Sample', 'verified_at' => $at],
+            'companies' => [$company + ['display_name' => 'One', 'verified_at' => $at, 'available' => true]],
+            'bindings' => [$company + ['customer_id' => $binding['customer_id'], 'mapping_revision' => 1, 'created_at' => $at]]],
+        'subscription' => ['binding' => $binding, 'source_mode' => 'live', 'changeable_to' => [],
+            'subscription' => ['protection_model' => 'mspSecurePlus', 'expired' => false, 'observed_at' => $at]],
+        'provisions' => ['operations' => []],
+        default => null,
+    } : null;
+    if ($admin !== null) return ['status' => 200, 'error' => '', 'body' => json_encode($admin, JSON_THROW_ON_ERROR)];
     if (!preg_match('~/customers/([a-f0-9-]{36})/(packages|endpoints)$~D', $url, $match)) {
         return ['status' => 503, 'error' => '', 'body' => ''];
     }
-    [$binding, $package] = json_decode(file_get_contents(__DIR__ . '/catalogue.json'), true, 16, JSON_THROW_ON_ERROR);
     $binding['customer_id'] = $match[1];
     return ['status' => 200, 'error' => '', 'body' => json_encode(['binding' => $binding, 'source_mode' => 'live',
         'observed_at' => gmdate('c'), 'items' => $match[2] === 'packages' ? [$package] : []], JSON_THROW_ON_ERROR)];
@@ -274,5 +300,88 @@ foreach ([19 => 'staff_direct', 20 => 'included', 21 => 'ordinary', 22 => null] 
     $passed("installation page and issued review for $expected");
 }
 ft_check(!file_exists("$app/unexpected-service"), 'page reviews and staff confirmation need no member check or allocation');
-ft_same(20, $cases, 'all staff install cases ran');
+
+// Someone signs out, or the browser's session becomes another person's, while Bitdefender or 8 West ID still
+// answers. One server holds the request; the real sign-out page runs on the other.
+unlink("$app/missing-settings");
+$holding = $address;
+$free = ft_test_http_start($app, ['-d', "auto_prepend_file=$app/page-fixture.php", '-d', 'session.serialize_handler=php_serialize']);
+$signIn = static function (int $user) use ($app): array {
+    $sid = bin2hex(random_bytes(16));
+    $csrf = bin2hex(random_bytes(32));
+    core_test_put("$app/sess_$sid", serialize(['uid' => $user, 'auth_origin' => 'local', 'csrf' => $csrf]));
+    return [["Cookie: EIGHTWEST_RMM=$sid"], $csrf, "$app/sess_$sid"];
+};
+$signOut = static function (array $cookie, string $file) use ($free, $holding): void {
+    $GLOBALS['address'] = $free;
+    try { $status = ft_test_request('logout.php', 'GET', null, $cookie)[0]; } finally { $GLOBALS['address'] = $holding; }
+    clearstatcache();
+    ft_same([302, false], [$status, is_file($file)], 'signed out on the real page');
+};
+$nobody = static function (): void {};
+$submit = static function (string $step, string $route, array $form, array $cookie, callable $meanwhile) use ($app, $holding): int {
+    touch("$app/hold-$step");
+    $body = http_build_query($form);
+    $socket = stream_socket_client("tcp://$holding", $errno, $error, 5);
+    stream_set_timeout($socket, 30);
+    fwrite($socket, "POST /$route HTTP/1.1\r\nHost: $holding\r\nConnection: close\r\nX-Forwarded-Proto: https\r\n{$cookie[0]}\r\n"
+        . "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: " . strlen($body) . "\r\n\r\n$body");
+    for ($i = 0; $i < 400 && !is_file("$app/held"); $i++) { usleep(20000); clearstatcache(); }
+    ft_check(is_file("$app/held"), "the request waits at $step");
+    $meanwhile();
+    unlink("$app/held");
+    ft_check(preg_match('~^HTTP/\S+ (\d+)~', (string)stream_get_contents($socket), $status) === 1, "an answer after $step");
+    return (int)$status[1];
+};
+$reviewed = static function (int $id) use ($signIn): array {
+    [$cookie, $csrf, $file] = $signIn(3);
+    $route = explode('#', bd_customer_install_url(1, $id))[0];
+    [$status, $html] = ft_test_request($route, 'GET', null, $cookie);
+    ft_same([200, 1, 1], [$status, preg_match('/name="review_token" value="([a-f0-9]{48})"/', $html, $token),
+        preg_match('/name="package_ref" value="([^"]+)"/', $html, $ref)], "a review of $id");
+    return [$route, ['action' => 'install_computer', 'csrf' => $csrf, 'review_token' => $token[1], 'package_ref' => $ref[1],
+        'confirm' => 'INSTALL BITDEFENDER'], $cookie, $file];
+};
+core_test_put("$app/member-active", '1');
+$before = $counts();
+foreach (['endpoints' => 12, 'member' => 20] as $step => $id) {
+    foreach (['a sign-out' => $signOut, 'another person in the session' => static fn(array $cookie, string $file) =>
+        core_test_put($file, serialize(['uid' => 1, 'auth_origin' => 'local']))] as $label => $change) {
+        [$route, $form, $cookie, $file] = $reviewed($id);
+        $status = $submit($step, $route, $form, $cookie, static fn() => $change($cookie, $file));
+        ft_same([303, 'bitdefender_deploy_refused', 'reason=customer_authorization_changed', 3],
+            [$status, $audit($id)['action'], $audit($id)['detail'], (int)$audit($id)['user_id']], "$label at $step");
+        ft_same($before, $counts(), "$label at $step starts nothing");
+        ft_check(!file_exists("$app/unexpected-service"), "$label at $step asks for no allocation");
+        $passed("$label during the installation request ($step)");
+    }
+}
+[$route, $form, $cookie] = $reviewed(12);
+ft_same(303, $submit('endpoints', $route, $form, $cookie, $nobody), 'the same wait without a change');
+ft_same('bitdefender_deploy_request', $audit(12)['action'], 'starts the installation');
+$passed('a slow answer alone changes nothing');
+
+foreach (['2026-12-07_bitdefender_provision_requests.sql', '2026-12-08_bitdefender_client_protection.sql'] as $migration) {
+    mp_test_execute_sql_file($pdo, mp_test_migration($migration));
+}
+core_test_put("$app/client-admin", json_encode(['customer_auto_provision_enabled' => true, 'customer_provisioning_enabled' => true,
+    'customer_provisioning_key_id' => 'provisioner', 'customer_provisioning_hmac_secret' => bin2hex(random_bytes(32)),
+    'customer_mapping_enabled' => true, 'customer_mapping_key_id' => 'mapper', 'customer_mapping_hmac_secret' => bin2hex(random_bytes(32))]));
+$route = mp_bd_workspace_url('computers', 1);
+$edr = static fn(): mixed => $pdo->query('SELECT edr_mode FROM bitdefender_client_protection WHERE tenant_id=1 AND client_id=1')->fetchColumn();
+[$cookie, $csrf, $file] = $signIn(1);
+$form = ['action' => 'set_edr_choice', 'csrf' => $csrf, 'edr' => 'off'];
+ft_same([403, false], [$submit('subscription', $route, $form, $cookie, static fn() => $signOut($cookie, $file)), $edr()], 'EDR choice after a sign-out');
+[$cookie, $csrf] = $signIn(1);
+ft_same([303, 'off'], [$submit('subscription', $route, ['csrf' => $csrf] + $form, $cookie, $nobody), $edr()], 'EDR choice of a signed-in admin');
+$passed('a sign-out during the plan read saves no EDR choice');
+[$cookie, $csrf, $file] = $signIn(1);
+$form = ['action' => 'connect_client', 'csrf' => $csrf, 'company_ref' => $binding['company_ref'], 'confirmation' => MP_BD_CUSTOMER_CONFIRMATION];
+ft_same(403, $submit('provisions', $route, $form, $cookie, static fn() => $signOut($cookie, $file)), 'client connection after a sign-out');
+ft_check(!file_exists("$app/unexpected-service"), 'and nothing was sent to Bitdefender');
+[$cookie, $csrf] = $signIn(1);
+$submit('provisions', $route, ['csrf' => $csrf] + $form, $cookie, $nobody);
+ft_check(file_exists("$app/unexpected-service"), 'a signed-in admin\'s connection is sent');
+$passed('a sign-out during the setup read connects no company');
+ft_same(27, $cases, 'all staff install cases ran');
 echo "$cases staff install cases ran and passed\n";

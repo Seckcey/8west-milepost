@@ -123,7 +123,7 @@ function mp_bd_workspace_render(array $m): void
     $summary = $m['summary'];
     $modules = mp_bd_workspace_module_labels();
     ?>
-<link rel="stylesheet" href="assets/css/bitdefender.css?v=12">
+<link rel="stylesheet" href="assets/css/bitdefender.css?v=13">
 <div class="bd-workspace">
   <?php /* For one client, the client's crumb and row of tabs (client_dashboard_lead(), the route's), above
            Protection's own head and row; for all clients, nothing. */ ?>
@@ -184,8 +184,9 @@ function mp_bd_workspace_render(array $m): void
   <?php if (is_string($m['provisionNotice'] ?? null)): ?><p class="bd-notice" role="status"><?= e($m['provisionNotice']) ?></p><?php endif; ?>
   <?php if (array_key_exists('autoRequests', $m)) mp_bd_auto_render_queue($m['autoRequests'], $clientId, ($m['user']['role'] ?? '') === 'admin',
       ($m['autoOfferCompanySetup'] ?? false) === true, $m['edrChoice']['edr_mode'] ?? null); ?>
-  <?php mp_bd_edr_choice_render($m); ?>
-  <?php if (($m['canProvision'] ?? false)===true): ?>
+  <?php /* The review of one computer reads neither the plan nor the creation history, so it shows neither. */ ?>
+  <?php if (!isset($m['query']['agent_id'])) mp_bd_edr_choice_render($m); ?>
+  <?php if (($m['canProvision'] ?? false)===true && !isset($m['query']['agent_id'])): ?>
     <?php if (($m['provisionOperations'] ?? null)===null): ?><p class="bd-notice">Creation status could not be refreshed. Check again before submitting another creation.</p>
     <?php elseif ($m['provisionOperations']!==[]): ?>
     <details class="bd-provision-history" open><summary>Creation results</summary>

@@ -6,14 +6,15 @@ export async function galleryRouteContracts(page, { screen, state, role, respons
   const status = response?.status();
   if (screen === 'bitdefender_progress_view.php') {
     assert.equal(status, 200);
-    assert.ok(['installing', 'failed'].includes(state), 'known installation fixture');
+    assert.ok(['installing', 'failed', 'needs-check'].includes(state), 'known installation fixture');
     const failed = state === 'failed';
+    const pending = state === 'needs-check';
     const url = await page.locator('main[data-progress-url]').getAttribute('data-progress-url');
-    assert.equal(url, 'bitdefender_progress.php?id=' + (failed ? 1004 : 1002));
-    assert.equal(await page.locator('#bd-status').innerText(), failed ? 'Installation failed' : 'Installing');
+    assert.equal(url, 'bitdefender_progress.php?id=' + (failed ? 1004 : pending ? 1005 : 1002));
+    assert.equal(await page.locator('#bd-status').innerText(), failed ? 'Installation failed' : pending ? 'Milepost needs to check this computer' : 'Installing');
     const detail = (await page.locator('#bd-detail').innerText()).split('\n');
-    assert.equal(detail[0], failed ? 'Protection for X-ray imaging' : 'Protection for Front desk 2');
-    assert.ok(detail.includes(failed ? 'The computer could not download the installer.' : 'Installing can take up to 30 minutes.'),
+    if (!pending) assert.equal(detail[0], failed ? 'Package: Protection for X-ray imaging' : 'Package: Protection for Front desk 2');
+    if (!pending) assert.ok(detail.includes(failed ? 'The computer could not download the installer.' : 'Installing can take up to 30 minutes.'),
       'the progress window explains this step or the failure');
   }
   if (screen === 'agent.php' && state.startsWith('bitdefender-')) {

@@ -105,7 +105,7 @@ test('progress captures require the selected computer and its rendered installat
     ['installing', 1002, 'Front desk 2', 'Installing', 'Installing can take up to 30 minutes.'],
     ['failed', 1004, 'X-ray imaging', 'Installation failed', 'The computer could not download the installer.'],
   ]) {
-    const details = 'Protection for ' + name + '\n' + sentence;
+    const details = 'Package: Protection for ' + name + '\n' + sentence;
     const valid = page(id, status, details);
     for (const role of ['admin', 'tech']) {
       const visit = (code, window) => check(screen, response(code, ''), { state, role }, window);
@@ -114,7 +114,7 @@ test('progress captures require the selected computer and its rendered installat
       await assert.rejects(visit(200, page(id, '', '')));
       await assert.rejects(visit(200, page(999, status, details)));
       await assert.rejects(visit(200, page(id, status, sentence)));
-      await assert.rejects(visit(200, page(id, status, 'Protection for ' + name)));
+      await assert.rejects(visit(200, page(id, status, 'Package: Protection for ' + name)));
       await assert.rejects(visit(200, page(id, 'Checking installation progress…', details)));
     }
   }

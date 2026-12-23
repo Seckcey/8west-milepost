@@ -19,8 +19,16 @@ function bd_deploy_known_text(string $code): ?string
         'provider_edr_active' => 'Bitdefender confirmed that EDR is active on this computer.',
         'provider_modules_confirmed' => 'Bitdefender confirmed the selected protection modules.',
         'provider_confirmed' => 'Bitdefender confirmed protection for this computer.',
-        'already_installed' => 'Bitdefender is already installed on this computer.',
-        'link_unavailable' => 'The computer could not get the installer link.',
+        'already_installed' => 'The computer reported that Bitdefender was already on it.',
+        'link_unavailable' => 'The computer could not get the installer link. Nothing was installed.',
+        'not_started' => 'The installation never reached the installer, so nothing was installed. You can start it again.',
+        'result_missing' => 'Milepost sent the installer link, but the computer never said what happened.',
+        'delivery_unconfirmed' => 'Milepost sent the installer link, but the computer says it never arrived.',
+        'report_conflict' => 'The computer sent reports about this installation that contradict each other.',
+        'enrollment_overdue' => 'The installer finished, but Bitdefender has not confirmed this computer for a day. It may still need a restart.',
+        'record_gone' => 'Bitdefender no longer lists this computer.',
+        'record_rejected' => 'Your team said the Bitdefender record that confirmed this installation is not this computer.',
+        'staff_not_installed' => 'Your team checked this computer: Bitdefender is not installed.',
         'download_failed' => 'The computer could not download the installer.',
         'download_too_large' => 'The installer exceeded the download size limit.',
         'signature_untrusted_or_invalid' => 'The computer could not verify the installer signature.',
@@ -32,9 +40,9 @@ function bd_deploy_known_text(string $code): ?string
         'incompatible_security_software' => 'Other security software on this computer prevents installation.',
         'insufficient_disk_space' => 'Free up disk space before installing Bitdefender.',
         'another_install_in_progress' => 'Wait for the other installation on this computer to finish.',
-        'canceled' => 'The installation was canceled.',
+        'canceled' => 'The computer reported that the installation was canceled.',
         'unknown_error' => 'The computer reported an unidentified installation error.',
-        'role_not_allowed' => 'Only an admin or technician can deploy Bitdefender to a computer.',
+        'role_not_allowed' => 'Only an admin or technician can install Bitdefender on a computer.',
         'confirmation_mismatch' => 'Type INSTALL BITDEFENDER exactly to confirm this deployment.',
         'package_ref_invalid' => 'Choose an installation package.',
         'package_not_offered' => 'That installation package is no longer offered. Refresh the page and choose again.',
@@ -43,26 +51,30 @@ function bd_deploy_known_text(string $code): ?string
         'already_protected' => 'Bitdefender is already installed, so Milepost will not install it again.',
         'provider_evidence_stale' => 'Bitdefender information about this computer is out of date, so Milepost cannot tell whether it is already protected. Wait for the next sync.',
         'provider_evidence_unknown' => 'Bitdefender has not reported on this computer yet, so Milepost cannot tell whether it is already protected.',
-        'deployment_in_flight' => 'A Bitdefender deployment is already running on this computer. Wait for it to finish.',
+        'deployment_in_flight' => 'An earlier Bitdefender installation on this computer is still running or needs a check, so no other one can start.',
         'capability_missing' => 'This computer has not reported Bitdefender installation support. It needs agent 1.25.2 or newer for a supported installation.',
         'no_package_available' => 'Bitdefender has no installation package for this client yet. Create one in GravityZone or in Protection, then refresh.',
         'customer_company_not_linked' => 'This client is not linked to a Bitdefender company, or the link needs review. An admin links it in Protection.',
         'customer_gateway_unavailable' => 'Milepost could not reach Bitdefender for this client right now. Try again shortly.',
-        'customer_deployment_not_connected' => 'Client deployment is not connected yet. The existing account package cannot be used for this client.',
+        'customer_gateway_busy' => 'Milepost is already checking Bitdefender for this client. Try again in a minute.',
+        'customer_gateway_slow' => 'Bitdefender took too long to answer for this client. Try again in a minute.',
+        'match_needs_answer' => 'Bitdefender already lists a computer with this name. Answer whether it is this computer before installing.',
+        'customer_deployment_not_connected' => 'Client installation is not connected yet. The existing account package cannot be used for this client.',
         'customer_evidence_unavailable' => 'Current client packages and computer evidence are unavailable. Verify the client connection and deployment storage, then refresh.',
         'customer_ownership_changed' => 'This computer was moved or archived. Review its current client before starting another installation.',
-        'customer_mapping_changed', 'customer_package_changed', 'customer_request_changed' => 'The client connection or selected package changed. Review a fresh installation request.',
+        'customer_mapping_changed', 'customer_request_changed' => 'The client connection or its packages changed. An approval from before that no longer counts.',
+        'customer_package_changed' => 'The Bitdefender packages of this client changed, or two of them have the same name. Check them in GravityZone.',
         'customer_authorization_changed' => 'The requesting operator no longer has permission to install.',
         'agent_version_unsupported' => 'This computer needs agent 1.25.2 or newer for a supported Bitdefender installation. Update the Milepost agent first.',
-        'platform_not_allowed', 'unknown_platform' => 'Bitdefender deployment from Milepost is for Windows computers only.',
+        'platform_not_allowed', 'unknown_platform' => 'Milepost installs Bitdefender on Windows only.',
         'endpoint_archived' => 'This computer is archived.',
         'unknown_job_type' => 'This computer does not support the requested installation.',
-        'review_changed' => 'The client connection or package changed. Review the installation again.',
+        'review_changed' => 'The client connection, the package, the name of this computer or an answer about it changed. Review the installation again.',
         'review_expired' => 'That review expired. Reviews last 15 minutes. Review the installation again.',
         'benefit_refused' => 'The request for included protection was refused.',
         'replacement_requires_preparation' => 'Record the replacement computer before installing its protection.',
         'replacement_not_included' => 'This replacement does not qualify for included protection.',
-        'create_failed' => 'Milepost could not start the installation.',
+        'create_failed' => 'Milepost could not save this installation request. Check its progress before you try again.',
         default => null,
     };
 }
@@ -74,7 +86,7 @@ function bd_progress_steps(): array
         'requested' => 'Requested', 'picked_up' => 'Picked up by the computer',
         'downloading' => 'Downloading the installer', 'verified' => 'Installer checked',
         'installing' => 'Installing', 'awaiting' => 'Waiting for Bitdefender to confirm',
-        'protected' => 'Protected',
+        'protected' => 'Installation verified',
     ];
 }
 
@@ -83,14 +95,14 @@ function bd_progress_step(string $state): string
     return match ($state) {
         'link_acquired', 'delivered' => 'picked_up',
         'downloading', 'verified', 'installing' => $state,
-        'reboot_required', 'awaiting_enrollment', 'policy_applied', 'edr_active', 'modules_active' => 'awaiting',
+        'reboot_required', 'awaiting_enrollment', 'pending_verification', 'policy_applied', 'edr_active', 'modules_active' => 'awaiting',
         'succeeded' => 'protected',
         default => 'requested',
     };
 }
 
 // Project the deployment, its history and computer availability into safe display fields.
-function bd_progress_view(?array $deployment, array $events, array $agentRow, int $now): array
+function bd_progress_view(?array $deployment, array $events, array $agentRow, int $now, string $waitReason = ''): array
 {
     $seen = $agentRow['last_seen_at'] ?? null;
     $view = ['found' => $deployment !== null, 'deployment' => null, 'steps' => [], 'events' => [],
@@ -105,13 +117,18 @@ function bd_progress_view(?array $deployment, array $events, array $agentRow, in
     $current = bd_progress_step($failed ? ($events[0]['from_state'] ?? '') : $state);
     $labels = bd_progress_steps();
     $texts = ['failed' => 'Installation failed', 'unknown' => 'Installation result unknown',
-        'canceled' => 'Installation canceled', 'reboot_required' => 'A restart is required to finish installation'];
-    $reason = $deployment['state_reason'] ?? '';
+        'canceled' => 'Installation canceled', 'reboot_required' => 'A restart is required to finish installation',
+        'pending_verification' => 'Milepost needs to check this computer'];
+    $waiting = $state === 'authorized' && $waitReason !== '';
+    $reason = $waiting ? $waitReason : $deployment['state_reason'] ?? '';
+    $why = $reason === '' ? '' : bd_deploy_outcome_text($reason);
+    // Milepost tries again by itself, and the window says so. Nobody else has to, and the approval still counts.
+    if ($waiting) $why = (string)preg_replace('/ (?:Try again|An approval) [^.]*\.$/', '', $why);
     $package = (string)$deployment['package_name'];
     if (preg_match('~://|www\.~i', $package)) $package = '';
     $view['deployment'] = [
         'id' => (int)$deployment['id'], 'state' => $state, 'state_text' => $texts[$state] ?? $labels[$current],
-        'reason_text' => $reason === '' ? '' : bd_deploy_outcome_text($reason), 'package_name' => $package,
+        'reason_text' => $why, 'package_name' => $package, 'waiting' => $waiting,
         'created_at' => $deployment['created_at'], 'updated_at' => $deployment['updated_at'],
         'final' => $final, 'failed' => $failed,
     ];
@@ -132,8 +149,10 @@ function bd_progress_view(?array $deployment, array $events, array $agentRow, in
     $times[$current] ??= $deployment['updated_at'];
     $view['step_seconds'] = max(0, $now - strtotime($times[$current] . ' UTC'));
     $pending = false;
+    // A computer that needs a check may never have downloaded or started anything: show only what was recorded.
+    $unsure = ($failed ? ($events[0]['from_state'] ?? '') : $state) === 'pending_verification';
     foreach ($labels as $key => $label) {
-        $status = $pending ? 'pending' : 'done';
+        $status = $pending ? 'pending' : ($unsure && in_array($key, ['downloading', 'verified', 'installing'], true) && !isset($times[$key]) ? 'skipped' : 'done');
         if ($current === $key) {
             $status = $failed ? 'failed' : ($final ? 'done' : 'current');
             $pending = true;

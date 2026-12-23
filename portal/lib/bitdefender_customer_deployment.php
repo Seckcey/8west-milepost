@@ -2,6 +2,11 @@
 declare(strict_types=1);
 require_once __DIR__ . '/bitdefender_customers.php';
 
+/** The longest each step of one installation may wait for Bitdefender, in seconds, retries included. */
+const BD_DEPLOY_SUBMIT_SECONDS = 40;   // the person who confirmed is waiting for the page
+const BD_DEPLOY_CLAIM_SECONDS = 15;    // the agent's job request waits 30 seconds
+const BD_DEPLOY_LINK_SECONDS = 15;     // the agent's one link request waits 30 seconds
+
 function bd_customer_install_form_valid(array $post, array $session): bool
 {
     return mp_security_gateway_keys_exact($post, ['csrf', 'action', 'review_token', 'package_ref', 'confirm'])
@@ -27,12 +32,30 @@ function bd_customer_binding_same(array $a, array $b): bool
         && $a['company_ref'] === $b['company_ref'] && $a['mapping_revision'] === $b['mapping_revision'];
 }
 
+/** The refusal code for a customer read that failed. The Gateway's reason decides, whatever HTTP status it came with. */
+function bd_customer_read_failure_code(array $read, ?bool $bound = null): string
+{
+    return match (mp_bd_customer_failure($read, $bound)) {
+        'not_mapped' => 'customer_company_not_linked',
+        'changed' => ($read['reason'] ?? '') === 'package_changed' ? 'customer_package_changed' : 'customer_mapping_changed',
+        'busy' => 'customer_gateway_busy',
+        'slow' => 'customer_gateway_slow',
+        default => 'customer_gateway_unavailable',
+    };
+}
+
 /** Explain why the two customer-scoped reads cannot be used to offer an installation. */
 function bd_customer_evidence_reason(?array $owner, array $catalogue, array $inventory, ?bool $bound = null): ?string
 {
     if ($owner === null) return 'customer_evidence_unavailable';
-    if ($bound === false && (($catalogue['error'] ?? null) === 'conflict' || ($inventory['error'] ?? null) === 'conflict')) return 'customer_company_not_linked';
-    if (($catalogue['ok'] ?? false) !== true || ($inventory['ok'] ?? false) !== true) return 'customer_gateway_unavailable';
+    $failures = [];
+    foreach ([$catalogue, $inventory] as $read) {
+        if (($read['ok'] ?? false) !== true) $failures[] = bd_customer_read_failure_code($read, $bound);
+    }
+    foreach (['customer_company_not_linked', 'customer_mapping_changed', 'customer_package_changed', 'customer_gateway_busy',
+        'customer_gateway_slow', 'customer_gateway_unavailable'] as $reason) {
+        if (in_array($reason, $failures, true)) return $reason;
+    }
     return bd_customer_binding_same($catalogue['binding'] ?? [], $inventory['binding'] ?? []) ? null : 'customer_mapping_changed';
 }
 
@@ -83,8 +106,16 @@ function bd_customer_read(string $tenant, string $customer, string $kind, array 
     return ['ok' => true, 'data' => $items, 'binding' => $data['binding'], 'observed_at' => $data['observed_at']];
 }
 
+/** The same read. An older Gateway refuses without a reason. Then the company catalogue says whether the client has a company at all. */
+function bd_customer_read_explained(string $tenant, string $customer, string $kind, array $raw, ?callable $transport = null): array
+{
+    $read = bd_customer_read($tenant, $customer, $kind, $raw, $transport);
+    return mp_bd_customer_failure_ambiguous($read) && mp_bd_customer_bound($tenant, $customer, $raw, $transport) === false
+        ? ['reason' => 'not_mapped'] + $read : $read;
+}
+
 /** Only the authenticated agent link endpoint may call this; never return its data to a browser. */
-function bd_customer_installation_link(array $deployment, array $receipt, array $raw, array $actor, ?callable $transport = null): array
+function bd_customer_installation_link(array $deployment, array $receipt, array $raw, array $actor, ?callable $transport = null, string $workflow = ''): array
 {
     if ((int)($actor['id'] ?? 0) <= 0 || (int)$actor['id'] !== (int)$deployment['requested_by']
         || !in_array($actor['role'] ?? null, ['admin', 'tech'], true)) return ['ok' => false, 'error' => 'forbidden'];
@@ -98,6 +129,8 @@ function bd_customer_installation_link(array $deployment, array $receipt, array 
         'idempotency_key' => bd_deploy_gateway_idempotency((int)$deployment['id']),
         'correlation_id' => $deployment['correlation_id'], 'confirmation' => bd_deploy_confirmation(),
         'actor' => ['type' => 'milepost_user', 'id' => (string)$actor['id'], 'role' => $actor['role']]];
+    // Older Gateways refuse a field they do not know, so it is sent only when the configuration says so.
+    if ($workflow !== '') $payload['workflow'] = $workflow;
     $response = mp_security_gateway_request($binding['tenant'], 'customer_installation_link', $config, $transport, null, null,
         $binding['customer_id'] . '/' . $deployment['package_ref'], $payload);
     if (!$response['ok']) return $response;

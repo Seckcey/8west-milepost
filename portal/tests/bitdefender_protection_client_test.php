@@ -132,18 +132,32 @@ foreach (['mock' => ['source_mode' => 'mock', 'bindings' => []] + $companies,
         "a 409 followed by a rejected $case catalogue is retryable, never proof of disconnection");
 }
 foreach ([true, false, null] as $bound) {
-    $expected = $bound === false ? 'not_connected' : 'unavailable';
-    foreach (['conflict', 'transport_error'] as $error) {
-        $checked = mp_bd_protection_from_read($clients[1], ['error' => $error], $now, $bound);
-        protection_check($checked['state'] === $expected && $checked['retry'] === ($bound !== false && $error === 'conflict'),
-            "binding evidence for $error");
+    // An unlinked catalogue explains only a refusal that gives no reason. A clear answer always wins over it.
+    foreach ([['error' => 'conflict'], ['error' => 'transport_error'], ['error' => 'conflict', 'reason' => 'busy'],
+        ['error' => 'provider_unavailable', 'reason' => 'provider_timeout']] as $case) {
+        $checked = mp_bd_protection_from_read($clients[1], $case, $now, $bound);
+        $noLink = $bound === false && $case === ['error' => 'conflict'];
+        protection_check($checked['state'] === ($noLink ? 'not_connected' : 'unavailable')
+            && $checked['retry'] === (!$noLink && $case !== ['error' => 'transport_error']), 'binding evidence for ' . implode(' ', $case));
     }
     protection_check(mp_bd_protection_from_read($clients[1], $reports[1], $now, $bound)['state'] === 'ok'
-        && mp_bd_protection_from_read($clients[1], $reports[2], $now, $bound)['state'] === $expected
+        && mp_bd_protection_from_read($clients[1], $reports[2], $now, $bound)['state'] === 'unavailable'
         && mp_bd_protection_from_read(null, [], $now, $bound)['state'] === 'no_client'
         && mp_bd_protection_from_read([], [], $now, $bound)['state'] === 'not_connected'
         && mp_bd_protection_from_read($clients[1], ['error' => 'customer_connection_unavailable'], $now, $bound)['state'] === 'not_connected',
         'local facts and matching live reads take precedence');
+}
+// A reason from the Gateway settles the meaning, so the company list is not read.
+foreach (['not_mapped' => ['not_connected', false], 'busy' => ['unavailable', true], 'provider_timeout' => ['unavailable', true],
+    'evidence_stale' => ['unavailable', true], 'authorization_changed' => ['unavailable', false], 'service_failure' => ['unavailable', false],
+    'connection_required' => ['unavailable', false]] as $why => [$expected, $retry]) {
+    $resources = [];
+    $read = static function ($url) use (&$resources, $why): array {
+        $resources[] = basename($url);
+        return ['status' => 409, 'error' => '', 'body' => json_encode(['error' => ['message' => 'x', 'reason' => $why]])];
+    };
+    $checked = mp_bd_protection_report('sample', $clients[1], $raw, $read, $now);
+    protection_check($resources === ['endpoints'] && $checked['state'] === $expected && $checked['retry'] === $retry, "Gateway reason $why");
 }
 $report = mp_bd_protection_report('sample', $clients[1], $raw, $transport, $now);
 $account[0]['last_seen_at'] = gmdate('c', $now);
@@ -203,4 +217,18 @@ foreach ([[$agents[0]], [$agents[0], $twin]] as $visible) {
     $result = mp_bd_protection_client(['client_id' => 1, 'agents' => $visible, 'links' => []], $otherReport, null, 7, $now);
     protection_check($result['computers'][101]['key'] === 'unprotected', 'a linked namesake stays linked elsewhere in both list and panel');
 }
+// Whose record is it? One computer, its own records and what staff said about them.
+$well = ['name' => 'LAB-101', 'online_state' => 'online', 'protection_state' => 'agent_current', 'security_agent' => ['signatures_outdated' => 'no']] + $offline;
+$verdict = static fn(array $records, array $more, array $agent = []): array => mp_bd_protection_client(
+    $more + ['client_id' => 1, 'agents' => [$agent + $agents[0]], 'links' => [['agent_id' => 101, 'endpoint_ref' => $live]]], ['state' => 'ok', 'endpoints' => $records], null, 7, $now)['computers'][101];
+protection_check($verdict([$well], [])['key'] === 'protected', 'an installation linked this record');
+$rejected = $verdict([$well], ['answers' => [['agent_id' => 101, 'endpoint_ref' => $live, 'decision' => 'old_record']]]);
+protection_check($rejected['key'] === 'unprotected' && $rejected['may_install'], 'staff said later that it is an old record, so it protects nothing here');
+$earlier = ['endpoint_ref' => $dead, 'online_state' => 'offline', 'last_seen_at' => '2026-10-01T12:00:00Z', 'protection_state' => 'attention_required'] + $well;
+$both = [['agent_id' => 101, 'endpoint_ref' => $dead], ['agent_id' => 101, 'endpoint_ref' => $live]];
+foreach ([[$earlier, $well], [$well, $earlier]] as $records) {
+    protection_check($verdict($records, ['links' => $both])['key'] === 'protected', 'the computer is what its latest record says, not its earlier one');
+}
+$hint = $verdict([['name' => 'FRONT-DESK'] + $well], ['links' => []], ['display_name' => 'Front-desk']);
+protection_check($hint['key'] === 'look' && ($hint['name_only'] ?? false) === true && !$hint['may_install'], 'a shared display name is a hint, and the verdict says so');
 echo "BITDEFENDER PROTECTION CLIENT TESTS PASSED\n";

@@ -577,6 +577,7 @@ function mp_cbp_record_intent(PDO $pdo, array $ctx, array $agentRow, array $user
             }
             return $existing;
         }
+        if (!bd_match_review_holds($pdo, (int)$agentRow['id'], $customer)) throw new MpCbpRefused('review_changed');
         $agent = mp_cbp_agent_for_update($pdo, (int)$agentRow['id']);
         // The owner request read before these locks must still be this computer's current one, with the
         // same requesting actor and the same (or no) employee attribution.
@@ -621,6 +622,8 @@ function mp_cbp_record_intent(PDO $pdo, array $ctx, array $agentRow, array $user
             $customer['binding']['company_ref'], (int)$customer['binding']['mapping_revision'], $package['package_ref'],
             $package['facts_hash'], json_encode($package, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR),
             gmdate('Y-m-d H:i:s', $review['expires']), $review['idempotency_key'], $review['correlation_id'], $ctx['owner_request_id'], $at, $at]);
+        // The installation starts later. bd_deploy_create compares what the approval was given with then.
+        if (isset($customer['evidence']) && bd_recovery_storage_ready($pdo)) bd_match_save_review($pdo, $review['idempotency_key'], $customer['evidence']);
         return mp_cbp_intent_lock($pdo, $intentId);
     });
 }
@@ -708,6 +711,8 @@ function mp_cbp_handle_request(PDO $pdo, array $ctx, array $agentRow, array $use
         $intent = mp_cbp_record_intent($pdo, $ctx, $agentRow, $user, $customer, $package, $review, time());
     } catch (MpCbpRefused $e) {
         return ['err', mp_cbp_reason_text($e->reason), null, $e->reason];
+    } catch (BdMatchAnswersUnavailable) {
+        return ['err', bd_deploy_reason_text('customer_evidence_unavailable'), null, 'customer_evidence_unavailable'];
     }
     $result = mp_cbp_gateway_allocate($ctx['config'], $intent, $transport);
     try {
@@ -817,7 +822,8 @@ function mp_cbp_bridge_request(string $body): array
 function mp_cbp_deployment_view(?array $d): ?array
 {
     if ($d === null) return null;
-    return ['state' => (string)$d['state'], 'link_delivered' => $d['link_delivered_at'] !== null,
+    // pending_verification is Milepost's own open question. The bridge contract has no such state: nothing is known yet.
+    return ['state' => $d['state'] === 'pending_verification' ? 'unknown' : (string)$d['state'], 'link_delivered' => $d['link_delivered_at'] !== null,
         'installer_exit_code' => $d['installer_exit_code'] === null ? null : (int)$d['installer_exit_code'],
         'endpoint_ref' => mp_security_gateway_reference_valid($d['endpoint_ref'] ?? null, 'endpoint') ? $d['endpoint_ref'] : null,
         'match_confidence' => in_array($d['match_confidence'] ?? null, bd_deploy_match_confidences(), true) ? $d['match_confidence'] : null];
@@ -892,7 +898,7 @@ function mp_cbp_bridge_start(PDO $pdo, array $row, array $r, int $now): array
     }
     $package = json_decode((string)$row['package_facts'], true);
     $customer = ['binding' => ['tenant' => '8west', 'customer_id' => (string)$row['customer_id'], 'company_ref' => (string)$row['company_ref'],
-        'mapping_revision' => (int)$row['mapping_revision']], 'client_id' => (int)$row['client_id']];
+        'mapping_revision' => (int)$row['mapping_revision']], 'client_id' => (int)$row['client_id'], 'reviewed_at' => (string)$row['created_at']];
     $benefit = ['intent_id' => (string)$row['intent_id'], 'intent_revision' => $r['intent_revision'], 'allocation_id' => $r['allocation_id'],
         'protection_resource_id' => $r['protection_resource_id'], 'lease_expires_at' => $r['lease_expires_at']];
     try {

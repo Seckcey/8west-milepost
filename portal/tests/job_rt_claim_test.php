@@ -113,7 +113,8 @@ $none($fresh([$job(['agent_id' => 43])]), $agent, 500, 'not_claimable', 'another
 $none($fresh([$job(['status' => 'queued', 'delivered_via' => 'poll'])]), $agent, 500, 'not_claimable', 'a queued (polling) job gives nothing');
 $none($fresh([$job(['status' => 'done'])]), $agent, 500, 'not_claimable', 'a finished job gives nothing');
 $none($fresh([$job(['delivered_via' => 'poll'])]), $agent, 500, 'not_claimable', 'a job the poller claimed gives nothing');
-$none($fresh([$job(['job_type' => 'bitdefender_install'])]), $agent, 500, 'job_type_refused', 'a type outside this agent\'s contract gives nothing');
+$none($fresh([$job(['job_type' => 'winget_install'])]), $agent, 500, 'job_type_refused', 'a type outside this agent\'s contract gives nothing');
+$none($fresh([$job(['job_type' => 'bitdefender_install'])]), $agent, 500, 'polling_required', 'an installation is handed out only by the poll that checks it');
 $none($fresh([$job(['picked_ts' => $NOW - 301])]), $agent, 500, 'expired', 'a job pushed more than 300 s ago gives nothing');
 claim_check(mp_job_rt_claim($fresh([$job(['picked_ts' => $NOW - 300])]), $agent, 7, 500, $NOW)['reason'] === 'ok', 'exactly 300 s after the push is still inside the window');
 claim_check(MP_JOB_RT_CLAIM_WINDOW_SECS === 300, 'the claim window is the default push deadline');

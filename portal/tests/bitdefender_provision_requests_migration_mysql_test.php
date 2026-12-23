@@ -398,7 +398,21 @@ try {
     mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
     $onRoute = null;
     bdq_check($row(21, 'package')['state'] === 'needs_admin' && $row(21, 'package')['reason_code'] === 'not_bound'
-        && !in_array('POST', array_column($calls, 0), true), '409 on packages read gives not_bound');
+        && !in_array('POST', array_column($calls, 0), true), '409 on packages read and a company list without the client gives not_bound');
+
+    // 3a2: the same 409 while the company list shows the client, or with a busy reason, is only "check again".
+    foreach (['', '{"error":{"message":"x","reason":"busy"}}'] as $n => $body) {
+        $id = 210 + $n;
+        $insert->execute([$id,1,'Interrupted ' . $id,$uuid($id)]);
+        if ($body === '') $bound[$id] = 'Interrupted ' . $id;
+        mp_bd_auto_enqueue($pdo, 1, $id, 'package', 7);
+        $onRoute = static fn(string $m, string $p): ?array => ($m === 'GET' && str_ends_with($p, '/packages')) ? ['status' => 409, 'error' => '', 'body' => $body] : null;
+        mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
+        $onRoute = null;
+        bdq_check($row($id, 'package')['state'] === 'queued' && $row($id, 'package')['reason_code'] === 'catalogue_unavailable',
+            'an interrupted package read never holds setup as not connected');
+        $pdo->prepare('DELETE FROM bitdefender_provision_requests WHERE client_id = ?')->execute([$id]);
+    }
 
     // 3b: POST /packages 409 + re-read contains matching name -> package_name_exists.
     $insert->execute([22,1,'Pkg Exists',$uuid(22)]);
@@ -448,7 +462,7 @@ try {
     bdq_check($row(24, 'package')['state'] === 'needs_admin' && $row(24, 'package')['reason_code'] === 'gateway_refused',
         'package POST 409 with empty re-read gives gateway_refused');
 
-    // 3e: POST /packages 409 + re-read returns 409 -> not_bound.
+    // 3e: POST /packages 409 + re-read returns 409 for a client the company list still holds -> check again.
     $insert->execute([25,1,'Pkg Unbound Reread',$uuid(25)]);
     $bound[25] = 'Pkg Unbound Reread';
     mp_bd_auto_enqueue($pdo, 1, 25, 'package', 7);
@@ -462,8 +476,9 @@ try {
     };
     mp_bd_auto_run_tenant($pdo, 'tenant-a', $raw, 40, $transport);
     $onRoute = null;
-    bdq_check($row(25, 'package')['state'] === 'needs_admin' && $row(25, 'package')['reason_code'] === 'not_bound',
-        'package POST 409 followed by 409 on re-read gives not_bound');
+    bdq_check($row(25, 'package')['state'] !== 'needs_admin' && $row(25, 'package')['reason_code'] === 'catalogue_unavailable',
+        'package POST 409 followed by 409 on re-read is checked again');
+    $pdo->exec('DELETE FROM bitdefender_provision_requests WHERE client_id = 25');
 
     // Finding 7: an op stuck in created for >24 h becomes needs_admin receipt_unavailable.
     $insert->execute([26,1,'Stuck created',$uuid(26)]);

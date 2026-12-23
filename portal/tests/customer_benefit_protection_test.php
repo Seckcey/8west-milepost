@@ -146,6 +146,7 @@ $CONFIG = $saved;
 //    customer_device_access table: attribution never depends on device-access invitations.
 $pdo = new BenefitFixturePDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
 $pdo->sqliteCreateFunction('NOW', static fn(): string => gmdate('Y-m-d H:i:s'));
+$pdo->sqliteCreateFunction('ADDTIME', static fn(?string $at, string $add): ?string => $at === null ? null : gmdate('Y-m-d H:i:s', strtotime("$at UTC") + strtotime("1970-01-01 $add UTC")));
 foreach ([
     'CREATE TABLE tenants (id INTEGER PRIMARY KEY, slug TEXT, status TEXT)',
     'CREATE TABLE clients (id INTEGER PRIMARY KEY, tenant_id INTEGER, suite_customer_id TEXT, name TEXT)',
@@ -549,5 +550,19 @@ benefit_check($sameBeneficiary['computer'] === 'same_computer' && $sameBeneficia
 $household = $owner(16, 'same_computer', $intentB['physical_binding_id'], ['subject' => 't5u2', 'role' => 'client_admin', 'session_version' => '1.2']);
 benefit_check($intentB['member_subject'] === 't5u1' && $household['state'] === 'recorded',
     'pure Family: another member\'s same-computer statement onto a household binding is unchanged beside the table');
+
+// 5. What staff saw of the computer's Bitdefender records. Without the tables of the install recovery it is checked but not
+//    kept. While the answers about old records cannot be read, nothing is recorded and the Gateway is not asked.
+$seen = $customer + ['evidence' => ['hostname' => (string)$row(13)['hostname'], 'answers' => [], 'owners' => []]];
+$request = static fn(array $given): array => mp_cbp_handle_request($pdo, $ctxFor(13), $row(13), $tech, $given, $package, $review(), $observe);
+$asked = count($allocated);
+benefit_check($request($seen)[2] !== null && count($allocated) === $asked + 1, 'a request made before the new tables exist is recorded and sent as before');
+$other = array_replace_recursive($seen, ['evidence' => ['hostname' => 'ANOTHER-NAME']]);
+benefit_check($request($other)[3] === 'review_changed' && count($allocated) === $asked + 1, 'what staff saw is compared all the same');
+$pdo->exec('CREATE TABLE bitdefender_match_decisions (id INTEGER, tenant_id INTEGER)');
+$before = $counts();
+$refused = $request($seen);
+benefit_check($refused[0] === 'err' && $refused[2] === null && $refused[3] === 'customer_evidence_unavailable' && $counts() === $before && count($allocated) === $asked + 1,
+    'unreadable answers refuse the request, record nothing and ask nobody');
 tenant_unbind();
 echo "CUSTOMER BENEFIT PROTECTION TESTS PASSED ($checks checks)\n";

@@ -185,7 +185,10 @@ function mp_gallery_bitdefender_company(string $tenant, string $resource, callab
             if (($_COOKIE['mp_gallery_bd_fail'] ?? '') === (string)$id) return $reply([], 503);
             if (($_COOKIE['mp_gallery_bd_conflict'] ?? '') === (string)$id) return $reply([], 409);
             $items = [];
+            $sameName = (int)($_COOKIE['mp_gallery_bd_same_name'] ?? 0);
             foreach (mp_gallery_bitdefender_endpoints($tenant, $iso, $id) as $row) {
+                // Bitdefender lists this computer's name, but nothing proves that it is this computer.
+                if ($row['milepost_agent_id'] === $sameName) $row = ['milepost_agent_id' => null, 'milepost_linked' => false] + $row;
                 if (in_array($row['milepost_agent_id'], [1002, 1003, 1004, 1005, 1007], true)) continue;
                 $offline = $row['protection_state'] === 'stale';
                 if ($offline) $row['protection_state'] = 'attention_required';

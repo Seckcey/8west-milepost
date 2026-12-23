@@ -46,6 +46,18 @@ $result = mp_bd_workspace_links($providerConflict, $links, $agents, 7);
 bd_workspace_check(!$result[0]['milepost_linked'], 'provider and local disagreements remain unresolved');
 $same = mp_bd_workspace_links($endpoints, [...$links, ...$links], $agents, 7);
 bd_workspace_check($same[0]['milepost_linked'], 'repeated identical receipts do not create a false conflict');
+// Bitdefender can keep an earlier record of a computer next to its new one.
+$own = [$links[0], ['agent_id' => 11, 'endpoint_ref' => $refB]];
+$contact = static fn(string $lastSeen, string $online = 'offline'): array => ['online_state' => $online, 'last_seen_at' => $lastSeen, 'observed_at' => '2026-12-20T10:00:00Z'];
+$states = static fn(array $first, array $second, array $receipts): array =>
+    array_column(mp_bd_workspace_links([$endpoints[0] + $first, $endpoints[1] + $second], $receipts, $agents, 7), 'mapping_state');
+$early = $contact('2026-12-01T10:00:00Z');
+$late = $contact('2026-12-19T10:00:00Z');
+bd_workspace_check($states($early, $late, $own) === ['needs_review', 'linked'] && $states($late, $early, $own) === ['linked', 'needs_review'], 'the record that was in contact last speaks for its computer');
+bd_workspace_check($states($contact('2026-12-01T10:00:00Z', 'online'), $late, $own) === ['linked', 'needs_review'], 'a computer that is online is in contact now');
+bd_workspace_check($states($late, $late, $own) === ['needs_review', 'needs_review'], 'two records in contact at the same time stay unresolved');
+bd_workspace_check($states($early, $late, [...$own, ['agent_id' => 12, 'endpoint_ref' => $refA]]) === ['needs_review', 'needs_review'], 'and so do two that another computer claims too');
+bd_workspace_check(mp_bd_workspace_links([$endpoints[0]], $own, $agents, 7)[0]['milepost_linked'], 'a record Bitdefender no longer lists does not hide the one it does');
 $noGuess = mp_bd_workspace_links($endpoints, [], $agents, 7);
 bd_workspace_check(!$noGuess[0]['milepost_linked'] && !$noGuess[1]['milepost_linked'], 'matching names alone never create a link');
 
@@ -278,7 +290,7 @@ bd_workspace_check(substr_count($ledHtml, $lead) === 1 && strpos($ledHtml, $lead
 bd_workspace_check(!str_contains($show($oneClient), 'client-lead') && !str_contains($show(['clientLead' => ['not', 'markup']] + $oneClient), 'client-lead')
     && !str_contains($ledHtml, '>Open client</a>') && str_contains($ledHtml, '<p class="bd-scope">Viewing Harbor Dental</p>'),
     'without a lead nothing is printed in its place, and the view has no Open client link of its own: the crumb leads to the client');
-bd_workspace_check(str_contains($html, 'assets/css/bitdefender.css?v=12') && str_contains($html, 'assets/js/bitdefender.js?v=7'), 'the changed stylesheet and script have new versions');
+bd_workspace_check(str_contains($html, 'assets/css/bitdefender.css?v=13') && str_contains($html, 'assets/js/bitdefender.js?v=7'), 'the changed stylesheet and script have new versions');
 
 // A provider computer with no link, or with links that disagree, that carries a managed computer's name.
 bd_workspace_check($key(null, ['possible_match' => true] + $ok) === 'look'
@@ -419,7 +431,7 @@ $model['installationReplacement']['step'] = null;
 bd_workspace_check($render($model, $replacementContext) === '', 'replacement admission off and no step: no section at all');
 $replacementContext['current_package_name'] = '<b>AV</b>';
 $html = $render($replacementModel, $replacementContext);
-bd_workspace_check(str_contains($html, 'Current package for this client') && preg_match('/<input[^>]*name="package_ref"[^>]*checked/', $html) === 1
+bd_workspace_check(str_contains($html, '(current package for this client)') && preg_match('/<input[^>]*name="package_ref"[^>]*checked/', $html) === 1
     && str_contains($html, '&lt;b&gt;AV&lt;/b&gt;'), 'replacement preselects and escapes the current package');
 $packageFacts = ['modules' => array_fill_keys(array_keys(mp_bd_workspace_module_labels()), 'unknown'), 'warnings' => [], 'removes_competitors' => 'no'];
 $installContext = ['deployment' => null, 'provider_endpoint' => null, 'eligibility' => ['ok' => true], 'may_request' => true,
@@ -430,7 +442,7 @@ bd_customer_install_render(['installationContext' => $installContext, 'installat
     'installationReview' => 'review', 'client' => ['name' => 'Harbor']]);
 $html = ob_get_clean();
 bd_workspace_check(substr_count($html, ' checked') === 1 && preg_match('/value="current"[^>]* checked/', $html) === 1
-    && str_contains($html, 'Current package for this client') && str_contains($html, '&lt;b&gt;AV&lt;/b&gt;'), 'install review preselects only the exact escaped current package');
+    && str_contains($html, '(current package for this client)') && str_contains($html, '&lt;b&gt;AV&lt;/b&gt;'), 'install review preselects only the exact escaped current package');
 $settingsModel = ['user' => ['role' => 'admin'], 'autoVisible' => true, 'edrChoice' => ['edr_mode' => 'off'], 'clientSubscription' => null,
     'autoRequests' => [['kind' => 'package', 'state' => 'done', 'reason_code' => 'verified', 'template_reason' => 'edr_off_license']]] + $selected;
 $html = $show($settingsModel);

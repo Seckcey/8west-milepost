@@ -257,7 +257,7 @@ $choiceSave = strpos($page, 'mp_bd_edr_choice_save(');
 $choiceValidator = strpos($page, 'mp_bd_edr_form_valid($_POST, $_SESSION)');
 auto_check($choiceValidator !== false && $csrfCheck !== false && $choiceSave !== false && $choiceValidator < $csrfCheck && $csrfCheck < $choiceSave,
     'EDR choice uses its strict validator and CSRF before saving');
-auto_check(str_contains($page, "if (\$autoVisible && \$canProvision && \$mapping !== null && (\$method === 'GET' || \$setEdrChoice))")
+auto_check(str_contains($page, "if (\$autoVisible && \$canProvision && !\$installPage && \$mapping !== null && (\$method === 'GET' || \$setEdrChoice))")
     && substr_count($page, 'mp_bd_edr_bound_subscription(') === 1, 'only a single bound client with a provisioning admin can trigger the plan read');
 $gen = ['package_generation' => 1, 'edr_mode' => 'off', 'kind' => 'package'] + $row;
 auto_check(mp_bd_auto_next($gen, $error('conflict'), [['name' => 'Harbor - Windows']], $now)['reason_code'] === 'gateway_refused'

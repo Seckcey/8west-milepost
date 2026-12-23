@@ -559,6 +559,7 @@ function mp_cprp_handle_install(PDO $pdo, array $agentRow, array $user, mixed $s
         if ((int)strtotime((string)$step['review_expires_at'] . ' UTC') <= time()) throw new MpCbpRefused('customer_request_changed');
         $current = mp_cprp_reconcile($config, mp_cprp_leaf_facts($pdo, $step), (string)$step['from_allocation_id'], $transport);
         $prepared = mp_cprp_prepare($config, $step, $current['allocation_revision'], $transport);
+        if (!bd_request_still_allowed($pdo, $user)) throw new MpCbpRefused('customer_authorization_changed');
         $created = mp_active_tenant_write($pdo, (int)$step['tenant_id'], static function () use ($pdo, $step, $actor, $current, $prepared): array {
             // The same actual caller, locked after the Gateway waits: a revoked or demoted caller creates nothing.
             $locked = bd_deploy_current_actor($pdo, $actor['id'], true);
@@ -578,7 +579,7 @@ function mp_cprp_handle_install(PDO $pdo, array $agentRow, array $user, mixed $s
             $new = mp_cbp_intent_lock($pdo, (string)$step['new_intent_id']);
             $package = json_decode((string)$new['package_facts'], true);
             $customer = ['binding' => ['tenant' => '8west', 'customer_id' => (string)$new['customer_id'], 'company_ref' => (string)$new['company_ref'],
-                'mapping_revision' => (int)$new['mapping_revision']], 'client_id' => (int)$new['client_id']];
+                'mapping_revision' => (int)$new['mapping_revision']], 'client_id' => (int)$new['client_id'], 'reviewed_at' => (string)$new['created_at']];
             $deployment = bd_deploy_create($pdo, (int)$step['new_agent_id'], is_array($package) ? $package : [], $locked['id'],
                 (string)$step['review_reference'], (string)$new['correlation_id'], $customer, ['intent_id' => (string)$new['intent_id'],
                     'intent_revision' => (string)$new['intent_revision'], 'allocation_id' => (string)$step['from_allocation_id'],

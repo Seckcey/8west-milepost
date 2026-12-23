@@ -40,11 +40,23 @@ test('customer mode requires customer storage and both scoped catalogues before 
   assert.equal(body, [
     '{',
     "if ($owner === null) return 'customer_evidence_unavailable';",
-    "if ($bound === false && (($catalogue['error'] ?? null) === 'conflict' || ($inventory['error'] ?? null) === 'conflict')) return 'customer_company_not_linked';",
-    "if (($catalogue['ok'] ?? false) !== true || ($inventory['ok'] ?? false) !== true) return 'customer_gateway_unavailable';",
+    '$failures = [];',
+    'foreach ([$catalogue, $inventory] as $read) {',
+    "if (($read['ok'] ?? false) !== true) $failures[] = bd_customer_read_failure_code($read, $bound);",
+    '}',
+    "foreach (['customer_company_not_linked', 'customer_mapping_changed', 'customer_package_changed', 'customer_gateway_busy',",
+    "'customer_gateway_slow', 'customer_gateway_unavailable'] as $reason) {",
+    'if (in_array($reason, $failures, true)) return $reason;',
+    '}',
     "return bd_customer_binding_same($catalogue['binding'] ?? [], $inventory['binding'] ?? []) ? null : 'customer_mapping_changed';",
     '}',
-  ].join(' '), 'link evidence can only select the conflict refusal and cannot bypass either read or the binding check');
+  ].join(' '), 'a failed read always refuses, and only the binding check can end without a refusal');
+  // Every code a failed read can have must be in that list, or the read would not refuse.
+  const failureCode = deployment.match(/^function bd_customer_read_failure_code\b[\s\S]*?^\}/m)?.[0] ?? '';
+  const codes = [...failureCode.matchAll(/'(customer_[a-z_]+)'/g)].map(([, code]) => code);
+  const listed = [...(body.match(/foreach \(\[('customer_[^\]]*)\] as \$reason\)/)?.[1] ?? '').matchAll(/'([a-z_]+)'/g)].map(([, code]) => code);
+  assert.deepEqual([...new Set(codes)].sort(), [...listed].sort(), 'the refusal list holds every code a failed read can have');
+  assert.match(failureCode, /default => 'customer_gateway_unavailable'/, 'an unknown failure is an outage, never a pass');
   assert.match(evidenceReason,
     /return bd_customer_binding_same\(\$catalogue\['binding'\] \?\? \[\], \$inventory\['binding'\] \?\? \[\]\)\s*\?\s*null\s*:\s*'customer_mapping_changed';/,
     'the evidence helper must refuse mismatched package and inventory bindings');

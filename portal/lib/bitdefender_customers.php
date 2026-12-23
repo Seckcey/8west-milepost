@@ -125,6 +125,33 @@ function mp_bd_customer_bound(string $tenant, mixed $customerId, array $raw, ?ca
     return $read['ok'] ? mp_bd_customer_bound_from($read['data'], $customerId) : null;
 }
 
+/** A refusal an older Gateway sends without saying why. Only the company catalogue can explain it. */
+function mp_bd_customer_failure_ambiguous(array $read): bool
+{
+    return ($read['error'] ?? null) === 'conflict' && !isset($read['reason']);
+}
+
+/**
+ * What one failed customer request means: not_mapped, changed, busy, slow or unavailable.
+ * Only not_mapped may ever be shown as "not connected". Without a reason it needs $bound === false,
+ * which is a verified company catalogue that does not hold this client.
+ */
+function mp_bd_customer_failure(array $read, ?bool $bound = null): string
+{
+    return match ($read['reason'] ?? null) {
+        null => match ($read['error'] ?? '') {
+            'conflict', 'not_found' => $bound === false ? 'not_mapped' : 'unavailable',
+            'rate_limited' => 'busy',
+            default => 'unavailable',
+        },
+        'not_mapped' => 'not_mapped',
+        'authorization_changed', 'package_changed' => 'changed',
+        'busy' => 'busy',
+        'provider_timeout' => 'slow',
+        default => 'unavailable',
+    };
+}
+
 /** Customer identity and actor are server-owned; the form supplies only a company ref. */
 function mp_bd_customer_connect(string $tenant, array $client, array $user, array $input, array $raw, ?callable $transport = null): array
 {

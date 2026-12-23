@@ -82,7 +82,7 @@ test('newly inserted workspace forms keep the Run tab on submit and use the dele
 test('only the deployment context retains page-view recovery and reconciliation', () => {
   const store = read('portal/lib/bitdefender_deploy_store.php');
   const context = store.match(/^function bd_deploy_page_context\b[\s\S]*?^\}/m)?.[0] || '';
-  assert.match(context, /bd_deploy_agent_ladder\([\s\S]*bd_deploy_recover_from_job\([\s\S]*bd_deploy_reconcile_states\([\s\S]*bd_deploy_reconcile\([\s\S]*bd_deploy_history\(/);
+  assert.match(context, /bd_deploy_state_in_flight\([\s\S]*bd_deploy_recover_from_job\([\s\S]*bd_deploy_reconcile_states\([\s\S]*bd_deploy_reconcile\([\s\S]*bd_deploy_history\(/);
   assert.match(context, /\$choices = \$reconciled\['choices'\]/);
   assert.match(context, /bd_customer_current_endpoint\(/);
   assert.match(context, /mp_bd_protection_client\(/);

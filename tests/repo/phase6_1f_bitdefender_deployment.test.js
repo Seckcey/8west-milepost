@@ -94,11 +94,15 @@ test('only provider evidence can close a deployment', () => {
 });
 
 test('only provider evidence, read by the reconcile loop, moves a deployment past the install', () => {
-  // The endpoint page reconciles before it renders, through the two READ-ONLY gateway readers.
+  // The endpoint page reconciles before it renders, through READ-ONLY gateway readers. The account's list is
+  // read together with the report that says whether it is complete.
   assert.match(STORE, /function bd_deploy_reconcile\(/);
   assert.match(STORE, /bd_deploy_reconcile\(\s*\$pdo,\s*\$agentRow,\s*\$deployment,\s*\$slug,/);
-  assert.match(STORE, /mp_security_gateway_read_endpoints\(\$tenant, \$rawConfig\)/);
-  assert.match(STORE, /mp_security_gateway_read_endpoint\(\$tenant, \$ref, \$rawConfig\)/);
+  assert.match(STORE, /bd_deploy_account_list\(\$tenant, \$rawConfig, \$transport\)/);
+  const recovery = read('portal/lib/bitdefender_install_recovery.php');
+  const list = recovery.slice(recovery.indexOf('function bd_deploy_account_list('), recovery.indexOf('function bd_deploy_settlement_lists('));
+  assert.deepEqual([...new Set(list.match(/mp_security_gateway_\w+(?=\()/g))].sort(), ['mp_security_gateway_read_endpoints', 'mp_security_gateway_read_summary']);
+  assert.match(STORE, /mp_security_gateway_read_endpoint\(\$tenant, \$ref, \$rawConfig, \$transport\)/);
   // Every reconcile move is recorded as the provider's word, never the agent's.
   assert.match(STORE, /bd_deploy_transition\(\$pdo, \$id, \$to, bd_deploy_reconcile_reason\(\$to\), null, 'reconcile'\)/);
   // The agent channel never reconciles and never names a provider-side state.
@@ -118,25 +122,29 @@ test('only provider evidence, read by the reconcile loop, moves a deployment pas
 test('an ambiguous match is settled only by an authorized operator choosing from what the rule offered', () => {
   assert.match(STORE, /function bd_deploy_handle_match_confirmation\(/);
   assert.match(STORE, /if \(!bd_deploy_role_allowed\(\$user, \$rawConfig\)\) \{\n        return \['err', 'Only an admin or technician can link/);
-  assert.match(STORE, /bd_deploy_match_confirmable\(\$agentRow, \$endpoints, \$endpointRef, \$mustAsk\)/);
-  // When Milepost itself cannot be sure — another agent shares the hostname, or the provider
-  // listing hit its cap — a name match is never auto-linked: the same question at both sites.
-  assert.equal((STORE.match(/\$mustAsk = bd_deploy_must_ask\(\$pdo, \$agentRow, \$listing\['data'\]\);/g) || []).length, 2);
-  assert.match(STORE, /bd_deploy_match_confidence\(\$agentRow, \$endpoints, \$mustAsk\)/);
-  assert.match(STORE, /bd_deploy_match_choices\(\$agentRow, \$endpoints, \$mustAsk\)/);
+  // $computer is the row read again under its lock, after Bitdefender answered.
+  assert.match(STORE, /bd_deploy_match_confirmable\(\$computer, \$match\['endpoints'\], \$endpointRef, \$match\['must_ask'\]\)/);
+  // When Milepost itself cannot be sure — another agent shares the hostname, the provider listing hit
+  // its cap, or staff rejected a record of this computer — a name match is never auto-linked. One function
+  // decides that for the listing, the evidence and the confirmation.
+  assert.match(STORE, /\$unsure = bd_match_account_unsure\(\$pdo, \(int\)\$computer\['id'\]\);/);
+  assert.match(STORE, /\$mustAsk = \$unsure \|\| bd_deploy_must_ask\(\$pdo, \$computer, \$listing\);/);
+  assert.equal((STORE.match(/(?<!function )bd_deploy_account_match\(\$pdo, \$computer, \$listing(?:\['data'\])?\)/g) || []).length, 3);
+  assert.match(STORE, /bd_deploy_match_confidence\(\$computer, \$endpoints, \$mustAsk\)/);
+  assert.match(STORE, /bd_deploy_match_choices\(\$computer, \$match\['endpoints'\], \$match\['must_ask'\]\)/);
   assert.match(STORE, /count\(\$listing\) >= MP_SECURITY_GATEWAY_MAX_ENDPOINTS/);
   assert.match(STORE, /\$pdo->prepare\('SELECT COUNT\(\*\) FROM agents\n\s+WHERE tenant_id = :tenant AND id <> :id AND LOWER\(hostname\) = LOWER\(:hostname\)'\)/,
     'agents is not seam-registered: the read must be a direct prepare that still carries the tenant predicate');
   assert.match(DEPLOY, /if \(!\$mustAsk && count\(\$candidates\['name'\]\) === 1 && \$candidates\['fqdn'\] === \[\]\)/);
   // Milepost's own ledger outranks the provider's mapping flag (off in this release): a reference
-  // another deployment recorded is removed before scoring, in BOTH places a match can be made.
-  assert.equal(
-    (STORE.match(/bd_deploy_apply_ledger_links\(\$listing\['data'\], bd_deploy_ledger_links\(\$pdo\), \(int\)\$agentRow\['id'\]\)/g) || []).length,
-    2,
-    'both the reconcile and the confirmation must apply the ledger before scoring',
-  );
-  assert.match(STORE, /SELECT agent_id, endpoint_ref FROM bitdefender_deployments\n\s+WHERE tenant_id = :tenant AND endpoint_ref IS NOT NULL/);
-  assert.ok(!STORE.includes("bd_deploy_match_confidence($agentRow, $listing['data'])"), 'never score the raw listing');
+  // another deployment recorded is removed before scoring, wherever a match can be made.
+  assert.match(read('portal/lib/bitdefender_match_store.php'),
+    /function bd_match_items\([\s\S]*?bd_deploy_ledger_links\(\$pdo, \$companyRef\)[\s\S]*?bd_deploy_apply_ledger_links\(\$endpoints, \$links, \$agentId\)/);
+  assert.match(STORE, /\$endpoints = bd_match_items\(\$pdo, \(int\)\$computer\['id'\], \$listing, null, !\$unsure\);/,
+    'the ledger must be applied before scoring');
+  assert.match(STORE, /SELECT d\.agent_id, d\.endpoint_ref, d\.state, d\.match_confidence FROM bitdefender_deployments d\n\s+JOIN agents a ON a\.id = d\.agent_id AND a\.tenant_id = :agent_tenant\n\s+WHERE d\.tenant_id = :tenant AND d\.endpoint_ref IS NOT NULL AND a\.is_archived = 0'/,
+    'the ledger stays inside the tenant, and an archived computer owns nothing');
+  assert.ok(!/bd_deploy_match_confidence\(\$(?:agentRow|computer), \$listing/.test(STORE), 'never score the raw listing');
   assert.match(STORE, /\['confidence' => 'confirmed', 'endpoint_ref' => \(string\)\$endpointRef\], true\)/);
   assert.match(AGENT_PAGE, /\$action === 'bitdefender_confirm_match'/);
   assert.match(AGENT_PAGE, /bd_deploy_handle_match_confirmation\(db\(\), \$agent, \$user, \$_POST\)/);
@@ -333,13 +341,17 @@ test('agent reports walk the agent-side ladder and can never reach a provider-si
   for (const forbidden of ["'policy_applied'", "'edr_active'", "'succeeded'"]) {
     assert.ok(!steps.includes(forbidden), `the agent walk must never name ${forbidden}`);
   }
-  assert.match(BD_INSTALL, /\$moved = bd_deploy_walk\(\$pdo, \$deploymentId, \$target, \$outcome === 'ok' \? '' : \$outcome, 'agent'\);/,
-    'the progress handler must walk, not single-step');
-  // Recovery from a finished job runs before the provider reconcile and only from an agent state.
-  assert.match(STORE, /in_array\(\(string\)\$deployment\['state'\], bd_deploy_agent_ladder\(\), true\)\) \{\n\s+\$deployment = bd_deploy_recover_from_job\(\$pdo, \$deployment\);/);
-  assert.match(STORE, /bd_deploy_walk\(\$pdo, \$id, bd_deploy_state_for_outcome\(\$code\), \$code === 'ok' \? '' : \$code, 'reconcile'\)/);
+  assert.match(BD_INSTALL, /\$moved = \$found !== null && bd_deploy_agent_steps\(\(string\)\$locked\['state'\], \$found\[0\]\) !== \[\]\n\s+&& bd_deploy_apply\(\$pdo, \$deploymentId, \$found, 'agent'\);/,
+    'only a report the agent-side ladder allows may move the record');
+  // Recovery from a job that is over runs before the provider reconcile, for any unfinished installation.
+  const recovery = read('portal/lib/bitdefender_install_recovery.php');
+  assert.match(STORE, /bd_deploy_state_in_flight\(\(string\)\$deployment\['state'\]\)\) \{\n\s+\$deployment = bd_deploy_recover_from_job\(\$pdo, \$deployment\);/);
+  assert.match(recovery, /function bd_deploy_apply\([\s\S]*?bd_deploy_walk\(\$pdo, \$deploymentId, \$state, \$reason, \$source\)/,
+    'every report and investigation walks, never single-steps');
+  assert.doesNotMatch(recovery, /'(?:policy_applied|edr_active|modules_active)'|\['succeeded'/, 'an investigation can never claim protection');
+  assert.doesNotMatch(recovery, /mp_job_insert|bd_deploy_create\(|installation_link/, 'an investigation starts nothing and asks for no link');
   // The job read is a direct prepare (jobs/agents are not seam-registered) that still carries the tenant predicate.
-  assert.match(STORE, /FROM jobs j\n\s+JOIN agents a ON a\.id = j\.agent_id\n\s+WHERE j\.id = :job AND j\.agent_id = :agent AND a\.tenant_id = :tenant/);
+  assert.match(recovery, /FROM jobs j JOIN agents a ON a\.id = j\.agent_id\n\s+WHERE j\.id = :job AND j\.agent_id = :agent AND a\.tenant_id = :tenant/);
 });
 
 test('the deploy identity may POST exactly the installation-link route and nothing else', () => {
@@ -415,7 +427,7 @@ test('the browser can never choose the package facts that get recorded', () => {
   // reach the ledger are taken from the catalogue the gateway returns at submit time, so a stale
   // or forged reference cannot smuggle a different package or a reassuring warning.
   const handler = STORE.slice(STORE.indexOf('function bd_deploy_handle_request'), STORE.indexOf('function bd_deploy_reason_text'));
-  assert.match(handler, /bd_deploy_page_context\(\$pdo, \$agentRow, \$user, \$rawConfig\)/,
+  assert.match(handler, /bd_deploy_page_context\(\$pdo, \$agentRow, \$user, \$rawConfig,\s*mp_security_gateway_within\(mp_security_gateway_deadline\(BD_DEPLOY_SUBMIT_SECONDS\), \$transport\), protection: \[\]\)/,
     'the handler must re-read the live catalogue, not trust the form');
   assert.match(handler, /hash_equals\(\(string\)\$package\['package_ref'\], \$packageRef\)/);
   assert.match(handler, /bd_deploy_create\(\s*\n?\s*\$pdo,\s*\n?\s*\(int\)\$agentRow\['id'\],\s*\n?\s*\$chosen,/,

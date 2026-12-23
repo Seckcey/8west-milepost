@@ -17,7 +17,7 @@
  *  fresh_install  the house tenant and no people at all (what setup.php shows).
  *  connected  full, plus the integrations whose data lives in Milepost's own tables (UniFi account and
  *             site inventory). Used with the gallery's "connected" stand-ins (screens_gallery_stubs.php).
- *  progress   a separate connected workspace with two installation histories for the progress window.
+ *  progress   a separate connected workspace with three installation histories for the progress window.
  */
 declare(strict_types=1);
 
@@ -438,11 +438,12 @@ $job('LRK-MBP-JUNE', 'script', ['script_id' => 5, 'name' => 'Check FileVault sta
 // Keep these deployments out of the computer and Protection screenshots. The window displays
 // the package label, so name each synthetic package for its computer using the actual seeded name.
 if ($progressSet) {
-    foreach (['CRD-FRONT-02' => 'installing', 'CRD-XRAY-01' => 'failed'] as $host => $state) {
+    foreach (['CRD-FRONT-02' => 'installing', 'CRD-XRAY-01' => 'failed', array_search(1005, $agentIds, true) => 'pending_verification'] as $host => $state) {
         $agentId = $agentIds[$host];
         $failed = $state === 'failed';
-        $reason = $failed ? 'download_failed' : '';
-        $installJob = $job($host, 'bitdefender_install', [], $failed ? 'error' : 'running', $failed ? 1 : null, '', 120);
+        $pending = $state === 'pending_verification';
+        $reason = $failed ? 'download_failed' : ($pending ? 'result_missing' : '');
+        $installJob = $job($host, 'bitdefender_install', [], $failed ? 'error' : ($pending ? 'expired' : 'running'), $failed ? 1 : null, '', 120);
         $deployment = put($pdo, 'bitdefender_deployments', [
             'tenant_id' => 1, 'agent_id' => $agentId, 'job_id' => $installJob, 'requested_by' => 2,
             'package_ref' => 'pkg_' . substr(token(), 0, 32), 'package_name' => 'Protection for ' . $agentRows[$agentId]['display'],
@@ -457,10 +458,11 @@ if ($progressSet) {
         foreach ($steps as $to => $age) {
             put($pdo, 'bitdefender_deployment_events', [
                 'tenant_id' => 1, 'deployment_id' => $deployment, 'from_state' => $from, 'to_state' => $to,
-                'reason_code' => $to === 'failed' ? $reason : '', 'occurred_at' => at($age),
+                'reason_code' => $to === $state ? $reason : '', 'occurred_at' => at($age),
                 'source' => match ($to) {
                     'requested', 'authorized' => 'portal',
                     'link_acquired' => 'gateway',
+                    'pending_verification' => 'reconcile',
                     default => 'agent',
                 },
             ]);
@@ -791,6 +793,6 @@ if ($dataset === 'connected') {
 }
 
 echo json_encode(['dataset' => $dataset, 'agents' => count($agentIds), 'alerts' => $alertId - 5000, 'jobs' => $jobId - 9000, 'failed_job' => $failedJob,
-    'agent' => ['bd_sophos' => 1002, 'bd_consumer' => 1004, 'bd_no_av' => 1005, 'bd_empty' => 1007, 'remote_ready' => $agentIds['CRD-OFFICE-MGR'],'online_windows' => $agentIds['CRD-FRONT-01'], 'offline_windows' => $agentIds['CRD-OP2'], 'mac' => $agentIds['CRD-DR-LAPTOP'], 'linux' => $agentIds['BAG-BACKUP'], 'never' => $agentIds['CRD-SPARE'], 'server' => $agentIds['CRD-SERVER'], 'fs' => $agentIds['BAG-FS01']],
+    'agent' => ['bd_sophos' => 1002, 'bd_other_av' => 1003, 'bd_consumer' => 1004, 'bd_no_av' => 1005, 'bd_empty' => 1007, 'remote_ready' => $agentIds['CRD-OFFICE-MGR'],'online_windows' => $agentIds['CRD-FRONT-01'], 'offline_windows' => $agentIds['CRD-OP2'], 'mac' => $agentIds['CRD-DR-LAPTOP'], 'linux' => $agentIds['BAG-BACKUP'], 'never' => $agentIds['CRD-SPARE'], 'server' => $agentIds['CRD-SERVER'], 'fs' => $agentIds['BAG-FS01']],
     'alert' => ['server_open' => $serverOpenAlert, 'server_reviewed' => $serverReviewedAlert, 'mac_open' => $macOpenAlert],
     'job' => ['mac_check' => $macCheck, 'mac_waiting' => $macWaiting]], JSON_UNESCAPED_SLASHES), "\n";
