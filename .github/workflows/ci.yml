@@ -420,7 +420,7 @@ jobs:
 
   # The database suites in five parts at the same time, each on its own runner with its own MySQL. A
   # suite is in exactly one part (tests/repo/mysql_parts.test.js). The parts are balanced by time, about
-  # eight minutes each; suites that need each other stay in one part, in their order.
+  # six to ten minutes each; suites that need each other stay in one part, in their order.
   mysql:
     name: MySQL tests, part ${{ matrix.part }}
     runs-on: ubuntu-24.04
