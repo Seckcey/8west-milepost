@@ -172,8 +172,8 @@ function bd_match_question(array $match, ?array $deployment): array
  * What a complete list of records says about this computer: installed, possible (a person must
  * answer), old (only rejected records) or none. An unread list is the caller's "unknown".
  *
- * $unverified is a record an installation that needs a check was linked to without proof. It is only a
- * name again, so a person can say whose it is.
+ * $unverified is a record an installation that needs a check was linked to without proof. A person says
+ * whose it is, also when the computer has another name by now.
  *
  * @return array{result:string,candidates:array,choices:list<array>,evidence:?array} evidence: what this verdict used, for a client's list
  */
@@ -183,7 +183,8 @@ function bd_match_result(PDO $pdo, array $agentRow, array $endpoints, ?string $c
     $answers = bd_match_decisions($pdo, $agentId, $companyRef);
     $links = array_filter(bd_deploy_ledger_links($pdo, $companyRef), static fn(array $link): bool => $unverified === null
         || $link['agent_id'] !== $agentId || $link['endpoint_ref'] !== $unverified || ($answers[$unverified] ?? null) === 'same_computer');
-    $applied = bd_deploy_apply_ledger_links($endpoints, $links, $agentId);
+    $applied = bd_deploy_apply_ledger_links(array_map(static fn(array $item): array => $unverified !== null && ($item['endpoint_ref'] ?? '') === $unverified
+        ? ['name' => (string)$agentRow['hostname']] + $item : $item, $endpoints), $links, $agentId);
     $candidates = bd_deploy_match_candidates($agentRow, bd_match_without_old($applied, $answers));
     // A record two computers claim is nobody's evidence, but it still blocks a new installation on both.
     $listed = array_column($endpoints, null, 'endpoint_ref');
@@ -196,8 +197,9 @@ function bd_match_result(PDO $pdo, array $agentRow, array $endpoints, ?string $c
             ? array_replace($item, ['milepost_linked' => false, 'milepost_agent_id' => null]) : $item, $applied));
     $choices = [];
     foreach ([...$offered['name'], ...$offered['fqdn']] as $choice) {
-        $choices[] = $choice + ['answer' => $answers[$choice['endpoint_ref']] ?? null,
-            'last_seen_at' => $listed[$choice['endpoint_ref']]['last_seen_at'] ?? null];
+        $record = $listed[$choice['endpoint_ref']];
+        $choices[] = ['name' => trim((string)($record['name'] ?? ''))] + $choice + ['answer' => $answers[$choice['endpoint_ref']] ?? null,
+            'last_seen_at' => $record['last_seen_at'] ?? null];
     }
     $open = $candidates['name'] !== [] || $candidates['fqdn'] !== [];
     $named = bd_deploy_match_candidates($agentRow, array_map(static fn(array $item): array => ['milepost_linked' => false, 'milepost_agent_id' => null] + $item, $endpoints));
@@ -249,7 +251,10 @@ function bd_match_handle_answer(PDO $pdo, array $agentRow, array $user, array $p
         if ($active && $actor !== null && $current !== null && (int)$current['client_id'] === (int)$owner['client_id']
             && $current['suite_customer_id'] === $owner['suite_customer_id'] && isset($offered[$ref])
             && bd_match_verified_record($deployment) !== $ref) {
-            if ($decision === 'old_record' && $unverified === $ref) bd_deploy_clear_unverified_match($pdo, (int)$deployment['id']);
+            // The latest answer counts: a link it contradicts is gone. The whole account's list names its records differently.
+            if ($unverified !== null && ($decision === 'old_record' ? $unverified === $ref : $unverified !== $ref && bd_customer_deployment($deployment))) {
+                bd_deploy_clear_unverified_match($pdo, (int)$deployment['id']);
+            }
             // The tenant lock makes this the only writer. An answer from the computer's former client is replaced too.
             $known = tenant_prepare($pdo, 'SELECT id FROM bitdefender_match_decisions
                 WHERE tenant_id = :tenant AND agent_id = :agent AND company_ref = :company AND endpoint_ref = :endpoint');
@@ -280,7 +285,7 @@ function bd_match_render_question(array $choices, array $agent, string $csrf, bo
     ?>
     <section class="bd-package" data-bd-match>
       <h3>Is this the same computer?</h3>
-      <p>Bitdefender lists <?= count($choices) === 1 ? 'a computer' : count($choices) . ' computers' ?> with the name of <?= e($name) ?>. Check before you answer. An answer starts nothing and can be changed.</p>
+      <p>Bitdefender lists <?= count($choices) === 1 ? 'a computer' : count($choices) . ' computers' ?> that may be <?= e($name) ?>. Check before you answer. An answer starts nothing and can be changed.</p>
       <?php foreach ($choices as $choice): ?>
         <form method="post" action="agent.php?id=<?= (int)$agent['id'] ?>" class="cp-gap-8">
           <input type="hidden" name="csrf" value="<?= e($csrf) ?>">

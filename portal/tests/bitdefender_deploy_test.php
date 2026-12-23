@@ -440,7 +440,8 @@ foreach (['authorized', 'link_acquired', 'delivered', 'downloading', 'verified',
 foreach (['authorized', 'link_acquired', 'delivered', 'installing', 'policy_applied', 'succeeded'] as $to) {
     bd_t("K15 a computer that needs a check never returns to $to", !bd_deploy_transition_allowed('pending_verification', $to));
 }
-foreach (bd_deploy_recovery_reasons() as $code) {
+foreach ([...bd_deploy_recovery_reasons(), 'customer_authorization_changed', 'customer_ownership_changed', 'customer_mapping_changed',
+    'customer_request_changed', 'customer_package_changed'] as $code) {
     bd_t("K16 $code is a reason an event may carry", bd_deploy_event_reason($code) === $code);
 }
 

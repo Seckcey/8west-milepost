@@ -284,9 +284,10 @@ function bd_customer_reconcile(PDO $pdo, array $agent, array $deployment, string
             // An answered old record is gone here, so it can never verify this installation.
             $items = bd_match_items($pdo, (int)$agent['id'], $response['data'], $receipt['binding']['company_ref']);
             $ref = $deployment['endpoint_ref'] ?? null;
-            if ($ref !== null && $deployment['match_confidence'] !== 'confirmed'
-                && in_array($deployment['state'], ['pending_verification', 'reboot_required', 'awaiting_enrollment'], true)) {
-                // Earlier versions kept a shared name as the link. Without proof it is only a name again.
+            if ($ref !== null && in_array($deployment['state'], ['pending_verification', 'reboot_required', 'awaiting_enrollment'], true)
+                && ($deployment['match_confidence'] !== 'confirmed' || !in_array($ref, array_column($response['data'], 'endpoint_ref'), true))) {
+                // Earlier versions kept a shared name as the link, and a record a person chose can disappear from Bitdefender.
+                // Neither can prove anything, so look again.
                 bd_deploy_clear_unverified_match($pdo, (int)$deployment['id']);
                 $ref = null;
             }

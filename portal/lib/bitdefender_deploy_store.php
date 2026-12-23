@@ -564,7 +564,17 @@ function bd_deploy_reconcile(
         }
 
         $detail = $readEndpoint($slug, $ref);
-        if (($detail['ok'] ?? false) === true && is_array($detail['data'] ?? null)) {
+        if (($detail['error'] ?? null) === 'not_found' && ($deployment['endpoint_ref'] ?? null) === $ref) {
+            // A linked record that is gone from the list too can prove nothing any more. The next check looks again.
+            $read = $readEndpoints($slug);
+            if (($read['ok'] ?? false) === true && is_array($read['data'] ?? null) && !in_array($ref, array_column($read['data'], 'endpoint_ref'), true)) {
+                bd_deploy_with_evidence_locks($pdo, $deployment, static function (array $computer, array $current) use ($pdo, $id, $ref): void {
+                    if ($current['endpoint_ref'] !== $ref) return;
+                    bd_deploy_clear_unverified_match($pdo, $id);
+                    if (in_array($current['state'], ['policy_applied', 'edr_active', 'modules_active'], true)) bd_deploy_apply($pdo, $id, ['pending_verification', 'record_gone'], 'reconcile');
+                });
+            }
+        } elseif (($detail['ok'] ?? false) === true && is_array($detail['data'] ?? null)) {
             bd_deploy_with_evidence_locks($pdo, $deployment, static function (array $computer, array $current) use ($pdo, $id, $agentId, $listing, $ref, $detail, &$result): void {
                 $linked = $current['endpoint_ref'];
                 $record = $detail['data'];

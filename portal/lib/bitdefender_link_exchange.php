@@ -90,6 +90,8 @@ function bd_link_check(PDO $pdo, array $agent, int $jobId, int $deploymentId, st
     if (!$active) throw new BdLinkRefused(409, 'customer_ownership_changed');
     $bound = bd_customer_validate_binding($pdo, $known, true);
     if (!$bound['ok']) throw new BdLinkRefused(409, $bound['error']);
+    // Never a second installer next to one that an earlier version stopped waiting for.
+    if (bd_deploy_other_may_run($pdo, $known)) throw new BdLinkRefused(409, 'link_unavailable');
     $deployment = bd_deploy_lock($pdo, $deploymentId);
     if ($deployment === null || $deployment['link_delivered_at'] !== null
         || !in_array($deployment['state'], ['authorized', 'link_acquired'], true)) throw new BdLinkRefused(404);

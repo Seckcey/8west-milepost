@@ -850,6 +850,7 @@ function mpg_register(PDO $pdo): void
             return $r;
         }, 1);
     }
+    $pdo->sqliteCreateFunction('ADDTIME', fn ($v, $t) => ($x = mpg_dt($v)) === null || $t === null ? null : gmdate('Y-m-d H:i:s', $x + strtotime("1970-01-01 $t UTC")), 2);
     $pdo->sqliteCreateFunction('TO_DAYS', fn ($v) => ($x = mpg_dt($v)) === null ? null : intdiv($x, 86400) + 719528, 1);
     $pdo->sqliteCreateFunction('TIME_TO_SEC', fn ($v) => $v === null ? null : array_sum(array_map(fn ($p, $m) => (int)$p * $m, explode(':', (string)$v) + [0, 0, 0], [3600, 60, 1])), 1);
     $pdo->sqliteCreateFunction('SEC_TO_TIME', fn ($v) => $v === null ? null : sprintf('%02d:%02d:%02d', intdiv((int)$v, 3600), intdiv((int)$v % 3600, 60), (int)$v % 60), 1);

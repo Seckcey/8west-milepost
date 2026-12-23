@@ -621,6 +621,7 @@ function bd_deploy_recovery_reasons(): array
         'delivery_unconfirmed', // the link was sent, but the computer says it never arrived
         'report_conflict',     // the computer's reports contradict each other
         'enrollment_overdue',  // installed, but Bitdefender has not confirmed the computer for a day
+        'record_gone',         // Bitdefender confirmed a part, and then its record disappeared
         'staff_not_installed', // an admin or technician checked: Bitdefender is not on the computer
         // Why the Gateway gave no link. None was delivered.
         'customer_company_not_linked', 'customer_gateway_busy', 'customer_gateway_slow', 'customer_gateway_unavailable',
@@ -655,7 +656,7 @@ function bd_deploy_reconcile_reason(string $to): string
 /** An event reason is an agent outcome code or a reconcile reason; anything else is blanked. */
 function bd_deploy_event_reason(string $reason): string
 {
-    if (in_array($reason, ['customer_ownership_changed', 'customer_mapping_changed', 'customer_package_changed',
+    if (in_array($reason, ['customer_ownership_changed', 'customer_mapping_changed', 'customer_package_changed', 'customer_request_changed',
         'customer_authorization_changed', 'provider_modules_confirmed'], true)) return $reason;
     return in_array($reason, bd_deploy_outcome_codes(), true) || in_array($reason, bd_deploy_reconcile_reasons(), true)
         || in_array($reason, bd_deploy_recovery_reasons(), true)

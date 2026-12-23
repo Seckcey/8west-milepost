@@ -363,27 +363,46 @@ function bd_deploy_investigate_locked(PDO $pdo, array $deployment): bool
 
 /**
  * Earlier releases also closed installations whose link was delivered while nothing proves that they ended.
+ *
+ * @return string a condition on bitdefender_deployments d
+ */
+function bd_deploy_unproven_sql(): string
+{
+    $before = '\'' . implode('\',\'', BD_FAILED_BEFORE_START) . '\'';
+    $after = '\'' . implode('\',\'', BD_FAILED_AFTER_START) . '\'';
+    return "d.state IN ('failed','unknown','canceled') AND d.link_delivered_at IS NOT NULL
+        AND NOT (d.state = 'failed' AND (d.state_reason = 'staff_not_installed' OR (d.state_reason IN ($before,$after)
+            AND NOT EXISTS (SELECT 1 FROM bitdefender_deployment_events e WHERE e.tenant_id = d.tenant_id AND e.deployment_id = d.id
+                AND (e.to_state IN ('reboot_required','awaiting_enrollment') OR e.reason_code IN ('already_installed','report_conflict')
+                    OR (d.state_reason IN ($before) AND (e.to_state IN ('verified','installing') OR e.reason_code = 'installer_timeout')))))))";
+}
+
+/**
  * Such a one still holds the computer: nothing else may start on it. Not while another installation is on its
  * way, because that one holds the computer already. And not once a later one answered the question: Bitdefender
- * or a person settled it, or its link left when the earlier installer had to be over. The computer looks for
+ * settled it, or a person did or its link left when the earlier installer had to be over. The computer looks for
  * Bitdefender before it asks for a link, so the earlier installer had left nothing by then.
  *
  * @return string a condition on bitdefender_deployments d
  */
 function bd_deploy_unproven_ending_sql(): string
 {
-    $before = '\'' . implode('\',\'', BD_FAILED_BEFORE_START) . '\'';
-    $after = '\'' . implode('\',\'', BD_FAILED_AFTER_START) . '\'';
     $over = '\'' . implode('\',\'', bd_deploy_terminal_states()) . '\'';
-    $running = gmdate('H:i:s', 60 * BD_INSTALL_RUNNING_MINUTES);
-    return "d.state IN ('failed','unknown','canceled') AND d.link_delivered_at IS NOT NULL
-        AND NOT (d.state = 'failed' AND (d.state_reason = 'staff_not_installed' OR (d.state_reason IN ($before,$after)
-            AND NOT EXISTS (SELECT 1 FROM bitdefender_deployment_events e WHERE e.tenant_id = d.tenant_id AND e.deployment_id = d.id
-                AND (e.to_state IN ('reboot_required','awaiting_enrollment') OR e.reason_code IN ('already_installed','report_conflict')
-                    OR (d.state_reason IN ($before) AND (e.to_state IN ('verified','installing') OR e.reason_code = 'installer_timeout')))))))
+    $ended = 'ADDTIME(d.link_delivered_at, \'' . gmdate('H:i:s', 60 * BD_INSTALL_RUNNING_MINUTES) . '\')';
+    return bd_deploy_unproven_sql() . "
         AND NOT EXISTS (SELECT 1 FROM bitdefender_deployments o WHERE o.tenant_id = d.tenant_id AND o.agent_id = d.agent_id
-            AND (o.state NOT IN ($over) OR (o.id > d.id AND (o.state = 'succeeded' OR o.state_reason = 'staff_not_installed'
-                OR o.link_delivered_at >= ADDTIME(d.link_delivered_at, '$running')))))";
+            AND (o.state NOT IN ($over) OR (o.id > d.id AND (o.state = 'succeeded' OR o.link_delivered_at >= $ended
+                OR (o.state_reason = 'staff_not_installed' AND o.updated_at >= $ended)))))";
+}
+
+/** Could the installer of another installation still be running? Earlier releases let a new one start right after such an end. */
+function bd_deploy_other_may_run(PDO $pdo, array $deployment): bool
+{
+    $st = tenant_prepare($pdo, 'SELECT COUNT(*) FROM bitdefender_deployments d WHERE d.tenant_id = :tenant AND d.agent_id = :agent
+        AND d.id <> :id AND d.link_delivered_at > :since AND ' . bd_deploy_unproven_sql());
+    $st->execute(['tenant' => tenant_require(), 'agent' => (int)$deployment['agent_id'], 'id' => (int)$deployment['id'],
+        'since' => bd_utc(-60 * BD_INSTALL_RUNNING_MINUTES)]);
+    return (int)$st->fetchColumn() > 0;
 }
 
 function bd_deploy_unproven_ending(PDO $pdo, int $agentId): ?array
@@ -564,14 +583,14 @@ function bd_deploy_handle_not_installed(PDO $pdo, array $agentRow, array $user, 
         }
         $results = array_map(static fn(array $list): string =>
             bd_match_result($pdo, $computer, $list['items'], $list['company'], $current['endpoint_ref'])['result'], $lists);
-        // Whose lists still hold a record with this name. Only the present client's records can be answered on the page.
+        // Whose lists still hold a record that may be this computer. Only the present client's records can be answered on the page.
         $open = array_map(static fn(int $i): ?string => $lists[$i]['customer'], array_keys($results, 'possible', true));
         $result = match (true) {
             in_array('installed', $results, true) => ['err', 'Bitdefender lists this computer, so it cannot be recorded as not installed.'],
             $open === [] => null,
-            in_array($owner['suite_customer_id'] ?? '', $open, true) => ['err', 'Bitdefender lists a computer with this name. Answer whether it is this computer first.'],
-            in_array(null, $open, true) => ['err', 'The Bitdefender account still lists a computer with this name, so nothing was changed. Check that record in Bitdefender first.'],
-            default => ['err', 'Bitdefender still lists a computer with this name for the client it belonged to before, so nothing was changed. Check that record in Bitdefender first.'],
+            in_array($owner['suite_customer_id'] ?? '', $open, true) => ['err', 'Bitdefender lists a computer that may be this one. Answer whether it is first.'],
+            in_array(null, $open, true) => ['err', 'The Bitdefender account still lists a computer that may be this one, so nothing was changed. Check that record in Bitdefender first.'],
+            default => ['err', 'For the client this computer belonged to before, Bitdefender still lists a computer that may be this one, so nothing was changed. Check that record in Bitdefender first.'],
         };
         if ($result === null) {
             bd_deploy_clear_unverified_match($pdo, (int)$current['id']);
