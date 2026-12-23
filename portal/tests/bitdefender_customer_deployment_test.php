@@ -213,6 +213,7 @@ $fullCatalogue = static fn(array $context): bool => $context['customer']['client
     && $context['current_package_name'] === null && $context['package_preparing'] === false
     && array_column($context['packages'], 'package_ref') === [$package['package_ref'], $otherPackage['package_ref']];
 $firstPanel = $picker();
+customer_check($calls === ['packages', 'endpoints'], 'the panel reuses the customer report without reading the account summary or endpoints');
 customer_check($fullCatalogue($firstPanel), 'a missing choice table still offers every package in the bound customer catalogue');
 $automaticPackage = ['package_ref' => 'pkg_' . str_repeat('c',32), 'name' => 'North - Windows'] + $package;
 /** No package is standard, neither the only one nor the one with the automatic name. */
@@ -223,10 +224,8 @@ $noStandard = static function () use ($picker, $package, $automaticPackage, &$vi
     return $found === [null, null];
 };
 customer_check($noStandard(), 'without the choice table none of them is the standard one');
-$calls = ['packages', 'endpoints'];
 customer_check($firstPanel['protection']['key'] === 'unprotected' && $firstPanel['protection']['av_status'] === 'seen',
     'the readable customer report and local Sophos evidence suffice');
-customer_check($calls === ['packages', 'endpoints'], 'the panel reuses the customer report without reading the account summary or endpoints');
 $company = ['company_ref' => $binding['company_ref'], 'display_name' => 'North', 'verified_at' => gmdate('c'), 'available' => true];
 $link = ['customer_id' => $uuid, 'company_ref' => $binding['company_ref'], 'mapping_revision' => 1, 'created_at' => gmdate('c')];
 foreach ([
