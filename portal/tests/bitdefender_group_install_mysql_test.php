@@ -11,7 +11,8 @@ $gateway = ['enabled' => true, 'base_url' => 'https://gateway.example.invalid', 
         'key_id' => 'milepost-customer-allocations', 'secret' => bin2hex(random_bytes(32))]]]);
 foreach (['2026-09-11_bitdefender_deployments.sql', '2026-09-14_bitdefender_customer_deployments.sql',
     '2026-10-15_customer_benefit_protection.sql', '2026-10-19_customer_protection_replacements.sql',
-    '2026-10-21_customer_protection_replacement_prepares.sql', '2026-12-22_bitdefender_install_recovery.sql'] as $migration) {
+    '2026-10-21_customer_protection_replacement_prepares.sql', '2026-12-08_bitdefender_client_protection.sql',
+    '2026-12-22_bitdefender_install_recovery.sql'] as $migration) {
     mp_test_execute_sql_file($pdo, mp_test_migration($migration));
 }
 $customerId = '01234567-89ab-4def-8123-456789abcdef';
@@ -167,6 +168,7 @@ $five = range(10, 14);
 $calls = [];
 $post = $creates(0, static fn() => $review($five, $tech), 'a review creates nothing');
 ft_same(['GET packages', 'GET endpoints'], $calls, 'the review reads each list once');
+ft_same(['package_ref' => $package['package_ref'], 'why' => 'only'], end($shown)['standard_package'], 'and says which package is the standard one');
 $calls = [];
 $result = $creates(5, static fn() => $submit($post, $tech), 'five approvals, jobs, receipts and kept reviews');
 ft_same(['GET packages', 'GET endpoints'], $calls, 'the submission reads each list once and asks for no link');

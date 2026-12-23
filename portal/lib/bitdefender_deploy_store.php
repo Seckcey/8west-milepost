@@ -809,8 +809,9 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
 
     $roleAllowed = bd_deploy_role_allowed($user, $rawConfig);
     $customerConfig = mp_bd_customer_config($rawConfig);
-    $settings = null;
+    $settings = $automaticName = null;
     if ($customer !== null) {
+        require_once __DIR__ . '/bitdefender_auto_provision.php';
         try {
             $settings = mp_bd_edr_settings($pdo, $customer['client_id']);
             if (($settings['package_generation'] ?? 0) > 0) {
@@ -819,11 +820,14 @@ function bd_deploy_page_context(PDO $pdo, array $agentRow, array $user, ?array $
                     WHERE r.tenant_id = ? AND r.client_id = ? AND r.kind = 'package'",
                     [tenant_require(), $customer['client_id']])->fetchColumn();
             }
+            $clientName = tenant_query($pdo, 'SELECT name FROM clients WHERE tenant_id = ? AND id = ?', [tenant_require(), $customer['client_id']])->fetchColumn();
+            if (is_string($clientName)) $automaticName = mp_bd_auto_row_package_name(['name' => $clientName] + ($settings ?? []));
         } catch (PDOException) {
             // An unreadable choice leaves the full catalogue available. An unreadable queue only hides the progress notice.
+            // Either way only a recorded package can be the standard one.
         }
     }
-    $offers = mp_bd_edr_package_offers($packages, $settings);
+    $offers = mp_bd_edr_package_offers($packages, $settings, $automaticName);
     return $offers + [
         'protection' => $protection,
         'customer' => $customer,

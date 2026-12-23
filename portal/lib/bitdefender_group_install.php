@@ -81,7 +81,7 @@ function bd_group_refusal(PDO $pdo, ?array $agent, int $clientId, string $custom
  * session first. Afterwards the page opens it, checks bd_request_still_allowed() and keeps the review with
  * bd_customer_group_review($_SESSION, $view['binding'], $view['packages'], $view['computers']).
  *
- * @return array{error:?string,binding:?array,packages:list<array>,current_package_name:?string,package_preparing:bool,
+ * @return array{error:?string,binding:?array,packages:list<array>,current_package_name:?string,package_preparing:bool,standard_package:?array,
  *   computers:array<int,array{agent:array,owner:array,basis:string,evidence:array}>,
  *   refused:array<int,array{agent:?array,reason:string,message:string}>}
  *   error: one sentence when nothing can be reviewed. The other two are by agent id, in the order chosen.
@@ -89,7 +89,7 @@ function bd_group_refusal(PDO $pdo, ?array $agent, int $clientId, string $custom
 function bd_group_review_context(PDO $pdo, array $user, int $clientId, mixed $agentIds, ?array $rawConfig = null, ?callable $transport = null): array
 {
     $raw = $rawConfig ?? (is_array($configured = cfg('security_gateway', [])) ? $configured : []);
-    $view = ['error' => null, 'binding' => null, 'packages' => [], 'current_package_name' => null, 'package_preparing' => false,
+    $view = ['error' => null, 'binding' => null, 'packages' => [], 'current_package_name' => null, 'package_preparing' => false, 'standard_package' => null,
         'computers' => [], 'refused' => []];
     $ids = bd_group_ids($agentIds);
     $reason = bd_group_request_refusal($pdo, $user, $ids, $raw);
@@ -114,7 +114,7 @@ function bd_group_review_context(PDO $pdo, array $user, int $clientId, mixed $ag
                 $view['computers'][$id] = ['agent' => $agent, 'owner' => $customer['owner'],
                     'basis' => mp_cbp_install_basis($pdo, $agent, $customer), 'evidence' => $customer['evidence']];
                 // The offers belong to the client, so they are the same for every computer.
-                foreach (['packages', 'current_package_name', 'package_preparing'] as $key) $view[$key] = $context[$key];
+                foreach (['packages', 'current_package_name', 'package_preparing', 'standard_package'] as $key) $view[$key] = $context[$key];
             }
         } catch (MpCbpRefused $e) {
             [$reason, $message] = ['benefit_refused', mp_cbp_reason_text($e->reason)];
