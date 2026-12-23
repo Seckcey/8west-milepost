@@ -119,6 +119,7 @@ const SKIP = {
   'file_transfer_api.php': 'administrator transfer JSON and attachment endpoint',
   'script_run_export.php': 'private CSV download; exercised from script run results',
   'agent_bitdefender.php': 'HTML fragment for the Bitdefender panel on the computer page',
+  'bitdefender_refresh.php': 'POST-only JSON for the Protection pages, covered by its own MySQL and browser tests',
   'bitdefender_status.php': 'JSON read by the Protection computer list, exercised through that page',
   'bitdefender_progress.php': 'JSON read by the installation progress window, exercised through that window',
   'agent_jobs.php': 'JSON endpoint (job list for the device page)',
