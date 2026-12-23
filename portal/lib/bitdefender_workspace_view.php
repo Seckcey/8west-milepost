@@ -161,9 +161,9 @@ function mp_bd_workspace_setup_results(array $m): void
     $companies = $m['companies'];
     $m['catalogueNote'] = mp_bd_saved_missing($companies);
     $m['customerCatalogue'] = $m['catalogueNote'] === null ? $companies['payload'] : null;
-    // Only an administrator with access to creations sees the plan and what was created.
+    // Only an administrator with access to creations sees what was created, and with automatic setup also the plan.
     $canProvision = $clientId > 0 && $m['canProvision'];
-    $plan = $canProvision ? $m['plan'] : null;
+    $plan = $canProvision && $m['autoVisible'] ? $m['plan'] : null;
     $creations = $canProvision ? $m['creations'] : null;
     ?>
 <div data-bd-saved-results>

@@ -183,6 +183,10 @@ ft_same(['failed', ['GET 1 subscription', 'GET 1 provisions', 'GET 0 customer-co
 $html = $send(1, 'bitdefender.php?tab=setup&client_id=1')[1];
 ft_check(str_contains($html, 'Connected and verified') && str_contains($html, 'Made &lt;here&gt;') && str_contains($html, 'Checked less than a minute ago ('), 'the rest is shown with its time');
 ft_check(str_contains($html, 'The last try to read the plan, less than a minute ago (') && str_contains($html, 'Plan: Bitdefender could not be read for this yet.'), 'and the plan is what is missing');
+$with(['customer_auto_provision_enabled' => false]);
+ft_same(['saved', ['GET 1 provisions', 'GET 0 customer-companies']], $check(1), 'without automatic setup nobody sees the plan, so nobody asks for it');
+ft_check(!str_contains($send(1, 'bitdefender.php?tab=setup&client_id=1')[1], 'The last try'), 'nor does the page say that it is missing');
+$with([]);
 unlink("$app/refuse-subscription");
 $job();
 

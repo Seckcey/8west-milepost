@@ -653,7 +653,8 @@ function db(): PDO
       customer_companies_enabled: true, customer_tenant_slugs: ['8west'],
       deploy_enabled: true, deploy_key_id: 'gallery-packages', deploy_hmac_secret: randomKey(),
       customer_mapping_enabled: true, customer_mapping_key_id: 'gallery-companies', customer_mapping_hmac_secret: randomKey(),
-      customer_provisioning_enabled: true, customer_provisioning_key_id: 'gallery-creations', customer_provisioning_hmac_secret: randomKey() },
+      customer_provisioning_enabled: true, customer_provisioning_key_id: 'gallery-creations', customer_provisioning_hmac_secret: randomKey(),
+      customer_auto_provision_enabled: true },
   };
   await writeFile(path.join(root, 'config', 'gallery-overrides.json'), JSON.stringify(overrides, null, 2));
   await writeFile(path.join(root, 'config', 'config.php'), `<?php

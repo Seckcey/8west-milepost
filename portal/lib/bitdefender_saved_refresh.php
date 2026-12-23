@@ -4,6 +4,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/bitdefender_saved_status.php';
 require_once __DIR__ . '/bitdefender_provisioning.php';
 require_once __DIR__ . '/bitdefender_edr_choice.php';
+require_once __DIR__ . '/bitdefender_auto_provision.php';
 
 /** Bitdefender allows 10 calls per second for the whole key. People and installations need most of them. */
 const MP_BD_SAVED_CALLS_PER_SECOND = 3;
@@ -26,7 +27,8 @@ function mp_bd_saved_config(string $slug, array $raw, string $kind): ?array
         'account_packages' => mp_security_gateway_deploy_config($raw),
         'companies', 'computers' => $customer,
         'packages' => $customer !== null && mp_security_gateway_tenant_allowed($slug, $customer) ? mp_security_gateway_deploy_config($raw) : null,
-        'plan', 'creations' => mp_bd_provision_config($raw),
+        'plan' => mp_bd_auto_config($raw),   // shown only beside the choice about EDR, which belongs to automatic setup
+        'creations' => mp_bd_provision_config($raw),
         default => null,
     };
     return $config !== null && mp_security_gateway_tenant_allowed($slug, $config) ? $config : null;

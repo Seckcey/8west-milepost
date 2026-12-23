@@ -5,7 +5,8 @@ require_once __DIR__ . '/computer_read_mysql_fixture.php';
 $gateway = ['enabled' => true, 'base_url' => 'https://gateway.example.invalid', 'tenant_slugs' => ['8west'],
     'key_id' => 'reader', 'hmac_secret' => bin2hex(random_bytes(32)), 'customer_companies_enabled' => true,
     'customer_tenant_slugs' => ['8west'], 'deploy_enabled' => true, 'deploy_key_id' => 'deployer', 'deploy_hmac_secret' => bin2hex(random_bytes(32)),
-    'customer_provisioning_enabled' => true, 'customer_provisioning_key_id' => 'maker', 'customer_provisioning_hmac_secret' => bin2hex(random_bytes(32))];
+    'customer_provisioning_enabled' => true, 'customer_provisioning_key_id' => 'maker', 'customer_provisioning_hmac_secret' => bin2hex(random_bytes(32)),
+    'customer_auto_provision_enabled' => true];
 [$pdo, $app] = computer_test_portal([], ['security_gateway' => $gateway]);
 foreach (['2026-09-11_bitdefender_deployments.sql', '2026-09-14_bitdefender_customer_deployments.sql', '2026-12-22_bitdefender_install_recovery.sql'] as $migration) {
     mp_test_execute_sql_file($pdo, mp_test_migration($migration));
