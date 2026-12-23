@@ -91,6 +91,8 @@ function mp_bd_saved_report(?array $client, ?array $answer, bool $customersOn, ?
 }
 
 /**
+ * covered is how many computers a check speaks for that still counts; oldest, newest and late are about those checks.
+ * expired is the newest check that is too old to count.
  * report is where one client stands (ok, not_connected, unavailable, mock), account the saved account report,
  * chosen the computer named in $view, whatever the list shows.
  *
@@ -109,7 +111,7 @@ function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $cl
     $answers = mp_bd_saved_read($pdo, $source, $clientId > 0 ? [$clientId] : null, ['summary', 'account_computers', 'computers'], $now);
     $summary = ($answers[0]['summary']['level'] ?? 'none') === 'expired' ? null : ($answers[0]['summary'] ?? null);
     // The account's own list speaks for the computers of a client that is not connected.
-    $account = $answers[0]['account_computers'] ?? null;
+    $account = $accountList = $answers[0]['account_computers'] ?? null;
     if (!isset($account['payload']) || $account['level'] === 'expired' || !mp_bd_workspace_report_fresh($summary['payload'] ?? null, $now)) $account = null;
     $groups = $clientId > 0 ? [$clientId => []] : [];
     foreach (mp_bd_saved_agents($pdo, $clientId) as $agent) $groups[(int)$agent['client_id']][(int)$agent['id']] = $agent;
@@ -134,10 +136,16 @@ function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $cl
     $rows = [];
     foreach ($groups as $id => $agents) {
         $client = $id > 0 ? ($clients[$id] ?? null) : null;
-        $answer = $customersOn ? ($answers[$id]['computers'] ?? null) : ($answers[0]['account_computers'] ?? null);
+        $own = $customersOn ? ($answers[$id]['computers'] ?? null) : null;
+        $answer = $customersOn ? $own : $accountList;
         [$report, $unread] = mp_bd_saved_report($client, $answer, $customersOn, $summary, $now);
         if ($clientId > 0 && $customersOn) $result['report'] = $report['state'];
-        $used = $customersOn && $report['state'] === 'not_connected' ? array_filter([$answer, $account]) : array_filter([$answer]);
+        // What the verdicts rest on. That a client is not connected says nothing about its computers: only the account's list does.
+        $used = match ($report['state']) {
+            'ok' => [$own],
+            'not_connected' => $account === null ? [] : array_filter([$own, $account]),
+            default => [],
+        };
         $endpoints = $report['endpoints'];
         if ($report['state'] === 'not_connected' && $account !== null) {
             $endpoints = $account['payload'];
@@ -160,17 +168,17 @@ function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $cl
         }
         $local = ['client_id' => $id, 'agents' => $agents, 'evidence' => $evidence, 'links' => $links, 'answers' => $decisions];
         $states = mp_bd_protection_client($local, $report, $account['payload'] ?? null, $tenant, $now)['computers'];
-        $read = $unread === null && $used !== [] && $report['state'] !== 'no_client';
-        $times = $read ? array_filter(array_column($used, 'checked_at')) : [];
-        if ($times !== []) {
+        if ($used !== []) {
+            $times = array_filter(array_column($used, 'checked_at'));   // an answer that counts no more has none
             $result['oldest'] = min($result['oldest'] ?? PHP_INT_MAX, ...$times);
             $result['newest'] = max($result['newest'] ?? 0, ...$times);
             if (in_array('late', array_column($used, 'level'), true)) $result['late']++;
         }
-        // Whatever could speak for this client and failed is told, also when it has no earlier answer to show.
-        $asked = $customersOn && $report['state'] !== 'not_connected' ? [$answer] : [$answer, $answers[0]['account_computers'] ?? null, $answers[0]['summary'] ?? null];
-        foreach ($asked as $one) {
-            if (($one['level'] ?? '') === 'expired') $result['expired'] = max($result['expired'] ?? 0, $one['checked_at']);
+        // The lists that could speak for this client. The account's own state decides whether its list counts, so its failure matters too.
+        $lists = $customersOn && $report['state'] !== 'not_connected' ? [$own] : [$own, $accountList];
+        foreach ($lists as $one) if (($one['level'] ?? '') === 'expired') $result['expired'] = max($result['expired'] ?? 0, $one['checked_at']);
+        // Whatever failed is told, also when it has no earlier answer to show.
+        foreach (count($lists) === 1 ? $lists : [...$lists, $answers[0]['summary'] ?? null] as $one) {
             if (($one['failed_at'] ?? null) === null) continue;
             $result['failed'][$id] ??= ['at' => $one['failed_at'], 'code' => $one['failure_code'], 'shown' => in_array($one['level'], ['current', 'late'], true)];
         }
@@ -182,7 +190,7 @@ function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $cl
             $status = mp_bd_computer_status($state, $installation, mp_bd_saved_facts($row, $state, $installation, $report['state'], strtotime($report['checked_at'])));
             $result['total']++;
             $result['counts'][$status['key']]++;
-            if ($read) $result['covered']++;
+            if ($used !== []) $result['covered']++;
             $noAv = $status['key'] === 'unprotected' && $state['av_status'] === 'none_seen';
             if ($noAv) $result['no_av']++;
             $name = (string)($row['display_name'] ?: $row['hostname']);

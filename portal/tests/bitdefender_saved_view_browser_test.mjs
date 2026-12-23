@@ -134,6 +134,21 @@ try {
   assert.equal(await t.offer.isVisible(), false);
   assert.equal(await t.page.evaluate(() => document.activeElement.hasAttribute('data-bd-computer-count')), true, 'the keyboard stays in the results');
 
+  // Someone who pressed Check now while typing learns what came of it together with the new results.
+  for (const [answer, said] of [['partly', 'This check takes a while, so part of it runs in the background. Look again in 5 to 10 minutes.'],
+    ['queued', 'This check takes a while, so it runs in the background. Look again in 5 to 10 minutes.'],
+    ['failed', 'Not everything could be checked. See the note below.'], ['saved', 'Results updated.']]) {
+    t = await open(['recent', answer]);
+    await t.settle();
+    await t.page.getByLabel('Search computers').fill('front');
+    await t.now.click();
+    await t.page.getByText('Newer results are ready.', { exact: true }).waitFor();
+    await t.isOld();
+    await t.offer.click();
+    await t.isNew();
+    assert.equal(await t.note.textContent(), said);
+  }
+
   // A sign-in page or anything else in place of the results is not shown.
   for (const fragment of [{ headers: {} }, { body: '<p>Sign in</p>' }, { body: computers.fresh + '<p>more</p>' }, { status: 500 }]) {
     t = await open(['saved'], { fragment });

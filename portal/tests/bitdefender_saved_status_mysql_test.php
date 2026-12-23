@@ -50,7 +50,7 @@ $computer = static fn(int $n, string $name, array $over = []): array => array_re
     'milepost_linked' => false, 'milepost_agent_id' => null, 'detail_state' => 'complete', 'protection_state' => 'agent_current',
     'policy' => ['state' => 'applied', 'name' => 'Private policy name'], 'security_agent' => ['product_version' => '8.test', 'signatures_outdated' => 'no'], 'modules' => $modules,
     'license_state' => 'active', 'product_outdated' => false, 'online_state' => 'online', 'malware' => ['detected_last_24h' => 'no', 'infected' => 'no']], $over);
-$g = (object)['computers' => [1 => [$computer(1, 'PC-1')], 3 => []], 'mapped' => [1 => 1, 3 => 3], 'fail' => [], 'mode' => 'live', 'account' => [], 'asked' => [], 'during' => null, 'old' => false, 'direct' => true];
+$g = (object)['computers' => [1 => [$computer(1, 'PC-1')], 3 => []], 'mapped' => [1 => 1, 3 => 3], 'fail' => [], 'mode' => 'live', 'account' => [], 'asked' => [], 'during' => null, 'old' => false, 'direct' => true, 'synced' => null];
 $transport = static function (string $url, array $headers, int $timeout, int $max, string $method, string $body) use ($g, $customer, $company, $modules): array {
     $route = basename($url);
     $about = preg_match('~/customers/0*(\d+)-~', $url, $m) ? (int)$m[1] : 0;
@@ -66,7 +66,7 @@ $transport = static function (string $url, array $headers, int $timeout, int $ma
         $complete = ['state' => 'complete'];
         return $ok(['tenant_id' => '8west', 'provider' => 'bitdefender', 'configured' => true, 'enabled' => true, 'endpoint_status' => $complete, 'incident_status' => $complete,
             'usage_status' => $complete, 'last_source_mode' => $g->mode, 'sync_health' => ['scheduler_enabled' => true, 'in_progress' => false, 'consecutive_failures' => 0,
-                'stale_after_seconds' => 3600, 'last_success_at' => $now], 'license_evidence' => ['state' => 'unknown', 'edr_available' => 'unknown', 'mdr_service_state' => 'unknown',
+                'stale_after_seconds' => 3600, 'last_success_at' => $g->synced ?? $now], 'license_evidence' => ['state' => 'unknown', 'edr_available' => 'unknown', 'mdr_service_state' => 'unknown',
                 'mdr_company_enrollment_state' => 'unknown'], 'usage_by_product' => (object)[], 'usage_month' => '', 'endpoint_count' => 0, 'agent_current_count' => 0,
             'attention_count' => 0, 'stale_count' => 0, 'active_incident_count' => 0, 'secure_plan_usage' => 0, 'minimum_endpoint_commitment' => 0]);
     }
@@ -657,15 +657,35 @@ foreach ([1 => 'PC-3', 4 => 'PC-7'] as $id => $name) {
     ft_same(['protected', true], [$state['key'], str_contains($state['why'], '(checked ' . gmdate('H:i', $at) . ' UTC)')], "$name: the account's list with its own time");
     ft_same([$at, 1, 0], [$told['oldest'], $told['late'], count($told['failed'])], 'and the page says how old it is');
 }
+$pdo->exec('UPDATE clients SET suite_customer_id=NULL WHERE id=1');
+$gone = mp_bd_saved_computers($pdo, $source, array_map(static fn(array $c): array => array_replace($c, ['suite_customer_id' => null]), $clients), 1, true);
+ft_same([$at, 6], [$gone['oldest'], $gone['covered']], 'the same once its connection is taken away: what was saved about it before counts no more');
+$pdo->prepare('UPDATE clients SET suite_customer_id=? WHERE id=1')->execute([$customer(1)]);
 $g->fail = ['endpoints' => [409, 'busy']];
 $refresh(0, 'account_computers');
 $g->fail = [];
 foreach ([$list(1)['failed'][1], $list(0)['failed'][4]] as $failure) ft_same(['unavailable', true], [$failure['code'], $failure['shown']], 'and that it could not be read again');
+// Client 1 has a customer identity that Bitdefender does not know, client 4 has none. The page looks the same for both.
+$off = static fn(int $client = 1): array => mp_bd_saved_computers($pdo, $source, $clients, $client, false);
 $pdo->exec("UPDATE bitdefender_saved_status SET checked_at=checked_at - INTERVAL 1 DAY WHERE kind='account_computers'");
-$told = $list(4);
-ft_same(['unknown', null, 0, 0], [$told['rows'][0]['state']['key'], $told['oldest'], $told['late'], $told['covered']], 'a list older than a day says nothing');
-ft_same($at - 86400, $told['expired'], 'but the page can say when that was');
-ft_same(['unavailable', false], [$told['failed'][4]['code'] ?? null, $told['failed'][4]['shown'] ?? null], 'but the page still says that it cannot be read');
+$pdo->exec("UPDATE bitdefender_saved_status SET checked_at=UTC_TIMESTAMP() - INTERVAL 25 HOUR WHERE kind='summary'");
+ft_same('unknown', $list(4)['rows'][0]['state']['key'], 'a list older than a day says nothing');
+foreach ([1, 4] as $id) {
+    foreach (['' => $list($id), ', also without company connections' => $off($id)] as $how => $told) {
+        ft_same([null, 0, 0], [$told['oldest'], $told['late'], $told['covered']], "client $id: then nothing was checked$how");
+        ft_same($at - 86400, $told['expired'], "the page can say when it was, not when the account itself answered last$how");
+        ft_same(['unavailable', false], [$told['failed'][$id]['code'] ?? null, $told['failed'][$id]['shown'] ?? null], "and that it cannot be read$how");
+    }
+}
+// The Gateway answers, but has not heard from Bitdefender for two hours. Its list says nothing about now.
+$g->synced = gmdate('Y-m-d\TH:i:s\Z', time() - 7200);
+foreach (['account_computers', 'summary'] as $kind) $refresh(0, $kind);
+foreach ([1, 4] as $id) {
+    foreach (['' => $list($id), ', also without company connections' => $off($id)] as $how => $told) {
+        ft_same([null, null, 0], [$told['oldest'], $told['expired'], $told['covered']], "client $id: a list from before that is no check$how");
+    }
+}
+$g->synced = null;
 $refresh(0, 'account_computers');
 $g->fail = ['summary' => [409, 'busy']];
 $refresh(0, 'summary');
@@ -676,7 +696,6 @@ $g->account = [];
 $pdo->exec('DELETE FROM agents WHERE id=19');
 $refresh(0, 'account_computers');
 // Without company connections the account's own list is the only check there is, whatever was saved about a client before.
-$off = static fn(int $client = 1): array => mp_bd_saved_computers($pdo, $source, $clients, $client, false);
 $pdo->exec("UPDATE bitdefender_saved_status SET checked_at=checked_at - INTERVAL 600 SECOND WHERE kind='account_computers'");
 ft_same([null, $read(0, 'account_computers')['checked_at'], 6], [$off()['report'], $off()['oldest'], $off()['covered']], 'without company connections there is nothing to connect, and the time is the account list\'s');
 $pdo->exec("DELETE FROM bitdefender_saved_status WHERE kind='account_computers'");
@@ -686,6 +705,7 @@ $refresh(0, 'account_computers');
 $g->mode = 'mock';
 $refresh(0, 'summary');
 ft_same('This connection returns test data, not a real report.', $list(1)['rows'][0]['status']['sentence'], 'a test connection is no report');
+ft_same([0, 0], [$list(1)['covered'], $off()['covered']], 'and no check');
 
 $pdo->exec('DELETE FROM clients WHERE id=3');
 ft_same(0, (int)$one('SELECT COUNT(*) FROM bitdefender_saved_status WHERE scope_id=3'), 'a deleted client leaves nothing');

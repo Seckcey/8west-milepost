@@ -10,9 +10,13 @@
   const RUNNING_WAIT_MS = 5000;
   const RUNNING_TRIES = 20;   // longer than one check may take
   const FAILED = 'Bitdefender could not be asked just now. The results below are from the last check.';
+  const SAID = { saved: 'Results updated.', failed: 'Not everything could be checked. See the note below.', recent: 'Checked a moment ago. These are the newest results.',
+    running: 'A check is still running. Try again in a minute.', queued: 'This check takes a while, so it runs in the background. Look again in 5 to 10 minutes.',
+    partly: 'This check takes a while, so part of it runs in the background. Look again in 5 to 10 minutes.',
+    no_client: 'This client has no Bitdefender connection to check yet.', off: 'Bitdefender checks are switched off.' };
   let busy = false;
   let pressed = false;
-  let waiting = null;
+  let waiting = null;   // new results that nobody has looked at yet, and what came of their check
   const results = () => root.querySelector('[data-bd-saved-results]');
   const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -78,21 +82,18 @@
     if (now) note.textContent = 'Asking Bitdefender…';
     try {
       const result = await ask(now);
+      const said = SAID[result] || FAILED;
       if (result === 'saved' || result === 'partly' || result === 'failed' || now) {
         const fresh = await load();
         if (inUse()) {
-          waiting = fresh;
+          waiting = { fresh, said };
           showNew.hidden = false;
           note.textContent = 'Newer results are ready.';
           return;
         }
         show(fresh);
       }
-      const said = { saved: 'Results updated.', failed: 'Not everything could be checked. See the note below.', recent: 'Checked a moment ago. These are the newest results.',
-        running: 'A check is still running. Try again in a minute.', queued: 'This check takes a while, so it runs in the background. Look again in 5 to 10 minutes.',
-        partly: 'This check takes a while, so part of it runs in the background. Look again in 5 to 10 minutes.',
-        no_client: 'This client has no Bitdefender connection to check yet.', off: 'Bitdefender checks are switched off.' };
-      if (now) note.textContent = said[result] || FAILED;
+      if (now) note.textContent = said;
     } catch {
       // A visit that could not ask leaves the page as it was: it already says how old its results are.
       if (now) note.textContent = FAILED;
@@ -122,8 +123,9 @@
 
   showNew.addEventListener('click', () => {
     if (!waiting) return;
-    show(waiting);
-    note.textContent = 'Results updated.';
+    const { fresh, said } = waiting;
+    show(fresh);
+    note.textContent = said;
     // The button is gone, so the keyboard goes to the results.
     const place = results().querySelector('[data-bd-computer-count]') || root.querySelector('h2');
     place.tabIndex = -1;
