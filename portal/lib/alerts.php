@@ -709,6 +709,8 @@ function alerts_sweep_offline_locked(PDO $pdo, string $now): array
     $rowsSt = $pdo->prepare('SELECT id, hostname, display_name, last_seen_at FROM agents WHERE is_archived=0 AND tenant_id = ?');
     $rowsSt->execute([$tid]);
     $rows = $rowsSt->fetchAll();
+    require_once __DIR__ . '/bitdefender_cut_off.php';
+    $cutOff = mp_bd_cut_off_computers($pdo);
     foreach ($rows as $r) {
         $aid = (int)$r['id'];
         if (maintenance_active_for_agent($aid, $nowTs)) continue;   // quiet hours pause offline alerts
@@ -719,7 +721,8 @@ function alerts_sweep_offline_locked(PDO $pdo, string $now): array
             $offMin = $orule['for_min'];
             $lastSeen = !empty($r['last_seen_at']) ? strtotime($r['last_seen_at'] . ' UTC') : null;
             $mins = $lastSeen ? (int)floor(($nowTs - $lastSeen) / 60) : 0;
-            $msg  = $lastSeen ? "Offline — last seen {$mins}m ago" : 'Offline — never checked in';
+            $msg  = mp_bd_cut_off_offline($cutOff[$aid] ?? null, $r['last_seen_at'])
+                ?? ($lastSeen ? "Offline — last seen {$mins}m ago" : 'Offline — never checked in');
             if (function_exists('alert_ignore_blocks_open') && alert_ignore_blocks_open($pdo, $aid, 'offline', 'offline')) continue;
             $id   = alert_insert($pdo, $aid, 'offline', 'offline', '', $orule['severity'], 'gt', (float)$offMin, (float)$mins, $msg, $now);
             // Dependency suppression (Phase 2.3 slice 3): while this device's policy-declared
