@@ -333,7 +333,7 @@ function mp_bd_workspace_render(array $m): void
     mp_bd_threats_url($clientId, $m['view'], (int)($m['computer']['id'] ?? 0), true), $m['csrf'], static fn() => mp_bd_workspace_results($m)); ?>
   <?php elseif ($tab === 'detections'): ?>
 <?php mp_bd_saved_section('detections', $clientId, mp_bd_detections_heading($clientId, $m['clientNames']),
-    mp_bd_detections_url($clientId, $m['view'], (int)($m['computer']['id'] ?? 0), true), $m['csrf'], static fn() => mp_bd_workspace_results($m)); ?>
+    mp_bd_detections_url($clientId, $m['view'], (int)($m['computer']['id'] ?? 0), true), $m['csrf'], static fn() => mp_bd_workspace_results($m), $m['clients'] !== []); ?>
   <?php elseif ($tab === 'products'): ?>
     <div class="bd-section-head"><h2>Packages and add-ons</h2><a href="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>">View computers</a></div>
     <div class="bd-products">

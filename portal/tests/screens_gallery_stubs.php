@@ -174,7 +174,8 @@ function mp_gallery_bitdefender_company(string $tenant, string $resource, callab
         if ($id === 40) continue;
         $uuid = $client['suite_customer_id'];
         $ref = 'cmp_' . substr(hash('sha256', 'gallery-company-' . $id), 0, 32);
-        $companies[] = ['company_ref' => $ref, 'display_name' => 'Sample company ' . $id, 'available' => true, 'verified_at' => $iso(60)];
+        // Client 30's company is suspended at Bitdefender.
+        $companies[] = ['company_ref' => $ref, 'display_name' => 'Sample company ' . $id, 'available' => $id !== 30, 'verified_at' => $iso(60)];
         $binding = ['customer_id' => $uuid, 'company_ref' => $ref, 'mapping_revision' => 1];
         $bindings[] = $binding + ['created_at' => $iso(86400)];
         if ($resource === "customers/$uuid/subscription") {

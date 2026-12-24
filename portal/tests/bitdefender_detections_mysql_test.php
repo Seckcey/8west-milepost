@@ -134,15 +134,15 @@ ft_same([[1], "No $aged"], [$numbers($list(3)), $said($list(3, now: $hour), 3, [
 ft_same(["No $aged", "No malware $aged"], [$said($list(now: $hour), 0, [], $hour), $said($list(3, ['kind' => 'malware'], now: $hour), 3, ['kind' => 'malware'], $hour)], 'nor for all clients, nor of one kind');
 /* ── That Bitdefender sends is known for three hours ── */
 $set = static fn(int $age, string $state = 'on') => $detections(3, [], ['delivery' => $delivery(['state' => $state, 'checked_at' => $stamp($age), 'since' => $stamp(5 * 86400)])]);
+$set(10800, 'off');
+ft_same('off', $list(3)['delivery']['state'], 'three hours after the check it is, also when it does not send');
 $set(10800);
 ft_same(['on', 'No detections received since ' . mp_bd_workspace_time($stamp(5 * 86400)) . '.'], [$list(3)['delivery']['state'], $said($list(3), 3)], 'three hours after the check it is');
-foreach ([[10801, $clock], [10800, $clock + 1]] as [$age, $at]) {
-    $set($age);
+foreach ([[10801, $clock, 'on'], [10800, $clock + 1, 'on'], [10801, $clock, 'off'], [10800, $clock + 1, 'off']] as [$age, $at, $state]) {
+    $set($age, $state);
     ft_same(['unknown', "No detections are listed here. That doesn't mean that Bitdefender found nothing."], [$list(3, now: $at)['delivery']['state'], $said($list(3, now: $at), 3, [], $at)], 'a second later it is not, and nothing is no good news');
     ft_check(str_contains($drawn($list(3, now: $at), 3, [], $at), 'Milepost can&#039;t tell whether Bitdefender is still sending detections.'), 'which the page says');
 }
-$set(10801, 'off');
-ft_same('off', $list(3)['delivery']['state'], 'that it does not send stays');
 foreach (['off', 'unknown'] as $state) {
     $detections(3, [], ['delivery' => $delivery(['state' => $state, 'since' => null])]);
     ft_same("No detections are listed here. That doesn't mean that Bitdefender found nothing.", $said($list(3), 3), "nor while Bitdefender's sending is $state");
@@ -168,6 +168,36 @@ $detections(1, []);
 ft_same([true, 'No detections are listed for this computer.'], [$list(1, [], $desk(11))['placed'], $said($list(1, [], $desk(11)), 1)], 'a computer that is known and has none');
 $pdo->exec("UPDATE bitdefender_saved_status SET checked_at = checked_at - INTERVAL 7200 SECOND WHERE kind='computers' AND scope_id=1");
 ft_check(str_contains($said($list(1, [], $desk(11)), 1), "Milepost last read this client's computers 2 hours ago ("), 'whose records are from an older list');
+
+/* ── A client whose company is not available gets no new ones ── */
+$companies = static function (bool $first, bool $third) use ($pdo, $source, $customer, $company, $clock): void {
+    $known = $bindings = [];
+    foreach ([1 => $first, 3 => $third] as $client => $available) {
+        $known[$company($client)] = ['company_ref' => $company($client), 'display_name' => "Company $client", 'verified_at' => gmdate('Y-m-d\TH:i:s\Z', $clock), 'available' => $available];
+        $bindings[$customer($client)] = ['customer_id' => $customer($client), 'company_ref' => $company($client), 'mapping_revision' => 1];
+    }
+    ft_same(true, mp_bd_saved_finish($pdo, mp_bd_saved_begin($pdo, $source, 0, 'companies', 0, $clock), ['state' => 'ok', 'data' => ['companies' => $known, 'bindings' => $bindings, 'assigned' => []]], $clock), 'the company list is saved');
+};
+$computers(1, 11, 12, 13);
+$detections(1, [bd_test_detection(1, $ago(60) + $on('BD-12', 12))]);
+$detections(3, []);
+$companies(true, true);
+ft_same([[], "No detections received since $since."], [$list()['review'], $said($list(3), 3)], 'both are available');
+$companies(true, false);
+$notNone = "No detections are listed here. That doesn't mean that Bitdefender found nothing.";
+ft_same([[3], [3], []], [$list()['review'], $list(3)['review'], $list(1)['review']], 'one is not');
+$html = $drawn($list(3), 3);
+ft_check(str_contains($html, '<p class="bd-notice">Connection needs review: ') && str_contains($html, 'href="bitdefender.php?tab=setup&amp;client_id=3">Open Client setup</a>') && $said($list(3), 3) === $notNone, 'its own page says so, and an empty list is no good news');
+ft_same(['Nothing found among the detections listed here. Clear the search', $notNone], [$said($list(3, ['q' => 'x']), 3, ['q' => 'x']), $said($list(view: ['kind' => 'phishing']), 0, ['kind' => 'phishing']) === str_replace('No ', 'No phishing ', $notNone) ? $notNone : ''], 'nor in a search or for all clients');
+$companies(false, false);
+$html = $drawn($list(1), 1);
+ft_same([[1], true, true], [$numbers($list(1)), str_contains($html, 'Connection needs review: '), str_contains($html, 'data-bd-detection-row')], 'what is saved stays');
+ft_same($notNone, $said($list(1, [], $desk(11)), 1), 'one of its computers without any');
+$html = $drawn($list(), 0);
+ft_same([[1], true], [$numbers($list()), str_contains($html, '<p class="bd-notice">Connection needs review: Acme, Birch. ')], 'all clients: they are named, above the list');
+$save(3, 'detections', [], 'not_connected');
+ft_same([], $list(3)['review'], 'one that is not connected has its own notice');
+$pdo->exec("DELETE FROM bitdefender_saved_status WHERE kind='companies'");
 
 /* ── The number beside a computer is what the tab shows for it ── */
 $beside = static function (int $client, bool $on = true, ?int $now = null) use ($pdo, $source, $clients, $clock): array {

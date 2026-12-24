@@ -38,7 +38,7 @@ $list = ['rows' => [$row(bd_test_detection(1, ['at' => '2026-12-22T09:30:00Z']),
         $row(bd_test_detection(3, ['kind' => 'phishing', 'name' => 'phishing', 'object' => 'login.bad.example', 'outcome' => 'blocked', 'amount' => 3])),
         $row(bd_test_detection(4, ['kind' => 'ransomware', 'name' => 'remote', 'object' => '', 'outcome' => 'reported', 'amount' => 1200]))],
     'counts' => ['' => 4, 'malware' => 2, 'phishing' => 1, 'ransomware' => 1], 'matches' => 4, 'page' => 1, 'pages' => 1, 'answered' => 1, 'total' => 1, 'covered' => 1, 'oldest' => $now - 360, 'newest' => $now - 360,
-    'expired' => null, 'late' => 0, 'failed' => [], 'unknown' => ['not_connected' => [], 'unread' => [], 'expired' => []], 'cut' => [], 'aged' => false, 'agent' => null, 'placed' => true, 'since' => null, 'matched_at' => null,
+    'expired' => null, 'late' => 0, 'failed' => [], 'unknown' => ['not_connected' => [], 'unread' => [], 'expired' => []], 'cut' => [], 'aged' => false, 'review' => [], 'agent' => null, 'placed' => true, 'since' => null, 'matched_at' => null,
     'delivery' => ['state' => 'on', 'checked_at' => '2026-12-22T14:20:00Z', 'since' => '2026-12-20T08:15:00Z', 'current' => true]];
 $names = [21 => 'Dune & Co', 22 => 'Harbor <b>', 23 => 'Alder', 24 => 'Bay', 25 => 'Cove', 26 => 'Dock', 27 => 'Echo'];
 $draw = static function (array $change = [], array $view = [], int $client = 21) use ($list, $names, $now): string {
@@ -116,6 +116,24 @@ dv_check($said($draw(['aged' => true] + $late + $none)) === 'No detections from 
     'what it had is too old by now, which only matters while newer ones may be missing');
 dv_check($said($draw($late + $none, ['q' => 'pc'])) === 'Nothing found among the detections listed here. Clear the search', 'a search in an older list');
 dv_check($said($draw($none, ['q' => 'pc'])) === 'No detections match your search. Clear the search' && $said($draw($none, ['q' => 'pc', 'kind' => 'malware'])) === 'No malware detections match your search. Clear the search', 'a search in a list that is known');
+foreach (['busy' => 'the Security Gateway was busy', 'slow' => 'the Security Gateway took too long to answer', 'unavailable' => 'the Security Gateway gave no usable answer'] as $code => $sentence) {
+    $html = $draw(['failed' => [21 => ['at' => $now - 60, 'code' => $code, 'shown' => true]]]);
+    dv_check(str_contains($html, "data-bd-failed>The last try, 1 minute ago (14:30 UTC), failed: $sentence. The earlier answer is shown. Milepost keeps trying.</p>"), "a failure is not Bitdefender's: $code");
+}
+$html = $draw(['review' => [21]]);
+dv_check(str_contains($html, '<p class="bd-notice">Connection needs review: this client&#039;s Bitdefender company is not available right now, so new detections don&#039;t reach Milepost. <a href="bitdefender.php?tab=setup&amp;client_id=21">Open Client setup</a></p>')
+    && substr_count($html, 'data-bd-detection-row') === 4, 'one client whose company is not available');
+$html = $draw(['review' => [22, 23, 24, 25, 26, 27]] + $none, client: 0);
+dv_check(str_contains($html, '<p class="bd-notice">Connection needs review: Alder, Bay, Cove, Dock, Echo and 1 more. New detections don&#039;t reach Milepost while a client&#039;s Bitdefender company is not available.</p>')
+    && $said($html) === "No detections are listed here. That doesn't mean that Bitdefender found nothing.", 'all clients, some of them so');
+
+/* ── No clients at all ── */
+$empty = $silent + ['total' => 0] + $list;
+ob_start();
+mp_bd_saved_section('detections', 0, 'Detections', 'x', 'token', static fn() => mp_bd_detections_render_results($empty, ['kind' => '', 'q' => '', 'page' => 1], 0, [], $now), clients: false);
+$nobody = (string)ob_get_clean();
+dv_check(str_contains($nobody, '<p class="bd-empty">There are no clients to show yet.</p>') && !str_contains($nobody, 'Open a client') && !str_contains($nobody, 'bd-computer-tools'), 'that is said, and nobody is told to open one');
+dv_check(!str_contains($draw($unknown(['not_connected' => [22]]) + $silent, client: 0), 'There are no clients'), 'not when there is one');
 $cut = ['cut' => [21 => [3412, 200]]];
 dv_check(str_contains($draw($cut), '<p class="bd-notice">The newest 200 of 3,412 detections are here.</p>') && str_contains($draw($cut, client: 0), 'Dune &amp; Co: The newest 200 of 3,412 detections are here.'), 'a list that was cut says so');
 foreach ([['q' => 'pc'], ['kind' => 'ransomware']] as $view) dv_check(str_starts_with($said($draw($cut + $none, $view)), 'Nothing found among the detections listed here. Milepost has received more than are listed.'), 'nothing in a list that was cut is not "none"');

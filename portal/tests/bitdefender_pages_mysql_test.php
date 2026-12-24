@@ -229,7 +229,7 @@ $one = 'bitdefender.php?tab=computers&client_id=1&agent_id=10';
 $live = 'bitdefender_review.php?client_id=1&agent_id=10';
 [$status, $html, $headers] = $send(3, $one);
 ft_same([200, []], [$status, $asked()], 'the page of one computer asks nothing');
-ft_check(str_contains($html, 'data-bd-panel-src="bitdefender_review.php?client_id=1&amp;agent_id=10&amp;fragment=1"') && preg_match('~<strong>From the last check, [^<]+ ago \(\d\d:\d\d UTC\):</strong>~', $html) === 1 && !str_contains($html, 'review_token'), 'it knows the last check and offers no installation');
+ft_check(str_contains($html, 'data-bd-panel-src="bitdefender_review.php?client_id=1&amp;agent_id=10&amp;fragment=1"') && preg_match('~<strong>From the last check, [^<]+ ago \((?:[A-Z][a-z]{2} \d{1,2}, )?\d\d:\d\d UTC\):</strong>~', $html) === 1 && !str_contains($html, 'review_token'), 'it knows the last check and offers no installation');
 preg_match('/connect-src ([^;]+)/', $headers['content-security-policy'] ?? '', $connect);
 ft_check(str_ends_with($connect[1] ?? '', '/bitdefender_review.php') && !str_contains($connect[1], ' '), 'its script may ask for the review and nothing else: ' . ($connect[1] ?? ''));
 ft_check(!str_contains($headers['content-security-policy'], 'westy.8westit.com') && !str_contains($html, 'name="q" type="search" placeholder="Search Milepost'), 'in the shell for pages with secrets');
@@ -401,6 +401,14 @@ tenant_bind(1);
 $own = $send(1, 'bitdefender.php?tab=detections')[1];
 ft_same([true, false], [str_contains($own, 'Bad &lt;script&gt;'), str_contains($own, 'Foreign')], 'it is not among all clients');
 ft_same(404, $send(1, 'bitdefender.php?tab=detections&client_id=2')[0], 'nor does its client open');
+// A tenant without a client.
+$pdo->exec('SET FOREIGN_KEY_CHECKS=0');
+$pdo->exec('UPDATE clients SET tenant_id=9 WHERE tenant_id=1');
+$html = $send(1, 'bitdefender.php?tab=detections')[1];
+ft_same([true, false, true], [str_contains($html, 'There are no clients to show yet.'), str_contains($html, 'Open a client'), str_contains($send(1, 'bitdefender.php?tab=threats')[1], 'Open a client')], 'is told so, on this tab');
+$pdo->exec('UPDATE clients SET tenant_id=1 WHERE tenant_id=9');
+$pdo->exec('SET FOREIGN_KEY_CHECKS=1');
+ft_check(str_contains($send(1, 'bitdefender.php?tab=detections')[1], 'Open a client to check it now.'), 'everybody else gets the hint');
 // Whoever is neither an administrator nor a technician.
 $pdo->exec('ALTER TABLE users MODIFY role VARCHAR(20) NOT NULL');
 $pdo->exec("UPDATE users SET role='viewer' WHERE id=3");

@@ -393,6 +393,8 @@ const SCREEN_STATES = {
     { state: 'detections-one-client', query: 'tab=detections&client_id=10', connected: true, roles: ['tech'] },
     { state: 'detections-none', query: 'tab=detections&client_id=20', connected: true, roles: ['tech'] },
     { state: 'detections-not-sending', query: 'tab=detections&client_id=20', dataset: 'progress', connected: true, roles: ['tech'] },
+    { state: 'detections-company-suspended', query: 'tab=detections&client_id=30', connected: true, roles: ['tech'] },
+    { state: 'detections-no-clients', query: 'tab=detections', dataset: 'empty', connected: true, roles: ['tech'] },
     { state: 'connected-packages', query: 'tab=products', connected: true },
     { state: 'connected-client-packages', query: 'tab=products&client_id=10', connected: true, roles: ['tech'] },
     { state: 'connected-history', query: 'tab=deployments', dataset: 'progress', connected: true, roles: ['tech'] },

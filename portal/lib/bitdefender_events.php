@@ -155,8 +155,8 @@ function mp_bd_events_due(PDO $pdo, string $slug, array $raw, array $marks, int 
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $row) $known["{$row['kind']} {$row['scope_id']} {$row['customer_id']}"] = $row;
     $time = static fn(?string $at): int => $at === null ? 0 : strtotime($at . ' UTC');
     $due = [];
-    // An incident's answer from the second of the mark is renewed once more: nobody knows which came first.
-    foreach (['detections' => ['detections_at', MP_BD_DETECTION_STORED_SECONDS], 'incidents' => ['incidents_at', 1]] as $kind => [$field, $settles]) {
+    // A mark is without its fraction of a second. So an answer from the very second is renewed once more: nobody knows which came first.
+    foreach (['detections' => ['detections_at', MP_BD_DETECTION_STORED_SECONDS + 1], 'incidents' => ['incidents_at', 1]] as $kind => [$field, $settles]) {
         if (mp_bd_saved_config($slug, $raw, $kind) === null) continue;
         foreach ($marks as $mark) {
             $client = (int)($clients[$mark['customer_id']] ?? 0);
@@ -194,7 +194,13 @@ function mp_bd_events_pass(PDO $pdo, string $slug, array $raw, int $deadline, ?c
     $total[$read['ok'] ? 'marks' : 'unread']++;
     if (!$read['ok']) return $total;
     foreach (mp_bd_events_due($pdo, $slug, $raw, $read['data']['items'], $time()) as [$since, $client, $kind]) {
-        if ($left() < mp_bd_saved_seconds($kind, null, null)) {
+        $needs = mp_bd_saved_seconds($kind, null, null);
+        if ($kind === 'incidents') {
+            // More than 300 come as two lists, and the second one waits for its turn too.
+            $saved = mp_bd_saved_read($pdo, mp_bd_saved_source($slug, $raw), [$client], ['incidents'])[$client]['incidents'] ?? null;
+            if (($saved['payload']['total'] ?? 0) > 300) $needs += MP_BD_SAVED_INCIDENT_PACE_SECONDS;
+        }
+        if ($left() < $needs) {
             $total['left']++;
             continue;
         }

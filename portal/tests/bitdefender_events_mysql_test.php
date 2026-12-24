@@ -103,8 +103,11 @@ $g->marks = [1 => [null, $now - 100]];
 $set(1, 'detections', $now - 71);
 ft_same(['1 detections'], $pass()[0], 'an answer 29 seconds after the mark may be without it');
 ft_same([], $pass()[0], 'the next one is not');
+// A mark is without its fraction of a second, so the 30th second after it may still be too early.
 $set(1, 'detections', $now - 70);
-ft_same([], $pass()[0], 'nor is one 30 seconds after it');
+ft_same(['1 detections'], $pass()[0], 'one 30 seconds after it may be too');
+$set(1, 'detections', $now - 69);
+ft_same([], $pass()[0], 'but not one 31 seconds after it');
 $set(1, 'detections', $now - 71, $now - 300);
 ft_same(['1 detections'], $pass()[0], 'one that began too early and has no answer yet is asked again too');
 $g->marks = [1 => [null, $now - 5]];
@@ -200,6 +203,16 @@ $g->takes = ['incidents' => 20];
 [$asked, $total] = $pass();
 ft_same([['1 detections', '3 detections', '1 incidents', '5 incidents'], 1], [$asked, $total['left']], 'two clients wait for their turn at Bitdefender, the third doesn\'t fit any more');
 ft_same([['3 incidents'], 0], [$pass()[0], $pass()[1]['left']], 'and is the first of the next run');
+$g->takes = [];
+// A client with more than 300 incidents needs two lists, and the second one waits for its turn too.
+$g->marks = [1 => [$now - 50, null], 3 => [$now - 40, null]];
+foreach ([[300, 43, ['1 incidents', '3 incidents'], 0], [301, 43, ['3 incidents'], 1], [301, 44, ['1 incidents', '3 incidents'], 0], [300, 22, [], 2]] as [$incidents, $seconds, $begun, $waits]) {
+    $old();
+    $pdo->exec("UPDATE bitdefender_saved_status SET payload = JSON_SET(payload, '$.d.total', $incidents) WHERE kind='incidents' AND scope_id=1");
+    [$asked, $total] = $pass(seconds: $seconds);
+    ft_same([$begun, $waits], [$asked, $total['left']], "$incidents incidents and $seconds seconds left");
+}
+$g->marks = [1 => [$now - 50, $now - 50], 3 => [$now - 40, $now - 40], 5 => [$now - 45, null]];
 $old();
 $g->takes = ['detections' => 500];
 [$asked, $total] = $pass(seconds: 40);
