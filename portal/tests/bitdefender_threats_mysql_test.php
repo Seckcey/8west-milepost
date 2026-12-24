@@ -188,4 +188,20 @@ $sorted = static function (array $counts): array { ksort($counts); return $count
 ft_same([11 => 2, 12 => 1], array_intersect_key($sorted($counts(1)), [11 => 0, 12 => 0]), 'open ones on a linked computer');
 ft_same([2, 0], [$counts(0)[11], $counts(0)[30]], 'also among all clients; what is not known counts nothing');
 ft_same([0], array_values(array_unique($counts(1, false))), 'and nothing at all while the switch is off');
+
+/* ── Whose computer it is: a name alone never says so ── */
+foreach ([14, 15] as $id) $agent->execute([$id, 1, bin2hex(random_bytes(32)), 'SHARED-NAME', "Desk $id"]);
+// An earlier version kept a shared name as the link, before anything proved it.
+$pdo->prepare("INSERT INTO bitdefender_deployments(tenant_id,agent_id,package_ref,package_name,state,correlation_id,idempotency_key,requested_by,ticket_hash,endpoint_ref,match_confidence)
+    VALUES(1,14,?,'Sample','awaiting_enrollment',UUID(),UUID(),1,SHA2(UUID(),256),?,'high')")->execute(['pkg_' . str_repeat('a', 32), $ep(14)]);
+$g->computers[1][] = ['name' => 'SHARED-NAME'] + $endpoint(14);
+$g->incidents[1] = [bd_test_incident(108, $on(14))];
+ft_same(['saved', 'saved'], [$refresh(1), $refresh(1, 'computers')], 'a threat on the record of two computers with one name');
+$whose = static fn(): array => [$list(1)['rows'][0]['agent']['id'] ?? null, $counts(1)[14], $counts(1)[15], $numbers($list(1, [], ['id' => 14])), $numbers($list(1, [], ['id' => 15]))];
+ft_same([null, 0, 0, [], []], $whose(), 'belongs to neither of them');
+$installation = $pdo->prepare('UPDATE bitdefender_deployments SET state=?, match_confidence=? WHERE agent_id=14');
+foreach ([['awaiting_enrollment', 'confirmed'], ['succeeded', 'high']] as $proof) {
+    $installation->execute($proof);
+    ft_same([14, 1, 0, [108], []], $whose(), 'until it is proven: ' . implode(', ', $proof));
+}
 echo "PASS bitdefender threats\n";

@@ -51,14 +51,12 @@ function mp_bd_threat_computers(PDO $pdo, array $answers, int $clientId): array
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $agent) $agents[(int)$agent['client_id']][(int)$agent['id']] = $agent;
     $links = bd_deploy_linked_installations($pdo);
     try { $decisions = bd_match_decision_rows($pdo); }
-    catch (BdMatchAnswersUnavailable) { $decisions = []; /* Then fewer names are links. */ }
+    catch (BdMatchAnswersUnavailable) { $decisions = []; /* Then fewer computers are known. */ }
     $out = [];
     foreach ($answers as $client => $answer) {
         $computers = $answer['computers'] ?? null;
         if (!isset($agents[$client]) || !mp_bd_saved_usable($computers) || $computers['payload'] === null) continue;
-        foreach (mp_bd_saved_links($computers['payload'], $links, $decisions, $agents[$client], tenant_require()) as $endpoint) {
-            if ($endpoint['milepost_linked']) $out[$client][$endpoint['endpoint_ref']] = $agents[$client][$endpoint['milepost_agent_id']];
-        }
+        foreach (mp_bd_threat_links($computers['payload'], $links, $decisions, $agents[$client], tenant_require()) as $ref => $agent) $out[$client][$ref] = $agents[$client][$agent];
     }
     return $out;
 }

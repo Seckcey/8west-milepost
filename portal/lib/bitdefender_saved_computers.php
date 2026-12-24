@@ -68,6 +68,19 @@ function mp_bd_saved_links(array $endpoints, array $links, array $decisions, arr
 }
 
 /**
+ * On whose computer a threat is: the records on this client's list that belong to one of its computers for certain, by a
+ * finished installation or an answer from staff. A shared name alone says nothing here, unlike in mp_bd_saved_links().
+ *
+ * @return array<string,int> endpoint_ref => the computer
+ */
+function mp_bd_threat_links(array $endpoints, array $installations, array $decisions, array $agents, int $tenant): array
+{
+    $refs = array_column($endpoints, null, 'endpoint_ref');
+    $proven = array_filter(bd_deploy_links_from($installations, $decisions, null), static fn(array $link): bool => $link['proven'] && isset($refs[$link['endpoint_ref']]));
+    return array_filter(array_column(mp_bd_workspace_links($endpoints, $proven, $agents, $tenant), 'milepost_agent_id', 'endpoint_ref'));
+}
+
+/**
  * The record of an installation that is not linked to one yet, chosen as the live check does (bd_customer_reconcile):
  * the only one with this computer's name, unless Milepost would have to ask (bd_customer_must_ask). For showing only, so
  * nothing is saved, and nothing is read here: the list may hold many of them.
@@ -207,9 +220,10 @@ function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $cl
         $incidents = $answers[$id]['incidents'] ?? null;
         $open = !mp_bd_saved_usable($incidents) || $incidents['state'] !== 'ok' ? []
             : array_count_values(array_column(array_column(array_filter($incidents['payload']['items'], 'mp_bd_incident_is_open'), 'computer'), 'endpoint_ref'));
-        $linked = $report['state'] === 'ok' && ($clientId > 0 || $open !== []) ? mp_bd_saved_links($endpoints, $links, $decisions, $agents, $tenant) : [];
         $threatened = [];
-        foreach ($linked as $endpoint) if ($endpoint['milepost_linked']) $threatened[$endpoint['milepost_agent_id']] = $open[$endpoint['endpoint_ref']] ?? 0;
+        if ($report['state'] === 'ok' && $open !== []) {
+            foreach (mp_bd_threat_links($endpoints, $links, $decisions, $agents, $tenant) as $ref => $agent) $threatened[$agent] = $open[$ref] ?? 0;
+        }
         $byAccount = !$customersOn || $report['state'] === 'not_connected';
         $last = $byAccount ? $accountList : (($own['state'] ?? '') === 'ok' ? $own : null);
         if (($last['level'] ?? '') === 'expired') $result['expired'] = max($result['expired'] ?? 0, $last['checked_at']);
@@ -237,7 +251,7 @@ function mp_bd_saved_computers(PDO $pdo, string $source, array $clients, int $cl
                 'sort' => [$order[$status['key']], !$noAv, mb_strtolower($name), $agent]];
         }
         if ($clientId > 0 && $report['state'] === 'ok') {
-            $result['unlinked'] = array_values(array_filter($linked, static fn(array $endpoint): bool => !$endpoint['milepost_linked']));
+            $result['unlinked'] = array_values(array_filter(mp_bd_saved_links($endpoints, $links, $decisions, $agents, $tenant), static fn(array $endpoint): bool => !$endpoint['milepost_linked']));
             $result['reported'] = count($endpoints);
             $result['active_licenses'] = count(array_filter($endpoints, static fn(array $e): bool =>
                 ($e['detail_state'] ?? '') === 'complete' && ($e['license_state'] ?? '') === 'active'));
