@@ -249,6 +249,12 @@ ft_same([[0, 0, 0], 1, $wrong], [$sweep($later + 550), count($rows('SELECT id FR
     'also once it is known whose record it is: there is no second alert');
 $pdo->prepare("UPDATE alerts SET status='resolved' WHERE instance=?")->execute([bd_test_incident_ref(35)]);
 ft_same($wrong, $notes(at: $later + 550), 'nor does closing the wrong one hide the threat');
+// The other computer went to another client, where the answer about its record counts no more, and a third one has that record now.
+$pdo->exec('UPDATE agents SET client_id=3 WHERE id=36');
+ft_same($wrong, $notes(at: $later + 550), 'an alert goes with its computer');
+$link(38, 1, 1, 36);
+ft_same([['text' => 'The alerts of 2 open threats are on the wrong computers, because the answers about their Bitdefender records were changed.', 'href' => 'bitdefender.php?tab=threats&client_id=1']],
+    $notes(at: $later + 550), 'until its record is known to be another one\'s');
 $save(1, 'incidents', $list([]), $later + 560);
 ft_same([[0, 0, 1], []], [$sweep($later + 560), $notes(at: $later + 560)], 'until it is dealt with');
 
