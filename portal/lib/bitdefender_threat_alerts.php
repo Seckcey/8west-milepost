@@ -47,7 +47,10 @@ function mp_bd_threat_alert_open(array $incident): bool
     return in_array($incident['status'], ['open', 'in_progress'], true);
 }
 
-/** Each client's list while it still counts. agents: which computer of this client a record is, or null while that is not known. */
+/**
+ * Each client's list while it still counts. agents: which computer of this client a record is, or null while that is not
+ * known. closes: it is new and no check failed since, so it may close alerts.
+ */
 function mp_bd_threat_alert_lists(PDO $pdo, array $answers): array
 {
     $usable = static fn(?array $answer): bool => ($answer['state'] ?? '') === 'ok' && in_array($answer['level'], ['current', 'late'], true);
@@ -66,7 +69,8 @@ function mp_bd_threat_alert_lists(PDO $pdo, array $answers): array
             $known = array_filter($links, static fn(array $link): bool => isset($known[$link['endpoint_ref']]));
             $linked = array_column(mp_bd_workspace_links($endpoints, $known, $agents[$client] ?? [], tenant_require()), 'milepost_agent_id', 'endpoint_ref');
         }
-        $lists[$client] = $answer['incidents']['payload'] + ['agents' => $linked];
+        $lists[$client] = $answer['incidents']['payload'] + ['agents' => $linked,
+            'closes' => $answer['incidents']['level'] === 'current' && $answer['incidents']['failed_at'] === null];
     }
     return $lists;
 }
@@ -107,7 +111,8 @@ function mp_bd_threat_alerts_sweep(PDO $pdo, string $slug, array $raw, ?int $now
                 if ($row !== null && ($row['status'] === 'resolved' || (int)$row['client_id'] !== $client)) continue;
                 $severity = mp_bd_threat_alert_severity($incident);
                 if (!mp_bd_threat_alert_open($incident)) {
-                    if ($row !== null && $incident['status'] !== 'unknown') $close($row);
+                    // Also on a cut list: this is what Bitdefender says about this incident.
+                    if ($row !== null && $list['closes'] && $incident['status'] !== 'unknown') $close($row);
                 } elseif ($row === null) {
                     $agent = (int)($list['agents'][$incident['computer']['endpoint_ref'] ?? ''] ?? 0);
                     $rule = "bitdefender_threat:$client:$ref";
@@ -125,7 +130,7 @@ function mp_bd_threat_alerts_sweep(PDO $pdo, string $slug, array $raw, ?int $now
                 }
             }
             // A list that holds every open incident and not this one says that it is done.
-            if ($list['open_total'] > count(array_filter($list['items'], 'mp_bd_threat_alert_open'))) continue;
+            if (!$list['closes'] || $list['open_total'] > count(array_filter($list['items'], 'mp_bd_threat_alert_open'))) continue;
             foreach (array_diff_key($rows, $listed) as $row) if ($row['status'] !== 'resolved' && (int)$row['client_id'] === $client) $close($row);
         }
         return $totals;

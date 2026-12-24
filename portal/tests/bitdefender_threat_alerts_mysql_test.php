@@ -143,9 +143,17 @@ $open = static fn(): int => count($rows("SELECT id FROM alerts WHERE status<>'re
 $save(1, 'incidents', $list([], ['open_total' => 1, 'total' => 1]), $now + 600);
 ft_same([[0, 0, 0], 4], [$sweep($now + 600), $open()], 'a cut list closes nothing');
 $save(1, 'incidents', $list([$second[3]]), $now + 600);
-$save(1, 'incidents', 'failed', $now + 700);
+ft_same([[0, 0, 0], 4], [$sweep($now + 600 + 3601), $open()], 'nor one that is late');
 ft_same([[0, 0, 0], 4], [$sweep($now + 600 + 86401), $open()], 'nor one that is too old');
-ft_same([[0, 0, 3], 'open critical'], [$sweep($now + 700), $state(13)], 'a complete list closes what it no longer has, also when a check failed since');
+$save(1, 'incidents', 'failed', $now + 700);
+ft_same([[0, 0, 0], 4], [$sweep($now + 700), $open()], 'nor one after which a check failed');
+$save(1, 'incidents', $list([$second[3]]), $now + 750);
+ft_same([[0, 0, 3], 'open critical'], [$sweep($now + 750), $state(13)], 'a complete and current list closes what it no longer has');
+$dealt = $incident(13, ['score' => 90, 'status' => 'closed', 'closed_at' => $stamp($now)]);
+$save(1, 'incidents', $list([$dealt]), $now + 760);
+ft_same([0, 0, 0], $sweep($now + 760 + 3601), 'an incident closed on a late list');
+$save(1, 'incidents', 'failed', $now + 770);
+ft_same([[0, 0, 0], 'open critical'], [$sweep($now + 770), $state(13)], 'or before a failed check keeps its alert too');
 $save(1, 'incidents', 'refused', $now + 800);
 ft_same([[0, 0, 0], 1], [$sweep($now + 800), $open()], 'no answer closes nothing');
 
