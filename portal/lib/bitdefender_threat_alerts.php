@@ -14,7 +14,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/alerts.php';
 require_once __DIR__ . '/bitdefender_incidents.php';
 require_once __DIR__ . '/bitdefender_saved_status.php';
-require_once __DIR__ . '/bitdefender_saved_computers.php';   // mp_bd_threat_links()
+require_once __DIR__ . '/bitdefender_workspace.php';   // mp_bd_threat_links()
 require_once __DIR__ . '/bitdefender_deploy_store.php';
 
 /** Incidents created from this time on get an alert. Null while alerts for threats are off. */
