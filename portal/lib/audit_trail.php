@@ -563,6 +563,7 @@ const MP_AUDIT_ACTION_LABELS = [
     'bitdefender_auto_setup'     => 'Started automatic Bitdefender setup for a client',
     'bitdefender_auto_retry'     => 'Retried automatic Bitdefender setup for a client',
     'bitdefender_edr_choice'     => 'Changed the EDR choice for a client',
+    'bitdefender_threat_viewed'  => 'Opened the details of a Bitdefender threat',
     'bitdefender_auto_backfill'  => 'Queued Bitdefender backfill setup for a client',
     'bitdefender_auto_submit'    => 'Submitted automatic Bitdefender creation for a client',
     'bitdefender_auto_result'    => 'Recorded an automatic Bitdefender setup result for a client',
@@ -663,6 +664,7 @@ function mp_audit_action_label(string $code, string $detail = ''): string
  * first.
  */
 const MP_AUDIT_SUBJECT_KEYS = [
+    'bitdefender_threat_viewed' => 'client=',
     'deploy_create' => 'client=', 'lan_cred_add' => 'client=', 'policy_group_add' => 'client=',
     'user_set_email' => 'user_id=', 'user_delete' => 'user_id=', 'user_restore' => 'user_id=',
     'customer_monitoring_save' => 'client#', 'network_map.edit' => 'client#',
