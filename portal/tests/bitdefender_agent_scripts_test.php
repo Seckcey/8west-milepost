@@ -37,6 +37,8 @@ foreach (['prepare', 'find', 'delete'] as $name) {
     sc_same(true, str_contains($texts[$name], '[IO.FileAttributes]::ReparsePoint) { return \'link\' }'), "$name: a link is a link");
     sc_same(true, preg_match('/^  Confirm-Folder$/m', $texts[$name]) === 1, "$name: looks at the folder first");
 }
+$folder = strpos($texts['prepare'], "\n  if (\$kind -eq 'folder') { Confirm-Folder }\n");
+sc_same(true, $folder !== false && $folder < strpos($texts['prepare'], '::GetFileSystemEntries(') && $folder < strpos($texts['prepare'], '::SetAttributes(') && $folder < strpos($texts['prepare'], '::Delete('), 'prepare looks at a folder that is there before it touches anything in it');
 sc_same(true, strpos($texts['find'], "\n  Confirm-Folder\n") < strpos($texts['find'], 'GetFiles()'), 'find looks at the folder before it reads it');
 sc_same(true, strpos($texts['delete'], "\n  Confirm-Folder\n") < strpos($texts['delete'], '::Delete('), 'delete looks at the folder before it deletes');
 sc_same(1, substr_count($texts['delete'], '::Delete('), 'delete deletes one thing');

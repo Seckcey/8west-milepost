@@ -45,7 +45,7 @@
         headers: { Accept: 'text/html' }, signal: controller.signal
       });
       if (!(response.headers.get('X-Milepost-Fragment') || '').startsWith('bitdefender-') || (response.status !== 200 && response.status !== 503)) throw new Error('Unexpected answer');
-      if (card.querySelector('details[open] form')) return again(30);   // someone reads it before pressing its button
+      if (card.querySelector('details[open]')) return again(30);   // someone is reading it
       const parsed = new DOMParser().parseFromString(await response.text(), 'text/html');
       const next = parsed.body.firstElementChild;
       if (!next || next.id !== card.id || next.nextElementSibling) throw new Error('Missing section');

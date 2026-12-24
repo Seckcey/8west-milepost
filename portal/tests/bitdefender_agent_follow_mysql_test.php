@@ -106,6 +106,23 @@ $tell(static function (object $g) use ($form, $ref): void {
 $pass();
 $same([0, 1, (int)$one('SELECT id FROM bitdefender_actions')], [$sent(), $count('bitdefender_actions'), (int)$work()['action_id']], 'the second one takes the change of the first and sends nothing');
 
+// It was refused, and the process ended before that was written down: the refusal still ends it.
+$collecting();
+$tell(static fn(object $g) => $g->fail = ['act' => [409, 'computer_changed']]);
+$pass();
+$pdo->exec("UPDATE bitdefender_agent_work SET step='collect', reason='', action_id=NULL, ended_at=NULL, open_key='logs:10', step_at=step_at - INTERVAL 1 SECOND");
+$tell(static fn(object $g) => $g->fail = []);
+$pass();
+$same([['failed', 'collect_refused', true], 0, 1], [$is(), $sent(), $count('bitdefender_actions')], 'a refusal nobody read yet is not asked again');
+// It took too long to begin, so nothing left the Gateway: Bitdefender did not try anything.
+foreach ([['null', 'collect_refused'], ['"2026-12-24T10:00:00Z"', 'collect_failed']] as [$at, $why]) {
+    $collecting();
+    $pass();
+    $pdo->exec("UPDATE bitdefender_actions SET state='failed', reason='refused_busy', settled_at=UTC_TIMESTAMP(), open_key=NULL, result_json='{\"sent_at\":$at}'");
+    $pass();
+    $same(['failed', $why, true], $is(), "sent at $at");
+}
+
 /* ── A new name at Bitdefender ── */
 $collecting();
 $tell(static fn(object $g) => $g->fail = ['act' => [409, 'computer_changed']]);
@@ -119,7 +136,7 @@ $same([$before, true], [$count('bitdefender_actions'), str_contains(mp_bd_agent_
 $collecting();
 $tell(static fn(object $g) => $g->fail = ['act' => [409, 'computer_offline']]);
 $pass();
-$same([['collect', 'offline', false], null, 'refused'], [$is(), $work()['action_id'], $one('SELECT state FROM bitdefender_actions')], 'it waits');
+$same([['collect', 'bitdefender_offline', false], null, 'refused'], [$is(), $work()['action_id'], $one('SELECT state FROM bitdefender_actions')], 'it waits');
 $pass();
 $same([2, 2], [$count('bitdefender_actions'), $count('bitdefender_actions', "idempotency_key<>'' AND state='refused'")], 'each time it is asked with a form of its own');
 $tell(static function (object $g): void { $g->fail = []; $g->sent = []; });
@@ -230,6 +247,24 @@ $same(1, mp_bd_uninstall_follow($pdo)['begun'], 'the next run begins it');
 $open = (int)$work('removal')['id'];
 $pdo->exec('UPDATE bitdefender_actions SET agent_id=10');
 $same([['begun' => 0, 'refused' => 0, 'failed' => 0], $open], [mp_bd_uninstall_follow($pdo), (int)$work('removal')['id']], 'while an earlier check of the same computer is open, the next one waits');
+
+$pdo->exec('DELETE FROM bitdefender_agent_work');
+$last = (int)$one('SELECT MAX(id) FROM bitdefender_actions');
+$same([1, $last, 0], [mp_bd_uninstall_follow($pdo)['begun'], (int)$work('removal')['action_id'], (static function () use ($pdo): int { $pdo->exec("UPDATE bitdefender_agent_work SET ended_at=UTC_TIMESTAMP(), open_key=NULL"); return mp_bd_uninstall_follow($pdo)['begun']; })()],
+    'only the last uninstall of a computer is checked, never an earlier one after it');
+$pdo->exec('DELETE FROM bitdefender_agent_work');
+$same(['begun' => 0, 'refused' => 0, 'failed' => 0], mp_bd_uninstall_follow($pdo, hrtime(true)), 'without time left it begins nothing');
+// Someone holds the tenant: it waits a few seconds and not most of a minute.
+$other = new PDO('mysql:host=' . getenv('MILEPOST_TEST_DB_HOST') . ';port=' . (getenv('MILEPOST_TEST_DB_PORT') ?: 3306) . ';charset=utf8mb4;dbname=' . $one('SELECT DATABASE()'),
+    getenv('MILEPOST_TEST_DB_USER'), (string)getenv('MILEPOST_TEST_DB_PASS'), [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+$other->beginTransaction();
+$other->query('SELECT id FROM tenants WHERE id=1 FOR UPDATE')->fetchAll();
+$log = ini_set('error_log', "$app/quiet.log");
+$began = hrtime(true);
+$held = mp_bd_uninstall_follow($pdo);
+ini_set('error_log', (string)$log);
+$other->rollBack();
+$same([0, 1, true], [$held['begun'], $held['failed'], hrtime(true) - $began < 15 * 1_000_000_000], 'a lock does not hold the background job up');
 
 /* ── Two tenants ── */
 $clear();

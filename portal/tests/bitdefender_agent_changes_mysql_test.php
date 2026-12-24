@@ -80,7 +80,7 @@ $cases = [
     ['set_module', $off, ['firewall' => 'disabled'], 'Switch Firewall off', 'PC-10: Firewall was switched off.'],
     ['set_module', ['module' => 'edr_sensor', 'enabled' => true], [], 'Switch EDR sensor on', 'PC-10: EDR sensor was switched on.'],
     ['uninstall', [], null, 'Uninstall Bitdefender', "PC-10 was taken off the client's list at Bitdefender, and Bitdefender made the uninstall task. A computer that is off gets the task later."],
-    ['collect_logs', [], null, "Collect Bitdefender's logs", "Bitdefender's logs were saved on PC-10."],
+    ['collect_logs', [], null, "Collect Bitdefender's logs", "Bitdefender finished collecting its logs on PC-10. Whether Milepost got the file is on the page of this computer."],
 ];
 foreach ($cases as [$kind, $request, $after, $label, $done]) {
     $row = $ask($kind, $request)['row'];

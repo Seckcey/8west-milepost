@@ -28,7 +28,7 @@ const MP_BD_ACTION_KINDS = [
     'set_module' => ['feature' => 'modules', 'label' => 'Switch a module', 'done' => '%s: a module was switched'],
     // Neither proves more: whether the program is gone, or which file it is, only our own Agent can tell.
     'uninstall' => ['feature' => 'uninstall', 'label' => 'Uninstall Bitdefender', 'done' => "%s was taken off the client's list at Bitdefender, and Bitdefender made the uninstall task. A computer that is off gets the task later"],
-    'collect_logs' => ['feature' => 'logs', 'label' => "Collect Bitdefender's logs", 'done' => "Bitdefender's logs were saved on %s"],
+    'collect_logs' => ['feature' => 'logs', 'label' => "Collect Bitdefender's logs", 'done' => "Bitdefender finished collecting its logs on %s. Whether Milepost got the file is on the page of this computer"],
 ];
 /** Without a known outcome after this long, the email says so. */
 const MP_BD_ACTION_MAIL_AFTER_SECONDS = 900;

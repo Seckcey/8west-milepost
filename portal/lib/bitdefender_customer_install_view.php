@@ -196,14 +196,14 @@ function bd_customer_replacement_steps_render(string $name, string $from, ?int $
       <ol class="bd-help">
         <li>On the old computer: remove Bitdefender yourself. Milepost can't uninstall it. Wait until Bitdefender no longer shows it installed or licensed there.</li>
         <li>Here: record which computer <?= e($name) ?> replaces. That installs nothing.</li>
-        <li>Here: press Install replacement. You have 15 minutes, counted from when you opened the page to record it. Milepost first checks with Bitdefender that the old computer is free, then installs Bitdefender on <?= e($name) ?>.</li>
+        <li>Here: whoever recorded it presses Install replacement. That is possible for 15 minutes, counted from when the page to record it was opened. If they are over, or the installation failed, record the same computer again. Milepost first checks with Bitdefender that the old computer is free, then installs Bitdefender on <?= e($name) ?>.</li>
         <li>Here: when <?= e($name) ?> shows Protected, press Finish replacement. Only then does the included protection belong to <?= e($name) ?>.</li>
       </ol>
     <?php return; endif; ?>
       <ol class="bd-help">
         <li>Here: record which computer <?= e($name) ?> replaces. That installs nothing.</li>
         <li><?php if ($oldId !== null && !$admin): ?>Ask an administrator to uninstall Bitdefender from <?= e($from) ?> in Milepost.<?php elseif ($oldId !== null): ?><a href="bitdefender_agent.php?id=<?= $oldId ?>">Uninstall Bitdefender from <?= e($from) ?></a>.<?php else: ?>On the old computer: uninstall Bitdefender. The link to its page appears here once the replacement is recorded.<?php endif; ?> If Milepost can't uninstall it there, remove it on that computer yourself. Wait until Bitdefender no longer shows it installed or licensed there.</li>
-        <li>Here: press Install replacement. A record lasts 15 minutes, counted from when you opened the page to record it. When they are over, record the same computer again. Milepost first checks with Bitdefender that the old computer is free, then installs Bitdefender on <?= e($name) ?>.</li>
+        <li>Here: whoever recorded it presses Install replacement. A record lasts 15 minutes, counted from when the page to record it was opened. If they are over, or the installation failed, record the same computer again. Milepost first checks with Bitdefender that the old computer is free, then installs Bitdefender on <?= e($name) ?>.</li>
         <li>Here: when <?= e($name) ?> shows Protected, press Finish replacement. Only then does the included protection belong to <?= e($name) ?>.</li>
       </ol>
     <?php

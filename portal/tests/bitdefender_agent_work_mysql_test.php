@@ -177,7 +177,7 @@ $row = $at('collect');
 $action = ['state' => 'refused', 'reason' => 'computer_offline', 'settled_at' => gmdate('Y-m-d H:i:s')] + $action;
 $later(30);
 $row = $step($row);
-ft_same([['collect', 'offline', false, true], null], [$is($row), $row['action_id']], 'off for Bitdefender: nothing was sent, so it may be asked again later');
+ft_same([['collect', 'bitdefender_offline', false, true], null], [$is($row), $row['action_id']], 'off for Bitdefender: nothing was sent, so it may be asked again later');
 $row = $at('find');
 $answer($row, '{"v":1,"ok":true,"file":"ST_PC-1_2026.zip","bytes":123}');
 $later(20, false);

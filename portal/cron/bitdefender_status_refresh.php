@@ -52,7 +52,7 @@ try {
         foreach (mp_bd_actions_pass($pdo, (string)$slug(tenant_require()), $raw, min($deadline, hrtime(true) + 100 * 1_000_000_000)) as $key => $value) {
             if ($value > 0) $total["changes_$key"] = ($total["changes_$key"] ?? 0) + $value;
         }
-        foreach (mp_bd_uninstall_follow($pdo) as $key => $value) if ($value > 0) $total["checks_$key"] = ($total["checks_$key"] ?? 0) + $value;
+        foreach (mp_bd_uninstall_follow($pdo, min($deadline, hrtime(true) + 30 * 1_000_000_000)) as $key => $value) if ($value > 0) $total["checks_$key"] = ($total["checks_$key"] ?? 0) + $value;
         // A minute of its own as well. The last one it begins may still have to ask Bitdefender, and that has to end in time too.
         foreach (mp_bd_agent_work_pass($pdo, mp_bd_agent_logs_collect($pdo, (string)$slug(tenant_require()), $raw),
             min($deadline - MP_BD_AGENT_LOGS_SECONDS * 1_000_000_000, hrtime(true) + 60 * 1_000_000_000)) as $key => $value) {

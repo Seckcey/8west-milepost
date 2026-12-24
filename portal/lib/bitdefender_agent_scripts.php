@@ -67,8 +67,8 @@ function Confirm-Folder {
 PS;
 
 /**
- * An existing folder is never taken over, because someone may still hold it open with the rights it had: it is
- * emptied, removed and made new. Nothing is ever removed inside a subfolder, so a link that appears meanwhile leads
+ * An existing folder with other rights than ours may hold someone's own files: it is left alone, and a person has to look.
+ * Our own is not taken over either, because someone may still hold it open: it is emptied, removed and made new. Nothing is ever removed inside a subfolder, so a link that appears meanwhile leads
  * nowhere: only the link itself, or an empty folder, can go.
  */
 const MP_BD_AGENT_PS_PREPARE = MP_BD_AGENT_PS_FOLDER . <<<'PS'
@@ -78,6 +78,7 @@ try {
   Confirm-Level $root
   $kind = Get-Kind $folder
   if ($kind -ne 'missing' -and $kind -ne 'folder') { Stop-Work 'folder_link' }
+  if ($kind -eq 'folder') { Confirm-Folder }
   try {
     if ($kind -eq 'folder') {
       foreach ($path in [IO.Directory]::GetFileSystemEntries($folder)) {

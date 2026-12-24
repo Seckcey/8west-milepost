@@ -177,6 +177,26 @@ $is('ok',$now,'enrolled again, without an order');
 $order($before,'accepted');
 $is('paid_order',$now,'an order on an earlier enrollment of the same physical computer');
 
+// Enrolled again, and nobody asked for anything since: only the record at Bitdefender ties the two together.
+$underRecord=static function(int $old,string $how)use($p):string {
+    $ref='ep_'.bin2hex(random_bytes(16));
+    if($how==='installation') $p->exec("INSERT INTO bitdefender_deployments(tenant_id,agent_id,package_ref,package_name,state,correlation_id,idempotency_key,requested_by,ticket_hash,endpoint_ref,created_at,updated_at)
+        VALUES(1,$old,'pkg_x','x','succeeded','".bin2hex(random_bytes(8))."','".bin2hex(random_bytes(8))."',1,'".bin2hex(random_bytes(32))."','$ref',UTC_TIMESTAMP(),UTC_TIMESTAMP())");
+    else $p->exec("INSERT INTO bitdefender_match_decisions(tenant_id,agent_id,client_id,company_ref,endpoint_ref,decision) VALUES(1,$old,1,'cmp_x','$ref','same_computer')");
+    $p->exec("UPDATE agents SET is_archived=1 WHERE id=$old");
+    return $ref;
+};
+$with=static fn(int $id,?string $ref):string=>mp_bd_uninstall_check($p,['id'=>$id],$moves,$ref)['reason'];
+foreach(['installation','answer'] as $how) {
+    $old=$computer();$order($old,'accepted');$ref=$underRecord($old,$how);$now=$computer();
+    check($with($now,$ref)==='paid_order',"a paid order of an earlier enrollment with the same record, by its $how");
+    check($with($now,'ep_'.str_repeat('0',32))==='ok','not with another record');
+    [$old]=$place();$ref=$underRecord($old,$how);$now=$computer();
+    check($with($now,$ref)==='place_unclear',"an included place of an earlier enrollment with the same record, by its $how");
+    $old=$computer();$ref=$underRecord($old,$how);
+    check($with($computer(),$ref)==='ok',"an earlier enrollment that had neither, by its $how");
+}
+
 // 5. A request for included protection that has not started is no place yet, but it may become one.
 $asked=$computer();$asks($asked);$is('ok',$asked,'the client only asked for it');
 $intent=$request($computer());$id=(int)$intent['agent_id'];

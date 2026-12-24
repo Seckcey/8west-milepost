@@ -18,9 +18,10 @@ require_once __DIR__ . '/customer_benefit_protection.php';
  *
  * @param array<string,mixed> $agent the computer; its id counts, everything else is read again
  * @param array<string,mixed> $raw   the security_gateway configuration
+ * @param ?string             $ref   its record at Bitdefender: what an earlier enrollment had under that record counts too
  * @return array{ok:bool,reason:string,place:bool,replacement:?array{agent_id:int,name:string,state:string}}
  */
-function mp_bd_uninstall_check(PDO $pdo, array $agent, array $raw): array
+function mp_bd_uninstall_check(PDO $pdo, array $agent, array $raw, ?string $ref = null): array
 {
     $answer = static fn(string $reason, bool $place = false, ?array $replacement = null): array =>
         ['ok' => $reason === 'ok', 'reason' => $reason, 'place' => $place, 'replacement' => $replacement];
@@ -35,10 +36,16 @@ function mp_bd_uninstall_check(PDO $pdo, array $agent, array $raw): array
     if (mp_os_name_is_server($os)) return $answer('server');
     if (!mp_os_name_is_workstation($os)) return $answer('edition_unknown');
     if (mp_bd_uninstall_installing($pdo, $id)) return $answer('installing');
-    if (mp_bd_uninstall_paid($pdo, $id)) return $answer('paid_order');
+    $earlier = $ref === null ? [] : mp_bd_uninstall_earlier($pdo, $id, $ref);
+    foreach ([$id, ...$earlier] as $enrollment) if (mp_bd_uninstall_paid($pdo, $enrollment)) return $answer('paid_order');
 
     $found = mp_bd_uninstall_places($pdo, $id);
     if ($found['target']) return $answer('replacement_target');
+    foreach ($earlier as $enrollment) {
+        $before = mp_bd_uninstall_places($pdo, $enrollment);
+        // The same place found twice is this computer's own. Anything else that may be one is for a person to look at.
+        if ($before['target'] || $before['unclear'] || ($before['held'] !== null && $before['held']['intent_id'] !== ($found['held']['intent_id'] ?? null))) $found['unclear'] = true;
+    }
     if ($found['unclear']) return $answer('place_unclear', $found['held'] !== null);
     if ($found['held'] === null) return $answer('ok');
     if (!$found['held']['confirmed']) return $answer('place_not_confirmed', true);
@@ -50,6 +57,25 @@ function mp_bd_uninstall_check(PDO $pdo, array $agent, array $raw): array
         'job_created' => 'installing',
         default => 'ok',
     }, true, $replacement);
+}
+
+/**
+ * Other enrollments in Milepost, archived ones too, that had this record at Bitdefender: a computer that enrolled again keeps its
+ * record, and what was paid for or included stays with the earlier entry.
+ *
+ * @return list<int>
+ */
+function mp_bd_uninstall_earlier(PDO $pdo, int $agentId, string $ref): array
+{
+    $orders = $pdo->query("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='customer_security_installations'")->fetchColumn() !== false;
+    $found = [tenant_query($pdo, 'SELECT agent_id FROM bitdefender_deployments WHERE tenant_id = ? AND endpoint_ref = ? AND agent_id <> ?', [tenant_require(), $ref, $agentId])->fetchAll(PDO::FETCH_COLUMN)];
+    if ($orders) $found[] = tenant_query($pdo, 'SELECT agent_id FROM customer_security_installations WHERE tenant_id = ? AND endpoint_ref = ? AND agent_id <> ?', [tenant_require(), $ref, $agentId])->fetchAll(PDO::FETCH_COLUMN);
+    try {
+        $found[] = tenant_query($pdo, "SELECT agent_id FROM bitdefender_match_decisions WHERE tenant_id = ? AND endpoint_ref = ? AND agent_id <> ? AND decision = 'same_computer'", [tenant_require(), $ref, $agentId])->fetchAll(PDO::FETCH_COLUMN);
+    } catch (PDOException $e) {
+        if (!bd_match_storage_missing($e)) throw $e;
+    }
+    return array_values(array_unique(array_map('intval', array_merge(...$found))));
 }
 
 /** Is an installer on its way to this computer, or could one still be running there? */

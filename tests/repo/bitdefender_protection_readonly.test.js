@@ -160,7 +160,7 @@ const wayElse = (source, fits) => way(source.replaceAll(COLLECT, 'nothing'), fit
 
 test('the background check moves on what an administrator began, and can ask Bitdefender for nothing but logs', () => {
   const cron = code(read('cron/bitdefender_status_refresh.php'));
-  const pass = /foreach \(mp_bd_uninstall_follow\(\$pdo\) as [^\n]*\n[\s\S]*?foreach \(mp_bd_agent_work_pass\(\$pdo, mp_bd_agent_logs_collect\(\$pdo, [^\n]*\n[^\n]*\n[^\n]*\n\s*\}\n/;
+  const pass = /foreach \(mp_bd_uninstall_follow\(\$pdo, min\(\$deadline, [^\n]*\) as [^\n]*\n[\s\S]*?foreach \(mp_bd_agent_work_pass\(\$pdo, mp_bd_agent_logs_collect\(\$pdo, [^\n]*\n[^\n]*\n[^\n]*\n\s*\}\n/;
   assert.match(cron, pass, 'the two steps were found');
   assert.equal((cron.match(/mp_bd_agent_work_pass\(|mp_bd_uninstall_follow\(|mp_bd_agent_logs_collect\(/g) ?? []).length, 3, 'each once');
   // Everything else it does changes nothing at Bitdefender and starts nothing on a computer, as before.
@@ -181,6 +181,9 @@ test('the background check moves on what an administrator began, and can ask Bit
     .filter(file => file.endsWith('.php')).flatMap(file => [...code(read(file)).matchAll(/(?<!function )mp_bd_agent_work_start\([^;]*?, '(\w+)'/g)].map(([, kind]) => file + ' ' + kind));
   assert.deepEqual(begins.sort(), ['lib/bitdefender_agent_follow.php removal', 'lib/bitdefender_agent_view.php logs']);
   assert.equal(way(cron, name => name === 'mp_bd_agent_logs_begin'), '', 'the background check begins no collection');
+  const pages = ['public', 'cron'].flatMap(folder => fs.readdirSync(path.join(PORTAL, folder), { recursive: true }).map(file => `${folder}/${String(file).replace(/\\/g, '/')}`))
+    .filter(file => file.endsWith('.php') && way(code(read(file)), name => name === 'mp_bd_agent_logs_begin'));
+  assert.deepEqual(pages, ['public/bitdefender_agent.php'], 'one page begins one');
   assert.match(functions.get('mp_bd_agent_work_script'), /\$script = mp_bd_agent_script\(\$name,/, 'what runs on the computer is one of the fixed scripts');
 });
 
@@ -199,17 +202,21 @@ test('a computer is changed at Bitdefender, and an alert excluded, only when an 
     assert.equal((source.match(/mp_bd_action_ask\(/g) ?? []).length, 1, file);
     if (file.endsWith('agent.php')) {
       // Nobody but an administrator gets past the first check, so there is no second one to look for.
-      assert.match(source.slice(0, places[2]), /\$parts = \$admin \? mp_bd_agent_parts\(\$slug, \$raw\) : \[\];[\s\S]*&& \$parts !== \[\] \? mp_bd_isolation_computer\([\s\S]*if \(\$agent === null\) \{\s*http_response_code\(404\);/);
+      assert.match(source.slice(0, places[2]), /\$parts = \$admin \? mp_bd_agent_parts\(db\(\), \$slug, \$raw\) : \[\];[\s\S]*&& \$parts !== \[\] \? mp_bd_isolation_computer\([\s\S]*if \(\$agent === null\) \{\s*http_response_code\(404\);/);
       // Which record it is, is looked up again after the last wait too, whatever is asked for.
       assert.match(source, /mp_bd_agent_refusal\([\s\S]*?if \(\$notice === null && !mp_bd_agent_record_same\(db\(\), \$slug, \$raw, \$agent, \$record\['ref'\]\)\) \$notice = MP_BD_AGENT_MOVED;\s*if \(\$notice === null && \$action === 'uninstall'\)/);
       // Whether it may be uninstalled is asked again after the last wait, and nothing comes between that and sending it but the answer.
-      assert.match(source, /mp_bd_uninstall_check\(db\(\), \$agent, \$raw\), \$sent\);\s*\$notice = [^;]*;\s*\}\s*if \(\$notice === null\) \{\s*\$answer = mp_bd_action_ask\(/);
+      assert.match(source, /\$check = mp_bd_uninstall_check\(db\(\), \$agent, \$raw, \$record\['ref'\]\);\s*\$why = mp_bd_agent_uninstall_refusal\(\$read\['data'\], \$agent, \$check, \$sent\);\s*if \(\$why === '' && \$_POST\['successor'\] !== mp_bd_agent_successor\(\$check\)\) [^;]*;\s*\$notice = [^;]*;\s*\}\s*if \(\$notice === null\) \{\s*\$answer = mp_bd_action_ask\(/);
       // Looking at the page moves on only what the same person began, and of all changes that reaches only the logs.
       const form = source.slice(source.indexOf("\nif ($method === 'POST') {"), source.indexOf('\n}\n', source.indexOf("\nif ($method === 'POST') {")));
       const looking = source.replace(form, '');
       assert.equal(wayElse(looking, changes), '');
       assert.match(looking, /\['requested_by'\] === \$userId\) \{\s*mp_bd_agent_work_step\(db\(\), \$known\[\$part\], mp_bd_agent_logs_collect\(/);
       assert.equal((looking.match(/mp_bd_agent_work_step\(/g) ?? []).length, 1);
+      // A collection begins only in the form, after the client and the record were compared.
+      const starts = name => ['mp_bd_agent_logs_begin', 'mp_bd_agent_work_start', 'mp_bd_uninstall_follow'].includes(name);
+      assert.equal(way(looking, starts), '', 'looking at the page begins nothing');
+      assert.match(form, /\$_POST\['client'\] !== [\s\S]*\$_POST\['record'\] !== [\s\S]*if \(\$notice === null && \$action === 'logs'\) \{\s*\$notice = mp_bd_agent_logs_begin\(db\(\), \$user, \$agent, \$_POST\['last'\]\);\s*\}/);
       continue;
     }
     assert.match(source.slice(0, places[7]), file.endsWith('exclude.php') ? /\['role'\] \?\? ''\) !== 'admin'\) \{\s*http_response_code\(403\);/ : /if \(!\$admin\) \{\s*http_response_code\(403\);/, file);

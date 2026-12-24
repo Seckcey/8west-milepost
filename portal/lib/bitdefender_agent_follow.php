@@ -25,7 +25,7 @@ const MP_BD_UNINSTALL_FOLLOW_ROWS = 20;
 function mp_bd_agent_logs_collect(PDO $pdo, string $slug, array $raw, ?callable $transport = null): callable
 {
     return static function (array $work) use ($pdo, $slug, $raw, $transport): ?array {
-        ['row' => $row, 'refused' => $refused] = mp_bd_agent_logs_asked($pdo, $work);
+        ['row' => $row, 'refused' => $refused] = mp_bd_agent_logs_asked($pdo, $work);   // also a refusal nobody read yet
         if ($row !== null) {
             if ($work['action_id'] === null && !mp_bd_agent_work_attach($pdo, (int)$work['id'], (int)$row['id'])) return null;
             return mp_bd_action_check($pdo, $slug, $raw, $row, $transport);
@@ -60,7 +60,8 @@ function mp_bd_agent_record_same(PDO $pdo, string $slug, array $raw, array $agen
 
 /**
  * The change this collection waits for, also one that was asked for and never written down in its row because the process
- * ended in between. refused: how many were refused since the step began. Nothing was sent for those.
+ * ended in between. A refusal is an answer too: the collection ends with it. Only when the computer was off for Bitdefender it is
+ * asked again. refused: how many of those there were since the step began. Nothing was sent for them.
  *
  * @return array{row:?array,refused:int}
  */
@@ -70,9 +71,9 @@ function mp_bd_agent_logs_asked(PDO $pdo, array $work): array
         $row = mp_bd_action_row($pdo, (int)$work['action_id']);
         return ['row' => $row !== null && $row['kind'] === 'collect_logs' && (int)$row['agent_id'] === (int)$work['agent_id'] ? $row : null, 'refused' => 0];
     }
-    $found = tenant_query($pdo, "SELECT id, state FROM bitdefender_actions WHERE tenant_id = ? AND agent_id = ? AND kind = 'collect_logs' AND created_at >= ? ORDER BY id DESC",
+    $found = tenant_query($pdo, "SELECT id, state, reason FROM bitdefender_actions WHERE tenant_id = ? AND agent_id = ? AND kind = 'collect_logs' AND created_at >= ? ORDER BY id DESC",
         [tenant_require(), (int)$work['agent_id'], $work['step_at']])->fetchAll(PDO::FETCH_ASSOC);
-    $sent = array_values(array_filter($found, static fn(array $row): bool => $row['state'] !== 'refused'));
+    $sent = array_values(array_filter($found, static fn(array $row): bool => $row['state'] !== 'refused' || $row['reason'] !== 'computer_offline'));
     return ['row' => $sent === [] ? null : mp_bd_action_row($pdo, (int)$sent[0]['id']), 'refused' => count($found) - count($sent)];
 }
 
@@ -96,18 +97,20 @@ function mp_bd_agent_logs_requester(PDO $pdo, int $userId): ?array
 
 /**
  * For each uninstall that Bitdefender confirmed: begin the check on the computer, in the name of who asked for the uninstall.
- * One that can't begin is written down as not confirmed with its reason, so it is never tried again without end. Only while an
+ * Only the last one of a computer: an earlier one is over. One that can't begin is written down as not confirmed with its reason, so it is never tried again without end. Only while an
  * earlier check of the same computer is open, it waits for that one.
  *
+ * @param ?int $deadline in hrtime(): what is left then is for the next run
  * @return array{begun:int,refused:int,failed:int}
  */
-function mp_bd_uninstall_follow(PDO $pdo): array
+function mp_bd_uninstall_follow(PDO $pdo, ?int $deadline = null): array
 {
     $count = ['begun' => 0, 'refused' => 0, 'failed' => 0];
     try {
         $due = tenant_query($pdo, "SELECT u.id, u.client_id, u.agent_id, u.requested_by, a.client_id AS client_now
             FROM bitdefender_actions u LEFT JOIN agents a ON a.id = u.agent_id AND a.tenant_id = u.tenant_id AND a.is_archived = 0
             WHERE u.tenant_id = ? AND u.kind = 'uninstall' AND u.state = 'done' AND u.agent_id IS NOT NULL AND u.client_id IS NOT NULL AND u.settled_at >= ?
+              AND NOT EXISTS (SELECT 1 FROM bitdefender_actions n WHERE n.tenant_id = u.tenant_id AND n.agent_id = u.agent_id AND n.kind = 'uninstall' AND n.state = 'done' AND n.id > u.id)
               AND NOT EXISTS (SELECT 1 FROM bitdefender_agent_work w WHERE w.tenant_id = u.tenant_id AND w.kind = 'removal' AND w.action_id = u.id)
               AND NOT EXISTS (SELECT 1 FROM bitdefender_agent_work o WHERE o.tenant_id = u.tenant_id AND o.agent_id = u.agent_id AND o.kind = 'removal' AND o.ended_at IS NULL)
             ORDER BY u.id DESC LIMIT " . MP_BD_UNINSTALL_FOLLOW_ROWS,
@@ -117,14 +120,15 @@ function mp_bd_uninstall_follow(PDO $pdo): array
         return $count;
     }
     foreach ($due as $action) {
+        if ($deadline !== null && hrtime(true) >= $deadline) break;
         try {
             // Another client has the computer now: what is installed on it is not this client's to see.
             $reason = (int)$action['client_now'] !== (int)$action['client_id'] ? 'computer_moved'
-                : mp_bd_agent_work_start($pdo, ['id' => (int)$action['requested_by']], ['id' => (int)$action['agent_id']], 'removal', (int)$action['id'])['reason'];
+                : bd_with_lock_wait($pdo, static fn(): array => mp_bd_agent_work_start($pdo, ['id' => (int)$action['requested_by']], ['id' => (int)$action['agent_id']], 'removal', (int)$action['id']))['reason'];
             if ($reason === '') {
                 $count['begun']++;
             } elseif ($reason !== 'busy') {
-                mp_bd_uninstall_unchecked($pdo, $action, $reason === 'not_found' ? 'computer_moved' : $reason);
+                bd_with_lock_wait($pdo, static fn() => mp_bd_uninstall_unchecked($pdo, $action, $reason === 'not_found' ? 'computer_moved' : $reason));
                 $count['refused']++;
             }
         } catch (TenantScopeMissing | TenantNotScoped $e) {

@@ -70,10 +70,24 @@ function mp_bd_agent_work_latest(PDO $pdo, int $agentId, string $kind): ?array
     }
 }
 
-function mp_bd_agent_work_agent(PDO $pdo, int $agentId): ?array
+/** Before the migration ran nothing here can work, and an uninstall would never be checked. */
+function mp_bd_agent_work_storage(PDO $pdo): bool
+{
+    // Static metadata read, inline so the tenancy guards can see it.
+    return $pdo->query("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='bitdefender_agent_work'")->fetchColumn() !== false;
+}
+
+/** The check after one uninstall. */
+function mp_bd_agent_work_after(PDO $pdo, int $actionId): ?array
+{
+    $id = tenant_query($pdo, "SELECT id FROM bitdefender_agent_work WHERE tenant_id = ? AND kind = 'removal' AND action_id = ? ORDER BY id DESC LIMIT 1", [tenant_require(), $actionId])->fetchColumn();
+    return $id === false ? null : mp_bd_agent_work_row($pdo, (int)$id);
+}
+
+function mp_bd_agent_work_agent(PDO $pdo, int $agentId, bool $lock = true): ?array
 {
     $st = $pdo->prepare('SELECT id, client_id, os_name, agent_version, capabilities_json, last_seen_at, heartbeat_secs FROM agents
-        WHERE tenant_id = ? AND id = ? AND is_archived = 0 FOR UPDATE');
+        WHERE tenant_id = ? AND id = ? AND is_archived = 0' . ($lock ? ' FOR UPDATE' : ''));
     $st->execute([tenant_require(), $agentId]);
     return $st->fetch(PDO::FETCH_ASSOC) ?: null;
 }
@@ -83,9 +97,20 @@ function mp_bd_agent_work_admin(PDO $pdo, int $userId): bool
     return $userId > 0 && (bd_deploy_current_actor($pdo, $userId, true)['role'] ?? '') === 'admin';
 }
 
+/** Why our Agent on this computer can't do this, as far as Milepost knows by itself, or ''. $agent: mp_bd_agent_work_agent() */
+function mp_bd_agent_work_refusal(?array $agent, string $kind): string
+{
+    if ($agent === null || (int)$agent['client_id'] < 1) return 'not_found';
+    if (!mp_agent_job_decision($agent, 'powershell')['ok']) return 'not_supported';
+    if ($kind !== 'logs') return '';
+    if (!ft_enabled()) return 'transfers_off';
+    return match (ft_agent_state($agent)) { 'ready' => '', 'too_old' => 'agent_too_old', default => 'agent_not_ready' };
+}
+
 /**
  * Begin one collection of logs, or one check that Bitdefender is gone. Nothing is sent to the computer yet.
- * reason: '' or not_admin, not_found, not_supported, transfers_off, agent_too_old, agent_not_ready, busy (row is the open one).
+ * With a client_id in $agent it begins only while the computer is still that client's.
+ * reason: '' or not_admin, computer_moved, not_found, not_supported, transfers_off, agent_too_old, agent_not_ready, busy (row is the open one).
  *
  * @return array{ok:bool,reason:string,row:?array}
  */
@@ -96,14 +121,10 @@ function mp_bd_agent_work_start(PDO $pdo, array $user, array $agent, string $kin
         $no = static fn(string $reason, ?array $row = null): array => ['ok' => false, 'reason' => $reason, 'row' => $row];
         $userId = (int)$user['id'];
         if (!mp_bd_agent_work_admin($pdo, $userId)) return $no('not_admin');
+        $client = $agent['client_id'] ?? null;
         $agent = mp_bd_agent_work_agent($pdo, (int)$agent['id']);
-        if ($agent === null || (int)$agent['client_id'] < 1) return $no('not_found');
-        if (!mp_agent_job_decision($agent, 'powershell')['ok']) return $no('not_supported');
-        if ($kind === 'logs') {
-            if (!ft_enabled()) return $no('transfers_off');
-            $state = ft_agent_state($agent);
-            if ($state !== 'ready') return $no($state === 'too_old' ? 'agent_too_old' : 'agent_not_ready');
-        }
+        if ($agent !== null && $client !== null && (int)$client !== (int)$agent['client_id']) return $no('computer_moved');
+        if (($why = mp_bd_agent_work_refusal($agent, $kind)) !== '') return $no($why);
         $key = $kind . ':' . (int)$agent['id'];
         // The tenant is locked, so nobody can begin a second one between this and the INSERT. The unique key says so too.
         $open = tenant_query($pdo, 'SELECT id FROM bitdefender_agent_work WHERE tenant_id = ? AND open_key = ? FOR UPDATE', [tenant_require(), $key])->fetchColumn();
@@ -113,6 +134,8 @@ function mp_bd_agent_work_start(PDO $pdo, array $user, array $agent, string $kin
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [tenant_require(), (int)$agent['client_id'], (int)$agent['id'], $kind, $kind === 'logs' ? 'prepare' : 'check', $at,
             $actionId, $key, $userId, $at, $at, $at]);
         $id = (int)$pdo->lastInsertId();
+        // It may wait for days. Who asked for it, and from where, is written down now. The check is part of an uninstall that has an entry.
+        if ($kind === 'logs') mp_audit_write($pdo, tenant_require(), $userId, (int)$agent['id'], 'bitdefender_logs_asked', 'client=' . (int)$agent['client_id'] . " work=$id", null, true);
         return ['ok' => true, 'reason' => '', 'row' => mp_bd_agent_work_row($pdo, $id)];
     });
 }
@@ -274,12 +297,15 @@ function mp_bd_agent_work_collected(array $row, ?array $action, bool $online, in
             : mp_bd_agent_work_wait($now, 'bitdefender_unavailable', MP_BD_AGENT_WORK_ASK_PAUSE));
     }
     $settled = ($action['settled_at'] ?? null) !== null;
+    // One that never left the Gateway did not fail at Bitdefender.
+    $result = json_decode((string)($action['result_json'] ?? ''), true);
+    $unsent = is_array($result) && array_key_exists('sent_at', $result) && $result['sent_at'] === null;
     return match (true) {
         $action['state'] === 'done' => mp_bd_agent_work_next($now, 'find'),
-        $action['state'] === 'failed' => mp_bd_agent_work_end($now, 'failed', 'collect_failed'),
+        $action['state'] === 'failed' => mp_bd_agent_work_end($now, 'failed', $unsent ? 'collect_refused' : 'collect_failed'),
         $action['state'] === 'unknown' && $settled => mp_bd_agent_work_end($now, 'failed', 'collect_unknown'),
         // Nothing was sent, only because the computer is off for Bitdefender: ask again when it may be back.
-        $action['state'] === 'refused' && ($action['reason'] ?? '') === 'computer_offline' => ['action_id' => null] + mp_bd_agent_work_wait($now, 'offline', 900),
+        $action['state'] === 'refused' && ($action['reason'] ?? '') === 'computer_offline' => ['action_id' => null] + mp_bd_agent_work_wait($now, 'bitdefender_offline', 900),
         $action['state'] === 'refused' => mp_bd_agent_work_end($now, 'failed', 'collect_refused'),
         default => mp_bd_agent_work_wait($now, $online ? '' : 'offline', 20),
     } + ['action_id' => $id];

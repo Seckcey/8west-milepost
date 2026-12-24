@@ -38,8 +38,8 @@ $known = ['module' => null, 'uninstall' => null, 'removal' => null, 'logs' => nu
 $check = ['ok' => true, 'reason' => 'ok', 'place' => false, 'replacement' => null];
 $draw = static function (array $set = [], array $have = []) use ($known, $ref, $check, $now): string {
     ob_start();
-    mp_bd_agent_render($set + ['agent' => ['id' => 7, 'client_id' => 1, 'os_name' => 'Windows 11 Pro'], 'parts' => MP_BD_AGENT_PARTS, 'record' => ['ref' => $ref, 'why' => ''], 'known' => $have + $known,
-        'live' => null, 'refusal' => null, 'plan' => null, 'check' => $check, 'asking' => false, 'user' => 1, 'csrf' => 'token"x', 'now' => $now]);
+    mp_bd_agent_render($set + ['agent' => ['id' => 7, 'client_id' => 1, 'os_name' => 'Windows 11 Pro'], 'parts' => MP_BD_AGENT_PARTS, 'record' => ['ref' => $ref, 'why' => '', 'linked' => [$ref]], 'known' => $have + $known,
+        'live' => null, 'refusal' => null, 'plan' => null, 'check' => $check, 'logs_refusal' => '', 'asking' => false, 'user' => 1, 'csrf' => 'token"x', 'now' => $now]);
     return trim((string)ob_get_clean());
 };
 $file = ['id' => 3, 'state' => 'ready', 'requester_id' => 1, 'file_name' => 'ST_PC-10_2026-12-24.zip', 'file_bytes' => 48234567, 'created_at' => gmdate('Y-m-d H:i:s', $now - 600), 'expires_at' => gmdate('Y-m-d H:i:s', $now + 80000)];
@@ -52,7 +52,7 @@ echo json_encode([
     'hostile' => $draw(['live' => $live(['name' => $hostile]), 'check' => ['place' => true, 'replacement' => ['agent_id' => 8, 'name' => $hostile, 'state' => 'proposed']] + $check]),
     'refused' => $draw(['refusal' => MP_BD_ACTION_REASONS['busy']]),
     'switching' => $draw(['live' => []], ['module' => $action('set_module')]),
-    // It is not known what came of it, so the page goes on asking and may offer everything meanwhile.
+    // It is not known what came of it, so the page goes on asking. Meanwhile it only explains why no module can be changed.
     'unsure' => $draw(['live' => $live()], ['module' => $action('set_module', ['state' => 'unknown'])]),
     'switched' => $draw(['live' => $live([], ['firewall' => 'disabled', 'device_control' => 'disabled'])], ['module' => $action('set_module', $over + ['result_json' => json_encode(['before' => ['isolated' => false, 'modules' => $modules],
         'after' => ['isolated' => false, 'modules' => ['firewall' => 'disabled', 'device_control' => 'disabled'] + $modules]])])]),
@@ -119,10 +119,10 @@ try {
   await t.tick(300);
   assert.deepEqual(t.asked, ['GET /bitdefender_agent.php?id=7&fragment=1'], 'and nothing is on its way, so that is all');
   assert.equal(await t.page.locator('#bd-switch-firewall').isVisible(), false, 'a change is behind its summary');
-  await t.card.getByText('Switch off…').first().waitFor();
+  await t.card.locator('summary', { hasText: /^Switch Firewall off…$/ }).waitFor();
   await t.page.locator('#bd-module-firewall summary').press('Enter');
   await t.page.locator('#bd-switch-firewall').waitFor();
-  assert.match(await t.page.locator('#bd-module-firewall').textContent(), /Firewall: On → Off\. Everything else stays as it is\./);
+  assert.match(await t.page.locator('#bd-module-firewall').textContent(), /Firewall: On → Off\. Milepost asks Bitdefender to change only this module\./);
 
   // One press is one request, with what the person saw.
   const shown = await t.page.locator('#bd-module-firewall form').evaluate(form => Object.fromEntries(new FormData(form)));
@@ -143,7 +143,7 @@ try {
   await until(() => t.posted.length === 1, 'the collection begins');
   await start.dispatchEvent('click');
   await t.tick(5);
-  assert.deepEqual(t.posted, [{ csrf: 'token"x', action: 'logs', last: '0' }]);
+  assert.deepEqual(t.posted, [{ csrf: 'token"x', action: 'logs', client: '1', record: 'ep_' + 'a'.repeat(32), last: '0' }]);
   await t.page.close();
 
   // The name has to be typed.
@@ -157,20 +157,22 @@ try {
   assert.equal(t.posted[0].typed_name, 'PC-10');
   await t.page.close();
 
-  // Someone reads a change before they confirm it: a refresh does not take it away, also when its answer was already on the way.
+  // Someone reads why a module can't be changed, or a change before they confirm it: a refresh does not take it away, also when its answer was already on the way.
   t = await open(drawn.askingAgain, [drawn.unsure, { body: drawn.switched, held: true }, drawn.switched]);
   const details = t.page.locator('#bd-module-device_control');
   await details.waitFor();
   await t.tick(31);
   await t.asks(2);
-  await details.locator('summary').click();
+  await details.getByText('Why Device control can\'t be changed here').click();
   t.release();
   await t.tick(1);
   assert.equal(await details.evaluate(element => element.open), true, 'it stays open');
   assert.equal(await t.page.getByText('Firewall was switched off').count(), 0, 'and nothing was replaced');
-  await details.locator('summary').click();
+  await details.locator('summary').press('Enter');
   await t.tick(31);
-  await t.page.getByText('Firewall was switched off').waitFor();
+  await t.card.getByText('Firewall was switched off').waitFor();
+  assert.match(await t.page.locator('[data-bd-announce]').textContent(), /Firewall was switched off/, 'the result is read out');
+  assert.equal(await t.page.evaluate(() => document.activeElement.id), 'bd-why-device_control', 'and the keyboard is where it was');
   assert.equal(await t.page.getByText('Changed too, although nobody asked for it:').count(), 1);
   const count = t.asked.length;
   await t.tick(300);
@@ -184,6 +186,13 @@ try {
   await t.card.getByText('Milepost goes on by itself; you can leave this page.', { exact: false }).waitFor();
   await t.tick(300);
   assert.equal(t.asked.length, 2);
+  await t.page.close();
+
+  // Someone waits for "Removed": it comes by itself, and is read out.
+  t = await open(drawn.unconfirmed, [drawn.removed]);
+  await t.tick(61);
+  await t.card.getByText('Removed', { exact: true }).waitFor();
+  assert.match(await t.page.locator('[data-bd-announce]').textContent(), /Removed/);
   await t.page.close();
 
   t = await open(drawn.asking, [{ body: drawn.refused, status: 503 }]);
