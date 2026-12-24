@@ -69,11 +69,14 @@ function mp_bd_threat_alert_lists(PDO $pdo, array $answers): array
     return $lists;
 }
 
-/** The alert of each incident, in any status, on the computers that are not archived. client_id: whose list the incident came from. */
-function mp_bd_threat_alert_rows(PDO $pdo): array
+/**
+ * The alert of each incident, in any status, on the computers that are not archived. client_id: whose list the incident
+ * came from. Locked, they are as the last person left them and stay so until the transaction ends.
+ */
+function mp_bd_threat_alert_rows(PDO $pdo, bool $lock = false): array
 {
     $st = $pdo->prepare("SELECT s.instance, s.id, s.agent_id, s.status, s.severity, SUBSTRING_INDEX(SUBSTRING_INDEX(s.rule_key, ':', 2), ':', -1) AS client_id
-        FROM agents a JOIN alerts s ON s.agent_id = a.id WHERE a.tenant_id = ? AND a.is_archived = 0 AND s.metric_key = 'bitdefender_threat'");
+        FROM agents a JOIN alerts s ON s.agent_id = a.id WHERE a.tenant_id = ? AND a.is_archived = 0 AND s.metric_key = 'bitdefender_threat'" . ($lock ? ' FOR UPDATE OF s' : ''));
     $st->execute([tenant_require()]);
     return $st->fetchAll(PDO::FETCH_ASSOC | PDO::FETCH_UNIQUE);
 }
@@ -87,7 +90,7 @@ function mp_bd_threat_alerts_sweep(PDO $pdo, string $slug, array $raw, ?int $now
     $now ??= time();
     return mp_active_tenant_write($pdo, tenant_require(), static function (PDO $tx) use ($slug, $raw, $since, $now, $totals): array {
         $lists = mp_bd_threat_alert_lists($tx, mp_bd_saved_read($tx, mp_bd_saved_source($slug, $raw), null, ['incidents', 'computers'], $now));
-        $rows = mp_bd_threat_alert_rows($tx);
+        $rows = mp_bd_threat_alert_rows($tx, true);
         $at = gmdate('Y-m-d H:i:s', $now);
         $close = static function (array $row) use ($tx, $at, $now, &$totals): void {
             if (maintenance_active_for_agent((int)$row['agent_id'], $now)) return;

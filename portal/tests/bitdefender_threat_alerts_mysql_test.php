@@ -3,6 +3,12 @@
 declare(strict_types=1);
 require_once __DIR__ . '/computer_read_mysql_fixture.php';
 require_once __DIR__ . '/bitdefender_incident_fixture.php';
+if (($argv[1] ?? '') === '--sweep') {   // the same check in a second process
+    require_once "$argv[2]/lib/bootstrap.php";
+    require_once "$argv[2]/lib/bitdefender_threat_alerts.php";
+    tenant_bind(1);
+    exit(json_encode(array_values(mp_bd_threat_alerts_sweep(db(), '8west', cfg('security_gateway'), (int)$argv[3]))));
+}
 $now = time();
 $stamp = static fn(int $at): string => gmdate('Y-m-d\TH:i:s\Z', $at);
 $gateway = ['enabled' => true, 'base_url' => 'https://gateway.example.invalid', 'tenant_slugs' => ['8west', 'two'], 'key_id' => 'reader', 'hmac_secret' => bin2hex(random_bytes(32)),
@@ -211,6 +217,39 @@ $save(1, 'incidents', $list([$incident(39)]), $later + 650);
 ft_same([[0, 0, 0], 1], [$sweep($later + 650), count($notes(at: $later + 650))], 'a record with the same name gives no alert, and that is said');
 $pdo->exec("UPDATE bitdefender_deployments SET match_confidence='confirmed' WHERE agent_id=39");
 ft_same([[1, 0, 0], []], [$sweep($later + 650), $notes(at: $later + 650)], 'once it is confirmed the computer has its alert');
+
+/* ── Someone else is at it in the same moment ── */
+$db = (require "$app/config/config.php")['db'];
+$other = new PDO("mysql:host={$db['host']};port={$db['port']};dbname={$db['name']};charset=utf8mb4", $db['user'], $db['pass'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+/** Start so many checks while the other connection holds what $hold took, and let them go on once all of them wait. */
+$meanwhile = static function (int $checks, int $at, callable $hold) use ($app, $other): array {
+    $other->beginTransaction();
+    $hold($other);
+    $running = [];
+    for ($i = 0; $i < $checks; $i++) {
+        $process = proc_open([PHP_BINARY, __FILE__, '--sweep', $app, (string)$at], [['file', '/dev/null', 'r'], ['pipe', 'w'], ['redirect', 1]], $pipes);
+        $running[] = [$process, $pipes[1]];
+    }
+    for ($n = $i = 0; $n < $checks && $i < 60; $i++) {
+        usleep(200000);   // MySQL refreshes this table only when nobody read it for a tenth of a second
+        $n = (int)$other->query("SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_state = 'LOCK WAIT'")->fetchColumn();
+    }
+    $other->commit();
+    $said = array_map(static function (array $one): string { $said = stream_get_contents($one[1]); proc_close($one[0]); return $said; }, $running);
+    sort($said);
+    ft_same($checks, $n, 'they wait: ' . implode(' ', $said));
+    return $said;
+};
+$save(1, 'incidents', $list([$incident(31), $incident(32)]), $later + 700);
+ft_same([2, 0, 1], $sweep($later + 700), 'two more, and the last one is done');
+$save(1, 'incidents', $list([$incident(31, ['score' => 90]), $incident(32, ['status' => 'closed', 'closed_at' => $stamp($later)])]), $later + 800);
+$said = $meanwhile(1, $later + 800, static fn(PDO $by) => $by->prepare("UPDATE alerts SET status='resolved', resolved_at=UTC_TIMESTAMP() WHERE instance IN (?,?)")
+    ->execute([bd_test_incident_ref(31), bd_test_incident_ref(32)]));
+ft_same([['[0,0,0]'], 'resolved warning', 'resolved warning', ['open'], ['open'], ['opened'], ['opened']],
+    [$said, $state(31), $state(32), $events(31), $events(32), $tickets(31), $tickets(32)], 'what a person closes meanwhile is neither raised nor announced');
+$save(1, 'incidents', $list([$incident(33)]), $later + 900);
+ft_same([['[0,0,0]', '[1,0,0]'], 1, ['open'], ['opened']], [$meanwhile(2, $later + 900, static fn(PDO $by) => $by->query('SELECT id FROM tenants WHERE id=1 FOR UPDATE')->fetchAll()),
+    count($of(33)), $events(33), $tickets(33)], 'two checks at the same time give one alert and say it once');
 tenant_unbind();
 tenant_scope(2, static function () use ($pdo, $raw, $save, $bindings, $computers, $list, $incident, $later): void {
     $save(0, 'companies', $bindings([2]), $later, 'two');
