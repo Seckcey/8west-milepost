@@ -76,9 +76,15 @@ function mp_bd_threat_alert_lists(PDO $pdo, array $answers): array
 function mp_bd_threat_alert_rows(PDO $pdo, bool $lock = false): array
 {
     $st = $pdo->prepare("SELECT s.instance, s.id, s.agent_id, s.status, s.severity, SUBSTRING_INDEX(SUBSTRING_INDEX(s.rule_key, ':', 2), ':', -1) AS client_id
-        FROM agents a JOIN alerts s ON s.agent_id = a.id WHERE a.tenant_id = ? AND a.is_archived = 0 AND s.metric_key = 'bitdefender_threat'" . ($lock ? ' FOR UPDATE OF s' : ''));
+        FROM agents a JOIN alerts s ON s.agent_id = a.id WHERE a.tenant_id = ? AND a.is_archived = 0 AND s.rule_key LIKE 'bitdefender\\_threat:%'");
     $st->execute([tenant_require()]);
-    return $st->fetchAll(PDO::FETCH_ASSOC | PDO::FETCH_UNIQUE);
+    $rows = $st->fetchAll(PDO::FETCH_ASSOC | PDO::FETCH_UNIQUE);
+    if (!$lock || $rows === []) return $rows;
+    // By their numbers. A lock on what the query above looks through would hold up every other alert of these computers.
+    $st = $pdo->prepare('SELECT id, status, severity FROM alerts FORCE INDEX (PRIMARY) WHERE id IN (' . implode(',', array_fill(0, count($rows), '?')) . ') FOR UPDATE');
+    $st->execute(array_column($rows, 'id'));
+    $now = array_column($st->fetchAll(PDO::FETCH_ASSOC), null, 'id');
+    return array_map(static fn(array $row): array => ($now[$row['id']] ?? ['status' => 'resolved']) + $row, $rows);
 }
 
 /** Open, raise and close the alerts of the bound tenant. A client without a list that counts keeps its alerts as they are. */

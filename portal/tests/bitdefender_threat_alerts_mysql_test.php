@@ -272,6 +272,21 @@ ft_same([['[0,0,0]'], 'resolved warning', 'resolved warning', ['open'], ['open']
 $save(1, 'incidents', $list([$incident(33)]), $later + 900);
 ft_same([['[0,0,0]', '[1,0,0]'], 1, ['open'], ['opened']], [$meanwhile(2, $later + 900, static fn(PDO $by) => $by->query('SELECT id FROM tenants WHERE id=1 FOR UPDATE')->fetchAll()),
     count($of(33)), $events(33), $tickets(33)], 'two checks at the same time give one alert and say it once');
+
+/* ── Other alerts, of the same computer too, need not wait for a check ── */
+$ordinary = array_map(static fn(string $rule): int => alert_insert($pdo, 33, $rule, $rule, '', 'warning', 'gt', 1.0, 2.0, 'Ordinary', gmdate('Y-m-d H:i:s', $later)), ['av_off', 'cpu']);
+$other->exec('SET SESSION innodb_lock_wait_timeout=1');
+$by = static function (string $sql, array $args = []) use ($other): string {
+    try { $st = $other->prepare($sql); $st->execute($args); return $st->rowCount() . ' done'; } catch (PDOException $e) { return (int)$e->errorInfo[1] === 1205 ? 'waits' : throw $e; }
+};
+$pdo->beginTransaction();
+ft_same([0, 0, 0], $sweep($later + 900), 'a check that is not finished yet');
+$said = [$by("UPDATE alerts SET status='acked' WHERE instance=?", [bd_test_incident_ref(33)])];
+foreach ($ordinary as $id) foreach (['acked', 'resolved'] as $to) $said[] = $by('UPDATE alerts SET status=? WHERE id=?', [$to, $id]);
+foreach (['av_off', 'battery', 'bios', 'cpu', 'offline'] as $rule) foreach ([33, 34] as $on) $said[] = $by("INSERT INTO alerts(agent_id,rule_key,metric_key,severity,status,opened_at) VALUES(?,?,'ordinary','warning','open',UTC_TIMESTAMP())", [$on, $rule]);
+$pdo->rollBack();
+ft_same(['waits', ...array_fill(0, 14, '1 done')], $said, 'it holds the alerts for threats and no others');
+$pdo->exec("DELETE FROM alerts WHERE metric_key IN ('av_off','cpu','ordinary')");
 tenant_unbind();
 tenant_scope(2, static function () use ($pdo, $raw, $save, $bindings, $computers, $list, $incident, $later): void {
     $save(0, 'companies', $bindings([2]), $later, 'two');
