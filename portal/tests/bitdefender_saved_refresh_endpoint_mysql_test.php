@@ -129,7 +129,7 @@ $job = file_get_contents(__DIR__ . '/../cron/bitdefender_status_refresh.php');
 core_test_put("$app/cron/bitdefender_status_refresh.php", $job);
 [$exit, $said] = $run();
 ft_same(0, $exit, 'the job ends well: ' . $said);
-ft_check(preg_match('/^Bitdefender status: software=1 saved=\d+ failed=1 skipped=0 calls=\d+ left=0 failed_tenants=0\n$/D', $said) === 1, 'and says what it did: ' . $said);
+ft_check(preg_match('/^Bitdefender status: software=1 saved=\d+ failed=1 skipped=0 calls=\d+ left=0 incidents=0 failed_tenants=0\n$/D', $said) === 1, 'and says what it did: ' . $said);
 $log = $asked();
 sort($log);
 ft_same(['GET customer-companies', 'GET endpoints', 'GET status-computers', 'GET summary'], $log, 'each question once, all of them reads');
@@ -170,7 +170,7 @@ foreach ([0 => ['8west', 'two'], 300 => ['two', '8west'], 599 => ['two', '8west'
 core_test_put("$app/cron/bitdefender_status_refresh.php", $job);
 $settings['security_gateway']['tenant_slugs'] = ['gone'];
 core_test_put("$app/config/config.php", '<?php return ' . var_export($settings, true) . ';');
-ft_same([0, "Bitdefender status: software=0 saved=0 failed=0 skipped=0 calls=0 left=0 failed_tenants=0\n"], $run(), 'nothing to ask for anyone is no problem');
+ft_same([0, "Bitdefender status: software=0 saved=0 failed=0 skipped=0 calls=0 left=0 incidents=0 failed_tenants=0\n"], $run(), 'nothing to ask for anyone is no problem');
 core_test_put("$app/config/config.php", $own);
 $asked();
 

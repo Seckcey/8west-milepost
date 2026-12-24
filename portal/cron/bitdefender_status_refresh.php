@@ -1,7 +1,7 @@
 <?php
 /**
  * Keep the saved Bitdefender status current, so that a page never has to wait for Bitdefender. Every five
- * minutes it asks what is due, the longest overdue first, slowly enough that people and installations
+ * minutes it asks what is due, the longest overdue first and a few clients' incidents at a time, slowly enough that people and installations
  * keep most of the provider's request allowance. It only reads from Bitdefender: it starts, repeats and
  * changes no installation.
  */
@@ -33,7 +33,7 @@ try {
     if ((int)$lock->fetchColumn() !== 1) {
         fwrite(STDOUT, "Bitdefender status: the previous run is still working.\n"); $mpHeartbeat?->finish(0); exit(0);
     }
-    $total = ['software' => 0, 'saved' => 0, 'failed' => 0, 'skipped' => 0, 'calls' => 0, 'left' => 0];
+    $total = ['software' => 0, 'saved' => 0, 'failed' => 0, 'skipped' => 0, 'calls' => 0, 'left' => 0, 'incidents' => 0];
     $answered = null;   // whether any tenant got an answer lately; null while no tenant was looked at
     $slug = static function (int $tenant) use ($pdo, $config): ?string {
         $slug = bd_deploy_tenant_slug($pdo, $tenant);
@@ -41,7 +41,8 @@ try {
     };
     $run = mp_run_active_tenants($pdo, static function () use ($pdo, $raw, $slug, $deadline, &$total, &$answered): void {
         $total['software'] += mp_bd_software_refresh($pdo, 500);
-        foreach (mp_bd_saved_pass($pdo, (string)$slug(tenant_require()), $raw, $deadline) as $key => $value) $total[$key] += $value;
+        foreach (mp_bd_saved_pass($pdo, (string)$slug(tenant_require()), $raw, $deadline,
+            incidentClients: MP_BD_SAVED_INCIDENT_CLIENTS - $total['incidents']) as $key => $value) $total[$key] += $value;
         $answered = $answered || mp_bd_saved_answered($pdo);
     }, static fn(array $tenants): array => mp_bd_saved_turns(array_values(array_filter($tenants, static fn(int $id): bool => $slug($id) !== null)), time()));
     fwrite(STDOUT, 'Bitdefender status:');

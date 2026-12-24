@@ -16,8 +16,15 @@ const MP_BD_SAVED_SECONDS_PER_CALL = 0.28;
 const MP_BD_SAVED_FASTEST_CALL = 0.18;
 /** What is read only every few hours waits behind everything that is this long overdue: its first round, its next ones and its retries. */
 const MP_BD_SAVED_GIVE_WAY_SECONDS = 900;
-/** The background check begins this often (cron/bitdefender_status_refresh.php). */
-const MP_BD_SAVED_RUN_SECONDS = 300;
+/**
+ * Bitdefender gives one list of incidents every 12 seconds or so for the whole key, and refuses for a minute when asked
+ * sooner. The Gateway waits that long before it asks, so a question may take this much longer.
+ */
+const MP_BD_SAVED_INCIDENT_PACE_SECONDS = 15;
+/** So many clients are asked for their incidents in one run, the longest overdue first. The other questions need the rest of its time. */
+const MP_BD_SAVED_INCIDENT_CLIENTS = 8;
+/** At most three questions, each tried at most three times. */
+const MP_BD_SAVED_INCIDENT_CALLS_MAX = 9;
 
 /** The configuration a question needs, or null when it is switched off for this tenant. */
 function mp_bd_saved_config(string $slug, array $raw, string $kind): ?array
@@ -89,7 +96,7 @@ function mp_bd_saved_calls(string $kind, int $companies, int $items): int
         'companies' => 3 + $companies,
         'plan' => 4 + $companies,
         'computers' => 2 + $items,   // the client's own company, the list, then each computer
-        'incidents' => 3,            // the client's own company, the open ones, the ones that changed last
+        'incidents' => 2,            // the client's own company and the list, a second list only for a client with more than 300
         default => 4 + $companies + $items,
     };
 }
@@ -97,7 +104,8 @@ function mp_bd_saved_calls(string $kind, int $companies, int $items): int
 /** About how many seconds one question takes, judged by what the last answers listed. */
 function mp_bd_saved_seconds(string $kind, ?array $companies, ?array $answer): int
 {
-    return 3 + (int)ceil(MP_BD_SAVED_SECONDS_PER_CALL * mp_bd_saved_calls($kind, count($companies['payload']['companies'] ?? []), count($answer['payload'] ?? [])));
+    return 3 + ($kind === 'incidents' ? MP_BD_SAVED_INCIDENT_PACE_SECONDS : 0)
+        + (int)ceil(MP_BD_SAVED_SECONDS_PER_CALL * mp_bd_saved_calls($kind, count($companies['payload']['companies'] ?? []), count($answer['payload'] ?? [])));
 }
 
 /**
@@ -180,19 +188,37 @@ function mp_bd_saved_due(PDO $pdo, string $slug, array $raw, int $now): array
 
 /**
  * One background pass for the bound tenant, until everything due was asked or $deadline (hrtime) is near.
- * It waits between questions so that it stays under MP_BD_SAVED_CALLS_PER_SECOND on average.
+ * It waits between questions so that it stays under MP_BD_SAVED_CALLS_PER_SECOND on average, and asks at most
+ * $incidentClients clients for their incidents. left is what the next run has to do.
  *
- * @return array{saved:int,failed:int,skipped:int,calls:int,left:int}
+ * @return array{saved:int,failed:int,skipped:int,calls:int,left:int,incidents:int}
  */
-function mp_bd_saved_pass(PDO $pdo, string $slug, array $raw, int $deadline, ?callable $transport = null, ?callable $clock = null, ?callable $sleep = null): array
+function mp_bd_saved_pass(PDO $pdo, string $slug, array $raw, int $deadline, ?callable $transport = null, ?callable $clock = null, ?callable $sleep = null,
+    int $incidentClients = MP_BD_SAVED_INCIDENT_CLIENTS): array
 {
     $clock ??= static fn(): int => hrtime(true);
     $sleep ??= static fn(int $ns) => usleep(intdiv($ns, 1000));
-    $total = ['saved' => 0, 'failed' => 0, 'skipped' => 0, 'calls' => 0, 'left' => 0];
+    $total = ['saved' => 0, 'failed' => 0, 'skipped' => 0, 'calls' => 0, 'left' => 0, 'incidents' => 0];
     $started = $clock();
     $source = mp_bd_saved_source($slug, $raw);
     $due = mp_bd_saved_due($pdo, $slug, $raw, time());
-    foreach ($due as $index => [$scope, $kind]) {
+    $nextList = 0;
+    while ($due !== []) {
+        $index = array_key_first($due);
+        // The Gateway would only wait before the next list of incidents, so meanwhile another question goes first.
+        if ($due[$index][1] === 'incidents' && $clock() < $nextList) {
+            foreach ($due as $other => [, $kind]) {
+                if ($kind === 'incidents') continue;
+                $index = $other;
+                break;
+            }
+        }
+        [$scope, $kind] = $due[$index];
+        if ($kind === 'incidents' && $total['incidents'] >= $incidentClients) {
+            unset($due[$index]);
+            $total['left']++;
+            continue;
+        }
         $wait = $started + intdiv($total['calls'] * 1_000_000_000, MP_BD_SAVED_CALLS_PER_SECOND) - $clock();
         $left = $deadline - $clock() - max(0, $wait);
         $known = mp_bd_saved_read($pdo, $source, $scope > 0 ? [$scope] : [], [$kind, 'companies']);
@@ -200,9 +226,10 @@ function mp_bd_saved_pass(PDO $pdo, string $slug, array $raw, int $deadline, ?ca
         // A question that could not finish in time is left for the next pass.
         $needs = min(MP_BD_SAVED_BACKGROUND_SECONDS, max(MP_BD_SAVED_VISIT_SECONDS, mp_bd_saved_seconds($kind, $companies, $known[$scope][$kind] ?? null)));
         if ($left < $needs * 1_000_000_000) {
-            $total['left'] = count($due) - $index;
+            $total['left'] += count($due);
             break;
         }
+        unset($due[$index]);
         if ($wait > 0) $sleep($wait);
         $began = $clock();
         try {
@@ -219,6 +246,13 @@ function mp_bd_saved_pass(PDO $pdo, string $slug, array $raw, int $deadline, ?ca
         // One that failed does not say how far it came, so it counts as the most calls that fit into its time.
         if ($done['result'] === 'failed' && mp_bd_saved_calls($kind, 0, 0) > 0) {
             $done['calls'] = (int)ceil(($clock() - $began) / 1e9 / MP_BD_SAVED_FASTEST_CALL);
+            // The Gateway waits its turn for these, which is no call.
+            if ($kind === 'incidents') $done['calls'] = min($done['calls'], MP_BD_SAVED_INCIDENT_CALLS_MAX);
+        }
+        // One about a client that is not connected asks nobody and takes no one's turn.
+        if ($kind === 'incidents' && ($done['calls'] > 0 || $done['result'] === 'failed')) {
+            $total['incidents']++;
+            $nextList = $began + MP_BD_SAVED_INCIDENT_PACE_SECONDS * 1_000_000_000;
         }
         $total['calls'] += $done['calls'];
     }

@@ -21,14 +21,15 @@ const MP_BD_SAVED_SILENT_SECONDS = 1800;    // no answer to anything for this lo
 
 /** Bitdefender does not let Milepost read this at all: an answer too, and it seldom changes. */
 const MP_BD_SAVED_REFUSED_SECONDS = 21600;
+/** The same while no company list says whose answer it is: the first list makes it count no more. */
+const MP_BD_SAVED_UNNAMED_SECONDS = 600;
+/** The background check begins this often (cron/bitdefender_status_refresh.php). */
+const MP_BD_SAVED_RUN_SECONDS = 300;
 
-/**
- * Kind => [about one client?, seconds until it is asked again]. The background check runs every 300 seconds. The
- * incidents come due a little earlier, so that every run asks for them and not every other one.
- */
+/** Kind => [about one client?, seconds until it is asked again]. For the incidents see mp_bd_saved_next(). */
 const MP_BD_SAVED_KINDS = [
     'summary' => [false, 600], 'companies' => [false, 600], 'account_computers' => [false, 600], 'account_packages' => [false, 3600],
-    'computers' => [true, 600], 'incidents' => [true, 240], 'creations' => [true, 21600], 'packages' => [true, 21600], 'plan' => [true, 21600],
+    'computers' => [true, 600], 'incidents' => [true, MP_BD_SAVED_RUN_SECONDS], 'creations' => [true, 21600], 'packages' => [true, 21600], 'plan' => [true, 21600],
 ];
 
 /** The fields a page shows. Anything else a read returns, package hashes included, is not stored. */
@@ -141,6 +142,15 @@ function mp_bd_saved_read(PDO $pdo, string $source, ?array $clientIds, array $ki
         }
     }
     return $out;
+}
+
+/**
+ * When a question that was answered comes due again. The incidents do so with the beginning of the next run that is at
+ * least a minute away: a run that asked late would otherwise make the next one miss them.
+ */
+function mp_bd_saved_next(string $kind, int $checked): int
+{
+    return $kind === 'incidents' ? (int)ceil(($checked + 60) / MP_BD_SAVED_RUN_SECONDS) * MP_BD_SAVED_RUN_SECONDS : $checked + MP_BD_SAVED_KINDS[$kind][1];
 }
 
 /** The time an answer stands for when it may not be true any more: it is late, or the last check failed. Null while it is current. */
@@ -267,7 +277,11 @@ function mp_bd_saved_finish(PDO $pdo, array $ticket, array $outcome, ?int $now =
             $checked = $outcome['checked_at'] ?? $ticket['started'];
             $set = "state = ?, company_ref = ?, payload = ?, checked_at = ?, failed_at = NULL, failure_code = '', failures = 0, due_at = ?";
             $values = [$outcome['state'], $outcome['company_ref'] ?? '', $payload, mp_bd_saved_utc($checked),
-                mp_bd_saved_utc($checked + ($refused ? MP_BD_SAVED_REFUSED_SECONDS : MP_BD_SAVED_KINDS[$ticket['kind']][1]))];
+                mp_bd_saved_utc(match (true) {
+                    !$refused => mp_bd_saved_next($ticket['kind'], $checked),
+                    ($outcome['company_ref'] ?? '') === '' => $checked + MP_BD_SAVED_UNNAMED_SECONDS,
+                    default => $checked + MP_BD_SAVED_REFUSED_SECONDS,
+                })];
         }
         tenant_prepare($pdo, "UPDATE bitdefender_saved_status SET $set, refresh_owner = NULL, refresh_started_at = NULL
             WHERE tenant_id = ? AND scope_id = ? AND kind = ? AND refresh_owner = ?")->execute([...$values, ...$key]);

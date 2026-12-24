@@ -509,17 +509,18 @@ The production entry (approved five-minute `8west` schedule):
 Ops manages this entry in its own file, `/etc/cron.d/milepost-bitdefender-status-refresh`. Check for it with `grep -r bitdefender_status_refresh /etc/cron.d/`; output goes to syslog under the tag `milepost-bitdefender-status-refresh`.
 Without the entry, Protection pages say "Not checked yet" or show older checks (and stop showing them after 24 hours), and the cron heartbeat check raises a heartbeat alarm.
 
-Every five minutes, the job updates saved antivirus software summaries for up to 500 changed computers per tenant and asks Bitdefender for every due status answer, longest overdue first, at most 3 Bitdefender calls per second on average within a 4-minute run limit. With several allowlisted tenants, every run begins with the next tenant in turn so a tenant with many clients does not starve the others. It only reads from Bitdefender and never starts, repeats or changes an installation.
+Every five minutes, the job updates saved antivirus software summaries for up to 500 changed computers per tenant and asks Bitdefender for the due status answers, longest overdue first (incidents of at most 8 clients), at most 3 Bitdefender calls per second on average within a 4-minute run limit. With several allowlisted tenants, every run begins with the next tenant in turn so a tenant with many clients does not starve the others. It only reads from Bitdefender and never starts, repeats or changes an installation.
 
 Each kind of answer is asked on its own interval (when its feature is enabled for the tenant):
 
 - Every 10 minutes: account summary, account computers, company list and each client's computers.
+- With every run, in turn when there are more than 8 connected clients: each client's incidents (while Threats is on). A client whose incidents Bitdefender refuses is asked again after 6 hours.
 - Every hour: account packages.
 - Every 6 hours: each client's packages, creation results and plan (a client's plan is asked only while automatic setup is on).
 
-When the current company list shows a client is not connected, Milepost records that without calling Bitdefender again for that client's computers, packages or plan. A question that fails is tried again after 5, 10, 20, then every 30 minutes. Failing questions show on their own pages; the job itself reports an error (exit code 1, shown by the heartbeat check) only when nothing at all was read for 30 minutes (or when a tenant pass fails), and then in every run until something is read again.
+When the current company list shows a client is not connected, Milepost records that without calling Bitdefender again for that client's computers, incidents, packages or plan. A question that fails is tried again after 5, 10, 20, then every 30 minutes. Failing questions show on their own pages; the job itself reports an error (exit code 1, shown by the heartbeat check) only when nothing at all was read for 30 minutes (or when a tenant pass fails), and then in every run until something is read again.
 
-Each normal run writes one line to syslog: `Bitdefender status: software=0 saved=0 failed=0 skipped=0 calls=0 left=0 failed_tenants=0`. `software` is the number of computers whose saved antivirus software summary was updated from Milepost inventory; `saved` is the number of status questions answered and saved; `failed` is the number of questions whose check or save failed; `skipped` is the number of due questions skipped (already running, checked recently, dropped, missing client or switched off); `calls` is the estimated number of Bitdefender API calls made (Gateway-only reads count as 0); `left` is the number of due questions left for the next run when the 4-minute limit was reached; and `failed_tenants` is the number of tenants whose whole pass threw an error. When the reader is off, the line is `Bitdefender status checks disabled.`; when the previous run still holds the lock, it is `Bitdefender status: the previous run is still working.`
+Each normal run writes one line to syslog: `Bitdefender status: software=0 saved=0 failed=0 skipped=0 calls=0 left=0 incidents=0 failed_tenants=0`. `software` is the number of computers whose saved antivirus software summary was updated from Milepost inventory; `saved` is the number of status questions answered and saved; `failed` is the number of questions whose check or save failed; `skipped` is the number of due questions skipped (already running, checked recently, dropped, missing client or switched off); `calls` is the estimated number of Bitdefender API calls made (Gateway-only reads count as 0); `left` is the number of due questions left for the next run, because the 4-minute limit was reached or 8 clients had been asked for their incidents; `incidents` is the number of clients asked for their incidents; and `failed_tenants` is the number of tenants whose whole pass threw an error. When the reader is off, the line is `Bitdefender status checks disabled.`; when the previous run still holds the lock, it is `Bitdefender status: the previous run is still working.`
 
 The production entry (five-minute schedule):
 
@@ -646,7 +647,9 @@ link yet ends without one when its computer asks. Paid customer orders have thei
 **Threats** has a switch of its own, `security_gateway.customer_incidents_enabled` (boolean `true`),
 beside `customer_companies_enabled`. The Security Gateway needs `GATEWAY_CUSTOMER_INCIDENTS_ENABLED`
 as well. While Milepost's switch is off, the tab, its links and its addresses are gone and Bitdefender
-is not asked for incidents.
+is not asked for incidents. While it is on, each run asks at most 8 clients for their incidents, the
+longest overdue first, because Bitdefender gives one such list about every 15 seconds for the whole
+key. With more than 8 connected clients the lists are therefore read in turn over several runs.
 
 To roll back the portal by hand:
 

@@ -93,10 +93,10 @@ foreach ($listed as $c => $computers) {
     $incidents[$c] = [];
     for ($i = 1; $i <= ($c === 100 ? 400 : ($computers === [] ? 0 : 20)); $i++) $incidents[$c][] = bd_test_incident($c * 1000 + $i, ['computer' => ['endpoint_ref' => $computers[$i % count($computers)]['endpoint_ref'], 'name' => 'Sample']]);
 }
-$clock = 0;
+$clock = $nextList = 0;
 $calls = 0;
 $plansFail = false;
-$transport = static function (string $url) use (&$clock, &$calls, &$plansFail, $items, $incidents, $connected, $customer, $company): array {
+$transport = static function (string $url) use (&$clock, &$nextList, &$calls, &$plansFail, $items, $incidents, $connected, $customer, $company): array {
     $route = basename((string)parse_url($url, PHP_URL_PATH));
     $c = preg_match('~/customers/0*(\d+)-~', $url, $m) === 1 ? (int)$m[1] : 0;
     // The Gateway knows itself who is not connected.
@@ -106,7 +106,7 @@ $transport = static function (string $url) use (&$clock, &$calls, &$plansFail, $
     [$body, $made] = match (true) {
         isset($items["$c $route"]) => ['{"binding":' . json_encode(['tenant' => '8west', 'customer_id' => $customer($c), 'company_ref' => $company($c), 'mapping_revision' => 1])
             . ',"source_mode":"live","observed_at":"' . $now . '","items":' . str_replace('@now', $now, $items["$c $route"][0]) . '}', $items["$c $route"][1]],
-        $route === 'incidents' => [json_encode(bd_test_incident_list(['tenant' => '8west', 'customer_id' => $customer($c), 'company_ref' => $company($c), 'mapping_revision' => 1], $incidents[$c])), 3],
+        $route === 'incidents' => [json_encode(bd_test_incident_list(['tenant' => '8west', 'customer_id' => $customer($c), 'company_ref' => $company($c), 'mapping_revision' => 1], $incidents[$c])), 2],
         $route === 'subscription' => [json_encode(['binding' => ['tenant' => '8west', 'customer_id' => $customer($c), 'company_ref' => $company($c), 'mapping_revision' => 1], 'source_mode' => 'live',
             'subscription' => ['protection_model' => 'mspSecurePlus', 'expired' => false, 'observed_at' => $now], 'changeable_to' => []]), 4 + count($connected)],
         $route === 'provisions' => ['{"operations":[]}', 0],
@@ -123,13 +123,15 @@ $transport = static function (string $url) use (&$clock, &$calls, &$plansFail, $
     };
     $clock += (int)($made * MP_BD_SAVED_SECONDS_PER_CALL * 1e9);
     $calls += $made;
+    // Bitdefender gives one list of incidents every so many seconds, and the Gateway waits for the next one.
+    if ($route === 'incidents') $nextList = ($clock = max($clock, $nextList)) + MP_BD_SAVED_INCIDENT_PACE_SECONDS * 1_000_000_000;
     if ($plansFail && $route === 'subscription') return ['status' => 502, 'error' => '', 'body' => '{"error":{"message":"refused"}}'];
     return ['status' => 200, 'error' => '', 'body' => $body];
 };
 $later = static fn(int $seconds) => $pdo->exec("UPDATE bitdefender_saved_status SET checked_at=checked_at - INTERVAL $seconds SECOND, attempted_at=attempted_at - INTERVAL $seconds SECOND, due_at=due_at - INTERVAL $seconds SECOND");
 $oldest = [];
-$pass = static function () use ($pdo, $raw, $transport, &$clock): array {
-    $clock = 0;
+$pass = static function () use ($pdo, $raw, $transport, &$clock, &$nextList): array {
+    $clock = $nextList = 0;
     return mp_bd_saved_pass($pdo, '8west', $raw, 240 * 1_000_000_000, $transport, static function () use (&$clock): int { return $clock; }, static function (int $ns) use (&$clock): void { $clock += $ns; });
 };
 $computers = static fn(string $kind = 'computers'): array => array_map('intval', $pdo->query("SELECT COUNT(checked_at), MAX(TIMESTAMPDIFF(SECOND, checked_at, UTC_TIMESTAMP())) FROM bitdefender_saved_status WHERE kind='$kind'")->fetch(PDO::FETCH_NUM));
@@ -151,7 +153,8 @@ printf("background: %d calls in three hours (simulated in %.0f s); every client'
 ft_check(array_key_first($oldest) <= 4, 'the first round about every computer');
 ft_check(max($oldest) < MP_BD_SAVED_LATE_SECONDS, 'no client\'s computers are ever older than usual');
 printf("every client's threats never older than %d minutes\n", $threatAge / 60);
-ft_check($threatAge < MP_BD_SAVED_LATE_SECONDS, 'nor its threats');
+// So many clients at 8 a run take an hour and a run or two. Each one's turn still comes.
+ft_check($threatAge < (intdiv(count($connected), MP_BD_SAVED_INCIDENT_CLIENTS) + 3) * MP_BD_SAVED_RUN_SECONDS, 'every client\'s threats have their turn');
 // For hours no question about a plan was answered. Each is asked again every half hour and costs as much as the computers of five clients.
 $plansFail = true;
 $pdo->exec("INSERT INTO bitdefender_saved_status(tenant_id,scope_id,kind,client_id,customer_id,source_hash,failures,due_at)

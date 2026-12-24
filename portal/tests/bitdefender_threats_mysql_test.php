@@ -57,7 +57,6 @@ $due = static fn(int $client): int => (int)$one("SELECT TIMESTAMPDIFF(SECOND, ch
 $refresh(0, 'companies');
 ft_same('saved', $refresh(1), 'the list is saved');
 ft_same(['ok', 'current', ['open_total' => 2, 'total' => 2, 'items' => $g->incidents[1]]], [$read(1)['state'], $read(1)['level'], $read(1)['payload']], 'as it was answered');
-ft_same(240, $due(1), 'every run of the background check asks again');
 ft_same($company(1), $read(1)['company_ref'], 'the answer remembers whose it is');
 // Only what the list shows is stored, whatever a read may one day return beside it.
 $ticket = mp_bd_saved_begin($pdo, $source, 1, 'incidents');
@@ -66,8 +65,25 @@ mp_bd_saved_finish($pdo, $ticket, ['state' => 'ok', 'company_ref' => $company(1)
 $stored = $one("SELECT payload FROM bitdefender_saved_status WHERE kind='incidents' AND scope_id=1");
 ft_same(['v' => 1, 'd' => ['open_total' => 1, 'total' => 1, 'items' => [bd_test_incident(1)]]], json_decode($stored, true), 'nothing beyond the list is stored');
 $g->asked = [];
-ft_same(['result' => 'saved', 'calls' => 3], mp_bd_saved_refresh($pdo, '8west', $raw, 1, 'incidents', 0, $transport), 'three calls at Bitdefender');
+ft_same(['result' => 'saved', 'calls' => 2], mp_bd_saved_refresh($pdo, '8west', $raw, 1, 'incidents', 0, $transport), 'two calls at Bitdefender');
 ft_same(['GET 1 incidents'], $g->asked, 'one question');
+
+/* ── When it is asked again: by the next run, however far into its own run the last one was ── */
+foreach ([0 => 300, 2 => 300, 90 => 300, 240 => 300, 241 => 600, 299 => 600] as $into => $next) ft_same(1800000000 + $next, mp_bd_saved_next('incidents', 1800000000 + $into), "$into seconds into a run");
+ft_same(1800000690, mp_bd_saved_next('computers', 1800000090), 'the other questions keep their time');
+$run = intdiv(time(), MP_BD_SAVED_RUN_SECONDS) * MP_BD_SAVED_RUN_SECONDS - 3600;
+$ask = static function (string $kind, int $now) use ($pdo, $source, $company): void {
+    $ticket = mp_bd_saved_begin($pdo, $source, 1, $kind, null, $now);
+    ft_same(true, isset($ticket['owner']), "$kind may be asked");
+    mp_bd_saved_finish($pdo, $ticket, ['state' => 'ok', 'company_ref' => $company(1), 'data' => $kind === 'computers' ? [] : ['open_total' => 0, 'total' => 0, 'items' => []]], $now + 1);
+};
+$asks = static fn(int $now): array => array_values(array_intersect(['computers', 'incidents'], array_column(array_filter(mp_bd_saved_due($pdo, '8west', $raw, $now), static fn(array $q): bool => $q[0] === 1), 1)));
+$pdo->exec('UPDATE bitdefender_saved_status SET due_at = NULL WHERE scope_id = 1');
+foreach (['computers', 'incidents'] as $kind) $ask($kind, $run + 90);
+ft_same([[], ['incidents']], [$asks($run + 299), $asks($run + 300)], 'the next run asks for the incidents, and not yet for the computers');
+$ask('incidents', $run + 390);
+ft_same([['incidents'], ['computers', 'incidents']], [$asks($run + 600), $asks($run + 900)], 'so does the one after it');
+$refresh(1);
 
 /* ── Answers that are no list ── */
 ft_same('saved', $refresh(3), 'a client without incidents');
@@ -81,6 +97,13 @@ ft_same('recent', $refresh(3, minAge: null), 'the background check waits');
 sleep(1);
 $refresh(0, 'companies');
 ft_same('refused', $read(3)['state'], 'a newer company list with the same company leaves it');
+$pdo->exec("DELETE FROM bitdefender_saved_status WHERE kind='companies'");
+$refresh(3);
+ft_same([600, 'refused'], [$due(3), $read(3)['state']], 'a refusal from before the first company list, whose company nobody knows, is asked again soon');
+sleep(1);
+$refresh(0, 'companies');
+ft_same(['none', true], [$read(3)['state'], in_array([3, 'incidents'], mp_bd_saved_due($pdo, '8west', $raw, time() + 600), true)], 'because the list makes it count no more');
+$refresh(3);
 $g->mapped[3] = 7;
 sleep(1);
 $refresh(0, 'companies');
@@ -88,8 +111,8 @@ ft_same('none', $read(3)['state'], 'one with another company does not');
 $g->mapped[3] = 3;
 $g->fail = [];
 ft_same('saved', $refresh(3), 'someone may ask again at any time');
-ft_same([240, 'ok'], [$due(3), $read(3)['state']], 'and then it is an ordinary list again');
-$g->fail = ['incidents' => [409, 'busy']];
+ft_same([true, 'ok'], [$due(3) <= 360, $read(3)['state']], 'and then it is an ordinary list again');
+$g->fail = ['incidents' => [503, 'busy']];
 ft_same(['failed', 'ok', 'busy'], [$refresh(3), $read(3)['state'], $read(3)['failure_code']], 'a failure leaves the list');
 $g->fail = [];
 $refresh(3);
@@ -172,7 +195,7 @@ ft_check(str_contains($drawn($sought, 3, 'nothing like this'), 'Nothing found am
 ft_check(str_contains($drawn($list(3), 3), 'No open threats.'), 'a client that answered with none');
 $html = $drawn($list(3, now: time() + 7200), 3, now: time() + 7200);
 ft_check(str_contains($html, 'No open threats at the last check that worked, 2 hours ago (') && !str_contains($html, 'No open threats.') && str_contains($html, 'This check is older than usual.'), 'two hours later that is no longer known');
-$g->fail = ['incidents' => [409, 'busy']];
+$g->fail = ['incidents' => [503, 'busy']];
 $refresh(3);
 $html = $drawn($list(3), 3);
 ft_check(str_contains($html, 'No open threats at the last check that worked, less than a minute ago (') && !str_contains($html, 'No open threats.') && str_contains($html, 'Bitdefender was busy'), 'nor after a check that failed');
@@ -185,7 +208,7 @@ ft_same([[4], false], [$list(4)['unknown']['not_connected'], str_contains($drawn
 $g->fail = ['incidents' => [409, 'incidents_refused']];
 $refresh(3);
 ft_same([[3], 0, false], [$list(3)['unknown']['refused'], $list(3)['answered'], str_contains($drawn($list(3), 3), 'No open threats')], 'one that may not be read');
-$g->fail = ['incidents' => [409, 'busy']];
+$g->fail = ['incidents' => [503, 'busy']];
 $refresh(1);
 ft_same([true, 6], [$list(1)['failed'][1]['shown'], $list(1)['counts']['open']], 'a failed check leaves the earlier list and says so');
 $g->fail = [];
@@ -242,7 +265,7 @@ $refresh(1);
 ft_same([2, false, null], $beside(), 'a whole and current one needs no words');
 $checked = $read(1)['checked_at'];
 ft_same([2, false, $checked], $beside(time() + 7200), 'an old one has its time');
-$g->fail = ['incidents' => [409, 'busy']];
+$g->fail = ['incidents' => [503, 'busy']];
 $refresh(1);
 ft_same([2, false, $checked], $beside(), 'and so has one whose last check failed');
 $g->fail = [];
@@ -250,4 +273,45 @@ $refresh(1);
 $pdo->exec("DELETE FROM bitdefender_saved_status WHERE kind='computers' AND scope_id=1");
 ft_same([false, []], [$list(1, [], $desk(14))['placed'], $list(1, [], $desk(14))['rows']], 'without the client\'s computers nobody can say whose they are');
 ft_same([108, 109], $numbers($list(1)), 'and the client\'s own list still has them');
+
+/* ── Bitdefender gives one list at a time, so one run asks a few clients and the next run goes on ── */
+$add = $pdo->prepare('INSERT INTO clients(id,tenant_id,name,suite_customer_id) VALUES(?,1,?,?)');
+foreach (range(39, 49) as $n) {
+    $add->execute([$n, "Client $n", $customer($n)]);
+    if ($n > 39) $g->mapped[$n] = $n;   // 39 is not connected: nobody is asked about it, so it takes no one's turn
+    $g->incidents[$n] = $g->computers[$n] = [];
+}
+$refresh(0, 'companies');
+$refresh(3);
+$clock = 0;
+$slow = static function (string $url, mixed ...$rest) use ($transport, &$clock): array {
+    if (basename($url) === 'incidents') $clock += 20_000_000_000;
+    return $transport($url, ...$rest);
+};
+$pass = static function () use ($pdo, $raw, $slow, $g, &$clock): array {
+    $clock = 0;
+    $g->asked = [];
+    $total = mp_bd_saved_pass($pdo, '8west', $raw, 240 * 1_000_000_000, $slow, static function () use (&$clock): int { return $clock; }, static function (int $ns) use (&$clock): void { $clock += $ns; });
+    return [array_map(static fn(string $line): int => (int)explode(' ', $line)[1], array_values(array_filter($g->asked, static fn(string $line): bool => str_ends_with($line, ' incidents')))), $total];
+};
+$pdo->exec('UPDATE bitdefender_saved_status SET due_at = UTC_TIMESTAMP() + INTERVAL 1 DAY');
+[$clientsAsked, $total] = $pass();
+ft_same([range(40, 47), 2, 0], [$clientsAsked, $total['left'], $total['failed']], 'ten clients: eight in this run, two are left');
+$pdo->exec("UPDATE bitdefender_saved_status SET due_at = UTC_TIMESTAMP() - INTERVAL 10 SECOND WHERE kind='incidents' AND scope_id BETWEEN 40 AND 47");
+[$clientsAsked, $total] = $pass();
+ft_same([[48, 49, ...range(40, 45)], 2], [$clientsAsked, $total['left']], 'the next run begins with those two');
+
+/* ── The pause between two lists is used for the other questions ── */
+$pdo->exec("UPDATE bitdefender_saved_status SET due_at = CASE WHEN scope_id IN (40,41) AND kind='incidents' THEN UTC_TIMESTAMP() - INTERVAL 1000 SECOND
+    WHEN scope_id IN (40,41) AND kind='computers' THEN UTC_TIMESTAMP() - INTERVAL 10 SECOND ELSE UTC_TIMESTAMP() + INTERVAL 1 DAY END");
+$g->asked = [];
+mp_bd_saved_pass($pdo, '8west', $raw, PHP_INT_MAX, $transport, static fn(): int => 0, static fn(int $ns): null => null);
+ft_same(['GET 40 incidents', 'GET 40 status-computers', 'GET 41 status-computers', 'GET 41 incidents'], $g->asked, 'the second list waits, the computers do not');
+
+/* ── Questions that fail slowly leave time for the others ── */
+$pdo->exec("UPDATE bitdefender_saved_status SET due_at = UTC_TIMESTAMP() - INTERVAL IF(kind='incidents', 1000, 10) SECOND WHERE scope_id BETWEEN 40 AND 49 AND kind='incidents' OR scope_id = 40 AND kind='computers'");
+$g->fail = ['incidents' => [503, 'provider_timeout']];
+[$clientsAsked, $total] = $pass();
+$g->fail = [];
+ft_same([8, 8, 8 * 9 + 2, true], [count($clientsAsked), $total['failed'], $total['calls'], in_array('GET 40 status-computers', $g->asked, true)], 'each counts as the most calls the Gateway makes for it');
 echo "PASS bitdefender threats\n";
