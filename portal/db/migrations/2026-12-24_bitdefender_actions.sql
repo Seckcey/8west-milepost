@@ -4,6 +4,7 @@
    The row is written before anything is sent, so an answer that got lost can still be asked for (idempotency_key).
    state: sending, running (Bitdefender has it), done (Bitdefender says it is so), failed (sent, but it did not happen),
    refused (nothing was sent), unknown. settled_at is set when nobody asks any more.
+   client_id: whom it is about; the first of several, and none when an exclusion names no client Milepost knows.
    open_key holds the kind of change and its computer or rule while it is sent or running: the same one is not asked for twice.
    held_at, ended_at: for a computer that was cut off, when Bitdefender last said that it still is, and since when it is not.
    No installer link, key or provider error text is stored. */
@@ -13,7 +14,7 @@ SET time_zone = '+00:00';
 CREATE TABLE IF NOT EXISTS bitdefender_actions (
  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
  tenant_id INT UNSIGNED NOT NULL,
- client_id INT UNSIGNED NOT NULL,
+ client_id INT UNSIGNED NULL,
  agent_id INT UNSIGNED NULL,
  customer_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
  kind VARCHAR(24) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,

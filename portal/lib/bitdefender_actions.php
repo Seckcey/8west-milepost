@@ -80,13 +80,26 @@ function mp_bd_action_latest(PDO $pdo, int $agentId, array $kinds): ?array
     }
 }
 
+/** Changes of these kinds that are not settled, the newest first. */
+function mp_bd_actions_unsettled(PDO $pdo, array $kinds): array
+{
+    try {
+        $st = tenant_prepare($pdo, 'SELECT ' . MP_BD_ACTION_COLUMNS . ' FROM bitdefender_actions WHERE tenant_id = :tenant AND settled_at IS NULL ORDER BY id DESC LIMIT 50');
+        $st->execute(['tenant' => tenant_require()]);
+        return array_values(array_filter($st->fetchAll(PDO::FETCH_ASSOC), static fn(array $row): bool => in_array($row['kind'], $kinds, true)));
+    } catch (PDOException $e) {
+        if (mp_bd_action_storage_missing($e)) return [];
+        throw $e;
+    }
+}
+
 function mp_bd_action_open(array $row): bool
 {
     return $row['settled_at'] === null;
 }
 
 /**
- * Ask for one change. $spec: kind, client (id, suite_customer_id), agent_id or null, subject (what a person calls it),
+ * Ask for one change. $spec: kind, client (id, suite_customer_id; null for a rule that names none of ours), agent_id or null, subject (what a person calls it),
  * target_ref (Bitdefender's record or rule, from our own lookup and never from a form), request (what the wire needs beside it).
  *
  * @return array{ok:bool,text:string,row:?array} text is a sentence for the person who asked
@@ -95,20 +108,21 @@ function mp_bd_action_ask(PDO $pdo, string $slug, array $raw, array $user, array
 {
     $kind = MP_BD_ACTION_KINDS[$spec['kind']] ?? null;
     $config = $kind === null ? null : mp_bd_actions_config($slug, $raw, $kind['feature']);
-    if ($config === null || !mp_bd_customer_uuid_valid($spec['client']['suite_customer_id'] ?? null)) {
+    $client = $spec['client'];
+    if ($config === null || ($client === null ? $spec['kind'] !== 'exclusion_remove' : !mp_bd_customer_uuid_valid($client['suite_customer_id']))) {
         return ['ok' => false, 'text' => 'This is not available for this client. Nothing was changed.', 'row' => null];
     }
     $key = 'mpa_' . bin2hex(random_bytes(16));
     $target = $spec['target_ref'] !== '' ? $spec['target_ref'] : hash('sha256', $spec['subject']);
     try {
         // Whoever asks must be an active administrator now, not only when they signed in.
-        $id = mp_active_tenant_write($pdo, tenant_require(), static function (PDO $tx) use ($spec, $user, $key, $target): int {
+        $id = mp_active_tenant_write($pdo, tenant_require(), static function (PDO $tx) use ($spec, $client, $user, $key, $target): int {
             $actor = bd_deploy_current_actor($tx, (int)$user['id'], true);
             if (($actor['role'] ?? '') !== 'admin') return 0;
             tenant_prepare($tx, 'INSERT INTO bitdefender_actions (tenant_id, client_id, agent_id, customer_id, kind, subject, target_ref, request_json,
                     idempotency_key, open_key, state, requested_by, requested_name, created_at)
                 VALUES (:tenant, :client, :agent, :customer, :kind, :subject, :target, :request, :key, :open, \'sending\', :user, :name, :now)')
-                ->execute(['tenant' => tenant_require(), 'client' => (int)$spec['client']['id'], 'agent' => $spec['agent_id'], 'customer' => $spec['client']['suite_customer_id'],
+                ->execute(['tenant' => tenant_require(), 'client' => $client === null ? null : (int)$client['id'], 'agent' => $spec['agent_id'], 'customer' => $client['suite_customer_id'] ?? '',
                     'kind' => $spec['kind'], 'subject' => mb_strcut($spec['subject'], 0, 255), 'target' => $spec['target_ref'],
                     'request' => json_encode($spec['request'] ?? [], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), 'key' => $key,
                     'open' => $spec['kind'] . ':' . $target, 'user' => (int)$user['id'],
@@ -180,11 +194,13 @@ function mp_bd_action_isolation_seen(PDO $pdo, string $endpoint, bool $isolated,
         ->execute(['now' => gmdate('Y-m-d H:i:s', $now ?? time()), 'tenant' => tenant_require(), 'target' => $endpoint] + ($before === null ? [] : ['before' => $before]));
 }
 
-/** No name of a client's computer or alert: the audit entry has the computer itself. */
+/** The entry has the computer itself. For an exclusion it says which alert and which clients: that is what no longer shows. */
 function mp_bd_action_audit(array $row): string
 {
-    return 'client=' . (int)$row['client_id'] . ' change=' . $row['kind'] . ' state=' . $row['state']
-        . ($row['reason'] === '' ? '' : ' reason=' . $row['reason']) . ($row['action_ref'] === '' ? '' : ' ref=' . $row['action_ref']);
+    $request = json_decode($row['request_json'], true, 16, JSON_THROW_ON_ERROR);
+    return ($row['client_id'] === null ? '' : 'client=' . (int)$row['client_id'] . ' ') . 'change=' . $row['kind'] . ' state=' . $row['state']
+        . ($row['reason'] === '' ? '' : ' reason=' . $row['reason']) . ($row['action_ref'] === '' ? '' : ' ref=' . $row['action_ref'])
+        . (isset($request['alert']) ? ' clients=' . implode(',', $request['client_ids']) . ' alert=' . mp_bd_action_line($request['alert']) : '');
 }
 
 /** Where one change stands, in one or two sentences. Escape it: the subject comes from a computer or from Bitdefender. */
@@ -212,8 +228,8 @@ function mp_bd_action_line(string $text): string
     return trim(preg_replace('/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/u', ' ', $text) ?? '');
 }
 
-/** @return array{0:string,1:string} subject and body */
-function mp_bd_action_message(array $row, string $client, string $baseUrl): array
+/** @param list<string> $clients their names. @return array{0:string,1:string} subject and body */
+function mp_bd_action_message(array $row, array $clients, string $baseUrl): array
 {
     $kind = MP_BD_ACTION_KINDS[$row['kind']];
     [$first, $mark] = match ($row['state']) {
@@ -224,7 +240,7 @@ function mp_bd_action_message(array $row, string $client, string $baseUrl): arra
     };
     $lines = [$first, '',
         'What: ' . $kind['label'] . ' - ' . mp_bd_action_line($row['subject']),
-        'Client: ' . mp_bd_action_line($client),
+        (count($clients) > 1 ? 'Clients: ' : 'Client: ') . (implode(', ', array_map('mp_bd_action_line', $clients)) ?: 'not known in Milepost'),
         'Asked for by: ' . mp_bd_action_line($row['requested_name']),
         'When: ' . $row['created_at'] . ' UTC',
     ];
@@ -245,9 +261,11 @@ function mp_bd_action_mail(PDO $pdo, array $row, ?callable $send = null, ?int $n
     if ($claim->rowCount() !== 1) return 'claimed';
     $to = mp_alert_recipients($pdo, $tenant)['email_to'];
     if ($to === []) return 'no_recipients';
-    $st = tenant_prepare($pdo, 'SELECT name FROM clients WHERE id = :client AND tenant_id = :tenant');
-    $st->execute(['client' => $row['client_id'], 'tenant' => $tenant]);
-    [$subject, $body] = mp_bd_action_message($row, (string)$st->fetchColumn(), (string)cfg('base_url', ''));
+    $about = json_decode($row['request_json'], true, 16, JSON_THROW_ON_ERROR)['client_ids'] ?? array_filter([$row['client_id']]);
+    $st = tenant_prepare($pdo, 'SELECT id, name FROM clients WHERE tenant_id = :tenant ORDER BY name, id');
+    $st->execute(['tenant' => $tenant]);
+    $names = array_intersect_key(array_column($st->fetchAll(PDO::FETCH_ASSOC), 'name', 'id'), array_flip($about));
+    [$subject, $body] = mp_bd_action_message($row, array_values($names), (string)cfg('base_url', ''));
     if (!($send ?? 'mailer_send')($to, $subject, $body)) return 'failed';
     tenant_prepare($pdo, 'UPDATE bitdefender_actions SET mailed_at = :now WHERE tenant_id = :tenant AND id = :id')
         ->execute(['now' => gmdate('Y-m-d H:i:s', $now), 'tenant' => $tenant, 'id' => $row['id']]);

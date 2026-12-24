@@ -1,0 +1,173 @@
+<?php
+declare(strict_types=1);
+/**
+ * Alerts that Bitdefender no longer makes incidents from. Milepost makes one kind of rule only: one exact alert, when our
+ * own Agent started the program, for chosen clients. The Gateway builds it. The list is Bitdefender's own, read live.
+ */
+require_once __DIR__ . '/bitdefender_threats.php';
+require_once __DIR__ . '/bitdefender_actions.php';
+
+const MP_BD_EXCLUSION_KINDS = ['exclusion_add', 'exclusion_remove'];
+/** The Gateway takes this many clients for one rule. */
+const MP_BD_EXCLUSION_CLIENTS = 100;
+
+/** The alerts of one threat that a rule can be made for: found on a program that our Agent started. [hash => name] */
+function mp_bd_exclusion_alerts(array $details): array
+{
+    $nodes = array_column($details['nodes'], 'parent', 'id');
+    $alerts = [];
+    foreach ($details['detections'] as $found) {
+        if (!mp_bd_exclusion_alert_valid($found['name'])) continue;
+        foreach ($found['nodes'] as $id) {
+            if (strcasecmp($nodes[$id] ?? '', MP_BD_AGENT_PATH) === 0) $alerts[hash('sha256', $found['name'])] = $found['name'];
+        }
+    }
+    return $alerts;
+}
+
+/**
+ * The clients a rule can be made for: this one, and the others whose connection to Bitdefender is known. The Gateway proves
+ * each of them again and refuses the whole rule when one fails.
+ *
+ * @return array<int,array{id:int,name:string,suite_customer_id:string}>
+ */
+function mp_bd_exclusion_clients(PDO $pdo, string $slug, array $raw, int $clientId): array
+{
+    $answers = mp_bd_saved_read($pdo, mp_bd_saved_source($slug, $raw), [], ['companies']);
+    $connected = $answers[0]['companies']['payload']['bindings'] ?? [];
+    $out = [];
+    foreach (mp_bd_workspace_clients($pdo) as $client) {
+        if (mp_bd_customer_uuid_valid($client['suite_customer_id']) && ((int)$client['id'] === $clientId || isset($connected[$client['suite_customer_id']]))) {
+            $out[(int)$client['id']] = ['id' => (int)$client['id'], 'name' => (string)$client['name'], 'suite_customer_id' => $client['suite_customer_id']];
+        }
+    }
+    return $out;
+}
+
+/** The chosen clients of a submitted form, or null when it is not the form that was drawn. */
+function mp_bd_exclusion_form(array $post, array $clients): ?array
+{
+    if (!mp_security_gateway_keys_exact($post, ['csrf', 'alert'], ['clients']) || !is_string($post['alert'])) return null;
+    $chosen = $post['clients'] ?? [];
+    if (!is_array($chosen) || !array_is_list($chosen) || count($chosen) > 1000) return null;
+    $out = [];
+    foreach ($chosen as $id) {
+        if (!is_string($id) || preg_match('/^[1-9][0-9]{0,9}$/D', $id) !== 1 || !isset($clients[(int)$id])) return null;
+        $out[(int)$id] = $clients[(int)$id];
+    }
+    return $out;
+}
+
+function mp_bd_exclude_url(int $clientId, string $incident): string
+{
+    return 'bitdefender_exclude.php?' . http_build_query(['client_id' => $clientId, 'incident' => $incident]);
+}
+
+/** The step before an exclusion is made. $m: alerts [hash => name], clients, clientId, incident, chosen ids, csrf, error */
+function mp_bd_exclude_render(array $m): void
+{
+    ?>
+    <form method="post" action="<?= e(mp_bd_exclude_url($m['clientId'], $m['incident'])) ?>" class="bd-package" data-bd-action-form>
+      <input type="hidden" name="csrf" value="<?= e($m['csrf']) ?>">
+      <?php if (count($m['alerts']) === 1): ?>
+      <p>Alert: <strong><?= e((string)reset($m['alerts'])) ?></strong></p>
+      <input type="hidden" name="alert" value="<?= e((string)array_key_first($m['alerts'])) ?>">
+      <?php else: ?>
+      <fieldset><legend>Which alert?</legend>
+        <?php foreach ($m['alerts'] as $hash => $name): ?>
+        <label class="lbl cp-block"><input type="radio" name="alert" value="<?= e((string)$hash) ?>" required> <?= e($name) ?></label>
+        <?php endforeach; ?>
+      </fieldset>
+      <?php endif; ?>
+      <fieldset><legend>For which clients?</legend>
+        <?php foreach ($m['clients'] as $id => $client): ?>
+        <label class="lbl cp-block"><input type="checkbox" name="clients[]" value="<?= (int)$id ?>"<?= in_array($id, $m['chosen'], true) ? ' checked' : '' ?>> <?= e($client['name']) ?></label>
+        <?php endforeach; ?>
+      </fieldset>
+      <h2>What Bitdefender stops reporting</h2>
+      <ul>
+        <li>Bitdefender makes no new incident from this alert when Milepost's own Agent started the program, on all computers of these clients. That covers scripts, tasks and commands you run through Milepost.</li>
+        <li>It still reports the same alert when any other program sets it off, and every other alert.</li>
+        <li>If someone misused Milepost to run something harmful, this alert would no longer tell you.</li>
+        <li>This threat stays as it is. Close it in GravityZone.</li>
+      </ul>
+      <p class="bd-help">You can take it back at any time under <a href="bitdefender_exclusions.php">Excluded alerts</a>.</p>
+      <button class="btn-primary" type="submit">Exclude this alert</button>
+      <a class="btn-ghost" href="<?= e(mp_bd_threat_url($m['clientId'], $m['incident'])) ?>">Cancel</a>
+    </form>
+<?php
+}
+
+/** "Acme, Birch and 2 others". $names: customer id => name of this tenant's clients */
+function mp_bd_exclusion_whom(array $rule, array $names): string
+{
+    $known = array_intersect_key($names, array_flip($rule['customers']));
+    natcasesort($known);
+    $more = count($rule['customers']) - count($known) + $rule['other_companies'];
+    $parts = array_values($known);
+    if ($more > 0) $parts[] = $more === 1 ? ($parts === [] ? '1 company Milepost does not know' : '1 other company') : ($parts === [] ? "$more companies Milepost does not know" : "$more other companies");
+    $whom = count($parts) > 1 ? implode(', ', array_slice($parts, 0, -1)) . ' and ' . end($parts) : ($parts[0] ?? '');
+    return match (true) {
+        $rule['applies_to'] === 'tags' => 'Computers with a tag in GravityZone' . ($whom === '' ? '' : ", of $whom"),
+        $whom === '' => 'Not known. Look in GravityZone.',
+        default => $whom,
+    };
+}
+
+/** The section with the rules. Without them its script asks for it: $m rules (null: not asked yet), refusal, names, admin, csrf, now, open (rows on their way) */
+function mp_bd_exclusions_render(array $m): void
+{
+    $asking = $m['rules'] === null && $m['refusal'] === null;
+    $ours = array_filter($m['rules'] ?? [], static fn(array $rule): bool => $rule['ours']);
+    $others = array_filter($m['rules'] ?? [], static fn(array $rule): bool => !$rule['ours']);
+    ?>
+  <section id="bd-exclusions"<?php if ($asking): ?> data-bd-action-src="bitdefender_exclusions.php?fragment=1"<?php endif; ?>>
+    <?php foreach ($m['open'] as $row): ?><p class="bd-notice" role="status"><strong><?= e($row['subject']) ?></strong>: <?= e(mp_bd_action_text($row)) ?></p><?php endforeach; ?>
+    <?php if ($asking): ?>
+    <p data-bd-status>Asking Bitdefender for its exclusions…</p>
+    <noscript><a class="btn-primary" href="bitdefender_exclusions.php?live=1">Show the exclusions</a></noscript>
+    <?php elseif ($m['refusal'] !== null): ?><p class="bd-notice" role="alert"><?= e($m['refusal']) ?> This does not mean that there are none.</p>
+      <p><a class="btn-ghost" href="bitdefender_exclusions.php">Try again</a></p>
+    <?php else: ?>
+    <p class="bd-help">Read from Bitdefender at <?= gmdate('H:i', $m['now']) ?> UTC.</p>
+    <h2>Made in Milepost (<?= count($ours) ?>)</h2>
+    <p class="bd-help">Bitdefender makes no incident from these alerts when Milepost's own Agent started the program.</p>
+    <?php if ($ours === []): ?><p class="bd-empty">None. You can exclude an alert from a threat that Milepost's Agent set off.</p><?php endif; ?>
+    <?php foreach ($ours as $rule) mp_bd_exclusion_rule_render($rule, $m); ?>
+    <h2>Other exclusions in GravityZone (<?= count($others) ?>)</h2>
+    <p class="bd-help">Someone added these in GravityZone. Milepost only shows them. Change or remove them there.</p>
+    <?php if ($others === []): ?><p class="bd-empty">None.</p><?php endif; ?>
+    <?php foreach ($others as $rule) mp_bd_exclusion_rule_render($rule, $m); ?>
+    <?php endif; ?>
+  </section>
+<?php
+}
+
+/** One rule. People wrote its texts: escaped, never a link. */
+function mp_bd_exclusion_rule_render(array $rule, array $m): void
+{
+    $whom = mp_bd_exclusion_whom($rule, $m['names']);
+    ?>
+    <article class="bd-package">
+      <h3><?= e($rule['ours'] ? $rule['alert'] : (trim($rule['name']) ?: 'Exclusion without a name')) ?><?php if (!$rule['active']): ?> <span class="tag">Switched off</span><?php endif; ?></h3>
+      <dl class="bd-facts">
+        <div><dt>Clients</dt><dd><?= e($whom) ?></dd></div>
+        <?php if (!$rule['ours']): ?>
+        <?php if ($rule['alert'] !== ''): ?><div><dt>Alert</dt><dd><?= e($rule['alert']) ?></dd></div><?php endif; ?>
+        <?php if (trim($rule['description']) !== ''): ?><div><dt>Description</dt><dd><?= e($rule['description']) ?></dd></div><?php endif; ?>
+        <?php foreach ($rule['criteria'] as $criterion): ?><div><dt><?= e($criterion['field']) ?> <?= e($criterion['relation']) ?></dt><dd><?= e(implode(', ', $criterion['values'])) ?></dd></div><?php endforeach; ?>
+        <?php endif; ?>
+      </dl>
+      <?php if ($rule['ours'] && $m['admin']): ?>
+      <details><summary class="btn-ghost btn-sm">Remove…</summary>
+        <form method="post" action="bitdefender_exclusions.php" data-bd-action-form>
+          <input type="hidden" name="csrf" value="<?= e($m['csrf']) ?>">
+          <input type="hidden" name="rule_ref" value="<?= e($rule['rule_ref']) ?>">
+          <p>Bitdefender will report this alert again for: <?= e($whom) ?></p>
+          <button class="btn-primary" type="submit">Remove this exclusion</button>
+        </form>
+      </details>
+      <?php endif; ?>
+    </article>
+<?php
+}

@@ -12,6 +12,7 @@ require_once __DIR__ . '/../lib/bitdefender_saved_computers.php';
 require_once __DIR__ . '/../lib/bitdefender_threats.php';
 require_once __DIR__ . '/../lib/bitdefender_group_view.php';   // what came of an installation
 require_once __DIR__ . '/../lib/bitdefender_setup_actions.php';
+require_once __DIR__ . '/../lib/bitdefender_actions.php';
 require_once __DIR__ . '/../lib/client_dashboard.php';   // client_dashboard_lead(), for one client's Protection
 
 enforce_https();
@@ -142,7 +143,7 @@ if ($tab === 'computers') {
     $data = ['view' => $view, 'computer' => $computer, 'installNotice' => $installNotice,
         'list' => mp_bd_saved_computers(db(), $source, $clients, $clientId, $access['customerVisible'], $view + ['agent' => $chosen], $now, $threats)];
 } elseif ($tab === 'threats') {
-    $data = ['view' => $view, 'computer' => $computer, 'list' => mp_bd_threats(db(), $source, $clients, $clientId, $view, $computer, $now)];
+    $data = ['view' => $view, 'computer' => $computer, 'exclusions' => mp_bd_actions_config((string)$slug, $rawConfig, 'exclusions') !== null, 'list' => mp_bd_threats(db(), $source, $clients, $clientId, $view, $computer, $now)];
 } elseif ($tab === 'products') {
     $data = ['deployEnabled' => $allowed(mp_security_gateway_deploy_config($rawConfig)),
         'packages' => $clientId > 0 ? $saved('packages')[$clientId]['packages'] ?? null : $saved('account_packages')[0]['account_packages'] ?? null];
