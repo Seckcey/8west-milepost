@@ -12,10 +12,11 @@ $uuid = '01234567-89ab-4def-8123-456789abcdef';
 $other = '11234567-89ab-4def-8123-456789abcdef';
 $binding = ['tenant' => 'tenant-a', 'customer_id' => $uuid, 'company_ref' => 'cmp_' . str_repeat('a', 32), 'mapping_revision' => 1];
 $ref = bd_test_incident_ref(7);
-$asked = [];
+$asked = $limits = [];
 $answer = ['status' => 200, 'body' => ''];
-$transport = static function (string $url, array $headers, int $timeout, int $max, string $method, string $body) use (&$asked, &$answer): array {
+$transport = static function (string $url, array $headers, int $timeout, int $max, string $method, string $body) use (&$asked, &$answer, &$limits): array {
     $asked[] = "$method $url$body";
+    $limits[] = $timeout;
     return $answer + ['error' => ''];
 };
 $list = static function (array $data) use (&$answer, $raw, $uuid, $transport): array {
@@ -38,6 +39,8 @@ inc_check(mp_bd_incidents_read('tenant-a', $uuid, $off, $transport)['ok'] === fa
 $root = "https://gateway.example.invalid/v1/tenants/tenant-a/customers/$uuid/incidents";
 inc_check($list(bd_test_incident_list($binding, [bd_test_incident(7)]))['ok'] && $one(bd_test_incident_detail($binding, bd_test_incident(7)))['ok'], 'both answers are read');
 inc_check($asked === ["GET $root", "GET $root/$ref"], 'a plain GET each');
+$page = preg_match('/controller\.abort\(\), (\d+)\)/', (string)file_get_contents(__DIR__ . '/../public/assets/js/bitdefender-panel.js'), $m) === 1 ? (int)$m[1] / 1000 : 0;
+inc_check($limits[1] > 45 && $limits[1] < $page, "one incident: longer than the 45 seconds the Gateway may take, and less than the $page seconds the page waits");
 $asked = [];
 foreach (['', 'inc_', 'inc_' . str_repeat('A', 32), 'inc_' . str_repeat('a', 31), $ref . '/x', "$ref\n", 'ep_' . str_repeat('a', 32)] as $bad) {
     inc_check(mp_bd_incident_read('tenant-a', $uuid, $bad, $raw, $transport)['ok'] === false, 'not a reference');

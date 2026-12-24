@@ -776,6 +776,43 @@ $refresh(0, 'summary');
 ft_same('This connection returns test data, not a real report.', $list(1)['rows'][0]['status']['sentence'], 'a test connection is no report');
 ft_same([0, 0], [$list(1)['covered'], $off()['covered']], 'and no check');
 
+/* ── Another job holds the tenant and wants the client that this one holds ── */
+$process = proc_open([PHP_BINARY, '-r', <<<'PHP'
+    [, $app, $first] = $argv;
+    $db = (require "$app/config/config.php")['db'];
+    $pdo = new PDO("mysql:host={$db['host']};port={$db['port']};dbname={$db['name']};charset=utf8mb4", $db['user'], $db['pass'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $pdo->beginTransaction();
+    $pdo->exec("UPDATE clients SET name = CONCAT(name, '.') WHERE id <> 1");   // more to undo than the other one has, so MySQL undoes the other
+    $pdo->query('SELECT id FROM tenants WHERE id = 1 FOR UPDATE')->fetchAll();
+    echo "holds the tenant\n";
+    for ($n = $i = 0; $n === 0 && $i < 50; $i++) {
+        usleep(200000);   // MySQL refreshes this table only when nobody read it for a tenth of a second
+        $n = (int)$pdo->query("SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_state = 'LOCK WAIT' AND trx_mysql_thread_id = " . (int)$first)->fetchColumn();
+    }
+    $pdo->query('SELECT id FROM clients WHERE id = 1 FOR UPDATE')->fetchAll();
+    $pdo->rollBack();
+    echo $n === 1 ? 'had both' : 'nobody waited';
+    PHP, '--', $app, (string)$one('SELECT CONNECTION_ID()')], [['file', '/dev/null', 'r'], ['pipe', 'w'], ['redirect', 1]], $pipes);
+ft_same("holds the tenant\n", fgets($pipes[1]), 'the other job has begun');
+$deadlocks = static fn(): int => (int)$one("SELECT COUNT FROM information_schema.INNODB_METRICS WHERE NAME = 'lock_deadlocks'");
+$before = $deadlocks();
+$ticket = mp_bd_saved_begin($pdo, $source, 1, 'packages');
+ft_same(['had both', 0], [stream_get_contents($pipes[1]), proc_close($process)], 'the other job goes on');
+ft_same([1, true], [$deadlocks() - $before, isset($ticket['owner'])], 'MySQL undid this one, and it took its question on the next try');
+$tries = 0;
+foreach ([1213 => 3, 1205 => 1] as $code => $most) {
+    $tries = 0;
+    $error = new PDOException('from the database');
+    $error->errorInfo = ['40001', $code, 'from the database'];
+    try {
+        mp_bd_saved_transaction($pdo, static function () use (&$tries, $error): void { $tries++; throw $error; });
+    } catch (PDOException $e) {
+        ft_same([$most, true, false], [$tries, $e === $error, $pdo->inTransaction()], "error $code goes on after $most");
+        $tries = -1;
+    }
+    ft_same(-1, $tries, "error $code is not hidden");
+}
+
 $pdo->exec('DELETE FROM clients WHERE id=3');
 ft_same(0, (int)$one('SELECT COUNT(*) FROM bitdefender_saved_status WHERE scope_id=3'), 'a deleted client leaves nothing');
 echo "PASS bitdefender saved status\n";

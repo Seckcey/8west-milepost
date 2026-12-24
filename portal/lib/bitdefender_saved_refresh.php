@@ -17,10 +17,10 @@ const MP_BD_SAVED_FASTEST_CALL = 0.18;
 /** What is read only every few hours waits behind everything that is this long overdue: its first round, its next ones and its retries. */
 const MP_BD_SAVED_GIVE_WAY_SECONDS = 900;
 /**
- * Bitdefender gives one list of incidents every 12 seconds or so for the whole key, and refuses for a minute when asked
- * sooner. The Gateway waits that long before it asks, so a question may take this much longer.
+ * Bitdefender gives three lists of incidents a minute for the whole key, never two at once, and refuses for a minute when
+ * asked sooner. The Gateway keeps this distance between two lists, so a question may take this much longer.
  */
-const MP_BD_SAVED_INCIDENT_PACE_SECONDS = 15;
+const MP_BD_SAVED_INCIDENT_PACE_SECONDS = 21;
 /** So many clients are asked for their incidents in one run, the longest overdue first. The other questions need the rest of its time. */
 const MP_BD_SAVED_INCIDENT_CLIENTS = 8;
 /** At most three questions, each tried at most three times. */
@@ -101,10 +101,10 @@ function mp_bd_saved_calls(string $kind, int $companies, int $items): int
     };
 }
 
-/** About how many seconds one question takes, judged by what the last answers listed. */
+/** About how many seconds one question takes, judged by what the last answers listed. A list of incidents mostly waits for its turn. */
 function mp_bd_saved_seconds(string $kind, ?array $companies, ?array $answer): int
 {
-    return 3 + ($kind === 'incidents' ? MP_BD_SAVED_INCIDENT_PACE_SECONDS : 0)
+    return ($kind === 'incidents' ? 1 + MP_BD_SAVED_INCIDENT_PACE_SECONDS : 3)
         + (int)ceil(MP_BD_SAVED_SECONDS_PER_CALL * mp_bd_saved_calls($kind, count($companies['payload']['companies'] ?? []), count($answer['payload'] ?? [])));
 }
 
