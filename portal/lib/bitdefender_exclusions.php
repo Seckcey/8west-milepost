@@ -97,14 +97,14 @@ function mp_bd_exclude_render(array $m): void
         <label class="check"><input type="checkbox" name="clients[]" value="<?= (int)$id ?>"<?= in_array($id, $m['chosen'], true) ? ' checked' : '' ?>> <span><?= e($client['name']) ?></span></label>
         <?php endforeach; ?>
       </fieldset>
-      <h2>What Bitdefender stops reporting</h2>
+      <h2>What changes</h2>
       <ul>
-        <li>Bitdefender makes no new incident from this alert when Milepost's own Agent started the program, on all computers of these clients. That covers scripts, tasks and commands you run through Milepost.</li>
-        <li>It still reports the same alert when any other program sets it off, and every other alert.</li>
-        <li>If someone misused Milepost to run something harmful, this alert would no longer tell you.</li>
-        <li>This threat stays as it is. Close it in GravityZone.</li>
+        <li>For all computers of the clients you tick, Bitdefender makes no new threat from this alert when Milepost's own Agent started the program. That covers scripts, tasks and commands you run through Milepost.</li>
+        <li>Bitdefender still reports this alert when any other program sets it off. It still reports every other alert.</li>
+        <li>If someone misuses Milepost to run something harmful, this alert will not warn you.</li>
+        <li>The threat you came from stays as it is. Close it in GravityZone.</li>
       </ul>
-      <p class="bd-help">You can take it back at any time under <a href="bitdefender_exclusions.php">Excluded alerts</a>.</p>
+      <p class="bd-help">You can remove the exclusion at any time under <a href="bitdefender_exclusions.php">Excluded alerts</a>.</p>
       <button class="btn-primary" type="submit">Exclude this alert</button>
       <a class="btn-ghost" href="<?= e(mp_bd_threat_url($m['clientId'], $m['incident'])) ?>">Cancel</a>
     </form>
@@ -115,6 +115,12 @@ function mp_bd_exclude_render(array $m): void
 function mp_bd_exclusion_removable(array $rule, array $names): bool
 {
     return $rule['ours'] && array_diff($rule['customers'], array_keys($names)) === [];
+}
+
+/** @param list<string> $parts */
+function mp_bd_exclusion_and(array $parts): string
+{
+    return count($parts) > 1 ? implode(', ', array_slice($parts, 0, -1)) . ' and ' . end($parts) : ($parts[0] ?? '');
 }
 
 /** The clients of this rule for whom another active one of the same shape still covers the alert. @return array<string,string> customer id => name, as $names has them */
@@ -135,10 +141,12 @@ function mp_bd_exclusion_whom(array $rule, array $names): string
 {
     $known = array_intersect_key($names, array_flip($rule['customers']));
     natcasesort($known);
-    $more = count($rule['customers']) - count($known) + $rule['other_companies'];
+    $gone = count($rule['customers']) - count($known);
+    $others = $rule['other_companies'];
     $parts = array_values($known);
-    if ($more > 0) $parts[] = $more === 1 ? ($parts === [] ? '1 company Milepost does not know' : '1 other company') : ($parts === [] ? "$more companies Milepost does not know" : "$more other companies");
-    $whom = count($parts) > 1 ? implode(', ', array_slice($parts, 0, -1)) . ' and ' . end($parts) : ($parts[0] ?? '');
+    if ($gone > 0) $parts[] = $gone === 1 ? '1 client that is not in Milepost' : "$gone clients that are not in Milepost";
+    if ($others > 0) $parts[] = $others === 1 ? '1 company that is not connected to Milepost' : "$others companies that are not connected to Milepost";
+    $whom = mp_bd_exclusion_and($parts);
     return match (true) {
         $rule['applies_to'] === 'tags' => 'Computers with a tag in GravityZone' . ($whom === '' ? '' : ", of $whom"),
         $whom === '' => 'Not known. Look in GravityZone.',
@@ -157,18 +165,18 @@ function mp_bd_exclusions_render(array $m): void
     <?php foreach ($m['open'] as $row): ?><p class="bd-notice" role="status"><strong><?= e($row['subject']) ?></strong>: <?= e(mp_bd_action_text($row)) ?></p><?php endforeach; ?>
     <?php if ($asking): ?>
     <p data-bd-status>Asking Bitdefender for its exclusions…</p>
-    <noscript><a class="btn-primary" href="bitdefender_exclusions.php?live=1">Show the exclusions</a></noscript>
+    <noscript><style>#bd-exclusions [data-bd-status]{display:none}</style><p>Press the button to ask Bitdefender for its exclusions.</p><p><a class="btn-primary" href="bitdefender_exclusions.php?live=1">Show the exclusions</a></p></noscript>
     <?php elseif ($m['refusal'] !== null): ?><p class="bd-notice" role="alert"><?= e($m['refusal']) ?> This does not mean that there are none.</p>
       <p><a class="btn-ghost" href="bitdefender_exclusions.php">Try again</a></p>
     <?php else: ?>
     <p class="bd-help">Read from Bitdefender at <?= gmdate('H:i', $m['now']) ?> UTC.</p>
     <h2>Alerts from Milepost's own Agent (<?= count($ours) ?>)</h2>
-    <p class="bd-help">While one of these is switched on, Bitdefender makes no incident from its alert when Milepost's own Agent started the program. An administrator can remove them here, also one that was added in GravityZone.</p>
-    <?php if ($ours === []): ?><p class="bd-empty">None.<?= ($m['threats'] ?? false) ? " An administrator can exclude an alert on the page of a threat that Milepost's Agent set off." : '' ?></p><?php endif; ?>
+    <p class="bd-help">While one of these is switched on, Bitdefender makes no threat from its alert when Milepost's own Agent started the program. An administrator can remove them here, even one that someone added in GravityZone.</p>
+    <?php if ($ours === []): ?><p class="bd-empty">No exclusions.<?= ($m['threats'] ?? false) ? " An administrator can exclude an alert on the page of a threat that Milepost's Agent set off." : '' ?></p><?php endif; ?>
     <?php foreach ($ours as $rule) mp_bd_exclusion_rule_render($rule, $m); ?>
     <h2>Other exclusions in GravityZone (<?= count($others) ?>)</h2>
     <p class="bd-help">Someone added these in GravityZone. Milepost only shows them. Change or remove them there.</p>
-    <?php if ($others === []): ?><p class="bd-empty">None.</p><?php endif; ?>
+    <?php if ($others === []): ?><p class="bd-empty">No exclusions.</p><?php endif; ?>
     <?php foreach ($others as $rule) mp_bd_exclusion_rule_render($rule, $m); ?>
     <?php endif; ?>
   </section>
@@ -187,7 +195,9 @@ function mp_bd_exclusion_rule_render(array $rule, array $m): void
         <?php if (!$rule['ours']): ?>
         <?php if ($rule['alert'] !== ''): ?><div><dt>Alert</dt><dd><?= e($rule['alert']) ?></dd></div><?php endif; ?>
         <?php if (trim($rule['description']) !== ''): ?><div><dt>Description</dt><dd><?= e($rule['description']) ?></dd></div><?php endif; ?>
-        <?php foreach ($rule['criteria'] as $criterion): ?><div><dt><?= e($criterion['field']) ?> <?= e($criterion['relation']) ?></dt><dd><?= e(implode(', ', $criterion['values'])) ?></dd></div><?php endforeach; ?>
+        <?php foreach ($rule['criteria'] as $criterion):
+            if ($criterion['field'] === 'Alert.Name' && $criterion['relation'] === 'is' && $criterion['values'] === [$rule['alert']]) continue;   // said above ?>
+        <div><dt>Rule: <?= e($criterion['field']) ?> <?= e($criterion['relation']) ?></dt><dd><?= implode('<br>', array_map('e', $criterion['values'])) ?></dd></div><?php endforeach; ?>
         <?php endif; ?>
       </dl>
       <?php if ($rule['ours'] && !mp_bd_exclusion_removable($rule, $m['names'])): ?>
@@ -201,9 +211,9 @@ function mp_bd_exclusion_rule_render(array $rule, array $m): void
           <?php $still = mp_bd_exclusion_overlaps($rule, $m['rules'], $m['names']);
           $again = ['customers' => array_values(array_diff($rule['customers'], array_keys($still)))] + $rule;
           if (!$rule['active']): ?><p>It is switched off, so Bitdefender reports the same as before when you remove it.</p>
-          <?php elseif ($again['customers'] !== [] || $rule['other_companies'] > 0): ?><p>Bitdefender can then report this alert again for: <?= e(mp_bd_exclusion_whom($again, $m['names'])) ?></p><?php endif; ?>
-          <?php if ($still !== []): ?><p class="bd-notice">Another exclusion in this list is for the same alert. It stays, so the alert stays excluded for: <?= e(implode(', ', $still)) ?></p><?php endif; ?>
-          <button class="btn-primary" type="submit">Remove this exclusion</button>
+          <?php elseif ($again['customers'] !== [] || $rule['other_companies'] > 0): ?><p>After that, Bitdefender can report this alert again for <?= e(rtrim(mp_bd_exclusion_whom($again, $m['names']), '.')) ?>.</p><?php endif; ?>
+          <?php if ($still !== []): ?><p class="bd-notice">Another exclusion in this list is for the same alert. It stays, so the alert stays excluded for <?= e(rtrim(mp_bd_exclusion_and(array_values($still)), '.')) ?>.</p><?php endif; ?>
+          <button class="btn-danger" type="submit">Remove this exclusion</button>
         </form>
       </details>
       <?php endif; ?>

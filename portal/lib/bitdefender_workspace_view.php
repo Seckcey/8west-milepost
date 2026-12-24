@@ -265,7 +265,7 @@ function mp_bd_workspace_render_abilities(bool $threats = false, bool $isolation
         <?php if ($threats): ?><li>Show the threats Bitdefender found and how they unfolded, for every client whose plan includes EDR.</li><?php endif; ?>
         <?php if ($isolation): ?><li>Cut a computer off from the network and reconnect it. An admin does that.</li><?php endif; ?>
         <?php if ($exclusions && $threats): ?><li>Stop Bitdefender from reporting an alert that Milepost's own Agent sets off. An admin does that.</li>
-        <?php elseif ($exclusions): ?><li>Show the <a href="bitdefender_exclusions.php">excluded alerts</a>. An admin can remove them.</li><?php endif; ?>
+        <?php elseif ($exclusions): ?><li>Show the <a href="bitdefender_exclusions.php">excluded alerts</a>, and where each one is removed.</li><?php endif; ?>
         <li>Connect a client to Bitdefender and create its installation package. An admin does that.</li>
         <li>Install Bitdefender on Windows computers, on up to <?= BD_GROUP_MAX_COMPUTERS ?> of one client at once. Admins and technicians can do that.</li>
         <li>Install on a computer that is offline as soon as it is back, for up to 7 days.</li>

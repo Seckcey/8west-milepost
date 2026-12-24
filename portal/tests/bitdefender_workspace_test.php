@@ -313,7 +313,7 @@ foreach ([false, true] as $on) {
         && str_contains($html, 'Cut a computer off from the network and reconnect it.') === $on && str_contains($html, "an alert that Milepost's own Agent sets off.") === $on, 'cutting off and excluding ' . ($on ? 'are' : 'are not') . ' among them');
 }
 $html = $show($computers(['threats' => false, 'exclusions' => true]));
-bd_workspace_check(str_contains($html, 'Show the <a href="bitdefender_exclusions.php">excluded alerts</a>.') && !str_contains($html, "Milepost's own Agent sets off."), 'without threats nothing can be excluded, but what is there can be seen');
+bd_workspace_check(str_contains($html, 'Show the <a href="bitdefender_exclusions.php">excluded alerts</a>, and where each one is removed.') && !str_contains($html, "Milepost's own Agent sets off."), 'without threats nothing can be excluded, but what is there can be seen');
 bd_workspace_check($hasSection($html, 'computers', 21) && !str_contains($html, 'data-bd-panel-src') && !str_contains($html, 'bitdefender-panel.js'), 'the list alone has no review');
 $said = ['error' => null, 'computers' => [['agent_id' => 4, 'name' => '<i>pc</i>', 'ok' => true, 'outcome' => 'started', 'message' => ''], ['agent_id' => 5, 'name' => 'pc-5', 'ok' => false, 'outcome' => null, 'message' => 'It has an <b>open</b> question.']]];
 $started = $show($computers(['groupResults' => [$said, ['error' => 'Choose at most 10 computers at a time.', 'computers' => []]]]));

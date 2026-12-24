@@ -97,7 +97,7 @@ layout_header('Excluded alerts', $user);
 <div class="bd-workspace">
   <p><a href="<?= e(mp_bd_workspace_url($threats ? 'threats' : 'computers')) ?>">← <?= $threats ? 'Threats' : 'Protection' ?></a></p>
   <h1>Excluded alerts</h1>
-  <p class="bd-subtitle">Alerts that Bitdefender no longer makes threats from.</p>
+  <p class="bd-subtitle">Alerts that Bitdefender no longer turns into threats.</p>
   <?php if ($notice !== null): ?><p class="bd-notice" role="<?= $notice['ok'] ? 'status' : 'alert' ?>"><?= e((string)$notice['text']) ?></p><?php endif; ?>
   <p class="sr-only" aria-live="polite" data-bd-announce></p>
 <?php mp_bd_exclusions_render($model); ?>

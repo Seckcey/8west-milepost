@@ -126,7 +126,7 @@ export async function galleryRouteContracts(page, { screen, state, role, respons
       assert.deepEqual(buttons, role === 'admin' ? ['Reconnect'] : []);
       if (role === 'tech') assert.match(words, /Only an administrator can cut a computer off or reconnect it\./);
     } else if (state === 'on-its-way') {
-      assert.match(words, /Being cut off[\s\S]*on its way\. Bitdefender has not confirmed it yet\. The computer has not picked it up yet\. It may be off\./);
+      assert.match(words, /Being cut off[\s\S]*on its way\. Bitdefender has not confirmed it yet\. The computer has not picked it up yet\. It may be turned off or offline\./);
       assert.deepEqual(buttons, ['Reconnect']);
       assert.equal(await card.getAttribute('data-bd-again'), '5');
     } else {
@@ -154,7 +154,7 @@ export async function galleryRouteContracts(page, { screen, state, role, respons
     else if (state === 'no-answer') assert.match(words, /This does not mean that there are none\./);
     else if (state === 'no-js') assert.equal(await page.getByRole('link', { name: 'Show the exclusions', exact: true }).count(), 1, 'without the script a person asks for them');
     else assert.match(words, /<b>text from a person stays text<\/b>/);
-    if (state === 'before-removing') assert.match(await page.locator('#bd-exclusions details').first().textContent(), /It stays, so the alert stays excluded for: \S/);
+    if (state === 'before-removing') assert.match(await page.locator('#bd-exclusions details').first().textContent(), /It stays, so the alert stays excluded for \S/);
     assert.deepEqual(counts, ['none', 'no-answer', 'no-js'].includes(state) ? [0, 0] : [6, role === 'admin' ? 3 : 0], 'one of ours is also for a client that Milepost does not know');
   }
   if (screen === 'clients.php' && role === 'admin') {

@@ -22,7 +22,7 @@ $row = static fn(array $set = []): array => $set + ['kind' => 'isolate', 'state'
     'result_json' => '{"progress":"queued"}', 'requested_name' => 'Avery Quinn', 'created_at' => '2026-12-24 10:00:00', 'settled_at' => null, 'ended_at' => null];
 $failed = $row(['state' => 'failed', 'reason' => 'refused_right', 'settled_at' => '2026-12-24 10:01:00']);
 $live = static fn(array $computer = [], array $can = []): array => bd_test_control([], 'ep_' . str_repeat('a', 32), $computer, $can);
-$isolation = static fn(array $set = []): string => $draw('mp_bd_isolation_render', $set + ['agent' => ['id' => 7, 'os_name' => 'Windows 11 Pro'], 'record' => ['ref' => 'ep', 'why' => ''],
+$isolation = static fn(array $set = []): string => $draw('mp_bd_isolation_render', $set + ['agent' => ['id' => 7, 'hostname' => 'PC-10', 'os_name' => 'Windows 11 Pro'], 'record' => ['ref' => 'ep', 'why' => ''],
     'row' => null, 'live' => null, 'refusal' => null, 'admin' => true, 'csrf' => 'token"x', 'now' => 1798106400]);
 $exclusions = static fn(array $set = []): string => $draw('mp_bd_exclusions_render', $set + ['rules' => null, 'refusal' => null, 'names' => [], 'admin' => true, 'csrf' => 'token"x', 'now' => 1798106400, 'open' => []]);
 echo json_encode([
@@ -146,8 +146,8 @@ try {
 
   // While Bitdefender works on it the section asks again, and stops once there is nothing to wait for.
   t = await open(drawn.askingAgain, [drawn.working, drawn.pickedUp, drawn.cutOff]);
-  await t.card.getByText('It may be off.', { exact: false }).waitFor();
-  assert.equal(await t.said.textContent(), 'Being cut off. Cut off from the network: on its way. Bitdefender has not confirmed it yet. The computer has not picked it up yet. It may be off');
+  await t.card.getByText('It may be turned off or offline.', { exact: false }).waitFor();
+  assert.equal(await t.said.textContent(), 'Being cut off. Cut off from the network: on its way. Bitdefender has not confirmed it yet. The computer has not picked it up yet. It may be turned off or offline');
   await t.tick(4);
   assert.equal(t.asked.length, 1, 'not all the time');
   await t.page.locator('#bd-do-reconnect').focus();
@@ -212,7 +212,7 @@ try {
 
   // Someone who types the name of a server is left alone until they are done.
   t = await open(drawn.askingAgain, [drawn.serverUnknown, drawn.connected]);
-  const typed = t.page.getByLabel('Type PC-10 to confirm');
+  const typed = t.page.getByLabel('Type its name at Bitdefender, PC-10, to confirm');
   await typed.fill('PC-');
   await t.tick(300);
   assert.deepEqual([t.asked.length, await typed.inputValue()], [1, 'PC-'], 'nothing is asked while someone types');
@@ -267,7 +267,7 @@ try {
 
   // An answer that arrives while someone types is put off until they are done.
   t = await open(drawn.askingAgain, [drawn.serverUnknown, { body: drawn.serverUnknown, held: true }]);
-  const late = t.page.getByLabel('Type PC-10 to confirm');
+  const late = t.page.getByLabel('Type its name at Bitdefender, PC-10, to confirm');
   await late.waitFor();
   await t.tick(61);
   await t.asks(2);

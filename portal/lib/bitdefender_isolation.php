@@ -32,6 +32,13 @@ function mp_bd_isolation_name(array $agent): string
     return (string)(($agent['display_name'] ?? '') ?: $agent['hostname']);
 }
 
+/** With its name at Bitdefender when that is another one: a person has to see that both are the same computer. */
+function mp_bd_isolation_both(array $agent, string $name): string
+{
+    $ours = mp_bd_isolation_name($agent);
+    return strcasecmp($ours, $name) === 0 ? $name : "$ours ($name)";
+}
+
 /**
  * The computer's record at Bitdefender, or why there is none. It comes from the saved list, by a finished installation or an
  * answer from staff, never by name alone. That only finds the record: the page then shows what Bitdefender says about it now,
@@ -191,7 +198,7 @@ function mp_bd_isolation_card(array $agent, array $known, bool $admin, string $h
   <section class="card" id="bitdefender-network">
     <h3><?= e($heading) ?></h3>
     <?php if ($line !== ''): ?><p><?= e($line) ?></p><?php endif; ?>
-    <?php if ($cut === null): ?><p class="muted small">In an attack, <?= $admin ? 'Bitdefender can cut' : 'an administrator can have Bitdefender cut' ?> this computer off from the network, so that nothing spreads.</p><?php endif; ?>
+    <?php if ($cut === null): ?><p<?= $heading === 'Network' ? ' class="muted small"' : '' ?>>In an attack, <?= $admin ? 'Bitdefender can cut' : 'an administrator can have Bitdefender cut' ?> this computer off from the network, so that nothing spreads.<?= $admin ? ' The next page first shows whether it is cut off now.' : '' ?></p><?php endif; ?>
     <p><a class="btn-ghost" href="<?= e(mp_bd_isolation_url((int)$agent['id'])) ?>"><?= !$admin ? 'Check whether it is cut off' : ($cut !== null ? 'Reconnect…' : 'Cut off from the network…') ?></a></p>
   </section>
 <?php
@@ -224,11 +231,11 @@ function mp_bd_isolation_render(array $m): void
     <p><a class="btn-ghost" id="bd-try-again" href="<?= e($url) ?>">Try again</a></p>
     <?php elseif ($asking): ?>
     <p data-bd-status>Asking Bitdefender whether this computer is cut off…</p>
-    <noscript><a class="btn-primary" href="<?= e($url . '&live=1') ?>">Show its state</a></noscript>
+    <noscript><style>#bd-isolation [data-bd-status]{display:none}</style><p>Press the button to ask Bitdefender whether this computer is cut off.</p><p><a class="btn-primary" href="<?= e($url . '&live=1') ?>">Show its state</a></p></noscript>
     <?php elseif ($live === []): ?>
     <h2><span class="tag tag-running"><?= $row['kind'] === 'isolate' ? 'Being cut off' : 'Being reconnected' ?></span></h2>
-    <p class="bd-notice" role="status"><?= e(mp_bd_action_text($row)) ?><?php if ($row['reason'] !== 'no_lookup' && (json_decode((string)$row['result_json'], true)['progress'] ?? '') === 'queued'): ?><span data-bd-progress> The computer has not picked it up yet. It may be off.</span><?php endif; ?></p>
-    <?php if ($m['admin'] && $row['kind'] === 'isolate') mp_bd_isolation_reconnect($m, (string)json_decode($row['request_json'], true)['computer_name']); ?>
+    <p class="bd-notice" role="status"><?= e(mp_bd_action_text($row)) ?><?php if ($row['reason'] !== 'no_lookup' && (json_decode((string)$row['result_json'], true)['progress'] ?? '') === 'queued'): ?><span data-bd-progress> The computer has not picked it up yet. It may be turned off or offline.</span><?php endif; ?></p>
+    <?php if ($m['admin'] && $row['kind'] === 'isolate') mp_bd_isolation_reconnect($m, (string)json_decode($row['request_json'], true)['computer_name'], 'Changed your mind? '); ?>
     <?php else: $computer = $live['computer']; ?>
     <h2><?= $isolated === null ? '<span class="tag">Can\'t tell</span>' : ($isolated ? '<span class="tag tag-st-open">Cut off from the network</span>' : '<span class="tag tag-st-resolved">Not cut off</span>') ?></h2>
     <p class="bd-help">Bitdefender's answer at <?= gmdate('H:i', $m['now']) ?> UTC.<?= $isolated === null ? ' It does not say whether this computer is cut off. Look in GravityZone.' : '' ?></p>
@@ -259,12 +266,12 @@ function mp_bd_isolation_form_start(array $m, string $kind, string $name): void
 <?php
 }
 
-function mp_bd_isolation_reconnect(array $m, string $name): void
+function mp_bd_isolation_reconnect(array $m, string $name, string $before = ''): void
 {
     ?>
     <div id="bd-reconnect">
-      <h3>Reconnect <?= e($name) ?></h3>
-      <p>The computer can use the network again. Milepost's Agent, Westy and the remote tools come back by themselves.</p>
+      <h3><?= e($before . 'Reconnect ' . mp_bd_isolation_both($m['agent'], $name)) ?></h3>
+      <p>After you reconnect it, the computer can use the network again. Milepost's Agent, Westy and the remote tools come back by themselves.</p>
 <?php mp_bd_isolation_form_start($m, 'reconnect', $name); ?>
         <button class="btn-primary" type="submit" id="bd-do-reconnect">Reconnect</button>
       </form>
@@ -280,17 +287,17 @@ function mp_bd_isolation_forms(array $m): void
     if ($live['can']['reconnect'] === '') mp_bd_isolation_reconnect($m, $name);
     if ($live['can']['isolate'] === ''): ?>
     <div id="bd-cut-off">
-      <h3>Cut off <?= e($name) ?></h3>
+      <h3>Cut off <?= e(mp_bd_isolation_both($m['agent'], $name)) ?></h3>
       <p><strong>Ask Westy first, unless it is urgent.</strong> Westy can't look at a computer that is cut off.</p>
       <ul>
         <li>The computer can then only talk to Bitdefender. Whoever works on it loses the internet, shared folders and printers.</li>
         <li>Milepost's Agent goes offline too. Westy and the remote tools stop working on it.</li>
-        <li>You reconnect it here. That works because Bitdefender still reaches it.</li>
+        <li>You can reconnect it on this page. That works because Bitdefender still reaches it.</li>
       </ul>
 <?php mp_bd_isolation_form_start($m, 'isolate', $name); ?>
         <?php if (mp_bd_isolation_server($live, $m['agent'])): ?>
-        <p class="bd-notice"><strong>This is a server.</strong> Everyone who uses it loses it.</p>
-        <label for="bd-typed-name">Type <?= e($name) ?> to confirm</label>
+        <p class="bd-notice"><strong>This is a server.</strong> Everyone who uses it loses access to it.</p>
+        <label for="bd-typed-name">Type its name at Bitdefender, <?= e($name) ?>, to confirm</label>
         <input class="bd-typed" id="bd-typed-name" name="typed_name" required autocomplete="off" spellcheck="false">
         <?php endif; ?>
         <button class="btn-danger" type="submit" id="bd-do-isolate">Cut off from the network</button>
