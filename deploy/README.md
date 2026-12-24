@@ -124,6 +124,19 @@ The job reads Bitdefender status and updates saved computer software facts for a
 If the cron entry is missing, Protection pages say "Not checked yet" or show older checks, and the cron heartbeat check reports a failure.
 Before rolling back to a version without `cron/bitdefender_status_refresh.php`, remove `/etc/cron.d/milepost-bitdefender-status-refresh` first so the entry does not fail every five minutes. Leave the `bitdefender_saved_status` and `bitdefender_saved_software` tables in place.
 
+## Events cron (installed by ops, not deploy.sh)
+
+Ops installs the Bitdefender one-minute events job in its own file, `/etc/cron.d/milepost-bitdefender-events`. Verify the entry and its cadence with `grep -r bitdefender_events /etc/cron.d/`; its output goes to syslog under the tag `milepost-bitdefender-events`.
+The schedule in `portal/resources/milepost.crontab.manifest` runs every minute.
+
+```cron
+* * * * * eightwest-milepost /usr/bin/php /srv/8west/apps/milepost/current/cron/bitdefender_events.php 2>&1 | /usr/bin/logger -t milepost-bitdefender-events
+```
+
+The job asks the Security Gateway for event marks four times a minute (every 15 seconds) and refreshes changed clients' detections (and threats when `security_gateway.customer_incidents_enabled` is on) for active allowlisted tenants while `security_gateway.customer_events_enabled` is the boolean `true`. It only reads, changes nothing and opens no alerts.
+If the cron entry is missing, detections and threats wait for the five-minute status refresh job, and the cron heartbeat check reports a failure, also while `security_gateway.customer_events_enabled` is off.
+Before rolling back to a version without `cron/bitdefender_events.php`, remove `/etc/cron.d/milepost-bitdefender-events` first so the entry does not fail every minute (for clean-up during a rollback, remove `/etc/cron.d/milepost-bitdefender-status-refresh` too, wait until neither job runs, roll back, delete saved `detections` rows from `bitdefender_saved_status` and any `bitdefender_events` row from `cron_heartbeats`, and put `/etc/cron.d/milepost-bitdefender-status-refresh` back; see `docs/BITDEFENDER_OPERATIONS.md`).
+
 ## Cron heartbeats and autonomous alert age
 
 `portal/db/migrations/2026-11-16_cron_heartbeats.sql` adds the application-wide
