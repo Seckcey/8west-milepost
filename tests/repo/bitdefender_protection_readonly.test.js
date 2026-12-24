@@ -150,6 +150,7 @@ test('the page of one threat asks once, writes one line without content, and kee
   assert.deepEqual([...named(source)].filter(name => name.startsWith('westy_')).sort(), ['westy_threat_model', 'westy_threat_notice_take', 'westy_threat_render']);
   const card = code(read('lib/westy_threat_view.php'));
   assert.equal(way(card, gateway), '');
+  assert.equal(way(card, name => online(name) && name !== 'rt_call'), '', 'it asks the real-time server who is online, and nobody else');
   assert.equal(way(card, changes), '');
   assert.equal(way(card, name => ['westy_threat_start', 'westy_threat_stop', 'westy_threat_tick', 'westy_threat_mail_tick'].includes(name)), '');
   assert.doesNotMatch(card, /\b(?:INSERT|UPDATE|DELETE|REPLACE)\b|\b(?:audit|error_log)\s*\(|\bjobs\b/);
