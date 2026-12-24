@@ -23,6 +23,10 @@ $stamp = static fn(int $at): string => gmdate('Y-m-d\TH:i:s\Z', $at);
 
 /* ── A Gateway that answers from this state, takes its time on this clock, and counts what it is asked ── */
 $clock = 0;
+// What is saved gets its time from the same clock. It begins with an even minute at least two minutes ago, so that every time in here
+// is past for the Gateway's answers, and no result depends on when or how fast this runs.
+$now = (intdiv(time(), 120) - 1) * 120;
+$time = static function () use (&$clock, $now): int { return $now + intdiv($clock, 1_000_000_000); };
 // marks: client => [incidents, detections], as Unix times. later: the marks after the first seconds. takes: seconds for a route. at: what happens when a question arrives.
 $g = (object)['marks' => [], 'fail' => [], 'takes' => [], 'asked' => [], 'when' => [], 'timeouts' => [], 'at' => [], 'mapped' => [1, 2, 3, 5], 'slug' => null, 'later' => null];
 $transport = static function (string $url, array $headers, int $timeout, int $max, string $method, string $body) use ($g, &$clock, $customer, $company, $stamp): array {
@@ -56,24 +60,23 @@ $transport = static function (string $url, array $headers, int $timeout, int $ma
 };
 $tick = static function () use (&$clock): int { return $clock; };
 $sleep = static function (int $ns) use (&$clock): void { $clock += $ns; };
-$reset = static function () use ($g, &$clock): void { $clock = 0; $g->asked = $g->when = $g->timeouts = []; };
+$reset = static function (int $second = 0) use ($g, &$clock): void { $clock = $second * 1_000_000_000; $g->asked = $g->when = $g->timeouts = []; };
 /** One pass of the bound tenant: what it asked beside the marks, and what it counted. */
-$pass = static function (array $with = [], int $seconds = 57, string $slug = '8west') use ($pdo, $raw, $transport, $tick, $g, $reset): array {
+$pass = static function (array $with = [], int $seconds = 57, string $slug = '8west') use ($pdo, $raw, $transport, $tick, $time, $g, $reset): array {
     $reset();
-    $total = mp_bd_events_pass($pdo, $slug, $with + $raw, $seconds * 1_000_000_000, $transport, $tick);
+    $total = mp_bd_events_pass($pdo, $slug, $with + $raw, $seconds * 1_000_000_000, $transport, $tick, $time);
     return [array_values(array_filter($g->asked, static fn(string $asked): bool => !str_ends_with($asked, 'event-marks'))), $total];
 };
 $row = static fn(int $client, string $kind): ?array => li_test_row($pdo, 'SELECT * FROM bitdefender_saved_status WHERE scope_id=? AND kind=?', [$client, $kind]);
-/** When this question was asked and answered last, and when it failed. */
-$set = static fn(int $client, string $kind, int $attempted, ?int $checked = null, ?int $failed = null) => $pdo->prepare('UPDATE bitdefender_saved_status
-    SET attempted_at=FROM_UNIXTIME(?), checked_at=FROM_UNIXTIME(?), failed_at=FROM_UNIXTIME(?) WHERE scope_id=? AND kind=?')->execute([$attempted, $checked ?? $attempted, $failed, $client, $kind]);
+/** When this question was asked and answered last, and when and why it failed. */
+$set = static fn(int $client, string $kind, int $attempted, ?int $checked = null, ?int $failed = null, string $code = '') => $pdo->prepare('UPDATE bitdefender_saved_status
+    SET attempted_at=FROM_UNIXTIME(?), checked_at=FROM_UNIXTIME(?), failed_at=FROM_UNIXTIME(?), failure_code=? WHERE scope_id=? AND kind=?')->execute([$attempted, $checked ?? $attempted, $failed, $code, $client, $kind]);
 $pdo->exec("SET time_zone = '+00:00'");
 $never = static function (): array { throw new LogicException('the Gateway was asked'); };
-$now = time();
 tenant_bind(1);
 
 /* ── What a mark has read again, and in what order ── */
-$g->marks = [1 => [$now - 40, $now - 20], 5 => [$now - 50, null], 3 => [null, $now - 30], 2 => [$now - 60, $now - 60], 9 => [$now - 60, $now - 60]];
+$g->marks = [1 => [$now - 40, $now - 35], 5 => [$now - 50, null], 3 => [null, $now - 45], 2 => [$now - 60, $now - 60], 9 => [$now - 60, $now - 60]];
 [$asked, $total] = $pass();
 ft_same(['3 detections', '1 detections', '5 incidents', '1 incidents'], $asked, 'all detections before all incidents, the oldest mark first; the client of another tenant and one nobody knows are left out');
 ft_same(['marks' => 1, 'unread' => 0, 'saved' => 4, 'failed' => 0, 'skipped' => 0, 'left' => 0], $total, 'and it says so');
@@ -84,18 +87,31 @@ ft_same(600, strtotime($row(1, 'detections')['due_at']) - strtotime($row(1, 'det
 ft_same([], $pass()[0], 'the same marks have nothing read again');
 
 /* ── The second of the mark ── */
-$g->marks = [1 => [null, $now - 20]];
-$set(1, 'detections', $now - 19);
+$g->marks = [1 => [$now - 20, null]];
+$set(1, 'incidents', $now - 19);
 ft_same([], $pass()[0], 'an answer from after the mark is new enough');
-$set(1, 'detections', $now - 20);
-ft_same(['1 detections'], $pass()[0], 'one from the same second is read once more');
+$set(1, 'incidents', $now - 20);
+ft_same(['1 incidents'], $pass()[0], 'one from the same second is read once more');
 ft_same([], $pass()[0], 'and only once');
-$set(1, 'detections', $now - 21);
-ft_same(['1 detections'], $pass()[0], 'one from before the mark is read again');
-$set(1, 'detections', $now - 15, $now - 300);
+$set(1, 'incidents', $now - 21);
+ft_same(['1 incidents'], $pass()[0], 'one from before the mark is read again');
+$set(1, 'incidents', $now - 15, $now - 300);
 ft_same([], $pass()[0], 'nor is it asked when someone began after the mark and has no answer yet');
 
+/* ── The Gateway stores a detection up to 30 seconds after the time of its mark ── */
+$g->marks = [1 => [null, $now - 100]];
+$set(1, 'detections', $now - 71);
+ft_same(['1 detections'], $pass()[0], 'an answer 29 seconds after the mark may be without it');
+ft_same([], $pass()[0], 'the next one is not');
+$set(1, 'detections', $now - 70);
+ft_same([], $pass()[0], 'nor is one 30 seconds after it');
+$set(1, 'detections', $now - 71, $now - 300);
+ft_same(['1 detections'], $pass()[0], 'one that began too early and has no answer yet is asked again too');
+$g->marks = [1 => [null, $now - 5]];
+ft_same([['1 detections'], ['1 detections']], [$pass()[0], $pass()[0]], 'until then it is asked every time, however recent the last answer is');
+
 /* ── After a failure the 5-minute check takes over ── */
+$g->marks = [1 => [null, $now - 20]];
 $set(1, 'detections', $now - 300);
 $pdo->exec("UPDATE bitdefender_saved_status SET due_at = UTC_TIMESTAMP() + INTERVAL 200 SECOND WHERE kind='detections' AND scope_id=1");
 $before = $row(1, 'detections');
@@ -112,19 +128,48 @@ ft_same([], $pass()[0], 'not even when it failed in the second of the mark');
 $g->marks = [1 => [null, $now - 19]];
 ft_same(['1 detections'], $pass()[0], 'a newer mark has it asked again');
 
+/* ── What only ran out of time is tried again, behind everything that was not tried yet ── */
+$slow = static fn(int $client, string $kind, int $at) => $set($client, $kind, $at, $now - 900, $at, 'slow');
+$g->marks = [1 => [$now - 60, $now - 90], 3 => [$now - 50, null], 5 => [$now - 40, null]];
+$slow(1, 'detections', $now - 20);
+$slow(1, 'incidents', $now - 30);
+$slow(5, 'incidents', $now - 35);
+ft_same(['3 incidents', '5 incidents', '1 incidents', '1 detections'], $pass()[0], 'and there the one whose try is longest ago goes first');
+ft_same([], $pass()[0], 'each until it is answered');
+foreach (['incidents' => 0, 'detections' => 1] as $kind => $place) {
+    foreach ([[119, 'slow', ["1 $kind"]], [120, 'slow', []], [119, 'busy', []]] as [$age, $code, $again]) {
+        $g->marks = [1 => array_replace([null, null], [$place => $now - $age])];
+        $set(1, $kind, $now - 60, $now - 900, $now - 30, $code);
+        ft_same($again, $pass()[0], "$kind: $code, and the mark is $age seconds old");
+    }
+}
+$g->marks = [1 => [$now - 60, null], 3 => [$now - 50, null]];
+$slow(1, 'incidents', $now - 30);
+$set(3, 'incidents', $now - 300);
+$g->at = ['3 incidents' => static fn() => ft_same('saved', mp_bd_saved_refresh($pdo, '8west', $raw, 1, 'incidents', 0, $transport, time: $time)['result'], 'a visit reads client 1')];
+[$asked, $total] = $pass();
+ft_same([['3 incidents', '1 incidents'], 1, 1], [$asked, $total['saved'], $total['skipped']], 'not when somebody read it since the list was made');
+// The time limit is a real one, so this one really takes three seconds.
+$g->marks = [1 => [null, $now - 60]];
+$set(1, 'detections', $now - 300);
+$g->fail = ['detections' => 503];
+$g->at = ['1 detections' => static fn() => usleep(3_100_000)];
+ft_same([1, 'slow'], [$pass(seconds: 3)[1]['failed'], $row(1, 'detections')['failure_code']], 'one that ran out of time');
+$g->fail = [];
+ft_same(['1 detections'], $pass()[0], 'is tried again');
+
 /* ── The 5-minute check and this job ask once ── */
-$now = time();   // somebody holds a question for two minutes at most
-$g->marks = [1 => [$now - 20, $now - 20], 3 => [null, $now - 30]];
+$g->marks = [1 => [$now - 20, $now - 40], 3 => [null, $now - 50]];
 foreach ([[1, 'detections'], [1, 'incidents'], [3, 'detections']] as [$client, $kind]) $set($client, $kind, $now - 300);
 $ticket = mp_bd_saved_begin($pdo, $source, 1, 'incidents', 0, $now - 25);
 [$asked, $total] = $pass();
 ft_same([['3 detections', '1 detections'], 1], [$asked, $total['skipped']], 'what somebody asks right now is not asked a second time');
-mp_bd_saved_finish($pdo, $ticket, ['failure' => 'busy']);
+mp_bd_saved_finish($pdo, $ticket, ['failure' => 'busy'], $now);
 $set(1, 'incidents', $now - 25);
 ft_same(['1 incidents'], $pass()[0], 'but afterwards, because that one began before the mark');
 $set(1, 'detections', $now - 300);
 $set(3, 'detections', $now - 300);
-$g->at = ['3 detections' => static fn() => ft_same('saved', mp_bd_saved_refresh($pdo, '8west', $raw, 1, 'detections', 0, $transport)['result'], 'a visit reads client 1')];
+$g->at = ['3 detections' => static fn() => ft_same('saved', mp_bd_saved_refresh($pdo, '8west', $raw, 1, 'detections', 0, $transport, time: $time)['result'], 'a visit reads client 1')];
 [$asked, $total] = $pass();
 ft_same([['3 detections', '1 detections'], 1, 1], [$asked, $total['saved'], $total['skipped']], 'nor what somebody else read since the list was made');
 
@@ -134,22 +179,22 @@ $g->mapped = [1, 2, 5];
 ft_same(['3 detections'], $pass()[0], 'the Gateway says that');
 ft_same('not_connected', mp_bd_saved_read($pdo, $source, [3], ['detections'])[3]['detections']['state'], 'and that is an answer');
 $g->mapped = [1, 2, 3, 5];
-$ticket = mp_bd_saved_begin($pdo, $source, 0, 'companies');
-mp_bd_saved_finish($pdo, $ticket, ['state' => 'ok', 'data' => ['companies' => [], 'bindings' => [], 'assigned' => []]]);
+$ticket = mp_bd_saved_begin($pdo, $source, 0, 'companies', 0, $now);
+mp_bd_saved_finish($pdo, $ticket, ['state' => 'ok', 'data' => ['companies' => [], 'bindings' => [], 'assigned' => []]], $now);
 $set(3, 'detections', $now - 300);
 $pass();
 ft_same('ok', $row(3, 'detections')['state'], 'the saved company list doesn\'t decide it: the mark is newer');
 $pdo->exec("DELETE FROM bitdefender_saved_status WHERE kind='companies'");
 $pdo->prepare('UPDATE clients SET suite_customer_id=? WHERE id=3')->execute([$customer(7)]);
-$g->marks = [7 => [null, $now - 30]];
+$g->marks = [7 => [null, $now - 50]];
 $g->mapped[] = 7;
 ft_same(['7 detections'], $pass()[0], 'an answer about another customer identity counts for nothing');
 $pdo->prepare('UPDATE clients SET suite_customer_id=? WHERE id=3')->execute([$customer(3)]);
 
 /* ── The deadline holds, however slow the Gateway is ── */
 $old = static fn() => $pdo->exec('UPDATE bitdefender_saved_status SET attempted_at = attempted_at - INTERVAL 1 HOUR, checked_at = checked_at - INTERVAL 1 HOUR, failed_at = NULL, refresh_owner = NULL');
-$g->marks = [1 => [$now - 20, $now - 20], 3 => [$now - 10, $now - 10], 5 => [$now - 15, null]];
-foreach ([1, 3, 5] as $client) foreach (['detections', 'incidents'] as $kind) mp_bd_saved_refresh($pdo, '8west', $raw, $client, $kind, 0, $transport);
+$g->marks = [1 => [$now - 50, $now - 50], 3 => [$now - 40, $now - 40], 5 => [$now - 45, null]];
+foreach ([1, 3, 5] as $client) foreach (['detections', 'incidents'] as $kind) mp_bd_saved_refresh($pdo, '8west', $raw, $client, $kind, 0, $transport, time: $time);
 $old();
 $g->takes = ['incidents' => 20];
 [$asked, $total] = $pass();
@@ -193,18 +238,18 @@ foreach ([[], ['detections' => 403]] as $g->fail) {
     $reset();
     $pdo->exec("UPDATE bitdefender_saved_status SET due_at = NULL WHERE kind='detections'");
     $calls = [];
-    foreach ([1, 3, 5] as $client) $calls[] = mp_bd_saved_refresh($pdo, '8west', $only, $client, 'detections', null, $transport);
+    foreach ([1, 3, 5] as $client) $calls[] = mp_bd_saved_refresh($pdo, '8west', $only, $client, 'detections', null, $transport, time: $time);
     ft_same([array_fill(0, 3, ['result' => $g->fail === [] ? 'saved' : 'failed', 'calls' => 0]), ['1 detections', '3 detections', '5 detections']], [$calls, $g->asked], 'each client once, and nothing beside it');
 }
-ft_same([0, true], [mp_bd_saved_calls('detections', 900, 200), strtotime($row(1, 'detections')['due_at'] . ' UTC') - time() > 290], 'one that failed waits as every other question');
+ft_same([0, 300], [mp_bd_saved_calls('detections', 900, 200), strtotime($row(1, 'detections')['due_at'] . ' UTC') - $now], 'one that failed waits as every other question');
 $g->fail = [];
 tenant_unbind();
 
 /* ── The job: a pass over both tenants every 15 seconds ── */
 $slugs = static fn(int $tenant): ?string => [1 => '8west', 2 => 'two'][$tenant] ?? null;
-$run = static function (array $with = []) use ($pdo, $raw, $slugs, $transport, $tick, $sleep, $reset, $g): array {
-    $reset();
-    $total = mp_bd_events_run($pdo, $with + $raw, $slugs, $transport, $tick, $sleep);
+$run = static function (array $with = [], int $second = 0) use ($pdo, $raw, $slugs, $transport, $tick, $sleep, $time, $reset, $g): array {
+    $reset($second);
+    $total = mp_bd_events_run($pdo, $with + $raw, $slugs, $transport, $tick, $sleep, $time);
     return [array_values(array_filter(array_map(static fn(string $asked, int $when): string => "$when $asked", $g->asked, $g->when), static fn(string $line): bool => !str_ends_with($line, 'marks'))), $total];
 };
 $marksAt = static fn(string $slug): array => array_values(array_intersect_key($g->when, array_filter($g->asked, static fn(string $asked): bool => $asked === "$slug event-marks")));
@@ -213,18 +258,30 @@ $g->marks = [];
 $total = $run()[1];
 ft_same([[0, 15, 30, 45], [0, 15, 30, 45], 8, 0], [$marksAt('8west'), $marksAt('two'), $total['marks'], $total['failed_tenants']], 'both are asked four times');
 ft_check($clock <= 50 * 1_000_000_000, 'and the next run can begin');
-$g->later = [1 => [$now - 5, $now - 5], 2 => [$now - 5, $now - 5]];
+$g->later = [1 => [$now + 5, $now + 5], 2 => [$now + 5, $now + 5]];
 [$asked] = $run();
 sort($asked);
-ft_same(['15 1 detections', '15 1 incidents', '15 2 detections', '15 2 incidents'], $asked, 'what arrives between two questions is read 15 seconds later, for each tenant its own client');
+ft_same(['15 1 detections', '15 1 incidents', '15 2 detections', '15 2 incidents', '30 1 detections', '30 2 detections', '45 1 detections', '45 2 detections'], $asked,
+    'what arrives between two questions is read 15 seconds later, for each tenant its own client, and detections until the Gateway has surely stored them');
+ft_same([], $run(second: 60)[0], 'then not any more');
 ft_same([['tenant_id' => 1, 'scope_id' => 1], ['tenant_id' => 2, 'scope_id' => 2]], array_map(static fn(array $r): array => array_map('intval', $r),
     $pdo->query('SELECT DISTINCT tenant_id, scope_id FROM bitdefender_saved_status ORDER BY 1, 2')->fetchAll(PDO::FETCH_ASSOC)), 'and saved under that tenant');
-$g->marks = [1 => [$now, null], 3 => [$now, null], 5 => [$now, null], 2 => [null, $now]];
+$g->marks = [1 => [$now - 1, null], 3 => [$now - 1, null], 5 => [$now - 1, null], 2 => [null, $now - 1]];
 $pdo->exec('DELETE FROM bitdefender_saved_status');
 $g->takes = ['incidents' => 21];
 [$asked, $total] = $run();
-ft_same([2, 1, 0], [count(array_filter($asked, static fn(string $line): bool => str_ends_with($line, 'incidents'))), count(preg_grep('/ 2 detections$/', $asked)), $total['failed']], 'three lists do not fit into one run: ' . implode(', ', $asked));
+ft_same([['0 1 incidents', '21 3 incidents', '42 2 detections'], 0], [$asked, $total['failed']], 'three lists do not fit into one run');
 ft_check($clock <= 57 * 1_000_000_000 && $total['left'] === 1, 'the third is left, and the run ends in time: ' . $clock / 1e9);
+ft_same(['60 5 incidents'], $run(second: 60)[0], 'the next run begins with it');
+// A client whose question needs two lists: 42 seconds, which only the beginning of a run has.
+$pdo->exec('DELETE FROM bitdefender_saved_status');
+$g->marks = [1 => [$now + 10, null], 3 => [$now + 10, null]];
+$g->takes = ['incidents' => 42];
+[$asked, $total] = $run(second: 15);
+ft_same([['15 1 incidents'], 1], [$asked, $total['left']], 'the first client');
+$set(1, 'incidents', $now + 15, $now - 900, $now + 57, 'slow');
+ft_same([['60 3 incidents'], 1], [($next = $run(second: 60))[0], $next[1]['left']], 'when it ran out of time, the other client has the next run');
+ft_same(['120 1 incidents'], $run(second: 120)[0], 'and then it is its turn again, before its mark is two minutes old');
 $g->takes = [];
 $g->slug = '8west';
 $pdo->exec('DELETE FROM bitdefender_saved_status');
@@ -251,8 +308,8 @@ $rows = static fn(): array => $pdo->query("SELECT CONCAT_WS(' ', tenant_id, scop
 $fill = static function () use ($pdo, $put): void {
     $pdo->exec('DELETE FROM bitdefender_saved_status');
     $age = time() - 172800;
-    foreach ([[1, 1, 'detections', $age - 60, null], [1, 1, 'incidents', $age - 60, null], [1, 1, 'computers', $age - 60, null], [1, 3, 'detections', $age + 60, null],
-        [1, 5, 'detections', null, $age - 60], [2, 2, 'detections', $age - 60, null]] as [$tenant, $client, $kind, $checked, $failed]) $put->execute([$tenant, $client, $kind, $client, $checked === null ? 'none' : 'ok', $checked, $failed]);
+    foreach ([[1, 1, 'detections', $age - 3600, null], [1, 1, 'incidents', $age - 3600, null], [1, 1, 'computers', $age - 3600, null], [1, 3, 'detections', $age + 3600, null],
+        [1, 5, 'detections', null, $age - 3600], [2, 2, 'detections', $age - 3600, null]] as [$tenant, $client, $kind, $checked, $failed]) $put->execute([$tenant, $client, $kind, $client, $checked === null ? 'none' : 'ok', $checked, $failed]);
 };
 $stays = ['1 1 computers', '1 1 incidents', '1 3 detections', '1 5 detections'];
 $fill();
@@ -303,4 +360,23 @@ $fill();
 [, $said, $asked] = $process('bitdefender_status_refresh');
 ft_check(str_contains($said, ' deleted=2 '), 'switched off, the 5-minute check still deletes: ' . $said);
 ft_same([[], []], [array_diff($stays, $rows()), preg_grep('~/(detections|event-marks)$~', $asked)], 'only what is too old, and it asks for none');
+// A client's packages were read a moment ago, so that nothing but the deleting can be a problem of the job.
+foreach ([0, 1] as $blocked) {
+    $fill();
+    $put->execute([1, 5, 'packages', 5, 'ok', time(), null]);
+    if ($blocked === 1) $pdo->exec("CREATE TRIGGER no_delete BEFORE DELETE ON bitdefender_saved_status FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'private'");
+    [$exit, $said, $asked] = $process('bitdefender_status_refresh');
+    ft_same([$blocked, $blocked === 0, true, false], [$exit, str_contains($said, ' deleted=2 '), $asked !== [], str_contains($said . file_get_contents("$app/php-errors"), 'private')],
+        "a failure of the deleting ($blocked) does not keep the statuses from being checked, and shows: $said");
+}
+$pdo->exec('DROP TRIGGER no_delete');
+$reader = $settings['security_gateway'];
+$disabled = [0, "Bitdefender status checks disabled.\n", []];
+foreach ([['enabled' => false], ['base_url' => 'http://gateway.example.invalid']] as $change) {
+    core_test_put("$app/config/config.php", '<?php return ' . var_export(['security_gateway' => $change + $reader] + $settings, true) . ';');
+    $fill();
+    ft_same([$disabled, $stays], [$process('bitdefender_status_refresh'), $rows()], 'without a usable Gateway connection they are deleted too: ' . key($change));
+}
+$pdo->exec('RENAME TABLE bitdefender_saved_status TO not_there_yet');
+ft_same($disabled, $process('bitdefender_status_refresh'), 'before the migration there is nothing to delete');
 echo "PASS bitdefender events\n";

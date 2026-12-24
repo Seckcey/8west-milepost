@@ -113,17 +113,17 @@ function mp_bd_saved_seconds(string $kind, ?array $companies, ?array $answer): i
 /**
  * Ask one question again and save what came back. $minAge as in mp_bd_saved_begin(): null for the background check.
  * $companies is the saved company list. It says what a question costs and, while it is current, who is not
- * connected: asking Bitdefender once more would only repeat that list.
+ * connected: asking Bitdefender once more would only repeat that list. $time is the time of day.
  *
  * @return array{result:string,calls:int} saved, failed, running, recent, no_client, dropped or off
  */
 function mp_bd_saved_refresh(PDO $pdo, string $slug, array $raw, int $scope, string $kind, ?int $minAge = 0,
-    ?callable $transport = null, int $seconds = MP_BD_SAVED_BACKGROUND_SECONDS, ?array $companies = null): array
+    ?callable $transport = null, int $seconds = MP_BD_SAVED_BACKGROUND_SECONDS, ?array $companies = null, ?callable $time = null): array
 {
     $config = mp_bd_saved_config($slug, $raw, $kind);
     if ($config === null) return ['result' => 'off', 'calls' => 0];
     try {
-        $ticket = mp_bd_saved_begin($pdo, mp_bd_saved_source($slug, $raw), $scope, $kind, $minAge);
+        $ticket = mp_bd_saved_begin($pdo, mp_bd_saved_source($slug, $raw), $scope, $kind, $minAge, $time === null ? null : $time());
     } catch (PDOException $e) {
         if (mp_bd_saved_storage_missing($e)) return ['result' => 'off', 'calls' => 0];
         throw $e;
@@ -155,7 +155,7 @@ function mp_bd_saved_refresh(PDO $pdo, string $slug, array $raw, int $scope, str
         $calls = $kind === 'incidents' && ($outcome['state'] ?? '') === 'not_connected' ? 0 : mp_bd_saved_calls($outcome['asked'] ?? $kind, $kind === 'companies' ? count($outcome['data']['companies'] ?? []) : count($companies['payload']['companies'] ?? []),
             is_array($outcome['data'] ?? null) && array_is_list($outcome['data']) ? count($outcome['data']) : 0);
     }
-    $saved = mp_bd_saved_finish($pdo, $ticket, $outcome);
+    $saved = mp_bd_saved_finish($pdo, $ticket, $outcome, $time === null ? null : $time());
     return ['result' => !$saved ? 'dropped' : (isset($outcome['failure']) ? 'failed' : 'saved'), 'calls' => $calls];
 }
 

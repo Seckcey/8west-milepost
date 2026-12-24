@@ -7,6 +7,7 @@ require_once __DIR__ . '/bitdefender_detection_fixture.php';
 foreach (['2026-09-11_bitdefender_deployments.sql', '2026-09-14_bitdefender_customer_deployments.sql', '2026-12-22_bitdefender_install_recovery.sql',
     '2026-12-23_bitdefender_saved_status.sql'] as $migration) mp_test_execute_sql_file($pdo, mp_test_migration($migration));
 $pdo->exec('ALTER TABLE clients ADD suite_customer_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL');   // as in production
+$pdo->exec('CREATE TABLE agent_metric_samples(agent_id INT UNSIGNED, metric_key VARCHAR(40), instance VARCHAR(64), value DOUBLE, sampled_at DATETIME, PRIMARY KEY(agent_id,metric_key,instance,sampled_at))');
 $customer = static fn(int $n): string => sprintf('%08d-89ab-4def-8123-456789abcdef', $n);
 $company = static fn(int $n): string => 'cmp_' . sprintf('%032d', $n);
 $pdo->prepare('UPDATE clients SET name=?, suite_customer_id=? WHERE id=1')->execute(['Acme', $customer(1)]);
@@ -23,24 +24,30 @@ require_once "$app/lib/bootstrap.php";
 require_once "$app/lib/bitdefender_detections.php";
 $source = mp_bd_saved_source('8west', ['base_url' => 'https://gateway.example.invalid']);
 tenant_bind(1);
-$save = static function (int $client, string $kind, array $data, string $state = 'ok') use ($pdo, $source, $company): void {
-    $ticket = mp_bd_saved_begin($pdo, $source, $client, $kind);
-    ft_same(true, mp_bd_saved_finish($pdo, $ticket, ['state' => $state, 'company_ref' => $company($client), 'data' => $data]), "$kind of client $client are saved");
+$clock = time();   // once: everything here is saved and shown at this second, however long it takes
+$save = static function (int $client, string $kind, array $data, string $state = 'ok') use ($pdo, $source, $company, $clock): void {
+    $ticket = mp_bd_saved_begin($pdo, $source, $client, $kind, 0, $clock);
+    ft_same(true, mp_bd_saved_finish($pdo, $ticket, ['state' => $state, 'company_ref' => $company($client), 'data' => $data], $clock), "$kind of client $client are saved");
 };
-$detections = static function (int $client, array $items, array $over = []) use ($save): void {
+$fails = static function (int $client) use ($pdo, $source, $clock): void {
+    mp_bd_saved_finish($pdo, mp_bd_saved_begin($pdo, $source, $client, 'detections', 0, $clock), ['failure' => 'busy'], $clock);
+};
+$stamp = static fn(int $ago): string => gmdate('Y-m-d\TH:i:s\Z', $clock - $ago);
+$delivery = static fn(array $over = []): array => bd_test_delivery($over + ['checked_at' => $stamp(60), 'since' => $stamp(172800)]);
+$detections = static function (int $client, array $items, array $over = []) use ($save, $delivery): void {
     foreach ($items as $item) ft_check(mp_bd_detection_valid($item), 'a detection as the Gateway gives it: ' . json_encode($item));
-    $save($client, 'detections', $over + ['delivery' => bd_test_delivery(), 'total' => count($items), 'items' => $items]);
+    $save($client, 'detections', $over + ['delivery' => $delivery(), 'total' => count($items), 'items' => $items]);
 };
 $computers = static fn(int $client, int ...$records) => $save($client, 'computers', array_map(static fn(int $n): array => ['endpoint_ref' => $ep($n), 'name' => "BD-$n"], $records));
-$ago = static fn(int $seconds): array => ['at' => gmdate('Y-m-d\TH:i:s\Z', time() - $seconds)];
+$ago = static fn(int $seconds): array => ['at' => $stamp($seconds)];
 $on = static fn(string $name, int ...$records): array => ['computer' => ['name' => $name, 'endpoint_refs' => array_map($ep, $records)]];
 $clients = [['id' => 1, 'name' => 'Acme', 'suite_customer_id' => $customer(1)], ['id' => 2, 'name' => 'Two', 'suite_customer_id' => $customer(2)],
     ['id' => 3, 'name' => 'Birch', 'suite_customer_id' => $customer(3)], ['id' => 4, 'name' => 'Cedar', 'suite_customer_id' => null]];
-$list = static fn(int $client = 0, array $view = [], ?array $agent = null, ?int $now = null): array => mp_bd_detections($pdo, $source, $clients, $client, $view + ['kind' => '', 'q' => '', 'page' => 1], $agent, $now);
+$list = static fn(int $client = 0, array $view = [], ?array $agent = null, ?int $now = null): array => mp_bd_detections($pdo, $source, $clients, $client, $view + ['kind' => '', 'q' => '', 'page' => 1], $agent, $now ?? $clock);
 $numbers = static fn(array $list): array => array_map(static fn(array $row): int => (int)hexdec(substr($row['detection']['detection_ref'], -8)), $list['rows']);
-$drawn = static function (array $list, int $client, array $view = [], ?int $now = null): string {
+$drawn = static function (array $list, int $client, array $view = [], ?int $now = null) use ($clock): string {
     ob_start();
-    mp_bd_detections_render_results($list, $view + ['kind' => '', 'q' => '', 'page' => 1], $client, [1 => 'Acme', 3 => 'Birch', 4 => 'Cedar'], $now ?? time());
+    mp_bd_detections_render_results($list, $view + ['kind' => '', 'q' => '', 'page' => 1], $client, [1 => 'Acme', 3 => 'Birch', 4 => 'Cedar'], $now ?? $clock);
     return (string)ob_get_clean();
 };
 $desk = static fn(int $id): array => ['id' => $id, 'display_name' => "Desk $id", 'hostname' => ''];
@@ -55,12 +62,12 @@ ft_same([[1, 2, 3], 0, null], [$list()['unknown']['unread'], $list()['answered']
 $computers(1, 11, 12, 13);
 $computers(3, 30);
 $detections(1, [bd_test_detection(101, $ago(300) + $on('BD-11', 11)),
-    bd_test_detection(102, $ago(100) + $on('BD-11', 99, 11) + ['kind' => 'phishing', 'name' => 'fraud', 'object' => 'login.bad.example']),
-    bd_test_detection(103, $ago(9000) + $on('BD-12', 12, 98) + ['kind' => 'ransomware', 'name' => 'remote', 'object' => '', 'amount' => 12]),
+    bd_test_detection(102, $ago(100) + $on('BD-11', 99, 11) + ['kind' => 'phishing', 'name' => 'fraud', 'object' => 'login.bad.example', 'outcome' => 'blocked']),
+    bd_test_detection(103, $ago(9000) + $on('BD-12', 12, 98) + ['kind' => 'ransomware', 'name' => 'remote', 'object' => '', 'amount' => 12, 'outcome' => 'reported']),
     bd_test_detection(104, $ago(86400) + $on('BD-13', 13)),
     bd_test_detection(105, $ago(90000) + $on('BD-BOTH', 11, 12)),
     bd_test_detection(106, $ago(90001) + $on('BD-30', 30)),
-    bd_test_detection(107, $ago(90002) + $on('NOBODY'))]);
+    bd_test_detection(107, $ago(90002) + $on('NOBODY') + ['outcome' => 'present'])]);
 $detections(3, [bd_test_detection(301, $ago(200) + $on('BD-30', 30))]);
 $all = $list();
 ft_same([102, 301, 101, 103, 104, 105, 106, 107], $numbers($all), 'the newest first, whichever client it was at');
@@ -83,7 +90,7 @@ ft_same([], $numbers($list(1, [], $desk(30))), 'never another client\'s');
 /* ── Filter, search and pages ── */
 ft_same([[102], [103], [301, 101, 104, 105, 106, 107]], array_map(static fn(string $kind): array => $numbers($list(view: ['kind' => $kind])), ['phishing', 'ransomware', 'malware']), 'one kind');
 ft_same(8, $list(view: ['kind' => 'phishing'])['counts'][''], 'the counts stay');
-foreach (['BIRCH' => [301], 'front desk' => [102, 101], 'host-12' => [103], 'bd-13' => [104], 'login.bad' => [102], 'fraud page' => [102], 'ransomware' => [103], 'malware.104' => [104], 'sample101.exe' => [101], 'nothing like this' => []] as $q => $found) {
+foreach (['BIRCH' => [301], 'front desk' => [102, 101], 'host-12' => [103], 'bd-13' => [104], 'login.bad' => [102], 'fraud page' => [102], 'ransomware' => [103], 'malware.104' => [104], 'sample101.exe' => [101], 'to quarantine' => [301, 101, 104, 105, 106], 'BLOCKED' => [102], 'Only reported' => [103], 'still there' => [107], 'nothing like this' => []] as $q => $found) {
     ft_same($found, $numbers($list(view: ['q' => (string)$q])), "a search for $q");
 }
 ft_same([101], $numbers($list(1, ['kind' => 'malware', 'q' => 'front desk'])), 'a kind and a search together');
@@ -99,25 +106,45 @@ ft_same([3 => [3412, 200]], $list(3)['cut'], 'a list that was cut');
 ft_check(str_contains($drawn($list(3), 3), 'The newest 200 of 3,412 detections are here.'), 'says so');
 ft_check(str_contains($drawn($list(3, ['kind' => 'phishing']), 3, ['kind' => 'phishing']), 'Milepost has received more than are listed.'), 'and nothing of one kind in it is not "none"');
 $day = 86400;
-$detections(3, [bd_test_detection(1, $ago(30 * $day - 60)), bd_test_detection(2, $ago(30 * $day + 60))], ['total' => 900]);
+$detections(3, [bd_test_detection(1, $ago(30 * $day)), bd_test_detection(2, $ago(30 * $day + 1))], ['total' => 900]);
 ft_same([[1], 1, []], [$numbers($list(3)), $list(3)['counts'][''], $list(3)['cut']], 'one older than 30 days is not drawn or counted, and what the list left out is older still');
-ft_same([[], 0], [$numbers($list(3, now: time() + 120)), $list(3, now: time() + 120)['counts']['']], 'also when it became too old after it was saved');
+$next = $clock + 1;
+ft_same([[], 0], [$numbers($list(3, now: $next)), $list(3, now: $next)['counts']['']], 'also when it became too old after it was saved');
 
 /* ── What is not known is never "none" ── */
 $detections(3, []);
 $said = static fn(array $list, int $client, array $view = [], ?int $now = null): string => preg_match('~<p class="bd-empty" data-bd-computer-count>(.*?)</p>~s', $drawn($list, $client, $view, $now), $m) === 1 ? html_entity_decode(strip_tags($m[1]), ENT_QUOTES) : '';
-$since = mp_bd_workspace_time(bd_test_delivery()['since']);
-ft_check(preg_match('/^No detections received since \w{3} \d+, \d{4} \d\d:\d\d UTC\.$/', $said($list(3), 3)) === 1, "none, and since when that is so: $since");
+$since = mp_bd_workspace_time($delivery()['since']);
+ft_same("No detections received since $since.", $said($list(3), 3), 'none, and since when that is so');
 ft_same('No detections match your search. Clear the search', $said($list(3, ['q' => 'x']), 3, ['q' => 'x']), 'a search in a list that is known');
-$later = time() + 7200;
+$later = $clock + 7200;
 ft_check(str_starts_with($said($list(3, now: $later), 3, [], $later), 'No detections at the last check that worked, 2 hours ago (') && $list(3, now: $later)['delivery']['current'] === false, 'two hours later that is no longer known');
-$tooLate = time() + 90000;
+$tooLate = $clock + 90000;
 ft_same([[3], 0, null, ''], [$list(3, now: $tooLate)['unknown']['expired'], $list(3, now: $tooLate)['answered'], $list(3, now: $tooLate)['delivery'], $said($list(3, now: $tooLate), 3, [], $tooLate)], 'nor anything after a day');
-$ticket = mp_bd_saved_begin($pdo, $source, 3, 'detections');
-mp_bd_saved_finish($pdo, $ticket, ['failure' => 'busy']);
+$fails(3);
 ft_check(str_starts_with($said($list(3), 3), 'No detections at the last check that worked, ') && isset($list(3)['failed'][3]), 'nor after a check that failed');
+// The last answer had one that is older than 30 days an hour later.
+$aged = 'detections from the last 30 days are saved here. Newer ones may be missing.';
+$hour = $clock + 3600;
+$detections(1, []);
+$detections(3, [bd_test_detection(1, $ago(30 * $day - 3000))]);
+ft_same("No detections received since $since.", $said($list(3, now: $hour), 3, [], $hour), 'a list that is current has everything');
+$fails(3);
+ft_same([[1], "No $aged"], [$numbers($list(3)), $said($list(3, now: $hour), 3, [], $hour)], 'after a check that failed the page does not say that there were none');
+ft_same(["No $aged", "No malware $aged"], [$said($list(now: $hour), 0, [], $hour), $said($list(3, ['kind' => 'malware'], now: $hour), 3, ['kind' => 'malware'], $hour)], 'nor for all clients, nor of one kind');
+/* ── That Bitdefender sends is known for three hours ── */
+$set = static fn(int $age, string $state = 'on') => $detections(3, [], ['delivery' => $delivery(['state' => $state, 'checked_at' => $stamp($age), 'since' => $stamp(5 * 86400)])]);
+$set(10800);
+ft_same(['on', 'No detections received since ' . mp_bd_workspace_time($stamp(5 * 86400)) . '.'], [$list(3)['delivery']['state'], $said($list(3), 3)], 'three hours after the check it is');
+foreach ([[10801, $clock], [10800, $clock + 1]] as [$age, $at]) {
+    $set($age);
+    ft_same(['unknown', "No detections are listed here. That doesn't mean that Bitdefender found nothing."], [$list(3, now: $at)['delivery']['state'], $said($list(3, now: $at), 3, [], $at)], 'a second later it is not, and nothing is no good news');
+    ft_check(str_contains($drawn($list(3, now: $at), 3, [], $at), 'Milepost can&#039;t tell whether Bitdefender is still sending detections.'), 'which the page says');
+}
+$set(10801, 'off');
+ft_same('off', $list(3)['delivery']['state'], 'that it does not send stays');
 foreach (['off', 'unknown'] as $state) {
-    $detections(3, [], ['delivery' => bd_test_delivery(['state' => $state, 'since' => null])]);
+    $detections(3, [], ['delivery' => $delivery(['state' => $state, 'since' => null])]);
     ft_same("No detections are listed here. That doesn't mean that Bitdefender found nothing.", $said($list(3), 3), "nor while Bitdefender's sending is $state");
 }
 // The newest answer says whether Bitdefender sends: here client 3's, which is not client 1's.
@@ -125,6 +152,12 @@ $pdo->exec("UPDATE bitdefender_saved_status SET checked_at = checked_at - INTERV
 ft_same(['unknown', 'on'], [$list()['delivery']['state'], $list(1)['delivery']['state']], 'for all clients the newest answer counts');
 $save(3, 'detections', [], 'not_connected');
 ft_same([[3, 4], 0], [array_values(array_unique([...$list(3)['unknown']['not_connected'], ...$list(4)['unknown']['not_connected']])), $list(3)['answered']], 'a client that is not connected');
+ft_same([[], []], [$list(3)['failed'], $list(4)['failed']], 'and nothing failed');
+$fails(3);
+$pdo->exec("INSERT INTO bitdefender_saved_status(tenant_id,scope_id,kind,client_id,customer_id,source_hash,state,failed_at,failure_code) SELECT 1,4,kind,4,'',source_hash,state,failed_at,failure_code FROM bitdefender_saved_status WHERE kind='detections' AND scope_id=3");
+$html = $drawn($list(3), 3);
+ft_check(str_contains($html, 'This client is not connected to a Bitdefender company yet.') && str_contains($html, 'data-bd-failed>The last try, less than a minute ago (') && !str_contains($html, 'The earlier answer is shown.'), 'when a later check fails, the page says that too');
+ft_same([[3], []], [array_keys($list()['failed']), $list(4)['failed']], 'but not of a client that has no customer identity');
 
 /* ── A computer whose record is not known ── */
 $agent->execute([15, 1, 1, bin2hex(random_bytes(32)), 'HOST-15', 'Desk 15']);
@@ -135,4 +168,28 @@ $detections(1, []);
 ft_same([true, 'No detections are listed for this computer.'], [$list(1, [], $desk(11))['placed'], $said($list(1, [], $desk(11)), 1)], 'a computer that is known and has none');
 $pdo->exec("UPDATE bitdefender_saved_status SET checked_at = checked_at - INTERVAL 7200 SECOND WHERE kind='computers' AND scope_id=1");
 ft_check(str_contains($said($list(1, [], $desk(11)), 1), "Milepost last read this client's computers 2 hours ago ("), 'whose records are from an older list');
+
+/* ── The number beside a computer is what the tab shows for it ── */
+$beside = static function (int $client, bool $on = true, ?int $now = null) use ($pdo, $source, $clients, $clock): array {
+    $rows = mp_bd_saved_computers($pdo, $source, $clients, $client, true, [], $now ?? $clock, false, $on)['rows'];
+    $out = array_column(array_map(static fn(array $row): array => [$row['agent']['id'], [$row['detections'], $row['detections_more'], $row['detections_at']]], $rows), 1, 0);
+    ksort($out);
+    return array_intersect_key($out, [11 => 1, 12 => 1, 15 => 1, 30 => 1]);
+};
+$computers(1, 11, 12, 13);
+$computers(3, 30);
+$detections(1, [bd_test_detection(1, $ago(60) + $on('BD-11', 11)), bd_test_detection(2, $ago(120) + $on('BD-11', 99, 11)), bd_test_detection(3, $ago(180) + $on('BD-12', 12, 98)),
+    bd_test_detection(4, $ago(240) + $on('BD-BOTH', 11, 12)), bd_test_detection(5, $ago(300) + $on('BD-30', 30)), bd_test_detection(6, $ago(30 * $day) + $on('BD-11', 11)), bd_test_detection(7, $ago(30 * $day + 1) + $on('BD-11', 11))]);
+$detections(3, [bd_test_detection(1, $ago(60) + $on('BD-30', 30))]);
+ft_same([11 => [3, false, null], 12 => [1, false, null], 15 => [0, false, null]], $beside(1), 'by either reference, of the last 30 days, and none that could be on two computers');
+ft_same([11 => 3, 12 => 1, 15 => 0, 30 => 1], array_map(static fn(array $one): int => $one[0], $beside(0)), 'also among all clients');
+foreach ([[1, 11], [1, 12], [1, 15], [3, 30]] as [$client, $id]) ft_same($list($client, [], $desk($id))['matches'], $beside($client)[$id][0], "as many as the tab shows for $id");
+ft_same([11 => 2, 12 => 1, 15 => 0], array_map(static fn(array $one): int => $one[0], $beside(1, now: $clock + 1)), 'a second later one is too old');
+ft_same([11 => [0, false, null], 12 => [0, false, null], 15 => [0, false, null]], $beside(1, false), 'nothing at all while events are off');
+$detections(1, [bd_test_detection(1, $ago(60) + $on('BD-11', 11))], ['total' => 900]);
+ft_same([1, true, null], $beside(1)[11], 'at least so many when the list was cut');
+ft_same([1, true, $clock], $beside(1, now: $later)[11], 'an old one has its time');
+$fails(1);
+ft_same([1, true, $clock], $beside(1)[11], 'and one whose last check failed');
+ft_same(0, $beside(1, now: $tooLate)[11][0], 'nothing after a day');
 echo "PASS bitdefender detections\n";

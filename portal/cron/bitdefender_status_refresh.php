@@ -4,7 +4,7 @@
  * minutes it asks what is due, the longest overdue first and a few clients' incidents at a time, slowly enough
  * that people and installations keep most of the provider's request allowance. From what is saved then it opens
  * and closes the alerts for threats, when they are switched on. It only reads from Bitdefender: it starts, repeats and
- * changes no installation. It also deletes saved detections that are too old, whether events are switched on or not.
+ * changes no installation. It also deletes saved detections that are too old, also when everything else here is switched off.
  */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
@@ -24,11 +24,21 @@ $deadline = hrtime(true) + 240 * 1_000_000_000;
 $raw = cfg('security_gateway', []);
 $raw = is_array($raw) ? $raw : [];
 $config = mp_security_gateway_config($raw);
-if ($config === null) {
-    fwrite(STDOUT, "Bitdefender status checks disabled.\n"); $mpHeartbeat?->finish(0); exit(0);
-}
 try {
     $pdo = db();
+    // First of all: saved detections must not outlive a connection that was switched off.
+    $deleted = 0;
+    $undeleted = false;
+    try {
+        $deleted = mp_bd_detections_delete_old($pdo);
+    } catch (Throwable $e) {
+        // Before the migration there is nothing to delete. Any other failure is told at the end; the checks go on.
+        $undeleted = !($e instanceof PDOException && mp_bd_saved_storage_missing($e));
+        if ($undeleted) error_log('Bitdefender status: old detections could not be deleted. ' . get_class($e));
+    }
+    if ($config === null) {
+        fwrite(STDOUT, "Bitdefender status checks disabled.\n"); $mpHeartbeat?->finish((int)$undeleted); exit((int)$undeleted);
+    }
     // The MySQL connection owns this lock and releases it if the process stops.
     $lock = $pdo->prepare('SELECT GET_LOCK(?, 0)');
     $lock->execute(['milepost:bd-status-refresh']);
@@ -36,7 +46,7 @@ try {
         fwrite(STDOUT, "Bitdefender status: the previous run is still working.\n"); $mpHeartbeat?->finish(0); exit(0);
     }
     $total = ['software' => 0, 'saved' => 0, 'failed' => 0, 'skipped' => 0, 'calls' => 0, 'left' => 0, 'incidents' => 0];
-    if (($deleted = mp_bd_detections_delete_old($pdo)) > 0) $total['deleted'] = $deleted;
+    if ($deleted > 0) $total['deleted'] = $deleted;
     $answered = null;   // whether any tenant got an answer lately; null while no tenant was looked at
     $slug = static function (int $tenant) use ($pdo, $config): ?string {
         $slug = bd_deploy_tenant_slug($pdo, $tenant);
@@ -54,7 +64,7 @@ try {
     fwrite(STDOUT, ' failed_tenants=' . $run['failed'] . PHP_EOL);
     // What fails shows on its own page, also when it fails every time. No answer to anything for a while is a problem of
     // this job, also in a run that asks nothing because every question waits after its failures.
-    $exitCode = $run['exit_code'] !== 0 || $answered === false ? 1 : 0;
+    $exitCode = $run['exit_code'] !== 0 || $answered === false || $undeleted ? 1 : 0;
     $mpHeartbeat?->finish($exitCode); exit($exitCode);
 } catch (Throwable $e) {
     fwrite(STDERR, "Bitdefender status refresh failed.\n"); $mpHeartbeat?->finish(1); exit(1);

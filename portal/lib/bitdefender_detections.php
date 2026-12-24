@@ -11,8 +11,6 @@ require_once __DIR__ . '/bitdefender_events.php';
 require_once __DIR__ . '/bitdefender_threats.php';
 
 const MP_BD_DETECTIONS_PER_PAGE = 50;
-/** One in a saved answer that is older by now is not drawn. */
-const MP_BD_DETECTIONS_SECONDS = MP_BD_DETECTIONS_DAYS * 86400;
 const MP_BD_DETECTION_LABELS = ['malware' => 'Malware', 'phishing' => 'Phishing', 'ransomware' => 'Ransomware'];
 /** What Bitdefender did, in plain words, and whether someone should look at it. */
 const MP_BD_DETECTION_RESULTS = [
@@ -37,22 +35,11 @@ function mp_bd_detections_url(int $clientId, array $view = [], int $agentId = 0,
 }
 
 /**
- * The computer a detection was on. Bitdefender names it in one or two ways, and the saved list of computers knows one of them.
- * Two that lead to different computers say nothing.
- *
- * @param array<string,array> $computers one client's part of mp_bd_threat_computers()
- */
-function mp_bd_detection_agent(array $detection, array $computers): ?array
-{
-    $found = array_column(array_intersect_key($computers, array_flip($detection['computer']['endpoint_refs'])), null, 'id');
-    return count($found) === 1 ? reset($found) : null;
-}
-
-/**
  * The saved detections of all clients, or of one, or of one computer of it, the newest first. Everything that says how good the
  * answers are means the same as in mp_bd_threats(). Beside it:
  *
  * delivery: whether Bitdefender sends, by the newest answer shown, and current: whether that answer still is.
+ * aged: a list had detections that are too old by now.
  * cut: [in the last 30 days, of these in the list] for each client that has more than its answer holds.
  *
  * @param array{kind:string,q:string,page:int} $view what mp_bd_detections_query() returned
@@ -64,7 +51,7 @@ function mp_bd_detections(PDO $pdo, string $source, array $clients, int $clientI
     $answers = mp_bd_saved_read($pdo, $source, $clientId > 0 ? [$clientId] : null, ['detections', 'computers'], $now);
     $computers = mp_bd_threat_computers($pdo, array_filter($answers, static fn(array $answer): bool => $agent !== null || ($answer['detections']['payload']['items'] ?? []) !== []), $clientId);
     $out = ['counts' => array_fill_keys(['', ...array_keys(MP_BD_DETECTION_LABELS)], 0), 'answered' => 0, 'total' => 0, 'covered' => 0, 'oldest' => null, 'newest' => null, 'expired' => null,
-        'late' => 0, 'failed' => [], 'unknown' => ['not_connected' => [], 'unread' => [], 'expired' => []], 'cut' => [], 'delivery' => null, 'agent' => $agent,
+        'late' => 0, 'failed' => [], 'unknown' => ['not_connected' => [], 'unread' => [], 'expired' => []], 'cut' => [], 'aged' => false, 'delivery' => null, 'agent' => $agent,
         'placed' => $agent === null || in_array((int)$agent['id'], array_map('intval', array_column($computers[$clientId] ?? [], 'id')), true), 'since' => null, 'matched_at' => null];
     $rows = [];
     foreach ($clients as $client) {
@@ -78,7 +65,8 @@ function mp_bd_detections(PDO $pdo, string $source, array $clients, int $clientI
             ($answer['level'] ?? '') === 'expired' => 'expired',
             default => 'unread',
         };
-        if ($why !== 'not_connected' && ($answer['failed_at'] ?? null) !== null) $out['failed'][$id] = ['at' => $answer['failed_at'], 'code' => $answer['failure_code'], 'shown' => $shown];
+        // Also of a client that was not connected at the last answer: it may be by now. Without a customer identity nothing saved counts.
+        if (($answer['failed_at'] ?? null) !== null) $out['failed'][$id] = ['at' => $answer['failed_at'], 'code' => $answer['failure_code'], 'shown' => $shown];
         if ($why !== null) {
             $out['unknown'][$why][] = $id;
             if ($why === 'expired') {
@@ -89,16 +77,18 @@ function mp_bd_detections(PDO $pdo, string $source, array $clients, int $clientI
         }
         foreach (['answered', 'total', 'covered'] as $key) $out[$key]++;
         $since = mp_bd_saved_since($answer);
-        if ($answer['checked_at'] > ($out['newest'] ?? 0)) $out['delivery'] = $answer['payload']['delivery'] + ['current' => $since === null];
+        if ($answer['checked_at'] > ($out['newest'] ?? 0)) {
+            $out['delivery'] = $answer['payload']['delivery'] + ['current' => $since === null];
+            if ($out['delivery']['state'] === 'on' && (int)strtotime($out['delivery']['checked_at']) < $now - MP_BD_DELIVERY_SECONDS) $out['delivery']['state'] = 'unknown';
+        }
         $out['oldest'] = min($out['oldest'] ?? PHP_INT_MAX, $answer['checked_at']);
         $out['newest'] = max($out['newest'] ?? 0, $answer['checked_at']);
         if ($answer['level'] === 'late') $out['late']++;
         if ($since !== null) $out['since'] = min($out['since'] ?? PHP_INT_MAX, $since);
         if ($agent !== null && $out['placed']) $out['matched_at'] = mp_bd_saved_since($answers[$id]['computers']);
-        $all = $answer['payload']['items'];
-        $items = array_filter($all, static fn(array $item): bool => (int)strtotime($item['at']) >= $now - MP_BD_DETECTIONS_SECONDS);
-        // The list holds the newest. When some of it is too old by now, everything it left out is too.
-        if ($answer['payload']['total'] > count($all) && count($items) === count($all)) $out['cut'][$id] = [$answer['payload']['total'], count($all)];
+        [$items, $cut] = mp_bd_detections_recent($answer['payload'], $now);
+        if ($cut !== null) $out['cut'][$id] = $cut;
+        if (count($items) < count($answer['payload']['items'])) $out['aged'] = true;
         foreach ($items as $detection) {
             $linked = mp_bd_detection_agent($detection, $computers[$id] ?? []);
             if ($agent !== null && (int)($linked['id'] ?? 0) !== (int)$agent['id']) continue;
@@ -110,7 +100,7 @@ function mp_bd_detections(PDO $pdo, string $source, array $clients, int $clientI
     $search = mb_strtolower($view['q']);
     $rows = array_values(array_filter($rows, static fn(array $row): bool => ($view['kind'] === '' || $row['detection']['kind'] === $view['kind'])
         && ($search === '' || str_contains(mb_strtolower(implode("\n", [$row['client'], $row['detection']['computer']['name'], $row['agent']['hostname'] ?? '', $row['agent']['display_name'] ?? '',
-            mp_bd_detection_title($row['detection']), MP_BD_DETECTION_LABELS[$row['detection']['kind']], $row['detection']['object']])), $search))));
+            mp_bd_detection_title($row['detection']), MP_BD_DETECTION_LABELS[$row['detection']['kind']], $row['detection']['object'], MP_BD_DETECTION_RESULTS[$row['detection']['outcome']][0]])), $search))));
     $order = static fn(array $row): array => [-(int)strtotime($row['detection']['at']), $row['detection']['detection_ref'], $row['client_id']];
     usort($rows, static fn(array $a, array $b): int => $order($a) <=> $order($b));
     $pages = max(1, (int)ceil(count($rows) / MP_BD_DETECTIONS_PER_PAGE));
@@ -187,10 +177,10 @@ function mp_bd_detections_render_unknown(array $unknown, int $clientId, array $c
 function mp_bd_detections_render_delivery(array $delivery): void
 {
     $said = match (true) {
-        $delivery['state'] === 'off' => 'Bitdefender is not sending detections to Milepost right now. New ones are missing here.',
+        $delivery['state'] === 'off' => "Bitdefender isn't set up to send everything this page shows. Some detections may be missing.",
         $delivery['state'] !== 'on' => "Milepost can't tell whether Bitdefender is still sending detections. New ones may be missing here.",
-        !$delivery['current'] => "At the last check that worked, Bitdefender had been sending detections since " . mp_bd_workspace_time($delivery['since']) . '.',
-        default => 'Bitdefender has sent detections since ' . mp_bd_workspace_time($delivery['since']) . '.',
+        !$delivery['current'] => 'At the last check that worked, Bitdefender had been set up to send detections since ' . mp_bd_workspace_time($delivery['since']) . '.',
+        default => 'Bitdefender has been set up to send detections since ' . mp_bd_workspace_time($delivery['since']) . '.',
     };
     echo $delivery['state'] === 'on' ? '<p class="bd-help" data-bd-delivery>' . e($said) . ' ' : '<p class="bd-notice" data-bd-delivery>' . e($said) . "</p>\n<p class=\"bd-help\">",
         "Detections are kept for 30 days. What was found before a client was connected is not here. Full paths and web addresses are in GravityZone.</p>\n";
@@ -211,6 +201,8 @@ function mp_bd_detections_nothing(array $list, array $view, int $clientId, int $
         // Not a word about when there were none: this is not the time of a check for detections.
         $list['matched_at'] !== null => "$none are listed for this computer. Milepost last read this client's computers "
             . mp_bd_saved_when($list['matched_at'], $now) . ', so a detection may be missing here. To be sure, choose Show all of this client.',
+        // The last check did find some, so it can't be said that there were none.
+        $list['since'] !== null && $list['aged'] => "$none from the last 30 days are saved here. Newer ones may be missing.",
         $list['since'] !== null => $clientId > 0 ? "$none at the last check that worked, " . mp_bd_saved_when($list['since'], $now) . '.'
             : "$none in the lists shown here. Not every list is up to date.",
         $list['agent'] !== null => "$none are listed for this computer.",

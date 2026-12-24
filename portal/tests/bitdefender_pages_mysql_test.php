@@ -346,6 +346,7 @@ $tabOf = static fn(int $uid): array => array_map(static fn(string $route): bool 
 $reports = $send(3, 'security.php');
 ft_check($reports[0] === 200 && str_contains($reports[1], 'aria-label="Protection sections"'), 'the detailed reports open');
 ft_same([[false, false], [false, false]], [$tabOf(1), $tabOf(3)], 'no tab, there or here');
+$computer = static fn(int $uid, string $route = 'bitdefender.php?tab=computers&client_id=1'): string => preg_match('~<tr data-bd-computer-row(?:(?!</tr>).)*>PC-11</a>(?:(?!</tr>).)*~s', $send($uid, $route)[1], $m) === 1 ? $m[0] : '';
 $with(['customer_events_enabled' => 'true']);
 ft_same([404, [false, false]], [$send(1, $detections)[0], $tabOf(1)], 'nor with a switch that is not exactly true');
 $both = ['customer_events_enabled' => true, 'customer_incidents_enabled' => true];
@@ -369,7 +370,16 @@ $html = $send(3, $detections)[1];
 preg_match_all('/href="([^"]*)"/', substr($html, strpos($html, 'data-bd-saved-results')), $links);
 ft_check(in_array('agent.php?id=11', $links[1], true) && str_contains($html, 'Unknown &quot;PC&quot; <small>No matching computer known in Milepost</small>'), 'a computer Milepost knows is a link, by its second reference too, and another one is not');
 ft_check(preg_grep('/javascript|bad\.example/i', $links[1]) === [] && str_contains($html, '<bdi>javascript:alert(1)</bdi>') && preg_match('~<title>[^<]*Bad~', $html) === 0, 'what an attacker wrote is no link and no title');
-ft_check(str_contains($html, 'Bitdefender has sent detections since '), 'with the time since when that is all');
+ft_check(str_contains($html, 'Bitdefender has been set up to send detections since '), 'with the time since when that is all');
+// The way to one computer's detections begins at that computer, in the list of one client and of all.
+foreach (['bitdefender.php?tab=computers&client_id=1', 'bitdefender.php?tab=computers', 'bitdefender.php?tab=computers&client_id=1&fragment=computers'] as $route) {
+    ft_same(1, preg_match('~<a class="bd-row-threats" href="([^"]*tab=detections[^"]*)">1 detection</a>~', $computer(3, $route), $way), "a link beside the computer: $route");
+    [$status, $html] = $send(3, html_entity_decode($way[1]));
+    ft_same([200, 1, true, true], [$status, substr_count($html, '<tr data-bd-detection-row>'), str_contains($html, 'Bad &lt;script&gt;.<wbr>Sample'), str_contains($html, 'Only detections on <strong>PC-11</strong>.')], 'opens as many as it says');
+}
+$with(['customer_incidents_enabled' => true]);
+ft_same([true, false], [str_contains($computer(3), 'open threat'), str_contains($computer(3), 'tab=detections')], 'with events off, only the threats have one');
+$with($both);
 $html = $send(3, "$detections&kind=phishing&q=login&agent_id=11")[1];
 ft_check(str_contains($html, 'Only detections on <strong>PC-11</strong>.') && str_contains($html, 'No phishing detections match your search.') && str_contains($html, 'data-bd-src="bitdefender.php?tab=detections&amp;client_id=1&amp;agent_id=11&amp;kind=phishing&amp;q=login&amp;fragment=detections"'),
     'newer results are asked for with the same filter, search and computer');

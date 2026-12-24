@@ -38,7 +38,7 @@ $list = ['rows' => [$row(bd_test_detection(1, ['at' => '2026-12-22T09:30:00Z']),
         $row(bd_test_detection(3, ['kind' => 'phishing', 'name' => 'phishing', 'object' => 'login.bad.example', 'outcome' => 'blocked', 'amount' => 3])),
         $row(bd_test_detection(4, ['kind' => 'ransomware', 'name' => 'remote', 'object' => '', 'outcome' => 'reported', 'amount' => 1200]))],
     'counts' => ['' => 4, 'malware' => 2, 'phishing' => 1, 'ransomware' => 1], 'matches' => 4, 'page' => 1, 'pages' => 1, 'answered' => 1, 'total' => 1, 'covered' => 1, 'oldest' => $now - 360, 'newest' => $now - 360,
-    'expired' => null, 'late' => 0, 'failed' => [], 'unknown' => ['not_connected' => [], 'unread' => [], 'expired' => []], 'cut' => [], 'agent' => null, 'placed' => true, 'since' => null, 'matched_at' => null,
+    'expired' => null, 'late' => 0, 'failed' => [], 'unknown' => ['not_connected' => [], 'unread' => [], 'expired' => []], 'cut' => [], 'aged' => false, 'agent' => null, 'placed' => true, 'since' => null, 'matched_at' => null,
     'delivery' => ['state' => 'on', 'checked_at' => '2026-12-22T14:20:00Z', 'since' => '2026-12-20T08:15:00Z', 'current' => true]];
 $names = [21 => 'Dune & Co', 22 => 'Harbor <b>', 23 => 'Alder', 24 => 'Bay', 25 => 'Cove', 26 => 'Dock', 27 => 'Echo'];
 $draw = static function (array $change = [], array $view = [], int $client = 21) use ($list, $names, $now): string {
@@ -86,12 +86,12 @@ $said = static function (string $html): string {
     return preg_match('~<p class="bd-empty" data-bd-computer-count>(.*?)</p>~s', $html, $m) === 1 ? html_entity_decode(trim(strip_tags($m[1])), ENT_QUOTES) : '';
 };
 $html = $draw($none);
-dv_check(str_contains($html, '<p class="bd-help" data-bd-delivery>Bitdefender has sent detections since Dec 20, 2026 08:15 UTC. Detections are kept for 30 days.') && $said($html) === 'No detections received since Dec 20, 2026 08:15 UTC.', 'none since Bitdefender sends');
+dv_check(str_contains($html, '<p class="bd-help" data-bd-delivery>Bitdefender has been set up to send detections since Dec 20, 2026 08:15 UTC. Detections are kept for 30 days.') && $said($html) === 'No detections received since Dec 20, 2026 08:15 UTC.', 'none since Bitdefender sends');
 dv_check($said($draw($none + $delivery(['since' => '2026-10-01T00:00:00Z']))) === 'No detections received in the last 30 days.', 'it has been sending for longer than detections are kept');
 dv_check($said($draw($none, ['kind' => 'phishing'])) === 'No phishing detections received since Dec 20, 2026 08:15 UTC.', 'none of one kind');
-foreach (['off' => 'Bitdefender is not sending detections to Milepost right now.', 'unknown' => 'Milepost can&#039;t tell whether Bitdefender is still sending detections.'] as $state => $sentence) {
+foreach (['off' => 'Bitdefender isn&#039;t set up to send everything this page shows. Some detections may be missing.', 'unknown' => 'Milepost can&#039;t tell whether Bitdefender is still sending detections.'] as $state => $sentence) {
     $html = $draw($none + $delivery(['state' => $state, 'since' => null]));
-    dv_check(str_contains($html, '<p class="bd-notice" data-bd-delivery>' . $sentence) && !str_contains($html, 'has sent detections'), "delivery $state is said");
+    dv_check(str_contains($html, '<p class="bd-notice" data-bd-delivery>' . $sentence) && !str_contains($html, 'has been set up'), "delivery $state is said");
     dv_check($said($html) === "No detections are listed here. That doesn't mean that Bitdefender found nothing.", "and nothing is no good news then: $state");
     dv_check($said($draw($none + $delivery(['state' => $state, 'since' => null]), ['q' => 'pc'])) === 'Nothing found among the detections listed here. Clear the search', "nor in a search: $state");
     dv_check(str_contains($draw($delivery(['state' => $state, 'since' => null])), $sentence), "also beside those that did arrive: $state");
@@ -109,9 +109,11 @@ dv_check($said($html) === 'No detections at the clients that could be read.', 'a
 dv_check(str_contains($draw($unknown(['unread' => [22]]) + $none, client: 0), 'Not read yet: Harbor &lt;b&gt;.'), 'client names are escaped');
 $late = ['since' => $now - 7200, 'late' => 1] + $delivery(['current' => false]);
 $html = $draw($late + $none);
-dv_check($said($html) === 'No detections at the last check that worked, 2 hours ago (12:31 UTC).' && str_contains($html, 'At the last check that worked, Bitdefender had been sending detections since Dec 20, 2026 08:15 UTC.') && str_contains($html, 'This check is older than usual.')
-    && !str_contains($html, 'Bitdefender has sent'), 'one client, not read lately');
+dv_check($said($html) === 'No detections at the last check that worked, 2 hours ago (12:31 UTC).' && str_contains($html, 'At the last check that worked, Bitdefender had been set up to send detections since Dec 20, 2026 08:15 UTC.') && str_contains($html, 'This check is older than usual.')
+    && !str_contains($html, 'Bitdefender has been'), 'one client, not read lately');
 dv_check($said($draw($late + $none, client: 0)) === 'No detections in the lists shown here. Not every list is up to date.', 'all clients, and one of them was not read lately');
+dv_check($said($draw(['aged' => true] + $late + $none)) === 'No detections from the last 30 days are saved here. Newer ones may be missing.' && $said($draw(['aged' => true] + $none)) === 'No detections received since Dec 20, 2026 08:15 UTC.',
+    'what it had is too old by now, which only matters while newer ones may be missing');
 dv_check($said($draw($late + $none, ['q' => 'pc'])) === 'Nothing found among the detections listed here. Clear the search', 'a search in an older list');
 dv_check($said($draw($none, ['q' => 'pc'])) === 'No detections match your search. Clear the search' && $said($draw($none, ['q' => 'pc', 'kind' => 'malware'])) === 'No malware detections match your search. Clear the search', 'a search in a list that is known');
 $cut = ['cut' => [21 => [3412, 200]]];

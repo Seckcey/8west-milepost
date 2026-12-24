@@ -11,7 +11,8 @@ $raw = ['enabled' => true, 'base_url' => 'https://gateway.example.invalid', 'key
 $uuid = '01234567-89ab-4def-8123-456789abcdef';
 $other = '11234567-89ab-4def-8123-456789abcdef';
 $binding = ['tenant' => 'tenant-a', 'customer_id' => $uuid, 'company_ref' => 'cmp_' . str_repeat('a', 32), 'mapping_revision' => 1];
-$stamp = static fn(int $ago): string => gmdate('Y-m-d\TH:i:s\Z', time() - $ago);
+$now = time();   // once, so that no result depends on the second in which a step runs
+$stamp = static fn(int $ago): string => gmdate('Y-m-d\TH:i:s\Z', $now - $ago);
 $ep = static fn(int $n): string => 'ep_' . sprintf('%032d', $n);
 $asked = [];
 $answer = ['status' => 200, 'body' => ''];

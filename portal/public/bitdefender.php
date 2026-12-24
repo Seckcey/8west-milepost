@@ -146,7 +146,7 @@ $source = $connected ? mp_bd_saved_source($slug, $rawConfig) : '';
 $saved = static fn(string ...$kinds): array => mp_bd_saved_read(db(), $source, $clientId > 0 ? [$clientId] : [], $kinds, $now);
 if ($tab === 'computers') {
     $data = ['view' => $view, 'computer' => $computer, 'installNotice' => $installNotice,
-        'list' => mp_bd_saved_computers(db(), $source, $clients, $clientId, $access['customerVisible'], $view + ['agent' => $chosen], $now, $threats)];
+        'list' => mp_bd_saved_computers(db(), $source, $clients, $clientId, $access['customerVisible'], $view + ['agent' => $chosen], $now, $threats, $detections)];
 } elseif ($tab === 'threats') {
     $data = ['view' => $view, 'computer' => $computer, 'list' => mp_bd_threats(db(), $source, $clients, $clientId, $view, $computer, $now)];
 } elseif ($tab === 'detections') {

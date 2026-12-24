@@ -12,6 +12,10 @@ require_once __DIR__ . '/bitdefender_incidents.php';
 
 const MP_BD_DETECTIONS_MAX = 200;
 const MP_BD_DETECTIONS_DAYS = 30;
+/** One in a saved answer that is older by now is not shown or counted. */
+const MP_BD_DETECTIONS_SECONDS = MP_BD_DETECTIONS_DAYS * 86400;
+/** The Gateway asks Bitdefender every hour whether it sends. An answer older than this says nothing any more. */
+const MP_BD_DELIVERY_SECONDS = 10800;
 const MP_BD_DETECTION_FIELDS = ['detection_ref', 'kind', 'at', 'computer', 'name', 'object', 'outcome', 'amount'];
 const MP_BD_DETECTION_KINDS = ['malware', 'phishing', 'ransomware'];
 const MP_BD_DETECTION_OUTCOMES = ['blocked', 'deleted', 'quarantined', 'cleaned', 'restored', 'ignored', 'present', 'reported', 'unknown'];
@@ -24,6 +28,13 @@ const MP_BD_EVENTS_EVERY_SECONDS = 15;
 const MP_BD_EVENTS_MARKS_SECONDS = 50;
 /** What was noticed may take until then. The next run begins with the next minute and takes over what is left. */
 const MP_BD_EVENTS_RUN_SECONDS = 57;
+/**
+ * A mark has the time a message arrived, and the Gateway stores the message up to so many seconds later. An answer from in
+ * between may be without its detection. Not so for a threat: Bitdefender lists it before it sends the message.
+ */
+const MP_BD_DETECTION_STORED_SECONDS = 30;
+/** A question that ran out of time stays with this job until its mark is so old. Then the 5-minute check has it. */
+const MP_BD_EVENTS_SLOW_SECONDS = 120;
 /** Saved detections nobody renewed are deleted after this. */
 const MP_BD_DETECTIONS_SAVED_SECONDS = 172800;
 
@@ -56,6 +67,27 @@ function mp_bd_detection_valid(mixed $item): bool
         && mp_bd_incident_text($item['name'], 200) && mp_bd_incident_text($item['object'], 255)
         && in_array($item['outcome'], MP_BD_DETECTION_OUTCOMES, true)
         && mp_bd_incident_count($item['amount']);
+}
+
+/** What of a saved answer still counts, and when Bitdefender sent more than the list holds: [in the last 30 days, of these in the list]. */
+function mp_bd_detections_recent(array $payload, int $now): array
+{
+    $all = $payload['items'];
+    $items = array_filter($all, static fn(array $item): bool => (int)strtotime($item['at']) >= $now - MP_BD_DETECTIONS_SECONDS);
+    // The list holds the newest. When some of it is too old by now, everything it left out is too.
+    return [$items, $payload['total'] > count($all) && count($items) === count($all) ? [$payload['total'], count($all)] : null];
+}
+
+/**
+ * The computer a detection was on. Bitdefender names it in one or two ways, and the saved list of computers knows one of them.
+ * Two that lead to different computers say nothing.
+ *
+ * @param array<string,array> $computers one client's part of mp_bd_threat_computers()
+ */
+function mp_bd_detection_agent(array $detection, array $computers): ?array
+{
+    $found = array_column(array_intersect_key($computers, array_flip($detection['computer']['endpoint_refs'])), null, 'id');
+    return count($found) === 1 ? reset($found) : null;
 }
 
 /** One GET. The answer must be live, of just now, and hold these keys beside the ones both answers have. */
@@ -106,62 +138,69 @@ function mp_bd_event_marks_read(string $slug, array $raw, ?callable $transport =
 
 /**
  * What the marks say has to be read again, for the bound tenant: all detections before all incidents, which wait for
- * their turn at Bitdefender, and the oldest mark first. A client Milepost doesn't know is left out.
+ * their turn at Bitdefender, and the oldest mark first. Behind them comes what already ran out of time once, the longest ago
+ * first, so that it keeps nothing else from being asked. A client Milepost doesn't know is left out.
  *
- * @return list<array{int,int,string}> mark, client, kind
+ * @return list<array{int,int,string}> since, client, kind: whoever asks from that second on asks late enough
  */
-function mp_bd_events_due(PDO $pdo, string $slug, array $raw, array $marks): array
+function mp_bd_events_due(PDO $pdo, string $slug, array $raw, array $marks, int $now): array
 {
     $st = tenant_prepare($pdo, 'SELECT suite_customer_id, id FROM clients WHERE tenant_id = ? AND suite_customer_id IS NOT NULL');
     $st->execute([tenant_require()]);
     $clients = $st->fetchAll(PDO::FETCH_KEY_PAIR);
-    $st = tenant_prepare($pdo, "SELECT scope_id, kind, customer_id, checked_at, attempted_at, failed_at FROM bitdefender_saved_status
+    $st = tenant_prepare($pdo, "SELECT scope_id, kind, customer_id, checked_at, attempted_at, failed_at, failure_code FROM bitdefender_saved_status
         WHERE tenant_id = ? AND source_hash = ? AND kind IN ('detections', 'incidents')");
     $st->execute([tenant_require(), mp_bd_saved_source($slug, $raw)]);
     $known = [];
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $row) $known["{$row['kind']} {$row['scope_id']} {$row['customer_id']}"] = $row;
+    $time = static fn(?string $at): int => $at === null ? 0 : strtotime($at . ' UTC');
     $due = [];
-    foreach (['detections' => 'detections_at', 'incidents' => 'incidents_at'] as $kind => $field) {
+    // An incident's answer from the second of the mark is renewed once more: nobody knows which came first.
+    foreach (['detections' => ['detections_at', MP_BD_DETECTION_STORED_SECONDS], 'incidents' => ['incidents_at', 1]] as $kind => [$field, $settles]) {
         if (mp_bd_saved_config($slug, $raw, $kind) === null) continue;
-        $questions = [];
         foreach ($marks as $mark) {
             $client = (int)($clients[$mark['customer_id']] ?? 0);
             if ($client === 0 || $mark[$field] === null) continue;
             $at = strtotime($mark[$field]);
             $row = $known["$kind $client {$mark['customer_id']}"] ?? ['checked_at' => null, 'attempted_at' => null, 'failed_at' => null];
-            $asked = max(strtotime(($row['checked_at'] ?? '1970-01-01') . ' UTC'), strtotime(($row['attempted_at'] ?? '1970-01-01') . ' UTC'));
-            // In the same second nobody knows which came first, so an answer is renewed once more. After a failure the 5-minute check takes over.
-            if ($at > $asked || ($at === $asked && $row['failed_at'] === null)) $questions[] = [$at, $client, $kind];
+            $checked = $time($row['checked_at']);
+            $asked = max($checked, $time($row['attempted_at']));
+            if ($checked >= $at + $settles) continue;
+            if ($asked < $at || $row['failed_at'] === null) {
+                if ($asked < $at + $settles) $due[] = [0, $kind, $at, $client, $at + $settles];
+            } elseif ($row['failure_code'] === 'slow' && $now - $at < MP_BD_EVENTS_SLOW_SECONDS) {
+                $due[] = [$asked, $kind, $at, $client, $asked + 1];
+            }   // after any other failure the 5-minute check takes over
         }
-        sort($questions);
-        $due = [...$due, ...$questions];
     }
-    return $due;
+    sort($due);   // "detections" come before "incidents" in the alphabet too
+    return array_map(static fn(array $one): array => [$one[4], $one[3], $one[1]], $due);
 }
 
 /**
  * Ask once what changed at the clients of the bound tenant, and read that again. A question that could not finish before
- * $deadline (hrtime) is not begun: its mark is still newer than the answer, so the next run takes it.
+ * $deadline (hrtime) is not begun: its mark is still newer than the answer, so the next run takes it. $time is the time of day.
  *
  * @return array{marks:int,unread:int,saved:int,failed:int,skipped:int,left:int}
  */
-function mp_bd_events_pass(PDO $pdo, string $slug, array $raw, int $deadline, ?callable $transport = null, ?callable $clock = null): array
+function mp_bd_events_pass(PDO $pdo, string $slug, array $raw, int $deadline, ?callable $transport = null, ?callable $clock = null, ?callable $time = null): array
 {
     $clock ??= static fn(): int => hrtime(true);
+    $time ??= time(...);
     $total = ['marks' => 0, 'unread' => 0, 'saved' => 0, 'failed' => 0, 'skipped' => 0, 'left' => 0];
     $left = static fn(): int => intdiv($deadline - $clock(), 1_000_000_000);
     if (mp_bd_events_config($slug, $raw) === null || $left() < 1) return $total;
     $read = mp_bd_event_marks_read($slug, $raw, mp_bd_saved_transport(min(MP_BD_EVENTS_SECONDS, $left()), $transport));
     $total[$read['ok'] ? 'marks' : 'unread']++;
     if (!$read['ok']) return $total;
-    foreach (mp_bd_events_due($pdo, $slug, $raw, $read['data']['items']) as [$mark, $client, $kind]) {
+    foreach (mp_bd_events_due($pdo, $slug, $raw, $read['data']['items'], $time()) as [$since, $client, $kind]) {
         if ($left() < mp_bd_saved_seconds($kind, null, null)) {
             $total['left']++;
             continue;
         }
         try {
-            // Somebody may have asked since the list was made. Whoever began after the mark knows what it is about.
-            $done = mp_bd_saved_refresh($pdo, $slug, $raw, $client, $kind, max(0, time() - $mark), $transport, $left())['result'];
+            // Somebody may have asked since the list was made.
+            $done = mp_bd_saved_refresh($pdo, $slug, $raw, $client, $kind, max(0, $time() - $since + 1), $transport, $left(), time: $time)['result'];
         } catch (TenantScopeMissing|TenantNotScoped $e) {
             throw $e;
         } catch (Throwable $e) {
@@ -180,10 +219,11 @@ function mp_bd_events_pass(PDO $pdo, string $slug, array $raw, int $deadline, ?c
  *
  * @return array{marks:int,unread:int,saved:int,failed:int,skipped:int,left:int,failed_tenants:int} left: after the last pass
  */
-function mp_bd_events_run(PDO $pdo, array $raw, callable $slug, ?callable $transport = null, ?callable $clock = null, ?callable $sleep = null): array
+function mp_bd_events_run(PDO $pdo, array $raw, callable $slug, ?callable $transport = null, ?callable $clock = null, ?callable $sleep = null, ?callable $time = null): array
 {
     $clock ??= static fn(): int => hrtime(true);
     $sleep ??= static fn(int $ns) => usleep(intdiv($ns, 1000));
+    $time ??= time(...);
     $started = $clock();
     $deadline = $started + MP_BD_EVENTS_RUN_SECONDS * 1_000_000_000;
     $every = MP_BD_EVENTS_EVERY_SECONDS * 1_000_000_000;
@@ -191,11 +231,11 @@ function mp_bd_events_run(PDO $pdo, array $raw, callable $slug, ?callable $trans
     $has = static fn(int $tenant): bool => ($name = $slug($tenant)) !== null && mp_bd_events_config($name, $raw) !== null;
     while (true) {
         $total['left'] = 0;
-        $run = mp_run_active_tenants($pdo, static function () use ($pdo, $raw, $slug, $deadline, $transport, $clock, &$total): void {
-            $pass = mp_bd_events_pass($pdo, (string)$slug(tenant_require()), $raw, $deadline, $transport, $clock);
+        $run = mp_run_active_tenants($pdo, static function () use ($pdo, $raw, $slug, $deadline, $transport, $clock, $time, &$total): void {
+            $pass = mp_bd_events_pass($pdo, (string)$slug(tenant_require()), $raw, $deadline, $transport, $clock, $time);
             if ($pass['unread'] > 0 && $total['unread'] === 0) error_log('Bitdefender events: the Security Gateway did not say what changed.');
             foreach ($pass as $key => $value) $total[$key] += $value;
-        }, static fn(array $tenants): array => mp_bd_saved_turns(array_values(array_filter($tenants, $has)), time(), 60));
+        }, static fn(array $tenants): array => mp_bd_saved_turns(array_values(array_filter($tenants, $has)), $time(), 60));
         $total['failed_tenants'] = max($total['failed_tenants'], $run['failed']);
         $wait = $every - ($clock() - $started) % $every;
         if ($run['attempted'] === 0 || $clock() + $wait - $started >= MP_BD_EVENTS_MARKS_SECONDS * 1_000_000_000) return $total;
