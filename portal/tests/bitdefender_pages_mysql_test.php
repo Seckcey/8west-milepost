@@ -88,9 +88,9 @@ function mp_security_gateway_transport(string $url, array $headers, int $timeout
     if ($route === 'subscription') return $ok(['binding' => $binding, 'source_mode' => 'live', 'subscription' => ['protection_model' => 'mspSecurePlus', 'expired' => false, 'observed_at' => $now], 'changeable_to' => []]);
     if ($route === 'incidents' || str_starts_with($route, 'inc_')) {
         if (!function_exists('bd_test_incident')) require __DIR__ . '/bitdefender_incident_fixture.php';
-        $incident = json_decode((string)file_get_contents(__DIR__ . '/incident.json'), true);
+        $incident = json_decode((string)file_get_contents(__DIR__ . '/incidents.json'), true)[$client];
         if ($route === 'incidents') return $ok(bd_test_incident_list($binding, [$incident]));
-        if ($route !== $incident['incident_ref']) return $refuse(409, 'incident_not_listed');
+        if ($route !== $incident['incident_ref']) return $refuse(404, 'incident_not_listed');
         return $ok(bd_test_incident_detail($binding, $incident, ['nodes' => [bd_test_incident_node(1, ['name' => 'start.exe']), bd_test_incident_node(2, ['trigger' => true, 'command' => 'PRIVATE-COMMAND <b>', 'user' => 'EXAMPLE\\private'])],
             'links' => [['from' => 'n1', 'to' => 'n2', 'at' => null]]]));
     }
@@ -106,7 +106,9 @@ function mp_security_gateway_transport(string $url, array $headers, int $timeout
 PHP_FAKE);
 core_test_put("$app/bitdefender_incident_fixture.php", file_get_contents(__DIR__ . '/bitdefender_incident_fixture.php'));
 $incident = bd_test_incident(501, ['name' => 'Bad <script>.Name', 'computer' => ['endpoint_ref' => 'ep_' . sprintf('%032d', 11), 'name' => 'PC-11']]);
-core_test_put("$app/incident.json", json_encode($incident));
+// Client 3 has one with the same number, on a computer Bitdefender does not name.
+$other = bd_test_incident(501, ['incident_ref' => bd_test_incident_ref(777), 'name' => 'Other.Detection', 'computer' => null]);
+core_test_put("$app/incidents.json", json_encode([1 => $incident, 3 => $other]));
 core_test_put("$app/bound.json", '[1]');
 require_once "$app/fake_gateway.php";
 require_once "$app/lib/bootstrap.php";
@@ -284,6 +286,8 @@ ft_same([], $viewed(), 'not a view yet');
 $before = $pdo->query("SELECT payload FROM bitdefender_saved_status WHERE kind='incidents' AND scope_id=1")->fetchColumn();
 [$status, $part, $headers] = $send(3, "$threat&fragment=1");
 ft_same([200, 'bitdefender-threat', ['GET 1 ' . $incident['incident_ref']]], [$status, $headers['x-milepost-fragment'] ?? '', $asked()], 'the details: one question');
+ft_same(["default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", 'no-referrer'], [$headers['content-security-policy'] ?? '', $headers['referrer-policy'] ?? ''],
+    'opened by itself it runs, loads, sends and frames nothing, and tells nobody its address');
 ft_check(str_starts_with(trim($part), '<section id="bd-threat"') && str_ends_with(trim($part), '</section>') && str_contains($part, 'PRIVATE-COMMAND &lt;b&gt;') && str_starts_with($headers['cache-control'] ?? '', 'no-store'), 'one section, never cached');
 ft_same(['3|client=1 incident=501'], $viewed(), 'one line in the audit log, without what it said');
 ft_same([$before, false], [$pdo->query("SELECT payload FROM bitdefender_saved_status WHERE kind='incidents' AND scope_id=1")->fetchColumn(), str_contains($before, 'PRIVATE')], 'and nothing is kept');
@@ -301,6 +305,23 @@ ft_same([503, 'bitdefender-threat'], [$answer[0], $answer[2]['x-milepost-fragmen
 unlink("$app/refuse-" . $incident['incident_ref']);
 ft_same(2, count($viewed()), 'nobody saw anything of those');
 $asked();
+
+/* ── Two connected clients: neither opens the other's threat, whatever its number ── */
+core_test_put("$app/bound.json", '[1,3]');
+$job();
+$before = $viewed();
+foreach ([[1, $other], [3, $incident]] as [$client, $foreign]) foreach (['fragment', 'live'] as $way) {
+    [$status, $html] = $send(3, "bitdefender_threat.php?client_id=$client&$way=1&incident=" . $foreign['incident_ref']);
+    ft_same([200, ["GET $client " . $foreign['incident_ref']]], [$status, $asked()], "client $client is the one that is asked about ($way)");
+    ft_check(str_contains($html, 'Bitdefender no longer lists this threat for this client.') && !str_contains($html, 'PRIVATE-COMMAND') && !str_contains($html, '.Detection') && !str_contains($html, 'Bad &lt;')
+        && !str_contains($html, 'Incident 501'), "and learns nothing of the other one's threat ($way)");
+}
+ft_same($before, $viewed(), 'which is no view');
+[$status, $html] = $send(3, 'bitdefender_threat.php?client_id=3&fragment=1&incident=' . $other['incident_ref']);
+ft_check($status === 200 && str_contains($html, 'Other.Detection') && str_contains($html, 'PRIVATE-COMMAND') && $asked() === ['GET 3 ' . $other['incident_ref']], 'its own client opens it');
+ft_same([...$before, '3|client=3 incident=501'], $viewed(), 'and that is a view of client 3');
+core_test_put("$app/bound.json", '[1]');
+$job();
 foreach (['client_id=2', 'client_id=999', 'client_id=01', 'client_id=1&extra=1', 'client_id=1&live=2', 'client_id=1&fragment=2'] as $bad) ft_same(404, $send(1, "bitdefender_threat.php?$bad&incident=" . $incident['incident_ref'])[0], "threat: $bad");
 foreach (['', '&incident=501', '&incident[]=x'] as $bad) ft_same(404, $send(1, "bitdefender_threat.php?client_id=1$bad")[0], "threat: $bad");
 ft_same([302, 302], [$send(null, $threat)[0], $send(null, $threats)[0]], 'nobody signed in');

@@ -75,6 +75,10 @@ $model = ['clientId' => $clientId, 'clientName' => (string)$client['name'], 'ref
     'agent' => $computers[$incident['computer']['endpoint_ref'] ?? ''] ?? null, 'details' => $details, 'refusal' => $refusal, 'now' => $now];
 if ($fragment) {
     security_headers();
+    // The page's script reads this and puts it into the page. Opened by itself it is an attacker's text without the page's
+    // rules, so it gets the strictest ones: nothing runs, loads, is sent or framed, and nobody learns the address.
+    header("Content-Security-Policy: default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
+    header('Referrer-Policy: no-referrer');
     header('Content-Type: text/html; charset=utf-8');
     header('X-Milepost-Fragment: bitdefender-threat');
     mp_bd_threat_render($model);

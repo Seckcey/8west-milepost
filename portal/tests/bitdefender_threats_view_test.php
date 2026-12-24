@@ -127,7 +127,8 @@ $page = static function (array $change = []) use ($model): string {
 };
 $html = $page();
 tv_check(str_contains($html, 'data-bd-panel-src="bitdefender_threat.php?client_id=21&amp;incident=' . $incident['incident_ref'] . '&amp;fragment=1"') && str_contains($html, 'data-bd-panel="bitdefender-threat"')
-    && str_contains($html, 'aria-live="polite"') && str_contains($html, '<noscript>'), 'it opens before Bitdefender answers');
+    && str_contains($html, '<p aria-live="polite" data-bd-checking="Asking Bitdefender how it unfolded…"></p>') && str_contains($html, '<noscript>'), 'it opens before Bitdefender answers');
+tv_check(!str_contains(strip_tags($html), 'Asking Bitdefender'), 'and does not say that it asks before its script does');
 tv_check(str_contains($html, 'Sample.Detection.123') && str_contains($html, 'From the last check, 6 minutes ago') && str_contains($html, 'Incident 123 in GravityZone') && str_contains($html, 'href="agent.php?id=5"'), 'with what the saved list knows');
 tv_check(str_contains($page(['incident' => null, 'agent' => null]), 'data-bd-panel-src'), 'also when the list does not hold it');
 $html = $page(['refusal' => 'Bitdefender no longer lists this threat for this client.']);

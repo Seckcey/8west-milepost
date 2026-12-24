@@ -407,7 +407,7 @@ function mp_bd_threat_render(array $m): void
     <p class="bd-help">Incident <?= (int)$incident['number'] ?> in GravityZone. To change its status, isolate a computer or stop a program, open it there.</p>
     <?php endif; ?>
     <?php if ($asking): ?>
-    <p aria-live="polite">Asking Bitdefender how it unfolded…</p>
+    <p aria-live="polite" data-bd-checking="Asking Bitdefender how it unfolded…"></p>
     <noscript><a class="btn-primary" href="<?= e($url . '&live=1') ?>">Show the details</a></noscript>
     <?php endif; ?>
     <?php if ($details !== null) mp_bd_threat_render_details($details); ?>
