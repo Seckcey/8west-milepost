@@ -652,7 +652,8 @@ is not asked for incidents.
 `2026-12-24T18:00:00Z`. It is the switch and the start in one: only incidents that Bitdefender created
 at or after it can get an alert, so switching on does not send one for every old threat. Empty or not
 a time means no alerts. It needs `customer_incidents_enabled` and the alerts engine. The background
-status check opens and closes them from the saved lists. An incident gets at most one alert, ever.
+status check opens and closes them from the saved lists. An incident gets at most one alert
+on a computer, and only on one that is proven to have the record; only a current list closes one.
 To stop new ones, empty the setting; close the open ones on the Alerts page, because nothing closes
 them by itself while the setting is empty.
 
