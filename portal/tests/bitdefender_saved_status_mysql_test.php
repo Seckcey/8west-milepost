@@ -777,10 +777,10 @@ ft_same('This connection returns test data, not a real report.', $list(1)['rows'
 ft_same([0, 0], [$list(1)['covered'], $off()['covered']], 'and no check');
 
 /* ── Another job holds the tenant and wants the client that this one holds ── */
-$db = (require "$app/config/config.php")['db'];
 $process = proc_open([PHP_BINARY, '-r', <<<'PHP'
-    [, $dsn, $user, $pass, $first] = $argv;
-    $pdo = new PDO($dsn, $user, $pass, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    [, $app, $first] = $argv;
+    $db = (require "$app/config/config.php")['db'];
+    $pdo = new PDO("mysql:host={$db['host']};port={$db['port']};dbname={$db['name']};charset=utf8mb4", $db['user'], $db['pass'], [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
     $pdo->beginTransaction();
     $pdo->exec("UPDATE clients SET name = CONCAT(name, '.') WHERE id <> 1");   // more to undo than the other one has, so MySQL undoes the other
     $pdo->query('SELECT id FROM tenants WHERE id = 1 FOR UPDATE')->fetchAll();
@@ -792,8 +792,7 @@ $process = proc_open([PHP_BINARY, '-r', <<<'PHP'
     $pdo->query('SELECT id FROM clients WHERE id = 1 FOR UPDATE')->fetchAll();
     $pdo->rollBack();
     echo $n === 1 ? 'had both' : 'nobody waited';
-    PHP, '--', "mysql:host={$db['host']};port={$db['port']};dbname={$db['name']};charset=utf8mb4", $db['user'], $db['pass'], (string)$one('SELECT CONNECTION_ID()')],
-    [['file', '/dev/null', 'r'], ['pipe', 'w'], ['redirect', 1]], $pipes);
+    PHP, '--', $app, (string)$one('SELECT CONNECTION_ID()')], [['file', '/dev/null', 'r'], ['pipe', 'w'], ['redirect', 1]], $pipes);
 ft_same("holds the tenant\n", fgets($pipes[1]), 'the other job has begun');
 $deadlocks = static fn(): int => (int)$one("SELECT COUNT FROM information_schema.INNODB_METRICS WHERE NAME = 'lock_deadlocks'");
 $before = $deadlocks();
