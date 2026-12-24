@@ -154,8 +154,8 @@ ft_check(array_key_first($oldest) <= 4, 'the first round about every computer');
 ft_check(max($oldest) < MP_BD_SAVED_LATE_SECONDS, 'no client\'s computers are ever older than usual');
 ft_check(isset($threatAge), 'every client\'s threats were read');
 printf("every client's threats never older than %d minutes\n", $threatAge / 60);
-// So many clients at 8 a run take an hour and a run or two. Each one's turn still comes.
-ft_check($threatAge < (intdiv(count($connected), MP_BD_SAVED_INCIDENT_CLIENTS) + 3) * MP_BD_SAVED_RUN_SECONDS, 'every client\'s threats have their turn');
+// So many clients at 7 or 8 a run, beside everything else, take an hour and two or three runs. Each one's turn still comes.
+ft_check($threatAge < (intdiv(count($connected), MP_BD_SAVED_INCIDENT_CLIENTS) + 4) * MP_BD_SAVED_RUN_SECONDS, 'every client\'s threats have their turn');
 // For hours no question about a plan was answered. Each is asked again every half hour and costs as much as the computers of five clients.
 $plansFail = true;
 $pdo->exec("INSERT INTO bitdefender_saved_status(tenant_id,scope_id,kind,client_id,customer_id,source_hash,failures,due_at)

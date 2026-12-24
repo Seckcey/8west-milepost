@@ -160,18 +160,23 @@ function mp_bd_saved_since(array $answer): ?int
     return $answer['level'] === 'late' || $answer['failed_at'] !== null ? $answer['checked_at'] : null;
 }
 
-/** Runs $work in its own short transaction. Bitdefender is never asked inside one. */
+/**
+ * Runs $work in its own short transaction. Bitdefender is never asked inside one. Another job may hold the tenant and
+ * wait for the client this one holds. MySQL then undoes one of the two (1213), and here it runs again, at most three times.
+ */
 function mp_bd_saved_transaction(PDO $pdo, callable $work): mixed
 {
     if ($pdo->inTransaction()) throw new LogicException('Saved status needs its own transaction');
-    $pdo->beginTransaction();
-    try {
-        $result = $work();
-        $pdo->commit();
-        return $result;
-    } catch (Throwable $e) {
-        if ($pdo->inTransaction()) $pdo->rollBack();
-        throw $e;
+    for ($try = 1; ; $try++) {
+        $pdo->beginTransaction();
+        try {
+            $result = $work();
+            $pdo->commit();
+            return $result;
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            if ($try === 3 || !$e instanceof PDOException || (int)($e->errorInfo[1] ?? 0) !== 1213) throw $e;
+        }
     }
 }
 
