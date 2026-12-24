@@ -162,7 +162,7 @@ ft_same('running', $check($row)['state'], "another computer's does not count");
 
 /* ── Exclusions ── */
 $clear();
-$rule = ['agent_id' => null, 'subject' => 'Example.Alert', 'target_ref' => '', 'request' => ['alert' => 'Example.Alert', 'customers' => [$customer(1)]]];
+$rule = ['agent_id' => null, 'subject' => 'Example.Alert', 'target_ref' => '', 'request' => ['alert' => 'Example.Alert', 'customers' => [$customer(1)], 'client_ids' => [1]]];
 $answer = $ask('exclusion_add', $rule);
 ft_same(['done', 'Example.Alert is excluded.'], [$answer['row']['state'], $answer['text']], 'excluded');
 ft_same(['alert', 'customers', 'correlation_id', 'actor'], array_keys($g->sent[0]['add']), 'the path is not ours to choose');

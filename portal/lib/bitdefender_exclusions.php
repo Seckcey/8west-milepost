@@ -4,6 +4,7 @@ declare(strict_types=1);
  * Alerts that Bitdefender no longer makes incidents from. Milepost makes one kind of rule only: one exact alert, when our
  * own Agent started the program, for chosen clients. The Gateway builds it. The list is Bitdefender's own, read live.
  */
+require_once __DIR__ . '/bitdefender_workspace_store.php';
 require_once __DIR__ . '/bitdefender_threats.php';
 require_once __DIR__ . '/bitdefender_actions.php';
 
@@ -98,6 +99,12 @@ function mp_bd_exclude_render(array $m): void
 <?php
 }
 
+/** Whether it can be removed here: of our own shape, and for no client that this tenant does not have. $names: customer id => name */
+function mp_bd_exclusion_removable(array $rule, array $names): bool
+{
+    return $rule['ours'] && array_diff($rule['customers'], array_keys($names)) === [];
+}
+
 /** "Acme, Birch and 2 others". $names: customer id => name of this tenant's clients */
 function mp_bd_exclusion_whom(array $rule, array $names): string
 {
@@ -130,8 +137,8 @@ function mp_bd_exclusions_render(array $m): void
       <p><a class="btn-ghost" href="bitdefender_exclusions.php">Try again</a></p>
     <?php else: ?>
     <p class="bd-help">Read from Bitdefender at <?= gmdate('H:i', $m['now']) ?> UTC.</p>
-    <h2>Made in Milepost (<?= count($ours) ?>)</h2>
-    <p class="bd-help">Bitdefender makes no incident from these alerts when Milepost's own Agent started the program.</p>
+    <h2>Alerts from Milepost's own Agent (<?= count($ours) ?>)</h2>
+    <p class="bd-help">Bitdefender makes no incident from these alerts when Milepost's own Agent started the program. An administrator can remove them here, also one that was added in GravityZone.</p>
     <?php if ($ours === []): ?><p class="bd-empty">None. You can exclude an alert from a threat that Milepost's Agent set off.</p><?php endif; ?>
     <?php foreach ($ours as $rule) mp_bd_exclusion_rule_render($rule, $m); ?>
     <h2>Other exclusions in GravityZone (<?= count($others) ?>)</h2>
@@ -158,7 +165,9 @@ function mp_bd_exclusion_rule_render(array $rule, array $m): void
         <?php foreach ($rule['criteria'] as $criterion): ?><div><dt><?= e($criterion['field']) ?> <?= e($criterion['relation']) ?></dt><dd><?= e(implode(', ', $criterion['values'])) ?></dd></div><?php endforeach; ?>
         <?php endif; ?>
       </dl>
-      <?php if ($rule['ours'] && $m['admin']): ?>
+      <?php if ($rule['ours'] && !mp_bd_exclusion_removable($rule, $m['names'])): ?>
+      <p class="bd-help">It is also for a client that is not in Milepost. Remove it in GravityZone.</p>
+      <?php elseif ($rule['ours'] && $m['admin']): ?>
       <details><summary class="btn-ghost btn-sm">Remove…</summary>
         <form method="post" action="bitdefender_exclusions.php" data-bd-action-form>
           <input type="hidden" name="csrf" value="<?= e($m['csrf']) ?>">

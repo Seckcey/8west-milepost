@@ -200,7 +200,7 @@ function mp_bd_action_audit(array $row): string
     $request = json_decode($row['request_json'], true, 16, JSON_THROW_ON_ERROR);
     return ($row['client_id'] === null ? '' : 'client=' . (int)$row['client_id'] . ' ') . 'change=' . $row['kind'] . ' state=' . $row['state']
         . ($row['reason'] === '' ? '' : ' reason=' . $row['reason']) . ($row['action_ref'] === '' ? '' : ' ref=' . $row['action_ref'])
-        . (isset($request['alert']) ? ' alert=' . mp_bd_action_line($request['alert']) . ' for ' . count($request['client_ids']) . ' clients: ' . implode(',', $request['client_ids']) : '');
+        . (isset($request['alert']) ? ' alert=' . mp_bd_action_line($request['alert']) . ' for ' . count($request['client_ids']) . (count($request['client_ids']) === 1 ? ' client: ' : ' clients: ') . implode(',', $request['client_ids']) : '');
 }
 
 /** Where one change stands, in one or two sentences. Escape it: the subject comes from a computer or from Bitdefender. */

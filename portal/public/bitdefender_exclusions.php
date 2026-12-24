@@ -28,6 +28,7 @@ if (!in_array($_GET, [[], ['fragment' => '1'], ['live' => '1']], true) || mp_bd_
 }
 $admin = $user['role'] === 'admin';
 $clients = mp_bd_workspace_clients(db());
+$names = array_column($clients, 'name', 'suite_customer_id');
 
 if ($method === 'POST') {
     csrf_check();
@@ -43,7 +44,7 @@ if ($method === 'POST') {
     session_write_close();
     $read = mp_bd_exclusions_read($slug, $raw);
     $rule = $read['ok'] ? array_column($read['data'], null, 'rule_ref')[$_POST['rule_ref']] ?? null : null;
-    if ($rule !== null && $rule['ours']) {
+    if ($rule !== null && mp_bd_exclusion_removable($rule, $names)) {
         $about = array_values(array_filter($clients, static fn(array $client): bool => in_array($client['suite_customer_id'], $rule['customers'], true)));
         $answer = mp_bd_action_ask(db(), $slug, $raw, $user, ['kind' => 'exclusion_remove', 'client' => $about[0] ?? null, 'agent_id' => null, 'subject' => $rule['alert'],
             'target_ref' => $rule['rule_ref'], 'request' => ['alert' => $rule['alert'], 'customers' => $rule['customers'], 'client_ids' => array_map('intval', array_column($about, 'id'))]]);
@@ -52,7 +53,8 @@ if ($method === 'POST') {
         $notice = ['ok' => false, 'text' => match (true) {
             !$read['ok'] => 'Milepost could not read the exclusions from Bitdefender. Nothing was changed. Try again.',
             $rule === null => MP_BD_ACTION_REASONS['exclusion_not_listed'],
-            default => MP_BD_ACTION_REASONS['exclusion_not_ours'],
+            !$rule['ours'] => MP_BD_ACTION_REASONS['exclusion_not_ours'],
+            default => 'This exclusion is also for a client that is not in Milepost. Nothing was changed. Remove it in GravityZone.',
         }];
     }
     bd_session_reopen(db(), $user, ['admin']);
@@ -74,7 +76,7 @@ if ($_GET !== []) {
         $refusal = isset(MP_BD_ACTION_REASONS[$read['reason'] ?? '']) ? MP_BD_ACTION_REASONS[$read['reason']] : 'Milepost could not read the exclusions from Bitdefender just now.';
     }
 }
-$model = ['rules' => $rules, 'refusal' => $refusal, 'names' => array_column($clients, 'name', 'suite_customer_id'), 'admin' => $admin, 'csrf' => $csrf, 'now' => time(),
+$model = ['rules' => $rules, 'refusal' => $refusal, 'names' => $names, 'admin' => $admin, 'csrf' => $csrf, 'now' => time(),
     'open' => mp_bd_actions_unsettled(db(), MP_BD_EXCLUSION_KINDS)];
 if (isset($_GET['fragment'])) {
     security_headers();
