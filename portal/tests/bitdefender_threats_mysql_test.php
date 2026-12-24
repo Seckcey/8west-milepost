@@ -240,10 +240,6 @@ $answer->execute([12, 1, $company(1), $ep(16)]);
 ft_same([2, 1, [102, 101], true], $both(), 'what two computers claim is nobody\'s, and each keeps its own');
 $pdo->prepare("UPDATE bitdefender_match_decisions SET decision='old_record' WHERE agent_id=11 AND endpoint_ref=?")->execute([$ep(16)]);
 ft_same([2, 2, [102, 101], true], $both(), 'until staff say that it is not the one');
-$pdo->exec('ALTER TABLE bitdefender_match_decisions RENAME COLUMN decided_at TO unreadable');
-ft_same([0, 0, [], false], $both(), 'while nobody can read what staff said, a computer has no threats');
-ft_same([[102, 106, 105, 101, 107, 110, 103], []], [$numbers($list(1)), array_filter(array_column($list(1)['rows'], 'agent'))], 'and the client\'s list has them all, without a computer');
-$pdo->exec('ALTER TABLE bitdefender_match_decisions RENAME COLUMN unreadable TO decided_at');
 $pdo->prepare('DELETE FROM bitdefender_match_decisions WHERE endpoint_ref=?')->execute([$ep(16)]);
 [$g->computers[1], $g->incidents[1]] = [$had, $threatsBefore];
 
@@ -262,6 +258,12 @@ foreach ([['awaiting_enrollment', 'confirmed'], ['succeeded', 'high']] as $proof
     $installation->execute($proof);
     ft_same([14, 1, 0, [108], []], $whose(), 'until it is proven: ' . implode(', ', $proof));
 }
+$pdo->prepare("INSERT INTO bitdefender_match_decisions(tenant_id,agent_id,client_id,company_ref,endpoint_ref,decision) VALUES(1,14,1,?,?,'old_record')")->execute([$company(1), $ep(14)]);
+ft_same([null, 0, 0, [], []], $whose(), 'or staff say that it is an old record after all');
+$pdo->exec('ALTER TABLE bitdefender_match_decisions RENAME COLUMN decided_at TO unreadable');
+ft_same([[null, 0, 0, [], []], [108]], [$whose(), $numbers($list(1))], 'while nobody can read what they said, it is no computer\'s either, and the client\'s list still has it');
+$pdo->exec('ALTER TABLE bitdefender_match_decisions RENAME COLUMN unreadable TO decided_at');
+$pdo->exec('DELETE FROM bitdefender_match_decisions WHERE agent_id=14');
 
 /* ── A computer whose record is not known ── */
 $desk = static fn(int $id): array => ['id' => $id, 'display_name' => "Desk $id", 'hostname' => ''];
