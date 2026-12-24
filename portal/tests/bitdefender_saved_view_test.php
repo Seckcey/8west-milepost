@@ -81,10 +81,10 @@ sv_check(str_contains($beside(['threats' => 2, 'threats_more' => false, 'threats
 /* ── And its detections ── */
 $one = ['detections' => 1, 'detections_more' => false, 'detections_at' => null];
 sv_check($beside(['detections' => 0, 'detections_more' => true, 'detections_at' => $now]) === '', 'none are not mentioned either');
-sv_check(str_starts_with($beside($one), '<a class="bd-row-threats" href="bitdefender.php?tab=detections&amp;client_id=21&amp;agent_id=1">1 detection</a></div>'), 'one, from a current list');
-sv_check(str_contains($beside(['detections' => 3, 'detections_more' => true] + $one), '>at least 3 detections</a></div>'), 'from a list that was cut');
-sv_check(str_contains($beside(['detections' => 3, 'detections_at' => $now - 72000] + $one), '>3 detections</a><small>as of 20 hours ago (Dec 21, 18:31 UTC)</small></div>'), 'from an older one');
-sv_check(preg_match('~>2 open threats</a>\s*<div><a [^>]*>1 detection</a></div>~', $beside(['threats' => 2, 'threats_more' => false, 'threats_at' => null] + $one)) === 1, 'below the open threats');
+sv_check(str_starts_with($beside($one), '<a class="bd-row-threats" href="bitdefender.php?tab=detections&amp;client_id=21&amp;agent_id=1">1 detection in the last 30 days</a></div>'), 'one, from a current list');
+sv_check(str_contains($beside(['detections' => 3, 'detections_more' => true] + $one), '>at least 3 detections in the last 30 days</a></div>'), 'from a list that was cut');
+sv_check(str_contains($beside(['detections' => 3, 'detections_at' => $now - 72000] + $one), '>3 detections in the last 30 days</a><small>as of 20 hours ago (Dec 21, 18:31 UTC)</small></div>'), 'from an older one');
+sv_check(preg_match('~>2 open threats</a>\s*<div><a [^>]*>1 detection in the last 30 days</a></div>~', $beside(['threats' => 2, 'threats_more' => false, 'threats_at' => null] + $one)) === 1, 'below the open threats');
 
 /* ── The list ── */
 sv_check(!str_contains($html, '<b>front') && str_contains($html, '&lt;b&gt;front&lt;/b&gt;') && !str_contains($html, '<i>here') && !str_contains($html, '<u>listed') && str_contains($html, 'data-bd-csrf="token&quot;x"'), 'every text is escaped');

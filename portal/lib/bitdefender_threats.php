@@ -223,13 +223,15 @@ function mp_bd_threats_nothing(array $list, array $view, int $clientId, int $now
     };
 }
 
-/** Everything on the Threats tab that a newer answer can change. */
-function mp_bd_threats_render_results(array $list, array $view, int $clientId, array $clientNames, int $now): void
+/** Everything on the Threats tab that a newer answer can change. $detections: there is a Detections tab to point to. */
+function mp_bd_threats_render_results(array $list, array $view, int $clientId, array $clientNames, int $now, bool $detections = false): void
 {
     $agentId = (int)($list['agent']['id'] ?? 0);
     $to = static fn(array $change): string => e(mp_bd_threats_url($clientId, $change + ['page' => 1] + $view, $agentId) . '#bd-saved-title');
     ?>
 <div data-bd-saved-results>
+<?php if ($detections && $clientNames !== []): ?><p class="bd-help">Attacks that Bitdefender put together from many signs. Single files and web pages are under <a href="<?= e(mp_bd_workspace_url('detections', $clientId)) ?>#bd-saved-title">Detections</a>.</p>
+<?php endif; ?>
 <?php mp_bd_saved_render_words(mp_bd_saved_words($list, $clientId, $clientNames, $now)); ?>
 <?php mp_bd_threats_render_unknown($list['unknown'], $clientId, $clientNames, $list['refused_at'], $now); ?>
     <?php if ($list['answered'] > 0 && !$list['placed']): ?>

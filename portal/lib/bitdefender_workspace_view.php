@@ -70,8 +70,8 @@ function mp_bd_workspace_results(array $m): void
 {
     match ($m['query']['tab']) {
         'computers' => mp_bd_saved_render_results($m['list'], $m['view'], $m['clientId'], $m['clientNames'], $m['now'], !isset($m['query']['agent_id'])),
-        'threats' => mp_bd_threats_render_results($m['list'], $m['view'], $m['clientId'], $m['clientNames'], $m['now']),
-        'detections' => mp_bd_detections_render_results($m['list'], $m['view'], $m['clientId'], $m['clientNames'], $m['now']),
+        'threats' => mp_bd_threats_render_results($m['list'], $m['view'], $m['clientId'], $m['clientNames'], $m['now'], $m['detections'] ?? false),
+        'detections' => mp_bd_detections_render_results($m['list'], $m['view'], $m['clientId'], $m['clientNames'], $m['now'], $m['threats'] ?? false),
         'products' => mp_bd_workspace_package_results($m),
         'billing' => mp_bd_workspace_license_results($m),
         'setup' => mp_bd_workspace_setup_results($m),

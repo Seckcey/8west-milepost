@@ -154,7 +154,8 @@
 /* Threats. Names and commands are an attacker's text and can be very long: they wrap and never widen the page. */
 .bd-threats :is(td,.bd-device-name){overflow-wrap:anywhere}
 .bd-threats td[data-label="Last change"]{color:var(--slate)}
-@media(max-width:860px){.bd-threats tr{grid-template-columns:auto minmax(0,1fr);column-gap:20px}.bd-threats td{grid-column:1/-1}.bd-threats td[data-label="Blocked"]{grid-column:1}.bd-threats td[data-label="Status"]{grid-column:2}.bd-threats td:first-child small{display:inline;margin:0 0 0 8px}.bd-threats .tag{white-space:normal}}
+.bd-detections~.bd-help{margin-top:16px}
+@media(max-width:860px){.bd-threats tr{grid-template-columns:auto minmax(0,1fr);column-gap:20px}.bd-threats td{grid-column:1/-1}.bd-threats td[data-label="Blocked"]{grid-column:1}.bd-threats td[data-label="Status"]{grid-column:2}.bd-threats td:first-child small{display:inline;margin:0 0 0 8px}.bd-threats .tag{white-space:normal}.bd-detections td[data-label="Result"]{order:-1}.bd-detections td[data-label="Result"]::before{content:none}}
 .bd-computer-directory .bd-row-threats{display:inline-block;margin-top:6px;font-size:13px;font-weight:600}
 #bd-threat{padding:20px;overflow-wrap:anywhere}
 #bd-threat h2{font-size:19px;line-height:1.35;font-weight:650;margin:0}

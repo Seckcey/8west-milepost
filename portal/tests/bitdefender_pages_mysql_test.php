@@ -370,10 +370,10 @@ $html = $send(3, $detections)[1];
 preg_match_all('/href="([^"]*)"/', substr($html, strpos($html, 'data-bd-saved-results')), $links);
 ft_check(in_array('agent.php?id=11', $links[1], true) && str_contains($html, 'Unknown &quot;PC&quot; <small>No matching computer known in Milepost</small>'), 'a computer Milepost knows is a link, by its second reference too, and another one is not');
 ft_check(preg_grep('/javascript|bad\.example/i', $links[1]) === [] && str_contains($html, '<bdi>javascript:alert(1)</bdi>') && preg_match('~<title>[^<]*Bad~', $html) === 0, 'what an attacker wrote is no link and no title');
-ft_check(str_contains($html, 'Bitdefender has been set up to send detections since '), 'with the time since when that is all');
+ft_check(str_contains($html, 'Bitdefender has been set up to send them since '), 'with the time since when that is all');
 // The way to one computer's detections begins at that computer, in the list of one client and of all.
 foreach (['bitdefender.php?tab=computers&client_id=1', 'bitdefender.php?tab=computers', 'bitdefender.php?tab=computers&client_id=1&fragment=computers'] as $route) {
-    ft_same(1, preg_match('~<a class="bd-row-threats" href="([^"]*tab=detections[^"]*)">1 detection</a>~', $computer(3, $route), $way), "a link beside the computer: $route");
+    ft_same(1, preg_match('~<a class="bd-row-threats" href="([^"]*tab=detections[^"]*)">1 detection in the last 30 days</a>~', $computer(3, $route), $way), "a link beside the computer: $route");
     [$status, $html] = $send(3, html_entity_decode($way[1]));
     ft_same([200, 1, true, true], [$status, substr_count($html, '<tr data-bd-detection-row>'), str_contains($html, 'Bad &lt;script&gt;.<wbr>Sample'), str_contains($html, 'Only detections on <strong>PC-11</strong>.')], 'opens as many as it says');
 }

@@ -106,6 +106,7 @@ foreach (['BIRCH' => [301], 'front desk' => [102, 101], 'host-12' => [103], 'bd-
     ft_same($found, $numbers($list(view: ['q' => (string)$q])), "a search for $q");
 }
 ft_same([101], $numbers($list(1, ['kind' => 'malware', 'q' => 'front desk'])), 'a kind and a search together');
+ft_same([2, 1, 0], [$list()['look'], $list(view: ['kind' => 'ransomware'])['look'], $list(view: ['q' => 'blocked'])['look']], 'how many of them someone should look at');
 $detections(3, array_map(static fn(int $n): array => bd_test_detection($n, $ago($n * 60)), range(1, 120)));
 $last = $list(3, ['page' => 3]);
 ft_same([3, 3, 120, range(101, 120)], [$last['page'], $last['pages'], $last['matches'], $numbers($last)], 'pages of 50');
@@ -175,7 +176,7 @@ ft_same([[3], []], [array_keys($list()['failed']), $list(4)['failed']], 'but not
 $agent->execute([15, 1, 1, bin2hex(random_bytes(32)), 'HOST-15', 'Desk 15']);
 ft_same([false, []], [$list(1, [], $desk(15))['placed'], $numbers($list(1, [], $desk(15)))], 'nobody knows its record');
 $html = $drawn($list(1, [], $desk(15)), 1);
-ft_check(str_contains($html, 'which Bitdefender record belongs to Desk 15') && !str_contains($html, 'No detections'), 'so the page says nothing about it');
+ft_check(str_contains($html, 'can&#039;t match Desk 15 to a computer in Bitdefender') && !str_contains($html, 'No detections'), 'so the page says nothing about it');
 $detections(1, []);
 ft_same([true, 'No detections are listed for this computer.'], [$list(1, [], $desk(11))['placed'], $said($list(1, [], $desk(11)), 1)], 'a computer that is known and has none');
 $pdo->exec("UPDATE bitdefender_saved_status SET checked_at = checked_at - INTERVAL 7200 SECOND WHERE kind='computers' AND scope_id=1");
@@ -191,14 +192,14 @@ $companies(true, false);
 $notNone = "No detections are listed here. That doesn't mean that Bitdefender found nothing.";
 ft_same([[3], [3], []], [$list()['review'], $list(3)['review'], $list(1)['review']], 'one is not');
 $html = $drawn($list(3), 3);
-ft_check(str_contains($html, '<p class="bd-notice">Connection needs review: ') && str_contains($html, 'href="bitdefender.php?tab=setup&amp;client_id=3">Open Client setup</a>') && $said($list(3), 3) === $notNone, 'its own page says so, and an empty list is no good news');
+ft_check(str_contains($html, '<p class="bd-notice">New detections don&#039;t reach Milepost for this client. ') && str_contains($html, 'href="bitdefender.php?tab=setup&amp;client_id=3">Open Client setup</a>') && $said($list(3), 3) === $notNone, 'its own page says so, and an empty list is no good news');
 ft_same(['Nothing found among the detections listed here. Clear the search', $notNone], [$said($list(3, ['q' => 'x']), 3, ['q' => 'x']), $said($list(view: ['kind' => 'phishing']), 0, ['kind' => 'phishing']) === str_replace('No ', 'No phishing ', $notNone) ? $notNone : ''], 'nor in a search or for all clients');
 $companies(false, false);
 $html = $drawn($list(1), 1);
-ft_same([[1], true, true], [$numbers($list(1)), str_contains($html, 'Connection needs review: '), str_contains($html, 'data-bd-detection-row')], 'what is saved stays');
+ft_same([[1], true, true], [$numbers($list(1)), str_contains($html, 'New detections don&#039;t reach Milepost'), str_contains($html, 'data-bd-detection-row')], 'what is saved stays');
 ft_same($notNone, $said($list(1, [], $desk(11)), 1), 'one of its computers without any');
 $html = $drawn($list(), 0);
-ft_same([[1], true], [$numbers($list()), str_contains($html, '<p class="bd-notice">Connection needs review: Acme, Birch. ')], 'all clients: they are named, above the list');
+ft_same([[1], true], [$numbers($list()), str_contains($html, '<p>No new detections, Bitdefender company not available: Acme, Birch.</p>')], 'all clients: they are named, above the list');
 $save(3, 'detections', [], 'not_connected');
 ft_same([], $list(3)['review'], 'one that is not connected has its own notice');
 
@@ -216,7 +217,7 @@ foreach ([
     $happens();
     foreach ([1 => 'this client.', 3 => 'this client.', 0 => 'every client.'] as $client => $for) {
         $html = $drawn($list($client), $client);
-        ft_same([1, false, $client === 3 ? [] : [1]], [substr_count($html, '<p class="bd-notice">' . $cant . $for . '</p>'), str_contains($html, 'Connection needs review'), $numbers($list($client))], "the company list is $why: client $client");
+        ft_same([1, false, $client === 3 ? [] : [1]], [substr_count($html, '<p class="bd-notice">' . $cant . $for . '</p>'), str_contains($html, 'company not available') || str_contains($html, 'company is not available'), $numbers($list($client))], "the company list is $why: client $client");
     }
     ft_same([$notNone, $notNone], [$said($list(3), 3), $said($list(1, [], $desk(11)), 1)], "and nothing is no good news: $why");
     ft_check(str_contains($said($list(view: ['kind' => 'phishing']), 0, ['kind' => 'phishing']), "That doesn't mean that Bitdefender found nothing."), "nor for all clients: $why");
