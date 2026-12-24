@@ -52,6 +52,18 @@ $drawn = static function (array $list, int $client, array $view = [], ?int $now 
 };
 $desk = static fn(int $id): array => ['id' => $id, 'display_name' => "Desk $id", 'hostname' => ''];
 
+$companies = static function (bool $first, bool $third, ?int $at = null) use ($pdo, $source, $customer, $company, $clock): void {
+    $at ??= $clock;
+    $known = $bindings = [];
+    foreach ([1 => $first, 3 => $third] as $client => $available) {
+        $known[$company($client)] = ['company_ref' => $company($client), 'display_name' => "Company $client", 'verified_at' => gmdate('Y-m-d\TH:i:s\Z', $clock), 'available' => $available];
+        $bindings[$customer($client)] = ['customer_id' => $customer($client), 'company_ref' => $company($client), 'mapping_revision' => 1];
+    }
+    $pdo->exec("DELETE FROM bitdefender_saved_status WHERE kind='companies'");
+    ft_same(true, mp_bd_saved_finish($pdo, mp_bd_saved_begin($pdo, $source, 0, 'companies', 0, $at), ['state' => 'ok', 'data' => ['companies' => $known, 'bindings' => $bindings, 'assigned' => []]], $at), 'the company list is saved');
+};
+$companies(true, true);
+
 /* ── The other tenant has some too ── */
 tenant_unbind();
 tenant_scope(2, static fn() => $detections(2, [bd_test_detection(201, ['name' => 'Foreign.Sample'])]));
@@ -170,14 +182,6 @@ $pdo->exec("UPDATE bitdefender_saved_status SET checked_at = checked_at - INTERV
 ft_check(str_contains($said($list(1, [], $desk(11)), 1), "Milepost last read this client's computers 2 hours ago ("), 'whose records are from an older list');
 
 /* ── A client whose company is not available gets no new ones ── */
-$companies = static function (bool $first, bool $third) use ($pdo, $source, $customer, $company, $clock): void {
-    $known = $bindings = [];
-    foreach ([1 => $first, 3 => $third] as $client => $available) {
-        $known[$company($client)] = ['company_ref' => $company($client), 'display_name' => "Company $client", 'verified_at' => gmdate('Y-m-d\TH:i:s\Z', $clock), 'available' => $available];
-        $bindings[$customer($client)] = ['customer_id' => $customer($client), 'company_ref' => $company($client), 'mapping_revision' => 1];
-    }
-    ft_same(true, mp_bd_saved_finish($pdo, mp_bd_saved_begin($pdo, $source, 0, 'companies', 0, $clock), ['state' => 'ok', 'data' => ['companies' => $known, 'bindings' => $bindings, 'assigned' => []]], $clock), 'the company list is saved');
-};
 $computers(1, 11, 12, 13);
 $detections(1, [bd_test_detection(1, $ago(60) + $on('BD-12', 12))]);
 $detections(3, []);
@@ -197,7 +201,34 @@ $html = $drawn($list(), 0);
 ft_same([[1], true], [$numbers($list()), str_contains($html, '<p class="bd-notice">Connection needs review: Acme, Birch. ')], 'all clients: they are named, above the list');
 $save(3, 'detections', [], 'not_connected');
 ft_same([], $list(3)['review'], 'one that is not connected has its own notice');
-$pdo->exec("DELETE FROM bitdefender_saved_status WHERE kind='companies'");
+
+/* ── Nor is anything promised while nobody knows whether it is available ── */
+$detections(3, []);
+$cant = "Milepost can&#039;t tell right now whether Bitdefender still sends detections for ";
+foreach ([
+    'too old' => static fn() => $companies(false, false, $clock - 86401),
+    'never read' => static fn() => $pdo->exec("DELETE FROM bitdefender_saved_status WHERE kind='companies'"),
+    'without the company' => static function () use ($pdo, $companies, $clock): void {
+        // Older than the answers, which say themselves whose they are.
+        $companies(true, true, $clock - 60);
+        $pdo->exec("UPDATE bitdefender_saved_status SET payload = JSON_SET(payload, '$.d.companies', JSON_OBJECT(), '$.d.bindings', JSON_OBJECT()) WHERE kind='companies'");
+    }] as $why => $happens) {
+    $happens();
+    foreach ([1 => 'this client.', 3 => 'this client.', 0 => 'every client.'] as $client => $for) {
+        $html = $drawn($list($client), $client);
+        ft_same([1, false, $client === 3 ? [] : [1]], [substr_count($html, '<p class="bd-notice">' . $cant . $for . '</p>'), str_contains($html, 'Connection needs review'), $numbers($list($client))], "the company list is $why: client $client");
+    }
+    ft_same([$notNone, $notNone], [$said($list(3), 3), $said($list(1, [], $desk(11)), 1)], "and nothing is no good news: $why");
+    ft_check(str_contains($said($list(view: ['kind' => 'phishing']), 0, ['kind' => 'phishing']), "That doesn't mean that Bitdefender found nothing."), "nor for all clients: $why");
+}
+ft_same([], $list(4)['unsure'], 'not for a client without a connection');
+$save(3, 'detections', [], 'not_connected');
+ft_same([[], [1]], [$list(3)['unsure'], $list()['unsure']], 'nor for one that is not connected');
+$detections(3, [], ['delivery' => $delivery(['state' => 'unknown', 'since' => null])]);
+$html = $drawn($list(3), 3);
+ft_same([1, 0], [substr_count($html, 'Milepost can&#039;t tell whether Bitdefender is still sending detections.'), substr_count($html, $cant)], 'and it is said once');
+$companies(true, true);
+ft_same([], $list()['unsure'], 'a list that is current has everybody');
 
 /* ── The number beside a computer is what the tab shows for it ── */
 $beside = static function (int $client, bool $on = true, ?int $now = null) use ($pdo, $source, $clients, $clock): array {

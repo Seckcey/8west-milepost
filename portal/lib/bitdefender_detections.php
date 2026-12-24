@@ -41,6 +41,7 @@ function mp_bd_detections_url(int $clientId, array $view = [], int $agentId = 0,
  * delivery: whether Bitdefender sends, by the newest answer shown, and current: whether that answer still is.
  * aged: a list had detections that are too old by now.
  * review: the clients whose company is not available, by the saved company list. The Gateway takes no new events for them.
+ * unsure: the answered clients of whom that list doesn't say it, or is too old to.
  * cut: [in the last 30 days, of these in the list] for each client that has more than its answer holds.
  *
  * @param array{kind:string,q:string,page:int} $view what mp_bd_detections_query() returned
@@ -52,7 +53,7 @@ function mp_bd_detections(PDO $pdo, string $source, array $clients, int $clientI
     $answers = mp_bd_saved_read($pdo, $source, $clientId > 0 ? [$clientId] : null, ['detections', 'computers'], $now);
     $computers = mp_bd_threat_computers($pdo, array_filter($answers, static fn(array $answer): bool => $agent !== null || ($answer['detections']['payload']['items'] ?? []) !== []), $clientId);
     $out = ['counts' => array_fill_keys(['', ...array_keys(MP_BD_DETECTION_LABELS)], 0), 'answered' => 0, 'total' => 0, 'covered' => 0, 'oldest' => null, 'newest' => null, 'expired' => null,
-        'late' => 0, 'failed' => [], 'unknown' => ['not_connected' => [], 'unread' => [], 'expired' => []], 'cut' => [], 'aged' => false, 'review' => [], 'delivery' => null, 'agent' => $agent,
+        'late' => 0, 'failed' => [], 'unknown' => ['not_connected' => [], 'unread' => [], 'expired' => []], 'cut' => [], 'aged' => false, 'review' => [], 'unsure' => [], 'delivery' => null, 'agent' => $agent,
         'placed' => $agent === null || in_array((int)$agent['id'], array_map('intval', array_column($computers[$clientId] ?? [], 'id')), true), 'since' => null, 'matched_at' => null];
     $companies = $answers[0]['companies'] ?? null;
     $companies = mp_bd_saved_usable($companies) ? $companies['payload'] : [];
@@ -69,7 +70,9 @@ function mp_bd_detections(PDO $pdo, string $source, array $clients, int $clientI
             default => 'unread',
         };
         $company = $companies['bindings'][$client['suite_customer_id'] ?? '']['company_ref'] ?? '';
-        if ($why !== 'not_connected' && ($companies['companies'][$company]['available'] ?? true) === false) $out['review'][] = $id;
+        $available = $companies['companies'][$company]['available'] ?? null;
+        if ($why !== 'not_connected' && $available === false) $out['review'][] = $id;
+        if ($shown && $available === null) $out['unsure'][] = $id;
         // Also of a client that was not connected at the last answer: it may be by now. Without a customer identity nothing saved counts.
         if (($answer['failed_at'] ?? null) !== null) $out['failed'][$id] = ['at' => $answer['failed_at'], 'code' => $answer['failure_code'], 'shown' => $shown];
         if ($why !== null) {
@@ -210,7 +213,7 @@ function mp_bd_detections_nothing(array $list, array $view, int $clientId, int $
 {
     $none = 'No ' . ($view['kind'] === '' ? '' : strtolower(MP_BD_DETECTION_LABELS[$view['kind']]) . ' ') . 'detections';
     $unknown = array_filter($list['unknown']) !== [];
-    $sending = $list['delivery']['state'] === 'on' && $list['review'] === [];
+    $sending = $list['delivery']['state'] === 'on' && $list['review'] === [] && $list['unsure'] === [];
     $since = $list['delivery']['since'];
     return match (true) {
         $list['cut'] !== [] => 'Nothing found among the detections listed here. Milepost has received more than are listed.',
@@ -244,6 +247,7 @@ function mp_bd_detections_render_results(array $list, array $view, int $clientId
 <?php if ($clientId === 0 && $clientNames === []) echo '<p class="bd-empty">There are no clients to show yet.</p>', "\n"; ?>
 <?php mp_bd_detections_render_unknown($list['unknown'], $clientId, $clientNames); ?>
 <?php mp_bd_detections_render_review($list['review'], $clientId, $clientNames); ?>
+<?php if ($list['unsure'] !== [] && $list['delivery']['state'] !== 'unknown') echo '<p class="bd-notice">Milepost can&#039;t tell right now whether Bitdefender still sends detections for ', $clientId > 0 ? 'this' : 'every', " client.</p>\n"; ?>
 <?php if ($list['delivery'] !== null) mp_bd_detections_render_delivery($list['delivery']); ?>
     <?php if ($list['answered'] > 0 && !$list['placed']): ?>
       <p class="bd-notice">Milepost doesn&#039;t know which Bitdefender record belongs to <?= e($agentName) ?>, so it can&#039;t say what was detected on it. <a href="<?= $whole ?>">Show all detections of this client</a></p>

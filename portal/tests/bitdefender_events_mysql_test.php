@@ -27,13 +27,13 @@ $clock = 0;
 // is past for the Gateway's answers, and no result depends on when or how fast this runs.
 $now = (intdiv(time(), 120) - 1) * 120;
 $time = static function () use (&$clock, $now): int { return $now + intdiv($clock, 1_000_000_000); };
-// marks: client => [incidents, detections], as Unix times. later: the marks after the first seconds. takes: seconds for a route. at: what happens when a question arrives.
-$g = (object)['marks' => [], 'fail' => [], 'takes' => [], 'asked' => [], 'when' => [], 'timeouts' => [], 'at' => [], 'mapped' => [1, 2, 3, 5], 'slug' => null, 'later' => null];
-$transport = static function (string $url, array $headers, int $timeout, int $max, string $method, string $body) use ($g, &$clock, $customer, $company, $stamp): array {
+// marks: client => [incidents, detections], as Unix times. A mark from the future is not known yet. takes: seconds for a route. at: what happens when a question arrives.
+// next: the second from which Bitdefender gives the next list of incidents, or null when that takes no time. total: a client's incidents. done: when lists arrived.
+$g = (object)['marks' => [], 'fail' => [], 'takes' => [], 'asked' => [], 'when' => [], 'timeouts' => [], 'at' => [], 'mapped' => [1, 2, 3, 5], 'slug' => null, 'next' => null, 'total' => [], 'done' => []];
+$transport = static function (string $url, array $headers, int $timeout, int $max, string $method, string $body) use ($g, &$clock, $time, $customer, $company, $stamp): array {
     $route = basename($url);
     $slug = explode('/', explode('/tenants/', $url)[1])[0];
     $about = preg_match('~/customers/0*(\d+)-~', $url, $m) ? (int)$m[1] : 0;
-    if ($g->later !== null && $clock > 0) [$g->marks, $g->later] = [$g->later, null];
     $asked = $about > 0 ? "$about $route" : "$slug $route";
     $g->asked[] = $asked;
     $g->when[] = intdiv($clock, 1_000_000_000);
@@ -41,11 +41,22 @@ $transport = static function (string $url, array $headers, int $timeout, int $ma
     if (isset($g->at[$asked])) { $then = $g->at[$asked]; unset($g->at[$asked]); $then(); }
     if ($method !== 'GET') throw new LogicException('not a read');
     $takes = $g->takes[$route] ?? 0;
+    if ($route === 'incidents' && $g->next !== null) {
+        // As the Gateway does it: 300 a list, 21 seconds from one list to the next, and a second until it is there.
+        $begun = $end = intdiv($clock, 1_000_000_000);
+        for ($lists = ($g->total[$about] ?? 1) > 300 ? 2 : 1; $lists > 0; $lists--) {
+            $end = max($end, $g->next);
+            if ($end - $begun < $timeout) $g->next = $end + 21;
+            $end++;
+        }
+        $takes = $end - $begun;
+        if ($takes <= $timeout) $g->done[] = $end;
+    }
     $clock += min($takes, $timeout) * 1_000_000_000;
     if ($takes > $timeout) return ['status' => 0, 'body' => '', 'error' => 'transport_error'];
     if (isset($g->fail[$route])) return ['status' => $g->fail[$route], 'error' => '', 'body' => '{"error":{"message":"private"}}'];
     $ok = static fn(array $data): array => ['status' => 200, 'error' => '', 'body' => json_encode($data)];
-    $at = static fn(?int $time): ?string => $time === null ? null : $stamp($time);
+    $at = static fn(?int $when): ?string => $when === null || $when > $time() ? null : $stamp($when);
     if ($route === 'event-marks') {
         $items = [];
         foreach ($g->marks as $client => [$incidents, $detections]) $items[] = ['customer_id' => $customer($client), 'incidents_at' => $at($incidents), 'detections_at' => $at($detections)];
@@ -55,7 +66,7 @@ $transport = static function (string $url, array $headers, int $timeout, int $ma
     $binding = ['tenant' => $slug, 'customer_id' => $customer($about), 'company_ref' => $company($about), 'mapping_revision' => 1];
     return match ($route) {
         'detections' => $ok(bd_test_detection_list($binding, [bd_test_detection($about)])),
-        'incidents' => $ok(bd_test_incident_list($binding, [bd_test_incident($about)])),
+        'incidents' => $ok(bd_test_incident_list($binding, [bd_test_incident($about)], ['total' => $g->total[$about] ?? 1])),
     };
 };
 $tick = static function () use (&$clock): int { return $clock; };
@@ -205,12 +216,13 @@ ft_same([['1 detections', '3 detections', '1 incidents', '5 incidents'], 1], [$a
 ft_same([['3 incidents'], 0], [$pass()[0], $pass()[1]['left']], 'and is the first of the next run');
 $g->takes = [];
 // A client with more than 300 incidents needs two lists, and the second one waits for its turn too.
-$g->marks = [1 => [$now - 50, null], 3 => [$now - 40, null]];
-foreach ([[300, 43, ['1 incidents', '3 incidents'], 0], [301, 43, ['3 incidents'], 1], [301, 44, ['1 incidents', '3 incidents'], 0], [300, 22, [], 2]] as [$incidents, $seconds, $begun, $waits]) {
+$g->marks = [1 => [$now - 50, null]];
+foreach ([[301, null, 23, 0], [301, null, 22, 1], [301, 10, 34, 0], [301, 10, 33, 1], [301, 21, 23, 0], [300, 10, 23, 0], [300, null, 22, 1]] as [$incidents, $other, $seconds, $waits]) {
     $old();
     $pdo->exec("UPDATE bitdefender_saved_status SET payload = JSON_SET(payload, '$.d.total', $incidents) WHERE kind='incidents' AND scope_id=1");
+    if ($other !== null) $set(5, 'incidents', $now - $other);
     [$asked, $total] = $pass(seconds: $seconds);
-    ft_same([$begun, $waits], [$asked, $total['left']], "$incidents incidents and $seconds seconds left");
+    ft_same([$waits === 0 ? ['1 incidents'] : [], $waits], [$asked, $total['left']], "$incidents incidents, $seconds seconds left, and the last list was " . ($other ?? 'more than 100') . ' seconds ago');
 }
 $g->marks = [1 => [$now - 50, $now - 50], 3 => [$now - 40, $now - 40], 5 => [$now - 45, null]];
 $old();
@@ -271,7 +283,7 @@ $g->marks = [];
 $total = $run()[1];
 ft_same([[0, 15, 30, 45], [0, 15, 30, 45], 8, 0], [$marksAt('8west'), $marksAt('two'), $total['marks'], $total['failed_tenants']], 'both are asked four times');
 ft_check($clock <= 50 * 1_000_000_000, 'and the next run can begin');
-$g->later = [1 => [$now + 5, $now + 5], 2 => [$now + 5, $now + 5]];
+$g->marks = [1 => [$now + 5, $now + 5], 2 => [$now + 5, $now + 5]];
 [$asked] = $run();
 sort($asked);
 ft_same(['15 1 detections', '15 1 incidents', '15 2 detections', '15 2 incidents', '30 1 detections', '30 2 detections', '45 1 detections', '45 2 detections'], $asked,
@@ -286,6 +298,26 @@ $g->takes = ['incidents' => 21];
 ft_same([['0 1 incidents', '21 3 incidents', '42 2 detections'], 0], [$asked, $total['failed']], 'three lists do not fit into one run');
 ft_check($clock <= 57 * 1_000_000_000 && $total['left'] === 1, 'the third is left, and the run ends in time: ' . $clock / 1e9);
 ft_same(['60 5 incidents'], $run(second: 60)[0], 'the next run begins with it');
+// Client 1 has 301 incidents, so it needs two lists. What the job does with one event: when it asks, and how many seconds after the event the lists are there.
+$g->takes = [];
+$minute = static function (int $event, int $next = 0, array $lately = []) use ($g, $pdo, $raw, $transport, $time, $reset, $run, $set, $now): array {
+    $pdo->exec('DELETE FROM bitdefender_saved_status');
+    [$g->marks, $g->next, $g->total] = [[], null, [1 => 301]];
+    $reset();
+    foreach ([1, 3] as $client) tenant_scope(1, static fn() => mp_bd_saved_refresh($pdo, '8west', $raw, $client, 'incidents', 0, $transport, time: $time));
+    foreach ([1, 3] as $client) $set($client, 'incidents', $now + ($lately[$client] ?? -600));
+    [$g->marks, $g->next, $g->done] = [[1 => [$now + $event, null]], $next, []];
+    $asked = [...$run()[0], ...($g->done === [] ? $run(second: 60)[0] : [])];
+    return [$asked[0] ?? null, ($g->done[0] ?? PHP_INT_MAX) - $event];
+};
+ft_same(['15 1 incidents', 32], $minute(5), 'nobody else asks for lists: the same run has both');
+ft_same(['60 1 incidents', 51], $minute(31), 'noticed at 45, which is too late for both, so the next run begins with it');
+ft_same(['60 1 incidents', 57], $minute(25, 46, [3 => 25]), 'somebody else\'s list at 25: noticed at 30, the second one would come too late');
+ft_same(['60 1 incidents', 57], $minute(25, 45, [1 => 3]), 'the 5-minute check took this client\'s two at 3 and 24');
+$longest = 0;
+foreach (range(0, 59) as $event) $longest = max($longest, $minute($event)[1]);
+ft_check($longest <= 60, "whenever it happens, as long as nobody else asks: $longest seconds");
+[$g->next, $g->total] = [null, []];
 // A client whose question needs two lists: 42 seconds, which only the beginning of a run has.
 $pdo->exec('DELETE FROM bitdefender_saved_status');
 $g->marks = [1 => [$now + 10, null], 3 => [$now + 10, null]];

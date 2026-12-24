@@ -178,6 +178,22 @@ function mp_bd_events_due(PDO $pdo, string $slug, array $raw, array $marks, int 
 }
 
 /**
+ * How many seconds until Bitdefender gives the next list of incidents. Every question of the last two minutes had one list or
+ * two, one after the other. Only the time a question began is saved, not when its lists came, so this counts from there.
+ */
+function mp_bd_events_list_wait(PDO $pdo, string $source, int $now): int
+{
+    $st = tenant_prepare($pdo, "SELECT attempted_at, IF(JSON_VALID(payload), JSON_EXTRACT(payload, '$.d.total') > 300, 0) AS two FROM bitdefender_saved_status
+        WHERE tenant_id = ? AND source_hash = ? AND kind = 'incidents' AND state <> 'not_connected' AND attempted_at > ? ORDER BY attempted_at");
+    $st->execute([tenant_require(), $source, mp_bd_saved_utc($now - 120)]);
+    $next = 0;
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $row) {
+        $next = max($next, strtotime($row['attempted_at'] . ' UTC')) + ($row['two'] ? 2 : 1) * MP_BD_SAVED_INCIDENT_PACE_SECONDS;
+    }
+    return max(0, $next - $now);
+}
+
+/**
  * Ask once what changed at the clients of the bound tenant, and read that again. A question that could not finish before
  * $deadline (hrtime) is not begun: its mark is still newer than the answer, so the next run takes it. $time is the time of day.
  *
@@ -196,9 +212,10 @@ function mp_bd_events_pass(PDO $pdo, string $slug, array $raw, int $deadline, ?c
     foreach (mp_bd_events_due($pdo, $slug, $raw, $read['data']['items'], $time()) as [$since, $client, $kind]) {
         $needs = mp_bd_saved_seconds($kind, null, null);
         if ($kind === 'incidents') {
-            // More than 300 come as two lists, and the second one waits for its turn too.
-            $saved = mp_bd_saved_read($pdo, mp_bd_saved_source($slug, $raw), [$client], ['incidents'])[$client]['incidents'] ?? null;
-            if (($saved['payload']['total'] ?? 0) > 300) $needs += MP_BD_SAVED_INCIDENT_PACE_SECONDS;
+            // That is time for one list to wait its turn. More than 300 come as two, so then the first one's wait is added.
+            $source = mp_bd_saved_source($slug, $raw);
+            $saved = mp_bd_saved_read($pdo, $source, [$client], ['incidents'])[$client]['incidents'] ?? null;
+            if (($saved['payload']['total'] ?? 0) > 300) $needs += mp_bd_events_list_wait($pdo, $source, $time());
         }
         if ($left() < $needs) {
             $total['left']++;

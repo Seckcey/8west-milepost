@@ -38,7 +38,7 @@ $list = ['rows' => [$row(bd_test_detection(1, ['at' => '2026-12-22T09:30:00Z']),
         $row(bd_test_detection(3, ['kind' => 'phishing', 'name' => 'phishing', 'object' => 'login.bad.example', 'outcome' => 'blocked', 'amount' => 3])),
         $row(bd_test_detection(4, ['kind' => 'ransomware', 'name' => 'remote', 'object' => '', 'outcome' => 'reported', 'amount' => 1200]))],
     'counts' => ['' => 4, 'malware' => 2, 'phishing' => 1, 'ransomware' => 1], 'matches' => 4, 'page' => 1, 'pages' => 1, 'answered' => 1, 'total' => 1, 'covered' => 1, 'oldest' => $now - 360, 'newest' => $now - 360,
-    'expired' => null, 'late' => 0, 'failed' => [], 'unknown' => ['not_connected' => [], 'unread' => [], 'expired' => []], 'cut' => [], 'aged' => false, 'review' => [], 'agent' => null, 'placed' => true, 'since' => null, 'matched_at' => null,
+    'expired' => null, 'late' => 0, 'failed' => [], 'unknown' => ['not_connected' => [], 'unread' => [], 'expired' => []], 'cut' => [], 'aged' => false, 'review' => [], 'unsure' => [], 'agent' => null, 'placed' => true, 'since' => null, 'matched_at' => null,
     'delivery' => ['state' => 'on', 'checked_at' => '2026-12-22T14:20:00Z', 'since' => '2026-12-20T08:15:00Z', 'current' => true]];
 $names = [21 => 'Dune & Co', 22 => 'Harbor <b>', 23 => 'Alder', 24 => 'Bay', 25 => 'Cove', 26 => 'Dock', 27 => 'Echo'];
 $draw = static function (array $change = [], array $view = [], int $client = 21) use ($list, $names, $now): string {
