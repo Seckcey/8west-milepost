@@ -203,6 +203,14 @@ $link(129, 1, 1, 29);
 ft_same([[1, 0, 0], [[29, 'resolved'], [129, 'open']], []], [$sweep($later + 600), $of(29), $notes(at: $later + 600)], 'the computer that enrolled again has its own alert');
 $pdo->exec("UPDATE alerts SET status='resolved' WHERE agent_id=129");
 ft_same([[0, 0, 0], []], [$sweep($later + 600), $notes(at: $later + 600)], 'what a person closes there stays closed');
+
+/* ── Whose computer it is must be proven ── */
+$pdo->prepare("INSERT INTO bitdefender_deployments(tenant_id,agent_id,package_ref,package_name,state,correlation_id,idempotency_key,requested_by,ticket_hash,endpoint_ref,match_confidence)
+    VALUES(1,39,'pkg','Package','installer_dispatched','c-39','i-39',1,?,?,'hostname')")->execute([str_repeat('a', 64), 'ep_' . sprintf('%032d', 39)]);
+$save(1, 'incidents', $list([$incident(39)]), $later + 650);
+ft_same([[0, 0, 0], 1], [$sweep($later + 650), count($notes(at: $later + 650))], 'a record with the same name gives no alert, and that is said');
+$pdo->exec("UPDATE bitdefender_deployments SET match_confidence='confirmed' WHERE agent_id=39");
+ft_same([[1, 0, 0], []], [$sweep($later + 650), $notes(at: $later + 650)], 'once it is confirmed the computer has its alert');
 tenant_unbind();
 tenant_scope(2, static function () use ($pdo, $raw, $save, $bindings, $computers, $list, $incident, $later): void {
     $save(0, 'companies', $bindings([2]), $later, 'two');

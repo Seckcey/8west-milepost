@@ -14,7 +14,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/alerts.php';
 require_once __DIR__ . '/bitdefender_incidents.php';
 require_once __DIR__ . '/bitdefender_saved_status.php';
-require_once __DIR__ . '/bitdefender_workspace.php';
+require_once __DIR__ . '/bitdefender_saved_computers.php';   // mp_bd_threat_links()
 require_once __DIR__ . '/bitdefender_deploy_store.php';
 
 /** Incidents created from this time on get an alert. Null while alerts for threats are off. */
@@ -49,8 +49,8 @@ function mp_bd_threat_alert_open(array $incident): bool
 }
 
 /**
- * Each client's list while it still counts. agents: which computer of this client a record is, or null while that is not
- * known. closes: it is new and no check failed since, so it may close alerts.
+ * Each client's list while it still counts. agents: which computer of this client a record is for certain, or null while
+ * that is not known. closes: it is new and no check failed since, so it may close alerts.
  */
 function mp_bd_threat_alert_lists(PDO $pdo, array $answers): array
 {
@@ -59,17 +59,10 @@ function mp_bd_threat_alert_lists(PDO $pdo, array $answers): array
     $st = $pdo->prepare('SELECT id, tenant_id, client_id, is_archived FROM agents WHERE tenant_id = ? AND is_archived = 0');
     $st->execute([tenant_require()]);
     foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $agent) $agents[(int)$agent['client_id']][] = $agent;
-    $links = bd_deploy_ledger_links($pdo);
+    [$installations, $decisions] = [bd_deploy_linked_installations($pdo), bd_match_decision_rows($pdo)];
     foreach ($answers as $client => $answer) {
         if (!$usable($answer['incidents'] ?? null)) continue;
-        $linked = null;
-        if ($usable($answer['computers'] ?? null)) {
-            // As the pages do it: only links to records that are on the client's list count.
-            $endpoints = $answer['computers']['payload'];
-            $known = array_column($endpoints, null, 'endpoint_ref');
-            $known = array_filter($links, static fn(array $link): bool => isset($known[$link['endpoint_ref']]));
-            $linked = array_column(mp_bd_workspace_links($endpoints, $known, $agents[$client] ?? [], tenant_require()), 'milepost_agent_id', 'endpoint_ref');
-        }
+        $linked = $usable($answer['computers'] ?? null) ? mp_bd_threat_links($answer['computers']['payload'], $installations, $decisions, $agents[$client] ?? [], tenant_require()) : null;
         $lists[$client] = $answer['incidents']['payload'] + ['agents' => $linked,
             'closes' => $answer['incidents']['level'] === 'current' && $answer['incidents']['failed_at'] === null];
     }
