@@ -197,6 +197,9 @@ $pdo->exec("UPDATE bitdefender_actions SET kind = 'reconnect'");
 $has($send(1, "$page&fragment=1")[1], ['The Security Gateway is busy', '<p role="status">The last request. &lt;b&gt;Desk&lt;/b&gt; was connected to the network again.'], [], 'and that it was reconnected');
 $pdo->exec("UPDATE bitdefender_actions SET kind = 'isolate'");
 $g->fail = [];
+$pdo->exec("UPDATE bitdefender_actions SET state = 'failed', reason = 'task_failed'");
+$has($send(1, "$page&fragment=1")[1], ['<h2><span class="tag tag-st-open">Cut off from the network</span></h2>', 'role="status">The last request. Cut off from the network: not done.', 'Asked for at '], [], 'cut off in GravityZone after a request that did not work: that is told as the last request, with its time');
+$pdo->exec("UPDATE bitdefender_actions SET state = 'done', reason = ''");
 
 /* ── Linked to another record by now ── */
 $pdo->exec("UPDATE bitdefender_actions SET target_ref = '{$ep(2)}'");
@@ -272,7 +275,7 @@ $pdo->prepare('UPDATE bitdefender_actions SET created_at=?, settled_at=?, result
 $draws = static function (string $reason) use ($pdo): string {
     $row = ['state' => 'running', 'reason' => $reason, 'settled_at' => null, 'result_json' => '{"progress":"queued"}'] + mp_bd_action_latest($pdo, 10, MP_BD_ISOLATION_KINDS);
     ob_start();
-    mp_bd_isolation_render(['agent' => ['id' => 10, 'os_name' => 'Windows 11'], 'record' => ['ref' => $row['target_ref'], 'why' => ''], 'row' => $row, 'live' => [], 'refusal' => null, 'admin' => false, 'csrf' => 'x', 'now' => time()]);
+    mp_bd_isolation_render(['agent' => ['id' => 10, 'hostname' => 'PC-10', 'os_name' => 'Windows 11'], 'record' => ['ref' => $row['target_ref'], 'why' => ''], 'row' => $row, 'live' => [], 'refusal' => null, 'admin' => false, 'csrf' => 'x', 'now' => time()]);
     return (string)ob_get_clean();
 };
 $has($draws(''), ['Being cut off', 'The computer has not picked it up yet.'], [], 'its last word');
@@ -330,12 +333,12 @@ $same([true, 1], [$one('SELECT ended_at FROM bitdefender_actions') !== null, $ro
 /* ── What it looks like ── */
 $draw = static function (array $live, string $os = 'Windows 11') use ($ep): string {
     ob_start();
-    mp_bd_isolation_render(['agent' => ['id' => 10, 'os_name' => $os], 'record' => ['ref' => $ep(1), 'why' => ''], 'row' => null, 'live' => $live, 'refusal' => null, 'admin' => true, 'csrf' => 'x', 'now' => time()]);
+    mp_bd_isolation_render(['agent' => ['id' => 10, 'hostname' => 'PC-10', 'display_name' => 'Front desk', 'os_name' => $os], 'record' => ['ref' => $ep(1), 'why' => ''], 'row' => null, 'live' => $live, 'refusal' => null, 'admin' => true, 'csrf' => 'x', 'now' => time()]);
     return (string)ob_get_clean();
 };
 $bad = '"><script>alert(1)</script>';
 foreach ([false, null] as $isolated) $has($draw($live(['name' => $bad, 'operating_system' => $bad, 'server' => true, 'isolated' => $isolated])), ['&quot;&gt;&lt;script&gt;', 'name="typed_name"'], ['<script', '"">'], 'a hostile name is only text');
-$has($draw($live()), ['Ask Westy first, unless it is urgent.', "Milepost's Agent goes offline too."], ['name="typed_name"'], 'what to know before');
-$has($draw($live(), 'Windows Server 2022'), ['This is a server.', 'Type PC-10 to confirm'], [], 'a server asks for its name');
+$has($draw($live()), ['<h3>Cut off Front desk (PC-10)</h3>', 'Ask Westy first, unless it is urgent.', "Milepost's Agent goes offline too."], ['name="typed_name"'], 'what to know before');
+$has($draw($live(), 'Windows Server 2022'), ['This is a server.', 'Type its name at Bitdefender, PC-10, to confirm'], [], 'a server asks for its name');
 $has($draw($live(['isolated' => null], ['isolate' => 'state_unreadable', 'reconnect' => 'state_unreadable'])), ["Can't tell"], ['<form', 'Not cut off'], 'not known is not "no"');
 echo "PASS bitdefender isolation ($checks checks)\n";

@@ -76,6 +76,7 @@ layout_header('Exclude an alert', $user, false, true);
 <div class="bd-workspace">
   <p><a href="<?= e(mp_bd_threat_url($clientId, $ref)) ?>">← Threat</a></p>
   <h1>Exclude an alert</h1>
+  <p class="bd-subtitle">From a threat at <?= e($clients[$clientId]['name']) ?></p>
   <?php if ($error !== null): ?><p class="bd-notice" role="alert"><?= e($error) ?></p><?php endif; ?>
   <?php if (!$read['ok']): ?><p class="bd-notice" role="alert">Milepost could not read this threat from Bitdefender just now. Nothing was changed. Open this page again in a moment.</p>
   <?php elseif ($alerts === []): ?><p class="bd-notice"><?= e(mp_bd_exclusion_none($read['data'])) ?></p>

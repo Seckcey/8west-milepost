@@ -15,7 +15,7 @@ remained unknown, so this UI acceptance does not establish new endpoint protecti
 | Operation | Who can initiate it | Behavior |
 | --- | --- | --- |
 | Browse clients, protection, packages and receipts | Tenant admin or tech | Scoped reads from saved status and Milepost records; each page shows when it was checked, older checks carry a notice, checks over a day old are not shown and failed tries appear separately |
-| Browse a client's threats and open one threat | Tenant admin or tech | Reads only; changes nothing at Bitdefender. **Threats** shows the saved list for all clients or one; opening one threat reads its details live from Bitdefender without saving, caching or logging them, and records one audit line with the client and incident number |
+| Browse a client's threats and open one threat | Tenant admin or tech | **Threats** shows the saved list for all clients or one; opening one threat reads its details live from Bitdefender without saving, caching or logging them, changes nothing at Bitdefender, and records one audit line with the client and incident number |
 | Connect a Milepost client to a GravityZone company | Tenant admin | Exact verified company, stable suite customer identity, typed `CONNECT BITDEFENDER CLIENT` |
 | Create a GravityZone customer and connect it | Active tenant admin | Review monthly product, type `CREATE BITDEFENDER CLIENT`; durable result and verified automatic mapping |
 | Create a client-specific installer package | Active tenant admin | Explicit modules/settings, type `CREATE BITDEFENDER PACKAGE`; verified result, no installation |
@@ -28,8 +28,10 @@ remained unknown, so this UI acceptance does not establish new endpoint protecti
 | Record that Bitdefender is not installed on a computer that needs a check | Active tenant admin or tech | Type `NOT INSTALLED` (or `I CHECKED THE COMPUTER` when the original company can no longer be read) and choose **Record as not installed**; starts nothing |
 | Quick Scan from the existing endpoint action surface | Authorized admin or tech | Separate action identity/gate, exact confirmation and provider task receipt |
 | Check an already-requested installation | Computer panel, live installation review or approved receipt worker | Reads live provider evidence (never saved status); recovers and reconciles existing installations and creates no installation job |
+| Cut a computer off from the network or reconnect it | Active tenant admin | When switched on, open the **Network** card on a Windows computer's page (or **Stop it from spreading** on a threat page), check Bitdefender's live state, and press **Cut off from the network** (typing the computer's Bitdefender name for a server) or **Reconnect**. Technicians can open the page to check whether a computer is cut off. |
+| Exclude an alert from Milepost's Agent or remove an exclusion | Active tenant admin | When switched on (with **Threats** on for adding), open **Exclude this alert…** / **Exclude an alert…** on a threat page where Milepost's own Windows Agent started the flagged program, choose up to 100 connected clients, and press **Exclude this alert**; remove Milepost-shaped exclusions for this tenant's clients under **Excluded alerts**. Technicians can view **Excluded alerts**. |
 | Edit company/package/policy/license or MDR setup | Authorized GravityZone operator | GravityZone owns these settings; Milepost does not sell or edit them |
-| Isolate a computer, stop a program or change an incident | Authorized GravityZone operator | Done in GravityZone; Milepost only reads threats and cannot isolate a computer, stop a program or change an incident |
+| Stop a program or change an incident | Authorized GravityZone operator | Done in GravityZone; Milepost cannot stop a program or change an incident |
 
 **There is no automatic installation across a client's computers.** Client creation, mapping,
 agent enrollment, policy evaluation, scheduled sync and page reads do not create BEST jobs.
@@ -514,7 +516,7 @@ The production entry (approved five-minute `8west` schedule):
 Ops manages this entry in its own file, `/etc/cron.d/milepost-bitdefender-status-refresh`. Check for it with `grep -r bitdefender_status_refresh /etc/cron.d/`; output goes to syslog under the tag `milepost-bitdefender-status-refresh`.
 Without the entry, Protection pages say "Not checked yet" or show older checks (and stop showing them after 24 hours), and the cron heartbeat check raises a heartbeat alarm.
 
-Every five minutes, the job updates saved antivirus software summaries for up to 500 changed computers per tenant and asks Bitdefender for the due status answers, longest overdue first (incidents of at most 8 clients), at most 3 Bitdefender calls per second on average within a 4-minute run limit. With several allowlisted tenants, every run begins with the next tenant in turn so a tenant with many clients does not starve the others. It only reads from Bitdefender and never starts, repeats or changes an installation.
+Every five minutes, the job first follows up open Bitdefender changes (cutting off, reconnecting and exclusions) within a 100-second budget per tenant, sends their emails to the tenant's alert address, and checks every 10 minutes whether settled isolated computers are still cut off. It then updates saved antivirus software summaries for up to 500 changed computers per tenant and asks Bitdefender for the due status answers, longest overdue first (incidents of at most 8 clients), at most 3 Bitdefender calls per second on average within a 4-minute run limit. With several allowlisted tenants, every run begins with the next tenant in turn so a tenant with many clients does not starve the others. It only reads from Bitdefender: it never sends a change again and never starts, repeats or changes an installation.
 
 Each kind of answer is asked on its own interval (when its feature is enabled for the tenant):
 
@@ -525,7 +527,7 @@ Each kind of answer is asked on its own interval (when its feature is enabled fo
 
 When the current company list shows a client is not connected, Milepost records that without calling Bitdefender again for that client's computers, incidents, packages or plan. A question that fails is tried again after 5, 10, 20, then every 30 minutes. Failing questions show on their own pages; the job itself reports an error (exit code 1, shown by the heartbeat check) only when nothing at all was read for 30 minutes (or when a tenant pass fails), and then in every run until something is read again.
 
-Each normal run writes one line to syslog: `Bitdefender status: software=0 saved=0 failed=0 skipped=0 calls=0 left=0 incidents=0 failed_tenants=0`. `software` is the number of computers whose saved antivirus software summary was updated from Milepost inventory; `saved` is the number of status questions answered and saved; `failed` is the number of questions whose check or save failed; `skipped` is the number of due questions skipped (already running, checked recently, dropped, missing client or switched off); `calls` is the estimated number of Bitdefender API calls made (Gateway-only reads count as 0); `left` is the number of due questions left for the next run, because the 4-minute limit was reached or 8 clients had been asked for their incidents; `incidents` is the number of clients asked for their incidents; and `failed_tenants` is the number of tenants whose whole pass threw an error. When threat alerts are on and any change during the run, `alerts_opened=`, `alerts_escalated=` and `alerts_resolved=` are added before `failed_tenants=` (only when non-zero). When the reader is off, the line is `Bitdefender status checks disabled.`; when the previous run still holds the lock, it is `Bitdefender status: the previous run is still working.`
+Each normal run writes one line to syslog: `Bitdefender status: software=0 saved=0 failed=0 skipped=0 calls=0 left=0 incidents=0 failed_tenants=0`. `software` is the number of computers whose saved antivirus software summary was updated from Milepost inventory; `saved` is the number of status questions answered and saved; `failed` is the number of questions whose check or save failed; `skipped` is the number of due questions skipped (already running, checked recently, dropped, missing client or switched off); `calls` is the estimated number of Bitdefender API calls made (Gateway-only reads count as 0); `left` is the number of due questions left for the next run, because the 4-minute limit was reached or 8 clients had been asked for their incidents; `incidents` is the number of clients asked for their incidents; and `failed_tenants` is the number of tenants whose whole pass threw an error. When any Bitdefender changes are checked, settled or emailed during the run, `changes_checked=`, `changes_settled=` and `changes_mailed=` are added before `failed_tenants=` (only when non-zero). When threat alerts are on and any change during the run, `alerts_opened=`, `alerts_escalated=` and `alerts_resolved=` are added before `failed_tenants=` (only when non-zero). When the reader is off, the line is `Bitdefender status checks disabled.`; when the previous run still holds the lock, it is `Bitdefender status: the previous run is still working.`
 
 The production entry (five-minute schedule):
 
@@ -608,7 +610,8 @@ immediate replacement record is not continued here.
 ## Threats
 
 When `security_gateway.customer_incidents_enabled` is on for a tenant, **Threats** shows what
-Bitdefender's EDR found at connected clients. It only reads and changes nothing at Bitdefender.
+Bitdefender's EDR found at connected clients. **Threats** itself only reads and changes nothing at
+Bitdefender; cutting a computer off or excluding an alert happens on its own page when switched on.
 Only tenant administrators and technicians can open **Threats** or the page of one threat; other
 users receive HTTP 403 ("Unavailable"). While the switch is off, the tab, row links and threat
 pages are hidden, and direct requests return HTTP 404.
@@ -616,7 +619,8 @@ pages are hidden, and direct requests return HTTP 404.
 Threats appear in three places:
 
 - **Protection → Threats**: shows the saved list for **All clients** or one chosen client (or
-  narrowed to one computer of a client). It opens on **Open** threats and can switch to **All**,
+  narrowed to one computer of a client), with an **Excluded alerts** link above the list when
+  exclusions are switched on. It opens on **Open** threats and can switch to **All**,
   with search and 50 rows per page, ordered open first, then highest score, then latest change.
   Statuses are **Open**, **In progress**, **Closed**, **False alarm**, **Closed by Bitdefender**
   (closed by Bitdefender's own analysts, its MDR service) and **Not known**; an incident with
@@ -638,7 +642,11 @@ Threats appear in three places:
   alert on **Alerts** or **Needs attention**, or from a **Part of** link ("A threat on several
   computers"). Directly under the threat's name, every threat page shows "This is incident N in
   GravityZone. To change its status, isolate a computer or stop a program, open it there. Milepost
-  only shows it." It opens with the facts from the last saved check ("From the last check, …:")
+  only shows it." while `security_gateway.customer_isolation_enabled` is off, or "This is incident N
+  in GravityZone. To change its status or stop a program, open it there." when isolation is switched
+  on for the tenant. When switched on, the page also shows the **Stop it from spreading** card and
+  (for administrators, once live details load) the **False alarm from Milepost?** card. It opens
+  with the facts from the last saved check ("From the last check, …:")
   while asking Bitdefender live for the full details ("Asking Bitdefender how it unfolded…", or a
   **Show the details** link without JavaScript). When the live details are there, the page says
   "Read from Bitdefender at HH:MM UTC:". A threat on several computers shows "N computers.
@@ -795,7 +803,9 @@ they are.
 **Nothing automatic follows a threat alert.** Event-driven automations and self-healing scripts
 never match any threat alert, even when a rule matches every alert. On **Needs attention**, threat
 alerts have no checkbox for a Westy alert queue, and Westy's alert queue refuses them. A person
-decides what to do and performs any isolation, process stop or incident change in GravityZone.
+decides what to do: an administrator can cut the computer off from the network in Milepost when
+isolation is switched on, or use GravityZone to isolate a computer, stop a program or change an
+incident.
 
 Alert text is fixed so that attacker-chosen text never leaves Milepost in email, webhooks or
 helpdesk tickets:
@@ -882,6 +892,316 @@ Switch off in the opposite order. Each switch can be taken away on its own:
    Security Gateway after Milepost has stopped asking, so Milepost does not log repeated failed
    incident checks.
 
+## Cut a computer off from the network
+
+When `security_gateway.customer_isolation_enabled` is on for a tenant, an active tenant
+administrator can cut a computer off from the network and reconnect it through Bitdefender.
+Technicians can open the page to see whether a computer is cut off, but cannot start a change
+("Only an administrator can cut a computer off or reconnect it."). Other users receive HTTP 403
+("Unavailable"). While the switch is off, the cards are hidden and direct requests to
+`bitdefender_isolate.php` return HTTP 404 ("Computer not found.").
+
+Cutting a computer off starts in two places:
+
+- **A Windows computer's page** (`agent.php`, under the **Run** tab): the **Network** card appears
+  below **Bitdefender protection**. It asks Bitdefender nothing on page load; it shows Milepost's
+  own record of the last request if there is one, and a button (**Cut off from the network…** or
+  **Reconnect…** for an administrator, **Check whether it is cut off** for a technician) that opens
+  `bitdefender_isolate.php`. Mac and Linux computer pages do not show this card.
+- **The page of one threat** (`bitdefender_threat.php`): the **Stop it from spreading** card shows
+  the same link when Milepost knows the threat's computer. Otherwise, an administrator sees why the
+  computer cannot be opened from there ("Milepost doesn't know which of your computers this is. Link
+  it in Protection first, or cut it off in GravityZone.", "GravityZone names the computer of this
+  threat. Open its page in Milepost to cut it off from the network.", or "This threat is on several
+  computers. Open the page of each one to cut it off from the network.").
+
+Opening `bitdefender_isolate.php` loads right away and asks Bitdefender live ("Asking Bitdefender
+whether this computer is cut off…", or **Show its state** without JavaScript). **Whether a computer
+is cut off is always Bitdefender's live answer**, never what was asked for or saved earlier. Once
+Bitdefender answers, the page shows **Cut off from the network**, **Not cut off** or **Can't tell**
+with "Bitdefender's answer at HH:MM UTC.", plus **Name at Bitdefender**, **System** and **Last seen
+by Bitdefender**. If Bitdefender's name differs from Milepost's name, the heading shows both so the
+person checks it is the right computer. If Bitdefender does not say whether the computer is cut off,
+Milepost shows **Can't tell** ("It does not say whether this computer is cut off. Look in
+GravityZone."), never **Not cut off**.
+
+Before an administrator presses **Cut off from the network**, the page states what happens:
+
+- "Ask Westy first, unless it is urgent. Westy can't look at a computer that is cut off."
+- "The computer can then only talk to Bitdefender. Whoever works on it loses the internet, shared
+  folders and printers."
+- "Milepost's Agent goes offline too. Westy and the remote tools stop working on it."
+- "You can reconnect it on this page. That works because Bitdefender still reaches it."
+
+**Servers** require an extra check. A computer counts as a server if either Bitdefender or Milepost's
+own operating system name says it is a server. The form warns "This is a server. Everyone who uses
+it loses access to it." and requires typing the computer's exact name at Bitdefender (letter case
+does not matter) before cutting it off. Reconnecting a server does not ask for its name.
+
+Before sending a submitted cut-off or reconnect, Milepost reads Bitdefender live once more and
+checks that the person is still a signed-in active administrator, that the computer still maps to
+the same Bitdefender record, that its name at Bitdefender has not changed, and that Bitdefender
+allows the action. Each drawn form carries a one-time key, so submitting or reloading the same form
+again never sends the request twice.
+
+While Bitdefender has taken a request and has not confirmed it yet, the page checks only the
+receipt (every 5 seconds) and shows **Being cut off** (or **Being reconnected**) with "Cut off from
+the network: on its way. Bitdefender has not confirmed it yet." (or "Reconnect to the network: on
+its way. Bitdefender has not confirmed it yet."). If the computer has not picked the task up yet,
+the page adds "The computer has not picked it up yet. It may be turned off or offline." An offline
+or switched-off computer may still take the cut-off later when it turns back on. While a computer
+is **Being cut off**, an administrator can already press **Reconnect** under "Changed your mind?".
+
+**Which record at Bitdefender counts for a computer.** To act on a computer, Milepost looks up its
+Bitdefender record in the client's usable saved computer list, using only a proven link (a finished
+installation or a staff match answer, never a shared name alone). When Bitdefender keeps more than
+one proven record for a computer (for example after a reinstall), the one Bitdefender saw last
+counts; if two tie on last-seen time, Milepost refuses to guess and points to GravityZone. To
+decide whether a saved cut-off request still speaks for a computer (on its card, on a threat page
+and in offline alerts), Milepost checks in this order:
+
+1. **Staff's answer first:** if staff called that Bitdefender record an old record of this computer
+   (without calling it this computer), it never counts, no matter what else is known or switched on.
+   While staff match answers cannot be read, no saved request counts.
+2. **No usable computer list right now:** a saved request still counts, so a real cut-off is not
+   forgotten while the client's computer list is missing or expired.
+3. **Usable computer list:** only the computer's current record counts, or — if two proven records
+   tie on last-seen time — any proven record still linked to the computer. A request for a record
+   that is no longer linked to this computer does not count.
+
+**Offline alerts.** Cutting a computer off takes Milepost's Agent offline. The offline alert sweep
+checks Milepost's own saved cut-off record (it asks Bitdefender nothing) and rewords the offline
+alert as long as the computer has not checked in more than 15 minutes after the cut-off time:
+
+- Confirmed with Bitdefender's time: "Offline — cut off from the network on purpose (<time> UTC)."
+- Confirmed, with only Milepost's time known: "Offline — cut off from the network on purpose
+  (Milepost saw it <time> UTC; when it was confirmed is not known)."
+- Asked for, not yet confirmed: "Offline — someone asked Bitdefender to cut it off from the network
+  (<time> UTC), not confirmed."
+
+If a plain offline alert was already open before anyone asked, only a confirmed cut-off replaces its
+text, because the computer may already have been offline beforehand. When a computer is later
+confirmed, reconnected, or checks in again more than 15 minutes after the cut-off time, the sweep
+updates that same open alert (or returns it to the plain offline text if being cut off no longer
+explains why it is offline).
+
+**Reconnecting, including in GravityZone.** Pressing **Reconnect** on `bitdefender_isolate.php`
+restores network access ("After you reconnect it, the computer can use the network again.
+Milepost's Agent, Westy and the remote tools come back by themselves."). When Bitdefender confirms
+the reconnect, Milepost marks earlier cut-off records for that endpoint as ended. If someone
+reconnects the computer directly in GravityZone, Milepost notices in two ways: whenever anyone opens
+`bitdefender_isolate.php` and Bitdefender reports the computer is not cut off (with no request open),
+or during the five-minute status refresh job, which asks Bitdefender every 10 minutes whether each
+settled cut-off computer is still cut off. Once Bitdefender reports it is not cut off, Milepost
+marks the cut-off as ended.
+
+**When nothing can be confirmed.** If the answer to a sent request is lost, Milepost never assumes
+nothing happened. The request stays open ("it is not known yet whether this was done. Milepost keeps
+asking, and doesn't send it again."), and Milepost checks the Security Gateway by receipt reference
+or idempotency key without resending. Only if the Gateway reports no receipt for that key at least
+2 minutes after the request began does Milepost mark it refused ("It never reached the Security
+Gateway."). If a cut-off or reconnect gets no clear answer from Bitdefender, the Security Gateway
+gives up after 15 minutes and ends it as unknown; everything else it follows for 24 hours. If
+nothing is settled after 25 hours, Milepost stops asking, settles it as unknown ("Milepost could
+not find out whether this was done." followed by the reason or "Look in GravityZone."), and the
+background job still checks Bitdefender every 10 minutes for an unknown cut-off until Bitdefender
+confirms the computer is not cut off.
+
+## Exclude an alert
+
+When `security_gateway.customer_exclusions_enabled` is on for a tenant, an active tenant
+administrator can create exclusions for alerts set off by Milepost's own Windows Agent (when
+**Threats** is also on) and remove Milepost-shaped exclusions. Technicians can open **Excluded
+alerts** to view the list, but cannot add or remove exclusions (HTTP 403, "Administrator access
+required"). Other users receive HTTP 403 ("Unavailable"). While `customer_exclusions_enabled` is
+off, links are hidden and direct requests to `bitdefender_exclude.php` and
+`bitdefender_exclusions.php` return HTTP 404.
+
+**Which alerts can be excluded, and why only those.** Milepost makes only one kind of exclusion
+rule: one exact alert name, only when Milepost's own Windows Agent
+(`C:\Program Files\8 West IT\Agent\EightWestAgent.exe`) started the program, for chosen connected
+clients. It is limited to Milepost's own Agent so false alarms from scripts, tasks and commands run
+through Milepost can be silenced without hiding the same alert when an attacker or another program
+triggers it. An alert name must also be complete and contain no characters forbidden in a rule (no
+`<`, `>`, `'`, `"`, `*`, `?` or `…`, and at most 200 bytes). On a threat page
+(`bitdefender_threat.php`), once live details load, an administrator sees the **False alarm from
+Milepost?** card:
+
+- If one or more alerts fit, the card offers **Exclude this alert…** (or **Exclude an alert…**),
+  which opens `bitdefender_exclude.php`.
+- If Milepost's Agent set off an alert whose name cannot be used, the card says "Milepost's own
+  Agent set off an alert here, but Milepost can't exclude it: Bitdefender gives its name cut short,
+  or with characters that a rule can't have. Use GravityZone for it."
+- Otherwise it says "Milepost's own Agent did not set off an alert here, as far as Bitdefender
+  says. Milepost can exclude only alerts from its own Agent. For anything else, use GravityZone."
+
+`bitdefender_exclude.php` reads the threat live from Bitdefender when opened and again on submit,
+taking the alert name from Bitdefender's answer rather than from the form or URL. Like the threat
+page, it is drawn without Westy scripts. The administrator chooses one alert (if more than one fits)
+and ticks 1 to 100 connected clients (the threat's client starts ticked; the Security Gateway checks
+every chosen client again and refuses the whole rule if any client fails), then presses **Exclude
+this alert**. If an active rule of Milepost's shape already covers that alert for all chosen
+clients, nothing changes ("<alert> was already excluded for these clients. Nothing was changed.").
+
+**What Bitdefender stops turning into threats, and what it still reports:**
+
+- For all computers of the ticked clients, Bitdefender stops turning that exact alert into a new
+  threat when Milepost's own Agent started the program (covering scripts, tasks and commands run
+  through Milepost).
+- Bitdefender still reports that same alert when any other program sets it off, and still reports
+  every other alert.
+- If someone misuses Milepost to run something harmful, that excluded alert will not warn you.
+- The threat you came from stays as it is; close it in GravityZone.
+
+**The page with all exclusions.** **Excluded alerts** (`bitdefender_exclusions.php`, linked from
+**Protection → Threats**, from a threat's **False alarm from Milepost?** card, from
+`bitdefender_exclude.php`, and — when **Threats** is off — from "What Milepost can and can't do with
+Bitdefender" on **Protection**) reads every exclusion rule live from Bitdefender ("Asking
+Bitdefender for its exclusions…", or **Show the exclusions** without JavaScript; then "Read from
+Bitdefender at HH:MM UTC."). A list that cannot be read completely is never shown as empty ("This
+does not mean that there are none."). Any open exclusion add or removal appears at the top while it
+is unsettled. The page splits rules into two sections:
+
+- **Alerts from Milepost's own Agent**: rules matching Milepost's shape (including any created with
+  that shape in GravityZone), showing the alert name, a **Switched off** tag if inactive, and the
+  clients covered.
+- **Other exclusions in GravityZone**: all other rules in GravityZone, read-only here, showing the
+  rule name (or "Exclusion without a name"), **Switched off** if inactive, clients or tags, alert,
+  description and rule criteria.
+
+**What can be removed here, and what only in GravityZone.** An active administrator can remove a
+rule under **Alerts from Milepost's own Agent** (even if someone added it in GravityZone) as long as
+it does not also name a client that is not in this Milepost tenant. Before removing it, Milepost
+reads the live list from Bitdefender again. Two kinds of rules can only be changed or removed in
+GravityZone:
+
+- Every rule under **Other exclusions in GravityZone** ("Someone added these in GravityZone.
+  Milepost only shows them. Change or remove them there."; if submitted directly, "This exclusion
+  was not made in the way Milepost makes them. Remove it in GravityZone.").
+- Any rule under **Alerts from Milepost's own Agent** that also includes a client not in Milepost
+  ("It is also for a client that is not in Milepost. Remove it in GravityZone.").
+
+**Removing one of two leaves the other.** Bitdefender can hold more than one active rule of
+Milepost's shape for the same alert. Removing one rule deletes only that rule and leaves any other
+active rule in place. When another active rule still covers some or all of the same clients for that
+alert, the removal confirmation warns "Another exclusion in this list is for the same alert. It
+stays, so the alert stays excluded for <clients>." and lists only the remaining clients (if any) for
+whom Bitdefender can report the alert again. If the rule is already **Switched off**, the
+confirmation notes "It is switched off, so Bitdefender reports the same as before when you remove
+it."
+
+Exclusion rules have no receipt at the Security Gateway: Bitdefender's live exclusions list is the
+truth. If the response to adding or removing a rule is lost, Milepost checks the live list in the
+background without resending and stops asking after 15 minutes (settling as unknown with "The
+exclusion does not show in the list at Bitdefender." or "The exclusion is still in the list at
+Bitdefender.").
+
+## What is written down and emailed
+
+Every cut-off, reconnect, exclusion add and exclusion removal is written to `bitdefender_actions`
+before Milepost sends anything to the Security Gateway. No installer links, keys or raw provider
+error texts are stored.
+
+**Audit entries.** Each change writes two entries to the audit log:
+
+- **`bitdefender_change_asked`** (with the person): written when the administrator submits the
+  change, before Milepost calls the Security Gateway. It records the administrator's user ID and
+  request address, the computer ID (for computer changes), the client ID (when a Milepost client
+  applies), `change=` (`isolate`, `reconnect`, `exclusion_add` or `exclusion_remove`),
+  `state=sending`, and for exclusions the alert name and client IDs (plus any unmapped company
+  count).
+- **`bitdefender_change_result`** (without a person): written once, in the same transaction that
+  settles the row, with no user ID and no request address. Settlement may happen later in the
+  background job or when another person opens a page, while `bitdefender_change_asked` already
+  records who asked and from where. It carries the same identifiers plus the final `state=`
+  (`done`, `failed`, `refused` or `unknown`), `reason=` (if any) and `ref=` (receipt or rule
+  reference, if any).
+
+**One email to the tenant's alert address.** The five-minute status refresh job sends at most one
+plain-text email per change to the tenant's configured alert email recipients (nothing is sent if
+no recipients are configured). No email is sent for a refused request (nothing was changed) or
+for an exclusion that was already covered (nothing changed). For every other change, the job claims
+and sends the email once the change settles — or after 15 minutes if the change is still open (so
+the team is told even while a computer is off or the outcome is unconfirmed). Failed sends are
+retried up to 3 times.
+
+The email subject is `Bitdefender: <action>` (`Cut off from the network`, `Reconnect to the
+network`, `Exclude an alert` or `Remove an exclusion`), with ` (not done)` when failed,
+` (not done yet)` when still running, or ` (not confirmed)` when unknown or news is unavailable.
+The body states the outcome, what was asked for, the client or clients (or "not known in Milepost"),
+who asked for it, when it was asked for, the warning "If nobody on your team did this, check who
+can sign in to Milepost as an administrator.", and a link to the computer page or **Excluded
+alerts**.
+
+**Which time each text shows.** Milepost keeps three clocks distinct in UTC and names which one it
+is showing:
+
+- **Asked (`created_at`):** when the administrator submitted the request. Shown in the email
+  (`Asked for at: <time> UTC`), on a repeated submission of the same form ("This form was already
+  sent at <time> UTC, and nothing was sent again."), on a computer or threat page for an
+  unsuccessful or unknown request ("Asked for at <time> UTC."), and in an unconfirmed offline alert
+  ("Offline — someone asked Bitdefender to cut it off from the network (<time> UTC), not
+  confirmed.").
+- **Confirmed by Bitdefender (`completed_at` on the Gateway receipt):** when Bitdefender confirmed
+  a computer change, which can be earlier than when Milepost read the receipt. Shown in the done
+  message and email ("Bitdefender confirmed it at <time> UTC."), on an active cut-off card or page
+  ("Cut off from the network since <time> UTC"), and in a confirmed offline alert ("Offline — cut
+  off from the network on purpose (<time> UTC).").
+- **Seen by Milepost (`settled_at`):** when Milepost saw that the change had taken effect, used
+  whenever there is no Bitdefender confirmation time (always for exclusions, which have no receipt,
+  and for any computer change settled without `completed_at`). Every text says so explicitly:
+  "Milepost saw it at <time> UTC. When Bitdefender confirmed it is not known." in the done message
+  and email, "Cut off from the network (Milepost saw it at <time> UTC; when Bitdefender confirmed it
+  is not known)" on the card and page, and "Offline — cut off from the network on purpose (Milepost
+  saw it <time> UTC; when it was confirmed is not known)." in the offline alert.
+
+Live page reads separately label the current check time ("Bitdefender's answer at HH:MM UTC." on
+`bitdefender_isolate.php` and "Read from Bitdefender at HH:MM UTC." on `bitdefender_exclusions.php`).
+
+## Switching cutting off and excluding alerts on and off
+
+Prerequisites: `security_gateway.enabled` is on, `security_gateway.customer_companies_enabled` is
+boolean `true`, `security_gateway.customer_tenant_slugs` lists the allowed tenants, and the
+five-minute status refresh cron (`/etc/cron.d/milepost-bitdefender-status-refresh`) is running.
+Creating an exclusion from a threat page also requires `security_gateway.customer_incidents_enabled`
+(**Threats**) to be on; viewing and removing exclusions on **Excluded alerts** works with
+`customer_exclusions_enabled` alone.
+
+Switch on in this order:
+
+1. **Apply the migration:** apply `portal/db/migrations/2026-12-24_bitdefender_actions.sql` through
+   the normal migration release. It adds the `bitdefender_actions` table and changes no existing
+   table, trigger or switch.
+2. **Security Gateway first:** enable the Security Gateway's matching isolation and/or exclusions
+   switches for the tenant, and create a dedicated actions HMAC identity on the Security Gateway.
+3. **Configure the dedicated key in `config.php`:** under `security_gateway`, set
+   `customer_actions_key_id` and `customer_actions_hmac_secret` (32 to 256 bytes, no control
+   characters, in protected `config.php` only). Both the key ID and the secret must be their own
+   values and must not reuse the reader (`key_id` / `hmac_secret`), quick-scan (`action_*`),
+   deployment (`deploy_*`), mapping (`customer_mapping_*`) or provisioning
+   (`customer_provisioning_*`) credentials; reusing any of them keeps both switches off.
+4. **Enable each switch on its own:** set `security_gateway.customer_isolation_enabled` and/or
+   `security_gateway.customer_exclusions_enabled` to boolean `true` in `config.php`. Both default
+   to `false` and are independent of each other.
+
+Switch off in the opposite order: set `customer_isolation_enabled` and/or
+`customer_exclusions_enabled` to `false` in `config.php` before turning off the Security Gateway's
+side. Either switch can be turned off on its own.
+
+**What still works while a switch is off.** Turning off `customer_isolation_enabled` or
+`customer_exclusions_enabled` stops new requests and hides the pages (returning HTTP 404), but
+leaves read-only follow-up working as long as the reader (`security_gateway.enabled`,
+`customer_companies_enabled` and `customer_tenant_slugs`) and the Security Gateway remain on:
+
+- The five-minute status refresh job keeps checking every request that is still open (using the
+  reader key, never resending a change), settles it, writes `bitdefender_change_result` to the
+  audit log, and sends its one email to the tenant's alert address (including the 15-minute notice
+  for still-open requests).
+- The status refresh job keeps checking settled isolated computers every 10 minutes, so a reconnect
+  done in GravityZone still marks the cut-off as ended in Milepost.
+- Offline alerts keep showing the cut-off message for computers that remain cut off in Milepost's
+  record until Bitdefender confirms they are reconnected or the record no longer counts.
+
 ## Troubleshooting and rollback
 
 | Symptom | Next action |
@@ -905,10 +1225,19 @@ Switch off in the opposite order. Each switch can be taken away on its own:
 | Receipt succeeded but protection needs review | Treat current evidence as authoritative; troubleshoot policy, modules, updates and licensing in GravityZone. If a computer has two Bitdefender records of its own, Protection shows what the one in contact last says. If the confirming record was not this computer, change **It is this computer** to **It is an old record** to put the installation back to `pending_verification` (`record_rejected`); refused while a paid order is open. |
 | "Bitdefender doesn't let Milepost read this client's threats" | On **Threats** for one client: "Bitdefender doesn't let Milepost read this client's threats. Its Bitdefender plan may not include threat detection (EDR). Check the plan in GravityZone. Last asked …." On **All clients**: "Bitdefender doesn't let Milepost read the threats of: …". On one threat page: "Bitdefender doesn't let Milepost read this client's threats." **Technician:** Check the client's plan and EDR entitlement in GravityZone (and review the incident there if needed). Once the plan or access is fixed, open the client's **Threats** tab and press **Check now** (or wait up to 6 hours for the next background check). **Operator:** Confirm the Security Gateway's Bitdefender API key has permission to read incidents for that client's company. Milepost saves a refusal as an answer and rechecks it after 6 hours (or after 10 minutes until the company list names the client's company). |
 | "This client's threats have not been read yet" / "Not read yet" | On **Threats** for one client: "This client's threats have not been read yet. Milepost checks every client in the background." On **All clients**: "Not read yet: …". On **Needs attention** (after 3 failed tries): "Bitdefender threats of 1 client could not be checked yet." (or "Bitdefender threats of N clients could not be checked yet."). **Technician:** Wait for the background job, or open that client's **Threats** tab and press **Check now** (if it says "This check takes a while, so it runs in the background. Look again in 5 to 10 minutes.", check again later). **Operator:** Check `/etc/cron.d/milepost-bitdefender-status-refresh` and syslog tag `milepost-bitdefender-status-refresh` for `incidents=`, `left=` and `failed=`. Each run checks at most 8 clients for incidents, longest overdue first, so more than 8 connected clients rotate across runs. Confirm `GATEWAY_CUSTOMER_INCIDENTS_ENABLED` is on at the Security Gateway and the Gateway can reach Bitdefender. |
-| "Milepost could not read the details from Bitdefender just now" | On one threat page: "Milepost could not read the details from Bitdefender just now (… UTC)." (with **Try again**) or "Milepost could not read the details from Bitdefender just now. Open this page again in a moment." Saved facts and "This is incident N in GravityZone. To change its status, isolate a computer or stop a program, open it there. Milepost only shows it." stay visible when the threat was in the last saved list. **Technician:** Press **Try again** or reload after a moment, or open that incident number directly in GravityZone if you need the details right away. **Operator:** Live detail reads are never cached and time out after 50 seconds at the portal. Check Security Gateway logs and reachability, confirm `GATEWAY_CUSTOMER_INCIDENTS_ENABLED` is on, and check for Bitdefender timeouts or rate limits. |
+| "Milepost could not read the details from Bitdefender just now" | On one threat page: "Milepost could not read the details from Bitdefender just now (… UTC)." (with **Try again**) or "Milepost could not read the details from Bitdefender just now. Open this page again in a moment." Saved facts and the GravityZone incident notice ("This is incident N in GravityZone. To change its status, isolate a computer or stop a program, open it there. Milepost only shows it." while isolation is off, or "This is incident N in GravityZone. To change its status or stop a program, open it there." while isolation is on) stay visible when the threat was in the last saved list. **Technician:** Press **Try again** or reload after a moment, or open that incident number directly in GravityZone if you need the details right away. **Operator:** Live detail reads are never cached and time out after 50 seconds at the portal. Check Security Gateway logs and reachability, confirm `GATEWAY_CUSTOMER_INCIDENTS_ENABLED` is on, and check for Bitdefender timeouts or rate limits. |
 | "Bitdefender no longer lists this threat for this client." | On one threat page: "Bitdefender no longer lists this threat for this client. It may have been closed or removed in GravityZone. Go back to Threats to see what is open now." Appears when Bitdefender no longer returns that incident under the client's GravityZone company (for example, the incident was closed or removed in GravityZone, or the client's company connection changed). **Technician:** Go back to **Threats** and press **Check now** for that client to refresh the saved list, and check GravityZone for the incident number if history is needed. If an alert for that incident is still open on **Alerts**, close it once confirmed (a current, uncut list refresh from the same GravityZone company also closes it). **Operator:** If this happens for active incidents, verify the client's GravityZone company connection on **Client setup**. |
 | "No matching computer known in Milepost" / "open threat has no alert" | On **Threats** and one threat page: "No matching computer known in Milepost" (under Bitdefender's computer name or "A computer without a name"), "Bitdefender does not name the computer", or on one threat page "N computers. GravityZone names them under incident N." (or "Several computers. GravityZone names them under incident N." / "1 computer. GravityZone names it under incident N."). When narrowed to an unlinked computer: "Milepost doesn't know which Bitdefender record belongs to …, so it can't say which threats are on it." On **Needs attention**: "1 open threat has no alert, because its computer isn't linked in Milepost or it is on several computers." (or "N open threats have no alert, because their computers aren't linked in Milepost or they are on several computers."), or when the client's computers could not be read: "1 open threat has no alert yet, because Milepost could not read its client's computers from Bitdefender. Milepost keeps trying." (or "N open threats have no alert yet, because Milepost could not read their clients' computers from Bitdefender. Milepost keeps trying."). **Technician:** Open the threat from **Protection → Threats** (or **Show threats** on **Needs attention**) to review it right away. For a single managed computer, open the client in **Protection → Computers** and answer **Is this the same computer?** with **It is this computer** (or **Link this computer** on the computer page) so Milepost links its record; a shared name alone never links a threat or opens an alert. Handle unmanaged or multi-computer threats in GravityZone. **Operator:** Confirm the client's `computers` list is refreshing in syslog tag `milepost-bitdefender-status-refresh`, because linking uses the saved computer list alongside `incidents` (and while Milepost cannot read staff match answers, no threat is placed on a computer). |
-| "The alert of 1 open threat is on the wrong computer." | On **Needs attention**: "The alert of 1 open threat is on the wrong computer. Its Bitdefender record is an old one or belongs to another computer now. The alert does not move by itself." (or "The alerts of N open threats are on the wrong computers. Their Bitdefender records are old ones or belong to other computers now. The alerts do not move by themselves."). Appears when staff answered **It is an old record** for that Bitdefender record or that record belongs to another computer, and stays on **Needs attention** until the threat is dealt with, even after the wrong alert is closed. **Technician:** Look at the threat with **Show threats**, handle it for the right computer (in GravityZone if isolation, stopping a program or changing the incident is needed), and close the wrong alert on **Alerts**. No second alert opens for this incident. |
+| "The alert of 1 open threat is on the wrong computer." | On **Needs attention**: "The alert of 1 open threat is on the wrong computer. Its Bitdefender record is an old one or belongs to another computer now. The alert does not move by itself." (or "The alerts of N open threats are on the wrong computers. Their Bitdefender records are old ones or belong to other computers now. The alerts do not move by themselves."). Appears when staff answered **It is an old record** for that Bitdefender record or that record belongs to another computer, and stays on **Needs attention** until the threat is dealt with, even after the wrong alert is closed. **Technician:** Look at the threat with **Show threats**, handle it for the right computer (an administrator can cut the computer off in Milepost when isolation is switched on, or use GravityZone to isolate a computer, stop a program or change the incident), and close the wrong alert on **Alerts**. No second alert opens for this incident. |
+| "Milepost does not know which record at Bitdefender is this computer. Link it on its page first, or use GravityZone." / "Bitdefender has more than one record of this computer, and Milepost can not tell which one is current. Use GravityZone." / "Milepost has no current list of this client's computers at Bitdefender. It asks every few minutes. Until then, use GravityZone." | **Administrator / Technician:** Milepost acts only on one proven Bitdefender record from a current saved computer list. Link the computer on its page (or answer **Is this the same computer?** in **Protection → Computers**), wait a few minutes for the list refresh, or cut the computer off in GravityZone. If the page says "By now Milepost links this computer to another record at Bitdefender. Look at it again before you do this." or "The computer has another name at Bitdefender by now. Open the page again and check that it is the right one.", reload the page and verify the computer before submitting again. **Operator:** Check syslog tag `milepost-bitdefender-status-refresh` to confirm that client's `computers` list is refreshing. |
+| "Can't tell" / "It does not say whether this computer is cut off. Look in GravityZone." / "Bitdefender doesn't say whether this computer is cut off." | **Administrator / Technician:** Bitdefender did not report whether the computer is isolated, so Milepost does not call it **Not cut off**. Check the computer in GravityZone before deciding whether to cut it off or reconnect it. |
+| "Being cut off" / "The computer has not picked it up yet. It may be turned off or offline." / "Cut off from the network: it is not known yet whether this was done. Milepost keeps asking, and doesn't send it again." | **Administrator / Technician:** Wait while Milepost checks the receipt; an offline computer may take the cut-off when it comes back on. While a computer is **Being cut off**, an administrator can use **Reconnect** under "Changed your mind?" if needed. If the page says "Milepost can't get news about it right now.", wait and reload; if it settles with "Cut off from the network: Milepost could not find out whether this was done." (followed by "Bitdefender did not confirm it in time." or "Look in GravityZone."), check the computer in GravityZone. **Operator:** Check syslog tag `milepost-bitdefender-status-refresh` for `changes_checked=`, `changes_settled=` and `changes_mailed=`, and check Security Gateway reachability and receipt logs. |
+| "Bitdefender says that it failed on the computer." / "Someone stopped it in GravityZone." / "Bitdefender is still working on another change of this computer." | **Administrator / Technician:** On failure or cancellation in GravityZone, check the computer in GravityZone before trying again. When another change is already in progress on the computer, wait for it to finish and reload the page. If the page says "Bitdefender says it is so already.", reload to see the current state. |
+| "Bitdefender doesn't allow it. Milepost's key at Bitdefender may not do this, or the client's plan doesn't include it." / "It is switched off at the Security Gateway for your company." | **Administrator:** Handle the computer or exclusion in GravityZone until access is fixed. **Operator:** Confirm the matching isolation or exclusions switch is on at the Security Gateway for the tenant, confirm `customer_actions_key_id` and `customer_actions_hmac_secret` match the Gateway's dedicated actions identity, and check the Gateway's Bitdefender API key permissions and the client's GravityZone plan. |
+| "Milepost could not read this from Bitdefender just now. Try again in a moment." / "Milepost could not read the exclusions from Bitdefender just now. This does not mean that there are none." | **Administrator / Technician:** Press **Try again** (or reload after "Milepost could not read this from Bitdefender just now. Reload the page to try again."). The same applies to "Milepost could not read from Bitdefender whether this computer is cut off. Nothing was sent. Try again.", "Milepost could not read this threat from Bitdefender just now. Nothing was changed. Open this page again in a moment." and "Milepost could not read the exclusions from Bitdefender. Nothing was changed. Try again.". A failed read of **Excluded alerts** never means there are no exclusions. Use GravityZone if you need to act right away. **Operator:** Check Security Gateway reachability, timeouts (up to 50 seconds for one computer, 85 seconds for exclusions, 90 seconds for a change) and Bitdefender rate limits. |
+| "Exclude an alert: not done. Bitdefender refused it. The exclusion may already be there: look at the list again in a few minutes." / "The exclusion does not show in the list at Bitdefender." / "The exclusion is still in the list at Bitdefender." | **Administrator:** Open **Excluded alerts** again after a few minutes to check Bitdefender's live list, or verify the rule in GravityZone. Bitdefender accepts a rule name only once, so a newly created rule that had not appeared yet can cause a refusal; Milepost stops polling an unsettled exclusion after 15 minutes without resending it. |
+| "Milepost's own Agent did not set off an alert here, as far as Bitdefender says. Milepost can exclude only alerts from its own Agent. For anything else, use GravityZone." / "Milepost's own Agent set off an alert here, but Milepost can't exclude it: Bitdefender gives its name cut short, or with characters that a rule can't have. Use GravityZone for it." | **Administrator:** Milepost excludes only complete, valid alert names triggered on programs started by `C:\Program Files\8 West IT\Agent\EightWestAgent.exe`. Review and, if appropriate, exclude other alerts directly in GravityZone. |
+| "It is also for a client that is not in Milepost. Remove it in GravityZone." / "This exclusion was not made in the way Milepost makes them. Remove it in GravityZone." | **Administrator:** Milepost removes only rules under **Alerts from Milepost's own Agent** whose clients are all in this Milepost tenant (a refused removal shows "This exclusion is also for a client that is not in Milepost. Nothing was changed. Remove it in GravityZone."). Change or remove other rules in GravityZone. |
 
 Common states and reasons for interrupted or unclear installations:
 
@@ -951,6 +1280,12 @@ tab, its links and its addresses disappear and Bitdefender is no longer asked fo
 [Switching threats and threat alerts on and off](#switching-threats-and-threat-alerts-on-and-off) for
 the full switch-on and switch-off order.
 
+To stop cutting computers off or excluding alerts without a rollback, set
+`security_gateway.customer_isolation_enabled` and/or
+`security_gateway.customer_exclusions_enabled` to `false`. Already-open requests are still followed
+up and settled by the status refresh job as long as the reader stays on. See
+[Switching cutting off and excluding alerts on and off](#switching-cutting-off-and-excluding-alerts-on-and-off).
+
 To roll back the portal by hand:
 
 1. Switch off `security_gateway.customer_companies_enabled` and `security_gateway.deploy_enabled`.
@@ -962,7 +1297,7 @@ To roll back the portal by hand:
 4. Run `deploy.sh --rollback`.
 5. Leave the three tables and three triggers from
    `portal/db/migrations/2026-12-22_bitdefender_install_recovery.sql` and the tables
-   `bitdefender_saved_status` and `bitdefender_saved_software` in place.
+   `bitdefender_saved_status`, `bitdefender_saved_software` and `bitdefender_actions` in place.
 6. Turn SNMP network monitoring on again after the rollback, with the choices recorded before.
 
 Computers in `pending_verification` stay reserved until the newer version is back. A computer that

@@ -22,7 +22,7 @@ $row = static fn(array $set = []): array => $set + ['kind' => 'isolate', 'state'
     'result_json' => '{"progress":"queued"}', 'requested_name' => 'Avery Quinn', 'created_at' => '2026-12-24 10:00:00', 'settled_at' => null, 'ended_at' => null];
 $failed = $row(['state' => 'failed', 'reason' => 'refused_right', 'settled_at' => '2026-12-24 10:01:00']);
 $live = static fn(array $computer = [], array $can = []): array => bd_test_control([], 'ep_' . str_repeat('a', 32), $computer, $can);
-$isolation = static fn(array $set = []): string => $draw('mp_bd_isolation_render', $set + ['agent' => ['id' => 7, 'os_name' => 'Windows 11 Pro'], 'record' => ['ref' => 'ep', 'why' => ''],
+$isolation = static fn(array $set = []): string => $draw('mp_bd_isolation_render', $set + ['agent' => ['id' => 7, 'hostname' => 'PC-10', 'os_name' => 'Windows 11 Pro'], 'record' => ['ref' => 'ep', 'why' => ''],
     'row' => null, 'live' => null, 'refusal' => null, 'admin' => true, 'csrf' => 'token"x', 'now' => 1798106400]);
 $exclusions = static fn(array $set = []): string => $draw('mp_bd_exclusions_render', $set + ['rules' => null, 'refusal' => null, 'names' => [], 'admin' => true, 'csrf' => 'token"x', 'now' => 1798106400, 'open' => []]);
 echo json_encode([
@@ -34,6 +34,8 @@ echo json_encode([
     'pickedUp' => $isolation(['row' => $row(['result_json' => '{"progress":"working"}']), 'live' => []]),
     'cutOff' => $isolation(['row' => $row(['state' => 'done', 'settled_at' => '2026-12-24 10:01:00']), 'live' => $live(['isolated' => true])]),
     'refused' => $isolation(['refusal' => MP_BD_ACTION_REASONS['busy']]),
+    'askingUnknown' => $isolation(['row' => $row(['state' => 'unknown'])]),
+    'refusedUnknown' => $isolation(['row' => $row(['state' => 'unknown']), 'refusal' => MP_BD_ACTION_REASONS['busy']]),
     'refusedOpen' => $isolation(['row' => $row(), 'refusal' => MP_BD_ACTION_REASONS['busy']]),
     'refusedOver' => $isolation(['row' => $failed, 'refusal' => MP_BD_ACTION_REASONS['busy']]),
     'failed' => $isolation(['row' => $failed, 'live' => $live()]),
@@ -117,17 +119,22 @@ try {
   await t.page.close();
 
   // The page opens while a request is open and Bitdefender can't be reached: that the request is saved is said at once, and what comes of it later.
-  t = await open(drawn.askingAgain, [{ body: drawn.refusedOpen, status: 503 }, { body: drawn.refusedOpen, status: 503 }, drawn.cutOff]);
+  // Someone who is on the link with the keyboard stays there, and goes to the answer when the link is gone.
+  t = await open(drawn.askingUnknown, [{ body: drawn.refusedUnknown, status: 503 }, { body: drawn.refusedUnknown, status: 503 }, drawn.cutOff]);
+  const unsure = "The last request. Cut off from the network: it is not known yet whether this was done. Milepost keeps asking, and doesn't send it again";
+  const focused = () => t.page.evaluate(() => document.activeElement.id);
   await t.card.getByRole('alert').waitFor();
-  assert.match(await t.card.getByRole('status').textContent(), /^The last request[.] Cut off from the network: on its way[.]/);
-  assert.match(await t.said.textContent(), /Try again in a minute[.] The last request[.] Cut off from the network: on its way/);
+  assert.equal(await t.card.getByRole('status').textContent(), unsure + '.');
+  assert.equal(await t.said.textContent(), 'The Security Gateway is busy. Try again in a minute. ' + unsure);
+  await t.card.getByRole('link', { name: 'Try again' }).focus();
   await t.tick(16);
   await t.asks(2);
-  assert.equal(await t.card.getByRole('alert').count(), 1, 'and stays said');
+  assert.deepEqual([await t.card.getByRole('alert').count(), await focused()], [1, 'bd-try-again'], 'and stays said');
   await t.tick(16);
   await t.card.locator('h2').getByText('Cut off from the network', { exact: true }).waitFor();
+  assert.equal(await focused(), 'bd-isolation');
   await t.page.close();
-  t = await open(drawn.askingAgain, [{ body: drawn.refusedOpen, status: 503 }]);
+  t = await open(drawn.askingUnknown, [{ body: drawn.refusedUnknown, status: 503 }]);
   await t.card.getByRole('alert').waitFor();
   for (let count = 2; count <= 5; count++) {
     await t.tick(16);
@@ -139,8 +146,8 @@ try {
 
   // While Bitdefender works on it the section asks again, and stops once there is nothing to wait for.
   t = await open(drawn.askingAgain, [drawn.working, drawn.pickedUp, drawn.cutOff]);
-  await t.card.getByText('It may be off.', { exact: false }).waitFor();
-  assert.equal(await t.said.textContent(), 'Being cut off. Cut off from the network: on its way. Bitdefender has not confirmed it yet. The computer has not picked it up yet. It may be off');
+  await t.card.getByText('It may be turned off or offline.', { exact: false }).waitFor();
+  assert.equal(await t.said.textContent(), 'Being cut off. Cut off from the network: on its way. Bitdefender has not confirmed it yet. The computer has not picked it up yet. It may be turned off or offline');
   await t.tick(4);
   assert.equal(t.asked.length, 1, 'not all the time');
   await t.page.locator('#bd-do-reconnect').focus();
@@ -163,9 +170,10 @@ try {
 
   // When it did not work, what is shown says so, whether Bitdefender still answers for the computer or not. The button is gone, so the keyboard
   // goes to the section, and nothing is asked any more.
-  for (const [over, heard] of [[drawn.failed, 'Not cut off. Cut off from the network: not done. ' + drawn.why.replace(/[.]$/, '')],
-    [{ body: drawn.refusedOver, status: 503 }, 'The Security Gateway is busy. Try again in a minute. The last request. Cut off from the network: not done. ' + drawn.why.replace(/[.]$/, '')]]) {
-    t = await open(drawn.askingAgain, [drawn.working, over]);
+  const over = `The last request. Cut off from the network: not done. ${drawn.why} Asked for at Dec 24, 2026 10:00 UTC`;
+  for (const [answer, heard] of [[drawn.failed, 'Not cut off. ' + over],
+    [{ body: drawn.refusedOver, status: 503 }, 'The Security Gateway is busy. Try again in a minute. ' + over]]) {
+    t = await open(drawn.askingAgain, [drawn.working, answer]);
     await t.page.locator('#bd-do-reconnect').focus();
     await t.tick(6);
     await t.card.getByText('Cut off from the network: not done. ' + drawn.why).waitFor();
@@ -204,7 +212,7 @@ try {
 
   // Someone who types the name of a server is left alone until they are done.
   t = await open(drawn.askingAgain, [drawn.serverUnknown, drawn.connected]);
-  const typed = t.page.getByLabel('Type PC-10 to confirm');
+  const typed = t.page.getByLabel('Type its name at Bitdefender, PC-10, to confirm');
   await typed.fill('PC-');
   await t.tick(300);
   assert.deepEqual([t.asked.length, await typed.inputValue()], [1, 'PC-'], 'nothing is asked while someone types');
@@ -259,7 +267,7 @@ try {
 
   // An answer that arrives while someone types is put off until they are done.
   t = await open(drawn.askingAgain, [drawn.serverUnknown, { body: drawn.serverUnknown, held: true }]);
-  const late = t.page.getByLabel('Type PC-10 to confirm');
+  const late = t.page.getByLabel('Type its name at Bitdefender, PC-10, to confirm');
   await late.waitFor();
   await t.tick(61);
   await t.asks(2);

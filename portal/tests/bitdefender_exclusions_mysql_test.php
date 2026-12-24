@@ -222,15 +222,18 @@ $list = 'bitdefender_exclusions.php';
 $set(['rules' => $rules]);
 [$status, $html] = $send(1, $list);
 $same([200, []], [$status, $state()['asked']], 'opens without asking Bitdefender');
-$has($html, ['data-bd-action-src="bitdefender_exclusions.php?fragment=1"', '?live=1'], ['None.', 'Sample.Script'], 'its script asks for the list');
+$has($html, ['data-bd-action-src="bitdefender_exclusions.php?fragment=1"', '?live=1', 'bitdefender.php?tab=threats&amp;client_id=0">← Threats'], ['No exclusions.', 'Sample.Script'], 'its script asks for the list');
+$with(['customer_incidents_enabled' => false]);
+$has($send(1, $list)[1], ['bitdefender.php?tab=computers&amp;client_id=0">← Protection'], ['Threats</a>'], 'without the pages of threats it leads back to one that is there');
+$with();
 [$status, $part, $headers] = $send(1, "$list?fragment=1");
 $same([200, 'bitdefender-exclusions', ['GET rules']], [$status, $headers['x-milepost-fragment'] ?? '', $state()['asked']], 'the list: one question');
 $same(true, str_starts_with(trim($part), '<section id="bd-exclusions">') && str_ends_with(trim($part), '</section>'), 'that part alone');
 [$ours, $others] = explode('Other exclusions in GravityZone (1)', $part) + [1 => ''];
-$has($ours, ["Alerts from Milepost's own Agent (4)", 'Sample.Script', 'Acme and Birch &lt;img src=x&gt;', '1 company Milepost does not know', 'Odd &amp;lt;b&amp;gt;', 'Switched off', 'value="' . $xr(50) . '"',
+$has($ours, ["Alerts from Milepost's own Agent (4)", 'Sample.Script', 'Acme and Birch &lt;img src=x&gt;', '1 client that is not in Milepost', 'Odd &amp;lt;b&amp;gt;', 'Switched off', 'value="' . $xr(50) . '"',
     'It is also for a client that is not in Milepost. Remove it in GravityZone.'], ['Theirs.Alert', $xr(51)], 'ours, to remove, but not one for a client this tenant does not have');
 $has(strstr($ours, 'By.Hand') ?: '', ['<dd>Not known. Look in GravityZone.</dd>', 'value="' . $xr(54) . '"', 'Remove this exclusion'], [], 'one of our shape whose clients nobody knows, also to remove');
-$has($others, ['&lt;script&gt;bad()&lt;/script&gt;', '&lt;img src=y onerror=bad()&gt;', 'Acme and 2 other companies'], ['Sample.Script', '<form', 'Remove this exclusion', $xr(52)], 'others, only shown');
+$has($others, ['&lt;script&gt;bad()&lt;/script&gt;', '&lt;img src=y onerror=bad()&gt;', 'Acme and 2 clients that are not in Milepost', '<dt>Alert</dt><dd>Theirs.Alert</dd>', '<dt>Rule: Process.Parent.FullPathName is</dt>'], ['Rule: Alert.Name', 'Sample.Script', '<form', 'Remove this exclusion', $xr(52)], 'others, only shown');
 $has($part, [], ['<script', '<img', 'Zeta', $customer(2), $customer(99)], 'nothing unescaped, no other tenant\'s client');
 $has($send(1, "$list?live=1")[1], ['Sample.Script', '</html>'], ['data-bd-action-src'], 'the whole page without a script');
 $has($send(3, "$list?fragment=1")[1], ['Sample.Script', 'Theirs.Alert'], ['<form', 'rule_ref', 'Remove…'], 'a technician only reads');
@@ -243,27 +246,27 @@ $same([404, 404], [$send(1, $list)[0], $send(1, $list, ['csrf' => $csrf, 'form' 
 $with();
 $nothing([], 'none of these');
 $set();
-$same(2, substr_count($send(1, "$list?fragment=1")[1], 'None.'), 'none at all is said only after an answer');
+$same(2, substr_count($send(1, "$list?fragment=1")[1], 'No exclusions.'), 'none at all is said only after an answer');
 foreach ([[503, 'busy'], [502, null]] as $fail) foreach (['fragment', 'live'] as $way) {
     $set(['rules' => $rules, 'fail' => ['rules' => $fail]]);
     [$status, $html] = $send(1, "$list?$way=1");
     $same(503, $status, "a read that failed ($way)");
-    $has($html, ['This does not mean that there are none.'], ['None.', 'private text', "Alerts from Milepost's own Agent ("], 'is not an empty list');
+    $has($html, ['This does not mean that there are none.'], ['No exclusions.', 'private text', "Alerts from Milepost's own Agent ("], 'is not an empty list');
 }
 
 $set(['rules' => $rules]);
 $has($send(1, "$list?fragment=1")[1], [], ['Another exclusion in this list'], 'no two rules for the same');
 $set(['rules' => $rules + [$xr(55) => $rule(55, 'Sample.Script', [3], ['other_companies' => 1])]]);
-$has($send(1, "$list?fragment=1")[1], ['Another exclusion in this list is for the same alert', 'stays excluded for: Birch', 'Birch &lt;img src=x&gt; and 1 other company'], [], 'what stays when one of two is removed');
+$has($send(1, "$list?fragment=1")[1], ['Another exclusion in this list is for the same alert', 'stays excluded for Birch', 'Birch &lt;img src=x&gt; and 1 company that is not connected to Milepost'], [], 'what stays when one of two is removed');
 $ask = static function (array $over, array $others = []) use ($rule, $xr): string {
     $one = $rule(60, 'Sample.Overlap', [1, 2], $over);
     ob_start();
     mp_bd_exclusion_rule_render($one, ['rules' => [$one, ...$others], 'names' => [sprintf('%08d-89ab-4def-8123-456789abcdef', 1) => 'Acme', sprintf('%08d-89ab-4def-8123-456789abcdef', 2) => 'Birch'], 'admin' => true, 'csrf' => 'x']);
     return (string)ob_get_clean();
 };
-$has($ask([]), ['report this alert again for: Acme and Birch</p>'], ['stays excluded'], 'it is reported again for both');
-$has($ask([], [$rule(61, 'Sample.Overlap', [2])]), ['report this alert again for: Acme</p>', 'stays excluded for: Birch</p>'], [], 'each client is named once');
-$has($ask([], [$rule(61, 'Sample.Overlap', [1, 2])]), ['stays excluded for: Acme, Birch</p>'], ['report this alert again'], 'nothing changes for either');
+$has($ask([]), ['report this alert again for Acme and Birch.</p>'], ['stays excluded'], 'it is reported again for both');
+$has($ask([], [$rule(61, 'Sample.Overlap', [2])]), ['report this alert again for Acme.</p>', 'stays excluded for Birch.</p>'], [], 'each client is named once');
+$has($ask([], [$rule(61, 'Sample.Overlap', [1, 2])]), ['stays excluded for Acme and Birch.</p>'], ['report this alert again'], 'nothing changes for either');
 $has($ask(['active' => false]), ['It is switched off, so Bitdefender reports the same as before'], ['report this alert again'], 'one that is switched off');
 
 /* ── Removing ── */

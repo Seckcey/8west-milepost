@@ -197,5 +197,9 @@
 .bd-choose label.check{margin:10px 0;font-size:14px;font-weight:400}
 .bd-choose>.bd-help{margin:14px 0}
 .bd-typed{margin-bottom:14px}
-.bd-subtitle~#bd-isolation{margin-top:16px}
+.bd-subtitle~:is(#bd-isolation,#bd-exclusions,.bd-choose),.bd-subtitle+.bd-notice{margin-top:16px}
+#bd-isolation>h2>.tag{font-size:16px;padding:5px 12px}
+#bd-threat .card>h3:first-child{margin-top:0}
+#bd-threat .card>p:last-child{margin-bottom:0}
+#bd-exclusions .bd-package>.bd-facts:last-child{margin-bottom:0}
 #bd-exclusions details>form{margin-top:12px}
