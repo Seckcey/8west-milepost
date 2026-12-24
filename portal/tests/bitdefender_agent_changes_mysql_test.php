@@ -105,9 +105,9 @@ $row = $check($row);
 ft_same(['failed', 'other_modules_changed'], [$row['state'], $row['reason']], 'other modules changed too');
 $result = json_decode($row['result_json'], true);
 ft_same(['firewall' => 'disabled', 'device_control' => 'disabled'], array_diff_assoc($result['after']['modules'], $result['before']['modules']), 'which ones is saved');
-ft_same('Switch Firewall off: not done as asked. Other modules changed too. Compare what was on before and after.', mp_bd_action_text($row), 'and said');
+ft_same('Switch Firewall off: done, but not only that. Other modules changed too. Compare what was on before and after.', mp_bd_action_text($row), 'and said');
 $pass();
-ft_same(['Bitdefender: Switch Firewall off (not done as asked)', 'This was not done as asked. Other modules changed too. Compare what was on before and after.'], array_slice($mails[0], 0, 2), 'also in the email');
+ft_same(['Bitdefender: Switch Firewall off (other modules changed too)', 'This was done, but not only that. Other modules changed too. Compare what was on before and after.'], array_slice($mails[0], 0, 2), 'also in the email');
 ft_same("client=1 change=set_module state=failed module=firewall to=off reason=other_modules_changed ref={$row['action_ref']}", $audits()[1][1], 'and in the audit log');
 $clear();
 $row = $ask('set_module', $off)['row'];
@@ -165,4 +165,8 @@ foreach ([['set_module', $off, 'modules_unreadable'], ['set_module', $off, 'modu
     ft_same(0, $pass()['mailed'], "$reason: nothing happened, so no email");
     $clear();
 }
+$g->fail['act'] = [409, 'already_so'];
+ft_same('Uninstall Bitdefender: not done. An uninstall was already sent, and what came of it is not known. A computer that was off may still do it. Look in GravityZone.',
+    $ask('uninstall')['text'], 'a second uninstall is never sent, and the page says why');
+$clear();
 echo "PASS bitdefender agent changes\n";

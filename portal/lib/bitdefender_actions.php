@@ -247,7 +247,7 @@ function mp_bd_action_text(array $row): string
     $kind = $row['kind'] === 'set_module' ? mp_bd_module_words($row) : MP_BD_ACTION_KINDS[$row['kind']];
     return match ($row['state']) {
         'done' => sprintf($kind['done'], $row['subject']) . '.',
-        'refused', 'failed' => $kind['label'] . ($row['reason'] === 'other_modules_changed' ? ': not done as asked. ' : ': not done. ') . mp_bd_action_reason_text($row['reason']),
+        'refused', 'failed' => $kind['label'] . ($row['reason'] === 'other_modules_changed' ? ': done, but not only that. ' : ': not done. ') . mp_bd_action_reason_text($row['reason'], $row['kind']),
         'unknown' => $kind['label'] . (mp_bd_action_open($row) ? ": it is not known yet whether this was done. Milepost keeps asking, and doesn't send it again."
             : ': Milepost could not find out whether this was done. ' . (isset(MP_BD_ACTION_REASONS[$row['reason']]) ? mp_bd_action_reason_text($row['reason']) : 'Look in GravityZone.')),
         default => $kind['label'] . ': on its way. Bitdefender has not confirmed it yet.' . ($row['reason'] === 'no_lookup' ? " Milepost can't get news about it right now." : ''),
@@ -255,8 +255,10 @@ function mp_bd_action_text(array $row): string
 }
 
 /** One sentence for each reason. One that Milepost does not know is never shown. */
-function mp_bd_action_reason_text(string $reason): string
+function mp_bd_action_reason_text(string $reason, string $kind = ''): string
 {
+    // A second uninstall would make Bitdefender delete its record for good, so the Gateway sends none.
+    if ($kind === 'uninstall' && $reason === 'already_so') return 'An uninstall was already sent, and what came of it is not known. A computer that was off may still do it. Look in GravityZone.';
     return MP_BD_ACTION_REASONS[$reason] ?? 'It was not accepted, and nothing was changed.';
 }
 
@@ -272,8 +274,8 @@ function mp_bd_action_message(array $row, array $clients, string $baseUrl): arra
     $kind = $row['kind'] === 'set_module' ? mp_bd_module_words($row) : MP_BD_ACTION_KINDS[$row['kind']];
     [$first, $mark] = match ($row['state']) {
         'done' => [sprintf($kind['done'], mp_bd_action_line($row['subject'])) . '.', ''],
-        // The module itself may have changed as well.
-        'failed' => $row['reason'] === 'other_modules_changed' ? ['This was not done as asked. ' . mp_bd_action_reason_text($row['reason']), ' (not done as asked)']
+        // The module itself did change.
+        'failed' => $row['reason'] === 'other_modules_changed' ? ['This was done, but not only that. ' . mp_bd_action_reason_text($row['reason']), ' (other modules changed too)']
             : ['This was not done. ' . mp_bd_action_reason_text($row['reason']), ' (not done)'],
         'running' => ['Bitdefender has taken this, but it is not done yet. The computer may be off. Milepost shows what comes of it.', ' (not done yet)'],
         default => ['Milepost could not confirm whether this was done. Look in Milepost or in GravityZone.', ' (not confirmed)'],
