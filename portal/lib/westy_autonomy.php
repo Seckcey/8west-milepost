@@ -117,6 +117,15 @@ function westy_autonomy_effective(PDO $pdo,array $session,string $class,?array $
         if(westy_stop_retryable_database_error($e))throw $e;
         $result['limits']['unavailable']='propose';
     }
+    // A Bitdefender threat may have been written by an attacker, so its investigation may only look, with checks
+    // Milepost wrote itself. Off, not Ask first: a person can't approve anything else either. Read apart from the
+    // limits above, so no failure there hides it, and when it can't be told whether this is such a session, it is Off.
+    if($class!=='C0'&&(int)($session['id']??0)>0){
+        require_once __DIR__.'/westy_threat.php';
+        try{$threat=westy_threat_for_session($pdo,(int)$session['id'])!==null;}
+        catch(Throwable $e){if(westy_stop_retryable_database_error($e))throw $e;$threat=true;}
+        if($threat)$result['limits']['threat']='off';
+    }
     $result['level']=westy_autonomy_min($result['limits']);
     return $result;
 }
@@ -265,6 +274,9 @@ function westy_autonomy_identity(string $script,?array $stage=null):?array
         $built=endpoint_shell_compile($plan);
         if(hash_equals($built,$script))return ['key'=>'plan:'.hash('sha256',$built),'script'=>$built,'class'=>'read_only'];
     }
+    require_once __DIR__.'/westy_threat_checks.php';
+    $threat=westy_threat_check_identity($script);
+    if($threat!==null)return ['key'=>$threat,'script'=>$script,'class'=>'read_only'];
     return null;
 }
 

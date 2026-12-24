@@ -288,7 +288,7 @@ function mp_bd_workspace_render(array $m): void
     $clientId = $m['clientId'];
     $name = (string)($m['client']['name'] ?? '');
     ?>
-<link rel="stylesheet" href="assets/css/bitdefender.css?v=17">
+<link rel="stylesheet" href="assets/css/bitdefender.css?v=18">
 <div class="bd-workspace">
   <?php /* For one client, the client's crumb and row of tabs (client_dashboard_lead(), the route's), above
            Protection's own head and row; for all clients, nothing. */ ?>

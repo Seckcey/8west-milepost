@@ -1,0 +1,82 @@
+<?php
+/** The scripts Westy may ask for on a computer with a threat: only these bytes, and a path that stays one local file. No database. */
+declare(strict_types=1);
+require_once __DIR__ . '/../lib/westy_threat_checks.php';
+$checks = 0;
+function wtc_check(bool $ok, string $what): void { global $checks; if (!$ok) { fwrite(STDERR, "FAIL: $what\n"); exit(1); } $checks++; }
+function wtc_refuses(callable $do): bool { try { $do(); return false; } catch (InvalidArgumentException) { return true; } }
+
+$keys = ['file', 'startup', 'tasks', 'services', 'programs', 'connections', 'new_files', 'powershell_log', 'sign_ins', 'accounts', 'protection'];
+$good = 'C:\Users\sample\AppData\Local\Temp\setup file (1).exe';
+wtc_check(array_keys(westy_threat_checks()) === $keys, 'the list of checks');
+$scripts = [];
+foreach ($keys as $key) $scripts[$key] = westy_threat_check_script($key, $key === 'file' ? $good : null);
+
+/* ── The bytes ── */
+foreach ($scripts + ['longest' => westy_threat_check_script('file', 'C:\\' . str_repeat("'", 257))] as $key => $script) {
+    wtc_check(preg_match('/\A[\x20-\x7E\n]+\z/', $script) === 1, "$key: printable ASCII and newlines only");
+    wtc_check(strlen($script) <= 8192 && trim($script) === $script, "$key: at most 8192 bytes, and trimming changes nothing");
+    // The job routes compare a script with its scrubbed copy and refuse it when they differ.
+    wtc_check(endpoint_shell_scrub($script) === $script, "$key: nothing in it looks like a secret");
+    wtc_check(endpoint_shell_script_plan($script) === null, "$key: not a command pipeline");
+    foreach (['Invoke-Expression', 'iex ', 'Add-Type', 'ComObject', 'DownloadString', 'DownloadFile', 'Invoke-WebRequest', 'Invoke-RestMethod', 'Net.WebClient', 'Start-Process', 'Set-', 'Remove-',
+        'New-Item', 'Out-File', 'Add-Content', 'Stop-', 'Restart-', 'Clear-', 'Disable-', 'Enable-', 'Import-', '-ComputerName', 'FromBase64String', 'WriteAll', 'Delete(', 'shutdown', 'MP-CHECK-V1'] as $word) {
+        wtc_check(stripos($script, $word) === false, "$key: has no $word");
+    }
+    wtc_check(substr_count($script, '{') === substr_count($script, '}') && substr_count($script, '(') - substr_count($script, ')') <= 1, "$key: closed brackets");
+    wtc_check(!str_contains($script, '@CHECK@') && !str_contains($script, '@MAX@') && str_ends_with($script, "\nEmit"), "$key: complete, and ends with the answer");
+}
+// A checkout on Windows has other line ends in the source. The scripts must stay the same, or an approval made on one host fails on another.
+$dir = sys_get_temp_dir() . '/wtc-' . bin2hex(random_bytes(6));
+mkdir($dir);
+$source = str_replace(["\r\n", "\n"], ["\n", "\r\n"], (string)file_get_contents(__DIR__ . '/../lib/westy_threat_checks.php'));
+file_put_contents("$dir/lib.php", str_replace('__DIR__', var_export(realpath(__DIR__ . '/../lib'), true), $source));
+file_put_contents("$dir/run.php", '<?php require __DIR__ . "/lib.php"; foreach (array_keys(westy_threat_checks()) as $k) echo hash("sha256", westy_threat_check_script($k, $k === "file" ? ' . var_export($good, true) . ' : null));');
+$other = (string)shell_exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg("$dir/run.php"));
+array_map('unlink', ["$dir/lib.php", "$dir/run.php"]);
+rmdir($dir);
+wtc_check(str_contains($source, "\r\n") && $other === implode('', array_map(static fn(string $s): string => hash('sha256', $s), $scripts)), 'the same bytes from a Windows checkout');
+
+/* ── Whose script it is ── */
+foreach ($scripts as $key => $script) {
+    wtc_check(westy_threat_check_identity($script) === "threat:$key", "$key is recognised");
+    foreach (["$script ", " $script", "$script\n", "$script;calc", "$script\nGet-Date", str_replace("\n", "\r\n", $script), str_replace('Emit', 'emit', $script), substr($script, 0, -1)] as $changed) {
+        wtc_check(westy_threat_check_identity($changed) === null, "$key with other bytes is not");
+    }
+}
+foreach (['', 'Get-Process', "\$path='C:\\a.exe'\n", '$path=' . "'C:\\a.exe'", $scripts['startup'] . $scripts['tasks']] as $script) wtc_check(westy_threat_check_identity($script) === null, 'some other script');
+$file = substr($scripts['file'], strpos($scripts['file'], "\n"));
+foreach (['\\\\server\share\a.exe', 'C:\a.exe:stream', 'C:\..\a.exe'] as $bad) wtc_check(westy_threat_check_identity("\$path='$bad'$file") === null, "a path that Milepost refuses is not recognised either: $bad");
+wtc_check(westy_threat_check_identity("\$path='C:\\a.exe';calc;'x'$file") === null && westy_threat_check_identity("\$path='C:\\a'b.exe'$file") === null
+    && westy_threat_check_identity("\$path=\"C:\\a.exe\"$file") === null && westy_threat_check_identity("\$path='C:\\a.exe'\n\$path='D:\\b.exe'$file") === null, 'nor one that leaves its quotes');
+
+/* ── The path ── */
+foreach ([$good, 'c:\a', 'D:\Data\report.pdf', 'C:\$Recycle.Bin\S-1-5-21-1\x.exe', 'C:\a b\[1] {2} `$(calc) & ; # % ^ ~.exe', "C:\\it's\\o''k.exe", 'C:\console\com10.txt', 'C:\.hidden\a..b.exe', 'C:\\' . str_repeat('a', 257)] as $path) {
+    $script = westy_threat_check_script('file', $path);
+    wtc_check(str_starts_with($script, "\$path='" . str_replace("'", "''", $path) . "'\n") && westy_threat_check_identity($script) === 'threat:file', "allowed: $path");
+}
+foreach (['', 'C:', 'C:\\', 'a.exe', '\a.exe', 'C:a.exe', 'C:/a.exe', 'C:\a/b.exe', '\\\\server\share\a.exe', '//server/share/a.exe', '\\\\?\C:\a.exe', '\\\\.\pipe\x', '\\\\?\UNC\server\share\a.exe', '\??\C:\a.exe',
+    '\Device\HarddiskVolume3\a.exe', '\\\\localhost\C$\a.exe', 'C:\\\\server\share', 'C:\a\\\\b.exe', 'C:\a\\', 'C:\a\..\b.exe', 'C:\.\a.exe', 'C:\...\a.exe', 'C:\a.exe.', 'C:\a.exe ', 'C:\a \b.exe', 'C:\a.exe:x', 'C:\a.exe::$DATA',
+    'C:\*.exe', 'C:\a?.exe', 'C:\a"b.exe', 'C:\a<b', 'C:\a>b', 'C:\a|b', "C:\\a\nb.exe", "C:\\a.exe\n", "C:\\a\r.exe", "C:\\a\0.exe", "C:\\a\tb.exe", "C:\\a\u{2019};calc;\u{2018}.exe", "C:\\caf\u{e9}.exe", "C:\\a\x7F.exe",
+    'C:\NUL', 'C:\a\con', 'C:\a\Aux.txt', 'C:\com1', 'C:\LPT9.log', 'C:\com1 .txt', 'C:\CONIN$', 'C:\prn\a.exe', '%TEMP%\a.exe', '$env:TEMP\a.exe', 'HKLM:\SOFTWARE', 'file://C:\a.exe', '1:\a.exe', ' C:\a.exe', 'C:\password=x\a.exe',
+    'C:\\' . str_repeat('a', 258)] as $path) {
+    wtc_check(wtc_refuses(static fn() => westy_threat_check_script('file', $path)), 'refused: ' . json_encode($path, JSON_INVALID_UTF8_SUBSTITUTE));
+}
+wtc_check(wtc_refuses(static fn() => westy_threat_check_script('file')) && wtc_refuses(static fn() => westy_threat_check_script('startup', 'C:\a.exe')) && wtc_refuses(static fn() => westy_threat_check_script('startup', ''))
+    && wtc_refuses(static fn() => westy_threat_check_script('nothing')) && wtc_refuses(static fn() => westy_threat_check_script('')), 'a path for "file" only, and only names from the list');
+// Nothing on the way to the file may be opened before every folder was looked at.
+$plain = strpos($scripts['file'], '$ok=Plain $path');
+foreach (['GetAttributes($path)', 'IO.FileInfo $path', '[IO.File]::Open(', 'Get-Item -LiteralPath', 'GetVersionInfo', 'Get-AuthenticodeSignature'] as $open) wtc_check(strpos($scripts['file'], $open) > $plain && $plain > 0, "links are looked for before $open");
+wtc_check(strpos($scripts['file'], '-band 0x441400') < strpos($scripts['file'], '[IO.File]::Open(') && strpos($scripts['file'], '!$safe') < strpos($scripts['file'], 'Get-AuthenticodeSignature'), 'cloud files and unknown certificate servers are refused before anything is read');
+wtc_check((0x1000 | 0x400 | 0x40000 | 0x400000) === 0x441400, 'offline, link, recall on open, recall on read');
+
+/* ── How the model asks ── */
+wtc_check(westy_threat_check_compile('[{"check":"startup"}]') === $scripts['startup'] && westy_threat_check_compile(" [ {\"check\" : \"tasks\"} ]\n") === $scripts['tasks'], 'a check by its name');
+wtc_check(westy_threat_check_compile(json_encode([['path' => $good, 'check' => 'file']])) === $scripts['file'] && westy_threat_check_compile([['check' => 'file', 'path' => $good]]) === $scripts['file'], 'a file with its path');
+foreach ([null, '', 'Get-Process', '[]', '{}', '[1]', '"startup"', 5, true, '[{"command":"Get-Process","parameters":[]}]', '[{"check":"startup"', $scripts['startup']] as $other) wtc_check(westy_threat_check_compile($other) === null, 'something else is left to the others');
+foreach (['{"check":"startup"}', '[{"check":"startup"},{"check":"tasks"}]', '[{"check":"startup"},{"command":"Get-Process","parameters":[]}]', '[{"check":"nothing"}]', '[{"check":"Startup"}]', '[{"check":null}]', '[{"check":["startup"]}]', '[{"check":5}]',
+    '[{"check":"startup","path":null}]', '[{"check":"startup","path":"C:\\\\a.exe"}]', '[{"check":"startup","script":"calc"}]', '[{"check":"file"}]', '[{"check":"file","path":null}]', '[{"check":"file","path":["C:\\\\a.exe"]}]',
+    '[{"check":"file","path":"C:\\\\a.exe","more":1}]', '[{"check":"file","path":"\\\\\\\\server\\\\share\\\\a.exe"}]', '[{"check":"file","path":"C:\\\\a\\u2019;calc.exe"}]'] as $bad) {
+    wtc_check(wtc_refuses(static fn() => westy_threat_check_compile($bad)), "that form, but not allowed: $bad");
+}
+echo "PASS: Westy threat checks ($checks checks)\n";

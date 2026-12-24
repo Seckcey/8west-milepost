@@ -117,6 +117,9 @@ jobs:
             node portal/tests/bitdefender_saved_view_browser_test.mjs
           NODE_PATH="$playwright_root/node_modules" \
             PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
+            node portal/tests/westy_threat_browser_test.mjs
+          NODE_PATH="$playwright_root/node_modules" \
+            PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \
             node portal/tests/phones_tablets_browser_test.mjs
           NODE_PATH="$playwright_root/node_modules" \
             PLAYWRIGHT_BROWSERS_PATH="$browsers_root" \

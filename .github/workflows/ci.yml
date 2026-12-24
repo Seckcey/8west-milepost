@@ -158,6 +158,10 @@ jobs:
           php portal/tests/bitdefender_customers_test.php
           php portal/tests/bitdefender_incidents_test.php
           php portal/tests/bitdefender_threats_view_test.php
+          php portal/tests/westy_threat_checks_test.php
+          php portal/tests/westy_threat_facts_test.php
+          php portal/tests/westy_threat_report_test.php
+          php portal/tests/westy_threat_view_test.php
           php portal/tests/alert_ignore_test.php
           php portal/tests/work_queue_page_test.php
           php portal/tests/bitdefender_provisioning_test.php
@@ -598,7 +602,7 @@ jobs:
           sudo install -d -m 0700 /run/8west-westy-test
           # Each independent synthetic process gets an empty, genuine no-swap tmpfs.
           trap 'if mountpoint -q /run/8west-westy-test; then sudo umount /run/8west-westy-test; fi' EXIT
-          for desktop_suite in repair_cpu_helper_mysql_test ai_staff_mysql_test westy_recipe_first_mysql_test westy_autonomy_s4_mysql_test desktop_connection_mysql_test desktop_seat_mysql_test desktop_lock_order_mysql_test westy_self_recovery_mysql_test westy_handoff_recovery_mysql_test repair_baseline_helper_mysql_test; do
+          for desktop_suite in repair_cpu_helper_mysql_test ai_staff_mysql_test westy_threat_mysql_test westy_recipe_first_mysql_test westy_autonomy_s4_mysql_test desktop_connection_mysql_test desktop_seat_mysql_test desktop_lock_order_mysql_test westy_self_recovery_mysql_test westy_handoff_recovery_mysql_test repair_baseline_helper_mysql_test; do
             sudo mount -t tmpfs -o rw,nosuid,nodev,noexec,noswap,mode=0700,size=16m tmpfs /run/8west-westy-test
             sudo chown "$(id -u):$(id -g)" /run/8west-westy-test
             php "portal/tests/${desktop_suite}.php"

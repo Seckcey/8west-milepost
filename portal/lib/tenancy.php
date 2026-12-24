@@ -293,6 +293,7 @@ function tenant_scoped_tables(): array
         'westy_runbooks',
         'westy_tenant_policies',
         'westy_tenant_sponsors',
+        'westy_threat_diagnoses',
     ];
 }
 

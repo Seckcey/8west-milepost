@@ -441,6 +441,7 @@ $ddl = [
     // These Westy settings have dedicated migration tests. The owner sweep needs their tenant IDs.
     "CREATE TABLE westy_tenant_policies (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE westy_tenant_sponsors (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
+    "CREATE TABLE westy_threat_diagnoses (id INT AUTO_INCREMENT PRIMARY KEY, tenant_id INT NOT NULL DEFAULT 1) ENGINE=InnoDB",
     "CREATE TABLE westy_recipe_overrides (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE automation_standing_policy (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",
     "CREATE TABLE automation_standing_policy_history (tenant_id INT PRIMARY KEY) ENGINE=InnoDB",

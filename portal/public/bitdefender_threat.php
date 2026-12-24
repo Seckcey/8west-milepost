@@ -4,10 +4,12 @@ declare(strict_types=1);
  * One threat. The page opens at once with what the last check knows. The details, with the commands and names an
  * attacker chose, come live from Bitdefender: loaded into the page (fragment=1), or with it when there is no script
  * (live=1). They are drawn and gone: not saved, not cached, not logged. It changes nothing at Bitdefender.
+ * Westy's card stands above it: fragment=diagnosis is that card alone, from Milepost's own tables.
  */
 require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/bitdefender_workspace_store.php';
 require_once __DIR__ . '/../lib/bitdefender_threats.php';
+require_once __DIR__ . '/../lib/westy_threat_view.php';
 
 enforce_https();
 $user = require_login();
@@ -23,10 +25,10 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
 header('Cache-Control: no-store, private');
 $tenantId = tenant_require();
 $ref = $_GET['incident'] ?? null;
-$fragment = isset($_GET['fragment']);
-$live = $fragment || isset($_GET['live']);
+$fragment = $_GET['fragment'] ?? null;
+$live = $fragment === '1' || ($fragment === null && isset($_GET['live']));
 $client = null;
-if (array_diff(array_keys($_GET), ['client_id', 'incident', 'fragment', 'live']) === [] && ($_GET['fragment'] ?? '1') === '1' && ($_GET['live'] ?? '1') === '1'
+if (array_diff(array_keys($_GET), ['client_id', 'incident', 'fragment', 'live']) === [] && in_array($fragment, [null, '1', 'diagnosis'], true) && ($_GET['live'] ?? '1') === '1'
     && mp_security_gateway_reference_valid($ref, 'incident') && is_string($_GET['client_id'] ?? null) && preg_match('/^[1-9][0-9]{0,9}$/D', $_GET['client_id']) === 1) {
     $st = tenant_prepare(db(), 'SELECT id, name, suite_customer_id FROM clients WHERE id = :client AND tenant_id = :tenant');
     $st->execute(['client' => (int)$_GET['client_id'], 'tenant' => $tenantId]);
@@ -71,28 +73,36 @@ if (!mp_bd_customer_uuid_valid($client['suite_customer_id'])) {
     }
 }
 $incident = $details['incident'] ?? $known;
+$agent = $computers[$incident['computer']['endpoint_ref'] ?? ''] ?? null;
 $model = ['clientId' => $clientId, 'clientName' => (string)$client['name'], 'ref' => $ref, 'incident' => $incident, 'checkedAt' => $known === null ? null : $saved['checked_at'],
-    'agent' => $computers[$incident['computer']['endpoint_ref'] ?? ''] ?? null, 'details' => $details, 'refusal' => $refusal, 'now' => $live ? time() : $now];
-if ($fragment) {
+    'agent' => $agent, 'details' => $details, 'refusal' => $refusal, 'now' => $live ? time() : $now];
+$westy = $fragment === '1' ? null : westy_threat_model(db(), $user, $client, $ref, $incident, $agent, $now);
+if ($fragment === 'diagnosis' && $westy === null) {
+    http_response_code(404);
+    exit('Threat not found.');
+}
+if ($fragment !== null) {
     security_headers();
     // The page's script reads this and puts it into the page. Opened by itself it is an attacker's text without the page's
     // rules, so it gets the strictest ones: nothing runs, loads, is sent or framed, and nobody learns the address.
     header("Content-Security-Policy: default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'");
     header('Referrer-Policy: no-referrer');
     header('Content-Type: text/html; charset=utf-8');
-    header('X-Milepost-Fragment: bitdefender-threat');
-    mp_bd_threat_render($model);
+    header('X-Milepost-Fragment: ' . ($westy === null ? 'bitdefender-threat' : 'westy-threat'));
+    $westy === null ? mp_bd_threat_render($model) : westy_threat_render($westy);
     exit;
 }
 // Drawn as a secret page: no Westy script beside what an attacker wrote, and its script may ask for the details and nothing else.
 layout_header('Threat', $user, false, true, '', 'bitdefender_threat.php');
 ?>
-<link rel="stylesheet" href="assets/css/bitdefender.css?v=17">
+<link rel="stylesheet" href="assets/css/bitdefender.css?v=18">
 <div class="bd-workspace">
   <p><a href="<?= e(mp_bd_threats_url($clientId)) ?>">← Threats</a></p>
   <h1>Threat</h1>
+<?php if ($westy !== null) westy_threat_render(['notice' => westy_threat_notice_take($clientId, $ref)] + $westy); ?>
 <?php mp_bd_threat_render($model); ?>
 </div>
 <script src="assets/js/bitdefender-panel.js?v=<?= e(MP_ASSET_VER) ?>" defer></script>
+<?php if ($westy !== null): ?><script src="assets/js/westy-threat.js?v=<?= e(MP_ASSET_VER) ?>" defer></script><?php endif; ?>
 <?php
 layout_footer(true);

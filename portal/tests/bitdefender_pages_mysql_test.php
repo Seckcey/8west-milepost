@@ -13,7 +13,7 @@ $gateway = ['enabled' => true, 'base_url' => 'https://gateway.example.invalid', 
     'deploy_enabled' => true, 'deploy_key_id' => 'deployer', 'deploy_hmac_secret' => $secret(),
     'customer_provisioning_enabled' => true, 'customer_provisioning_key_id' => 'maker', 'customer_provisioning_hmac_secret' => $secret(),
     'customer_auto_provision_enabled' => true];
-[$pdo, $app] = computer_test_portal(['bitdefender', 'bitdefender_refresh', 'bitdefender_review', 'bitdefender_threat', 'bitdefender_provision', 'bitdefender_provision_review'], ['security_gateway' => $gateway]);
+[$pdo, $app] = computer_test_portal(['bitdefender', 'bitdefender_refresh', 'bitdefender_review', 'bitdefender_threat', 'bitdefender_provision', 'bitdefender_provision_review', 'westy_threat'], ['security_gateway' => $gateway]);
 foreach (glob(__DIR__ . '/../lib/tenant_ai/*.php') as $file) core_test_put("$app/lib/tenant_ai/" . basename($file), file_get_contents($file));
 foreach (['2026-09-11_bitdefender_deployments.sql', '2026-09-14_bitdefender_customer_deployments.sql', '2026-10-15_customer_benefit_protection.sql',
     '2026-12-07_bitdefender_provision_requests.sql', '2026-12-08_bitdefender_client_protection.sql', '2026-12-22_bitdefender_install_recovery.sql',
@@ -104,6 +104,18 @@ function mp_security_gateway_transport(string $url, array $headers, int $timeout
             'license_state' => 'active', 'product_outdated' => false, 'online_state' => 'online', 'malware' => ['detected_last_24h' => 'no', 'infected' => 'no'], 'observed_at' => $now]] : [])]);
 }
 PHP_FAKE);
+/* Which computers are connected now, and a workspace that may use Westy: westy_threat_mysql_test.php tests that part. */
+$path = "$app/lib/realtime.php";
+core_test_put($path, str_replace('function rt_call(', "function rt_call(string \$method): ?array
+{
+    return ['ok' => true, 'agents' => array_fill_keys(json_decode((string)file_get_contents(__DIR__ . '/../online.json'), true), ['online' => true])];
+}
+function unused_rt_call(", file_get_contents($path), $count));
+ft_same(1, $count, 'the real-time server replaced');
+$path = "$app/lib/westy_threat.php";
+core_test_put($path, preg_replace('/(function westy_threat_allowed\([^{]*\{)/', '$1 return true;', file_get_contents($path), 1, $count));
+ft_same(1, $count, 'Westy\'s settings replaced');
+core_test_put("$app/online.json", '[10,11]');
 core_test_put("$app/bitdefender_incident_fixture.php", file_get_contents(__DIR__ . '/bitdefender_incident_fixture.php'));
 $incident = bd_test_incident(501, ['name' => 'Bad <script>.Name', 'computer' => ['endpoint_ref' => 'ep_' . sprintf('%032d', 11), 'name' => 'PC-11']]);
 // Client 3 has one with the same number, on a computer Bitdefender does not name.
@@ -280,7 +292,8 @@ ft_same([200, []], [$status, $asked()], 'a threat opens without asking Bitdefend
 preg_match('/connect-src ([^;]+)/', $headers['content-security-policy'] ?? '', $connect);
 ft_check(str_contains($html, 'Bad &lt;script&gt;.Name') && str_contains($html, 'From the last check, 6 minutes ago') && str_contains($html, 'href="agent.php?id=11"') && preg_match('~<title>[^<]*Bad~', $html) === 0
     && str_starts_with($headers['cache-control'] ?? '', 'no-store'), 'with what the last check knew, and no attacker\'s text in the title');
-ft_check(str_ends_with($connect[1] ?? '', '/bitdefender_threat.php') && !str_contains($connect[1], ' ') && !str_contains($html, 'westy.8westit.com'), 'its script may ask for the details and nothing else, and Westy is not there');
+ft_check(str_ends_with($connect[1] ?? '', '/bitdefender_threat.php') && !str_contains($connect[1], ' ') && !str_contains($html, 'westy.8westit.com'), 'its scripts may ask this one page and nothing else, and no script from Westy\'s own address is there');
+ft_check(!str_contains($html, 'westy-threat'), 'nor is Westy\'s card while it is switched off');
 $viewed = static fn(): array => $pdo->query("SELECT CONCAT_WS('|', user_id, agent_id, detail) FROM audit_log WHERE action='bitdefender_threat_viewed'")->fetchAll(PDO::FETCH_COLUMN);
 ft_same([], $viewed(), 'not a view yet');
 $before = $pdo->query("SELECT payload FROM bitdefender_saved_status WHERE kind='incidents' AND scope_id=1")->fetchColumn();
@@ -327,6 +340,80 @@ foreach (['', '&incident=501', '&incident[]=x'] as $bad) ft_same(404, $send(1, "
 ft_same([302, 302], [$send(null, $threat)[0], $send(null, $threats)[0]], 'nobody signed in');
 ft_same([405, 'GET'], [($no = $send(1, $threat, ['csrf' => $csrf]))[0], $no[2]['allow'] ?? ''], 'it only reads');
 ft_same([], $asked(), 'Bitdefender heard of none of it');
+
+/* ── Westy's diagnosis: only with its own switch and its table ── */
+$card = "$threat&fragment=diagnosis";
+$ask = ['csrf' => $csrf, 'action' => 'start', 'client_id' => '1', 'incident' => $incident['incident_ref'], 'agent_id' => '11'];
+$rows = static fn(): array => $pdo->query("SELECT CONCAT_WS('|', client_id, agent_id, user_id, incident_number, state, reason) FROM westy_threat_diagnoses ORDER BY id")->fetchAll(PDO::FETCH_COLUMN);
+ft_same([404, 404], [$send(3, $card)[0], $send(3, 'westy_threat.php', $ask)[0]], 'switched off');
+$pdo->exec('DROP TABLE IF EXISTS westy_threat_diagnoses');
+$with(['customer_incidents_enabled' => true, 'threat_diagnosis_enabled' => true]);
+[$status, $html] = $send(3, $threat);
+ft_check($status === 200 && !str_contains($html, 'westy-threat') && $send(3, $card)[0] === 404 && $send(3, 'westy_threat.php', $ask)[0] === 404, 'before its table is there the page is as it was');
+mp_test_execute_sql_file($pdo, mp_test_migration('2026-12-24_westy_threat_diagnoses.sql'));
+$views = $viewed();
+[$status, $html, $headers] = $send(3, $threat);
+preg_match('/connect-src ([^;]+)/', $headers['content-security-policy'] ?? '', $connect);
+ft_check($status === 200 && str_contains($html, '>Ask Westy to investigate</button>') && str_contains($html, 'Computer: <strong>PC-11</strong>') && str_contains($html, 'Westy permission is Ask first') && strpos($html, 'id="westy-threat"') < strpos($html, 'id="bd-threat"'), 'the card stands above the threat and knows its computer');
+ft_check(str_ends_with($connect[1] ?? '', '/bitdefender_threat.php') && !str_contains($connect[1], ' ') && !str_contains($html, 'westy.8westit.com') && str_contains($html, 'assets/js/westy-threat.js'), 'its script asks this one page, and still no script from Westy\'s own address is there');
+preg_match('~<section id="westy-threat".*?</section>~s', $html, $section);
+ft_check(!str_contains($section[0], 'Bad ') && !str_contains($section[0], '501'), 'nothing Bitdefender wrote is in the card');
+[$status, $part, $headers] = $send(3, $card);
+ft_same([200, 'westy-threat', $section[0], []], [$status, $headers['x-milepost-fragment'] ?? '', trim($part), $asked()], 'the card alone is what the page shows, and Bitdefender is not asked');
+ft_same(["default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'", 'no-referrer', $views], [$headers['content-security-policy'] ?? '', $headers['referrer-policy'] ?? '', $viewed()], 'under the strictest rules, and it is no view of the threat');
+ft_check(str_starts_with($headers['cache-control'] ?? '', 'no-store'), 'never cached');
+foreach (["$card&extra=1", str_replace('client_id=1', 'client_id=2', $card), str_replace('client_id=1', 'client_id=4', $card), "$threat&fragment=other", "$threat&fragment[]=1"] as $bad) ft_same(404, $send(1, $bad)[0], $bad);
+ft_same([$part, []], [$send(3, "$card&live=1")[1], $asked()], 'whatever stands beside it, nobody asks Bitdefender');
+$html = $send(3, 'bitdefender_threat.php?client_id=3&incident=' . $other['incident_ref'])[1];
+ft_check(str_contains($html, 'None of this client&#039;s Windows computers is online now.'), 'another client has its own computers');
+core_test_put("$app/online.json", '[10]');
+$html = $send(3, $threat)[1];
+ft_check(str_contains($html, 'PC-11 is offline now.') && !str_contains($html, 'action="westy_threat.php"'), 'its computer is offline: no button, and no other computer');
+core_test_put("$app/online.json", '[10,11,2,30]');
+
+/* ── Asking, and stopping ── */
+ft_same([302, 405, 'POST'], [$send(null, 'westy_threat.php', $ask)[0], ($no = $send(1, 'westy_threat.php'))[0], $no[2]['allow'] ?? ''], 'only someone signed in, and only by sending');
+ft_same(403, $send(3, 'westy_threat.php', ['csrf' => 'x'] + $ask)[0], 'not from another page');
+foreach ([['action' => 'other'], ['action' => ['start']], ['client_id' => '01'], ['incident' => '501'], ['incident' => ['x']], ['extra' => '1'], ['action' => 'stop'], ['return' => 'https://bad.example.invalid']] as $bad) ft_same(400, $send(3, 'westy_threat.php', $bad + $ask)[0], json_encode($bad));
+foreach (['2', '4', '999'] as $client) ft_same(404, $send(3, 'westy_threat.php', ['client_id' => $client] + $ask)[0], "client $client");
+ft_same([], $rows(), 'nothing of it was saved');
+foreach (['2', '30', '12', 'x'] as $foreign) {
+    ft_same([303, "$threat#westy-threat"], [($answer = $send(3, 'westy_threat.php', ['agent_id' => $foreign] + $ask))[0], $answer[2]['location'] ?? ''], "computer $foreign leads back to the threat");
+    ft_check(preg_match('~<p class="alert" role="alert">Westy can&#039;t look at that computer~', $send(3, $threat)[1]) === 1, 'which says why not');
+}
+ft_same([], $rows(), 'and still nothing');
+$answer = $send(3, 'westy_threat.php', $ask);
+ft_same([303, "$threat#westy-threat", ['1|11|3|501|waiting|'], []], [$answer[0], $answer[2]['location'] ?? '', $rows(), $asked()], 'a request is saved and nobody waits for Bitdefender');
+ft_check(!str_contains($send(3, $card)[1], 'Westy is on it.') && !str_contains($send(3, 'bitdefender_threat.php?client_id=3&incident=' . $other['incident_ref'])[1], 'Westy is on it.'), 'neither the card alone nor another threat takes the notice');
+$html = $send(3, $threat)[1];
+ft_check(str_contains($html, '<p class="alert alert-ok" role="status">Westy is on it.</p>') && str_contains($html, 'data-westy-poll="bitdefender_threat.php?client_id=1&amp;incident=' . $incident['incident_ref'] . '&amp;fragment=diagnosis"') && str_contains($html, 'Westy is starting.') && !str_contains($html, 'value="start"'), 'the page says so and follows it');
+ft_check(!str_contains($send(3, $threat)[1], 'Westy is on it.'), 'once');
+$send(1, 'westy_threat.php', $ask);
+ft_check(str_contains($send(1, $threat)[1], 'Westy is already looking at this threat.') && count($rows()) === 1, 'one at a time');
+$asking = (int)$pdo->query('SELECT MAX(id) FROM westy_threat_diagnoses')->fetchColumn();
+$stop = ['csrf' => $csrf, 'action' => 'stop', 'client_id' => '1', 'incident' => $incident['incident_ref'], 'id' => (string)$asking];
+$send(3, 'westy_threat.php', ['client_id' => '3', 'incident' => $other['incident_ref']] + $stop);
+ft_check(str_contains($send(3, 'bitdefender_threat.php?client_id=3&incident=' . $other['incident_ref'])[1], 'Westy was not stopped.') && $rows() === ['1|11|3|501|waiting|'], 'not through another threat');
+$pdo->exec("UPDATE westy_threat_diagnoses SET user_id=1 WHERE id=$asking");
+$html = $send(3, $threat)[1];
+$send(3, 'westy_threat.php', $stop);
+ft_check(!str_contains($html, 'value="stop"') && $rows() === ['1|11|1|501|waiting|'], 'nor by someone who did not ask for it');
+$pdo->exec("UPDATE westy_threat_diagnoses SET user_id=3 WHERE id=$asking");
+$answer = $send(1, 'westy_threat.php', $stop);
+ft_same([303, "$threat#westy-threat", ['1|11|3|501|stopped|stopped']], [$answer[0], $answer[2]['location'] ?? '', $rows()], 'an administrator can stop it');
+$html = $send(3, $threat)[1];
+ft_check(str_contains($html, '>Ask again</button>') && !str_contains($html, 'data-westy-poll'), 'and it can be asked again');
+
+/* ── What Westy wrote ── */
+$pdo->prepare("INSERT INTO westy_diag_sessions(tenant_id,user_id,agent_id,problem,status,permission_snapshot,report) VALUES(1,3,11,'Investigate','done','ask',?)")
+    ->execute(["Verdict: suspicious\nIn short: Look at <img src=x onerror=alert(1)>.\nNext step: Read https://bad.example.invalid first.\n\nMore <b>words</b>."]);
+$pdo->prepare("UPDATE westy_threat_diagnoses SET state='done',reason='',session_id=?,mail_state='sent',started_at=UTC_TIMESTAMP(),finished_at=UTC_TIMESTAMP(),mail_at=UTC_TIMESTAMP() WHERE id=?")->execute([(int)$pdo->lastInsertId(), $asking]);
+$html = $send(3, $card)[1];
+ft_check(str_contains($html, 'Needs a closer look') && str_contains($html, 'Look at &lt;img src=x onerror=alert(1)&gt;.') && str_contains($html, 'More &lt;b&gt;words&lt;/b&gt;.') && !str_contains($html, '<img') && !str_contains($html, 'href="https'), 'is text: no markup, no link');
+ft_check(str_contains($html, 'href="westy_diag.php?session=') && preg_match('~<dt>Email</dt><dd>Sent at \d\d:\d\d UTC\.</dd>~', $html) === 1, 'with the way to its checks and what became of the email');
+$with(['customer_incidents_enabled' => true]);
+ft_check(!str_contains($send(3, $threat)[1], 'westy-threat') && $send(3, $card)[0] === 404 && $send(3, 'westy_threat.php', $ask)[0] === 404, 'switched off again, all of it is gone');
+ft_same([], $asked(), 'and Bitdefender was never asked');
 $with([]);
 unset($raw['customer_incidents_enabled']);
 $pdo->exec("DELETE FROM bitdefender_saved_status WHERE kind='incidents'");
