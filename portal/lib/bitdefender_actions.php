@@ -19,10 +19,10 @@ require_once __DIR__ . '/mailer.php';
 
 /** Kind => feature: its switch in the configuration. label: what was asked. done: what came of it; %s is the subject's name. */
 const MP_BD_ACTION_KINDS = [
-    'isolate' => ['feature' => 'isolation', 'label' => 'Cut off from the network', 'done' => '%s is cut off from the network'],
-    'reconnect' => ['feature' => 'isolation', 'label' => 'Reconnect to the network', 'done' => '%s is connected to the network again'],
-    'exclusion_add' => ['feature' => 'exclusions', 'label' => 'Exclude an alert', 'done' => '%s is excluded'],
-    'exclusion_remove' => ['feature' => 'exclusions', 'label' => 'Remove an exclusion', 'done' => 'This exclusion of %s is removed'],
+    'isolate' => ['feature' => 'isolation', 'label' => 'Cut off from the network', 'done' => '%s was cut off from the network'],
+    'reconnect' => ['feature' => 'isolation', 'label' => 'Reconnect to the network', 'done' => '%s was connected to the network again'],
+    'exclusion_add' => ['feature' => 'exclusions', 'label' => 'Exclude an alert', 'done' => '%s was excluded'],
+    'exclusion_remove' => ['feature' => 'exclusions', 'label' => 'Remove an exclusion', 'done' => 'This exclusion of %s was removed'],
 ];
 /** Without a known outcome after this long, the email says so. */
 const MP_BD_ACTION_MAIL_AFTER_SECONDS = 900;
@@ -242,12 +242,10 @@ function mp_bd_action_others(array $request): string
     return $n === 0 ? '' : ($n === 1 ? '1 other company' : "$n other companies");
 }
 
-/** What came of a change that worked. A cut-off that is over is told as something of then: an email about it may be late. */
+/** What came of a change that worked, as something of then: an email may be late, and by then somebody may have done the opposite. */
 function mp_bd_action_done(array $row, string $subject): string
 {
-    return $row['kind'] === 'isolate' && $row['ended_at'] !== null
-        ? "$subject was cut off from the network. It is no longer cut off (known since " . substr($row['ended_at'], 0, 16) . ' UTC).'
-        : sprintf(MP_BD_ACTION_KINDS[$row['kind']]['done'], $subject) . '.';
+    return sprintf(MP_BD_ACTION_KINDS[$row['kind']]['done'], $subject) . '. Bitdefender confirmed it at ' . substr((string)$row['settled_at'], 0, 16) . ' UTC.';
 }
 
 /** Where one change stands, in one or two sentences. Escape it: the subject comes from a computer or from Bitdefender. */

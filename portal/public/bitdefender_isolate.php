@@ -72,7 +72,7 @@ if ($method === 'POST') {
 }
 
 // A request for the record it was linked to before says nothing about this one.
-$row = $record['ref'] === null ? null : mp_bd_action_latest(db(), $agentId, MP_BD_ISOLATION_KINDS, $record['ref']);
+$row = $record['ref'] === null ? null : mp_bd_isolation_last(db(), $agentId);
 $csrf = csrf_token();
 $control = $refusal = null;
 if ($live && $record['ref'] !== null) {
@@ -106,7 +106,7 @@ $notice = is_array($notice) && ($notice['tenant'] ?? null) === $tenantId && ($no
 if ($notice !== null) unset($_SESSION['bd_isolate_notice']);
 layout_header('Cut off from the network', $user);
 ?>
-<link rel="stylesheet" href="assets/css/bitdefender.css?v=17">
+<link rel="stylesheet" href="assets/css/bitdefender.css?v=18">
 <div class="bd-workspace">
   <p><a href="agent.php?id=<?= $agentId ?>">← <?= e(mp_bd_isolation_name($agent)) ?></a></p>
   <h1>Network of <?= e(mp_bd_isolation_name($agent)) ?></h1>

@@ -24,14 +24,19 @@
     return [...card.querySelectorAll('h2, [role="status"], [role="alert"]')].map((part) => part.textContent.trim().replace(/[.]$/, '')).join('. ');
   }
 
+  // Someone is about to press a button, is typing, or has typed something that is not sent yet.
+  function busy(card) {
+    return card.querySelector('[data-bd-sent], input:focus') || [...card.querySelectorAll('input:not([type="hidden"])')].some((input) => input.value !== input.defaultValue);
+  }
+
   function again(seconds) { window.setTimeout(load, seconds * 1000); }
 
   async function load() {
     const card = section();
     if (!card) return;
     source = card.dataset.bdActionSrc || source;
-    // Nobody is looking, or someone is about to press a button or is typing.
-    if (document.hidden || card.querySelector('[data-bd-sent], input:focus')) return again(5);
+    // Nobody is looking, or it would take something away.
+    if (document.hidden || busy(card)) return again(5);
     const controller = new AbortController();
     const timer = window.setTimeout(() => controller.abort(), 100000);
     try {
@@ -47,7 +52,7 @@
       if (response.status === 503 && card.dataset.bdAgain && next.dataset.bdAgain) throw new Error('No answer');
       if (card.querySelector('[data-bd-sent]')) return;
       // Someone began to type while the answer was on its way.
-      if (card.querySelector('input:focus')) return again(5);
+      if (busy(card)) return again(5);
       const focused = card.contains(document.activeElement) ? document.activeElement.id : '';
       const said = words(card);
       card.replaceWith(next);

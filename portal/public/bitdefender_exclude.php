@@ -72,7 +72,7 @@ if (!$read['ok']) http_response_code(503);
 // Drawn as a secret page, like the threat itself: no other script beside what Bitdefender reports.
 layout_header('Exclude an alert', $user, false, true);
 ?>
-<link rel="stylesheet" href="assets/css/bitdefender.css?v=17">
+<link rel="stylesheet" href="assets/css/bitdefender.css?v=18">
 <div class="bd-workspace">
   <p><a href="<?= e(mp_bd_threat_url($clientId, $ref)) ?>">← Threat</a></p>
   <h1>Exclude an alert</h1>

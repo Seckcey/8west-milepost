@@ -92,7 +92,7 @@ $notice = is_array($notice) && ($notice['tenant'] ?? null) === $tenantId ? $noti
 if ($notice !== null) unset($_SESSION['bd_exclusion_notice']);
 layout_header('Excluded alerts', $user);
 ?>
-<link rel="stylesheet" href="assets/css/bitdefender.css?v=17">
+<link rel="stylesheet" href="assets/css/bitdefender.css?v=18">
 <div class="bd-workspace">
   <p><a href="<?= e(mp_bd_workspace_url('threats')) ?>">← Threats</a></p>
   <h1>Excluded alerts</h1>

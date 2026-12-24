@@ -62,13 +62,12 @@ function mp_bd_isolation_record(PDO $pdo, string $slug, array $raw, array $agent
     };
 }
 
-/** mp_bd_isolation_record() for a computer by its number, or null when this is switched off or there is no such computer. */
+/** mp_bd_isolation_record() for a computer by its number, or null when there is no such computer. Whether cutting off is switched on makes no difference. */
 function mp_bd_isolation_now(PDO $pdo, int $agentId): ?array
 {
+    $agent = mp_bd_isolation_computer($pdo, (string)$agentId);
     $raw = cfg('security_gateway', []);
-    $slug = (string)bd_deploy_tenant_slug($pdo, tenant_require());
-    $agent = is_array($raw) && mp_bd_actions_config($slug, $raw, 'isolation') !== null ? mp_bd_isolation_computer($pdo, (string)$agentId) : null;
-    return $agent === null ? null : mp_bd_isolation_record($pdo, $slug, $raw, $agent);
+    return $agent === null ? null : mp_bd_isolation_record($pdo, (string)bd_deploy_tenant_slug($pdo, tenant_require()), is_array($raw) ? $raw : [], $agent);
 }
 
 /** The record it has right now, or null when Milepost can't tell. */
@@ -77,11 +76,38 @@ function mp_bd_isolation_ref(PDO $pdo, int $agentId): ?string
     return mp_bd_isolation_now($pdo, $agentId)['ref'] ?? null;
 }
 
-/** Whether a saved request for this record is about this computer. Without a list to tell from it still is; once staff said that the record is not this computer, it is not. */
-function mp_bd_isolation_about(PDO $pdo, int $agentId, string $target): bool
+/**
+ * The one decision whether what is known about a record at Bitdefender counts for a computer. Everything that tells from a saved
+ * request whether a computer is cut off asks here:
+ *   1. Staff called it an old record of this computer: never, whatever else is known or switched on.
+ *   2. The client's list of computers can't be used right now: it counts. A real cut-off must not be forgotten over that.
+ *   3. By that list: only the record that the computer has now, or, while it can't be told which one that is, any that is linked to it.
+ */
+function mp_bd_isolation_counts(PDO $pdo, int $agentId, string $target): bool
 {
+    try { $answers = bd_match_decision_rows($pdo); }
+    catch (BdMatchAnswersUnavailable) { return false; }
+    $answers = array_column(array_filter($answers, static fn(array $row): bool => $row['agent_id'] === $agentId && $row['endpoint_ref'] === $target), 'decision');
+    // A record can have an answer for each company it was in. "Same computer" for the client it has now links it, also in bd_deploy_links_from().
+    if (in_array('old_record', $answers, true) && !in_array('same_computer', $answers, true)) return false;
     $now = mp_bd_isolation_now($pdo, $agentId);
     return ($now['linked'] ?? null) === null || ($now['ref'] !== null ? $target === $now['ref'] : in_array($target, $now['linked'], true));
+}
+
+/** The last request that counts for this computer, or null. */
+function mp_bd_isolation_last(PDO $pdo, int $agentId): ?array
+{
+    try {
+        $st = tenant_prepare($pdo, "SELECT target_ref FROM bitdefender_actions WHERE tenant_id = :tenant AND agent_id = :agent AND kind IN ('isolate','reconnect')
+            GROUP BY target_ref ORDER BY MAX(id) DESC");
+        $st->execute(['tenant' => tenant_require(), 'agent' => $agentId]);
+        $targets = $st->fetchAll(PDO::FETCH_COLUMN);
+    } catch (PDOException $e) {
+        if (mp_bd_action_storage_missing($e)) return null;
+        throw $e;
+    }
+    foreach ($targets as $target) if (mp_bd_isolation_counts($pdo, $agentId, (string)$target)) return mp_bd_action_latest($pdo, $agentId, MP_BD_ISOLATION_KINDS, (string)$target);
+    return null;
 }
 
 /** Bitdefender has taken the last request and is not done with it. */
@@ -136,8 +162,7 @@ function mp_bd_isolation_line(?array $row): string
 /** Milepost's own record of one computer: the last request, and whether it is cut off (mp_bd_cut_off_computers()). */
 function mp_bd_isolation_known(PDO $pdo, int $agentId): array
 {
-    $row = mp_bd_action_latest($pdo, $agentId, MP_BD_ISOLATION_KINDS, mp_bd_isolation_ref($pdo, $agentId));
-    return ['row' => $row !== null && mp_bd_isolation_about($pdo, $agentId, $row['target_ref']) ? $row : null, 'cut' => mp_bd_cut_off_computers($pdo)[$agentId] ?? null];
+    return ['row' => mp_bd_isolation_last($pdo, $agentId), 'cut' => mp_bd_cut_off_computers($pdo)[$agentId] ?? null];
 }
 
 /** A card with the way in. It asks nobody: the state itself is on the page behind the button. $known: mp_bd_isolation_known() */
@@ -173,10 +198,10 @@ function mp_bd_isolation_render(array $m): void
     $asking = $live === null && $m['refusal'] === null && $m['record']['ref'] !== null;
     $isolated = $live['computer']['isolated'] ?? null;
     ?>
-  <section id="bd-isolation" class="bd-package"<?php if ($asking): ?> data-bd-action-src="<?= e($url . '&fragment=1') ?>"<?php endif; ?><?php if ($open): ?> data-bd-again="<?= $row['state'] === 'running' ? 5 : 30 ?>"<?php endif; ?>>
+  <section id="bd-isolation" class="bd-package"<?php if ($asking || $open): ?> data-bd-action-src="<?= e($url . '&fragment=1') ?>"<?php endif; ?><?php if ($open): ?> data-bd-again="<?= $row['state'] === 'running' ? 5 : 30 ?>"<?php endif; ?>>
     <?php if ($m['record']['ref'] === null): ?><p class="bd-notice"><?= e($m['record']['why']) ?></p>
     <?php elseif ($m['refusal'] !== null): ?><p class="bd-notice" role="alert"><?= e($m['refusal']) ?></p>
-    <?php if ($row !== null && ($open || in_array($row['state'], ['refused', 'failed', 'unknown'], true))): ?><p>The last request. <?= e(mp_bd_action_text($row)) ?></p>
+    <?php if ($row !== null && ($open || in_array($row['state'], ['refused', 'failed', 'unknown'], true))): ?><p role="status">The last request. <?= e(mp_bd_action_text($row)) ?></p>
     <?php elseif (($line = mp_bd_isolation_line($row)) !== ''): ?><p>Milepost's own record: <?= e($line) ?></p><?php endif; ?>
     <p><a class="btn-ghost" href="<?= e($url) ?>">Try again</a></p>
     <?php elseif ($asking): ?>
@@ -184,7 +209,7 @@ function mp_bd_isolation_render(array $m): void
     <noscript><a class="btn-primary" href="<?= e($url . '&live=1') ?>">Show its state</a></noscript>
     <?php elseif ($live === []): ?>
     <h2><span class="tag tag-running"><?= $row['kind'] === 'isolate' ? 'Being cut off' : 'Being reconnected' ?></span></h2>
-    <p class="bd-notice" role="status"><?= e(mp_bd_action_text($row)) ?><?php if ((json_decode((string)$row['result_json'], true)['progress'] ?? '') === 'queued'): ?> The computer has not picked it up yet. It may be off.<?php endif; ?></p>
+    <p class="bd-notice" role="status"><?= e(mp_bd_action_text($row)) ?><?php if ($row['reason'] !== 'no_lookup' && (json_decode((string)$row['result_json'], true)['progress'] ?? '') === 'queued'): ?> The computer has not picked it up yet. It may be off.<?php endif; ?></p>
     <?php if ($m['admin'] && $row['kind'] === 'isolate') mp_bd_isolation_reconnect($m, (string)json_decode($row['request_json'], true)['computer_name']); ?>
     <?php else: $computer = $live['computer']; ?>
     <h2><?= $isolated === null ? '<span class="tag">Can\'t tell</span>' : ($isolated ? '<span class="tag tag-st-open">Cut off from the network</span>' : '<span class="tag tag-st-resolved">Not cut off</span>') ?></h2>
@@ -248,7 +273,7 @@ function mp_bd_isolation_forms(array $m): void
         <?php if (mp_bd_isolation_server($live, $m['agent'])): ?>
         <p class="bd-notice"><strong>This is a server.</strong> Everyone who uses it loses it.</p>
         <label for="bd-typed-name">Type <?= e($name) ?> to confirm</label>
-        <input id="bd-typed-name" name="typed_name" required autocomplete="off" spellcheck="false">
+        <input class="bd-typed" id="bd-typed-name" name="typed_name" required autocomplete="off" spellcheck="false">
         <?php endif; ?>
         <button class="btn-danger" type="submit" id="bd-do-isolate">Cut off from the network</button>
       </form>

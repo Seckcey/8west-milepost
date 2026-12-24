@@ -79,7 +79,7 @@ function mp_bd_exclude_url(int $clientId, string $incident): string
 function mp_bd_exclude_render(array $m): void
 {
     ?>
-    <form method="post" action="<?= e(mp_bd_exclude_url($m['clientId'], $m['incident'])) ?>" class="bd-package" data-bd-action-form>
+    <form method="post" action="<?= e(mp_bd_exclude_url($m['clientId'], $m['incident'])) ?>" class="bd-package bd-choose" data-bd-action-form>
       <input type="hidden" name="csrf" value="<?= e($m['csrf']) ?>">
       <input type="hidden" name="form" value="<?= e(mp_bd_action_form()) ?>">
       <?php if (count($m['alerts']) === 1): ?>
@@ -88,13 +88,13 @@ function mp_bd_exclude_render(array $m): void
       <?php else: ?>
       <fieldset><legend>Which alert?</legend>
         <?php foreach ($m['alerts'] as $hash => $name): ?>
-        <label class="lbl cp-block"><input type="radio" name="alert" value="<?= e((string)$hash) ?>" required> <?= e($name) ?></label>
+        <label class="check"><input type="radio" name="alert" value="<?= e((string)$hash) ?>" required> <span><?= e($name) ?></span></label>
         <?php endforeach; ?>
       </fieldset>
       <?php endif; ?>
       <fieldset><legend>For which clients?</legend>
         <?php foreach ($m['clients'] as $id => $client): ?>
-        <label class="lbl cp-block"><input type="checkbox" name="clients[]" value="<?= (int)$id ?>"<?= in_array($id, $m['chosen'], true) ? ' checked' : '' ?>> <?= e($client['name']) ?></label>
+        <label class="check"><input type="checkbox" name="clients[]" value="<?= (int)$id ?>"<?= in_array($id, $m['chosen'], true) ? ' checked' : '' ?>> <span><?= e($client['name']) ?></span></label>
         <?php endforeach; ?>
       </fieldset>
       <h2>What Bitdefender stops reporting</h2>
