@@ -419,8 +419,8 @@ ft_same('bitdefender_deploy_request', $audit(12)['action'], 'starts the installa
 $passed('a slow answer alone changes nothing');
 
 // Included protection can need no installation of its own. The list then says why, and never that one started.
-foreach ([20 => ['active', 'This computer already has its protection allocation. No second job was created.'],
-    24 => ['shared', 'This computer already uses its household protection allocation. No second job or seat was created.'], 25 => ['started', null]] as $id => [$outcome, $why]) {
+foreach ([20 => ['active', 'This computer already has its included protection. Nothing new was started.'],
+    24 => ['shared', 'This computer already uses its household&#039;s included protection. Nothing new was started.'], 25 => ['started', null]] as $id => [$outcome, $why]) {
     core_test_put("$app/allocation", $outcome);
     if ($id !== 20) $request($id);   // only now: each allocation asks the customer again which computers are new
     [$route, $form, $cookie] = $reviewed($id);
@@ -444,7 +444,7 @@ foreach (['refused', 'refused before'] as $outcome) {
     [$status, , $headers] = ft_test_request($route, 'POST', http_build_query($form), ['Content-Type: application/x-www-form-urlencoded', ...$cookie]);
     ft_same([303, bd_customer_install_url(1, 28), $jobs], [$status, $headers['location'] ?? '', $counts()[1]], "$outcome goes back to the computer");
     $html = ft_test_request(explode('#', bd_customer_install_url(1, 28))[0], 'GET', null, $cookie)[1];
-    ft_check(str_contains($html, 'The installation was refused before it started. Nothing was sent to this computer. An admin checks this client&#039;s plan and package in Client setup.')
+    ft_check(str_contains($html, 'The installation was refused before it started. Nothing was sent to this computer. Ask an administrator to check this client&#039;s plan and package in Client setup.')
         && !str_contains($html, 'Installation started'), "$outcome says what to do and starts nothing");
 }
 $list = ft_test_request(mp_bd_workspace_url('computers', 1), 'GET', null, $cookie);

@@ -462,7 +462,7 @@ bd_deploy_recover_from_job($p,bd_deploy_by_id($p,(int)$deploymentD['id']));
 $endedD=bd_deploy_by_id($p,(int)$deploymentD['id']);
 check($endedD['state']==='failed' && $endedD['link_delivered_at']===null,'no link left Milepost and the agent\'s later result changes nothing: '.$endedD['state_reason']);
 // That installation is over for certain. D's page says so, and the same replacement is recorded there again and installed.
-$failedText=static fn(array $agent):string=>e('The installation on '.($agent['display_name']?:$agent['hostname']).' failed or was canceled, so the included protection has not moved.');
+$failedText=static fn(array $agent):string=>e('The installation on '.($agent['display_name']?:$agent['hostname']).' failed or was canceled, so it did not move the included protection.');
 $seen=$reviewPage($agentD,1,str_repeat('b',48));
 check(str_contains($seen,$failedText($agentD).' You can record the replacement again.') && bd_test_form($seen,'replacement_finalize')===null
     && bd_test_button_confirms($seen,'replacement_propose','Record replacement') && str_contains($seen,'<option value="'.$agentB['id'].'">'),'the page of the new computer says that it failed and offers to record it again');

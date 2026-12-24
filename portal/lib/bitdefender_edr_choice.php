@@ -222,9 +222,9 @@ function mp_bd_edr_choice_render(array $m): void
         if ($blocked) {
             $status = 'EDR: On by default. This plan has no EDR, so packages are made without it.';
         } elseif ($reason === 'edr_off_essentials') {
-            $status = 'EDR: On by default. The last package was requested without EDR because the plan had no EDR then.';
+            $status = 'EDR: On by default, but the last package was requested without it because the plan had no EDR then. An administrator can save EDR on here to make a package with it.';
         } elseif ($reason === 'edr_off_license') {
-            $status = "EDR: On by default. The last package was requested without EDR because Bitdefender rejected EDR for this client's license.";
+            $status = "EDR: On by default, but the last package was requested without it because Bitdefender rejected EDR for this client's license. An administrator has to check the license in GravityZone. After that, saving EDR on here makes a package with it.";
         }
     }
     ?>

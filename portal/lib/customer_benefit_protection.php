@@ -762,23 +762,23 @@ function mp_cbp_handle_request(PDO $pdo, array $ctx, array $agentRow, array $use
         // The Gateway outcome stays readable by the same original key; nothing is retried here.
     }
     return match ($result['status']) {
-        'started' => $new ? ['ok', 'Protection was allocated and the installation was started. It runs on this computer at the next agent check-in.', $intent['intent_id'], 'started']
+        'started' => $new ? ['ok', 'The installation was started with the client\'s included protection. It runs on this computer at the next agent check-in.', $intent['intent_id'], 'started']
             : ['ok', BD_DEPLOY_ALREADY_RECORDED, $intent['intent_id'], 'recorded'],
-        'active' => ['ok', 'This computer already has its protection allocation. No second job was created.', $intent['intent_id'], 'not_needed'],
-        'shared' => ['ok', 'This computer already uses its household protection allocation. No second job or seat was created.', $intent['intent_id'], 'not_needed'],
+        'active' => ['ok', 'This computer already has its included protection. Nothing new was started.', $intent['intent_id'], 'not_needed'],
+        'shared' => ['ok', 'This computer already uses its household\'s included protection. Nothing new was started.', $intent['intent_id'], 'not_needed'],
         'refused' => ['err', match (true) {
             $result['refusal'] === 'earlier' => 'An earlier request for this computer has ended, and nothing was sent for this one. Review the installation again.',
-            $result['refusal'] === 'benefit' => 'The customer benefit does not currently allow protection for this computer. Nothing was sent to it.',
+            $result['refusal'] === 'benefit' => 'The customer\'s benefit does not cover this computer right now. Nothing was sent to it. An administrator has to check the benefit.',
             // Closed by the Gateway's read-back after a lost answer (mp_cbp_bridge_read): Bitdefender refused nothing.
             (mp_cprp_intent($pdo, (string)$intent['intent_id'])['disposition'] ?? null) === 'start_closed'
                 => 'This request was not started in time, so it is closed. Nothing was sent to this computer. Review the installation again.',
-            default => 'The installation was refused before it started. Nothing was sent to this computer. An admin checks this client\'s plan and package in Client setup. Then review the installation again.',
+            default => 'The installation was refused before it started. Nothing was sent to this computer. Ask an administrator to check this client\'s plan and package in Client setup. Then review the installation again.',
         }, $intent['intent_id']],
-        'conflict' => ['err', 'This computer or request conflicts with an existing protection allocation. Nothing new was started.', $intent['intent_id']],
+        'conflict' => ['err', 'This request conflicts with an earlier one for this computer\'s included protection. Nothing new was started. An administrator has to check it.', $intent['intent_id']],
         default => ['err', (mp_cprp_intent($pdo, (string)$intent['intent_id'])['disposition'] ?? null) === 'job_created'
-            ? 'This installation was started. Only its confirmation is still missing. Nothing was started twice.'
+            ? 'This installation was already started. Only its confirmation is still missing, and Milepost gets that by itself. Nothing was started twice.'
             // bd_worker_confirm_included repeats this request once its review is over: 15 minutes at most, and the next run of the job.
-            : 'It is not known yet whether this installation was started. Milepost asks again by itself within about 20 minutes, and starts nothing twice. Review the installation again after that.', $intent['intent_id']],
+            : 'It is not known yet whether this installation was started. Milepost asks again by itself within about 20 minutes and starts nothing twice. Wait until then, and then review the installation again.', $intent['intent_id']],
     };
 }
 

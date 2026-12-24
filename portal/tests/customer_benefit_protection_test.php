@@ -469,7 +469,7 @@ $first = mp_cbp_handle_request($pdo, $ctxFor(16), $row(16), $tech, $customer, $p
 $again = mp_cbp_handle_request($pdo, $ctxFor(16), $row(16), $tech, $customer, $package, $together, $transport);
 benefit_check([$first[0], $other[3], $again[3]] === ['err', 'started', 'recorded'] && benefit_count($pdo, 'jobs') === 4,
     'an answer that is lost and asked for again starts and tells nothing twice');
-benefit_check($first[1] === 'This installation was started. Only its confirmation is still missing. Nothing was started twice.', 'and whoever lost it is told what Milepost knows itself');
+benefit_check($first[1] === 'This installation was already started. Only its confirmation is still missing, and Milepost gets that by itself. Nothing was started twice.', 'and whoever lost it is told what Milepost knows itself');
 // The installation is there already, and only the answer about it is still on its way to the first. The second finds it and leaves the telling to the first.
 $outcome = static fn(string $id): array => tenant_query($pdo, 'SELECT gateway_outcome, allocation_id IS NOT NULL AS allocated FROM customer_benefit_protection_intents WHERE tenant_id = ? AND intent_id = ?', [7, $id])->fetch(PDO::FETCH_NUM);
 foreach (['arrives' => [['ok', 'started'], 'started'], 'is lost' => [['err', null], 'unknown']] as $label => [$told, $stored]) foreach (['', ' after a try that reached nobody'] as $tried) {
@@ -509,7 +509,7 @@ foreach (['active' => ['active', 'shared'], 'unresolved' => ['active', 'shared']
 // Bitdefender's side is the reason. The same confirmation again is answered 200, and still nothing was started.
 $jobs = benefit_count($pdo, 'jobs');
 $refusedReview = $review();
-$provider = 'The installation was refused before it started. Nothing was sent to this computer. An admin checks this client\'s plan and package in Client setup. Then review the installation again.';
+$provider = 'The installation was refused before it started. Nothing was sent to this computer. Ask an administrator to check this client\'s plan and package in Client setup. Then review the installation again.';
 foreach (['the first answer' => 422, 'the same confirmation again' => 200] as $label => $status) {
     $told = mp_cbp_handle_request($pdo, $ctxFor(14), $row(14), $tech, $customer, $package, $refusedReview, $answers('rejected', true, $status));
     benefit_check($told === ['err', $provider, $told[2]] && $outcome($told[2]) === ['refused', 0] && benefit_count($pdo, 'jobs') === $jobs, "$label: refused, and it says why");
@@ -521,7 +521,7 @@ foreach (['rejected', 'released', 'replaced'] as $state) {
 }
 $benefitText = static fn(int $status): array => mp_cbp_handle_request($pdo, $ctxFor(14), $row(14), $tech, $customer, $package, $review(),
     static fn(): array => ['status' => $status, 'error' => '', 'body' => '{"error":"refused"}']);
-benefit_check($benefitText(403)[1] === 'The customer benefit does not currently allow protection for this computer. Nothing was sent to it.', 'the benefit itself is the reason of a 403');
+benefit_check($benefitText(403)[1] === 'The customer\'s benefit does not cover this computer right now. Nothing was sent to it. An administrator has to check the benefit.', 'the benefit itself is the reason of a 403');
 // Its first answer was lost and nothing was started in time. Bitdefender has nothing to do with that.
 $lateReview = $review();
 $lateId = mp_cbp_handle_request($pdo, $ctxFor(14), $row(14), $tech, $customer, $package, $lateReview, $lost)[2];
@@ -682,7 +682,7 @@ $asks = static fn(): array => mp_cbp_handle_request($pdo, $ctxFor(16), $row(16),
 $ends = static fn(string $id): bool => $pdo->prepare('UPDATE customer_benefit_protection_intents SET review_expires_at = ? WHERE intent_id = ?')->execute([$ago(1), $id]);
 $repeats = static function () use (&$gateway, $pdo, $service): array { $gateway['asked'] = []; return array_values(bd_worker_confirm_included($pdo, $service)); };
 $jobs = benefit_count($pdo, 'jobs');
-$open = 'It is not known yet whether this installation was started. Milepost asks again by itself within about 20 minutes, and starts nothing twice. Review the installation again after that.';
+$open = 'It is not known yet whether this installation was started. Milepost asks again by itself within about 20 minutes and starts nothing twice. Wait until then, and then review the installation again.';
 $one = $asks();
 benefit_check($one === ['err', $open, $one[2]] && $outcome($one[2]) === ['unknown', 0] && $repeats() === [0, 0], 'the outcome is open, and while its review lasts the job leaves it alone');
 $ends($one[2]);

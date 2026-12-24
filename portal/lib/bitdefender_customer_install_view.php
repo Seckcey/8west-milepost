@@ -227,11 +227,15 @@ function bd_customer_replacement_render(array $m, array $context): void
             'proposed', 'prepared' => $named ? "Recorded: $name replaces $from. Nothing is installed yet. Next is step 3." : 'Replacement recorded. Not installed yet.',
             'job_created' => $installing ? "Bitdefender is being installed on $name. Next is step 4. Until then the included protection has not moved."
                 : 'Installation started for the moved protection. Finish the replacement once this computer is protected.',
-            'failed' => "The installation on $name failed or was canceled, so the included protection has not moved." . ($again ? ' You can record the replacement again.' : ''),
+            'failed' => "The installation on $name failed or was canceled, so it did not move the included protection." . match (true) {
+                $again => ' You can record the replacement again.',
+                $mayRecord && $from !== '' => " $from can't be recorded again: its included protection has moved to another computer, or is moving there now. Record another old computer only if $name replaces that one.",
+                default => '',
+            },
             'completed' => "Replacement finished. The client's included protection now belongs to $name.",
             default => 'This replacement was withdrawn by a newer one. Nothing was installed for it.' . ($again ? ' If this is the right computer after all, record it again.' : ''),
         }) ?></p>
-        <?php if ($from !== '' && !$named): ?><p>Old computer: <strong><?= e($from) ?></strong></p><?php endif; ?>
+        <?php if ($from !== '' && !$named): ?><p><?= $step['state'] === 'failed' ? 'Recorded last time' : 'Old computer' ?>: <strong><?= e($from) ?></strong></p><?php endif; ?>
         <?php if ($refusal !== null): ?>
           <p><?= e(mp_cprp_reason_text($refusal)) ?><?= $mayRecord ? ' Record it again to go on. That replaces the earlier record.' : '' ?></p>
         <?php elseif ($next === 'install'): ?>
