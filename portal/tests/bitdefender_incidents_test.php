@@ -82,8 +82,8 @@ inc_check(mp_bd_incidents_read('tenant-a', $uuid, $raw, $transport)['ok'] === fa
 $node = bd_test_incident_node(2, ['trigger' => true, 'command' => str_repeat('c', 2000), 'path' => str_repeat('p', 1024), 'parent' => 'C:\\Windows\\explorer.exe', 'user' => 'EXAMPLE\\pat',
     'pid' => 0, 'size' => 1, 'port' => 443, 'sha256' => str_repeat('0', 64), 'address' => str_repeat('a', 1000), 'registry_path' => 'HKLM', 'registry_value' => 'Run', 'registry_data' => 'x', 'done' => ['quarantined', 'stop_failed']]);
 $full = ['summary' => array_fill(0, 20, str_repeat('s', 1000)), 'cause' => ['Because.'], 'techniques' => array_fill(0, 60, ['tactic' => 'Execution', 'code' => 'T1059', 'name' => 'Command and Scripting Interpreter']),
-    'nodes' => [bd_test_incident_node(1, ['at' => null]), $node], 'links' => [['from' => 'n1', 'to' => 'n2', 'at' => null], ['from' => 'n2', 'to' => 'n999', 'at' => '2026-12-21T09:00:00Z']],
-    'detections' => [['name' => 'Sample', 'by' => 'Advanced Threat Control', 'at' => null, 'nodes' => ['n2']]], 'cut' => ['nodes', 'text']];
+    'nodes' => [bd_test_incident_node(1, ['at' => null]), $node], 'links' => [['from' => 'n1', 'to' => 'n2', 'at' => null], ['from' => 'n2', 'to' => 'n1', 'at' => '2026-12-21T09:00:00Z']],
+    'detections' => [['name' => 'Sample', 'by' => 'Advanced Threat Control', 'at' => null, 'nodes' => ['n2']]], 'cut' => ['nodes', 'links', 'text']];
 $read = $one(bd_test_incident_detail($binding, bd_test_incident(7), $full));
 inc_check($read['ok'] && $read['data'] === ['incident' => bd_test_incident(7)] + $full, 'the details as they were sent');
 $bad = [['summary' => array_fill(0, 21, 's')], ['summary' => [str_repeat('s', 1001)]], ['cause' => 'text'], ['techniques' => array_fill(0, 61, ['tactic' => 'a', 'code' => 'b', 'name' => 'c'])],
