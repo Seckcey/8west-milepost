@@ -63,12 +63,13 @@ inc_check($refused(bd_test_incident_list($binding, [bd_test_incident(1), bd_test
 
 /* ── One value outside the contract refuses the whole answer ── */
 $bad = [['incident_ref' => 'inc_1'], ['number' => -1], ['number' => '7'], ['kind' => 'cloud'], ['status' => 'new'], ['action' => 'none'], ['score' => 0], ['score' => 101], ['score' => 5.5],
-    ['priority' => ''], ['name' => str_repeat('a', 201)], ['name' => "a\nb"], ['name' => "a\u{202E}b"], ['name' => "a\u{200B}b"], ['name' => null], ['attack_types' => ['a', 'b', 'c', 'd', 'e', 'f']],
+    ['priority' => ''], ['name' => str_repeat('a', 201)], ['name' => "a\nb"], ['name' => "a\u{202E}b"], ['name' => "a\u{200B}b"], ['name' => "a\u{061C}b"], ['name' => null], ['attack_types' => ['a', 'b', 'c', 'd', 'e', 'f']],
     ['attack_types' => [str_repeat('a', 61)]], ['attack_types' => ['x' => 'a']], ['created_at' => null], ['changed_at' => 'yesterday'], ['changed_at' => '2026-12-21 09:30:00'], ['closed_at' => ''],
-    ['computer' => null], ['computer' => ['endpoint_ref' => 'ep_1', 'name' => 'PC']], ['computer' => ['endpoint_ref' => 'ep_' . str_repeat('a', 32), 'name' => str_repeat('a', 256)]],
+    ['computer' => ['endpoint_ref' => 'ep_1', 'name' => 'PC']], ['computer' => ['endpoint_ref' => 'ep_' . str_repeat('a', 32), 'name' => str_repeat('a', 256)]],
     ['computer' => ['endpoint_ref' => 'ep_' . str_repeat('a', 32), 'name' => 'PC', 'ip' => '192.0.2.1']], ['computer_count' => -1], ['part_of' => ['inc_1']],
     ['part_of' => array_map('bd_test_incident_ref', range(1, 6))], ['raw_id' => 'x']];
 foreach ($bad as $n => $change) inc_check($refused(bd_test_incident_list($binding, [bd_test_incident(2), bd_test_incident(1, $change)])), "bad item $n: " . key($change));
+inc_check($list(bd_test_incident_list($binding, [bd_test_incident(1, ['computer' => null]), bd_test_incident(2)]))['ok'], 'one whose computer Bitdefender does not name costs nobody the list');
 inc_check($refused(bd_test_incident_list($binding, [bd_test_extended(1, ['computer' => bd_test_incident(1)['computer']])])), 'an extended incident has no one computer');
 $most = bd_test_incident(1, ['name' => str_repeat('é', 100), 'attack_types' => array_fill(0, 5, str_repeat('a', 60)), 'score' => 100, 'number' => 0,
     'computer' => ['endpoint_ref' => 'ep_' . str_repeat('a', 32), 'name' => str_repeat('a', 255)], 'part_of' => array_map('bd_test_incident_ref', range(1, 5))]);

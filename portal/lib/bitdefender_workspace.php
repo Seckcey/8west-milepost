@@ -5,7 +5,7 @@ require_once __DIR__ . '/security_gateway.php';
 
 // The list of computers is the landing view. The keys are the URLs other pages link to: they do not change.
 const MP_BD_WORKSPACE_TABS = [
-    'computers' => 'Computers', 'products' => 'Packages',
+    'computers' => 'Computers', 'threats' => 'Threats', 'products' => 'Packages',
     'deployments' => 'Install history', 'billing' => 'Licenses', 'setup' => 'Client setup',
 ];
 
@@ -22,19 +22,19 @@ function mp_bd_workspace_query(array $query): ?array
 {
     $tab = $query['tab'] ?? 'computers';
     if (!is_string($tab) || !isset(MP_BD_WORKSPACE_TABS[$tab])) return null;
-    $list = $tab === 'computers' && !isset($query['agent_id']) ? ['state', 'q', 'page'] : [];
+    $list = $tab === 'threats' || ($tab === 'computers' && !isset($query['agent_id'])) ? ['state', 'q', 'page'] : [];
     if (array_diff(array_keys($query), ['client_id', 'tab', 'agent_id', 'fragment', ...$list]) !== []) return null;
     $value = $query['client_id'] ?? '0';
     if (!is_string($value) || preg_match('/^(?:0|[1-9][0-9]{0,9})$/D', $value) !== 1) return null;
     $out = ['tab' => $tab, 'client_id' => (int)$value];
     if (isset($query['agent_id'])) {
-        if ($tab !== 'computers' || (int)$value <= 0 || !is_string($query['agent_id'])
+        if (!in_array($tab, ['computers', 'threats'], true) || (int)$value <= 0 || !is_string($query['agent_id'])
             || preg_match('/^[1-9][0-9]{0,9}$/D', $query['agent_id']) !== 1) return null;
         $out['agent_id'] = (int)$query['agent_id'];
     }
     if (isset($query['fragment'])) {
         // Install history is Milepost's own data: it has no saved answers that could get newer.
-        if ($query['fragment'] !== $tab || $tab === 'deployments' || isset($query['agent_id'])) return null;
+        if ($query['fragment'] !== $tab || $tab === 'deployments' || ($tab === 'computers' && isset($query['agent_id']))) return null;
         $out['fragment'] = $tab;
     }
     return $out;

@@ -54,7 +54,8 @@ test('saved status is only for showing: installation, claim, link and recovery c
     .map(file => `${folder}/${String(file).replace(/\\/g, '/')}`)).filter(file => file.endsWith('.php') && saved.test(code(read(file))));
   assert.deepEqual(files.sort(), ['cron/bitdefender_status_refresh.php', 'lib/bitdefender_saved_computers.php', 'lib/bitdefender_saved_refresh.php',
     'lib/bitdefender_saved_software.php', 'lib/bitdefender_saved_status.php', 'lib/bitdefender_saved_view.php', 'lib/bitdefender_setup_actions.php',
-    'lib/bitdefender_threat_alerts.php', 'lib/bitdefender_workspace_view.php', 'lib/tenancy.php', 'public/bitdefender.php', 'public/bitdefender_provision.php', 'public/bitdefender_refresh.php']);
+    'lib/bitdefender_threat_alerts.php', 'lib/bitdefender_threats.php', 'lib/bitdefender_workspace_view.php', 'lib/tenancy.php', 'public/bitdefender.php', 'public/bitdefender_provision.php',
+    'public/bitdefender_refresh.php', 'public/bitdefender_threat.php']);
   assert.doesNotMatch(post, saved, 'nothing submitted is decided from it');
   // After a change these two only ask again, or forget the answers about a client that has a new company.
   for (const file of ['lib/bitdefender_setup_actions.php', 'public/bitdefender_provision.php']) {
@@ -75,7 +76,8 @@ test('only the status check asks the Gateway the cheaper question, whose answer 
 test('checking status and drawing it changes nothing at Bitdefender and starts nothing on a computer', () => {
   for (const name of CHANGES) assert.ok(functions.has(name), `${name} is still the name to look for`);
   for (const file of ['public/bitdefender_refresh.php', 'cron/bitdefender_status_refresh.php', 'lib/bitdefender_saved_refresh.php',
-    'lib/bitdefender_saved_computers.php', 'lib/bitdefender_saved_status.php', 'lib/bitdefender_saved_software.php', 'lib/bitdefender_workspace_view.php']) {
+    'lib/bitdefender_saved_computers.php', 'lib/bitdefender_saved_status.php', 'lib/bitdefender_saved_software.php', 'lib/bitdefender_workspace_view.php',
+    'lib/bitdefender_threats.php', 'lib/bitdefender_incidents.php']) {
     const source = code(read(file));
     assert.equal(way(source, changes), '', file);
     assert.doesNotMatch(source, /\bjobs\b|\bmp_job_\w+\s*\(|\b(?:audit|mp_audit_write)\s*\(/, file);
@@ -119,10 +121,30 @@ test('the live review needs a signed-in operator, a plain GET and an owned compu
   assert.equal(way(source, name => ['bd_deploy_handle_request', 'bd_deploy_create', 'mp_cprp_handle_post'].includes(name)), '', 'it installs nothing');
 });
 
+test('the page of one threat asks once, writes one line without content, and keeps nothing', () => {
+  const source = code(read('public/bitdefender_threat.php'));
+  const steps = ['enforce_https();', '$user = require_login();', "['admin', 'tech'], true)", "!== 'GET'", 'http_response_code(405);', "header('Cache-Control: no-store, private');",
+    "array_diff(array_keys($_GET), ['client_id', 'incident', 'fragment', 'live']) === []", 'FROM clients WHERE id = :client AND tenant_id = :tenant', 'mp_bd_incidents_config($slug, $raw) === null',
+    'http_response_code(404);', 'tenant_bind($tenantId);', 'session_write_close();', 'mp_bd_incident_read(', 'bd_session_reopen(db(), $user);', 'audit('];
+  const places = steps.map(step => source.indexOf(step));
+  assert.ok(places.every(place => place >= 0), `missing: ${steps.filter((step, i) => places[i] < 0).join(', ')}`);
+  assert.deepEqual(places, [...places].sort((a, b) => a - b), 'in this order');
+  assert.deepEqual(source.match(/\b(?:audit|error_log)\([^;]*;/g), [`audit((int)$user['id'], null, 'bitdefender_threat_viewed', "client=$clientId incident=" . $details['incident']['number']);`]);
+  assert.match(source, /layout_header\('Threat', \$user, false, true, '', 'bitdefender_threat\.php'\);[\s\S]*layout_footer\(true\);/);
+  assert.doesNotMatch(source, /\$_POST|\$_REQUEST|\$_COOKIE|\$_SESSION|setcookie|file_put_contents/);
+  assert.equal(way(source, changes), '', 'it changes nothing');
+  assert.deepEqual([...named(source)].filter(name => online(name) || way(functions.get(name), online)), ['mp_bd_incident_read'], 'one way to Bitdefender');
+  // Only the page itself asks for the details.
+  const readers = ['lib', 'public', 'cron'].flatMap(folder => fs.readdirSync(path.join(PORTAL, folder), { recursive: true })
+    .map(file => `${folder}/${String(file).replace(/\\/g, '/')}`)).filter(file => file.endsWith('.php') && /\bmp_bd_incident_read\(/.test(code(read(file))));
+  assert.deepEqual(readers.sort(), ['lib/bitdefender_incidents.php', 'public/bitdefender_threat.php']);
+  assert.doesNotMatch(code(read('lib/bitdefender_threats.php')), /\b(?:INSERT|UPDATE|DELETE|REPLACE)\b|error_log|\$_SESSION/);
+});
+
 test('after Bitdefender answered, a page takes its session back only for the person who asked', () => {
   const store = code(read('lib/bitdefender_deploy_store.php'));
   assert.match(store, /function bd_session_reopen\([^)]*\): void\s*\{\s*session_start_secure\(\);[^}]*if \(bd_request_still_allowed\(\$pdo, \$user, \$roles\)\) return;\s*http_response_code\(403\);\s*exit\('Unavailable'\);\s*\}/);
-  for (const page of ['bitdefender', 'bitdefender_group', 'bitdefender_review', 'bitdefender_provision', 'bitdefender_provision_review']) {
+  for (const page of ['bitdefender', 'bitdefender_group', 'bitdefender_review', 'bitdefender_provision', 'bitdefender_provision_review', 'bitdefender_threat']) {
     const [, closed] = code(read(`public/${page}.php`)).split(/session_write_close\(\);([\s\S]*)/);
     assert.match(closed ?? '', /bd_session_reopen\(db\(\),|bd_group_return\(db\(\),/, page);
     assert.doesNotMatch(closed, /session_start/, page);

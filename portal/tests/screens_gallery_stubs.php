@@ -182,6 +182,15 @@ function mp_gallery_bitdefender_company(string $tenant, string $resource, callab
             return $reply(['binding' => $binding + ['tenant' => $tenant], 'source_mode' => 'live', 'changeable_to' => [],
                 'subscription' => ['protection_model' => 'mspSecurePlus', 'expired' => false, 'observed_at' => $iso(60)]]);
         }
+        if (str_starts_with($resource, "customers/$uuid/incidents")) {
+            if ($id === 30) return $reply(['error' => ['message' => 'refused', 'reason' => 'incidents_refused']], 409);
+            $items = $id === 10 ? mp_gallery_bitdefender_incidents($tenant, $iso) : [];
+            $answer = ['binding' => $binding + ['tenant' => $tenant], 'source_mode' => 'live', 'observed_at' => $iso(60)];
+            if ($resource === "customers/$uuid/incidents") return $reply($answer + ['open_total' => $items === [] ? 0 : 4, 'total' => count($items), 'items' => $items]);
+            $found = array_column($items, null, 'incident_ref')[basename($resource)] ?? null;
+            return $found === null ? $reply(['error' => ['message' => 'refused', 'reason' => 'incident_not_listed']], 409)
+                : $reply($answer + ['incident' => $found] + mp_gallery_bitdefender_story($iso));
+        }
         if (!in_array($resource, ["customers/$uuid/endpoints", "customers/$uuid/status-computers", "customers/$uuid/packages"], true)) continue;
         $modules = array_fill_keys(array_keys(mp_bd_workspace_module_labels()), 'enabled');
         if (str_ends_with($resource, '/packages')) {
@@ -213,6 +222,52 @@ function mp_gallery_bitdefender_company(string $tenant, string $resource, callab
     if ($resource !== 'customer-companies') return $reply([], 409);
     return $reply(['source_mode' => 'live', 'connection' => ['display_name' => 'Sample account', 'verified_at' => $iso(60)],
         'companies' => $companies, 'bindings' => $bindings]);
+}
+
+/** Client 10's incidents, the latest change first. */
+function mp_gallery_bitdefender_incidents(string $tenant, callable $iso): array
+{
+    $computers = array_values(array_filter(mp_gallery_bitdefender_endpoints($tenant, $iso, 10),
+        static fn(array $row): bool => !in_array($row['milepost_agent_id'], [1002, 1003, 1004, 1005, 1007], true)));
+    $on = static fn(int $n): array => array_intersect_key($computers[$n % count($computers)], ['endpoint_ref' => 1, 'name' => 1]);
+    $ref = static fn(int $n): string => 'inc_' . sprintf('%032x', $n);
+    $incident = static fn(int $n, int $ago, array $facts): array => $facts + ['incident_ref' => $ref($n), 'number' => 4100 + $n, 'kind' => 'endpoint', 'status' => 'open', 'action' => 'reported',
+        'score' => 60, 'priority' => 'unknown', 'name' => '', 'attack_types' => ['Malware'], 'created_at' => $iso($ago + 600), 'changed_at' => $iso($ago), 'closed_at' => null,
+        'computer' => $on($n), 'computer_count' => 1, 'part_of' => []];
+    return [
+        $incident(1, 900, ['score' => 92, 'action' => 'partially_blocked', 'status' => 'in_progress', 'priority' => 'high', 'name' => 'Sample.Ransom.Demo',
+            'attack_types' => ['Ransomware', 'Lateral movement'], 'part_of' => [$ref(2)]]),
+        $incident(2, 1800, ['kind' => 'extended', 'score' => 78, 'attack_types' => ['Lateral movement'], 'computer' => null, 'computer_count' => 3]),
+        $incident(3, 7200, ['action' => 'blocked', 'name' => 'Sample.Phishing.Document.With.A.Very.Long.Detection.Name.That.Has.To.Wrap', 'attack_types' => ['Phishing']]),
+        $incident(4, 86400, ['score' => null, 'attack_types' => [], 'computer' => ['endpoint_ref' => 'ep_' . str_repeat('f', 32), 'name' => 'OLD-LAPTOP']]),
+        $incident(5, 172800, ['score' => 35, 'status' => 'false_positive', 'closed_at' => $iso(172800), 'name' => 'Sample.Tool.Admin']),
+    ];
+}
+
+/** How a made-up incident unfolded. */
+function mp_gallery_bitdefender_story(callable $iso): array
+{
+    $node = static fn(int $n, string $kind, string $what, string $name, array $facts = []): array => $facts + ['id' => "n$n", 'kind' => $kind, 'what' => $what, 'name' => $name, 'trigger' => false,
+        'at' => $iso(1500 - $n * 10), 'path' => '', 'parent' => '', 'command' => '', 'user' => '', 'pid' => null, 'size' => null, 'port' => null, 'sha256' => '', 'address' => '',
+        'registry_path' => '', 'registry_value' => '', 'registry_data' => '', 'done' => []];
+    $link = static fn(int $from, int $to): array => ['from' => "n$from", 'to' => "n$to", 'at' => null];
+    $user = 'EXAMPLE\sample.user';
+    $folder = 'C:\Users\sample.user';
+    return ['summary' => ['A document started a script. The script downloaded a program that tried to encrypt files. Bitdefender stopped the script and moved the program to quarantine.'],
+        'cause' => ['The program changed many files in a short time.'],
+        'techniques' => [['tactic' => 'Execution', 'code' => 'T1059.001', 'name' => 'PowerShell'], ['tactic' => 'Impact', 'code' => 'T1486', 'name' => 'Data Encrypted for Impact']],
+        'nodes' => [$node(1, 'process', 'process', 'winword.exe', ['path' => 'C:\Program Files\Microsoft Office\winword.exe', 'user' => $user, 'pid' => 4120]),
+            $node(2, 'process', 'process', 'powershell.exe', ['trigger' => true, 'parent' => 'winword.exe', 'user' => $user, 'pid' => 5884, 'done' => ['stopped'],
+                'command' => 'powershell.exe -NoProfile -Command "Get-Item https://files.example.invalid/sample/update.bin" # <b>text from an attacker stays text</b> ' . str_repeat('0123456789abcdef', 12)]),
+            $node(3, 'address', 'domain', 'files.example.invalid', ['address' => '192.0.2.44', 'port' => 443]),
+            $node(4, 'process', 'process', 'update.exe', ['parent' => 'powershell.exe', 'path' => $folder . '\AppData\Local\Temp\update.exe', 'user' => $user, 'pid' => 6012, 'size' => 482304,
+                'sha256' => str_repeat('0a1b2c3d', 8), 'done' => ['quarantined', 'stop_failed']]),
+            $node(5, 'registry', 'registry', 'Run', ['registry_path' => 'HKCU\Software\Microsoft\Windows\CurrentVersion\Run', 'registry_value' => 'Updater', 'registry_data' => $folder . '\AppData\Local\Temp\update.exe']),
+            $node(6, 'file', 'file', 'invoice-december.docm', ['path' => $folder . '\Downloads\invoice-december.docm', 'size' => 91240, 'at' => null])],
+        'links' => [$link(1, 2), $link(2, 3), $link(2, 4), $link(4, 5)],
+        'detections' => [['name' => 'Suspicious script started by a document', 'by' => 'Advanced Threat Control', 'at' => $iso(1480), 'nodes' => ['n2']],
+            ['name' => 'Many files changed', 'by' => 'Ransomware mitigation', 'at' => $iso(1450), 'nodes' => ['n4']]],
+        'cut' => ['nodes']];
 }
 
 function mp_gallery_bitdefender_package(callable $iso): array

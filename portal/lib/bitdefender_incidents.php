@@ -30,7 +30,7 @@ function mp_bd_incidents_config(string $slug, array $raw): ?array
 function mp_bd_incident_text(mixed $value, int $max): bool
 {
     return mp_security_gateway_safe_text($value, $max) !== null
-        && preg_match('/[\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{2069}\x{FEFF}]/u', $value) === 0;
+        && preg_match('/[\x{061C}\x{200B}-\x{200F}\x{202A}-\x{202E}\x{2060}-\x{2069}\x{FEFF}]/u', $value) === 0;
 }
 
 /** A list of at most $max entries that all fit. */
@@ -67,8 +67,9 @@ function mp_bd_incident_valid(mixed $item): bool
         && $item['created_at'] !== null && mp_bd_incident_time($item['created_at'])
         && $item['changed_at'] !== null && mp_bd_incident_time($item['changed_at'])
         && mp_bd_incident_time($item['closed_at'])
-        && ($item['kind'] === 'extended' ? $computer === null : is_array($computer) && mp_security_gateway_keys_exact($computer, ['endpoint_ref', 'name'])
-            && mp_security_gateway_reference_valid($computer['endpoint_ref'], 'endpoint') && mp_bd_incident_text($computer['name'], 255))
+        // Bitdefender does not always name the computer.
+        && ($computer === null || ($item['kind'] === 'endpoint' && is_array($computer) && mp_security_gateway_keys_exact($computer, ['endpoint_ref', 'name'])
+            && mp_security_gateway_reference_valid($computer['endpoint_ref'], 'endpoint') && mp_bd_incident_text($computer['name'], 255)))
         && mp_bd_incident_count($item['computer_count'])
         && mp_bd_incident_all($item['part_of'], 5, static fn(mixed $ref): bool => mp_security_gateway_reference_valid($ref, 'incident'));
 }
