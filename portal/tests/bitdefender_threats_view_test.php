@@ -165,7 +165,7 @@ tv_check(substr_count($deep, 'class="bd-node ') === 200 && !str_contains($deep, 
 tv_check(preg_match('/customer/i', $html) === 0, 'staff pages say client');
 /* ── What an administrator can do from it ── */
 $own = ['nodes' => [bd_test_incident_node(1, ['parent' => MP_BD_AGENT_PATH])], 'links' => [], 'detections' => [['name' => 'Sample.Script', 'by' => '', 'at' => null, 'nodes' => ['n1']]]] + $details;
-$can = static fn(array $set = []): array => $set + ['admin' => true, 'isolation' => true, 'exclusions' => true, 'row' => null];
+$can = static fn(array $set = []): array => $set + ['admin' => true, 'isolation' => true, 'exclusions' => true, 'known' => ['row' => null, 'cut' => null]];
 tv_check(str_contains($page(), 'isolate a computer or stop a program, open it there') && !str_contains($page(), 'bitdefender_isolate.php'), 'nothing while it is switched off');
 $html = $page(['details' => $own, 'actions' => $can()]);
 tv_check(str_contains($html, 'To change its status or stop a program, open it there.') && str_contains($html, 'href="bitdefender_isolate.php?id=5"')

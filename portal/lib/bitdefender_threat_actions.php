@@ -10,14 +10,14 @@ function mp_bd_threat_actions(PDO $pdo, string $slug, array $raw, array $user, ?
     $isolation = mp_bd_actions_config($slug, $raw, 'isolation') !== null;
     $exclusions = mp_bd_actions_config($slug, $raw, 'exclusions') !== null;
     return !$isolation && !$exclusions ? null : ['admin' => ($user['role'] ?? '') === 'admin', 'isolation' => $isolation, 'exclusions' => $exclusions,
-        'row' => $isolation && $agent !== null ? mp_bd_action_latest($pdo, (int)$agent['id'], MP_BD_ISOLATION_KINDS) : null];
+        'known' => $isolation && $agent !== null ? mp_bd_isolation_known($pdo, (int)$agent['id']) : null];
 }
 
 /** @param array $m what mp_bd_threat_render() takes, with actions */
 function mp_bd_threat_actions_render(array $m): void
 {
-    ['admin' => $admin, 'isolation' => $isolation, 'exclusions' => $exclusions, 'row' => $row] = $m['actions'];
-    if ($isolation && $m['agent'] !== null) mp_bd_isolation_card($m['agent'], $row, $admin, 'Stop it from spreading');
+    ['admin' => $admin, 'isolation' => $isolation, 'exclusions' => $exclusions, 'known' => $known] = $m['actions'];
+    if ($isolation && $m['agent'] !== null) mp_bd_isolation_card($m['agent'], $known, $admin, 'Stop it from spreading');
     elseif ($isolation && $admin && $m['incident'] !== null) {
         echo '<section class="card"><h3>Stop it from spreading</h3><p>',
             ($m['details']['incident'] ?? $m['incident'])['kind'] === 'endpoint' ? "Milepost doesn't know which of your computers this is. Link it in Protection first, or cut it off in GravityZone."

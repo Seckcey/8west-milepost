@@ -184,13 +184,13 @@ function mp_bd_action_apply(PDO $pdo, array $row, array $answer, ?int $now = nul
 }
 
 /**
- * Bitdefender's own answer about a computer: it is cut off, or it is not. The rows that say it was cut off follow it. $before:
+ * Bitdefender's own answer about a computer: it is cut off (or it does not say), or it is not. The rows that say it was cut off follow it. $before:
  * a later request to cut it off is not over because an earlier reconnect worked.
  */
 function mp_bd_action_isolation_seen(PDO $pdo, string $endpoint, bool $isolated, ?int $now = null, ?int $before = null): void
 {
     tenant_prepare($pdo, 'UPDATE bitdefender_actions SET ' . ($isolated ? 'held_at' : 'ended_at') . " = :now
-        WHERE tenant_id = :tenant AND target_ref = :target AND kind = 'isolate' AND ended_at IS NULL AND " . ($before === null ? "state = 'done'" : "state <> 'refused' AND id < :before"))
+        WHERE tenant_id = :tenant AND target_ref = :target AND kind = 'isolate' AND ended_at IS NULL AND " . ($before === null ? "state IN ('done','unknown') AND settled_at IS NOT NULL" : "state <> 'refused' AND id < :before"))
         ->execute(['now' => gmdate('Y-m-d H:i:s', $now ?? time()), 'tenant' => tenant_require(), 'target' => $endpoint] + ($before === null ? [] : ['before' => $before]));
 }
 
@@ -298,12 +298,13 @@ function mp_bd_actions_pass(PDO $pdo, string $slug, array $raw, int $deadline, ?
             if (hrtime(true) >= $deadline) break;
             if (mp_bd_action_mail($pdo, $row, $send, $now) === 'sent') $count['mailed']++;
         }
-        // Someone may have reconnected it in GravityZone.
-        $held = $list("kind = 'isolate' AND state = 'done' AND ended_at IS NULL AND (held_at IS NULL OR held_at <= :due)", ['due' => gmdate('Y-m-d H:i:s', $now - MP_BD_ACTION_HELD_SECONDS)]);
+        // Someone may have reconnected it in GravityZone, or it was never known whether it is cut off.
+        $held = $list("kind = 'isolate' AND state IN ('done','unknown') AND settled_at IS NOT NULL AND ended_at IS NULL AND (held_at IS NULL OR held_at <= :due)", ['due' => gmdate('Y-m-d H:i:s', $now - MP_BD_ACTION_HELD_SECONDS)]);
         foreach ($held as $row) {
             if (hrtime(true) >= $deadline) break;
             $read = mp_bd_control_read($slug, $row['customer_id'], $row['target_ref'], $raw, $transport, $now);
-            if ($read['ok'] && $read['data']['computer']['isolated'] !== null) mp_bd_action_isolation_seen($pdo, $row['target_ref'], $read['data']['computer']['isolated'], $now);
+            // No answer changes nothing, and is asked for again after the same time.
+            mp_bd_action_isolation_seen($pdo, $row['target_ref'], !$read['ok'] || $read['data']['computer']['isolated'] !== false, $now);
         }
     } catch (PDOException $e) {
         if (!mp_bd_action_storage_missing($e)) throw $e;

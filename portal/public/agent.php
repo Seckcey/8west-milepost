@@ -1322,7 +1322,7 @@ $render_bitdefender = function () use ($user, $csrf, $agent): void {
         $raw = cfg('security_gateway', []);
         tenant_scope((int)$agent['tenant_id'], static function () use ($agent, $user, $raw): void {
             if (!is_array($raw) || mp_bd_actions_config((string)bd_deploy_tenant_slug(db(), tenant_require()), $raw, 'isolation') === null) return;
-            mp_bd_isolation_card($agent, mp_bd_action_latest(db(), (int)$agent['id'], MP_BD_ISOLATION_KINDS), ($user['role'] ?? '') === 'admin');
+            mp_bd_isolation_card($agent, mp_bd_isolation_known(db(), (int)$agent['id']), ($user['role'] ?? '') === 'admin');
         });
     } catch (Throwable $e) { /* The rest of the page does not depend on it. */ }
 };

@@ -6,6 +6,7 @@ declare(strict_types=1);
  */
 require_once __DIR__ . '/bitdefender_threats.php';
 require_once __DIR__ . '/bitdefender_actions.php';
+require_once __DIR__ . '/bitdefender_cut_off.php';
 
 const MP_BD_ISOLATION_KINDS = ['isolate', 'reconnect'];
 
@@ -106,18 +107,28 @@ function mp_bd_isolation_line(?array $row): string
     };
 }
 
-/** A card with the way in. It asks nobody: the state itself is on the page behind the button. $id: its anchor. */
-function mp_bd_isolation_card(array $agent, ?array $row, bool $admin, string $heading = 'Network'): void
+/** Milepost's own record of one computer: the last request, and whether it is cut off (mp_bd_cut_off_computers()). */
+function mp_bd_isolation_known(PDO $pdo, int $agentId): array
 {
+    return ['row' => mp_bd_action_latest($pdo, $agentId, MP_BD_ISOLATION_KINDS), 'cut' => mp_bd_cut_off_computers($pdo)[$agentId] ?? null];
+}
+
+/** A card with the way in. It asks nobody: the state itself is on the page behind the button. $known: mp_bd_isolation_known() */
+function mp_bd_isolation_card(array $agent, array $known, bool $admin, string $heading = 'Network'): void
+{
+    ['row' => $row, 'cut' => $cut] = $known;
     $line = mp_bd_isolation_line($row);
+    // The last request may be a reconnect that did not work: it is still cut off.
+    if ($cut !== null && $cut['sure'] && $row['kind'] === 'reconnect') {
+        $line = 'Cut off from the network since ' . mp_bd_workspace_time(gmdate('Y-m-d\TH:i:s\Z', (int)strtotime($cut['since'] . ' UTC'))) . '. ' . $line;
+    }
     if (!$admin && $line === '') return;
-    $cut = $row !== null && $row['kind'] === 'isolate' && !in_array($row['state'], ['refused', 'failed'], true) && $row['ended_at'] === null;
     ?>
   <section class="card" id="bitdefender-network">
     <h3><?= e($heading) ?></h3>
     <?php if ($line !== ''): ?><p><?= e($line) ?></p><?php endif; ?>
-    <?php if ($admin && !$cut): ?><p class="muted small">In an attack, Bitdefender can cut this computer off from the network, so that nothing spreads.</p><?php endif; ?>
-    <p><a class="btn-ghost" href="<?= e(mp_bd_isolation_url((int)$agent['id'])) ?>"><?= !$admin ? 'See its state' : ($cut ? 'Reconnect…' : 'Cut off from the network…') ?></a></p>
+    <?php if ($admin && $cut === null): ?><p class="muted small">In an attack, Bitdefender can cut this computer off from the network, so that nothing spreads.</p><?php endif; ?>
+    <p><a class="btn-ghost" href="<?= e(mp_bd_isolation_url((int)$agent['id'])) ?>"><?= !$admin ? 'See its state' : ($cut !== null ? 'Reconnect…' : 'Cut off from the network…') ?></a></p>
   </section>
 <?php
 }
