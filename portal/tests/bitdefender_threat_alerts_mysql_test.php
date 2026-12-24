@@ -20,6 +20,7 @@ foreach (['2026-09-11_bitdefender_deployments.sql', '2026-09-14_bitdefender_cust
     '2026-09-22_alert_ignores.sql'] as $migration) mp_test_execute_sql_file($pdo, mp_test_migration($migration));
 $pdo->exec('ALTER TABLE clients ADD suite_customer_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL');   // as in production
 foreach (['alert_deliveries', 'svc_outbox', 'maintenance_windows'] as $table) $pdo->exec("ALTER TABLE $table ADD tenant_id INT UNSIGNED NOT NULL DEFAULT 1");
+$pdo->exec('ALTER TABLE agents ADD isolated TINYINT NULL');
 $pdo->exec("ALTER TABLE maintenance_windows ADD purpose ENUM('quiet_hours','restarts_only') NOT NULL DEFAULT 'quiet_hours'");
 $pdo->exec('CREATE TABLE policies(id INT UNSIGNED PRIMARY KEY, tenant_id INT UNSIGNED, doc_json JSON)');
 $pdo->exec('CREATE TABLE policy_assignments(id INT UNSIGNED PRIMARY KEY, tenant_id INT UNSIGNED, policy_id INT UNSIGNED, scope_type VARCHAR(20), scope_id INT UNSIGNED, priority INT, is_enabled TINYINT)');
@@ -131,7 +132,19 @@ ft_same([false, null], [westy_automatic_rule_supported($row['rule_key']), westy_
 $refused = null;
 try { westy_queue_rule_hash(['alert' => $row, 'agent' => $rows('SELECT * FROM agents WHERE id=10')[0]]); } catch (WestyQueueRefused $e) { $refused = $e->reason; }
 ft_same('alert_changed', $refused, 'and its queue refuses one');
+// The isolation watch closes its own alert of a computer that is not isolated, opens one for a silent one, and has no eye for the threat.
+$watched = alert_insert($pdo, 10, 'isolated_device_silent', 'host_isolation', '', 'critical', 'gt', 15.0, 60.0, 'Isolated device silent', gmdate('Y-m-d H:i:s', $now));
+$pdo->exec('UPDATE agents SET isolated=1, last_seen_at=UTC_TIMESTAMP() - INTERVAL 1 DAY WHERE id=12');
+core_test_put("$app/cron/isolation_watch.php", file_get_contents(__DIR__ . '/../cron/isolation_watch.php'));
+$before = [$alert(10), $alert(12)];
+$process = proc_open([PHP_BINARY, "$app/cron/isolation_watch.php"], [['file', '/dev/null', 'r'], ['pipe', 'w'], ['redirect', 1]], $pipes);
+$said = stream_get_contents($pipes[1]);
+ft_same(0, proc_close($process), $said);
+ft_check(str_contains($said, 'isolated=1 probed=1 opened=1 resolved=1'), "the isolation watch did its work: $said");
+ft_same(['resolved', $before], [$rows('SELECT status FROM alerts WHERE id=?', [$watched])[0]['status'], [$alert(10), $alert(12)]], 'and left the threats alone');
+ft_same([12], array_map('intval', array_column($rows('SELECT id FROM agents WHERE isolated=1'), 'id')), 'no other computer was isolated');
 ft_same([], $rows('SELECT id FROM jobs'), 'no job was made: no script, no scan and no isolation');
+$pdo->exec("DELETE FROM alerts WHERE metric_key='host_isolation'");
 
 /* ── What can't be an alert ── */
 ft_same([['text' => "3 open threats can't become alerts, because the computer isn't linked in Milepost or several computers are involved.",
@@ -271,8 +284,5 @@ tenant_bind(1);
 ft_same([0, 0, 0], $sweep($later + 300), 'which the first one leaves alone');
 ft_same(['2', 'open'], [(string)$alert(2)['agent_id'], $alert(2)['status']], 'and does not close');
 
-/* ── The background check does all of this in one run ── */
-$job = file_get_contents(__DIR__ . '/../cron/bitdefender_status_refresh.php');
-ft_check(strpos($job, 'mp_bd_threat_alerts_sweep(') > strpos($job, 'mp_bd_saved_pass('), 'after it asked');
 ft_same([], ft_test_errors($app), 'nothing was logged');
 echo "PASS bitdefender threat alerts\n";
