@@ -99,7 +99,7 @@ $age = static function (int $seconds) use ($pdo): void { $pdo->exec("UPDATE bitd
 
 /* ── Every kind: what is kept, and what is not ── */
 foreach (MP_BD_SAVED_KINDS as $kind => [$aboutClient]) {
-    if ($kind === 'account_packages' || $kind === 'incidents') continue;   // incidents: bitdefender_threats_mysql_test.php
+    if (in_array($kind, ['account_packages', 'incidents', 'detections'], true)) continue;   // the last two: bitdefender_threats_mysql_test.php, bitdefender_events_mysql_test.php
     ft_same('saved', $refresh($aboutClient ? 1 : 0, $kind), "$kind is saved");
     $answer = $read($aboutClient ? 1 : 0, $kind);
     ft_same(['ok', 'current'], [$answer['state'], $answer['level']], "$kind can be read again");

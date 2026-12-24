@@ -71,6 +71,7 @@ function mp_bd_workspace_results(array $m): void
     match ($m['query']['tab']) {
         'computers' => mp_bd_saved_render_results($m['list'], $m['view'], $m['clientId'], $m['clientNames'], $m['now'], !isset($m['query']['agent_id'])),
         'threats' => mp_bd_threats_render_results($m['list'], $m['view'], $m['clientId'], $m['clientNames'], $m['now']),
+        'detections' => mp_bd_detections_render_results($m['list'], $m['view'], $m['clientId'], $m['clientNames'], $m['now']),
         'products' => mp_bd_workspace_package_results($m),
         'billing' => mp_bd_workspace_license_results($m),
         'setup' => mp_bd_workspace_setup_results($m),
@@ -311,9 +312,9 @@ function mp_bd_workspace_render(array $m): void
 <?php mp_bd_workspace_render_abilities($m['threats'] ?? false); ?>
   <?php /* Protection's parts (MP_BD_WORKSPACE_TABS) and its detailed reports, in the row of tabs
            security.php shows too; the page has already refused anyone else. */ ?>
-  <?= mp_tabs('Protection sections', mp_tab_family('protection', (array)($m['user'] ?? []), [], ['client' => (int)$clientId, 'provider' => $m['provider'] ?? '', 'threats' => $m['threats'] ?? false]), $tab) ?>
+  <?= mp_tabs('Protection sections', mp_tab_family('protection', (array)($m['user'] ?? []), [], ['client' => (int)$clientId, 'provider' => $m['provider'] ?? '', 'threats' => $m['threats'] ?? false, 'detections' => $m['detections'] ?? false]), $tab) ?>
   <?php /* The heading of the list names the client. */ ?>
-  <?php if ($clientId > 0 && !in_array($tab, ['computers', 'threats'], true)): ?><p class="bd-scope">Viewing <?= e($name) ?></p><?php endif; ?>
+  <?php if ($clientId > 0 && !in_array($tab, ['computers', 'threats', 'detections'], true)): ?><p class="bd-scope">Viewing <?= e($name) ?></p><?php endif; ?>
   <?php if ($m['notice'] !== null): ?><p class="bd-notice" role="<?= $m['notice']['ok'] ? 'status' : 'alert' ?>"><?= e($m['notice']['message']) ?></p><?php endif; ?>
   <?php foreach ($m['groupResults'] ?? [] as $result) bd_group_result_render($result); ?>
   <?php if (!$m['connected'] && in_array($tab, ['computers', 'billing'], true)): ?>
@@ -330,6 +331,9 @@ function mp_bd_workspace_render(array $m): void
   <?php elseif ($tab === 'threats'): ?>
 <?php mp_bd_saved_section('threats', $clientId, mp_bd_threats_heading($clientId, $m['clientNames']),
     mp_bd_threats_url($clientId, $m['view'], (int)($m['computer']['id'] ?? 0), true), $m['csrf'], static fn() => mp_bd_workspace_results($m)); ?>
+  <?php elseif ($tab === 'detections'): ?>
+<?php mp_bd_saved_section('detections', $clientId, mp_bd_detections_heading($clientId, $m['clientNames']),
+    mp_bd_detections_url($clientId, $m['view'], (int)($m['computer']['id'] ?? 0), true), $m['csrf'], static fn() => mp_bd_workspace_results($m)); ?>
   <?php elseif ($tab === 'products'): ?>
     <div class="bd-section-head"><h2>Packages and add-ons</h2><a href="<?= e(mp_bd_workspace_url('computers', $clientId)) ?>">View computers</a></div>
     <div class="bd-products">

@@ -796,6 +796,11 @@ return [
         // '2026-12-24T18:00:00Z'. An incident Bitdefender created at or after it gets one alert if it is Medium, High or
         // without a score and its computer is linked here. Empty or not a time: no alerts. Needs customer_incidents_enabled.
         'incident_alerts_since' => '',
+        // Protection > Detections, and threats that show up within a minute: what Bitdefender sends to the Security Gateway by
+        // itself. It only reads, and the Gateway answers from its own records. Exactly true switches it on, with
+        // customer_companies_enabled and customer_tenant_slugs. Threats are read again by it only with customer_incidents_enabled.
+        // The Gateway needs its own switch, GATEWAY_EVENT_PUSH_ENABLED. Off: no tab, and the Gateway is not asked.
+        'customer_events_enabled' => false,
         // Separate admin-only company/package creation identity. Enable after gateway migration 007.
         'customer_provisioning_enabled' => false,
         'customer_provisioning_key_id' => '',

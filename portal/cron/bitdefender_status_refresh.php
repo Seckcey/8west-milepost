@@ -4,7 +4,7 @@
  * minutes it asks what is due, the longest overdue first and a few clients' incidents at a time, slowly enough
  * that people and installations keep most of the provider's request allowance. From what is saved then it opens
  * and closes the alerts for threats, when they are switched on. It only reads from Bitdefender: it starts, repeats and
- * changes no installation.
+ * changes no installation. It also deletes saved detections that are too old, whether events are switched on or not.
  */
 declare(strict_types=1);
 if (PHP_SAPI !== 'cli') { http_response_code(404); exit; }
@@ -36,6 +36,7 @@ try {
         fwrite(STDOUT, "Bitdefender status: the previous run is still working.\n"); $mpHeartbeat?->finish(0); exit(0);
     }
     $total = ['software' => 0, 'saved' => 0, 'failed' => 0, 'skipped' => 0, 'calls' => 0, 'left' => 0, 'incidents' => 0];
+    if (($deleted = mp_bd_detections_delete_old($pdo)) > 0) $total['deleted'] = $deleted;
     $answered = null;   // whether any tenant got an answer lately; null while no tenant was looked at
     $slug = static function (int $tenant) use ($pdo, $config): ?string {
         $slug = bd_deploy_tenant_slug($pdo, $tenant);

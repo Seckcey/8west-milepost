@@ -35,6 +35,7 @@ function mp_bd_saved_config(string $slug, array $raw, string $kind): ?array
         'account_packages' => mp_security_gateway_deploy_config($raw),
         'companies', 'computers' => $customer,
         'incidents' => mp_bd_incidents_config($slug, $raw),
+        'detections' => mp_bd_events_config($slug, $raw),
         'packages' => $customer !== null && mp_security_gateway_tenant_allowed($slug, $customer) ? mp_security_gateway_deploy_config($raw) : null,
         'plan' => mp_bd_auto_config($raw),   // shown only beside the choice about EDR, which belongs to automatic setup
         'creations' => mp_bd_provision_config($raw),
@@ -52,7 +53,7 @@ function mp_bd_saved_transport(int $seconds, ?callable $transport = null): calla
 }
 
 /** Questions about the company a client is connected to. Without one, "not connected" is their answer. */
-const MP_BD_SAVED_ABOUT_COMPANY = ['computers', 'incidents', 'packages', 'plan'];
+const MP_BD_SAVED_ABOUT_COMPANY = ['computers', 'incidents', 'packages', 'plan', 'detections'];
 
 /** One live read as an outcome for mp_bd_saved_finish(). "Not connected" and "refused" are answers, not failures. */
 function mp_bd_saved_ask(string $slug, array $raw, string $kind, string $customer, array $config, callable $transport): array
@@ -67,6 +68,7 @@ function mp_bd_saved_ask(string $slug, array $raw, string $kind, string $custome
         'plan' => mp_bd_subscription_read($slug, $customer, $config, $transport),
         'creations' => mp_bd_provision_operations($slug, $customer, $config, $transport),
         'incidents' => mp_bd_incidents_read($slug, $customer, $raw, $transport),
+        'detections' => mp_bd_detections_read($slug, $customer, $raw, $transport),
     };
     $asked = [];
     if ($kind === 'computers' && ($read['error'] ?? '') === 'not_found' && !isset($read['reason'])) {
@@ -91,7 +93,7 @@ function mp_bd_saved_ask(string $slug, array $raw, string $kind, string $custome
 function mp_bd_saved_calls(string $kind, int $companies, int $items): int
 {
     return match ($kind) {
-        'summary', 'account_computers', 'creations' => 0,   // the Gateway answers these from its own records
+        'summary', 'account_computers', 'creations', 'detections' => 0,   // the Gateway answers these from its own records
         'account_packages' => 1 + $items,
         'companies' => 3 + $companies,
         'plan' => 4 + $companies,
@@ -268,9 +270,9 @@ function mp_bd_saved_pass(PDO $pdo, string $slug, array $raw, int $deadline, ?ca
  * The tenants whose status is kept, in the order of this run. Every run begins with another one: a tenant with many
  * clients can use up the time, and the others must not wait for it every time.
  */
-function mp_bd_saved_turns(array $tenants, int $now): array
+function mp_bd_saved_turns(array $tenants, int $now, int $every = MP_BD_SAVED_RUN_SECONDS): array
 {
-    $first = $tenants === [] ? 0 : intdiv($now, MP_BD_SAVED_RUN_SECONDS) % count($tenants);
+    $first = $tenants === [] ? 0 : intdiv($now, $every) % count($tenants);
     return [...array_slice($tenants, $first), ...array_slice($tenants, 0, $first)];
 }
 
@@ -278,6 +280,7 @@ function mp_bd_saved_turns(array $tenants, int $now): array
 const MP_BD_SAVED_TABS = [
     'computers' => [['summary', 'account_computers'], ['computers']],
     'threats' => [[], ['incidents']],
+    'detections' => [[], ['detections']],
     'products' => [['account_packages'], ['packages']],
     'billing' => [['summary'], []],
     'setup' => [['companies'], ['plan', 'creations']],
@@ -321,6 +324,8 @@ function mp_bd_saved_visit(PDO $pdo, string $slug, array $raw, string $tab, int 
     if (($results['computers'] ?? 'off') !== 'off' && ($saved[$clientId]['computers']['state'] ?? '') === 'ok') $results = ['computers' => $results['computers']];
     $out = ['result' => 'off', 'checked_at' => null, 'failure' => ''];
     foreach ($results as $kind => $result) {
+        // Of what is switched off, an old answer counts no more.
+        if ($result === 'off') continue;
         $answer = $saved[in_array($kind, $client, true) ? $clientId : 0][$kind] ?? null;
         // Someone else asked a moment ago and got no answer: that is still the news.
         if ($result === 'recent' && ($answer['failed_at'] ?? null) !== null) $results[$kind] = 'failed';

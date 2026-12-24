@@ -67,7 +67,7 @@ bd_workspace_check(!$noGuess[0]['milepost_linked'] && !$noGuess[1]['milepost_lin
 
 bd_workspace_check(mp_bd_workspace_query([]) === ['tab' => 'computers', 'client_id' => 0], 'default route is the list of computers');
 bd_workspace_check(mp_bd_workspace_url() === 'bitdefender.php?tab=computers&client_id=0' && mp_bd_workspace_url('products', 21) === 'bitdefender.php?tab=products&client_id=21', 'a bare link opens the list; a named tab keeps its URL');
-bd_workspace_check(MP_BD_WORKSPACE_TABS === ['computers' => 'Computers', 'threats' => 'Threats', 'products' => 'Packages', 'deployments' => 'Install history', 'billing' => 'Licenses', 'setup' => 'Client setup'],
+bd_workspace_check(MP_BD_WORKSPACE_TABS === ['computers' => 'Computers', 'threats' => 'Threats', 'detections' => 'Detections', 'products' => 'Packages', 'deployments' => 'Install history', 'billing' => 'Licenses', 'setup' => 'Client setup'],
     'the tab keys are the ones other pages link to, and the list comes first');
 bd_workspace_check(mp_bd_workspace_query(['tab' => 'billing', 'client_id' => '21'])['client_id'] === 21, 'canonical client selection');
 foreach ([['tenant_id' => '8'], ['client_id' => ['21']], ['client_id' => '-1'], ['client_id' => '01'], ['tab' => ['billing']], ['tab' => 'https://bad.example']] as $invalid) {

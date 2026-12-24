@@ -410,10 +410,11 @@ function mp_tabs(string $label, array $tabs, string $current, string $class = ''
  * this reader may open now (westy_queue_open_for()); 'compliance', true while compliance packs are
  * turned on; 'client', the client Protection is showing (0 or absent for all clients), or the client
  * whose pages the client group is; 'provider', the signed-in MSP's own name; 'threats', true while threats
- * are read from Bitdefender (mp_bd_incidents_config()).
+ * are read from Bitdefender (mp_bd_incidents_config()); 'detections', true while its events are
+ * (mp_bd_events_config()).
  *
  * @param array<string,int> $counts a quiet number for a tab, by its key or address
- * @param array{queue?:?string,compliance?:bool,client?:int,provider?:string,threats?:bool} $context
+ * @param array{queue?:?string,compliance?:bool,client?:int,provider?:string,threats?:bool,detections?:bool} $context
  */
 function mp_tab_family(string $group, array $u, array $counts = [], array $context = []): array
 {
@@ -445,6 +446,7 @@ function mp_tab_family(string $group, array $u, array $counts = [], array $conte
         'protection' => $staff ? [   // the keys and labels are MP_BD_WORKSPACE_TABS (lib/bitdefender_workspace.php)
             ['Computers', $protection('computers'), null, 'computers'],
             ...(($context['threats'] ?? false) === true ? [['Threats', $protection('threats'), null, 'threats']] : []),
+            ...(($context['detections'] ?? false) === true ? [['Detections', $protection('detections'), null, 'detections']] : []),
             ['Packages', $protection('products'), null, 'products'],
             ['Install history', $protection('deployments'), null, 'deployments'],
             ['Licenses', $protection('billing'), null, 'billing'],

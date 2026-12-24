@@ -161,8 +161,8 @@ function mp_bd_saved_section(string $tab, int $clientId, string $heading, string
 <section class="bd-saved" aria-labelledby="<?= $id ?>" data-bd-saved data-bd-tab="<?= e($tab) ?>" data-bd-client="<?= $clientId ?>" data-bd-csrf="<?= e($csrf) ?>"
     data-bd-src="<?= e($src) ?>">
     <div class="bd-section-head"><h2 id="<?= $id ?>"><?= e($heading) ?></h2>
-      <?php /* Only one client's computers or threats can be checked at once. Every other tab asks one or two questions. */ ?>
-      <?php if (!in_array($tab, ['computers', 'threats'], true) || $clientId > 0): ?><button type="button" class="btn-ghost btn-sm" data-bd-check-now hidden>Check now</button>
+      <?php /* Only one client's computers, threats or detections can be checked at once. Every other tab asks one or two questions. */ ?>
+      <?php if (!in_array($tab, ['computers', 'threats', 'detections'], true) || $clientId > 0): ?><button type="button" class="btn-ghost btn-sm" data-bd-check-now hidden>Check now</button>
       <?php else: ?><span>Milepost checks every client in the background. Open a client to check it now.</span><?php endif; ?></div>
     <p class="bd-help" role="status" data-bd-saved-note></p>
     <button type="button" class="btn-ghost btn-sm" data-bd-show-new hidden>Show new results</button>

@@ -389,6 +389,10 @@ const SCREEN_STATES = {
     { state: 'threats-all-of-one-client', query: 'tab=threats&client_id=10&state=all', connected: true, roles: ['tech'] },
     { state: 'threats-none', query: 'tab=threats&client_id=20', connected: true, roles: ['tech'] },
     { state: 'threats-not-allowed', query: 'tab=threats&client_id=30', connected: true, roles: ['tech'] },
+    { state: 'detections', query: 'tab=detections', connected: true },
+    { state: 'detections-one-client', query: 'tab=detections&client_id=10', connected: true, roles: ['tech'] },
+    { state: 'detections-none', query: 'tab=detections&client_id=20', connected: true, roles: ['tech'] },
+    { state: 'detections-not-sending', query: 'tab=detections&client_id=20', dataset: 'progress', connected: true, roles: ['tech'] },
     { state: 'connected-packages', query: 'tab=products', connected: true },
     { state: 'connected-client-packages', query: 'tab=products&client_id=10', connected: true, roles: ['tech'] },
     { state: 'connected-history', query: 'tab=deployments', dataset: 'progress', connected: true, roles: ['tech'] },
@@ -670,7 +674,7 @@ function db(): PDO
       deploy_enabled: true, deploy_key_id: 'gallery-packages', deploy_hmac_secret: randomKey(),
       customer_mapping_enabled: true, customer_mapping_key_id: 'gallery-companies', customer_mapping_hmac_secret: randomKey(),
       customer_provisioning_enabled: true, customer_provisioning_key_id: 'gallery-creations', customer_provisioning_hmac_secret: randomKey(),
-      customer_auto_provision_enabled: true, customer_incidents_enabled: true },
+      customer_auto_provision_enabled: true, customer_incidents_enabled: true, customer_events_enabled: true },
   };
   await writeFile(path.join(root, 'config', 'gallery-overrides.json'), JSON.stringify(overrides, null, 2));
   await writeFile(path.join(root, 'config', 'config.php'), `<?php

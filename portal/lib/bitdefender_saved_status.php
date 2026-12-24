@@ -11,6 +11,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/tenancy.php';
 require_once __DIR__ . '/bitdefender_customer_deployment.php';
 require_once __DIR__ . '/bitdefender_incidents.php';
+require_once __DIR__ . '/bitdefender_events.php';
 
 const MP_BD_SAVED_VERSION = 1;              // raise it whenever a stored shape changes
 const MP_BD_SAVED_LATE_SECONDS = 3600;      // older than usual: shown, with a notice
@@ -30,6 +31,7 @@ const MP_BD_SAVED_RUN_SECONDS = 300;
 const MP_BD_SAVED_KINDS = [
     'summary' => [false, 600], 'companies' => [false, 600], 'account_computers' => [false, 600], 'account_packages' => [false, 3600],
     'computers' => [true, 600], 'incidents' => [true, MP_BD_SAVED_RUN_SECONDS], 'creations' => [true, 21600], 'packages' => [true, 21600], 'plan' => [true, 21600],
+    'detections' => [true, 600],
 ];
 
 /** The fields a page shows. Anything else a read returns, package hashes included, is not stored. */
@@ -70,6 +72,7 @@ function mp_bd_saved_project(string $kind, array $data): array
         'creations' => array_map($only(['operation_ref', 'kind', 'name', 'state', 'error_code', 'rejection_code']), array_values($data)),
         // The list only. The details of an incident hold command lines and names of people and are never saved.
         'incidents' => ['open_total' => $data['open_total'], 'total' => $data['total'], 'items' => array_map($only(MP_BD_INCIDENT_FIELDS), $data['items'])],
+        'detections' => ['delivery' => $data['delivery'], 'total' => $data['total'], 'items' => array_map($only(MP_BD_DETECTION_FIELDS), $data['items'])],
     };
 }
 
