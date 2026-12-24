@@ -1,6 +1,6 @@
 <?php
 /**
- * Threats and detections within a minute. Every minute it asks the Security Gateway four times, 15 seconds apart, at which
+ * Threats and detections, usually within a minute. Every minute it asks the Security Gateway four times, 15 seconds apart, at which
  * clients something changed, and reads those again. It only reads: it starts and changes nothing, and opens no alert.
  * What it misses, the check every five minutes finds (bitdefender_status_refresh.php).
  */
