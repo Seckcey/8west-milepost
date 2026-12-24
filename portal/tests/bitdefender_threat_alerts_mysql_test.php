@@ -99,6 +99,12 @@ $row = $rows('SELECT a.*, ag.hostname, ag.display_name, ag.client_id FROM alerts
 [$subject, $body] = alert_email_render($row, 'open', 'https://portal.example.invalid');
 ft_check(str_contains($subject, 'High, not blocked. Incident 10.'), 'the e-mail says it');
 ft_check(str_contains($body, 'https://portal.example.invalid/bitdefender_threat.php?client_id=1&incident=' . bd_test_incident_ref(10) . "\n"), 'and leads to the threat');
+$page = 'Open in Milepost: https://portal.example.invalid/bitdefender_threat.php?client_id=1&incident=' . bd_test_incident_ref(10);
+ft_check(!str_contains($subject . str_replace($page, '', $body), 'inc_') && !str_contains($subject . $body, 'bitdefender_threat:'), 'no reference in its words, only in that link');
+$ticket = json_decode($rows("SELECT o.payload_json FROM svc_outbox o JOIN alerts a ON a.id=o.alert_id WHERE a.instance=?", [bd_test_incident_ref(10)])[0]['payload_json'], true);
+ft_same(['rule_key' => 'bitdefender_threat', 'metric_key' => 'bitdefender_threat', 'instance' => '', 'severity' => 'critical',
+    'message' => 'Bitdefender found a threat on this computer: High, not blocked. Incident 10.'], $ticket['alert'], 'what the helpdesk gets about the threat');
+ft_check(preg_match('/^alert:[1-9][0-9]*$/D', $ticket['external_key']) === 1 && !str_contains(json_encode($ticket), 'inc_'), 'its ticket is found by the number of the alert');
 $sent = $subject . $body . implode('', array_column($rows('SELECT payload_json FROM svc_outbox'), 'payload_json')) . json_encode($rows('SELECT * FROM alerts'));
 ft_check(!str_contains($sent, 'Secret') && !str_contains($sent, 'Malware'), 'no name of a detection in the e-mail, the ticket or the alert');
 
