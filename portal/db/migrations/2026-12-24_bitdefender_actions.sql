@@ -5,8 +5,8 @@
    state: sending, running (Bitdefender has it), done (Bitdefender says it is so), failed (sent, but it did not happen),
    refused (nothing was sent), unknown. settled_at is set when nobody asks any more.
    client_id: whom it is about; the first of several, and none when an exclusion names no client Milepost knows.
-   open_key holds the kind of change and its computer or rule while it is sent or running: the same one is not asked for twice.
-   held_at, ended_at: for a computer that was cut off, when Bitdefender last said that it still is, and since when it is not.
+   open_key holds the kind of change and its computer or rule until it is settled: the same one is not asked for twice.
+   held_at, ended_at: for a computer that was cut off, when Milepost last asked whether it still is, and since when it is not.
    No installer link, key or provider error text is stored. */
 SET NAMES utf8mb4;
 SET time_zone = '+00:00';
@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS bitdefender_actions (
  KEY idx_bd_actions_agent (tenant_id, agent_id, id),
  KEY idx_bd_actions_mail (tenant_id, mailed_at, id),
  CONSTRAINT fk_bd_actions_tenant FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
- CONSTRAINT fk_bd_actions_client FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE CASCADE,
+ CONSTRAINT fk_bd_actions_client FOREIGN KEY (client_id) REFERENCES clients(id) ON DELETE SET NULL,
  CONSTRAINT fk_bd_actions_agent FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE SET NULL,
  CONSTRAINT fk_bd_actions_user FOREIGN KEY (requested_by) REFERENCES users(id) ON DELETE SET NULL,
  CONSTRAINT ck_bd_actions_state CHECK (state IN ('sending','running','done','failed','refused','unknown'))

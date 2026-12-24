@@ -14,7 +14,7 @@ function bd_test_action(string $customer, string $endpoint, array $set = []): ar
     $modules = array_fill_keys(MP_BD_CONTROL_MODULES, 'enabled');
     return $set + ['action_ref' => 'cac_' . str_repeat('a', 32), 'customer_id' => $customer, 'endpoint_ref' => $endpoint, 'action' => 'isolate', 'module' => '', 'enabled' => null,
         'state' => 'running', 'progress' => 'queued', 'reason' => '', 'final' => false, 'actor' => ['type' => 'milepost_user', 'id' => '1', 'role' => 'admin'], 'correlation_id' => '',
-        'requested_at' => bd_test_time(5), 'sent_at' => bd_test_time(4), 'updated_at' => bd_test_time(1), 'completed_at' => null,
+        'requested_at' => bd_test_time(5), 'sent_at' => bd_test_time(4), 'updated_at' => gmdate('Y-m-d\TH:i:s', time() - 1) . '.123456Z', 'completed_at' => null,
         'before' => ['isolated' => false, 'modules' => $module ? $modules : (object)[]], 'after' => null];
 }
 

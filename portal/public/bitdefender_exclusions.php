@@ -36,7 +36,7 @@ if ($method === 'POST') {
         http_response_code(403);
         exit('Administrator access required');
     }
-    if ($_GET !== [] || !mp_security_gateway_keys_exact($_POST, ['csrf', 'rule_ref']) || !mp_security_gateway_reference_valid($_POST['rule_ref'], 'exclusion')) {
+    if ($_GET !== [] || !mp_security_gateway_keys_exact($_POST, ['csrf', 'form', 'rule_ref']) || !mp_bd_action_form_valid($_POST['form']) || !mp_security_gateway_reference_valid($_POST['rule_ref'], 'exclusion')) {
         http_response_code(400);
         exit('The form could not be verified. Nothing was changed.');
     }
@@ -47,7 +47,7 @@ if ($method === 'POST') {
     if ($rule !== null && mp_bd_exclusion_removable($rule, $names)) {
         $about = array_values(array_filter($clients, static fn(array $client): bool => in_array($client['suite_customer_id'], $rule['customers'], true)));
         $answer = mp_bd_action_ask(db(), $slug, $raw, $user, ['kind' => 'exclusion_remove', 'client' => $about[0] ?? null, 'agent_id' => null, 'subject' => $rule['alert'],
-            'target_ref' => $rule['rule_ref'], 'request' => ['alert' => $rule['alert'], 'customers' => $rule['customers'], 'client_ids' => array_map('intval', array_column($about, 'id'))]]);
+            'target_ref' => $rule['rule_ref'], 'form' => $_POST['form'], 'request' => ['alert' => $rule['alert'], 'customers' => $rule['customers'], 'client_ids' => array_map('intval', array_column($about, 'id')), 'other_companies' => $rule['other_companies']]]);
         $notice = ['ok' => $answer['ok'], 'text' => $answer['text']];
     } else {
         $notice = ['ok' => false, 'text' => match (true) {

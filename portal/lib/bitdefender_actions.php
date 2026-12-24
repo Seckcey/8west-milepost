@@ -17,12 +17,12 @@ require_once __DIR__ . '/bitdefender_customers.php';
 require_once __DIR__ . '/bitdefender_actions_wire.php';
 require_once __DIR__ . '/mailer.php';
 
-/** Kind => feature: its switch in the configuration. label: what was asked. done: what came of it, after the subject's name. */
+/** Kind => feature: its switch in the configuration. label: what was asked. done: what came of it; %s is the subject's name. */
 const MP_BD_ACTION_KINDS = [
-    'isolate' => ['feature' => 'isolation', 'label' => 'Cut off from the network', 'done' => 'is cut off from the network'],
-    'reconnect' => ['feature' => 'isolation', 'label' => 'Reconnect to the network', 'done' => 'is connected to the network again'],
-    'exclusion_add' => ['feature' => 'exclusions', 'label' => 'Exclude an alert', 'done' => 'is excluded'],
-    'exclusion_remove' => ['feature' => 'exclusions', 'label' => 'Remove an exclusion', 'done' => 'is no longer excluded'],
+    'isolate' => ['feature' => 'isolation', 'label' => 'Cut off from the network', 'done' => '%s is cut off from the network'],
+    'reconnect' => ['feature' => 'isolation', 'label' => 'Reconnect to the network', 'done' => '%s is connected to the network again'],
+    'exclusion_add' => ['feature' => 'exclusions', 'label' => 'Exclude an alert', 'done' => '%s is excluded'],
+    'exclusion_remove' => ['feature' => 'exclusions', 'label' => 'Remove an exclusion', 'done' => 'This exclusion of %s is removed'],
 ];
 /** Without a known outcome after this long, the email says so. */
 const MP_BD_ACTION_MAIL_AFTER_SECONDS = 900;
@@ -98,9 +98,21 @@ function mp_bd_action_open(array $row): bool
     return $row['settled_at'] === null;
 }
 
+/** A name for one drawn form, for its hidden field "form". */
+function mp_bd_action_form(): string
+{
+    return bin2hex(random_bytes(16));
+}
+
+function mp_bd_action_form_valid(mixed $form): bool
+{
+    return is_string($form) && preg_match('/^[a-f0-9]{32}$/D', $form) === 1;
+}
+
 /**
  * Ask for one change. $spec: kind, client (id, suite_customer_id; null for a rule that names none of ours), agent_id or null, subject (what a person calls it),
- * target_ref (Bitdefender's record or rule, from our own lookup and never from a form), request (what the wire needs beside it).
+ * target_ref (Bitdefender's record or rule, from our own lookup and never from a form), request (what the wire needs beside it), form (mp_bd_action_form(): the
+ * form it came with). The same form sent again, from another tab or by reloading, never does it twice: it gets what came of the first.
  *
  * @return array{ok:bool,text:string,row:?array} text is a sentence for the person who asked
  */
@@ -112,8 +124,12 @@ function mp_bd_action_ask(PDO $pdo, string $slug, array $raw, array $user, array
     if ($config === null || ($client === null ? $spec['kind'] !== 'exclusion_remove' : !mp_bd_customer_uuid_valid($client['suite_customer_id']))) {
         return ['ok' => false, 'text' => 'This is not available for this client. Nothing was changed.', 'row' => null];
     }
-    $key = 'mpa_' . bin2hex(random_bytes(16));
-    $target = $spec['target_ref'] !== '' ? $spec['target_ref'] : hash('sha256', $spec['subject']);
+    // Reading Bitdefender before this can take a minute. Whoever signed out meanwhile, or is no administrator any more, changes nothing.
+    if (!bd_request_still_allowed($pdo, $user, ['admin'])) return ['ok' => false, 'text' => 'You are no longer signed in as an administrator. Nothing was changed.', 'row' => null];
+    $key = 'mpa_' . ($spec['form'] ?? mp_bd_action_form());
+    $customers = $spec['request']['customers'] ?? [];
+    sort($customers);
+    $target = $spec['target_ref'] !== '' ? $spec['target_ref'] : hash('sha256', json_encode([$spec['subject'], $customers], JSON_THROW_ON_ERROR));
     try {
         // Whoever asks must be an active administrator now, not only when they signed in.
         $id = mp_active_tenant_write($pdo, tenant_require(), static function (PDO $tx) use ($spec, $client, $user, $key, $target): int {
@@ -131,7 +147,11 @@ function mp_bd_action_ask(PDO $pdo, string $slug, array $raw, array $user, array
         });
     } catch (PDOException $e) {
         if ((int)($e->errorInfo[1] ?? 0) !== 1062) throw $e;
-        return ['ok' => false, 'text' => 'This was already asked for, and Bitdefender is still working on it. Nothing was sent twice.', 'row' => null];
+        $st = tenant_prepare($pdo, 'SELECT ' . MP_BD_ACTION_COLUMNS . ' FROM bitdefender_actions WHERE tenant_id = :tenant AND idempotency_key = :key');
+        $st->execute(['tenant' => tenant_require(), 'key' => $key]);
+        $row = $st->fetch(PDO::FETCH_ASSOC) ?: null;
+        return $row !== null ? ['ok' => !in_array($row['state'], ['refused', 'failed'], true), 'text' => mp_bd_action_text($row), 'row' => $row]
+            : ['ok' => false, 'text' => 'This was already asked for, and it is not finished yet. Nothing was sent twice.', 'row' => null];
     }
     if ($id === 0) return ['ok' => false, 'text' => 'Only an administrator can do this. Nothing was changed.', 'row' => null];
     $row = mp_bd_action_row($pdo, $id);
@@ -141,18 +161,17 @@ function mp_bd_action_ask(PDO $pdo, string $slug, array $raw, array $user, array
 }
 
 /** What came of an open one. A question only, so it also works while the change itself is switched off. */
-function mp_bd_action_check(PDO $pdo, string $slug, array $raw, array $row, ?callable $transport = null, ?int $now = null): array
+function mp_bd_action_check(PDO $pdo, string $slug, array $raw, array $row, ?callable $transport = null, ?int $now = null, ?int $seconds = null): array
 {
-    $now ??= time();
     if (!mp_bd_action_open($row)) return $row;
     // Somebody is sending it at this moment.
-    if ($row['state'] === 'sending' && strtotime($row['created_at'] . ' UTC') > $now - MP_BD_ACTION_SENDING_SECONDS) return $row;
-    return mp_bd_action_apply($pdo, $row, mp_bd_action_ask_again($slug, $raw, $row, $transport, $now), $now);
+    if ($row['state'] === 'sending' && strtotime($row['created_at'] . ' UTC') > ($now ?? time()) - MP_BD_ACTION_SENDING_SECONDS) return $row;
+    return mp_bd_action_apply($pdo, $row, mp_bd_action_ask_again($slug, $raw, $row, $transport, $now, $seconds), $now);
 }
 
 /**
- * Save what came of one row (mp_bd_action_send() says what $answer holds). Whoever settles a row writes its audit entry: the
- * update succeeds once.
+ * Save what came of one row (mp_bd_action_send() says what $answer holds). Whoever settles a row writes its audit entry, in the
+ * same transaction: the update succeeds once. No answer never replaces what someone else learned meanwhile.
  */
 function mp_bd_action_apply(PDO $pdo, array $row, array $answer, ?int $now = null): array
 {
@@ -161,26 +180,30 @@ function mp_bd_action_apply(PDO $pdo, array $row, array $answer, ?int $now = nul
     [$state, $reason, $settled] = match ($answer['outcome']) {
         'answered' => [['requested' => 'running', 'running' => 'running', 'succeeded' => 'done', 'failed' => 'failed', 'unknown' => 'unknown'][$answer['state']], $answer['reason'], $answer['final']],
         'refused' => ['refused', $answer['reason'], true],
-        default => [$row['state'] === 'running' ? 'running' : 'unknown', $row['reason'], false],
+        // It is as far as it was, and the page says that this may be old.
+        default => $row['state'] === 'running' ? ['running', 'no_lookup', false] : ['unknown', $row['reason'], false],
     };
     if (!$settled && strtotime($row['created_at'] . ' UTC') <= $now - $limit) [$state, $settled] = ['unknown', true];
     $at = gmdate('Y-m-d H:i:s', $now);
-    $st = tenant_prepare($pdo, 'UPDATE bitdefender_actions SET state = :state, reason = :reason, action_ref = :ref, result_json = :result,
-            checked_at = :checked, settled_at = :settled, open_key = CASE WHEN :holds = 1 THEN open_key ELSE NULL END,
-            held_at = CASE WHEN :held = 1 THEN :held_at ELSE held_at END
-        WHERE tenant_id = :tenant AND id = :id AND settled_at IS NULL');
-    $st->execute(['state' => $state, 'reason' => $reason, 'ref' => ($answer['action_ref'] ?? '') ?: $row['action_ref'],
-        'result' => isset($answer['result']) ? json_encode($answer['result'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) : $row['result_json'],
-        'checked' => $at, 'settled' => $settled ? $at : null, 'holds' => $state === 'running' ? 1 : 0,
-        'held' => $row['kind'] === 'isolate' && $state === 'done' ? 1 : 0, 'held_at' => $at, 'tenant' => tenant_require(), 'id' => $row['id']]);
-    $mine = $st->rowCount() === 1;
-    $row = mp_bd_action_row($pdo, (int)$row['id']) ?? $row;
-    if ($mine && $settled) {
-        audit($row['requested_by'] === null ? null : (int)$row['requested_by'], $row['agent_id'] === null ? null : (int)$row['agent_id'],
-            'bitdefender_change_result', mp_bd_action_audit($row));
-        if ($row['kind'] === 'reconnect' && $row['state'] === 'done') mp_bd_action_isolation_seen($pdo, $row['target_ref'], false, $now, (int)$row['id']);
-    }
-    return $row;
+    $lost = $answer['outcome'] === 'lost';
+    return mp_active_tenant_write($pdo, tenant_require(), static function (PDO $pdo) use ($row, $answer, $state, $reason, $settled, $lost, $at, $now): array {
+        $st = tenant_prepare($pdo, 'UPDATE bitdefender_actions SET state = :state, reason = :reason, action_ref = :ref, result_json = :result,
+                checked_at = :checked, settled_at = :settled, open_key = CASE WHEN :holds = 1 THEN open_key ELSE NULL END,
+                held_at = CASE WHEN :held = 1 THEN :held_at ELSE held_at END
+            WHERE tenant_id = :tenant AND id = :id AND settled_at IS NULL' . ($lost ? ' AND state = :was AND action_ref = :was_ref' : ''));
+        $st->execute(($lost ? ['was' => $row['state'], 'was_ref' => $row['action_ref']] : []) + ['state' => $state, 'reason' => $reason, 'ref' => ($answer['action_ref'] ?? '') ?: $row['action_ref'],
+            'result' => isset($answer['result']) ? json_encode($answer['result'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) : $row['result_json'],
+            'checked' => $at, 'settled' => $settled ? $at : null, 'holds' => $settled ? 0 : 1,
+            'held' => $row['kind'] === 'isolate' && $state === 'done' ? 1 : 0, 'held_at' => $at, 'tenant' => tenant_require(), 'id' => $row['id']]);
+        $mine = $st->rowCount() === 1;
+        $row = mp_bd_action_row($pdo, (int)$row['id']) ?? $row;
+        if ($mine && $settled) {
+            // Nobody did this now: it may be noticed by the background job, or while someone else looks. The entry of the request has who asked, and from where.
+            mp_audit_write($pdo, tenant_require(), null, $row['agent_id'] === null ? null : (int)$row['agent_id'], 'bitdefender_change_result', mp_bd_action_audit($row), '');
+            if ($row['kind'] === 'reconnect' && $row['state'] === 'done') mp_bd_action_isolation_seen($pdo, $row['target_ref'], false, $now, (int)$row['id']);
+        }
+        return $row;
+    });
 }
 
 /**
@@ -198,9 +221,17 @@ function mp_bd_action_isolation_seen(PDO $pdo, string $endpoint, bool $isolated,
 function mp_bd_action_audit(array $row): string
 {
     $request = json_decode($row['request_json'], true, 16, JSON_THROW_ON_ERROR);
+    $others = mp_bd_action_others($request);
     return ($row['client_id'] === null ? '' : 'client=' . (int)$row['client_id'] . ' ') . 'change=' . $row['kind'] . ' state=' . $row['state']
         . ($row['reason'] === '' ? '' : ' reason=' . $row['reason']) . ($row['action_ref'] === '' ? '' : ' ref=' . $row['action_ref'])
-        . (isset($request['alert']) ? ' alert=' . mp_bd_action_line($request['alert']) . ' for ' . count($request['client_ids']) . (count($request['client_ids']) === 1 ? ' client: ' : ' clients: ') . implode(',', $request['client_ids']) : '');
+        . (isset($request['alert']) ? ' alert=' . mp_bd_action_line($request['alert']) . ' for ' . count($request['client_ids']) . (count($request['client_ids']) === 1 ? ' client: ' : ' clients: ') . implode(',', $request['client_ids']) . ($others === '' ? '' : " and $others") : '');
+}
+
+/** Companies in a removed rule that are no client in Milepost: "1 other company", or ''. */
+function mp_bd_action_others(array $request): string
+{
+    $n = $request['other_companies'] ?? 0;
+    return $n === 0 ? '' : ($n === 1 ? '1 other company' : "$n other companies");
 }
 
 /** Where one change stands, in one or two sentences. Escape it: the subject comes from a computer or from Bitdefender. */
@@ -208,11 +239,11 @@ function mp_bd_action_text(array $row): string
 {
     $kind = MP_BD_ACTION_KINDS[$row['kind']];
     return match ($row['state']) {
-        'done' => $row['subject'] . ' ' . $kind['done'] . '.',
+        'done' => sprintf($kind['done'], $row['subject']) . '.',
         'refused', 'failed' => $kind['label'] . ': not done. ' . mp_bd_action_reason_text($row['reason']),
         'unknown' => $kind['label'] . (mp_bd_action_open($row) ? ": it is not known yet whether this was done. Milepost keeps asking, and doesn't send it again."
             : ': Milepost could not find out whether this was done. ' . (isset(MP_BD_ACTION_REASONS[$row['reason']]) ? mp_bd_action_reason_text($row['reason']) : 'Look in GravityZone.')),
-        default => $kind['label'] . ': Bitdefender is working on it.',
+        default => $kind['label'] . ': on its way. Bitdefender has not confirmed it yet.' . ($row['reason'] === 'no_lookup' ? " Milepost can't get news about it right now." : ''),
     };
 }
 
@@ -233,7 +264,7 @@ function mp_bd_action_message(array $row, array $clients, string $baseUrl): arra
 {
     $kind = MP_BD_ACTION_KINDS[$row['kind']];
     [$first, $mark] = match ($row['state']) {
-        'done' => [mp_bd_action_line($row['subject']) . ' ' . $kind['done'] . '.', ''],
+        'done' => [sprintf($kind['done'], mp_bd_action_line($row['subject'])) . '.', ''],
         'failed' => ['This was not done. ' . mp_bd_action_reason_text($row['reason']), ' (not done)'],
         'running' => ['Bitdefender has taken this, but it is not done yet. The computer may be off. Milepost shows what comes of it.', ' (not done yet)'],
         default => ['Milepost could not confirm whether this was done. Look in Milepost or in GravityZone.', ' (not confirmed)'],
@@ -261,11 +292,12 @@ function mp_bd_action_mail(PDO $pdo, array $row, ?callable $send = null, ?int $n
     if ($claim->rowCount() !== 1) return 'claimed';
     $to = mp_alert_recipients($pdo, $tenant)['email_to'];
     if ($to === []) return 'no_recipients';
-    $about = json_decode($row['request_json'], true, 16, JSON_THROW_ON_ERROR)['client_ids'] ?? array_filter([$row['client_id']]);
+    $request = json_decode($row['request_json'], true, 16, JSON_THROW_ON_ERROR);
+    $about = $request['client_ids'] ?? array_filter([$row['client_id']]);
     $st = tenant_prepare($pdo, 'SELECT id, name FROM clients WHERE tenant_id = :tenant ORDER BY name, id');
     $st->execute(['tenant' => $tenant]);
     $names = array_intersect_key(array_column($st->fetchAll(PDO::FETCH_ASSOC), 'name', 'id'), array_flip($about));
-    [$subject, $body] = mp_bd_action_message($row, array_values($names), (string)cfg('base_url', ''));
+    [$subject, $body] = mp_bd_action_message($row, array_values(array_filter([...$names, mp_bd_action_others($request)])), (string)cfg('base_url', ''));
     if (!($send ?? 'mailer_send')($to, $subject, $body)) return 'failed';
     tenant_prepare($pdo, 'UPDATE bitdefender_actions SET mailed_at = :now WHERE tenant_id = :tenant AND id = :id')
         ->execute(['now' => gmdate('Y-m-d H:i:s', $now), 'tenant' => $tenant, 'id' => $row['id']]);
@@ -273,36 +305,44 @@ function mp_bd_action_mail(PDO $pdo, array $row, ?callable $send = null, ?int $n
 }
 
 /**
- * The background job's turn for one tenant: ask about what is open, then send the emails that are due.
+ * The background job's turn for one tenant: send the emails that are due, ask about what is open, and tell about what that
+ * settled. What was asked about longest ago comes first, so that one that never answers does not keep the others waiting.
+ * $now is for tests: every answer is compared with the time it arrives.
  *
  * @return array{checked:int,settled:int,mailed:int}
  */
 function mp_bd_actions_pass(PDO $pdo, string $slug, array $raw, int $deadline, ?callable $transport = null, ?callable $send = null, ?int $now = null): array
 {
-    $now ??= time();
     $count = ['checked' => 0, 'settled' => 0, 'mailed' => 0];
-    $list = static function (string $where, array $bind) use ($pdo): array {
-        $st = tenant_prepare($pdo, 'SELECT ' . MP_BD_ACTION_COLUMNS . " FROM bitdefender_actions WHERE tenant_id = :tenant AND $where ORDER BY id LIMIT 50");
+    $left = static fn(): int => intdiv($deadline - hrtime(true), 1_000_000_000);
+    $before = static fn(int $seconds): string => gmdate('Y-m-d H:i:s', ($now ?? time()) - $seconds);
+    $list = static function (string $where, array $bind, string $order) use ($pdo): array {
+        $st = tenant_prepare($pdo, 'SELECT ' . MP_BD_ACTION_COLUMNS . " FROM bitdefender_actions WHERE tenant_id = :tenant AND $where ORDER BY $order LIMIT 50");
         $st->execute(['tenant' => tenant_require()] + $bind);
         return $st->fetchAll(PDO::FETCH_ASSOC);
     };
-    try {
-        foreach ($list('settled_at IS NULL', []) as $row) {
-            if (hrtime(true) >= $deadline) break;
-            $count['checked']++;
-            if (!mp_bd_action_open(mp_bd_action_check($pdo, $slug, $raw, $row, $transport, $now))) $count['settled']++;
-        }
+    $mail = static function () use ($pdo, $list, $before, $left, $send, $now, &$count): void {
         $due = $list("mailed_at IS NULL AND mail_tries < " . MP_BD_ACTION_MAIL_TRIES . " AND state <> 'refused' AND (settled_at IS NOT NULL OR created_at <= :late)",
-            ['late' => gmdate('Y-m-d H:i:s', $now - MP_BD_ACTION_MAIL_AFTER_SECONDS)]);
+            ['late' => $before(MP_BD_ACTION_MAIL_AFTER_SECONDS)], 'id');
         foreach ($due as $row) {
-            if (hrtime(true) >= $deadline) break;
+            if ($left() < 1) break;
             if (mp_bd_action_mail($pdo, $row, $send, $now) === 'sent') $count['mailed']++;
         }
+    };
+    try {
+        $mail();
+        foreach ($list('settled_at IS NULL', [], 'checked_at, id') as $row) {
+            if ($left() < 15) break;   // time for the emails about these
+            $count['checked']++;
+            if (!mp_bd_action_open(mp_bd_action_check($pdo, $slug, $raw, $row, $transport, $now, $left() - 10))) $count['settled']++;
+        }
+        $mail();
         // Someone may have reconnected it in GravityZone, or it was never known whether it is cut off.
-        $held = $list("kind = 'isolate' AND state IN ('done','unknown') AND settled_at IS NOT NULL AND ended_at IS NULL AND (held_at IS NULL OR held_at <= :due)", ['due' => gmdate('Y-m-d H:i:s', $now - MP_BD_ACTION_HELD_SECONDS)]);
+        $held = $list("kind = 'isolate' AND state IN ('done','unknown') AND settled_at IS NOT NULL AND ended_at IS NULL AND (held_at IS NULL OR held_at <= :due)",
+            ['due' => $before(MP_BD_ACTION_HELD_SECONDS)], 'held_at, id');
         foreach ($held as $row) {
-            if (hrtime(true) >= $deadline) break;
-            $read = mp_bd_control_read($slug, $row['customer_id'], $row['target_ref'], $raw, $transport, $now);
+            if ($left() < 5) break;
+            $read = mp_bd_control_read($slug, $row['customer_id'], $row['target_ref'], $raw, $transport, $now, $left());
             // No answer changes nothing, and is asked for again after the same time.
             mp_bd_action_isolation_seen($pdo, $row['target_ref'], !$read['ok'] || $read['data']['computer']['isolated'] !== false, $now);
         }

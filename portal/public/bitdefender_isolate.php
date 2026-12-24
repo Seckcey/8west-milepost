@@ -58,7 +58,7 @@ if ($method === 'POST') {
             : 'Milepost could not read from Bitdefender whether this computer is cut off. Nothing was sent. Try again.';
         if ($notice === null) {
             $answer = mp_bd_action_ask(db(), $slug, $raw, $user, ['kind' => $kind, 'client' => ['id' => (int)$agent['client_id'], 'suite_customer_id' => $agent['suite_customer_id']],
-                'agent_id' => $agentId, 'subject' => mp_bd_isolation_name($agent), 'target_ref' => $record['ref'], 'request' => ['computer_name' => $read['data']['computer']['name']]]);
+                'agent_id' => $agentId, 'subject' => mp_bd_isolation_name($agent), 'target_ref' => $record['ref'], 'form' => $_POST['form'], 'request' => ['computer_name' => $read['data']['computer']['name']]]);
             // What came of a saved request is on the page itself.
             $notice = $answer['row'] === null ? $answer['text'] : null;
         }
@@ -70,6 +70,8 @@ if ($method === 'POST') {
 }
 
 $row = mp_bd_action_latest(db(), $agentId, MP_BD_ISOLATION_KINDS);
+// A request for the record it was linked to before says nothing about this one.
+if ($row !== null && $record['ref'] !== null && $row['target_ref'] !== $record['ref']) $row = null;
 $csrf = csrf_token();
 $control = $refusal = null;
 if ($live && $record['ref'] !== null) {

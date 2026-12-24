@@ -57,7 +57,7 @@ if ($method === 'POST' && $error === null && $read['ok']) {
     $alert = $alerts[$_POST['alert']] ?? null;
     if ($alert === null) $error = 'Choose one of the alerts.';
     else {
-        $answer = mp_bd_action_ask(db(), $slug, $raw, $user, ['kind' => 'exclusion_add', 'client' => $clients[$clientId], 'agent_id' => null, 'subject' => $alert, 'target_ref' => '',
+        $answer = mp_bd_action_ask(db(), $slug, $raw, $user, ['kind' => 'exclusion_add', 'client' => reset($chosen), 'agent_id' => null, 'subject' => $alert, 'target_ref' => '', 'form' => $_POST['form'],
             'request' => ['alert' => $alert, 'customers' => array_column($chosen, 'suite_customer_id'), 'client_ids' => array_keys($chosen)]]);
         $notice = ['ok' => $answer['ok'], 'text' => $answer['text']];
     }

@@ -28,6 +28,16 @@ function mp_bd_cut_off_computers(PDO $pdo): array
     return $out;
 }
 
+/** What an open offline alert has to say by now, or null when it can stay. $plain: what it says when being cut off explains nothing. */
+function mp_bd_cut_off_message(string $message, ?array $cut, ?string $lastSeenAt, string $plain): ?string
+{
+    $told = str_starts_with($message, 'Offline — cut off') || str_starts_with($message, 'Offline — someone asked');
+    // It may have been offline before someone asked. Only a confirmed one explains an alert that was already open.
+    if (!$told && !($cut['sure'] ?? false)) return null;
+    $new = mp_bd_cut_off_offline($cut, $lastSeenAt) ?? ($told ? $plain : $message);
+    return $new === $message ? null : $new;
+}
+
 /** What the alert for an offline computer says, or null when being cut off does not explain it. */
 function mp_bd_cut_off_offline(?array $cut, ?string $lastSeenAt): ?string
 {

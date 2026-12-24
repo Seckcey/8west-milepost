@@ -70,6 +70,7 @@ function mp_bd_isolation_waiting(?array $row): bool
 function mp_bd_isolation_refusal(string $kind, array $live, array $agent, array $post): ?string
 {
     $computer = $live['computer'];
+    if ($post['record'] !== $computer['endpoint_ref']) return 'By now Milepost links this computer to another record at Bitdefender. Look at it again before you do this.';
     if (strcasecmp($computer['name'], $post['computer_name']) !== 0) return MP_BD_ACTION_REASONS['computer_changed'];
     // "Already connected" does not count while Bitdefender still works on cutting it off; the Gateway decides that.
     if (($live['can'][$kind] ?? '') !== '') return mp_bd_action_reason_text($live['can'][$kind]);
@@ -88,9 +89,10 @@ function mp_bd_isolation_server(array $live, array $agent): bool
 /** The exact form, from this session. */
 function mp_bd_isolation_form(array $post, array $session): ?string
 {
-    if (!mp_security_gateway_keys_exact($post, ['csrf', 'action', 'computer_name'], ['typed_name'])
+    if (!mp_security_gateway_keys_exact($post, ['csrf', 'form', 'action', 'record', 'computer_name'], ['typed_name'])
         || !is_string($post['csrf']) || !is_string($session['csrf'] ?? null) || !hash_equals($session['csrf'], $post['csrf'])
-        || !in_array($post['action'], MP_BD_ISOLATION_KINDS, true) || !is_string($post['computer_name']) || !is_string($post['typed_name'] ?? '')) return null;
+        || !in_array($post['action'], MP_BD_ISOLATION_KINDS, true) || !mp_bd_action_form_valid($post['form'])
+        || !is_string($post['record']) || !is_string($post['computer_name']) || !is_string($post['typed_name'] ?? '')) return null;
     return $post['action'];
 }
 
@@ -147,7 +149,7 @@ function mp_bd_isolation_render(array $m): void
     $asking = $live === null && $m['refusal'] === null && $m['record']['ref'] !== null;
     $isolated = $live['computer']['isolated'] ?? null;
     ?>
-  <section id="bd-isolation" class="bd-package"<?php if ($asking): ?> data-bd-action-src="<?= e($url . '&fragment=1') ?>"<?php endif; ?><?php if ($open): ?> data-bd-again="<?= $row['state'] === 'running' ? 5 : 60 ?>"<?php endif; ?>>
+  <section id="bd-isolation" class="bd-package"<?php if ($asking): ?> data-bd-action-src="<?= e($url . '&fragment=1') ?>"<?php endif; ?><?php if ($open): ?> data-bd-again="<?= $row['state'] === 'running' ? 5 : 30 ?>"<?php endif; ?>>
     <?php if ($m['record']['ref'] === null): ?><p class="bd-notice"><?= e($m['record']['why']) ?></p>
     <?php elseif ($m['refusal'] !== null): ?><p class="bd-notice" role="alert"><?= e($m['refusal']) ?></p><p><a class="btn-ghost" href="<?= e($url) ?>">Try again</a></p>
     <?php elseif ($asking): ?>
@@ -174,13 +176,15 @@ function mp_bd_isolation_render(array $m): void
 <?php
 }
 
-/** The beginning of a form: the request and the name of the computer the person sees. */
+/** The beginning of a form: the request, and the record and name of the computer the person sees. */
 function mp_bd_isolation_form_start(array $m, string $kind, string $name): void
 {
     ?>
       <form method="post" action="<?= e(mp_bd_isolation_url((int)$m['agent']['id'])) ?>" data-bd-action-form>
         <input type="hidden" name="csrf" value="<?= e($m['csrf']) ?>">
+        <input type="hidden" name="form" value="<?= e(mp_bd_action_form()) ?>">
         <input type="hidden" name="action" value="<?= e($kind) ?>">
+        <input type="hidden" name="record" value="<?= e($m['record']['ref']) ?>">
         <input type="hidden" name="computer_name" value="<?= e($name) ?>">
 <?php
 }

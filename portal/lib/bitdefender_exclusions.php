@@ -48,7 +48,7 @@ function mp_bd_exclusion_clients(PDO $pdo, string $slug, array $raw, int $client
 /** The chosen clients of a submitted form, or null when it is not the form that was drawn. */
 function mp_bd_exclusion_form(array $post, array $clients): ?array
 {
-    if (!mp_security_gateway_keys_exact($post, ['csrf', 'alert'], ['clients']) || !is_string($post['alert'])) return null;
+    if (!mp_security_gateway_keys_exact($post, ['csrf', 'form', 'alert'], ['clients']) || !mp_bd_action_form_valid($post['form']) || !is_string($post['alert'])) return null;
     $chosen = $post['clients'] ?? [];
     if (!is_array($chosen) || !array_is_list($chosen) || count($chosen) > 1000) return null;
     $out = [];
@@ -70,6 +70,7 @@ function mp_bd_exclude_render(array $m): void
     ?>
     <form method="post" action="<?= e(mp_bd_exclude_url($m['clientId'], $m['incident'])) ?>" class="bd-package" data-bd-action-form>
       <input type="hidden" name="csrf" value="<?= e($m['csrf']) ?>">
+      <input type="hidden" name="form" value="<?= e(mp_bd_action_form()) ?>">
       <?php if (count($m['alerts']) === 1): ?>
       <p>Alert: <strong><?= e((string)reset($m['alerts'])) ?></strong></p>
       <input type="hidden" name="alert" value="<?= e((string)array_key_first($m['alerts'])) ?>">
@@ -103,6 +104,15 @@ function mp_bd_exclude_render(array $m): void
 function mp_bd_exclusion_removable(array $rule, array $names): bool
 {
     return $rule['ours'] && array_diff($rule['customers'], array_keys($names)) === [];
+}
+
+/** Whether another active rule still covers this alert for a client of this one. */
+function mp_bd_exclusion_overlaps(array $rule, array $rules): bool
+{
+    foreach ($rules as $other) {
+        if ($other['rule_ref'] !== $rule['rule_ref'] && $other['active'] && $other['alert'] === $rule['alert'] && array_intersect($other['customers'], $rule['customers']) !== []) return true;
+    }
+    return false;
 }
 
 /** "Acme, Birch and 2 others". $names: customer id => name of this tenant's clients */
@@ -171,8 +181,10 @@ function mp_bd_exclusion_rule_render(array $rule, array $m): void
       <details><summary class="btn-ghost btn-sm">Remove…</summary>
         <form method="post" action="bitdefender_exclusions.php" data-bd-action-form>
           <input type="hidden" name="csrf" value="<?= e($m['csrf']) ?>">
+          <input type="hidden" name="form" value="<?= e(mp_bd_action_form()) ?>">
           <input type="hidden" name="rule_ref" value="<?= e($rule['rule_ref']) ?>">
-          <p>Bitdefender will report this alert again for: <?= e($whom) ?></p>
+          <p>Bitdefender can then report this alert again for: <?= e($whom) ?></p>
+          <?php if (mp_bd_exclusion_overlaps($rule, $m['rules'])): ?><p class="bd-notice">Another exclusion in this list is for the same alert and some of the same clients. It stays, and keeps covering them.</p><?php endif; ?>
           <button class="btn-primary" type="submit">Remove this exclusion</button>
         </form>
       </details>

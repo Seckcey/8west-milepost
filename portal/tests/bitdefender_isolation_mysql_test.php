@@ -89,9 +89,10 @@ $list([1 => 60]);
 /* ── Why a request is not sent ── */
 $binding = ['tenant' => '8west', 'customer_id' => $customer(1), 'company_ref' => $cmp, 'mapping_revision' => 1];
 $live = static fn(array $computer = [], array $can = []): array => bd_test_control($binding, $ep(1), $computer, $can);
-$refusal = static fn(array $live, array $post = [], string $os = 'Windows 11', string $kind = 'isolate'): ?string => mp_bd_isolation_refusal($kind, $live, ['os_name' => $os], $post + ['computer_name' => 'PC-10']);
+$refusal = static fn(array $live, array $post = [], string $os = 'Windows 11', string $kind = 'isolate'): ?string => mp_bd_isolation_refusal($kind, $live, ['os_name' => $os], $post + ['record' => $ep(1), 'computer_name' => 'PC-10']);
 $same(null, $refusal($live(['name' => 'pc-10'])), 'the computer the person saw');
 $same(MP_BD_ACTION_REASONS['computer_changed'], $refusal($live(['name' => 'PC-99'])), 'another name by now');
+$has((string)$refusal($live(), ['record' => $ep(2)]), ['another record at Bitdefender'], [], 'another record than the person saw');
 $same(MP_BD_ACTION_REASONS['in_progress'], $refusal($live([], ['isolate' => 'in_progress'])), "the Gateway's reason");
 foreach (['by its word' => [$live(['server' => true]), 'Windows 11'], 'by ours' => [$live(), 'Windows Server 2022']] as $what => [$server, $os]) {
     $has((string)$refusal($server, [], $os), ['Type its name, PC-10,'], [], "a server $what");
@@ -124,7 +125,7 @@ $send = static function (int $uid, string $route, ?array $post = null) use (&$g,
     return $answer;
 };
 $page = 'bitdefender_isolate.php?id=10';
-$form = ['csrf' => $csrf, 'action' => 'isolate', 'computer_name' => 'PC-10'];
+$form = ['csrf' => $csrf, 'form' => str_repeat('a', 32), 'action' => 'isolate', 'record' => $ep(1), 'computer_name' => 'PC-10'];
 [$status, $html] = $send(1, $page);
 $same([200, []], [$status, $g->asked], 'the page opens without asking Bitdefender');
 $has($html, ['data-bd-action-src="bitdefender_isolate.php?id=10&amp;fragment=1"', '&lt;b&gt;Desk&lt;/b&gt;', 'Acme'], ['<b>Desk', 'data-bd-action-form'], 'it says which computer, and has no form yet');
@@ -133,7 +134,7 @@ $same([200, 'bitdefender-isolation', ['GET control']], [$status, $headers['x-mil
 $has($html, ['Not cut off', 'Only an administrator can'], ['<form'], 'a technician sees the state and no form');
 $same([403, [], 0], [$send(3, $page, $form)[0], $g->asked, $rows()], 'and may not send one');
 $has($send(1, "$page&fragment=1")[1], ['id="bd-do-isolate"', 'name="csrf" value="' . $csrf . '"', 'name="computer_name" value="PC-10"'], ['id="bd-do-reconnect"', 'name="typed_name"'], 'an administrator gets the form');
-foreach ([[403, array_diff_key($form, ['csrf' => 1])], [403, ['csrf' => 'wrong'] + $form], [400, $form + ['more' => '1']]] as [$expected, $post]) $same([$expected, [], 0], [$send(1, $page, $post)[0], $g->asked, $rows()], 'a wrong form changes nothing');
+foreach ([[403, array_diff_key($form, ['csrf' => 1])], [403, ['csrf' => 'wrong'] + $form], [400, $form + ['more' => '1']], [400, ['form' => 'x'] + $form]] as [$expected, $post]) $same([$expected, [], 0], [$send(1, $page, $post)[0], $g->asked, $rows()], 'a wrong form changes nothing');
 foreach (['another tenant' => 'id=2', 'archived' => 'id=12', 'more in the address' => 'id=10&more=1', 'another fragment' => 'id=10&fragment=2'] as $what => $query) {
     $same([404, 404, []], [$send(1, "bitdefender_isolate.php?$query")[0], $send(1, "bitdefender_isolate.php?$query", $form)[0], $g->asked], $what);
 }
@@ -163,6 +164,10 @@ $g->actions[$key] = bd_test_action_ended($g->actions[$key], 'succeeded');
 $g->computers[$ep(1)] = ['isolated' => true];
 $has($send(1, "$page&fragment=1")[1], ['Cut off from the network</span>', 'Cut off from the network since', 'id="bd-do-reconnect"'], ['id="bd-do-isolate"', 'data-bd-again'], 'cut off');
 $same([['GET receipt', 'GET control'], 'done', null], [$g->asked, ...array_values(li_test_row($pdo, 'SELECT state, ended_at FROM bitdefender_actions', []))], 'by its own word');
+$same([303, 0, 1], [$send(1, $page, ['typed_name' => ''] + $form)[0], count($g->sent), $rows()], 'the same form again, for a computer that is cut off: nothing is sent');
+$g->computers[$ep(1)] = ['isolated' => false];
+$same([303, 0, 1], [$send(1, $page, $form)[0], count($g->sent), $rows()], 'nor after someone reconnected it');
+$g->computers[$ep(1)] = ['isolated' => true];
 
 /* ── The card ── */
 $card = static function (?array $row, bool $admin, ?array $cut = null): string { ob_start(); mp_bd_isolation_card(['id' => 10], ['row' => $row, 'cut' => $cut], $admin); return (string)ob_get_clean(); };
@@ -191,6 +196,16 @@ $alert = static fn(int $id): string => (string)$one("SELECT message FROM alerts 
 $has($alert(10), ['cut off from the network on purpose'], [], 'the alert says it was cut off on purpose');
 $has($alert(11), ['Offline'], ['cut off'], 'another computer is just offline');
 $same(null, mp_bd_cut_off_offline(['since' => '2026-12-01 10:00:00', 'sure' => true], '2026-12-01 12:00:00'), 'nor one that reported long after it was cut off');
+
+$pdo->exec("UPDATE bitdefender_actions SET ended_at = UTC_TIMESTAMP()");
+alerts_sweep_offline($pdo, gmdate('Y-m-d H:i:s'));
+$has($alert(10), ['Offline — last seen'], ['cut off'], 'the open alert no longer says so once it is reconnected');
+$pdo->exec("UPDATE bitdefender_actions SET ended_at = NULL");
+alerts_sweep_offline($pdo, gmdate('Y-m-d H:i:s'));
+$has($alert(10), ['cut off from the network on purpose'], [], 'and an alert that was open already learns it');
+$same(1, (int)$one("SELECT COUNT(*) FROM alerts WHERE agent_id=10 AND rule_key='offline'"), 'it is the same alert');
+$same([null, 'Offline — last seen 9m ago'], [mp_bd_cut_off_message('Offline — last seen 5m ago', ['since' => '2026-12-01 10:00:00', 'sure' => false], '2026-12-01 09:00:00', 'x'),
+    mp_bd_cut_off_message('Offline — someone asked Bitdefender', null, null, 'Offline — last seen 9m ago')], 'one that was offline before someone asked keeps its own reason');
 
 /* ── Reconnected in GravityZone ── */
 $g->computers[$ep(1)] = ['isolated' => false];

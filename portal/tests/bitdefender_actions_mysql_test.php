@@ -56,7 +56,7 @@ ft_same([0, []], [(int)$one('SELECT COUNT(*) FROM bitdefender_actions'), $g->sen
 /* ── Asked for, taken, done ── */
 $answer = $ask('isolate');
 $row = $answer['row'];
-ft_same([true, 'running', 'Cut off from the network: Bitdefender is working on it.'], [$answer['ok'], $row['state'], $answer['text']], 'Bitdefender has it');
+ft_same([true, 'running', 'Cut off from the network: on its way. Bitdefender has not confirmed it yet.'], [$answer['ok'], $row['state'], $answer['text']], 'Bitdefender has it');
 $sent = $g->sent[0]['act'];
 ft_same(['isolate', 'PC-10', $row['idempotency_key'], ['type' => 'milepost_user', 'id' => '1', 'role' => 'admin'], '', null],
     [$sent['action'], $sent['computer_name'], $sent['idempotency_key'], $sent['actor'], $sent['module'], $sent['enabled']], 'what was sent');
@@ -140,12 +140,14 @@ $row = $ask('isolate')['row'];
 ft_same('unknown', $row['state'], 'a proxy that fails says nothing');
 unset($g->fail['act']);
 ft_same('unknown', $check($row)['state'], 'no receipt this soon proves nothing');
+ft_same([false, true], [$ask('isolate')['ok'], $ask('reconnect')['ok']], 'the same waits until that is known, the opposite does not');
 $row = $check($row, time() + 130);
 ft_same(['refused', 'not_sent'], [$row['state'], $row['reason']], 'two minutes later it does');
 $clear();
 $row = $ask('isolate')['row'];
 $g->fail['receipt'] = [503, 'service_failure'];
 ft_same(['running', 'running'], [$check($row)['state'], $check($row, time() + 80000)['state']], 'a Gateway that is away changes nothing');
+ft_true(str_contains(mp_bd_action_text(mp_bd_action_row($pdo, (int)$row['id'])), "can't get news about it"), 'but the page says that there is no news');
 $pass(time() + 1000);
 ft_same('Bitdefender: Cut off from the network (not done yet)', $mails[0][1] ?? null, 'after a quarter of an hour the email goes out');
 $row = $check($row, time() + 90100);
@@ -157,6 +159,37 @@ $ask('isolate');
 $g->fail['receipt'] = [200, null];
 $pass(time() + 1000, false); $pass(time() + 1100, false); $pass(time() + 1300, false); $pass(time() + 1600, false); $pass(time() + 1900, false);
 ft_same(3, (int)$one('SELECT mail_tries FROM bitdefender_actions'), 'an email that fails is tried three times');
+
+/* ── The same form twice, two people, and news that crosses ── */
+$clear();
+$form = mp_bd_action_form();
+$row = $ask('isolate', ['form' => $form])['row'];
+$g->actions[$row['idempotency_key']] = bd_test_action_ended($g->actions[$row['idempotency_key']], 'succeeded');
+$check($row);
+$answer = $ask('isolate', ['form' => $form]);
+ft_same([1, true, $row['id'], 'done'], [count($g->sent), $answer['ok'], $answer['row']['id'], $answer['row']['state']], 'a form sent again after it was done gets what came of it');
+ft_same([false, false, true], [mp_bd_action_form_valid('x'), mp_bd_action_form_valid(strtoupper($form)), mp_bd_action_form_valid($form)], 'what a form is called');
+$clear();
+$g->lose = true;
+$stale = $ask('isolate')['row'];
+$g->lose = false;
+ft_same('running', $check($stale)['state'], 'one of two finds its receipt');
+$g->fail['by-key'] = [503, 'busy'];
+$row = $check($stale);
+ft_same(['running', true], [$row['state'], $row['action_ref'] !== ''], 'the other one, without an answer, does not undo that');
+$clear();
+$g->fail['receipt'] = [503, 'busy'];
+$first = $ask('isolate')['row'];
+$other = $ask('reconnect')['row'];
+$pdo->prepare('UPDATE bitdefender_actions SET checked_at = checked_at + INTERVAL 1 MINUTE WHERE id = ?')->execute([$first['id']]);
+$g->asked = [];
+mp_bd_actions_pass($pdo, '8west', $raw, hrtime(true) + 60_000_000_000, static function (string $url) use (&$urls): array { $urls[] = basename($url); return ['status' => 0, 'error' => 'timeout', 'body' => '']; }, static fn(): bool => true);
+ft_same([$other['action_ref'], $first['action_ref']], $urls, 'what was asked about longest ago comes first');
+ft_same([1, 1], array_map('intval', array_values(li_test_row($pdo, "SELECT COUNT(*) n, SUM(user_id = 1) u FROM audit_log WHERE action = 'bitdefender_change_asked' AND detail LIKE '%change=reconnect%'", []))), 'the request has the person');
+$g->fail = [];
+$g->actions[$other['idempotency_key']] = bd_test_action_ended($g->actions[$other['idempotency_key']], 'succeeded', '', false);
+$check($other);
+ft_same(['user_id' => null, 'ip' => ''], li_test_row($pdo, "SELECT user_id, ip FROM audit_log WHERE action = 'bitdefender_change_result'", []), 'what came of it has nobody, and no address');
 
 /* ── Someone else's receipt is no answer ── */
 $clear();
@@ -175,6 +208,10 @@ $answer = $ask('exclusion_add', $rule);
 ft_same(['done', 'Example.Alert is excluded.'], [$answer['row']['state'], $answer['text']], 'excluded');
 ft_same(['alert', 'customers', 'correlation_id', 'actor'], array_keys($g->sent[0]['add']), 'the path is not ours to choose');
 $ref = $answer['row']['action_ref'];
+$g->hidden = true;
+ft_same([true, false, true], [$ask('exclusion_add', $rule)['ok'], $ask('exclusion_add', $rule)['ok'], $ask('exclusion_add', ['request' => ['customers' => [$customer(2)]] + $rule['request']] + $rule)['ok']], 'the same alert for another client does not wait');
+$g->hidden = false;
+$pdo->exec('DELETE FROM bitdefender_actions');
 $g->lose = true;
 $gone = $ask('exclusion_remove', ['target_ref' => $ref] + $rule)['row'];
 ft_same('unknown', $gone['state'], 'a lost answer');
@@ -189,6 +226,13 @@ $g->rules = [bd_test_rule(5, 'Example.Alert', [$customer(1)], ['active' => false
 ft_same(false, mp_bd_exclusion_covers($g->rules, 'Example.Alert', [$customer(1)]), 'a rule that is off covers nothing');
 foreach (['a*', "a'b", ' a', 'a ', '', 'a…', "a\nb", str_repeat('a', 201)] as $bad) ft_true(!mp_bd_exclusion_alert_valid($bad), 'no rule for ' . json_encode($bad));
 
+/* ── A long list ── */
+$long = [];
+for ($n = 1; $n <= 300; $n++) $long[] = bd_test_rule($n, 'Example.Alert', array_map($customer, range(1, 100)));
+$body = json_encode(bd_test_rules($long));
+$list = mp_bd_exclusions_read('8west', $raw, static fn(string $url, array $headers, int $seconds, int $max): array => ['status' => 200, 'error' => strlen($body) > $max ? 'response_too_large' : '', 'body' => $body]);
+ft_same([true, true, 300], [strlen($body) > MP_SECURITY_GATEWAY_MAX_RESPONSE_BYTES, $list['ok'], count($list['data'] ?? [])], 'many rules for many clients are more than other answers may be');
+
 /* ── Closed answers ── */
 $read = static function (array $answer) use ($raw, $ep, $customer): array {
     return mp_bd_control_read('8west', $customer(1), $ep, $raw, static fn(): array => ['status' => 200, 'error' => '', 'body' => json_encode($answer)]);
@@ -200,6 +244,14 @@ foreach (['another client' => ['binding' => ['customer_id' => $customer(2)] + $b
 }
 ft_same(false, $read(bd_test_control($binding, 'ep_' . str_repeat('3', 32)))['ok'], 'another computer');
 ft_same(false, $read(bd_test_control($binding, $ep, ['isolated' => 'yes']))['ok'], 'a state that is none');
+
+/* ── A client that is deleted ── */
+$clear();
+$pdo->exec("INSERT INTO clients(id,tenant_id,name) VALUES(40,1,'Gone')");
+$row = $ask('exclusion_add', ['client' => ['id' => 40, 'suite_customer_id' => $customer(1)]] + $rule)['row'];
+$pdo->exec('DELETE FROM clients WHERE id = 40');
+ft_same([null, 'done'], [($row = mp_bd_action_row($pdo, (int)$row['id']))['client_id'], $row['state']], 'what was done stays written down');
+$clear();
 
 /* ── Before the migration, and other tenants ── */
 $row = $ask('isolate')['row'];
