@@ -81,9 +81,10 @@ function bd_worker_pass(PDO $pdo, string $slug, callable $readEndpoint, int $bud
  *    needs that. Without a link of its own (Bitdefender was there already) it never can, so that one is left out;
  *  - a request without an installation whose outcome stayed open. The Gateway ties every later request of that computer to it and
  *    settles it only when the same request is repeated. Its review is over, so mp_cbp_start_guard refuses any start.
- * The one waiting longest comes first. Before it is asked about, it goes to the back of the line, so one without an answer never
- * keeps another client waiting. No installation is started, repeated or changed. A computer that takes over another one's
- * protection has no request of its own at the Gateway; its finished move confirms it.
+ * Every client has one turn before any client has a second, and the one waiting longest comes first. Before it is asked about, it
+ * goes to the back of the line, so one without an answer never keeps another client waiting. No installation is started, repeated
+ * or changed. A computer that takes over another one's protection has no request of its own at the Gateway; its finished move
+ * confirms it.
  * @return array{asked:int,confirmed:int}
  */
 function bd_worker_confirm_included(PDO $pdo, ?callable $transport = null, int $budgetSeconds = 40): array
@@ -105,7 +106,8 @@ function bd_worker_confirm_included(PDO $pdo, ?callable $transport = null, int $
             AND (i.updated_at < d.updated_at OR i.updated_at <= ?)))"
         . (mp_cprp_storage_ready($pdo) ? ' AND NOT EXISTS (SELECT 1 FROM customer_protection_replacement_steps s
             WHERE s.tenant_id = i.tenant_id AND s.new_intent_id = i.intent_id)' : '') . '
-        ORDER BY i.updated_at, i.intent_id LIMIT ' . BD_WORKER_CONFIRMS, [$tenant, bd_utc(), bd_utc(-BD_WORKER_CONFIRM_AGAIN)])->fetchAll(PDO::FETCH_ASSOC);
+        ORDER BY ROW_NUMBER() OVER (PARTITION BY i.customer_id ORDER BY i.updated_at, i.intent_id), i.updated_at, i.intent_id
+        LIMIT ' . BD_WORKER_CONFIRMS, [$tenant, bd_utc(), bd_utc(-BD_WORKER_CONFIRM_AGAIN)])->fetchAll(PDO::FETCH_ASSOC);
     $update = static fn(array $intent, array $change): array => bd_with_lock_wait($pdo, static fn(): array => mp_active_tenant_write($pdo, $tenant,
         static fn(): array => mp_cbp_intent_update($pdo, $intent, $change, time())));
     foreach ($waiting as $intent) {

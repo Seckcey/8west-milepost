@@ -497,7 +497,8 @@ function mp_cprp_record_step(PDO $pdo, array $ctx, array $leaf, array $new, arra
 /**
  * The replacement proposal branch of bd_deploy_handle_request, after the exact package and review
  * checks and the benefit context of the NEW computer: record the NEW intent with the unchanged seam,
- * then the step. Never calls the Gateway and creates no job.
+ * then the step, both or neither: bd_worker_confirm_included would send an intent without its step to the
+ * Gateway as an ordinary request. Never calls the Gateway and creates no job.
  * @return array{0:string,1:string,2:?string,3?:string} [flash level, message, intent id, optional refusal code]
  */
 function mp_cprp_handle_propose(PDO $pdo, array $ctx, array $agentRow, array $user, array $customer, array $package, array $review, mixed $replaces): array
@@ -506,8 +507,11 @@ function mp_cprp_handle_propose(PDO $pdo, array $ctx, array $agentRow, array $us
         if (!mp_cprp_replacement_enabled()) throw new MpCbpRefused('replacement_not_admitted');
         if (!mp_cprp_storage_ready($pdo)) throw new MpCbpRefused('protection_unavailable', 503);
         $leaf = mp_cprp_leaf_intent($pdo, $ctx, mp_cpr_replaces_agent_id($replaces, (int)$agentRow['id']));
-        $new = mp_cbp_record_intent($pdo, $ctx, $agentRow, $user, $customer, $package, $review, time());
-        mp_cprp_record_step($pdo, $ctx, $leaf, $new, $user, time());
+        $new = mp_active_tenant_write($pdo, $ctx['tenant_id'], static function () use ($pdo, $ctx, $agentRow, $user, $customer, $package, $review, $leaf): array {
+            $new = mp_cbp_record_intent($pdo, $ctx, $agentRow, $user, $customer, $package, $review, time());
+            mp_cprp_record_step($pdo, $ctx, $leaf, $new, $user, time());
+            return $new;
+        });
     } catch (MpCbpRefused $e) {
         return ['err', mp_cprp_reason_text($e->reason), null, $e->reason];
     } catch (MpBitdefenderDeployRefused $e) {

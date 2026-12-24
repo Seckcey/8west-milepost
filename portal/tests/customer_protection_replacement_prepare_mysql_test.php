@@ -66,6 +66,12 @@ $device=static function()use($p,$s):array {
     catch(Throwable $e){ if($p->inTransaction())$p->rollBack();throw $e; }
     return $agent;
 };
+/** A computer with a name of its own, by which Bitdefender's record of it can be matched. */
+$named=static function(string $name)use($p,$device):array {
+    $agent=$device();
+    $p->prepare('UPDATE agents SET hostname=? WHERE id=?')->execute([$name,(int)$agent['id']]);
+    return ['hostname'=>$name]+$agent;
+};
 $review=static fn(int $for=900):array=>['expires'=>time()+$for,'idempotency_key'=>'bdc-'.bin2hex(random_bytes(16)),'correlation_id'=>mp_security_gateway_intent_id('corr')];
 $context=static fn(array $agent):array=>mp_cbp_context($p,$agent,$benefitCustomer,$authorized);
 $intentRow=static fn(string $id):array=>$p->query('SELECT * FROM customer_benefit_protection_intents WHERE intent_id='.$p->quote($id))->fetch(PDO::FETCH_ASSOC);
@@ -89,7 +95,7 @@ $latestStep=static fn(array $newAgent):array|false=>$p->query('SELECT * FROM cus
 // The synthetic Security Gateway: the reconcile, prepare and finalize routes over a fake transport. It
 // reads each step back through the REAL bridge (replacement-prepare-read / replacement-read-v2) and
 // signs with the bridge key, exactly as the Gateway composition does; nothing here is a real supplier.
-// 'lists' is what Bitdefender says about the client at that moment, 'proved' whether it proves a move, 'done' the finished moves.
+// 'lists' is what Bitdefender says about the client at that moment, 'proved' whether it proves the rest of a move, 'done' the finished moves.
 $gw=['revision'=>[],'state'=>[],'proved'=>true,'done'=>[],'reconcile'=>200,'prepare'=>200,'grant'=>null,'calls'=>[],'commit'=>null,
     'lists'=>['status'=>200,'binding'=>$benefitCustomer['binding'],'packages'=>[$package],'endpoints'=>[]]];
 $transport=static function(string $url,array $headers,int $timeout,int $max,string $method,string $body)use(&$gw,$p,$customer,$bridgeKey):array {
@@ -142,7 +148,12 @@ $transport=static function(string $url,array $headers,int $timeout,int $max,stri
     // The real Gateway looks at the request key before the revision. A try without proof marks the old allocation unresolved and raises its revision.
     if(!isset($gw['done'][$in['request_key']])) {
         if($in['old_revision']!==$gw['revision'][$m[1]])return ['status'=>409,'error'=>'','headers'=>[],'body'=>'{"error":"stale"}'];
-        $moves=$gw['proved'];
+        // It also needs the NEW computer's own installation: its link delivered, its success reported, and its matched record complete at Bitdefender.
+        $installed=$read['new_intent']['deployment'];
+        $records=array_column($gw['lists']['endpoints'],null,'endpoint_ref');
+        $moves=$gw['proved'] && $installed['link_delivered'] && in_array($installed['match_confidence'],['high','confirmed'],true)
+            && in_array($installed['state'],['awaiting_enrollment','policy_applied','edr_active','modules_active','succeeded'],true)
+            && ($records[$installed['endpoint_ref']]['detail_state']??null)==='complete' && $records[$installed['endpoint_ref']]['security_agent']['product_version']!=='';
         if($moves || ($gw['state'][$m[1]]??'active')==='active')$gw['revision'][$m[1]]=(string)((int)$gw['revision'][$m[1]]+1);
         $gw['state'][$m[1]]=$moves?'replaced':'unresolved';
         if(!$moves)return ['status'=>409,'error'=>'','headers'=>[],'body'=>'{"error":"unproven"}'];
@@ -159,7 +170,7 @@ $transport=static function(string $url,array $headers,int $timeout,int $max,stri
 check($rootA['disposition']==='job_created' && $rootA['allocation_id']!==null,'the ROOT unit was started by the Gateway\'s typed start on computer A');
 
 // 3. Record: one NEW intent and one immutable step, no job and no Gateway call.
-$agentB=$device();
+$agentB=$named('Computer B');
 [$level,$message,$intentB]=$propose($agentB,(string)$agentA['id']);
 $stepB=$latestStep($agentB);
 check($level==='ok' && $intentB!==null && $jobs($agentB)===0 && $gw['calls']===[],'the proposal records the request only: no job and no Gateway call: '.$message);
@@ -236,6 +247,18 @@ $sameName=['tenant_id'=>'8west','provider'=>'bitdefender','endpoint_ref'=>'ep_'.
     'milepost_linked'=>false,'milepost_agent_id'=>null,'detail_state'=>'complete','protection_state'=>'agent_current','policy'=>['state'=>'applied'],
     'security_agent'=>['product_version'=>'8.test','signatures_outdated'=>'no'],'modules'=>$package['modules'],'license_state'=>'active','product_outdated'=>false,
     'online_state'=>'online','malware'=>['detected_last_24h'=>'no','infected'=>'no']];
+/** The installer reports success, Bitdefender lists the computer, and its page matches the two. Returns that installation. */
+$arrives=static function(array $agent)use($p,&$gw,$reviewPage,$sameName):array {
+    $deployment=bd_deploy_latest_for_agent($p,(int)$agent['id']);
+    $p->exec("UPDATE jobs SET status='done',exit_code=0,output='outcome=ok' WHERE id=".(int)$deployment['job_id']);
+    $record=['endpoint_ref'=>'ep_'.substr(hash('sha256','record of '.$deployment['id']),0,32),'name'=>$agent['hostname']]+$sameName;
+    $gw['lists']['endpoints']=[$record];
+    $reviewPage($agent);
+    $deployment=bd_deploy_by_id($p,(int)$deployment['id']);
+    check([$deployment['state'],$deployment['match_confidence'],$deployment['endpoint_ref']]===['succeeded','high',$record['endpoint_ref']],
+        $agent['hostname'].': its installation succeeded and is matched at Bitdefender');
+    return $deployment;
+};
 $earlier=bd_test_form($reviewPage($agentB),'replacement_install');
 check($earlier!==null && $earlier['buttons']===['Install replacement on '.($agentB['display_name']?:$agentB['hostname'])],'the review offers the recorded replacement');
 $another=$reviewPage($agentB,2);
@@ -369,6 +392,7 @@ check(mp_cprp_link_step($p,bd_deploy_by_id($p,(int)$rootA['deployment_id']))===n
 
 // 7. Finish: the signed Gateway result moves the unit; the head now names B's intent and the successor.
 // Two tries without proof, then a move whose answer is lost: each try asks for the present revision and keeps its own request key.
+$arrives($agentB);
 $gw['proved']=false;$gw['calls']=[];
 foreach(['3','3'] as $revision) {
     [$level,$message]=mp_cprp_handle_finalize($p,$agentB,['id'=>1],$stepB['step_id'],$transport);
@@ -405,7 +429,7 @@ check($level==='ok' && $stepC['predecessor_step_id']===$stepB['step_id'] && $ste
 check($level==='err' && $count('customer_protection_replacement_steps')===2,'a computer that no longer holds the current leaf has nothing to move');
 $movable=array_column(mp_cprp_view($p,$agentC,$benefitCustomer,1,[$package])['candidates'],'agent_id');
 check(in_array((int)$agentB['id'],$movable,true) && !in_array((int)$agentA['id'],$movable,true),'and is not offered as an old computer any more');
-$agentD=$device();
+$agentD=$named('Computer D');
 [$level,$message]=$propose($agentD,(string)$agentB['id']);
 $stepD=$latestStep($agentD);
 check($level==='ok' && mp_cprp_state(mp_cprp_events($p,$stepC['step_id']))==='withdrawn' && mp_cprp_head($p,(string)$rootA['protection_resource_id'])['pending_step_id']===$stepD['step_id'],
@@ -455,6 +479,13 @@ check($level==='ok' && $jobs($agentD)===2,'the same computer gets its second ins
 $agentE=$device();
 [$level,$message]=$propose($agentE,(string)$agentB['id']);
 check([$level,$message]===['err',mp_cprp_reason_text('replacement_pending')] && $jobs($agentE)===0 && $latestStep($agentE)===false,'a pending step whose installation is on its way blocks any other proposal');
+// Refused, so nothing of it is kept that the five-minute job could send to the Gateway as an ordinary request.
+[$level]=mp_cprp_handle_propose($p,$context($agentE),$agentE,['id'=>1],$benefitCustomer,$package,$review(2),(string)$agentB['id']);
+sleep(3);
+$gw['calls']=[];
+$ran=bd_worker_confirm_included($p,$transport);
+check($level==='err' && [$ran['asked'],$gw['calls']]===[0,[]],'a refused proposal is never sent to the Gateway');
+check((int)$p->query('SELECT COUNT(*) FROM customer_benefit_protection_intents WHERE agent_id='.(int)$agentE['id'])->fetchColumn()===0,'and leaves no request behind');
 /** The computer fetches its installation, as it does through bd_install.php. */
 $fetches=static function(array $agent)use($p,$linkTransport):string {
     $deployment=bd_deploy_latest_for_agent($p,(int)$agent['id']);
@@ -472,6 +503,9 @@ $reports=static function(array $agent,string $outcome)use($p):array {
 };
 $linkDelay=0;
 check($fetches($agentD)==='https://download.example.test/replacement','and fetches it');
+[$level,$message]=mp_cprp_handle_finalize($p,$agentD,['id'=>1],$stepD['step_id'],$transport);
+check([$level,$message]===['err',mp_cprp_reason_text('replacement_unproven')],'a link alone proves no installation');
+check((int)$arrives($agentD)['id']===(int)$intentRow($stepD['new_intent_id'])['deployment_id'] && $stepD['new_intent_id']!==$failedD['new_intent_id'],'its second installation is the one of the second record');
 // The begun step D is finished and read back with replacement admission off: OFF stops only NEW effects.
 $GLOBALS['CONFIG']['customer_protection']['replacement_enabled']=false;
 [$level]=mp_cprp_handle_finalize($p,$agentD,['id'=>1],$stepD['step_id'],$transport);
@@ -487,7 +521,7 @@ $agentE=$device();
 check($level==='ok' && $latestStep($agentE)['from_intent_id']===$stepD['new_intent_id'],'the computer that needed two installations can be replaced itself one day: '.$message);
 
 // 8b. The other way: the link is refused, the installation fails, and the protection moves to another computer instead.
-[$agentX,$rootX]=$originalUnit();$agentY=$device();$gw['commit']=null;
+[$agentX,$rootX]=$originalUnit();$agentY=$named('Computer Y');$gw['commit']=null;$gw['lists']=$usual;
 $installs=static fn(array $agent):array=>mp_cprp_handle_install($p,$agent,['id'=>1],$latestStep($agent)['step_id'],$transport);
 $offers=static fn(array $agent):bool=>in_array((int)$agentX['id'],array_column(mp_cprp_view($p,$agent,$benefitCustomer,1,[$package])['candidates'],'agent_id'),true);
 check($propose($agentY,(string)$agentX['id'])[0]==='ok' && $installs($agentY)[0]==='ok','recorded and installed on Y');
@@ -511,7 +545,9 @@ check($propose($agentY,(string)$agentX['id'])[0]==='ok' && mp_cprp_state(mp_cprp
 $gw['calls']=[];
 [$level]=mp_cprp_handle_finalize($p,$agentZ,['id'=>1],$stepZ['step_id'],$transport);
 check($level==='err' && $gw['calls']===[],'the withdrawn one is never finished, although its link was delivered');
+$arrives($agentY);
 [$level,$message]=mp_cprp_handle_finalize($p,$agentY,['id'=>1],$latestStep($agentY)['step_id'],$transport);
+$gw['lists']=$usual;
 check($level==='ok' && mp_cprp_head($p,(string)$rootX['protection_resource_id'])['current_intent_id']===$latestStep($agentY)['new_intent_id'],'and the protection moves to Y: '.$message);
 
 // 9. A unit with a legacy immediate relationship is never adopted.

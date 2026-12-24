@@ -619,12 +619,14 @@ foreach (range(1, BD_WORKER_CONFIRMS) as $i) {
 benefit_check($confirm() === [BD_WORKER_CONFIRMS, BD_WORKER_CONFIRMS] && !in_array($keyOf($older), $asked, true) && $confirm() === [2, 2], 'a few in each run, the longest waiting first');
 $pdo->exec('DELETE FROM customer_benefit_protection_intents WHERE deployment_id > 900');
 $pdo->exec('DELETE FROM bitdefender_deployments WHERE id > 900');
-// One client whose answer never comes, asked about first. The next client still has its turn in the same run.
+// Two computers of one client whose answer never comes, both waiting longest. The next client still has its turn in the same run.
 $slowUuid = '11111111-89ab-4def-8123-456789abcdef';
-$copy('bitdefender_deployments', 'id', $pdo->query("SELECT deployment_id FROM customer_benefit_protection_intents WHERE intent_id = '$older'")->fetchColumn(),
-    ['id' => 950, 'job_id' => 950, 'idempotency_key' => 'copy-slow']);
-$copy('customer_benefit_protection_intents', 'intent_id', $older, ['intent_id' => str_repeat('9', 32), 'deployment_id' => 950, 'job_id' => 950, 'customer_id' => $slowUuid,
-    'allocation_request_key' => str_repeat('9', 32), 'confirmation_receipt_ref' => 'copy-slow', 'gateway_outcome' => 'started', 'updated_at' => $ago(30000)]);
+foreach ([950 => '9', 951 => '8'] as $id => $digit) {
+    $copy('bitdefender_deployments', 'id', $pdo->query("SELECT deployment_id FROM customer_benefit_protection_intents WHERE intent_id = '$older'")->fetchColumn(),
+        ['id' => $id, 'job_id' => $id, 'idempotency_key' => "copy-slow-$id"]);
+    $copy('customer_benefit_protection_intents', 'intent_id', $older, ['intent_id' => str_repeat($digit, 32), 'deployment_id' => $id, 'job_id' => $id, 'customer_id' => $slowUuid,
+        'allocation_request_key' => str_repeat($digit, 32), 'confirmation_receipt_ref' => "copy-slow-$id", 'gateway_outcome' => 'started', 'updated_at' => $ago(30000)]);
+}
 $place($older, 7200, 7000);
 $limits = [];
 $slow = static function (string $url, array $headers, int $timeout, mixed ...$sent) use (&$limits, $slowUuid, $confirms): array {
@@ -633,8 +635,8 @@ $slow = static function (string $url, array $headers, int $timeout, mixed ...$se
     sleep($timeout);
     return ['status' => 0, 'error' => 'transport_error', 'body' => ''];
 };
-benefit_check(array_values(bd_worker_confirm_included($pdo, $slow)) === [2, 1] && $limits[0] === 20 && $limits[1] <= 20 && $outcome($older)[0] === 'active',
-    'a slow client takes at most twenty seconds, and the next one is confirmed in the same run');
+benefit_check(array_values(bd_worker_confirm_included($pdo, $slow, 23)) === [3, 1] && $limits[0] === 20 && $limits[2] <= 3 && $outcome($older)[0] === 'active',
+    'a slow computer takes at most twenty seconds, and the next client is confirmed before the second one of the same client is asked about');
 $pdo->prepare('UPDATE customer_benefit_protection_intents SET updated_at = ? WHERE deployment_id = 950')->execute([$ago(30000)]);
 $limits = [];
 benefit_check(array_values(bd_worker_confirm_included($pdo, $slow, 2)) === [1, 0] && $limits === [2], 'and never more than what is left of the run');
