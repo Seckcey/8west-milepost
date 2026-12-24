@@ -648,21 +648,23 @@ Threats appear in three places:
 
 Milepost saves only the **list** of incidents in `bitdefender_saved_status`, like the other
 Protection answers. The five-minute background job refreshes each client's list when it is due
-(every five minutes, up to 8 clients per run, longest overdue first, paced about 15 seconds apart
-because of Bitdefender's rate limit across the key; with more than 8 connected clients, clients are
-read in turn over several runs). Opening one client's **Threats** tab after 2 minutes or pressing
-**Check now** after 15 seconds also refreshes that client's list. A client whose threats Bitdefender
-refuses is saved as refused and asked again after 6 hours (or after 10 minutes until the company
-list names its company).
+(every five minutes, up to 8 clients per run, longest overdue first, paced at least 21 seconds apart
+because Bitdefender gives at most three of these lists a minute across the whole key and never two
+at once; with more than 8 connected clients, clients are read in turn over several runs). Opening
+one client's **Threats** tab after 2 minutes or pressing **Check now** after 15 seconds also
+refreshes that client's list. A client whose threats Bitdefender refuses is saved as refused and
+asked again after 6 hours (or after 10 minutes until the company list names its company).
 
 The **details** of one threat — summary, cause, unfolding entries, command lines, file paths,
 registry data, network addresses, detections, techniques and names of people — are never saved,
-cached or logged. They are read live from Bitdefender through the Security Gateway (up to a
-25-second timeout), drawn as escaped text on the page (never as links, and without Westy scripts),
-and gone when the page is left. Because names, commands and paths can be chosen by an attacker,
-Milepost never puts Bitdefender's incident title or details into a page title, URL, log, alert or
-message. When a live detail read succeeds, the audit trail records one line
-(`bitdefender_threat_viewed`) with only the client ID and incident number (`client=… incident=…`).
+cached or logged. They are read live from Bitdefender through the Security Gateway, drawn as
+escaped text on the page (never as links, and without Westy scripts), and gone when the page is
+left. Usually the answer is there in a second or two. Milepost waits up to 50 seconds; it can take
+that long only after a Security Gateway restart, when the Gateway has to read the client's list
+first. Because names, commands and paths can be chosen by an attacker, Milepost never puts
+Bitdefender's incident title or details into a page title, URL, log, alert or message. When a live
+detail read succeeds, the audit trail records one line (`bitdefender_threat_viewed`) with only the
+client ID and incident number (`client=… incident=…`).
 
 Each client's saved list holds at most 400 incidents: every open incident, up to 300, and the 100
 that changed last. When Bitdefender has more open threats than fit in the list, **Threats** shows
