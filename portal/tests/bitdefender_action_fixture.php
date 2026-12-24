@@ -32,7 +32,7 @@ function bd_test_control(array $binding, string $endpoint, array $computer = [],
     $can += ['isolate' => $computer['isolated'] === true ? 'already_so' : '', 'reconnect' => $computer['isolated'] === false ? 'already_so' : '',
         'set_module' => '', 'uninstall' => '', 'collect_logs' => ''];
     return ['binding' => $binding, 'source_mode' => 'live', 'observed_at' => bd_test_time(), 'computer' => $computer,
-        'modules' => array_map(static fn(string $name): array => ['name' => $name, 'state' => 'enabled', 'can_change' => !in_array($name, ['antimalware', 'encryption',
+        'modules' => array_map(static fn(string $name): array => ['name' => $name, 'state' => 'enabled', 'can_change' => !in_array($name, ['antimalware', 'antiphishing', 'traffic_scan', 'user_control', 'encryption',
             'patch_management', 'integrity_monitoring', 'container_protection'], true)], MP_BD_CONTROL_MODULES),
         'can' => $can, 'actions' => []];
 }

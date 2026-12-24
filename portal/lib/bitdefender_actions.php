@@ -194,13 +194,13 @@ function mp_bd_action_isolation_seen(PDO $pdo, string $endpoint, bool $isolated,
         ->execute(['now' => gmdate('Y-m-d H:i:s', $now ?? time()), 'tenant' => tenant_require(), 'target' => $endpoint] + ($before === null ? [] : ['before' => $before]));
 }
 
-/** The entry has the computer itself. For an exclusion it says which alert and which clients: that is what no longer shows. */
+/** The entry has the computer itself. For an exclusion it says which alert and which clients: that is what no longer shows. A long list is cut; the row has all of it. */
 function mp_bd_action_audit(array $row): string
 {
     $request = json_decode($row['request_json'], true, 16, JSON_THROW_ON_ERROR);
     return ($row['client_id'] === null ? '' : 'client=' . (int)$row['client_id'] . ' ') . 'change=' . $row['kind'] . ' state=' . $row['state']
         . ($row['reason'] === '' ? '' : ' reason=' . $row['reason']) . ($row['action_ref'] === '' ? '' : ' ref=' . $row['action_ref'])
-        . (isset($request['alert']) ? ' clients=' . implode(',', $request['client_ids']) . ' alert=' . mp_bd_action_line($request['alert']) : '');
+        . (isset($request['alert']) ? ' alert=' . mp_bd_action_line($request['alert']) . ' for ' . count($request['client_ids']) . ' clients: ' . implode(',', $request['client_ids']) : '');
 }
 
 /** Where one change stands, in one or two sentences. Escape it: the subject comes from a computer or from Bitdefender. */
