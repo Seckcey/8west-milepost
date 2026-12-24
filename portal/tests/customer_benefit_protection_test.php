@@ -469,6 +469,7 @@ $first = mp_cbp_handle_request($pdo, $ctxFor(16), $row(16), $tech, $customer, $p
 $again = mp_cbp_handle_request($pdo, $ctxFor(16), $row(16), $tech, $customer, $package, $together, $transport);
 benefit_check([$first[0], $other[3], $again[3]] === ['err', 'started', 'recorded'] && benefit_count($pdo, 'jobs') === 4,
     'an answer that is lost and asked for again starts and tells nothing twice');
+benefit_check($first[1] === 'This installation was started. Only its confirmation is still missing. Nothing was started twice.', 'and whoever lost it is told what Milepost knows itself');
 // The installation is there already, and only the answer about it is still on its way to the first. The second finds it and leaves the telling to the first.
 $outcome = static fn(string $id): array => tenant_query($pdo, 'SELECT gateway_outcome, allocation_id IS NOT NULL AS allocated FROM customer_benefit_protection_intents WHERE tenant_id = ? AND intent_id = ?', [7, $id])->fetch(PDO::FETCH_NUM);
 foreach (['arrives' => [['ok', 'started'], 'started'], 'is lost' => [['err', null], 'unknown']] as $label => [$told, $stored]) foreach (['', ' after a try that reached nobody'] as $tried) {
@@ -535,7 +536,8 @@ benefit_check([$new[0], $new[3]] === ['ok', 'started'] && $outcome($new[2]) === 
     'after the correction a new review starts one installation');
 
 // 4h''. The five-minute job asks the Gateway to confirm included protection while Bitdefender is on the computer.
-$ago = static fn(int $seconds): string => gmdate('Y-m-d H:i:s', time() - $seconds);
+$clock = time();   // one clock for these cases, so that a slow run compares equal times
+$ago = static fn(int $seconds): string => gmdate('Y-m-d H:i:s', $clock - $seconds);
 $pdo->exec("UPDATE customer_benefit_protection_intents SET gateway_outcome = 'refused' WHERE intent_id = '{$shortIntent['intent_id']}'");   // its review is over, and it has its own case below
 $place = static function (string $id, int $waiting, int $succeeded, string $state = 'succeeded', bool $link = true) use ($pdo, $ago): void {
     $pdo->prepare("UPDATE customer_benefit_protection_intents SET gateway_outcome = 'started', updated_at = ? WHERE intent_id = ?")->execute([$ago($waiting), $id]);

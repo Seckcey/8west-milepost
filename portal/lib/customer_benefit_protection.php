@@ -775,8 +775,10 @@ function mp_cbp_handle_request(PDO $pdo, array $ctx, array $agentRow, array $use
             default => 'The installation was refused before it started. Nothing was sent to this computer. An admin checks this client\'s plan and package in Client setup. Then review the installation again.',
         }, $intent['intent_id']],
         'conflict' => ['err', 'This computer or request conflicts with an existing protection allocation. Nothing new was started.', $intent['intent_id']],
-        // bd_worker_confirm_included repeats this request once its review is over: 15 minutes at most, and the next run of the job.
-        default => ['err', 'It is not known yet whether this installation was started. Milepost asks again by itself within about 20 minutes, and starts nothing twice. Review the installation again after that.', $intent['intent_id']],
+        default => ['err', (mp_cprp_intent($pdo, (string)$intent['intent_id'])['disposition'] ?? null) === 'job_created'
+            ? 'This installation was started. Only its confirmation is still missing. Nothing was started twice.'
+            // bd_worker_confirm_included repeats this request once its review is over: 15 minutes at most, and the next run of the job.
+            : 'It is not known yet whether this installation was started. Milepost asks again by itself within about 20 minutes, and starts nothing twice. Review the installation again after that.', $intent['intent_id']],
     };
 }
 
