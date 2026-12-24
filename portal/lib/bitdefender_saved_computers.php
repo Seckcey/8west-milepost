@@ -7,6 +7,7 @@ declare(strict_types=1);
 require_once __DIR__ . '/render.php';   // agent_is_online()
 require_once __DIR__ . '/bitdefender_saved_status.php';
 require_once __DIR__ . '/bitdefender_saved_software.php';
+require_once __DIR__ . '/bitdefender_saved_view.php';   // mp_bd_saved_usable()
 require_once __DIR__ . '/bitdefender_protection_store.php';
 require_once __DIR__ . '/bitdefender_match_store.php';
 require_once __DIR__ . '/bitdefender_computer_status.php';
