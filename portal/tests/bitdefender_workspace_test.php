@@ -67,7 +67,7 @@ bd_workspace_check(!$noGuess[0]['milepost_linked'] && !$noGuess[1]['milepost_lin
 
 bd_workspace_check(mp_bd_workspace_query([]) === ['tab' => 'computers', 'client_id' => 0], 'default route is the list of computers');
 bd_workspace_check(mp_bd_workspace_url() === 'bitdefender.php?tab=computers&client_id=0' && mp_bd_workspace_url('products', 21) === 'bitdefender.php?tab=products&client_id=21', 'a bare link opens the list; a named tab keeps its URL');
-bd_workspace_check(MP_BD_WORKSPACE_TABS === ['computers' => 'Computers', 'products' => 'Packages', 'deployments' => 'Install history', 'billing' => 'Licenses', 'setup' => 'Client setup'],
+bd_workspace_check(MP_BD_WORKSPACE_TABS === ['computers' => 'Computers', 'threats' => 'Threats', 'products' => 'Packages', 'deployments' => 'Install history', 'billing' => 'Licenses', 'setup' => 'Client setup'],
     'the tab keys are the ones other pages link to, and the list comes first');
 bd_workspace_check(mp_bd_workspace_query(['tab' => 'billing', 'client_id' => '21'])['client_id'] === 21, 'canonical client selection');
 foreach ([['tenant_id' => '8'], ['client_id' => ['21']], ['client_id' => '-1'], ['client_id' => '01'], ['tab' => ['billing']], ['tab' => 'https://bad.example']] as $invalid) {
@@ -155,7 +155,7 @@ $led = $show(['clientLead' => $lead] + $history);
 bd_workspace_check(substr_count($led, $lead) === 1 && strpos($led, $lead) < strpos($led, '<div class="bd-heading">')
     && strpos($led, '<div class="bd-heading">') < strpos($led, 'aria-label="Protection sections"') && !str_contains($show(['clientLead' => ['not', 'markup']] + $history), 'client-lead'),
     'one client\'s crumb and row lead the page, above Protection\'s head and its own row');
-bd_workspace_check(str_contains($html, 'assets/css/bitdefender.css?v=16') && str_contains($html, 'assets/js/bitdefender.js?v=8'), 'the changed stylesheet and script have new versions');
+bd_workspace_check(str_contains($html, 'assets/css/bitdefender.css?v=17') && str_contains($html, 'assets/js/bitdefender.js?v=8'), 'the changed stylesheet and script have new versions');
 foreach ([[true, 'status'], [false, 'alert']] as [$ok, $role]) {
     bd_workspace_check(str_contains($show(['notice' => ['ok' => $ok, 'message' => 'Said <i>so</i>.']] + $history), '<p class="bd-notice" role="' . $role . '">Said &lt;i&gt;so&lt;/i&gt;.</p>'), 'what a change said, as ' . $role);
 }

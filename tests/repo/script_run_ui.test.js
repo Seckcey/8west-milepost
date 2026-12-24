@@ -37,7 +37,7 @@ test('script-run pages allow their API through the sensitive shell and browser c
   const web=read('portal/lib/script_run_web.php');
   assert.match(web,/layout_header\(\$title, \$user, false, true, '', 'api\/script_runs\.php'\);/);
   const render=read('portal/lib/render.php');
-  assert.ok(render.includes("const MP_SENSITIVE_POLL_ENDPOINTS = ['setup_status.php', 'api/script_runs.php', 'bitdefender_review.php'];"));
+  assert.ok(render.includes("const MP_SENSITIVE_POLL_ENDPOINTS = ['setup_status.php', 'api/script_runs.php', 'bitdefender_review.php', 'bitdefender_threat.php'];"));
   const browser=read('portal/tests/script_run_browser_contracts.mjs');
   assert.match(browser,/content-security-policy/);
   assert.match(browser,/page\.evaluate\(async \(\{url, form\}\)/);

@@ -161,8 +161,8 @@ function mp_bd_saved_section(string $tab, int $clientId, string $heading, string
 <section class="bd-saved" aria-labelledby="<?= $id ?>" data-bd-saved data-bd-tab="<?= e($tab) ?>" data-bd-client="<?= $clientId ?>" data-bd-csrf="<?= e($csrf) ?>"
     data-bd-src="<?= e($src) ?>">
     <div class="bd-section-head"><h2 id="<?= $id ?>"><?= e($heading) ?></h2>
-      <?php /* Only one client's computers can be checked at once. Every other tab asks one or two questions. */ ?>
-      <?php if ($tab !== 'computers' || $clientId > 0): ?><button type="button" class="btn-ghost btn-sm" data-bd-check-now hidden>Check now</button>
+      <?php /* Only one client's computers or threats can be checked at once. Every other tab asks one or two questions. */ ?>
+      <?php if (!in_array($tab, ['computers', 'threats'], true) || $clientId > 0): ?><button type="button" class="btn-ghost btn-sm" data-bd-check-now hidden>Check now</button>
       <?php else: ?><span>Milepost checks every client in the background. Open a client to check it now.</span><?php endif; ?></div>
     <p class="bd-help" role="status" data-bd-saved-note></p>
     <button type="button" class="btn-ghost btn-sm" data-bd-show-new hidden>Show new results</button>
@@ -270,6 +270,7 @@ function mp_bd_saved_render_results(array $list, array $view, int $clientId, arr
           <?php if ($clientId === 0): ?><td data-label="Client"><?= e($row['client']) ?></td><?php endif; ?>
           <td data-bd-verdict><span class="<?= e(trim('tag ' . MP_BD_STATE_TAGS[$status['key']])) ?>"><?= e($status['label']) ?></span><small><?= e($status['sentence']) ?></small>
             <?php if ($row['no_av']): ?><strong class="tag tag-st-open"><?= e(MP_BD_NO_AV) ?></strong><?php endif; ?>
+            <?php if (($row['threats'] ?? 0) > 0): ?><a class="bd-row-threats" href="<?= e(mp_bd_workspace_url('threats', (int)$agent['client_id']) . '&agent_id=' . (int)$agent['id']) ?>"><?= (int)$row['threats'] ?> open <?= $row['threats'] === 1 ? 'threat' : 'threats' ?></a><?php endif; ?>
             <?php foreach ($status['notes'] as $note): ?><small><?= e($note) ?></small><?php endforeach; ?>
             <?php if ($status['button'] === 'install' && mp_os_name_is_server((string)$agent['os_name'])): ?><small>Windows server. Installing on a server from Milepost has not been tested yet.</small><?php endif; ?></td>
           <td data-label="Last seen"><?= e(mp_bd_workspace_time($agent['last_seen_at'] ?? null)) ?></td>

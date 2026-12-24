@@ -99,7 +99,7 @@ t('app.js: Reveal puts the key on screen as text, never as markup',
 $bd = secret_shell_read('public/bitdefender.php');
 $bdView = secret_shell_read('lib/bitdefender_customer_install_view.php');
 $bdReview = secret_shell_read('public/bitdefender_review.php');
-$flagAt = strpos($bd, "\$secretPage = isset(\$query['agent_id']);");
+$flagAt = strpos($bd, '$secretPage = $chosen > 0;');
 $bdHeaders = preg_match_all('~layout_header\(([^;]*?)\);~', $bd, $bh);
 $bdFooters = preg_match_all('~layout_footer\(([^;]*?)\);~', $bd, $bf);
 t('bitdefender.php: one flag, set from the chosen computer before the shell is drawn, and one address its script may ask',
@@ -112,6 +112,7 @@ t('bitdefender_review.php: every review_token its install view prints is the ope
     && substr_count($bdView, "!empty(\$m['installationReview'])") === count($printed[1])
     && str_contains($bdReview, "'installationReview' => \$review") && !str_contains($bd, 'installationReview'));
 secret_shell_checks('bitdefender_review.php', 'bitdefender_review.php', "'Protection', \$user, false, true", 'true');
+secret_shell_checks('bitdefender_threat.php', 'bitdefender_threat.php', "'Threat', \$user, false, true", 'true');
 secret_shell_checks('bitdefender.php with a chosen computer', 'bitdefender.php', "'Protection', \$user, false, true", 'true');
 draw('bitdefender.php', str_replace('$secretPage', 'true', $bh[1][0] ?? ''), 'true');
 // The harness has no configured address, so the one address becomes this origin (setup_status_test.php names it).

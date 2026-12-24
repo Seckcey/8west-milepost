@@ -395,7 +395,7 @@ function mp_tabs(string $label, array $tabs, string $current, string $class = ''
  * - platform:   the MSPs this Milepost serves and its email delivery
  * - westy:      Westy's overview, troubleshooting, and the alert queue while one is open to this reader
  * - reports:    the clients' reports, and their compliance packs while that feature is on
- * - protection: Protection's own five parts (in bitdefender.php, by key, for one client or all) and its
+ * - protection: Protection's own parts (in bitdefender.php, by key, for one client or all) and its
  *               detailed reports (security.php), named for whose Bitdefender account they cover
  * - updates:    Updates' own three parts (in patches.php, by key): every client's status, the update
  *               plans and the update rules
@@ -409,10 +409,11 @@ function mp_tabs(string $label, array $tabs, string $current, string $class = ''
  * $context holds what only the page knows, never who may see a tab: 'queue', the id of the alert queue
  * this reader may open now (westy_queue_open_for()); 'compliance', true while compliance packs are
  * turned on; 'client', the client Protection is showing (0 or absent for all clients), or the client
- * whose pages the client group is; 'provider', the signed-in MSP's own name.
+ * whose pages the client group is; 'provider', the signed-in MSP's own name; 'threats', true while threats
+ * are read from Bitdefender (mp_bd_incidents_config()).
  *
  * @param array<string,int> $counts a quiet number for a tab, by its key or address
- * @param array{queue?:?string,compliance?:bool,client?:int,provider?:string} $context
+ * @param array{queue?:?string,compliance?:bool,client?:int,provider?:string,threats?:bool} $context
  */
 function mp_tab_family(string $group, array $u, array $counts = [], array $context = []): array
 {
@@ -441,8 +442,9 @@ function mp_tab_family(string $group, array $u, array $counts = [], array $conte
             $queue !== '' ? [['Alert queue', 'westy_queue.php?id=' . rawurlencode($queue)]] : []) : [],
         'reports' => array_merge([['Client reports', 'reports.php']],
             $admin && ($context['compliance'] ?? false) === true ? [['Compliance packs', 'reports.php?view=compliance']] : []),
-        'protection' => $staff ? [   // the five keys and labels are MP_BD_WORKSPACE_TABS (lib/bitdefender_workspace.php)
+        'protection' => $staff ? [   // the keys and labels are MP_BD_WORKSPACE_TABS (lib/bitdefender_workspace.php)
             ['Computers', $protection('computers'), null, 'computers'],
+            ...(($context['threats'] ?? false) === true ? [['Threats', $protection('threats'), null, 'threats']] : []),
             ['Packages', $protection('products'), null, 'products'],
             ['Install history', $protection('deployments'), null, 'deployments'],
             ['Licenses', $protection('billing'), null, 'billing'],
@@ -608,8 +610,8 @@ function mp_shell_rebase(string $html, string $root): string
     return (string)preg_replace('#(?<=\s)(href|src)="(?![a-z][a-z0-9+.-]*:|/|\#|\?)([^"]+)"#i', '$1="' . $root . '$2"', $html);
 }
 
-/** The read-only status addresses, the run API and the live review of one computer a sensitive page may ask, by path. Nothing else can be named. */
-const MP_SENSITIVE_POLL_ENDPOINTS = ['setup_status.php', 'api/script_runs.php', 'bitdefender_review.php'];
+/** The read-only status addresses, the run API, the live review of one computer and the details of one threat a sensitive page may ask, by path. Nothing else can be named. */
+const MP_SENSITIVE_POLL_ENDPOINTS = ['setup_status.php', 'api/script_runs.php', 'bitdefender_review.php', 'bitdefender_threat.php'];
 
 /**
  * PURE. The one address a secret-bearing page may connect to, as a Content-Security-Policy source:

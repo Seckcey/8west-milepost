@@ -9,6 +9,7 @@ require_once __DIR__ . '/../lib/render.php';
 require_once __DIR__ . '/../lib/bitdefender_workspace_store.php';
 require_once __DIR__ . '/../lib/bitdefender_workspace_view.php';
 require_once __DIR__ . '/../lib/bitdefender_saved_computers.php';
+require_once __DIR__ . '/../lib/bitdefender_threats.php';
 require_once __DIR__ . '/../lib/bitdefender_group_view.php';   // what came of an installation
 require_once __DIR__ . '/../lib/bitdefender_setup_actions.php';
 require_once __DIR__ . '/../lib/client_dashboard.php';   // client_dashboard_lead(), for one client's Protection
@@ -27,7 +28,7 @@ if (!in_array($method, ['GET', 'POST'], true)) {
 }
 header('Cache-Control: no-store, private');
 $query = mp_bd_workspace_query($_GET);
-$view = mp_bd_saved_list_query($_GET);
+$view = ($query['tab'] ?? '') === 'threats' ? mp_bd_threats_query($_GET) : mp_bd_saved_list_query($_GET);
 if ($query === null || $view === null) {
     http_response_code(404);
     exit('Unavailable');
@@ -53,6 +54,12 @@ if (isset($query['agent_id'])) {
 $rawConfig = cfg('security_gateway', []);
 $rawConfig = is_array($rawConfig) ? $rawConfig : [];
 $slug = bd_deploy_tenant_slug(db(), $tenantId);
+$threats = mp_bd_incidents_config((string)$slug, $rawConfig) !== null;
+if ($query['tab'] === 'threats' && !$threats) {
+    http_response_code(404);
+    exit('Unavailable');
+}
+$chosen = $query['tab'] === 'computers' ? $query['agent_id'] ?? 0 : 0;   // the computer to install on; on Threats it only narrows the list
 $st = db()->prepare('SELECT name FROM tenants WHERE id = ?');
 $st->execute([$tenantId]);
 $provider = trim((string)$st->fetchColumn());   // whose own account the detailed reports cover
@@ -115,8 +122,8 @@ if ($method === 'POST') {
 }
 
 $waiting = $_SESSION['bd_install_notice'] ?? [];
-$installNotice = isset($query['agent_id']) && ($waiting['tenant'] ?? null) === $tenantId && ($waiting['client'] ?? null) === $clientId
-    && ($waiting['agent'] ?? null) === $query['agent_id'] ? $waiting['flash'] : null;
+$installNotice = $chosen > 0 && ($waiting['tenant'] ?? null) === $tenantId && ($waiting['client'] ?? null) === $clientId
+    && ($waiting['agent'] ?? null) === $chosen ? $waiting['flash'] : null;
 // A computer that is gone by now still gets the reason why nothing was installed.
 if (isset($query['agent_id']) && $computer === null && ($installNotice[0] ?? null) !== 'err') {
     http_response_code(404);
@@ -133,7 +140,9 @@ $source = $connected ? mp_bd_saved_source($slug, $rawConfig) : '';
 $saved = static fn(string ...$kinds): array => mp_bd_saved_read(db(), $source, $clientId > 0 ? [$clientId] : [], $kinds, $now);
 if ($tab === 'computers') {
     $data = ['view' => $view, 'computer' => $computer, 'installNotice' => $installNotice,
-        'list' => mp_bd_saved_computers(db(), $source, $clients, $clientId, $access['customerVisible'], $view + ['agent' => $query['agent_id'] ?? 0], $now)];
+        'list' => mp_bd_saved_computers(db(), $source, $clients, $clientId, $access['customerVisible'], $view + ['agent' => $chosen], $now, $threats)];
+} elseif ($tab === 'threats') {
+    $data = ['view' => $view, 'computer' => $computer, 'list' => mp_bd_threats(db(), $source, $clients, $clientId, $view, $computer, $now)];
 } elseif ($tab === 'products') {
     $data = ['deployEnabled' => $allowed(mp_security_gateway_deploy_config($rawConfig)),
         'packages' => $clientId > 0 ? $saved('packages')[$clientId]['packages'] ?? null : $saved('account_packages')[0]['account_packages'] ?? null];
@@ -172,7 +181,7 @@ $csrf = csrf_token();
 // One client's Protection is a tab of that client: its crumb and row of tabs lead the page, with
 // Protection marked, above Protection's own head and row. All clients' Protection has no client row.
 $clientLead = $clientId > 0 && $client !== null ? client_dashboard_lead($user, $client, mp_bd_workspace_url('computers', $clientId)) : '';
-$model = compact('user', 'clientLead', 'provider', 'query', 'clientId', 'client', 'clients', 'clientNames', 'now', 'csrf', 'connected') + $access + $data;
+$model = compact('user', 'clientLead', 'provider', 'query', 'clientId', 'client', 'clients', 'clientNames', 'now', 'csrf', 'connected', 'threats') + $access + $data;
 
 // The page's script asks for the results alone after a check. A notice waits for the page itself.
 if (isset($query['fragment'])) {
@@ -193,7 +202,7 @@ $model['groupResults'] = $tab === 'computers' && $clientId > 0 ? bd_group_take_r
 // The live review of one computer puts its one-time review_token on this page, so that page is drawn as a
 // secret page from the start: no Westy script beside the token, no search, nothing cached, and its scripts
 // may ask for that review and nothing else.
-$secretPage = isset($query['agent_id']);
+$secretPage = $chosen > 0;
 layout_header('Protection', $user, false, $secretPage, '', $secretPage ? 'bitdefender_review.php' : false);
 mp_bd_workspace_render($model);
 layout_footer($secretPage);

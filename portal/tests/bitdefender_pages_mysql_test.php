@@ -5,6 +5,7 @@
  */
 declare(strict_types=1);
 require_once __DIR__ . '/computer_read_mysql_fixture.php';
+require_once __DIR__ . '/bitdefender_incident_fixture.php';
 $secret = static fn(): string => bin2hex(random_bytes(32));
 $gateway = ['enabled' => true, 'base_url' => 'https://gateway.example.invalid', 'tenant_slugs' => ['8west'], 'key_id' => 'reader', 'hmac_secret' => $secret(),
     'customer_companies_enabled' => true, 'customer_tenant_slugs' => ['8west'],
@@ -12,7 +13,7 @@ $gateway = ['enabled' => true, 'base_url' => 'https://gateway.example.invalid', 
     'deploy_enabled' => true, 'deploy_key_id' => 'deployer', 'deploy_hmac_secret' => $secret(),
     'customer_provisioning_enabled' => true, 'customer_provisioning_key_id' => 'maker', 'customer_provisioning_hmac_secret' => $secret(),
     'customer_auto_provision_enabled' => true];
-[$pdo, $app] = computer_test_portal(['bitdefender', 'bitdefender_refresh', 'bitdefender_review', 'bitdefender_provision', 'bitdefender_provision_review'], ['security_gateway' => $gateway]);
+[$pdo, $app] = computer_test_portal(['bitdefender', 'bitdefender_refresh', 'bitdefender_review', 'bitdefender_threat', 'bitdefender_provision', 'bitdefender_provision_review'], ['security_gateway' => $gateway]);
 foreach (glob(__DIR__ . '/../lib/tenant_ai/*.php') as $file) core_test_put("$app/lib/tenant_ai/" . basename($file), file_get_contents($file));
 foreach (['2026-09-11_bitdefender_deployments.sql', '2026-09-14_bitdefender_customer_deployments.sql', '2026-10-15_customer_benefit_protection.sql',
     '2026-12-07_bitdefender_provision_requests.sql', '2026-12-08_bitdefender_client_protection.sql', '2026-12-22_bitdefender_install_recovery.sql',
@@ -85,6 +86,14 @@ function mp_security_gateway_transport(string $url, array $headers, int $timeout
     if (!in_array($client, $bound, true)) return $refuse(409, 'not_mapped');
     $binding = ['tenant' => '8west', 'customer_id' => $customer($client), 'company_ref' => $company($client), 'mapping_revision' => 1];
     if ($route === 'subscription') return $ok(['binding' => $binding, 'source_mode' => 'live', 'subscription' => ['protection_model' => 'mspSecurePlus', 'expired' => false, 'observed_at' => $now], 'changeable_to' => []]);
+    if ($route === 'incidents' || str_starts_with($route, 'inc_')) {
+        if (!function_exists('bd_test_incident')) require __DIR__ . '/bitdefender_incident_fixture.php';
+        $incident = json_decode((string)file_get_contents(__DIR__ . '/incident.json'), true);
+        if ($route === 'incidents') return $ok(bd_test_incident_list($binding, [$incident]));
+        if ($route !== $incident['incident_ref']) return $refuse(409, 'incident_not_listed');
+        return $ok(bd_test_incident_detail($binding, $incident, ['nodes' => [bd_test_incident_node(1, ['name' => 'start.exe']), bd_test_incident_node(2, ['trigger' => true, 'command' => 'PRIVATE-COMMAND <b>', 'user' => 'EXAMPLE\\private'])],
+            'links' => [['from' => 'n1', 'to' => 'n2', 'at' => null]]]));
+    }
     $modules = array_fill_keys(['antimalware', 'advanced_threat_control', 'advanced_anti_exploit', 'network_attack_defense', 'firewall', 'content_control', 'device_control', 'edr_sensor'], 'enabled');
     return $ok(['binding' => $binding, 'source_mode' => 'live', 'observed_at' => $now, 'items' => $route === 'packages'
         ? [['package_ref' => 'pkg_' . str_repeat('a', 32), 'name' => 'Package <A>', 'description' => 'Fixture', 'platform' => 'windows', 'modules' => $modules,
@@ -95,6 +104,9 @@ function mp_security_gateway_transport(string $url, array $headers, int $timeout
             'license_state' => 'active', 'product_outdated' => false, 'online_state' => 'online', 'malware' => ['detected_last_24h' => 'no', 'infected' => 'no'], 'observed_at' => $now]] : [])]);
 }
 PHP_FAKE);
+core_test_put("$app/bitdefender_incident_fixture.php", file_get_contents(__DIR__ . '/bitdefender_incident_fixture.php'));
+$incident = bd_test_incident(501, ['name' => 'Bad <script>.Name', 'computer' => ['endpoint_ref' => 'ep_' . sprintf('%032d', 11), 'name' => 'PC-11']]);
+core_test_put("$app/incident.json", json_encode($incident));
 core_test_put("$app/bound.json", '[1]');
 require_once "$app/fake_gateway.php";
 require_once "$app/lib/bootstrap.php";
@@ -108,7 +120,7 @@ $asked = static function () use ($app): array {
     return $log;
 };
 /** What the background job does, without waiting between its questions. */
-$job = static function () use ($pdo, $raw, $asked): void {
+$job = static function () use ($pdo, &$raw, $asked): void {
     $pdo->exec('UPDATE bitdefender_saved_status SET due_at=NULL');
     $total = mp_bd_saved_pass($pdo, '8west', $raw, PHP_INT_MAX, null, static fn(): int => 0, static function (): void {});
     ft_same([0, 0], [$total['failed'], $total['left']], 'the background job read everything');
@@ -226,6 +238,75 @@ foreach (['client_id=1&agent_id=2', 'client_id=1&agent_id=30', 'client_id=1&agen
 }
 [$status, , $headers] = $send(1, $live, ['csrf' => $csrf]);
 ft_same([405, 'GET', []], [$status, $headers['allow'] ?? '', $asked()], 'the review only reads');
+
+/* ── Threats: nothing of them while the switch is off ── */
+$threats = 'bitdefender.php?tab=threats&client_id=1';
+$threat = 'bitdefender_threat.php?client_id=1&incident=' . $incident['incident_ref'];
+foreach ([$threats, "$threats&fragment=threats", $threat, "$threat&fragment=1"] as $route) ft_same(404, $send(1, $route)[0], "$route: switched off");
+$html = $send(3, 'bitdefender.php?client_id=1')[1];
+ft_check(!str_contains($html, 'tab=threats') && !str_contains($html, 'open threat') && str_contains($html, 'show the details of an incident'), 'no tab, no count, no promise');
+ft_same([], $asked(), 'and nobody is asked');
+$with(['customer_incidents_enabled' => true]);
+$raw['customer_incidents_enabled'] = true;
+ft_check(str_contains($send(3, $threats)[1], 'This client&#039;s threats have not been read yet.'), 'before the first check');
+$job();
+
+/* ── The list and one threat, for an administrator and a technician ── */
+foreach ([1, 3] as $uid) {
+    foreach ([0, 1, 3, 4] as $client) {
+        [$status, $html, $headers] = $send($uid, "bitdefender.php?tab=threats&client_id=$client");
+        ft_check($status === 200 && str_ends_with(trim($html), '</html>') && str_contains($html, 'data-tab="threats" aria-current="page"') && str_starts_with($headers['cache-control'] ?? '', 'no-store'), "threats of client $client for user $uid");
+        ft_same($client <= 1, str_contains($html, 'Bad &lt;script&gt;.Name'), "the threat where it belongs: $client");
+        ft_check(!str_contains($html, 'No open threats.'), 'not every client is known');
+        [, $part, $headers] = $send($uid, "bitdefender.php?tab=threats&client_id=$client&fragment=threats");
+        ft_check(($headers['x-milepost-fragment'] ?? '') === 'bitdefender-threats' && str_contains($html, trim($part)), 'the part alone is what the page shows');
+    }
+}
+$html = $send(3, 'bitdefender.php?client_id=1')[1];
+ft_check(str_contains($html, 'href="bitdefender.php?tab=threats&amp;client_id=1&amp;agent_id=11">1 open threat</a>') && str_contains($html, 'Show the threats Bitdefender found') && !str_contains($html, 'show the details of an incident'),
+    'the computer\'s row leads to its threats, and the page says what it can do');
+$html = $send(3, "$threats&agent_id=11")[1];
+ft_check(str_contains($html, 'Only threats on <strong>PC-11</strong>.') && str_contains($html, 'Bad &lt;script&gt;') && !str_contains($html, 'id="client-installation"'), 'one computer\'s threats');
+ft_check(str_contains($html, 'data-mp-palette-open'), 'are an ordinary page: ' . substr($html, 0, 200));
+ft_check(str_contains($send(3, "$threats&agent_id=10")[1], 'No open threats are listed for this computer.'), 'another computer has none');
+foreach (["$threats&agent_id=30", "$threats&agent_id=12", "$threats&state=look", 'bitdefender.php?tab=threats&agent_id=11', 'bitdefender.php?tab=threats&client_id=2'] as $bad) ft_same(404, $send(1, $bad)[0], $bad);
+ft_same(403, $send(1, $threats, ['csrf' => $csrf])[0], 'nothing can be sent to it');
+[$status, $html, $headers] = $send(3, $threat);
+ft_same([200, []], [$status, $asked()], 'a threat opens without asking Bitdefender');
+preg_match('/connect-src ([^;]+)/', $headers['content-security-policy'] ?? '', $connect);
+ft_check(str_contains($html, 'Bad &lt;script&gt;.Name') && str_contains($html, 'From the last check, 6 minutes ago') && str_contains($html, 'href="agent.php?id=11"') && preg_match('~<title>[^<]*Bad~', $html) === 0
+    && str_starts_with($headers['cache-control'] ?? '', 'no-store'), 'with what the last check knew, and no attacker\'s text in the title');
+ft_check(str_ends_with($connect[1] ?? '', '/bitdefender_threat.php') && !str_contains($connect[1], ' ') && !str_contains($html, 'westy.8westit.com'), 'its script may ask for the details and nothing else, and Westy is not there');
+$viewed = static fn(): array => $pdo->query("SELECT CONCAT_WS('|', user_id, agent_id, detail) FROM audit_log WHERE action='bitdefender_threat_viewed'")->fetchAll(PDO::FETCH_COLUMN);
+ft_same([], $viewed(), 'not a view yet');
+$before = $pdo->query("SELECT payload FROM bitdefender_saved_status WHERE kind='incidents' AND scope_id=1")->fetchColumn();
+[$status, $part, $headers] = $send(3, "$threat&fragment=1");
+ft_same([200, 'bitdefender-threat', ['GET 1 ' . $incident['incident_ref']]], [$status, $headers['x-milepost-fragment'] ?? '', $asked()], 'the details: one question');
+ft_check(str_starts_with(trim($part), '<section id="bd-threat"') && str_ends_with(trim($part), '</section>') && str_contains($part, 'PRIVATE-COMMAND &lt;b&gt;') && str_starts_with($headers['cache-control'] ?? '', 'no-store'), 'one section, never cached');
+ft_same(['3|client=1 incident=501'], $viewed(), 'one line in the audit log, without what it said');
+ft_same([$before, false], [$pdo->query("SELECT payload FROM bitdefender_saved_status WHERE kind='incidents' AND scope_id=1")->fetchColumn(), str_contains($before, 'PRIVATE')], 'and nothing is kept');
+$whole = $send(1, "$threat&live=1");
+ft_check($whole[0] === 200 && str_ends_with(trim($whole[1]), '</html>') && str_contains($whole[1], 'PRIVATE-COMMAND') && !str_contains($whole[1], 'data-bd-panel-src'), 'without a script it is a page of its own');
+$asked();
+[$status, $part] = $send(3, 'bitdefender_threat.php?client_id=1&fragment=1&incident=' . bd_test_incident_ref(9));
+ft_check($status === 200 && str_contains($part, 'Bitdefender no longer lists this threat for this client.'), 'one that is gone');
+[$status, $part] = $send(3, 'bitdefender_threat.php?client_id=4&incident=' . $incident['incident_ref']);
+ft_check($status === 200 && str_contains($part, 'not connected to a Bitdefender company') && !str_contains($part, 'Bad &lt;'), 'another client learns nothing of it');
+$asked();
+core_test_put("$app/refuse-" . $incident['incident_ref'], '1');
+$answer = ft_test_request("$threat&fragment=1", 'GET', null, $cookies[3]);
+ft_same([503, 'bitdefender-threat'], [$answer[0], $answer[2]['x-milepost-fragment'] ?? ''], 'while Bitdefender is busy the page may try again');
+unlink("$app/refuse-" . $incident['incident_ref']);
+ft_same(2, count($viewed()), 'nobody saw anything of those');
+$asked();
+foreach (['client_id=2', 'client_id=999', 'client_id=01', 'client_id=1&extra=1', 'client_id=1&live=2', 'client_id=1&fragment=2'] as $bad) ft_same(404, $send(1, "bitdefender_threat.php?$bad&incident=" . $incident['incident_ref'])[0], "threat: $bad");
+foreach (['', '&incident=501', '&incident[]=x'] as $bad) ft_same(404, $send(1, "bitdefender_threat.php?client_id=1$bad")[0], "threat: $bad");
+ft_same([302, 302], [$send(null, $threat)[0], $send(null, $threats)[0]], 'nobody signed in');
+ft_same([405, 'GET'], [($no = $send(1, $threat, ['csrf' => $csrf]))[0], $no[2]['allow'] ?? ''], 'it only reads');
+ft_same([], $asked(), 'Bitdefender heard of none of it');
+$with([]);
+unset($raw['customer_incidents_enabled']);
+$pdo->exec("DELETE FROM bitdefender_saved_status WHERE kind='incidents'");
 
 /* ── Installing from it ── */
 $install = ['csrf' => $csrf, 'action' => 'install_computer', 'review_token' => $token[1], 'package_ref' => 'pkg_' . str_repeat('a', 32), 'confirm' => 'install'];
