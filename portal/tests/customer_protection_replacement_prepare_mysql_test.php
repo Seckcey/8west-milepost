@@ -636,9 +636,10 @@ check(array_column(mp_cprp_events($p,$stepD['step_id']),'event_kind')===['propos
 
 // 13b. The 15 minutes of a recorded replacement are over. Its page says so and lets someone record it again, and that one is installed.
 [$agentX]=$originalUnit();$agentY=$device();
-[$level]=mp_cprp_handle_propose($p,$context($agentY),$agentY,['id'=>1],$benefitCustomer,$package,$review(1),(string)$agentX['id']);
+$short=$review(5);   // with one second, a slow machine finds it over before it is recorded
+[$level]=mp_cprp_handle_propose($p,$context($agentY),$agentY,['id'=>1],$benefitCustomer,$package,$short,(string)$agentX['id']);
 $late=$latestStep($agentY);
-sleep(2);
+while(time()<$short['expires'])usleep(100000);
 $over=$reviewPage($agentY,1,str_repeat('b',48));
 check($level==='ok' && bd_test_form($over,'replacement_install')===null && str_contains($over,e(mp_cprp_reason_text('replacement_expired')))
     && bd_test_button_confirms($over,'replacement_propose','Record replacement') && str_contains($over,'<option value="'.$agentX['id'].'">'),'after 15 minutes the page says why and offers to record it again');
