@@ -302,6 +302,10 @@ $records($right,$fifth);
 $is('ok',$fourth,'its replacement was withdrawn by another one');
 check($check($right)['replacement']['agent_id']===$fifth,'the newest record names the new computer');
 
+// Its client bought Secure Plus for the new computer meanwhile.
+[$old]=$place();$new=$computer('Paid desk');$asks($new);$records($old,$new);$is('ok',$old,'recorded');
+$order($new,'accepted');$is('replacement_protected',$old,'the new computer has a paid order since');
+
 // Someone installed Bitdefender on the new computer in another way.
 foreach(['installation','answer'] as $how) {
     [$old]=$place();$new=$computer('Sixth desk');$asks($new);$records($old,$new);

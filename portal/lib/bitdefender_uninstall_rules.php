@@ -211,9 +211,10 @@ function mp_bd_uninstall_replacement(PDO $pdo, array $held): ?array
         'state' => $state === 'job_created' && !$underway ? 'failed' : $state];
 }
 
-/** Bitdefender was installed on this computer after that moment, from here or by hand with staff saying which record it is. */
+/** This computer has a paid order, or Bitdefender was installed on it after that moment, from here or by hand with staff saying which record it is. */
 function mp_bd_uninstall_protected_since(PDO $pdo, int $agentId, string $at): bool
 {
+    if (mp_bd_uninstall_paid($pdo, $agentId)) return true;
     if (tenant_query($pdo, "SELECT 1 FROM bitdefender_deployments WHERE tenant_id = ? AND agent_id = ? AND state = 'succeeded' AND created_at > ? LIMIT 1", [tenant_require(), $agentId, $at])->fetchColumn() !== false) return true;
     return $pdo->query("SELECT 1 FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='bitdefender_match_decisions'")->fetchColumn() !== false
         && tenant_query($pdo, "SELECT 1 FROM bitdefender_match_decisions WHERE tenant_id = ? AND agent_id = ? AND decision = 'same_computer' AND decided_at > ? LIMIT 1", [tenant_require(), $agentId, $at])->fetchColumn() !== false;
@@ -238,7 +239,7 @@ function mp_bd_uninstall_reason_text(string $reason, ?string $replacementName = 
         'place_unclear' => "Milepost can't tell for certain whether this computer has the client's included protection. If someone asked for it in the last 15 minutes, wait and open this page again. Otherwise ask 8 West to check it before you remove anything.",
         'place_by_hand' => "This computer has the client's included protection. Remove Bitdefender on the computer itself. The protection can move to another computer only while Bitdefender still has its record of this one, and an uninstall from here could delete that record. The installation page of the new computer shows the next steps.",
         'replacement_first' => "This computer has the client's included protection, and it can't get it back after an uninstall. First record which computer takes its place: open the installation page of the new computer and press Record replacement. Then open this page again. If you can't record it there, ask 8 West.",
-        'replacement_protected' => "This computer has the client's included protection. " . ($other ?? 'The computer') . ' was recorded to take its place, but has Bitdefender by now, so the protection can\'t move there. Record another computer: open the installation page of that one and press Record replacement. Then open this page again.',
+        'replacement_protected' => "This computer has the client's included protection. " . ($other ?? 'The computer') . ' was recorded to take its place, but has Bitdefender or a paid order by now, so the protection can\'t move there. Record another computer: open the installation page of that one and press Record replacement. Then open this page again.',
         'ok' => $other === null ? 'Milepost can uninstall Bitdefender from this computer.'
             : "Milepost can uninstall Bitdefender from this computer, because $other is recorded to take its place. The included protection moves only when you press Finish replacement there.",
         default => "Milepost can't uninstall Bitdefender from this computer now. Open this page again later. If it still says this, ask 8 West.",
