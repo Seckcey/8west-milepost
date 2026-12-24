@@ -173,7 +173,7 @@ test('transfer creation belongs only to the transfer library and its canonical p
     }
   }
   for (const dir of ['lib', 'public', 'cron']) walk(dir);
-  assert.deepEqual(callers, ['public/file_transfer_api.php']);
+  assert.deepEqual(callers, ['lib/bitdefender_agent_work.php', 'public/file_transfer_api.php']);
   assert.match(read('portal/lib/job_rt_claim.php'), /file_push[\s\S]{0,220}polling_required/);
   assert.match(read('portal/lib/realtime.php'), /file_push','file_pull'[\s\S]{0,70}'delivered'=>false/);
   assert.match(read('portal/lib/endpoint_shell_alert.php'), /\$viaRealtime[\s\S]{0,180}file_pull[\s\S]{0,130}polling_result_required/);

@@ -15,6 +15,7 @@ require_once __DIR__ . '/tenancy.php';
 require_once __DIR__ . '/bitdefender_deploy_store.php';
 require_once __DIR__ . '/bitdefender_customers.php';
 require_once __DIR__ . '/bitdefender_actions_wire.php';
+require_once __DIR__ . '/bitdefender_modules.php';
 require_once __DIR__ . '/mailer.php';
 
 /** Kind => feature: its switch in the configuration. label: what was asked. done: what came of it, after the subject's name. */
@@ -23,6 +24,11 @@ const MP_BD_ACTION_KINDS = [
     'reconnect' => ['feature' => 'isolation', 'label' => 'Reconnect to the network', 'done' => 'is connected to the network again'],
     'exclusion_add' => ['feature' => 'exclusions', 'label' => 'Exclude an alert', 'done' => 'is excluded'],
     'exclusion_remove' => ['feature' => 'exclusions', 'label' => 'Remove an exclusion', 'done' => 'is no longer excluded'],
+    // Which module, and on or off, comes from mp_bd_module_words().
+    'set_module' => ['feature' => 'modules', 'label' => 'Switch a module', 'done' => 'has a module switched'],
+    // Neither proves more: whether the program is gone, or which file it is, only our own Agent can tell.
+    'uninstall' => ['feature' => 'uninstall', 'label' => 'Uninstall Bitdefender', 'done' => "is off the client's list at Bitdefender, and Bitdefender has made the uninstall task. A computer that is off gets the task later"],
+    'collect_logs' => ['feature' => 'logs', 'label' => "Collect Bitdefender's logs", 'done' => "now has Bitdefender's logs saved on it"],
 ];
 /** Without a known outcome after this long, the email says so. */
 const MP_BD_ACTION_MAIL_AFTER_SECONDS = 900;
@@ -190,7 +196,7 @@ function mp_bd_action_audit(array $row): string
 /** Where one change stands, in one or two sentences. Escape it: the subject comes from a computer or from Bitdefender. */
 function mp_bd_action_text(array $row): string
 {
-    $kind = MP_BD_ACTION_KINDS[$row['kind']];
+    $kind = $row['kind'] === 'set_module' ? mp_bd_module_words($row) : MP_BD_ACTION_KINDS[$row['kind']];
     return match ($row['state']) {
         'done' => $row['subject'] . ' ' . $kind['done'] . '.',
         'refused', 'failed' => $kind['label'] . ': not done. ' . mp_bd_action_reason_text($row['reason']),
@@ -215,7 +221,7 @@ function mp_bd_action_line(string $text): string
 /** @return array{0:string,1:string} subject and body */
 function mp_bd_action_message(array $row, string $client, string $baseUrl): array
 {
-    $kind = MP_BD_ACTION_KINDS[$row['kind']];
+    $kind = $row['kind'] === 'set_module' ? mp_bd_module_words($row) : MP_BD_ACTION_KINDS[$row['kind']];
     [$first, $mark] = match ($row['state']) {
         'done' => [mp_bd_action_line($row['subject']) . ' ' . $kind['done'] . '.', ''],
         'failed' => ['This was not done. ' . mp_bd_action_reason_text($row['reason']), ' (not done)'],
