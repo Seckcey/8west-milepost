@@ -15,6 +15,7 @@ remained unknown, so this UI acceptance does not establish new endpoint protecti
 | Operation | Who can initiate it | Behavior |
 | --- | --- | --- |
 | Browse clients, protection, packages and receipts | Tenant admin or tech | Scoped reads from saved status and Milepost records; each page shows when it was checked, older checks carry a notice, checks over a day old are not shown and failed tries appear separately |
+| Browse a client's threats and open one threat | Tenant admin or tech | Reads only; changes nothing at Bitdefender. **Threats** shows the saved list for all clients or one; opening one threat reads its details live from Bitdefender without saving, caching or logging them, and records one audit line with the client and incident number |
 | Connect a Milepost client to a GravityZone company | Tenant admin | Exact verified company, stable suite customer identity, typed `CONNECT BITDEFENDER CLIENT` |
 | Create a GravityZone customer and connect it | Active tenant admin | Review monthly product, type `CREATE BITDEFENDER CLIENT`; durable result and verified automatic mapping |
 | Create a client-specific installer package | Active tenant admin | Explicit modules/settings, type `CREATE BITDEFENDER PACKAGE`; verified result, no installation |
@@ -28,6 +29,7 @@ remained unknown, so this UI acceptance does not establish new endpoint protecti
 | Quick Scan from the existing endpoint action surface | Authorized admin or tech | Separate action identity/gate, exact confirmation and provider task receipt |
 | Check an already-requested installation | Computer panel, live installation review or approved receipt worker | Reads live provider evidence (never saved status); recovers and reconciles existing installations and creates no installation job |
 | Edit company/package/policy/license or MDR setup | Authorized GravityZone operator | GravityZone owns these settings; Milepost does not sell or edit them |
+| Isolate a computer, stop a program or change an incident | Authorized GravityZone operator | Done in GravityZone; Milepost only reads threats and cannot isolate a computer, stop a program or change an incident |
 
 **There is no automatic installation across a client's computers.** Client creation, mapping,
 agent enrollment, policy evaluation, scheduled sync and page reads do not create BEST jobs.
@@ -40,18 +42,18 @@ what is missing.
 
 ## How status is decided
 
-Protection pages (**Computers**, **Packages**, **Licenses** and **Client setup**) open at once from
-the last saved answer and Milepost's own data. A five-minute background job and a background check
-on each visit keep those answers current. Every page says when its status was checked ("Checked ….").
-For all clients on **Computers**, the page gives the oldest and newest check ("Oldest check …,
-newest …."). When a saved answer is older than 1 hour or twice its refresh interval, whichever is
-longer (1 hour for computers, account summary and company list; 2 hours for account packages; 12
-hours for a client's packages, plan and creation results), it stays visible with "This check is
-older than usual." (or "The check of 1 client is older than usual." / "The checks of N clients are
-older than usual." for all clients). After 24 hours, an answer is too old to show as current
-status: only the time is shown, with "Last checked …. That is too long ago to show." for one
-client or tab and "Newest check …. That is too long ago to show." for all clients when no client
-has a current check.
+Protection pages (**Computers**, **Threats**, **Packages**, **Licenses** and **Client setup**) open
+at once from the last saved answer and Milepost's own data. A five-minute background job and a
+background check on each visit keep those answers current. Every page says when its status was
+checked ("Checked …."). For all clients on **Computers** and **Threats**, the page gives the oldest
+and newest check ("Oldest check …, newest …."). When a saved answer is older than 1 hour or twice
+its refresh interval, whichever is longer (1 hour for computers, threats, account summary and
+company list; 2 hours for account packages; 12 hours for a client's packages, plan, creation
+results and a refused threats check), it stays visible with "This check is older than usual." (or
+"The check of 1 client is older than usual." / "The checks of N clients are older than usual." for
+all clients). After 24 hours, an answer is too old to show as current status: only the time is
+shown, with "Last checked …. That is too long ago to show." for one client or tab and "Newest check
+…. That is too long ago to show." for all clients when no client has a current check.
 
 A failed try is stored and shown apart from the last good answer, so a failure never erases an
 earlier check or its time ("The last try, …, failed: …. The earlier answer is shown. Milepost keeps
@@ -70,14 +72,15 @@ When some computers have a current check and others do not, one sentence counts 
 With JavaScript, opening a tab asks Bitdefender in the background when the saved answer is at least
 2 minutes old, and replaces the results automatically unless someone is using them (then it shows
 "Newer results are ready." and **Show new results**). Without JavaScript, the saved page is complete
-as rendered. **Check now** checks the chosen client on **Computers**, or what **Packages**,
-**Licenses** or **Client setup** shows, and skips only what was checked within the last 15 seconds.
-On **Computers** for all clients there is no **Check now** button ("Milepost checks every client in
-the background. Open a client to check it now."). If a check takes longer than the 25-second page
-limit, Milepost hands it to the background job and says "This check takes a while, so it runs in the
-background. Look again in 5 to 10 minutes." When part of a tab finished in time and the rest was
-handed off, it says "This check takes a while, so part of it runs in the background. Look again in
-5 to 10 minutes." and the page already shows the part that was read.
+as rendered. **Check now** checks the chosen client on **Computers** or **Threats**, or what
+**Packages**, **Licenses** or **Client setup** shows, and skips only what was checked within the
+last 15 seconds. On **Computers** and **Threats** for all clients there is no **Check now** button
+("Milepost checks every client in the background. Open a client to check it now."). If a check takes
+longer than the 25-second page limit, Milepost hands it to the background job and says "This check
+takes a while, so it runs in the background. Look again in 5 to 10 minutes." When part of a tab
+finished in time and the rest was handed off, it says "This check takes a while, so part of it runs
+in the background. Look again in 5 to 10 minutes." and the page already shows the part that was
+read.
 
 Every computer on **Computers** has one of five statuses, one sentence and at most one button,
 ordered with what needs someone first. An installation that is still open decides first. Otherwise
@@ -514,13 +517,13 @@ Every five minutes, the job updates saved antivirus software summaries for up to
 Each kind of answer is asked on its own interval (when its feature is enabled for the tenant):
 
 - Every 10 minutes: account summary, account computers, company list and each client's computers.
-- With every run, in turn when there are more than 8 connected clients: each client's incidents (while Threats is on). A client whose incidents Bitdefender refuses is asked again after 6 hours.
+- With every run, in turn when there are more than 8 connected clients: each client's incidents (while Threats is on). A client whose incidents Bitdefender refuses is asked again after 6 hours (or after 10 minutes until the company list names its company).
 - Every hour: account packages.
 - Every 6 hours: each client's packages, creation results and plan (a client's plan is asked only while automatic setup is on).
 
 When the current company list shows a client is not connected, Milepost records that without calling Bitdefender again for that client's computers, incidents, packages or plan. A question that fails is tried again after 5, 10, 20, then every 30 minutes. Failing questions show on their own pages; the job itself reports an error (exit code 1, shown by the heartbeat check) only when nothing at all was read for 30 minutes (or when a tenant pass fails), and then in every run until something is read again.
 
-Each normal run writes one line to syslog: `Bitdefender status: software=0 saved=0 failed=0 skipped=0 calls=0 left=0 incidents=0 failed_tenants=0`. `software` is the number of computers whose saved antivirus software summary was updated from Milepost inventory; `saved` is the number of status questions answered and saved; `failed` is the number of questions whose check or save failed; `skipped` is the number of due questions skipped (already running, checked recently, dropped, missing client or switched off); `calls` is the estimated number of Bitdefender API calls made (Gateway-only reads count as 0); `left` is the number of due questions left for the next run, because the 4-minute limit was reached or 8 clients had been asked for their incidents; `incidents` is the number of clients asked for their incidents; and `failed_tenants` is the number of tenants whose whole pass threw an error. When the reader is off, the line is `Bitdefender status checks disabled.`; when the previous run still holds the lock, it is `Bitdefender status: the previous run is still working.`
+Each normal run writes one line to syslog: `Bitdefender status: software=0 saved=0 failed=0 skipped=0 calls=0 left=0 incidents=0 failed_tenants=0`. `software` is the number of computers whose saved antivirus software summary was updated from Milepost inventory; `saved` is the number of status questions answered and saved; `failed` is the number of questions whose check or save failed; `skipped` is the number of due questions skipped (already running, checked recently, dropped, missing client or switched off); `calls` is the estimated number of Bitdefender API calls made (Gateway-only reads count as 0); `left` is the number of due questions left for the next run, because the 4-minute limit was reached or 8 clients had been asked for their incidents; `incidents` is the number of clients asked for their incidents; and `failed_tenants` is the number of tenants whose whole pass threw an error. When threat alerts are on and any change during the run, `alerts_opened=`, `alerts_escalated=` and `alerts_resolved=` are added before `failed_tenants=` (only when non-zero). When the reader is off, the line is `Bitdefender status checks disabled.`; when the previous run still holds the lock, it is `Bitdefender status: the previous run is still working.`
 
 The production entry (five-minute schedule):
 
@@ -588,6 +591,237 @@ newer request for the same protection replaces an uninstalled one; once an insta
 nothing else can be recorded for that computer or that protection before **Finish replacement**. A
 protection with an earlier immediate replacement record is not continued here.
 
+## Threats
+
+When `security_gateway.customer_incidents_enabled` is on for a tenant, **Threats** shows what
+Bitdefender's EDR found at connected clients. It only reads and changes nothing at Bitdefender.
+Only tenant administrators and technicians can open **Threats** or the page of one threat; other
+users receive HTTP 403 ("Unavailable"). While the switch is off, the tab, row links and threat
+pages are hidden, and direct requests return HTTP 404.
+
+Threats appear in three places:
+
+- **Protection → Threats**: shows the saved list for **All clients** or one chosen client (or
+  narrowed to one computer of a client). It opens on **Open** threats and can switch to **All**,
+  with search and 50 rows per page, ordered open first, then highest score, then latest change.
+  Statuses are **Open**, **In progress**, **Closed**, **False alarm**, **Closed by MDR** and
+  **Not known**; an incident with status **Not known** counts as open here because nobody said it
+  is closed.
+- **Protection → Computers**: when a client's saved computer list and threat list are both usable,
+  a computer with open threats shows a link under its status ("1 open threat" or "N open threats",
+  prefixed with "at least " when Bitdefender has more open threats than are listed, and followed by
+  "as of …" when the threat list is older than usual or its last check failed). Only records proven
+  to belong to that computer by a finished installation or a staff match answer are counted here; a
+  shared name alone never links a threat to a computer. The link opens **Threats** narrowed to that
+  computer.
+- **The page of one threat** (`bitdefender_threat.php`): opened from **Threats**, from a threat
+  alert on **Alerts** or **Needs attention**, or from a **Part of** link ("A threat on several
+  computers"). It opens immediately with the facts from the last saved check ("From the last check,
+  …:") while asking Bitdefender live for the full details ("Asking Bitdefender how it unfolded…",
+  or a **Show the details** link without JavaScript). Every threat page shows "Incident N in
+  GravityZone. To change its status, isolate a computer or stop a program, open it there."
+
+Milepost saves only the **list** of incidents in `bitdefender_saved_status`, like the other
+Protection answers. The five-minute background job refreshes each client's list when it is due
+(every five minutes, up to 8 clients per run, longest overdue first, paced about 15 seconds apart
+because of Bitdefender's rate limit across the key; with more than 8 connected clients, clients are
+read in turn over several runs). Opening one client's **Threats** tab after 2 minutes or pressing
+**Check now** after 15 seconds also refreshes that client's list. A client whose threats Bitdefender
+refuses is saved as refused and asked again after 6 hours (or after 10 minutes until the company
+list names its company).
+
+The **details** of one threat — summary, cause, unfolding entries, command lines, file paths,
+registry data, network addresses, detections, techniques and names of people — are never saved,
+cached or logged. They are read live from Bitdefender through the Security Gateway (up to a
+25-second timeout), drawn as escaped text on the page (never as links, and without Westy scripts),
+and gone when the page is left. Because names, commands and paths can be chosen by an attacker,
+Milepost never puts Bitdefender's incident title or details into a page title, URL, log, alert or
+message. When a live detail read succeeds, the audit trail records one line
+(`bitdefender_threat_viewed`) with only the client ID and incident number (`client=… incident=…`).
+
+Each client's saved list holds at most 400 incidents: every open incident, up to 300, and the 100
+that changed last. When Bitdefender has more open threats than fit in the list, **Threats** shows
+"Bitdefender has N open threats. The M that changed last are here." (prefixed with the client name
+on **All clients**), and if a view or search is empty it says "Nothing found among the threats
+listed here. Bitdefender has more open threats than are listed." When **All** is selected and
+Bitdefender has more closed threats than are listed, it shows "Bitdefender has more closed ones
+than are listed here. Of each client, this list has the open ones and the 100 that changed last."
+(and "Nothing found among the threats listed here." when no rows match). On the page of one threat,
+if the Gateway shortened the live details, the page shows "Bitdefender has more … than are shown
+here. Open the incident in GravityZone to see everything." and, for shortened fields, "Long texts
+are shortened. A shortened text ends with “…”."
+
+A client's threats are not known for four reasons:
+
+- **Not connected**: the client is not connected to a Bitdefender company yet ("This client is not
+  connected to a Bitdefender company yet." for one client, with **Open Client setup**; "Not
+  connected to Bitdefender: …" on **All clients**).
+- **Refused**: Bitdefender refused to let Milepost read that client's threats ("Bitdefender doesn't
+  let Milepost read this client's threats. Its plan may not include EDR. GravityZone shows whether
+  it does." for one client; "Bitdefender doesn't let Milepost read the threats of: …" on **All
+  clients**).
+- **Not read yet**: no saved threat list exists yet ("This client's threats have not been read yet.
+  Milepost checks every client in the background." for one client; "Not read yet: …" on **All
+  clients**).
+- **Expired**: the last check is more than 24 hours old ("Last checked …. That is too long ago to
+  show." for one client; "Read too long ago to show: …" on **All clients**).
+
+On **All clients**, whenever any client falls into one of those groups, the page shows **Threats
+are not known for every client.** with the reasons and client names. Milepost never says "No open
+threats." when a client's threats are unknown, old or incomplete: for an unknown client it shows
+only the reason; on **All clients** when only some clients could be read and those have none, it
+says "No open threats at the clients that could be read."; when a list is older than usual or its
+last check failed, it says "No open threats at the last check that worked, …." (one client) or "No
+open threats in the lists shown here. Not every list is up to date." (all clients). Plain "No open
+threats." appears only when every list in view is complete and current.
+
+Severity follows Bitdefender's 1–100 score:
+
+- **Low**: score 1–50.
+- **Medium**: score 51–75.
+- **High**: score 76–100.
+- **Not rated**: Bitdefender gave no score.
+
+The **Blocked** column shows what Bitdefender reported doing:
+
+- **Blocked**: Bitdefender blocked the threat.
+- **Partly blocked**: Bitdefender blocked part of the threat, not all of it.
+- **Only reported**: Bitdefender detected and reported the threat without blocking it.
+- **Not known**: Bitdefender did not report whether it blocked the threat.
+
+## Alerts for threats
+
+Threat alerts are opened, escalated and closed by the five-minute status refresh job from the saved
+lists alone; the alert pass does not call Bitdefender. It runs only while `alerts.enabled` is on,
+`security_gateway.customer_incidents_enabled` is on for the tenant, and
+`security_gateway.incident_alerts_since` holds a valid UTC timestamp. Alerts flow through Milepost's
+normal alert channels (the **Alerts** and **Needs attention** pages, email, webhooks and Safeharbor
+alert emission when enabled) and respect quiet hours, dependency suppression and standing alert
+ignore rules.
+
+An incident opens an alert only when all of these hold:
+
+- Its status is **Open** or **In progress**. An incident with status **Not known** neither opens
+  nor closes an alert.
+- Bitdefender created it at or after `security_gateway.incident_alerts_since`.
+- It belongs to one non-archived Milepost computer that is proven to own that Bitdefender record (by
+  a finished installation or a staff match answer; never by a shared name alone, and never for
+  multi-computer or unnamed incidents).
+- Its severity is **Medium**, **High** or **Not rated**.
+
+Alert severity follows Bitdefender's score and whether Bitdefender blocked the threat:
+
+- **Low** (score 1–50): no alert.
+- **Medium** (score 51–75) or **Not rated** (no score): `warning` (**Can wait**).
+- **High** (score 76–100) and **Blocked**: `warning` (**Can wait**).
+- **High** (score 76–100) and not **Blocked** (**Partly blocked**, **Only reported** or **Not
+  known**): `critical` (**Urgent**).
+
+If an open or acknowledged `warning` threat alert worsens to `critical` on a later saved list (for
+example, its score rises to High while not blocked), Milepost escalates that same alert to
+`critical`, updates its text and queues an escalation notification unless the computer is in quiet
+hours.
+
+Each incident gets at most one alert ever across active computers. Milepost checks for any existing
+alert row for that incident in any status (`open`, `acked` or `resolved`), so an alert closed by a
+person on **Alerts** stays closed even while Bitdefender still lists the incident as open. Archiving
+a computer closes all of its alerts (which says nothing about the threat) and removes it from future
+threat-alert checks. The alert's rule key keeps the client ID whose list the incident came from
+(`bitdefender_threat:<client_id>:<incident_ref>`), so if the computer moves to another client, only
+the original client's list can close that alert.
+
+An open threat alert closes when a person marks it resolved on **Alerts**, when the computer is
+archived, or during a background pass (outside quiet hours) when the client's saved incident list
+is **current** (not late and not expired) with **no failed check since** and either:
+
+- Bitdefender lists the incident with a closed status (**Closed**, **False alarm** or **Closed by
+  MDR**), which closes the alert even on a cut list; or
+- the incident is no longer in the list and the list holds every open incident (not cut).
+
+Nothing else ever closes a threat alert. A missing, refused or unconnected answer, a failed last
+check, an old list (older than 1 hour or expired after 24 hours), a cut list where the incident is
+simply absent, status **Not known**, quiet hours, or emptying `incident_alerts_since` all leave open
+threat alerts as they are.
+
+**Nothing automatic follows a threat alert.** Event-driven automations and self-healing scripts
+never match any threat alert, even when a rule matches every alert. On **Needs attention**, threat
+alerts have no checkbox for a Westy alert queue, and Westy's alert queue refuses them. A person
+decides what to do and performs any isolation, process stop or incident change in GravityZone.
+
+Alert text is fixed so that attacker-chosen text never leaves Milepost in email, webhooks or
+helpdesk tickets:
+
+- Alert message: "Bitdefender found a threat on this computer: `<Severity>`, `<action>`. Incident
+  `<number>`." where `<Severity>` is `High`, `Medium` or `Not rated` and `<action>` is `blocked`,
+  `partly blocked`, `not blocked` or `not known if blocked`.
+- Summary on **Alerts** and **Needs attention**: "Open the threat to see what happened and what
+  Bitdefender did about it." For administrators and technicians, opening the alert opens the
+  threat's page (`bitdefender_threat.php`).
+- Left out: Bitdefender's incident name, attack types, command lines, file paths, addresses and
+  names of people.
+
+When a threat cannot become an alert or a connected client's threats cannot be checked, **Needs
+attention** shows warning banners (Current work view, for administrators and technicians) with an
+**Open threats** link instead:
+
+- Open alert-eligible threats created at or after `incident_alerts_since` with no alert yet, whose
+  computer is not proven-linked in Milepost or where several computers are involved:
+  "1 open threat can't become an alert, because the computer isn't linked in Milepost or several
+  computers are involved." (or "N open threats can't become alerts, because the computer isn't linked
+  in Milepost or several computers are involved.").
+- Connected clients whose saved threat list is expired (older than 24 hours):
+  "Bitdefender threats of 1 client have not been checked in the last day." (or "Bitdefender threats
+  of N clients have not been checked in the last day.").
+- Connected clients with no usable saved threat list after 3 or more failed tries:
+  "Bitdefender threats of 1 client could not be checked yet." (or "Bitdefender threats of N clients
+  could not be checked yet.").
+
+`security_gateway.incident_alerts_since` is both the switch and the start time, written as a UTC
+timestamp (in `YYYY-MM-DDTHH:MM:SSZ` format). Only incidents Bitdefender created at or after that
+time can open an alert or appear in the unalertable-threat banner. The start time exists so that
+switching threat alerts on does not flood email, webhooks and the helpdesk with alerts for every
+older open threat already in Bitdefender. Empty or invalid text keeps threat alerts off.
+
+To stop threat alerts, clear `security_gateway.incident_alerts_since` (set it to an empty string).
+No new threat alerts open, no open ones escalate, and the threat banners disappear from **Needs
+attention**. Close any already-open threat alerts on the **Alerts** page, because nothing closes
+them automatically while the setting is empty.
+
+## Switching threats and threat alerts on and off
+
+Prerequisites: `security_gateway.enabled` is on, `security_gateway.customer_companies_enabled` is
+boolean `true`, `security_gateway.customer_tenant_slugs` lists the allowed tenants, and the
+five-minute status refresh cron (`/etc/cron.d/milepost-bitdefender-status-refresh`) is running.
+Threat alerts also require `alerts.enabled` to be on.
+
+Switch on in this order:
+
+1. **Security Gateway first:** enable `GATEWAY_CUSTOMER_INCIDENTS_ENABLED` on the Security Gateway
+   so the client incident-list and single-incident routes answer.
+2. **Threats in Milepost:** set `security_gateway.customer_incidents_enabled` to boolean `true` in
+   `config.php`. The **Threats** tab, the open-threat links on **Computers** and individual threat
+   pages become available, and the five-minute status refresh job starts saving client incident
+   lists (at most 8 clients per run, longest overdue first). Confirm the saved lists load as
+   expected before enabling alerts.
+3. **Alerts for threats:** set `security_gateway.incident_alerts_since` to a UTC timestamp (for
+   example, the current UTC time in `YYYY-MM-DDTHH:MM:SSZ` format). From the next status refresh
+   run, qualifying incidents created at or after that time open alerts and **Needs attention** shows
+   the threat banners.
+
+Switch off in the opposite order. Each switch can be taken away on its own:
+
+1. **Stop threat alerts only:** clear `security_gateway.incident_alerts_since`. **Threats** and
+   background incident-list refreshes keep running; no new threat alerts open, no open ones
+   escalate, and the **Needs attention** threat banners disappear. Close any already-open threat
+   alerts on the **Alerts** page.
+2. **Stop Threats in Milepost:** set `security_gateway.customer_incidents_enabled` to `false`. The
+   **Threats** tab, row links and threat pages disappear (returning HTTP 404), Milepost stops
+   asking Bitdefender for incidents, and threat alerts stop even if `incident_alerts_since` is still
+   set (existing open threat alerts remain until closed on **Alerts**).
+3. **Disable on the Security Gateway last:** turn off `GATEWAY_CUSTOMER_INCIDENTS_ENABLED` on the
+   Security Gateway after Milepost has stopped asking, so Milepost does not log repeated failed
+   incident checks.
+
 ## Troubleshooting and rollback
 
 | Symptom | Next action |
@@ -609,6 +843,11 @@ protection with an earlier immediate replacement record is not continued here.
 | Awaiting enrollment, name match or re-enrolled computer | Check the exact company in GravityZone and wait for fresh provider evidence. Details of a switched-off computer count only when Bitdefender last saw it after the approval. Answer **Is this the same computer?** (from **Answer the question** in **Computers**, or **Link this computer** on the computer page) when Bitdefender lists a matching name. If only the display name matches, open the computer (the page says "Not linked: a computer in this client's Bitdefender has this name. Check before installing.") and choose **Install Bitdefender** to open the installation review. For a re-enrolled computer, archive its old Milepost entry first so its Bitdefender record becomes a question for the new entry. After 24 hours in `awaiting_enrollment` or `reboot_required` without confirmation, the installation moves to `pending_verification`. |
 | `pending_verification` ("Milepost needs to check this computer") | The computer stays reserved and no new installation can start. In **Computers**, the row shows **Needs attention** with "Milepost can't confirm how the last installation ended. Check the computer before anyone installs again." and **Check this computer**. In the progress window, the current step says "Needs a check" and unreported steps say "Not reported". Wait for Bitdefender to confirm or a late result to arrive, answer any open record questions on the computer page, or inspect the computer itself. If Bitdefender is not on it, an active admin or tech types `NOT INSTALLED` and chooses **Record as not installed**. That answer starts nothing and is refused for one hour after link delivery while an installer may still run. If Milepost can no longer read the original company, the page asks for `I CHECKED THE COMPUTER` instead. It is still refused while the present company lists a computer with that name or cannot be read; a client with no Bitdefender company is no obstacle. If an earlier client still lists that name after a move, check that record in Bitdefender first. |
 | Receipt succeeded but protection needs review | Treat current evidence as authoritative; troubleshoot policy, modules, updates and licensing in GravityZone. If a computer has two Bitdefender records of its own, Protection shows what the one in contact last says. If the confirming record was not this computer, change **It is this computer** to **It is an old record** to put the installation back to `pending_verification` (`record_rejected`); refused while a paid order is open. |
+| "Bitdefender doesn't let Milepost read this client's threats" | On **Threats** for one client: "Bitdefender doesn't let Milepost read this client's threats. Its plan may not include EDR. GravityZone shows whether it does." On **All clients**: "Bitdefender doesn't let Milepost read the threats of: …". On one threat page: "Bitdefender doesn't let Milepost read this client's threats." **Technician:** Check the client's plan and EDR entitlement in GravityZone (and review the incident there if needed). Once the plan or access is fixed, open the client's **Threats** tab and press **Check now** (or wait up to 6 hours for the next background check). **Operator:** Confirm the Security Gateway's Bitdefender API key has permission to read incidents for that client's company. Milepost saves a refusal as an answer and rechecks it after 6 hours (or after 10 minutes until the company list names the client's company). |
+| "This client's threats have not been read yet" / "Not read yet" | On **Threats** for one client: "This client's threats have not been read yet. Milepost checks every client in the background." On **All clients**: "Not read yet: …". On **Needs attention** (after 3 failed tries): "Bitdefender threats of 1 client could not be checked yet." (or "Bitdefender threats of N clients could not be checked yet."). **Technician:** Wait for the background job, or open that client's **Threats** tab and press **Check now** (if it says "This check takes a while, so it runs in the background. Look again in 5 to 10 minutes.", check again later). **Operator:** Check `/etc/cron.d/milepost-bitdefender-status-refresh` and syslog tag `milepost-bitdefender-status-refresh` for `incidents=`, `left=` and `failed=`. Each run checks at most 8 clients for incidents, longest overdue first, so more than 8 connected clients rotate across runs. Confirm `GATEWAY_CUSTOMER_INCIDENTS_ENABLED` is on at the Security Gateway and the Gateway can reach Bitdefender. |
+| "Milepost could not read the details from Bitdefender just now" | On one threat page: "Milepost could not read the details from Bitdefender just now (… UTC)." (with **Try again**) or "Milepost could not read the details from Bitdefender just now. Open this page again in a moment." Saved facts and "Incident N in GravityZone" stay visible when the threat was in the last saved list. **Technician:** Press **Try again** or reload after a moment, or open that incident number directly in GravityZone if you need the details right away. **Operator:** Live detail reads are never cached and time out after 25 seconds at the portal. Check Security Gateway logs and reachability, confirm `GATEWAY_CUSTOMER_INCIDENTS_ENABLED` is on, and check for Bitdefender timeouts or rate limits. |
+| "Bitdefender no longer lists this threat for this client." | Shown on the page of one threat when Bitdefender no longer returns that incident under the client's GravityZone company (for example, the incident was removed in GravityZone or the client's company connection changed). **Technician:** Open the client's **Threats** tab and press **Check now** to refresh the saved list, and check GravityZone for the incident number if history is needed. If an alert for that incident is still open on **Alerts**, close it once confirmed (a current, uncut list refresh also closes it). **Operator:** If this happens for active incidents, verify the client's GravityZone company connection on **Client setup**. |
+| "Not linked to a computer in Milepost" / "open threat can't become an alert" | On **Threats** and one threat page: "Not linked to a computer in Milepost" (after Bitdefender's computer name or "A computer without a name"), "Bitdefender does not name the computer", or "Several computers" / "N computers". When narrowed to an unlinked computer: "Milepost doesn't know which Bitdefender record belongs to …, so it can't say which threats are on it." On **Needs attention**: "1 open threat can't become an alert, because the computer isn't linked in Milepost or several computers are involved." (or "N open threats can't become alerts, because the computer isn't linked in Milepost or several computers are involved."). **Technician:** Open the threat from **Protection → Threats** (or **Open threats** on **Needs attention**) to review it now. For a single managed computer, open the client in **Protection → Computers** and answer **Is this the same computer?** with **It is this computer** (or **Link this computer** on the computer page) so Milepost links its record; a shared name alone never links a threat or opens an alert. Handle unmanaged or multi-computer threats in GravityZone. **Operator:** Confirm the client's `computers` list is also refreshing in syslog tag `milepost-bitdefender-status-refresh`, because linking uses the saved computer list alongside `incidents`. |
 
 Common states and reasons for interrupted or unclear installations:
 
@@ -644,21 +883,12 @@ To stop staff installations, included protection and replacements without a roll
 link yet ends without one when its computer asks. Paid customer orders have their own switch,
 `customer_security_orders.enabled`; see [Customer security orders](CUSTOMER_SECURITY_ORDERS.md).
 
-**Threats** has a switch of its own, `security_gateway.customer_incidents_enabled` (boolean `true`),
-beside `customer_companies_enabled`. The Security Gateway needs `GATEWAY_CUSTOMER_INCIDENTS_ENABLED`
-as well. While Milepost's switch is off, the tab, its links and its addresses are gone and Bitdefender
-is not asked for incidents. While it is on, each run asks at most 8 clients for their incidents, the
-longest overdue first, because Bitdefender gives one such list about every 15 seconds for the whole
-key. With more than 8 connected clients the lists are therefore read in turn over several runs.
-
-**Alerts for threats** have one setting, `security_gateway.incident_alerts_since`, a time such as
-`2026-12-24T18:00:00Z`. It is the switch and the start in one: only incidents that Bitdefender created
-at or after it can get an alert, so switching on does not send one for every old threat. Empty or not
-a time means no alerts. It needs `customer_incidents_enabled` and the alerts engine. The background
-status check opens and closes them from the saved lists. An incident gets at most one alert
-on a computer, and only on one that is proven to have the record; only a current list closes one.
-To stop new ones, empty the setting; close the open ones on the Alerts page, because nothing closes
-them by itself while the setting is empty.
+To stop threat alerts without a rollback, empty `security_gateway.incident_alerts_since` (close
+already-open threat alerts on the **Alerts** page, because nothing closes them while the setting is
+empty). To stop **Threats** too, set `security_gateway.customer_incidents_enabled` to `false`; the
+tab, its links and its addresses disappear and Bitdefender is no longer asked for incidents. See
+[Switching threats and threat alerts on and off](#switching-threats-and-threat-alerts-on-and-off) for
+the full switch-on and switch-off order.
 
 To roll back the portal by hand:
 
