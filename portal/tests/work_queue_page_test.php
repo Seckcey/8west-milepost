@@ -281,7 +281,7 @@ queue_check(str_contains($seen, '<p>Two &lt;threats&gt; need a look.</p>') && st
 queue_check(!str_contains($run($tech, $sql, $alerts, [], cfg: $on, get: ['view' => 'history'])['html'], 'need a look.</p>'), 'they stand with the current work only');
 queue_check(!str_contains($run($tech, $sql, $alerts, [])['html'], 'Two &lt;threats'), 'and nowhere while alerts for threats are off');
 $viewer = $run(['tenant_id' => 1, 'role' => 'viewer'], $sql, [$threat], [], cfg: $on)['html'];
-queue_check(!str_contains($viewer, 'bitdefender'), 'someone who may not open the Protection pages gets no link to them');
+queue_check(!str_contains($viewer, 'bitdefender_threat.php') && !str_contains($viewer, 'bitdefender.php') && str_contains($viewer, 'Incident 7.'), 'someone who may not open the Protection pages gets no link to them');
 
 // ── Checks ──
 // A technician in workspace 1, Westy queue not set up: five things, most urgent first.

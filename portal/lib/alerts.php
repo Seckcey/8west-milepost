@@ -596,6 +596,7 @@ function alert_metric_label(string $mk, string $inst): string
     if ($mk === 'custom_restart_overdue_days') return 'Restart overdue';
     if ($mk === 'custom_component_cleanup_due') return 'System drive cleanup due';
     if ($mk === 'custom_print_jobs_stuck') return 'Print jobs stuck';
+    if ($mk === 'bitdefender_threat') return 'Threat found by Bitdefender';
     if (preg_match('/^custom_([a-z0-9][a-z0-9_]{0,32})$/', $mk, $m)) {
         $base = 'Custom: ' . ucfirst(str_replace('_', ' ', (string)$m[1]));
         return $inst !== '' ? ($base . ' ' . $inst) : $base;

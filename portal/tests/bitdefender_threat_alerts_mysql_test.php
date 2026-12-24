@@ -15,6 +15,8 @@ foreach (['2026-09-11_bitdefender_deployments.sql', '2026-09-14_bitdefender_cust
 $pdo->exec('ALTER TABLE clients ADD suite_customer_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL');   // as in production
 foreach (['alert_deliveries', 'svc_outbox', 'maintenance_windows'] as $table) $pdo->exec("ALTER TABLE $table ADD tenant_id INT UNSIGNED NOT NULL DEFAULT 1");
 $pdo->exec("ALTER TABLE maintenance_windows ADD purpose ENUM('quiet_hours','restarts_only') NOT NULL DEFAULT 'quiet_hours'");
+$pdo->exec('CREATE TABLE policies(id INT UNSIGNED PRIMARY KEY, tenant_id INT UNSIGNED, doc_json JSON)');
+$pdo->exec('CREATE TABLE policy_assignments(id INT UNSIGNED PRIMARY KEY, tenant_id INT UNSIGNED, policy_id INT UNSIGNED, scope_type VARCHAR(20), scope_id INT UNSIGNED, priority INT, is_enabled TINYINT)');
 $customer = static fn(int $n): string => sprintf('%08d-89ab-4def-8123-456789abcdef', $n);
 $company = static fn(int $n): string => 'cmp_' . sprintf('%032d', $n);
 $pdo->exec("INSERT INTO clients(id,tenant_id,name) VALUES(3,1,'Birch')");
@@ -63,7 +65,7 @@ $save(1, 'computers', $computers(range(10, 39)), $now);
 $first = [$incident(10, ['score' => 90]), $incident(11, ['score' => 90, 'action' => 'blocked']), $incident(12, ['score' => 90, 'action' => 'partially_blocked']),
     $incident(13), $incident(14, ['action' => 'blocked', 'status' => 'in_progress']), $incident(15, ['score' => null]), $incident(16, ['score' => 40]), $incident(17, ['score' => 40, 'action' => 'blocked']),
     $incident(18, ['status' => 'closed', 'closed_at' => $stamp($now)]), $incident(19, ['created_at' => $stamp($now - 86401)]), $incident(39), $incident(30, ['score' => 90]),
-    bd_test_extended(50, ['created_at' => $stamp($now - 3600)]), $incident(20)];
+    bd_test_extended(50, ['created_at' => $stamp($now - 3600)]), $incident(51, ['computer' => null, 'computer_count' => null]), $incident(20)];
 $save(1, 'incidents', $list($first), $now);
 foreach (['without a time' => ['incident_alerts_since' => null], 'with a word for a time' => ['incident_alerts_since' => 'today'], 'with true' => ['incident_alerts_since' => true],
     'without the list' => ['customer_incidents_enabled' => false]] as $how => $off) ft_same([0, 0, 0], $sweep(with: $off + $raw), "no alerts $how");
@@ -83,7 +85,7 @@ ft_same(['open warning', 'open critical', 'open warning', 'open warning', 'open 
 ft_same(['Bitdefender found a threat on this computer: High, blocked. Incident 11.', 'Bitdefender found a threat on this computer: High, partly blocked. Incident 12.',
     'Bitdefender found a threat on this computer: Not rated, not blocked. Incident 15.'], [$alert(11)['message'], $alert(12)['message'], $alert(15)['message']], 'each in its words');
 foreach ([16 => 'Low', 17 => 'Low and blocked', 18 => 'closed', 19 => 'created before the start', 39 => 'a computer that is not linked', 30 => 'a computer in quiet hours',
-    50 => 'several computers', 20 => 'an ignored one'] as $n => $why) ft_same(null, $alert($n), "none for $why");
+    50 => 'several computers', 51 => 'an incident that names no computer', 20 => 'an ignored one'] as $n => $why) ft_same(null, $alert($n), "none for $why");
 ft_same([['open'], ['opened']], [$events(10), $tickets(10)], 'an e-mail and a ticket');
 ft_same([0, 0, 0], $sweep($now + 300), 'the same list again opens nothing');
 ft_same(6, count($rows('SELECT id FROM alerts')), 'one alert each');
@@ -116,11 +118,11 @@ ft_same([false, null], [westy_automatic_rule_supported($row['rule_key']), westy_
 $refused = null;
 try { westy_queue_rule_hash(['alert' => $row, 'agent' => $rows('SELECT * FROM agents WHERE id=10')[0]]); } catch (WestyQueueRefused $e) { $refused = $e->reason; }
 ft_same('alert_changed', $refused, 'and its queue refuses one');
-ft_same([0, 0], [count($rows('SELECT id FROM jobs')), count(array_filter($rows('SELECT isolated FROM agents'), static fn(array $a): bool => (int)$a['isolated'] !== 0))], 'no job was made and no computer was cut off');
+ft_same([], $rows('SELECT id FROM jobs'), 'no job was made: no script, no scan and no isolation');
 
 /* ── What can't be an alert ── */
-ft_same([['text' => "2 open threats can't become alerts, because the computer isn't linked in Milepost or several computers are involved.",
-    'href' => 'bitdefender.php?tab=threats&client_id=1']], $notes(), 'the one that is not linked and the one on several computers');
+ft_same([['text' => "3 open threats can't become alerts, because the computer isn't linked in Milepost or several computers are involved.",
+    'href' => 'bitdefender.php?tab=threats&client_id=1']], $notes(), 'the one that is not linked, the one on several computers and the one that names none');
 
 /* ── A later list ── */
 $pdo->prepare("UPDATE alerts SET status='resolved', resolved_at=UTC_TIMESTAMP() WHERE instance=?")->execute([bd_test_incident_ref(11)]);

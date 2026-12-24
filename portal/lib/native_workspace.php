@@ -207,7 +207,7 @@ function mp_native_workspace(array $ctx): void
       <?php mp_native_workspace_dialogs($agent,$user,$decisions,$formStart,$csrf,$healthPreview,$previewKey,$advice,$post); ?>
     </div>
     <script src="assets/js/endpoint.js?v=<?= MP_ASSET_VER ?>-ep3" defer></script>
-    <script src="assets/js/computer_alerts.js?v=<?= MP_ASSET_VER ?>-oa3" defer></script>
+    <script src="assets/js/computer_alerts.js?v=<?= MP_ASSET_VER ?>-oa4" defer></script>
     <script src="assets/js/computer_activity.js?v=<?= MP_ASSET_VER ?>-ca2" defer></script>
     <script src="assets/js/computer_status_tile.js?v=<?= MP_ASSET_VER ?>-st2" defer></script>
     <?php

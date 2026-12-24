@@ -792,6 +792,10 @@ return [
         // switches it on, with customer_companies_enabled and customer_tenant_slugs. The Gateway needs its own switch,
         // GATEWAY_CUSTOMER_INCIDENTS_ENABLED. Off: no tab, and Bitdefender is not asked.
         'customer_incidents_enabled' => false,
+        // Alerts for those threats, by themselves off. This is the switch and the start in one: a time such as
+        // '2026-12-24T18:00:00Z'. An incident Bitdefender created at or after it gets one alert if it is Medium, High or
+        // without a score and its computer is linked here. Empty or not a time: no alerts. Needs customer_incidents_enabled.
+        'incident_alerts_since' => '',
         // Separate admin-only company/package creation identity. Enable after gateway migration 007.
         'customer_provisioning_enabled' => false,
         'customer_provisioning_key_id' => '',

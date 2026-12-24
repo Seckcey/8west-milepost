@@ -49,6 +49,13 @@ foreach ($agents as $i => $r) {
 $patchOn     = patch_enabled();
 $patchFleet  = $patchOn ? patch_fleet() : [];
 $alerts      = alerts_list('active', 200, true);
+// Bitdefender's threats have a page of their own, and Westy's queue refuses them.
+$threats = [];
+foreach ($alerts as $i => $alert) {
+    if (($alert['metric_key'] ?? '') !== 'bitdefender_threat') continue;
+    $threats[(int)$alert['id']] = true;
+    if (in_array($user['role'] ?? '', ['admin','tech'],true)) $alerts[$i]['page'] = mp_operator_alert_page($alert);
+}
 $failedJobs  = work_queue_recent_failed_jobs(40);
 $agents = alert_ignore_queue_agents(db(),tenant_require(),$agents,$alerts);
 $canIgnore = in_array($user['role'] ?? '', ['admin','tech'],true) && alert_ignore_available(db());
@@ -97,6 +104,14 @@ $kindLabel = ['alert' => 'Alert', 'offline' => 'Computer check-in', 'patch' => '
 $currentView = !$historyView && !$ignoredView;
 $canSelect = $queueReady && $currentView && !$activeQueue;   // tick alerts for a Westy queue
 $columns = $canSelect ? 6 : 5;
+$gateway = cfg('security_gateway', []);
+$threatNotes = [];
+if ($currentView && in_array($user['role'] ?? '', ['admin','tech'],true) && !empty($gateway['incident_alerts_since'])) {
+    require_once __DIR__ . '/../lib/bitdefender_threat_alerts.php';
+    try { $threatNotes = mp_bd_threat_alert_notes(db(), $gateway); }
+    catch (TenantScopeMissing|TenantNotScoped $e) { throw $e; }
+    catch (Throwable $e) { error_log('Needs attention: Bitdefender threats unavailable: ' . get_class($e)); }
+}
 // The headline and the view links count everything that needs a look; the list below shows at most
 // the cap. totals.items is counted after the cap, so it is the number of rows, not the amount of work.
 $openCount = (int)$snap['total_before_cap'];
@@ -155,6 +170,9 @@ layout_header('Needs attention', $user);
 <?php if (is_array($notice) && ($notice['tenant_id'] ?? null) === tenant_require()): ?><p class="alert alert-ok" role="status"><?= e($notice['message']) ?></p><?php endif; ?>
 <?php if ($queueNotice !== ''): ?><p class="alert" role="status"><?= e($queueNotice) ?></p><?php endif; ?>
 <?php westy_render_intake_notices(db(),$user); ?>
+<?php foreach ($threatNotes as $threatNote): ?>
+<div class="alert alert-warning" role="status"><p><?= e($threatNote['text']) ?></p><div class="row-actions"><a class="btn-sm btn-ghost" href="<?= e($threatNote['href']) ?>">Open threats</a></div></div>
+<?php endforeach; ?>
 <?php if ($automaticStatus !== null): ?>
 <div class="attention-callout" role="status">
   <div class="attention-callout-copy"><b>Automatic alert investigation is <?= e($automaticStatus) ?>.</b>
@@ -257,7 +275,7 @@ layout_header('Needs attention', $user);
         $alertId = $it['kind'] === 'alert' ? (int)($it['alert_id'] ?? 0) : 0;
         $deskNote=$deskNotes[$alertId]??''; ?>
         <tr data-kind="<?= e($it['kind']) ?>" data-search="<?= e($it['search']) ?>">
-          <?php if ($canSelect): ?><td class="attention-c-select"><?php if ($alertId > 0): ?><label class="westy-select-label"><input type="checkbox" class="westy-alert-select" value="<?= $alertId ?>" data-summary="<?= e(($it['client'] ?: 'No client assigned').' · '.$it['device'].' (computer #'.$aid.') · '.$it['title']) ?>"><span class="attention-sr">Select alert <?= $alertId ?></span></label><?php endif; ?></td><?php endif; ?>
+          <?php if ($canSelect): ?><td class="attention-c-select"><?php if ($alertId > 0 && !isset($threats[$alertId])): ?><label class="westy-select-label"><input type="checkbox" class="westy-alert-select" value="<?= $alertId ?>" data-summary="<?= e(($it['client'] ?: 'No client assigned').' · '.$it['device'].' (computer #'.$aid.') · '.$it['title']) ?>"><span class="attention-sr">Select alert <?= $alertId ?></span></label><?php endif; ?></td><?php endif; ?>
           <td class="attention-c-priority" data-label="Priority"><span class="tag <?= e($historyView ? 'tag-sev-info' : $sc) ?>"><?= $historyView ? 'History' : e($sevLabel[$it['severity']] ?? ucfirst($it['severity'])) ?></span></td>
           <td class="attention-item-copy" data-label="Issue"><a class="attention-item-title" href="<?= e($it['href']) ?>"><?= e($it['title']) ?></a><p class="attention-item-detail"><?= e($it['detail']) ?></p>
             <div class="attention-item-meta"><span class="attention-kind"><?= e($kl) ?></span><?php if ($it['kind'] === 'alert'): ?><span class="tag tag-st-<?= e($it['status_label']) ?>"><?= $it['status_label'] === 'acked' ? 'Being reviewed' : 'Open' ?></span><?php endif; ?>

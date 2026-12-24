@@ -696,7 +696,7 @@ $base    = rtrim((string)cfg('base_url', ''), '/');
 $sel = tenant_prepare($pdo,
     "SELECT d.id, d.alert_id, d.event, d.channel, d.target, d.attempts,
             a.agent_id, a.severity, a.message, a.opened_at, a.resolved_at,
-            ag.hostname, ag.display_name
+            a.metric_key, a.instance, ag.client_id, ag.hostname, ag.display_name
        FROM alert_deliveries d
        JOIN alerts a  ON a.id  = d.alert_id
        JOIN agents ag ON ag.id = a.agent_id
@@ -849,8 +849,13 @@ function alert_email_render(array $r, string $event, string $base): array
         $lines[] = 'Resolved:  ' . (string)$r['resolved_at'] . ' UTC';
     }
     if ($base !== '') {
+        $page = null;
+        if (($r['metric_key'] ?? '') === 'bitdefender_threat') {
+            require_once __DIR__ . '/../lib/operator_language.php';
+            $page = mp_operator_alert_page($r);
+        }
         $lines[] = '';
-        $lines[] = 'Open in Milepost: ' . $base . '/alerts.php';
+        $lines[] = 'Open in Milepost: ' . $base . '/' . ($page ?? 'alerts.php');
     }
     $lines[] = '';
     $lines[] = '— Milepost, an 8 West IT product';

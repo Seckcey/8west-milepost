@@ -141,6 +141,7 @@ function mp_client_report(array $client, array $agents, array $alerts, array $pa
         if ($st === 'resolved') $al['resolved']++;
         elseif ($st === 'open' || $st === 'acked') $al['still_open']++;
         $rk = trim((string)($r['rule_key'] ?? ''));
+        if (str_starts_with($rk, 'bitdefender_threat:')) $rk = 'bitdefender_threat';   // the rest is one incident
         if ($rk !== '') $rules[$rk] = ($rules[$rk] ?? 0) + 1;
         // MTTR uses only rows with BOTH timestamps parseable and resolution not before open.
         $o = ($r['opened_at'] ?? '') !== '' ? strtotime(((string)$r['opened_at']) . ' UTC') : false;

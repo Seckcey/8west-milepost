@@ -597,6 +597,8 @@ function automation_matches_agent_snapshot(array $a, array $al, array $agent): b
 /** Does automation $a apply to open alert $al (rule substring + severity + the alert agent's scope)? */
 function automation_matches(array $a, array $al): bool
 {
+    // What to do about a threat Bitdefender found is for a person to decide, also where an automation matches every alert.
+    if (str_starts_with((string)$al['rule_key'], 'bitdefender_threat:')) return false;
     $rule = (string)$a['match_rule'];
     if ($rule !== '' && stripos((string)$al['rule_key'], $rule) === false) return false;
     if ($a['match_severity'] !== 'any' && (string)$al['severity'] !== (string)$a['match_severity']) return false;

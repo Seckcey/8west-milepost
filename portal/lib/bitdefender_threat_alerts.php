@@ -1,0 +1,171 @@
+<?php
+declare(strict_types=1);
+/**
+ * Alerts for the threats Bitdefender found, from the saved lists alone: Bitdefender is not asked here.
+ *
+ * The alert row is the memory. Its instance is the incident, and one incident has at most one alert, ever: a row in any
+ * status says that it had its alert. So what a person closed stays closed.
+ *
+ * An alert goes out by e-mail and to the helpdesk. Of Bitdefender's own text nothing may be in it: no name, path, user
+ * or command. Nothing automatic follows one either (automation_matches()).
+ */
+require_once __DIR__ . '/alerts.php';
+require_once __DIR__ . '/bitdefender_incidents.php';
+require_once __DIR__ . '/bitdefender_saved_status.php';
+require_once __DIR__ . '/bitdefender_workspace.php';
+require_once __DIR__ . '/bitdefender_deploy_store.php';
+
+/** Incidents created from this time on get an alert. Null while alerts for threats are off. */
+function mp_bd_threat_alerts_since(string $slug, array $raw): ?int
+{
+    $since = mp_security_gateway_timestamp($raw['incident_alerts_since'] ?? null);
+    return $since === null || !alerts_enabled() || mp_bd_incidents_config($slug, $raw) === null ? null : strtotime($since);
+}
+
+/** Null: too low for an alert. */
+function mp_bd_threat_alert_severity(array $incident): ?string
+{
+    return match (mp_bd_incident_severity($incident['score'])) {
+        'Low' => null,
+        'High' => $incident['action'] === 'blocked' ? 'warning' : 'critical',
+        default => 'warning',
+    };
+}
+
+function mp_bd_threat_alert_message(array $incident): string
+{
+    $action = match ($incident['action']) {
+        'blocked' => 'blocked', 'partially_blocked' => 'partly blocked', 'reported' => 'not blocked', default => 'not known if blocked',
+    };
+    return 'Bitdefender found a threat on this computer: ' . mp_bd_incident_severity($incident['score']) . ", $action. Incident {$incident['number']}.";
+}
+
+/** Still to be looked at. One whose status is not known neither opens an alert nor closes one. */
+function mp_bd_threat_alert_open(array $incident): bool
+{
+    return in_array($incident['status'], ['open', 'in_progress'], true);
+}
+
+/** Each client's list while it still counts. agents: which computer of this client a record is, or null while that is not known. */
+function mp_bd_threat_alert_lists(PDO $pdo, array $answers): array
+{
+    $usable = static fn(?array $answer): bool => ($answer['state'] ?? '') === 'ok' && in_array($answer['level'], ['current', 'late'], true);
+    $agents = $lists = [];
+    $st = $pdo->prepare('SELECT id, tenant_id, client_id, is_archived FROM agents WHERE tenant_id = ? AND is_archived = 0');
+    $st->execute([tenant_require()]);
+    foreach ($st->fetchAll(PDO::FETCH_ASSOC) as $agent) $agents[(int)$agent['client_id']][] = $agent;
+    $links = bd_deploy_ledger_links($pdo);
+    foreach ($answers as $client => $answer) {
+        if (!$usable($answer['incidents'] ?? null)) continue;
+        $linked = null;
+        if ($usable($answer['computers'] ?? null)) {
+            // As the pages do it: only links to records that are on the client's list count.
+            $endpoints = $answer['computers']['payload'];
+            $known = array_column($endpoints, null, 'endpoint_ref');
+            $known = array_filter($links, static fn(array $link): bool => isset($known[$link['endpoint_ref']]));
+            $linked = array_column(mp_bd_workspace_links($endpoints, $known, $agents[$client] ?? [], tenant_require()), 'milepost_agent_id', 'endpoint_ref');
+        }
+        $lists[$client] = $answer['incidents']['payload'] + ['agents' => $linked];
+    }
+    return $lists;
+}
+
+/** Every alert a threat of this tenant ever had, by incident. */
+function mp_bd_threat_alert_rows(PDO $pdo): array
+{
+    $st = $pdo->prepare("SELECT s.instance, s.id, s.agent_id, s.status, s.severity, a.client_id FROM agents a JOIN alerts s ON s.agent_id = a.id
+        WHERE a.tenant_id = ? AND s.metric_key = 'bitdefender_threat'");
+    $st->execute([tenant_require()]);
+    return $st->fetchAll(PDO::FETCH_ASSOC | PDO::FETCH_UNIQUE);
+}
+
+/** Open, raise and close the alerts of the bound tenant. A client without a list that counts keeps its alerts as they are. */
+function mp_bd_threat_alerts_sweep(PDO $pdo, string $slug, array $raw, ?int $now = null): array
+{
+    $totals = ['opened' => 0, 'escalated' => 0, 'resolved' => 0];
+    $since = mp_bd_threat_alerts_since($slug, $raw);
+    if ($since === null) return $totals;
+    $now ??= time();
+    return mp_active_tenant_write($pdo, tenant_require(), static function (PDO $tx) use ($slug, $raw, $since, $now, $totals): array {
+        $lists = mp_bd_threat_alert_lists($tx, mp_bd_saved_read($tx, mp_bd_saved_source($slug, $raw), null, ['incidents', 'computers'], $now));
+        $rows = mp_bd_threat_alert_rows($tx);
+        $at = gmdate('Y-m-d H:i:s', $now);
+        $close = static function (array $row) use ($tx, $at, $now, &$totals): void {
+            if (maintenance_active_for_agent((int)$row['agent_id'], $now)) return;
+            alert_resolve($tx, (int)$row['id'], null, $at);
+            alert_enqueue($tx, (int)$row['id'], 'resolve', [], alert_dependency_reason($tx, (int)$row['agent_id']));
+            svc_notify_alert_event($tx, (int)$row['id'], 'resolved');
+            $totals['resolved']++;
+        };
+        $listed = [];
+        foreach ($lists as $list) {
+            foreach ($list['items'] as $incident) {
+                $ref = $incident['incident_ref'];
+                $listed[$ref] = true;
+                $row = $rows[$ref] ?? null;
+                if ($row !== null && $row['status'] === 'resolved') continue;
+                $severity = mp_bd_threat_alert_severity($incident);
+                if (!mp_bd_threat_alert_open($incident)) {
+                    if ($row !== null && $incident['status'] !== 'unknown') $close($row);
+                } elseif ($row === null) {
+                    $agent = (int)($list['agents'][$incident['computer']['endpoint_ref'] ?? ''] ?? 0);
+                    $rule = "bitdefender_threat:$ref";
+                    if ($severity === null || $agent === 0 || strtotime($incident['created_at']) < $since || maintenance_active_for_agent($agent, $now)
+                        || alert_ignore_blocks_open($tx, $agent, $rule, 'bitdefender_threat')) continue;
+                    $id = alert_insert($tx, $agent, $rule, 'bitdefender_threat', $ref, $severity, 'gt', null, null, mp_bd_threat_alert_message($incident), $at);
+                    alert_enqueue($tx, $id, 'open', [], alert_dependency_reason($tx, $agent));
+                    svc_notify_alert_event($tx, $id, 'opened');
+                    $totals['opened']++;
+                } elseif ($severity === 'critical' && $row['severity'] !== 'critical' && !maintenance_active_for_agent((int)$row['agent_id'], $now)) {
+                    // As alerts_apply() does it.
+                    $tx->prepare("UPDATE alerts SET severity = 'critical', message = ? WHERE id = ?")->execute([mp_bd_threat_alert_message($incident), (int)$row['id']]);
+                    alert_enqueue($tx, (int)$row['id'], 'escalate', [], alert_dependency_reason($tx, (int)$row['agent_id']));
+                    $totals['escalated']++;
+                }
+            }
+        }
+        // A list that holds every open incident and not this one says that it is done.
+        foreach (array_diff_key($rows, $listed) as $row) {
+            $list = $lists[(int)$row['client_id']] ?? null;
+            if ($row['status'] !== 'resolved' && $list !== null && $list['open_total'] <= count(array_filter($list['items'], 'mp_bd_threat_alert_open'))) $close($row);
+        }
+        return $totals;
+    });
+}
+
+/**
+ * What Needs attention says about threats that no alert speaks for: the open ones that can't have one, and the clients
+ * whose threats nobody could check for a day.
+ *
+ * @return list<array{text:string,href:string}>
+ */
+function mp_bd_threat_alert_notes(PDO $pdo, array $raw, ?int $now = null): array
+{
+    $slug = (string)bd_deploy_tenant_slug($pdo, tenant_require());
+    $since = mp_bd_threat_alerts_since($slug, $raw);
+    if ($since === null) return [];
+    $answers = mp_bd_saved_read($pdo, mp_bd_saved_source($slug, $raw), null, ['incidents', 'computers'], $now);
+    $connected = $answers[0]['companies']['payload']['bindings'] ?? [];
+    $rows = mp_bd_threat_alert_rows($pdo);
+    $without = $unchecked = [];
+    foreach (mp_bd_threat_alert_lists($pdo, $answers) as $client => $list) {
+        foreach ($list['items'] as $incident) {
+            if (!mp_bd_threat_alert_open($incident) || mp_bd_threat_alert_severity($incident) === null || isset($rows[$incident['incident_ref']])
+                || strtotime($incident['created_at']) < $since) continue;
+            if ($incident['computer'] === null || ($list['agents'] !== null && !isset($list['agents'][$incident['computer']['endpoint_ref']]))) $without[] = $client;
+        }
+    }
+    foreach ($answers as $client => $answer) {
+        $asked = $answer['incidents'] ?? null;
+        if ($asked !== null && isset($connected[$asked['customer_id']]) && ($asked['level'] === 'expired' || ($asked['level'] === 'none' && $asked['failed_at'] !== null))) $unchecked[] = $client;
+    }
+    $note = static fn(string $text, array $clients): array => ['text' => $text,
+        'href' => 'bitdefender.php?' . http_build_query(['tab' => 'threats', 'client_id' => count(array_unique($clients)) === 1 ? $clients[0] : 0])];
+    $notes = [];
+    $n = count($without);
+    if ($n > 0) $notes[] = $note($n . ($n === 1 ? " open threat can't become an alert" : " open threats can't become alerts")
+        . ", because the computer isn't linked in Milepost or several computers are involved.", $without);
+    $n = count($unchecked);
+    if ($n > 0) $notes[] = $note("Bitdefender threats of $n " . ($n === 1 ? 'client' : 'clients') . ' have not been checked in the last day.', $unchecked);
+    return $notes;
+}

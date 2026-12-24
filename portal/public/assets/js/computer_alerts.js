@@ -124,6 +124,11 @@
     var foot = el('div', 'oa-foot');
     foot.appendChild(el('span', 'oa-state', stateLine(alert, users)));
     var actions = el('span', 'oa-actions');
+    if (alert.page_url) {
+      var page = el('a', 'btn-sm btn-ghost', 'Open threat');
+      page.href = alert.page_url;
+      actions.appendChild(page);
+    }
     var westy = el('a', 'btn-sm btn-ghost', 'Troubleshoot with Westy');
     westy.href = 'westy_diag.php?alert_id=' + Number(alert.id);
     actions.appendChild(westy);
