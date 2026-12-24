@@ -53,10 +53,16 @@ async function open(first, answers = [], options = {}) {
 }
 
 try {
-  let t = await open('none');
+  let t = await open('none', ['check2']);
   await t.page.clock.runFor(60000);
   assert.equal(t.asked.length, 0, 'nothing to wait for, nothing asked');
-  assert.equal(await t.page.locator('[aria-live]').count(), 0);
+  assert.equal(await t.said.textContent(), '');
+  // Someone else asked meanwhile, and this person comes back to the page.
+  await t.page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await t.card.getByText('check 2 of at most 8').waitFor();
+  assert.equal(t.asked.length, 1, 'back on the page it asks once');
+  await t.turn();
+  assert.equal(t.asked.length, 2, 'and follows what goes on now');
   await t.close();
 
   // From the first click to the end.
@@ -82,21 +88,22 @@ try {
   await t.turn();
   assert.equal(await t.card.getByRole('link', { name: 'Review the check' }).getAttribute('href'), 'westy_diag.php?session=77');
   await t.turn();
-  await t.card.getByText('The email goes out within a minute.').waitFor();
-  assert.match(await t.said.textContent(), /^Westy is done: /);
+  await t.card.getByText('Milepost is about to send it.', { exact: true }).waitFor();
+  assert.match(await t.said.textContent(), /^Westy is done: .+ Email: Milepost is about to send it\.$/);
   assert.equal(await t.page.evaluate(() => document.activeElement.id), 'westy-threat', 'the button is gone: the card has the focus');
   // The person opens two parts and chooses a computer while the email is still on its way.
-  await t.card.getByText('Everything Westy wrote').click();
+  await t.card.getByText('Everything Westy wrote').first().click();
   await t.page.locator('#westy-threat-computer').selectOption('6');
   await t.page.locator('#westy-threat-computer').focus();
   await t.turn();
-  assert.equal(await t.card.getByText('The email goes out within a minute.').count(), 1, 'the list does not close under a hand');
+  assert.equal(await t.card.getByText('Milepost is about to send it.', { exact: true }).count(), 1, 'the list does not close under a hand');
   await t.card.locator('summary').first().focus();
   await t.turn();
-  await t.card.getByText('Sent at 14:31 UTC.').waitFor();
-  assert.equal(await t.page.locator('#westy-threat-report').evaluate(part => part.open), true, 'what was open stays open');
+  await t.card.getByText('Sent at 14:31 UTC.', { exact: true }).first().waitFor();
+  assert.match(await t.said.textContent(), / Email: Sent at 14:31 UTC\.$/, 'what became of the email is read out');
+  assert.equal(await t.page.locator('#westy-threat-report-41').evaluate(part => part.open), true, 'what was open stays open');
   assert.equal(await t.page.locator('#westy-threat-computer').inputValue(), '6', 'and what was chosen stays chosen');
-  assert.equal(await t.page.evaluate(() => document.activeElement.parentElement.id), 'westy-threat-report');
+  assert.equal(await t.page.evaluate(() => document.activeElement.parentElement.id), 'westy-threat-report-41');
   const total = t.asked.length;
   await t.page.clock.runFor(120000);
   assert.equal(t.asked.length, total, 'nothing more can change, nothing more is asked');

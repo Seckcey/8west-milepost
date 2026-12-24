@@ -386,7 +386,7 @@ $answer = $send(3, 'westy_threat.php', $ask);
 ft_same([303, "$threat#westy-threat", ['1|11|3|501|waiting|'], []], [$answer[0], $answer[2]['location'] ?? '', $rows(), $asked()], 'a request is saved and nobody waits for Bitdefender');
 ft_check(!str_contains($send(3, $card)[1], 'Westy is on it.') && !str_contains($send(3, 'bitdefender_threat.php?client_id=3&incident=' . $other['incident_ref'])[1], 'Westy is on it.'), 'neither the card alone nor another threat takes the notice');
 $html = $send(3, $threat)[1];
-ft_check(str_contains($html, '<p class="alert alert-ok" role="status">Westy is on it.</p>') && str_contains($html, 'data-westy-poll="bitdefender_threat.php?client_id=1&amp;incident=' . $incident['incident_ref'] . '&amp;fragment=diagnosis"') && str_contains($html, 'Westy is starting.') && !str_contains($html, 'value="start"'), 'the page says so and follows it');
+ft_check(str_contains($html, '<p class="alert alert-ok" role="status">Westy is on it.</p>') && str_contains($html, 'data-westy-src="bitdefender_threat.php?client_id=1&amp;incident=' . $incident['incident_ref'] . '&amp;fragment=diagnosis" data-westy-poll>') && str_contains($html, 'Westy is starting.') && !str_contains($html, 'value="start"'), 'the page says so and follows it');
 ft_check(!str_contains($send(3, $threat)[1], 'Westy is on it.'), 'once');
 $send(1, 'westy_threat.php', $ask);
 ft_check(str_contains($send(1, $threat)[1], 'Westy is already looking at this threat.') && count($rows()) === 1, 'one at a time');

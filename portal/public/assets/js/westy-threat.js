@@ -4,7 +4,7 @@
   // While Westy works on a threat, its card asks how far it is. Without this script a reload shows the same.
   function init() {
     let card = document.getElementById('westy-threat');
-    if (!card || !card.dataset.westyPoll) return;
+    if (!card || !card.dataset.westySrc) return;
     // It stays while the card is replaced: a line that comes with its text already in it is not read out.
     const said = document.createElement('p');
     said.className = 'sr-only';
@@ -15,6 +15,7 @@
     let asking = false;
     let leaving = false;
 
+    const moving = () => 'westyPoll' in card.dataset;
     const now = panel => {
       const line = panel.querySelector('[data-westy-now]');
       return line ? line.textContent.replace(/\s+/g, ' ').trim() : '';
@@ -22,7 +23,7 @@
 
     function plan() {
       clearTimeout(timer);
-      if (leaving || !card.dataset.westyPoll) return;
+      if (leaving || !moving()) return;
       const wait = document.hidden ? 15000 : 5000;
       timer = setTimeout(ask, Math.min(wait * 2 ** Math.max(0, failures - 2), 60000));
     }
@@ -52,12 +53,12 @@
     }
 
     async function ask() {
-      if (asking || leaving || !card.dataset.westyPoll) return;
+      if (asking || leaving) return;
       asking = true;
       const controller = new AbortController();
       const limit = setTimeout(() => controller.abort(), 20000);
       try {
-        const response = await fetch(card.dataset.westyPoll, {
+        const response = await fetch(card.dataset.westySrc, {
           mode: 'same-origin', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
           headers: { Accept: 'text/html' }, signal: controller.signal
         });
@@ -70,7 +71,7 @@
         const choosing = document.activeElement && document.activeElement.matches('#westy-threat select');
         if (!leaving && !choosing && (lost || panel.dataset.westyMark !== card.dataset.westyMark)) show(panel);
       } catch {
-        failures++;
+        if (moving()) failures++;
         if (failures === 3 && !leaving) {
           const line = document.createElement('p');
           line.className = 'alert alert-warning';

@@ -301,6 +301,10 @@ case 'approve':
         audit($uid, $agentId, 'assistant_diag', 'session=' . $sid . ' approve refused: stored script failed its hash check');
         json_err('The stored script failed its integrity check. Abort this session and start a new one.', 409);
     }
+    // The investigation of a threat can have ended, or its computer moved, while the card was open.
+    if (westy_threat_for_session($pdo, $sid) !== null && !westy_autonomy_probe_enabled($pdo, $session, $probe)) {
+        json_err('This check is no longer allowed for the threat. No command was sent. Open the threat to see where it stands.', 409);
+    }
     if (!westy_diag_probe_decide($pdo, $probeId, $sid, 'approved', $stored)) {
         json_err('That probe was already decided — reload the session.', 409);
     }

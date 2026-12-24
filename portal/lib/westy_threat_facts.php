@@ -17,7 +17,8 @@ const WESTY_THREAT_SCRIPT_MAX = 9000;
 function westy_threat_line(string $text, int $max): string
 {
     $text = trim(preg_replace('/[\s\p{C}]+/u', ' ', mb_scrub($text, 'UTF-8')) ?? '');
-    $text = preg_replace('/((?:passw(?:or)?d|pwd|secret|token|api.?key|enrollkey)["\']?(?:\s*[:=]\s*|\s+))[^\s;]+/i', '$1***', $text) ?? '';
+    $text = preg_replace('~(://)[^\s/@]+@~', '$1***@', $text) ?? '';
+    $text = preg_replace('/((?:passw(?:or)?d|(?<![a-z])pass(?:phrase)?|pwd|secret|token|bearer|credentials?|(?:api|access|account|shared|private).?key|enrollkey)["\']?(?:\s*[:=]\s*|\s+))[^\s;]+/i', '$1***', $text) ?? '';
     return mb_strlen($text) > $max ? mb_substr($text, 0, $max) . '...[cut]' : $text;
 }
 
@@ -30,8 +31,12 @@ function westy_threat_fit(array $lines, int $max): array
     return [rtrim($text), $lines];
 }
 
-/** @return array{threat:string,threat_steps:string,threat_steps_more:string} */
-function westy_threat_copy(array $details): array
+/**
+ * @param array<string,int> $ours the entries that run a script of Milepost, and its job. Such a script can hold a customer's secrets, so its
+ *        text is not repeated.
+ * @return array{threat:string,threat_steps:string,threat_steps_more:string}
+ */
+function westy_threat_copy(array $details, array $ours = []): array
 {
     $incident = $details['incident'];
     $line = static fn(string $label, string $value, int $max = 200): string => $value === '' ? '' : "$label: " . westy_threat_line($value, $max);
@@ -51,7 +56,7 @@ function westy_threat_copy(array $details): array
     if ($details['cut'] !== []) $lines[] = 'Bitdefender had more than this of: ' . implode(', ', $details['cut']) . '. A text that ends with "…" was cut.';
     [$threat] = westy_threat_fit(array_values(array_filter($lines, static fn(string $text): bool => $text !== '')), WESTY_THREAT_FIELD);
 
-    $entries = westy_threat_entries($details);
+    $entries = westy_threat_entries($details, $ours);
     [$first, $left] = westy_threat_fit($entries, WESTY_THREAT_FIELD);
     // Room for the last line, which says how much is missing.
     [$more, $left] = westy_threat_fit($left, WESTY_THREAT_FIELD - 100);
@@ -60,7 +65,7 @@ function westy_threat_copy(array $details): array
 }
 
 /** The entries as text: those that raised the alarm, what led to them, what came from them, then the rest. @return list<string> */
-function westy_threat_entries(array $details): array
+function westy_threat_entries(array $details, array $ours = []): array
 {
     $nodes = array_column($details['nodes'], null, 'id');
     $parents = $children = [];
@@ -91,7 +96,7 @@ function westy_threat_entries(array $details): array
                 // The model can't read base64, and it would fill the field.
                 $value = str_replace($encoded['payload'], '[' . strlen($encoded['payload']) . ' characters]', $value);
                 $facts[] = 'command: ' . westy_threat_line($value, $max);
-                $facts[] = 'the encoded part says: ' . westy_threat_line($encoded['text'], $max);
+                $facts[] = isset($ours[$id]) ? "the encoded part is a script of Milepost's job {$ours[$id]}, so its text is not shown" : 'the encoded part says: ' . westy_threat_line($encoded['text'], $max);
             } else {
                 $facts[] = str_replace('_', ' ', $key === 'parent' ? 'started by' : $key) . ': ' . westy_threat_line($value, $max);
             }
@@ -148,7 +153,7 @@ function westy_threat_alarm(array $details): int
  * What Milepost ran on this computer in that window. Most threats found so far were set off by Milepost's own scripts, so
  * this is the first thing to compare.
  *
- * @return array{text:string,matched_job_id:?int}
+ * @return array{text:string,matched_job_id:?int,ours:array<string,int>}
  */
 function westy_threat_activity(PDO $pdo, int $agentId, array $details): array
 {
@@ -195,7 +200,9 @@ function westy_threat_jobs(PDO $pdo, int $agentId, array $details): array
  * The words for those jobs, and the job whose whole command is in the threat (a beginning is not proof). The Agent runs a script as
  * "powershell.exe ... -EncodedCommand <base64 of UTF-16LE>" (JobRunner.cs), so equal bytes are the same script.
  *
- * @return array{text:string,matched_job_id:?int}
+ * matched_job_id only counts when every alarm was raised by that command or by something it started.
+ *
+ * @return array{text:string,matched_job_id:?int,ours:array<string,int>}
  */
 function westy_threat_activity_text(array $jobs, array $details): array
 {
@@ -209,7 +216,7 @@ function westy_threat_activity_text(array $jobs, array $details): array
             if (preg_match('~^(?:[A-Z]:|\\\\Device\\\\HarddiskVolume\d+)\\\\Program Files(?: \(x86\))?\\\\8 West IT\\\\Agent\\\\(?!.*\\\\\.\.?\\\\)~i', $node[$key]) === 1) $agent[$how][] = $node['id'];
         }
     }
-    $rows = $said = [];
+    $rows = $said = $ours = [];
     $whole = null;
     foreach ($jobs as $job) {
         $same = $start = [];
@@ -221,8 +228,9 @@ function westy_threat_activity_text(array $jobs, array $details): array
                 elseif ($command['cut'] && strlen($payload) >= 40 && str_starts_with($script, $payload)) $start[] = $id;
             }
         }
-        if ($same !== []) { $whole ??= (int)$job['id']; $said[] = implode(', ', $same) . " ran exactly the script of Milepost's job {$job['id']}."; }
+        if ($same !== []) { if ($whole === null && westy_threat_explains($details, $same)) $whole = (int)$job['id']; $said[] = implode(', ', $same) . " ran exactly the script of Milepost's job {$job['id']}."; }
         if ($start !== []) { $said[] = implode(', ', $start) . " begins like the script of Milepost's job {$job['id']}. The end of the command was cut, so it is likely but not certain that they are the same."; }
+        foreach ([...$same, ...$start] as $id) $ours[$id] ??= (int)$job['id'];
         $rows[] = westy_threat_job_line($job) . ($same === [] ? '' : ' SAME COMMAND AS ' . implode(', ', $same)) . ($start === [] ? '' : ' SAME BEGINNING AS ' . implode(', ', $start));
     }
     [$from, $to] = westy_threat_window($details);
@@ -234,7 +242,19 @@ function westy_threat_activity_text(array $jobs, array $details): array
     foreach ($agent as $how => $ids) $lines[] = implode(', ', array_slice($ids, 0, 20)) . " $how the folder of Milepost's Agent on this computer.";
     [$text, $left] = westy_threat_fit([...$lines, ...$rows], WESTY_THREAT_FIELD - 100);
     if ($left !== []) $text .= "\n" . count($left) . ' more jobs are not shown here.';
-    return ['text' => $text, 'matched_job_id' => $whole];
+    return ['text' => $text, 'matched_job_id' => $whole, 'ours' => $ours];
+}
+
+/** Whether these entries raised every alarm of the threat, themselves or through what they started. */
+function westy_threat_explains(array $details, array $ids): bool
+{
+    $seen = array_fill_keys($ids, true);
+    while ($ids !== []) {
+        $id = array_shift($ids);
+        foreach ($details['links'] as ['from' => $from, 'to' => $to]) if ($from === $id && !isset($seen[$to])) { $seen[$to] = true; $ids[] = $to; }
+    }
+    $alarms = array_column(array_filter($details['nodes'], static fn(array $node): bool => $node['trigger']), 'id');
+    return $alarms !== [] && array_diff($alarms, array_keys($seen)) === [];
 }
 
 function westy_threat_job_line(array $job): string

@@ -1721,6 +1721,7 @@ function mp_tenant_lifecycle_atomic(
             'unifi_connections_disabled' => 0,
             'svc_outbox_dead_lettered' => 0,
             'westy_failure_outbox_dead_lettered' => 0,
+            'westy_threats_stopped' => 0,
             'jobs_expired' => 0,
             'tool_invocations_expired' => 0,
             'patch_targets_failed' => 0,
@@ -1992,6 +1993,27 @@ function mp_tenant_lifecycle_atomic(
                     throw new TenantLifecycleInvalid('tenant Westy failure-outbox shutdown failed');
                 }
                 $counts['westy_failure_outbox_dead_lettered'] = $westyOutbox->rowCount();
+            }
+
+            // An open investigation of a threat holds a copy of what an attacker may have written, and the job that ends it
+            // visits active tenants only. End it here, delete the copy and send no late email.
+            if (mp_lifecycle_optional_tables_present($pdo,
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='westy_threat_diagnoses'",
+                "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=DATABASE() AND table_name='westy_threat_diagnoses'", 1)) {
+                $endedAt = gmdate('Y-m-d H:i:s');
+                foreach ([
+                    ["UPDATE westy_diag_sessions SET status='aborted', closed_at=? WHERE tenant_id=? AND status IN ('active','awaiting_approval')
+                        AND id IN (SELECT session_id FROM westy_threat_diagnoses WHERE tenant_id=? AND open_key IS NOT NULL)", [$endedAt, $tenantId, $tenantId]],
+                    ["UPDATE westy_threat_diagnoses SET state='stopped', reason='stopped', open_key=NULL, threat=NULL, next_at=NULL, finished_at=?
+                      WHERE tenant_id=? AND open_key IS NOT NULL", [$endedAt, $tenantId]],
+                    ["UPDATE westy_threat_diagnoses SET mail_state='' WHERE tenant_id=? AND mail_state='pending'", [$tenantId]],
+                ] as $which => [$sql, $values]) {
+                    $threats = $pdo->prepare($sql);
+                    if (!$threats instanceof PDOStatement || $threats->execute($values) !== true) {
+                        throw new TenantLifecycleInvalid('tenant threat-investigation shutdown failed');
+                    }
+                    if ($which === 1) $counts['westy_threats_stopped'] = $threats->rowCount();
+                }
             }
 
             $tools = $pdo->prepare(

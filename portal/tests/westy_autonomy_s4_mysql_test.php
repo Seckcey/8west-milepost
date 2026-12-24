@@ -56,6 +56,21 @@ function s4m_patch_action(PDO $pdo,string $root,string $action,string $kb=''):ar
         return $reply;
     });
 }
+function s4m_diag_post(PDO $pdo,string $root,array $post):S4mResponse
+{
+    $file=$root.'/public/api/assistant_diag.php';
+    if(!is_dir(dirname($file)))mkdir(dirname($file),0700,true);
+    // The controller's own functions exist already after the first request of this process.
+    $source=preg_replace_callback('/^function (\w+)\([\s\S]*?^\}\n/m',static fn(array $m):string=>function_exists($m[1])?'':$m[0],str_replace("\r\n","\n",file_get_contents(__DIR__.'/../public/api/assistant_diag.php')));
+    file_put_contents($file,strtr($source,[
+        'json_out('=>'s4m_json_out(','json_err('=>'s4m_json_err(','register_shutdown_function('=>'s4m_on_shutdown(']));
+    return s4m_post($pdo,static function()use($file,$post):S4mResponse{
+        $_POST+=$post;$GLOBALS['s4m_shutdown']=[];
+        try{require $file;}catch(S4mResponse $response){return $response;}
+        finally{foreach($GLOBALS['s4m_shutdown'] as $callback)$callback();unset($GLOBALS['s4m_shutdown']);}
+        throw new RuntimeException('The request returned without a response');
+    });
+}
 function s4m_start_alert_chat(PDO $pdo,string $root,int $alert,int $agent):array
 {
     $dir=$root.'/public/api';
@@ -673,5 +688,25 @@ foreach(westy_autonomy_classes() as $class)foreach(['UPDATE','DELETE'] as $opera
     check($p->query('SELECT action_class FROM ai_actions WHERE id='.$id)->fetchColumn()===$class,'T28 enum INSERT '.$class);
     try{$p->exec($operation==='UPDATE'?"UPDATE ai_actions SET outcome='changed' WHERE id=$id":"DELETE FROM ai_actions WHERE id=$id");throw new RuntimeException('Append-only trigger missing');}
     catch(PDOException $e){check(($e->errorInfo[0]??null)==='45000'&&($e->errorInfo[2]??null)==='AI action history is append-only','T28 exact immutable history refusal '.$operation);}
+}
+// The investigation of a Bitdefender threat: a person can't allow a check on a computer that has moved away meanwhile.
+require_once $root.'/lib/westy_threat_checks.php';
+mp_test_execute_sql_file($p,mp_test_migration('2026-12-24_westy_threat_diagnoses.sql'));
+$GLOBALS['CONFIG']['security_gateway']=['enabled'=>true,'base_url'=>'https://gateway.example.invalid','tenant_slugs'=>['8west'],'key_id'=>'reader','hmac_secret'=>str_repeat('a',64),
+    'customer_companies_enabled'=>true,'customer_tenant_slugs'=>['8west'],'customer_incidents_enabled'=>true,'threat_diagnosis_enabled'=>true];
+foreach(['moved','here'] as $where){
+    $resetS4();$p->exec('DELETE FROM westy_threat_diagnoses');$p->exec("UPDATE tenants SET slug='8west' WHERE id=1");
+    $sid=westy_diag_session_create($p,1,1,3,'Synthetic threat','ask');$session=westy_diag_session_get($p,1,$sid);
+    $p->exec("INSERT INTO westy_threat_diagnoses(tenant_id,client_id,agent_id,user_id,incident_ref,open_key,state,session_id,created_at) VALUES(1,1,3,1,'inc_".str_repeat('0',32)."','1:x','working',$sid,UTC_TIMESTAMP())");
+    $body=westy_threat_check_script('startup');
+    $review=endpoint_terminal_alert_review($p,$session,$body,'Synthetic',[],$ordinary);
+    $probe=westy_diag_probe_add($p,$sid,1,'Synthetic','Synthetic',$body,'read_only','pending',$review);
+    westy_diag_session_set_open($p,1,$sid,'awaiting_approval');
+    if($where==='moved')$p->exec('UPDATE agents SET client_id=2 WHERE id=3');
+    $response=s4m_diag_post($p,$root,['action'=>'approve','session_id'=>$sid,'probe_id'=>$probe['id'],'script_sha256'=>$probe['script_sha256']]);
+    $saved=s4m_probe($p,$session,(int)$probe['id']);
+    if($where==='moved')check($response->status===409&&$saved['decision']==='pending'&&$saved['job_id']===null&&str_contains($response->body['error'],'no longer allowed'),'a check for a moved computer is refused before the approval is saved');
+    else check($response->status===200&&$saved['decision']==='approved'&&$saved['job_id']!==null,'and allowed where it still is '.json_encode($response->body));
+    $p->exec('UPDATE agents SET client_id=1 WHERE id=3');
 }
 echo "S4 MySQL scenarios passed.\n";

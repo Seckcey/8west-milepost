@@ -3,8 +3,9 @@
  * Westy investigates one Bitdefender threat on one computer, because a person asked. The page only saves a row; the
  * minute job (cron/westy_workflow.php) reads the threat, drives the session and sends the email.
  *
- * What an attacker may have written lives in one column, threat, and only while the row is open. Everything else here,
- * including the session's task, the audits and the log, is written by Milepost: ids, codes and counts.
+ * The copy of the threat, which an attacker may have written, lives in one column and only while the row is open. The rest of
+ * the row, the session's task, the audits, the log and the email are written by Milepost: ids, codes, counts and its own words.
+ * What stays is the diagnosis: Westy's report, the checks he asked for and what the computer answered, like in every session.
  *
  * Such a session may only look. westy_autonomy_effective() switches off whatever Milepost did not write itself, so this
  * file must never lose the link between a session and its row: westy_threat_for_session() throws when it can't tell.
@@ -18,7 +19,7 @@ const WESTY_THREAT_LIMIT_S = 7200;
 const WESTY_THREAT_READS = 3;
 const WESTY_THREAT_READ_HOLD_S = 90;
 const WESTY_THREAT_STEPS = 5;
-/** No new step starts after this many seconds of one pass: a step can wait for the AI. */
+/** No second step starts after this many seconds of one pass, or this close to the end of the minute: a step can wait for the AI. */
 const WESTY_THREAT_STEP_BUDGET_S = 15;
 const WESTY_THREAT_MAIL_TRIES = 3;
 const WESTY_THREAT_MAIL_LOST_S = 600;
@@ -73,6 +74,19 @@ function westy_threat_for_session(PDO $pdo, int $sid): ?array
         if (westy_stop_missing_table($pdo, $e)) return null;
         throw $e;
     }
+}
+
+/** Whether checks may still run for it: open, in time, switched on, and its computer still belongs to the client. No cron is needed for this. */
+function westy_threat_running(PDO $pdo, array $row): bool
+{
+    if ($row['state'] !== 'working' || time() - (int)strtotime($row['created_at'] . ' UTC') >= WESTY_THREAT_LIMIT_S) return false;
+    require_once __DIR__ . '/bitdefender_deploy_store.php';
+    $raw = cfg('security_gateway', []);
+    if (!westy_threat_enabled((string)bd_deploy_tenant_slug($pdo, tenant_require()), is_array($raw) ? $raw : [])) return false;
+    // Whoever delivers a command has locked the computer first, so this lock is already theirs.
+    $st = $pdo->prepare('SELECT client_id FROM agents WHERE id=? AND tenant_id=? AND is_archived=0' . ($pdo->inTransaction() ? westy_stop_lock($pdo) : ''));
+    $st->execute([$row['agent_id'], tenant_require()]);
+    return (int)$row['client_id'] > 0 && (int)$st->fetchColumn() === (int)$row['client_id'];
 }
 
 /** The person who asked still works here and may use Westy's checks. */
@@ -158,8 +172,9 @@ function westy_threat_rows(PDO $pdo, int $clientId, string $ref): array
 {
     $tid = tenant_require();
     $rows = tenant_query($pdo, "SELECT t.id, t.client_id, t.agent_id, t.user_id, t.incident_number, t.severity, t.state, t.reason, t.session_id, t.matched_job_id,
-            t.mail_state, t.mail_at, t.created_at, t.started_at, t.finished_at, s.status AS session_status, s.report,
+            t.mail_state, t.mail_tries, t.mail_at, t.created_at, t.started_at, t.finished_at, s.status AS session_status, s.report,
             (SELECT COUNT(*) FROM westy_diag_probes p WHERE p.session_id=s.id) AS probe_count,
+            (SELECT COUNT(*) FROM westy_diag_probes p WHERE p.session_id=s.id AND p.decision IN ('auto','approved') AND p.result_excerpt IS NOT NULL) AS checks_done,
             EXISTS(SELECT 1 FROM westy_diag_probes p WHERE p.session_id=s.id AND p.decision='pending') AS pending,
             COALESCE(NULLIF(a.display_name,''),a.hostname) AS agent_name, COALESCE(NULLIF(u.full_name,''),u.username) AS user_name
         FROM westy_threat_diagnoses t LEFT JOIN westy_diag_sessions s ON s.id=t.session_id AND s.tenant_id=?
@@ -204,10 +219,12 @@ function westy_threat_close(PDO $pdo, int $id, string $state, string $reason, st
     return mp_active_tenant_write($pdo, $tid, static function (PDO $pdo) use ($tid, $id, $state, $reason, $at, $actor): bool {
         // Session before investigation, like the delivery of a check. The tenant's lock keeps the link as it is.
         $sid = (int)tenant_query($pdo, 'SELECT session_id FROM westy_threat_diagnoses WHERE tenant_id=? AND id=?', [$tid, $id])->fetchColumn();
-        if ($sid > 0) tenant_query($pdo, 'SELECT id FROM westy_diag_sessions WHERE tenant_id=? AND id=?' . westy_stop_lock($pdo), [$tid, $sid]);
+        $session = $sid > 0 ? tenant_query($pdo, 'SELECT status FROM westy_diag_sessions WHERE tenant_id=? AND id=?' . westy_stop_lock($pdo), [$tid, $sid])->fetchColumn() : null;
         $row = tenant_query($pdo, 'SELECT id, agent_id, user_id, session_id, state FROM westy_threat_diagnoses WHERE tenant_id=? AND id=?' . westy_stop_lock($pdo), [$tid, $id])->fetch(PDO::FETCH_ASSOC);
         if (!$row || !in_array($row['state'], ['waiting', 'working'], true)) return false;
         if ((int)$row['session_id'] !== $sid) throw new WestyThreatMoved('Investigation changed');
+        // Westy was done before the click. His report stays, and the job sends the email about it.
+        if ($actor !== null && $session === 'done') return false;
         $checks = 0;
         if ($sid > 0) {
             westy_diag_probe_cancel_pending($pdo, $sid);
@@ -259,11 +276,13 @@ function westy_threat_settle(PDO $pdo, array $row, bool $enabled, int $now): boo
     return false;
 }
 
-/** The open rows, those that waited longest for their turn first. */
+/** The open rows, those that waited longest for their turn first. asks: a person has to answer first. */
 function westy_threat_open(PDO $pdo): array
 {
-    return tenant_query($pdo, "SELECT id,client_id,agent_id,user_id,incident_ref,incident_number,state,session_id,tries,next_at,created_at
-        FROM westy_threat_diagnoses WHERE tenant_id=? AND state IN ('waiting','working') ORDER BY next_at, id", [tenant_require()])->fetchAll(PDO::FETCH_ASSOC);
+    return tenant_query($pdo, "SELECT t.id,t.client_id,t.agent_id,t.user_id,t.incident_ref,t.incident_number,t.state,t.session_id,t.tries,t.next_at,t.created_at,
+            COALESCE(s.status='awaiting_approval',0) AS asks
+        FROM westy_threat_diagnoses t LEFT JOIN westy_diag_sessions s ON s.id=t.session_id AND s.tenant_id=?
+        WHERE t.tenant_id=? AND t.state IN ('waiting','working') ORDER BY t.next_at, t.id", [tenant_require(), tenant_require()])->fetchAll(PDO::FETCH_ASSOC);
 }
 
 /** Takes one waiting investigation for this job alone, long enough to read its threat. */
@@ -300,9 +319,11 @@ function westy_threat_read(PDO $pdo, array $row, string $slug, array $raw, calla
         }
         require_once __DIR__ . '/westy_threat_facts.php';
         $incident = $answer['data']['incident'];
+        $named = westy_threat_named($pdo, $slug, $raw, (int)$row['client_id'], $incident);
+        if ($named !== null && $named !== (int)$row['agent_id']) return ['error' => 'other_computer', 'final' => true];
         $activity = westy_threat_activity($pdo, (int)$row['agent_id'], $answer['data']);
         return ['data' => [
-            'threat' => json_encode(westy_threat_copy($answer['data']) + ['milepost_activity' => $activity['text']],
+            'threat' => json_encode(westy_threat_copy($answer['data'], $activity['ours']) + ['milepost_activity' => $activity['text']],
                 JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
             'number' => is_int($incident['number'] ?? null) && $incident['number'] > 0 ? $incident['number'] : null,
             'severity' => mp_bd_incident_severity(is_int($incident['score'] ?? null) ? $incident['score'] : null),
@@ -314,6 +335,17 @@ function westy_threat_read(PDO $pdo, array $row, string $slug, array $raw, calla
         error_log('[milepost] Westy threat ' . (int)$row['id'] . ': reading failed (' . get_class($e) . ')');
         return ['error' => 'threat_unread', 'final' => false];
     }
+}
+
+/** The one computer this threat is on, as far as Milepost knows it. It can only refuse the computer a person chose. */
+function westy_threat_named(PDO $pdo, string $slug, array $raw, int $clientId, array $incident): ?int
+{
+    $ref = $incident['computer']['endpoint_ref'] ?? null;
+    if (($incident['kind'] ?? 'endpoint') !== 'endpoint' || !is_string($ref)) return null;
+    require_once __DIR__ . '/bitdefender_threats.php';
+    $answers = mp_bd_saved_read($pdo, mp_bd_saved_source($slug, $raw), [$clientId], ['computers'], time());
+    $agent = mp_bd_threat_computers($pdo, $answers, $clientId)[$clientId][$ref] ?? null;
+    return $agent === null ? null : (int)$agent['id'];
 }
 
 /**
@@ -385,10 +417,11 @@ function westy_threat_step(PDO $pdo, array $row, int $now): bool
 }
 
 /**
- * One pass for the bound tenant. True: look again in a few seconds. The queue lock is held only inside this pass, and not
- * while Bitdefender is asked. $read and $mail stand in for the two outside services in the tests.
+ * One pass for the bound tenant. True: look again in a few seconds. The queue lock is held only to decide what starts, never
+ * while Bitdefender, the AI or the mail server is asked: a step holds its own session, and an open session keeps the alert
+ * queue from starting. $read and $mail stand in for the two outside services in the tests. $until: when this minute is over.
  */
-function westy_threat_tick(PDO $pdo, array $raw, ?callable $read = null, ?callable $mail = null, ?int $now = null): bool
+function westy_threat_tick(PDO $pdo, array $raw, ?callable $read = null, ?callable $mail = null, ?int $now = null, ?float $until = null): bool
 {
     if ($pdo->inTransaction()) throw new LogicException('A pass owns its transactions');
     if (!westy_threat_has_work($pdo)) return false;
@@ -410,30 +443,30 @@ function westy_threat_tick(PDO $pdo, array $raw, ?callable $read = null, ?callab
         return mp_bd_incident_read($slug, $customer, $ref, $raw);
     });
 
-    $lock = westy_threat_relock($pdo);
-    if ($lock === null) {
-        // Nothing was decided. Give the turn back, so a busy moment is not a failed read.
-        if ($claimed !== null) westy_threat_later($pdo, (int)$claimed['id'], $clock(), $claimed['tries'] - 1);
-        return true;
+    if ($claimed !== null) {
+        $again = true;
+        $lock = westy_threat_relock($pdo);
+        // Without the lock nothing is decided. Give the turn back, so a busy moment is not a failed read.
+        if ($lock === null) westy_threat_later($pdo, (int)$claimed['id'], $clock(), $claimed['tries'] - 1);
+        else try { westy_threat_took($pdo, $claimed, $found, $enabled, $clock()); }
+        finally { diag_unlock($pdo, $lock); }
     }
-    try {
-        if ($claimed !== null) {
-            $again = true;
-            westy_threat_took($pdo, $claimed, $found, $enabled, $clock());
-        }
-        $steps = 0;
-        $started = hrtime(true);
-        foreach (westy_threat_open($pdo) as $row) {
-            if ($row['state'] !== 'working') continue;
-            if ($row['next_at'] !== null && strtotime($row['next_at'] . ' UTC') > $clock()) { $again = true; continue; }
-            if ($steps >= WESTY_THREAT_STEPS || (hrtime(true) - $started) / 1e9 >= WESTY_THREAT_STEP_BUDGET_S) { $again = true; break; }
-            ++$steps;
-            if (westy_threat_step($pdo, $row, $clock())) $again = true;
-            // A step can end the case, and then its email goes out in this same pass.
-            westy_threat_settle($pdo, $row, $enabled, $clock());
-        }
-        return westy_threat_mail_tick($pdo, $mail, $now) || $again;
-    } finally { diag_unlock($pdo, $lock); }
+
+    $steps = 0;
+    $started = microtime(true);
+    foreach (westy_threat_open($pdo) as $row) {
+        // The person's answer sets its session going again. Until then it takes nobody's turn.
+        if ($row['state'] !== 'working' || (int)$row['asks'] === 1) continue;
+        if ($row['next_at'] !== null && strtotime($row['next_at'] . ' UTC') > $clock()) { $again = true; continue; }
+        // The first step always gets its turn, so a job that always starts late still gets on.
+        if ($steps >= WESTY_THREAT_STEPS || ($steps > 0 && (microtime(true) - $started >= WESTY_THREAT_STEP_BUDGET_S
+            || ($until !== null && microtime(true) >= $until - WESTY_THREAT_STEP_BUDGET_S)))) { $again = true; break; }
+        ++$steps;
+        if (westy_threat_step($pdo, $row, $clock())) $again = true;
+        // A step can end the case, and then its email goes out in this same pass.
+        westy_threat_settle($pdo, $row, $enabled, $clock());
+    }
+    return westy_threat_mail_tick($pdo, $mail, $now) || $again;
 }
 
 /** The page and the alert work use the same lock for moments. Waiting for it holds nothing. */
@@ -553,7 +586,7 @@ function westy_threat_mail_tick(PDO $pdo, ?callable $mail = null, ?int $now = nu
  */
 function westy_threat_run(PDO $pdo, array $raw, float $until, ?callable $tick = null, ?callable $sleep = null, ?callable $clock = null): array
 {
-    $tick ??= static fn(): bool => westy_threat_tick($pdo, $raw);
+    $tick ??= static fn(): bool => westy_threat_tick($pdo, $raw, until: $until);
     $sleep ??= static function (): void { sleep(3); };
     $clock ??= static fn(): float => microtime(true);
     $result = ['passes' => 0, 'errors' => 0];

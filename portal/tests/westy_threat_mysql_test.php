@@ -22,6 +22,7 @@ $p->exec('ALTER TABLE script_schedules ADD name VARCHAR(160) NULL');
 $p->exec('CREATE TABLE IF NOT EXISTS script_runs (id INT UNSIGNED PRIMARY KEY, tenant_id INT UNSIGNED, script_name VARCHAR(160)) ENGINE=InnoDB');
 $raw = ['enabled' => true, 'base_url' => 'https://gateway.example.invalid', 'tenant_slugs' => ['8west'], 'key_id' => 'reader', 'hmac_secret' => str_repeat('a', 64),
     'customer_companies_enabled' => true, 'customer_tenant_slugs' => ['8west'], 'customer_incidents_enabled' => true, 'threat_diagnosis_enabled' => true];
+$GLOBALS['CONFIG']['security_gateway'] = $raw;
 $GLOBALS['CONFIG']['alerts'] = ['email_to' => ['alerts@example.invalid']];
 $GLOBALS['CONFIG']['base_url'] = 'https://portal.example.invalid';
 $other->exec("SET time_zone='+00:00'");
@@ -32,7 +33,8 @@ $newest = static fn(): array => $p->query('SELECT * FROM westy_threat_diagnoses 
 $ref = static fn(int $n): string => bd_test_incident_ref($n);
 $admin = ['id' => 1, 'tenant_id' => 1, 'role' => 'admin'];
 
-/** Looks for the attacker's text in every text column of every table, except the one that may hold it. */
+/** Looks for the attacker's text in every text column of every table, except the one that may hold it. The model here never repeats it: what a real
+ *  one asks for, finds and reports is the diagnosis, which stays. This is about what Milepost itself writes. */
 $leaks = static function () use ($p, $schema, $log): array {
     $found = [];
     foreach ($p->query("SELECT table_name AS t, column_name AS c FROM information_schema.columns WHERE table_schema='$schema' AND data_type IN ('char','varchar','text','mediumtext','longtext','json')")->fetchAll(PDO::FETCH_NUM) as [$t, $c]) {
@@ -60,8 +62,8 @@ $read = static function (string $slug, string $customer, string $ref, array $giv
 $mails = [];
 $duringMail = null;
 $mailResult = static function (?string &$error): bool { return true; };
-$mail = static function (array $to, string $subject, string $body, ?string &$error) use ($p, &$mails, &$duringMail, &$mailResult): bool {
-    check(!$p->inTransaction(), 'an email is sent outside every transaction');
+$mail = static function (array $to, string $subject, string $body, ?string &$error) use ($p, $other, &$mails, &$duringMail, &$mailResult): bool {
+    check(!$p->inTransaction() && (int)$other->query("SELECT IS_FREE_LOCK('westy:1:queue')")->fetchColumn() === 1, 'an email is sent outside every transaction, and other work of Westy goes on');
     $mails[] = [$to, $subject, $body];
     if ($duringMail !== null) { $do = $duringMail; $duringMail = null; $do(); }
     return $mailResult($error);
@@ -126,6 +128,8 @@ $migration = mp_test_migration('2026-12-24_westy_threat_diagnoses.sql');
 mp_test_execute_sql_file($p, $migration);
 mp_test_execute_sql_file($p, $migration);
 check(westy_threat_installed($p), 'the migration can run twice');
+// What Milepost already knows of Bitdefender's computers.
+foreach (['2026-09-11_bitdefender_deployments.sql', '2026-09-14_bitdefender_customer_deployments.sql', '2026-12-22_bitdefender_install_recovery.sql', '2026-12-23_bitdefender_saved_status.sql'] as $file) mp_test_execute_sql_file($p, mp_test_migration($file));
 $after = [$ordinary($harmless, 'C4'), $ordinary($checkBytes, 'C0'), $ordinary(json_encode($plan), 'C0'), $ordinary($harmless, 'C4', '1.26.9')];
 $differs = '';
 foreach ($before as $i => $was) foreach ($was as $key => $value) if ($after[$i][$key] !== $value) {
@@ -213,7 +217,9 @@ check(array_filter($leaks(), static fn(string $at): bool => !in_array($at, ['wes
 // An unusable answer gets one more turn at once. Then a check of the list runs through the ordinary review and delivery.
 $GLOBALS['queue_provider_requests'] = [];
 $say(['probe_script' => '[{"check":"startup","path":"C:\\\\x"}]']);
-$GLOBALS['queue_provider_hook'] = static function () use ($check, $ordinaryReview): void {
+$GLOBALS['queue_provider_hook'] = static function () use ($check, $ordinaryReview, $other, $sid): void {
+    check((int)$other->query("SELECT IS_FREE_LOCK('westy:1:queue')")->fetchColumn() === 1 && (int)$other->query("SELECT IS_FREE_LOCK('westy:1:session:$sid')")->fetchColumn() === 0,
+        'while the AI answers only this session is held, not the alert work');
     $GLOBALS['queue_provider_hook'] = static function () use ($check, $ordinaryReview): void {
         $GLOBALS['queue_provider_reply']['data']['probe_script'] = $check;
         $GLOBALS['queue_provider_hook'] = static function () use ($ordinaryReview): void { $GLOBALS['queue_provider_reply'] = $ordinaryReview(); };
@@ -329,6 +335,69 @@ check((int)westy_threat_rows($p, 1, $ref(22))[0]['pending'] === 1, 'the page see
 s0_fixture_approve_pending($p, $sid);
 check($poll() !== null, 'an approved check of the list runs');
 
+/* ---- Without the minute job nothing goes on that may not: the threat, the check and its delivery each look for themselves. ---- */
+$ends = ['switched off' => static function () use ($raw): void { $GLOBALS['CONFIG']['security_gateway'] = ['threat_diagnosis_enabled' => false] + $raw; },
+    'a moved computer' => static function () use ($p): void { $p->exec('UPDATE agents SET client_id=2 WHERE id=3'); },
+    'two hours' => static function () use ($p): void { $p->exec('UPDATE westy_threat_diagnoses SET created_at=UTC_TIMESTAMP()-INTERVAL 2 HOUR'); },
+    'an ended row' => static function () use ($p): void { $p->exec("UPDATE westy_threat_diagnoses SET state='stopped',open_key=NULL,threat=NULL,finished_at=UTC_TIMESTAMP()"); }];
+foreach ($ends as $why => $end) {
+    [$id, $sid] = $investigation(23);
+    $propose($check, 'ordinary');
+    $tick();
+    $session = westy_diag_session_get($p, 1, $sid);
+    $probe = $p->query("SELECT * FROM westy_diag_probes WHERE session_id=$sid ORDER BY id DESC LIMIT 1")->fetch(PDO::FETCH_ASSOC);
+    check($probe['script'] === $checkBytes && $probe['decision'] === 'auto' && westy_autonomy_probe_enabled($p, $session, $probe), "$why: a check of the list is on its way");
+    $end();
+    check(!westy_autonomy_probe_enabled($p, $session, $probe) && westy_autonomy_effective($p, $session, 'C0')['limits']['threat'] === 'off' && $poll() === null, "$why: it is not delivered any more");
+    $GLOBALS['CONFIG']['security_gateway'] = $raw;
+    $p->exec('UPDATE agents SET client_id=1 WHERE id=3');
+    // The same with nothing on its way: the next turn would go to the AI.
+    [$id, $sid] = $investigation(23);
+    $end();
+    $GLOBALS['queue_provider_requests'] = [];
+    diag_poll_step($p, 1, 1, westy_diag_session_get($p, 1, $sid));
+    check($GLOBALS['queue_provider_requests'] === [], "$why: and the AI hears nothing more");
+    $GLOBALS['CONFIG']['security_gateway'] = $raw;
+    $p->exec('UPDATE agents SET client_id=1 WHERE id=3');
+}
+// Westy is taken away between two turns, while the AI writes an answer that is not usable.
+[$id, $sid] = $investigation(24);
+$say(['probe_script' => '[{"check":"nothing"}]']);
+$GLOBALS['queue_provider_requests'] = [];
+$GLOBALS['queue_provider_hook'] = static function () use ($p): void { $p->exec('UPDATE users SET is_active=0 WHERE id=1'); };
+$tick();
+check(count($GLOBALS['queue_provider_requests']) === 1, 'the corrected turn asks again whether the threat may go to the AI');
+// An older Agent has no independent review. There a person decides, also with Auto.
+$reset();
+$p->exec("UPDATE agents SET agent_version='1.24.0' WHERE id=3");
+$id = $ask(25);
+$propose($check, 'ordinary');
+$tick();
+check(westy_diag_session_get($p, 1, (int)$row($id)['session_id'])['status'] === 'awaiting_approval' && (int)$one('SELECT COUNT(*) FROM jobs') === 0, 'without a review a check waits for a person');
+
+/* ---- Turns: who waits for a person takes none, and near the end of the minute only one begins. ------------------------ */
+[$id, $sid] = $investigation(26);
+$fill = static function (int $count, string $status) use ($p, $ref): void {
+    for ($n = 0; $n < $count; $n++) {
+        $p->exec("INSERT INTO westy_diag_sessions(tenant_id,user_id,agent_id,problem,status,permission_snapshot) VALUES(1,1,3,'Synthetic','$status','auto')");
+        $p->exec("INSERT INTO westy_threat_diagnoses(tenant_id,client_id,agent_id,user_id,incident_ref,open_key,state,session_id,threat,created_at) VALUES(1,1,3,1,'" . $ref(500 + $n) . "','1:" . $ref(500 + $n) . "','working',"
+            . (int)$p->lastInsertId() . ",'{}',UTC_TIMESTAMP())");
+    }
+};
+$fill(5, 'awaiting_approval');
+$p->exec("UPDATE westy_threat_diagnoses SET next_at=UTC_TIMESTAMP()-INTERVAL 1 MINUTE WHERE id=$id");
+$say(['probe_script' => $harmless]);
+$GLOBALS['queue_provider_requests'] = [];
+$tick();
+check(count($GLOBALS['queue_provider_requests']) === 1 && westy_diag_probe_count($p, $sid) === 2, 'five that wait for a person do not keep the sixth from its turn');
+[$id, $sid] = $investigation(27);
+$fill(2, 'active');
+$say(['probe_script' => $harmless]);
+$GLOBALS['queue_provider_requests'] = [];
+check(westy_threat_tick($p, $raw, $read, $mail, null, microtime(true) + 5) === true && count($GLOBALS['queue_provider_requests']) === 1, 'near the end of the minute one turn begins, and the rest waits');
+$GLOBALS['queue_provider_requests'] = [];
+check(westy_threat_tick($p, $raw, $read, $mail, null, microtime(true) + 50) === true && count($GLOBALS['queue_provider_requests']) === 3, 'with time left all of them get one');
+
 /* ---- Stop, and everything that can change while Bitdefender answers. ------------------------------------------------- */
 $reset();
 $id = $ask(30);
@@ -367,6 +436,11 @@ check($row($id)['state'] === 'stopped' && $row($id)['threat'] === null && $row($
 westy_diag_session_close($p, 1, $sid, 'aborted', null);
 $tick();
 check($row($id)['state'] === 'stopped' && $row($id)['threat'] === null, 'stopping the session on its own page stops the investigation');
+[$id, $sid] = $investigation(37);
+westy_diag_session_close($p, 1, $sid, 'done', "Verdict: attack\nIn short: Found it.\nNext step: Act.\nSynthetic.");
+check(!westy_threat_stop($p, $id, $admin), 'a Stop that comes after the report stops nothing');
+$tick();
+check($row($id)['state'] === 'done' && $row($id)['threat'] === null && count($mails) === 1 && str_contains($mails[0][1], 'Looks like a real attack') && !str_contains($mails[0][2], 'Found it'), 'the report stays and its email goes out');
 [$id, $sid] = $investigation(35);
 westy_diag_session_close($p, 1, $sid, 'error', null);
 $tick();
@@ -384,6 +458,25 @@ foreach ([['threat_gone', ['ok' => false, 'error' => 'not_found', 'reason' => 'i
     for ($i = 0; $i < 5; $i++) $tick($i * 30);
     check($reads === $times && $row($id)['reason'] === $reason && count($mails) === 1, "$reason after $times reads");
 }
+// Bitdefender names a computer that Milepost knows by its record. Only that one may be asked about.
+foreach ([4 => ['failed', 'other_computer'], 3 => ['working', '']] as $agentOfRecord => $ends) {
+    $reset();
+    $p->exec('DELETE FROM bitdefender_match_decisions');
+    $p->exec('DELETE FROM bitdefender_saved_status');
+    $record = bd_test_incident(42)['computer']['endpoint_ref'];
+    $company = 'cmp_' . str_repeat('1', 32);
+    $p->prepare("INSERT INTO bitdefender_match_decisions(tenant_id,agent_id,client_id,company_ref,endpoint_ref,decision) VALUES(1,?,1,?,?,'same_computer')")->execute([$agentOfRecord, $company, $record]);
+    $uuid = $one('SELECT suite_customer_id FROM clients WHERE id=1');
+    $save = $p->prepare("INSERT INTO bitdefender_saved_status(tenant_id,scope_id,kind,client_id,customer_id,source_hash,state,company_ref,payload,checked_at,due_at) VALUES(1,?,?,?,?,?,'ok',?,?,UTC_TIMESTAMP(),UTC_TIMESTAMP())");
+    $save->execute([1, 'computers', 1, $uuid, mp_bd_saved_source('8west', $raw), $company, json_encode(['v' => MP_BD_SAVED_VERSION, 'd' => [['endpoint_ref' => $record, 'name' => 'BD-42']]])]);
+    $say(['probe_script' => $harmless]);
+    $id = $ask(42);
+    $tick();
+    check([$row($id)['state'], $row($id)['reason']] === $ends && ($ends[0] === 'working') === ($row($id)['threat'] !== null), "the threat is on computer $agentOfRecord and computer 3 was chosen (" . json_encode([$row($id)['state'], $row($id)['reason']]) . ')');
+    check($ends[0] === 'working' || ($GLOBALS['queue_provider_requests'] ?? []) === [], 'the AI hears of it only when that is the same');
+}
+$p->exec('DELETE FROM bitdefender_match_decisions');
+$p->exec('DELETE FROM bitdefender_saved_status');
 $reset();
 $id = $ask(41);
 $answer = ['ok' => false, 'error' => 'unavailable'];

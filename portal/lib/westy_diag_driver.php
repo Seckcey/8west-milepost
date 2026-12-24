@@ -320,7 +320,7 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         return null;
     }
     $threat=westy_threat_for_session($pdo,$sid);
-    if($threat!==null&&$threat['state']!=='working')return 'This investigation has ended. No new command was sent.';
+    if($threat!==null&&!westy_threat_running($pdo,$threat))return 'This investigation has ended. No new command was sent.';
     // A registered check owns its case through disposition. Only a planner turn can consume a provider retry.
     $canRetryProvider=$threat!==null || ($rule===null && $item!==null && westy_queue_is_automatic($pdo,$item['queue_id']));
     $retryAt=$canRetryProvider?westy_diag_infra_retry_at($pdo,$sid,$agentId):null;
@@ -444,6 +444,8 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
         if (!diag_rate_ok($uid)) {
             return 'Westy reached the assistant rate limit. The session will resume after the budget resets.';
         }
+        // Between two turns an administrator can switch Westy off or take back his approval. Then the threat goes to no provider.
+        if ($threat!==null && !westy_threat_allowed($pdo,(int)$threat['client_id'],$uid)) return 'Westy may not work on this threat at the moment. Nothing was sent.';
 
         if($attempt===0&&isset($adaptive['turn'])){
             $r=['ok'=>true,'data'=>$adaptive['turn']];
@@ -633,6 +635,8 @@ function diag_advance_scoped(PDO $pdo, int $tid, int $uid, array $session, array
             westy_diag_session_close($pdo,$tid,$sid,'error',null,'escalation:'.$refusal['reason']);
             return 'The proposed command was refused. A technician must review the task.';
         }
+        // An older Agent has no independent review, so a person decides about every check of a threat there.
+        if($threat!==null&&!$terminal&&$gate==='run')$gate='prompt';
         if($retry!==null&&($retry['decision']==='approved'||westy_autonomy_identity($retry['script'],$terminalReview['stage']??null)===null))$gate='prompt';
         $save=static function()use($pdo,$tid,$uid,$agentId,$sid,$retry,$gate,$seq,$t,$class,$level,$effectiveLevel,$cardReason,$terminalReview,$check):?string{
             if ($check!==null) {

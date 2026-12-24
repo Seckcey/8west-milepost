@@ -55,7 +55,7 @@ test('saved status is only for showing: installation, claim, link and recovery c
     .map(file => `${folder}/${String(file).replace(/\\/g, '/')}`)).filter(file => file.endsWith('.php') && saved.test(code(read(file))));
   assert.deepEqual(files.sort(), ['cron/bitdefender_status_refresh.php', 'lib/bitdefender_saved_computers.php', 'lib/bitdefender_saved_refresh.php',
     'lib/bitdefender_saved_software.php', 'lib/bitdefender_saved_status.php', 'lib/bitdefender_saved_view.php', 'lib/bitdefender_setup_actions.php',
-    'lib/bitdefender_threat_alerts.php', 'lib/bitdefender_threats.php', 'lib/bitdefender_workspace_view.php', 'lib/tenancy.php', 'public/bitdefender.php', 'public/bitdefender_provision.php',
+    'lib/bitdefender_threat_alerts.php', 'lib/bitdefender_threats.php', 'lib/bitdefender_workspace_view.php', 'lib/tenancy.php', 'lib/westy_threat.php', 'public/bitdefender.php', 'public/bitdefender_provision.php',
     'public/bitdefender_refresh.php', 'public/bitdefender_threat.php', 'public/westy_threat.php']);
   assert.doesNotMatch(post, saved, 'nothing submitted is decided from it');
   // Asking Westy takes one thing from it: the number of the incident, to name it. Its job reads the threat itself.
@@ -201,7 +201,7 @@ test('the scripts show what the server drew, ask only this site, and never build
   const westy = read('public/assets/js/westy-threat.js');
   assert.doesNotMatch(westy, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(/);
   assert.equal((westy.match(/\bfetch\(/g) ?? []).length, 1);
-  assert.match(westy, /fetch\(card\.dataset\.westyPoll, \{\s*mode: 'same-origin', credentials: 'same-origin', redirect: 'error', cache: 'no-store'/);
+  assert.match(westy, /fetch\(card\.dataset\.westySrc, \{\s*mode: 'same-origin', credentials: 'same-origin', redirect: 'error', cache: 'no-store'/);
   assert.ok(westy.indexOf("headers.get('X-Milepost-Fragment') !== 'westy-threat'") > 0 && westy.indexOf("headers.get('X-Milepost-Fragment')") < westy.indexOf('new DOMParser()'));
   const saved = read('public/assets/js/bitdefender-saved.js');
   assert.match(saved, /fetch\(address, \{ credentials: 'same-origin', mode: 'same-origin', redirect: 'error', cache: 'no-store'/);

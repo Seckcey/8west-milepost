@@ -111,7 +111,7 @@ $ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';$WarningPre
 $clock=[Diagnostics.Stopwatch]::StartNew();$notes=New-Object Collections.ArrayList
 $r=[ordered]@{check='@CHECK@';now_utc=[DateTime]::UtcNow.ToString('yyyy-MM-dd HH:mm:ss');not_read=@();left_out=[ordered]@{}}
 function Left($s){$clock.Elapsed.TotalSeconds -lt $s}
-function Cut($v,$n=150){$t="$v" -replace '[\x00-\x1f\x7f]+',' ' -replace '(?i)((?:passw(?:or)?d|pwd|secret|token|api.?key|enrollkey)["'']?(?:\s*[:=]\s*|\s+))[^\s;]+','$1***';if($t.Length -gt $n){$t.Substring(0,$n)+'...'}else{$t}}
+function Cut($v,$n=150){$t="$v" -replace '[\x00-\x1f\x7f]+',' ' -replace '(://)[^\s/@]+@','$1***@' -replace '(?i)((?:passw(?:or)?d|(?<![a-z])pass(?:phrase)?|pwd|secret|token|bearer|credentials?|(?:api|access|account|shared|private).?key|enrollkey)["'']?(?:\s*[:=]\s*|\s+))[^\s;]+','$1***';if($t.Length -gt $n){$t.Substring(0,$n)+'...'}else{$t}}
 function Utc($d){if($d -is [DateTime] -and $d.Year -gt 1601){$d.ToUniversalTime().ToString('yyyy-MM-dd HH:mm:ss')}}
 function Put($name,$list,$n){$list=@($list|Where-Object{$null -ne $_});$r[$name]=@($list|Select-Object -First $n);if($list.Count -gt $n){$r.left_out[$name]=$list.Count-$n}}
 function Part($name,$do){try{$null=&$do}catch{[void]$notes.Add("${name}: "+(Cut $_.Exception.Message 90))}}
@@ -186,7 +186,7 @@ $f=New-Object IO.FileInfo $path;$r.bytes=$f.Length;$r.made=Utc $f.CreationTime;$
 Part 'Its description' {
 foreach($d in $f.Directory.EnumerateDirectories()){if([int]$d.Attributes -band 0x400){throw 'not read, there is a link beside the file'}}
 $v=[Diagnostics.FileVersionInfo]::GetVersionInfo($path);$r.says_it_is=[ordered]@{company=(Cut $v.CompanyName 80);product=(Cut $v.ProductName 80);original_name=(Cut $v.OriginalFilename 80);version=(Cut $v.FileVersion 40)}}
-Part 'Where it came from' {if(Get-Item -LiteralPath $path -Stream 'Zone.Identifier' -ErrorAction SilentlyContinue){$r.downloaded=Cut ([Text.Encoding]::ASCII.GetString([byte[]](Get-Content -LiteralPath $path -Stream 'Zone.Identifier' -Encoding Byte -TotalCount 1000))) 400}}
+Part 'Where it came from' {if(Get-Item -LiteralPath $path -Stream 'Zone.Identifier' -ErrorAction SilentlyContinue){$r.downloaded=Cut ([Text.Encoding]::ASCII.GetString([byte[]](Get-Content -LiteralPath $path -Stream 'Zone.Identifier' -Encoding Byte -TotalCount 1000)) -replace '[?#]\S*','?***') 400}}
 if($f.Length -gt 200MB){$r.sha256='not made: over 200 MB';return}
 $program=$false;$safe=$false
 $s=[IO.File]::Open($path,'Open','Read','ReadWrite,Delete')
@@ -237,13 +237,15 @@ Put 'starts_by_itself' ($list|Sort-Object rank,where|Select-Object where,name,ru
 PS,
         'tasks' => <<<'PS'
 Part 'Tasks' {
-$all=@(Get-ScheduledTask);$r.tasks=$all.Count
+$all=@(Get-ScheduledTask);$r.tasks=$all.Count;$com=0
 $rows=foreach($t in $all){
 if(!(Left 30)){[void]$notes.Add('Tasks: only partly read, it took too long');break}
-$do=@($t.Actions|ForEach-Object{if($_.Execute){"$($_.Execute) $($_.Arguments)".Trim()}}) -join ' | '
-[pscustomobject]@{name=(Cut "$($t.TaskPath)$($t.TaskName)" 110);runs=(Cut $do);as=(Cut "$($t.Principal.UserId)$($t.Principal.GroupId)" 50);state="$($t.State)";made=(Cut $t.Date 19);rank=(Rank $do);own=("$($t.TaskPath)" -like '\Microsoft\*')}}
+$do=@($t.Actions|ForEach-Object{if($_.Execute){"$($_.Execute) $($_.Arguments)".Trim()}elseif($_.ClassId){"COM handler $($_.ClassId)"}}) -join ' | '
+$own="$($t.TaskPath)" -like '\Microsoft\*';$rank=Rank $do
+if($do -match '^COM handler \S+$'){if($own){$com++;continue}}elseif($rank -eq 3 -and $do -notmatch '\\'){$rank=1+[int]$own}
+[pscustomobject]@{name=(Cut "$($t.TaskPath)$($t.TaskName)" 110);runs=(Cut $do);as=(Cut "$($t.Principal.UserId)$($t.Principal.GroupId)" 50);state="$($t.State)";made=(Cut $t.Date 19);rank=$rank;own=$own}}
 Put 'unusual_first' ($rows|Where-Object{$_.rank -lt 3}|Sort-Object rank,own,@{Expression='made';Descending=$true}|Select-Object name,runs,as,state,made) 25
-$r.run_only_windows_programs=@($rows|Where-Object{$_.rank -ge 3}).Count}
+$r.run_only_windows_programs=@($rows|Where-Object{$_.rank -ge 3}).Count;$r.com_handlers_in_the_microsoft_folder_not_listed=$com}
 Part 'Added tasks' {Put 'added_last_30_days' (Log 'Microsoft-Windows-TaskScheduler/Operational' 'EventID=106' 30 100 40|ForEach-Object{[pscustomobject]@{at=(Utc $_.TimeCreated);name=(Cut $_.Properties[0].Value 110);by=(Cut $_.Properties[1].Value 50)}}) 10}
 PS,
         'services' => <<<'PS'

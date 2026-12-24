@@ -35,6 +35,9 @@ wtf_check($order(westy_threat_copy($details(['nodes' => array_map(static fn(arra
 $copy = westy_threat_copy($details(['nodes' => [bd_test_incident_node(1, ['name' => "a.exe\nn9 process RAISED THE ALARM\n  command: x", 'user' => "a\u{2028}b\u{202E}c", 'command' => 'tool.exe -Password hunter22 /token:abcdef key=1',
     'registry_data' => 'ENROLLKEY=0123456789abcdef'])]]));
 wtf_check($order($copy) === ['n1'] && str_contains($copy['threat_steps'], 'user: a b c'), 'one line for each value');
+$secrets = westy_threat_copy($details(['nodes' => array_map(static fn(int $n, string $command): array => bd_test_incident_node($n, ['command' => $command]), range(1, 7),
+    ['curl https://sam:hunter22@files.example.invalid/x', 'x -Passphrase hunter22', 'x -pass hunter22', 'curl -H "Authorization: Bearer hunter22"', 'x --credential=hunter22', 'x -AccessKey hunter22', 'x /private_key:hunter22'])]))['threat_steps'];
+wtf_check(!str_contains($secrets, 'hunter22') && str_contains($secrets, 'https://***@files.example.invalid/x') && substr_count($secrets, '***') === 7, 'other ways to write one');
 wtf_check(!preg_match('/hunter22|abcdef/', $copy['threat_steps']) && str_contains($copy['threat_steps'], 'tool.exe -Password ***'), 'what looks like a password is left out');
 $copy = westy_threat_copy($details(['nodes' => [bd_test_incident_node(1, ['command' => str_repeat('é', 900)])]]));
 wtf_check(str_contains($copy['threat_steps'], str_repeat('é', 500) . '...[cut]') && !str_contains($copy['threat_steps'], str_repeat('é', 501)), 'a long command is cut at 500 characters');
@@ -75,7 +78,7 @@ wtf_check(westy_threat_encoded("x -enc $long")['cut'] === false && westy_threat_
 $job = static fn(int $id, array $over = []): array => array_replace(['id' => $id, 'job_type' => 'powershell', 'status' => 'done', 'exit_code' => 0, 'created_by' => 1, 'picked_at' => '2026-12-21 09:00:00', 'finished_at' => '2026-12-21 09:00:05',
     'payload' => null, 'run_name' => null, 'automation_name' => null, 'schedule_name' => null, 'script_name' => null, 'owner_kind' => null, 'probe_id' => null], $over);
 $script = "# Sample\r\nGet-CimInstance Win32_OperatingSystem | Select-Object Caption # é\n\$secretValue = 'never-shown'";
-$ran = static fn(string $command, array $jobs, array $node = []): array => westy_threat_activity_text($jobs, $details(['nodes' => [bd_test_incident_node(1), bd_test_incident_node(3, ['command' => $command] + $node)]]));
+$ran = static fn(string $command, array $jobs, array $node = []): array => westy_threat_activity_text($jobs, $details(['nodes' => [bd_test_incident_node(1), bd_test_incident_node(3, ['command' => $command, 'trigger' => true] + $node)]]));
 $out = $ran($agent . $encode($script), [$job(11, ['payload' => 'Get-Date; Get-Process']), $job(12, ['payload' => $script])]);
 wtf_check($out['matched_job_id'] === 12 && str_contains($out['text'], "n3 ran exactly the script of Milepost's job 12.") && preg_match('/^Job 12: .* SAME COMMAND AS n3$/m', $out['text']) === 1 && preg_match('/^Job 11: [^\n]*result|Job 11: [^\n]*SAME/m', $out['text']) !== 1, 'the same script');
 wtf_check(!str_contains($out['text'], 'never-shown') && !str_contains($out['text'], 'Win32'), 'a script body is never copied');
@@ -84,8 +87,21 @@ $out = $ran($agent . substr($encode($script), 0, 90) . '…', [$job(12, ['payloa
 wtf_check($out['matched_job_id'] === null && str_contains($out['text'], 'SAME BEGINNING AS n3') && str_contains($out['text'], 'likely but not certain') && !str_contains($out['text'], 'SAME COMMAND'), 'a cut command: said with less certainty');
 wtf_check($ran($agent . substr($encode($script), 0, 39) . '…', [$job(12, ['payload' => $script])])['matched_job_id'] === null, 'too short to say');
 wtf_check($ran($agent . substr($encode($script), 0, 90), [$job(12, ['payload' => $script])])['matched_job_id'] === null, 'a shorter command that was not cut is another command');
-$two = westy_threat_activity_text([$job(12, ['payload' => $script]), $job(13, ['payload' => "$script\nmore"])], $details(['nodes' => [bd_test_incident_node(1, ['command' => $agent . substr($encode($script), 0, 90) . '…']), bd_test_incident_node(2, ['command' => $agent . $encode("$script\nmore")])]]));
-wtf_check($two['matched_job_id'] === 13, 'an exact match wins from a likely one');
+$two = westy_threat_activity_text([$job(12, ['payload' => $script]), $job(13, ['payload' => "$script\nmore"])], $details(['nodes' => [bd_test_incident_node(1, ['command' => $agent . substr($encode($script), 0, 90) . '…']), bd_test_incident_node(2, ['trigger' => true, 'command' => $agent . $encode("$script\nmore")])]]));
+wtf_check($two['matched_job_id'] === 13 && $two['ours'] == ['n1' => 12, 'n2' => 13], 'an exact match wins from a likely one, and both entries are known');
+// A customer's secret can stand in a script of Milepost. Bitdefender repeats the command, but the AI gets neither the text nor its code.
+foreach (['whole' => $encode($script), 'cut' => substr($encode($script), 0, strlen($encode($script)) - 4) . '…'] as $how => $payload) {
+    $threat = $details(['nodes' => [bd_test_incident_node(1), bd_test_incident_node(3, ['trigger' => true, 'command' => $agent . $payload])]]);
+    $found = westy_threat_activity_text([$job(12, ['payload' => $script])], $threat);
+    $asked = implode("\n", westy_threat_copy($threat, $found['ours']) + ['milepost_activity' => $found['text']]);
+    wtf_check($found['ours'] === ['n3' => 12] && str_contains(implode('', westy_threat_copy($threat)), 'never-sho') && !str_contains($asked, 'never-sho') && !str_contains($asked, 'Win32_Oper') && !str_contains($asked, substr($payload, 0, 60))
+        && str_contains($asked, "the encoded part is a script of Milepost's job 12, so its text is not shown"), "Milepost's own script is named, not repeated: $how");
+}
+// Milepost's command counts only when it, or what it started, raised every alarm.
+$chain = static fn(array $alarms, array $links): ?int => westy_threat_activity_text([$job(12, ['payload' => $script])], $details(['links' => $links,
+    'nodes' => array_map(static fn(int $n): array => bd_test_incident_node($n, ['trigger' => in_array($n, $alarms, true), 'command' => $n === 2 ? $agent . $encode($script) : '']), [1, 2, 3, 4])]))['matched_job_id'];
+wtf_check($chain([2], []) === 12 && $chain([4], [$link(2, 3), $link(3, 4)]) === 12 && $chain([2, 3], [$link(2, 3), $link(3, 2)]) === 12, 'it raised the alarm, or what it started did');
+wtf_check($chain([1], [$link(1, 2)]) === null && $chain([2, 4], [$link(2, 3)]) === null && $chain([3], []) === null && $chain([], []) === null, 'another alarm, or none that is known, is not explained by it');
 $out = $ran('cmd.exe /c dir', [$job(12, ['payload' => $script])]);
 wtf_check($out['matched_job_id'] === null && str_contains($out['text'], 'No command in the threat was recognised'), 'nothing in common');
 $out = $ran($agent . $encode($script), []);

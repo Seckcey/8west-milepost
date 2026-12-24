@@ -4,7 +4,7 @@ declare(strict_types=1);
  * What Westy is told to do with a threat, how its report is read, and the words and the mail about it. No database.
  *
  * A report is written by a model that has read an attacker's text. So the verdict is one of five words the server knows,
- * and what goes into a mail holds no path, address or link.
+ * and nothing else of it goes into a mail.
  */
 require_once __DIR__ . '/westy_threat_checks.php';
 
@@ -29,7 +29,7 @@ function westy_threat_instructions(): array
         'In short: one sentence that says what happened',
         'Next step: one sentence that says what the technician should do now',
         'Meaning of the verdicts. attack: the evidence shows an attack, also when Bitdefender stopped it. suspicious: it may be one and a person must look. harmless: ordinary software or a person\'s ordinary work. ours: Milepost\'s own work set it off, and nothing else in the threat is left unexplained. unclear: the evidence does not say.',
-        'In the lines "In short" and "Next step" name no file, path, command, address, account or link: they are also sent by mail. When you are not sure, choose the more careful verdict.',
+        'When you are not sure, choose the more careful verdict.',
         'After these lines leave one empty line, then write what you found, what proves it, what you could not check, and the steps to take, in plain English.',
     ];
 }
@@ -43,17 +43,35 @@ function westy_threat_report_parse(?string $report): array
         return ['verdict' => 'unclear', 'short' => '', 'next' => '', 'text' => $text];
     }
     $line = static fn(string $value): string => mb_substr(trim($value, " \t*_"), 0, 500);
-    return ['verdict' => strtolower($m[1]), 'short' => $line($m[2]), 'next' => $line($m[3]), 'text' => trim(substr($text, strlen($m[0])))];
+    [$short, $next] = [$line($m[2]), $line($m[3])];
+    // A verdict without a reason or a next step is none, also when a line only looks filled.
+    $says = static fn(string $value): bool => preg_match('/[\p{L}\p{N}]/u', $value) === 1;
+    if (!$says($short) || !$says($next)) return ['verdict' => 'unclear', 'short' => '', 'next' => '', 'text' => $text];
+    return ['verdict' => strtolower($m[1]), 'short' => $short, 'next' => $next, 'text' => trim(substr($text, strlen($m[0])))];
 }
 
-function westy_threat_verdict_words(string $verdict): string
+/** A reassuring verdict is only Westy's opinion, and he read an attacker's text. $matched: Milepost found the command among its own jobs. */
+function westy_threat_verdict_words(string $verdict, bool $matched): string
 {
     return match ($verdict) {
         'attack' => 'Looks like a real attack',
         'suspicious' => 'Needs a closer look',
-        'harmless' => 'Looks harmless',
-        'ours' => "Set off by Milepost's own work",
+        'harmless' => 'Westy thinks it is harmless',
+        'ours' => $matched ? "Set off by Milepost's own work" : "Westy thinks Milepost's own work set it off",
         default => "Westy can't tell",
+    };
+}
+
+/** What a person should do with that verdict, in Milepost's words. */
+function westy_threat_verdict_note(string $verdict, bool $matched): string
+{
+    return match ($verdict) {
+        'attack' => 'Read the report now and act on it.',
+        'suspicious' => 'Read the report and look at the computer before you close the threat.',
+        'harmless' => 'Nothing proves this for certain. Read why Westy thinks so before you close the threat.',
+        'ours' => $matched ? 'Milepost ran the same command on this computer. Read the report, then close the threat in GravityZone.'
+            : 'Milepost found no matching command of its own. Check this before you close the threat.',
+        default => 'Read what Westy found and look at the computer yourself.',
     };
 }
 
@@ -71,6 +89,7 @@ function westy_threat_reason_words(string $reason): string
         'approval_timeout' => 'A check waited 2 hours for approval.',
         'offline_timeout' => 'The computer was offline for too long.',
         'busy_timeout' => 'The computer was busy with other work for 2 hours.',
+        'other_computer' => 'Bitdefender says this threat is on another computer. Ask Westy again for that one.',
         'stopped' => 'It was stopped.',
         'switched_off' => 'Investigating threats was turned off.',
         'westy_failed' => 'Westy could not finish its work.',
@@ -78,26 +97,7 @@ function westy_threat_reason_words(string $reason): string
     };
 }
 
-/**
- * One line that is safe in a mail: no word that is a path, an address, a link or a file name. A mail program makes a link of
- * "name.com" by itself, and of look-alike dots and slashes too.
- */
-function westy_threat_mail_clean(string $text): string
-{
-    $text = preg_replace('/\p{Cf}+/u', '', mb_scrub($text, 'UTF-8')) ?? '';
-    $text = trim(preg_replace('/[\s\p{C}]+/u', ' ', $text) ?? '');
-    $words = [];
-    foreach (explode(' ', $text) as $word) {
-        $odd = mb_strlen($word) >= 32
-            || preg_match('~[/\\\\@<>\x{2044}\x{2215}\x{FF0F}\x{FF3C}\x{FF20}]|:/|^\W*www\.|[\p{L}\p{N}_\-)][.\x{2024}\x{3002}\x{FF0E}\x{FF61}]\p{L}|\d+\.\d+\.\d+|::|:[0-9a-f]*:[0-9a-f]*:~iu', $word) === 1;
-        if (!$odd) $words[] = $word;
-        elseif (end($words) !== '(see the page)') $words[] = '(see the page)';
-    }
-    $text = implode(' ', $words);
-    return mb_strlen($text) > 300 ? rtrim(mb_substr($text, 0, 297)) . '...' : $text;
-}
-
-/** @return array{0:string,1:string} subject and text. Nothing that Bitdefender or the attacker named is in it. */
+/** @return array{0:string,1:string} subject and text. Nothing that Bitdefender, the attacker or Westy wrote is in it: he read the attacker's text. */
 function westy_threat_mail(array $row, array $parsed, string $client, string $computer, string $baseUrl): array
 {
     // A computer reports its own name, so it may not become a link either.
@@ -105,7 +105,8 @@ function westy_threat_mail(array $row, array $parsed, string $client, string $co
     $computer = $name(explode('.', $computer)[0]) ?: 'a computer';
     $client = $name($client) ?: 'Not known';
     $done = $row['state'] === 'done';
-    $result = $done ? westy_threat_verdict_words($parsed['verdict']) : 'Westy did not finish';
+    $matched = ($row['matched_job_id'] ?? null) !== null;
+    $result = $done ? westy_threat_verdict_words($parsed['verdict'], $matched) : 'Westy did not finish';
     $lines = [$done ? "Westy looked into a threat that Bitdefender found.\n" : "Westy could not finish looking into a threat that Bitdefender found.\n",
         "Result: $result"];
     if (!$done) $lines[] = 'Why: ' . (westy_threat_reason_words((string)$row['reason']) ?: westy_threat_reason_words('error'));
@@ -114,11 +115,8 @@ function westy_threat_mail(array $row, array $parsed, string $client, string $co
     if (($row['incident_number'] ?? null) !== null) $lines[] = 'Incident: ' . (int)$row['incident_number'];
     $severity = preg_replace('/[^A-Za-z ]/', '', (string)($row['severity'] ?? ''));
     if ($severity !== '') $lines[] = 'Severity: ' . ucfirst($severity);
-    foreach ($done ? ['In short' => $parsed['short'], 'Next step' => $parsed['next']] : [] as $label => $text) {
-        $text = westy_threat_mail_clean($text);
-        if ($text !== '') $lines[] = "$label: $text";
-    }
-    $lines[] = "\n" . ($done ? 'Westy only looked and changed nothing. Read the whole report before you act:' : 'Open the threat to see what is known, or to start again:');
+    $lines[] = 'Next step: ' . ($done ? westy_threat_verdict_note($parsed['verdict'], $matched) : 'Open the threat to see what is known, or to ask Westy again.');
+    $lines[] = "\n" . ($done ? 'Westy only looked and changed nothing. His report:' : 'The threat:');
     $lines[] = rtrim($baseUrl, '/') . '/bitdefender_threat.php?' . http_build_query(['client_id' => (int)$row['client_id'], 'incident' => (string)$row['incident_ref']]);
     return ["Threat on $computer: $result", implode("\n", $lines) . "\n"];
 }
